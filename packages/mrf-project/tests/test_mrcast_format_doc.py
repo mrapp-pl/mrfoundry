@@ -1,5 +1,7 @@
-"""Keep ``docs/mrcast-format.md`` in step with the project models."""
+"""Keep ``docs/mrcast-format.md`` in step with the project models and the code it cites."""
 
+import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -19,7 +21,8 @@ from mrfoundry.project import (
     ProvenanceStep,
 )
 
-DOC = Path(__file__).resolve().parents[3] / "docs" / "mrcast-format.md"
+REPO = Path(__file__).resolve().parents[3]
+DOC = REPO / "docs" / "mrcast-format.md"
 MODELS: list[type[BaseModel]] = [
     Project,
     CastingModelRef,
@@ -48,3 +51,69 @@ def test_doc_lists_every_model_and_field(model: type[BaseModel], doc_text: str) 
     assert f"`{model.__name__}`" in doc_text
     missing = [name for name in model.model_fields if f"`{name}`" not in doc_text]
     assert not missing, f"{model.__name__} fields missing from {DOC.name}: {missing}"
+
+
+# A code cite names a module and the symbols in it: "(`mrfoundry.workflow.model_import`:
+# `_safe_file_name`, `create_project_from_import`)". `Class.attribute` names a class member.
+_SYMBOL_CITE = re.compile(r"`(?P<module>mrfoundry(?:\.\w+)+)`: (?P<names>`[\w.]+`(?:, `[\w.]+`)*)")
+# Line numbers go stale with every change of the cited file, so the page uses none.
+_LINE_CITE = re.compile(r"\.py`?:\d|\blines? \d|#?\bL\d", re.IGNORECASE)
+
+
+def _module_file(module: str) -> Path | None:
+    """The source file of ``module`` in one of the workspace packages, or ``None``."""
+    relative = Path("src", *module.split(".")).with_suffix(".py")
+    found = [
+        path for path in (REPO / "packages").glob("*/" + relative.as_posix()) if path.is_file()
+    ]
+    return found[0] if len(found) == 1 else None
+
+
+def _defined_names(body: list[ast.stmt]) -> set[str]:
+    """Names that the statements of ``body`` define: functions, classes and assignments."""
+    names: set[str] = set()
+    for node in body:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            names.add(node.name)
+        elif isinstance(node, ast.Assign):
+            names.update(target.id for target in node.targets if isinstance(target, ast.Name))
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            names.add(node.target.id)
+    return names
+
+
+def _has_symbol(tree: ast.Module, name: str) -> bool:
+    """Whether ``tree`` defines ``name`` at module level, or ``Class.member`` in a class."""
+    owner, _, member = name.rpartition(".")
+    if not owner:
+        return name in _defined_names(tree.body)
+    classes = [node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == owner]
+    return any(member in _defined_names(node.body) for node in classes)
+
+
+def _symbol_cites(doc_text: str) -> list[tuple[str, list[str]]]:
+    return [
+        (cite["module"], re.findall(r"`([\w.]+)`", cite["names"]))
+        for cite in _SYMBOL_CITE.finditer(doc_text)
+    ]
+
+
+def test_doc_cites_code_without_line_numbers(doc_text: str) -> None:
+    stale = [line for line in doc_text.splitlines() if _LINE_CITE.search(line)]
+    assert not stale, f"line-number cites in {DOC.name}, cite a symbol instead: {stale}"
+
+
+def test_doc_cites_symbols_that_exist(doc_text: str) -> None:
+    """Every ``(`module`: `symbol`, ...)`` cite names a module that defines each symbol."""
+    cites = _symbol_cites(doc_text)
+    # A cite in another form would be skipped silently; section 1.1 has 16.
+    assert len(cites) >= 16, f"found {len(cites)} cites; lower the count if one was removed"
+    problems: list[str] = []
+    for module, names in cites:
+        path = _module_file(module)
+        if path is None:
+            problems.append(f"no single source file for {module}")
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        problems.extend(f"{module} has no {name}" for name in names if not _has_symbol(tree, name))
+    assert not problems, f"stale cites in {DOC.name}: " + "; ".join(problems)

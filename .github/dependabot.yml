@@ -8,12 +8,18 @@ updates:
       - /.github/actions/*
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
   # No `groups` here: grouped uv updates in a workspace can change a member
   # pyproject.toml without relocking (dependabot-core#15786).
   - package-ecosystem: uv
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
     # The workspace members (mrf-*) are resolved from this repo via
     # [tool.uv.sources] (workspace = true), never from PyPI. Dependabot would
     # otherwise look them up on PyPI, where an unrelated `mrf-core` exists, and

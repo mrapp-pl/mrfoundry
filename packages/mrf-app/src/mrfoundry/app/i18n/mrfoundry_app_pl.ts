@@ -130,8 +130,8 @@
         <translation>Ten format pliku nie jest obsługiwany.</translation>
     </message>
     <message>
-        <source>The file is damaged or is not a valid casting model.</source>
-        <translation>Plik jest uszkodzony lub nie jest poprawnym modelem odlewu.</translation>
+        <source>The casting model could not be imported. See the details.</source>
+        <translation>Nie udało się zaimportować modelu odlewu. Zobacz szczegóły.</translation>
     </message>
     <message>
         <source>The file on disk now holds another casting model, so it was not overwritten.</source>
@@ -178,6 +178,10 @@
         <translation>Odmowa dostępu do pliku.</translation>
     </message>
     <message>
+        <source>The path is a folder, not a file.</source>
+        <translation>Ścieżka wskazuje folder, a nie plik.</translation>
+    </message>
+    <message>
         <source>A file operation failed (disk, permissions, or the file is in use).</source>
         <translation>Operacja na pliku nie powiodła się (dysk, uprawnienia lub plik jest używany).</translation>
     </message>
@@ -219,6 +223,10 @@
     <message>
         <source>Feeding zones</source>
         <translation>Strefy zasilania</translation>
+    </message>
+    <message>
+        <source>Necks between touching zones</source>
+        <translation>Przewężenia między stykającymi się strefami</translation>
     </message>
     <message>
         <source>Show mar&amp;kers in the 3D view</source>
@@ -494,6 +502,10 @@
     <message>
         <source>Move the slice through the voxel grid</source>
         <translation>Przesuń przekrój przez siatkę wokselową</translation>
+    </message>
+    <message>
+        <source>Slice layer</source>
+        <translation>Warstwa przekroju</translation>
     </message>
     <message>
         <source>Layer {index} of {count}, {axis} = {position} mm</source>
@@ -1206,6 +1218,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
     </message>
     <message>
+        <source>Folder exists</source>
+        <translation>Folder istnieje</translation>
+    </message>
+    <message>
+        <source>A folder named {name} already exists. Choose another name.</source>
+        <translation>Folder {name} już istnieje. Wybierz inną nazwę.</translation>
+    </message>
+    <message>
         <source>STEP AP214 (*.step *.STEP *.stp *.STP)</source>
         <translation>Pliki STEP AP214 (*.step *.STEP *.stp *.STP)</translation>
     </message>
@@ -1560,6 +1580,10 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
     <message>
         <source>Undercuts are not checked yet.</source>
         <translation>Podcięcia nie są jeszcze sprawdzane.</translation>
+    </message>
+    <message>
+        <source>The plane lies outside the model along the mold top: {low} to {high} mm.</source>
+        <translation>Płaszczyzna leży poza modelem w kierunku góry formy: od {low} do {high} mm.</translation>
     </message>
 </context>
 <context>

@@ -260,7 +260,7 @@ def test_the_cli_hint_for_a_closed_gap_names_only_the_spacing(
 ) -> None:
     import io
 
-    from mrfoundry.app.cli import _print_analysis_notes
+    from mrfoundry.app.cli_analysis import _print_analysis_notes
 
     record = _record(thinnest_wall_m=None, warnings=[_warning(q) for q in quantities])
     err = io.StringIO()

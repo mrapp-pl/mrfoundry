@@ -166,6 +166,27 @@ _NAME_NOT_A_STRING = re.compile(r"\((?:[a-z_]+\.)?name\) not a quoted String")
 # Execution OK" in the OCCT documentation of the method).
 _WORK_LIBRARY_READ_OK = 0
 
+# Most file systems limit one name to 255 bytes (ext4, APFS, XFS) or 255 UTF-16 units (NTFS);
+# a name never has fewer UTF-8 bytes than UTF-16 units, so 255 UTF-8 bytes fits both.
+_MAX_NAME_BYTES = 255
+_TEMP_RANDOM_BYTES = 16  # ``create_temp_file`` puts 16 hex digits between prefix and suffix
+_TEMP_SUFFIX = ".tmp"
+
+
+def _temp_prefix(target_name: str) -> str:
+    """Return the prefix of the temporary file for ``target_name``, cut to fit one name.
+
+    The temporary name is ``"." + name + "." + 16 hex digits + ".tmp"``, 22 bytes longer
+    than ``target_name``, so a target name near the limit would make it too long (#893).
+    The copied name is cut at whole characters until the full temporary name is at most
+    255 bytes in the file-system encoding; the random part and the suffix stay.
+    """
+    budget = _MAX_NAME_BYTES - _TEMP_RANDOM_BYTES - len(_TEMP_SUFFIX) - len("..")
+    name = target_name
+    while len(os.fsencode(name)) > budget:
+        name = name[:-1]
+    return f".{name}."
+
 
 class StepError(RuntimeError):
     """A STEP file could not be read or written."""
@@ -571,7 +592,7 @@ class _StepReader:
             if not ready:
                 raise StepReadTimeoutError(
                     f"STEP file could not be read within {format_significant(timeout_s)} s; "
-                    f"the reader was stopped (a large file may need a longer time limit): "
+                    f"the reader was stopped (export the file again from CAD): "
                     f"{file_path}"
                 )
             if self._connection not in ready and not self._connection.poll():
@@ -993,7 +1014,10 @@ def write_step(
     The shape is checked with :func:`mrfoundry.cad.solids.is_valid` first. The file is
     written to a temporary file in the target directory and moved into place with
     :func:`os.replace`, so a failure never leaves a partial file and never touches an
-    existing target.
+    existing target. If ``path`` is a symbolic link, the link is kept and the file it
+    points to is written (a dangling link gets its target created); the temporary file
+    then goes in that file's directory. The FILE_NAME header still holds the final name
+    of ``path`` (the link), unless ``header_file_name`` is given.
 
     The OCCT writer is configured through process-wide parameters. They are restored
     after the call; access to them is serialized with a module-level lock.
@@ -1009,11 +1033,14 @@ def write_step(
         StepVerificationError: ``verify`` is true and the file cannot be read back or differs
             from ``shape``.
         IsADirectoryError: ``path`` is an existing directory. Nothing is written.
-        FileNotFoundError: the parent directory of ``path`` does not exist. Nothing is
-            written.
-        NotADirectoryError: the parent of ``path`` exists but is not a directory. Nothing is
-            written.
-        OSError: the temporary file cannot be created or moved into place (for example no
+        FileNotFoundError: the parent directory of ``path`` does not exist, or ``path`` is
+            a symbolic link whose target's folder does not exist (the error names
+            ``path``). Nothing is written.
+        NotADirectoryError: the parent of ``path`` exists but is not a directory, or
+            ``path`` is a symbolic link whose target's parent is not a directory (the error
+            names ``path``). Nothing is written.
+        OSError: ``path`` is a symbolic link that loops (``errno.ELOOP``, naming ``path``),
+            or the temporary file cannot be created or moved into place (for example no
             permission).
     """
     if schema not in _OCCT_SCHEMA:
@@ -1040,18 +1067,61 @@ def write_step(
 
     file_path = Path(path)
     _check_target_path(file_path)
-    fd, temp_name = create_temp_file(file_path.parent, prefix=f".{file_path.name}.", suffix=".tmp")
+    target = _resolve_write_target(file_path)
+    fd, temp_name = create_temp_file(
+        target.parent, prefix=_temp_prefix(target.name), suffix=_TEMP_SUFFIX
+    )
     os.close(fd)
     try:
         name = file_path.name if header_file_name is None else header_file_name
         _write_step_file(shape, Path(temp_name), schema, timestamp, name)
         if verify:
             verify_step_file(shape, temp_name)
-        os.replace(temp_name, file_path)
+        os.replace(temp_name, target)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(temp_name)
         raise
+
+
+def _resolve_write_target(file_path: Path) -> Path:
+    """Return the file a write to ``file_path`` must replace, following symbolic links.
+
+    ``os.replace`` replaces a symbolic link itself, so a write through a link would turn
+    the link into a regular file and leave the linked file unchanged. Writing to the
+    link's target instead keeps the link and updates the file it points to; a dangling
+    link gets its target created. The temporary file then goes in the target's
+    directory, so the rename stays on one file system and atomic. This is the rule
+    ``save_project`` in ``mrfoundry.project.archive`` follows.
+
+    The folder of the link's target is checked too, so a dangling link into a missing
+    folder raises an error naming ``file_path`` instead of the temporary file.
+
+    Raises:
+        OSError: ``file_path`` is a symbolic link that loops (``errno.ELOOP``).
+        FileNotFoundError: the folder of the link's target does not exist.
+        NotADirectoryError: the parent of the link's target exists but is not a directory.
+    """
+    target = Path(os.path.realpath(file_path))
+    if target.is_symlink():
+        # ``realpath`` stops at a link loop and returns a path that is still a link.
+        raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), os.fspath(file_path))
+    parent = target.parent
+    if not parent.exists():
+        raise FileNotFoundError(
+            errno.ENOENT,
+            f"cannot write a STEP file: the folder {str(parent)!r} of its link target "
+            "does not exist",
+            str(file_path),
+        )
+    if not parent.is_dir():
+        raise NotADirectoryError(
+            errno.ENOTDIR,
+            f"cannot write a STEP file: the parent {str(parent)!r} of its link target "
+            "is not a directory",
+            str(file_path),
+        )
+    return target
 
 
 def _check_target_path(file_path: Path) -> None:

@@ -490,7 +490,7 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     assert title == "Check convergence (h/2)"
     assert "At h/2 the solid has about 8,000,000 voxels: 1,000,000 at h times 8" in text
     assert (
-        "The whole check took about 4.4 to 20.4 s on the measurement computer "
+        "The whole check took about 6.1 to 22.6 s on the measurement computer "
         "for 1 million voxels at h and more; fewer voxels took less."
     ) in text
     assert "about 0.9 GiB" in text  # 1e6 voxels x 977 B (measured at about 1e6: 584 to 941 MiB)
@@ -623,3 +623,26 @@ def test_tab_leaves_the_read_only_tables(analyzed: MainWindow) -> None:
     # Focus moves on to the neck table instead of to the next cell of the zone table.
     assert QApplication.focusWidget() is panel.neck_table
     assert (panel.zone_table.currentRow(), panel.zone_table.currentColumn()) == (0, 0)
+
+
+def test_the_tables_carry_accessible_names_in_both_languages(analyzed: MainWindow) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    _find(analyzed)
+    panel = _panel(analyzed)
+    tables = (panel.zone_table, panel.neck_table, panel.route_table)
+    assert [table.accessibleName() for table in tables] == [
+        "Feeding zones",
+        "Necks between touching zones",
+        "Feeding routes",
+    ]
+    analyzed.set_language("pl")
+    QApplication.processEvents()
+    assert [table.accessibleName() for table in tables] == [
+        "Strefy zasilania",
+        "Przewężenia między stykającymi się strefami",
+        "Drogi zasilania",
+    ]
+    analyzed.set_language("en")
+    QApplication.processEvents()
+    assert panel.neck_table.accessibleName() == "Necks between touching zones"

@@ -34,10 +34,22 @@ where the exact SI value is.
 
 ### Project
 
-A table with: project name, schema version of the `.mrcast` file, internal units (`SI`), the
-created and modified time (ISO 8601 with UTC offset), the alloy (`not set` when the project has
-none), the number of stored analyses, and the **total number of warnings in all analyses**. A
-non-zero total is the quick signal to read the warning boxes below.
+A table, row by row:
+
+| Row | Meaning |
+| --- | --- |
+| Project name | The name of the project. |
+| Schema version | The schema version of the `.mrcast` file. |
+| Internal units | `SI`. |
+| Created, Modified | The created and modified time (ISO 8601 with UTC offset). |
+| Alloy | The alloy of the project, or `not set` when the project has none. |
+| Stored analyses | The number of stored analyses. |
+| Warnings in all analyses | The **total number of warnings in all analyses**. A non-zero total is the quick signal to read the warning boxes below. |
+| Import warnings | The number of warning codes the stored `import` step recorded. Shown only when there is at least one; the codes are in the "Import warnings" block of "Model import" (when the project has a casting model). |
+| Analyses with a different model hash | The number of analyses whose input model has the same path as the stored model but a different SHA-256. Shown only when there is at least one; each such analysis has a "Model hash differs" block. |
+
+A project without import warnings and without a different model hash has neither of the last
+two rows.
 
 ### Model import
 
@@ -62,6 +74,13 @@ Shown when the project has a casting model; otherwise it reads "No casting model
   mold top direction`. The offset is in millimeters, and the meters are in the `data-si`
   attribute. `not set` when the project has no parting plane. A parting plane is only stored
   together with a mold orientation.
+- **Import warnings**: a red-framed box "Import warnings (n)" under the table, with one line per
+  warning code the stored `import` step recorded (its `warnings` parameter), for example
+  `unit_unknown`. A known code, for example `not_watertight`, is followed by the English text of
+  the message the app shows for it after an import; a code the report does not know is shown
+  alone, as stored. The box is absent when the import step recorded no warning, and when the
+  project has no stored import step. The "Assumptions" section explains what `unit_unknown` and
+  `unit_ignored` mean for the length unit.
 - **Workflow steps**: one row per recorded step (`import`, `analysis`, ...) with its time and its
   scalar parameters (for the import step: the source file name and its SHA-256, the reader, the
   requested and source unit, ...) and, when there are any, the archive paths the step produced.
@@ -69,7 +88,8 @@ Shown when the project has a casting model; otherwise it reads "No casting model
 ### Analysis N: name
 
 One block per stored analysis, numbered in storage order. With no analysis the report shows
-"Analyses - No analysis is stored in this project." Each block has three parts.
+"Analyses - No analysis is stored in this project." Each block has three parts, and a fourth when
+the model hash differs.
 
 **Warnings.** Either a green "No warnings." or a red-framed box "Warnings (n)". Every warning
 shows its machine-readable code (for example `out_of_range`), its message and, in small print,
@@ -85,6 +105,15 @@ same block analyzed at a coarse 30 mm spacing:
 A warning does not stop the analysis and the results are still stored; it tells you that a
 result lies outside the range where it can be trusted. Read every warning before you use the
 numbers of that analysis.
+
+**Model hash differs.** Under the warnings, a red-framed box "Model hash differs (1)" appears
+when the analysis names the same model file as "Model import" but its stored input model
+SHA-256 is not the SHA-256 of the model stored in the project now. It shows the code
+`model_hash_mismatch`, the text "the analysis was run on a model file with a different SHA-256
+than the model stored in this project now", and both hashes: "Analysis input model SHA-256"
+and "Stored model SHA-256". The results of such an analysis belong to another version of the
+model. The box is absent when the hashes agree, when the analysis names another model file,
+and when the project has no casting model. The "Project" table counts these analyses.
 
 **The analysis table**, row by row:
 
@@ -145,7 +174,9 @@ older project does not have reads `not recorded`.
   for an unknown reader, the line reads `not recorded`.
 - For every analysis: **Thinnest wall: given or estimated** (`thinnest_wall_source`, with
   `thinnest_wall_uncertainty_m` for an estimate; `no thinnest wall determined` when none was
-  found), **Voxel spacing source** (`grid.generation.spacing_mode`: `explicit (given)` or
+  found; `estimated, not determined`, without an uncertainty, when the analysis table reads
+  `not determined` because the grid does not resolve the whole solid),
+  **Voxel spacing source** (`grid.generation.spacing_mode`: `explicit (given)` or
   `automatic`; `not recorded` for analyses stored without the grid generation record) and
   **Voxels required across the wall** (`min_voxels_across_wall`).
 
@@ -166,7 +197,8 @@ two separate notions:
 The thinnest-wall estimate and its stated uncertainty are not literature: they are our own
 numerical method. Their literature column says so (it is not `TODO(source)`) and points to the
 `mrfoundry.mesh.resolution` module docstring, where the method and its stated uncertainty are
-documented. A thinnest wall given by the user is an input, so it has no row. Source keys are
+documented. A thinnest wall given by the user is an input, so it has no row; neither has one the
+analysis table reads as `not determined`. Source keys are
 looked up by quantity and a stable method identifier (name and version), not by the displayed
 label.
 
@@ -178,11 +210,16 @@ across the wall.
 
 ### Software and schema versions
 
-The project schema version, the version of the report generator (`mrf-report`; `unknown` when it
-cannot be read), one `Tool: ...` row for each tool version recorded in the project (sorted by
-name; for example `numpy`, `scipy`, `trimesh`, `edt` and the mrFOUNDRY packages), and the name
-and version of every analysis. The tool versions are those recorded in the project when it was
-created and analyzed.
+| Row | Meaning |
+| --- | --- |
+| Project schema version | The schema version of the `.mrcast` file. |
+| Report generator (mrf-report) | The version of the report generator; `unknown` when it cannot be read. |
+| Build commit | The git commit of the build recorded in the project (with `(modified)` when tracked files had changes, `(modified state unknown)` when that could not be read; `unknown` when the commit could not be determined); `not recorded` for a project made before it was recorded. |
+| App version (mrf-app) | The app version recorded in the project (`unknown` when it could not be determined); `not recorded` for a project made before it was recorded. |
+| Tool: ... | One row for each tool version recorded in the project, sorted by name, for example `numpy`, `scipy`, `trimesh`, `edt` and the mrFOUNDRY packages. |
+| Analysis N version | The name and version of analysis N. |
+
+The tool versions are those recorded in the project when it was created and analyzed.
 
 ### Hashes
 
@@ -238,9 +275,10 @@ HTML report; the look is plainer. Known limitations:
 
 - The PDF is rendered from a print variant of the report (`render_html(..., for_print=True)`),
   not from the HTML file: the intro note says so, the exact stored SI value of every converted
-  number is printed inline after it (for example "10.9091 mm (0.0109091 m)"), the grid
-  provenance has a normal heading instead of `<details>`, and the tables use cell padding and
-  a label column width that `QTextDocument` honors, so labels do not touch their values.
+  number is printed inline after it in full (for example the modulus of the example block,
+  "10.9091 mm (0.010909090909089954 m)"), the grid provenance has a normal heading instead of
+  `<details>`, and the tables use cell padding and a label column width that `QTextDocument`
+  honors, so labels do not touch their values.
 - `max-width`, `word-break` and the report font are ignored; the default system font is used.
   Very long hashes and file names wrap at fixed points, not at a chosen one.
 - The page background and the tooltips (`title`, `data-si`) of the HTML do not exist in a PDF;

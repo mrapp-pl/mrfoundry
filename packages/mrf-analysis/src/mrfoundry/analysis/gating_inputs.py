@@ -86,6 +86,18 @@ input is rejected, as in the gating rules. Every computed mass and the yield mus
 normal float too: one that leaves the normal float range (an overflow to infinity, or an
 underflow to a subnormal float or to zero) is rejected, never returned.
 
+Inputs
+------
+
+A scalar input (a level, the density, a riser volume, the gating mass) is a Python
+``int`` or ``float`` (``np.float64`` is a ``float``), as in the rules' input checks
+(``mrfoundry.rules.sources.check_finite``) and in :mod:`mrfoundry.analysis.calibration`:
+a bool, another NumPy scalar, a ``Fraction`` or a ``Decimal`` raises ``TypeError``;
+convert it with ``float()`` first. The riser volumes may also be a one-dimensional NumPy
+array, whose items become Python numbers. The ``up`` vector and the ingate points are
+arrays (or nested sequences) of ints or floats: a bool, string or other object component
+raises ``TypeError`` instead of being converted to a number.
+
 Everything here is a pure function of its arguments: no I/O, no clock, no randomness. All
 lengths are in meters, volumes in m3, masses in kg (rule 1).
 """
@@ -94,7 +106,6 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Sequence
-from numbers import Real
 from typing import Any, Final, Literal
 
 import numpy as np
@@ -143,6 +154,12 @@ _TRIANGLE_CHUNK: Final = 1 << 16
 """Triangles tested against one ingate point at a time. A software bound on the working
 memory of the brute-force search (a few arrays of this many points), not a physical
 quantity; it does not change the result."""
+
+_NUMERIC_KINDS: Final = "iuf"
+"""NumPy dtype kinds of the components accepted in ``up`` and the ingate points: signed
+and unsigned integers and floats (not bools, strings, complex numbers or objects)."""
+
+_NOT_NUMBERS: Final = "must hold int or float components"
 
 Point3 = tuple[float, float, float]
 
@@ -198,6 +215,10 @@ class SnappedIngate(BaseModel):
 class MassBalance(BaseModel):
     """Masses of the poured metal and the yield (:func:`mass_balance`).
 
+    The unit of its :class:`~mrfoundry.core.validity.Result`, ``"kg"``, is the unit of the
+    primary quantity, the masses; every field carries its own unit in its name suffix
+    (m3, kg/m3, kg), and ``yield_fraction`` is dimensionless.
+
     Attributes:
         density_solid_kg_per_m3: The solid density used for every mass.
         casting_volume_m3: Volume enclosed by the surface mesh of the casting.
@@ -227,7 +248,9 @@ class MassBalance(BaseModel):
 
 
 def _finite(value: object, *, name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, Real):
+    # The input check of the rules (mrfoundry.rules.sources.check_finite) and of the
+    # calibration statistics: an int or a float (np.float64 is a float), never a bool.
+    if isinstance(value, bool) or not isinstance(value, int | float):
         raise TypeError(f"{name} must be a number, got {type(value).__name__}")
     try:
         number = float(value)
@@ -292,6 +315,51 @@ def _mesh(mesh: object) -> SurfaceMesh:
     return mesh
 
 
+def _numeric_array(values: ArrayLike, *, name: str) -> NDArray[np.float64]:
+    """Return ``values`` as a float64 array; its components must be ints or floats.
+
+    A bool, a string or any other object (e.g. ``Fraction``, ``None``) is rejected before
+    the conversion to float64, which would turn ``True`` into 1 and ``"0.15"`` into 0.15.
+    A list that mixes bools with numbers converts to a numeric array, so its items are
+    checked one by one. An int beyond the int64 range makes NumPy hold the components as
+    objects; they are then converted one by one, and an int too large for a float is
+    rejected as not finite, as for the scalar inputs.
+    """
+    raw = np.asarray(values)
+    if raw.dtype.kind == "O":
+        return _numeric_objects(raw, name=name)
+    if raw.dtype.kind not in _NUMERIC_KINDS:
+        raise TypeError(f"{name} {_NOT_NUMBERS}, got an array of dtype {raw.dtype}")
+    if not isinstance(values, np.ndarray) and raw.size:
+        items = np.asarray(values, dtype=object).ravel()
+        if any(_is_bool(item) for item in items):
+            raise TypeError(f"{name} {_NOT_NUMBERS}, got a bool component")
+    return np.asarray(raw, dtype=np.float64)
+
+
+def _is_bool(item: object) -> bool:
+    # A 0-d bool array in a list is not a bool instance, but NumPy converts it to 1 or 0.
+    if isinstance(item, np.ndarray):
+        return bool(item.dtype.kind == "b")
+    return isinstance(item, bool | np.bool_)
+
+
+def _numeric_objects(raw: NDArray[np.object_], *, name: str) -> NDArray[np.float64]:
+    """Convert an object array whose components are all ints or floats to float64."""
+    numbers = []
+    for item in raw.ravel():
+        component = item.item() if isinstance(item, np.ndarray) and item.ndim == 0 else item
+        if _is_bool(component) or not isinstance(component, int | float | np.integer | np.floating):
+            raise TypeError(
+                f"{name} {_NOT_NUMBERS}, got a component of type {type(component).__name__}"
+            )
+        try:
+            numbers.append(float(component))
+        except OverflowError:
+            raise ValueError(f"{name} component {component} is not a finite number") from None
+    return np.array(numbers, dtype=np.float64).reshape(raw.shape)
+
+
 def _unit_vector(up: ArrayLike) -> NDArray[np.float64]:
     """Return ``up`` as a float64 array of shape ``(3,)``, checked to be a unit vector.
 
@@ -299,7 +367,7 @@ def _unit_vector(up: ArrayLike) -> NDArray[np.float64]:
     :data:`~mrfoundry.project.UNIT_LENGTH_TOLERANCE`, so every mold orientation a
     project accepts is accepted here. The vector is used as given, not normalized.
     """
-    vector = np.asarray(up, dtype=np.float64)
+    vector = _numeric_array(up, name="up")
     if vector.shape != (3,):
         raise ValueError(f"up must be a vector of 3 components, got shape {vector.shape}")
     if not np.all(np.isfinite(vector)):
@@ -313,7 +381,7 @@ def _unit_vector(up: ArrayLike) -> NDArray[np.float64]:
 
 
 def _points(points_m: ArrayLike) -> NDArray[np.float64]:
-    points = np.asarray(points_m, dtype=np.float64)
+    points = _numeric_array(points_m, name="ingate points")
     if points.ndim != 2 or points.shape[1] != 3:
         raise ValueError(
             f"ingate points must be an array of shape (k, 3), got shape {points.shape}"
@@ -364,7 +432,9 @@ def casting_heights(
             casting has no extent along ``up``, that extent is a subnormal float, or the
             height of the top above the gate level (``P`` before the clamp) is a nonzero
             subnormal float.
-        TypeError: ``mesh`` is not a :class:`SurfaceMesh` or a level is not a number.
+        TypeError: ``mesh`` is not a :class:`SurfaceMesh`, a component of ``up`` is not an
+            int or a float (a bool, a string or another object), or a level is not an
+            ``int`` or a ``float`` (``np.float64`` is a ``float``; a bool is rejected).
     """
     surface = _mesh(mesh)
     direction = _unit_vector(up)
@@ -433,7 +503,12 @@ def casting_heights(
 def _nearest_on_surface(
     triangles: NDArray[np.float64], point: NDArray[np.float64]
 ) -> tuple[NDArray[np.float64], float, int]:
-    """Return the nearest surface point to ``point``, its distance and its triangle index."""
+    """Return the nearest surface point to ``point``, its distance and its triangle index.
+
+    When the squared distance to every triangle overflows to infinity, no triangle is
+    nearer than another: the triangle index is then -1 and the distance is not finite,
+    which the caller must reject.
+    """
     best_point = triangles[0, 0]
     best_squared = math.inf
     best_index = -1
@@ -444,17 +519,21 @@ def _nearest_on_surface(
     closest_point_on_triangles: Callable[
         [NDArray[np.float64], NDArray[np.float64]], NDArray[np.float64]
     ] = closest_point
-    for start in range(0, len(triangles), _TRIANGLE_CHUNK):
-        chunk = triangles[start : start + _TRIANGLE_CHUNK]
-        queries = np.broadcast_to(point, (len(chunk), 3))
-        closest = np.asarray(closest_point_on_triangles(chunk, queries), dtype=np.float64)
-        squared = np.einsum("ij,ij->i", closest - point, closest - point)
-        local = int(np.argmin(squared))
-        if squared[local] < best_squared:
-            best_squared = float(squared[local])
-            best_point = closest[local]
-            best_index = start + local
-    distance = float(np.linalg.norm(best_point - point))
+    # A point far enough from the mesh overflows the squared distances to inf, and the
+    # closest-point routine then meets inf - inf (an invalid operation). The caller
+    # rejects such a point, so NumPy's warnings on the way carry no information.
+    with np.errstate(over="ignore", invalid="ignore"):
+        for start in range(0, len(triangles), _TRIANGLE_CHUNK):
+            chunk = triangles[start : start + _TRIANGLE_CHUNK]
+            queries = np.broadcast_to(point, (len(chunk), 3))
+            closest = np.asarray(closest_point_on_triangles(chunk, queries), dtype=np.float64)
+            squared = np.einsum("ij,ij->i", closest - point, closest - point)
+            local = int(np.argmin(squared))
+            if squared[local] < best_squared:
+                best_squared = float(squared[local])
+                best_point = closest[local]
+                best_index = start + local
+        distance = float(np.linalg.norm(best_point - point))
     return best_point, distance, best_index
 
 
@@ -472,8 +551,15 @@ def snap_ingates(mesh: SurfaceMesh, points_m: ArrayLike) -> Result[tuple[Snapped
         is reported, not judged.
 
     Raises:
-        ValueError: ``points_m`` does not have shape ``(k, 3)`` or holds a non-finite value.
-        TypeError: ``mesh`` is not a :class:`SurfaceMesh`.
+        ValueError: ``points_m`` does not have shape ``(k, 3)``, holds a non-finite value,
+            or holds a point so far from the mesh that its squared distance to every
+            triangle overflows to infinity: a distance above about
+            ``sqrt(sys.float_info.max)``, 1.3e154 m (a property of the float type), cannot
+            be measured. The bound assumes a mesh of ordinary size: on a mesh with
+            astronomically large coordinates the closest-point routine itself can overflow
+            or lose precision, so a nearer point may be rejected or measured inexactly.
+        TypeError: ``mesh`` is not a :class:`SurfaceMesh`, or a component of
+            ``points_m`` is not an int or a float (a bool, a string or another object).
     """
     surface = _mesh(mesh)
     points = _points(points_m)
@@ -481,6 +567,11 @@ def snap_ingates(mesh: SurfaceMesh, points_m: ArrayLike) -> Result[tuple[Snapped
     snapped = []
     for index, point in enumerate(points):
         nearest, distance, triangle = _nearest_on_surface(triangles, point)
+        if triangle < 0 or not math.isfinite(distance):
+            raise ValueError(
+                f"ingate point {index} = {point.tolist()} is too far from the surface mesh: "
+                "its squared distance to the mesh is beyond the float range"
+            )
         snapped.append(
             SnappedIngate(
                 index=index,
@@ -575,8 +666,9 @@ def mass_balance(
         gating_mass_kg: Mass of the gating system, as entered; may be 0.
 
     Returns:
-        :class:`MassBalance` in ``"kg"``. No warnings and no source keys: the density's
-        source belongs to the material record the caller took it from.
+        :class:`MassBalance` in ``"kg"``, the unit of the masses (each field carries its
+        own unit; the yield is dimensionless). No warnings and no source keys: the
+        density's source belongs to the material record the caller took it from.
 
     Raises:
         ValueError: The density or a riser volume is not a positive finite number or is
@@ -585,7 +677,9 @@ def mass_balance(
             subnormal float, the surface mesh does not enclose the casting volume, or a
             computed mass or the yield is outside the normal float range (a density so
             small or so large that a product leaves it).
-        TypeError: An input has the wrong type.
+        TypeError: An input has the wrong type: the mesh is not a :class:`SurfaceMesh`,
+            the riser volumes are not a sequence or an array, or a scalar is not an
+            ``int`` or a ``float`` (a bool is rejected).
     """
     density = _positive(density_solid_kg_per_m3, name="density_solid_kg_per_m3")
     risers = tuple(

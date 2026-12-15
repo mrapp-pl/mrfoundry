@@ -5,6 +5,8 @@ measurement.
 """
 
 import hashlib
+import math
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -74,6 +76,69 @@ def test_moving_average_with_a_known_window() -> None:
 def test_moving_average_keeps_a_straight_line() -> None:
     values = np.linspace(10.0, 20.0, 11)
     np.testing.assert_allclose(moving_average(values, 5), values)
+
+
+def test_a_huge_value_does_not_spoil_later_windows() -> None:
+    # Issue #989: with a running sum, an average is the difference of two large partial sums,
+    # so a huge value cancels the small ones in every later window without any error.
+    values = np.array([1e300, 1.0, 1.0, 1.0, 1.0])
+    smoothed = moving_average(values, 3)
+    np.testing.assert_allclose(smoothed, [1e300, (1e300 + 2.0) / 3.0, 1.0, 1.0, 1.0])
+    reversed_smoothed = moving_average(values[::-1], 3)
+    np.testing.assert_allclose(reversed_smoothed, smoothed[::-1])
+
+
+def test_each_average_depends_only_on_its_window() -> None:
+    # Issue #989: values outside a window must not change its average, not even in the last
+    # bits, wherever they are and however large they are.
+    rng = np.random.default_rng(989)
+    values = rng.uniform(1400.0, 1500.0, size=41)
+    window = 7
+    half = window // 2
+    smoothed = moving_average(values, window)
+    for point in range(values.size):
+        reach = min(point, values.size - 1 - point, half)
+        disturbed = values.copy()
+        outside = np.ones(values.size, dtype=bool)
+        outside[point - reach : point + reach + 1] = False
+        disturbed[outside] = rng.uniform(-1e300, 1e300, size=int(outside.sum()))
+        assert moving_average(disturbed, window)[point] == smoothed[point]
+
+
+@pytest.mark.parametrize(
+    ("count", "window"), [(3, 3), (4, 3), (5, 3), (5, 5), (8, 5), (51, 51), (52, 51), (200, 51)]
+)
+def test_moving_average_matches_a_direct_mean(count: int, window: int) -> None:
+    # Issue #989: every average, at the ends and inside, is the mean of its shrunken window.
+    values = np.random.default_rng(count * 100 + window).uniform(-10.0, 10.0, size=count)
+    half = window // 2
+    expected = []
+    for point in range(count):
+        reach = min(point, count - 1 - point, half)
+        expected.append(np.mean(values[point - reach : point + reach + 1]))
+    np.testing.assert_allclose(moving_average(values, window), expected, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize(("count", "window"), [(10_000, 9_999), (10_001, 5_001), (100, 99)])
+def test_a_long_window_matches_a_direct_mean(count: int, window: int) -> None:
+    # Issue #989: windows of about half the curve or longer (the case where summing every
+    # window point by point would be slowest) still give the mean of each window.
+    values = np.random.default_rng(count + window).uniform(1400.0, 1500.0, size=count)
+    half = window // 2
+    smoothed = moving_average(values, window)
+    for point in (0, 1, half - 1, half, count // 2, count - 1 - half, count - 2, count - 1):
+        reach = min(point, count - 1 - point, half)
+        expected = np.mean(values[point - reach : point + reach + 1])
+        np.testing.assert_allclose(smoothed[point], expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("shape", [(6, 2), (2, 3, 2), ()])
+def test_a_moving_average_needs_one_dimensional_values(shape: tuple[int, ...]) -> None:
+    # A curve is one-dimensional, as in CoolingCurve. Rows of a table are not flattened into
+    # one curve (the averages would run across rows), and a single number is not a curve.
+    values = np.arange(float(np.prod(shape, dtype=int))).reshape(shape)
+    with pytest.raises(ValueError, match=r"^values must be one-dimensional$"):
+        moving_average(values, 3)
 
 
 @pytest.mark.parametrize("window", [1, 2, 4, 0, -3, 9])
@@ -569,3 +634,214 @@ def test_a_point_in_a_decimal_comma_file_is_not_read_as_a_decimal_point() -> Non
         parse_k("t;T\n0;1.250\n1;1.249\n", decimal_mark=",", temperature_unit="degC")
     with pytest.raises(CsvFormatError, match=r"decimal_mark must be"):
         parse_k("t;T\n0;1250\n1;1249\n", decimal_mark="")
+
+
+def test_a_non_finite_cooling_rate_is_an_error() -> None:
+    # Issue #715: a subnormal time step is strictly increasing, so the curve is valid, but
+    # numpy.gradient overflows on it. The rate must not come back as -inf and NaN.
+    curve = CoolingCurve(np.array([0.0, 5e-324, 1.0]), np.array([1500.0, 1400.0, 1300.0]))
+    with pytest.raises(ValueError, match=r"cooling rate at point 0 \(0\.0 s\) is not finite"):
+        curve.cooling_rate()
+
+
+def test_a_non_finite_moving_average_is_an_error() -> None:
+    # Issue #977: the sum of a window of values near the largest float overflows. A direct
+    # call must not return inf and NaN, and no RuntimeWarning may leak. The message blames the
+    # sum of the window, which is where the overflow happens (a running sum before #989).
+    message = (
+        r"^the moving average at point 1 is not finite: the sum of the values in its window "
+        r"overflows floating point$"
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match=message):
+            moving_average(np.array([1.7e308] * 4), 3)
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+def test_a_non_finite_value_in_a_moving_average_is_an_error(value: float) -> None:
+    # Issue #977: a non-finite value spoils every average whose window holds it, so the error
+    # names the value itself, not the first average it spoils.
+    values = np.array([1.0, 2.0, 3.0, value, 5.0, 6.0, 7.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match=r"^values\[3\] is not a finite number$"):
+            moving_average(values, 3)
+
+
+def test_a_smoothed_cooling_rate_that_overflows_keeps_its_own_error() -> None:
+    # Issue #977: the check in moving_average does not replace the cooling-rate error.
+    curve = CoolingCurve(np.arange(4.0), np.array([1.7e308] * 4))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match=r"^the cooling rate at point 0 \(0\.0 s\) is not"):
+            curve.cooling_rate(smoothing_window=3)
+
+
+def test_milliseconds_that_collapse_in_seconds_are_a_csv_format_error(tmp_path: Path) -> None:
+    # Issue #715: two distinct times in ms underflow to the same time in s. The error names
+    # the line (and the file), like any other time that is not strictly increasing.
+    text = "t;T\n1e-322;1500\n2e-322;1499\n"
+    with pytest.raises(CsvFormatError, match=r"^line 3: time 2e-322 ms is .* in s"):
+        parse_k(text, time_unit="ms")
+    path = tmp_path / "tiny_ms.csv"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(CsvFormatError, match=r"^.*tiny_ms\.csv: line 3: time 2e-322 ms"):
+        read_cooling_curve_csv(
+            path,
+            separator=";",
+            decimal_mark=".",
+            temperature_unit="K",
+            time_column=0,
+            temperature_column=1,
+            time_unit="ms",
+        )
+
+
+@pytest.mark.parametrize("window", [np.int64(3), np.int32(5), np.uint8(3)])
+def test_numpy_integer_windows_are_accepted(window: np.integer) -> None:
+    # Issue #715: a window taken from a numpy array is an integer number of points.
+    values = np.array([1.0, 4.0, 2.0, 8.0, 5.0, 7.0, 3.0])
+    np.testing.assert_allclose(moving_average(values, window), moving_average(values, int(window)))
+    curve = quadratic_curve(np.linspace(0.0, 10.0, 11))
+    rate = curve.cooling_rate(smoothing_window=window)
+    assert rate.smoothing_window == int(window)
+    assert type(rate.smoothing_window) is int
+    np.testing.assert_allclose(
+        rate.rate_k_per_s, curve.cooling_rate(smoothing_window=int(window)).rate_k_per_s
+    )
+
+
+@pytest.mark.parametrize("window", [True, np.True_, 3.0, np.float64(3.0), "3"])
+def test_windows_that_are_not_integers_are_rejected(window: object) -> None:
+    with pytest.raises(ValueError, match="must be an integer number of points"):
+        moving_average(np.arange(7.0), window)  # type: ignore[arg-type]
+    curve = quadratic_curve(np.arange(7.0))
+    with pytest.raises(ValueError, match="must be an integer number of points"):
+        curve.cooling_rate(smoothing_window=window)  # type: ignore[arg-type]
+
+
+def test_thermocouple_and_sampling_fields_default_to_none() -> None:
+    # Issue #721: metadata built without the new fields keeps working unchanged.
+    metadata = CurveMetadata(sample_id="synthetic-1", thermocouple_type="fictitious")
+    assert metadata.thermocouple_count is None
+    assert metadata.thermocouple_radial_positions_m is None
+    assert metadata.sampling_interval_s is None
+
+
+def test_thermocouple_and_sampling_fields_are_stored_in_si() -> None:
+    metadata = CurveMetadata(
+        thermocouple_count=2,
+        thermocouple_radial_positions_m=[0.0, np.float64(0.012)],  # type: ignore[arg-type]
+        sampling_interval_s=np.float64(0.25),
+    )
+    assert metadata.thermocouple_count == 2
+    assert metadata.thermocouple_radial_positions_m == (0.0, 0.012)
+    assert all(type(r) is float for r in metadata.thermocouple_radial_positions_m)
+    assert metadata.sampling_interval_s == 0.25
+    assert type(metadata.sampling_interval_s) is float
+    hash(metadata)
+
+
+@pytest.mark.parametrize("positions", [[0.0, 0.012], (0.0, 0.012), np.array([0.0, 0.012])])
+def test_radial_positions_are_accepted_from_ordered_sequences(positions: object) -> None:
+    metadata = CurveMetadata(
+        thermocouple_count=2,
+        thermocouple_radial_positions_m=positions,  # type: ignore[arg-type]
+    )
+    assert metadata.thermocouple_radial_positions_m == (0.0, 0.012)
+
+
+def test_a_negative_zero_radial_position_is_stored_as_zero() -> None:
+    metadata = CurveMetadata(thermocouple_count=1, thermocouple_radial_positions_m=(-0.0,))
+    assert metadata.thermocouple_radial_positions_m is not None
+    assert math.copysign(1.0, metadata.thermocouple_radial_positions_m[0]) == 1.0
+
+
+@pytest.mark.parametrize("count", [np.int64(1), np.uint8(3)])
+def test_numpy_integer_thermocouple_counts_are_accepted(count: np.integer) -> None:
+    metadata = CurveMetadata(thermocouple_count=count)  # type: ignore[arg-type]
+    assert metadata.thermocouple_count == int(count)
+    assert type(metadata.thermocouple_count) is int
+
+
+@pytest.mark.parametrize("count", [0, -1, True, np.True_, 2.0, "2"])
+def test_invalid_thermocouple_counts_are_rejected(count: object) -> None:
+    with pytest.raises(ValueError, match="thermocouple_count"):
+        CurveMetadata(thermocouple_count=count)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("count", "positions", "message"),
+    [
+        (None, (0.0,), "requires thermocouple_count"),
+        (2, (0.0,), "has 1 value but thermocouple_count is 2"),
+        (1, (0.0, 0.01), "has 2 values but thermocouple_count is 1"),
+        (1, (), "has 0 values but thermocouple_count is 1"),
+        (1, (-0.001,), r"thermocouple_radial_positions_m\[0\] must be finite and >= 0"),
+        (2, (0.0, float("nan")), r"thermocouple_radial_positions_m\[1\] must be finite"),
+        (1, (float("inf"),), r"thermocouple_radial_positions_m\[0\] must be finite"),
+        (1, (True,), r"thermocouple_radial_positions_m\[0\] must be a real number"),
+        (1, ("0.01",), r"thermocouple_radial_positions_m\[0\] must be a real number"),
+        (1, (10**400,), r"thermocouple_radial_positions_m\[0\] must be finite"),
+        (1, "0", "must be a sequence of numbers"),
+        (1, b"0", "must be a sequence of numbers"),
+        (1, 0.01, "must be a sequence of numbers"),
+        # The order of the positions matters, so unordered and one-shot containers are refused.
+        (2, {0.01, 0.0}, "must be a sequence of numbers"),
+        (1, {0.01: "x"}, "must be a sequence of numbers"),
+        (1, iter((0.01,)), "must be a sequence of numbers"),
+        (1, np.array(0.01), "must be a sequence of numbers"),
+        (1, np.array([[0.01]]), "must be a sequence of numbers"),
+    ],
+)
+def test_invalid_radial_positions_are_rejected(
+    count: int | None, positions: object, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        CurveMetadata(
+            thermocouple_count=count,
+            thermocouple_radial_positions_m=positions,  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.parametrize(
+    "interval",
+    [
+        0.0,
+        -0.1,
+        float("nan"),
+        float("inf"),
+        pytest.param(10**400, id="int-too-large-for-float"),
+        True,
+        np.True_,
+        "0.1",
+        (0.1,),
+    ],
+)
+def test_invalid_sampling_intervals_are_rejected(interval: object) -> None:
+    with pytest.raises(ValueError, match="sampling_interval_s"):
+        CurveMetadata(sampling_interval_s=interval)  # type: ignore[arg-type]
+
+
+def test_thermocouple_and_sampling_fields_survive_a_file_read(tmp_path: Path) -> None:
+    path = tmp_path / "synthetic_curve.csv"
+    path.write_text(SEMICOLON_DEGC, encoding="utf-8")
+    metadata = CurveMetadata(
+        thermocouple_count=2,
+        thermocouple_radial_positions_m=(0.0, 0.01),
+        sampling_interval_s=0.5,
+    )
+    curve = read_cooling_curve_csv(
+        path,
+        separator=";",
+        decimal_mark=",",
+        temperature_unit="degC",
+        time_column=0,
+        temperature_column=1,
+        metadata=metadata,
+    )
+    assert curve.metadata.thermocouple_count == 2
+    assert curve.metadata.thermocouple_radial_positions_m == (0.0, 0.01)
+    assert curve.metadata.sampling_interval_s == 0.5
+    assert curve.metadata.source_file == "synthetic_curve.csv"

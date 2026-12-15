@@ -7,8 +7,11 @@ name: Release
 # attestation.
 #
 # This workflow never creates a tag and never publishes a GitHub release. A pull request that
-# changes this file or build-windows.yml runs the "package" job as a dry run: it uploads the
-# files as a run artifact and skips the attestation (attestations are permanent public records).
+# changes this file, the setup-uv-qt action, build-windows.yml, tools/sbom_native.py, a notices
+# module that it imports, uv.lock, a pyproject.toml, installer/mrfoundry.spec,
+# tools/check_bundle_tool_versions.py or tools/native_binaries_inventory.py runs the "package"
+# job as a dry run: it uploads the files as a run artifact and skips the attestation
+# (attestations are permanent public records).
 
 on:
   push:
@@ -19,6 +22,24 @@ on:
       - '.github/actions/setup-uv-qt/**'
       - '.github/workflows/build-windows.yml'
       - 'tools/sbom_native.py'
+      # Imported by tools/sbom_native.py (tools/tests/test_workflow_tool_paths.py checks this).
+      - 'tools/notices_ocp.py'
+      - 'tools/notices_qt.py'
+      - 'tools/notices_vtk.py'
+      # Inputs of the package job's own checks, which build-windows.yml does not run on pull
+      # requests: the SBOM input is `uv export --locked --no-dev --all-packages` (uv.lock and the
+      # workspace pyproject.toml files) and fails on an unexpected environment marker, and every
+      # distribution in the bundle must be in both SBOMs. The bundle's *.dist-info folders are
+      # decided by the spec, uv.lock and TRACKED_DISTRIBUTIONS in check_bundle_tool_versions.py
+      # (the spec copies their metadata); the native owners by native_binaries_inventory.py.
+      # Without these, a dependency bump that breaks those checks fails only at the v* tag.
+      # Cost: such a pull request also runs the Windows build inside this dry run.
+      - 'uv.lock'
+      - 'pyproject.toml'
+      - 'packages/*/pyproject.toml'
+      - 'installer/mrfoundry.spec'
+      - 'tools/check_bundle_tool_versions.py'
+      - 'tools/native_binaries_inventory.py'
 
 permissions: {}
 
@@ -93,7 +114,7 @@ jobs:
       WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
 
   package:
-    name: SBOM, SHA256SUMS${{ startsWith(github.ref, 'refs/tags/v') && '' || ' (dry run)' }}
+    name: SBOM, SHA256SUMS${{ !startsWith(github.ref, 'refs/tags/v') && ' (dry run)' || '' }}
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -113,11 +134,13 @@ jobs:
           path: ${{ runner.temp }}/in
 
       - name: Collect the installer and zip the onedir bundle
+        env:
+          # The artifact names come from the build workflow (outputs onedir-artifact, setup-artifact).
+          # Passed through env, not expanded into the script (zizmor template-injection).
+          ONEDIR: ${{ needs.build.outputs.onedir-artifact }}
+          SETUP: ${{ needs.build.outputs.setup-artifact }}
         run: |
           mkdir -p "$OUT"
-          # The artifact names come from the build workflow (outputs onedir-artifact, setup-artifact).
-          ONEDIR='${{ needs.build.outputs.onedir-artifact }}'
-          SETUP='${{ needs.build.outputs.setup-artifact }}'
           cp "$RUNNER_TEMP"/in/"$SETUP"/*-setup.exe "$OUT"/
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             VERSION="$GITHUB_REF_NAME"
@@ -256,7 +279,7 @@ jobs:
           done
           if [ "$libs" -lt 10 ] || [ "$dlls" -lt 100 ]; then echo "::error::native SBOM supplement looks empty"; exit 1; fi
 
-      - name: Upload the release files${{ startsWith(github.ref, 'refs/tags/v') && '' || ' (dry run)' }}
+      - name: Upload the release files${{ !startsWith(github.ref, 'refs/tags/v') && ' (dry run)' || '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-files

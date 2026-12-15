@@ -1,6 +1,6 @@
 # The `.mrcast` project file format
 
-Reference for the `.mrcast` project file as implemented in `packages/mrf-project` (import name `mrfoundry.project`), **schema version 3** (`CURRENT_SCHEMA_VERSION` in `models.py`). Every statement below is taken from that package: `models.py`, `archive.py`, `migrations.py`, `paths.py`, `errors.py` and the tests in `packages/mrf-project/tests`. Where the code does not say, this document says so. If code and document disagree, the code wins; `test_mrcast_format_doc.py` fails when a model name, a field name or the current schema version is missing here. Terms are in [GLOSSARY.md](GLOSSARY.md). Machine-readable JSON Schemas for `project.json` and `provenance.json` are in [schemas/](schemas/), generated from the models by `tools/export_project_schema.py`.
+Reference for the `.mrcast` project file as implemented in `packages/mrf-project` (import name `mrfoundry.project`), **schema version 3** (`CURRENT_SCHEMA_VERSION` in `models.py`). Every statement below is taken from that package: `models.py`, `archive.py`, `migrations.py`, `paths.py`, `errors.py` and the tests in `packages/mrf-project/tests`. Where the code does not say, this document says so. If code and document disagree, the code wins; `test_mrcast_format_doc.py` fails when a model name, a field name or the current schema version is missing here, when the page cites code by line number, or when a cited module does not define a cited symbol. Terms are in [GLOSSARY.md](GLOSSARY.md). Machine-readable JSON Schemas for `project.json` and `provenance.json` are in [schemas/](schemas/), generated from the models by `tools/export_project_schema.py`.
 
 ## 1. Container
 
@@ -29,21 +29,21 @@ The `cad/` folder (`CAD_DIR` in `paths.py`):
 
 **`input/`**: `mrf-workflow` writes one member, the imported casting model, stored unchanged (the original bytes of the file, not converted).
 
-- Member name: `input/` plus the source file name, in which every run of characters outside `A-Za-z0-9._-` is replaced by `_` in stem and suffix, and leading/trailing `.` and `_` are stripped from the stem; an empty stem becomes `casting_model`; then the stem (and, only if the suffix alone is too long, the suffix) is cut so that the name with a possible reserved-device underscore fits `MAX_PATH_COMPONENT_BYTES` (`mrf-workflow`, `model_import.py`: `_UNSAFE_FILE_NAME_CHARS` line 54, `_safe_file_name` line 293, use at line 208). It is the same path as `casting_model.path` and as `outputs` of the `import` provenance step (`model_import.py:208-221`).
-- Source formats: `build_reader_registry` (used by the desktop app and `mrf`, `cli.py:68`) registers two readers: STL (`.stl`, `StlReader`, `mrf-geometry` `model_readers.py:171`) and STEP (`.step`, `.stp`, `StepReader`, `mrf-cad` `step_reader.py:68`), see `mrf-app` `model_readers.py:46-47`. The suffix of the stored name selects the reader on re-import (`model_import.py:214-217`, comment at line 235). The reader registry itself accepts other formats if a reader is registered (`model_readers.py:106-130`); `mrf-project` does not check the format.
+- Member name: `input/` plus the source file name, in which every run of characters outside `A-Za-z0-9._-` is replaced by `_` in stem and suffix, and leading/trailing `.` and `_` are stripped from the stem; an empty stem becomes `casting_model`; then the stem (and, only if the suffix alone is too long, the suffix) is cut so that the name with a possible reserved-device underscore fits `MAX_PATH_COMPONENT_BYTES` (`mrfoundry.workflow.model_import`: `_UNSAFE_FILE_NAME_CHARS`, `_safe_file_name`, used by `create_project_from_import`). It is the same path as `casting_model.path` and as `outputs` of the `import` provenance step (`mrfoundry.workflow.model_import`: `create_project_from_import`).
+- Source formats: `build_reader_registry` (`mrfoundry.app.model_readers`: `build_reader_registry`; used by the desktop app and by `mrf`, `mrfoundry.app.cli`: `build_registry`) registers two readers: STL (`.stl`; `mrfoundry.geometry.model_readers`: `StlReader`) and STEP (`.step`, `.stp`; `mrfoundry.cad.step_reader`: `StepReader`). The suffix of the stored name selects the reader on re-import (`mrfoundry.workflow.model_import`: `import_casting_model_from_project`; a comment in `_safe_file_name` says so too). The reader registry itself accepts other formats if a reader is registered (`mrfoundry.geometry.model_readers`: `ReaderRegistry.register`); `mrf-project` does not check the format.
 
-**`results/`**: one file per stored analysis that was run with `store_field` (`distance_analysis.py:333-336`); an analysis without it has `results_file` null.
+**`results/`**: one file per stored analysis that was run with `store_field` (`mrfoundry.workflow.distance_analysis`: `run_distance_analysis`); an analysis without it has `results_file` null.
 
-- Member name: `results/distance_field_NNN.npz`, `NNN` a three-digit counter starting at 001, the first name not yet in the archive (`next_results_file`, `distance_analysis.py:442-447`).
-- Format: a NumPy `.npz` (a ZIP of `.npy` arrays, deflate-compressed, every entry dated 1980-01-01 and mode `0o644`, so the same input gives the same bytes; `_distance_field_npz`, `distance_analysis.py:450-466`). It is read with `numpy.load(..., allow_pickle=False)` (`read_distance_field`, `distance_analysis.py:391-400`). The arrays (`DISTANCE_FIELD_ARRAYS`, line 124; written at lines 453-458):
+- Member name: `results/distance_field_NNN.npz`, `NNN` a three-digit counter starting at 001, the first name not yet in the archive (`mrfoundry.workflow.distance_analysis`: `next_results_file`).
+- Format: a NumPy `.npz` (a ZIP of `.npy` arrays, deflate-compressed, every entry dated 1980-01-01 and mode `0o644`, so the same input gives the same bytes; `mrfoundry.workflow.distance_analysis`: `_distance_field_npz`). It is read with `numpy.load(..., allow_pickle=False)` (`mrfoundry.workflow.distance_analysis`: `read_distance_field`). The arrays (`mrfoundry.workflow.distance_analysis`: `DISTANCE_FIELD_ARRAYS`, written by `_distance_field_npz`):
 
 | Array | dtype | Unit | Shape | Content |
 |---|---|---|---|---|
-| `distance_m` | float32 | m | `(nx, ny, nz)`, the shape of the voxel grid, equal to `grid["shape"]` of the `AnalysisRecord` | Distance from each voxel inside the solid to the nearest voxel outside, 0 outside (`edt_field.py`, `DistanceField.values_m`). |
-| `origin_m` | float64 | m | `(3,)` | Minimum corner of voxel `(0, 0, 0)`, in the model coordinates in meters (`voxel_grid.py:50-56`). |
+| `distance_m` | float32 | m | `(nx, ny, nz)`, the shape of the voxel grid, equal to `grid["shape"]` of the `AnalysisRecord` | Distance from each voxel inside the solid to the nearest voxel outside, 0 outside (`mrfoundry.analysis.edt_field`: `DistanceField.values_m`). |
+| `origin_m` | float64 | m | `(3,)` | Minimum corner of voxel `(0, 0, 0)`, in the model coordinates in meters (`mrfoundry.mesh.voxel_grid`: `VoxelGrid.origin_m`). |
 | `spacing_m` | float64 | m | `(3,)` | Voxel edge lengths along x, y and z. |
 
-- The material mask is not stored. `load_distance_field` (`distance_analysis.py:403-434`) rebuilds it as `distance_m > 0`, and refuses a file whose arrays are missing or whose `distance_m` is not 3-dimensional or does not match the recorded `grid["shape"]`.
+- The material mask is not stored. `load_distance_field` (`mrfoundry.workflow.distance_analysis`: `load_distance_field`) rebuilds it as `distance_m > 0`, and refuses a file whose arrays are missing or whose `distance_m` is not 3-dimensional or does not match the recorded `grid["shape"]`.
 - Which arrays other versions of an analysis may add is not defined; a loader reads only the three names above.
 
 Properties of `save_project` (`archive.py`):
@@ -58,6 +58,7 @@ Properties of `save_project` (`archive.py`):
 - All quantities are SI (`models.py` docstring). Unit-bearing field names carry the suffix `_m` (meters) or `_s` (seconds).
 - Models forbid unknown fields (`extra="forbid"`) and are frozen. A file with an extra field fails validation on load and is reported as damaged (section 6).
 - All models also reject `NaN` and infinity, so they round-trip through JSON. On load, the `NaN`, `Infinity` and `-Infinity` literals and numbers too large for a float (such as `1e999`) make the document invalid JSON (section 6).
+- Every float field must be given as an int or a float: a JSON boolean or a numeric string makes the model invalid instead of being read as a number (lax pydantic would read `true` as `1.0`). This holds for the scalar fields, the components of `MoldOrientation.up` and `AnalysisRecord.spacing_m`, and the values of `AnalysisRecord.timings_s`.
 - Timestamps are timezone-aware datetimes (`AwareDatetime`). They are always supplied by the caller; the package never reads the clock.
 - JSON stores a UTC offset as `+HH:MM`, so `Project.created_at`, `Project.modified_at` and `ProvenanceStep.timestamp` reject an offset that is not a whole number of minutes (for example `+00:19:32`, a historical local mean time). Such an offset would lose its seconds on save and move the stored instant. `AnalysisRecord.created_at` must be in UTC.
 - `AnalysisRecord.grid` (at any depth) and `ProvenanceStep.parameters` reject an integer with more digits than Python reads back from JSON with Python's default limit (`sys.int_info.default_max_str_digits`, 4300), whatever limit the writing process has set. Loading refuses such a number (section 6), so a file holding it could not be opened.
@@ -207,6 +208,21 @@ When both `valid_min` and `valid_max` are set, `valid_min` must not be greater t
 | `steps` | list of `ProvenanceStep` | `[]` | Workflow steps, in the order they ran. |
 
 When a program merges the project it holds in memory into the file on disk, `tool_versions` keeps the tools of both, and for a tool that both record the version held in memory wins.
+
+Besides distribution names, `tool_versions` may hold two keys for the build identity of the program that wrote the project (`mrfoundry.project.build_identity`: `BUILD_COMMIT_KEY`, `APP_VERSION_KEY`, `build_versions`). Both keys contain a space, so they cannot collide with a distribution name (the module docstring says so).
+
+| Key | Value |
+|---|---|
+| `build commit` | The full hex object name of the git commit the program was built from (40 or 64 lowercase hex digits). It is followed by ` (modified)` when tracked files differed from that commit, and by ` (modified state unknown)` when that could not be read. It is `unknown` when the commit could not be determined (`mrfoundry.project.build_identity`: `BuildIdentity.label`, `UNKNOWN`). |
+| `app version` | The installed version of the `mrf-app` distribution, or `unknown` when it is not installed (`mrfoundry.project.build_identity`: `app_version`, `APP_DISTRIBUTION`). |
+
+The commit comes from one source, chosen in this order (`mrfoundry.project.build_identity`: `build_identity`):
+
+1. The build stamp `build_stamp.json` that `installer/mrfoundry.spec` writes at build time and puts into the bundle next to `mrfoundry.project.build_identity`, where the running code looks for it (`mrfoundry.project.build_identity`: `BUILD_STAMP_FILE_NAME`, `BUILD_STAMP_PATH`, `write_build_stamp`, `read_build_stamp`). When the stamp exists it is the only source; a stamp that cannot be read, is not a JSON object, or holds no valid commit (an unknown commit is stamped as `null`) gives `unknown`, and a stamp whose `modified` is not a boolean gives ` (modified state unknown)`.
+2. Git, in a dev checkout without a stamp: `git rev-parse HEAD` for the commit, and `git status --porcelain --untracked-files=no` for the modified flag, so untracked files do not count (`mrfoundry.project.build_identity`: `read_git_identity`). A frozen bundle without a stamp never reads git.
+3. Otherwise the commit is `unknown`. It is never guessed.
+
+Both keys are written whenever the tool versions are recorded: when a project is created from an import (`mrfoundry.workflow.model_import`: `create_project_from_import`, `tool_versions`) and when an analysis step is recorded, where the values of the running program replace the ones already in the file (`mrfoundry.workflow.distance_analysis`: `_with_step`). A project whose tool versions were last recorded (by an import or an analysis step) by code from before the keys existed has neither key: saving, merging or exporting keeps `tool_versions` as it is and does not add them. A project saved without provenance has an empty `tool_versions` and so has neither key either (`mrfoundry.project.archive`: `save_project`). The report then shows `not recorded` (see [report.md](report.md)). The code does not check the keys or their values on load: to `mrf-project` they are ordinary entries of `tool_versions`. A merge does not treat them apart from the other entries either, so the merge sentence above applies: the values held in memory win when both sides record the keys, and the keys on disk are kept when only the disk side records them (`mrfoundry.workflow.project_merge`: `merge_stored_analyses`).
 
 ### 4.1 `ProvenanceStep`
 

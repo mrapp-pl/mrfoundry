@@ -22,6 +22,7 @@ from mrfoundry.core.profile import (
     canonical_file_hash,
     load_profile,
     profile_content_hash,
+    unexpected_profile_path_message,
 )
 from mrfoundry.core.profile_check import check_profile, main, release_profile
 
@@ -31,6 +32,10 @@ PROFILE_A = FIXTURES / "fictitious_foundry_a"
 PROFILE_B = FIXTURES / "fictitious_foundry_b"
 PUBLIC_MATERIALS = REPO_ROOT / "data" / "materials"
 PUBLIC_BIB = REPO_ROOT / "docs" / "theory" / "refs.bib"
+IN_SECTION_NOT_LOADED = (
+    "is in a profile section but is not loaded "
+    "(a data file there is named <name>.toml, with the suffix in lowercase)"
+)
 
 FIXTURE_BIB = "@book{Fixture2000,\n  title = {Fixture},\n}\n"
 
@@ -198,6 +203,20 @@ EQUIPMENT = Path("process") / "equipment.toml"
 def test_broken_profiles_fail(tmp_path: Path, file: Path, old: str, new: str, message: str) -> None:
     profile = copy_profile(PROFILE_A, tmp_path / "a")
     edit(profile / file, old, new)
+    errors = check(profile)
+    assert any(message in error for error in errors), errors
+
+
+def test_a_calibrated_parameter_with_high_confidence_fails(tmp_path: Path) -> None:
+    # The ceiling of foundry_calibration is medium until a criterion on sample count and
+    # spread is set (issue #1056).
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    edit(
+        profile / LOSS,
+        'confidence = "medium"\norigin = "foundry_calibration"',
+        'confidence = "high"\norigin = "foundry_calibration"',
+    )
+    message = "confidence 'high' is above the ceiling 'medium' for origin 'foundry_calibration'"
     errors = check(profile)
     assert any(message in error for error in errors), errors
 
@@ -402,6 +421,119 @@ def test_unloadable_parts_are_all_reported(tmp_path: Path) -> None:
         "kind",
     ):
         assert any(message in error for error in errors), (message, errors)
+
+
+def test_a_directory_without_profile_toml_is_one_error_and_is_not_walked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A wrong --path (a home directory, a repository) is not walked file by file (#710)."""
+    (tmp_path / "process").mkdir()
+    (tmp_path / "process" / "broken.toml").write_text("not toml [", encoding="utf-8")
+    (tmp_path / "stray.toml").write_text("x = 1\n", encoding="utf-8")
+
+    def must_not_walk(directory: Path) -> tuple[Any, ...]:
+        raise AssertionError(f"walked {directory}")
+
+    monkeypatch.setattr(profile_check, "unexpected_profile_paths", must_not_walk)
+    monkeypatch.setattr(profile_check, "profile_data_files", must_not_walk)
+    errors = check(tmp_path)
+    assert len(errors) == 1, errors
+    assert errors[0].startswith(f"{tmp_path / 'profile.toml'}: cannot read file: ")
+
+
+def test_a_section_file_named_only_toml_is_reported(tmp_path: Path) -> None:
+    """``Path(".toml").suffix`` is empty; the file is neither loaded nor hashed (#710)."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    before = profile_content_hash(profile)
+    bare = profile / "process" / ".toml"
+    shutil.copy(profile / LOSS, bare)
+    edit(bare, "0.122", "0.199")
+    assert check(profile) == [f"{bare}: {IN_SECTION_NOT_LOADED}"]
+    assert profile_content_hash(profile) == before
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes (os.mkfifo)")
+@pytest.mark.parametrize(
+    ("relative", "message"),
+    [
+        ("process/extra.toml", "not a regular file"),
+        ("materials/extra.toml", "not a regular file"),
+        ("stray.toml", "looks like profile data but is not in a profile section"),
+    ],
+)
+def test_a_named_pipe_toml_file_is_one_error_and_is_not_opened(
+    tmp_path: Path, relative: str, message: str
+) -> None:
+    """Opening a named pipe would wait for a writer forever, so it is not opened (#710)."""
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    pipe = profile / relative
+    if sys.platform != "win32":  # skipped there; tells mypy os.mkfifo exists
+        os.mkfifo(pipe)
+    reports: list[profile_check.CheckReport] = []
+    worker = threading.Thread(
+        target=lambda: reports.append(
+            check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+        ),
+        daemon=True,
+    )
+    worker.start()
+    worker.join(timeout=60)
+    assert not worker.is_alive(), "check_profile hangs on a named pipe"
+    assert [error for error in reports[0].errors if str(pipe) in error] == [f"{pipe}: {message}"], (
+        reports[0].errors
+    )
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes (os.mkfifo)")
+def test_a_named_pipe_dataset_is_one_error_not_a_missing_file(tmp_path: Path) -> None:
+    """The pipe exists; its parameter does not call it missing as well (#710)."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    pipe = profile / POURS
+    pipe.unlink()
+    if sys.platform != "win32":  # skipped there; tells mypy os.mkfifo exists
+        os.mkfifo(pipe)
+    reports: list[profile_check.CheckReport] = []
+    worker = threading.Thread(
+        target=lambda: reports.append(
+            check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+        ),
+        daemon=True,
+    )
+    worker.start()
+    worker.join(timeout=60)
+    assert not worker.is_alive(), "check_profile hangs on a named pipe dataset"
+    errors = reports[0].errors
+    assert [error for error in errors if POURS.name in error] == [f"{pipe}: not a regular file"], (
+        errors
+    )
+
+
+def test_the_record_index_is_built_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every record reference looks up one index, so the check grows linearly (#710)."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    first_pour = (profile / POURS).read_text(encoding="utf-8").split("[[records]]")[1]
+    pour_count = 3000
+    (profile / "measurements" / "many_pours_fictitious.toml").write_text(
+        "".join(
+            "[[records]]" + first_pour.replace('"a_pour_001"', f'"a_extra_pour_{index:04d}"')
+            for index in range(pour_count)
+        ),
+        encoding="utf-8",
+    )
+    builds: list[int] = []
+    build = profile_check._records_by_id
+
+    def counting_build(files: Any) -> dict[str, object]:
+        records = build(files)
+        builds.append(len(records))
+        return records
+
+    monkeypatch.setattr(profile_check, "_records_by_id", counting_build)
+    report = check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    assert report.ok, report.errors[:5]
+    assert report.entry_count > pour_count
+    assert len(builds) == 1
+    assert builds[0] > pour_count
 
 
 def test_missing_directory_and_bib(tmp_path: Path) -> None:
@@ -1508,3 +1640,75 @@ def test_a_coefficient_s_needs_a_method_with_a_mass_basis(tmp_path: Path) -> Non
         f"{path}: {S_WHERE}: mass_basis is 'gross_poured', but its pour_time_definition "
         "'a_manual' states no mass_basis",
     ]
+
+
+# ---------------------------------------------------------------------------
+# The mass basis of mass ranges and mass input domains (issue #719)
+# ---------------------------------------------------------------------------
+
+RISER = Path("process") / "riser_practice.toml"
+MU_WHERE = "a_loss_coefficient_steel_green_sand_filtered"
+
+
+def test_mass_ranges_and_mass_domains_state_their_mass_basis(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    for entry in ("a_riser_margin_light", "a_riser_margin_heavy"):
+        edit(
+            profile / RISER,
+            f'entry_id = "{entry}"\n',
+            f'entry_id = "{entry}"\nmass_basis = "casting"\n',
+        )
+    loss = profile / LOSS
+    edit(loss, "sample_count = 2\n", 'sample_count = 2\nmass_basis = "gross_poured"\n')
+    assert check(profile) == []
+    # The mass of mu is the gross poured mass (ADR 0017 section 6).
+    edit(loss, 'mass_basis = "gross_poured"', 'mass_basis = "casting"')
+    errors = check(profile)
+    assert len(errors) == 1
+    assert str(loss) in errors[0]
+    assert "the mass of the loss coefficient mu (loss_coefficient) is the gross poured" in errors[0]
+
+
+def test_mu_keeps_the_gross_poured_mass_whatever_its_pour_time_method(tmp_path: Path) -> None:
+    # Only s takes the mass basis of its sqrt_mass method; mu, timed with the same method,
+    # stays on the gross poured mass.
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    edit(profile / LOSS, "sample_count = 2\n", 'sample_count = 2\nmass_basis = "gross_poured"\n')
+    path = profile / POUR_TIME
+    edit(
+        path,
+        'mass_basis = "gross_poured"\ndescription = "FICTITIOUS pour time method',
+        'mass_basis = "casting"\ndescription = "FICTITIOUS pour time method',
+    )
+    assert check(profile) == [
+        f"{path}: {S_WHERE}: mass_basis is 'gross_poured', but its pour_time_definition "
+        "'a_sqrt_mass_stopper_to_riser' has mass_basis 'casting'"
+    ]
+
+
+@pytest.mark.parametrize(("basis", "fails"), [("gross_poured", True), ("casting", False)])
+def test_a_chart_table_states_the_mass_basis_of_its_methods(
+    tmp_path: Path, basis: str, fails: bool
+) -> None:
+    # A chart table with a mass range may state mass_basis; it is that of the pour time methods
+    # that name it, or every query that states a basis would fail.
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    path = profile / POUR_TIME
+    edit(
+        path,
+        'applies_to = { alloy_family = "cast_steel" }\ndescription = "FICTITIOUS mass-time chart',
+        'applies_to = { alloy_family = "cast_steel", mass_range_kg = { min = 0.0, max = inf } }\n'
+        f'mass_basis = "{basis}"\ndescription = "FICTITIOUS mass-time chart',
+    )
+    expected = (
+        f"{path}: a_chart_stopper_to_riser: chart table 'mass_time_chart' "
+        "(a_mass_time_chart_steel) states mass_basis 'gross_poured', but this method has "
+        "mass_basis 'casting'; a chart table states the mass_basis of its methods"
+    )
+    assert check(profile) == ([expected] if fails else [])
+
+
+def test_unexpected_profile_path_message_is_exported() -> None:
+    """The shared message helper is public API of the checker (issue #982)."""
+    exported = {name: getattr(profile_check, name) for name in profile_check.__all__}
+    assert exported.get("unexpected_profile_path_message") is unexpected_profile_path_message
