@@ -151,3 +151,76 @@ def test_qt_tool_falls_back_to_path_and_fails_when_absent(
     monkeypatch.setattr(tool.shutil, "which", lambda _name: None)
     with pytest.raises(FileNotFoundError, match="uv sync"):
         tool._qt_tool("pyside6-lupdate")
+
+
+def test_a_file_that_is_not_xml_is_reported(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, COMPLETE)
+    broken = i18n / "app_pl.ts"
+    broken.write_text("not xml\n", encoding="utf-8")
+    problems = tool.check_directory(i18n)
+    assert len(problems) == 1
+    assert problems[0].startswith(f"{broken}: is not valid XML: ")
+    assert tool.main([str(i18n)]) == 1
+    err = capsys.readouterr().err
+    assert f"error: {broken}: is not valid XML" in err
+    assert "Traceback" not in err
+
+
+def test_a_failing_lupdate_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, COMPLETE)
+    real = tool._qt_tool
+    fails = tmp_path / ("fail.cmd" if tool.sys.platform == "win32" else "fail.sh")
+    if tool.sys.platform == "win32":
+        fails.write_text("@echo broken 1>&2\r\n@exit /b 1\r\n", encoding="ascii")
+    else:
+        fails.write_text("#!/bin/sh\necho broken >&2\nexit 1\n", encoding="ascii")
+        fails.chmod(0o755)
+    monkeypatch.setattr(
+        tool, "_qt_tool", lambda name: str(fails) if name == "pyside6-lupdate" else real(name)
+    )
+    problems = tool.check_directory(i18n)
+    assert problems == [f"{i18n / 'app_pl.ts'}: pyside6-lupdate failed: broken"]
+    assert tool.main([str(i18n)]) == 1
+
+
+def test_a_directory_without_code_is_reported(tmp_path: Path) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, COMPLETE)
+    (i18n.parent / "panel.py").unlink()
+    problems = tool.check_directory(i18n)
+    assert problems == [
+        f"{i18n.parent}: no *.py files, so the tr() texts of the code were not compared"
+    ]
+    assert tool.main([str(i18n)]) == 1
+
+
+def test_a_broken_lupdate_output_is_reported_under_the_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, COMPLETE)
+
+    def broken_copy(source: Path, _code: list[Path], tmp_dir: Path) -> Path:
+        updated = tmp_dir / source.name
+        updated.write_text("garbage\n", encoding="utf-8")
+        return updated
+
+    monkeypatch.setattr(tool, "_updated_copy", broken_copy)
+    problems = tool.check_directory(i18n)
+    assert len(problems) == 1
+    assert problems[0].startswith(
+        f"{i18n / 'app_pl.ts'}: the file written by pyside6-lupdate: is not valid XML: "
+    )
+
+
+def test_a_ts_entry_that_cannot_be_read_is_reported(tmp_path: Path) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, COMPLETE)
+    (i18n / "app_de.ts").mkdir()
+    problems = tool.check_directory(i18n)
+    assert len(problems) == 1
+    assert problems[0].startswith(f"{i18n / 'app_de.ts'}: cannot be read: ")

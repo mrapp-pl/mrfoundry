@@ -176,6 +176,47 @@ def test_a_missing_page_of_the_guide_is_reported(viewer: "HelpViewer") -> None:
     assert viewer.link_notice.text() == "This page of the user guide is missing: no-such-page.md"
 
 
+def test_a_link_with_a_nul_is_a_missing_page(viewer: "HelpViewer") -> None:
+    _click(viewer, "a%00b.md")
+    assert viewer.current_page() == _REPO_GUIDE / "README.md"
+    assert viewer.link_notice.text() == "This page of the user guide is missing: a%00b.md"
+
+
+def test_a_path_that_cannot_be_checked_is_classified_missing(tmp_path: Path) -> None:
+    from PySide6.QtCore import QUrl
+
+    from mrfoundry.app.help_viewer import LinkKind, classify_link
+
+    readme = QUrl.fromLocalFile(str(tmp_path / USER_GUIDE_INDEX_NAME))
+    kind, resolved = classify_link(readme, QUrl("a%00b.md"), tmp_path)
+    assert kind is LinkKind.MISSING
+    assert resolved == readme.resolved(QUrl("a%00b.md"))
+
+
+def test_a_page_that_is_not_utf8_is_not_shown_and_raises_nothing(
+    qapp: "QApplication", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QTextDocument
+
+    from mrfoundry.app.help_viewer import HelpViewer
+
+    reported: list[object] = []
+    monkeypatch.setattr(sys, "excepthook", lambda *args: reported.append(args))
+    page = tmp_path / USER_GUIDE_INDEX_NAME
+    page.write_bytes(b"# T\xff\xfe [x](a.md)\n")
+    help_viewer = HelpViewer(tmp_path)
+    resource = help_viewer.browser.loadResource(
+        QTextDocument.ResourceType.MarkdownResource.value, QUrl.fromLocalFile(str(page))
+    )
+    help_viewer.show_index()
+    qapp.processEvents()
+    help_viewer.deleteLater()
+    qapp.processEvents()
+    assert resource is None
+    assert reported == []
+
+
 def test_the_notice_clears_on_the_next_page(viewer: "HelpViewer") -> None:
     _click(viewer, "../cli.md")
     assert viewer.link_notice.text()
