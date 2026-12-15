@@ -151,6 +151,61 @@ def test_switching_the_plane_on_off_and_to_mid_height(
     assert parting_panel.offset_m is None
 
 
+def test_no_plane_shows_no_height_and_no_range_of_a_previous_project(
+    parting_panel: PartingPlanePanel,
+) -> None:
+    spin, slider = parting_panel.offset_spin, parting_panel.offset_slider
+    parting_panel.set_state((0.0, 0.1), 0.02, has_orientation=True, editable=True)
+    assert spin.text() == "20.00 mm"
+    assert slider.value() == 200
+
+    # Another project without a mold top: no range, no plane.
+    parting_panel.set_state(None, None, has_orientation=False, editable=True)
+
+    assert "20" not in spin.text()
+    assert spin.text() == spin.specialValueText()
+    assert (spin.minimum(), spin.maximum()) == (0.0, 0.0)
+    assert slider.value() == slider.minimum()
+
+    # A project with a mold top but no plane: the model's range, still no height.
+    parting_panel.set_state((-0.05, 0.05), None, has_orientation=True, editable=True)
+
+    assert spin.text() == spin.specialValueText()
+    assert (spin.minimum(), spin.maximum()) == pytest.approx((-50.0, 50.0))
+    assert slider.value() == slider.minimum()
+
+
+def test_committing_the_empty_height_chooses_no_plane(parting_panel: PartingPlanePanel) -> None:
+    chosen: list[object] = []
+    parting_panel.offset_chosen.connect(chosen.append)
+    parting_panel.set_state((-0.05, 0.05), None, has_orientation=True, editable=True)
+
+    parting_panel.commit_pending_input()
+
+    assert chosen == []
+    assert parting_panel.offset_m is None
+
+
+def test_a_plane_placed_after_none_starts_at_mid_height_and_shows_its_height(
+    parting_panel: PartingPlanePanel,
+) -> None:
+    spin = parting_panel.offset_spin
+    parting_panel.set_state((0.0, 0.1), 0.02, has_orientation=True, editable=True)
+    parting_panel.set_state((-0.05, 0.05), None, has_orientation=True, editable=True)
+
+    parting_panel.enabled_check.setChecked(True)
+
+    assert parting_panel.offset_m == pytest.approx(0.0)
+    assert spin.text() == "0.00 mm"
+    assert parting_panel.offset_slider.value() == 500
+
+    # A plane at the lowest point shows its height, not the empty text.
+    parting_panel.offset_slider.setValue(0)
+
+    assert parting_panel.offset_m == pytest.approx(-0.05)
+    assert spin.text() == "-50.00 mm"
+
+
 def test_the_slider_moves_the_spin_box(parting_panel: PartingPlanePanel) -> None:
     parting_panel.set_state((0.0, 0.1), 0.05, has_orientation=True, editable=True)
     parting_panel.offset_slider.setValue(250)
@@ -172,6 +227,81 @@ def test_hint_asks_for_the_mold_top_first(parting_panel: PartingPlanePanel) -> N
     assert parting_panel.hint_text() == "Choose the mold top first (Orientation menu)."
     parting_panel.set_state((0.0, 0.1), None, has_orientation=True, editable=True)
     assert parting_panel.hint_text() == "Undercuts are not checked yet."
+
+
+_OUTSIDE_HINT = (
+    "The plane lies outside the model along the mold top: -50.00 to 50.00 mm.\n"
+    "Undercuts are not checked yet."
+)
+
+
+def test_hint_warns_about_a_plane_stored_outside_the_model(
+    parting_panel: PartingPlanePanel,
+) -> None:
+    # Issue #966: a 100 mm cube centered on the origin with a plane stored 500 mm up.
+    parting_panel.set_ui_language("en")
+    parting_panel.set_state((-0.05, 0.05), 0.5, has_orientation=True, editable=True)
+    assert parting_panel.hint_text() == _OUTSIDE_HINT
+    assert parting_panel.hint_label.text() == _OUTSIDE_HINT
+    # The plane is still shown where it is stored, not moved.
+    assert parting_panel.offset_m == pytest.approx(0.5)
+    assert parting_panel.offset_spin.value() == pytest.approx(500.0)
+
+
+def test_hint_warns_about_a_plane_stored_below_the_model(
+    parting_panel: PartingPlanePanel,
+) -> None:
+    parting_panel.set_ui_language("en")
+    parting_panel.set_state((-0.05, 0.05), -0.06, has_orientation=True, editable=True)
+    assert parting_panel.hint_text() == _OUTSIDE_HINT
+
+
+def test_outside_warning_uses_the_range_comparison_of_set_mold(
+    parting_panel: PartingPlanePanel,
+) -> None:
+    # A float32 edge (49.999997 mm) rounds to the spin box's 50.00 mm and is inside.
+    parting_panel.set_state((-0.05, 0.049999997), 0.05, has_orientation=True, editable=True)
+    assert parting_panel.hint_text() == "Undercuts are not checked yet."
+
+
+def test_outside_warning_goes_away_when_the_plane_moves_inside_or_is_removed(
+    parting_panel: PartingPlanePanel,
+) -> None:
+    parting_panel.set_ui_language("en")
+    parting_panel.set_state((-0.05, 0.05), 0.5, has_orientation=True, editable=True)
+    assert parting_panel.hint_label.text() == _OUTSIDE_HINT
+    parting_panel.offset_spin.setValue(400.0)  # typed into the widened spin box
+    assert parting_panel.offset_m == pytest.approx(0.4)
+    assert parting_panel.hint_label.text() == _OUTSIDE_HINT
+    parting_panel.offset_spin.setValue(20.0)
+    assert parting_panel.offset_m == pytest.approx(0.02)
+    assert parting_panel.hint_label.text() == "Undercuts are not checked yet."
+    parting_panel.set_state((-0.05, 0.05), 0.5, has_orientation=True, editable=True)
+    assert parting_panel.hint_label.text() == _OUTSIDE_HINT
+    parting_panel.enabled_check.setChecked(False)
+    assert parting_panel.offset_m is None
+    assert parting_panel.hint_label.text() == "Undercuts are not checked yet."
+
+
+def test_outside_warning_in_polish_uses_the_decimal_comma(
+    qapp: QApplication, parting_panel: PartingPlanePanel
+) -> None:
+    from PySide6.QtCore import QCoreApplication, QTranslator
+
+    from mrfoundry.app.languages import translation_binary
+
+    translator = QTranslator()
+    assert translator.load(str(translation_binary("pl")))
+    QCoreApplication.installTranslator(translator)
+    try:
+        parting_panel.set_ui_language("pl")
+        parting_panel.set_state((-0.05, 0.05), 0.5, has_orientation=True, editable=True)
+        assert parting_panel.hint_text() == (
+            "Płaszczyzna leży poza modelem w kierunku góry formy: od -50,00 do 50,00 mm.\n"
+            "Podcięcia nie są jeszcze sprawdzane."
+        )
+    finally:
+        QCoreApplication.removeTranslator(translator)
 
 
 # -- project_panel ---------------------------------------------------------------------

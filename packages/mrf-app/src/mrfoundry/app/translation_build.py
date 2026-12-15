@@ -20,7 +20,7 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
+import uuid
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -69,7 +69,11 @@ def compile_translation(source: Path, binary: Path | None = None) -> Path:
     """Compile ``source`` (``.ts``) into ``binary`` (``.qm``, next to it by default).
 
     The file is written under a temporary name and then moved into place, so a reader (or a
-    second compiler running at the same time) never sees a half-written file.
+    second compiler running at the same time) never sees a half-written file. The temporary
+    file is created like any new file (``open`` mode ``"x"``), so on POSIX the ``.qm`` gets
+    ``0o666`` masked by the umask, not the ``0o600`` of :func:`tempfile.mkstemp`, and another
+    account using the same checkout can still load it. (:mod:`mrfoundry.core.tempfiles` does
+    the same, but this module must stay standard-library only.)
 
     Raises:
         FileNotFoundError: ``pyside6-lrelease`` is not installed.
@@ -78,11 +82,9 @@ def compile_translation(source: Path, binary: Path | None = None) -> Path:
     """
     target = binary_path(source) if binary is None else binary
     tool = lrelease()
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=f".{target.stem}-", suffix=".qm", dir=target.parent
-    )
-    os.close(descriptor)
-    temporary = Path(temporary_name)
+    temporary = target.parent / f".{target.stem}-{uuid.uuid4().hex}.qm"
+    with open(temporary, "xb"):  # exclusive create, mode follows the umask
+        pass
     try:
         subprocess.run([tool, str(source), "-qm", str(temporary)], check=True, capture_output=True)
         os.replace(temporary, target)
