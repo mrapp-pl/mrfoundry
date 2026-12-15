@@ -4,6 +4,8 @@ A ``.mrcast`` project is opened (the file association); a casting model (STL, ST
 new project from that model.
 """
 
+import logging
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
@@ -46,8 +48,14 @@ def test_split_file_argument_leaves_unknown_suffixes_and_options() -> None:
 def _run_main(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: "QApplication", argv: list[str]
 ) -> tuple[list[Path], list[Path], list[list[str]]]:
-    """Run ``main(argv)`` offscreen; return the projects opened, models imported, Qt argv."""
-    from PySide6.QtCore import QSettings
+    """Run ``main(argv)`` offscreen; return the projects opened, models imported, Qt argv.
+
+    ``main()`` must not touch the user profile or leak process-wide state into later tests:
+    the log setup is recorded instead of run (it would create the real per-user log folder,
+    add a file handler and replace the exception hooks), and the application names set by
+    ``configure_application()`` are restored afterwards.
+    """
+    from PySide6.QtCore import QCoreApplication, QSettings
 
     from mrfoundry.app import main as main_module
     from mrfoundry.app.main_window import MainWindow
@@ -87,17 +95,32 @@ def _run_main(
         main_module, "probe_opengl", lambda: SimpleNamespace(available=False, reason="test")
     )
     monkeypatch.setattr(main_module, "QApplication", _App)
+    log_folders: list[Path] = []
+    monkeypatch.setattr(main_module, "setup_logging", lambda folder: log_folders.append(folder))
     monkeypatch.setattr(main_module, "create_main_window", create)
     monkeypatch.setattr(MainWindow, "open_project", record_open)
     monkeypatch.setattr(MainWindow, "new_project_from_model", record_import)
 
+    names = (
+        QCoreApplication.organizationName(),
+        QCoreApplication.applicationName(),
+        QCoreApplication.applicationVersion(),
+    )
+    handlers = list(logging.getLogger("mrfoundry").handlers)
+    excepthook = sys.excepthook
     try:
         assert main_module.main(argv) == 0
+        assert log_folders == [main_module.default_log_folder()]
     finally:
         for window in windows:
             window.set_language("en")
             window.close()
         qapp.processEvents()
+        QCoreApplication.setOrganizationName(names[0])
+        QCoreApplication.setApplicationName(names[1])
+        QCoreApplication.setApplicationVersion(names[2])
+    assert logging.getLogger("mrfoundry").handlers == handlers
+    assert sys.excepthook is excepthook
     return opened, imported, qt_argv
 
 
