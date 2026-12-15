@@ -4,7 +4,7 @@ Pure rules on scalars and small enums (rule 5 in AGENTS.md), all in SI units. Ev
 returns a :class:`~mrfoundry.core.validity.Result` with its warnings and the source keys of
 the parameters it used. The equations, by ID:
 
-* ``G1`` effective head, :func:`effective_head_m`: ``H_eff = H - P^2 / (2 C)``.
+* ``G1`` effective head, :func:`effective_head_m`: ``H_eff = H - P^2 / (2 C)``, for ``H >= P``.
 * ``G2`` pour time, :func:`pour_time_sqrt_mass_s`: ``tau = s sqrt(m)``, ``s`` in s/kg^0.5;
   also a foundry's mass-time chart (:func:`pour_time_chart_s`) and a pour time entered by
   the engineer (:func:`pour_time_manual_s`).
@@ -129,12 +129,15 @@ class SystemType(StrEnum):
     """Pressure type of a gating system, as stated by a gating ratio preset."""
 
     UNPRESSURIZED = "unpressurized"
-    """The area grows downstream of the sprue; the choke is the sprue bottom."""
+    """The area grows downstream of the sprue: the runner and the total ingate area are both
+    strictly larger than the sprue bottom, which is the choke. A ratio with a runner or an
+    ingate number equal to the sprue bottom, such as ``1:1:1``, is not unpressurized."""
     PRESSURIZED = "pressurized"
     """The area shrinks towards the ingates; the choke is the total ingate area."""
     NATURALLY_PRESSURIZED = "naturally_pressurized"
     """The system runs full without a downstream restriction; the choke is the sprue
-    bottom (on a tie of the ratio the sprue bottom is the choke)."""
+    bottom (on a tie of the ratio the sprue bottom is the choke), so a ``1:1:1`` ratio is
+    naturally pressurized."""
 
 
 class GatingElement(StrEnum):
@@ -364,6 +367,19 @@ def _enum[E: StrEnum](kind: type[E], value: E | str, *, name: str) -> E:
         raise ValueError(f"{name} must be one of {allowed}, got {value!r}") from None
 
 
+# A binary sequence iterates as integers (b"ab" as 97 and 98), so it is rejected as a
+# sequence input like a string is, and not read as numbers nobody meant.
+_BINARY_TYPES: Final = (bytes, bytearray, memoryview)
+
+
+def _reject_text(value: object, *, name: str, items: str) -> None:
+    """Raise TypeError if a sequence input is a string or a binary sequence."""
+    if isinstance(value, str):
+        raise TypeError(f"{name} must be a sequence of {items}, not a string")
+    if isinstance(value, _BINARY_TYPES):
+        raise TypeError(f"{name} must be a sequence of {items}, not {type(value).__name__}")
+
+
 def _merge(*groups: SourceKeys) -> SourceKeys:
     return tuple(dict.fromkeys(key for group in groups for key in group))
 
@@ -376,11 +392,18 @@ def _split(split: Sequence[float] | None, *, count: int, name: str) -> tuple[flo
     """
     if split is None:
         return tuple(1.0 / count for _ in range(count))
-    if isinstance(split, str):
-        raise TypeError(f"{name} must be a sequence of fractions, not a string")
-    fractions = tuple(_positive(part, name=f"{name}[{index}]") for index, part in enumerate(split))
-    if len(fractions) != count:
-        raise ValueError(f"{name} has {len(fractions)} fractions for {count} ingates")
+    _reject_text(split, name=name, items="fractions")
+    # The length is checked before any fraction is read or copied, so the count (at most
+    # MAX_COUNT) bounds that work: a sized split by its length, any other iterable by
+    # reading one fraction past the count.
+    if isinstance(split, Sized) and len(split) != count:
+        raise ValueError(f"{name} has {len(split)} fractions for {count} ingates")
+    parts = tuple(itertools.islice(split, count + 1))
+    if len(parts) > count:
+        raise ValueError(f"{name} has more than {count} fractions for {count} ingates")
+    if len(parts) < count:
+        raise ValueError(f"{name} has {len(parts)} fractions for {count} ingates")
+    fractions = tuple(_positive(part, name=f"{name}[{index}]") for index, part in enumerate(parts))
     total = _sum(fractions, name=f"the sum of {name}")
     if abs(total - 1.0) > SPLIT_SUM_TOLERANCE:
         raise ValueError(f"the fractions of {name} add up to {total}, not 1")
@@ -405,7 +428,11 @@ def _torricelli_speed_m_per_s(gravity_m_per_s2: float, head_m: float) -> float:
 
 
 def effective_head_m(
-    head_m: float, *, casting_height_above_gate_m: float, casting_height_m: float
+    head_m: float,
+    *,
+    casting_height_above_gate_m: float,
+    casting_height_m: float,
+    riser_top_height_above_gate_m: float | None = None,
 ) -> Result[float]:
     """Return the effective metal head ``H_eff = H - P^2 / (2 C)`` (``G1``), in meters.
 
@@ -415,12 +442,21 @@ def effective_head_m(
     gives ``H_eff = H`` and ``P = C`` (bottom gate) gives ``H_eff = H - C / 2`` (Erbul et al.
     2017; Brůna et al. 2021).
 
+    The metal level must reach the top of the casting, ``H >= P`` (with ``P`` after the
+    clamp below); otherwise the casting cannot fill and the formula does not apply. This
+    also excludes ``H_eff <= 0``: with ``P <= H`` and ``P <= C``, ``H_eff >= H / 2``. When
+    the height of the highest riser top above the gate level is given, the metal level must
+    also be above it.
+
     Args:
         head_m: Metal head ``H``: the metal level above the reference gate level.
         casting_height_above_gate_m: ``P``. A value outside ``[0, C]`` is clamped to it
             with a warning, as the geometry may place the gate level outside the casting.
             ``0`` is allowed; any other value must be a normal float.
         casting_height_m: Total casting height ``C`` along the mold's up direction.
+        riser_top_height_above_gate_m: Height of the highest riser top above the reference
+            gate level, or ``None`` (the default) to check ``H`` against the casting alone.
+            It does not change ``H_eff``.
 
     Returns:
         ``H_eff`` in ``"m"``, with an ``out_of_range`` warning on
@@ -428,10 +464,12 @@ def effective_head_m(
         no source keys.
 
     Raises:
-        ValueError: if ``H`` or ``C`` is not a positive finite number, ``P`` is not finite
-            or is a nonzero subnormal float, ``H_eff <= 0`` (the metal level is too low to
-            fill the casting), or ``H_eff`` is a subnormal float (positive but below the
-            smallest normal float).
+        ValueError: if ``H``, ``C`` or a given riser top height is not a positive finite
+            number, ``P`` is not finite or is a nonzero subnormal float, ``H < P`` (the
+            metal level is below the top of the casting, which therefore cannot fill), ``H``
+            does not exceed a given riser top height (the metal level is too low to fill the
+            risers), or ``H_eff`` is a subnormal float (positive but below the smallest
+            normal float).
         TypeError: if an input is not a number.
     """
     head = _positive(head_m, name="head_m")
@@ -439,6 +477,11 @@ def effective_head_m(
     above = check_finite(casting_height_above_gate_m, name="casting_height_above_gate_m")
     if above != 0.0:
         _not_subnormal(above, name="casting_height_above_gate_m")
+    riser_top = (
+        None
+        if riser_top_height_above_gate_m is None
+        else _positive(riser_top_height_above_gate_m, name="riser_top_height_above_gate_m")
+    )
 
     warnings: tuple[RuleWarning, ...] = ()
     clamped = min(max(above, 0.0), height)
@@ -456,18 +499,25 @@ def effective_head_m(
                 ),
             ),
         )
+    if head < clamped:
+        given = "" if clamped == above else f" (clamped from {above} m)"
+        raise ValueError(
+            f"the metal head H = {head} m is below the casting height above the gate level "
+            f"P = {clamped} m{given} (C = {height} m): the metal level is below the top of the "
+            "casting, so it cannot fill"
+        )
+    if riser_top is not None and not head > riser_top:
+        raise ValueError(
+            f"the metal head H = {head} m does not exceed the highest riser top, "
+            f"{riser_top} m above the gate level: the metal level is too low to fill the risers"
+        )
     # P (P / C) / 2 instead of P^2 / (2 C): P <= C, so this cannot overflow. P / C and the
     # term may underflow to a subnormal float or to zero without a check: C is at most the
     # largest float, so a subnormal P / C needs P < 4, and the absolute error of the term
     # is then at most one step of the smallest normal float, no more than one step of the
-    # normal H it is subtracted from. H_eff itself is checked below.
-    effective = head - clamped * (clamped / height) / 2.0
-    if not effective > 0.0:
-        raise ValueError(
-            f"the effective head H - P^2/(2 C) = {effective} m is not positive "
-            f"(H = {head} m, P = {clamped} m, C = {height} m): the metal level is too low"
-        )
-    effective = _computed(effective, name="effective_head_m")
+    # normal H it is subtracted from. With P <= H the term is at most H / 2, so H_eff is
+    # positive; it may still be subnormal, which _computed rejects.
+    effective = _computed(head - clamped * (clamped / height) / 2.0, name="effective_head_m")
     return Result[float](value=effective, unit="m", warnings=warnings)
 
 
@@ -740,7 +790,7 @@ _EXPECTED_CHOKE: Final = {
 
 
 def _ratio(ratio: GatingRatio | tuple[float, float, float]) -> GatingRatio:
-    if isinstance(ratio, str) or len(ratio) != 3:
+    if isinstance(ratio, (str, *_BINARY_TYPES)) or len(ratio) != 3:
         raise ValueError("a gating ratio has three numbers: sprue_bottom, runner, ingate")
     names = GatingRatio._fields
     return GatingRatio(
@@ -773,7 +823,10 @@ def choke_location(
     are the choke of the pressurized system such a ratio describes. The preset's system
     type must agree (ADR 0016 section 3): unpressurized and naturally pressurized systems
     choke at the sprue bottom, pressurized systems at the total ingate area. A ratio whose
-    choke is the runner agrees with no system type.
+    choke is the runner agrees with no system type. An unpressurized ratio must also grow
+    downstream of the sprue: its runner and ingate numbers are both strictly larger than
+    the sprue bottom, so ``1:1:1`` or ``1:1:2`` is not unpressurized (``1:1:1`` is naturally
+    pressurized).
 
     Args:
         ratio: ``sprue_bottom : runner : ingate``, positive numbers.
@@ -784,17 +837,28 @@ def choke_location(
 
     Raises:
         ValueError: if the ratio does not have three positive finite numbers, the system
-            type is unknown, or the choke does not agree with the system type.
+            type is unknown, the choke does not agree with the system type, or an
+            unpressurized ratio has a runner or ingate number that is not larger than the
+            sprue bottom.
         TypeError: if a ratio number is not a number.
     """
     parts = _ratio(ratio)
     system = _enum(SystemType, system_type, name="system_type")
     choke = _choke_of(parts)
     expected = _EXPECTED_CHOKE[system]
+    label = f"{parts.sprue_bottom}:{parts.runner}:{parts.ingate}"
     if choke is not expected:
         raise ValueError(
-            f"the gating ratio {parts.sprue_bottom}:{parts.runner}:{parts.ingate} chokes at "
-            f"the {choke.value}, but a {system.value} system chokes at the {expected.value}"
+            f"the gating ratio {label} chokes at the {choke.value}, but a {system.value} "
+            f"system chokes at the {expected.value}"
+        )
+    if system is SystemType.UNPRESSURIZED and not (
+        parts.runner > parts.sprue_bottom and parts.ingate > parts.sprue_bottom
+    ):
+        raise ValueError(
+            f"the gating ratio {label} does not grow downstream of the sprue bottom, but an "
+            "unpressurized system has a runner and an ingate area both larger than the sprue "
+            "bottom"
         )
     return Result[GatingElement](value=choke, unit="1")
 
@@ -1051,8 +1115,7 @@ def ingate_velocities(
         TypeError: if an input has the wrong type or the source keys are a string.
     """
     flow = _positive(flow_m3_per_s, name="flow_m3_per_s")
-    if isinstance(ingate_areas_m2, str):
-        raise TypeError("ingate_areas_m2 must be a sequence of areas, not a string")
+    _reject_text(ingate_areas_m2, name="ingate_areas_m2", items="areas")
     # The count is checked before any area is read or copied, so the limit bounds that
     # work: a sized input by its length, any other iterable by reading one area past it.
     if isinstance(ingate_areas_m2, Sized) and len(ingate_areas_m2) > MAX_COUNT:
