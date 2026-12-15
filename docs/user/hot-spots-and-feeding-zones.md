@@ -94,6 +94,16 @@ The texts below are the English texts of the app's warning panel.
 voxels. "A hot spot has an inscribed diameter of only N voxels (at least 4 are needed); its
 position and its existence depend on the grid. Give a finer voxel spacing."
 
+**The thinnest wall is too thin for the grid.** The thinnest wall of the casting, estimated on
+the distance field, has fewer than 4 voxels across, also where it holds no hot spot (a fin, or a
+plate that drains into a thicker section). The distance field in that wall, and so the zones,
+the necks and any hot spot a finer grid would show there, depend on the grid. "Only N voxels
+across the thinnest wall (at least 4 are needed); the distance field may be inaccurate." The
+Distance field panel can show the same warning from the voxel grid. When you gave the thinnest
+wall yourself, its count there comes from your value and here from the estimate, so the two
+counts can differ. A thin rib only a few voxels long on a thicker section is not recognized as
+a wall and gives no warning; check such ribs with a finer voxel spacing.
+
 **A zone holds a maximum just below the threshold.** A maximum whose prominence is above half
 of the threshold, but not above the threshold, is not a hot spot. It may still be a real one
 that the grid does not resolve, for example a thick section joined to an equally thick one by
