@@ -13,9 +13,12 @@ tool chain on the placeholder solids: generate STEP files, import them into `.mr
 projects, analyze, list the hot spots, write the HTML report and export the stored solid to
 STEP, all with the [`mrf` command-line tool](cli.md). It needs no CAD files and no display.
 
-The command blocks are run by `tools/tests/test_demo_placeholders.py`, so a command that
-stops working fails the test and the document cannot go stale. Every `$ ` line of a `console`
-block is one command. A `text` block right after a `console` block shows output from a real
+The command blocks are run by `test_commands_of_the_placeholder_demo_run` in
+`tools/tests/test_demo_placeholders.py`, a slow test. The pull request CI skips slow tests
+(`pytest -m "not slow"`); the nightly test run (`.github/workflows/nightly.yml`) runs them, so
+a command that stops working fails the nightly run, not the pull request. To check the
+document before changing it, run `uv run pytest tools/tests/test_demo_placeholders.py`. Every
+`$ ` line of a `console` block is one command. A `text` block right after a `console` block shows output from a real
 run: the test checks that each of its lines appears in the actual output of the commands
 above it, except for the lines that change from run to run (dates, timings).
 
