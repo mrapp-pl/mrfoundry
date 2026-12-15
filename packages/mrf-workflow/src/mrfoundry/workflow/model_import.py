@@ -240,12 +240,17 @@ def import_casting_model_from_project(
         registry: Readers to choose from, as for :func:`import_casting_model`.
         now: Timestamp of the provenance step; the current UTC time when ``None``.
 
+    Returns:
+        The import. Its ``source_path`` is the temporary file the model was read from,
+        which is deleted when this function returns; only its ``name`` is meaningful.
+
     Raises:
         ValueError: The project has no casting model.
         mrfoundry.geometry.model_readers.ModelImportError: The stored model cannot be
             imported (for STEP, the registry needs the STEP reader), or the unit or scale
             the import gives differs from the ``original_units`` and ``scale_to_m`` stored
-            in the project.
+            in the project. The message names the archive member, e.g. ``input/part.step``,
+            not the temporary file the model is read from.
     """
     reference = loaded.project.casting_model
     if reference is None:
@@ -257,9 +262,25 @@ def import_casting_model_from_project(
     with tempfile.TemporaryDirectory(prefix="mrfoundry-model-") as directory:
         model_path = Path(directory) / file_name
         model_path.write_bytes(loaded.files[reference.path])
-        result = import_casting_model(model_path, unit, registry=registry, now=now)
+        try:
+            result = import_casting_model(model_path, unit, registry=registry, now=now)
+        except ModelImportError as error:
+            # Same exception type, but naming the archive member instead of the temporary
+            # file, which no longer exists when the caller shows the message.
+            raise type(error)(_name_member(str(error), model_path, reference.path)) from error
     _check_stored_scale(reference, result)
     return result
+
+
+def _name_member(message: str, model_path: Path, member: str) -> str:
+    """Return ``message`` with the temporary ``model_path`` replaced by the archive ``member``.
+
+    The path is replaced as written and as it appears inside a quoted ``repr`` (an
+    ``OSError`` message), where a Windows path has doubled backslashes.
+    """
+    for written in dict.fromkeys((str(model_path), repr(str(model_path))[1:-1])):
+        message = message.replace(written, member)
+    return message
 
 
 def _check_stored_scale(reference: CastingModelRef, result: ImportResult) -> None:

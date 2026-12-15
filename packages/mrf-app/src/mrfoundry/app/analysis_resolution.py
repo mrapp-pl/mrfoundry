@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import math
 from dataclasses import dataclass
 from typing import Final
 
@@ -122,10 +123,20 @@ def last_resolution(provenance: Provenance) -> AnalysisResolution:
 
 
 def _mm_or_none(length_m: object) -> float | None:
-    """The stored length in mm without float noise of the unit conversion, or ``None``."""
-    if isinstance(length_m, bool) or not isinstance(length_m, int | float) or length_m <= 0.0:
+    """The stored length in mm without float noise of the unit conversion, or ``None``.
+
+    ``None`` for anything but a positive, finite length in mm, including an integer too
+    large for a float (any JSON integer may be stored), so reading never raises.
+    """
+    if isinstance(length_m, bool) or not isinstance(length_m, int | float):
         return None
-    return float(f"{m_to_mm(length_m):.12g}")
+    try:
+        length_mm = m_to_mm(float(length_m))
+    except OverflowError:
+        return None
+    if not math.isfinite(length_mm) or length_mm <= 0.0:
+        return None
+    return float(f"{length_mm:.12g}")
 
 
 def _focus_if_checked(edit: QLineEdit, checked: bool) -> None:

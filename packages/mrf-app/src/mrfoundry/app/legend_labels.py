@@ -11,6 +11,11 @@ tick labels off, so the strip keeps title and labels apart. The first label star
 left end of the bar and the last one ends at its right end, as VTK places them; the
 others are centered on their ticks.
 
+The labels show one decimal, or more when the color range is so short that one decimal
+would print two neighboring ticks as the same number: :func:`legend_label_format` picks
+the format from the range and the label count, and the same format serves VTK's own
+(hidden) labels and every label count the fitting tries.
+
 The ticks are positioned in fractions of the 3D view and the labels a fixed number of
 pixels below them, so the labels follow the bar when the view is resized and nothing here
 depends on a render having happened.
@@ -19,6 +24,7 @@ depends on a render having happened.
 from __future__ import annotations
 
 import itertools
+import math
 from collections.abc import Sequence
 
 from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor
@@ -31,9 +37,12 @@ __all__ = [
     "LEGEND_LABEL_COUNTS",
     "LEGEND_LABEL_FORMAT",
     "LEGEND_LABEL_GAP_PX",
+    "LEGEND_LABEL_MAX_DECIMALS",
+    "LEGEND_LABEL_MIN_DECIMALS",
     "LEGEND_LABEL_MIN_SPACING_PX",
     "LEGEND_POSITION",
     "LEGEND_SIZE",
+    "legend_label_format",
     "legend_tick_actors",
     "legend_tick_actors_fitted",
     "legend_tick_texts",
@@ -45,10 +54,17 @@ LEGEND_LABEL_COUNTS = (LEGEND_LABEL_COUNT, 3, 2)
 """Label counts to try, most first, when a narrow view has no room for all of them."""
 LEGEND_LABEL_MIN_SPACING_PX = 6
 """Least horizontal space between the texts of two neighboring tick labels, in pixels."""
-# The tick labels are formatted in Python with this printf format and drawn as text
-# actors with the decimal separator of the UI language.
-LEGEND_LABEL_FORMAT = "%.1f"
-"""printf-style format of the tick labels."""
+# The tick labels are formatted in Python with a printf format and drawn as text actors
+# with the decimal separator of the UI language.
+LEGEND_LABEL_MIN_DECIMALS = 1
+"""Fewest decimals a tick label shows."""
+LEGEND_LABEL_FORMAT = f"%.{LEGEND_LABEL_MIN_DECIMALS}f"
+"""printf-style format of the tick labels over a range that one decimal resolves.
+
+Shorter ranges get more decimals, see :func:`legend_label_format`.
+"""
+LEGEND_LABEL_MAX_DECIMALS = 6
+"""Most decimals a tick label shows (a millionth of a millimeter, a nanometer)."""
 LEGEND_POSITION = (0.25, 0.08)
 """Lower left corner of the horizontal legend, in fractions of the 3D view.
 
@@ -59,6 +75,37 @@ LEGEND_SIZE = (0.5, 0.07)
 """Width and height of the horizontal legend, in fractions of the 3D view."""
 LEGEND_LABEL_GAP_PX = 3
 """Space between the bottom of the color strip and the top of the tick labels, in pixels."""
+
+
+def _fixed_format(decimals: int) -> str:
+    return f"%.{decimals}f"
+
+
+def legend_label_format(low: float, high: float, count: int = LEGEND_LABEL_COUNT) -> str:
+    """Return the printf-style format of ``count`` tick labels over ``[low, high]``.
+
+    It is :data:`LEGEND_LABEL_FORMAT` (one decimal) when that prints every two
+    neighboring ticks as different numbers, and otherwise the format with the fewest
+    more decimals that does, so the decimals follow the tick step. The format is always
+    fixed-point, never an exponent. A range too short even for
+    :data:`LEGEND_LABEL_MAX_DECIMALS` decimals gets that many. An empty range
+    (``low == high``, every tick the same value) or one with a value that is not finite
+    keeps :data:`LEGEND_LABEL_FORMAT`.
+
+    The ticks of every count in :data:`LEGEND_LABEL_COUNTS` are among the ticks of its
+    first count, so the format chosen for that count also keeps the labels of the
+    smaller counts apart.
+    """
+    if count < 2:
+        raise ValueError(f"a legend needs at least 2 tick labels, got {count}")
+    if not (math.isfinite(low) and math.isfinite(high)) or low == high:
+        return LEGEND_LABEL_FORMAT
+    for decimals in range(LEGEND_LABEL_MIN_DECIMALS, LEGEND_LABEL_MAX_DECIMALS + 1):
+        number_format = _fixed_format(decimals)
+        texts = legend_tick_texts(low, high, count, number_format)
+        if all(left != right for left, right in itertools.pairwise(texts)):
+            return number_format
+    return _fixed_format(LEGEND_LABEL_MAX_DECIMALS)
 
 
 def legend_tick_texts(
