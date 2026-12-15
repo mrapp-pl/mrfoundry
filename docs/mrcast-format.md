@@ -231,9 +231,9 @@ Both keys are written whenever the tool versions are recorded: when a project is
 | `name` | str, non-empty | required | Step name, e.g. `import`. |
 | `timestamp` | datetime with timezone | required | When the step ran. |
 | `parameters` | object (str to str, int, float, bool or null) | `{}` | Scalar parameters the step was called with. |
-| `outputs` | list of str | `[]` | Archive paths the step produced. |
+| `outputs` | list of str | `[]` | Archive paths the step produced. Each must be a valid archive entry name (section 2). |
 
-The code does not validate that `outputs` are existing archive paths.
+Every entry of `outputs` is checked with `validate_member_name`, so the archive entry name rules of section 2 apply to it (`models.py`: `_ArchivePath`). A name that breaks one of them makes the model invalid: `ProvenanceStep(..., outputs=["../evil"])` raises `ValidationError`, and loading a file whose step has such an output, for example `input/nul.stl`, is refused as damaged (section 6). Beyond that name check, `outputs` is not compared with the archive: an entry need not exist in the archive or lie under a data directory, may end in `/`, and the rules that compare names with each other (`validate_member_names_distinct_case`, `validate_member_names_file_or_folder`) are not applied to it.
 
 ## 5. Schema versions and migrations
 
