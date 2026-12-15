@@ -1,8 +1,10 @@
 """Logging set-up: a rotating log file for the desktop app, one-line errors in the CLI."""
 
 import logging
+import os
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -183,3 +185,59 @@ def test_uncaught_exceptions_are_logged_to_the_file(
     assert "uncaught exception in thread worker-x" in text
     assert "RuntimeError: thread failed" in text
     assert calls == ["main", "thread"]
+
+
+def _record_count(path: Path) -> int:
+    return path.read_text(encoding="utf-8").count("record ")
+
+
+def _fail_renames_like_windows(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
+    """Make renaming a file in ``folder`` fail as on Windows when another process holds it."""
+    real_rename = os.rename
+
+    def windows_rename(src: str, dst: str) -> None:
+        if Path(src).parent == folder:
+            raise PermissionError(32, "The process cannot access the file", src)
+        real_rename(src, dst)
+
+    monkeypatch.setattr(os, "rename", windows_rename)
+
+
+def test_a_failed_rotation_loses_no_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(logging_setup, "_MAX_LOG_BYTES", 200)
+    monkeypatch.setattr(logging, "raiseExceptions", False)  # as in the windowed build
+    path = configure_file_logging(tmp_path)
+    _fail_renames_like_windows(monkeypatch, tmp_path)
+    logger = logging.getLogger("mrfoundry.demo")
+    for i in range(20):
+        logger.warning("record %d %s", i, "x" * 40)
+    _flush(logging.getLogger(ROOT_LOGGER_NAME))
+    assert _record_count(path) == 20
+    assert not (tmp_path / f"{LOG_FILE_NAME}.1").exists()
+
+
+def test_rotation_is_retried_after_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(logging_setup, "_MAX_LOG_BYTES", 200)
+    monkeypatch.setattr(logging, "raiseExceptions", False)
+    path = configure_file_logging(tmp_path)
+    logger = logging.getLogger("mrfoundry.demo")
+    with monkeypatch.context() as patch:
+        _fail_renames_like_windows(patch, tmp_path)
+        for i in range(10):
+            logger.warning("record %d %s", i, "x" * 40)
+    # The other instance has closed the file, but the retry interval has not passed yet.
+    logger.warning("record 10 %s", "x" * 40)
+    _flush(logging.getLogger(ROOT_LOGGER_NAME))
+    assert _record_count(path) == 11
+    # Once it has passed, the next record rotates the grown file.
+    clock = time.monotonic() + logging_setup._ROLLOVER_RETRY_INTERVAL_S
+    monkeypatch.setattr(time, "monotonic", lambda: clock)
+    logger.warning("record 11 %s", "x" * 40)
+    _flush(logging.getLogger(ROOT_LOGGER_NAME))
+    backup = tmp_path / f"{LOG_FILE_NAME}.1"
+    assert _record_count(backup) == 11
+    assert _record_count(path) == 1

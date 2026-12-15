@@ -7,7 +7,9 @@ replaces the handler it added earlier instead of adding a second one.
 * The desktop app logs to a rotating file in the per-user app data folder
   (:func:`configure_file_logging`). The windowed installer build has no stderr, so the file
   is the only place a traceback survives; :func:`install_excepthooks` sends uncaught
-  exceptions (also those of Qt slots and threads) there too.
+  exceptions (also those of Qt slots and threads) there too. A failed rotation (on Windows,
+  another app instance holding the file open) never loses records: the handler keeps
+  appending to the current file and tries to rotate again later.
 * The CLI keeps stderr to one line per message (:func:`configure_cli_logging`): warnings
   and errors logged without a traceback are shown; tracebacks go to stderr only with
   ``--verbose``.
@@ -21,6 +23,7 @@ import logging
 import logging.handlers
 import sys
 import threading
+import time
 from pathlib import Path
 from types import TracebackType
 from typing import Final
@@ -48,6 +51,9 @@ _MAX_LOG_BYTES: Final = 1_000_000
 _BACKUP_COUNT: Final = 3
 """Number of rotated log files kept next to the current one."""
 
+_ROLLOVER_RETRY_INTERVAL_S: Final = 60.0
+"""Time after a failed rotation before the next attempt; records are appended meanwhile."""
+
 _OWN_HANDLER_ATTRIBUTE: Final = "_mrfoundry_owned"
 """Marks the handlers added here, so a repeated setup can find and replace them."""
 
@@ -64,15 +70,48 @@ def _add_own_handler(logger: logging.Logger, handler: logging.Handler) -> None:
     logger.addHandler(handler)
 
 
+class _RetryingRotatingFileHandler(logging.handlers.RotatingFileHandler):
+    """A rotating file handler that keeps writing when the rotation fails.
+
+    On Windows a file that another process holds open cannot be renamed, so a second app
+    instance makes :meth:`doRollover` raise :class:`PermissionError`. The stock handler
+    then drops the record and every later one, because it retries the failing rotation on
+    each record with its stream closed. This handler reopens the current file, appends the
+    record to it and does not try to rotate again for :data:`_ROLLOVER_RETRY_INTERVAL_S`.
+
+    A failed attempt may already have shifted the older backups by one (``.1`` to ``.2``
+    and so on), as the stock rotation does before it renames the current file, so repeated
+    failures can drop old backups earlier than successful rotations would (with three
+    backups, one more). The current file, which holds the newest records, is never lost.
+    """
+
+    _next_rollover_attempt_s: float = float("-inf")
+    """:func:`time.monotonic` value before which no rotation is attempted."""
+
+    def shouldRollover(self, record: logging.LogRecord) -> bool:
+        if time.monotonic() < self._next_rollover_attempt_s:
+            return False
+        return bool(super().shouldRollover(record))
+
+    def doRollover(self) -> None:
+        try:
+            super().doRollover()
+        except OSError:
+            self._next_rollover_attempt_s = time.monotonic() + _ROLLOVER_RETRY_INTERVAL_S
+            if self.stream is None:  # closed by the failed rotation
+                self.stream = self._open()
+
+
 def configure_file_logging(folder: Path, level: int = logging.INFO) -> Path:
     """Log the project's records to a rotating file in ``folder`` and return its path.
 
-    Creates ``folder`` if needed. Safe to call repeatedly: the handler of an earlier call is
-    replaced, so records are never written twice.
+    Creates ``folder`` if needed. If the file cannot be rotated (another app instance holds
+    it open on Windows), records are still appended to it. Safe to call repeatedly: the
+    handler of an earlier call is replaced, so records are never written twice.
     """
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / LOG_FILE_NAME
-    handler = logging.handlers.RotatingFileHandler(
+    handler = _RetryingRotatingFileHandler(
         path, maxBytes=_MAX_LOG_BYTES, backupCount=_BACKUP_COUNT, encoding="utf-8"
     )
     handler.setFormatter(logging.Formatter(LOG_FORMAT))
