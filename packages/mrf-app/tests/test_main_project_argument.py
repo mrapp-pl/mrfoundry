@@ -6,6 +6,7 @@ new project from that model.
 
 import logging
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
@@ -108,6 +109,7 @@ def _run_main(
     )
     handlers = list(logging.getLogger("mrfoundry").handlers)
     excepthook = sys.excepthook
+    thread_excepthook = threading.excepthook
     try:
         assert main_module.main(argv) == 0
         assert log_folders == [main_module.default_log_folder()]
@@ -121,6 +123,12 @@ def _run_main(
         QCoreApplication.setApplicationVersion(names[2])
     assert logging.getLogger("mrfoundry").handlers == handlers
     assert sys.excepthook is excepthook
+    assert threading.excepthook is thread_excepthook
+    assert (
+        QCoreApplication.organizationName(),
+        QCoreApplication.applicationName(),
+        QCoreApplication.applicationVersion(),
+    ) == names
     return opened, imported, qt_argv
 
 
