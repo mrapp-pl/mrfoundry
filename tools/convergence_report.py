@@ -43,7 +43,12 @@ that is exact on both grids (for example an even number of voxels across a flat 
 only the float32 rounding of the distance transform remains) passes. Lengths are shown in
 millimeters and volumes in cubic centimeters; the conversion happens only here, on output
 (rule 1). ``--out`` writes the full provenance of every study (grid parameters, warnings,
-timings) as JSON in SI units.
+timings) as JSON in SI units. Its folder is checked before any study runs: a missing folder,
+a folder that is not a directory, or an ``--out`` that is a directory ends with exit code 2
+and a usage message, as in ``tools/bench_hot_spots.py``.
+
+A model file that cannot be read (for example an empty STL file or an unsupported suffix)
+ends with one ``error:`` line and exit code 1 before any study runs.
 """
 
 from __future__ import annotations
@@ -150,6 +155,38 @@ def mesh_case(path: Path, unit: str) -> Case:
         reference_volume_m3=volume,
         reference_label="surface mesh" if volume is not None else "h/2",
     )
+
+
+def out_path_error(path: Path) -> str | None:
+    """Why ``--out`` cannot be written, or ``None``; checked before any study runs.
+
+    The checks of ``tools/bench_hot_spots.py``: the folder exists and is a directory, and
+    ``path`` itself is not a directory.
+    """
+    folder = path.parent
+    if not folder.exists():
+        return f"folder '{folder}' does not exist"
+    if not folder.is_dir():
+        return f"'{folder}' is not a directory"
+    if path.is_dir():
+        return f"'{path}' is a directory, not a file"
+    return None
+
+
+def error_line(subject: Path, error: BaseException) -> str:
+    """A one-line ``error:`` message that names ``subject`` once."""
+    message = " ".join(str(error).split())
+    if str(subject) not in message:
+        message = f"{subject}: {message}"
+    return f"error: {message}"
+
+
+def write_out(path: Path, record: Any) -> None:
+    """Write ``record`` as JSON; a failure ends with one ``error:`` line and exit code 1."""
+    try:
+        path.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    except OSError as error:
+        raise SystemExit(error_line(path, error)) from error
 
 
 def refinement_error(
@@ -289,8 +326,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     from mrfoundry.analysis.convergence import convergence_study
+    from mrfoundry.geometry.model_readers import ModelImportError
 
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.out is not None and (out_error := out_path_error(args.out)) is not None:
+        parser.error(f"argument --out: {out_error}")
     if args.threads < 1:
         raise SystemExit("--threads must be at least 1")
     missing = [str(p) for p in args.meshes if not p.is_file()]
@@ -305,7 +346,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         except ValueError as error:
             raise SystemExit(str(error)) from error
-    cases.extend(mesh_case(path, args.mesh_unit) for path in args.meshes)
+    for path in args.meshes:
+        try:
+            cases.append(mesh_case(path, args.mesh_unit))
+        except (OSError, ModelImportError) as error:
+            raise SystemExit(error_line(path, error)) from error
 
     results = []
     for case in cases:
@@ -332,7 +377,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         record: list[dict[str, Any]] = [
             {"case": case.label, "study": study.to_provenance()} for case, study in results
         ]
-        args.out.write_text(json.dumps(record, indent=2), encoding="utf-8")
+        write_out(args.out, record)
 
     if args.check:
         failed = [
