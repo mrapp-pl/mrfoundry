@@ -14,10 +14,14 @@ translated in the app (:mod:`mrfoundry.app.field_panel`, :mod:`mrfoundry.app.pro
   shows the value alone, next to the warning that the grid is too coarse and the estimate
   unreliable; so do analyses stored before the uncertainty was recorded.
 * A **given** thinnest wall is shown as given, without an uncertainty.
-* The **voxels across** the thinnest wall are never shown as the minimum when they are below
-  it: :func:`voxel_count_below` adds decimals until the shown count is smaller than the
-  minimum (3.996 against 4 is ``3.996``, not ``4``), so the line says why the grid is
-  too coarse.
+* The **voxels across** the thinnest wall that the analysis flags as too few (the warning
+  ``VOXELS_ACROSS_WALL_QUANTITY``) are never shown as the minimum: :func:`voxel_count_below`
+  adds decimals until the shown count is smaller than the minimum (3.996 against 4 is
+  ``3.996``, not ``4``), so the line says why the grid is too coarse. A count that passed the
+  check is rounded as usual: the grid generator asks for exactly the minimum across a given
+  wall, the layout rounding may leave a hair less (3.9999999), and the voxel-count check
+  accepts that as rounding (:func:`mrfoundry.mesh.resolution.voxels_across_wall`), so such a
+  count reads ``4``.
 * A thinnest wall is **not determined** when the grid does not resolve the whole solid (the
   fill-check warnings of :mod:`mrfoundry.mesh.fill_check`): the estimate cannot see a wall
   that vanished from the grid, so no figure is shown. This also covers analyses stored
@@ -39,6 +43,7 @@ from mrfoundry.mesh.fill_check import (
     UNRESOLVED_SURFACE_QUANTITY,
     VOLUME_DEVIATION_QUANTITY,
 )
+from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import AnalysisWarning
 
 __all__ = [
@@ -47,6 +52,7 @@ __all__ = [
     "format_length_mm",
     "format_with_uncertainty_mm",
     "voxel_count_below",
+    "voxel_count_flagged",
     "voxels_across_wall_text",
     "wall_not_determined",
 ]
@@ -174,24 +180,35 @@ def voxel_count_below(value: float, minimum: float | None) -> str:
 
     A count just below the ``minimum`` of a warning would round to the minimum itself
     (3.996 against 4 is "4.00"), so the warning would not say why it fires; decimals are
-    added until the shown number is smaller than ``minimum``.
+    added until the shown number is smaller than ``minimum``. This always ends: with enough
+    decimals the text is the exact value of the float, which is below ``minimum`` (a count
+    one ulp below 4 reads ``3.9999999999999996``).
     """
     text = f"{value:.2f}"
     if minimum is None or not value < minimum:
         return text
-    for decimals in range(3, 10):
-        if float(text) < minimum:
-            break
+    decimals = 2
+    while not float(text) < minimum:
+        decimals += 1
         text = f"{value:.{decimals}f}"
     return text
 
 
-def voxels_across_wall_text(value: float, minimum: float | None) -> str:
-    """Return the voxel count of the info line: one decimal, or more below the ``minimum``.
+def voxel_count_flagged(warnings: Iterable[AnalysisWarning]) -> bool:
+    """Whether the analysis warns that too few voxels lie across the thinnest wall."""
+    return any(w.quantity == VOXELS_ACROSS_WALL_QUANTITY for w in warnings)
 
-    A count below the minimum is never shown as the minimum itself (3.996 against 4 would read
-    "4.0 (at least 4)"), so it is formatted as in the warning.
+
+def voxels_across_wall_text(
+    value: float, minimum: float | None, warnings: Iterable[AnalysisWarning]
+) -> str:
+    """Return the voxel count of the info line: one decimal, or more when flagged as too few.
+
+    A count that the analysis flags (:func:`voxel_count_flagged`) is never shown as the
+    minimum itself (3.996 against 4 would read "4.0 (at least 4)"), so it is formatted as in
+    the warning. A count that passed the check is rounded to one decimal, also when rounding
+    left it a hair below the minimum (3.9999999 reads "4.0", module docstring).
     """
-    if minimum is not None and value < minimum:
+    if minimum is not None and value < minimum and voxel_count_flagged(warnings):
         return voxel_count_below(value, minimum)
     return f"{value:.1f}"

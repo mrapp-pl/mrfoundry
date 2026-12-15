@@ -70,7 +70,7 @@ def test_cli_builds_the_registry_of_the_composition_root() -> None:
 
 def test_console_script_is_declared() -> None:
     scripts = metadata.entry_points(group="console_scripts")
-    assert any(ep.name == "mrf" and ep.value == "mrfoundry.app.cli:main" for ep in scripts)
+    assert any(ep.name == "mrf" and ep.value == "mrfoundry.app.cli_entry:main" for ep in scripts)
 
 
 @pytest.mark.parametrize(("unit", "scale_to_unit"), [("mm", 1000.0), ("cm", 100.0), ("m", 1.0)])
