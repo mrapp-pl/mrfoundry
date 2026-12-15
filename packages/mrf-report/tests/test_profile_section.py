@@ -103,6 +103,7 @@ def test_resolved_value_row(profile_a: Profile) -> None:
 
 
 def test_other_layers_show_no_invented_fields(profile_a: Profile) -> None:
+    # An override of mu states its mass basis and pour time definition (#719).
     override = ProjectOverride(
         parameter_id="loss_coefficient",
         value=0.15,
@@ -111,6 +112,8 @@ def test_other_layers_show_no_invented_fields(profile_a: Profile) -> None:
         author="test",
         date="2026-12-08",
         confidence=Confidence.MEDIUM,
+        mass_basis="gross_poured",
+        pour_time_definition="a_sqrt_mass_stopper_to_riser",
     )
     constant = Constant(
         id="fictitious_constant",
@@ -212,9 +215,11 @@ def test_profile_text_closes_open_bidi_scopes(tmp_path: Path) -> None:
     assert old in text
     manifest.write_text(text.replace(old, f'name = "Foundry {RLO}B"'), encoding="utf-8")
     profile = load(directory)
+    # Profile B has no pour time method record, which an override of mu would have to name
+    # (#719); any override without a source gives the warning this test needs.
     override = ProjectOverride(
-        parameter_id="loss_coefficient",
-        value=0.15,
+        parameter_id="riser_modulus_margin",
+        value=1.15,
         unit="1",
         reason="test",
         author="test",
@@ -222,7 +227,7 @@ def test_profile_text_closes_open_bidi_scopes(tmp_path: Path) -> None:
         confidence=Confidence.MEDIUM,
     )
     resolver = ProfileResolver(profile, overrides=[override])
-    value = resolver.parameter("loss_coefficient", ProfileQuery(alloy_id=STEEL_B), unit="1")
+    value = resolver.parameter("riser_modulus_margin", ProfileQuery(alloy_id=STEEL_B), unit="1")
     assert value is not None
     assert value.result.warnings
     first = value.result.warnings[0]
