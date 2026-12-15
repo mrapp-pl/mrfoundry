@@ -503,6 +503,7 @@ _FLOAT_RESULT_FACTORIES: Final = {
     ("profile.py", "ProfileResolver._parameter_result"),
     ("profile.py", "ProfileResolver.preset"),
     ("profile.py", "ProfileResolver.table_value"),
+    ("profile.py", "ProfileResolver.graded_value"),
 }
 """Every place in mrf-core that builds a ``Result`` of a float or a tuple of floats, and
 why a non-finite value there never comes without a ``non_finite`` warning."""

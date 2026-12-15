@@ -32,6 +32,7 @@ from mrfoundry.core.materials import AlloyFamily, MaterialKind, Origin
 from mrfoundry.core.profile import (
     APPLIES_TO_KEYS,
     AppliesTo,
+    GradedTable,
     Manifest,
     MoldRecord,
     Parameter,
@@ -2268,3 +2269,222 @@ def test_resolving_under_one_profile_never_returns_the_other(
         assert resolver.record(record_id) is None
     assert resolver.materials is not None
     assert not their_materials & set(resolver.materials)
+
+
+# ---------------------------------------------------------------------------
+# Graded tables (issue #711): lookups by grade and half-open dimension range
+# ---------------------------------------------------------------------------
+
+GRADED_ROWS = [
+    {"grade": "fx1", "dimension_min_m": 0.0, "dimension_max_m": 0.01, "value": 0.0005},
+    {"grade": "fx1", "dimension_min_m": 0.01, "dimension_max_m": 0.016, "value": 0.0007},
+    {"grade": "fx2", "dimension_min_m": 0.0, "dimension_max_m": 0.01, "value": 0.0009},
+    {"grade": "fx2", "dimension_min_m": 0.02, "dimension_max_m": 0.04, "value": 0.0013},
+]
+"""FICTITIOUS rows of a graded table: two made-up grades, every number made up."""
+
+GRADED_TOML = """# FICTITIOUS graded table: made-up grades, every number made up.
+[[graded_tables]]
+id = "fictitious_tolerance"
+unit = "m"
+description = "FICTITIOUS graded table."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FX"
+date = "2026-12-01"
+reason = "FICTITIOUS test value."
+rows = [
+  { grade = "fx1", dimension_min_m = 0.0, dimension_max_m = 0.01, value = 0.0005 },
+  { grade = "fx1", dimension_min_m = 0.01, dimension_max_m = 0.016, value = 0.0007 },
+  { grade = "fx2", dimension_min_m = 0.0, dimension_max_m = 0.01, value = 0.0009 },
+  { grade = "fx2", dimension_min_m = 0.02, dimension_max_m = 0.04, value = 0.0013 },
+]
+"""
+
+
+def graded(**changes: object) -> dict[str, object]:
+    return {"id": "fictitious_tolerance", "unit": "m", "rows": GRADED_ROWS, **PRACTICE, **changes}
+
+
+def with_graded_table(tmp_path: Path, text: str = GRADED_TOML) -> Path:
+    """A draft copy of profile B with ``text`` as ``protected/fictitious.toml``."""
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    (profile / "protected").mkdir()
+    (profile / "protected" / "fictitious.toml").write_text(text, encoding="utf-8")
+    return profile
+
+
+def test_a_linear_table_cannot_hold_a_dimension_lookup() -> None:
+    """The reproduction of issue #711: a linear table has no dimension axis."""
+    with pytest.raises(ValueError, match="unknown x_quantity 'nominal_dimension_m'"):
+        ProfileTable.model_validate(
+            {
+                "id": "chart",
+                "x_quantity": "nominal_dimension_m",
+                "x": [0.01, 0.016],
+                "y": [0.0005, 0.0007],
+                "y_unit": "m",
+                **PRACTICE,
+            }
+        )
+
+
+def test_graded_table_entries() -> None:
+    table = GradedTable.model_validate(graded())
+    assert table.entry_key == "fictitious_tolerance"
+    assert table.grades == ("fx1", "fx2")
+    row = table.row("fx1", 0.013)
+    assert row is not None
+    assert row.value == 0.0007
+    assert table.row("fx2", 0.015) is None  # a gap between rows
+    assert table.row("fx3", 0.005) is None
+    unbounded = [{"grade": "fx1", "dimension_min_m": 0.0, "dimension_max_m": math.inf, "value": 1}]
+    assert GradedTable.model_validate(graded(rows=unbounded)).row("fx1", 1e3) is not None
+    for changes, message in (
+        ({"rows": []}, "at least 1"),
+        ({"unit": "degC"}, "not an SI unit"),
+        ({"origin": "foundry_calibration"}, "accepted on parameters only"),
+        ({"applies_to": {}}, "Extra inputs are not permitted"),
+        ({"entry_id": "x"}, "Extra inputs are not permitted"),
+        ({"rows": [{**GRADED_ROWS[0], "grade": " "}]}, "must not be blank"),
+        ({"rows": [{**GRADED_ROWS[0], "value": math.nan}]}, "must be a finite number"),
+        ({"rows": [{**GRADED_ROWS[0], "value": "1"}]}, "must be a number"),
+        ({"rows": [{**GRADED_ROWS[0], "dimension_min_m": -0.001}]}, "must not be negative"),
+        ({"rows": [{**GRADED_ROWS[0], "dimension_min_m": math.inf}]}, "must be a finite number"),
+        (
+            {"rows": [{**GRADED_ROWS[0], "dimension_max_m": 0.0}]},
+            "dimension_max_m 0.0 m must be above dimension_min_m 0.0 m",
+        ),
+        (
+            {"rows": [{**GRADED_ROWS[0], "dimension_max_m": math.nan}]},
+            "dimension_max_m nan m must be above dimension_min_m 0.0 m",
+        ),
+        (
+            {"rows": [*GRADED_ROWS, {**GRADED_ROWS[1], "dimension_min_m": 0.015}]},
+            "rows of grade 'fx1' overlap: [0.01, 0.016) m and [0.015, 0.016) m",
+        ),
+        (
+            {"rows": [*GRADED_ROWS, GRADED_ROWS[0]]},
+            "rows of grade 'fx1' overlap: [0.0, 0.01) m and [0.0, 0.01) m",
+        ),
+    ):
+        with pytest.raises(ValueError, match=re.escape(message)):
+            GradedTable.model_validate(graded(**changes))
+
+
+def test_graded_tables_belong_in_protected_only(tmp_path: Path) -> None:
+    profile = with_graded_table(tmp_path)
+    loaded = load(profile)
+    assert [table.id for table in loaded.graded_tables] == ["fictitious_tolerance"]
+    assert loaded.graded_tables[0] in loaded.entries
+    assert loaded.paths["fictitious_tolerance"] == profile / "protected" / "fictitious.toml"
+    shutil.copy(profile / "protected" / "fictitious.toml", profile / "process" / "graded.toml")
+    with pytest.raises(ProfileLoadError, match=re.escape("[[graded_tables]] does not belong")):
+        load(profile)
+
+
+def test_graded_table_ids_must_be_unique(tmp_path: Path) -> None:
+    profile = with_graded_table(tmp_path)
+    (profile / "protected" / "second.toml").write_text(GRADED_TOML, encoding="utf-8")
+    with pytest.raises(ProfileLoadError, match="entry id 'fictitious_tolerance' is already used"):
+        load(profile)
+
+
+def test_graded_value_is_a_lookup_never_interpolated(tmp_path: Path) -> None:
+    profile = load(with_graded_table(tmp_path))
+    resolver = ProfileResolver(profile)
+    resolved = resolver.graded_value(
+        "fictitious_tolerance", grade="fx1", dimension_m=0.013, unit="m"
+    )
+    assert resolved is not None
+    # The row value, not 0.0006 interpolated between the rows.
+    assert (resolved.result.value, resolved.result.unit) == (0.0007, "m")
+    assert resolved.layer is ResolutionLayer.PROFILE
+    assert resolved.entry is profile.graded_tables[0]
+    assert resolved.overridden == ()
+    assert resolved.result.source_keys == (profile.source_key("fictitious_tolerance"),)
+    # Profile B is a draft, so the value warns.
+    assert [w.code for w in resolved.result.warnings] == [WarningCode.LOW_CONFIDENCE]
+    # Rows are half-open: the lower bound is in the row, the upper bound in the next one.
+    for grade, dimension_m, value in (
+        ("fx1", 0.0, 0.0005),
+        ("fx1", 0.00999, 0.0005),
+        ("fx1", 0.01, 0.0007),
+        ("fx2", 0.02, 0.0013),
+    ):
+        found = resolver.graded_value(
+            "fictitious_tolerance", grade=grade, dimension_m=dimension_m, unit="m"
+        )
+        assert found is not None
+        assert found.result.value == value, (grade, dimension_m)
+
+
+@pytest.mark.parametrize(
+    ("grade", "dimension_m", "unit", "message"),
+    [
+        (
+            "fx1",
+            0.016,
+            "m",
+            "fictitious_tolerance: dimension 0.016 m of grade 'fx1' is outside every row "
+            "([0.0, 0.01) m, [0.01, 0.016) m); a graded table is never extrapolated",
+        ),
+        (
+            "fx2",
+            0.015,
+            "m",
+            "fictitious_tolerance: dimension 0.015 m of grade 'fx2' is outside every row "
+            "([0.0, 0.01) m, [0.02, 0.04) m); a graded table is never extrapolated",
+        ),
+        (
+            "fx3",
+            0.005,
+            "m",
+            "fictitious_tolerance: grade 'fx3' is not in the table; its grades are fx1, fx2",
+        ),
+        ("fx1", -0.001, "m", "dimension_m must be a finite number not below 0, not -0.001"),
+        ("fx1", math.nan, "m", "dimension_m must be a finite number not below 0, not nan"),
+        ("fx1", math.inf, "m", "dimension_m must be a finite number not below 0, not inf"),
+        (
+            "fx1",
+            0.005,
+            "mm",
+            "fictitious_tolerance (fictitious_tolerance) is given in 'm', but 'mm' was asked for",
+        ),
+    ],
+)
+def test_graded_value_outside_every_row_or_grade_is_an_error(
+    tmp_path: Path, grade: str, dimension_m: float, unit: str, message: str
+) -> None:
+    resolver = ProfileResolver(load(with_graded_table(tmp_path)))
+    with pytest.raises(ProfileResolutionError, match=re.escape(message)):
+        resolver.graded_value(
+            "fictitious_tolerance", grade=grade, dimension_m=dimension_m, unit=unit
+        )
+
+
+def test_graded_value_without_the_table_is_none(tmp_path: Path, profile_a: Profile) -> None:
+    for resolver in (ProfileResolver(None), ProfileResolver(profile_a)):
+        assert (
+            resolver.graded_value("fictitious_tolerance", grade="fx1", dimension_m=0.005, unit="m")
+            is None
+        )
+    # A linear table of that id is not a graded table, and the other way round.
+    resolver = ProfileResolver(load(with_graded_table(tmp_path)))
+    assert resolver.table_value("fictitious_tolerance", ProfileQuery(), unit="m") is None
+
+
+def test_graded_value_carries_the_provenance_warnings(tmp_path: Path) -> None:
+    text = GRADED_TOML.replace('confidence = "medium"', 'confidence = "low"').replace(
+        'reason = "FICTITIOUS test value."',
+        'reason = "FICTITIOUS test value."\nsource = "TODO(source)"',
+    )
+    profile = load(with_graded_table(tmp_path, text))
+    resolved = ProfileResolver(profile).graded_value(
+        "fictitious_tolerance", grade="fx2", dimension_m=0.03, unit="m"
+    )
+    assert resolved is not None
+    assert resolved.confidence is Confidence.LOW
+    assert sorted(w.code for w in resolved.result.warnings) == sorted(
+        [WarningCode.MISSING_SOURCE, WarningCode.LOW_CONFIDENCE, WarningCode.LOW_CONFIDENCE]
+    )
