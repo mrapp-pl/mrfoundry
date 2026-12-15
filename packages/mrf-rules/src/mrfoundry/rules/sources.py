@@ -32,7 +32,8 @@ SourceKeys = tuple[str, ...]
 _KEY_RE: Final = re.compile(BIBTEX_KEY_PATTERN)
 
 # A binary sequence iterates as integers (b"ab" as 97 and 98) and an empty one would pass
-# as no keys, so it is rejected by its type like a string is.
+# as no keys, so it is rejected by its type like a string is. The gating rules share this
+# one definition for their sequence inputs (mrfoundry.rules.gating imports it from here).
 _BINARY_TYPES: Final = (bytes, bytearray, memoryview)
 
 
