@@ -1724,6 +1724,20 @@ def test_main_prints_the_left_out_pours_as_notes(
     note = skipped_note(calibrated_where(profile), 3, [("a_pour_003", reason)])
     assert f"note: {note}\n" in out, out
     assert "check_profile: OK" in out, out
+    # The summary line counts the notes, so it alone shows that pours were left out.
+    assert ", 0 error(s), 2 warning(s), 1 note(s)\n" in out, out
+
+
+def test_check_report_keeps_its_positional_fields() -> None:
+    # notes came after the fields CheckReport had before it, so a positional call still
+    # fills errors, warnings, file_count, entry_count and manifest as before.
+    report = profile_check.CheckReport(["an error"], ["a warning"], 3, 4, None)
+    assert report.errors == ["an error"]
+    assert report.warnings == ["a warning"]
+    assert report.file_count == 3
+    assert report.entry_count == 4
+    assert report.manifest is None
+    assert report.notes == []
 
 
 def test_pour_mismatches_is_pure_and_empty_for_a_matching_pour() -> None:

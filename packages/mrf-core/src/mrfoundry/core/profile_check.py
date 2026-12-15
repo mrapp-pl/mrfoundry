@@ -148,12 +148,13 @@ class CheckReport:
 
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
-    notes: list[str] = field(default_factory=list)
-    """Information that is neither an error nor a warning: the pours of a dataset left out of
-    a calibrated parameter, one note per parameter."""
     file_count: int = 0
     entry_count: int = 0
     manifest: Manifest | None = None
+    notes: list[str] = field(default_factory=list)
+    """Information that is neither an error nor a warning: the pours of a dataset left out of
+    a calibrated parameter, one note per parameter. Last, so that the positional order of the
+    fields above stays as it was."""
 
     @property
     def ok(self) -> bool:
@@ -610,7 +611,10 @@ def pour_mismatches(
     (the class of the pour's mold type), ``filter`` (a pour without ``filter`` used none) and
     ``mass_range_kg`` (over the mass of the parameter's ``mass_basis``, else the gross poured
     mass). ``alloy_family`` and ``mold_class`` are those of the pour's alloy and mold type,
-    looked up by the caller; ``None`` (not found) is not compared. Pure: no I/O.
+    looked up by the caller; ``None`` (not found) is not compared. ``None`` means "not
+    compared", not "mismatch", so a caller must reject or report a pour whose alloy or mold
+    type it cannot look up before it calls this, or that pour counts unclassified (the checker
+    reports the missing material or mold type as an error of its own). Pure: no I/O.
     """
     problems: list[str] = []
     if pour.pour_time_definition != parameter.pour_time_definition:
@@ -1040,7 +1044,8 @@ def _print_report(report: CheckReport, out: TextIO, *, released: bool) -> None:
     print(
         f"check_profile: {status}: {profile}{action}, {report.entry_count} "
         f"entr{'y' if report.entry_count == 1 else 'ies'} in {report.file_count} file(s), "
-        f"{len(report.errors)} error(s), {len(report.warnings)} warning(s)",
+        f"{len(report.errors)} error(s), {len(report.warnings)} warning(s), "
+        f"{len(report.notes)} note(s)",
         file=out,
     )
 
