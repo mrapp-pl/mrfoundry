@@ -1,6 +1,7 @@
 """Tests of the build identity: the git source, the build stamp source and the unknown case."""
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -10,6 +11,7 @@ import pytest
 
 from mrfoundry.project import build_identity as bi
 from mrfoundry.project.build_identity import (
+    _GIT_REPOSITORY_ENV_VARS,
     APP_VERSION_KEY,
     BUILD_COMMIT_KEY,
     UNKNOWN,
@@ -27,18 +29,21 @@ needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not i
 
 
 def _git(root: Path, *args: str) -> str:
+    # Ignore the caller's repository like the module does, so the tests also run in a hook.
+    env = {key: value for key, value in os.environ.items() if key not in _GIT_REPOSITORY_ENV_VARS}
     completed = subprocess.run(
         ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
         capture_output=True,
         text=True,
         check=True,
+        env=env,
     )
     return completed.stdout.strip()
 
 
-def _repo(tmp_path: Path) -> tuple[Path, str]:
+def _repo(tmp_path: Path, name: str = "checkout") -> tuple[Path, str]:
     """A git working tree with one committed file; returns its root and the commit."""
-    root = tmp_path / "checkout"
+    root = tmp_path / name
     root.mkdir()
     _git(root, "init", "-q")
     (root / "tracked.txt").write_text("one\n", encoding="utf-8")
@@ -86,6 +91,53 @@ def test_the_dev_checkout_records_its_own_head() -> None:
     assert identity.source == "git"
     assert identity.commit == _git(root, "rev-parse", "HEAD")
     assert identity.modified is not None
+
+
+@needs_git
+def test_git_variables_of_the_caller_do_not_redirect_the_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Inside a git hook ``GIT_DIR`` and friends point at the hook's repository."""
+    root, commit = _repo(tmp_path)
+    other, _ = _repo(tmp_path, "other")
+    (other / "tracked.txt").write_text("changed in the other tree\n", encoding="utf-8")
+    _git(other, "commit", "-q", "--no-gpg-sign", "-am", "second")
+    other_commit = _git(other, "rev-parse", "HEAD")
+    assert other_commit != commit
+    (other / "tracked.txt").write_text("modified in the other tree\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(other / ".git" / "index"))
+    monkeypatch.setenv("GIT_COMMON_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_OBJECT_DIRECTORY", str(other / ".git" / "objects"))
+    monkeypatch.setenv("GIT_ALTERNATE_OBJECT_DIRECTORIES", str(other / ".git" / "objects"))
+    identity = build_identity(stamp_path=tmp_path / "no_stamp.json", checkout=root)
+    assert identity == BuildIdentity(commit=commit, modified=False, source="git")
+
+
+@needs_git
+@pytest.mark.parametrize(
+    "variable",
+    [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    ],
+)
+@pytest.mark.parametrize("target", ["missing", "empty"])
+def test_each_redirecting_variable_is_ignored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str, target: str
+) -> None:
+    """Each variable alone, pointing at a missing path or an empty directory, changes nothing."""
+    root, commit = _repo(tmp_path)
+    path = tmp_path / "elsewhere"
+    if target == "empty":
+        path.mkdir()
+    monkeypatch.setenv(variable, str(path))
+    assert read_git_identity(root) == BuildIdentity(commit=commit, modified=False, source="git")
 
 
 def test_a_directory_without_git_gives_unknown(tmp_path: Path) -> None:
