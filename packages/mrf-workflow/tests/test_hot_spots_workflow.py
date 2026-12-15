@@ -23,6 +23,7 @@ from mrfoundry.analysis.modulus import (
 )
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.workflow import (
     STAGE_HOT_SPOTS,
     STAGE_ZONE_MODULI,
@@ -200,10 +201,16 @@ def test_hot_spot_warnings_are_propagated() -> None:
     plate = t0.plate(0.02, 0.2, 0.2)
     result = analyze_hot_spots(analyze_casting_model(plate.mesh, 0.008), plate.mesh)
 
-    (warning,) = result.warnings
+    # The plate is also the thinnest wall of the casting: the analysis warns about it too,
+    # once on the result and not on the zone (issue #983).
+    warning, wall_warning = result.warnings
     assert warning.quantity == HOT_SPOT_VOXELS_ACROSS_QUANTITY
+    assert wall_warning.quantity == VOXELS_ACROSS_WALL_QUANTITY
     assert result.zones[0].warnings == (warning,)
-    assert result.to_provenance()["warnings"] == [warning.model_dump(mode="json")]
+    assert result.to_provenance()["warnings"] == [
+        warning.model_dump(mode="json"),
+        wall_warning.model_dump(mode="json"),
+    ]
 
 
 def test_modulus_warnings_are_propagated_once() -> None:
