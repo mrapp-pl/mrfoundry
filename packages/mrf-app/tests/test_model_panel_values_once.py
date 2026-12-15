@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 import trimesh
-from PySide6.QtCore import QCoreApplication, QSettings, QTranslator
+from PySide6.QtCore import QCoreApplication, QEvent, QSettings, QTranslator
 from PySide6.QtWidgets import QApplication
 
 from mrfoundry.app.languages import translation_binary
@@ -46,6 +46,8 @@ def panel(qapp: QApplication) -> Iterator[ModelPanel]:
     model_panel = ModelPanel()
     yield model_panel
     model_panel.deleteLater()
+    # Delete it now: a panel left alive would count its reads in the next test.
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 def _import(path: Path, mesh: trimesh.Trimesh) -> ImportResult:
