@@ -352,6 +352,8 @@ def test_earliest_time_west_of_utc_is_shown_in_utc_labeled_utc(
     with pytest.raises(OverflowError):
         _EARLIEST.astimezone()
     panel.set_project(_project(_record(created_at=_EARLIEST)), None)
+    # Compared with strftime itself: "%Y" pads year 1 to "0001" on Windows and macOS
+    # but not with glibc ("1-01-01"), so a literal would pin one platform's output.
     assert panel.row_texts(0)[0] == _EARLIEST.strftime(DATE_FORMAT) + UTC_SUFFIX
     item = panel.analyses_list.topLevelItem(0)
     assert item is not None
