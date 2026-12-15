@@ -14,10 +14,12 @@ from mrfoundry.core.materials import (
     CONFIDENCE_CEILINGS,
     MATERIAL_ORIGINS,
     PROPERTY_CATALOG,
+    PROPERTY_CONFIDENCE_CEILINGS,
     REQUIRED_METADATA,
     Layer,
     MaterialLoadError,
     Origin,
+    composition_sum_warning,
     load_material_file,
     load_materials,
     lowest_confidence,
@@ -670,18 +672,19 @@ def test_user_binder_must_match_the_public_binder(tmp_path: Path) -> None:
     public = tmp_path / "public"
     user = tmp_path / "user"
     write(public, MOLD_FILE, mold(description="Public.", binder="binder A"))
-    write(user, MOLD_FILE, mold(description="User.", binder="binder B", moisture=0.2))
+    # The moisture stays the public one: another moisture needs its own id (issue #720).
+    write(user, MOLD_FILE, mold(description="User.", binder="binder B"))
     with pytest.raises(MaterialLoadError, match="binder = 'binder B' differs"):
         load_materials(public, user)
 
-    write(user, MOLD_FILE, mold(description="User.", binder=None, moisture=0.2))
+    write(user, MOLD_FILE, mold(description="User.", binder=None))
     sand = load_materials(public, user)["example_fictitious_sand"]
     assert sand.material.binder == "binder A"
     assert sand.material.description == "User."
-    assert sand.scalar("moisture_mass_fraction").value == 0.2
+    assert sand.scalar("moisture_mass_fraction").value == 0.1
 
     write(public, MOLD_FILE, mold(description="Public.", binder=None))
-    write(user, MOLD_FILE, mold(description="User.", binder="binder B", moisture=0.2))
+    write(user, MOLD_FILE, mold(description="User.", binder="binder B"))
     assert load_materials(public, user)["example_fictitious_sand"].material.binder == "binder B"
 
 
@@ -1048,7 +1051,8 @@ def test_profile_only_origins_are_rejected_in_material_data(tmp_path: Path, orig
 
 
 def test_new_origins_have_their_ceilings_and_metadata() -> None:
-    assert CONFIDENCE_CEILINGS[Origin.FOUNDRY_CALIBRATION] is Confidence.HIGH
+    # medium until a criterion on sample count and spread is set (issue #1056).
+    assert CONFIDENCE_CEILINGS[Origin.FOUNDRY_CALIBRATION] is Confidence.MEDIUM
     assert CONFIDENCE_CEILINGS[Origin.VENDOR_DOCUMENT] is Confidence.MEDIUM
     assert CONFIDENCE_CEILINGS[Origin.FOUNDRY_PRACTICE] is Confidence.MEDIUM
     assert set(REQUIRED_METADATA) == set(Origin)
@@ -1177,3 +1181,283 @@ def test_scalar_of_either_form_rejects_an_impossible_temperature(
     assert result.warnings[0].quantity == f"example_fictitious_interface.{prop}"
     assert "above 0 K" in result.warnings[0].message
     assert result.source_keys == ("Fixture2000",)
+
+
+# Issue #720: decisions by the physics owner on overrides, the IHTC, shrinkage, composition
+# and CALPHAD. Every value here is fictitious.
+SHRINKAGE = """
+[[properties]]
+property = "solidification_shrinkage"
+definition = "{definition}"
+value = {value}
+unit = "1"
+description = "Fictitious."
+confidence = "low"
+origin = "default"
+reason = "fictitious"
+source = {{ bibtex_key = "Fixture2000", page = "8" }}
+valid_range = {{ min = -10.0, max = 10.0, unit = "1" }}
+"""
+USER_HEADER = USER_OVERRIDE[: USER_OVERRIDE.index("[[properties]]")]
+
+
+def shrinkage(*, definition: str = "relative_to_liquid_density", value: float = 0.03) -> str:
+    return SHRINKAGE.format(definition=definition, value=value)
+
+
+def liquid_density(temperature_k: float) -> str:
+    start = ALLOY.index('[[properties]]\nproperty = "density_liquid_kg_per_m3"')
+    end = ALLOY.index('[[properties]]\nproperty = "composition"')
+    entry = ALLOY[start:end]
+    return replace(entry, "at_temperature_k = 1000.0", f"at_temperature_k = {temperature_k}")
+
+
+def test_user_override_at_another_temperature_is_an_error(tmp_path: Path) -> None:
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    write(public, ALLOY_FILE, ALLOY)
+    # The public liquid density is given at 1000 K; a foundry value at 1100 K would leave the
+    # public value in use for every rule that asks for 1000 K.
+    write(user, ALLOY_FILE, USER_HEADER + liquid_density(1100.0))
+    with pytest.raises(MaterialLoadError, match=r"at_temperature_k = 1100\.0") as caught:
+        load_materials(public, user)
+    assert "at_temperature_k = 1000.0" in str(caught.value)
+    assert "new material id" in str(caught.value)
+
+    write(user, ALLOY_FILE, USER_HEADER + liquid_density(1000.0))
+    alloy = load_materials(public, user)["example_fictitious_alloy"]
+    density = alloy.find("density_liquid_kg_per_m3", at_temperature_k=1000.0)
+    assert density is not None
+    assert density.layer is Layer.USER
+    assert density.overridden is not None
+
+
+def test_user_override_with_another_shrinkage_definition_is_an_error(tmp_path: Path) -> None:
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    write(public, ALLOY_FILE, ALLOY + shrinkage())
+    write(user, ALLOY_FILE, USER_HEADER + shrinkage(definition="relative_to_solid_density"))
+    with pytest.raises(MaterialLoadError, match="definition = 'relative_to_solid_density'"):
+        load_materials(public, user)
+
+    write(user, ALLOY_FILE, USER_HEADER + shrinkage(value=0.05))
+    alloy = load_materials(public, user)["example_fictitious_alloy"]
+    result = alloy.scalar("solidification_shrinkage", definition="relative_to_liquid_density")
+    assert result.value == 0.05
+
+
+def test_user_layer_may_still_add_entries_with_identifying_qualifiers(tmp_path: Path) -> None:
+    # An element, a solid fraction basis or a critical liquid fraction convention identifies
+    # another entry, so adding one is not an override with another qualifier.
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    write(public, ALLOY_FILE, ALLOY)
+    start = ALLOY.index('[[properties]]\nproperty = "composition"')
+    end = ALLOY.index("[[tables]]")
+    silicon = replace(ALLOY[start:end], 'element = "C"', 'element = "Si"')
+    write(user, ALLOY_FILE, USER_HEADER + silicon)
+    alloy = load_materials(public, user)["example_fictitious_alloy"]
+    assert alloy.scalar("composition", element="Si").value == 0.002
+    assert alloy.scalar("composition", element="C").value == 0.002
+
+
+BINDER_FRACTION = """
+[[properties]]
+property = "binder_mass_fraction"
+value = {value}
+unit = "1"
+description = "Fictitious."
+confidence = "low"
+origin = "default"
+reason = "fictitious"
+source = {{ bibtex_key = "Fixture2000", page = "9" }}
+valid_range = {{ min = 0.0, max = 1.0, unit = "1" }}
+"""
+
+
+@pytest.mark.parametrize("prop", ["moisture_mass_fraction", "binder_mass_fraction"])
+def test_user_layer_may_not_change_the_moisture_or_binder_fraction(
+    tmp_path: Path, prop: str
+) -> None:
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    binder_line = BINDER_FRACTION.format(value=0.05)
+    write(public, MOLD_FILE, mold(description="Public.", binder=None) + binder_line)
+    if prop == "moisture_mass_fraction":
+        changed = mold(description="User.", binder=None, moisture=0.2)
+    else:
+        changed = mold(description="User.", binder=None) + BINDER_FRACTION.format(value=0.08)
+    write(user, MOLD_FILE, changed)
+    with pytest.raises(MaterialLoadError, match=f"{prop} = 0.\\d+ differs") as caught:
+        load_materials(public, user)
+    assert "needs its own id" in str(caught.value)
+
+    # Repeating the public value unchanged is not a change.
+    write(user, MOLD_FILE, mold(description="User.", binder=None) + binder_line)
+    sand = load_materials(public, user)["example_fictitious_sand"]
+    assert sand.scalar("moisture_mass_fraction").value == 0.1
+    assert sand.scalar("binder_mass_fraction").value == 0.05
+
+
+def ihtc(*, origin_fields: str, confidence: str) -> str:
+    text = interface()
+    text = replace(text, 'confidence = "low"', f'confidence = "{confidence}"')
+    return replace(text, 'origin = "default"\nreason = "fictitious"', origin_fields)
+
+
+LITERATURE_IHTC = 'origin = "literature"'
+MEASURED_IHTC = (
+    'origin = "foundry_measurement"\nmethod = "fictitious"\ninstrument = "fictitious"\n'
+    'date = "2026-01-01"\nsample_reference = "fixture"'
+)
+
+
+@pytest.mark.parametrize("confidence", ["medium", "high"])
+def test_literature_ihtc_is_capped_at_low_confidence(tmp_path: Path, confidence: str) -> None:
+    text = ihtc(origin_fields=LITERATURE_IHTC, confidence=confidence)
+    with pytest.raises(MaterialLoadError, match="above the ceiling 'low'") as caught:
+        load_material_file(write(tmp_path, INTERFACE_FILE, text))
+    assert "heat_transfer_coefficient_w_per_m2_k" in str(caught.value)
+    ceiling = PROPERTY_CONFIDENCE_CEILINGS[
+        ("heat_transfer_coefficient_w_per_m2_k", Origin.LITERATURE)
+    ]
+    assert ceiling is Confidence.LOW
+
+
+def test_literature_ihtc_at_low_confidence_loads_with_a_warning(tmp_path: Path) -> None:
+    write(tmp_path, ALLOY_FILE, ALLOY)
+    write(tmp_path, MOLD_FILE, mold(description="Fictitious.", binder=None))
+    write(tmp_path, INTERFACE_FILE, ihtc(origin_fields=LITERATURE_IHTC, confidence="low"))
+    pair = load_materials(tmp_path)["example_fictitious_interface"]
+    result = pair.at_temperature("heat_transfer_coefficient_w_per_m2_k", 700.0)
+    assert result.value == 100.0
+    assert [w.code for w in result.warnings] == [WarningCode.LOW_CONFIDENCE]
+
+
+def test_ihtc_measured_by_the_foundry_keeps_its_ceiling(tmp_path: Path) -> None:
+    text = ihtc(origin_fields=MEASURED_IHTC, confidence="high")
+    material = load_material_file(write(tmp_path, INTERFACE_FILE, text))
+    assert material.properties[0].confidence is Confidence.HIGH
+
+
+@pytest.mark.parametrize("definition", ["relative_to_liquid_density", "relative_to_solid_density"])
+@pytest.mark.parametrize("value", [3.0, 1.0, -0.01])
+def test_shrinkage_outside_zero_to_one_is_rejected(
+    tmp_path: Path, definition: str, value: float
+) -> None:
+    # 3.0 is a value typed in percent; a negative shrinkage (expansion) needs its own decision.
+    text = ALLOY + shrinkage(definition=definition, value=value)
+    with pytest.raises(MaterialLoadError, match="solidification_shrinkage must be from 0"):
+        load_material_file(write(tmp_path, "a.toml", text))
+
+
+@pytest.mark.parametrize("value", [0.0, 0.03, 0.999])
+def test_shrinkage_from_zero_to_below_one_loads(tmp_path: Path, value: float) -> None:
+    for definition in ("relative_to_liquid_density", "relative_to_solid_density"):
+        text = ALLOY + shrinkage(definition=definition, value=value)
+        material = load_material_file(write(tmp_path, "a.toml", text))
+        assert material.properties[-1].value == value
+
+
+def composition(element: str, value: float) -> str:
+    start = ALLOY.index('[[properties]]\nproperty = "composition"')
+    end = ALLOY.index("[[tables]]")
+    entry = replace(ALLOY[start:end], 'element = "C"', f'element = "{element}"')
+    return replace(entry, "value = 0.002", f"value = {value}")
+
+
+def test_composition_above_one_gives_a_warning_with_the_sum(tmp_path: Path) -> None:
+    text = replace(ALLOY, "value = 0.002", "value = 0.9")
+    text += composition("Fe", 0.9) + composition("Si", 0.9)
+    write(tmp_path, ALLOY_FILE, text)
+    alloy = load_materials(tmp_path)["example_fictitious_alloy"]  # never an error
+    result = alloy.scalar("composition", element="Fe")
+    assert result.value == 0.9
+    sums = [w for w in result.warnings if w.code is WarningCode.OUT_OF_RANGE]
+    assert len(sums) == 1
+    assert sums[0].value == pytest.approx(2.7)
+    assert sums[0].quantity == "example_fictitious_alloy.composition"
+    assert "2.7" in sums[0].message
+    warning = composition_sum_warning(alloy.material)
+    assert warning is not None
+    assert warning.value == pytest.approx(2.7)
+    # Other properties of the alloy are not composition results and carry no such warning.
+    assert not alloy.scalar("liquidus_temperature_k").has_warnings
+
+
+def test_composition_up_to_one_gives_no_warning(tmp_path: Path) -> None:
+    text = ALLOY + composition("Fe", 0.998)
+    write(tmp_path, ALLOY_FILE, text)
+    alloy = load_materials(tmp_path)["example_fictitious_alloy"]
+    assert composition_sum_warning(alloy.material) is None
+    assert not alloy.scalar("composition", element="Fe").has_warnings
+
+
+def test_user_override_that_pushes_the_composition_above_one_warns(tmp_path: Path) -> None:
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    write(public, ALLOY_FILE, ALLOY + composition("Fe", 0.97))
+    # The user layer enters 0.3 % carbon as 0.3: the merged sum is 1.27.
+    write(user, ALLOY_FILE, USER_HEADER + composition("C", 0.3))
+    alloy = load_materials(public, user)["example_fictitious_alloy"]
+    result = alloy.scalar("composition", element="Fe")
+    sums = [w for w in result.warnings if w.code is WarningCode.OUT_OF_RANGE]
+    assert [w.value for w in sums] == [pytest.approx(1.27)]
+
+
+def test_user_layer_may_not_add_a_density_at_a_further_temperature(tmp_path: Path) -> None:
+    # Pins the current reading of decision 1 (issue #720): the check is per property, so a user
+    # density at another at_temperature_k is rejected even next to an exact override of the
+    # public one. Allowing it needs a decision by the physics owner.
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    write(public, ALLOY_FILE, ALLOY)
+    write(user, ALLOY_FILE, USER_HEADER + liquid_density(1000.0) + liquid_density(1100.0))
+    with pytest.raises(MaterialLoadError, match=r"at_temperature_k = 1100\.0"):
+        load_materials(public, user)
+
+
+def solid_density(temperature_k: float) -> str:
+    entry = liquid_density(temperature_k)
+    entry = replace(entry, "density_liquid_kg_per_m3", "density_solid_kg_per_m3")
+    return replace(entry, "value = 5000.0", "value = 5200.0")
+
+
+def test_user_solid_density_at_another_temperature_is_an_error(tmp_path: Path) -> None:
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    write(public, ALLOY_FILE, ALLOY + solid_density(1000.0))
+    write(user, ALLOY_FILE, USER_HEADER + solid_density(900.0))
+    with pytest.raises(MaterialLoadError, match="density_solid_kg_per_m3 with at_temperature_k"):
+        load_materials(public, user)
+
+    write(user, ALLOY_FILE, USER_HEADER + solid_density(1000.0))
+    alloy = load_materials(public, user)["example_fictitious_alloy"]
+    density = alloy.find("density_solid_kg_per_m3", at_temperature_k=1000.0)
+    assert density is not None
+    assert density.layer is Layer.USER
+
+
+@pytest.mark.parametrize("prop", ["moisture_mass_fraction", "binder_mass_fraction"])
+def test_user_layer_may_add_a_fraction_the_public_mold_lacks(tmp_path: Path, prop: str) -> None:
+    # Pins the current reading of decision 2 (issue #720): only a change of a public fraction is
+    # rejected. A fraction the public mold does not give may be added, and the public tables stay
+    # in use. Whether that should also need a new material id is open for the physics owner.
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    public_mold = mold(description="Public.", binder=None)
+    public_header = public_mold[: public_mold.index("[[properties]]")]
+    write(public, MOLD_FILE, public_header + MOLD_SPECIFIC_HEAT.format(low=800.0, high=1100.0))
+    if prop == "moisture_mass_fraction":
+        added = mold(description="User.", binder=None, moisture=0.2)
+    else:
+        user_mold = mold(description="User.", binder=None)
+        user_header = user_mold[: user_mold.index("[[properties]]")]
+        added = user_header + BINDER_FRACTION.format(value=0.2)
+    write(user, MOLD_FILE, added)
+    sand = load_materials(public, user)["example_fictitious_sand"]
+    assert sand.scalar(prop).value == 0.2
+    assert sand.at_temperature("specific_heat_j_per_kg_k", 650.0).value == 950.0
+    table = sand.find("specific_heat_j_per_kg_k")
+    assert table is not None
+    assert table.layer is Layer.PUBLIC

@@ -1,6 +1,7 @@
 """Tests for mrfoundry.rules.sources. The keys are made up, not real references."""
 
 import math
+from collections.abc import Callable
 
 import pytest
 
@@ -25,12 +26,31 @@ def test_no_source_keys_is_allowed() -> None:
 
 
 def test_a_string_is_not_a_tuple_of_keys() -> None:
-    with pytest.raises(TypeError, match="not a string"):
+    with pytest.raises(
+        TypeError, match=r"^source keys of p must be a tuple of keys, not a string$"
+    ):
         check_source_keys("Fixture2000", parameter="p")  # type: ignore[arg-type]
 
 
+BINARY_TYPES: dict[str, Callable[[bytes], object]] = {
+    "bytes": bytes,
+    "bytearray": bytearray,
+    "memoryview": memoryview,
+}
+
+
+@pytest.mark.parametrize("content", [b"", b"ab"])
+@pytest.mark.parametrize("kind", list(BINARY_TYPES))
+def test_a_binary_sequence_is_not_a_tuple_of_keys(kind: str, content: bytes) -> None:
+    # An empty one would otherwise pass as no keys, and b"ab" would be read as the keys 97
+    # and 98; each one is rejected by its type, like a string.
+    source_keys = BINARY_TYPES[kind](content)
+    with pytest.raises(TypeError, match=rf"^source keys of p must be a tuple of keys, not {kind}$"):
+        check_source_keys(source_keys, parameter="p")  # type: ignore[arg-type]
+
+
 def test_a_key_must_be_a_string() -> None:
-    with pytest.raises(TypeError, match="not a string"):
+    with pytest.raises(TypeError, match=r"^source key 2000 of p is not a string$"):
         check_source_keys((2000,), parameter="p")  # type: ignore[arg-type]
 
 
