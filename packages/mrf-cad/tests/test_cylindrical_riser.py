@@ -154,12 +154,18 @@ def _bounding_box_m(shape: TopoDS_Shape) -> tuple[float, ...]:
 
 @pytest.mark.parametrize(
     "axis",
-    [(1.5e308, 1.5e308, 1.5e308), (5e-324, 5e-324, 5e-324), (10**308, 10**308, 10**308)],
-    ids=["overflowing-length", "subnormal", "huge-int"],
+    [
+        (1.5e308, 1.5e308, 1.5e308),
+        (-1.5e308, 1.5e308, -1.5e308),
+        (5e-324, 5e-324, 5e-324),
+        (10**308, 10**308, 10**308),
+    ],
+    ids=["overflowing-length", "overflowing-length-mixed-signs", "subnormal", "huge-int"],
 )
 def test_axis_with_extreme_finite_components_builds_the_normalized_riser(axis: Vector3) -> None:
-    unit = 1.0 / math.sqrt(3.0)
-    expected_riser = _riser((unit, unit, unit))
+    # Every case has three components of equal magnitude.
+    ux, uy, uz = (math.copysign(1.0 / math.sqrt(3.0), component) for component in axis)
+    expected_riser = _riser((ux, uy, uz))
     expected = shape_signature(expected_riser)
 
     actual_riser = _riser(axis)
