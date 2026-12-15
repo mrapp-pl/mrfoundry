@@ -165,27 +165,49 @@ TOO_LONG_NAME = "x" * 300 + ".toml"
 """A file name longer than the 255 bytes most file systems allow, so a lookup fails with
 ``ENAMETOOLONG`` rather than ``ENOENT``."""
 
+NUL_NAME = "alloy\x00.toml"
+"""A file name with a NUL byte, which no file system allows: the lookup raises ``ValueError``."""
 
-def test_the_reader_reports_a_name_that_is_too_long(tmp_path: Path) -> None:
-    """Every ``OSError`` behind a lookup is the loader's own error, not only a missing file."""
-    path = tmp_path / TOO_LONG_NAME
+BAD_NAMES = [
+    pytest.param(TOO_LONG_NAME, OSError, id="too-long"),
+    pytest.param(NUL_NAME, ValueError, id="nul-byte"),
+]
+
+
+@pytest.mark.parametrize(("name", "cause_type"), BAD_NAMES)
+def test_the_reader_reports_a_name_it_cannot_look_up(
+    tmp_path: Path, name: str, cause_type: type[Exception]
+) -> None:
+    """Every error behind a lookup is the loader's own error, not only a missing file."""
+    path = tmp_path / name
     for read in (read_toml_text, load_toml_file):
         with pytest.raises(FixtureError, match="cannot read file: ") as info:
             read(path, FixtureError)
         assert info.value.path == path
-        assert isinstance(info.value.__cause__, OSError)
+        assert isinstance(info.value.__cause__, cause_type)
 
 
+@pytest.mark.parametrize(("name", "cause_type"), BAD_NAMES)
 @pytest.mark.parametrize(
     ("load", "error_type"),
-    [(load_material_file, MaterialLoadError), (load_constants_file, ConstantsLoadError)],
+    [
+        pytest.param(load_material_file, MaterialLoadError, id="material"),
+        pytest.param(load_constants_file, ConstantsLoadError, id="constants"),
+        pytest.param(
+            lambda path: read_profile_file(path, "process"), ProfileLoadError, id="profile"
+        ),
+    ],
 )
-def test_a_loader_reports_a_name_that_is_too_long_as_its_own_error(
-    tmp_path: Path, load: Callable[[Path], object], error_type: type[Exception]
+def test_a_loader_reports_a_name_it_cannot_look_up_as_its_own_error(
+    tmp_path: Path,
+    load: Callable[[Path], object],
+    error_type: type[Exception],
+    name: str,
+    cause_type: type[Exception],
 ) -> None:
     with pytest.raises(error_type, match="cannot read file: ") as info:
-        load(tmp_path / TOO_LONG_NAME)
-    assert isinstance(info.value.__cause__, OSError)
+        load(tmp_path / name)
+    assert isinstance(info.value.__cause__, cause_type)
 
 
 def test_the_reader_reports_a_file_it_may_not_look_up(

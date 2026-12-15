@@ -37,12 +37,13 @@ def read_toml_text(path: Path, error_type: TomlErrorType) -> str:
             mark.
     """
     # ``Path.exists`` would hide only some lookup errors and let the others (an over-long name,
-    # a directory without search permission) through raw, so the lookup is done here.
+    # a directory without search permission) through raw, so the lookup is done here. A NUL
+    # byte in the path is a ``ValueError``, not an ``OSError``.
     try:
         mode: int | None = path.stat().st_mode
     except FileNotFoundError:
         mode = None  # reported by the read below, as before
-    except OSError as error:
+    except (OSError, ValueError) as error:
         raise error_type(path, f"cannot read file: {error}") from error
     if mode is not None and not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
         raise error_type(path, "not a regular file")
