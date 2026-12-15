@@ -51,10 +51,11 @@ The convergence check (``hot_spot_convergence``: grids and distance fields at h 
 the hot spots on both, the comparison) has its own figures, from the table "Result:
 ``--step convergence``" of the section "Convergence step h vs h/2 and feeding routes (G2)"
 of the same page (see :func:`convergence_check_cost`). There the inside voxel count is the
-one at h, and the time and the memory are those of the whole check. The memory per
-voxel (:data:`CONVERGENCE_MEMORY_BYTES_PER_VOXEL`) comes from the newer cloud table
-"``--step convergence``" of the section "Re-measured after #377 and #378 (2026-12-08)" of
-the same page.
+one at h, and the time and the memory are those of the whole check. That table gives the
+voxel ranges and the threshold. The time range (:data:`CONVERGENCE_TIME_RANGE_S`) comes
+from the table "Windows, ``--step convergence``" and the memory per voxel
+(:data:`CONVERGENCE_MEMORY_BYTES_PER_VOXEL`) from the cloud table "``--step convergence``",
+both of the section "Re-measured after #377 and #378 (2026-12-08)" of the same page.
 """
 
 from __future__ import annotations
@@ -110,9 +111,12 @@ BLOCK_ONLY_MAX_VOXELS: int = 10_091_250
 # The question was asked from 5e6 inside voxels at h/2 on, i.e. from 5e6 / 8 at h (the hot
 # spot threshold divided by the cube of the refinement factor 2).
 CONVERGENCE_WARNING_VOXELS: int = 625_000
-# Medians of the whole check at 1.0e6 inside voxels at h and above: block 1 021 650 4.41 s,
-# tilted_cylinder 1 010 137 18.39 s, tilted_plate 1 009 714 20.37 s, block 3 000 000 14.82 s.
-CONVERGENCE_TIME_RANGE_S: tuple[float, float] = (4.41, 20.37)
+# docs/measurements/hot-spots.md, section "Re-measured after #377 and #378 (2026-12-08)",
+# table "Windows, `--step convergence`" (the same Windows machine as TIME_RANGE_AT_WARNING_S).
+# Medians of the whole check at 1.0e6 inside voxels at h and above: block 1 021 650 6.13 s,
+# tilted_plate 1 009 714 22.59 s, tilted_cylinder 1 010 137 22.47 s, block 3 000 000 20.73 s.
+# (min, max) of those medians; the page: "From 1.0e6 inside voxels at h: 6.13 to 22.59 s".
+CONVERGENCE_TIME_RANGE_S: tuple[float, float] = (6.13, 22.59)
 # Highest "B/voxel at h" from 1.0e6 inside voxels at h in the current measurement:
 # docs/measurements/hot-spots.md, section "Re-measured after #377 and #378 (2026-12-08)",
 # "Cloud session (current figures)", table "`--step convergence`", row tilted_plate

@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from mrfoundry.app.numeric_input import DecimalSpinBox
-from mrfoundry.app.parting_range import PARTING_HEIGHT_DECIMALS
+from mrfoundry.app.parting_range import PARTING_HEIGHT_DECIMALS, parting_height_in_range
 from mrfoundry.app.shortcuts import without_mnemonic
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
 from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, m_to_mm, mm_to_m
@@ -37,6 +37,12 @@ _SLIDER_STEPS = 1000
 """Positions of the slider between the ends of the range (display resolution only)."""
 _SPIN_DECIMALS = PARTING_HEIGHT_DECIMALS
 _SPIN_STEP_MM = 1.0
+_NO_HEIGHT_TEXT = "\u2013"
+"""U+2013 EN DASH: what the spin box shows while no plane is on, instead of a height.
+
+Qt shows a spin box's special-value text at its minimum, and needs a non-empty one; a dash
+is the same in every UI language, so it is not translated.
+"""
 
 
 def mid_height_m(range_m: tuple[float, float]) -> float:
@@ -49,8 +55,9 @@ class PartingPlanePanel(QDockWidget):
     """Dock widget that switches the flat parting plane on and moves it.
 
     The window tells the panel the state with :meth:`set_state`; the panel reports what the
-    user chooses with :attr:`offset_chosen`. Every user-visible string is set in
-    :meth:`retranslate_ui`.
+    user chooses with :attr:`offset_chosen`. Every translated string is set in
+    :meth:`retranslate_ui`; the dash shown instead of a height while no plane is on
+    (``_NO_HEIGHT_TEXT``) is the same in every language and is set with the state.
     """
 
     offset_chosen = Signal(object)
@@ -128,7 +135,8 @@ class PartingPlanePanel(QDockWidget):
         direction, or ``None`` when no model or mold top is known. ``editable`` is
         ``False`` while the window does not accept changes (for example during an
         analysis). A stored offset outside the range is shown as it is: the range of the
-        controls grows to include it rather than moving the plane.
+        controls grows to include it rather than moving the plane, and the hint warns that
+        the plane lies outside the model (AGENTS.md rule 11).
         """
         self._range_m = range_m
         self._offset_m = offset_m
@@ -163,13 +171,21 @@ class PartingPlanePanel(QDockWidget):
             for control in (self.offset_slider, self.offset_spin, self.mid_height_button):
                 control.setEnabled(on)
             controls = self._controls_range_mm()
-            if controls is not None:
-                self.offset_spin.setRange(*controls)
+            # Without a known range (no model or no mold top) the box keeps no range of a
+            # previous project either.
+            self.offset_spin.setRange(*(controls if controls is not None else (0.0, 0.0)))
             if on and self._offset_m is not None:
+                self.offset_spin.setSpecialValueText("")
                 self.offset_spin.setValue(
                     m_to_mm(display_zero(self._offset_m, LENGTH_ZERO_BELOW_M))
                 )
                 self.offset_slider.setValue(self._slider_position(self.offset_spin.value()))
+            else:
+                # No plane: show no height (not the one of a previous project) and put the
+                # slider at its start.
+                self.offset_spin.setSpecialValueText(_NO_HEIGHT_TEXT)
+                self.offset_spin.setValue(self.offset_spin.minimum())
+                self.offset_slider.setValue(self.offset_slider.minimum())
         finally:
             for widget in widgets:
                 widget.blockSignals(False)
@@ -187,6 +203,8 @@ class PartingPlanePanel(QDockWidget):
             return
         self._offset_m = offset_m
         self._sync_widgets()
+        self.hint_label.setText(self.hint_text())
+        fit_width_to_body(self.scroll_area)
         self.offset_chosen.emit(offset_m)
 
     def _on_enabled_toggled(self, checked: bool) -> None:
@@ -239,9 +257,30 @@ class PartingPlanePanel(QDockWidget):
         fit_width_to_body(self.scroll_area)
 
     def hint_text(self) -> str:
-        """Return what the user has to do next, or what the plane is not checked for."""
+        """Return what the user has to do next, or what the plane is not checked for.
+
+        A plane outside the model along the mold top (the comparison of ``mrf set-mold``,
+        :func:`parting_height_in_range`) is named first, with the model's range in mm.
+        """
         if not self._has_orientation:
             return self.tr("Choose the mold top first (Orientation menu).")
         # TODO(undercut-check, A): workflow step 3 has the program check the parting plane
         # for undercuts. That geometry analysis belongs to partner A; show its result here.
-        return self.tr("Undercuts are not checked yet.")
+        undercuts = self.tr("Undercuts are not checked yet.")
+        outside = self._outside_model_text()
+        return undercuts if outside is None else f"{outside}\n{undercuts}"
+
+    def _outside_model_text(self) -> str | None:
+        """Return the warning for a plane outside the model, or ``None`` when it is inside."""
+        if self._range_m is None or self._offset_m is None:
+            return None
+        low_m, high_m = self._range_m
+        if parting_height_in_range(self._offset_m, low_m, high_m):
+            return None
+        return self.tr(
+            "The plane lies outside the model along the mold top: {low} to {high} mm."
+        ).format(low=self._format_mm(low_m), high=self._format_mm(high_m))
+
+    def _format_mm(self, length_m: float) -> str:
+        """Return a length in meters as millimeters (no unit), as the spin box shows it."""
+        return self.offset_spin.textFromValue(m_to_mm(display_zero(length_m, LENGTH_ZERO_BELOW_M)))
