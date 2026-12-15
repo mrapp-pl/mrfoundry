@@ -31,8 +31,8 @@ from mrfoundry.workflow import (
     create_project_from_import,
     import_casting_model,
     import_casting_model_from_project,
+    model_import,
 )
-from mrfoundry.workflow import model_import
 from mrfoundry.workflow.model_import import tool_versions
 
 EXTENT_M = np.array([0.2, 0.1, 0.05])
