@@ -7,14 +7,18 @@ uncaught ``UnicodeDecodeError`` or a misleading "invalid TOML". The shared reade
 here is fictitious, made up for the tests.
 """
 
+import errno
 import os
 import shutil
 import sys
 import threading
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from mrfoundry.core.constants import ConstantsLoadError, load_constants_file
 from mrfoundry.core.materials import MaterialLoadError, load_material_file, load_materials
 from mrfoundry.core.profile import (
     ProfileLoadError,
@@ -155,6 +159,54 @@ def test_the_reader_reports_a_directory_as_before(tmp_path: Path) -> None:
     with pytest.raises(FixtureError, match="cannot read file: ") as info:
         read_toml_text(tmp_path, FixtureError)
     assert isinstance(info.value.__cause__, OSError)
+
+
+TOO_LONG_NAME = "x" * 300 + ".toml"
+"""A file name longer than the 255 bytes most file systems allow, so a lookup fails with
+``ENAMETOOLONG`` rather than ``ENOENT``."""
+
+
+def test_the_reader_reports_a_name_that_is_too_long(tmp_path: Path) -> None:
+    """Every ``OSError`` behind a lookup is the loader's own error, not only a missing file."""
+    path = tmp_path / TOO_LONG_NAME
+    for read in (read_toml_text, load_toml_file):
+        with pytest.raises(FixtureError, match="cannot read file: ") as info:
+            read(path, FixtureError)
+        assert info.value.path == path
+        assert isinstance(info.value.__cause__, OSError)
+
+
+@pytest.mark.parametrize(
+    ("load", "error_type"),
+    [(load_material_file, MaterialLoadError), (load_constants_file, ConstantsLoadError)],
+)
+def test_a_loader_reports_a_name_that_is_too_long_as_its_own_error(
+    tmp_path: Path, load: Callable[[Path], object], error_type: type[Exception]
+) -> None:
+    with pytest.raises(error_type, match="cannot read file: ") as info:
+        load(tmp_path / TOO_LONG_NAME)
+    assert isinstance(info.value.__cause__, OSError)
+
+
+def test_the_reader_reports_a_file_it_may_not_look_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file in a directory without search permission fails its lookup with ``EACCES``.
+
+    The tests may run as root, which ignores permissions, so the lookup failure is simulated.
+    """
+    path = write_bytes(tmp_path, ALLOY_FILE, ALLOY.encode("utf-8"))
+    real_stat = Path.stat
+
+    def stat_denied(self: Path, *args: Any, **kwargs: Any) -> os.stat_result:
+        if self == path:
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(self))
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat_denied)
+    with pytest.raises(FixtureError, match="cannot read file: ") as info:
+        read_toml_text(path, FixtureError)
+    assert isinstance(info.value.__cause__, PermissionError)
 
 
 # ---------------------------------------------------------------------------

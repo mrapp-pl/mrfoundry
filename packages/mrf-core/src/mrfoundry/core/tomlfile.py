@@ -9,6 +9,7 @@ says how to fix it. A byte order mark is rejected rather than skipped: ``tomllib
 TOML tools reject it too, so a file accepted here could still fail everywhere else.
 """
 
+import stat
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
@@ -35,7 +36,15 @@ def read_toml_text(path: Path, error_type: TomlErrorType) -> str:
             reason and the offset of the first bad byte), or starts with a UTF-8 byte order
             mark.
     """
-    if path.exists() and not path.is_file() and not path.is_dir():
+    # ``Path.exists`` would hide only some lookup errors and let the others (an over-long name,
+    # a directory without search permission) through raw, so the lookup is done here.
+    try:
+        mode: int | None = path.stat().st_mode
+    except FileNotFoundError:
+        mode = None  # reported by the read below, as before
+    except OSError as error:
+        raise error_type(path, f"cannot read file: {error}") from error
+    if mode is not None and not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
         raise error_type(path, "not a regular file")
     try:
         data = path.read_bytes()
