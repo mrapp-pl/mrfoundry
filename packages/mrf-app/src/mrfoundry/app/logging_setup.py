@@ -96,10 +96,21 @@ class _RetryingRotatingFileHandler(logging.handlers.RotatingFileHandler):
     def doRollover(self) -> None:
         try:
             super().doRollover()
-        except OSError:
+        except OSError as error:
             self._next_rollover_attempt_s = time.monotonic() + _ROLLOVER_RETRY_INTERVAL_S
             if self.stream is None:  # closed by the failed rotation
                 self.stream = self._open()
+            # Say in the file itself why it grows past its size limit.
+            note = logging.makeLogRecord(
+                {
+                    "name": __name__,
+                    "levelno": logging.WARNING,
+                    "levelname": logging.getLevelName(logging.WARNING),
+                    "msg": "log rotation failed (%s); appending to this file, next try in %g s",
+                    "args": (error, _ROLLOVER_RETRY_INTERVAL_S),
+                }
+            )
+            self.stream.write(self.format(note) + self.terminator)
 
 
 def configure_file_logging(folder: Path, level: int = logging.INFO) -> Path:
