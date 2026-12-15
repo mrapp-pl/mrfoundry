@@ -220,6 +220,26 @@ def test_the_polish_tool_tip_of_a_bad_directory_has_no_english_line(
         window.set_language("en")
 
 
+def test_a_directory_that_cannot_be_checked_keeps_the_error_in_the_tool_tip(
+    make_window: Callable[[], "MainWindow"], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    share = tmp_path / "share"
+    error = PermissionError(13, "Permission denied", str(share))
+    is_dir = Path.is_dir
+
+    def no_access(self: Path) -> bool:
+        if self == share.resolve():
+            raise error
+        return is_dir(self)
+
+    window = make_window()
+    monkeypatch.setattr(Path, "is_dir", no_access)
+    window.set_profile_dir(share)
+    tool_tip = window.profile_label.toolTip()
+    monkeypatch.undo()
+    assert tool_tip.splitlines()[-1] == str(error)
+
+
 def test_a_broken_profile_shows_the_problem(
     make_window: Callable[[], "MainWindow"], tmp_path: Path
 ) -> None:
