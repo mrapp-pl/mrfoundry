@@ -1228,9 +1228,10 @@ def test_polish_mold_top_texts(
 
     minus_x = "\N{MINUS SIGN}X"
     assert window.orientation_menu.title() == pl("MainWindow", "&Orientation")
-    assert window.mold_top_actions["-x"].text() == pl("MainWindow", "Mold top: {direction}").format(
-        direction=minus_x
-    )
+    # -X is the second entry of MOLD_TOP_LABELS, so its number mnemonic is &2
+    assert window.mold_top_actions["-x"].text() == "&2 " + pl(
+        "MainWindow", "Mold top: {direction}"
+    ).format(direction=minus_x)
     panel_line = pl("ProjectPanel", "Mold top: {direction}").format(direction=minus_x)
     assert panel_line in window.project_panel.info_text()
     assert window.save_current_project()
