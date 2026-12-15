@@ -11,10 +11,19 @@ the grid. The page ``docs/measurements/hot-spot-joint-prominence.md`` reports th
 The solids are the L, T and X sections of :mod:`mrfoundry.geometry.t0` (same boxes, same
 frame), with fictitious sizes in voxels. The voxel mask is built analytically: a voxel is
 inside when its center is inside the solid, as in the grid generator and in the
-120-solid measurement. Every case is one connected body whose exact distance field has a
-single regional maximum (the flat ridge of the centers of the largest inscribed spheres
-along the junction line; the mid-planes of the plates drain into it), so every maximum
-with a prominence is spurious: its true prominence is 0.
+120-solid measurement. A center on a face counts by the generator's half-open
+``[min, max)`` rule, here on the axes of the joint; the generator applies it on the grid
+axes, which are the same on an unrotated joint (on a rotated joint with a random offset, a
+center lies on a face with probability zero).
+
+Every case is one connected body whose exact distance field has a single regional maximum
+(the flat ridge of the centers of the largest inscribed spheres along the junction line;
+the mid-planes of the plates drain into it), so every maximum with a prominence is
+spurious: its true prominence is 0.
+
+The values hold for the current distance field (c0, the distance to the nearest outside
+voxel center; hot-spot method version 3). Rerun the sweep when issue #1067 replaces it with
+the exact distance to the surface.
 
 Prominences are reported in voxel edges ``h`` and in units of the default threshold
 (:data:`~mrfoundry.analysis.hot_spots.DEFAULT_MIN_PROMINENCE_DIAGONALS` voxel diagonals,
@@ -31,6 +40,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import pytest
+from scipy import ndimage
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
@@ -39,7 +49,9 @@ from mrfoundry.analysis.hot_spots import (
     UNRESOLVED_PROMINENCE_FRACTION,
     find_hot_spots,
 )
-from mrfoundry.mesh import VoxelGrid
+from mrfoundry.geometry import t0
+from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.mesh import VoxelGrid, generate_voxel_grid
 
 H = 0.002
 """Voxel edge of the measurement, in meters. The results scale with it: every size below
@@ -142,7 +154,8 @@ def _rotated_joint(
     local = rotation.inv().apply(points) + center
     inside = np.zeros(len(local), dtype=bool)
     for box_lo, box_hi in boxes:
-        inside |= np.all((local > box_lo) & (local < box_hi), axis=1)
+        # Half-open [min, max), as the grid generator counts a center on a face.
+        inside |= np.all((local >= box_lo) & (local < box_hi), axis=1)
     grid = VoxelGrid(
         mask=inside.reshape(tuple(shape)),
         origin_m=(float(origin[0]), float(origin[1]), float(origin[2])),
@@ -195,7 +208,7 @@ def _sweep() -> list[JointCase]:
     random_angles = [
         (float(a), float(b), float(c))
         for a, b, c in np.round(
-            Rotation.random(RANDOM_ROTATIONS, random_state=rng).as_euler("xyz", degrees=True), 1
+            Rotation.random(RANDOM_ROTATIONS, rng=rng).as_euler("xyz", degrees=True), 1
         )
     ]
     cases = []
@@ -232,6 +245,19 @@ def test_a_rotated_l_joint_has_spurious_maxima_below_half_the_threshold() -> Non
     assert 0.0 < case.worst_threshold_fraction < UNRESOLVED_PROMINENCE_FRACTION
     assert case.default_hot_spots == 1
     assert not case.unresolved_warning
+
+
+def test_the_joint_mask_follows_the_half_open_rule_of_the_grid_generator() -> None:
+    # An unrotated T joint of 4 voxels with the grid shifted by half a voxel in y: voxel
+    # centers lie on the faces y = 0, y = t (where the web meets the flange) and y = t + web.
+    # The grid generator counts a center on a face by the half-open [min, max) rule, so
+    # every voxel of the solid is inside, and the web stays joined to the flange.
+    t_voxels = 4
+    field, _ = _rotated_joint("T", t_voxels * H, Rotation.identity(), np.array([0.0, H / 2, 0.0]))
+    mask = field.grid.mask
+    # Flange 6t x t x 3t plus web t x 3t x 3t, in voxels.
+    assert int(mask.sum()) == 27 * t_voxels**3
+    assert ndimage.label(mask, structure=np.ones((3, 3, 3), dtype=bool))[1] == 1
 
 
 @pytest.mark.slow
@@ -288,3 +314,55 @@ def test_spurious_prominence_on_rotated_joints() -> None:
     assert [c.unresolved_warning for c in cases] == [
         c.worst_threshold_fraction > UNRESOLVED_PROMINENCE_FRACTION for c in cases
     ]
+
+
+def _default_grid_worst(
+    solid: t0.T0Solid, angles_deg: tuple[float, float, float], spacing_m: float
+) -> tuple[float, float, bool]:
+    """Worst spurious prominence of a T0 solid rotated about the center of its bounding box,
+    on the grid of the default grid generator (bounding-box alignment): in edges of the
+    largest spacing, in units of the default threshold, and whether the unresolved-maximum
+    warning fires."""
+    vertices = np.asarray(solid.mesh.vertices_m, dtype=np.float64)
+    center = (vertices.min(axis=0) + vertices.max(axis=0)) / 2
+    rotation = Rotation.from_euler("xyz", angles_deg, degrees=True)
+    mesh = SurfaceMesh.from_arrays(
+        rotation.apply(vertices - center) + center,
+        np.asarray(solid.mesh.faces),
+        merge_vertices=False,
+    )
+    field = distance_field_m(generate_voxel_grid(mesh, spacing_m).grid)
+    every = find_hot_spots(field, min_prominence_m=0.0)
+    default = find_hot_spots(field)
+    worst_m = max(
+        (spot.prominence_m for spot in every.hot_spots if spot.prominence_m is not None),
+        default=0.0,
+    )
+    unresolved = any(
+        warning.quantity == HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY
+        for spot in default.hot_spots
+        for warning in spot.warnings
+    )
+    return worst_m / field.grid.max_spacing_m, worst_m / default.min_prominence_m, unresolved
+
+
+def test_spurious_prominence_with_the_default_grid_generator() -> None:
+    # The two cases of docs/measurements/hot-spot-joint-prominence.md outside the sweep, on
+    # the default grid generator (about 2 s, so not marked slow).
+    # The T0 plate rotated by (1, 2, 0) degrees at 2.5 mm, the case that warns in
+    # test_hot_spots.py::test_position_on_tilted_solids: the worst known value, above the
+    # worst of the joint sweep, on the mid-plane of a plain plate.
+    edges, fraction, warned = _default_grid_worst(t0.plate(0.02, 0.2, 0.2), (1.0, 2.0, 0.0), 0.0025)
+    assert edges == pytest.approx(0.945, abs=0.001)
+    assert fraction == pytest.approx(0.556, abs=0.001)
+    assert warned
+    # The T0 T junction at the worst T rotation of the sweep: below half the threshold at
+    # 2.5 mm, above it (a false warning) at 1.67 mm.
+    t_junction = t0.t_junction(0.02, 0.2, 0.1, 0.1)
+    angles = (83.6, 45.6, 86.9)
+    _, fraction, warned = _default_grid_worst(t_junction, angles, 0.0025)
+    assert fraction == pytest.approx(0.215, abs=0.001)
+    assert not warned
+    _, fraction, warned = _default_grid_worst(t_junction, angles, 0.00167)
+    assert fraction == pytest.approx(0.533, abs=0.001)
+    assert warned
