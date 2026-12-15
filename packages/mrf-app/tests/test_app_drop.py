@@ -296,6 +296,12 @@ def test_cancelling_the_unit_question_of_a_dropped_stl_changes_nothing(
             lambda tmp: (tmp / "missing.stl",), "missing.stl is not a file.", id="missing-file"
         ),
         pytest.param(
+            # Too long for one path component: Path.is_file raises OSError (ENAMETOOLONG).
+            lambda tmp: (tmp / f"{'x' * 300}.stl",),
+            f"{'x' * 300}.stl is not a file.",
+            id="name-too-long",
+        ),
+        pytest.param(
             lambda tmp: ("https://example.com/part.stl",),
             "Only files on this computer can be opened.",
             id="web-url",
