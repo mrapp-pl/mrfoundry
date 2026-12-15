@@ -1869,8 +1869,11 @@ class MainWindow(QMainWindow):
         for axis, action in self.mold_top_actions.items():
             action.setEnabled(idle and has_model)
             action.setChecked(axis == current)
+            # the menu text without its number mnemonic: a tool tip shows "&" as it is
             action.setToolTip(
-                action.text() if has_model else self.tr("Open a project to choose the mold top.")
+                self.tr("Mold top: {direction}").format(direction=MOLD_TOP_LABELS[axis])
+                if has_model
+                else self.tr("Open a project to choose the mold top.")
             )
         self._update_view_actions()
         plane = self.parting_plane
