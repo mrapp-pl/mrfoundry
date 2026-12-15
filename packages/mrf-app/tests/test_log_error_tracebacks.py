@@ -69,8 +69,16 @@ def test_a_local_of_a_chained_failed_frame_is_freed(
 def test_a_cycle_in_the_chain_ends_the_walk() -> None:
     from mrfoundry.app.error_texts import log_error
 
-    first = ValueError("first")
-    second = OSError("second")
+    try:
+        raise OSError("second")
+    except OSError as caught:
+        second = caught
+    try:
+        raise ValueError("first")
+    except ValueError as caught:
+        first = caught
+    assert first.__traceback__ is not None
+    assert second.__traceback__ is not None
     first.__context__ = second
     second.__context__ = first
     first.__cause__ = first
