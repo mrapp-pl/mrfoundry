@@ -46,7 +46,8 @@ runner vary between runs, so the start-up times are not evidence of a speed-up.
 
 Fourth measurement, from run [47698315088](https://github.com/mrapp-pl/mrfoundry/actions/runs/47698315088)
 (job [146236291997](https://github.com/mrapp-pl/mrfoundry/actions/runs/47698315088/job/146236291997)),
-started 2026-12-06 20:32 UTC. `Build Windows` does not run on pushes to `main`, so this is the
+started 2026-12-06 20:32 UTC. `Build Windows` did not run on pushes to `main` then (it does since
+#203, `512bb18`, 2026-12-07, for pushes that change the bundle inputs), so this is the
 pull request run of [#168](https://github.com/mrapp-pl/mrfoundry/pull/168), which changes only
 `.github/workflows/geometry.yml`. The checkout step of the log shows that the workflow built
 the merge of the PR head `32085a9` into `main` at `94ce83b` (merge commit `754d108`), so the
