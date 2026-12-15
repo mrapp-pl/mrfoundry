@@ -113,6 +113,11 @@ def test_modes_without_out_write_no_file(
             ["--estimate-bbox-mm", "1000", "-800", "600"],
             "--estimate-bbox-mm: must be positive and finite",
         ),
+        (["--timeout-s", "0"], "--timeout-s: must be positive and finite"),
+        (["--timeout-s", "-1"], "--timeout-s: must be positive and finite"),
+        (["--timeout-s", "nan"], "--timeout-s: must be positive and finite"),
+        (["--timeout-s", "inf"], "--timeout-s: must be positive and finite"),
+        (["--timeout-s", "x"], "--timeout-s: must be a number"),
     ],
 )
 def test_bad_sizes_are_rejected_before_any_run(
@@ -148,6 +153,21 @@ def test_out_in_a_missing_directory_is_rejected_before_any_run(
     assert not out.parent.exists()
 
 
+def test_out_that_is_a_directory_is_rejected_before_any_run(
+    tool: ModuleType,
+    no_runs: list[str],
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    for mode in (["--edge-voxels", "4", "--repeat", "1"], ["--limit-demo"], ["--blob-mib", "1"]):
+        with pytest.raises(SystemExit) as raised:
+            tool.main([*mode, "--out", str(tmp_path)])
+        assert raised.value.code == 2
+        assert "is a directory" in capsys.readouterr().err
+    assert no_runs == []
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_valid_sizes_parse(tool: ModuleType) -> None:
     args = tool._parser().parse_args(
         [
@@ -164,6 +184,8 @@ def test_valid_sizes_parse(tool: ModuleType) -> None:
             "1",
             "2",
             "3",
+            "--timeout-s",
+            "0.5",
         ]
     )
     assert args.edge_voxels == [1, 64]
@@ -171,3 +193,4 @@ def test_valid_sizes_parse(tool: ModuleType) -> None:
     assert args.blob_mib == [1]
     assert args.estimate_voxel_mm == [0.5]
     assert args.estimate_bbox_mm == [1.0, 2.0, 3.0]
+    assert args.timeout_s == 0.5
