@@ -2,11 +2,15 @@
 archives, the command line, and the real PYZ reader.
 
 Most tests replace :func:`pyz_modules` so that they need no PyInstaller; only the last one
-reads a real CArchive and is skipped without PyInstaller (installer group)."""
+reads a real CArchive and is skipped without PyInstaller (installer group), unless
+``MRF_REQUIRE_PYINSTALLER=1`` is set (as in ``test_check_bundle_packages.py``): then a failed
+import is an error, so the step of ``build-windows.yml`` that runs it cannot pass by skipping it."""
 
 from __future__ import annotations
 
+import importlib
 import importlib.util
+import os
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -14,6 +18,8 @@ from types import ModuleType
 import pytest
 
 TOOL = Path(__file__).resolve().parents[1] / "check_bundle_packages.py"
+WRITERS = "PyInstaller.archive.writers"
+REQUIRE_PYINSTALLER = "MRF_REQUIRE_PYINSTALLER"
 
 
 def _load_tool() -> ModuleType:
@@ -132,8 +138,26 @@ def test_main_on_a_missing_bundle_returns_one(
     )
 
 
+def _pyinstaller_writers() -> ModuleType:
+    """Return PyInstaller's archive writers; skip without them unless they are required."""
+    if os.environ.get(REQUIRE_PYINSTALLER) == "1":
+        return importlib.import_module(WRITERS)
+    writers: ModuleType = pytest.importorskip(WRITERS)
+    return writers
+
+
+def test_a_missing_pyinstaller_fails_when_required(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(REQUIRE_PYINSTALLER, "1")
+    monkeypatch.setitem(sys.modules, WRITERS, None)  # makes the import fail
+    try:
+        with pytest.raises(ImportError):
+            _pyinstaller_writers()
+    except pytest.skip.Exception:
+        pytest.fail(f"{REQUIRE_PYINSTALLER}=1 must turn the skip into an import error")
+
+
 def test_pyz_modules_reads_a_real_archive(tmp_path: Path) -> None:
-    writers = pytest.importorskip("PyInstaller.archive.writers")
+    writers = _pyinstaller_writers()
     pyz = tmp_path / "PYZ.pyz"
     writers.ZlibArchiveWriter(
         str(pyz), [("mrfoundry", None, "PYMODULE"), ("numpy", None, "PYMODULE")]
