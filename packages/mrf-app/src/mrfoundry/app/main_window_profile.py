@@ -160,7 +160,9 @@ def profile_tool_tip(window: "MainWindow") -> str:
                 "MainWindow", "This profile is a draft: it has not been released."
             )
         )
-    elif check is not None and check.message:
+    elif check is not None and check.problem is ProfileProblem.LOAD_ERROR and check.message:
+        # only the load error adds to the translated first line of the tool tip; the message
+        # of a missing directory or of a file is fixed English text that repeats that line
         lines.append(check.message)
     return "\n".join(lines)
 
