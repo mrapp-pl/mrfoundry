@@ -42,7 +42,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import numpy as np
@@ -63,14 +63,20 @@ from mrfoundry.mesh.alignment import AXES
 FLOAT32_STORAGE_RTOL = 2.0**-24
 """Relative error of storing an exact distance in float32: rounding to nearest is off by at
 most half a unit in the last place, ``eps32 / 2 = 2**-24`` of the value. ADR 0015 decision 6
-states the tolerance of test 1a as the float32 rounding of the stored value."""
+states the tolerance of test 1a as the float32 rounding of the stored value.
+
+This tolerance is deliberately independent of ``DistanceField.rounding_rtol``, which ADR 0015
+lets #1067 re-derive: the field under test is held to the exact distance rounded once to
+float32. So #1067 must compute the distance in float64 (or exactly enough) and round only
+for storage; a field computed in float32 throughout would fail test 1a."""
 
 FLOAT64_NOISE_EPS = 16.0
 """Absolute float64 allowance of one computed distance, in float64 epsilons times the largest
 coordinate magnitude of the mesh and the grid. The oracle (and, presumably, the field) forms
 differences of coordinates of that size and a few products of them before the square root,
 each adding at most a few roundings of that size; 16 leaves a margin. Against the float32
-term it is negligible (about 1e-15 against 1e-8 relative at 0.1 m)."""
+term it is negligible: at a coordinate scale of 0.1 m it is about 4e-16 m, while the float32
+term (2**-24, about 6e-8, relative) is about 3e-9 m at a distance of 0.05 m."""
 
 REFINED_RADIUS_TOL_VOXELS = 1e-3
 """Tolerance of test 1b (ADR 0015 decision 6): |r_refined - r_mesh| <= 1e-3 voxel."""
@@ -80,8 +86,10 @@ ORACLE_PAIRS_PER_CHUNK = 1 << 18
 20 arrays of this many float64 triples, some 100 MB). Not a tolerance."""
 
 MAX_CHECKED_VOXELS = 20_000
-"""Inside voxels checked against the oracle per grid; on larger grids a random sample of
-this size is checked (ADR 0015 decision 1, "Oracle"). A test parameter."""
+"""Inside voxels :func:`field_mismatches` checks against the oracle by default; on larger
+grids a random sample of this size is checked (ADR 0015 decision 1, "Oracle"). The T0 tests
+check every inside voxel and the randomized test a smaller sample
+(:data:`RANDOM_CHECKED_VOXELS`). A test parameter."""
 
 
 # ---------------------------------------------------------------------------
@@ -361,7 +369,13 @@ def test_oracle_on_a_box_inside_and_outside() -> None:
 # ---------------------------------------------------------------------------
 
 T0_SOLIDS: dict[str, tuple[t0.T0Solid, float]] = {
-    # name: (solid, thinnest wall in meters: the length the grid spacing is chosen from)
+    # name: (solid, thinnest wall in meters: the length the grid spacing is chosen from).
+    # The cylinder and the sphere are tessellated more coarsely than the t0 defaults
+    # (64 sections instead of 256, 3 subdivisions instead of 4), for the speed of the
+    # brute-force oracle. That is valid because every test compares with r_mesh, the radius
+    # of the mesh in use; it only puts r_mesh further below the analytic r (about 0.12 %
+    # for this cylinder and 0.45 % for this sphere, against 0.0075 % and 0.114 % at the
+    # defaults that ADR 0015 measured).
     "cube": (t0.cube(0.1), 0.1),
     "plate": (t0.plate(0.02, 0.2, 0.15), 0.02),
     "cylinder": (t0.cylinder(0.05, 0.2, sections=64), 0.1),
@@ -512,18 +526,21 @@ def _analysis(
     return analyze_distance_field(generated)
 
 
-@functools.cache
-def _t0_analysis(name: str, placement: int) -> DistanceAnalysis:
-    """T0 solid ``name`` on placement ``placement``.
+Placement = tuple[str, int]
+"""A grid placement of a T0 solid: ``("bb", n)`` is the default bounding-box alignment at
+``n`` voxels across the thinnest wall; ``("random", k)`` has the voxel faces at random
+offsets and 4 to 8 voxels across the wall, from a seed fixed by the solid and ``k``."""
 
-    Placement 0 is the default bounding-box alignment at 5 voxels across the thinnest wall;
-    every other placement has the voxel faces at random offsets and 4 to 8 voxels across the wall,
-    from a seed fixed by the solid and the placement number.
-    """
+
+@functools.cache
+def _t0_analysis(name: str, placement: Placement) -> DistanceAnalysis:
+    """T0 solid ``name`` on ``placement`` (see :data:`Placement`)."""
     solid, wall_m = T0_SOLIDS[name]
-    if placement == 0:
-        return _analysis(solid.mesh, wall_m, wall_m / 5.0, Alignment.with_bounding_box())
-    rng = np.random.default_rng([1066, sorted(T0_SOLIDS).index(name), placement])
+    kind, number = placement
+    if kind == "bb":
+        return _analysis(solid.mesh, wall_m, wall_m / number, Alignment.with_bounding_box())
+    assert kind == "random", placement
+    rng = np.random.default_rng([1066, sorted(T0_SOLIDS).index(name), number])
     spacing_m = wall_m / rng.uniform(4.0, 8.0)
     return _analysis(solid.mesh, wall_m, spacing_m, _random_planes(rng, spacing_m))
 
@@ -544,30 +561,53 @@ def _noise_m(mesh: SurfaceMesh, field: DistanceField) -> float:
     return FLOAT64_NOISE_EPS * float(np.finfo(np.float64).eps) * scale
 
 
+def checked_voxels(
+    field: DistanceField,
+    max_checked: int = MAX_CHECKED_VOXELS,
+    rng: np.random.Generator | None = None,
+) -> NDArray[np.intp]:
+    """Indices of the inside voxels to check: all, or a random sample of ``max_checked``."""
+    index = np.argwhere(field.grid.mask)
+    if index.shape[0] > max_checked:
+        generator = rng if rng is not None else np.random.default_rng(0)
+        index = index[generator.choice(index.shape[0], max_checked, replace=False)]
+    return index
+
+
 def field_mismatches(
-    field: DistanceField, mesh: SurfaceMesh, rng: np.random.Generator | None = None
+    field: DistanceField,
+    mesh: SurfaceMesh,
+    index: NDArray[np.intp] | None = None,
+    exact_m: NDArray[np.float64] | None = None,
 ) -> str:
     """Compare a field with the oracle; describe the mismatches, or return "" for none.
 
-    Every inside voxel is checked, or a random sample of :data:`MAX_CHECKED_VOXELS` of them
-    on a larger grid (``rng`` then picks it). Outside voxels must be 0. A value matches when
-    it is within the float32 storage rounding of the exact distance (test 1a).
+    The inside voxels ``index`` are checked (by default :func:`checked_voxels`: all of them,
+    or a sample of :data:`MAX_CHECKED_VOXELS` on a larger grid), against ``exact_m``, the
+    oracle distances at their centers when the caller has them already. Outside voxels must
+    be 0, and no voxel may be NaN or infinite. A value matches when it is within the float32
+    storage rounding of the exact distance (test 1a).
     """
     mask = field.grid.mask
     problems = []
+    not_finite = np.count_nonzero(~np.isfinite(field.values_m))
+    if not_finite:
+        problems.append(f"{not_finite} voxels are not finite")
     if np.any(field.values_m[~mask] != 0.0):
         problems.append(f"{np.count_nonzero(field.values_m[~mask])} outside voxels are not 0")
-    index = np.argwhere(mask)
-    if index.shape[0] > MAX_CHECKED_VOXELS:
-        generator = rng if rng is not None else np.random.default_rng(0)
-        index = index[generator.choice(index.shape[0], MAX_CHECKED_VOXELS, replace=False)]
-    exact = mesh_distance_m(_voxel_centers_m(field, index), mesh)
+    if index is None:
+        index = checked_voxels(field)
+    assert np.all(mask[tuple(index.T)]), "only inside voxels are compared with the oracle"
+    exact = mesh_distance_m(_voxel_centers_m(field, index), mesh) if exact_m is None else exact_m
     values = field.values_m[tuple(index.T)]
     tolerance = FLOAT32_STORAGE_RTOL * exact + _noise_m(mesh, field)
-    wrong = np.abs(values - exact) > tolerance
+    # Written so that NaN counts as wrong: every comparison with NaN is False.
+    wrong = ~(np.abs(values - exact) <= tolerance)
     if np.any(wrong):
         voxel_m = min(field.grid.spacing_m)
-        worst = float(np.max(np.abs(values - exact)[wrong])) / voxel_m
+        gaps = np.abs(values - exact)[wrong]
+        gaps = np.where(np.isnan(gaps), np.inf, gaps)  # NaN reads as the worst
+        worst = float(gaps.max()) / voxel_m
         problems.append(
             f"{np.count_nonzero(wrong)} of {index.shape[0]} checked inside voxels differ from "
             f"the exact distance (worst by {worst:.3g} voxel)"
@@ -593,24 +633,35 @@ REFINED_REASON = (
     "not the sub-voxel refined inscribed radius (ADR 0015 decision 2)"
 )
 
+CASE_TESTS = ("1a-field", "1a-field-many", "1a-bound", "1a-bound-many", "1b", "1b-many")
+"""Labels of the parametrized restated tests ("-many": the slow run on more placements)."""
+
 PENDING_ON_C0: dict[tuple[str, str], str] = {
     **{(test, name): FIELD_REASON for test in ("1a-field", "1a-field-many") for name in T0_SOLIDS},
     **{(test, name): BOUND_REASON for test in ("1a-bound", "1a-bound-many") for name in T0_SOLIDS},
     **{(test, name): REFINED_REASON for test in ("1b", "1b-many") for name in T0_SOLIDS},
 }
-"""Cases of the restated test 1 that today's c0 field fails, keyed by (test, T0 solid), with
-the issue that turns them into passes ("-many": the slow run on more placements). Strict
-xfails: a case that passes fails the run, so this list cannot go stale."""
+"""Cases of the restated test 1 that today's c0 field fails, keyed by (test label of
+:data:`CASE_TESTS`, T0 solid), with the issue that turns them into passes. Strict xfails: a
+case that passes fails the run, so this list cannot go stale."""
 
-PLACEMENTS = 3
-"""Grid placements per T0 solid in the default run (the default one and two random ones)."""
+PLACEMENTS: tuple[Placement, ...] = (("bb", 5), ("random", 1), ("random", 2))
+"""Grid placements per T0 solid in the default run."""
 
-SLOW_PLACEMENTS = 24
-"""Grid placements per T0 solid in the slow run."""
+SLOW_PLACEMENTS: tuple[Placement, ...] = (
+    *(("bb", n) for n in range(4, 13) if n != 5),
+    *(("random", k) for k in range(3, 24)),
+)
+"""Further grid placements per T0 solid in the slow run: the default bounding-box alignment
+at 4 to 12 voxels across the thinnest wall and 21 random ones. On the bounding-box grids the
+exact field of the sphere reaches the bound of the sampled maximum (``max - r_mesh`` equal
+to minus half the voxel diagonal, at every even n here), the worst case ADR 0015 reports."""
 
 
 def _cases(test: str) -> list[Any]:
     """The T0 solids as parameters, with a strict xfail on the pending cases of ``test``."""
+    if test not in CASE_TESTS:
+        raise ValueError(f"unknown test label {test!r}; add it to CASE_TESTS")
     params = []
     for name in T0_SOLIDS:
         reason = PENDING_ON_C0.get((test, name))
@@ -621,23 +672,71 @@ def _cases(test: str) -> list[Any]:
     return params
 
 
+def test_every_pending_case_names_a_known_test_and_solid() -> None:
+    for test, name in PENDING_ON_C0:
+        assert test in CASE_TESTS
+        assert name in T0_SOLIDS
+
+
+def test_pending_refined_radius_cases_cite_issue_1068_and_the_others_issue_1067() -> None:
+    for (test, name), reason in PENDING_ON_C0.items():
+        if test.startswith("1b"):
+            assert reason.startswith("issue #1068"), (test, name)
+        else:
+            assert reason.startswith("issue #1067"), (test, name)
+            assert "#1068" not in reason, (test, name)
+
+
+def test_case_parameters_reject_an_unknown_test_label() -> None:
+    with pytest.raises(ValueError, match="unknown test label"):
+        _cases("1c")
+
+
 def _check_placements(
-    name: str, placements: range, check: Callable[[DistanceAnalysis], str]
+    name: str, placements: Sequence[Placement], check: Callable[[Placement], str]
 ) -> None:
     failures = {}
     for placement in placements:
-        problem = check(_t0_analysis(name, placement))
+        problem = check(placement)
         if problem:
             failures[placement] = problem
     assert not failures, failures
 
 
-def _field_check(name: str) -> Callable[[DistanceAnalysis], str]:
+@functools.cache
+def _t0_oracle(name: str, placement: Placement) -> tuple[NDArray[np.intp], NDArray[np.float64]]:
+    """Every inside voxel of a T0 solid on ``placement``, and the oracle distance there.
+
+    The T0 grids are small enough that every inside voxel is checked, not a sample.
+    """
     solid, _ = T0_SOLIDS[name]
-    return lambda analysis: field_mismatches(analysis.field, solid.mesh)
+    field = _t0_analysis(name, placement).field
+    index = np.argwhere(field.grid.mask)
+    return index, mesh_distance_m(_voxel_centers_m(field, index), solid.mesh)
 
 
-def _bound_check(name: str) -> Callable[[DistanceAnalysis], str]:
+def _t0_exact_field(name: str, placement: Placement) -> DistanceField:
+    """The field test 1a expects for a T0 solid on ``placement``: the oracle distance at
+    every inside voxel center, rounded to float32, and 0 outside."""
+    field = _t0_analysis(name, placement).field
+    index, exact_m = _t0_oracle(name, placement)
+    values = np.zeros(field.grid.shape)
+    values[tuple(index.T)] = exact_m.astype(np.float32)
+    values.flags.writeable = False
+    return DistanceField(field.grid, values, np.dtype(np.float32))
+
+
+def _field_check(name: str) -> Callable[[Placement], str]:
+    solid, _ = T0_SOLIDS[name]
+
+    def check(placement: Placement) -> str:
+        field = _t0_analysis(name, placement).field
+        return field_mismatches(field, solid.mesh, *_t0_oracle(name, placement))
+
+    return check
+
+
+def _bound_problem(name: str) -> Callable[[DistanceAnalysis], str]:
     solid, _ = T0_SOLIDS[name]
     r_mesh = r_mesh_m(name)
 
@@ -653,7 +752,7 @@ def _bound_check(name: str) -> Callable[[DistanceAnalysis], str]:
     return check
 
 
-def _refined_check(name: str) -> Callable[[DistanceAnalysis], str]:
+def _refined_problem(name: str) -> Callable[[DistanceAnalysis], str]:
     r_mesh = r_mesh_m(name)
 
     def check(analysis: DistanceAnalysis) -> str:
@@ -665,34 +764,68 @@ def _refined_check(name: str) -> Callable[[DistanceAnalysis], str]:
     return check
 
 
-def exact_field(field: DistanceField, mesh: SurfaceMesh) -> DistanceField:
-    """The field test 1a expects on the grid of ``field``.
+def _on_placement(
+    name: str, problem: Callable[[DistanceAnalysis], str]
+) -> Callable[[Placement], str]:
+    return lambda placement: problem(_t0_analysis(name, placement))
 
-    The oracle distance at every inside voxel center, rounded to float32, and 0 outside.
-    """
-    index = np.argwhere(field.grid.mask)
-    values = np.zeros(field.grid.shape)
-    exact = mesh_distance_m(_voxel_centers_m(field, index), mesh)
-    values[tuple(index.T)] = exact.astype(np.float32)
-    values.flags.writeable = False
-    return DistanceField(field.grid, values, np.dtype(np.float32))
+
+def _bound_check(name: str) -> Callable[[Placement], str]:
+    return _on_placement(name, _bound_problem(name))
+
+
+def _refined_check(name: str) -> Callable[[Placement], str]:
+    return _on_placement(name, _refined_problem(name))
+
+
+def _exact_field_passes(name: str, placements: Sequence[Placement]) -> None:
+    solid, _ = T0_SOLIDS[name]
+    for placement in placements:
+        exact = _t0_exact_field(name, placement)
+        problem = field_mismatches(exact, solid.mesh, *_t0_oracle(name, placement))
+        assert problem == "", placement
+        analysis = dataclasses.replace(_t0_analysis(name, placement), field=exact)
+        assert _bound_problem(name)(analysis) == "", placement
 
 
 @pytest.mark.parametrize("name", T0_SOLIDS)
 def test_the_restated_test_1a_accepts_the_exact_field(name: str) -> None:
     """The tolerances of test 1a are reachable: the exact field, rounded to float32, passes."""
+    _exact_field_passes(name, PLACEMENTS)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", T0_SOLIDS)
+def test_the_restated_test_1a_accepts_the_exact_field_on_many_placements(name: str) -> None:
+    _exact_field_passes(name, SLOW_PLACEMENTS)
+
+
+@pytest.mark.parametrize(
+    ("where", "bad"),
+    [("inside", math.nan), ("inside", math.inf), ("inside", -1e-3), ("outside", math.nan)],
+    ids=["inside-nan", "inside-inf", "inside-negative", "outside-nan"],
+)
+def test_field_mismatches_reports_non_finite_and_negative_values(where: str, bad: float) -> None:
+    """A field that is the exact one except at one voxel is reported (NaN compares False)."""
+    name, placement = "cube", PLACEMENTS[0]
     solid, _ = T0_SOLIDS[name]
-    for placement in range(PLACEMENTS):
-        analysis = _t0_analysis(name, placement)
-        exact = exact_field(analysis.field, solid.mesh)
-        assert field_mismatches(exact, solid.mesh) == ""
-        assert _bound_check(name)(dataclasses.replace(analysis, field=exact)) == ""
+    exact = _t0_exact_field(name, placement)
+    oracle = _t0_oracle(name, placement)
+    assert field_mismatches(exact, solid.mesh, *oracle) == ""
+    assert field_mismatches(exact, solid.mesh) == ""
+    values = exact.values_m.copy()
+    mask = exact.grid.mask if where == "inside" else ~exact.grid.mask
+    values[tuple(np.argwhere(mask)[0])] = bad
+    broken = DistanceField(exact.grid, values, np.dtype(np.float32))
+    assert field_mismatches(broken, solid.mesh, *oracle) != ""
+    # The default path (the oracle computed inside) reports it too.
+    assert field_mismatches(broken, solid.mesh) != ""
 
 
 @pytest.mark.parametrize("name", _cases("1a-field"))
 def test_1a_field_equals_the_exact_distance_at_every_inside_voxel(name: str) -> None:
     """Test 1a, the field: every inside voxel holds the exact distance to the mesh."""
-    _check_placements(name, range(PLACEMENTS), _field_check(name))
+    _check_placements(name, PLACEMENTS, _field_check(name))
 
 
 @pytest.mark.parametrize("name", _cases("1a-bound"))
@@ -704,7 +837,7 @@ def test_1a_sampled_maximum_is_within_half_a_voxel_diagonal_below_r_mesh(name: s
     own reasoning there). The half diagonal is taken from the grid's own spacing, which the
     bounding-box alignment may shrink on some axes.
     """
-    _check_placements(name, range(PLACEMENTS), _bound_check(name))
+    _check_placements(name, PLACEMENTS, _bound_check(name))
 
 
 @pytest.mark.parametrize("name", _cases("1b"))
@@ -714,25 +847,25 @@ def test_1b_refined_radius_is_within_1e_3_voxel_of_r_mesh(name: str) -> None:
     Issue #1068 makes ``DistanceAnalysis.max_distance_m`` the refined radius (ADR 0015
     implementation step 4), so this test reads it there.
     """
-    _check_placements(name, range(PLACEMENTS), _refined_check(name))
+    _check_placements(name, PLACEMENTS, _refined_check(name))
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("name", _cases("1a-field-many"))
 def test_1a_field_on_many_placements(name: str) -> None:
-    _check_placements(name, range(PLACEMENTS, SLOW_PLACEMENTS), _field_check(name))
+    _check_placements(name, SLOW_PLACEMENTS, _field_check(name))
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("name", _cases("1a-bound-many"))
 def test_1a_sampled_maximum_on_many_placements(name: str) -> None:
-    _check_placements(name, range(PLACEMENTS, SLOW_PLACEMENTS), _bound_check(name))
+    _check_placements(name, SLOW_PLACEMENTS, _bound_check(name))
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("name", _cases("1b-many"))
 def test_1b_refined_radius_on_many_placements(name: str) -> None:
-    _check_placements(name, range(PLACEMENTS, SLOW_PLACEMENTS), _refined_check(name))
+    _check_placements(name, SLOW_PLACEMENTS, _refined_check(name))
 
 
 # ---------------------------------------------------------------------------
@@ -777,11 +910,46 @@ def _random_cylinder(rng: np.random.Generator) -> tuple[SurfaceMesh, float]:
     return solid.mesh, wall
 
 
+def _random_tube(rng: np.random.Generator) -> tuple[SurfaceMesh, float]:
+    """A hollow cylinder: a concave curved inner wall and a dense mesh (512 to 2048 faces)."""
+    inner = rng.uniform(0.01, 0.025)
+    outer = inner + rng.uniform(0.012, 0.025)
+    height = rng.uniform(0.02, 0.06)
+    sections = int(rng.integers(64, 257))
+    mesh = _surface_mesh(trimesh.creation.annulus(inner, outer, height, sections=sections))
+    # The thinnest radial wall of the tessellated tube: from the inner polygon's vertices
+    # (on the inner circle) to the outer polygon's edges (at its apothem).
+    wall = min(outer * math.cos(math.pi / sections) - inner, height)
+    return mesh, wall
+
+
+def _random_boxes_union(rng: np.random.Generator) -> tuple[SurfaceMesh, float]:
+    """A union of 3 to 5 overlapping boxes: reentrant edges and corners in many places.
+
+    Each box after the first has its center inside an earlier box, so the union is one
+    connected solid. The wall the spacing is chosen from is the smallest box edge.
+    """
+    boxes: list[tuple[NDArray[np.float64], NDArray[np.float64]]] = []
+    for _ in range(int(rng.integers(3, 6))):
+        size = rng.uniform(0.015, 0.06, 3)
+        if boxes:
+            lo, hi = boxes[int(rng.integers(len(boxes)))]
+            center = rng.uniform(lo, hi)
+        else:
+            center = np.zeros(3)
+        boxes.append((center - size / 2.0, center + size / 2.0))
+    mesh = t0.boxes_union_mesh([(tuple(lo), tuple(hi)) for lo, hi in boxes])
+    wall = min(float(np.min(hi - lo)) for lo, hi in boxes)
+    return _surface_mesh(mesh), wall
+
+
 RANDOM_SOLIDS: tuple[Callable[[np.random.Generator], tuple[SurfaceMesh, float]], ...] = (
     _random_box,
     _random_l_shape,
     _random_t_shape,
     _random_cylinder,
+    _random_tube,
+    _random_boxes_union,
 )
 
 
@@ -799,21 +967,37 @@ def _random_case(seed: int) -> tuple[SurfaceMesh, DistanceAnalysis]:
     return mesh, _analysis(mesh, wall_m, spacing_m, _random_planes(rng, spacing_m))
 
 
+RANDOM_CHECKED_VOXELS = 2000
+"""Inside voxels checked against the oracle per random solid: a random sample on most of
+them. Fewer than :data:`MAX_CHECKED_VOXELS` because the brute-force oracle is slow on the
+denser meshes (a tube has up to 2048 triangles); the many solids make up for it. A test
+parameter."""
+
+
+@functools.cache
+def _random_oracle(seed: int) -> tuple[NDArray[np.intp], NDArray[np.float64]]:
+    """The checked inside voxels of random case ``seed`` and the oracle distances there."""
+    mesh, analysis = _random_case(seed)
+    rng = np.random.default_rng([1066, seed, 1])
+    index = checked_voxels(analysis.field, RANDOM_CHECKED_VOXELS, rng)
+    return index, mesh_distance_m(_voxel_centers_m(analysis.field, index), mesh)
+
+
 def _check_random_case(seed: int) -> None:
     mesh, analysis = _random_case(seed)
-    problem = field_mismatches(analysis.field, mesh, np.random.default_rng([1066, seed, 1]))
+    index, exact_m = _random_oracle(seed)
+    problem = field_mismatches(analysis.field, mesh, index, exact_m)
     assert not problem, problem
 
 
-RANDOM_SEEDS = range(4)
+RANDOM_SEEDS = range(len(RANDOM_SOLIDS))
 """Random solids of the default run: one of each kind."""
 
-SLOW_RANDOM_SEEDS = range(4, 84)
+SLOW_RANDOM_SEEDS = range(len(RANDOM_SOLIDS), 21 * len(RANDOM_SOLIDS))
 """Random solids of the slow run: twenty of each kind."""
 
 
-@pytest.mark.parametrize("seed", RANDOM_SEEDS)
-def test_random_solids_are_closed_resolved_and_pass_with_the_exact_field(seed: int) -> None:
+def _check_random_premises(seed: int) -> None:
     """The premises of the randomized test.
 
     A closed solid with voxels inside, resolved by at least 4 voxels across its thinnest
@@ -825,7 +1009,36 @@ def test_random_solids_are_closed_resolved_and_pass_with_the_exact_field(seed: i
     assert analysis.grid.inside_count > 0
     assert analysis.voxels_across_thinnest_wall is not None
     assert analysis.voxels_across_thinnest_wall >= 4.0
-    assert field_mismatches(exact_field(analysis.field, mesh), mesh) == ""
+    # The exact field on the checked voxels (only those are compared), rounded to float32.
+    index, exact_m = _random_oracle(seed)
+    values = np.zeros(analysis.grid.shape)
+    values[tuple(index.T)] = exact_m.astype(np.float32)
+    exact = DistanceField(analysis.grid, values, np.dtype(np.float32))
+    assert field_mismatches(exact, mesh, index, exact_m) == ""
+
+
+@pytest.mark.parametrize("seed", RANDOM_SEEDS)
+def test_random_solids_are_closed_resolved_and_pass_with_the_exact_field(seed: int) -> None:
+    _check_random_premises(seed)
+
+
+def test_the_default_random_run_checks_a_sample_on_some_solid() -> None:
+    """The sampling path of :func:`checked_voxels` runs in the default randomized test."""
+    sampled = [
+        s for s in RANDOM_SEEDS if _random_case(s)[1].grid.inside_count > RANDOM_CHECKED_VOXELS
+    ]
+    assert sampled
+    for seed in sampled:
+        index, _ = _random_oracle(seed)
+        assert index.shape == (RANDOM_CHECKED_VOXELS, 3)
+        assert np.unique(index, axis=0).shape[0] == RANDOM_CHECKED_VOXELS
+        assert np.all(_random_case(seed)[1].grid.mask[tuple(index.T)])
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("seed", SLOW_RANDOM_SEEDS)
+def test_many_random_solids_are_closed_resolved_and_pass_with_the_exact_field(seed: int) -> None:
+    _check_random_premises(seed)
 
 
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason=FIELD_REASON)
