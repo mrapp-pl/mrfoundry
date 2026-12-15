@@ -1894,6 +1894,30 @@ CPYTHON_BUNDLE_FILES: dict[str, tuple[str, ...]] = {
 CPYTHON_BUNDLE_OWNERS = ("(none)", "(ambiguous)")
 
 
+def read_native_inventory(path: Path) -> dict[str, Any]:
+    """Parse ``native-binaries.json`` for ``cpython_bundle_file_problems``.
+
+    Raises ``ValueError`` (with the reason, not the path) for a file that cannot be read, is not
+    UTF-8 JSON, or is not an object with a ``groups`` list of objects whose ``files`` are objects
+    with a ``path`` string.
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise ValueError(error.strerror or str(error)) from error
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"not UTF-8 JSON: {error}") from error
+    if not isinstance(data, dict) or not isinstance(data.get("groups"), list):
+        raise ValueError('not a JSON object with a "groups" list')
+    for i, group in enumerate(data["groups"]):
+        if not isinstance(group, dict) or not isinstance(group.get("files", []), list):
+            raise ValueError(f'groups[{i}] is not an object with a "files" list')
+        for j, entry in enumerate(group.get("files", [])):
+            if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+                raise ValueError(f'groups[{i}].files[{j}] is not an object with a "path" string')
+    return data
+
+
 def cpython_bundle_file_problems(inventory: dict[str, Any]) -> list[str]:
     """Compare the ownerless files of a native binaries inventory with CPYTHON_BUNDLE_FILES.
 
@@ -2751,6 +2775,14 @@ def main(argv: list[str] | None = None) -> int:
         help="native-binaries.json: also compare the CPython files of the bundle with the notices",
     )
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    inventory: dict[str, Any] | None = None
+    if args.native_inventory is not None:
+        # Read before anything is written: a bad argument leaves no output behind.
+        try:
+            inventory = read_native_inventory(args.native_inventory)
+        except ValueError as error:
+            print(f"error: {args.native_inventory}: {error}", file=sys.stderr)
+            return 1
     notices, problems = collect_notices()
     try:
         write_output(notices, args.output_dir)
@@ -2767,8 +2799,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.check:
         problems += check_output(notices, args.output_dir)
-    if args.native_inventory is not None:
-        inventory = json.loads(args.native_inventory.read_text(encoding="utf-8"))
+    if inventory is not None:
         problems += cpython_bundle_file_problems(inventory)
     for problem in problems:
         print(f"error: {problem}", file=sys.stderr)
