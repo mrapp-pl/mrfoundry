@@ -1,7 +1,7 @@
 """Tests for mrfoundry.rules.sources. The keys are made up, not real references."""
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 
 import pytest
 
@@ -13,6 +13,42 @@ from mrfoundry.rules.sources import check_finite, check_source_keys, missing_sou
 def test_source_keys_pass_through_without_duplicates() -> None:
     keys = check_source_keys(("Fixture2000", "Fixture2001", "Fixture2000"), parameter="p")
     assert keys == ("Fixture2000", "Fixture2001")
+
+
+def _generator(keys: tuple[str, ...]) -> Iterator[str]:
+    yield from keys
+
+
+ITERABLE_KINDS: dict[str, Callable[[tuple[str, ...]], Iterable[str]]] = {
+    "tuple": tuple,
+    "list": list,
+    "iterator": iter,
+    "generator": _generator,
+}
+
+
+@pytest.mark.parametrize("kind", list(ITERABLE_KINDS))
+def test_any_iterable_of_keys_is_read_once(kind: str) -> None:
+    # A one-shot iterator or generator is materialized once before it is validated, so its
+    # keys are returned like those of a list instead of being consumed by the validation.
+    source_keys = ITERABLE_KINDS[kind](("Fixture2000", "Fixture2001", "Fixture2000"))
+    keys = check_source_keys(source_keys, parameter="p")  # type: ignore[arg-type]
+    assert keys == ("Fixture2000", "Fixture2001")
+
+
+@pytest.mark.parametrize("kind", list(ITERABLE_KINDS))
+def test_an_empty_iterable_is_no_keys(kind: str) -> None:
+    source_keys = ITERABLE_KINDS[kind](())
+    assert check_source_keys(source_keys, parameter="p") == ()  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("kind", list(ITERABLE_KINDS))
+def test_an_invalid_key_in_any_iterable_is_rejected(kind: str) -> None:
+    source_keys = ITERABLE_KINDS[kind](("Fixture2000", "Fixture 2001"))
+    with pytest.raises(
+        ValueError, match=r"^source key 'Fixture 2001' of p is not a valid BibTeX key$"
+    ):
+        check_source_keys(source_keys, parameter="p")  # type: ignore[arg-type]
 
 
 def test_foundry_profile_source_keys_are_accepted() -> None:
