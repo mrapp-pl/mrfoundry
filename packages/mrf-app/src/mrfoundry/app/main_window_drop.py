@@ -66,7 +66,8 @@ class Refusal(Enum):
     NOT_LOCAL = "not_local"
     """The URL is not a local file (for example a web address)."""
     NOT_A_FILE = "not_a_file"
-    """The local path is a folder or does not exist."""
+    """The local path is a folder, does not exist, or cannot be checked (an ``OSError``, for
+    example a file name that is too long)."""
     UNKNOWN_SUFFIX = "unknown_suffix"
     """The file is neither a project nor a casting model the registry reads."""
 
@@ -77,6 +78,18 @@ class DroppedFile:
 
     path: Path
     kind: DropKind
+
+
+def is_existing_file(path: Path) -> bool:
+    """Return whether ``path`` is an existing file; a path that cannot be checked is not.
+
+    ``Path.is_file`` raises ``OSError`` for some paths it cannot check (for example
+    ``ENAMETOOLONG`` for a file name that is too long); such a path is read as no file.
+    """
+    try:
+        return path.is_file()
+    except OSError:
+        return False
 
 
 def dropped_file(mime_data: QMimeData) -> DroppedFile | Refusal:
@@ -96,7 +109,7 @@ def dropped_file(mime_data: QMimeData) -> DroppedFile | Refusal:
     if not url.isLocalFile():
         return Refusal.NOT_LOCAL
     path = Path(url.toLocalFile())
-    if not path.is_file():
+    if not is_existing_file(path):
         return Refusal.NOT_A_FILE
     if path.suffix.lower() == PROJECT_SUFFIX:
         return DroppedFile(path, DropKind.PROJECT)
