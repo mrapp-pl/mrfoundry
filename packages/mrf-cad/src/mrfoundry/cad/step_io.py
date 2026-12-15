@@ -166,6 +166,27 @@ _NAME_NOT_A_STRING = re.compile(r"\((?:[a-z_]+\.)?name\) not a quoted String")
 # Execution OK" in the OCCT documentation of the method).
 _WORK_LIBRARY_READ_OK = 0
 
+# Most file systems limit one name to 255 bytes (ext4, APFS, XFS) or 255 UTF-16 units (NTFS);
+# a name never has fewer UTF-8 bytes than UTF-16 units, so 255 UTF-8 bytes fits both.
+_MAX_NAME_BYTES = 255
+_TEMP_RANDOM_BYTES = 16  # ``create_temp_file`` puts 16 hex digits between prefix and suffix
+_TEMP_SUFFIX = ".tmp"
+
+
+def _temp_prefix(target_name: str) -> str:
+    """Return the prefix of the temporary file for ``target_name``, cut to fit one name.
+
+    The temporary name is ``"." + name + "." + 16 hex digits + ".tmp"``, 22 bytes longer
+    than ``target_name``, so a target name near the limit would make it too long (#893).
+    The copied name is cut at whole characters until the full temporary name is at most
+    255 bytes in the file-system encoding; the random part and the suffix stay.
+    """
+    budget = _MAX_NAME_BYTES - _TEMP_RANDOM_BYTES - len(_TEMP_SUFFIX) - len("..")
+    name = target_name
+    while len(os.fsencode(name)) > budget:
+        name = name[:-1]
+    return f".{name}."
+
 
 class StepError(RuntimeError):
     """A STEP file could not be read or written."""
@@ -1047,7 +1068,9 @@ def write_step(
     file_path = Path(path)
     _check_target_path(file_path)
     target = _resolve_write_target(file_path)
-    fd, temp_name = create_temp_file(target.parent, prefix=f".{target.name}.", suffix=".tmp")
+    fd, temp_name = create_temp_file(
+        target.parent, prefix=_temp_prefix(target.name), suffix=_TEMP_SUFFIX
+    )
     os.close(fd)
     try:
         name = file_path.name if header_file_name is None else header_file_name
