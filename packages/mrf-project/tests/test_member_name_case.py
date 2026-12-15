@@ -73,9 +73,9 @@ def test_names_equal_after_case_folding_are_rejected(first: str, second: str) ->
 
 
 # Issue #1127: full case folding maps "ß" to "ss", so these two names are refused as
-# one, although Windows and the default macOS volume are not known to fold them
-# together. The stricter comparison is kept on purpose: a needless refusal is safer
-# than one entry overwriting the other on extraction.
+# one. Whether Windows and the default macOS volume fold them together is not settled
+# (TODO(source)); the comparison is kept on purpose either way, since a needless
+# refusal is safer than one entry overwriting the other on extraction.
 ESZETT_NAME = "input/straße.stl"
 DOUBLE_S_NAME = "input/strasse.stl"
 
