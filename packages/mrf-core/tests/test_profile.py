@@ -2445,6 +2445,7 @@ def test_graded_value_is_a_lookup_never_interpolated(tmp_path: Path) -> None:
         ("fx1", -0.001, "m", "dimension_m must be a finite number not below 0, not -0.001"),
         ("fx1", math.nan, "m", "dimension_m must be a finite number not below 0, not nan"),
         ("fx1", math.inf, "m", "dimension_m must be a finite number not below 0, not inf"),
+        ("fx1", True, "m", "dimension_m must be a finite number not below 0, not True"),
         (
             "fx1",
             0.005,

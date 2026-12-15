@@ -15,9 +15,9 @@ so a project can never pick up another foundry's data by accident::
 
 Data files hold five entry kinds: ``[[parameters]]`` (a scalar with unit, validity range and
 ``applies_to``), ``[[presets]]`` (gating ratio presets, ADR 0016), ``[[records]]`` (typed per
-``kind``, with unit-suffixed fields), ``[[tables]]`` (piecewise-linear, never extrapolated) and,
-only in ``protected/``, ``[[graded_tables]]`` (by grade and half-open dimension range, never
-interpolated). Each has an origin, its metadata and a confidence within its ceiling (ADR 0017).
+``kind``, unit-suffixed fields), ``[[tables]]`` (piecewise-linear, never extrapolated) and, only in
+``protected/``, ``[[graded_tables]]`` (grade and half-open dimension range, never interpolated).
+Each has an origin, its metadata and a confidence in its ceiling (ADR 0010 sec. 3, ADR 0017 sec. 2).
 
 :class:`ProfileResolver` resolves a parameter for a query in the order of ADR 0017 section 4:
 project override, then this profile, then the public layer (``data/constants``), then nothing.
@@ -2562,11 +2562,11 @@ class ProfileResolver:
         of the table and, for a draft profile, a ``low_confidence`` warning.
 
         Raises:
-            ProfileResolutionError: if ``dimension_m`` is not a finite number of at least 0,
-                the table is not in ``unit``, ``grade`` is not in the table, or the dimension
-                is outside every row of that grade.
+            ProfileResolutionError: if ``dimension_m`` is not a finite number of at least 0
+                (a bool is not one), the table is not in ``unit``, ``grade`` is not in the table,
+                or the dimension is outside every row of that grade.
         """
-        if not (math.isfinite(dimension_m) and dimension_m >= 0.0):
+        if isinstance(dimension_m, bool) or not (math.isfinite(dimension_m) and dimension_m >= 0.0):
             raise ProfileResolutionError(
                 f"dimension_m must be a finite number not below 0, not {dimension_m}"
             )
