@@ -426,7 +426,10 @@ def read_step_with_unit(
         StepError: the file cannot be parsed, has syntax errors in an entity, has geometry
             OCCT cannot read (for example a reference cycle), or contains no transferable
             shape, or its length unit has a conversion factor that is zero, negative or not
-            finite. :class:`StepReadTimeoutError` when OCCT did not finish within
+            finite, or a ``MAPPED_ITEM`` places a shape with a
+            ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` that scales or whose axes form a
+            left-handed frame (a mirror), which OCCT would build with the wrong size or
+            orientation (#1335). :class:`StepReadTimeoutError` when OCCT did not finish within
             ``timeout_s``, :class:`StepReadCrashError` when the reader process crashed.
             Each names the file.
         ValueError: the file declares no length unit and ``assumed_unit`` is not a known
@@ -732,6 +735,9 @@ def _scaled(shape: TopoDS_Shape, factor: float) -> TopoDS_Shape:
 def _reject_damaged_files(reader: STEPControl_Reader, file_path: Path) -> None:
     """Reject a file with syntax errors or with geometry OCCT crashes on, before ``ReadFile``.
 
+    A file whose mapped item scales or mirrors is rejected here too: OCCT reads it without a
+    warning but with the wrong geometry (:func:`_mapped_item_transformation_problems`).
+
     ``ReadFile`` returns ``IFSelect_RetDone`` even when an entity has a syntax error (for
     example ``NaN`` as a coordinate); OCCT then drops the entity and the shape comes out
     wrong without a warning (#240). Worse, OCCT can crash the interpreter on a damaged file
@@ -891,7 +897,9 @@ def _mapped_item_transformation_problems(model: StepData_StepModel) -> list[str]
     taking its default from :data:`_DEFAULT_OPERATOR_AXES`. ISO 10303-42 (``base_axis``)
     builds the frame from axis3, then axis1, then axis2 by projection, and projection in that
     order keeps the sign of the determinant. A degenerate frame (determinant 0, for example
-    two parallel axes) is not reported here.
+    two parallel axes) is not reported here. ISO takes (0,1,0) instead of (1,0,0) for an
+    omitted axis1 when axis3 is along x; that case is not modeled and gives a determinant of
+    0 here, and OCCT finds no transferable shape in such a file.
     """
     problems: list[str] = []
     for index in range(1, model.NbEntities() + 1):

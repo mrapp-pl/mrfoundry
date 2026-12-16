@@ -127,7 +127,15 @@ def test_a_scaling_operator_is_rejected(tmp_path: Path, scale: str) -> None:
     assert str(path) in str(error.value)
 
 
-@pytest.mark.parametrize("axes", [MIRROR_X, MIRROR_Y, MIRROR_Z], ids=["x", "y", "z"])
+# Direction ratios need not be unit length; only the sign of the frame counts.
+MIRROR_X_UNNORMALIZED = ("-2.,0.,0.", "0.,3.,0.", "0.,0.,5.")
+
+
+@pytest.mark.parametrize(
+    "axes",
+    [MIRROR_X, MIRROR_Y, MIRROR_Z, MIRROR_X_UNNORMALIZED],
+    ids=["x", "y", "z", "x-unnormalized"],
+)
 def test_a_mirroring_operator_is_rejected(tmp_path: Path, axes: tuple[str, str, str]) -> None:
     path = _mapped_box(tmp_path, "mirrored.step", axes, "1.")
     with pytest.raises(StepError, match="left-handed frame") as error:
@@ -147,3 +155,15 @@ def test_the_step_reader_reports_a_mirror_as_an_import_error(tmp_path: Path) -> 
     with pytest.raises(ModelImportError, match="left-handed frame") as error:
         StepReader().read(path, None)
     assert str(path) in str(error.value)
+
+
+def test_a_mirror_through_an_omitted_axis_is_rejected(tmp_path: Path) -> None:
+    # Only axis3 = (0,0,-1) is given; axis1 and axis2 default to x and y (ISO 10303-42).
+    path = _mapped_box(tmp_path, "mirrored.step", MIRROR_Z, "1.")
+    source = path.read_text().replace(
+        "CARTESIAN_TRANSFORMATION_OPERATOR_3D('','','',#9011,#9012,",
+        "CARTESIAN_TRANSFORMATION_OPERATOR_3D('','','',$,$,",
+    )
+    path.write_text(source)
+    with pytest.raises(StepError, match="left-handed frame"):
+        read_step(path)
