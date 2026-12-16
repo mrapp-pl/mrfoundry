@@ -284,6 +284,32 @@ def test_region_moduli_of_one_scan_match_region_modulus(
     assert all(r.contact_area_m2 > 0.0 for r in results if r.voxel_count)
 
 
+@pytest.mark.parametrize(("dtype", "largest"), [(np.uint8, 255), (np.int8, 127)])
+def test_region_moduli_of_labels_at_the_type_maximum(
+    dtype: type[np.integer], largest: int
+) -> None:
+    # A region at the largest value of the label type leaves no room for the extra bin of
+    # the labels above it, so the labels are counted without clipping; the results must
+    # still equal those of region_modulus.
+    solid = t0.cube(SIZE_M)
+    grid = generate_voxel_grid(solid.mesh, SIZE_M / 8).grid
+    rng = np.random.default_rng(1216)
+    values = np.array([0, 1, 2, largest - 1, largest])
+    labels = np.where(grid.mask, values[rng.integers(0, len(values), size=grid.shape)], 0)
+    labels = labels.astype(dtype)
+    attribution = attribute_surface(grid, labels, solid.mesh.triangles_m)
+    regions = (largest, 1, largest - 1)  # 2 is not asked for
+
+    results = modulus._region_moduli(grid, labels, regions, solid.mesh.triangles_m)
+
+    expected = tuple(
+        region_modulus(grid, labels, r, solid.mesh.triangles_m, attribution=attribution)
+        for r in regions
+    )
+    assert results == expected
+    assert all(r.voxel_count and r.contact_area_m2 > 0.0 for r in results)
+
+
 def test_region_moduli_of_a_mask_and_of_no_region() -> None:
     solid = t0.cube(SIZE_M)
     grid = generate_voxel_grid(solid.mesh, SIZE_M / 8).grid

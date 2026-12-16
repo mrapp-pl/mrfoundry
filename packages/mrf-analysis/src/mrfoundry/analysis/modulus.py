@@ -891,7 +891,8 @@ def _region_moduli(
     one pass over the label array (module docstring, "Memory"), so the time does not grow
     with the number of regions times the grid cells. The counts take one bin per label up
     to the largest region asked for, so the regions should be small labels, as the feeding
-    zones (1 to the number of zones) are.
+    zones (1 to the number of zones) are; for a large region number (say ``2**31``) the
+    bins alone would not fit in memory, where :func:`region_modulus` still works.
 
     Raises:
         ValueError: Invalid labels, a region that is not a positive integer, or invalid
@@ -924,11 +925,14 @@ def _region_counts(
 
     Returns ``counts`` (``counts[r]`` voxels of label ``r``) and ``faces`` (``faces[axis,
     r]`` voxel faces normal to ``axis`` between label ``r`` and another nonzero label), for
-    ``r`` up to ``top``; every label above ``top`` is counted in the one extra bin
-    ``top + 1``. A face between two labels above ``top`` falls into that bin only, so the
-    counts of the labels up to ``top`` stay exact. The label array is read in slabs of about
-    ``_SLAB_CELLS`` cells along the first axis, each with the first plane of the next slab
-    for the faces between them.
+    ``r`` up to ``top``. Every label above ``top`` is counted as ``top + 1``, one extra bin
+    that only keeps those labels out of the bins up to ``top``: a face between two labels
+    above ``top`` is not counted at all, so ``faces[:, top + 1]`` is not the contact of
+    those labels and is never read, while the counts up to ``top`` stay exact. When
+    ``top + 1`` does not fit the label type, no label lies above ``top`` and the labels are
+    counted as they are. The label array is read in slabs of about ``_SLAB_CELLS`` cells
+    along the first axis, each with the first plane of the next slab for the faces between
+    them.
     """
     cap = top + 1
     clip = cap <= np.iinfo(labels.dtype).max
