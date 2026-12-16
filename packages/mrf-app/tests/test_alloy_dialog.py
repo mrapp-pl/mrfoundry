@@ -163,6 +163,15 @@ def test_the_offer_lists_the_alloys_of_the_profile_or_says_why_there_are_none() 
         assert offer.choices == ()
 
 
+def _shown_tool_tip(tool_tip: str) -> str:
+    """The text Qt shows for ``tool_tip``: it reads a text that looks like markup as rich text."""
+    from PySide6.QtGui import QTextDocument
+
+    document = QTextDocument()
+    document.setHtml(tool_tip)
+    return document.toPlainText()
+
+
 def test_the_dialog_shows_each_alloy_as_the_registry_gives_it(qapp: "QApplication") -> None:
     from PySide6.QtWidgets import QDialogButtonBox
 
@@ -182,7 +191,7 @@ def test_the_dialog_shows_each_alloy_as_the_registry_gives_it(qapp: "QApplicatio
         ]
         item = dialog.alloy_list.topLevelItem(0)
         assert item is not None
-        assert item.toolTip(0) == offer.choices[0].description
+        assert _shown_tool_tip(item.toolTip(0)) == offer.choices[0].description
         assert not dialog.notice_text()
         assert dialog.current_text() == "Alloy of the project: not set"
         ok = dialog.buttons.button(QDialogButtonBox.StandardButton.Ok)
@@ -213,6 +222,57 @@ def test_a_source_that_is_still_missing_is_marked(qapp: "QApplication") -> None:
             "Alloy of the project: gone_alloy (not in the loaded materials)"
         )
         assert dialog.selected_choice is None
+    finally:
+        dialog.deleteLater()
+
+
+@pytest.mark.parametrize(
+    "description",
+    ["Cu <i>max 0.05 %, Mg 0.3 %", "Si < 7 % & Mg > 0.3 %", "<b>AlSi7Mg</b>"],
+)
+def test_the_description_tool_tip_is_shown_literally(
+    make_window: Callable[[], "MainWindow"], qapp: "QApplication", description: str
+) -> None:
+    from dataclasses import replace
+
+    from mrfoundry.app.alloy_dialog import AlloyDialog, AlloyOffer, alloy_offer
+
+    window = make_window()
+    first = alloy_offer(_profile_check(PROFILE_A), has_public_materials=True).choices[0]
+    choice = replace(first, description=description)
+    dialog = AlloyDialog(
+        AlloyOffer((choice,), None, is_draft=False),
+        profile_text=lambda: "profile",
+        current_alloy_id=None,
+        parent=window,
+    )
+    try:
+        item = dialog.alloy_list.topLevelItem(0)
+        assert item is not None
+        assert _shown_tool_tip(item.toolTip(0)) == description
+        window.set_language("pl")
+        qapp.processEvents()  # the LanguageChange event runs retranslate_ui again
+        assert dialog.windowTitle() == "Stop projektu"
+        assert _shown_tool_tip(item.toolTip(0)) == description
+    finally:
+        dialog.deleteLater()
+
+
+def test_an_alloy_without_a_description_has_no_tool_tip(qapp: "QApplication") -> None:
+    from dataclasses import replace
+
+    from mrfoundry.app.alloy_dialog import AlloyDialog, AlloyOffer, alloy_offer
+
+    first = alloy_offer(_profile_check(PROFILE_A), has_public_materials=True).choices[0]
+    dialog = AlloyDialog(
+        AlloyOffer((replace(first, description=""),), None, is_draft=False),
+        profile_text=lambda: "profile",
+        current_alloy_id=None,
+    )
+    try:
+        item = dialog.alloy_list.topLevelItem(0)
+        assert item is not None
+        assert item.toolTip(0) == ""
     finally:
         dialog.deleteLater()
 
