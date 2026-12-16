@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -66,6 +67,11 @@ def _hardware(devices: tuple[OpenCLDevice, ...] = ()) -> HardwareInfo:
 
 
 def _opencl_available() -> bool:
+    """Whether both the tool's device list (``detect_hardware``) and ``pyopencl`` see a device."""
+    from mrfoundry.app.hardware import detect_hardware
+
+    if not detect_hardware().opencl_devices:
+        return False
     try:
         import pyopencl as cl
 
@@ -231,6 +237,61 @@ def test_verification_entry_applies_the_tolerance() -> None:
     entry = tool.verification_entry(off, reference, "fp32", 3)
     assert not entry["passed"]
     assert entry["max_abs_error"] == pytest.approx(1e-3)
+
+
+def test_launch_sizes_pad_to_the_work_group() -> None:
+    tool = _load_tool()
+    assert tool.LOCAL_SIZE == (32, 4, 1)
+    # 215 (the 1e7 default) and the prime 101 have no divisor near 32: pad instead.
+    assert tool.launch_sizes(215, 1024, (1024, 1024, 64)) == ((224, 216, 215), (32, 4, 1))
+    assert tool.launch_sizes(101, 256, (256, 256, 256)) == ((128, 104, 101), (32, 4, 1))
+    assert tool.launch_sizes(64, 256, (256, 256, 256)) == ((64, 64, 64), (32, 4, 1))
+    # A device that cannot run 128 work-items per group gets the driver's choice.
+    assert tool.launch_sizes(101, 64, (64, 64, 64)) == ((101, 101, 101), None)
+    assert tool.launch_sizes(101, 1024, (16, 1024, 1024)) == ((101, 101, 101), None)
+
+
+def test_kernel_reads_the_six_face_neighbors_once() -> None:
+    """Without a device the kernel cannot run here; at least check its stencil expression."""
+    tool = _load_tool()
+    source = tool.KERNEL_SOURCE
+    reads = re.findall(r"u\[c( [+-] (?:si|sj|1))?\]", source.split("out[c] = center")[1])
+    assert sorted(reads) == sorted([" - si", " + si", " - sj", " + sj", " - 1", " + 1", ""])
+    assert "const size_t sj = n;" in source
+    assert "const size_t si = (size_t)n * n;" in source
+    assert "if (i >= n || j >= n || k >= n)" in source
+
+
+def test_numpy_case_that_does_not_fit_is_skipped() -> None:
+    tool = _load_tool()
+    # 3 arrays of 4-byte cells within 12 000 bytes: 1000 cells, so 10^3 fits and 11^3 does not.
+    result = tool.run_numpy([10, 11], ["fp32"], repeat=1, warmup=0, available_bytes=12_000)
+    assert result.largest_grid["fp32"] == {"edge": 10, "cells": 1000}
+    fits, too_big = result.cases
+    assert fits.skipped is None
+    assert fits.launches == 1
+    assert too_big.skipped == "needs 3 arrays of 11^3 cells; largest is 10^3"
+    assert too_big.launches == 0
+    assert too_big.kernel_median_s is None
+
+
+def test_numpy_memory_error_is_recorded(monkeypatch: pytest.MonkeyPatch) -> None:
+    tool = _load_tool()
+
+    def no_memory(edge: int, dtype: Any) -> Any:
+        raise MemoryError("out of memory")
+
+    monkeypatch.setattr(tool, "make_input", no_memory)
+    result = tool.run_numpy([10], ["fp64"], repeat=1, warmup=0, available_bytes=None)
+    (case,) = result.cases
+    assert case.error == "MemoryError: out of memory"
+    assert case.kernel_median_s is None
+
+
+def test_verify_edge_below_three_is_rejected() -> None:
+    result = _run("--cells", "1000", "--verify-edge", "2")
+    assert result.returncode == 2
+    assert "--verify-edge" in result.stderr
 
 
 @pytest.mark.skipif(not _opencl_available(), reason="no OpenCL device on this computer")

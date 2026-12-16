@@ -29,8 +29,10 @@ Reported per case:
   NumPy the wall-clock time of one step;
 * effective bandwidth in GB/s (1 GB = 1e9 bytes) and cells per second, both from the median.
   The byte count is the compulsory traffic: one read and one write of every cell
-  (``2 * cells * itemsize``). Neighbor reads that hit a cache are not counted again, so the
-  figure is comparable with the device's memory bandwidth;
+  (``2 * cells * itemsize``). Neighbor reads that hit a cache are not counted again, so for
+  the OpenCL kernel the figure is comparable with the device's memory bandwidth. NumPy makes
+  several passes over the arrays per step and moves several times more bytes than counted:
+  its figure is the useful rate of a NumPy step, well below the memory bandwidth;
 * the longest launch as a fraction of the Windows GPU timeout (TDR, ``--tdr-s``): a kernel
   that runs longer than the timeout on a GPU that drives a display is reset by Windows;
 * the largest cubic grid that fits: on OpenCL, the input and the output buffer each within
@@ -53,12 +55,13 @@ is, and the ones that matter can be changed on the command line.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import statistics
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -130,29 +133,38 @@ OPENCL_BUFFERS = 2
 
 BACKENDS = ("numpy", "opencl")
 
+LOCAL_SIZE = (32, 4, 1)
+"""Work-group size of the kernel launch, fastest-varying index first. 128 work-items, 32 of
+them along the contiguous index so that a group reads whole cache lines. A common choice for
+memory-bound kernels, not tuned per device. It is fixed so that the driver cannot fall back to
+tiny work-groups when the grid edge has no suitable divisor (OpenCL 1.2 requires the global
+size to be a multiple of the work-group size, so the launch is padded instead). A device whose
+work-group limits are smaller gets the driver's choice."""
+
 KERNEL_SOURCE = """
 #ifdef USE_FP64
 #pragma OPENCL EXTENSION cl_khr_fp64 : enable
 #endif
 
 __kernel void stencil7(__global const REAL *u, __global REAL *out,
-                       const REAL center, const REAL neighbor)
+                       const REAL center, const REAL neighbor, const uint n)
 {
-    /* Dimension 0 is the fastest-varying index k (C order), so neighboring work-items read
-       neighboring addresses. */
+    /* The grid is n x n x n. Dimension 0 is the fastest-varying index k (C order), so
+       neighboring work-items read neighboring addresses. The launch may be padded to a
+       multiple of the work-group size: work-items outside the grid do nothing. */
     const size_t k = get_global_id(0);
     const size_t j = get_global_id(1);
     const size_t i = get_global_id(2);
-    const size_t nz = get_global_size(0);
-    const size_t ny = get_global_size(1);
-    const size_t nx = get_global_size(2);
-    const size_t c = (i * ny + j) * nz + k;
-    if (i == 0 || j == 0 || k == 0 || i == nx - 1 || j == ny - 1 || k == nz - 1) {
+    if (i >= n || j >= n || k >= n) {
+        return;
+    }
+    const size_t c = (i * n + j) * n + k;
+    if (i == 0 || j == 0 || k == 0 || i == n - 1 || j == n - 1 || k == n - 1) {
         out[c] = u[c];
         return;
     }
-    const size_t sj = nz;
-    const size_t si = ny * nz;
+    const size_t sj = n;
+    const size_t si = (size_t)n * n;
     out[c] = center * u[c]
         + neighbor * (u[c - si] + u[c + si] + u[c - sj] + u[c + sj] + u[c - 1] + u[c + 1]);
 }
@@ -169,6 +181,24 @@ def edge_for_cells(cells: float) -> int:
     if not (math.isfinite(cells) and cells > 0):
         raise ValueError(f"cell count must be positive and finite, got {cells!r}")
     return max(round(math.cbrt(cells)), MIN_EDGE)
+
+
+def launch_sizes(
+    edge: int, max_work_group_size: int, max_work_item_sizes: Sequence[int]
+) -> tuple[tuple[int, int, int], tuple[int, int, int] | None]:
+    """Global and local size of a kernel launch over an ``edge``-cubed grid.
+
+    The global size is padded up to a multiple of :data:`LOCAL_SIZE`. When the device cannot
+    run work-groups of that size, the global size is the grid and the local size ``None``
+    (the driver chooses).
+    """
+    fits = math.prod(LOCAL_SIZE) <= max_work_group_size and all(
+        size <= limit for size, limit in zip(LOCAL_SIZE, max_work_item_sizes, strict=False)
+    )
+    if not fits:
+        return (edge, edge, edge), None
+    k, j, i = (-(-edge // size) * size for size in LOCAL_SIZE)
+    return (k, j, i), LOCAL_SIZE
 
 
 def largest_edge(
@@ -292,6 +322,7 @@ class BackendResult:
     """Per precision: the check against NumPy (OpenCL only)."""
 
     cases: list[CaseResult] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
     error: str | None = None
 
 
@@ -456,6 +487,7 @@ def run_opencl_device(
         return result
     for precision in precisions:
         if precision == "fp64" and not device.fp64:
+            result.notes.append(f"fp64 not run: the device has no {FP64_EXTENSION}")
             continue
         dtype = DTYPES[precision]
         options = [f"-DREAL={OPENCL_TYPES[precision]}"]
@@ -471,8 +503,13 @@ def run_opencl_device(
         def launch(
             u_buf: Any, out_buf: Any, edge: int, kernel: Any = kernel, dtype: Any = dtype
         ) -> Any:
-            kernel.set_args(u_buf, out_buf, dtype(CENTER_WEIGHT), dtype(NEIGHBOR_WEIGHT))
-            return cl.enqueue_nd_range_kernel(queue, kernel, (edge, edge, edge), None)
+            kernel.set_args(
+                u_buf, out_buf, dtype(CENTER_WEIGHT), dtype(NEIGHBOR_WEIGHT), np.uint32(edge)
+            )
+            global_size, local_size = launch_sizes(
+                edge, cl_device.max_work_group_size, cl_device.max_work_item_sizes
+            )
+            return cl.enqueue_nd_range_kernel(queue, kernel, global_size, local_size)
 
         try:
             result.verification[precision] = _verify(
@@ -504,15 +541,26 @@ def _verify(
 ) -> dict[str, Any]:
     """Run one step on the device and compare it with :func:`numpy_stencil`."""
     u = make_input(edge, DTYPES[precision])
+    device_out = np.empty_like(u)
+    with _device_buffers(cl, context, u) as (u_buf, out_buf):
+        launch(u_buf, out_buf, edge).wait()
+        cl.enqueue_copy(queue, device_out, out_buf).wait()
+    return verification_entry(device_out, numpy_stencil(u), precision, edge)
+
+
+@contextlib.contextmanager
+def _device_buffers(cl: Any, context: Any, u: np.ndarray) -> Iterator[tuple[Any, Any]]:
+    """An input buffer holding ``u`` and an output buffer of its size, released on exit."""
     flags = cl.mem_flags
     u_buf = cl.Buffer(context, flags.READ_ONLY | flags.COPY_HOST_PTR, hostbuf=u)
-    out_buf = cl.Buffer(context, flags.WRITE_ONLY, u.nbytes)
-    launch(u_buf, out_buf, edge).wait()
-    device_out = np.empty_like(u)
-    cl.enqueue_copy(queue, device_out, out_buf).wait()
-    u_buf.release()
-    out_buf.release()
-    return verification_entry(device_out, numpy_stencil(u), precision, edge)
+    try:
+        out_buf = cl.Buffer(context, flags.WRITE_ONLY, u.nbytes)
+        try:
+            yield u_buf, out_buf
+        finally:
+            out_buf.release()
+    finally:
+        u_buf.release()
 
 
 def verification_entry(
@@ -533,23 +581,14 @@ def verification_entry(
 def _time_opencl_case(
     cl: Any, context: Any, launch: Any, dtype: Any, edge: int, repeat: int, warmup: int
 ) -> list[float]:
-    u = make_input(edge, dtype)
-    flags = cl.mem_flags
-    u_buf = cl.Buffer(context, flags.READ_ONLY | flags.COPY_HOST_PTR, hostbuf=u)
-    nbytes = u.nbytes
-    del u
-    out_buf = cl.Buffer(context, flags.WRITE_ONLY, nbytes)
-    try:
-        times: list[float] = []
+    times: list[float] = []
+    with _device_buffers(cl, context, make_input(edge, dtype)) as (u_buf, out_buf):
         for index in range(warmup + repeat):
             event = launch(u_buf, out_buf, edge)
             event.wait()
             if index >= warmup:
                 times.append((event.profile.end - event.profile.start) / NS_PER_S)
-        return times
-    finally:
-        u_buf.release()
-        out_buf.release()
+    return times
 
 
 def _pyopencl_devices(notes: list[str]) -> list[Any]:
@@ -669,6 +708,7 @@ def summary_lines(report: dict[str, Any]) -> list[str]:
         lines.append(title)
         if backend["error"]:
             lines.append(f"  error: {backend['error']}")
+        lines.extend(f"  note: {note}" for note in backend["notes"])
         for precision, check in backend["verification"].items():
             state = "ok" if check.get("passed") else "FAILED"
             detail = check.get("error") or f"max abs error {check['max_abs_error']:.3g}"
@@ -712,6 +752,13 @@ def _non_negative_int(text: str) -> int:
     return value
 
 
+def _verify_edge(text: str) -> int:
+    value = int(text)
+    if value < MIN_EDGE:
+        raise argparse.ArgumentTypeError(f"must be at least {MIN_EDGE}, got {value}")
+    return value
+
+
 def _positive_float(text: str) -> float:
     value = float(text)
     if not (math.isfinite(value) and value > 0):
@@ -742,7 +789,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--verify-edge",
-        type=lambda text: max(_positive_int(text), MIN_EDGE),
+        type=_verify_edge,
         default=DEFAULT_VERIFY_EDGE,
         help="edge of the grid on which each OpenCL device is checked against NumPy",
     )
