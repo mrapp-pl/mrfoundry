@@ -285,9 +285,7 @@ def test_region_moduli_of_one_scan_match_region_modulus(
 
 
 @pytest.mark.parametrize(("dtype", "largest"), [(np.uint8, 255), (np.int8, 127)])
-def test_region_moduli_of_labels_at_the_type_maximum(
-    dtype: type[np.integer], largest: int
-) -> None:
+def test_region_moduli_of_labels_at_the_type_maximum(dtype: type[np.integer], largest: int) -> None:
     # A region at the largest value of the label type leaves no room for the extra bin of
     # the labels above it, so the labels are counted without clipping; the results must
     # still equal those of region_modulus.
