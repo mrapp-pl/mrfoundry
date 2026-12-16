@@ -32,6 +32,11 @@ CANCEL_LIMIT_S = 10.0
 """The bound on how long a cancel may take to end the child (generous for a slow CI)."""
 
 
+def _sigkill() -> signal.Signals:
+    """``signal.SIGKILL``, which exists only on POSIX (its tests are skipped elsewhere)."""
+    return signal.Signals["SIGKILL"]
+
+
 # The child inherits ``sys.path`` and imports the jobs from this directory.
 _TESTS_DIRECTORY = str(Path(__file__).resolve().parent)
 if _TESTS_DIRECTORY not in sys.path:
@@ -86,9 +91,9 @@ def test_a_segmentation_fault_is_reported_as_a_crash() -> None:
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
 def test_a_kill_from_outside_is_a_crash_that_mentions_the_out_of_memory_killer() -> None:
     with pytest.raises(JobCrashedError, match="out-of-memory killer") as caught:
-        run_in_child_process(jobs.kill_self, (signal.SIGKILL,))
+        run_in_child_process(jobs.kill_self, (_sigkill(),))
 
-    assert caught.value.exit_code == -signal.SIGKILL
+    assert caught.value.exit_code == -_sigkill()
 
 
 def test_cancel_ends_the_child_within_a_bounded_time() -> None:
@@ -197,7 +202,7 @@ def test_a_child_ends_when_its_parent_dies() -> None:
         time.sleep(0.05)
     ended = _has_ended(orphan_pid)
     if not ended:
-        os.kill(orphan_pid, signal.SIGKILL)
+        os.kill(orphan_pid, _sigkill())
     assert ended
 
 
@@ -246,7 +251,8 @@ def test_a_memory_error_is_reported_as_out_of_memory() -> None:
 def test_the_priority_is_not_changed_outside_windows(below_normal_priority: bool) -> None:
     niceness = run_in_child_process(jobs.own_niceness, below_normal_priority=below_normal_priority)
 
-    assert niceness == os.nice(0)
+    if sys.platform != "win32":  # narrows the platform for mypy; skipped on Windows
+        assert niceness == os.nice(0)
 
 
 @pytest.mark.parametrize("below_normal_priority", [True, False])

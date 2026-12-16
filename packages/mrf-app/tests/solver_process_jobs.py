@@ -6,6 +6,7 @@ directory on ``sys.path``, which the child inherits.
 """
 
 import os
+import sys
 import threading
 import time
 from typing import Any
@@ -60,7 +61,10 @@ def return_unpicklable(report: ProgressReport) -> Any:
 
 
 def own_niceness(report: ProgressReport) -> int:
-    return os.nice(0)
+    if sys.platform == "win32":
+        raise NotImplementedError("os.nice is POSIX only")
+    else:
+        return os.nice(0)
 
 
 def sleep_quietly(report: ProgressReport) -> None:

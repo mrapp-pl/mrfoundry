@@ -148,9 +148,11 @@ def _lower_priority(platform: str = sys.platform, kernel32: Any = None) -> bool:
     if platform != "win32":
         return False
     if kernel32 is None:
+        if sys.platform != "win32":  # a test passed ``platform`` without ``kernel32``
+            return False
         import ctypes
 
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     process = kernel32.GetCurrentProcess()
     return bool(kernel32.SetPriorityClass(process, _WINDOWS_BELOW_NORMAL_PRIORITY_CLASS))
 
