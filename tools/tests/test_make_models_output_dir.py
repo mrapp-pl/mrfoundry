@@ -103,3 +103,26 @@ def test_a_missing_directory_under_a_directory_is_accepted(
     target = tmp_path / "new" / "nested"
     assert module.main([str(target)]) == 0
     assert calls == [target]
+
+
+def test_a_broken_symlink_is_an_error(
+    tool: tuple[ModuleType, list[Path]], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    module, calls = tool
+    dangling = tmp_path / "dangling"
+    dangling.symlink_to(tmp_path / "missing")
+    line = _error(module, [str(dangling)], capsys)
+    assert "exists and is not a directory" in line
+    assert calls == []
+
+
+def test_a_symlink_to_a_directory_is_accepted(
+    tool: tuple[ModuleType, list[Path]], tmp_path: Path
+) -> None:
+    module, calls = tool
+    real = tmp_path / "real"
+    real.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(real, target_is_directory=True)
+    assert module.main([str(link / "new")]) == 0
+    assert calls == [link / "new"]

@@ -55,7 +55,7 @@ def _output_dir_error(directory: Path) -> str | None:
     """Return why ``directory`` cannot be the output folder, or ``None`` if it can.
 
     The first existing path among ``directory`` and its parents must be a folder, or
-    ``mkdir`` fails with a traceback after nothing has been written.
+    ``mkdir`` fails with a traceback before any file is written.
     """
     for path in (directory, *directory.parents):
         if path.exists() or path.is_symlink():
