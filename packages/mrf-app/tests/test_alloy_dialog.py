@@ -228,7 +228,7 @@ def test_a_source_that_is_still_missing_is_marked(qapp: "QApplication") -> None:
 
 @pytest.mark.parametrize(
     "description",
-    ["Cu <i>max 0.05 %, Mg 0.3 %", "Si < 7 % & Mg > 0.3 %", "<b>AlSi7Mg</b>"],
+    ["Cu <i>max 0.05 %, Mg 0.3 %", "Fe 0.1 %<br>Mn &amp; Zn", "<b>AlSi7Mg</b>"],
 )
 def test_the_description_tool_tip_is_shown_literally(
     make_window: Callable[[], "MainWindow"], qapp: "QApplication", description: str
