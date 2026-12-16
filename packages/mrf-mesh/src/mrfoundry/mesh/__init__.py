@@ -12,6 +12,11 @@ from mrfoundry.mesh.alignment import (
     ReferencePlane,
     layout_voxel_grid,
 )
+from mrfoundry.mesh.boundary_surface import (
+    FaceDirection,
+    VoxelBoundarySurface,
+    voxel_boundary_surface,
+)
 from mrfoundry.mesh.errors import CellLimitError, OpenSurfaceError
 from mrfoundry.mesh.generate import (
     DEFAULT_ALIGNMENT,
@@ -38,16 +43,19 @@ __all__ = [
     "Alignment",
     "CellLimitError",
     "EstimatePass",
+    "FaceDirection",
     "GeneratedVoxelGrid",
     "GridLayout",
     "OpenSurfaceError",
     "PlanePlacement",
     "ReferencePlane",
+    "VoxelBoundarySurface",
     "VoxelGrid",
     "WallEstimate",
     "estimate_thinnest_wall",
     "generate_voxel_grid",
     "layout_voxel_grid",
+    "voxel_boundary_surface",
     "voxelize",
     "voxels_across_wall",
 ]
