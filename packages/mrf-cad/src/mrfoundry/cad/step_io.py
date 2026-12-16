@@ -399,7 +399,8 @@ def read_step_with_unit(
             ``filename`` is ``path``.
         StepError: the file cannot be parsed, has syntax errors in an entity, has geometry
             OCCT cannot read (for example a reference cycle), or contains no transferable
-            shape. :class:`StepReadTimeoutError` when OCCT did not finish within
+            shape, or its length unit has a conversion factor that is zero, negative or not
+            finite. :class:`StepReadTimeoutError` when OCCT did not finish within
             ``timeout_s``, :class:`StepReadCrashError` when the reader process crashed.
             Each names the file.
         ValueError: the file declares no length unit and ``assumed_unit`` is not a known
