@@ -12,8 +12,8 @@ from typing import Any
 
 import numpy as np
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QFontMetrics, QGuiApplication, QTextDocument
+from PySide6.QtCore import QCoreApplication, Qt
+from PySide6.QtGui import QFontMetrics, QGuiApplication, QKeySequence, QTextDocument
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -218,13 +218,82 @@ def test_several_copied_lines_have_no_break_opportunities(model_panel: ModelPane
     assert QGuiApplication.clipboard().text() == model_panel.info_text()
 
 
-def test_other_clipboard_text_is_left_alone(qapp: QApplication) -> None:
+def test_copy_in_the_context_menu_copies_the_full_text(project_panel: ProjectPanel) -> None:
+    # The project panel's label is selectable by the mouse only, as before.
+    project_panel.set_project(_project(_LONG_NAME), Path(f"{_LONG_NAME}.mrcast"))
+    label = project_panel.info_label
+    menu = label.create_context_menu()
+    copy, select_all = (action for action in menu.actions() if not action.isSeparator())
+    assert (copy.text(), select_all.text()) == ("&Copy", "Select All")
+    assert copy.shortcut() == QKeySequence(QKeySequence.StandardKey.Copy)
+    assert not copy.isEnabled()  # nothing selected yet
+    menu.deleteLater()
+
+    QGuiApplication.clipboard().setText("before")
+    select_all.trigger()
+    assert label.selectedText().replace(BREAK_OPPORTUNITY, "") != ""
+    menu = label.create_context_menu()
+    copy = menu.actions()[0]
+    assert copy.isEnabled()
+    copy.trigger()
+    assert QGuiApplication.clipboard().text() == project_panel.info_text()
+    menu.deleteLater()
+
+
+def test_the_context_menu_texts_come_from_qts_catalog(qapp: QApplication) -> None:
+    from PySide6.QtCore import QLibraryInfo, QTranslator
+
+    translator = QTranslator()
+    path = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
+    if not translator.load("qtbase_pl", path):
+        pytest.skip("Qt's own Polish catalog (qtbase_pl.qm) is not installed")
+    qapp.installTranslator(translator)
+    try:
+        label = WrapAnywhereLabel()
+        label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        menu = label.create_context_menu()
+        texts = [action.text() for action in menu.actions() if not action.isSeparator()]
+        # Qt's catalog has these source texts; a typo would leave them in English.
+        assert texts == [
+            QCoreApplication.translate("QWidgetTextControl", "&Copy"),
+            QCoreApplication.translate("QWidgetTextControl", "Select All"),
+        ]
+        assert texts != ["&Copy", "Select All"]
+        menu.deleteLater()
+        label.deleteLater()
+    finally:
+        qapp.removeTranslator(translator)
+
+
+def test_ctrl_c_without_a_selection_leaves_the_clipboard_alone(qapp: QApplication) -> None:
     label = WrapAnywhereLabel()
-    label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    label.setTextInteractionFlags(
+        Qt.TextInteractionFlag.TextSelectableByMouse
+        | Qt.TextInteractionFlag.TextSelectableByKeyboard
+    )
     label.wrap_width_px = 100
     label.set_full_text(_LONG_NAME)
-    label.setSelection(0, len(label.text()))
-    other = f"a{BREAK_OPPORTUNITY}b"
-    QGuiApplication.clipboard().setText(other)
-    assert QGuiApplication.clipboard().text() == other
+    label.show()
+    label.setFocus()
+    QGuiApplication.clipboard().setText("before")
+    QTest.keyClick(label, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+    assert QGuiApplication.clipboard().text() == "before"
     label.deleteLater()
+
+
+def test_a_right_click_opens_the_labels_own_menu(project_panel: ProjectPanel) -> None:
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QContextMenuEvent
+    from PySide6.QtWidgets import QMenu
+
+    project_panel.set_project(_project(_LONG_NAME), None)
+    label = project_panel.info_label
+    project_panel.show()
+    position = QPoint(1, 1)
+    event = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, position, label.mapToGlobal(position))
+    QApplication.sendEvent(label, event)
+    menus = [menu for menu in label.findChildren(QMenu) if menu.isVisible()]
+    assert len(menus) == 1
+    texts = [action.text() for action in menus[0].actions() if not action.isSeparator()]
+    assert texts == ["&Copy", "Select All"]
+    menus[0].close()

@@ -21,12 +21,20 @@ import re
 
 from PySide6 import QtGui
 from PySide6.QtCore import QCoreApplication, QEvent, QSize, Qt, QTextBoundaryFinder
-from PySide6.QtGui import QClipboard, QFontMetrics, QGuiApplication
+from PySide6.QtGui import (
+    QClipboard,
+    QContextMenuEvent,
+    QFontMetrics,
+    QGuiApplication,
+    QKeyEvent,
+    QKeySequence,
+)
 from PySide6.QtWidgets import (
     QAbstractButton,
     QDockWidget,
     QFrame,
     QLabel,
+    QMenu,
     QScrollArea,
     QWidget,
 )
@@ -52,6 +60,11 @@ _TITLE_BAR_BUTTONS = (
     ("qt_dockwidget_floatbutton", "Float", "Undocks and re-attaches the dock widget"),
     ("qt_dockwidget_closebutton", "Close", "Closes the dock widget"),
 )
+
+# Qt's own context menu for selectable text: its context and source texts in Qt's catalog.
+_TEXT_CONTROL_CONTEXT = "QWidgetTextControl"
+_COPY_TEXT = "&Copy"
+_SELECT_ALL_TEXT = "Select All"
 
 BREAK_OPPORTUNITY = "\N{ZERO WIDTH SPACE}"
 """Invisible character after which a line may break, also inside a word."""
@@ -100,8 +113,8 @@ class WrapAnywhereLabel(QLabel):
     Set the text with :meth:`set_full_text`. A word wider than :attr:`wrap_width_px` then
     gets a break opportunity between its characters, so it wraps instead of widening the
     panel, and the tool tip and the accessible name hold the full text. Text copied from
-    the label, to the clipboard or to the mouse selection, gets back the full text without
-    the break opportunities. The breaks are worked out again when the font changes.
+    the label (Ctrl+C, Copy in the context menu, or the X11 mouse selection) is the full
+    text, without the break opportunities. The breaks are worked out again when the font changes.
     """
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -111,9 +124,8 @@ class WrapAnywhereLabel(QLabel):
         self.wrap_width_px = 0
         """Width the label always has at least; a wider word breaks at any character."""
         self._full_text = ""
-        clipboard = QGuiApplication.clipboard()
-        clipboard.dataChanged.connect(self._clean_clipboard)
-        clipboard.selectionChanged.connect(self._clean_selection)
+        # Only X11 has a mouse selection; elsewhere this signal is never sent.
+        QGuiApplication.clipboard().selectionChanged.connect(self._clean_selection)
 
     def full_text(self) -> str:
         """Return the text as set, without the break opportunities."""
@@ -135,22 +147,71 @@ class WrapAnywhereLabel(QLabel):
         if event.type() == QEvent.Type.FontChange and hasattr(self, "_full_text"):
             self.set_full_text(self._full_text)
 
-    def _clean_clipboard(self) -> None:
-        self._remove_breaks(QClipboard.Mode.Clipboard)
+    # -- copying -----------------------------------------------------------------------
+    # Qt would copy the break opportunities with the text, and on Windows it tells the app
+    # about a clipboard change only later, if at all. The label therefore copies by itself,
+    # for Ctrl+C and for Copy in its context menu.
+
+    def copyable_text(self) -> str:
+        """Return the selected text as it is copied: full lines, no break opportunities."""
+        # The selected text separates its lines with U+2029, the clipboard with "\n".
+        selected = self.selectedText().replace("\N{PARAGRAPH SEPARATOR}", "\n")
+        return selected.replace(BREAK_OPPORTUNITY, "")
+
+    def copy(self) -> None:
+        """Copy the selected text, without break opportunities, to the clipboard."""
+        if self.hasSelectedText():
+            QGuiApplication.clipboard().setText(self.copyable_text())
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.matches(QKeySequence.StandardKey.Copy) and self.hasSelectedText():
+            self.copy()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def create_context_menu(self) -> QMenu:
+        """Return the context menu of the selectable label: Copy and Select All.
+
+        The texts are the ones of Qt's own menu for selectable text (its ``qtbase``
+        catalog, context ``QWidgetTextControl``), so they follow the UI language as before.
+        """
+        menu = QMenu(self)
+        copy = menu.addAction(QCoreApplication.translate(_TEXT_CONTROL_CONTEXT, _COPY_TEXT))
+        copy.setShortcut(QKeySequence(QKeySequence.StandardKey.Copy))
+        copy.setEnabled(self.hasSelectedText())
+        copy.triggered.connect(self.copy)
+        menu.addSeparator()
+        select_all = menu.addAction(
+            QCoreApplication.translate(_TEXT_CONTROL_CONTEXT, _SELECT_ALL_TEXT)
+        )
+        select_all.setEnabled(bool(self.text()))
+        select_all.triggered.connect(lambda: self.setSelection(0, len(self.text())))
+        return menu
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        selectable = Qt.TextInteractionFlag.TextSelectableByMouse
+        if (
+            not self.textInteractionFlags() & selectable
+            or self.contextMenuPolicy() != Qt.ContextMenuPolicy.DefaultContextMenu
+        ):
+            super().contextMenuEvent(event)
+            return
+        menu = self.create_context_menu()
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.popup(event.globalPos())
+        event.accept()
 
     def _clean_selection(self) -> None:
-        self._remove_breaks(QClipboard.Mode.Selection)
-
-    def _remove_breaks(self, mode: QClipboard.Mode) -> None:
-        """Remove the break opportunities from text that was just copied from this label."""
+        """Remove the break opportunities from the X11 mouse selection made in this label."""
         if not self.hasSelectedText():
             return
         clipboard = QGuiApplication.clipboard()
+        mode = QClipboard.Mode.Selection
         copied = clipboard.text(mode)
-        # The selected text separates its lines with U+2029; the copied text uses "\n".
         selected = self.selectedText().replace("\N{PARAGRAPH SEPARATOR}", "\n")
         if BREAK_OPPORTUNITY in copied and copied == selected:
-            clipboard.setText(copied.replace(BREAK_OPPORTUNITY, ""), mode)
+            clipboard.setText(self.copyable_text(), mode)
 
 
 def plain_tool_tip(text: str) -> str:
