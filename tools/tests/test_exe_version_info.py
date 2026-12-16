@@ -1,12 +1,23 @@
-"""Tests for ``tools/exe_version_info.py``."""
+"""Tests for ``tools/exe_version_info.py``.
 
+``test_text_loads_with_pyinstaller`` needs PyInstaller's version-resource module (installer
+group; on Windows only, because it needs ``pefile``). It is skipped without it, unless
+``MRF_REQUIRE_PYINSTALLER=1`` is set (as in ``test_check_bundle_packages.py``): then a failed
+import is an error, so the step of ``build-windows.yml`` that runs it cannot pass by skipping it.
+"""
+
+import importlib
 import importlib.util
+import os
+import sys
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
 TOOL = Path(__file__).resolve().parents[1] / "exe_version_info.py"
+VERSIONINFO = "PyInstaller.utils.win32.versioninfo"
+REQUIRE_PYINSTALLER = "MRF_REQUIRE_PYINSTALLER"
 
 
 def _load_tool() -> ModuleType:
@@ -48,9 +59,27 @@ def test_company_is_the_app_organization() -> None:
     assert f'ORGANIZATION_NAME = "{tool.COMPANY_NAME}"' in main.read_text(encoding="utf-8")
 
 
+def _pyinstaller_versioninfo() -> ModuleType:
+    """Return PyInstaller's version-resource module; skip without it unless it is required."""
+    if os.environ.get(REQUIRE_PYINSTALLER) == "1":
+        return importlib.import_module(VERSIONINFO)
+    versioninfo: ModuleType = pytest.importorskip(VERSIONINFO)
+    return versioninfo
+
+
+def test_a_missing_pyinstaller_fails_when_required(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(REQUIRE_PYINSTALLER, "1")
+    monkeypatch.setitem(sys.modules, VERSIONINFO, None)  # makes the import fail
+    try:
+        with pytest.raises(ImportError):
+            _pyinstaller_versioninfo()
+    except pytest.skip.Exception:
+        pytest.fail(f"{REQUIRE_PYINSTALLER}=1 must turn the skip into an import error")
+
+
 def test_text_loads_with_pyinstaller(tmp_path: Path) -> None:
     """PyInstaller (installer group) evaluates the file and can serialize the resource."""
-    versioninfo = pytest.importorskip("PyInstaller.utils.win32.versioninfo")
+    versioninfo = _pyinstaller_versioninfo()
     path = tool.write_version_file(
         tmp_path / "sub" / "v.txt", "4.5.6", file_name="mrfoundry.exe", description="App"
     )

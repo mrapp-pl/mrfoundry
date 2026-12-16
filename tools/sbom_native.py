@@ -59,10 +59,49 @@ UNOWNED = ("(none)", "(ambiguous)")
 Entry = dict[str, Any]  # one file of the inventory: path, size, sha256, owner
 
 
+class InventoryError(ValueError):
+    """``native-binaries.json`` cannot be read or does not have the expected shape."""
+
+
+def _check_inventory(data: object) -> list[dict[str, Any]]:
+    """The groups of a parsed inventory; raises ``InventoryError`` naming the first bad part."""
+    if not isinstance(data, dict) or not isinstance(data.get("groups"), list):
+        raise InventoryError('not a JSON object with a "groups" list')
+    groups: list[dict[str, Any]] = data["groups"]
+    for i, group in enumerate(groups):
+        if not isinstance(group, dict) or not isinstance(group.get("owner"), str):
+            raise InventoryError(f'groups[{i}] is not an object with an "owner" string')
+        if not isinstance(group.get("files"), list):
+            raise InventoryError(f'groups[{i}] has no "files" list')
+        for j, f in enumerate(group["files"]):
+            ok = (
+                isinstance(f, dict)
+                and isinstance(f.get("path"), str)
+                and isinstance(f.get("sha256"), str)
+                and isinstance(f.get("size"), int)
+                and not isinstance(f.get("size"), bool)
+            )
+            if not ok:
+                raise InventoryError(
+                    f'groups[{i}].files[{j}] is not an object with "path", "size" and "sha256"'
+                )
+    return groups
+
+
 def load_inventory(path: Path) -> list[Entry]:
-    """Flatten ``native-binaries.json`` to one dict per file, with the owner label added."""
-    data = json.loads(path.read_text(encoding="utf-8"))
-    return [{**f, "owner": group["owner"]} for group in data["groups"] for f in group["files"]]
+    """Flatten ``native-binaries.json`` to one dict per file, with the owner label added.
+
+    Raises ``InventoryError`` (with the reason, not the path) for a file that cannot be read,
+    is not UTF-8 JSON, or does not have the shape ``tools/native_binaries_inventory.py`` writes.
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise InventoryError(error.strerror or str(error)) from error
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise InventoryError(f"not UTF-8 JSON: {error}") from error
+    groups = _check_inventory(data)
+    return [{**f, "owner": group["owner"]} for group in groups for f in group["files"]]
 
 
 def _owner_version(files: Iterable[Entry], dist: str) -> str | None:
@@ -429,10 +468,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("output", type=Path, help="CycloneDX JSON file to write")
     args = parser.parse_args(argv)
     if not args.inventory.is_file():
-        print(f"error: {args.inventory} is not a file", file=sys.stderr)
+        print(f"error: {args.inventory}: not a file", file=sys.stderr)
         return 1
-    bom, missing = build_bom(load_inventory(args.inventory))
-    args.output.write_text(json.dumps(bom, indent=2) + "\n", encoding="utf-8")
+    try:
+        inventory = load_inventory(args.inventory)
+    except InventoryError as error:
+        print(f"error: {args.inventory}: {error}", file=sys.stderr)
+        return 1
+    bom, missing = build_bom(inventory)
+    try:
+        args.output.write_text(json.dumps(bom, indent=2) + "\n", encoding="utf-8")
+    except OSError as error:
+        print(f"error: {args.output}: {error.strerror or error}", file=sys.stderr)
+        return 1
     libs = [c for c in bom["components"] if c["type"] == "library"]
     files = [c for c in bom["components"] if c["type"] == "file"]
     nested = sum(len(c.get("components", [])) for c in libs)
