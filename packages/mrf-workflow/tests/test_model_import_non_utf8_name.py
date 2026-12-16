@@ -21,10 +21,11 @@ NOW = datetime(2026, 12, 16, 9, 30, tzinfo=UTC)
 STL_ONLY = ReaderRegistry([StlReader()])
 # 0xFF never occurs in UTF-8, so ``os.fsdecode`` turns it into the lone surrogate U+DCFF.
 NON_UTF8_NAME = b"\xffpart.stl"
-REPLACED_NAME = "�part.stl"
+REPLACED_NAME = "\ufffdpart.stl"
 
 pytestmark = pytest.mark.skipif(
-    sys.platform == "win32", reason="Windows file names are UTF-16, never undecodable bytes"
+    sys.platform == "win32",
+    reason="Windows file names are UTF-16, so no name holds bytes that are not valid UTF-8",
 )
 
 
@@ -49,9 +50,9 @@ def test_the_default_project_name_is_valid_utf8(model_path: Path, tmp_path: Path
     result = import_casting_model(model_path, "mm", registry=STL_ONLY, now=NOW)
     target = tmp_path / "default.mrcast"
     project = create_project_from_import(result, target, now=NOW)
-    assert project.name == "�part"
+    assert project.name == "\ufffdpart"
     loaded = load_project(target)
-    assert loaded.project.name == "�part"
+    assert loaded.project.name == "\ufffdpart"
     (step,) = [s for s in loaded.provenance.steps if s.name == IMPORT_STEP_NAME]
     assert step.parameters["source_file"] == REPLACED_NAME
     assert loaded.project.casting_model is not None

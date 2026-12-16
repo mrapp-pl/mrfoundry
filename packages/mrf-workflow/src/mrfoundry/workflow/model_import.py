@@ -187,8 +187,8 @@ def create_project_from_import(
     Args:
         result: The import to store.
         project_path: The ``.mrcast`` file to write.
-        name: Project name; the model's file name without suffix when ``None``, with each
-            character that is not valid UTF-8 replaced by U+FFFD.
+        name: Project name. When ``None``, the model's file name without suffix, with
+            each character of the file name that is not valid UTF-8 replaced by U+FFFD.
         now: Creation time of the project; the current UTC time when ``None``.
         overwrite: Replace an existing file at ``project_path``.
 
