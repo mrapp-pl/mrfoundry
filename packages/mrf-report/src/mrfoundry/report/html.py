@@ -30,6 +30,7 @@ from typing import Final
 
 from mrfoundry.core.units import (
     LENGTH_ZERO_BELOW_M,
+    PLAIN_DECIMAL_MAX,
     VECTOR_COMPONENT_ZERO_BELOW,
     display_zero,
     format_significant,
@@ -1002,13 +1003,25 @@ def _modulus_rows(modulus: ModulusRecord | None) -> list[tuple[str, str]]:
 
 
 def _timings(record: AnalysisRecord) -> str:
-    """Seconds per stage (HTML), rounded to milliseconds; the exact value is in ``data-si``."""
+    """Seconds per stage (HTML), rounded to milliseconds; the exact value is in ``data-si``.
+
+    From ``PLAIN_DECIMAL_MAX`` seconds up, three decimals would print a string of hundreds of
+    digits (``1e300`` as a decimal), so there the duration is shown by
+    :func:`format_significant` in exponent notation (``1e+300 s``).
+    """
     if not record.timings_s:
         return "none recorded"
     return ", ".join(
-        f"{_e(stage)} {_exact(seconds, 's', shown=f'{seconds:.3f} s')}"
+        f"{_e(stage)} {_exact(seconds, 's', shown=f'{_seconds(seconds)} s')}"
         for stage, seconds in record.timings_s.items()
     )
+
+
+def _seconds(seconds: float) -> str:
+    """A stored duration for display: three decimals, or significant digits when huge."""
+    if abs(seconds) < PLAIN_DECIMAL_MAX:
+        return f"{seconds:.3f}"
+    return format_significant(seconds)
 
 
 def _grid_shape(record: AnalysisRecord) -> str:

@@ -2,7 +2,8 @@
 
 The project format accepts any finite length, area and volume. Converting a value above about
 1.8e305 m (1.8e304 m2, 1.8e302 m3) to mm, cm2 or cm3 overflows to infinity, so the report
-shows the stored SI value with its SI unit instead.
+shows the stored SI value with its SI unit instead. A huge stored duration is shown in exponent
+notation instead of hundreds of digits (#1174).
 """
 
 import re
@@ -29,6 +30,8 @@ NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 HUGE_LENGTH_M = 1e306
 HUGE_AREA_M2 = 1e305
 HUGE_VOLUME_M3 = 1e304
+# A finite duration whose three-decimal text would be hundreds of digits long (#1174).
+HUGE_DURATION_S = 1e300
 
 
 def _project_file(tmp_path: Path) -> Path:
@@ -58,6 +61,7 @@ def _project_file(tmp_path: Path) -> Path:
         voxels_across_thinnest_wall=10.0,
         min_voxels_across_wall=4.0,
         modulus=modulus,
+        timings_s={"distance_field": HUGE_DURATION_S, "mesh": 0.5},
     )
     project = Project(
         name="Bracket",
@@ -123,3 +127,16 @@ def test_print_shows_huge_values_in_si_once(tmp_path: Path) -> None:
 def test_no_infinite_number_is_shown(tmp_path: Path, for_print: bool) -> None:
     report = render_project_file(_project_file(tmp_path), for_print=for_print)
     assert re.search(r">\s*(inf|nan)\b|\b(inf|nan) \(", report) is None
+
+
+def test_html_shows_a_huge_duration_in_exponent_notation(tmp_path: Path) -> None:
+    report = render_project_file(_project_file(tmp_path))
+    huge = '<span data-si="1e+300 s" title="1e+300 s">1e+300 s</span>'
+    ordinary = '<span data-si="0.5 s" title="0.5 s">0.500 s</span>'
+    assert f"<th>Timings</th><td>distance_field {huge}, mesh {ordinary}</td>" in report
+
+
+def test_print_shows_a_huge_duration_in_exponent_notation(tmp_path: Path) -> None:
+    report = render_project_file(_project_file(tmp_path), for_print=True)
+    row = '<th width="35%" align="left">Timings</th><td>{}</td>'
+    assert row.format("distance_field 1e+300 s, mesh 0.500 s (0.5 s)") in report
