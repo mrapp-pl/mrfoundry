@@ -19,7 +19,7 @@ from mrfoundry.geometry.model_readers import (
     StlReader,
     SurfaceMeshReadResult,
 )
-from mrfoundry.workflow import import_casting_model
+from mrfoundry.workflow import create_project_from_import, import_casting_model
 
 pytestmark = pytest.mark.gui
 
@@ -74,3 +74,27 @@ def test_unsupported_format_keeps_its_own_text(qapp: object) -> None:
         ReaderRegistry([StlReader()]).reader_for("part.obj")
 
     assert describe_error(caught.value) == "This file format is not supported."
+
+
+def test_model_changed_before_save_as_is_not_a_generic_error(tmp_path: Path, qapp: object) -> None:
+    # Issue #1223: Save as of a model opened without a project reads the model again. A
+    # changed model got "The data is not valid for this operation."
+    path = _write_box_stl(tmp_path / "plate.stl", 10.0)
+    result = import_casting_model(path, "mm", registry=ReaderRegistry([StlReader()]), now=_NOW)
+    _write_box_stl(path, 99.0)
+    with pytest.raises(ModelImportError, match="changed after it was imported") as caught:
+        create_project_from_import(result, tmp_path / "plate.mrcast", overwrite=True)
+
+    assert describe_error(caught.value) == _NEUTRAL_TEXT
+
+
+def test_model_deleted_before_save_as_is_not_a_missing_file(tmp_path: Path, qapp: object) -> None:
+    # Issue #1223: a deleted model got "The file was not found.", which reads as if the
+    # project file was missing.
+    path = _write_box_stl(tmp_path / "plate.stl", 10.0)
+    result = import_casting_model(path, "mm", registry=ReaderRegistry([StlReader()]), now=_NOW)
+    path.unlink()
+    with pytest.raises(ModelImportError, match="cannot be read after it was imported") as caught:
+        create_project_from_import(result, tmp_path / "plate.mrcast", overwrite=True)
+
+    assert describe_error(caught.value) == _NEUTRAL_TEXT
