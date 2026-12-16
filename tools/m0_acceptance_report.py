@@ -36,7 +36,8 @@ Status of a row: ``pass``; ``FAIL``; ``pending decision`` for a known gap listed
 :data:`PENDING_DECISIONS` (an ``xfail(strict=True)`` in ``tools/tests/test_m0_acceptance.py``);
 ``FAIL (unexpected pass)`` when a listed gap passes, so the list must be updated; and
 ``measured`` for the timing and the rows that only add measurements. The exit status is 1
-when any row fails, otherwise 0.
+when any row fails, otherwise 0. An ``--out`` whose folder does not exist, or that is a
+directory, is a usage error with status 2 before any check runs.
 
 Lengths are printed in millimeters and times in seconds; the
 conversion happens only here, on output (rule 1). Nothing here is a physical constant: the

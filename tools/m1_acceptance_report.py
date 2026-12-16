@@ -29,7 +29,8 @@ evidence that decides it (the file it read and the number that counts):
 
 States: ``done``; ``not done``; ``pending (A)`` (partner A's part, not checked here). The
 exit status is 1 when any check is ``not done``, otherwise 0, as in
-``tools/m0_acceptance_report.py`` (a pending row does not fail).
+``tools/m0_acceptance_report.py`` (a pending row does not fail). An ``--out`` whose folder
+does not exist, or that is a directory, is a usage error with status 2 before any check runs.
 
 Nothing here is a physical constant or a tolerance: the tool only counts rows and numbers.
 """
