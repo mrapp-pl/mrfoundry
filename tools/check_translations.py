@@ -51,6 +51,10 @@ class _CheckError(Exception):
     """A ``.ts`` file could not be checked; the message names the file and the reason."""
 
 
+class _CheckEnded(_CheckError):
+    """The check of a ``.ts`` file cannot go on (a Qt tool is missing, or a copy failed)."""
+
+
 def _parse(ts_path: Path, reported_as: str | None = None) -> ET.Element:
     """Return the root element of a ``.ts`` file.
 
@@ -85,12 +89,12 @@ def _code_sources(i18n_dir: Path) -> list[Path]:
 def _run_qt_tool(source: Path, name: str, args: list[str]) -> subprocess.CompletedProcess[str]:
     """Run the PySide6 tool ``name`` with ``args`` for the check of ``source``.
 
-    Raise ``_CheckError`` when the tool is not installed or cannot be started.
+    Raise ``_CheckEnded`` when the tool is not installed or cannot be started.
     """
     try:
         return subprocess.run([_qt_tool(name), *args], capture_output=True, text=True)
     except OSError as error:  # FileNotFoundError from _qt_tool, or a failed start
-        raise _CheckError(f"{source}: cannot run {name}: {error}") from error
+        raise _CheckEnded(f"{source}: cannot run {name}: {error}") from error
 
 
 def _updated_copy(source: Path, root: ET.Element, code: list[Path], tmp_dir: Path) -> Path:
@@ -98,7 +102,8 @@ def _updated_copy(source: Path, root: ET.Element, code: list[Path], tmp_dir: Pat
 
     Return the copy. No ``-no-obsolete``: a message whose text left the code stays, marked
     ``vanished``, and a text missing from the file is added as ``unfinished``. Raise
-    ``_CheckError`` when the copy cannot be made or ``pyside6-lupdate`` fails.
+    ``_CheckEnded`` when the copy cannot be made or ``pyside6-lupdate`` cannot run, and
+    ``_CheckError`` when ``pyside6-lupdate`` fails.
     """
     language = root.get("language", "")
     source_language = root.get("sourcelanguage", _DEFAULT_SOURCE_LANGUAGE)
@@ -106,7 +111,8 @@ def _updated_copy(source: Path, root: ET.Element, code: list[Path], tmp_dir: Pat
     try:
         shutil.copyfile(source, updated)
     except OSError as error:
-        raise _CheckError(f"{source}: cannot be copied to {updated}: {error}") from error
+        reason = error.strerror or error
+        raise _CheckEnded(f"{source}: cannot be copied to {updated}: {reason}") from error
     args = [str(path) for path in code]
     args += ["-source-language", source_language, "-locations", "none"]
     if language:
@@ -122,9 +128,10 @@ def check_file(source: Path, code: list[Path], tmp_dir: Path) -> list[str]:
     """Return one message per problem of one ``.ts`` file (empty when it is complete).
 
     A ``.ts`` file that cannot be read ends its check with one message. A failure of
-    ``pyside6-lupdate`` (or of the copy it works on) is one more problem: the ones found
-    before it are kept and ``pyside6-lrelease`` still runs. A Qt tool that is missing or
-    cannot be started is reported as one problem, not raised.
+    ``pyside6-lupdate`` is one more problem: the ones found before it are kept and
+    ``pyside6-lrelease`` still runs. A Qt tool that is missing or cannot be started, or a
+    copy of the file that cannot be made, ends the check with one more problem (the ones
+    found before it are kept).
     """
     try:
         return _check_file(source, code, tmp_dir)
@@ -148,13 +155,15 @@ def _check_file(source: Path, code: list[Path], tmp_dir: Path) -> list[str]:
     if code:
         try:
             problems += _compare_with_code(source, root, code, tmp_dir, known)
+        except _CheckEnded as error:
+            return [*problems, str(error)]
         except _CheckError as error:
             # The .ts file itself was read above; keep its problems and still run lrelease.
             problems.append(str(error))
     built = tmp_dir / source.with_suffix(".qm").name
     try:
         result = _run_qt_tool(source, "pyside6-lrelease", [str(source), "-qm", str(built)])
-    except _CheckError as error:
+    except _CheckEnded as error:
         return [*problems, str(error)]
     if result.returncode != 0 or not built.exists():
         problems.append(f"{source}: pyside6-lrelease failed: {result.stderr.strip()}")

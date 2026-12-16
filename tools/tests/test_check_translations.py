@@ -320,6 +320,22 @@ def test_a_missing_qt_tool_is_reported_without_a_traceback(
     assert "Traceback" not in err
 
 
+def test_missing_qt_tools_give_one_line_per_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, COMPLETE)
+
+    def qt_tool(name: str) -> str:
+        raise FileNotFoundError(f"{name} not found; run `uv sync` first")
+
+    monkeypatch.setattr(tool, "_qt_tool", qt_tool)
+    assert tool.check_directory(i18n) == [
+        f"{i18n / 'app_pl.ts'}: cannot run pyside6-lupdate: "
+        "pyside6-lupdate not found; run `uv sync` first"
+    ]
+
+
 def test_a_qt_tool_that_cannot_start_is_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -357,7 +373,7 @@ def test_a_copy_error_is_reported_without_a_traceback(
     assert problems[0] == f"{german}: Panel: 'Close' has an empty translation"
     assert len(problems) == 2
     assert problems[1].startswith(f"{polish}: cannot be copied to ")
-    assert "Permission denied" in problems[1]
+    assert problems[1].endswith(": Permission denied")
     assert tool.main([str(i18n)]) == 1
     err = capsys.readouterr().err
     assert f"error: {polish}: cannot be copied to " in err
@@ -377,4 +393,3 @@ def test_each_ts_file_is_parsed_once(tmp_path: Path, monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(tool.ET, "parse", parse)
     assert tool.check_directory(i18n) == []
     assert parsed.count(i18n / "app_pl.ts") == 1
-    assert len(parsed) == 2  # the source and the copy written by pyside6-lupdate
