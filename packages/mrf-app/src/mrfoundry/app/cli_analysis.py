@@ -19,40 +19,18 @@ import math
 import os
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Final, TextIO
+from typing import TYPE_CHECKING, TextIO
 
 from mrfoundry.app.cli_args import EXIT_OK, positive_length
-from mrfoundry.app.model_readers import build_reader_registry
-from mrfoundry.app.modulus_text import (
-    DEVIATION_LIMIT_PERCENT,
-    comparison_mm,
-    current_modulus_version,
-    modulus_texts,
-    outdated_modulus_version,
-)
-from mrfoundry.app.wall_text import (
-    PLUS_MINUS,
-    UNRESOLVED_SOLID_QUANTITIES,
-    format_length_mm,
-    format_with_uncertainty_mm,
-    voxel_count_below,
-    voxel_count_flagged,
-    wall_not_determined,
-)
 from mrfoundry.core.units import format_significant, m_to_mm, mm_to_m
-from mrfoundry.mesh.errors import CellLimitError
-from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
-from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
-from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import AnalysisRecord, AnalysisWarning
-from mrfoundry.workflow import ANALYSIS_STEP_NAME, run_distance_analysis
+
+if TYPE_CHECKING:
+    # The modules of the analysis are imported in the functions that use them: they load
+    # trimesh and SciPy, which ``mrf --help`` and the commands without a model do not need.
+    from mrfoundry.mesh.errors import CellLimitError
 
 __all__ = ["add_analysis_parsers", "positive_length"]
-
-_ESTIMATE_WARNING_QUANTITIES: Final = frozenset(
-    {WALL_ESTIMATE_QUANTITY, HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY}
-)
-"""Warnings about an unreliable thinnest-wall estimate, answered by the hint."""
 
 
 def add_analysis_parsers(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -110,6 +88,10 @@ def _add_analysis_options(parser: argparse.ArgumentParser) -> None:
 
 def _run_analysis_step(args: argparse.Namespace) -> tuple[Path, AnalysisRecord]:
     """Run the distance-field analysis on ``args.project`` and store it in the project."""
+    from mrfoundry.app.model_readers import build_reader_registry
+    from mrfoundry.mesh.errors import CellLimitError
+    from mrfoundry.workflow import run_distance_analysis
+
     # The check and its text are the ones of cli._require_project_file (``cli`` imports this
     # module, so it cannot be imported from there), as in cli_hot_spots.run_hot_spots.
     project = Path(args.project)
@@ -144,6 +126,8 @@ def _cell_limit_text(error: CellLimitError, *, spacing_given: bool) -> str:
 
 
 def _run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    from mrfoundry.workflow import ANALYSIS_STEP_NAME
+
     project, record = _run_analysis_step(args)
     print(f"pipeline: {ANALYSIS_STEP_NAME}", file=out)
     print(f"ran {project}", file=out)
@@ -166,6 +150,18 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
     """Print the warnings of an analysis and, for an unreliable estimate, the hint."""
+    from mrfoundry.app.wall_text import UNRESOLVED_SOLID_QUANTITIES
+    from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
+    from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
+    from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
+
+    # Warnings about an unreliable thinnest-wall estimate, answered by the hint.
+    estimate_quantities = {
+        WALL_ESTIMATE_QUANTITY,
+        HIDDEN_SECTION_QUANTITY,
+        VOXELS_ACROSS_WALL_QUANTITY,
+    }
+
     for warning in record.warnings:
         print(f"warning: {warning.message}", file=err)
     quantities = {w.quantity for w in record.warnings}
@@ -181,7 +177,7 @@ def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
             "spacing with --spacing-mm or the thinnest wall with --thinnest-wall-mm",
             file=err,
         )
-    elif record.thinnest_wall_source == "estimated" and quantities & _ESTIMATE_WARNING_QUANTITIES:
+    elif record.thinnest_wall_source == "estimated" and quantities & estimate_quantities:
         print(
             "hint: give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
             "--spacing-mm",
@@ -200,6 +196,8 @@ def _voxels_across_text(voxels: float, minimum: float, warnings: Iterable[Analys
     passed the check keeps three significant digits, also when the layout rounding left it a
     hair below the minimum (3.9999999 reads "4").
     """
+    from mrfoundry.app.wall_text import voxel_count_below, voxel_count_flagged
+
     text = format_significant(voxels, 3)
     if voxels < minimum and not float(text) < minimum and voxel_count_flagged(warnings):
         return voxel_count_below(voxels, minimum)
@@ -207,6 +205,13 @@ def _voxels_across_text(voxels: float, minimum: float, warnings: Iterable[Analys
 
 
 def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
+    from mrfoundry.app.modulus_text import (
+        comparison_mm,
+        current_modulus_version,
+        outdated_modulus_version,
+    )
+    from mrfoundry.app.wall_text import format_length_mm, wall_not_determined
+
     print(f"{indent}analysis: {record.name} v{record.version}", file=out)
     print(f"{indent}created: {record.created_at.isoformat()}", file=out)
     print(f"{indent}grid: {_grid_shape(record)} voxels", file=out)
@@ -260,6 +265,8 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
 
 def _modulus_text(record: AnalysisRecord) -> str:
     """``"7.143 mm (V = 200 cm3, A = 280 cm2)"``, or why there is no modulus."""
+    from mrfoundry.app.modulus_text import modulus_texts
+
     if record.modulus is None:
         return "not computed (analysis stored before the modulus was added)"
     texts = modulus_texts(record.modulus)
@@ -271,6 +278,8 @@ def _modulus_text(record: AnalysisRecord) -> str:
 
 def _deviation_text(record: AnalysisRecord) -> str | None:
     """``"+20.5 % from the model volume (the modulus carries this error; tolerance 8 %)"``."""
+    from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, modulus_texts
+
     if record.modulus is None:
         return None
     deviation = modulus_texts(record.modulus).volume_deviation_percent
@@ -284,6 +293,8 @@ def _deviation_text(record: AnalysisRecord) -> str | None:
 
 def _wall_text(record: AnalysisRecord) -> str:
     """``"38 mm ± 6 mm"`` for an estimate, ``"40 mm"`` without a stated uncertainty."""
+    from mrfoundry.app.wall_text import PLUS_MINUS, format_length_mm, format_with_uncertainty_mm
+
     assert record.thinnest_wall_m is not None
     uncertainty = record.thinnest_wall_uncertainty_m
     if record.thinnest_wall_source == "estimated" and uncertainty is not None and uncertainty > 0:
