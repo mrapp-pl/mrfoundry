@@ -142,3 +142,132 @@ def test_balanced_bidi_text_is_left_unchanged(tmp_path: Path, for_print: bool) -
     control = f"{RLI}x{PDI}{RLO}y{PDF}"
     report = _report(tmp_path, control, for_print=for_print)
     assert f"distance{control} v2</td>" in report
+
+
+FSI = "\u2068"  # FIRST STRONG ISOLATE
+
+
+def _report_with_names(
+    tmp_path: Path,
+    stages: list[str],
+    parameters: list[str],
+    *,
+    for_print: bool,
+    values: tuple[str | int | float | None, ...] = (5, 7, "x"),
+) -> str:
+    """A report whose stages take 1.5, 2.25, 3.0 s and whose parameters hold ``values``."""
+    record = AnalysisRecord(
+        name="distance",
+        version="2",
+        created_at=NOW,
+        input_model=AnalysisInputRef(
+            path="input/part.stl",
+            sha256=hashlib.sha256(MODEL_BYTES).hexdigest(),
+            source_unit="mm",
+            scale_to_m=0.001,
+        ),
+        grid={"shape": [30, 20, 10]},
+        spacing_m=(0.004, 0.004, 0.004),
+        max_distance_m=0.02,
+        thinnest_wall_m=0.04,
+        thinnest_wall_source="estimated",
+        voxels_across_thinnest_wall=10.0,
+        min_voxels_across_wall=4.0,
+        timings_s=dict(zip(stages, [1.5, 2.25, 3.0], strict=True)),
+    )
+    project = Project(
+        name="Bracket",
+        casting_model=CastingModelRef(path="input/part.stl", original_units="mm", scale_to_m=0.001),
+        created_at=NOW,
+        modified_at=NOW,
+        analyses=[record],
+    )
+    provenance = Provenance(
+        steps=[
+            ProvenanceStep(
+                name="import",
+                timestamp=NOW,
+                parameters=dict(zip(parameters, values, strict=True)),
+                outputs=[],
+            )
+        ],
+    )
+    path = tmp_path / "p.mrcast"
+    save_project(project, path, {"input/part.stl": MODEL_BYTES}, provenance=provenance)
+    return render_html(load_project(path), project_sha256="0" * 64, for_print=for_print)
+
+
+def _shown_names(report: str) -> tuple[list[str], list[str]]:
+    """The stage names of the Timings row and the parameter names of the import step."""
+    timings = re.search(r"Timings</th><td>(.*?)</td>", report)
+    step = re.search(r"<td>import</td><td>[^<]*</td><td>(.*?)</td>", report)
+    assert timings is not None
+    assert step is not None
+    stages = [part.split(" ", 1)[0] for part in timings.group(1).split(", ")]
+    parameters = [part.split("=", 1)[0] for part in step.group(1).split(", ")]
+    return stages, parameters
+
+
+@pytest.mark.parametrize("for_print", [False, True])
+def test_right_to_left_names_are_isolated_from_their_numbers(
+    tmp_path: Path, for_print: bool
+) -> None:
+    # Hebrew names; left alone, each would take the number after it into its run and show
+    # it before the name and away from its unit.
+    stages = ["שלב", "mesh", "סוף"]
+    parameters = ["עובי", "count", "שם"]
+    report = _report_with_names(tmp_path, stages, parameters, for_print=for_print)
+    assert _shown_names(report) == (
+        [f"{FSI}{stages[0]}{PDI}", "mesh", f"{FSI}{stages[2]}{PDI}"],
+        [f"{FSI}{parameters[0]}{PDI}", "count", f"{FSI}{parameters[2]}{PDI}"],
+    )
+    assert f"{FSI}{parameters[2]}{PDI}=&#x27;x&#x27;" in report
+
+
+@pytest.mark.parametrize("for_print", [False, True])
+def test_an_open_right_to_left_control_is_closed_inside_the_isolate(
+    tmp_path: Path, for_print: bool
+) -> None:
+    # Arabic, an unterminated override and an unterminated RLI.
+    stages = ["مرحلة", f"stage{RLO}", f"end{RLI}"]
+    parameters = [f"a{RLE}b", "count", "x<y"]
+    report = _report_with_names(tmp_path, stages, parameters, for_print=for_print)
+    assert _shown_names(report) == (
+        [f"{FSI}{stages[0]}{PDI}", f"{FSI}stage{RLO}{PDF}{PDI}", f"{FSI}end{RLI}{PDI}{PDI}"],
+        [f"{FSI}a{RLE}b{PDF}{PDI}", "count", "x&lt;y"],
+    )
+    for text in re.split(r"<[^>]*>", report):
+        assert _open_scopes(html.unescape(text)) == [], repr(text)
+
+
+@pytest.mark.parametrize("for_print", [False, True])
+def test_latin_names_are_written_as_before(tmp_path: Path, for_print: bool) -> None:
+    report = _report_with_names(
+        tmp_path,
+        ["distance_field", "mesh", "total"],
+        ["unit", "count", "size_m"],
+        for_print=for_print,
+    )
+    assert FSI not in report
+    assert _shown_names(report) == (
+        ["distance_field", "mesh", "total"],
+        ["unit", "count", "size_m"],
+    )
+
+
+@pytest.mark.parametrize("for_print", [False, True])
+def test_a_right_to_left_value_is_isolated_from_the_next_parameter(
+    tmp_path: Path, for_print: bool
+) -> None:
+    # Left alone, a right-to-left string value would take the number of the next parameter
+    # into its run and show it inside the quotes of the value.
+    value = "\u05e2\u05d1\u05e8\u05d9\u05ea"
+    report = _report_with_names(
+        tmp_path,
+        ["a", "b", "c"],
+        ["x", "\u05e2\u05d5\u05d1\u05d9", "z"],
+        for_print=for_print,
+        values=(value, 5, "plain"),
+    )
+    assert f"x={FSI}&#x27;{value}&#x27;{PDI}, {FSI}\u05e2\u05d5\u05d1\u05d9{PDI}=" in report
+    assert "z=&#x27;plain&#x27;" in report  # a Latin value is written as before
