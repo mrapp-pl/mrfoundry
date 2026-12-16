@@ -48,29 +48,11 @@ adds no step and no number of its own; steps that come later are added to the pi
 :mod:`mrfoundry.app.cli_analysis` implements ``mrf analyze`` and ``mrf run`` and prints a stored
 analysis record, also for ``mrf info``.
 
-``mrf set-mold`` does what the desktop app does when the user chooses the mold top
-(Orientation menu) and places the flat parting plane (parting plane panel): it replaces the
-``mold_orientation`` and ``parting_plane`` of the project's casting model, validated by the
-same :class:`~mrfoundry.project.CastingModelRef`, updates ``modified_at`` and saves the
-project with its files and provenance unchanged (the app records no provenance step for
-these choices either). ``--top`` takes the axis names of the app; another mold top removes
-the parting plane, whose offset is measured along it, unless ``--parting-height`` places it
-again in the same call. ``--parting-height`` is the signed offset in millimeters from the
-model origin along the mold top, as the panel shows it, within the range of the model
-along the mold top (the range of the panel's controls); ``--no-parting-plane`` removes the
-plane.
-
-``mrf set-alloy`` stores the alloy of the project (workflow step 4) in ``alloy_id``. The
-alloys come from the public material layer with the ``materials/`` of a foundry profile
-(``--profile``) or a materials directory (``--materials``) on top, as
-:mod:`mrfoundry.app.alloy_choice` lists them; an id that is not an alloy there is an error.
-It updates ``modified_at`` and nothing else, as ``mrf set-mold`` does. The public layer is the
-one of the source checkout, or the one given with ``--public-materials``.
+``mrf set-mold`` and ``mrf set-alloy`` set the mold top and parting plane, or the alloy, of a
+project; :mod:`mrfoundry.app.cli_project_edit` implements them and documents their options.
 
 ``mrf profile show`` and ``mrf profile check`` show or check a foundry profile directory
 (ADR 0017); :mod:`mrfoundry.app.cli_profile` implements them and documents their options.
-``mrf set-alloy`` is the only other command that takes a profile; it loads the whole profile
-but uses only its materials.
 
 ``mrf hardware`` prints the processor, memory and OpenCL devices this computer reports
 (:func:`mrfoundry.app.hardware.detect_hardware`), as text or with ``--json`` as JSON;
@@ -105,82 +87,70 @@ import errno
 import hashlib
 import io
 import logging
-import math
 import os
 import signal
 import sys
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final, TextIO, cast
+from typing import TYPE_CHECKING, Final, TextIO, cast
 
-from mrfoundry.app.alloy_choice import (
-    AlloyChoice,
-    UnknownAlloyError,
-    load_alloy_registry,
-    require_alloy,
+from mrfoundry.app.cli_analysis import _print_analysis, add_analysis_parsers
+from mrfoundry.app.cli_args import (
+    EXIT_ERROR,
+    EXIT_INTERRUPTED,
+    EXIT_OK,
+    EXIT_USAGE,
+    finite_length,
+    positive_length,
+    project_name,
 )
-from mrfoundry.app.cli_analysis import _print_analysis, add_analysis_parsers, positive_length
 from mrfoundry.app.cli_encoding import use_utf8_when_redirected
 from mrfoundry.app.cli_hardware import add_hardware_parser
 from mrfoundry.app.cli_hot_spots import add_hot_spots_parser
-from mrfoundry.app.cli_profile import manifest_warnings, public_layer
 from mrfoundry.app.cli_profile import register as add_profile_parser
+from mrfoundry.app.cli_project_edit import (
+    _mold_top_text,
+    _parting_plane_text,
+    add_project_edit_parsers,
+)
 from mrfoundry.app.logging_setup import configure_cli_logging
-from mrfoundry.app.model_readers import build_reader_registry, model_format_for
-from mrfoundry.app.parting_range import model_range_along_m, parting_height_in_range
 from mrfoundry.app.project_file_name import project_output_path
-from mrfoundry.app.report_export import (
-    REPORT_FORMATS,
-    PdfFontsMissingError,
-    write_project_report,
-)
 from mrfoundry.app.version import app_version
-from mrfoundry.core.constants import TODO_SOURCE
-from mrfoundry.core.materials import MaterialLoadError
-from mrfoundry.core.profile import ProfileLoadError, load_profile
-from mrfoundry.core.units import (
-    LENGTH_UNITS,
-    LENGTH_ZERO_BELOW_M,
-    VECTOR_COMPONENT_ZERO_BELOW,
-    display_zero,
-    format_significant,
-    m_to_mm,
-    mm_to_m,
-)
-from mrfoundry.geometry import VOLUME_UNRELIABLE_CODES
-from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
-from mrfoundry.project import (
-    AXIS_DIRECTIONS,
-    CastingModelRef,
-    LoadedProject,
-    MoldOrientation,
-    MoldUpAxis,
-    PartingPlane,
-    ProjectFileError,
-    load_project,
-    save_project,
-)
-from mrfoundry.workflow import (
-    ImportResult,
-    create_project_from_import,
-    import_casting_model,
-    import_casting_model_from_project,
-    merge_stored_analyses,
-)
+from mrfoundry.core.units import LENGTH_UNITS, format_significant
+from mrfoundry.project import ProjectFileError, load_project
 
-__all__ = ["DEFAULT_MESH_UNIT", "build_registry", "main", "positive_length"]
+if TYPE_CHECKING:
+    # The model readers, the report and the workflow are imported in the commands that use
+    # them: they load trimesh and SciPy, which ``mrf --help`` and the commands without a
+    # model (``mrf profile``, ``mrf hardware``) do not need.
+    from mrfoundry.geometry.model_readers import ReaderRegistry
+    from mrfoundry.workflow import ImportResult
+
+__all__ = [
+    "DEFAULT_MESH_UNIT",
+    "EXIT_ERROR",
+    "EXIT_INTERRUPTED",
+    "EXIT_OK",
+    "EXIT_USAGE",
+    "build_registry",
+    "finite_length",
+    "main",
+    "positive_length",
+    "project_name",
+]
+"""Public names; the exit codes and the value parsers are re-exported from ``cli_args``."""
 
 DEFAULT_MESH_UNIT: Final = "mm"
 """Length unit assumed for files without units (STL) when ``--unit`` is not given."""
 
-_log = logging.getLogger(__name__)
+_REPORT_FORMATS: Final = ("html", "pdf")
+"""The choices of ``mrf report --format``: ``report_export.REPORT_FORMATS``, which a test checks.
 
-EXIT_OK: Final = 0
-EXIT_ERROR: Final = 1
-EXIT_USAGE: Final = 2
-EXIT_INTERRUPTED: Final = 130
-"""Exit code after Ctrl-C: 128 plus the number of SIGINT, the convention of POSIX shells."""
+Not imported from there: ``report_export`` loads the analysis modules, which ``mrf --help``
+does not need.
+"""
+
+_log = logging.getLogger(__name__)
 
 type CommandHandler = Callable[[argparse.Namespace, TextIO, TextIO], int]
 """A command function: takes the parsed arguments, stdout and stderr; returns the exit code."""
@@ -188,6 +158,8 @@ type CommandHandler = Callable[[argparse.Namespace, TextIO, TextIO], int]
 
 def build_registry() -> ReaderRegistry:
     """Return the reader registry of the CLI: STL, and STEP from mrf-cad."""
+    from mrfoundry.app.model_readers import build_reader_registry
+
     return build_reader_registry()
 
 
@@ -224,7 +196,8 @@ def _main(argv: Sequence[str] | None) -> int:
         # The command's own exit code stands when only the final flush failed.
         _discard_stdout()
         return code
-    except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
+    # ModelImportError is a ValueError: caught here without importing the model readers.
+    except (OSError, ValueError, MemoryError, ProjectFileError) as exc:
         if _caused_by_interrupt(exc):
             return _interrupted(started_as_program=argv is None)
         _print_error(f"error: {exc}")
@@ -464,65 +437,7 @@ def _parser() -> argparse.ArgumentParser:
     info.add_argument("project", help="the .mrcast project file")
     info.set_defaults(handler=_info)
 
-    set_mold = commands.add_parser(
-        "set-mold",
-        help="set the mold top and the flat parting plane of a .mrcast project",
-        description=(
-            "Set the mold top (the model axis that points against gravity while pouring) "
-            "and place the flat parting plane, as the desktop app does. Another mold top "
-            "removes the parting plane, because its offset is measured along the mold top; "
-            "give --parting-height in the same call to place it again. Nothing else in the "
-            "project changes."
-        ),
-    )
-    set_mold.add_argument("project", help="the .mrcast project file")
-    set_mold.add_argument(
-        "--top",
-        choices=tuple(AXIS_DIRECTIONS),
-        help="model axis that points to the mold top (default: keep the stored mold top)",
-    )
-    plane = set_mold.add_mutually_exclusive_group()
-    plane.add_argument(
-        "--parting-height",
-        type=finite_length,
-        metavar="MM",
-        help=(
-            "place the flat parting plane at this signed offset in mm from the model origin "
-            "along the mold top, within the range of the model along it"
-        ),
-    )
-    plane.add_argument("--no-parting-plane", action="store_true", help="remove the parting plane")
-    set_mold.set_defaults(usage_error=set_mold.error, handler=_set_mold)
-
-    set_alloy = commands.add_parser(
-        "set-alloy",
-        help="set the alloy of a .mrcast project from the alloys of a profile or materials",
-        description=(
-            "Set the alloy of the project to an alloy of the public material layer with a "
-            "foundry profile's materials/ (--profile) or a materials directory (--materials) "
-            "on top. An id that is not an alloy there is an error. Nothing else in the "
-            "project changes."
-        ),
-    )
-    set_alloy.add_argument("project", help="the .mrcast project file")
-    set_alloy.add_argument("--alloy", required=True, metavar="ID", help="the alloy id")
-    layer = set_alloy.add_mutually_exclusive_group(required=True)
-    layer.add_argument(
-        "--profile", type=Path, metavar="DIR", help="a foundry profile directory (ADR 0017)"
-    )
-    layer.add_argument(
-        "--materials",
-        type=Path,
-        metavar="DIR",
-        help="a materials directory loaded on top of the public layer (ADR 0010)",
-    )
-    set_alloy.add_argument(
-        "--public-materials",
-        type=Path,
-        metavar="DIR",
-        help="the public data/materials (default: the one of the source checkout)",
-    )
-    set_alloy.set_defaults(handler=_set_alloy)
+    add_project_edit_parsers(commands)
 
     add_hot_spots_parser(commands)
 
@@ -540,7 +455,7 @@ def _parser() -> argparse.ArgumentParser:
     report.add_argument("-o", "--output", required=True, help="the report file to create")
     report.add_argument(
         "--format",
-        choices=REPORT_FORMATS,
+        choices=_REPORT_FORMATS,
         help="html (the default) or pdf (draft); by default taken from the suffix of the output",
     )
     report.add_argument(
@@ -597,6 +512,9 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    from mrfoundry.app.model_readers import model_format_for
+    from mrfoundry.workflow import create_project_from_import, import_casting_model
+
     model, given = Path(args.model), Path(args.output)
     # A folder gets its own error, as import_casting_model gives it one (worded "folder" like
     # the other CLI errors); the project commands keep "not found" for a folder, see
@@ -651,41 +569,14 @@ def _store_solid(project: Path, out: TextIO, err: TextIO) -> None:
         print(f"solid: {solid}", file=out)
 
 
-def project_name(text: str) -> str:
-    """Parse ``--name``: a non-blank, single-line project name.
-
-    Raises:
-        argparse.ArgumentTypeError: ``text`` is empty, blank or has a line break.
-    """
-    if not text.strip():
-        raise argparse.ArgumentTypeError("must not be empty")
-    if text.splitlines() != [text]:
-        raise argparse.ArgumentTypeError("must be a single line")
-    return text
-
-
-def finite_length(text: str) -> float:
-    """Parse a signed length in mm for ``--parting-height`` (zero and negative allowed).
-
-    Raises:
-        argparse.ArgumentTypeError: ``text`` is not a finite number.
-    """
-    try:
-        value = float(text)
-    except ValueError:
-        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
-    if not math.isfinite(value):
-        raise argparse.ArgumentTypeError(f"must be finite, got {text!r}")
-    return value
-
-
 def _require_project_file(project: str | Path) -> Path:
     """Return ``project`` as a path, or raise the CLI's error for a missing or non-file path.
 
     The text is the one ``report``, ``hot-spots`` and ``export-step`` use too (and the check
-    that ``analyze`` and ``run`` repeat in :mod:`mrfoundry.app.cli_analysis`), so every
-    command reports a missing path and a folder with the same line; main() prints it as
-    ``error:`` with exit code 1.
+    that ``analyze`` and ``run`` repeat in :mod:`mrfoundry.app.cli_analysis`, and ``set-mold``
+    and ``set-alloy`` in :mod:`mrfoundry.app.cli_project_edit`), so every command reports a
+    missing path and a folder with the same line; main() prints it as ``error:`` with exit
+    code 1.
     """
     path = Path(project)
     if not path.is_file():
@@ -708,6 +599,8 @@ def _require_output_folder(output: Path) -> None:
 
 
 def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    from mrfoundry.workflow import import_casting_model_from_project
+
     loaded = load_project(_require_project_file(args.project))
     project = loaded.project
     print(f"project: {project.name}", file=out)
@@ -740,148 +633,9 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     return EXIT_OK
 
 
-def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    axis: MoldUpAxis | None = args.top
-    height_mm: float | None = args.parting_height
-    if axis is None and height_mm is None and not args.no_parting_plane:
-        # An invalid command line: usage, one error line and exit code 2, before the project
-        # is read, so a missing project file does not hide the missing option.
-        args.usage_error("nothing to set: give --top, --parting-height or --no-parting-plane")
-    path = _require_project_file(args.project)
-    loaded = load_project(path)
-    reference = loaded.project.casting_model
-    if reference is None:
-        raise ValueError(f"the project has no casting model: {path}")
-    orientation = reference.mold_orientation
-    plane = reference.parting_plane
-    removed_by_top = False
-    if axis is not None:
-        new_orientation = MoldOrientation.from_axis(axis)
-        if new_orientation != orientation:
-            removed_by_top = plane is not None
-            orientation, plane = new_orientation, None
-    if args.no_parting_plane:
-        plane = None
-    if height_mm is not None:
-        if orientation is None:
-            raise ValueError("a parting plane needs a mold top: give --top")
-        offset_m = mm_to_m(height_mm)
-        offset_m = _check_parting_range(loaded, orientation, offset_m, err)
-        plane = PartingPlane(offset_m=offset_m)
-    if removed_by_top and plane is None:
-        print(
-            "note: the parting plane was removed: place it again for the new mold top",
-            file=err,
-        )
-    updated = CastingModelRef.model_validate(
-        {**reference.model_dump(), "mold_orientation": orientation, "parting_plane": plane}
-    )
-    changed = updated != reference
-    if changed:
-        project = loaded.project.model_copy(
-            update={"casting_model": updated, "modified_at": datetime.now(UTC)}
-        )
-        held = LoadedProject(project=project, provenance=loaded.provenance, files=loaded.files)
-        # Read the file again right before writing: an analysis that `mrf analyze` or the
-        # desktop app stored while this command ran is kept. Another casting model in the
-        # file raises ProjectMismatchError (a ValueError), reported by main() as `error:`.
-        merged = merge_stored_analyses(load_project(path), held)
-        save_project(merged.project, path, merged.files, provenance=merged.provenance)
-    print(f"{'updated' if changed else 'unchanged'} {path}", file=out)
-    print(f"mold top: {_mold_top_text(updated.mold_orientation)}", file=out)
-    print(f"parting plane: {_parting_plane_text(updated.parting_plane)}", file=out)
-    return EXIT_OK
-
-
-def _set_alloy(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    path = _require_project_file(args.project)  # before the materials, which take longer
-    public_dir: Path | None = args.public_materials
-    if public_dir is None:
-        layer = public_layer()
-        if layer is None:
-            raise ValueError(
-                "public material layer not bundled: this installation has no data/materials; "
-                "give it with --public-materials"
-            )
-        public_dir = layer.materials_dir
-    warnings: list[str] = []
-    try:
-        if args.profile is not None:
-            # Loaded here, not in load_alloy_registry, for the manifest: a draft profile warns.
-            profile = load_profile(args.profile, public_materials_dir=public_dir)
-            registry = profile.materials
-            warnings = manifest_warnings(profile.manifest, profile.content_hash)
-        else:
-            registry = load_alloy_registry(public_dir, materials_dir=args.materials)
-    except (MaterialLoadError, ProfileLoadError) as exc:
-        raise ValueError(str(exc)) from exc  # reported like any other error, see main()
-    for warning in warnings:  # before any error below, so a draft never goes unnoticed
-        print(f"warning: {warning}", file=err)
-    try:
-        choice = require_alloy(registry, args.alloy)
-    except UnknownAlloyError as exc:
-        raise ValueError(f"unknown alloy: {exc}") from exc
-    loaded = load_project(path)
-    changed = loaded.project.alloy_id != choice.alloy_id
-    if changed:
-        project = loaded.project.model_copy(
-            update={"alloy_id": choice.alloy_id, "modified_at": datetime.now(UTC)}
-        )
-        held = LoadedProject(project=project, provenance=loaded.provenance, files=loaded.files)
-        # As in _set_mold: an analysis stored while this command ran is kept.
-        merged = merge_stored_analyses(load_project(path), held)
-        save_project(merged.project, path, merged.files, provenance=merged.provenance)
-    print(f"{'updated' if changed else 'unchanged'} {path}", file=out)
-    print(f"alloy: {choice.alloy_id}", file=out)
-    for line in _alloy_lines(choice):
-        print(f"  {line}", file=out)
-    return EXIT_OK
-
-
-def _alloy_lines(choice: AlloyChoice) -> list[str]:
-    """The alloy's family, confidence and sources, as the material registry gives them."""
-    sources = ", ".join(choice.source_keys) or "none cited"
-    if choice.needs_source:
-        sources += f" ({TODO_SOURCE} in an entry)"
-    return [
-        f"family: {choice.family if choice.family is not None else 'not given'}",
-        f"confidence: {choice.confidence if choice.confidence is not None else 'no entries'}",
-        f"layers: {', '.join(choice.layers) or 'none'}",
-        f"origins: {', '.join(choice.origins) or 'none'}",
-        f"sources: {sources}",
-    ]
-
-
-def _check_parting_range(
-    loaded: LoadedProject, orientation: MoldOrientation, offset_m: float, err: TextIO
-) -> float:
-    """Return the offset clamped to the model's range along the mold top, or refuse it.
-
-    The range is the panel's: ends rounded as its spin box rounds them, so the exact edge of
-    a model with float32 vertices is accepted and then stored as the true edge. A note on
-    ``err`` says so when the stored height differs from the given one as displayed.
-    """
-    surface = import_casting_model_from_project(loaded, build_registry()).mesh
-    low_m, high_m = model_range_along_m(surface.vertices_m, orientation.up)
-    if not parting_height_in_range(offset_m, low_m, high_m):
-        low = format_significant(m_to_mm(display_zero(low_m, LENGTH_ZERO_BELOW_M)))
-        high = format_significant(m_to_mm(display_zero(high_m, LENGTH_ZERO_BELOW_M)))
-        raise ValueError(
-            f"the parting height {format_significant(m_to_mm(offset_m))} mm is outside the "
-            f"model along the mold top: {low} to {high} mm"
-        )
-    stored_m = min(max(offset_m, low_m), high_m)
-    given = format_significant(m_to_mm(offset_m))
-    stored = format_significant(m_to_mm(display_zero(stored_m, LENGTH_ZERO_BELOW_M)))
-    if given != stored:
-        print(
-            f"note: the parting height {given} mm was adjusted to the model edge, {stored} mm",
-            file=err,
-        )
-    return stored_m
-
-
 def _report(args: argparse.Namespace, out: TextIO) -> int:
+    from mrfoundry.app.report_export import PdfFontsMissingError, write_project_report
+
     project, output = Path(args.project), Path(args.output)
     _require_output_folder(output)
     try:
@@ -890,24 +644,6 @@ def _report(args: argparse.Namespace, out: TextIO) -> int:
         raise ValueError(str(exc)) from exc  # reported like any other error, see main()
     print(f"wrote {output}", file=out)
     return EXIT_OK
-
-
-def _mold_top_text(orientation: MoldOrientation | None) -> str:
-    """Return the mold-top direction: the axis (e.g. ``+z``), the vector, or ``not set``."""
-    if orientation is None:
-        return "not set"
-    if orientation.axis is not None:
-        return orientation.axis
-    components = (display_zero(value, VECTOR_COMPONENT_ZERO_BELOW) for value in orientation.up)
-    return "({}, {}, {})".format(*(format_significant(value, 6) for value in components))
-
-
-def _parting_plane_text(plane: PartingPlane | None) -> str:
-    """Return the offset of the flat parting plane along the mold top, or ``not set``."""
-    if plane is None:
-        return "not set"
-    offset_mm = format_significant(m_to_mm(display_zero(plane.offset_m, LENGTH_ZERO_BELOW_M)))
-    return f"{offset_mm} mm along the mold top (flat)"
 
 
 def _export_step(args: argparse.Namespace, out: TextIO) -> int:
@@ -949,6 +685,8 @@ def _export_step_output(args: argparse.Namespace) -> Path:
 
 
 def _print_model(result: ImportResult, out: TextIO) -> None:
+    from mrfoundry.geometry import VOLUME_UNRELIABLE_CODES
+
     mesh = result.mesh
     extent_m = mesh.extent_m
     print(f"reader: {result.reader}", file=out)

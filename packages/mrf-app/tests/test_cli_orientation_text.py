@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from mrfoundry.app.cli import _mold_top_text, _parting_plane_text
+from mrfoundry.app.cli_project_edit import _mold_top_text, _parting_plane_text
 from mrfoundry.project import MoldOrientation, PartingPlane
 
 

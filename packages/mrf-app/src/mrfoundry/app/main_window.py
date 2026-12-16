@@ -53,6 +53,7 @@ from PySide6.QtGui import (
     QKeyEvent,
 )
 from PySide6.QtWidgets import (
+    QApplication,
     QDockWidget,
     QFileDialog,
     QInputDialog,
@@ -137,7 +138,12 @@ from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.profile_setting import ProfileSettingCheck
 from mrfoundry.app.project_file_name import PROJECT_SUFFIX as PROJECT_SUFFIX
 from mrfoundry.app.project_file_name import project_output_path
-from mrfoundry.app.project_panel import DATE_TIME_FORMAT, MOLD_TOP_LABELS, ProjectPanel
+from mrfoundry.app.project_panel import (
+    DATE_TIME_FORMAT,
+    MOLD_TOP_LABELS,
+    ProjectPanel,
+    format_analysis_time,
+)
 from mrfoundry.app.recent_projects import (
     add_recent_project,
     clear_recent_projects,
@@ -220,6 +226,15 @@ def bring_to_front(window: QWidget) -> None:
     window.show()
     window.raise_()
     window.activateWindow()
+
+
+def language_menu_text(name: str) -> str:
+    """Return the Language menu text of a language ``name``, with a mnemonic on its start.
+
+    The names stay plain in :data:`~mrfoundry.app.languages.LANGUAGE_NAMES` (the docs quote
+    them), so the ``&`` is added here; a literal ``&`` in a name is escaped as ``&&``.
+    """
+    return "&" + name.replace("&", "&&")
 
 
 class View3D(QtInteractor):
@@ -513,7 +528,8 @@ class MainWindow(QMainWindow):
         self._language_group.setExclusive(True)
         self.language_actions: dict[str, QAction] = {}
         for language in SUPPORTED_LANGUAGES:
-            action = QAction(LANGUAGE_NAMES[language], self)
+            # &English and &Polski: their letters are unique in this menu in both languages.
+            action = QAction(language_menu_text(LANGUAGE_NAMES[language]), self)
             action.setCheckable(True)
             action.setData(language)
             action.triggered.connect(lambda _checked=False, lang=language: self.set_language(lang))
@@ -654,6 +670,8 @@ class MainWindow(QMainWindow):
             )
         )
         self.tool_bar.setWindowTitle(self.tr("Tool bar"))
+        self.progress_bar.setAccessibleName(self.tr("Job progress"))
+        self._update_progress_bar_texts()  # the running job's message in the new language
         self.orientation_menu.setTitle(self.tr("&Orientation"))
         # A number mnemonic (&1 ... &6, in the order of MOLD_TOP_LABELS) picks an entry in the
         # open menu: the entries share their first letters (+X and -X) in both languages. The
@@ -770,7 +788,7 @@ class MainWindow(QMainWindow):
                     self.tr(
                         "Stored analysis of {date}. Voxel spacing {spacing} mm, warnings: {count}."
                     ).format(
-                        date=created_at.astimezone().strftime(DATE_TIME_FORMAT),
+                        date=format_analysis_time(created_at, DATE_TIME_FORMAT),
                         spacing=spacing,
                         count=count,
                     )
@@ -1689,6 +1707,7 @@ class MainWindow(QMainWindow):
         self._elapsed_timer.start()
         self._update_actions()
         self._show_busy_progress()
+        self._update_progress_bar_texts()
         self.progress_bar.show()
         self.statusBar().showMessage(self.status_text())
         worker.start()
@@ -1708,6 +1727,7 @@ class MainWindow(QMainWindow):
         self._job_stage = stage
         # A new stage starts without a fraction until the job reports one.
         self._show_busy_progress()
+        self._update_progress_bar_texts()
         self.statusBar().showMessage(self.status_text())
 
     def _on_elapsed_tick(self) -> None:
@@ -1744,6 +1764,18 @@ class MainWindow(QMainWindow):
         self.progress_bar.setRange(0, total)
         self.progress_bar.setValue(done)
 
+    def _update_progress_bar_texts(self) -> None:
+        """Give the progress bar the running job's message as tool tip and description.
+
+        The message is the one the status bar shows, without the elapsed time, so a screen
+        reader can tell what runs even while the bar is a busy indicator. It is empty when no
+        job runs.
+        """
+        job_message = self._job_message()
+        text = job_message if job_message is not None else ""
+        self.progress_bar.setToolTip(text)
+        self.progress_bar.setAccessibleDescription(text)
+
     def _show_busy_progress(self) -> None:
         """Turn the progress bar back into a busy indicator (no fraction)."""
         self.progress_bar.setRange(0, 0)
@@ -1755,6 +1787,7 @@ class MainWindow(QMainWindow):
         self._job_status_kind = None
         self._show_busy_progress()
         handler, self._job_success_handler = self._job_success_handler, None
+        self._alert_if_inactive()
         self._in_job_handler = True
         try:
             if handler is not None:
@@ -1770,6 +1803,7 @@ class MainWindow(QMainWindow):
         self._job_status_kind = None
         self._show_busy_progress()
         handler, self._job_failure_handler = self._job_failure_handler, None
+        self._alert_if_inactive()
         self._in_job_handler = True
         try:
             if handler is not None:
@@ -1807,6 +1841,7 @@ class MainWindow(QMainWindow):
         message, self._job_done_message = self._job_done_message, None
         self._update_actions()
         self._show_busy_progress()
+        self._update_progress_bar_texts()
         self.progress_bar.hide()
         self.statusBar().showMessage(message if message is not None else self.status_text())
         if worker is not None:
@@ -1818,6 +1853,19 @@ class MainWindow(QMainWindow):
             self.job_finished.emit(kind, self._job_succeeded)
         if then is not None and kind == JOB_SAVE_PROJECT and self._job_succeeded:
             then()
+
+    def _alert_if_inactive(self) -> None:
+        """Flash the taskbar entry when a job ended while the window is not active.
+
+        A long job (analysis, hot spots, import) may end while the user works in another
+        program. The result handlers call this when the job's result or error arrives,
+        before the handler runs: a failure handler shows a modal error dialog, and the
+        user should be told before it, not after it was dismissed. The alert lasts until
+        the user activates the window (duration 0). Nothing happens while the window is
+        active.
+        """
+        if not self.isActiveWindow():
+            QApplication.alert(self, 0)
 
     # -- analysis results --------------------------------------------------------------
 

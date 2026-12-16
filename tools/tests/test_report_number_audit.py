@@ -343,6 +343,47 @@ def test_main_fails_on_a_missing_or_invalid_input(
     assert "cannot read" in capsys.readouterr().err
 
 
+def _refuse_to_read(path: Path) -> str:
+    raise AssertionError(f"the report {path} was read before the outputs were checked")
+
+
+@pytest.mark.parametrize("option", ["--json", "--markdown"])
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ("missing_folder", "does not exist"),
+        ("parent_is_a_file", "is not a directory"),
+        ("output_is_a_directory", "is a directory, not a file"),
+    ],
+)
+def test_main_refuses_an_unwritable_output_before_reading_the_report(
+    option: str,
+    case: str,
+    message: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    a_file = tmp_path / "a_file.txt"
+    a_file.write_text("x", encoding="utf-8")
+    out = {
+        "missing_folder": tmp_path / "nodir" / "out",
+        "parent_is_a_file": a_file / "out",
+        "output_is_a_directory": tmp_path,
+    }[case]
+    good = tmp_path / "good.out"
+    other = "--markdown" if option == "--json" else "--json"
+    monkeypatch.setattr(tool, "read_report", _refuse_to_read)
+    with pytest.raises(SystemExit) as exit_info:
+        tool.main([str(tmp_path / "plate.mrcast"), option, str(out), other, str(good)])
+    assert exit_info.value.code == 2
+    err = capsys.readouterr().err
+    assert f"argument {option}:" in err
+    assert message in err
+    assert "Traceback" not in err
+    assert not good.exists()
+
+
 def test_names_file_names_and_json_versions_are_identifiers() -> None:
     html = (
         "<title>Part 2024 (3)</title><h1>Part 2024 (3)</h1>"

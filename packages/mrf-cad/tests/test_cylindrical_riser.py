@@ -4,8 +4,10 @@ import math
 from pathlib import Path
 
 import pytest
+from OCP.Bnd import Bnd_Box
+from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
-from OCP.TopoDS import TopoDS_Solid
+from OCP.TopoDS import TopoDS_Shape, TopoDS_Solid
 
 from mrfoundry.cad import (
     StepSchema,
@@ -142,3 +144,43 @@ def test_invalid_neck_height_is_rejected(bad: float) -> None:
 def test_zero_axis_is_rejected() -> None:
     with pytest.raises(ValueError, match="axis"):
         _riser((0.0, 0.0, 0.0))
+
+
+def _bounding_box_m(shape: TopoDS_Shape) -> tuple[float, ...]:
+    box = Bnd_Box()
+    BRepBndLib.Add_s(shape, box)
+    return (*box.CornerMin().Coord(), *box.CornerMax().Coord())
+
+
+@pytest.mark.parametrize(
+    "axis",
+    [
+        (1.5e308, 1.5e308, 1.5e308),
+        (-1.5e308, 1.5e308, -1.5e308),
+        (5e-324, 5e-324, 5e-324),
+        (10**308, 10**308, 10**308),
+    ],
+    ids=["overflowing-length", "overflowing-length-mixed-signs", "subnormal", "huge-int"],
+)
+def test_axis_with_extreme_finite_components_builds_the_normalized_riser(axis: Vector3) -> None:
+    # Every case has three components of equal magnitude.
+    ux, uy, uz = (math.copysign(1.0 / math.sqrt(3.0), component) for component in axis)
+    expected_riser = _riser((ux, uy, uz))
+    expected = shape_signature(expected_riser)
+
+    actual_riser = _riser(axis)
+    actual = shape_signature(actual_riser)
+
+    assert (actual.solids, actual.shells, actual.faces, actual.edges, actual.vertices) == (
+        expected.solids,
+        expected.shells,
+        expected.faces,
+        expected.edges,
+        expected.vertices,
+    )
+    assert actual.volume_m3 == pytest.approx(expected.volume_m3, rel=1e-9)
+    assert actual.area_m2 == pytest.approx(expected.area_m2, rel=1e-9)
+    # Same direction, not only the same size: the two bounding boxes coincide.
+    assert _bounding_box_m(actual_riser) == pytest.approx(
+        _bounding_box_m(expected_riser), abs=1e-12
+    )

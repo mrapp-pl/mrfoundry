@@ -186,7 +186,7 @@ def test_a_file_instead_of_a_directory_shows_the_problem(
     text = _label_text(window)
     assert text == f"Foundry profile path is not a directory: {file.resolve()}"
     assert "not found" not in text
-    assert f"{file.resolve()}: not a directory" in window.profile_label.toolTip()
+    assert window.profile_label.toolTip() == "\n".join((text, f"Directory: {file.resolve()}"))
     assert window.forget_profile_action.isEnabled()
     window.set_language("pl")
     try:
@@ -195,6 +195,49 @@ def test_a_file_instead_of_a_directory_shows_the_problem(
         )
     finally:
         window.set_language("en")
+
+
+@pytest.mark.parametrize("as_file", [False, True], ids=["missing", "file"])
+def test_the_polish_tool_tip_of_a_bad_directory_has_no_english_line(
+    make_window: Callable[[], "MainWindow"], tmp_path: Path, as_file: bool
+) -> None:
+    path = tmp_path / ("profile.toml" if as_file else "no_such_profile")
+    if as_file:
+        path.write_text("", encoding="utf-8")
+    window = make_window()
+    window.set_profile_dir(path)
+    window.set_language("pl")
+    try:
+        first = (
+            "Ścieżka profilu odlewni nie jest katalogiem"
+            if as_file
+            else "Nie znaleziono katalogu profilu odlewni"
+        )
+        assert window.profile_label.toolTip() == "\n".join(
+            (f"{first}: {path.resolve()}", f"Katalog: {path.resolve()}")
+        )
+    finally:
+        window.set_language("en")
+
+
+def test_a_directory_that_cannot_be_checked_keeps_the_error_in_the_tool_tip(
+    make_window: Callable[[], "MainWindow"], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    share = tmp_path / "share"
+    error = PermissionError(13, "Permission denied", str(share))
+    is_dir = Path.is_dir
+
+    def no_access(self: Path) -> bool:
+        if self == share.resolve():
+            raise error
+        return is_dir(self)
+
+    window = make_window()
+    monkeypatch.setattr(Path, "is_dir", no_access)
+    window.set_profile_dir(share)
+    tool_tip = window.profile_label.toolTip()
+    monkeypatch.undo()
+    assert tool_tip.splitlines()[-1] == str(error)
 
 
 def test_a_broken_profile_shows_the_problem(

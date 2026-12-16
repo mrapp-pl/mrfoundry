@@ -96,8 +96,13 @@ def step_suggested_path(project: Path) -> Path:
 
 
 def step_output_path(target: Path) -> Path:
-    """Return ``target`` with ``.step`` added unless it has one of the STEP suffixes."""
-    if target.suffix.lower() in STEP_SUFFIXES:
+    """Return ``target`` with ``.step`` added unless it has one of the STEP suffixes.
+
+    The suffix is compared without regard to case. A name that is just one of the STEP
+    suffixes (``.step`` or ``.stp``, in any case, also in a folder) is kept as it is, although
+    :attr:`pathlib.PurePath.suffix` of such a dot-file name is empty.
+    """
+    if target.suffix.lower() in STEP_SUFFIXES or target.name.lower() in STEP_SUFFIXES:
         return target
     return target.with_name(target.name + STEP_EXPORT_SUFFIX)
 

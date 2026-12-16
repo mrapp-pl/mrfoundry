@@ -389,3 +389,5 @@ license conclusion (issue #30).
 ## Measurements
 
 Sizes and start-up times from CI: [docs/measurements/sprint0-installer.md](../docs/measurements/sprint0-installer.md).
+
+Release checks on real GPUs (CI has none): [docs/measurements/hardware-matrix.md](../docs/measurements/hardware-matrix.md).
