@@ -243,6 +243,14 @@ _STEM_NAMES = [
     (" ", "casting"),
     ("\n\t", "casting"),
     ("", "casting"),
+    ("zero\u200bwidth", "zerowidth"),
+    ("\ufeffbom", "bom"),
+    ("part\u202egnp", "partgnp"),
+    ("\u2066iso\u2069 \u200d", "iso"),
+    ("a\u200b\nb", "a b"),
+    ("a\n\u200b\nb", "a b"),
+    ("\u200b\ufeff\u202e", "casting"),
+    (" \u200b ", "casting"),
 ]
 
 
@@ -265,6 +273,31 @@ def test_name_from_stem_is_one_non_blank_line(stem: str, expected_name: str) -> 
     ],
 )
 def test_project_name_from_the_file_stem_is_one_non_blank_line(
+    tmp_path: Path, file_name: str, expected_name: str
+) -> None:
+    result = _import(tmp_path, "mm", file_name)
+    project = create_project_from_import(result, tmp_path / "p.mrcast", now=NOW)
+    assert project.name == expected_name
+    assert load_project(tmp_path / "p.mrcast").project.name == expected_name
+
+
+# Format characters are valid in file names on Windows too, but the issue asks for no such
+# files there; ``test_name_from_stem_is_one_non_blank_line`` covers them on every platform.
+_NOT_ON_WINDOWS = pytest.mark.skipif(
+    sys.platform == "win32", reason="no files with format characters on Windows"
+)
+
+
+@pytest.mark.parametrize(
+    ("file_name", "expected_name"),
+    [
+        pytest.param("zero\u200bwidth.stl", "zerowidth", marks=_NOT_ON_WINDOWS),
+        pytest.param("\ufeffbom.stl", "bom", marks=_NOT_ON_WINDOWS),
+        pytest.param("part\u202egnp.step.stl", "partgnp.step", marks=_NOT_ON_WINDOWS),
+        pytest.param("\u200b\ufeff\u202e.stl", "casting", marks=_NOT_ON_WINDOWS),
+    ],
+)
+def test_project_name_from_the_file_stem_drops_format_characters(
     tmp_path: Path, file_name: str, expected_name: str
 ) -> None:
     result = _import(tmp_path, "mm", file_name)

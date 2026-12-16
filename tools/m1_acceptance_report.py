@@ -29,7 +29,8 @@ evidence that decides it (the file it read and the number that counts):
 
 States: ``done``; ``not done``; ``pending (A)`` (partner A's part, not checked here). The
 exit status is 1 when any check is ``not done``, otherwise 0, as in
-``tools/m0_acceptance_report.py`` (a pending row does not fail).
+``tools/m0_acceptance_report.py`` (a pending row does not fail). An ``--out`` whose folder
+does not exist, or that is a directory, is a usage error with status 2 before any check runs.
 
 Nothing here is a physical constant or a tolerance: the tool only counts rows and numbers.
 """
@@ -322,8 +323,23 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _check_out(parser: argparse.ArgumentParser, out: Path | None) -> None:
+    """Refuse an ``--out`` that cannot be written, before any check runs (exit code 2)."""
+    if out is None:
+        return
+    folder = out.parent
+    if not folder.exists():
+        parser.error(f"argument --out: folder '{folder}' does not exist")
+    if not folder.is_dir():
+        parser.error(f"argument --out: '{folder}' is not a directory")
+    if out.is_dir():
+        parser.error(f"argument --out: '{out}' is a directory, not a file")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    _check_out(parser, args.out)
     checks = run_checks(args.step_interop_report, args.report, args.onshape_table)
     report = format_report(checks)
     print(report)

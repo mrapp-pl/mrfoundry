@@ -80,8 +80,12 @@ options:
   --force              overwrite the project file if it exists
 ```
 
-`--name` must be a non-blank, single-line text (a usage error otherwise). The `-o` file must differ
-from the model file; `mrf import` stops with `error:` and leaves the model untouched otherwise.
+`--name` must be a non-blank, single-line text without Unicode format characters
+(category `Cf`, such as U+200B ZERO WIDTH SPACE or U+202E RIGHT-TO-LEFT OVERRIDE); a usage error
+names what is wrong otherwise. Without `--name`, the project name is the model file name without
+its suffix, with format characters dropped and line breaks and tabs turned into spaces. The `-o`
+file must differ from the model file; `mrf import` stops with `error:` and leaves the model
+untouched otherwise.
 
 The `-o` file name gets the suffix `.mrcast` when it does not end in it, as the desktop app's
 Save as does: `-o project` writes `project.mrcast`, and `-o project.zip` writes
@@ -663,8 +667,8 @@ error: the project has no STEP solid in 'cad/': its model 'input/block.stl' is n
 Only a project that has a solid in `cad/` can be exported. `mrf import` of a STEP file stores
 one (see above); a project imported from an STL file, a STEP import whose solid could not be
 stored (`mrf import` printed a warning, for example because the model is not a closed solid),
-or a STEP project made by the desktop app (which
-does not store a solid yet) has none and is an error. The error says which case applies.
+or a STEP project made by an app version that did not store a solid yet has none and is an
+error. The error says which case applies.
 
 ### `mrf profile`
 

@@ -68,17 +68,19 @@ right when the code around them moves.
    `app/cli.py::_import`.
 2. **Orientation:** menu `app/main_window.py::MainWindow.retranslate_ui`; no proposals, see the
    `TODO(orientation-proposal)` in `app/main_window.py::MainWindow.__init__`; `mrf set-mold --top`
-   `app/cli.py::_parser` and `app/cli.py::_set_mold`.
+   `app/cli_project_edit.py::add_project_edit_parsers` and
+   `app/cli_project_edit.py::_set_mold`.
 3. **Parting:** panel `app/parting_plane_panel.py::PartingPlanePanel.retranslate_ui`; undercut
    note `app/parting_plane_panel.py::PartingPlanePanel.hint_text`;
-   `mrf set-mold --parting-height` `app/cli.py::_parser` and `app/cli.py::_set_mold`.
+   `mrf set-mold --parting-height` `app/cli_project_edit.py::add_project_edit_parsers` and
+   `app/cli_project_edit.py::_set_mold`.
 4. **Alloy and mold:** the field
    `packages/mrf-project/src/mrfoundry/project/models.py::Project.alloy_id`; the report row in
    `packages/mrf-report/src/mrfoundry/report/html.py::_summary_section`; menu
    `app/main_window.py::MainWindow.retranslate_ui`; dialog
    `app/alloy_dialog.py::AlloyDialog.retranslate_ui`, set in the project by
    `app/alloy_dialog.py::set_alloy`; the alloys `app/alloy_choice.py::available_alloys`;
-   `mrf set-alloy` `app/cli.py::_set_alloy`. No mold material is stored.
+   `mrf set-alloy` `app/cli_project_edit.py::_set_alloy`. No mold material is stored.
 5. **Modulus analysis:** menu `app/main_window.py::MainWindow.retranslate_ui`; dialog
    `app/analysis_resolution.py::AnalysisResolutionDialog.retranslate_ui`; modulus stage
    `packages/mrf-workflow/src/mrfoundry/workflow/distance_analysis.py::analyze_casting_model`;

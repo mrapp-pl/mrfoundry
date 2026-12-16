@@ -262,7 +262,7 @@ The agreement is recorded in [this comment on PR #80](https://github.com/mrapp-p
 
 ## 6. Reading: how problems are reported
 
-The project file errors of `errors.py` all derive from `ProjectFileError`; `NewerSchemaVersionError` is a subclass of `UnsupportedSchemaVersionError`. `load_project` (`archive.py`) reports:
+The project file errors of `errors.py` all derive from `ProjectFileError`; `NewerSchemaVersionError` is a subclass of `UnsupportedSchemaVersionError`. `load_project` (`archive.py`) reports the errors below. `load_project_bytes` (`archive.py`) reads an archive that is already in memory and reports the same errors except the two `path` rows (`FileNotFoundError`, `IsADirectoryError`), because it does not touch the file system; its `name` argument stands for the file in the messages:
 
 | Situation | Exception |
 |---|---|
@@ -278,12 +278,15 @@ The project file errors of `errors.py` all derive from `ProjectFileError`; `Newe
 | `schema_version` missing, not an integer (booleans included) or negative | `CorruptedProjectError` |
 | **Newer** `schema_version` than `CURRENT_SCHEMA_VERSION`; the message asks to update mrFOUNDRY. Checked after the entry names, duplicate and encrypted entries, the entry count and the declared size limit, but before unknown entries, the content of any other entry and `provenance.json` | `NewerSchemaVersionError` (a subclass of `UnsupportedSchemaVersionError`) |
 | **Older** version: migrated in memory (section 5); a version with no registered migration step cannot be opened | `UnsupportedSchemaVersionError` (only when a step is missing) |
+| **Older** version whose `project.json` or `provenance.json` is nested too deeply to copy for the migration (the message names the document) | `CorruptedProjectError` |
 | JSON does not match the models (wrong type, unknown field, failed validation, e.g. a parting plane without orientation) | `CorruptedProjectError` with the pydantic message |
 | `casting_model.path`, or a `results_file` of a stored analysis, is not in the archive | `CorruptedProjectError` |
 | Entry name that could escape the project or is unsafe to extract: any name rule of section 2 (empty name, over 65 535 bytes, a path component over 255 bytes, backslash, absolute, NUL, colon, control character, character Windows forbids, component ending in a dot or a space, empty, `.` or `..` component, Windows reserved device name) | `UnsafeArchiveError` |
 | Two entry names that differ only in letter case (equal after `str.casefold`), in Unicode normalization (equal after NFC normalization) or in trailing dots or spaces of a component, checked before the size limit and before any entry is read | `UnsafeArchiveError` |
 | A file entry name that is also a folder of another entry name (`input/a.stl` and `input/a.stl/b.stl`), compared the same way, checked before the size limit and before any entry is read | `UnsafeArchiveError` |
 | Total uncompressed size over `max_uncompressed_bytes` (default `DEFAULT_MAX_UNCOMPRESSED_BYTES`, 2 GiB, a software safety limit against ZIP bombs), checked on declared sizes and again while reading | `ArchiveTooLargeError` |
+
+`ArchiveTooLargeError` carries the size that went over the limit in `size_bytes` and the limit in `limit_bytes`, both in bytes. For a load, `size_bytes` is the total size declared in the central directory, or, when the limit is passed while reading, the bytes counted until then (a lower bound of the real size, at most one read chunk over the limit); each attribute is `None` only when the error is raised without it (`mrfoundry.project.errors`: `ArchiveTooLargeError`).
 
 The archive is read fully into memory and never extracted to disk by this module. The result is a `LoadedProject` with `project`, `provenance` and `files` (a mapping from archive path to bytes, for entries under `input/`, `cad/` and `results/`).
 
