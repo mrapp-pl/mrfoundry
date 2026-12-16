@@ -289,6 +289,49 @@ def test_a_settings_file_that_cannot_be_written_logs_a_warning(
     assert load_recent_projects(_settings(path)) == []
 
 
+def test_a_write_after_a_temporary_failure_logs_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """One ``QSettings`` for the session, as in the window: it keeps reporting the failure."""
+    from mrfoundry.app.recent_projects import (
+        add_recent_project,
+        clear_recent_projects,
+        remove_recent_project,
+    )
+
+    folder = tmp_path / "config"
+    path = folder / "settings.ini"
+    project = _project_file(tmp_path / "a.mrcast")
+    other = _project_file(tmp_path / "b.mrcast")
+    settings = _settings_that_cannot_be_written(folder, project)
+    with caplog.at_level("WARNING", logger="mrfoundry.app.recent_projects"):
+        add_recent_project(settings, other)
+    assert len(caplog.records) == 1
+
+    folder.unlink()  # the folder can be written again, e.g. a full disk was freed
+    folder.mkdir()
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="mrfoundry.app.recent_projects"):
+        # Fresh settings share the unsaved changes of ``settings``, so read the file itself
+        # (by file name: an INI file writes a Windows path with its backslashes doubled).
+        remove_recent_project(settings, project)
+        assert project.name not in path.read_text()
+        assert other.name in path.read_text()
+        add_recent_project(settings, project)
+        assert project.name in path.read_text()
+        clear_recent_projects(settings)
+        assert other.name not in path.read_text()
+    assert caplog.records == []
+
+    shutil.rmtree(folder)  # it fails again
+    folder.write_bytes(b"")
+    with caplog.at_level("WARNING", logger="mrfoundry.app.recent_projects"):
+        add_recent_project(settings, other)
+    [record] = caplog.records
+    assert path.as_posix() in record.getMessage()
+    assert "AccessError" in record.getMessage()
+
+
 def test_a_settings_file_that_can_be_written_logs_nothing(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

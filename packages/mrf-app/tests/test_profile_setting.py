@@ -252,6 +252,37 @@ def test_a_settings_file_that_cannot_be_written_logs_a_warning(
         assert not path.exists()
 
 
+def test_a_write_after_a_temporary_failure_logs_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """One ``QSettings`` for the session, as in the window: it keeps reporting the failure."""
+    folder = tmp_path / "config"
+    path = folder / "settings.ini"
+    settings = _settings_that_cannot_be_written(folder)
+    with caplog.at_level("WARNING", logger="mrfoundry.app.profile_setting"):
+        save_profile_dir(settings, PROFILE_A)
+    assert len(caplog.records) == 1
+
+    folder.unlink()  # the folder can be written again, e.g. a full disk was freed
+    folder.mkdir()
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="mrfoundry.app.profile_setting"):
+        # Fresh settings share the unsaved changes of ``settings``, so read the file itself.
+        save_profile_dir(settings, PROFILE_B)
+        assert PROFILE_B.name in path.read_text()
+        clear_profile_dir(settings)
+        assert PROFILE_B.name not in path.read_text()
+    assert caplog.records == []
+
+    shutil.rmtree(folder)  # it fails again
+    folder.write_bytes(b"")
+    with caplog.at_level("WARNING", logger="mrfoundry.app.profile_setting"):
+        save_profile_dir(settings, PROFILE_A)
+    [record] = caplog.records
+    assert path.as_posix() in record.getMessage()
+    assert "AccessError" in record.getMessage()
+
+
 def test_a_settings_file_that_can_be_written_logs_nothing(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

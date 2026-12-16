@@ -14,10 +14,12 @@ A stored value that is not a list of paths (for example written by hand or by an
 version) is ignored: the list then reads as empty or keeps only its valid entries, and never
 raises.
 
-When the settings file cannot be written (for example a read-only configuration folder or a
-full disk, or a file that cannot be parsed), a warning names the file and the key. The functions
-still return normally: ``QSettings`` keeps the change in memory for the rest of the session,
-but it is lost at the next start.
+When a change cannot be written to the settings file (for example a read-only configuration
+folder or a full disk), a warning names the file and the key. The functions still return
+normally: ``QSettings`` keeps the change in memory for the rest of the session, but it is lost
+at the next start. A change written after an earlier failure logs nothing, although the
+``QSettings`` object keeps reporting that failure (see :func:`_sync`). A file that cannot be
+parsed is not a failure of the write: Qt writes over it, dropping the lines it cannot read.
 """
 
 import logging
@@ -74,7 +76,7 @@ def remove_recent_project(settings: QSettings, path: Path) -> list[Path]:
 def clear_recent_projects(settings: QSettings) -> None:
     """Empty the list of recent projects in ``settings``."""
     settings.remove(RECENT_PROJECTS_SETTINGS_KEY)
-    _sync(settings)
+    _sync(settings, [])
 
 
 def _store(settings: QSettings, paths: list[Path]) -> None:
@@ -82,26 +84,38 @@ def _store(settings: QSettings, paths: list[Path]) -> None:
         settings.setValue(RECENT_PROJECTS_SETTINGS_KEY, [str(path) for path in paths])
     else:
         settings.remove(RECENT_PROJECTS_SETTINGS_KEY)
-    _sync(settings)
+    _sync(settings, paths)
 
 
-def _sync(settings: QSettings) -> None:
-    """Write ``settings`` to its file; log a warning when its status is not ``NoError``.
+def _sync(settings: QSettings, paths: list[Path]) -> None:
+    """Write ``settings`` to its file; log a warning when ``paths`` did not reach it.
 
-    The status keeps the first error for the life of the ``QSettings`` object (an earlier
-    failed write, or a file that could not be parsed), so the warning says what the file
-    reports rather than claiming that this write failed.
+    The status of a ``QSettings`` object keeps its first error for the life of the object, so
+    after a temporary failure (for example a full disk that is freed later) it reports the
+    error for every later write too. When it is not ``NoError``, fresh settings on the same
+    file decide. For an INI file Qt shares the unsaved changes between all ``QSettings``
+    objects on one file, and the fresh object tries to write the ones still pending again
+    when it is created, so its status tells whether this write reached the file; reading the
+    list back cannot tell, as it gives the shared unsaved value. Where nothing is shared (the
+    Windows registry writes each value at once), the read-back does: the warning is logged
+    when the fresh settings report an error or a different list.
     """
     settings.sync()
-    status = settings.status()
-    if status != QSettings.Status.NoError:
-        _log.warning(
-            "the settings file %s reports %s after saving the recent projects (%s); "
-            "the change may be lost at the next start",
-            settings.fileName(),
-            status.name,
-            RECENT_PROJECTS_SETTINGS_KEY,
-        )
+    if settings.status() == QSettings.Status.NoError:
+        return
+    check = QSettings(settings.fileName(), settings.format())
+    status = check.status()
+    if status == QSettings.Status.NoError and load_recent_projects(check) == paths:
+        return
+    if status == QSettings.Status.NoError:
+        status = settings.status()
+    _log.warning(
+        "the settings file %s reports %s after saving the recent projects (%s); "
+        "the change may be lost at the next start",
+        settings.fileName(),
+        status.name,
+        RECENT_PROJECTS_SETTINGS_KEY,
+    )
 
 
 def _unique(paths: list[Path]) -> list[Path]:
