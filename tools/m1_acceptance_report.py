@@ -322,8 +322,23 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _check_out(parser: argparse.ArgumentParser, out: Path | None) -> None:
+    """Refuse an ``--out`` that cannot be written, before any check runs (exit code 2)."""
+    if out is None:
+        return
+    folder = out.parent
+    if not folder.exists():
+        parser.error(f"argument --out: folder '{folder}' does not exist")
+    if not folder.is_dir():
+        parser.error(f"argument --out: '{folder}' is not a directory")
+    if out.is_dir():
+        parser.error(f"argument --out: '{out}' is a directory, not a file")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    _check_out(parser, args.out)
     checks = run_checks(args.step_interop_report, args.report, args.onshape_table)
     report = format_report(checks)
     print(report)
