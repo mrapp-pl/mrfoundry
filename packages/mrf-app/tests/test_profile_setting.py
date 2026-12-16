@@ -5,6 +5,7 @@ Tested on a temporary ``QSettings`` INI file with the fictitious profiles of
 """
 
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -208,3 +209,54 @@ def test_clear_forgets_the_directory(tmp_path: Path) -> None:
     assert load_profile_dir(_settings(tmp_path)) is None
     check = check_profile_setting(settings, public_materials_dir=PUBLIC_MATERIALS)
     assert check.problem is ProfileProblem.NOT_SET
+
+
+def _settings_that_cannot_be_written(folder: Path) -> QSettings:
+    """Settings that hold :data:`PROFILE_B` in their file, which then cannot be written.
+
+    The file is written and read, then its folder is replaced by a regular file. This fails
+    for every user, root included, unlike a read-only folder.
+    """
+    if folder.is_file():
+        folder.unlink()
+    folder.mkdir()
+    save_profile_dir(_settings(folder), PROFILE_B)
+    settings = _settings(folder)
+    assert settings.allKeys()  # read the file before its folder goes away
+    shutil.rmtree(folder)
+    folder.write_bytes(b"")
+    return settings
+
+
+def test_a_settings_file_that_cannot_be_written_logs_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    folder = tmp_path / "config"
+    path = folder / "settings.ini"
+
+    # Fresh settings per change: their status keeps the first error, so reusing one object
+    # would let a later call log because of an earlier failure.
+    changes: list[Callable[[QSettings], object]] = [
+        lambda settings: save_profile_dir(settings, PROFILE_A),
+        clear_profile_dir,
+    ]
+    for change in changes:
+        settings = _settings_that_cannot_be_written(folder)
+        caplog.clear()
+        with caplog.at_level("WARNING", logger="mrfoundry.app.profile_setting"):
+            change(settings)  # returns normally, so the window keeps working
+        [record] = caplog.records
+        assert record.levelname == "WARNING"
+        assert path.as_posix() in record.getMessage()  # Qt names files with "/"
+        assert PROFILE_DIR_SETTINGS_KEY in record.getMessage()
+        assert not path.exists()
+
+
+def test_a_settings_file_that_can_be_written_logs_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    settings = _settings(tmp_path)
+    with caplog.at_level("WARNING", logger="mrfoundry.app.profile_setting"):
+        save_profile_dir(settings, PROFILE_A)
+        clear_profile_dir(settings)
+    assert caplog.records == []
