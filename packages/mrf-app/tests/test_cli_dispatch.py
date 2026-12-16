@@ -11,7 +11,14 @@ from types import ModuleType
 
 import pytest
 
-from mrfoundry.app import cli, cli_analysis, cli_hot_spots, cli_profile, cli_project_edit
+from mrfoundry.app import (
+    cli,
+    cli_analysis,
+    cli_hot_spots,
+    cli_profile,
+    cli_project_edit,
+    cli_step,
+)
 
 
 def _commands(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
@@ -44,7 +51,7 @@ def test_every_command_sets_a_handler() -> None:
         ),
         (["hot-spots", "p.mrcast"], cli_hot_spots, "run_hot_spots"),
         (["report", "p.mrcast", "-o", "r.html"], cli, "_report_command"),
-        (["export-step", "p.mrcast", "-o", "o.step"], cli, "_export_step_command"),
+        (["export-step", "p.mrcast", "-o", "o.step"], cli_step, "_export_step_command"),
         (["profile", "show", "dir"], cli_profile, "run_profile"),
         (["profile", "check", "dir"], cli_profile, "run_profile"),
     ],

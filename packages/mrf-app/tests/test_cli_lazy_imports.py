@@ -33,9 +33,11 @@ _CHECK = textwrap.dedent(
 )
 
 
-def _loaded_heavy_modules(argv: list[str], extra: str = "") -> list[str]:
-    """Run ``cli.main(argv)`` in a fresh interpreter; return the heavy modules it loaded."""
-    code = _CHECK.format(argv=argv, extra=extra, heavy=HEAVY_MODULES)
+def _loaded_heavy_modules(
+    argv: list[str], extra: str = "", heavy: tuple[str, ...] = HEAVY_MODULES
+) -> list[str]:
+    """Run ``cli.main(argv)`` in a fresh interpreter; return those of ``heavy`` it loaded."""
+    code = _CHECK.format(argv=argv, extra=extra, heavy=heavy)
     result = subprocess.run(
         [sys.executable, "-c", code],
         capture_output=True,
@@ -64,6 +66,12 @@ def _loaded_heavy_modules(argv: list[str], extra: str = "") -> list[str]:
 )
 def test_help_and_version_load_no_model_libraries(argv: list[str]) -> None:
     assert _loaded_heavy_modules(argv) == []
+
+
+@pytest.mark.parametrize("argv", [["--help"], ["export-step", "--help"]], ids=" ".join)
+def test_help_does_not_load_ocp(argv: list[str]) -> None:
+    # ``cli_step`` imports ``step_export``, which loads OCP (about a second), in the command.
+    assert _loaded_heavy_modules(argv, heavy=("OCP",)) == []
 
 
 def test_a_profile_command_loads_no_model_libraries() -> None:
