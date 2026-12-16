@@ -216,6 +216,8 @@ def test_the_reader_reports_a_file_it_may_not_look_up(
     """A file in a directory without search permission fails its lookup with ``EACCES``.
 
     The tests may run as root, which ignores permissions, so the lookup failure is simulated.
+    The simulation assumes the reader looks the file up through ``Path.stat``; a reader that
+    called ``os.stat`` instead would make this test fail, not pass falsely.
     """
     path = write_bytes(tmp_path, ALLOY_FILE, ALLOY.encode("utf-8"))
     real_stat = Path.stat
