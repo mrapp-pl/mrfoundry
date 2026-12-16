@@ -15,7 +15,11 @@ from PySide6.QtWidgets import QDockWidget, QLabel, QVBoxLayout, QWidget
 
 from mrfoundry.app.field_panel import format_mm
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
-from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
+from mrfoundry.app.side_panel import (
+    fit_width_to_body,
+    make_text_selectable,
+    set_scrollable_body,
+)
 from mrfoundry.core.units import m2_to_cm2, m3_to_cm3
 from mrfoundry.geometry import VOLUME_UNRELIABLE_CODES, ImportWarning, ImportWarningCode
 from mrfoundry.workflow import ImportResult
@@ -45,16 +49,6 @@ def format_quantity(value: float, decimal_point: str = C_DECIMAL_POINT) -> str:
     return localize_number(text, decimal_point)
 
 
-_SELECTABLE_TEXT = (
-    Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard
-)
-"""Text a user can select and copy with the mouse and the keyboard.
-
-Qt gives such a label only click focus, so ``_make_selectable`` also gives it Tab focus:
-a keyboard user can then reach the label, select its text and copy it.
-"""
-
-
 def _plain_tool_tip(text: str) -> str:
     """Return ``text`` as a tool tip that Qt shows literally, line by line.
 
@@ -65,12 +59,6 @@ def _plain_tool_tip(text: str) -> str:
     if not text:
         return ""
     return QtGui.Qt.convertFromPlainText(text, Qt.WhiteSpaceMode.WhiteSpaceNormal)
-
-
-def _make_selectable(label: QLabel) -> None:
-    """Let the mouse and the keyboard select the text of ``label`` (Tab reaches it)."""
-    label.setTextInteractionFlags(_SELECTABLE_TEXT)
-    label.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
 
 class ModelPanel(QDockWidget):
@@ -96,13 +84,13 @@ class ModelPanel(QDockWidget):
         # A file name may contain "<" or "&": never read it as rich text.
         self.info_label.setTextFormat(Qt.TextFormat.PlainText)
         self.info_label.setWordWrap(True)
-        _make_selectable(self.info_label)
+        make_text_selectable(self.info_label)
         layout.addWidget(self.info_label)
         self.warnings_label = QLabel(body)
         # An untranslated warning falls back to its own text, which may name the file.
         self.warnings_label.setTextFormat(Qt.TextFormat.PlainText)
         self.warnings_label.setWordWrap(True)
-        _make_selectable(self.warnings_label)
+        make_text_selectable(self.warnings_label)
         layout.addWidget(self.warnings_label)
         layout.addStretch(1)
         self.scroll_area = set_scrollable_body(self, body)
