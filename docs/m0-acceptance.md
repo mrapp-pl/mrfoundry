@@ -16,9 +16,11 @@ uv run python tools/m0_acceptance_report.py --threads 4 --out m0-acceptance.md
 uv run python tools/m0_acceptance_report.py --solids cube l_junction
 ```
 
-OCCT prints its own log lines while it writes the STEP files; `--out` writes the report
-alone to a file. The tool exits with status 1 when a criterion fails, and with status 0
-otherwise, including when a known gap is listed as a pending decision.
+The report is the only output on stdout. The progress lines (`importing ...`,
+`analyzing ...`) and the list of failed criteria go to stderr, so redirecting stdout keeps
+the report alone; `--out` also writes it to a file. The tool exits with status 1 when a
+criterion fails, and with status 0 otherwise, including when a known gap is listed as a
+pending decision.
 
 The test suite (marker `acceptance`, file `tools/tests/test_m0_acceptance.py`):
 
