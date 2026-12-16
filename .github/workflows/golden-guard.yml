@@ -5,6 +5,9 @@ name: golden-guard
 
 on:
   pull_request:
+  # Required check, so it must also report in the merge queue. A queued group can hold several
+  # PRs, and each one already passed this check on its own, so the queue run only reports success.
+  merge_group:
 
 permissions:
   contents: read
@@ -23,12 +26,18 @@ jobs:
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Merge queue run (each PR was checked on its own)
+        if: github.event_name == 'merge_group'
+        run: echo "Each PR in this merge group passed golden-only on its pull_request run."
+
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
 
       - name: Golden files only in their own PR
+        if: github.event_name == 'pull_request'
         run: |
           set -euo pipefail
           # Run the checker as it is on the base commit, not the PR's copy: a PR that changes
