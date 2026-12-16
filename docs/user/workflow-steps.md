@@ -101,7 +101,7 @@ right when the code around them moves.
 8. **Yield:** no code in `packages/` computes the yield.
 9. **STEP:** menu `app/main_window.py::MainWindow.retranslate_ui`; export
    `app/main_window_step.py::export_step`; validity check and read-back check
-   `app/step_export.py::export_loaded_solid`; `mrf export-step` `app/cli.py::_export_step`.
+   `app/step_export.py::export_loaded_solid`; `mrf export-step` `app/cli_step.py::_export_step`.
 10. **Report:** menu `app/main_window.py::MainWindow.retranslate_ui`; export
     `app/main_window_report.py::export_report`; draft PDF `app/report_pdf.py::html_to_pdf_bytes`;
     `mrf report` `app/cli.py::_report`; report sections
