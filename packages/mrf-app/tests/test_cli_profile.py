@@ -13,9 +13,8 @@ from pathlib import Path
 import pytest
 
 from mrfoundry.app import cli_profile
+from mrfoundry.app.cli_args import EXIT_ERROR, EXIT_OK
 from mrfoundry.app.cli_profile import (
-    EXIT_ERROR,
-    EXIT_OK,
     NOT_BUNDLED_MESSAGE,
     public_layer,
     register,
