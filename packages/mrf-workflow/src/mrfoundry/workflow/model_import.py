@@ -15,6 +15,7 @@ import math
 import os
 import re
 import tempfile
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -60,6 +61,10 @@ _SURROGATES = re.compile(r"[\ud800-\udfff]")
 # every character that ``str.splitlines`` breaks at is among them. A project name derived
 # from a file name gets one space for each run, so it stays on one line.
 _NAME_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
+# Unicode general category of the format characters: invisible, and some of them (U+202E
+# RIGHT-TO-LEFT OVERRIDE, U+2066..U+2069 isolates) reorder the text around them on screen.
+# A project name derived from a file name drops them.
+_FORMAT_CATEGORY = "Cf"
 # Project name when the model's file name gives no usable one.
 _DEFAULT_PROJECT_NAME = "casting"
 # Distributions whose versions are recorded in the provenance of an import.
@@ -196,9 +201,10 @@ def create_project_from_import(
         project_path: The ``.mrcast`` file to write.
         name: Project name, used as given. When ``None``, the model's file name without
             suffix, with each character of the file name that is not valid UTF-8 replaced
-            by U+FFFD, each run of control characters (line breaks, tabs, ...) replaced by
-            one space, and leading and trailing white space stripped; ``"casting"`` when
-            nothing is left.
+            by U+FFFD, each Unicode format character (category ``Cf``: zero-width space,
+            byte order mark, bidirectional overrides, ...) dropped, each run of control
+            characters (line breaks, tabs, ...) replaced by one space, and leading and
+            trailing white space stripped; ``"casting"`` when nothing is left.
         now: Creation time of the project; the current UTC time when ``None``.
         overwrite: Replace an existing file at ``project_path``.
 
@@ -361,8 +367,11 @@ def _valid_utf8(text: str) -> str:
 
 
 def _name_from_stem(stem: str) -> str:
-    """Return a non-blank, single-line project name made from a file name's ``stem``."""
-    name = _NAME_CONTROL_CHARS.sub(" ", _valid_utf8(stem)).strip()
+    """Return a non-blank, single-line project name without format characters from ``stem``."""
+    visible = "".join(
+        char for char in _valid_utf8(stem) if unicodedata.category(char) != _FORMAT_CATEGORY
+    )
+    name = _NAME_CONTROL_CHARS.sub(" ", visible).strip()
     return name or _DEFAULT_PROJECT_NAME
 
 
