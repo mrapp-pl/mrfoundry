@@ -659,13 +659,17 @@ class _StepReader:
         A limit longer than :data:`_MAX_SINGLE_WAIT_S` is waited for in several waits, so any
         finite limit works (#1199). An empty list means the limit has passed.
         """
-        # The process sentinel too: on Windows the pipe does not report a dead reader, so a
-        # crash would otherwise wait out the whole time limit.
-        watched: list[Connection | int] = [self._connection, self._process.sentinel]
         deadline = time.monotonic() + timeout_s
         remaining_s = timeout_s
         while True:
-            ready: list[object] = list(wait(watched, min(remaining_s, _MAX_SINGLE_WAIT_S)))
+            # The process sentinel too: on Windows the pipe does not report a dead reader, so
+            # a crash would otherwise wait out the whole time limit.
+            ready: list[object] = list(
+                wait(
+                    [self._connection, self._process.sentinel],
+                    min(remaining_s, _MAX_SINGLE_WAIT_S),
+                )
+            )
             if ready:
                 return ready
             remaining_s = deadline - time.monotonic()
