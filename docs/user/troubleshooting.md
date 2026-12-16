@@ -63,13 +63,14 @@ prints the traceback on the terminal ([cli.md](../cli.md#exit-codes-and-errors))
 The dialog "Cannot open model" says "The file <name> could not be opened as a casting model:" and
 then a short general sentence (`mrf-app/src/mrfoundry/app/error_texts.py`, `describe_error`). It
 does not show the English reason from the table below. That reason is under **Show Details...** in
-the dialog (as `<exception type>: <reason>`, `technical_detail`) and in the log file. For most
-reasons in the table, including the messages about truncated STL files, the exception type is
-`ModelImportError` and the sentence is "The casting model could not be imported. See the details."
-Two reasons differ: `no reader for '.xyz' files; ...` is an `UnsupportedFormatError` and the
-dialog says "This file format is not supported."; `casting model file not found: <path>` is a
-`FileNotFoundError` and the dialog says "The file was not found." The command line prints the
-reason itself after `error:`. The reason is one of:
+the dialog (as `<exception type>: <reason>`; `error_texts.py`, `technical_detail`) and in the log
+file. For most reasons in the table, including the messages about truncated STL files, the exception
+type is `ModelImportError` and the sentence is "The casting model could not be imported. See the
+details." Two reasons differ: `no reader for '.xyz' files; ...` is an `UnsupportedFormatError` and
+the dialog says "This file format is not supported."; `casting model file not found: <path>` is a
+`FileNotFoundError` and the dialog says "The file was not found." The folder reason is printed only
+by `mrf import`; the app refuses a dropped folder. The command line prints the reason itself after
+`error:`. The reason is one of:
 
 | Reason (from the code) | Cause and what to do | Code |
 | --- | --- | --- |
@@ -85,7 +86,7 @@ reason itself after `error:`. The reason is one of:
 | `the STEP reader stopped unexpectedly (exit code N); OCCT cannot read the file: <path>` | OCCT crashed while reading the file, which is usually damaged. The program itself keeps running. Export the file again from CAD. | `mrf-cad/src/mrfoundry/cad/step_io.py` (`StepReadCrashError`) |
 | `cannot tessellate <path>: ...` or `the STEP shape has an empty bounding box` | The STEP geometry cannot be turned into a surface. Check the model in CAD. When the message adds `the model's bounding-box diagonal is ... m when read in '...', outside the plausible range ...`, the model is far too small or too large: check the length unit of the file (for example a part drawn in meters in a file that declares millimeters), or the file holds no faces at all (only points or curves). | `mrf-cad/src/mrfoundry/cad/step_reader.py` |
 | `the STEP geometry of <path> is degenerate (collapsed below the OCCT tolerance or unbounded), so it has no measurable size; ...` | The geometry is so small that OCCT cannot measure it (for example coordinates written with a wrong exponent, or a length unit with a zero factor), or it is unbounded. Check the length unit of the file and the model in CAD. | `mrf-cad/src/mrfoundry/cad/step_reader.py` (`_bounding_box_diagonal_m`) |
-| `casting model file not found: <path>` | The file was moved or deleted. | `model_readers.py`, `mrf-app/src/mrfoundry/app/cli.py` |
+| `casting model file not found: <path>` | The file was moved or deleted. | `model_readers.py`, `mrf-workflow/src/mrfoundry/workflow/model_import.py`, `mrf-app/src/mrfoundry/app/cli.py` |
 | `casting model path is a folder, not a file: <path>` | `mrf import` was given a folder. Give the path of the model file inside it, not the folder. | `mrf-app/src/mrfoundry/app/cli.py` (`_import`) |
 
 ### The model is 1000 times too large or too small
@@ -269,7 +270,7 @@ method. The stored result is not changed until you do.
 dialog is a short translated sentence (`mrf-app/src/mrfoundry/app/error_texts.py`,
 `describe_error`). The English message of the code is under **Show Details...** in the dialog and
 in the log file. `mrf analyze` and `mrf run` print the same message after `error:`, except for the
-two cell-limit messages: they keep the text before the first `;` and replace the hint about
+cell-limit messages: they keep the text before the first `;` and replace the hint about
 `max_cells` with `; use a coarser --spacing-mm` when `--spacing-mm` was given, or with
 `; try giving the voxel spacing with --spacing-mm` when it was not
 (`mrf-app/src/mrfoundry/app/cli_analysis.py`, `_cell_limit_text`). For example:
