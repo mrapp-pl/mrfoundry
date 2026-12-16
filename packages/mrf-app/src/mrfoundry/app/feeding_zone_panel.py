@@ -36,7 +36,6 @@ from PySide6.QtWidgets import (
     QDockWidget,
     QHBoxLayout,
     QHeaderView,
-    QLabel,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -60,8 +59,8 @@ from mrfoundry.app.hot_spot_markers import zone_color_rgb
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.shortcuts import without_mnemonic
 from mrfoundry.app.side_panel import (
+    SelectableLabel,
     fit_width_to_body,
-    make_text_selectable,
     set_scrollable_body,
 )
 from mrfoundry.core.validity import RuleWarning
@@ -203,10 +202,9 @@ class FeedingZonePanel(QDockWidget):
         self.retranslate_ui()
 
     @staticmethod
-    def _label(parent: QWidget) -> QLabel:
-        label = QLabel(parent)
+    def _label(parent: QWidget) -> SelectableLabel:
+        label = SelectableLabel(parent)
         label.setWordWrap(True)
-        make_text_selectable(label)
         return label
 
     @staticmethod

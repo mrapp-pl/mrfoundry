@@ -31,7 +31,9 @@ def test_label_text_is_selectable_by_mouse_and_keyboard(model_panel: ModelPanel,
     flags = label.textInteractionFlags()
     assert flags & Qt.TextInteractionFlag.TextSelectableByMouse
     assert flags & Qt.TextInteractionFlag.TextSelectableByKeyboard
-    # Qt gives a keyboard-selectable label only click focus; Tab must reach it too.
+    # Qt gives a keyboard-selectable label only click focus; Tab must reach it too, while it
+    # shows text (an empty label is no Tab stop, #1257).
+    label.setText("Text")
     assert label.focusPolicy() & Qt.FocusPolicy.TabFocus
 
 
