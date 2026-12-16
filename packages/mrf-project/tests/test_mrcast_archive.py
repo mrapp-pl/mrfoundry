@@ -7,6 +7,7 @@ import re
 import stat
 import sys
 import zipfile
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -248,6 +249,97 @@ def test_saved_file_mode_follows_the_umask(
     mask = os.umask(0)
     os.umask(mask)
     assert stat.S_IMODE(path.stat().st_mode) == 0o666 & ~mask
+
+
+@pytest.fixture
+def umask_value(request: pytest.FixtureRequest) -> Iterator[int]:
+    """Set the process umask to ``request.param`` for one test and restore it after."""
+    previous = os.umask(request.param)
+    try:
+        yield request.param
+    finally:
+        os.umask(previous)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes only")
+@pytest.mark.parametrize("umask_value", [0o022, 0o077, 0o002], indirect=True, ids=oct)
+@pytest.mark.parametrize("mode", [0o600, 0o660, 0o640, 0o755], ids=oct)
+def test_save_over_an_existing_file_keeps_its_mode(
+    tmp_path: Path, project: Project, files: dict[str, bytes], umask_value: int, mode: int
+) -> None:
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o666 & ~umask_value
+    path.chmod(mode)
+
+    save_project(project.model_copy(update={"name": "Bracket T0 rev B"}), path, files)
+
+    assert stat.S_IMODE(path.stat().st_mode) == mode
+    assert load_project(path).project.name == "Bracket T0 rev B"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes only")
+@pytest.mark.parametrize("umask_value", [0o022, 0o077], indirect=True, ids=oct)
+def test_save_of_a_new_file_still_follows_the_umask(
+    tmp_path: Path, project: Project, files: dict[str, bytes], umask_value: int
+) -> None:
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files)
+
+    assert stat.S_IMODE(path.stat().st_mode) == 0o666 & ~umask_value
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes only")
+@pytest.mark.parametrize("umask_value", [0o022], indirect=True, ids=oct)
+def test_save_over_a_read_only_file_succeeds_and_keeps_it_read_only(
+    tmp_path: Path, project: Project, files: dict[str, bytes], umask_value: int
+) -> None:
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files)
+    path.chmod(0o444)
+
+    save_project(project.model_copy(update={"name": "Bracket T0 rev B"}), path, files)
+
+    assert stat.S_IMODE(path.stat().st_mode) == 0o444
+    assert load_project(path).project.name == "Bracket T0 rev B"
+    assert [p.name for p in tmp_path.iterdir()] == ["bracket.mrcast"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes only")
+@pytest.mark.parametrize("umask_value", [0o022], indirect=True, ids=oct)
+def test_save_does_not_copy_set_id_or_sticky_bits(
+    tmp_path: Path, project: Project, files: dict[str, bytes], umask_value: int
+) -> None:
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files)
+    path.chmod(0o640 | stat.S_ISUID | stat.S_ISVTX)
+    if stat.S_IMODE(path.stat().st_mode) != 0o640 | stat.S_ISUID | stat.S_ISVTX:
+        pytest.skip("the file system does not keep set-user-ID and sticky bits")
+
+    save_project(project, path, files)
+
+    assert stat.S_IMODE(path.stat().st_mode) == 0o640
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes and symbolic links")
+@pytest.mark.parametrize("umask_value", [0o022, 0o077], indirect=True, ids=oct)
+@pytest.mark.parametrize("mode", [0o600, 0o660], ids=oct)
+def test_save_through_a_symbolic_link_keeps_the_mode_of_its_target(
+    tmp_path: Path, project: Project, files: dict[str, bytes], umask_value: int, mode: int
+) -> None:
+    real_dir = tmp_path / "real"
+    real_dir.mkdir()
+    target = real_dir / "bracket.mrcast"
+    save_project(project, target, files)
+    target.chmod(mode)
+    link = tmp_path / "link.mrcast"
+    link.symlink_to(target)
+
+    save_project(project.model_copy(update={"name": "Bracket T0 rev B"}), link, files)
+
+    assert link.is_symlink()
+    assert stat.S_IMODE(target.stat().st_mode) == mode
+    assert load_project(target).project.name == "Bracket T0 rev B"
 
 
 def test_save_never_touches_the_process_umask(

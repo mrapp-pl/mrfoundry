@@ -21,6 +21,7 @@ import math
 import os
 import stat
 import struct
+import sys
 import zipfile
 import zlib
 from collections.abc import Mapping
@@ -74,6 +75,9 @@ those bits as a mode when the creator system is Unix.
 _MAX_NAME_BYTES = 255
 _TEMP_RANDOM_BYTES = 16  # ``create_temp_file`` puts 16 hex digits between prefix and suffix
 _TEMP_SUFFIX = ".tmp"
+_PERMISSION_BITS = 0o777
+"""Mode bits copied from an existing project file: read, write and execute for all three
+classes. Set-user-ID, set-group-ID and sticky bits are not copied."""
 
 
 def _temp_prefix(target_name: str) -> str:
@@ -129,6 +133,14 @@ def save_project(
     points to, if ``path`` is a symbolic link) and then moved into place, so an
     existing project is never left half-written. The output is byte-for-byte
     reproducible for the same input.
+
+    File mode on POSIX: a new file gets ``0o666`` masked by the umask. Saving over an
+    existing regular file keeps that file's permission bits (``0o777`` of its mode; for a
+    symbolic link, those of the file it points to), so a private (``0o600``) or
+    group-shared (``0o660``) project stays so. A read-only project (``0o444``) is replaced
+    like any other file and stays read-only: the save succeeds, because replacing a file
+    needs write access to its folder, not to the file. The owner and group of the saved
+    file are those of the process, as for any new file. On Windows no mode is copied.
 
     Raises:
         ValueError: The project schema version is not the current one, a file
@@ -190,11 +202,15 @@ def save_project(
     _reject_directory(Path(path))
     target = _resolve_save_target(path)
     _check_save_folder(target.parent, path)
+    mode = _existing_permission_bits(target)
     fd, tmp_name = create_temp_file(
         target.parent, prefix=_temp_prefix(target.name), suffix=_TEMP_SUFFIX
     )
     try:
         with os.fdopen(fd, "wb") as handle:
+            if mode is not None:
+                # Set on the open descriptor, so a read-only mode does not stop the write.
+                os.fchmod(handle.fileno(), mode)
             with zipfile.ZipFile(handle, "w") as archive:
                 for name, content in entries.items():
                     info = zipfile.ZipInfo(name, date_time=_FIXED_ZIP_DATE_TIME)
@@ -283,6 +299,24 @@ def _resolve_save_target(path: str | os.PathLike[str]) -> Path:
         # ``realpath`` stops at a link loop and returns a path that is still a link.
         raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), os.fspath(path))
     return target
+
+
+def _existing_permission_bits(target: Path) -> int | None:
+    """Return the permission bits a save over ``target`` must keep, or ``None``.
+
+    ``None`` means the saved file keeps the mode it was created with (``0o666`` masked by
+    the umask): ``target`` does not exist or is not a regular file, or the platform is
+    Windows, where ``os.chmod`` only sets the read-only flag.
+    """
+    if sys.platform == "win32":
+        return None
+    try:
+        status = os.stat(target)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(status.st_mode):
+        return None
+    return stat.S_IMODE(status.st_mode) & _PERMISSION_BITS
 
 
 def _check_save_folder(folder: Path, path: str | os.PathLike[str]) -> None:
