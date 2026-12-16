@@ -786,6 +786,9 @@ def test_invalid_thermocouple_counts_are_rejected(count: object) -> None:
         (1, (10**400,), r"thermocouple_radial_positions_m\[0\] must be finite"),
         (1, "0", "must be a sequence of numbers"),
         (1, b"0", "must be a sequence of numbers"),
+        # The bytes of a buffer are ints, but they are not positions.
+        (1, bytearray(b"0"), "must be a sequence of numbers"),
+        (1, memoryview(b"0"), "must be a sequence of numbers"),
         (1, 0.01, "must be a sequence of numbers"),
         # The order of the positions matters, so unordered and one-shot containers are refused.
         (2, {0.01, 0.0}, "must be a sequence of numbers"),
