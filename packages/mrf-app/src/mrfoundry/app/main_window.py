@@ -78,6 +78,7 @@ from mrfoundry.app import (
     main_window_save_as,
     main_window_step,
     main_window_zones,
+    side_panel,
 )
 from mrfoundry.app.alloy_choice import AlloyChoice
 from mrfoundry.app.analysis_resolution import (
@@ -674,6 +675,8 @@ class MainWindow(QMainWindow):
             self.tr("Choose the alloy of the open project from the alloys of the foundry profile")
         )
         self.view_menu.setTitle(self.tr("&View"))
+        for dock in self.panel_view_actions:
+            side_panel.retranslate_title_bar_buttons(dock)
         self.language_menu.setTitle(self.tr("&Language"))
         self.help_menu.setTitle(self.tr("&Help"))
         self.user_guide_action.setText(self.tr("&User guide"))
