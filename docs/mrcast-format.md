@@ -232,9 +232,9 @@ Both keys are written whenever the tool versions are recorded: when a project is
 | `name` | str, non-empty | required | Step name, e.g. `import`. |
 | `timestamp` | datetime with timezone | required | When the step ran. |
 | `parameters` | object (str to str, int, float, bool or null) | `{}` | Scalar parameters the step was called with. |
-| `outputs` | list of str | `[]` | Archive paths the step produced. |
+| `outputs` | list of str | `[]` | Archive paths the step produced. Each must be a valid archive entry name (section 2). |
 
-The code does not validate that `outputs` are existing archive paths.
+Every entry of `outputs` is checked with `validate_member_name`, so the archive entry name rules of section 2 apply to it (`models.py`: `_ArchivePath`). A name that breaks one of them makes the model invalid: `ProvenanceStep(..., outputs=["../evil"])` raises `ValidationError`, and loading a file whose step has such an output, for example `input/nul.stl`, is refused as damaged with `CorruptedProjectError`, not `UnsafeArchiveError`, because the name is part of the `provenance.json` document and not an entry name (section 6). Beyond that name check, `outputs` is not compared with the archive: an entry need not exist in the archive or lie under a data directory, may end in `/`, and the rules that compare names with each other (`validate_member_names_distinct_case`, `validate_member_names_file_or_folder`) are not applied to it.
 
 ## 5. Schema versions and migrations
 
@@ -261,27 +261,32 @@ The agreement is recorded in [this comment on PR #80](https://github.com/mrapp-p
 
 ## 6. Reading: how problems are reported
 
-All errors derive from `ProjectFileError` (`errors.py`). `load_project` (`archive.py`) reports:
+The project file errors of `errors.py` all derive from `ProjectFileError`; `NewerSchemaVersionError` is a subclass of `UnsupportedSchemaVersionError`. `load_project` (`archive.py`) reports:
 
 | Situation | Exception |
 |---|---|
+| `max_uncompressed_bytes` is zero or negative, checked before the file is opened | `ValueError` |
 | `path` does not exist | `FileNotFoundError` |
-| Not a ZIP archive, or an entry cannot be read (CRC or decompression error) | `CorruptedProjectError` |
-| Encrypted entry; duplicate entry name; entry outside `project.json`, `provenance.json`, `input/`, `cad/`, `results/`, checked only when the schema version is one this release understands (a newer version is reported first, see the row below) | `CorruptedProjectError` |
-| `project.json` or `provenance.json` missing, not UTF-8, not valid JSON (including the `NaN`, `Infinity` and `-Infinity` literals, numbers too large for a float and integers with more digits than `sys.get_int_max_str_digits()`, even in a file of a newer schema version), or not a JSON object | `CorruptedProjectError` |
+| `path` is a directory, checked before the file is opened; the error's `filename` is `path` | `IsADirectoryError` |
+| Not a ZIP archive, or an entry name that is not valid UTF-8 although its UTF-8 flag is set (the stdlib cannot decode it) | `CorruptedProjectError` |
+| The end-of-central-directory record declares a different number of entries than could be read from the central directory (a damaged length field makes the stdlib drop the later entries) | `CorruptedProjectError` |
+| An entry cannot be read (CRC or decompression error), its content length differs from the size in its header, or a directory entry (name ending in `/`) holds data. For `project.json` this is checked before the schema version; for any other entry only when the schema version is not newer (a newer version is reported first) | `CorruptedProjectError` |
+| Encrypted entry or duplicate entry name, checked before the schema version | `CorruptedProjectError` |
+| Entry outside `project.json`, `provenance.json`, `input/`, `cad/`, `results/`, checked only when the schema version is not newer (a newer version is reported first, see the row below) and before an older version is migrated | `CorruptedProjectError` |
+| `project.json` or `provenance.json` missing, not UTF-8, not valid JSON (including the `NaN`, `Infinity` and `-Infinity` literals, numbers too large for a float and integers with more digits than `sys.get_int_max_str_digits()`), or not a JSON object. For `project.json` this holds even in a file of a newer schema version. `provenance.json` is checked only when the schema version is not newer: with a newer `schema_version` in `project.json`, a missing or invalid `provenance.json` gives `NewerSchemaVersionError` | `CorruptedProjectError` |
 | `schema_version` missing, not an integer (booleans included) or negative | `CorruptedProjectError` |
-| **Newer** `schema_version` than `CURRENT_SCHEMA_VERSION`; the message asks to update mrFOUNDRY | `UnsupportedSchemaVersionError` |
+| **Newer** `schema_version` than `CURRENT_SCHEMA_VERSION`; the message asks to update mrFOUNDRY. Checked after the entry names, duplicate and encrypted entries, the entry count and the declared size limit, but before unknown entries, the content of any other entry and `provenance.json` | `NewerSchemaVersionError` (a subclass of `UnsupportedSchemaVersionError`) |
 | **Older** version: migrated in memory (section 5); a version with no registered migration step cannot be opened | `UnsupportedSchemaVersionError` (only when a step is missing) |
 | JSON does not match the models (wrong type, unknown field, failed validation, e.g. a parting plane without orientation) | `CorruptedProjectError` with the pydantic message |
 | `casting_model.path`, or a `results_file` of a stored analysis, is not in the archive | `CorruptedProjectError` |
-| Entry name that could escape the project or is unsafe to extract: any name rule of section 2 (empty name, not UTF-8, over 65 535 bytes, a path component over 255 bytes, backslash, absolute, NUL, colon, control character, character Windows forbids, component ending in a dot or a space, empty, `.` or `..` component, Windows reserved device name) | `UnsafeArchiveError` |
+| Entry name that could escape the project or is unsafe to extract: any name rule of section 2 (empty name, over 65 535 bytes, a path component over 255 bytes, backslash, absolute, NUL, colon, control character, character Windows forbids, component ending in a dot or a space, empty, `.` or `..` component, Windows reserved device name) | `UnsafeArchiveError` |
 | Two entry names that differ only in letter case (equal after `str.casefold`), in Unicode normalization (equal after NFC normalization) or in trailing dots or spaces of a component, checked before the size limit and before any entry is read | `UnsafeArchiveError` |
 | A file entry name that is also a folder of another entry name (`input/a.stl` and `input/a.stl/b.stl`), compared the same way, checked before the size limit and before any entry is read | `UnsafeArchiveError` |
 | Total uncompressed size over `max_uncompressed_bytes` (default `DEFAULT_MAX_UNCOMPRESSED_BYTES`, 2 GiB, a software safety limit against ZIP bombs), checked on declared sizes and again while reading | `ArchiveTooLargeError` |
 
 The archive is read fully into memory and never extracted to disk by this module. The result is a `LoadedProject` with `project`, `provenance` and `files` (a mapping from archive path to bytes, for entries under `input/`, `cad/` and `results/`).
 
-`save_project` raises `ValueError` for a non-current `schema_version`, a file path outside the data directories, or a missing casting model or results file; `UnsafeArchiveError` for unsafe names (section 2) and for two file paths in `files` that differ only in letter case, in Unicode normalization or in trailing dots or spaces, and for a file path that is also a folder of another file path (section 2), all checked before the temporary file is created; `ArchiveTooLargeError` for content over the limit.
+`save_project` raises `ValueError` for a zero or negative `max_uncompressed_bytes`, a non-current `schema_version`, a file path outside the data directories, or a missing casting model or results file; `UnsafeArchiveError` for unsafe names (section 2) and for two file paths in `files` that differ only in letter case, in Unicode normalization or in trailing dots or spaces, and for a file path that is also a folder of another file path (section 2), all checked before the temporary file is created; `ArchiveTooLargeError` for content over the limit. For the target `path` it raises, before the temporary file is created and with `path` as the error's `filename`: `IsADirectoryError` when `path` is a directory or a symbolic link to one; `FileNotFoundError` when the folder of `path` (or of its link target) does not exist; `NotADirectoryError` when that folder, or a part of its path, is not a directory; and `OSError` (`errno.ELOOP`) when `path` or that folder is a symbolic link that loops. A failed write or move of the temporary file also raises `OSError`; the temporary file is removed.
 
 ## 7. Unclear or unspecified in the code
 

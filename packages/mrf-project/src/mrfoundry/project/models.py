@@ -502,8 +502,9 @@ class ProvenanceStep(_FiniteFrozenModel):
         default_factory=list,
         description=(
             "Archive paths the step produced. Each must pass the archive entry name "
-            "check: not empty, relative, with no empty, '.' or '..' component, and no "
-            "backslash, colon, control character or Windows reserved device name."
+            "check (validate_member_name), whose complete rules are listed in "
+            "docs/mrcast-format.md, section 2, under 'Archive entry names'. The path "
+            "need not exist in the archive."
         ),
     )
 
