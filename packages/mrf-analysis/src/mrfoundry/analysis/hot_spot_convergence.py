@@ -150,6 +150,7 @@ from mrfoundry.analysis.hot_spots import (
 )
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import DEFAULT_ALIGNMENT, Alignment
+from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 
 if TYPE_CHECKING:
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
@@ -709,6 +710,19 @@ def compare_hot_spots(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> HotSpot
     )
 
 
+def _without_repeated_wall_warning(
+    hot_spot_warnings: tuple[RuleWarning, ...], grid_warnings: tuple[RuleWarning, ...]
+) -> tuple[RuleWarning, ...]:
+    """The warnings of a hot spot analysis without the thinnest-wall warning that the
+    analysis of the same grid in the study already carries with the same count."""
+    counts = {w.value for w in grid_warnings if w.quantity == VOXELS_ACROSS_WALL_QUANTITY}
+    return tuple(
+        w
+        for w in hot_spot_warnings
+        if not (w.quantity == VOXELS_ACROSS_WALL_QUANTITY and w.value in counts)
+    )
+
+
 @dataclass(frozen=True, eq=False)
 class HotSpotConvergence:
     """Result of :func:`hot_spot_convergence`.
@@ -737,11 +751,20 @@ class HotSpotConvergence:
     @property
     def warnings(self) -> tuple[RuleWarning, ...]:
         """All warnings (rule 11): the study's, the hot spots' (coarse first), then the
-        comparison's."""
+        comparison's.
+
+        The grid generation and the hot spot analysis of one grid both check the thinnest
+        wall on the same field (:mod:`.hot_spots`, "Warnings"), so on a grid that does not
+        resolve it both carry the warning
+        :data:`~mrfoundry.mesh.resolution.VOXELS_ACROSS_WALL_QUANTITY` with the same count.
+        That warning is listed once per grid, the study's; a hot spot analysis's wall warning
+        with another count stays. :attr:`study`, :attr:`coarse` and :attr:`fine` keep their
+        own warnings unchanged.
+        """
         return (
             self.study.warnings
-            + self.coarse.warnings
-            + self.fine.warnings
+            + _without_repeated_wall_warning(self.coarse.warnings, self.study.coarse.warnings)
+            + _without_repeated_wall_warning(self.fine.warnings, self.study.fine.warnings)
             + self.comparison.warnings
         )
 

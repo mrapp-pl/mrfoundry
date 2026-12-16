@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 
@@ -27,10 +28,11 @@ from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     find_hot_spots,
 )
-from mrfoundry.core.validity import WarningCode
+from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import Alignment, VoxelGrid, generate_voxel_grid
+from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 
 H = 0.005
 """Coarse spacing h of the tests, in meters; the fine grid has h/2."""
@@ -523,6 +525,50 @@ def test_provenance_is_json() -> None:
         HOT_SPOT_COUNT_CHANGE_QUANTITY,
         HOT_SPOT_UNMATCHED_QUANTITY,
     ]
+
+
+# A 12 mm plate: 2 voxels across at h = 6 mm, 4 at h/2. The grid generation and the hot spot
+# analysis of the coarse grid both find the thin wall.
+THIN_PLATE_SPACING_M = 0.006
+THIN_PLATE = t0.plate(0.012, 0.12, 0.12).mesh
+
+
+def _wall_warnings(warnings: tuple[RuleWarning, ...]) -> list[RuleWarning]:
+    return [w for w in warnings if w.quantity == VOXELS_ACROSS_WALL_QUANTITY]
+
+
+def test_thinnest_wall_warning_is_listed_once_per_grid() -> None:
+    result = hot_spot_convergence(THIN_PLATE, THIN_PLATE_SPACING_M)
+
+    # Both parts of the coarse grid carry the warning; the fine grid resolves the wall.
+    (study_warning,) = _wall_warnings(result.study.coarse.warnings)
+    (hot_spot_warning,) = _wall_warnings(result.coarse.warnings)
+    assert study_warning.value == pytest.approx(2.0)
+    assert hot_spot_warning.value == study_warning.value
+    assert not _wall_warnings(result.study.fine.warnings)
+    assert not _wall_warnings(result.fine.warnings)
+    # The whole list names the wall once: the grid's warning, in its place.
+    assert _wall_warnings(result.warnings) == [study_warning]
+    assert result.warnings[: len(result.study.warnings)] == result.study.warnings
+    others = [w for w in result.coarse.warnings if w is not hot_spot_warning]
+    assert all(w in result.warnings for w in others)
+
+
+def test_thinnest_wall_warning_with_another_count_is_kept() -> None:
+    result = hot_spot_convergence(THIN_PLATE, THIN_PLATE_SPACING_M)
+    (hot_spot_warning,) = _wall_warnings(result.coarse.warnings)
+    assert hot_spot_warning.value is not None
+    other = hot_spot_warning.model_copy(update={"value": hot_spot_warning.value + 0.5})
+    coarse = dataclasses.replace(
+        result.coarse,
+        warnings=tuple(other if w is hot_spot_warning else w for w in result.coarse.warnings),
+    )
+    changed = dataclasses.replace(
+        result, comparison=dataclasses.replace(result.comparison, coarse=coarse)
+    )
+
+    (study_warning,) = _wall_warnings(result.study.coarse.warnings)
+    assert _wall_warnings(changed.warnings) == [study_warning, other]
 
 
 def test_invalid_input() -> None:
