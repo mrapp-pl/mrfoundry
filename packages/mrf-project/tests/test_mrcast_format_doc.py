@@ -161,7 +161,7 @@ def test_error_section_names_every_documented_exception(
     assert not missing, f"section 6 of {DOC.name} does not name {missing}"
 
 
-def test_doc_names_every_public_function_of_archive(doc_text: str) -> None:
+def test_error_section_names_every_public_function_of_archive(error_section: str) -> None:
     path = _module_file("mrfoundry.project.archive")
     assert path is not None
     tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -171,8 +171,8 @@ def test_doc_names_every_public_function_of_archive(doc_text: str) -> None:
         if isinstance(node, ast.FunctionDef) and not node.name.startswith("_")
     ]
     assert "load_project_bytes" in functions
-    missing = [name for name in functions if f"`{name}`" not in doc_text]
-    assert not missing, f"{DOC.name} does not name {missing}"
+    missing = [name for name in functions if f"`{name}`" not in error_section]
+    assert not missing, f"section 6 of {DOC.name} does not name {missing}"
 
 
 def test_error_section_names_the_size_attributes(error_section: str) -> None:
