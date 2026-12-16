@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import io
 import os
 import subprocess
@@ -11,6 +12,17 @@ from pathlib import Path
 import pytest
 
 from mrfoundry.app.cli_encoding import use_utf8_when_redirected
+
+# Variables that change the encoding or the error handler of the child's standard streams.
+_STREAM_ENV_VARS = ("PYTHONUTF8", "PYTHONIOENCODING", "PYTHONLEGACYWINDOWSSTDIO")
+
+
+def _child_env(**extra: str) -> dict[str, str]:
+    """Return the parent environment without the stream variables, plus what the test sets."""
+    env = {k: v for k, v in os.environ.items() if k not in _STREAM_ENV_VARS}
+    env.update(extra)
+    return env
+
 
 _SCRIPT = (
     "from mrfoundry.app.cli_encoding import use_utf8_when_redirected as f\n"
@@ -26,7 +38,7 @@ def test_redirected_stdout_is_utf8(tmp_path: Path) -> None:
             [sys.executable, "-c", _SCRIPT],
             stdout=handle,
             # A legacy code page as the ambient stream encoding, as on Windows.
-            env={**os.environ, "PYTHONIOENCODING": "cp1250"},
+            env=_child_env(PYTHONIOENCODING="cp1250"),
             check=True,
             timeout=60,
         )
@@ -52,31 +64,58 @@ _posix_only = pytest.mark.skipif(
 )
 
 
-def _run_redirected(tmp_path: Path, extra_env: dict[str, str]) -> bytes:
+def _run_redirected(tmp_path: Path, **extra_env: str) -> bytes:
     out_file = tmp_path / "out.txt"
-    env = {k: v for k, v in os.environ.items() if k != "PYTHONIOENCODING"}
     with out_file.open("wb") as handle:
         subprocess.run(
             [sys.executable, "-c", _SURROGATE_SCRIPT],
             stdout=handle,
-            env={**env, **extra_env},
+            env=_child_env(**extra_env),
             check=True,
             timeout=60,
         )
     return out_file.read_bytes()
 
 
+# Exit status of the probe below when the locale is missing; any other failure is not a skip.
+_NO_LOCALE_EXIT = 3
+_LOCALE_PROBE = (
+    "import locale, sys\n"
+    "try:\n"
+    "    locale.setlocale(locale.LC_ALL, 'C.UTF-8')\n"
+    "except locale.Error:\n"
+    f"    sys.exit({_NO_LOCALE_EXIT})\n"
+)
+
+
+@functools.cache
+def _c_utf8_locale_exists() -> bool:
+    """Whether a child process can switch to the ``C.UTF-8`` locale on this system."""
+    result = subprocess.run(
+        [sys.executable, "-c", _LOCALE_PROBE],
+        env=_child_env(),
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    # Any other failure of the child is a broken setup, not a missing locale: fail loudly.
+    assert result.returncode in (0, _NO_LOCALE_EXIT), result.stderr
+    return result.returncode == 0
+
+
 @_posix_only
 def test_redirected_stdout_keeps_surrogateescape(tmp_path: Path) -> None:
+    if not _c_utf8_locale_exists():
+        pytest.skip("the C.UTF-8 locale is not available on this system")
     # The C.UTF-8 locale gives the standard streams ``surrogateescape``.
-    out = _run_redirected(tmp_path, {"LC_ALL": "C.UTF-8", "PYTHONUTF8": "0"})
+    out = _run_redirected(tmp_path, LC_ALL="C.UTF-8", PYTHONUTF8="0")
     assert out.strip() == b"x\xff.mrcast"
 
 
 @_posix_only
 def test_redirected_stdout_with_strict_errors_escapes_a_surrogate(tmp_path: Path) -> None:
     # PYTHONIOENCODING without an error handler gives ``strict``, as a full UTF-8 locale does.
-    out = _run_redirected(tmp_path, {"PYTHONIOENCODING": "utf-8"})
+    out = _run_redirected(tmp_path, PYTHONIOENCODING="utf-8")
     assert out.strip() == b"x\\udcff.mrcast"
 
 
@@ -91,7 +130,7 @@ def test_console_with_strict_errors_escapes_a_surrogate() -> None:
         result = subprocess.run(
             [sys.executable, "-c", _SURROGATE_SCRIPT],
             stdout=follower,
-            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            env=_child_env(PYTHONIOENCODING="utf-8"),
             check=False,
             timeout=60,
         )
@@ -132,9 +171,12 @@ def test_redirected_stderr_keeps_backslashreplace(tmp_path: Path) -> None:
         "print('error: x\\udcff.mrcast', file=sys.stderr)\n"
     )
     err_file = tmp_path / "err.txt"
-    env = {k: v for k, v in os.environ.items() if k != "PYTHONIOENCODING"}
     with err_file.open("wb") as handle:
         subprocess.run(
-            [sys.executable, "-c", script], stderr=handle, env=env, check=True, timeout=60
+            [sys.executable, "-c", script],
+            stderr=handle,
+            env=_child_env(),
+            check=True,
+            timeout=60,
         )
     assert err_file.read_bytes().strip() == b"error: x\\udcff.mrcast"
