@@ -58,6 +58,22 @@ unexpected error in the app is written there with its traceback
 Attach this file when you report a problem. For the `mrf` command, `mrf --verbose <command>`
 prints the traceback on the terminal ([cli.md](../cli.md#exit-codes-and-errors)).
 
+### Help > About says that no log file is written
+
+- **You see:** in **Help > About**, instead of "Log file: <path>", the line
+  `No log file is written: cannot write to <folder>: <error>` (in Polish: `Plik dziennika nie
+  jest zapisywany: nie można zapisać w <folder>: <error>`). `<folder>` is the log folder above and
+  `<error>` is the reason the system gave. Started from a console, the app also prints
+  `warning: file logging is off, cannot write to <folder>: <error>` on stderr.
+- **Cause:** the app could not create or open `mrfoundry.log` in that folder when it started, for
+  example because the profile is read-only or the disk is full. The app still starts and works,
+  but writes no log file, so unexpected errors are not recorded in a file.
+- **What to do:** fix what `<error>` names (free disk space, or make the folder writable for
+  your user), then start the app again. Until then there is no log file to attach to a problem
+  report.
+- **Code:** `mrf-app/src/mrfoundry/app/main.py` (`setup_logging`, `file_logging_off`),
+  `main_window.py` (the About text).
+
 ## Opening a model
 
 The dialog "Cannot open model" says "The file <name> could not be opened as a casting model:" and
@@ -367,6 +383,13 @@ in the log file; `mrf report` prints it after `error:`.
   `mrf-app/src/mrfoundry/app/report_pdf.py`).
 - `report file already exists: <path> (use --force)`. Only in `mrf report`; the save dialog of
   the app asks before it replaces a file.
+- `the PDF report needs the Qt libraries, and one could not be loaded: <reason>`
+  (`PdfQtMissingError`). Only in `mrf report` with a PDF output (`-o x.pdf` or `--format pdf`):
+  the PDF is drawn with Qt, and a Qt library, or a system library it needs, could not be loaded.
+  `<reason>` is the message of the loader, for example the name of a missing library such as
+  `libEGL.so.1` on a minimal Linux system. The command prints this one line after `error:`,
+  exits with code 1 and writes no file. Install the library that `<reason>` names, or write the
+  HTML report instead (`-o x.html`), which does not need Qt.
 
 The report shows the project as saved in its file. If it lacks something you just did (the mold
 top, the parting plane), save first.
