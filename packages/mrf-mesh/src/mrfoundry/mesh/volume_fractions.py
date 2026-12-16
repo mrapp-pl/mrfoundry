@@ -4,7 +4,8 @@ The *volume fraction* of a voxel is the part of its volume that lies inside the 
 0 outside, 1 inside, and in between in the cut cells that the surface passes through. The
 volume of a region is the sum of its fractions times the cell volume. Unlike the binary mask
 of :mod:`mrfoundry.mesh.voxelization` (voxel-center sampling), the fractions do not depend
-on where the grid lies relative to the surface, up to rounding.
+on where the grid lies relative to the surface, up to rounding and the coordinate band
+below. Material outside the layout is ignored, as in the mask.
 
 **Method: column clipping.** Along a vertical line through a closed surface, the length of
 the material below a height ``f`` is the sum, over the crossings below ``f``, of ``f - z``
@@ -23,20 +24,37 @@ the four side planes of the column). The resulting convex piece adds to ``F`` at
 above it in closed form (its signed projected area and its first moment in z), and it is
 clipped again against ``z <= k`` at every face ``k`` it straddles.
 
-**Near-vertical facets.** The clipping works on the 3D corners of the pieces: every new
-corner is interpolated along an edge of the piece, and the integrals come from a fan of
-triangles over the corners. Nothing divides by the z component of a normal, so a facet whose
-normal is horizontal up to rounding (the side facets of a tessellated cylinder, tilted or
-read from STEP) adds a contribution of the size of its tiny projected area, as it should.
-The form that writes each triangle as ``z = c + gx * x + gy * y`` gets gradients of order
-1e16 on such facets, and ADR 0022 measured volume errors of up to 6.1e-4 from them; it needs
-a cut-off on the normal that this form does not.
+**Near-vertical facets** (issue #1070: volume off by up to 6.1e-4 unless they are
+handled). The clipping works on the 3D corners of the pieces: every new corner is
+interpolated along an edge of the piece, and the integrals come from a fan of triangles
+over the corners. Nothing divides by the z component of a normal, so a facet whose normal
+is horizontal up to rounding (the side facets of a tessellated cylinder, tilted or read
+from STEP) adds a contribution of the size of its tiny projected area, as it should. The
+form that writes each triangle as ``z = c + gx * x + gy * y`` divides by that component,
+so its gradients grow without bound on such facets; it needs a cut-off on the normal that
+this form does not.
 
-**Exact 0 and 1.** A cell that no piece of the surface reaches into is not cut; its value is
-the integer material count there, so it is exactly 0 or 1. Only cut cells carry the rounding
-of the integrals, of the order of 1e-15 per cell, and they are clipped to ``[0, 1]``. A
-piece that lies in a side plane of a column (a vertical face on a grid plane) or in a z face
-(a horizontal face on a grid plane) does not cut the cells on either side.
+**Exact 0 and 1: the coordinate band.** The fractions use the coordinate band of the
+layout and the mask (ADR 0015 decision 3): per axis,
+:func:`~mrfoundry.mesh.alignment.coordinate_band_voxels` of the largest absolute
+coordinate. A piece of the surface cuts a cell only where it reaches into it by more than
+the band, and a piece that lies within the band of a side plane of its column cuts none of
+its cells. A cell that no piece cuts gets the nearest integer of its value, the material
+count there, so it is exactly 0 or 1. So a face that lies on a grid plane up to rounding
+(the bounding-box faces on the default aligned layout, or a float32 copy of a model) gives
+whole cells on both sides. The value of such a cell differs from its integer by at most the
+material within the band of its faces, at most ``2 * (bx + by + bz)`` of the cell (band
+``b`` in voxels, at most ``MAX_COORDINATE_BAND_VOXELS`` = 0.01 each, so the nearest integer
+is the count). That is all the band changes: cut cells keep their exact values, and a
+surface farther than the band from every grid plane is not affected. The volume changes by
+that material: of the order of the rounding for faces that lie on grid planes up to
+rounding, of second order in the band where a vertex of a tessellated surface pokes into a
+cell by less than the band, and of first order only where a face or an edge runs along a
+grid plane within the band (a face that is genuinely, not by rounding, that close to it).
+The mask's tie rule (ADR 0007 amendment 1, item 4) has no counterpart here: the fractions
+are continuous in the geometry, so a face exactly on a grid plane gives the same fractions
+whichever side it is taken to lie on. Cut cells carry the rounding of the integrals, of the
+order of 1e-15 per cell, and are clipped to ``[0, 1]``.
 
 **Overlapping bodies: the material-count rule** (ADR 0007 amendment 1, item 3; see
 :mod:`mrfoundry.geometry.shells`). A point is material when its material count, the bodies
@@ -48,14 +66,15 @@ at most one overlapping body and no overlapping void has a nonzero fraction. Els
 fractions of the single shells are combined per cell: with all of them 0 or 1, or only one
 of them strictly between, the count, and so the fraction, is known exactly. A cell that two
 or more shells cut in this way (for example where the surfaces of two overlapping bodies
-cross) has a fraction that the single fractions do not determine; it gets its lower bound
-from them, and the cell and its upper bound are reported
-(:attr:`CutCellFractions.undetermined_cells`). The value to use there is not decided here.
+cross) has a fraction that the single fractions do not determine; the cell and its upper
+bound are reported (:attr:`CutCellFractions.undetermined_cells`), and its stored value is
+**provisionally the lower bound**. The value to use there is not decided: a rule for the
+value, or a boolean union of the bodies before the fractions, needs a decision. Until then
+the volume of crossing overlapping bodies is biased low (see
+:attr:`CutCellFractions.volume_m3`).
 
-**Not handled here.** The coordinate band and tie rule of the mask (ADR 0007 amendment 1,
-item 4) only matter for the agreement of the fractions with the mask; the fractions
-themselves are continuous in the geometry. A mesh without consistent orientation has no
-material count (the mask then uses the parity rule) and is rejected.
+**Not handled here.** A mesh without consistent orientation has no material count (the
+mask then uses the parity rule) and is rejected.
 
 **Memory.** Two float64 arrays and an int32 array of the grid size for one shell
 (20 bytes per cell); with overlapping shells, the per-cell data of the combination adds
@@ -69,14 +88,22 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.geometry.shells import ShellRole, ShellStructure, find_shells, overlapping_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.mesh.alignment import GridLayout
+from mrfoundry.mesh.alignment import (
+    MAX_COORDINATE_BAND_VOXELS,
+    GridLayout,
+    coordinate_band_voxels,
+    max_abs_coordinate_m,
+)
 from mrfoundry.mesh.voxelization import require_watertight
 
 __all__ = ["CutCellFractions", "cut_cell_fractions", "cut_cell_fractions_of_triangles"]
+
+Band = tuple[float, float, float]
+"""The coordinate band in voxels along x, y and z."""
 
 # Upper bound on (piece, column) and (piece, straddled face) pairs processed at once. It
 # bounds the working memory that does not grow with the grid (about 1 kB per pair).
@@ -90,7 +117,8 @@ class CutCellFractions:
     Attributes:
         fractions: Fraction of every voxel inside the material, shape ``layout.shape``,
             float64 in ``[0, 1]``: exactly 0 and 1 in the cells that the surface does not
-            cut. In the undetermined cells, the lower bound.
+            cut (by more than the coordinate band). In the undetermined cells,
+            provisionally the lower bound (see the module docstring).
         undetermined_cells: Flat indices (C order) of the cells whose fraction the shells'
             own fractions do not determine (see the module docstring); empty unless bodies
             overlap.
@@ -107,7 +135,14 @@ class CutCellFractions:
     def volume_m3(self) -> float:
         """The material volume: the sum of the fractions times the cell volume.
 
-        A lower bound when there are undetermined cells.
+        Exact up to rounding and the coordinate band when there are no undetermined cells.
+        With undetermined cells (bodies whose surfaces cross in a cell) it is a lower
+        bound, not the volume: the undetermined cells hold their lower bound until the value
+        rule is decided. For a 64-sided riser cylinder (radius 15 mm) set about 10 mm into
+        a 100 x 80 x 50 mm box, on the bounding-box aligned layout at 4, 2 and 1 mm voxels
+        and three placements, it was 2.1e-5 to 4.7e-4 below the volume of the union, far
+        above the rounding. Callers that need the volume of such a model must not take it as
+        exact; :attr:`upper_volume_m3` bounds it from above.
         """
         return float(self.fractions.sum()) * self.cell_volume_m3
 
@@ -144,6 +179,8 @@ def cut_cell_fractions_of_triangles(
     layout: GridLayout,
     shells: ShellStructure,
     overlapping: Sequence[int] = (),
+    *,
+    band_voxels: ArrayLike | None = None,
 ) -> CutCellFractions:
     """Exact volume fractions of the triangles of a surface known to be watertight.
 
@@ -154,10 +191,14 @@ def cut_cell_fractions_of_triangles(
             :func:`~mrfoundry.geometry.shells.find_shells`.
         overlapping: Indices into ``shells.shells`` of the shells that overlap another
             shell, from :func:`~mrfoundry.geometry.shells.overlapping_shells`.
+        band_voxels: Coordinate band in voxels along x, y and z (see the module
+            docstring), at most ``MAX_COORDINATE_BAND_VOXELS``. By default the band of the
+            layout and the mask for these triangles; 0 turns the band off, so every cell
+            the surface reaches into is cut.
 
     Raises:
-        ValueError: If the triangles are not consistently oriented, or the shells do not
-            match the triangles.
+        ValueError: If a corner is not finite, the triangles are not consistently
+            oriented, the shells do not match the triangles, or the band is out of range.
     """
     weights = shells.face_weights
     if weights is None:
@@ -168,6 +209,8 @@ def cut_cell_fractions_of_triangles(
     triangles = np.asarray(triangles_m, dtype=np.float64)
     if triangles.ndim != 3 or triangles.shape[1:] != (3, 3):
         raise ValueError(f"triangles_m must have shape (m, 3, 3), got {triangles.shape}")
+    if not np.all(np.isfinite(triangles)):
+        raise ValueError("triangles_m must be finite: a NaN or infinite corner has no volume")
     if weights.shape != (len(triangles),):
         raise ValueError("the shells must have one shell index per triangle")
     origin = np.asarray(layout.origin_m, dtype=np.float64)
@@ -176,9 +219,10 @@ def cut_cell_fractions_of_triangles(
     cell_volume = float(np.prod(spacing))
     # Voxel units: cell (i, j, k) is [i, i + 1] x [j, j + 1] x [k, k + 1].
     corners = (triangles - origin) / spacing
+    band = _band_voxels(triangles, spacing) if band_voxels is None else _band_of(band_voxels)
     overlapping_set = {int(index) for index in overlapping}
     if not overlapping_set:
-        fractions = _shell_fractions(corners, weights.astype(np.float64), shape)
+        fractions = _shell_fractions(corners, weights.astype(np.float64), shape, band)
         np.clip(fractions, 0.0, 1.0, out=fractions)
         return CutCellFractions(
             fractions=fractions,
@@ -186,7 +230,24 @@ def cut_cell_fractions_of_triangles(
             undetermined_upper=np.zeros(0, dtype=np.float64),
             cell_volume_m3=cell_volume,
         )
-    return _combine_shells(corners, shells, overlapping_set, shape, cell_volume)
+    return _combine_shells(corners, shells, overlapping_set, shape, band, cell_volume)
+
+
+def _band_of(band_voxels: ArrayLike) -> Band:
+    band = np.broadcast_to(np.asarray(band_voxels, dtype=np.float64), (3,))
+    if not np.all((band >= 0.0) & (band <= MAX_COORDINATE_BAND_VOXELS)):
+        raise ValueError(
+            f"band_voxels must lie in [0, {MAX_COORDINATE_BAND_VOXELS}], got {band_voxels!r}"
+        )
+    return (float(band[0]), float(band[1]), float(band[2]))
+
+
+def _band_voxels(triangles_m: NDArray[np.float64], spacing_m: NDArray[np.float64]) -> Band:
+    """The coordinate band of the layout and the mask, per axis, in voxels."""
+    if triangles_m.size == 0:
+        return (0.0, 0.0, 0.0)
+    band = coordinate_band_voxels(max_abs_coordinate_m(triangles_m), spacing_m)
+    return (float(band[0]), float(band[1]), float(band[2]))
 
 
 def _combine_shells(
@@ -194,6 +255,7 @@ def _combine_shells(
     shells: ShellStructure,
     overlapping: set[int],
     shape: tuple[int, int, int],
+    band: Band,
     cell_volume_m3: float,
 ) -> CutCellFractions:
     """The material-count rule over shells that overlap (see the module docstring)."""
@@ -217,7 +279,7 @@ def _combine_shells(
         # The fraction of the region the shell encloses, whichever way it is oriented.
         orientation = 1.0 if shell.volume_m3 >= 0.0 else -1.0
         weights = np.full(len(shell_corners), orientation)
-        fraction = _shell_fractions(shell_corners - low, weights, sub_shape)
+        fraction = _shell_fractions(shell_corners - low, weights, sub_shape, band)
         np.clip(fraction, 0.0, 1.0, out=fraction)
         sign = shell.role_sign
         stacked[box] += sign * fraction
@@ -285,12 +347,16 @@ def _combine_shells(
 
 
 def _shell_fractions(
-    corners: NDArray[np.float64], weights: NDArray[np.float64], shape: tuple[int, int, int]
+    corners: NDArray[np.float64],
+    weights: NDArray[np.float64],
+    shape: tuple[int, int, int],
+    band: Band,
 ) -> NDArray[np.float64]:
     """The integral of the weighted crossing count over every cell, unclipped.
 
     ``corners`` are the triangle corners in voxel units of a grid of ``shape`` cells. The
-    cells that no piece of a triangle cuts get the nearest integer of their value.
+    cells that no piece of a triangle cuts (by more than the coordinate ``band``, in voxels
+    per axis) get the nearest integer of their value.
     """
     nx, ny, nz = shape
     # frac(k) = cumsum(slope)(k) + constant(k) (see _add_pieces).
@@ -326,7 +392,7 @@ def _shell_fractions(
         row, col = np.divmod(local, nj[tri])
         ci = i0[tri] + row
         cj = j0[tri] + col
-        _add_pieces(corners[tri], weights[tri], ci, cj, (slope, constant, cut))
+        _add_pieces(corners[tri], weights[tri], ci, cj, band, (slope, constant, cut))
     np.cumsum(slope, axis=2, out=slope)
     slope += constant
     del constant
@@ -341,6 +407,7 @@ def _add_pieces(
     weights: NDArray[np.float64],
     ci: NDArray[np.int64],
     cj: NDArray[np.int64],
+    band: Band,
     targets: tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.int32]],
 ) -> None:
     """Clip each triangle to its column ``(ci, cj)`` and add the piece to the targets.
@@ -352,6 +419,9 @@ def _add_pieces(
     ``constant`` holds ``w * M(ceil(z_max))`` in the cell below it. At each face the piece
     straddles, the part below the face gives ``F(k)`` directly: ``+F(k)`` in cell ``k - 1``
     and ``-F(k)`` in cell ``k``.
+
+    A piece cuts the cells it reaches into by more than ``band`` (see the module docstring);
+    its contributions to the values count in full either way.
     """
     slope, constant, cut = targets
     _, ny, nz = slope.shape
@@ -376,11 +446,16 @@ def _add_pieces(
     z_max = np.where(valid, z, -np.inf).max(axis=1)
     column = ci * ny + cj
 
-    # Cut cells: k < z_max and k + 1 > z_min.
-    first_cut = np.clip(np.floor(z_min), 0, nz).astype(np.int64)
-    end_cut = np.clip(np.ceil(z_max), 0, nz).astype(np.int64)
+    # Cut cells: k + band < z_max and k + 1 - band > z_min, unless the piece lies within the
+    # band of a side plane of the column.
+    in_side_band = np.zeros(len(n), dtype=bool)
+    for axis, bound in ((0, 0.0), (0, 1.0), (1, 0.0), (1, 1.0)):
+        near = np.abs(pieces[:, :, axis] - bound) <= band[axis]
+        in_side_band |= np.all(near | ~valid, axis=1)
+    first_cut = np.clip(np.floor(z_min + band[2]), 0, nz).astype(np.int64)
+    end_cut = np.clip(np.ceil(z_max - band[2]), 0, nz).astype(np.int64)
     flat_cut = cut.reshape(-1)
-    has_cut = end_cut > first_cut
+    has_cut = (end_cut > first_cut) & ~in_side_band
     cut_column = column[has_cut] * (nz + 1)
     ones = np.ones(int(has_cut.sum()))
     _scatter_add(
