@@ -1,5 +1,7 @@
 """Inventory of the native binaries (DLL, .pyd, .so, .dylib) and Qt catalogs in a onedir bundle.
 
+A Linux shared library counts with or without a version after ``.so`` (``libQt6Core.so.6``).
+
 For every native file in the bundle the report lists the path, size, SHA-256 and the Python
 distribution that ships it, grouped by that distribution. Facts only: this tool draws no
 license conclusion (see issue #30 for what the inventory is for).
@@ -30,6 +32,7 @@ import base64
 import binascii
 import hashlib
 import json
+import re
 import sys
 from collections import defaultdict
 from collections.abc import Iterable
@@ -37,7 +40,9 @@ from dataclasses import dataclass, field
 from importlib.metadata import distributions
 from pathlib import Path
 
-NATIVE_SUFFIXES = (".dll", ".pyd", ".so", ".dylib")
+# A Linux shared library may carry a version after ".so" (libQt6Core.so.6, libfoo.so.5.0.0),
+# the same form tools/check_qt_gpl_only.py matches.
+NATIVE_SUFFIX = re.compile(r"\.(?:dll|pyd|dylib|so(?:\.\d+)*)\Z")
 # The one non-binary kind of file listed as well: the Qt message catalogs the bundle keeps
 # (PySide6/translations/*.qm). tools/sbom_native.py looks them up here, so that its "not in the
 # inventory" warning means a catalog is really absent from the bundle.
@@ -113,7 +118,7 @@ def sha256_of(path: Path) -> str:
 def is_listed(rel: str) -> bool:
     """True for a native binary or a Qt catalog; ``rel`` is a posix path inside the bundle."""
     rel = rel.lower()
-    return rel.endswith(NATIVE_SUFFIXES) or (
+    return NATIVE_SUFFIX.search(rel) is not None or (
         rel.endswith(QT_TRANSLATIONS_SUFFIX) and QT_TRANSLATIONS_DIR in f"/{rel}"
     )
 
