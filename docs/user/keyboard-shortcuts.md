@@ -31,6 +31,10 @@ keys, the same on every system (on macOS, Ctrl is shown as the Command key). Ana
 report have no key: F5 is the standard Refresh key, and Ctrl+E moves to the end of a line on
 Linux, so the app uses neither.
 
+Some desktops use Ctrl+F1 themselves: KDE Plasma switches to desktop 1, and on macOS, where the key
+is Command+F1, it switches display mirroring. There the app may not receive the key; Help >
+Keyboard shortcuts in the menu still works.
+
 An action keeps its key when it is disabled, and the key does nothing then. For example, Quit,
 Open model and Export STEP are disabled while the app is working on a background job. Export STEP
 is also disabled until the open project holds a STEP model, and Reset view until a model is

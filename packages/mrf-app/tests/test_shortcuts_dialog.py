@@ -103,6 +103,15 @@ def test_the_page_gives_the_fallback_keys(window: MainWindow) -> None:
             assert rows[label] == shortcut.fallback + _FALLBACK_MARK, label
 
 
+def test_the_reference_page_names_every_custom_key() -> None:
+    # docs/desktop-app.md describes the menus; it must not miss or deny a custom key.
+    text = " ".join((REPO / "docs/desktop-app.md").read_text(encoding="utf-8").split())
+    for name, shortcut in WINDOW_SHORTCUTS.items():
+        if shortcut.custom_key is not None:
+            assert shortcut.custom_key in text, name
+    assert "The entry itself has no key" not in text
+
+
 @pytest.mark.gui
 def test_the_help_menu_opens_the_shortcut_list(window: MainWindow) -> None:
     from mrfoundry.app.shortcuts_dialog import ShortcutsDialog
