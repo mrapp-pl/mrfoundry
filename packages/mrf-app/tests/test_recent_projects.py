@@ -5,6 +5,7 @@ INI file; the menu on a ``MainWindow`` with such a file. The STL models are gene
 ``tmp_path``; no CAD files are committed. The file dialogs and questions are monkeypatched.
 """
 
+import shutil
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -230,6 +231,74 @@ def test_an_entry_with_a_nul_character_can_be_loaded_added_and_removed(tmp_path:
     assert add_recent_project(settings, project) == [project, nul_entry]
     assert remove_recent_project(settings, nul_entry) == [project]
     assert load_recent_projects(_settings(path)) == [project]
+
+
+def _settings_that_cannot_be_written(folder: Path, project: Path) -> "QSettings":
+    """Settings that hold ``project`` in their file, which then cannot be written.
+
+    The file is written and read, then its folder is replaced by a regular file. This fails
+    for every user, root included, unlike a read-only folder.
+    """
+    from mrfoundry.app.recent_projects import add_recent_project
+
+    path = folder / "settings.ini"
+    if folder.is_file():
+        folder.unlink()
+    folder.mkdir()
+    add_recent_project(_settings(path), project)
+    settings = _settings(path)
+    assert settings.allKeys()  # read the file before its folder goes away
+    shutil.rmtree(folder)
+    folder.write_bytes(b"")
+    return settings
+
+
+def test_a_settings_file_that_cannot_be_written_logs_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from mrfoundry.app.recent_projects import (
+        RECENT_PROJECTS_SETTINGS_KEY,
+        add_recent_project,
+        clear_recent_projects,
+        load_recent_projects,
+        remove_recent_project,
+    )
+
+    folder = tmp_path / "config"
+    path = folder / "settings.ini"
+    project = _project_file(tmp_path / "a.mrcast")
+    other = _project_file(tmp_path / "b.mrcast")
+
+    # Fresh settings per change: their status keeps the first error, so reusing one object
+    # would let a later call log because of an earlier failure.
+    changes: list[Callable[[QSettings], object]] = [
+        lambda settings: add_recent_project(settings, other),
+        lambda settings: remove_recent_project(settings, project),
+        clear_recent_projects,
+    ]
+    for change in changes:
+        settings = _settings_that_cannot_be_written(folder, project)
+        caplog.clear()
+        with caplog.at_level("WARNING", logger="mrfoundry.app.recent_projects"):
+            change(settings)  # returns normally, so the window keeps working
+        [record] = caplog.records
+        assert record.levelname == "WARNING"
+        assert path.as_posix() in record.getMessage()  # Qt names files with "/"
+        assert RECENT_PROJECTS_SETTINGS_KEY in record.getMessage()
+        assert not path.exists()
+    assert load_recent_projects(_settings(path)) == []
+
+
+def test_a_settings_file_that_can_be_written_logs_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from mrfoundry.app.recent_projects import add_recent_project, clear_recent_projects
+
+    settings = _settings(tmp_path / "settings.ini")
+    with caplog.at_level("WARNING", logger="mrfoundry.app.recent_projects"):
+        add_recent_project(settings, _project_file(tmp_path / "a.mrcast"))
+        clear_recent_projects(settings)
+    assert caplog.records == []
 
 
 # -- the menu ----------------------------------------------------------------------------
