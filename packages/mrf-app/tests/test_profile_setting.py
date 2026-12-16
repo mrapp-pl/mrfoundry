@@ -5,6 +5,7 @@ Tested on a temporary ``QSettings`` INI file with the fictitious profiles of
 """
 
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -210,26 +211,45 @@ def test_clear_forgets_the_directory(tmp_path: Path) -> None:
     assert check.problem is ProfileProblem.NOT_SET
 
 
+def _settings_that_cannot_be_written(folder: Path) -> QSettings:
+    """Settings that hold :data:`PROFILE_B` in their file, which then cannot be written.
+
+    The file is written and read, then its folder is replaced by a regular file. This fails
+    for every user, root included, unlike a read-only folder.
+    """
+    if folder.is_file():
+        folder.unlink()
+    folder.mkdir()
+    save_profile_dir(_settings(folder), PROFILE_B)
+    settings = _settings(folder)
+    assert settings.allKeys()  # read the file before its folder goes away
+    shutil.rmtree(folder)
+    folder.write_bytes(b"")
+    return settings
+
+
 def test_a_settings_file_that_cannot_be_written_logs_a_warning(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    blocker = tmp_path / "blocker"
-    blocker.write_bytes(b"")  # a regular file as the parent fails for every user, root included
-    path = blocker / "settings.ini"
-    settings = QSettings(str(path), QSettings.Format.IniFormat)
+    folder = tmp_path / "config"
+    path = folder / "settings.ini"
 
-    for change in (
-        lambda: save_profile_dir(settings, PROFILE_A),
-        lambda: clear_profile_dir(settings),
-    ):
+    # Fresh settings per change: their status keeps the first error, so reusing one object
+    # would let a later call log because of an earlier failure.
+    changes: list[Callable[[QSettings], object]] = [
+        lambda settings: save_profile_dir(settings, PROFILE_A),
+        clear_profile_dir,
+    ]
+    for change in changes:
+        settings = _settings_that_cannot_be_written(folder)
         caplog.clear()
         with caplog.at_level("WARNING", logger="mrfoundry.app.profile_setting"):
-            change()  # returns normally, so the window keeps working
+            change(settings)  # returns normally, so the window keeps working
         [record] = caplog.records
         assert record.levelname == "WARNING"
         assert str(path) in record.getMessage()
         assert PROFILE_DIR_SETTINGS_KEY in record.getMessage()
-    assert not path.exists()
+        assert not path.exists()
 
 
 def test_a_settings_file_that_can_be_written_logs_nothing(

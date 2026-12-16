@@ -15,7 +15,7 @@ version) is ignored: the list then reads as empty or keeps only its valid entrie
 raises.
 
 When the settings file cannot be written (for example a read-only configuration folder or a
-full disk), the change is logged as a warning that names the file and the key. The functions
+full disk, or a file that cannot be parsed), a warning names the file and the key. The functions
 still return normally: ``QSettings`` keeps the change in memory for the rest of the session,
 but it is lost at the next start.
 """
@@ -86,15 +86,21 @@ def _store(settings: QSettings, paths: list[Path]) -> None:
 
 
 def _sync(settings: QSettings) -> None:
-    """Write ``settings`` to its file; log a warning when that fails."""
+    """Write ``settings`` to its file; log a warning when its status is not ``NoError``.
+
+    The status keeps the first error for the life of the ``QSettings`` object (an earlier
+    failed write, or a file that could not be parsed), so the warning says what the file
+    reports rather than claiming that this write failed.
+    """
     settings.sync()
     status = settings.status()
     if status != QSettings.Status.NoError:
         _log.warning(
-            "cannot save the recent projects (%s) to the settings file %s: %s",
-            RECENT_PROJECTS_SETTINGS_KEY,
+            "the settings file %s reports %s after saving the recent projects (%s); "
+            "the change may be lost at the next start",
             settings.fileName(),
             status.name,
+            RECENT_PROJECTS_SETTINGS_KEY,
         )
 
 
