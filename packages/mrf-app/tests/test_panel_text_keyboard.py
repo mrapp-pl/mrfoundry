@@ -4,7 +4,6 @@ The Casting model panel got this in #779; the Distance field and Project panels 
 and the Feeding zones panel in #1246. An empty label is no Tab stop (#1257).
 """
 
-import sys
 from collections.abc import Iterator
 
 import pytest
@@ -109,10 +108,9 @@ _EMPTY_AT_START = [
 ]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the offscreen window gets no focus there")
 @pytest.mark.parametrize(
     ("panel_class", "name"),
-    [*_PANEL_LABELS, *_EMPTY_AT_START[2:]],
+    [*_PANEL_LABELS, (FeedingZonePanel, "necks_label"), (FeedingZonePanel, "warnings_label")],
     ids=lambda p: p if isinstance(p, str) else p.__name__,
 )
 def test_tab_skips_an_empty_label_and_reaches_it_once_it_shows_text(

@@ -59,7 +59,9 @@ class SelectableLabel(QLabel):
     An empty label is no Tab stop: Tab would stop on a widget that shows nothing. The label
     takes Tab focus as soon as :meth:`setText` gives it text and loses it again when
     :meth:`setText` or :meth:`clear` empties it. Text with only white space shows nothing, so
-    it counts as empty.
+    it counts as empty. Set the text only with :meth:`setText`: ``setNum``, ``setPixmap`` and
+    ``setMovie`` do not go through it, so they leave the focus policy as it was. A label that
+    has focus keeps it when its text is cleared; Tab then moves on and does not come back.
     """
 
     def __init__(self, parent: QWidget | None = None) -> None:
