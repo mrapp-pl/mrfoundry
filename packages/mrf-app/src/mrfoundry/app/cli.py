@@ -72,6 +72,10 @@ one of the source checkout, or the one given with ``--public-materials``.
 ``mrf set-alloy`` is the only other command that takes a profile; it loads the whole profile
 but uses only its materials.
 
+``mrf hardware`` prints the processor, memory and OpenCL devices this computer reports
+(:func:`mrfoundry.app.hardware.detect_hardware`), as text or with ``--json`` as JSON;
+:mod:`mrfoundry.app.cli_hardware` implements it.
+
 ``mrf --version`` prints ``mrf <version>``, the version of the installed ``mrf-app``
 (:func:`mrfoundry.app.version.app_version`, also shown in the About box of the desktop app),
 and exits with code 0 without a command.
@@ -118,6 +122,7 @@ from mrfoundry.app.alloy_choice import (
 )
 from mrfoundry.app.cli_analysis import _print_analysis, add_analysis_parsers, positive_length
 from mrfoundry.app.cli_encoding import use_utf8_when_redirected
+from mrfoundry.app.cli_hardware import add_hardware_parser
 from mrfoundry.app.cli_hot_spots import add_hot_spots_parser
 from mrfoundry.app.cli_profile import manifest_warnings, public_layer
 from mrfoundry.app.cli_profile import register as add_profile_parser
@@ -587,6 +592,7 @@ def _parser() -> argparse.ArgumentParser:
     export_step.set_defaults(usage_error=export_step.error, handler=_export_step_command)
 
     add_profile_parser(commands)
+    add_hardware_parser(commands)
     return parser
 
 
