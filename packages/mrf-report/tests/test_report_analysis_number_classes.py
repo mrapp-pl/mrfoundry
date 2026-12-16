@@ -383,3 +383,22 @@ def test_ordinary_keys_are_not_quoted_and_get_no_note(tmp_path: Path) -> None:
 
 def test_the_note_explains_the_empty_key_too(tmp_path: Path) -> None:
     assert NOTE in _report(tmp_path, grid={"": {}})
+
+
+def test_keys_with_bidi_controls_keep_distinct_labels(tmp_path: Path) -> None:
+    # Closing the scope of "x<RLO>" gave the label of the stored key "x<RLO><PDF>".
+    rlo, pdf, rli, pdi = "\u202e", "\u202c", "\u2067", "\u2069"
+    grid = {f"x{rlo}": 1.5, f"x{rlo}{pdf}": 2.5, f"x{rli}": 3.5, f"x{rli}{pdi}": 4.5}
+    labels = _grid_labels(_report(tmp_path, grid=grid))
+    assert labels == [
+        "&quot;x\\u202e&quot;",
+        "&quot;x\\u202e\\u202c&quot;",
+        "&quot;x\\u2067&quot;",
+        "&quot;x\\u2067\\u2069&quot;",
+    ]
+
+
+def test_an_escape_written_in_a_key_differs_from_an_escaped_control(tmp_path: Path) -> None:
+    grid = {"x\u202e": 1.5, "x\\u202e": 2.5}
+    labels = _grid_labels(_report(tmp_path, grid=grid))
+    assert len(labels) == len(set(labels)) == 2

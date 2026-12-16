@@ -123,7 +123,8 @@ def test_stored_bidi_controls_are_closed_after_their_field(
     assert f"input/part.stl{control}{closer}, input/other.stl" in report
     assert f"too coarse{control}{closer}" in report
     assert f"File input/x{control}.bin{closer} SHA-256" in report  # hashes table
-    assert f"gen{control}{closer}.spacing_m" in report  # grid provenance
+    # A grid key shows the control as an escape in quotes (#1260): nothing to close.
+    assert f"&quot;gen\\u{ord(control):04x}&quot;.spacing_m" in report
     # No text between two tags leaves a scope open, so nothing after a field is reordered.
     for text in re.split(r"<[^>]*>", report):
         assert _open_scopes(html.unescape(text)) == [], repr(text)
