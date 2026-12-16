@@ -4,11 +4,13 @@ name: Geometry
 # its dependencies (pushes to main and pull requests) and nightly, so kernel/wheel drift is
 # caught even when nobody touches the package.
 # The push and pull_request path filters also list uv.lock (an OCP wheel bump changes only the
-# lock file), the root pyproject.toml and conftest.py (pytest settings and shared fixtures), and
-# the workspace packages that mrf-cad imports, directly or through mrf-workflow: mrf-core,
-# mrf-geometry and mrf-project in its source, mrf-workflow in its tests, and mrf-mesh and
-# mrf-analysis, which mrf-workflow loads on import. A change to any of them can break the
-# mrf-cad tests, so it runs them on the PR instead of only in the nightly run.
+# lock file), .python-version (uv sync takes the interpreter from it, and the OCP wheels are
+# built per CPython version), the root pyproject.toml and conftest.py (pytest settings and
+# shared fixtures), and the workspace packages that mrf-cad imports, directly or through
+# mrf-workflow: mrf-core, mrf-geometry and mrf-project in its source, mrf-workflow in its
+# tests, and mrf-mesh and mrf-analysis, which mrf-workflow loads on import. A change to any
+# of them can break the mrf-cad tests, so it runs them on the PR instead of only in the
+# nightly run.
 
 on:
   push:
@@ -22,6 +24,7 @@ on:
       - "packages/mrf-mesh/**"
       - "packages/mrf-analysis/**"
       - "uv.lock"
+      - ".python-version"
       - "pyproject.toml"
       - "conftest.py"
       - ".github/workflows/geometry.yml"
@@ -36,6 +39,7 @@ on:
       - "packages/mrf-mesh/**"
       - "packages/mrf-analysis/**"
       - "uv.lock"
+      - ".python-version"
       - "pyproject.toml"
       - "conftest.py"
       - ".github/workflows/geometry.yml"
