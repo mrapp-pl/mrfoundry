@@ -59,7 +59,11 @@ from mrfoundry.app.hot_spot_cost import BYTES_PER_GIB, REFINEMENT_VOXEL_FACTOR, 
 from mrfoundry.app.hot_spot_markers import zone_color_rgb
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.shortcuts import without_mnemonic
-from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
+from mrfoundry.app.side_panel import (
+    fit_width_to_body,
+    make_text_selectable,
+    set_scrollable_body,
+)
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow import FeedingZoneAnalysis
@@ -202,7 +206,7 @@ class FeedingZonePanel(QDockWidget):
     def _label(parent: QWidget) -> QLabel:
         label = QLabel(parent)
         label.setWordWrap(True)
-        label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        make_text_selectable(label)
         return label
 
     @staticmethod
