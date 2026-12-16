@@ -99,6 +99,13 @@ class LoadedProject:
     provenance: Provenance
     files: Mapping[str, bytes] = field(default_factory=dict)
     """Data files by archive path, e.g. ``{"input/part.stl": b"..."}``."""
+    stored_schema_version: int = CURRENT_SCHEMA_VERSION
+    """The schema version read from the file, before any migration.
+
+    ``project.schema_version`` is always the current version after loading, because an
+    older file is migrated; this keeps the version the file itself declares. A project
+    built in memory has the current version.
+    """
 
     @property
     def cad_files(self) -> dict[str, bytes]:
@@ -369,7 +376,9 @@ def _load(
             f"referenced in {PROJECT_JSON} is missing"
         )
         raise CorruptedProjectError(msg)
-    return LoadedProject(project=project, provenance=provenance, files=files)
+    return LoadedProject(
+        project=project, provenance=provenance, files=files, stored_schema_version=version
+    )
 
 
 _EOCD_SIGNATURE = b"PK\x05\x06"

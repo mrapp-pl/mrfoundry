@@ -21,16 +21,47 @@ inputs:
 runs:
   using: composite
   steps:
+    # The apt download is bounded: a mirror that hangs or crawls once used up a whole job
+    # timeout (the PoCL step in ci.yml, issue #1290). A composite action step cannot set
+    # timeout-minutes, so each attempt runs under `timeout` instead. apt's own timeout only
+    # catches a stalled connection, not a slow one, and a second attempt opens new connections.
+    # Only the download is retried; the install then runs from the local cache (--no-download),
+    # so a killed attempt never leaves dpkg half done. If both attempts fail, the step fails
+    # with an error that tells a mirror timeout from an apt error.
     - name: Install Qt runtime libraries (Linux)
       if: inputs.qt-libraries == 'true' && runner.os == 'Linux'
       shell: bash
       run: |
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends \
-          libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 \
-          libdbus-1-3 libfontconfig1 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
-          libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 \
+        apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+        pkgs=(
+          libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0
+          libdbus-1-3 libfontconfig1 libxcb-icccm4 libxcb-image0 libxcb-keysyms1
+          libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xfixes0
           libxcb-xinerama0 libxcb-xkb1
+        )
+        rc=0
+        for attempt in 1 2; do
+          rc=0
+          sudo timeout 60 apt-get "${apt_opts[@]}" update || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            sudo timeout 120 apt-get "${apt_opts[@]}" install -y --no-install-recommends \
+              --download-only "${pkgs[@]}" || rc=$?
+          fi
+          [ "$rc" -eq 0 ] && break
+          if [ "$rc" -eq 124 ]; then
+            echo "::warning::Qt runtime libraries download attempt $attempt timed out (slow or stalled apt mirror)"
+          else
+            echo "::warning::Qt runtime libraries download attempt $attempt failed with apt-get exit code $rc"
+          fi
+        done
+        if [ "$rc" -eq 124 ]; then
+          echo "::error::The apt mirror was too slow to download the Qt runtime libraries in 2 attempts. This is an infrastructure failure, not a test failure: re-run the job."
+          exit 1
+        elif [ "$rc" -ne 0 ]; then
+          echo "::error::apt-get could not download the Qt runtime libraries (exit code $rc, see the log above). Check the package names and the runner image before re-running."
+          exit 1
+        fi
+        sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends --no-download "${pkgs[@]}"
         echo "QT_QPA_PLATFORM=offscreen" >> "$GITHUB_ENV"
 
     - name: Set up uv
