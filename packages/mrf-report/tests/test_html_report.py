@@ -235,8 +235,8 @@ def test_units_note_names_the_values_shown_in_si_unconverted(
     path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
     report = render_html(load_project(path), project_sha256="0" * 64, for_print=for_print)
     assert (
-        "The parameters of the workflow steps, the values of the warnings and the grid "
-        "provenance are stored values and are shown in SI, unconverted." in report
+        "The parameters of the workflow steps, the warnings (messages and values) and the "
+        "grid provenance are stored values and are shown in SI, unconverted." in report
     )
 
 
@@ -344,7 +344,7 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # Re-taken after the units note named the workflow steps, the warnings and the grid provenance
 # as stored SI values shown unconverted (#1287): a diff of the rendered fixture against main
 # showed the note under the title as the only change.
-_DEFAULT_REPORT_SHA256 = "83c9ce9e644be3a6ac373cd51858b1ae58b11d39c52afa582b024c8d23260afd"
+_DEFAULT_REPORT_SHA256 = "619ce18cab60214b4a357ab9a143f9a98059c7f182fccd61d12a71c7743bed9b"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
