@@ -240,12 +240,15 @@ def _real_number(value: object, name: str) -> float:
 def _radial_positions_m(positions: object, count: int | None) -> tuple[float, ...]:
     """The positions as a tuple of ``float``, in the given order (one per thermocouple).
 
-    Only ordered containers are accepted: a ``Sequence`` other than ``str``/``bytes``, or a 1-D
-    NumPy array. Sets, mappings and iterators are refused, so the order cannot change silently.
+    Only ordered containers are accepted: a ``Sequence`` other than ``str`` or a byte buffer
+    (``bytes``, ``bytearray``, ``memoryview``, whose items are its bytes), or a 1-D NumPy
+    array. Sets, mappings and iterators are refused, so the order cannot change silently.
     """
     name = "thermocouple_radial_positions_m"
     is_1d_array = isinstance(positions, np.ndarray) and positions.ndim == 1
-    is_sequence = isinstance(positions, Sequence) and not isinstance(positions, (str, bytes))
+    is_sequence = isinstance(positions, Sequence) and not isinstance(
+        positions, (str, bytes, bytearray, memoryview)
+    )
     if not (is_1d_array or is_sequence):
         raise ValueError(f"{name} must be a sequence of numbers, got {positions!r}")
     items = cast("np.ndarray | Sequence[object]", positions)
