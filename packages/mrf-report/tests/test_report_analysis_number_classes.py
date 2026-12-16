@@ -322,8 +322,10 @@ def test_a_value_under_an_empty_key_is_not_labeled_as_a_top_level_value(tmp_path
     ]
 
 
-def test_a_key_that_starts_with_a_quote_cannot_read_as_the_empty_key(tmp_path: Path) -> None:
-    report = _report(tmp_path, grid={'""': 1.5, '"".x': 2.5, "": {"x": 3.5}})
+def test_a_key_with_a_quote_cannot_read_as_the_empty_key(tmp_path: Path) -> None:
+    grid = {'""': 1.5, '"".x': 2.5, "": {"x": 3.5}, 'a.""': 4.5, "a": {"": 5.5}}
+    report = _report(tmp_path, grid=grid)
     labels = [re.findall(r"<th>(.*?)</th>", row)[0] for row in _grid_rows(report)]
-    assert len(labels) == len(set(labels)) == 3
+    assert len(labels) == len(set(labels)) == 5
+    assert f"<th>a.{EMPTY}</th><td>5.5</td>" in _grid_rows(report)
     assert f"<th>{EMPTY}.x</th><td>3.5</td>" in _grid_rows(report)

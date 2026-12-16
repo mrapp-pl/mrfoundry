@@ -849,7 +849,7 @@ def _provenance_rows(path: str | None, value: object, key: str = "") -> list[tup
             child = label if path is None else f"{path}.{label}"
             rows.extend(_provenance_rows(child, value[name], unit_key))
         return rows
-    label = path or ""
+    label = path or ""  # never None here: the top level is always an object
     if isinstance(value, list):
         if any(isinstance(item, dict | list) for item in value):
             rows = []
@@ -863,12 +863,13 @@ def _provenance_rows(path: str | None, value: object, key: str = "") -> list[tup
 def _provenance_name(name: object) -> str:
     """A stored key as one piece of a row label (not yet HTML-escaped).
 
-    The empty key is shown as ``""``; a key that starts with a quote is shown as a JSON string
-    too, so it cannot read as the empty key (``'""'`` becomes ``"\\"\\""``).
+    The empty key is shown as ``""``. A key with a quote in it is shown as a JSON string too,
+    so it cannot read as the empty key or as a path through one (``'a.""'`` becomes
+    ``"a.\\"\\""``, not ``a.""``). The bidi scopes of the key close inside the quotes.
     """
     text = str(name)
-    if not text or text.startswith('"'):
-        text = json.dumps(text, ensure_ascii=False)
+    if not text or '"' in text:
+        return json.dumps(_closed(text), ensure_ascii=False)
     return _closed(text)
 
 
