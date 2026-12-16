@@ -74,6 +74,17 @@ of triangles near another shell are tested. Example: a 100 mm cube with a riser 
 footprint, 50 mm high, as a second body: ``A`` is 800 cm2, as for the fused
 100 x 100 x 150 mm block, not the 1000 cm2 of both surfaces.
 
+Where the faces of two overlapping bodies coincide with the material on the same side (a
+riser flush with a side of the casting it reaches into), both copies lie on the boundary of
+the material, but the metal cools through that surface once. Only the copy of the shell
+that comes first in the rebuilt mesh counts; the other copy is internal surface. A sample
+point is such a second copy when it lies on a triangle of an earlier shell whose material is
+on the same side, within :data:`_COINCIDENT_FRACTION` of the bounding-box diagonal: half the
+offset of the material-boundary test, so that both copies pass that test. The triangles of
+earlier shells in the same plane as a triangle are found once, from the triangles. Example:
+the riser of the example above reaching 50 mm into the cube, its four sides flush with
+those of the cube: ``A`` is again 800 cm2, not the 1000 cm2 of both outer surfaces.
+
 Warnings (rule 11)
 ------------------
 
@@ -125,12 +136,14 @@ are internal (at most :data:`MAX_SURFACE_SAMPLES` samples: 100 MB), plus 4 bytes
 cell, plus the block of ``_CHUNK`` samples (a few MB), plus the surface mesh rebuilt for the
 internal-surface test, which grows with the triangles, not with the samples (and the
 answers handed on for the tested voxels of a triangle split over several blocks, 9 bytes
-each). Measured with ``tracemalloc`` on a plate of 300 x 300 x 4 voxels (1.4e6 samples,
-0.55e6 cells): 34 MB; the same plate as two touching bodies of 150 x 300 x 4 voxels, so
-that the internal-surface test runs: 41 MB. Before issue #241 (finding 8) the labels and coordinates
-of the 27 voxels around every sampled voxel were built at once and the label array was
-copied three times as int64, and the internal-surface test (issue #242) took the points,
-triangles and voxels of all samples at once: 575 MB on that plate, 593 MB as two bodies.
+each, and the pairs of triangles of different shells in one plane, 8 bytes each, found and
+tested at most ``_CHUNK`` pairs at a time). Measured with ``tracemalloc`` on a plate of
+300 x 300 x 4 voxels (1.4e6 samples, 0.55e6 cells): 34 MB; the same plate as two touching
+bodies of 150 x 300 x 4 voxels, so that the internal-surface test runs: 41 MB. Before issue
+#241 (finding 8) the labels and coordinates of the 27 voxels around every sampled voxel
+were built at once and the label array was copied three times as int64, and the
+internal-surface test (issue #242) took the points, triangles and voxels of all samples at
+once: 575 MB on that plate, 593 MB as two bodies.
 
 All quantities are SI. Nothing here is a physical constant; the numerical parameters are
 named and marked as such.
@@ -145,6 +158,7 @@ from typing import Any, Final, Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
+from scipy.spatial import cKDTree
 
 from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
@@ -179,10 +193,11 @@ __all__ = [
 MODULUS_METHOD: Final = "mrfoundry.analysis.modulus.region_volume_over_cooling_area"
 """Name of the modulus method (ADR 0005, option 1) recorded in the provenance."""
 
-MODULUS_METHOD_VERSION: Final = "2"
+MODULUS_METHOD_VERSION: Final = "3"
 """Version of the modulus method. Bump it whenever the same grid and surface mesh would
 give a different modulus. Version 2 leaves out the internal surface of touching or
-overlapping bodies (module docstring, "Internal surface")."""
+overlapping bodies (module docstring, "Internal surface"); version 3 counts the coinciding
+outer faces of overlapping bodies once."""
 
 CASTING_REGION: Final = 1
 """Label of the whole casting in :func:`casting_modulus` (one region, M0)."""
@@ -242,6 +257,19 @@ _NEIGHBOR_OFFSETS: Final = np.array(list(np.ndindex(3, 3, 3)), dtype=np.int64) -
 # above the offset of that test (1e-6 of the diagonal), so the filter never skips a point
 # the test could find internal; a software parameter for speed only.
 _NEAR_OTHER_SHELL_FRACTION: Final = 1e-3
+# Largest distance, as a fraction of the bounding-box diagonal, at which a sample point lies
+# on a triangle of another shell (module docstring, "Internal surface"): half the offset of
+# the material-boundary test (1e-6 of the diagonal), so that both copies of a face this
+# close pass that test; far above the rounding of single-precision coordinates (STL, about
+# 6e-8 of a coordinate). A numerical tolerance, not a physical constant.
+_COINCIDENT_FRACTION: Final = 5e-7
+# Radius of the search for triangles of other shells in the same plane as a triangle, in the
+# space of the unit normal and the distance of the plane from the center of the bounding box
+# (as a fraction of its diagonal). Coplanar triangles differ there by the rounding of their
+# corners over their width: far less, unless a triangle with single-precision corners is
+# narrower than about 1e-4 of the diagonal. The exact test then decides. A software
+# parameter.
+_COPLANAR_SEARCH_RADIUS: Final = 1e-3
 
 
 @dataclass(frozen=True)
@@ -255,8 +283,9 @@ class SurfaceAttribution:
         total_area_m2: Area of the surface mesh (the sum of all the above and the
             internal area).
         internal_area_m2: Area of the surface mesh that is not on the boundary of the
-            material (faces where separate bodies touch or overlap, module docstring); not
-            casting surface.
+            material (faces where separate bodies touch or overlap, and the second copy of
+            a face that two overlapping bodies share, module docstring); not casting
+            surface.
     """
 
     area_by_label_m2: dict[int, float]
@@ -296,7 +325,8 @@ class RegionModulus:
             array, not only this region).
         surface_area_m2: Area of the whole surface mesh.
         internal_area_m2: Area of the surface mesh that is not casting surface: faces
-            where separate bodies touch or overlap (module docstring, "Internal surface").
+            where separate bodies touch or overlap, and the second copy of a face that two
+            overlapping bodies share (module docstring, "Internal surface").
         warnings: Warnings (rule 11).
     """
 
@@ -508,6 +538,18 @@ class _MaterialBoundary:
     meeting: NDArray[np.bool_]
     """Whether the boxes of two different shells come within ``reach`` of each other."""
     reach: float
+    corners: NDArray[np.float64]
+    """Corners of the triangles of the rebuilt mesh, shape ``(faces, 3, 3)``."""
+    normals: NDArray[np.float64]
+    """Unit normal of every triangle of the rebuilt mesh, zero for one without area."""
+    partner_start: NDArray[np.int64]
+    """Where the earlier coplanar triangles of each triangle begin in ``partner_faces``
+    (one more entry than triangles)."""
+    partner_faces: NDArray[np.int64]
+    """For every triangle, the triangles of earlier shells in its plane with the material on
+    the same side whose boxes meet its own (:func:`_coplanar_partners`)."""
+    coincident: float
+    """Distance within which a point lies on a triangle of another shell."""
 
     @classmethod
     def of(cls, triangles: NDArray[np.float64]) -> _MaterialBoundary | None:
@@ -533,7 +575,8 @@ class _MaterialBoundary:
         mesh, _ = separate_touching_bodies(mesh)
         structure = find_shells(mesh)
         shells = structure.shells
-        if len(shells) < 2 or not structure.oriented:
+        weights = structure.face_weights
+        if len(shells) < 2 or weights is None:
             return None
         corners = mesh.triangles_m
         reach = _NEAR_OTHER_SHELL_FRACTION * mesh.diagonal_m
@@ -554,7 +597,28 @@ class _MaterialBoundary:
         np.fill_diagonal(meeting, False)
         face_map = np.full(len(triangles), -1, dtype=np.int64)
         face_map[np.flatnonzero(kept)] = np.arange(len(corners))
-        return cls(mesh, structure, face_map, boxes, meeting, reach)
+        normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        lengths = np.linalg.norm(normals, axis=1)
+        with_area = lengths > 0.0
+        normals[with_area] /= lengths[with_area, None]
+        normals[~with_area] = 0.0
+        coincident = _COINCIDENT_FRACTION * mesh.diagonal_m
+        partner_start, partner_faces = _coplanar_partners(
+            corners, normals, weights, structure.face_shell, meeting, coincident, mesh.diagonal_m
+        )
+        return cls(
+            mesh,
+            structure,
+            face_map,
+            boxes,
+            meeting,
+            reach,
+            corners,
+            normals,
+            partner_start,
+            partner_faces,
+            coincident,
+        )
 
     def test(
         self,
@@ -600,12 +664,15 @@ class _MaterialBoundary:
             position = np.minimum(np.searchsorted(earlier.groups, groups), len(earlier.groups) - 1)
             found = earlier.groups[position] == groups
             answer[found] = earlier.answers[position[found]]
-        new = ~found
-        if new.any():
+        new = np.flatnonzero(~found)
+        if len(new):
             chosen = tested[first[new]]
-            answer[new] = on_material_boundary(
+            boundary = on_material_boundary(
                 self.mesh, self.structure, points[chosen], mapped[chosen]
             )
+            on = np.flatnonzero(boundary)
+            boundary[on[self._second_copy(points[chosen[on]], mapped[chosen[on]])]] = False
+            answer[new] = boundary
         flags[tested] = answer[inverse.ravel()]
         if not len(points):
             return flags, earlier
@@ -619,6 +686,137 @@ class _MaterialBoundary:
             order = np.argsort(groups)
             groups, answer = groups[order], answer[order]
         return flags, _TestedGroups(last_face, groups, answer)
+
+    def _second_copy(
+        self, points: NDArray[np.float64], faces: NDArray[np.int64]
+    ) -> NDArray[np.bool_]:
+        """Whether each point lies on a triangle of an earlier shell that coincides with its
+        own, the material on the same side (module docstring, "Internal surface").
+
+        The pairs of a point and an earlier coplanar triangle are tested at most ``_CHUNK``
+        at a time.
+        """
+        result = np.zeros(len(points), dtype=bool)
+        counts = self.partner_start[faces + 1] - self.partner_start[faces]
+        paired = np.flatnonzero(counts)
+        cumulative = np.cumsum(counts[paired])
+        start = 0
+        while start < len(paired):
+            before = int(cumulative[start - 1]) if start > 0 else 0
+            stop = max(int(np.searchsorted(cumulative, before + _CHUNK, side="right")), start + 1)
+            part = paired[start:stop]
+            part_counts = counts[part]
+            point = np.repeat(part, part_counts)
+            # Position of each pair among the partners of its point's triangle.
+            rank = np.arange(len(point)) - np.repeat(
+                np.cumsum(part_counts) - part_counts, part_counts
+            )
+            partner = self.partner_faces[
+                np.repeat(self.partner_start[faces[part]], part_counts) + rank
+            ]
+            corners = self.corners[partner]
+            normal = self.normals[partner]
+            relative = points[point, None, :] - corners
+            hit = np.abs(np.einsum("ij,ij->i", relative[:, 0], normal)) <= self.coincident
+            for edge in range(3):
+                side = corners[:, (edge + 1) % 3] - corners[:, edge]
+                inward = np.cross(normal, side)
+                inward /= np.linalg.norm(inward, axis=1)[:, None]
+                hit &= np.einsum("ij,ij->i", relative[:, edge], inward) >= -self.coincident
+            result[point[hit]] = True
+            start = stop
+        return result
+
+
+def _coplanar_partners(
+    corners: NDArray[np.float64],
+    normals: NDArray[np.float64],
+    weights: NDArray[np.int8],
+    face_shell: NDArray[np.int64],
+    meeting: NDArray[np.bool_],
+    coincident: float,
+    diagonal: float,
+) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+    """The triangles of earlier shells that a triangle can coincide with, as offsets per
+    triangle and the partners (module docstring, "Internal surface").
+
+    A partner lies in a shell with a lower index whose box meets the triangle's shell, has
+    the material on the same side, all three corners of the triangle lie within
+    ``coincident`` of its plane, and the boxes of both triangles meet. Only the triangles
+    with a triangle of the other shell nearly in their plane (a k-d tree over the oriented
+    planes) are paired; the pairs come from k-d trees over the centroids, one per size
+    class of the partners, so that a pair is found from the distance of the centroids, at
+    most ``_CHUNK`` pairs at a time.
+    """
+    count = len(corners)
+    # The direction away from the material of each triangle's shell, as in the boundary test.
+    away = weights[:, None].astype(np.float64) * normals
+    centroids = corners.mean(axis=1)
+    center = 0.5 * (corners.min(axis=(0, 1)) + corners.max(axis=(0, 1)))
+    planes = np.column_stack([away, np.einsum("ij,ij->i", away, centroids - center) / diagonal])
+    # Two triangles that share a point have centroids no farther apart than the sum of
+    # their radii (the largest distance of a corner from the centroid).
+    radii = np.linalg.norm(corners - centroids[:, None, :], axis=2).max(axis=1)
+    low = corners.min(axis=1) - coincident
+    high = corners.max(axis=1) + coincident
+    with_area = np.any(normals != 0.0, axis=1)
+    found: list[tuple[NDArray[np.int64], NDArray[np.int64]]] = []
+    for k, j in zip(*np.nonzero(np.tril(meeting, -1)), strict=True):
+        own = np.flatnonzero(with_area & (face_shell == k))
+        other = np.flatnonzero(with_area & (face_shell == j))
+        if not len(own) or not len(other):
+            continue
+        own = own[_near_planes(planes[own], planes[other])]
+        other = other[_near_planes(planes[other], planes[own])] if len(own) else other[:0]
+        if not len(other):
+            continue
+        # Size classes of the partners: radii within a factor of two.
+        size_class = np.floor(np.log2(radii[other]))
+        for size in np.unique(size_class):
+            members = other[size_class == size]
+            tree = cKDTree(centroids[members])
+            reach = radii[own] + radii[members].max() + coincident
+            counts = np.asarray(
+                tree.query_ball_point(centroids[own], reach, return_length=True), dtype=np.int64
+            )
+            hit = counts > 0
+            faces, reach, counts = own[hit], reach[hit], counts[hit]
+            cumulative = np.cumsum(counts)
+            start = 0
+            while start < len(faces):
+                before = int(cumulative[start - 1]) if start > 0 else 0
+                stop = max(
+                    int(np.searchsorted(cumulative, before + _CHUNK, side="right")), start + 1
+                )
+                near = tree.query_ball_point(centroids[faces[start:stop]], reach[start:stop])
+                face = np.repeat(faces[start:stop], counts[start:stop])
+                partner = members[np.concatenate([np.asarray(n, dtype=np.int64) for n in near])]
+                offsets = np.einsum(
+                    "ikj,ij->ik", corners[face] - corners[partner, :1], normals[partner]
+                )
+                keep = (
+                    (np.einsum("ij,ij->i", away[face], away[partner]) > 0.0)
+                    & np.all(np.abs(offsets) <= coincident, axis=1)
+                    & np.all((low[face] <= high[partner]) & (low[partner] <= high[face]), axis=1)
+                )
+                found.append((face[keep], partner[keep]))
+                start = stop
+    faces = np.concatenate([f for f, _ in found]) if found else np.zeros(0, dtype=np.int64)
+    partners = np.concatenate([p for _, p in found]) if found else np.zeros(0, dtype=np.int64)
+    order = np.lexsort((partners, faces))
+    start_of = np.zeros(count + 1, dtype=np.int64)
+    np.cumsum(np.bincount(faces, minlength=count), out=start_of[1:])
+    return start_of, partners[order]
+
+
+def _near_planes(planes: NDArray[np.float64], others: NDArray[np.float64]) -> NDArray[np.bool_]:
+    """Whether each oriented plane has one of ``others`` within the search radius."""
+    # The triangles of one flat face share their plane: one copy each keeps the tree small.
+    distances, _ = cKDTree(np.unique(others, axis=0)).query(
+        planes, distance_upper_bound=_COPLANAR_SEARCH_RADIUS
+    )
+    near: NDArray[np.bool_] = np.isfinite(distances)
+    return near
 
 
 @dataclass(frozen=True)
