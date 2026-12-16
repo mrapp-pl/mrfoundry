@@ -23,7 +23,13 @@ from PySide6.QtWidgets import QApplication
 from mrfoundry.app.app_icon import app_icon
 from mrfoundry.app.languages import LanguageSwitcher, load_language
 from mrfoundry.app.logging_setup import configure_file_logging, install_excepthooks
-from mrfoundry.app.main_window import APP_NAME, PROJECT_SUFFIX, MainWindow
+from mrfoundry.app.main_window import (
+    APP_NAME,
+    PROJECT_SUFFIX,
+    MainWindow,
+    record_file_logging_off,
+    record_file_logging_on,
+)
 from mrfoundry.app.main_window_drop import (
     DropKind,
     DroppedFile,
@@ -61,15 +67,24 @@ def setup_logging(folder: Path) -> Path | None:
     """Log to a file in ``folder`` and log uncaught exceptions; return the log file path.
 
     A folder that cannot be written (read-only profile, no space) must not stop the app from
-    starting: the app then runs without file logging and ``None`` is returned. The
-    exception hooks are installed either way.
+    starting: the app then runs without file logging and ``None`` is returned. The failure
+    is printed to stderr (a console start) and recorded for Help > About, which is the only
+    place it shows in the windowed build: that build has no stderr. The exception hooks are
+    installed either way.
     """
     log_file: Path | None
     try:
         log_file = configure_file_logging(folder)
     except OSError as error:
         log_file = None
-        print(f"warning: file logging is off, cannot write to {folder}: {error}", file=sys.stderr)
+        record_file_logging_off(folder, error)
+        if sys.stderr is not None:
+            print(
+                f"warning: file logging is off, cannot write to {folder}: {error}",
+                file=sys.stderr,
+            )
+    else:
+        record_file_logging_on()
     install_excepthooks()
     return log_file
 
