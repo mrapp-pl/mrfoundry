@@ -53,6 +53,7 @@ from PySide6.QtGui import (
     QKeyEvent,
 )
 from PySide6.QtWidgets import (
+    QApplication,
     QDockWidget,
     QFileDialog,
     QInputDialog,
@@ -1776,6 +1777,7 @@ class MainWindow(QMainWindow):
         self._job_status_kind = None
         self._show_busy_progress()
         handler, self._job_success_handler = self._job_success_handler, None
+        self._alert_if_inactive()
         self._in_job_handler = True
         try:
             if handler is not None:
@@ -1791,6 +1793,7 @@ class MainWindow(QMainWindow):
         self._job_status_kind = None
         self._show_busy_progress()
         handler, self._job_failure_handler = self._job_failure_handler, None
+        self._alert_if_inactive()
         self._in_job_handler = True
         try:
             if handler is not None:
@@ -1840,6 +1843,19 @@ class MainWindow(QMainWindow):
             self.job_finished.emit(kind, self._job_succeeded)
         if then is not None and kind == JOB_SAVE_PROJECT and self._job_succeeded:
             then()
+
+    def _alert_if_inactive(self) -> None:
+        """Flash the taskbar entry when a job ended while the window is not active.
+
+        A long job (analysis, hot spots, import) may end while the user works in another
+        program. The result handlers call this when the job's result or error arrives,
+        before the handler runs: a failure handler shows a modal error dialog, and the
+        user should be told before it, not after it was dismissed. The alert lasts until
+        the user activates the window (duration 0). Nothing happens while the window is
+        active.
+        """
+        if not self.isActiveWindow():
+            QApplication.alert(self, 0)
 
     # -- analysis results --------------------------------------------------------------
 
