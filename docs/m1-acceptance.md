@@ -33,7 +33,7 @@ part of the default check (`uv run pytest -m "not slow"`).
 | # | Check | `done` when |
 |---|---|---|
 | 1 | STEP opens in at least two CAD programs | **FreeCAD:** the `report.json` has at least one `ours -> FreeCAD` row and no row lists a problem. **Onshape:** the table under "Manual check in Onshape (M1)" in `docs/measurements/step-interop.md` has at least one row, no cell of any row holds `TODO`, and every row reads `yes` in its "valid" column. Both programs must be `done`. FreeCAD uses the same kernel as mrFOUNDRY (OCCT), so it does not count as the independent program on its own; see `docs/measurements/step-interop.md`. |
-| 2 | Every number in the HTML report has a source | `tools/report_number_audit.py` classifies every number of the report (its functions are called, not copied). No number has `TODO(source)` in its detail. The count of unclassified numbers (class `d`: neither a `data-si` value nor a source row, e.g. counts, timings and the grid provenance) is shown for information and does not decide the state. |
+| 2 | Every number in the HTML report has a source | `tools/report_number_audit.py` classifies every number of the report (its functions are called, not copied). The report has at least one number, and no number has `TODO(source)` in its detail; a report with no numbers is `not done`. The count of unclassified numbers (class `d`: neither a `data-si` value nor a source row, e.g. counts, timings and the grid provenance) is shown for information and does not decide the state. |
 | 3 | Hot spot check | Partner A's part. The row is always `pending (A)`; the tool has no logic for it. |
 
 ## States

@@ -744,9 +744,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--solids", nargs="+", choices=T0_NAMES, default=list(T0_NAMES), metavar="NAME"
     )
     parser.add_argument("--threads", type=int, default=1, help="threads for the analysis")
-    parser.add_argument(
-        "--out", type=Path, help="also write the report to this file (without OCCT log lines)"
-    )
+    parser.add_argument("--out", type=Path, help="also write the report to this file")
     return parser
 
 

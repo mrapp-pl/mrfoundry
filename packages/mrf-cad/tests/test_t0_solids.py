@@ -3,6 +3,8 @@
 All STEP files are generated in ``tmp_path``; no CAD files are committed.
 """
 
+import dataclasses
+import math
 from pathlib import Path
 
 import numpy as np
@@ -106,3 +108,56 @@ def test_unknown_t0_solid_is_rejected() -> None:
     )
     with pytest.raises(ValueError, match="unknown T0 solid"):
         make_t0_solid(renamed)
+
+
+PARAMETERS = [(solid, name) for solid in SOLIDS for name in solid.parameters]
+
+
+@pytest.mark.parametrize(
+    ("solid", "name"), PARAMETERS, ids=[f"{s.name}-{n}" for s, n in PARAMETERS]
+)
+def test_missing_parameter_is_rejected_by_name(solid: t0.T0Solid, name: str) -> None:
+    parameters = {key: value for key, value in solid.parameters.items() if key != name}
+    with pytest.raises(ValueError, match=f"T0 {solid.name} is missing the parameter '{name}'"):
+        make_t0_solid(dataclasses.replace(solid, parameters=parameters))
+
+
+@pytest.mark.parametrize("value", [0.0, -1.0, -SIZE_M, math.nan, math.inf, -math.inf, True, 5e-324])
+@pytest.mark.parametrize(
+    ("solid", "name"), PARAMETERS, ids=[f"{s.name}-{n}" for s, n in PARAMETERS]
+)
+def test_parameter_that_is_not_finite_positive_is_rejected_by_name(
+    solid: t0.T0Solid, name: str, value: float
+) -> None:
+    parameters = {**solid.parameters, name: value}
+    with pytest.raises(ValueError, match=f"T0 {solid.name} parameter {name} "):
+        make_t0_solid(dataclasses.replace(solid, parameters=parameters))
+
+
+def test_empty_parameters_are_rejected() -> None:
+    with pytest.raises(ValueError, match="T0 cube is missing the parameter 'edge_m'"):
+        make_t0_solid(dataclasses.replace(t0.cube(SIZE_M), parameters={}))
+
+
+@pytest.mark.parametrize(
+    "solid",
+    [
+        dataclasses.replace(t0.cube(SIZE_M), parameters={"edge_m": 1e300}),
+        dataclasses.replace(
+            t0.plate(WALL_M, SIZE_M, SIZE_M),
+            parameters={"thickness_m": 1e-9, "length_m": SIZE_M, "width_m": SIZE_M},
+        ),
+        dataclasses.replace(
+            t0.l_junction(WALL_M, SIZE_M, SIZE_M),
+            parameters={"thickness_m": WALL_M, "leg_m": SIZE_M, "depth_m": 1e-9},
+        ),
+    ],
+    ids=["cube-huge", "plate-thin", "l_junction-thin"],
+)
+def test_occt_failure_is_wrapped_as_runtime_error(solid: t0.T0Solid) -> None:
+    # The values pass the parameter check; OCCT refuses the box (Standard_DomainError).
+    with pytest.raises(
+        RuntimeError, match=f"OCCT failed to build a box of T0 {solid.name}"
+    ) as info:
+        make_t0_solid(solid)
+    assert info.value.__cause__ is not None
