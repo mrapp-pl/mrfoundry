@@ -72,6 +72,11 @@ class PartingPlanePanel(QDockWidget):
         self._range_m: tuple[float, float] | None = None
         self._offset_m: float | None = None
         self._has_orientation = False
+        self._controls_mm: tuple[float, float] | None = None
+        # The range of the slider and spin box in mm. It stays fixed while the user moves
+        # the plane, so the slider is not rescaled under the user (see _update_controls_range).
+        self._slider_driven = False
+        # True while a slider move is being applied: the handle then stays where it is.
 
         body = QWidget(self)
         body.setMinimumWidth(_PANEL_MIN_WIDTH_PX)
@@ -136,10 +141,14 @@ class PartingPlanePanel(QDockWidget):
         ``False`` while the window does not accept changes (for example during an
         analysis). A stored offset outside the range is shown as it is: the range of the
         controls grows to include it rather than moving the plane, and the hint warns that
-        the plane lies outside the model (AGENTS.md rule 11).
+        the plane lies outside the model (AGENTS.md rule 11). The widened range is kept
+        while the plane moves within it and the model range stays the same, so a slider
+        that the user moves does not rescale under the user.
         """
+        same_model_range = range_m == self._range_m
         self._range_m = range_m
         self._offset_m = offset_m
+        self._update_controls_range(keep=same_model_range)
         self._has_orientation = has_orientation
         self.setEnabled(editable)
         self._sync_widgets()
@@ -150,13 +159,34 @@ class PartingPlanePanel(QDockWidget):
         """The offset of the shown parting plane in meters, or ``None`` when there is none."""
         return self._offset_m
 
-    def _controls_range_mm(self) -> tuple[float, float] | None:
+    def _needed_controls_range_mm(self) -> tuple[float, float] | None:
+        """Return the model range widened to include the current offset, in mm."""
         if self._range_m is None:
             return None
         low_m, high_m = self._range_m
         if self._offset_m is not None:
             low_m, high_m = min(low_m, self._offset_m), max(high_m, self._offset_m)
         return m_to_mm(low_m), m_to_mm(high_m)
+
+    def _update_controls_range(self, *, keep: bool) -> None:
+        """Set the range of the controls for the current model range and offset.
+
+        With ``keep`` the current range stays as long as it still contains the needed one
+        and a plane is on, so moving a plane that started outside the model does not
+        shrink the range (and jump the slider) at every step; otherwise it is recomputed.
+        """
+        needed = self._needed_controls_range_mm()
+        current = self._controls_mm
+        if (
+            keep
+            and self._offset_m is not None
+            and needed is not None
+            and current is not None
+            and current[0] <= needed[0]
+            and needed[1] <= current[1]
+        ):
+            return
+        self._controls_mm = needed
 
     def _sync_widgets(self) -> None:
         """Put the state into the widgets with their signals blocked."""
@@ -170,7 +200,7 @@ class PartingPlanePanel(QDockWidget):
             self.enabled_check.setChecked(on)
             for control in (self.offset_slider, self.offset_spin, self.mid_height_button):
                 control.setEnabled(on)
-            controls = self._controls_range_mm()
+            controls = self._controls_mm
             # Without a known range (no model or no mold top) the box keeps no range of a
             # previous project either.
             self.offset_spin.setRange(*(controls if controls is not None else (0.0, 0.0)))
@@ -179,7 +209,8 @@ class PartingPlanePanel(QDockWidget):
                 self.offset_spin.setValue(
                     m_to_mm(display_zero(self._offset_m, LENGTH_ZERO_BELOW_M))
                 )
-                self.offset_slider.setValue(self._slider_position(self.offset_spin.value()))
+                if not self._slider_driven:
+                    self.offset_slider.setValue(self._slider_position(self.offset_spin.value()))
             else:
                 # No plane: show no height (not the one of a previous project) and put the
                 # slider at its start.
@@ -202,6 +233,7 @@ class PartingPlanePanel(QDockWidget):
         if offset_m == self._offset_m:
             return
         self._offset_m = offset_m
+        self._update_controls_range(keep=True)
         self._sync_widgets()
         self.hint_label.setText(self.hint_text())
         fit_width_to_body(self.scroll_area)
@@ -215,7 +247,11 @@ class PartingPlanePanel(QDockWidget):
 
     def _on_slider_moved(self, position: int) -> None:
         low, high = self.offset_spin.minimum(), self.offset_spin.maximum()
-        self.offset_spin.setValue(low + (high - low) * position / _SLIDER_STEPS)
+        self._slider_driven = True
+        try:
+            self.offset_spin.setValue(low + (high - low) * position / _SLIDER_STEPS)
+        finally:
+            self._slider_driven = False
 
     def _on_spin_changed(self, value_mm: float) -> None:
         self._choose(mm_to_m(value_mm))

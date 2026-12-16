@@ -15,11 +15,13 @@ import numpy as np
 import pytest
 from PySide6.QtCore import QLocale
 from PySide6.QtGui import QValidator
+from PySide6.QtWidgets import QSlider
 
 from mrfoundry.app.model_panel import ModelPanel, format_quantity
 from mrfoundry.app.numeric_input import DecimalSpinBox
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel, mid_height_m
 from mrfoundry.app.project_panel import ProjectPanel
+from mrfoundry.core.units import m_to_mm
 from mrfoundry.project import AnalysisInputRef, AnalysisRecord, Project
 
 if TYPE_CHECKING:
@@ -211,6 +213,84 @@ def test_the_slider_moves_the_spin_box(parting_panel: PartingPlanePanel) -> None
     parting_panel.offset_slider.setValue(250)
     assert parting_panel.offset_spin.value() == pytest.approx(25.0)
     assert parting_panel.offset_m == pytest.approx(0.025)
+
+
+def _echo_state_like_the_window(panel: PartingPlanePanel, range_m: tuple[float, float]) -> None:
+    """Answer every chosen offset with ``set_state``, as the main window does."""
+    panel.offset_chosen.connect(
+        lambda offset_m: panel.set_state(range_m, offset_m, has_orientation=True, editable=True)
+    )
+
+
+@pytest.mark.parametrize("echo", [False, True])
+def test_a_slider_drag_from_outside_the_model_keeps_the_handle_and_the_range(
+    parting_panel: PartingPlanePanel, echo: bool
+) -> None:
+    model_range_m = (0.0, 0.12)
+    parting_panel.set_state(model_range_m, 0.2, has_orientation=True, editable=True)
+    if echo:
+        _echo_state_like_the_window(parting_panel, model_range_m)
+    chosen: list[float | None] = []
+    parting_panel.offset_chosen.connect(chosen.append)
+    parting_panel.offset_slider.setValue(500)
+    assert chosen == [pytest.approx(0.1)]
+    assert parting_panel.offset_slider.value() == 500
+    assert parting_panel.offset_spin.minimum() == pytest.approx(0.0)
+    assert parting_panel.offset_spin.maximum() == pytest.approx(200.0)
+    assert parting_panel.offset_spin.value() == pytest.approx(100.0)
+    # The plane is inside the model now, so the outside warning is gone.
+    assert "outside the model" not in parting_panel.hint_label.text()
+
+
+@pytest.mark.parametrize("echo", [False, True])
+def test_key_steps_from_outside_the_model_move_the_handle_by_one_step(
+    parting_panel: PartingPlanePanel, echo: bool
+) -> None:
+    model_range_m = (0.0, 0.12)
+    parting_panel.set_state(model_range_m, 0.2, has_orientation=True, editable=True)
+    if echo:
+        _echo_state_like_the_window(parting_panel, model_range_m)
+    chosen: list[float | None] = []
+    parting_panel.offset_chosen.connect(chosen.append)
+    slider = parting_panel.offset_slider
+    for _ in range(5):
+        slider.triggerAction(QSlider.SliderAction.SliderPageStepSub)
+    # One page step (10 of 1000 positions) of the 0-200 mm range shown when the
+    # steps started is 2 mm, not a share of a range that shrinks after every step.
+    assert [round(m_to_mm(offset), 6) for offset in chosen if offset is not None] == [
+        198.0,
+        196.0,
+        194.0,
+        192.0,
+        190.0,
+    ]
+    assert slider.value() == 950
+    assert "outside the model" in parting_panel.hint_label.text()
+    # An arrow-key step (one position) moves the handle one position as well.
+    slider.triggerAction(QSlider.SliderAction.SliderSingleStepSub)
+    assert slider.value() == 949
+    assert m_to_mm(parting_panel.offset_m or 0.0) == pytest.approx(189.8)
+
+
+def test_a_new_state_with_another_model_range_recomputes_the_controls(
+    parting_panel: PartingPlanePanel,
+) -> None:
+    parting_panel.set_state((0.0, 0.12), 0.2, has_orientation=True, editable=True)
+    parting_panel.offset_slider.setValue(500)
+    assert parting_panel.offset_spin.maximum() == pytest.approx(200.0)
+    parting_panel.set_state((0.0, 0.1), 0.05, has_orientation=True, editable=True)
+    assert parting_panel.offset_spin.maximum() == pytest.approx(100.0)
+    assert parting_panel.offset_slider.value() == 500
+
+
+def test_switching_the_plane_off_drops_the_widened_range(
+    parting_panel: PartingPlanePanel,
+) -> None:
+    parting_panel.set_state((0.0, 0.12), 0.2, has_orientation=True, editable=True)
+    parting_panel.set_state((0.0, 0.12), None, has_orientation=True, editable=True)
+    parting_panel.enabled_check.setChecked(True)
+    assert parting_panel.offset_spin.maximum() == pytest.approx(120.0)
+    assert parting_panel.offset_slider.value() == 500
 
 
 def test_without_a_range_the_mid_height_button_and_toggle_choose_nothing(
