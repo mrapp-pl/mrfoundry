@@ -820,7 +820,8 @@ $ mrf hardware --json
 }
 ```
 
-The examples ran in a Linux container without OpenCL.
+The examples ran in a Linux container without OpenCL, as separate runs, so the available
+memory differs between them.
 
 ## Output encoding
 

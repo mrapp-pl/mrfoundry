@@ -12,7 +12,7 @@ import io
 import json
 import struct
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -255,6 +255,14 @@ def test_windows_groups_and_efficiency_classes_are_listed() -> None:
         "efficiency class 0: 8 physical cores, 8 logical cores",
         "efficiency class 1: 6 physical cores, 12 logical cores",
     ]
+
+
+def test_a_multi_line_driver_string_stays_on_one_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    odd = replace(GPU, name=b"Fake\nGPU  X", vendor=b"Fake\r\nVendor")
+    _use(monkeypatch, _sources(lambda: FakeOpenCL([odd])))
+    text = _run()[1]
+    assert "OpenCL device 1: Fake GPU X\n  vendor: Fake Vendor\n" in text
+    assert json.loads(_run("--json")[1])["opencl_devices"][0]["name"] == "Fake\nGPU  X"
 
 
 def test_main_runs_the_command_with_exit_code_0(

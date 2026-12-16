@@ -11,9 +11,11 @@ available memory and the commit limit, and every OpenCL device with its name, ve
 global memory, largest allocation, compute units and double precision (``cl_khr_fp64``)
 support. Sizes are printed in GiB, as the app's other memory texts are, followed by the exact
 byte count. A value the operating system does not report is ``not reported``. Without an OpenCL
-library, or with one that reports no device, the text says ``no OpenCL devices``. The result's
-notes (calls that failed) follow as ``note:`` lines; they are part of the result, so they go to
-stdout with it.
+library, or with one that reports no device, the text says ``no OpenCL devices``. The
+whitespace of a device name or vendor (a driver string) is collapsed to single spaces, so
+every field keeps its own line; the JSON keeps the strings as the driver reports them. The
+result's notes (calls that failed) follow as ``note:`` lines; they are part of the result, so
+they go to stdout with it.
 
 ``--json`` prints the same result as one JSON object on stdout and nothing else: the field names
 of the dataclasses of :mod:`mrfoundry.app.hardware`, sizes in bytes, ``null`` for a value that
@@ -100,14 +102,19 @@ def hardware_text(info: HardwareInfo) -> str:
 
 def _device_lines(number: int, device: OpenCLDevice) -> list[str]:
     return [
-        f"OpenCL device {number}: {device.name}",
-        f"  vendor: {device.vendor}",
+        f"OpenCL device {number}: {_one_line(device.name)}",
+        f"  vendor: {_one_line(device.vendor)}",
         f"  type: {device.device_type}",
         f"  global memory: {_size(device.global_memory_bytes)}",
         f"  max allocation: {_size(device.max_allocation_bytes)}",
         f"  compute units: {device.compute_units}",
         f"  fp64: {'yes' if device.fp64 else 'no'}",
     ]
+
+
+def _one_line(text: str) -> str:
+    """Join the lines of a driver string, so that every field stays on its own line."""
+    return " ".join(text.split())
 
 
 def _count(value: int | None) -> str:
