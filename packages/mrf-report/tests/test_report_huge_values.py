@@ -89,6 +89,7 @@ def test_html_shows_huge_values_in_si(tmp_path: Path) -> None:
     length = '<span data-si="1e+306 m" title="1e+306 m">1e+306 m</span>'
     assert f"<th>Voxel spacing (x, y, z)</th><td>{length} x " in report
     assert f"<th>Solidification modulus</th><td>{length}</td>" in report
+    assert f"<th>Largest distance</th><td>{length}</td>" in report
     assert f"{length} ± {length} (estimated, " in report
     volume = '<span data-si="1e+304 m3" title="1e+304 m3">1e+304 m3</span>'
     assert f"<th>Modulus volume V</th><td>{volume}</td>" in report
@@ -105,7 +106,13 @@ def test_print_shows_huge_values_in_si_once(tmp_path: Path) -> None:
     _no_infinite_text(report)
     assert "1e+306 m (1e+306 m)" not in report
     assert "1e+306 m ± 1e+306 m (estimated, " in report
-    assert "1e+304 m3</td>" in report
+    row = '<th width="35%" align="left">{}</th><td>{}</td>'
+    spacing = "1e+306 m x 4 mm (0.004 m) x 4 mm (0.004 m)"
+    assert row.format("Voxel spacing (x, y, z)", spacing) in report
+    assert row.format("Largest distance", "1e+306 m") in report
+    assert row.format("Solidification modulus", "1e+306 m") in report
+    assert row.format("Modulus volume V", "1e+304 m3") in report
+    assert row.format("Model volume (reference)", "1e+304 m3") in report
     assert "1e+305 m2</td>" in report
     assert "flat, -1e+306 m from the model origin" in report
     # Ordinary values in the same report are still converted, with the SI value after them.
