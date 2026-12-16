@@ -138,6 +138,32 @@ def test_create_project_refuses_to_overwrite(tmp_path: Path) -> None:
     assert load_project(project_path).project.name == "renamed"
 
 
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_create_project_refuses_a_link_to_the_model_file(tmp_path: Path, overwrite: bool) -> None:
+    source = _write_block_stl(tmp_path / "x.stl", "mm")
+    before = source.read_bytes()
+    link = tmp_path / "x.mrcast"
+    try:
+        link.symlink_to(source)
+    except (OSError, NotImplementedError):
+        pytest.skip("this system cannot create symbolic links")
+    result = import_casting_model(source, "mm", registry=STL_ONLY, now=NOW)
+    with pytest.raises(ValueError, match="must differ from the casting model file"):
+        create_project_from_import(result, link, now=NOW, overwrite=overwrite)
+    assert source.read_bytes() == before
+    assert link.is_symlink()
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_create_project_refuses_the_model_file_itself(tmp_path: Path, overwrite: bool) -> None:
+    source = _write_block_stl(tmp_path / "x.stl", "mm")
+    before = source.read_bytes()
+    result = import_casting_model(source, "mm", registry=STL_ONLY, now=NOW)
+    with pytest.raises(ValueError, match="must differ from the casting model file"):
+        create_project_from_import(result, source, now=NOW, overwrite=overwrite)
+    assert source.read_bytes() == before
+
+
 def test_create_project_detects_a_changed_source(tmp_path: Path) -> None:
     source = _write_block_stl(tmp_path / "a.stl", "mm")
     result = import_casting_model(source, "mm", registry=STL_ONLY, now=NOW)
