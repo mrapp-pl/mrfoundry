@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -154,10 +155,13 @@ def test_the_callers_alternate_object_store_is_not_read(
     root, commit = _repo(tmp_path)
     store = tmp_path / "store"
     shutil.copytree(root / ".git" / "objects", store)
-    (root / ".git" / "objects" / commit[:2] / commit[2:]).unlink()
+    commit_object = root / ".git" / "objects" / commit[:2] / commit[2:]
+    commit_object.chmod(stat.S_IREAD | stat.S_IWRITE)  # git writes it read-only (Windows)
+    commit_object.unlink()
     expected = BuildIdentity(commit=commit, modified=None, source="git")
     assert read_git_identity(root) == expected
-    # Check that the case can fail: git that keeps the variable reads the commit.
+    # Check that the case can fail: git that keeps the variable reads the commit. Not
+    # through _git(), which drops the variable.
     env = {key: value for key, value in os.environ.items() if key not in _GIT_REPOSITORY_ENV_VARS}
     env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = str(store)
     with_alternate = subprocess.run(
