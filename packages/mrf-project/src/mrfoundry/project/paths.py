@@ -129,7 +129,9 @@ def _caseless_key(name: str) -> str:
     """The name decomposed (NFD), case folded, and composed to NFC.
 
     Decomposing before case folding follows Unicode canonical caseless matching; the
-    final NFC step gives one key for canonically equivalent names.
+    final NFC step gives one key for canonically equivalent names. The case folding
+    is full, so ``ß`` becomes ``ss``; see :func:`validate_member_names_distinct_case`
+    for why that stricter key is kept.
     """
     return unicodedata.normalize("NFC", unicodedata.normalize("NFD", name).casefold())
 
@@ -157,6 +159,13 @@ def validate_member_names_distinct_case(names: Iterable[str]) -> None:
     names are compared with those removed too. Names that are exactly equal are not
     reported here; the caller checks exact duplicates on its own. A single name in
     any normalization form is accepted.
+
+    :meth:`str.casefold` is full case folding, which maps ``ß`` to ``ss``, so
+    ``straße.stl`` and ``strasse.stl`` are rejected as one name. Whether each file
+    system named above also treats them as one file is not settled here
+    (TODO(source)). The full case folding is kept on purpose either way: a refusal
+    that turns out to be needless is safer than letting one entry overwrite the
+    other on extraction.
 
     Raises:
         UnsafeArchiveError: Two different names are equal after NFC normalization
