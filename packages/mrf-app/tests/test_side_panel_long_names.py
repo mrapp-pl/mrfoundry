@@ -98,6 +98,16 @@ def test_a_letter_with_a_combining_accent_is_never_split(metrics: QFontMetrics) 
     assert shown.split(BREAK_OPPORTUNITY) == [letter] * 60
 
 
+def test_breaks_go_between_whole_characters_after_an_emoji(metrics: QFontMetrics) -> None:
+    # Qt counts positions in UTF-16; a character outside the BMP must not shift them.
+    accented = "e\N{COMBINING ACUTE ACCENT}"
+    family = "\N{MAN}\N{ZERO WIDTH JOINER}\N{WOMAN}\N{ZERO WIDTH JOINER}\N{GIRL}"
+    flag = "\N{REGIONAL INDICATOR SYMBOL LETTER P}\N{REGIONAL INDICATOR SYMBOL LETTER L}"
+    clusters = ["\N{MATHEMATICAL DOUBLE-STRUCK CAPITAL X}", family, "x", flag, *[accented] * 3]
+    shown = break_long_words("".join(clusters), metrics, 1)
+    assert shown.split(BREAK_OPPORTUNITY) == clusters
+
+
 # -- the panels ------------------------------------------------------------------------
 
 
@@ -155,6 +165,29 @@ def test_normal_names_look_as_before(model_panel: ModelPanel, project_panel: Pro
         assert label.wordWrap()
 
 
+def test_the_accessible_name_holds_the_full_text_of_a_broken_label(
+    model_panel: ModelPanel,
+) -> None:
+    model_panel.set_result(_import_result(f"{_LONG_NAME}.stl"))
+    assert model_panel.info_label.accessibleName() == model_panel.info_text()
+    model_panel.set_result(_import_result("block.stl"))
+    assert model_panel.info_label.accessibleName() == ""
+
+
+def test_a_larger_font_breaks_a_word_that_fitted_before(qapp: QApplication) -> None:
+    label = WrapAnywhereLabel()
+    word = "x" * 25
+    label.wrap_width_px = label.fontMetrics().horizontalAdvance(word)
+    label.set_full_text(word)
+    assert label.text() == word
+    font = label.font()
+    font.setPointSizeF(3 * font.pointSizeF())
+    label.setFont(font)
+    assert label.text() == BREAK_OPPORTUNITY.join(word)
+    assert label.full_text() == word
+    label.deleteLater()
+
+
 # -- copying ---------------------------------------------------------------------------
 
 
@@ -173,6 +206,16 @@ def test_text_copied_from_the_label_has_no_break_opportunities(qapp: QApplicatio
     QTest.keyClick(label, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
     assert QGuiApplication.clipboard().text() == text
     label.deleteLater()
+
+
+def test_several_copied_lines_have_no_break_opportunities(model_panel: ModelPanel) -> None:
+    model_panel.set_result(_import_result(f"{_LONG_NAME}.stl"))
+    label = model_panel.info_label
+    model_panel.show()
+    label.setFocus()
+    label.setSelection(0, len(label.text()))
+    QTest.keyClick(label, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+    assert QGuiApplication.clipboard().text() == model_panel.info_text()
 
 
 def test_other_clipboard_text_is_left_alone(qapp: QApplication) -> None:

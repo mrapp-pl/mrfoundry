@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 
 from PySide6 import QtGui
-from PySide6.QtCore import QCoreApplication, QSize, Qt, QTextBoundaryFinder
+from PySide6.QtCore import QCoreApplication, QEvent, QSize, Qt, QTextBoundaryFinder
 from PySide6.QtGui import QClipboard, QFontMetrics, QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -75,14 +75,20 @@ def break_long_words(text: str, metrics: QFontMetrics, width_px: int) -> str:
 
 
 def _graphemes(word: str) -> list[str]:
-    """Split ``word`` into its grapheme clusters (the characters a reader sees)."""
+    """Split ``word`` into its grapheme clusters (the characters a reader sees).
+
+    Qt reports the boundaries as UTF-16 positions, which differ from Python's code point
+    positions after a character outside the Basic Multilingual Plane (an emoji, a flag),
+    so the word is cut in UTF-16 and each cluster decoded on its own.
+    """
+    utf16 = word.encode("utf-16-le")
     finder = QTextBoundaryFinder(QTextBoundaryFinder.BoundaryType.Grapheme, word)
     clusters: list[str] = []
     start = 0
     end = finder.toNextBoundary()
     while end != -1:
         if end > start:
-            clusters.append(word[start:end])
+            clusters.append(utf16[2 * start : 2 * end].decode("utf-16-le"))
         start = end
         end = finder.toNextBoundary()
     return clusters
@@ -93,9 +99,9 @@ class WrapAnywhereLabel(QLabel):
 
     Set the text with :meth:`set_full_text`. A word wider than :attr:`wrap_width_px` then
     gets a break opportunity between its characters, so it wraps instead of widening the
-    panel, and the tool tip shows the full text. Text copied from the label, to the
-    clipboard or to the mouse selection, gets back the full text without the break
-    opportunities.
+    panel, and the tool tip and the accessible name hold the full text. Text copied from
+    the label, to the clipboard or to the mouse selection, gets back the full text without
+    the break opportunities. The breaks are worked out again when the font changes.
     """
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -118,7 +124,16 @@ class WrapAnywhereLabel(QLabel):
         self._full_text = text
         shown = break_long_words(text, self.fontMetrics(), self.wrap_width_px)
         self.setText(shown)
-        self.setToolTip(plain_tool_tip(text) if shown != text else "")
+        broken = shown != text
+        self.setToolTip(plain_tool_tip(text) if broken else "")
+        # An empty accessible name lets Qt use the label's text, as for any label.
+        self.setAccessibleName(text if broken else "")
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        # Qt may send a font change from the base constructor, before the text exists.
+        if event.type() == QEvent.Type.FontChange and hasattr(self, "_full_text"):
+            self.set_full_text(self._full_text)
 
     def _clean_clipboard(self) -> None:
         self._remove_breaks(QClipboard.Mode.Clipboard)
@@ -132,7 +147,9 @@ class WrapAnywhereLabel(QLabel):
             return
         clipboard = QGuiApplication.clipboard()
         copied = clipboard.text(mode)
-        if BREAK_OPPORTUNITY in copied and copied == self.selectedText():
+        # The selected text separates its lines with U+2029; the copied text uses "\n".
+        selected = self.selectedText().replace("\N{PARAGRAPH SEPARATOR}", "\n")
+        if BREAK_OPPORTUNITY in copied and copied == selected:
             clipboard.setText(copied.replace(BREAK_OPPORTUNITY, ""), mode)
 
 
