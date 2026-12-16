@@ -34,9 +34,13 @@ def _strict_points(values: object) -> object:
     A bool is an int, so it is excluded by name; a string such as ``"2"`` is not coerced.
     Any other iterable pydantic would accept as a tuple (a list, a generator) is turned into
     a tuple first, so pydantic validates the very items checked here and a generator is read
-    only once. A str, bytes or a mapping is not split into items; pydantic rejects it.
+    only once. A str or a mapping is not split into items; pydantic rejects it. A byte
+    buffer (bytes, bytearray, memoryview) is rejected here: its items are its bytes, and
+    pydantic would turn a memoryview into a tuple of them.
     """
-    if isinstance(values, str | bytes | bytearray | Mapping) or not isinstance(values, Iterable):
+    if isinstance(values, bytes | bytearray | memoryview):
+        raise ValueError(f"points must be a sequence of numbers, not a {type(values).__name__}")
+    if isinstance(values, str | Mapping) or not isinstance(values, Iterable):
         return values
     try:
         points = tuple(values)
@@ -142,7 +146,14 @@ class PiecewiseLinearTable(BaseModel):
         ``(y1 - y0) * ((at - x0) / (x1 - x0))`` instead, so it is not lost. That scaled
         value is within one unit in the last place of the exact value, but it is not always
         correctly rounded (for a ``y0`` below about ``1e-292`` it can differ from the plain
-        formula's correctly rounded ``y0`` by one unit in the last place).
+        formula's correctly rounded ``y0`` by one unit in the last place). A product that
+        underflows only partly, to a nonzero subnormal, is not scaled: the plain formula then
+        keeps only the subnormal's few significant bits and loses precision with no warning,
+        the more the closer the product is to the smallest subnormal. With ``x`` from ``0`` to
+        ``1e-300`` and ``y`` from ``0`` to ``1e-20`` the relative error is about ``1e-5`` at
+        ``5e-301``, about ``1e-2`` at ``1e-302`` and up to almost the whole value at
+        ``2.6e-304``, just above where the product rounds to zero and is scaled. This is
+        accepted because such inputs do not occur in foundry data.
         """
         if not self.x_min <= at <= self.x_max:
             return None
