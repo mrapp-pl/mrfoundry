@@ -228,7 +228,7 @@ def bring_to_front(window: QWidget) -> None:
 
 
 def language_menu_text(name: str) -> str:
-    """Return the Language menu text of a language ``name``: its first letter as the mnemonic.
+    """Return the Language menu text of a language ``name``, with a mnemonic on its start.
 
     The names stay plain in :data:`~mrfoundry.app.languages.LANGUAGE_NAMES` (the docs quote
     them), so the ``&`` is added here; a literal ``&`` in a name is escaped as ``&&``.
