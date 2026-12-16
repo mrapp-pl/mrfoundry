@@ -111,7 +111,6 @@ from typing import Literal
 import edt
 import numpy as np
 from numpy.typing import NDArray
-from scipy import ndimage
 
 from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh.alignment import COUNT_RTOL, coordinate_band_voxels, max_abs_coordinate_m
@@ -581,6 +580,8 @@ def _sorted_candidates(
     field: NDArray[np.float64], mask: NDArray[np.bool_]
 ) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
     """Flat indices and values of the inside local maxima, in increasing order of value."""
+    from scipy import ndimage  # heavy: keep it off the import path of the CLI
+
     is_candidate = np.less_equal(ndimage.maximum_filter(field, size=3, mode="constant"), field)
     is_candidate &= mask
     flat = np.flatnonzero(is_candidate)
@@ -637,6 +638,8 @@ def _ridges(field: NDArray[np.float64], grid: VoxelGrid) -> _Ridges:
         The smallest ridge value, the thinnest-wall estimate, and the value and thickness
         estimate of the shallowest hidden ridge (``None`` when there is none).
     """
+    from scipy import ndimage
+
     field = np.ascontiguousarray(field, dtype=np.float64)
     shape = field.shape
     flat, values = _sorted_candidates(field, grid.mask)

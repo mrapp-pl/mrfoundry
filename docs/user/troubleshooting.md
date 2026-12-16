@@ -80,6 +80,7 @@ itself after `error:`. The reason is one of:
 | `STEP file could not be read within N s; the reader was stopped ...: <path>` | OCCT did not finish reading the file within the time limit (`STEP_READ_TIMEOUT_S`, 300 s). On some damaged files OCCT never finishes. The app and `mrf` cannot set a longer limit. Export the file again from CAD, or export the model as STL instead (the STL reader has no time limit). An STL file has no length unit, so choose it in "STL unit" or with `--unit`; see [The model is 1000 times too large or too small](#the-model-is-1000-times-too-large-or-too-small). | `mrf-cad/src/mrfoundry/cad/step_io.py` (`StepReadTimeoutError`) |
 | `the STEP reader stopped unexpectedly (exit code N); OCCT cannot read the file: <path>` | OCCT crashed while reading the file, which is usually damaged. The program itself keeps running. Export the file again from CAD. | `mrf-cad/src/mrfoundry/cad/step_io.py` (`StepReadCrashError`) |
 | `cannot tessellate <path>: ...` or `the STEP shape has an empty bounding box` | The STEP geometry cannot be turned into a surface. Check the model in CAD. When the message adds `the model's bounding-box diagonal is ... m when read in '...', outside the plausible range ...`, the model is far too small or too large: check the length unit of the file (for example a part drawn in meters in a file that declares millimeters), or the file holds no faces at all (only points or curves). | `mrf-cad/src/mrfoundry/cad/step_reader.py` |
+| `the STEP geometry of <path> is degenerate (collapsed below the OCCT tolerance or unbounded), so it has no measurable size; ...` | The geometry is so small that OCCT cannot measure it (for example coordinates written with a wrong exponent, or a length unit with a zero factor), or it is unbounded. Check the length unit of the file and the model in CAD. | `mrf-cad/src/mrfoundry/cad/step_reader.py` (`_bounding_box_diagonal_m`) |
 | `casting model file not found: <path>` | The file was moved or deleted. | `model_readers.py`, `mrf-app/src/mrfoundry/app/cli.py` |
 | `casting model path is a folder, not a file: <path>` | `mrf import` was given a folder. Give the path of the model file inside it, not the folder. | `mrf-app/src/mrfoundry/app/cli.py` (`_import`) |
 
@@ -225,6 +226,25 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 - **What to do:** do not overwrite the other file. Restore it, and keep your work in a new
   project.
 
+### Save as says the casting model could not be imported
+
+- **The dialog shows:** "Cannot save project" after **File > Save as...** of a model opened with
+  **File > Open model...**, with the reason "The casting model could not be imported. See the
+  details."
+- **Details:** one of two messages (`ModelImportError`, from
+  `mrf-workflow/src/mrfoundry/workflow/model_import.py`, `create_project_from_import`):
+  - `<path> changed after it was imported; import it again`: the model file was changed since
+    it was opened, for example exported again from CAD to the same path.
+  - `<path> cannot be read after it was imported (<reason>); import it again`: the model file
+    is gone (deleted or moved; the reason is then `No such file or directory`) or cannot be read.
+- **Cause:** Save as stores the model as it was when it was opened, and checks that the file
+  still holds it. No project file is written. **File > New project from model...** runs the
+  same check right after its import, so it can show the same dialog only if the file changes
+  or disappears in that short time.
+- **What to do:** open the model again with **File > Open model...** (it reads the file as it
+  is now; open it from where it is now, or restore it first if it was deleted), check it, then use **File > Save as...** again. Or create the project at once with
+  **File > New project from model...**.
+
 ### Old analyses
 
 An analysis stored before the solidification modulus existed shows "Solidification modulus: not
@@ -349,7 +369,7 @@ example and the exit codes are in [cli.md](../cli.md#mrf-hot-spots); what the nu
 too (**Analysis > Find hot spots**, see
 [In the desktop app](hot-spots-and-feeding-zones.md#in-the-desktop-app)); this section is about
 the command. Errors are one line on stderr starting with `error:` and exit
-code 1; a wrong option gives the usage text and exit code 2 (`mrf-app/src/mrfoundry/app/cli.py`:
+code 1; a wrong option gives the usage text and exit code 2 (`mrf-app/src/mrfoundry/app/cli_args.py`:
 `EXIT_ERROR`, `EXIT_USAGE`; `cli_hot_spots.py`).
 
 ### No distance field (after `--no-field`)
@@ -409,7 +429,7 @@ code 1; a wrong option gives the usage text and exit code 2 (`mrf-app/src/mrfoun
 
 Errors of `mrf` are one line starting with `error:` and exit code 1; a wrong command line gives
 code 2; success (warnings allowed) is 0 ([cli.md](../cli.md#exit-codes-and-errors);
-`mrf-app/src/mrfoundry/app/cli.py`: `EXIT_OK`, `EXIT_ERROR`, `EXIT_USAGE`). An unexpected error
+`mrf-app/src/mrfoundry/app/cli_args.py`: `EXIT_OK`, `EXIT_ERROR`, `EXIT_USAGE`). An unexpected error
 reads `error: unexpected <ExceptionType>: ...`; run `mrf --verbose <command>` for the traceback.
 The desktop app exports the same solid with **File > Export STEP...**; from a terminal use `mrf export-step`
 ([cli.md](../cli.md#mrf-export-step)). The messages below are those of the command. The app does

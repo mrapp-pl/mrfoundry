@@ -12,7 +12,8 @@ the panel as wide as that word, because a label breaks lines only between words.
 full text in its tool tip.
 
 The module also gives the title-bar buttons of a panel their screen-reader texts again after
-a language switch (:func:`retranslate_title_bar_buttons`).
+a language switch (:func:`retranslate_title_bar_buttons`), and lets the mouse and the keyboard
+select the text lines of a panel (:func:`make_text_selectable`).
 """
 
 from __future__ import annotations
@@ -41,10 +42,12 @@ from PySide6.QtWidgets import (
 
 __all__ = [
     "BREAK_OPPORTUNITY",
+    "SELECTABLE_TEXT",
     "BodyScrollArea",
     "WrapAnywhereLabel",
     "break_long_words",
     "fit_width_to_body",
+    "make_text_selectable",
     "plain_tool_tip",
     "retranslate_title_bar_buttons",
     "set_scrollable_body",
@@ -60,6 +63,22 @@ _TITLE_BAR_BUTTONS = (
     ("qt_dockwidget_floatbutton", "Float", "Undocks and re-attaches the dock widget"),
     ("qt_dockwidget_closebutton", "Close", "Closes the dock widget"),
 )
+
+SELECTABLE_TEXT = (
+    Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard
+)
+"""Text a user can select and copy with the mouse and the keyboard.
+
+Qt gives such a label only click focus, so :func:`make_text_selectable` also gives it Tab
+focus: a keyboard user can then reach the label, select its text and copy it.
+"""
+
+
+def make_text_selectable(label: QLabel) -> None:
+    """Let the mouse and the keyboard select the text of ``label`` (Tab reaches it)."""
+    label.setTextInteractionFlags(SELECTABLE_TEXT)
+    label.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
 
 # Qt's own context menu for selectable text: its context and source texts in Qt's catalog.
 _TEXT_CONTROL_CONTEXT = "QWidgetTextControl"

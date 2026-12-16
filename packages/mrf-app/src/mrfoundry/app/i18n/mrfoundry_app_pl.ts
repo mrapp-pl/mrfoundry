@@ -649,7 +649,7 @@
     </message>
     <message>
         <source>The moduli of the feeding zones cannot be checked: the surface mesh is open or inverted, so it gives no reference volume for the voxel volume of the zones. Repair the model.</source>
-        <translation>Nie można sprawdzić modułów stref zasilania: siatka powierzchni jest otwarta albo odwrócona, więc nie daje objętości odniesienia dla objętości wokselowej stref. Napraw model.</translation>
+        <translation>Nie można sprawdzić modułów stref zasilania: siatka powierzchniowa jest otwarta albo odwrócona, więc nie daje objętości odniesienia dla objętości wokselowej stref. Napraw model.</translation>
     </message>
     <message>
         <source>The solidification modulus may be too large: {share} % of the casting surface has no voxel of the casting nearby, so its cooling area is not counted. Give a finer voxel spacing.</source>
@@ -768,6 +768,10 @@
     <message>
         <source>Tool bar</source>
         <translation>Pasek narzędzi</translation>
+    </message>
+    <message>
+        <source>Job progress</source>
+        <translation>Postęp zadania</translation>
     </message>
     <message>
         <source>&amp;View</source>
@@ -1712,6 +1716,65 @@ wall [mm]</source>
     <message>
         <source>No key on this system</source>
         <translation>Brak skrótu w tym systemie</translation>
+    </message>
+</context>
+<context>
+    <name>TimeSeriesView</name>
+    <message>
+        <source>{quantity} [{unit}]</source>
+        <translation>{quantity} [{unit}]</translation>
+    </message>
+    <message>
+        <source>Move through the frames of the time series</source>
+        <translation>Przesuń po klatkach serii czasowej</translation>
+    </message>
+    <message>
+        <source>Frame</source>
+        <translation>Klatka</translation>
+    </message>
+    <message>
+        <source>&amp;Speed:</source>
+        <translation>&amp;Szybkość:</translation>
+    </message>
+    <message>
+        <source>Frames shown per second of playback</source>
+        <translation>Liczba klatek pokazywanych na sekundę odtwarzania</translation>
+    </message>
+    <message>
+        <source>{count} frames/s</source>
+        <translation>{count} kl./s</translation>
+    </message>
+    <message>
+        <source>&amp;Pause</source>
+        <translation>&amp;Wstrzymaj</translation>
+    </message>
+    <message>
+        <source>Stop playing at the shown frame</source>
+        <translation>Zatrzymaj odtwarzanie na pokazanej klatce</translation>
+    </message>
+    <message>
+        <source>&amp;Play</source>
+        <translation>&amp;Odtwórz</translation>
+    </message>
+    <message>
+        <source>Play the frames up to the last one</source>
+        <translation>Odtwórz klatki do ostatniej</translation>
+    </message>
+    <message>
+        <source>No frames to play.</source>
+        <translation>Brak klatek do odtworzenia.</translation>
+    </message>
+    <message>
+        <source>Frame {index} of {count}, t = {time} s</source>
+        <translation>Klatka {index} z {count}, t = {time} s</translation>
+    </message>
+    <message>
+        <source>No values to show.</source>
+        <translation>Brak wartości do pokazania.</translation>
+    </message>
+    <message>
+        <source>Color range over all frames: {low}{dash}{high} {unit}</source>
+        <translation>Zakres kolorów dla wszystkich klatek: {low}{dash}{high} {unit}</translation>
     </message>
 </context>
 <context>

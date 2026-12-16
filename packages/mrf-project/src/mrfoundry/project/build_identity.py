@@ -165,7 +165,8 @@ def read_build_stamp(path: Path) -> BuildIdentity:
     """Read a build stamp written by :func:`write_build_stamp`; a bad stamp gives unknown."""
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+        # RecursionError: deeply nested arrays or objects.
         return _UNKNOWN_IDENTITY
     if not isinstance(document, dict):
         return _UNKNOWN_IDENTITY

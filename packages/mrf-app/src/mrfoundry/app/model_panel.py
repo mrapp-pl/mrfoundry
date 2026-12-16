@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QDockWidget, QLabel, QVBoxLayout, QWidget
@@ -17,6 +18,7 @@ from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.side_panel import (
     WrapAnywhereLabel,
     fit_width_to_body,
+    make_text_selectable,
     plain_tool_tip,
     set_scrollable_body,
 )
@@ -49,20 +51,33 @@ def format_quantity(value: float, decimal_point: str = C_DECIMAL_POINT) -> str:
     return localize_number(text, decimal_point)
 
 
-_SELECTABLE_TEXT = (
-    Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard
-)
-"""Text a user can select and copy with the mouse and the keyboard.
+@dataclass(frozen=True)
+class _MeshNumbers:
+    """The mesh quantities the panel shows, read once per imported result.
 
-Qt gives such a label only click focus, so ``_make_selectable`` also gives it Tab focus:
-a keyboard user can then reach the label, select its text and copy it.
-"""
+    Each of ``SurfaceMesh.is_watertight``, ``area_m2`` and ``volume_m3`` builds a new
+    trimesh; reading them on every text update (every language switch) blocked the GUI.
+    ``volume_m3`` is ``None`` when the panel does not show a volume (a surface that is not
+    watertight, or an import warning that makes the volume unreliable), so it is not read.
+    """
 
+    is_watertight: bool
+    area_m2: float
+    volume_m3: float | None
 
-def _make_selectable(label: QLabel) -> None:
-    """Let the mouse and the keyboard select the text of ``label`` (Tab reaches it)."""
-    label.setTextInteractionFlags(_SELECTABLE_TEXT)
-    label.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    @classmethod
+    def of(cls, result: ImportResult) -> _MeshNumbers:
+        """Read the quantities of ``result.mesh`` once each."""
+        mesh = result.mesh
+        is_watertight = mesh.is_watertight
+        volume_reliable = is_watertight and not any(
+            w.code in VOLUME_UNRELIABLE_CODES for w in result.warnings
+        )
+        return cls(
+            is_watertight=is_watertight,
+            area_m2=mesh.area_m2,
+            volume_m3=mesh.volume_m3 if volume_reliable else None,
+        )
 
 
 class ModelPanel(QDockWidget):
@@ -78,6 +93,8 @@ class ModelPanel(QDockWidget):
             Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
         )
         self._result: ImportResult | None = None
+        self._numbers: tuple[ImportResult, _MeshNumbers] | None = None
+        """The quantities of ``_numbers[0].mesh``; see :meth:`_mesh_numbers`."""
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
         """Decimal separator of the UI language (set by the window); a dot by default."""
 
@@ -89,13 +106,13 @@ class ModelPanel(QDockWidget):
         self.info_label = WrapAnywhereLabel(body)
         margins = layout.contentsMargins()
         self.info_label.wrap_width_px = _PANEL_MIN_WIDTH_PX - margins.left() - margins.right()
-        _make_selectable(self.info_label)
+        make_text_selectable(self.info_label)
         layout.addWidget(self.info_label)
         self.warnings_label = QLabel(body)
         # An untranslated warning falls back to its own text, which may name the file.
         self.warnings_label.setTextFormat(Qt.TextFormat.PlainText)
         self.warnings_label.setWordWrap(True)
-        _make_selectable(self.warnings_label)
+        make_text_selectable(self.warnings_label)
         layout.addWidget(self.warnings_label)
         layout.addStretch(1)
         self.scroll_area = set_scrollable_body(self, body)
@@ -104,7 +121,17 @@ class ModelPanel(QDockWidget):
     def set_result(self, result: ImportResult | None) -> None:
         """Describe ``result`` (or nothing) and list its import warnings."""
         self._result = result
+        self._numbers = None  # read again for the new result; do not keep the old mesh
         self.retranslate_ui()
+
+    def _mesh_numbers(self) -> _MeshNumbers | None:
+        """Return the quantities of the current result, read once per result object."""
+        result = self._result
+        if result is None:
+            return None
+        if self._numbers is None or self._numbers[0] is not result:
+            self._numbers = (result, _MeshNumbers.of(result))
+        return self._numbers[1]
 
     # -- texts -------------------------------------------------------------------------
 
@@ -130,7 +157,8 @@ class ModelPanel(QDockWidget):
     def info_text(self) -> str:
         """Return the file, its length unit and the model size, one item per line."""
         result = self._result
-        if result is None:
+        numbers = self._mesh_numbers()
+        if result is None or numbers is None:
             return self.tr("No casting model imported. Use File > Open model.")
         mesh = result.mesh
         extent_m = mesh.extent_m
@@ -145,9 +173,9 @@ class ModelPanel(QDockWidget):
                 z=format_mm(float(extent_m[2]), decimal_point=point),
             ),
             self.tr("Triangles: {count}").format(count=len(mesh.faces)),
-            self.tr("Watertight: yes") if mesh.is_watertight else self.tr("Watertight: no"),
+            self.tr("Watertight: yes") if numbers.is_watertight else self.tr("Watertight: no"),
             self.tr("Surface area: {area} cm²").format(
-                area=format_quantity(m2_to_cm2(mesh.area_m2), point)
+                area=format_quantity(m2_to_cm2(numbers.area_m2), point)
             ),
             self.volume_line(),
             # TODO(source): show the mass (volume x density) once the data/ package holds
@@ -162,16 +190,14 @@ class ModelPanel(QDockWidget):
         consistently oriented, outward normals and no overlapping bodies. The import checks
         (``check_surface_mesh``) report the other cases as warnings, which are used here:
         the volume is withheld after an inconsistent orientation, inverted normals or
-        overlapping bodies, because the signed mesh volume is then wrong.
+        overlapping bodies, because the signed mesh volume is then wrong. The quantities are
+        read once per result (:meth:`_mesh_numbers`).
         """
-        result = self._result
-        mesh = result.mesh if result is not None else None
-        if result is None or mesh is None or not mesh.is_watertight:
+        numbers = self._mesh_numbers()
+        if numbers is None or not numbers.is_watertight:
             return self.tr("Volume: not available (the surface is not watertight)")
-        if any(w.code in VOLUME_UNRELIABLE_CODES for w in result.warnings):
-            return self.tr("Volume: not available (see the import warnings)")
-        volume_m3 = mesh.volume_m3
-        if volume_m3 <= 0.0:
+        volume_m3 = numbers.volume_m3
+        if volume_m3 is None or volume_m3 <= 0.0:
             return self.tr("Volume: not available (see the import warnings)")
         return self.tr("Volume: {volume} cm³").format(
             volume=format_quantity(m3_to_cm3(volume_m3), self.decimal_point())

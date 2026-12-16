@@ -310,6 +310,37 @@ def test_export_step_adds_the_suffix_and_cancel_writes_nothing(
     assert not (tmp_path / "plain").exists()
 
 
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        ("plain", "plain.step"),
+        ("part.v2", "part.v2.step"),
+        ("part.stp", "part.stp"),
+        ("part.STEP", "part.STEP"),
+        (".zip", ".zip.step"),
+    ],
+)
+def test_step_output_path_adds_the_suffix_unless_the_name_has_one(
+    given: str, expected: str
+) -> None:
+    from mrfoundry.app.main_window import MainWindow
+    from mrfoundry.app.main_window_step import step_output_path
+
+    assert step_output_path(Path(given)) == Path(expected)
+    assert MainWindow.step_output_path(Path(given)) == Path(expected)
+
+
+@pytest.mark.parametrize("given", [".step", ".STEP", ".stp", ".Stp", "dir/.step", "dir/.stp"])
+def test_step_output_path_keeps_a_name_that_is_just_a_step_suffix(given: str) -> None:
+    # Path(".step").suffix is "" (a dot-file name), so the suffix check alone added it
+    # again (#1124).
+    from mrfoundry.app.main_window import MainWindow
+    from mrfoundry.app.main_window_step import step_output_path
+
+    assert step_output_path(Path(given)) == Path(given)
+    assert MainWindow.step_output_path(Path(given)) == Path(given)
+
+
 def test_export_step_error_shows_a_message(
     window: "MainWindow", tmp_path: Path, warnings_shown: list[tuple[str, str]]
 ) -> None:

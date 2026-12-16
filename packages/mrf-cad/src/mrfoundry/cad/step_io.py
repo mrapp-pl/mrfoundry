@@ -22,12 +22,14 @@ import errno
 import io
 import math
 import multiprocessing
+import numbers
 import os
 import pickle
 import re
 import signal
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from multiprocessing.connection import Connection, wait
@@ -228,6 +230,14 @@ _MAX_IDLE_STEP_READERS = 1
 # be reported; a process that closed the pipe is already exiting.
 _STEP_READER_EXIT_WAIT_S = 5.0
 
+# The longest single wait for a reader's answer, in seconds. A platform limit, not a physical
+# constant: ``multiprocessing.connection.wait`` passes its timeout in whole milliseconds to
+# ``poll`` (a C ``int``) on POSIX and to ``WaitForMultipleObjects`` (a 32-bit ``DWORD``) on
+# Windows, and raises ``OverflowError`` beyond that (#1199). This is the largest whole number of
+# seconds whose milliseconds fit a signed 32-bit integer (about 24.8 days); a longer time limit
+# is waited for in several waits of at most this length.
+_MAX_SINGLE_WAIT_S = float((2**31 - 1) // 1000)
+
 
 STEP_VERIFY_RTOL = 1e-6
 """Relative tolerance of the read-back check of :func:`write_step` (``verify=True``) for volume
@@ -355,9 +365,12 @@ def read_step(path: str | Path, *, timeout_s: float = STEP_READ_TIMEOUT_S) -> To
             ``filename`` is ``path``.
         StepError: the file cannot be parsed, has syntax errors in an entity, has geometry
             OCCT cannot read (for example a reference cycle), or contains no transferable
-            shape. :class:`StepReadTimeoutError` when OCCT did not finish within
+            shape, or its length unit has a conversion factor that is zero, negative or not
+            finite. :class:`StepReadTimeoutError` when OCCT did not finish within
             ``timeout_s``, :class:`StepReadCrashError` when it crashed.
-        ValueError: ``timeout_s`` is not a positive finite number.
+        ValueError: ``timeout_s`` is not a positive finite number (an ``int`` too large to
+            convert to ``float`` included). Any positive finite limit is honored: a limit
+            longer than one wait of the platform allows is waited for in several waits.
     """
     return read_step_with_unit(path, timeout_s=timeout_s)[0]
 
@@ -398,19 +411,20 @@ def read_step_with_unit(
             ``filename`` is ``path``.
         StepError: the file cannot be parsed, has syntax errors in an entity, has geometry
             OCCT cannot read (for example a reference cycle), or contains no transferable
-            shape. :class:`StepReadTimeoutError` when OCCT did not finish within
+            shape, or its length unit has a conversion factor that is zero, negative or not
+            finite. :class:`StepReadTimeoutError` when OCCT did not finish within
             ``timeout_s``, :class:`StepReadCrashError` when the reader process crashed.
             Each names the file.
         ValueError: the file declares no length unit and ``assumed_unit`` is not a known
-            length unit, or ``timeout_s`` is not a positive finite number.
+            length unit, or ``timeout_s`` is not a positive finite number (an ``int`` too
+            large to convert to ``float`` included). Any positive finite limit is honored: a
+            limit longer than one wait of the platform allows is waited for in several waits.
     """
-    # ``bool`` is an ``int`` subclass, so ``True`` would pass as one second.
-    if isinstance(timeout_s, bool) or not (math.isfinite(timeout_s) and timeout_s > 0.0):
-        raise ValueError(f"timeout_s must be a positive finite number, got {timeout_s!r}")
+    limit_s = _checked_timeout_s(timeout_s)
     file_path = _existing_step_file(path)
     reader = _take_step_reader()
     try:
-        reply = reader.read(file_path, assumed_unit, timeout_s)
+        reply = reader.read(file_path, assumed_unit, limit_s)
     except BaseException:
         # A reader that timed out, crashed or was interrupted is in an unknown state.
         reader.close()
@@ -420,6 +434,29 @@ def read_step_with_unit(
         raise reply
     brep, unit = reply
     return _shape_from_brep(brep, file_path), unit
+
+
+def _checked_timeout_s(timeout_s: float) -> float:
+    """``timeout_s`` as a ``float``; ``ValueError`` unless it is a positive finite number.
+
+    Raises:
+        TypeError: ``timeout_s`` is not a real number (a string, for example).
+        ValueError: ``timeout_s`` is not a positive finite number.
+    """
+    if not isinstance(timeout_s, numbers.Real):
+        raise TypeError(f"timeout_s must be a real number, got {type(timeout_s).__name__}")
+    message = "timeout_s must be a positive finite number, got "
+    # ``bool`` is an ``int`` subclass, so ``True`` would pass as one second.
+    if isinstance(timeout_s, bool):
+        raise ValueError(f"{message}{timeout_s!r}")
+    try:
+        limit_s = float(timeout_s)
+    except OverflowError:
+        # A number beyond the range of ``float`` (#1199); its repr can be thousands of digits.
+        raise ValueError(f"{message}a number beyond the float range") from None
+    if not (math.isfinite(limit_s) and limit_s > 0.0):
+        raise ValueError(f"{message}{timeout_s!r}")
+    return limit_s
 
 
 def _existing_step_file(path: str | Path) -> Path:
@@ -451,7 +488,13 @@ def _read_step_in_process(
         read_status = reader.ReadFile(str(file_path))
     if read_status != IFSelect_RetDone:
         raise StepError(f"cannot parse STEP file: {file_path}")
-    unit = _declared_length_unit(reader)
+    try:
+        unit = _declared_length_unit(reader)
+    except _InvalidLengthFactorError as error:
+        raise StepError(
+            f"the length unit of STEP file {file_path} has an invalid conversion factor "
+            f"({error.factor_mm!r} mm per file unit); it must be positive and finite"
+        ) from None
     # Must be set after ReadFile: the reader then scales the file units to meters.
     reader.SetSystemLengthUnit(_SHAPE_UNIT_MM)
     with _occt_messages_silenced():
@@ -586,9 +629,7 @@ class _StepReader:
             working_directory = None
         try:
             self._connection.send((str(file_path), assumed_unit, working_directory))
-            # The process sentinel too: on Windows the pipe does not report a dead reader, so
-            # a crash would otherwise wait out the whole time limit.
-            ready = wait([self._connection, self._process.sentinel], timeout_s)
+            ready = self._wait_for_answer(timeout_s)
             if not ready:
                 raise StepReadTimeoutError(
                     f"STEP file could not be read within {format_significant(timeout_s)} s; "
@@ -611,6 +652,29 @@ class _StepReader:
             f"the STEP reader stopped unexpectedly (exit code {self._process.exitcode}); "
             f"OCCT cannot read the file: {file_path}"
         )
+
+    def _wait_for_answer(self, timeout_s: float) -> list[object]:
+        """Wait up to ``timeout_s`` for an answer or the end of the process; what is ready.
+
+        A limit longer than :data:`_MAX_SINGLE_WAIT_S` is waited for in several waits, so any
+        finite limit works (#1199). An empty list means the limit has passed.
+        """
+        deadline = time.monotonic() + timeout_s
+        remaining_s = timeout_s
+        while True:
+            # The process sentinel too: on Windows the pipe does not report a dead reader, so
+            # a crash would otherwise wait out the whole time limit.
+            ready: list[object] = list(
+                wait(
+                    [self._connection, self._process.sentinel],
+                    min(remaining_s, _MAX_SINGLE_WAIT_S),
+                )
+            )
+            if ready:
+                return ready
+            remaining_s = deadline - time.monotonic()
+            if remaining_s <= 0.0:
+                return []
 
     def close(self) -> None:
         """Close the pipe and stop the process if it still runs."""
@@ -903,6 +967,14 @@ def _shape_contexts(reader: STEPControl_Reader) -> list[StepRepr_RepresentationC
     return contexts
 
 
+class _InvalidLengthFactorError(Exception):
+    """OCCT computed a length unit factor that is zero, negative or not finite."""
+
+    def __init__(self, factor_mm: float) -> None:
+        super().__init__(factor_mm)
+        self.factor_mm = factor_mm
+
+
 def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
     """Find the length unit of the geometric contexts the shapes in a parsed STEP file use.
 
@@ -910,6 +982,10 @@ def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
     as different classes (:data:`_UNIT_CONTEXT_TYPES`) and applies the unit in both. OCCT
     computes the conversion factor of each context's unit (SI units with a prefix and
     conversion-based units such as the inch) as millimeters per file unit.
+
+    Raises:
+        _InvalidLengthFactorError: OCCT computed the length factor of a context, but it is
+            zero, negative or not finite.
     """
     factors_mm: list[float] = []
     undeclared = 0
@@ -921,11 +997,16 @@ def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
         # The status is ignored on purpose: it is not 0 when the context also assigns a unit
         # other than a length or an angle (e.g. a mass), yet OCCT applies LengthFactor() then.
         context.ComputeFactors(entity.GlobalUnitAssignedContext())
-        factor_mm = context.LengthFactor()
-        if context.LengthDone() and math.isfinite(factor_mm) and factor_mm > 0:
-            factors_mm.append(factor_mm)
-        else:
+        if not context.LengthDone():
             undeclared += 1
+            continue
+        factor_mm = context.LengthFactor()
+        # OCCT applies a computed factor in the transfer whatever its value, so a zero,
+        # negative or non-finite one is not an undeclared unit: scaling the shape again with
+        # the assumed unit would give it the wrong size (#1198).
+        if not (math.isfinite(factor_mm) and factor_mm > 0):
+            raise _InvalidLengthFactorError(factor_mm)
+        factors_mm.append(factor_mm)
     if not factors_mm:
         return StepLengthUnit(name="mm", scale_to_m=mm_to_m(1.0), declared=False)
     scale_to_m = mm_to_m(factors_mm[0])

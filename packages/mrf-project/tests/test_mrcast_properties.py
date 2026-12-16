@@ -437,9 +437,13 @@ def test_regression_unknown_zip_version_is_a_corrupted_project_error() -> None:
 
 def test_regression_flipped_header_offset_is_a_corrupted_project_error() -> None:
     # Found by hypothesis: flipped byte 1033 of the archive made the stdlib seek to an
-    # invalid position and raise OSError(EINVAL) from load_project.
+    # invalid position and raise OSError(EINVAL) from load_project. The match leaves out
+    # the error text in parentheses, which comes from the OS and may differ by platform.
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "p.mrcast"
         path.write_bytes(_flipped(1033, 2))
-        with contextlib.suppress(CorruptedProjectError):
+        with pytest.raises(
+            CorruptedProjectError,
+            match=r"is damaged: cannot read archive entry 'project\.json' \(",
+        ):
             load_project(path)

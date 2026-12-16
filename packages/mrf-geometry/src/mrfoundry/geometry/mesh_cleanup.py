@@ -36,8 +36,6 @@ from typing import Final
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.sparse import coo_array
-from scipy.sparse.csgraph import connected_components
 
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
@@ -121,6 +119,9 @@ def separate_touching_bodies(mesh: SurfaceMesh) -> tuple[SurfaceMesh, int]:
     )
     face_count = len(faces)
     node_count = face_count + edge_total + len(starts)
+    from scipy.sparse import coo_array  # heavy: keep it off the import path of the CLI
+    from scipy.sparse.csgraph import connected_components
+
     rows = np.repeat(np.arange(face_count, dtype=np.int64), 3)
     graph = coo_array(
         (np.ones(len(rows), dtype=np.int8), (rows, face_count + link)),

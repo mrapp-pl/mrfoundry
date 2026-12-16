@@ -97,8 +97,9 @@ _BULBS_ROW_BOXES_MM = (
     ((270.0, 40.0, 40.0), (340.0, 60.0, 60.0)),
     ((340.0, 25.0, 25.0), (390.0, 75.0, 75.0)),
 )
-"""``bulbs_row``: cubes of 100, 70 and 50 mm joined by 20 mm x 20 mm bars, a row along x
-(the dumbbell of the workflow tests, extended). Three thick zones joined by thin necks."""
+"""``bulbs_row``: cubes of 100, 70 and 50 mm joined by two 20 mm x 20 mm bars (100 mm and 70 mm
+long; 390 mm in total), a row along x (the dumbbell of the workflow tests, extended). Three thick
+zones joined by thin necks."""
 _TILT_DEGREES = (23.0, 31.0)
 """Rotation about x and y of the tilted shapes: generic angles, not multiples of 90."""
 
