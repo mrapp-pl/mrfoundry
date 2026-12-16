@@ -11,14 +11,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtWidgets import QDockWidget, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDockWidget, QVBoxLayout, QWidget
 
 from mrfoundry.app.field_panel import format_mm
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.side_panel import (
+    SelectableLabel,
     WrapAnywhereLabel,
     fit_width_to_body,
-    make_text_selectable,
     plain_tool_tip,
     set_scrollable_body,
 )
@@ -106,13 +106,11 @@ class ModelPanel(QDockWidget):
         self.info_label = WrapAnywhereLabel(body)
         margins = layout.contentsMargins()
         self.info_label.wrap_width_px = _PANEL_MIN_WIDTH_PX - margins.left() - margins.right()
-        make_text_selectable(self.info_label)
         layout.addWidget(self.info_label)
-        self.warnings_label = QLabel(body)
+        self.warnings_label = SelectableLabel(body)
         # An untranslated warning falls back to its own text, which may name the file.
         self.warnings_label.setTextFormat(Qt.TextFormat.PlainText)
         self.warnings_label.setWordWrap(True)
-        make_text_selectable(self.warnings_label)
         layout.addWidget(self.warnings_label)
         layout.addStretch(1)
         self.scroll_area = set_scrollable_body(self, body)

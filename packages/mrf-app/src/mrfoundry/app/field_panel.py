@@ -53,8 +53,8 @@ from mrfoundry.app.modulus_text import (
 )
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.side_panel import (
+    SelectableLabel,
     fit_width_to_body,
-    make_text_selectable,
     set_scrollable_body,
 )
 from mrfoundry.app.time_text import format_seconds
@@ -216,14 +216,12 @@ class FieldPanel(QDockWidget):
         self.position_label = QLabel(body)
         layout.addWidget(self.position_label)
 
-        self.info_label = QLabel(body)
+        self.info_label = SelectableLabel(body)
         self.info_label.setWordWrap(True)
-        make_text_selectable(self.info_label)
         layout.addWidget(self.info_label)
 
-        self.warnings_label = QLabel(body)
+        self.warnings_label = SelectableLabel(body)
         self.warnings_label.setWordWrap(True)
-        make_text_selectable(self.warnings_label)
         layout.addWidget(self.warnings_label)
         layout.addStretch(1)
         self.scroll_area = set_scrollable_body(self, body)

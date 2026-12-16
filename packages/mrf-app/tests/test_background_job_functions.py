@@ -5,6 +5,8 @@ these tests run the real functions against files generated in ``tmp_path`` and c
 each one stores, which stage it reports and how the worker reports a failure.
 """
 
+import argparse
+import os
 import shutil
 from pathlib import Path
 from typing import Any, get_args
@@ -13,7 +15,8 @@ import numpy as np
 import pytest
 import trimesh
 
-from mrfoundry.app import analysis_worker
+from mrfoundry import workflow
+from mrfoundry.app import analysis_worker, cli_analysis
 from mrfoundry.app.analysis_resolution import AUTOMATIC
 from mrfoundry.app.background_jobs import (
     STAGE_PROJECT_FILE,
@@ -252,6 +255,53 @@ def test_analysis_jobs_store_and_return_an_analysis(
 
     in_memory = analysis_worker.analyze_model(opened.result.mesh, AUTOMATIC, _Stages())
     assert in_memory.analysis.max_distance_m == pytest.approx(stored.run.record.max_distance_m)
+
+
+class _Parallel(Exception):
+    """Raised by a stand-in analysis to hand back its ``parallel`` argument."""
+
+    def __init__(self, parallel: int) -> None:
+        super().__init__(parallel)
+        self.parallel = parallel
+
+
+def _record_parallel(*_args: Any, parallel: int, **_kwargs: Any) -> Any:
+    raise _Parallel(parallel)
+
+
+@pytest.mark.parametrize(("process_cpus", "threads"), [(3, 3), (None, 1)])
+def test_analyses_use_the_cpus_the_process_may_run_on(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    registry_source: ReaderRegistryProvider,
+    process_cpus: int | None,
+    threads: int,
+) -> None:
+    opened = create_project(
+        _block_stl(tmp_path / "block.stl"), "m", tmp_path / "a.mrcast", registry_source, _Stages()
+    )
+    # The machine has more logical processors than the process may use (CPU affinity).
+    monkeypatch.setattr(os, "cpu_count", lambda: 64)
+    monkeypatch.setattr(os, "process_cpu_count", lambda: process_cpus)
+    monkeypatch.setattr(analysis_worker, "run_distance_analysis", _record_parallel)
+    monkeypatch.setattr(analysis_worker, "analyze_casting_model", _record_parallel)
+    monkeypatch.setattr(workflow, "run_distance_analysis", _record_parallel)
+
+    with pytest.raises(_Parallel) as in_project:
+        analysis_worker.analyze_project(
+            opened.path, opened.loaded, registry_source, AUTOMATIC, _Stages()
+        )
+    with pytest.raises(_Parallel) as in_memory:
+        analysis_worker.analyze_model(opened.result.mesh, AUTOMATIC, _Stages())
+    args = argparse.Namespace(
+        project=str(opened.path), spacing_mm=None, thinnest_wall_mm=None, no_field=False
+    )
+    with pytest.raises(_Parallel) as command_line:
+        cli_analysis._run_analysis_step(args)
+
+    assert in_project.value.parallel == threads
+    assert in_memory.value.parallel == threads
+    assert command_line.value.parallel == threads
 
 
 def _run(job: Job) -> tuple[list[str], list[object], list[BaseException]]:

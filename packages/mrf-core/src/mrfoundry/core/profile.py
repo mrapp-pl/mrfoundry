@@ -10,20 +10,18 @@ so a project can never pick up another foundry's data by accident::
                               ladles, basins, mold types and pour time methods
       measurements/*.toml     measured pours (records)
       catalogs/sleeves/*.toml, catalogs/filters/*.toml, catalogs/chills/*.toml   catalog records
-      protected/*.toml        tables from purchased standards (they stay with the licensee)
+      protected/*.toml        graded and linear tables from purchased standards (licensee only)
       materials/*.toml        the ADR 0010 user/foundry layer, loaded by mrfoundry.core.materials
 
-Each data file holds one or more of four entry kinds: ``[[parameters]]`` (a scalar with unit,
-validity range and ``applies_to``), ``[[presets]]`` (a gating ratio preset in the schema of
-ADR 0016), ``[[records]]`` (a typed record per ``kind``, with closed, unit-suffixed fields) and
-``[[tables]]`` (a piecewise-linear table, never extrapolated). Every entry records its origin
-with the metadata that origin requires and a confidence within the origin's ceiling (ADR 0010
-section 3, extended by ADR 0017 section 2).
+Data files hold five entry kinds: ``[[parameters]]`` (a scalar with unit, validity range and
+``applies_to``), ``[[presets]]`` (gating ratio presets, ADR 0016), ``[[records]]`` (typed per
+``kind``, unit-suffixed fields), ``[[tables]]`` (piecewise-linear, never extrapolated) and, only in
+``protected/``, ``[[graded_tables]]`` (grade and half-open dimension range, never interpolated).
+Each has an origin, its metadata and a confidence in its ceiling (ADR 0010 sec. 3, ADR 0017 sec. 2).
 
 :class:`ProfileResolver` resolves a parameter for a query in the order of ADR 0017 section 4:
 project override, then this profile, then the public layer (``data/constants``), then nothing.
 A profile value reaches a rule with the source key ``profile:<id>@r<revision>#<entry id>``.
-
 This module uses pydantic and the standard library only. Every value is SI (rule 1).
 """
 
@@ -94,6 +92,8 @@ __all__ = [
     "Conflict",
     "DatasetRef",
     "FilterRecord",
+    "GradedRow",
+    "GradedTable",
     "LadleRecord",
     "Manifest",
     "MassRange",
@@ -1022,6 +1022,80 @@ class ProfileTable(_Entry):
             raise ValueError(_format_validation_error(error)) from None
 
 
+class GradedRow(_Model):
+    """One row of a graded table: the value of one grade for dimensions in
+    ``[dimension_min_m, dimension_max_m)`` (``dimension_max_m`` may be ``inf``)."""
+
+    grade: Text
+    dimension_min_m: NonNegativeNumber
+    dimension_max_m: Annotated[float, BeforeValidator(_strict_number)]
+    value: Number
+
+    @model_validator(mode="after")
+    def _ordered(self) -> Self:
+        if math.isnan(self.dimension_max_m) or not self.dimension_max_m > self.dimension_min_m:
+            raise ValueError(
+                f"dimension_max_m {self.dimension_max_m} m must be above dimension_min_m "
+                f"{self.dimension_min_m} m"
+            )
+        return self
+
+    def contains(self, dimension_m: float) -> bool:
+        """Whether ``dimension_m`` lies in ``[dimension_min_m, dimension_max_m)``."""
+        return self.dimension_min_m <= dimension_m < self.dimension_max_m
+
+    def describe(self) -> str:
+        """The dimension range as ``[min, max) m``, for messages."""
+        return f"[{self.dimension_min_m}, {self.dimension_max_m}) m"
+
+
+class GradedTable(_Entry):
+    """A graded lookup table (``[[graded_tables]]``, only in ``protected/``), e.g. a tolerance
+    table of a purchased standard (ADR 0017 section 2).
+
+    A value is looked up by grade and dimension (in m): the row of that grade whose half-open
+    range ``[dimension_min_m, dimension_max_m)`` holds the dimension. It is never interpolated
+    or extrapolated: an unknown grade or a dimension outside every row of its grade is an
+    error (:meth:`ProfileResolver.graded_value`). Rows of one grade must not overlap; a gap
+    between them is allowed and is outside every row. The id is unique in the profile.
+    """
+
+    id: EntryId
+    unit: SiUnit
+    rows: tuple[GradedRow, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _rows_do_not_overlap(self) -> Self:
+        for grade in self.grades:
+            rows = sorted(self.rows_of(grade), key=lambda row: row.dimension_min_m)
+            for index in range(1, len(rows)):
+                first, second = rows[index - 1], rows[index]
+                if second.dimension_min_m < first.dimension_max_m:
+                    raise ValueError(
+                        f"rows of grade {grade!r} overlap: {first.describe()} and "
+                        f"{second.describe()}"
+                    )
+        return self
+
+    @property
+    def entry_key(self) -> str:
+        """The ``id``."""
+        return self.id
+
+    @property
+    def grades(self) -> tuple[str, ...]:
+        """The grades of the table, in the order of their first row."""
+        return tuple(dict.fromkeys(row.grade for row in self.rows))
+
+    def rows_of(self, grade: str) -> tuple[GradedRow, ...]:
+        """The rows of one grade, in file order."""
+        return tuple(row for row in self.rows if row.grade == grade)
+
+    def row(self, grade: str, dimension_m: float) -> GradedRow | None:
+        """The row of ``grade`` whose range holds ``dimension_m``, or ``None``."""
+        return next((row for row in self.rows_of(grade) if row.contains(dimension_m)), None)
+
+
 # ---------------------------------------------------------------------------
 # Files and the manifest
 # ---------------------------------------------------------------------------
@@ -1034,6 +1108,7 @@ class ProfileFile(_Model):
     presets: tuple[Preset, ...] = ()
     records: tuple[Record, ...] = ()
     tables: tuple[ProfileTable, ...] = ()
+    graded_tables: tuple[GradedTable, ...] = ()
 
     @model_validator(mode="after")
     def _not_empty(self) -> Self:
@@ -1042,9 +1117,9 @@ class ProfileFile(_Model):
         return self
 
     @property
-    def entries(self) -> tuple[Parameter | Preset | Record | ProfileTable, ...]:
+    def entries(self) -> tuple[Parameter | Preset | Record | ProfileTable | GradedTable, ...]:
         """Every entry of the file."""
-        return (*self.parameters, *self.presets, *self.records, *self.tables)
+        return (*self.parameters, *self.presets, *self.records, *self.tables, *self.graded_tables)
 
 
 class ChangelogEntry(_Model):
@@ -1129,11 +1204,12 @@ SECTIONS: Final[Mapping[str, Section]] = {
     "catalogs/sleeves": Section(frozenset({"records"}), frozenset({"sleeve"})),
     "catalogs/filters": Section(frozenset({"records"}), frozenset({"filter"})),
     "catalogs/chills": Section(frozenset({"records"}), frozenset({"chill"})),
-    "protected": Section(frozenset({"tables"})),
+    "protected": Section(frozenset({"tables", "graded_tables"})),
 }
 """Profile subdirectories with data files (``*.toml`` directly in them), by relative path."""
 
 _HASH_EXCLUDED_MANIFEST_FIELDS: Final = ("content_hash", "status", "changelog")
+_ARRAYS: Final = ("parameters", "presets", "records", "tables", "graded_tables")
 
 
 class ProfileLoadError(Exception):
@@ -1185,7 +1261,7 @@ def read_profile_file(path: Path, section: str) -> ProfileFile:
     raw = load_toml_file(path, ProfileLoadError)
     rules = SECTIONS[section]
     for name in raw:
-        if name in ("parameters", "presets", "records", "tables") and name not in rules.arrays:
+        if name in _ARRAYS and name not in rules.arrays:
             raise ProfileLoadError(path, f"[[{name}]] does not belong in {section}/")
     try:
         parsed = ProfileFile.model_validate(raw)
@@ -1378,7 +1454,7 @@ def _content_hash(directory: Path, refs_text: str | None) -> str:
 # The loaded profile
 # ---------------------------------------------------------------------------
 
-Entry = Parameter | Preset | Record | ProfileTable
+Entry = Parameter | Preset | Record | ProfileTable | GradedTable
 
 
 def profile_source_key(profile_id: str, revision: int, entry_key: str) -> str:
@@ -1409,6 +1485,8 @@ class Profile:
     content_hash: str
     paths: Mapping[str, Path] = field(default_factory=dict)
     """The file each entry was loaded from, by entry key."""
+    graded_tables: tuple[GradedTable, ...] = ()
+    """The graded tables of ``protected/``."""
 
     @property
     def id(self) -> str:
@@ -1428,7 +1506,7 @@ class Profile:
     @property
     def entries(self) -> tuple[Entry, ...]:
         """Every entry of the profile."""
-        return (*self.parameters, *self.presets, *self.records, *self.tables)
+        return (*self.parameters, *self.presets, *self.records, *self.tables, *self.graded_tables)
 
     def source_key(self, entry_key: str) -> str:
         """The source key of an entry of this profile."""
@@ -1522,6 +1600,7 @@ def load_profile(directory: Path, *, public_materials_dir: Path) -> Profile:
         bibtex_keys=bibtex_keys,
         content_hash=content_hash,
         paths=paths,
+        graded_tables=tuple(e for _, p in files for e in p.graded_tables),
     )
 
 
@@ -1732,7 +1811,7 @@ class ProjectOverride(_Model):
         return self.unit == SQRT_MASS_COEFFICIENT_UNIT or self.parameter_id == _LOSS_COEFFICIENT_ID
 
 
-Candidate = Parameter | Constant | ProjectOverride | Preset | ProfileTable
+Candidate = Parameter | Constant | ProjectOverride | Preset | ProfileTable | GradedTable
 """Anything the resolver can return or report as overridden."""
 
 
@@ -2470,6 +2549,63 @@ class ProfileResolver:
             confidence=chosen.confidence,
             entry=chosen,
             overridden=tuple((ResolutionLayer.PROFILE, table) for table in rest),
+        )
+
+    def graded_value(
+        self, table_id: str, *, grade: str, dimension_m: float, unit: str
+    ) -> Resolved[float] | None:
+        """Look up the value of ``grade`` at ``dimension_m`` in the graded table ``table_id``.
+
+        Returns ``None`` when there is no profile or it has no graded table of that id. The
+        value is that of the row whose half-open range holds the dimension; it is never
+        interpolated or extrapolated (ADR 0017 section 2). It carries the provenance warnings
+        of the table and, for a draft profile, a ``low_confidence`` warning.
+
+        Raises:
+            ProfileResolutionError: if ``dimension_m`` is not a finite number of at least 0
+                (a bool is not one), the table is not in ``unit``, ``grade`` is not in the table,
+                or the dimension is outside every row of that grade.
+        """
+        if isinstance(dimension_m, bool) or not (math.isfinite(dimension_m) and dimension_m >= 0.0):
+            raise ProfileResolutionError(
+                f"dimension_m must be a finite number not below 0, not {dimension_m}"
+            )
+        if self._profile is None:
+            return None
+        table = next((table for table in self._profile.graded_tables if table.id == table_id), None)
+        if table is None:
+            return None
+        if table.unit != unit:
+            raise ProfileResolutionError(
+                f"{table_id} ({table.entry_key}) is given in {table.unit!r}, but {unit!r} was "
+                "asked for"
+            )
+        rows = table.rows_of(grade)
+        if not rows:
+            raise ProfileResolutionError(
+                f"{table_id}: grade {grade!r} is not in the table; its grades are "
+                f"{', '.join(table.grades)}"
+            )
+        row = table.row(grade, dimension_m)
+        if row is None:
+            ranges = ", ".join(
+                item.describe() for item in sorted(rows, key=lambda item: item.dimension_min_m)
+            )
+            raise ProfileResolutionError(
+                f"{table_id}: dimension {dimension_m} m of grade {grade!r} is outside every row "
+                f"({ranges}); a graded table is never extrapolated"
+            )
+        result = (
+            Result[float](value=row.value, unit=table.unit)
+            .with_warnings(*table.provenance_warnings(table_id), *self._draft_warnings(table_id))
+            .with_source_keys(self._profile.source_key(table.entry_key), *table.source_keys)
+        )
+        return Resolved(
+            id=table_id,
+            result=result,
+            layer=ResolutionLayer.PROFILE,
+            confidence=table.confidence,
+            entry=table,
         )
 
     # -- records and materials --------------------------------------------------------------

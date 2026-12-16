@@ -10,12 +10,12 @@ thread, which keeps the window responsive; :data:`AnalysisWorker` is that worker
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from pathlib import Path
 
 from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.app.background_jobs import Job, JobWorker, RegistrySource
+from mrfoundry.app.cli_analysis import analysis_threads
 from mrfoundry.app.report_export import ProjectReplacedError, read_project_once
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.project import LoadedProject, load_project
@@ -57,10 +57,6 @@ class ProjectAnalysis:
     loaded: LoadedProject
 
 
-def _threads() -> int:
-    return os.cpu_count() or 1
-
-
 def _require_same_model(loaded: LoadedProject, held: LoadedProject) -> None:
     """Raise :class:`ProjectReplacedError` when ``loaded`` holds another model than ``held``.
 
@@ -95,7 +91,7 @@ def analyze_project(
         resolution.spacing_m,
         registry=registry(),
         thinnest_wall_m=resolution.thinnest_wall_m,
-        parallel=_threads(),
+        parallel=analysis_threads(),
         report_stage=report_stage,
     )
     loaded = load_project(project)
@@ -111,6 +107,6 @@ def analyze_model(
         mesh,
         resolution.spacing_m,
         thinnest_wall_m=resolution.thinnest_wall_m,
-        parallel=_threads(),
+        parallel=analysis_threads(),
         report_stage=report_stage,
     )
