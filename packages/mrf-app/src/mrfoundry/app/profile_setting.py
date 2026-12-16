@@ -12,10 +12,16 @@ profile loads; :attr:`ProfileSettingCheck.is_draft` tells the caller to show a w
 
 A stored value that is not a non-empty string (for example written by hand or by another
 version) reads as nothing stored. The module imports neither VTK nor any widget.
+
+When the settings file cannot be written (for example a read-only configuration folder or a
+full disk), the change is logged as a warning that names the file and the key. The functions
+still return normally: ``QSettings`` keeps the change in memory for the rest of the session,
+but it is lost at the next start.
 """
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -37,6 +43,8 @@ __all__ = [
 
 PROFILE_DIR_SETTINGS_KEY: Final = "profile/directory"
 """QSettings key that stores the chosen foundry profile directory."""
+
+_log = logging.getLogger(__name__)
 
 
 class ProfileProblem(StrEnum):
@@ -99,14 +107,14 @@ def save_profile_dir(settings: QSettings, path: Path) -> Path:
     """
     stored = _resolved(path)
     settings.setValue(PROFILE_DIR_SETTINGS_KEY, str(stored))
-    settings.sync()
+    _sync(settings)
     return stored
 
 
 def clear_profile_dir(settings: QSettings) -> None:
     """Forget the chosen profile directory in ``settings``."""
     settings.remove(PROFILE_DIR_SETTINGS_KEY)
-    settings.sync()
+    _sync(settings)
 
 
 def check_profile_setting(
@@ -148,6 +156,19 @@ def check_profile_setting(
         # RecursionError covers a TOML file nested too deeply for the parser
         return ProfileSettingCheck(directory, problem=ProfileProblem.LOAD_ERROR, message=str(error))
     return ProfileSettingCheck(directory, profile=profile)
+
+
+def _sync(settings: QSettings) -> None:
+    """Write ``settings`` to its file; log a warning when that fails."""
+    settings.sync()
+    status = settings.status()
+    if status != QSettings.Status.NoError:
+        _log.warning(
+            "cannot save the profile directory (%s) to the settings file %s: %s",
+            PROFILE_DIR_SETTINGS_KEY,
+            settings.fileName(),
+            status.name,
+        )
 
 
 def _exists(path: Path) -> bool:

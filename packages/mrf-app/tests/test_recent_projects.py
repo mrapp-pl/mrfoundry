@@ -232,6 +232,59 @@ def test_an_entry_with_a_nul_character_can_be_loaded_added_and_removed(tmp_path:
     assert load_recent_projects(_settings(path)) == [project]
 
 
+def _unwritable_settings_path(tmp_path: Path) -> Path:
+    """A settings file that cannot be written: its parent is a regular file.
+
+    This fails for every user, root included, unlike a read-only folder.
+    """
+    blocker = tmp_path / "blocker"
+    blocker.write_bytes(b"")
+    return blocker / "settings.ini"
+
+
+def test_a_settings_file_that_cannot_be_written_logs_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from mrfoundry.app.recent_projects import (
+        RECENT_PROJECTS_SETTINGS_KEY,
+        add_recent_project,
+        clear_recent_projects,
+        load_recent_projects,
+        remove_recent_project,
+    )
+
+    path = _unwritable_settings_path(tmp_path)
+    settings = _settings(path)
+    project = _project_file(tmp_path / "a.mrcast")
+
+    for change in (
+        lambda: add_recent_project(settings, project),
+        lambda: remove_recent_project(settings, project),
+        lambda: clear_recent_projects(settings),
+    ):
+        caplog.clear()
+        with caplog.at_level("WARNING", logger="mrfoundry.app.recent_projects"):
+            change()  # returns normally, so the window keeps working
+        [record] = caplog.records
+        assert record.levelname == "WARNING"
+        assert str(path) in record.getMessage()
+        assert RECENT_PROJECTS_SETTINGS_KEY in record.getMessage()
+    assert not path.exists()
+    assert load_recent_projects(_settings(path)) == []
+
+
+def test_a_settings_file_that_can_be_written_logs_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from mrfoundry.app.recent_projects import add_recent_project, clear_recent_projects
+
+    settings = _settings(tmp_path / "settings.ini")
+    with caplog.at_level("WARNING", logger="mrfoundry.app.recent_projects"):
+        add_recent_project(settings, _project_file(tmp_path / "a.mrcast"))
+        clear_recent_projects(settings)
+    assert caplog.records == []
+
+
 # -- the menu ----------------------------------------------------------------------------
 
 

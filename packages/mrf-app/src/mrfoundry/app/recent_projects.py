@@ -13,8 +13,14 @@ the file system, so a stored project on an unreachable network drive cannot stal
 A stored value that is not a list of paths (for example written by hand or by another
 version) is ignored: the list then reads as empty or keeps only its valid entries, and never
 raises.
+
+When the settings file cannot be written (for example a read-only configuration folder or a
+full disk), the change is logged as a warning that names the file and the key. The functions
+still return normally: ``QSettings`` keeps the change in memory for the rest of the session,
+but it is lost at the next start.
 """
 
+import logging
 import os
 from pathlib import Path
 from typing import Final
@@ -26,6 +32,8 @@ RECENT_PROJECTS_SETTINGS_KEY: Final = "files/recent_projects"
 
 MAX_RECENT_PROJECTS: Final = 8
 """How many projects File > Open recent lists (a user interface choice)."""
+
+_log = logging.getLogger(__name__)
 
 
 def load_recent_projects(settings: QSettings) -> list[Path]:
@@ -66,7 +74,7 @@ def remove_recent_project(settings: QSettings, path: Path) -> list[Path]:
 def clear_recent_projects(settings: QSettings) -> None:
     """Empty the list of recent projects in ``settings``."""
     settings.remove(RECENT_PROJECTS_SETTINGS_KEY)
-    settings.sync()
+    _sync(settings)
 
 
 def _store(settings: QSettings, paths: list[Path]) -> None:
@@ -74,7 +82,20 @@ def _store(settings: QSettings, paths: list[Path]) -> None:
         settings.setValue(RECENT_PROJECTS_SETTINGS_KEY, [str(path) for path in paths])
     else:
         settings.remove(RECENT_PROJECTS_SETTINGS_KEY)
+    _sync(settings)
+
+
+def _sync(settings: QSettings) -> None:
+    """Write ``settings`` to its file; log a warning when that fails."""
     settings.sync()
+    status = settings.status()
+    if status != QSettings.Status.NoError:
+        _log.warning(
+            "cannot save the recent projects (%s) to the settings file %s: %s",
+            RECENT_PROJECTS_SETTINGS_KEY,
+            settings.fileName(),
+            status.name,
+        )
 
 
 def _unique(paths: list[Path]) -> list[Path]:
