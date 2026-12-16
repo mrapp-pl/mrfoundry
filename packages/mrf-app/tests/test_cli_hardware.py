@@ -11,6 +11,7 @@ import ctypes
 import io
 import json
 import struct
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -273,6 +274,17 @@ def test_main_runs_the_command_with_exit_code_0(
     captured = capsys.readouterr()
     assert json.loads(captured.out)["cpu"]["logical_cores"] == 8
     assert captured.err == ""
+
+
+@pytest.mark.parametrize("argv", [["hardware"], ["hardware", "--json"]])
+def test_without_a_stdout_it_exits_0_and_prints_nothing_on_stderr(
+    argv: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Started with ``>&-`` or under ``pythonw``: ``cli.main`` passes ``out=None``."""
+    _use(monkeypatch, _sources(lambda: FakeOpenCL([GPU])))
+    monkeypatch.setattr(sys, "stdout", None)
+    assert cli.main(argv) == cli.EXIT_OK
+    assert capsys.readouterr().err == ""
 
 
 def _help(argv: list[str], monkeypatch: pytest.MonkeyPatch) -> str:

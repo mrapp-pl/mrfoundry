@@ -206,3 +206,64 @@ def test_write_report_bytes_through_a_file_in_the_folder_path_names_the_output(
     assert caught.value.filename == str(output)
     assert ".tmp" not in str(caught.value)
     assert [p.name for p in tmp_path.iterdir()] == ["file"]
+
+
+_REAL_IMPORT = __import__
+_LIBEGL_MISSING = "libEGL.so.1: cannot open shared object file: No such file or directory"
+
+
+def _fail_report_pdf_import(monkeypatch: pytest.MonkeyPatch, error: ImportError) -> None:
+    """Make ``from mrfoundry.app.report_pdf import ...`` raise ``error`` (#1289)."""
+
+    def fake_import(name: str, *args: object, **kwargs: object) -> object:
+        if name == "mrfoundry.app.report_pdf":
+            raise error
+        return _REAL_IMPORT(name, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr("builtins.__import__", fake_import)
+
+
+def test_pdf_without_the_qt_libraries_raises_pdf_qt_missing(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fail_report_pdf_import(monkeypatch, ImportError(_LIBEGL_MISSING, name="QtGui"))
+    output = tmp_path / "r.pdf"
+    with pytest.raises(report_export.PdfQtMissingError, match=r"libEGL\.so\.1") as caught:
+        write_project_report(project, output, overwrite=False)
+    assert "PDF report" in str(caught.value)
+    assert isinstance(caught.value.__cause__, ImportError)
+    assert not output.exists()
+    assert _temporaries(tmp_path) == []
+
+
+def test_pdf_with_a_broken_mrfoundry_import_stays_a_program_error(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    error = ImportError("cannot import name 'x'", name="mrfoundry.app.report_export")
+    _fail_report_pdf_import(monkeypatch, error)
+    with pytest.raises(ImportError) as caught:
+        write_project_report(project, tmp_path / "r.pdf", overwrite=False)
+    assert caught.value is error
+
+
+def test_cli_pdf_without_the_qt_libraries_prints_one_error_line(
+    project: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from mrfoundry.app import cli
+
+    _fail_report_pdf_import(monkeypatch, ImportError(_LIBEGL_MISSING, name="QtGui"))
+    output = tmp_path / "plate.pdf"
+    code = cli.main(["report", str(project), "-o", str(output)])
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_ERROR == 1
+    assert captured.err.splitlines() == [
+        "error: the PDF report needs the Qt libraries, and one could not be loaded: "
+        + _LIBEGL_MISSING
+    ]
+    assert "unexpected" not in captured.err
+    assert captured.out == ""
+    assert not output.exists()
+    assert _temporaries(tmp_path) == []

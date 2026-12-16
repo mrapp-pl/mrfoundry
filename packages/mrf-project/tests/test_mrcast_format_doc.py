@@ -175,3 +175,28 @@ def test_error_section_names_every_documented_exception(
     assert len(names) >= 6, f"found only {names} in the docstring; did its format change?"
     missing = [name for name in names if f"`{name}`" not in error_section]
     assert not missing, f"section 6 of {DOC.name} does not name {missing}"
+
+
+def test_error_section_names_every_public_function_of_archive(error_section: str) -> None:
+    path = _module_file("mrfoundry.project.archive")
+    assert path is not None
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    functions = [
+        node.name
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and not node.name.startswith("_")
+    ]
+    assert "load_project_bytes" in functions
+    missing = [name for name in functions if f"`{name}`" not in error_section]
+    assert not missing, f"section 6 of {DOC.name} does not name {missing}"
+
+
+def test_error_section_names_the_size_attributes(error_section: str) -> None:
+    """Section 6 names the keyword arguments that ``ArchiveTooLargeError`` keeps."""
+    parameters = inspect.signature(errors.ArchiveTooLargeError).parameters
+    attributes = [
+        name for name, value in parameters.items() if value.kind is inspect.Parameter.KEYWORD_ONLY
+    ]
+    assert attributes == ["size_bytes", "limit_bytes"]
+    missing = [name for name in attributes if f"`{name}`" not in error_section]
+    assert not missing, f"section 6 of {DOC.name} does not name {missing}"
