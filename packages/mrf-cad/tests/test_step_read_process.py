@@ -9,9 +9,9 @@ from __future__ import annotations
 import gc
 import re
 import sys
-import time
 from multiprocessing.connection import Connection, wait
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
@@ -267,11 +267,31 @@ def test_an_int_time_limit_beyond_the_float_range_is_rejected(tmp_path: Path) ->
         read_step_with_unit(path, timeout_s=10**400)
 
 
+@pytest.mark.parametrize(
+    "timeout_s", [10**400, -(10**400), 10**5000], ids=["1e400", "-1e400", "1e5000"]
+)
+def test_the_message_for_a_number_beyond_the_float_range_is_short(
+    tmp_path: Path, timeout_s: int
+) -> None:
+    # Its repr has hundreds of digits, and above 4300 digits Python refuses to build it.
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    with pytest.raises(ValueError, match=r"beyond the float range") as caught:
+        read_step(path, timeout_s=timeout_s)
+    assert str(caught.value) == (
+        "timeout_s must be a positive finite number, got a number beyond the float range"
+    )
+
+
+def test_a_time_limit_that_is_not_a_number_is_a_type_error(tmp_path: Path) -> None:
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    with pytest.raises(TypeError, match=r"timeout_s must be a real number, got str"):
+        read_step(path, timeout_s="5")  # type: ignore[arg-type]
+
+
 @pytest.mark.parametrize("timeout_s", [3e6, 1e10, 1e300, 10**20])
 def test_a_time_limit_longer_than_one_wait_is_honored(tmp_path: Path, timeout_s: float) -> None:
     # Above about 24.8 days the wait for the answer raised OverflowError (#1199).
     path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
-    assert timeout_s > step_io._MAX_SINGLE_WAIT_S
     reference = shape_signature(read_step(path))
     assert shape_signature(read_step(path, timeout_s=timeout_s)) == reference
     shape, _unit = read_step_with_unit(path, timeout_s=timeout_s)
@@ -301,25 +321,27 @@ def test_each_single_wait_fits_the_platform_limit(
 def test_a_time_limit_is_kept_over_several_waits(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A single wait far shorter than the limit: the read still stops at the limit, not
-    # after the first wait.
+    # Single waits shorter than the limit: the read stops when the whole limit has passed, not
+    # after the first wait. A fake clock that each wait moves on keeps the count exact.
     path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
-    calls = 0
+    now_s = 1000.0
+    waits_s: list[float | None] = []
 
     def never_ready(
         object_list: list[Connection | int], timeout: float | None = None
     ) -> list[object]:
-        nonlocal calls
-        calls += 1
+        nonlocal now_s
+        waits_s.append(timeout)
         assert timeout is not None
-        time.sleep(timeout)
+        now_s += timeout
         return []
 
-    monkeypatch.setattr(step_io, "_MAX_SINGLE_WAIT_S", 0.01)
+    monkeypatch.setattr(step_io, "_MAX_SINGLE_WAIT_S", 0.25, raising=False)
     monkeypatch.setattr(step_io, "wait", never_ready)
-    with pytest.raises(StepReadTimeoutError, match=r"could not be read within 0\.05 s"):
-        read_step(path, timeout_s=0.05)
-    assert calls >= 5
+    monkeypatch.setattr(step_io, "time", SimpleNamespace(monotonic=lambda: now_s), raising=False)
+    with pytest.raises(StepReadTimeoutError, match=r"could not be read within 1 s"):
+        read_step(path, timeout_s=1.0)
+    assert waits_s == [0.25, 0.25, 0.25, 0.25]
 
 
 def test_a_stopped_read_prints_nothing(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:

@@ -22,6 +22,7 @@ import errno
 import io
 import math
 import multiprocessing
+import numbers
 import os
 import pickle
 import re
@@ -436,17 +437,26 @@ def read_step_with_unit(
 
 
 def _checked_timeout_s(timeout_s: float) -> float:
-    """``timeout_s`` as a ``float``; ``ValueError`` unless it is a positive finite number."""
+    """``timeout_s`` as a ``float``; ``ValueError`` unless it is a positive finite number.
+
+    Raises:
+        TypeError: ``timeout_s`` is not a real number (a string, for example).
+        ValueError: ``timeout_s`` is not a positive finite number.
+    """
+    if not isinstance(timeout_s, numbers.Real):
+        raise TypeError(f"timeout_s must be a real number, got {type(timeout_s).__name__}")
+    message = "timeout_s must be a positive finite number, got "
     # ``bool`` is an ``int`` subclass, so ``True`` would pass as one second.
-    if not isinstance(timeout_s, bool):
-        try:
-            limit_s = float(timeout_s)
-        except OverflowError:  # an ``int`` beyond the range of ``float`` (#1199)
-            pass
-        else:
-            if math.isfinite(limit_s) and limit_s > 0.0:
-                return limit_s
-    raise ValueError(f"timeout_s must be a positive finite number, got {timeout_s!r}")
+    if isinstance(timeout_s, bool):
+        raise ValueError(f"{message}{timeout_s!r}")
+    try:
+        limit_s = float(timeout_s)
+    except OverflowError:
+        # A number beyond the range of ``float`` (#1199); its repr can be thousands of digits.
+        raise ValueError(f"{message}a number beyond the float range") from None
+    if not (math.isfinite(limit_s) and limit_s > 0.0):
+        raise ValueError(f"{message}{timeout_s!r}")
+    return limit_s
 
 
 def _existing_step_file(path: str | Path) -> Path:
@@ -619,8 +629,6 @@ class _StepReader:
             working_directory = None
         try:
             self._connection.send((str(file_path), assumed_unit, working_directory))
-            # The process sentinel too: on Windows the pipe does not report a dead reader, so
-            # a crash would otherwise wait out the whole time limit.
             ready = self._wait_for_answer(timeout_s)
             if not ready:
                 raise StepReadTimeoutError(
@@ -651,6 +659,8 @@ class _StepReader:
         A limit longer than :data:`_MAX_SINGLE_WAIT_S` is waited for in several waits, so any
         finite limit works (#1199). An empty list means the limit has passed.
         """
+        # The process sentinel too: on Windows the pipe does not report a dead reader, so a
+        # crash would otherwise wait out the whole time limit.
         watched: list[Connection | int] = [self._connection, self._process.sentinel]
         deadline = time.monotonic() + timeout_s
         remaining_s = timeout_s
