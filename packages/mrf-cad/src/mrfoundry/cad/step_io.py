@@ -355,7 +355,8 @@ def read_step(path: str | Path, *, timeout_s: float = STEP_READ_TIMEOUT_S) -> To
             ``filename`` is ``path``.
         StepError: the file cannot be parsed, has syntax errors in an entity, has geometry
             OCCT cannot read (for example a reference cycle), or contains no transferable
-            shape. :class:`StepReadTimeoutError` when OCCT did not finish within
+            shape, or its length unit has a conversion factor that is zero, negative or not
+            finite. :class:`StepReadTimeoutError` when OCCT did not finish within
             ``timeout_s``, :class:`StepReadCrashError` when it crashed.
         ValueError: ``timeout_s`` is not a positive finite number.
     """
@@ -451,7 +452,13 @@ def _read_step_in_process(
         read_status = reader.ReadFile(str(file_path))
     if read_status != IFSelect_RetDone:
         raise StepError(f"cannot parse STEP file: {file_path}")
-    unit = _declared_length_unit(reader)
+    try:
+        unit = _declared_length_unit(reader)
+    except _InvalidLengthFactorError as error:
+        raise StepError(
+            f"the length unit of STEP file {file_path} has an invalid conversion factor "
+            f"({error.factor_mm!r} mm per file unit); it must be positive and finite"
+        ) from None
     # Must be set after ReadFile: the reader then scales the file units to meters.
     reader.SetSystemLengthUnit(_SHAPE_UNIT_MM)
     with _occt_messages_silenced():
@@ -903,6 +910,14 @@ def _shape_contexts(reader: STEPControl_Reader) -> list[StepRepr_RepresentationC
     return contexts
 
 
+class _InvalidLengthFactorError(Exception):
+    """OCCT computed a length unit factor that is zero, negative or not finite."""
+
+    def __init__(self, factor_mm: float) -> None:
+        super().__init__(factor_mm)
+        self.factor_mm = factor_mm
+
+
 def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
     """Find the length unit of the geometric contexts the shapes in a parsed STEP file use.
 
@@ -910,6 +925,10 @@ def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
     as different classes (:data:`_UNIT_CONTEXT_TYPES`) and applies the unit in both. OCCT
     computes the conversion factor of each context's unit (SI units with a prefix and
     conversion-based units such as the inch) as millimeters per file unit.
+
+    Raises:
+        _InvalidLengthFactorError: OCCT computed the length factor of a context, but it is
+            zero, negative or not finite.
     """
     factors_mm: list[float] = []
     undeclared = 0
@@ -921,11 +940,16 @@ def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
         # The status is ignored on purpose: it is not 0 when the context also assigns a unit
         # other than a length or an angle (e.g. a mass), yet OCCT applies LengthFactor() then.
         context.ComputeFactors(entity.GlobalUnitAssignedContext())
-        factor_mm = context.LengthFactor()
-        if context.LengthDone() and math.isfinite(factor_mm) and factor_mm > 0:
-            factors_mm.append(factor_mm)
-        else:
+        if not context.LengthDone():
             undeclared += 1
+            continue
+        factor_mm = context.LengthFactor()
+        # OCCT applies a computed factor in the transfer whatever its value, so a zero,
+        # negative or non-finite one is not an undeclared unit: scaling the shape again with
+        # the assumed unit would give it the wrong size (#1198).
+        if not (math.isfinite(factor_mm) and factor_mm > 0):
+            raise _InvalidLengthFactorError(factor_mm)
+        factors_mm.append(factor_mm)
     if not factors_mm:
         return StepLengthUnit(name="mm", scale_to_m=mm_to_m(1.0), declared=False)
     scale_to_m = mm_to_m(factors_mm[0])
