@@ -19,6 +19,7 @@ import errno
 import hashlib
 import html
 import json
+import math
 import os
 from collections.abc import Iterable, Mapping
 from contextvars import ContextVar
@@ -858,12 +859,14 @@ def _table(rows: list[tuple[str, str]]) -> str:
 def _scaled(value_si: float, shown: float, unit_si: str, unit: str) -> str:
     """A converted value with its exact stored SI value.
 
-    Normally in ``data-si`` and the tooltip; for print, inline in parentheses.
+    Normally in ``data-si`` and the tooltip; for print, inline in parentheses. When the
+    conversion overflows (a huge stored value becomes ``inf``) or is not a number, the stored SI
+    value is shown instead of the converted one, so a finite stored value never reads ``inf``.
     """
     si = f"{value_si!r} {unit_si}"
-    text = f"{format_significant(shown)} {unit}"
+    text = f"{format_significant(shown)} {unit}" if math.isfinite(shown) else si
     if _FOR_PRINT.get():
-        return f"{_e(text)} ({_e(si)})"
+        return _e(text) if text == si else f"{_e(text)} ({_e(si)})"
     return f'<span data-si="{_e(si)}" title="{_e(si)}">{_e(text)}</span>'
 
 
