@@ -141,8 +141,8 @@ class CutCellFractions:
         rule is decided. For a 64-sided riser cylinder (radius 15 mm, height 53.7 mm) set
         10.3 mm into a 100 x 80 x 50 mm box, on the bounding-box aligned layout at 4, 2 and
         1 mm voxels and three placements, it was 2.1e-5 to 2.4e-4 below the volume of the
-        union, far above the rounding. Callers that need the volume of such a model must not take it as
-        exact; :attr:`upper_volume_m3` bounds it from above.
+        union, far above the rounding. Callers that need the volume of such a model must not
+        take it as exact; :attr:`upper_volume_m3` bounds it from above.
         """
         return float(self.fractions.sum()) * self.cell_volume_m3
 
