@@ -56,6 +56,12 @@ _UNSAFE_FILE_NAME_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
 # Code points that UTF-8 cannot encode: the surrogates. A file name with bytes that are not
 # valid UTF-8 holds them after ``os.fsdecode`` ("surrogateescape").
 _SURROGATES = re.compile(r"[\ud800-\udfff]")
+# Runs of control characters (C0, DEL and C1) and the Unicode line and paragraph separators:
+# every character that ``str.splitlines`` breaks at is among them. A project name derived
+# from a file name gets one space for each run, so it stays on one line.
+_NAME_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
+# Project name when the model's file name gives no usable one.
+_DEFAULT_PROJECT_NAME = "casting"
 # Distributions whose versions are recorded in the provenance of an import.
 _TRACKED_DISTRIBUTIONS = ("mrf-core", "mrf-geometry", "mrf-project", "mrf-workflow", "trimesh")
 # Added when the reader is STEP: its geometry comes from OCCT through mrf-cad (not for STL).
@@ -188,8 +194,11 @@ def create_project_from_import(
     Args:
         result: The import to store.
         project_path: The ``.mrcast`` file to write.
-        name: Project name. When ``None``, the model's file name without suffix, with
-            each character of the file name that is not valid UTF-8 replaced by U+FFFD.
+        name: Project name, used as given. When ``None``, the model's file name without
+            suffix, with each character of the file name that is not valid UTF-8 replaced
+            by U+FFFD, each run of control characters (line breaks, tabs, ...) replaced by
+            one space, and leading and trailing white space stripped; ``"casting"`` when
+            nothing is left.
         now: Creation time of the project; the current UTC time when ``None``.
         overwrite: Replace an existing file at ``project_path``.
 
@@ -232,7 +241,7 @@ def create_project_from_import(
     created_at = now if now is not None else datetime.now(UTC)
     member = INPUT_DIR + _safe_file_name(result.source_path.name)
     project = Project(
-        name=name if name is not None else _valid_utf8(result.source_path.stem) or "casting",
+        name=name if name is not None else _name_from_stem(result.source_path.stem),
         casting_model=CastingModelRef(
             path=member, original_units=result.source_unit, scale_to_m=result.scale_to_m
         ),
@@ -349,6 +358,12 @@ def _sha256(path: Path) -> str:
 def _valid_utf8(text: str) -> str:
     """Return ``text`` with each surrogate replaced by U+FFFD, so it encodes as UTF-8."""
     return _SURROGATES.sub("\ufffd", text)
+
+
+def _name_from_stem(stem: str) -> str:
+    """Return a non-blank, single-line project name made from a file name's ``stem``."""
+    name = _NAME_CONTROL_CHARS.sub(" ", _valid_utf8(stem)).strip()
+    return name or _DEFAULT_PROJECT_NAME
 
 
 def _safe_file_name(name: str) -> str:
