@@ -58,6 +58,17 @@ def _app(tmp_path: Path, messages: list[tuple[str, str, str]]) -> Path:
     return i18n
 
 
+def _failing_tool(tmp_path: Path, tool: ModuleType, name: str) -> Path:
+    """Write a script that prints ``broken`` to stderr and exits with 1; return its path."""
+    fails = tmp_path / (f"{name}.cmd" if tool.sys.platform == "win32" else f"{name}.sh")
+    if tool.sys.platform == "win32":
+        fails.write_text("@echo broken 1>&2\r\n@exit /b 1\r\n", encoding="ascii")
+    else:
+        fails.write_text("#!/bin/sh\necho broken >&2\nexit 1\n", encoding="ascii")
+        fails.chmod(0o755)
+    return fails
+
+
 COMPLETE = [("Open", "Otwórz", ""), ("Close", "Zamknij", "")]
 
 
@@ -117,12 +128,7 @@ def test_a_failing_lrelease_is_reported(tmp_path: Path, monkeypatch: pytest.Monk
     tool = _load_tool()
     i18n = _app(tmp_path, COMPLETE)
     real = tool._qt_tool
-    fails = tmp_path / ("fail.cmd" if tool.sys.platform == "win32" else "fail.sh")
-    if tool.sys.platform == "win32":
-        fails.write_text("@echo broken 1>&2\r\n@exit /b 1\r\n", encoding="ascii")
-    else:
-        fails.write_text("#!/bin/sh\necho broken >&2\nexit 1\n", encoding="ascii")
-        fails.chmod(0o755)
+    fails = _failing_tool(tmp_path, tool, "fail")
     monkeypatch.setattr(
         tool, "_qt_tool", lambda name: str(fails) if name == "pyside6-lrelease" else real(name)
     )
@@ -173,12 +179,7 @@ def test_a_failing_lupdate_is_reported(tmp_path: Path, monkeypatch: pytest.Monke
     tool = _load_tool()
     i18n = _app(tmp_path, COMPLETE)
     real = tool._qt_tool
-    fails = tmp_path / ("fail.cmd" if tool.sys.platform == "win32" else "fail.sh")
-    if tool.sys.platform == "win32":
-        fails.write_text("@echo broken 1>&2\r\n@exit /b 1\r\n", encoding="ascii")
-    else:
-        fails.write_text("#!/bin/sh\necho broken >&2\nexit 1\n", encoding="ascii")
-        fails.chmod(0o755)
+    fails = _failing_tool(tmp_path, tool, "fail")
     monkeypatch.setattr(
         tool, "_qt_tool", lambda name: str(fails) if name == "pyside6-lupdate" else real(name)
     )
@@ -224,17 +225,6 @@ def test_a_ts_entry_that_cannot_be_read_is_reported(tmp_path: Path) -> None:
     problems = tool.check_directory(i18n)
     assert len(problems) == 1
     assert problems[0].startswith(f"{i18n / 'app_de.ts'}: cannot be read: ")
-
-
-def _failing_tool(tmp_path: Path, tool: ModuleType, name: str) -> Path:
-    """Write a script that prints ``broken`` to stderr and exits with 1; return its path."""
-    fails = tmp_path / (f"{name}.cmd" if tool.sys.platform == "win32" else f"{name}.sh")
-    if tool.sys.platform == "win32":
-        fails.write_text("@echo broken 1>&2\r\n@exit /b 1\r\n", encoding="ascii")
-    else:
-        fails.write_text("#!/bin/sh\necho broken >&2\nexit 1\n", encoding="ascii")
-        fails.chmod(0o755)
-    return fails
 
 
 def test_a_failing_lupdate_keeps_the_problems_of_the_file(
