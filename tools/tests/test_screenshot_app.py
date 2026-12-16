@@ -176,6 +176,38 @@ def test_a_directory_is_not_an_input_file(tmp_path: Path) -> None:
     assert tool._missing_input_error(args) == f"--project file not found: {tmp_path}"
 
 
+class _FakeWindow:
+    def __init__(self, started: bool) -> None:
+        self.started = started
+        self.calls = 0
+
+    def start_analysis(self) -> bool:
+        self.calls += 1
+        return self.started
+
+
+def test_an_analysis_that_does_not_start_ends_the_run_with_an_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    tool = _load_tool()
+    window = _FakeWindow(started=False)
+    stopped: list[int] = []
+    tool._start_analysis(window, stopped.append)
+    assert window.calls == 1
+    assert stopped == [1]
+    assert capsys.readouterr().err == "error: the analysis did not start\n"
+
+
+def test_a_started_analysis_does_not_end_the_run(capsys: pytest.CaptureFixture[str]) -> None:
+    tool = _load_tool()
+    window = _FakeWindow(started=True)
+    stopped: list[int] = []
+    tool._start_analysis(window, stopped.append)
+    assert window.calls == 1
+    assert stopped == []
+    assert capsys.readouterr().err == ""
+
+
 # The run ends in a few seconds; the timeout only keeps a regression (the tool waiting for
 # a click on the error dialog) from hanging the test run.
 _RUN_TIMEOUT_S = 120
@@ -204,3 +236,16 @@ def test_a_file_that_cannot_be_opened_ends_the_run_with_an_error(
     assert f"dialog: {dialog_title}: " in completed.stderr
     assert f"error: cannot open {damaged}" in completed.stderr
     assert not output.exists()
+
+
+@pytest.mark.gui
+def test_analyze_without_a_model_analyzes_the_demo_solid_and_ends(tmp_path: Path) -> None:
+    output = tmp_path / "x.png"
+    env = {**os.environ, "MRF_SCREENSHOT_IN_XVFB": "1", "QT_QPA_PLATFORM": "offscreen"}
+    command = [sys.executable, str(TOOL), str(output), "--wait-ms", "10", "--analyze"]
+    completed = subprocess.run(
+        command, env=env, capture_output=True, text=True, timeout=_RUN_TIMEOUT_S, check=False
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "error:" not in completed.stderr
+    assert output.is_file()
