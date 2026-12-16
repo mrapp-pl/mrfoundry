@@ -18,16 +18,17 @@ cell, and link the table from the release notes.
   from it.
 - **Smoke test**: run the smoke test of the installed app as
   [installer/README.md, Smoke test](../../installer/README.md#smoke-test) describes, and write
-  the exit code and the `OpenGL:` line of its log (with the OpenGL vendor, renderer and version
-  lines if the log has them, or the `3D view SKIPPED` line if it has that). Attach the full log
-  to the release.
+  the last line of its log (`PASSED`, or the `FAILED: ...` line) and the `OpenGL:` line (with
+  the OpenGL vendor, renderer and version lines if the log has them, or the `3D view SKIPPED`
+  line if it has that). Attach the full log to the release. Make sure the environment variable
+  `MRF_APP_DISABLE_3D_VIEW` is not set, or the 3D view is skipped even on a working GPU.
 - **Tested by, date**: who ran it and when.
 
 ## Template
 
 Release: `vX.Y.Z`, commit `<sha>`, setup file `<name of the setup .exe>`.
 
-| Machine | Windows version | CPU | RAM | GPU and driver version | Detected hardware (`mrf hardware --json`) | Smoke test (exit code, OpenGL line) | Tested by, date |
+| Machine | Windows version | CPU | RAM | GPU and driver version | Detected hardware (`mrf hardware --json`) | Smoke test (result line, OpenGL line) | Tested by, date |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | NVIDIA GPU | | | | | | | |
 | AMD GPU | | | | | | | |
@@ -44,7 +45,7 @@ Notes on the rows:
   office PC that has only the GPU inside the CPU).
 - **No OpenCL runtime**: a machine where no OpenCL driver (ICD) is installed. The app on `main`
   does not use OpenCL yet (2026-12-16); this row checks that it still installs and passes the
-  smoke test on such a machine, and it becomes the fallback check once a GPU path is added.
+  smoke test on such a machine.
 
 A row that cannot be filled for a release (no such machine available) says so in the Machine
 cell, for example `AMD GPU: not tested, no machine`. Do not leave it out.
@@ -56,12 +57,14 @@ Checked against `.github/workflows/` on 2026-12-16 (commit `ca60b01`):
 - Every job runs on GitHub-hosted runners (`ubuntu-latest` or `windows-latest`). No workflow uses
   a self-hosted runner or a GPU runner, so no CI job has a GPU or a vendor GPU driver.
 - `build-windows.yml` builds the bundle and the setup on `windows-latest` and runs the smoke test
-  four ways: with the runner's own OpenGL (no GPU driver), with `QT_OPENGL=software`, with Mesa's
-  llvmpipe software OpenGL (test only, not shipped), and after a silent install of the setup.
-  `release.yml` calls it for a release. So CI checks that the app starts, falls back without a
-  usable OpenGL, and passes on software OpenGL; it never renders on a GPU.
-- `ci.yml` and `geometry.yml` run the tests on `ubuntu-latest` and `windows-latest`, also without
-  a GPU.
+  four ways: with the runner's own OpenGL (no GPU driver), with `QT_OPENGL=software` (software
+  OpenGL only when the bundle has `opengl32sw.dll`), with Mesa's llvmpipe software OpenGL (test
+  only, not shipped; skipped when the Mesa download fails, which does not fail the job), and
+  after a silent install of the setup. `release.yml` calls it for a release. So CI checks that
+  the app starts and falls back without a usable OpenGL, and usually that it passes on software
+  OpenGL; it never renders on a GPU.
+- The test workflows (`ci.yml` and `geometry.yml` on `ubuntu-latest` and `windows-latest`, the
+  others on `ubuntu-latest`) run without a GPU as well.
 - CI cannot check: rendering on an NVIDIA, AMD or Intel GPU and its driver, a machine with only an
   integrated GPU, the behavior with or without an OpenCL runtime, or the detected-hardware output
   on real hardware. That is what the table above records.
