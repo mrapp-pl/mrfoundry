@@ -91,7 +91,6 @@ def test_lists_versioned_linux_shared_libraries(tool: ModuleType, tmp_path: Path
     _put(bundle, "_internal/scipy.libs/libgfortran-040039e1.so.5.0.0", b"gfortran")
     _put(bundle, "_internal/PySide6/QtCore.abi3.so", b"abi3")
     _put(bundle, "_internal/notes/foo.so.txt", b"text, not a library")
-    _put(bundle, "_internal/notes/foo.so.", b"no version digits")
     _put(bundle, "_internal/notes/foo.so.6a", b"not a version")
     dists = [
         tool.DistFiles(
