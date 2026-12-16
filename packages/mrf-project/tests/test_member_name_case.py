@@ -72,6 +72,35 @@ def test_names_equal_after_case_folding_are_rejected(first: str, second: str) ->
         validate_member_names_distinct_case([first, second])
 
 
+# Issue #1127: full case folding maps "ß" to "ss", so these two names are refused as
+# one. Whether Windows and the default macOS volume fold them together is not settled
+# (TODO(source)); the comparison is kept on purpose either way, since a needless
+# refusal is safer than one entry overwriting the other on extraction.
+ESZETT_NAME = "input/straße.stl"
+DOUBLE_S_NAME = "input/strasse.stl"
+
+
+@pytest.mark.parametrize(
+    ("first", "second"), [(ESZETT_NAME, DOUBLE_S_NAME), (DOUBLE_S_NAME, ESZETT_NAME)]
+)
+def test_eszett_and_double_s_names_collide(first: str, second: str) -> None:
+    with pytest.raises(UnsafeArchiveError, match="differ only in letter case") as err:
+        validate_member_names_distinct_case([first, second])
+
+    assert repr(first) in str(err.value)
+    assert repr(second) in str(err.value)
+
+
+def test_saving_eszett_and_double_s_names_is_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "part.mrcast"
+    files = {ESZETT_NAME: b"solid eszett", DOUBLE_S_NAME: b"solid double s"}
+
+    with pytest.raises(UnsafeArchiveError, match="differ only in letter case"):
+        save_project(_project(), path, files)
+
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_names_that_differ_in_more_than_case_are_accepted() -> None:
     validate_member_names_distinct_case(
         ["project.json", "provenance.json", "input/a.stl", "input/b.stl", "cad/a.stl"]
