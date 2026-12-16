@@ -56,6 +56,12 @@ _UNSAFE_FILE_NAME_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
 # Code points that UTF-8 cannot encode: the surrogates. A file name with bytes that are not
 # valid UTF-8 holds them after ``os.fsdecode`` ("surrogateescape").
 _SURROGATES = re.compile(r"[\ud800-\udfff]")
+# Runs of control characters (C0, DEL and C1) and the Unicode line and paragraph separators:
+# every character that ``str.splitlines`` breaks at is among them. A project name derived
+# from a file name gets one space for each run, so it stays on one line.
+_NAME_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
+# Project name when the model's file name gives no usable one.
+_DEFAULT_PROJECT_NAME = "casting"
 # Distributions whose versions are recorded in the provenance of an import.
 _TRACKED_DISTRIBUTIONS = ("mrf-core", "mrf-geometry", "mrf-project", "mrf-workflow", "trimesh")
 # Added when the reader is STEP: its geometry comes from OCCT through mrf-cad (not for STL).
@@ -188,8 +194,11 @@ def create_project_from_import(
     Args:
         result: The import to store.
         project_path: The ``.mrcast`` file to write.
-        name: Project name. When ``None``, the model's file name without suffix, with
-            each character of the file name that is not valid UTF-8 replaced by U+FFFD.
+        name: Project name, used as given. When ``None``, the model's file name without
+            suffix, with each character of the file name that is not valid UTF-8 replaced
+            by U+FFFD, each run of control characters (line breaks, tabs, ...) replaced by
+            one space, and leading and trailing white space stripped; ``"casting"`` when
+            nothing is left.
         now: Creation time of the project; the current UTC time when ``None``.
         overwrite: Replace an existing file at ``project_path``.
 
@@ -202,8 +211,11 @@ def create_project_from_import(
         FileExistsError: ``project_path`` exists and ``overwrite`` is false.
         ValueError: ``project_path`` is the model file itself, also through a symbolic
             link, whether or not ``overwrite`` is true (saving would replace the model with
-            the project archive); or the model file changed since it was imported. No file
-            is written.
+            the project archive). No file is written.
+        mrfoundry.geometry.model_readers.ModelImportError: The model file changed since it
+            was imported, or it is gone or cannot be read (the ``OSError`` is its
+            ``__cause__``). The message names the model file. It is a ``ValueError``. No
+            file is written.
     """
     target = Path(project_path)
     if target.is_dir():
@@ -214,14 +226,22 @@ def create_project_from_import(
         raise ValueError(f"the project file must differ from the casting model file: {target}")
     if target.exists() and not overwrite:
         raise FileExistsError(f"project file already exists: {target}")
-    content = result.source_path.read_bytes()
+    try:
+        content = result.source_path.read_bytes()
+    except OSError as error:
+        reason = error.strerror or str(error)
+        raise ModelImportError(
+            f"{result.source_path} cannot be read after it was imported ({reason}); import it again"
+        ) from error
     if hashlib.sha256(content).hexdigest() != result.sha256:
-        raise ValueError(f"{result.source_path} changed after it was imported; import it again")
+        raise ModelImportError(
+            f"{result.source_path} changed after it was imported; import it again"
+        )
 
     created_at = now if now is not None else datetime.now(UTC)
     member = INPUT_DIR + _safe_file_name(result.source_path.name)
     project = Project(
-        name=name if name is not None else _valid_utf8(result.source_path.stem) or "casting",
+        name=name if name is not None else _name_from_stem(result.source_path.stem),
         casting_model=CastingModelRef(
             path=member, original_units=result.source_unit, scale_to_m=result.scale_to_m
         ),
@@ -338,6 +358,12 @@ def _sha256(path: Path) -> str:
 def _valid_utf8(text: str) -> str:
     """Return ``text`` with each surrogate replaced by U+FFFD, so it encodes as UTF-8."""
     return _SURROGATES.sub("\ufffd", text)
+
+
+def _name_from_stem(stem: str) -> str:
+    """Return a non-blank, single-line project name made from a file name's ``stem``."""
+    name = _NAME_CONTROL_CHARS.sub(" ", _valid_utf8(stem)).strip()
+    return name or _DEFAULT_PROJECT_NAME
 
 
 def _safe_file_name(name: str) -> str:

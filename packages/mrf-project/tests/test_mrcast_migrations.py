@@ -15,6 +15,7 @@ import pytest
 from mrfoundry.project import (
     CURRENT_SCHEMA_VERSION,
     DEFAULT_MIGRATIONS,
+    CorruptedProjectError,
     MigrationRegistry,
     RawDocuments,
     UnsupportedSchemaVersionError,
@@ -186,6 +187,18 @@ def test_migrate_does_not_mutate_its_input() -> None:
     registry.migrate(original, 0, 1)
 
     assert original.project == {"schema_version": 0}
+
+
+@pytest.mark.parametrize("nested_in", ["project.json", "provenance.json"])
+def test_migrate_reports_a_document_too_deeply_nested_to_copy(nested_in: str) -> None:
+    nesting = 900  # json.loads parses this depth; copy.deepcopy overflows the stack
+    nested = json.loads("[" * nesting + "]" * nesting)
+    project: dict[str, Any] = {"schema_version": 1}
+    provenance: dict[str, Any] = {}
+    (project if nested_in == "project.json" else provenance)["x"] = nested
+
+    with pytest.raises(CorruptedProjectError, match=rf"^{nested_in} is nested too deeply$"):
+        DEFAULT_MIGRATIONS.migrate(RawDocuments(project, provenance), 1, CURRENT_SCHEMA_VERSION)
 
 
 def test_migrate_refuses_to_go_down() -> None:

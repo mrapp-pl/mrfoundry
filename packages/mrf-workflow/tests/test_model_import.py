@@ -168,7 +168,7 @@ def test_create_project_detects_a_changed_source(tmp_path: Path) -> None:
     source = _write_block_stl(tmp_path / "a.stl", "mm")
     result = import_casting_model(source, "mm", registry=STL_ONLY, now=NOW)
     _write_block_stl(source, "cm")
-    with pytest.raises(ValueError, match="changed after it was imported"):
+    with pytest.raises(ModelImportError, match="changed after it was imported"):
         create_project_from_import(result, tmp_path / "a.mrcast", now=NOW)
 
 

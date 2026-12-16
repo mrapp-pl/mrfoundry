@@ -53,8 +53,6 @@ from typing import Final
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.sparse import coo_array
-from scipy.sparse.csgraph import connected_components
 
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
@@ -328,6 +326,9 @@ def _edge_connected_components(faces: NDArray[np.int64]) -> NDArray[np.int64]:
     _, edge_ids = np.unique(_edge_keys(faces), return_inverse=True)
     face_count = len(faces)
     nodes = face_count + int(edge_ids.max()) + 1
+    from scipy.sparse import coo_array  # heavy: keep it off the import path of the CLI
+    from scipy.sparse.csgraph import connected_components
+
     rows = np.repeat(np.arange(face_count, dtype=np.int64), 3)
     graph = coo_array(
         (np.ones(len(rows), dtype=np.int8), (rows, face_count + edge_ids)), shape=(nodes, nodes)

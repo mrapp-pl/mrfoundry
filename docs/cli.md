@@ -663,8 +663,8 @@ error: the project has no STEP solid in 'cad/': its model 'input/block.stl' is n
 Only a project that has a solid in `cad/` can be exported. `mrf import` of a STEP file stores
 one (see above); a project imported from an STL file, a STEP import whose solid could not be
 stored (`mrf import` printed a warning, for example because the model is not a closed solid),
-or a STEP project made by the desktop app (which
-does not store a solid yet) has none and is an error. The error says which case applies.
+or a STEP project made by an app version that did not store a solid yet has none and is an
+error. The error says which case applies.
 
 ### `mrf profile`
 
@@ -823,6 +823,17 @@ $ mrf hardware --json
 
 The examples ran in a Linux container without OpenCL, as separate runs, so the available
 memory differs between them.
+
+The CI runners have no GPU. The Linux leg of the `checks` job in `.github/workflows/ci.yml`
+therefore installs PoCL, a CPU OpenCL runtime (`pocl-opencl-icd`), and the ICD loader
+(`ocl-icd-libopencl1`) from the Ubuntu archive after the tests, runs `mrf hardware --json` and
+fails when the output lists no OpenCL device of type `CPU`. This checks the real OpenCL loading
+code against a real device; the unit tests use fake sources. To run the same check on Ubuntu:
+
+```text
+$ sudo apt-get install --no-install-recommends pocl-opencl-icd ocl-icd-libopencl1
+$ uv run mrf hardware --json
+```
 
 ## Output encoding
 

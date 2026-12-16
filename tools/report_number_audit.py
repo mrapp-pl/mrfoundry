@@ -455,6 +455,19 @@ def read_report(path: Path) -> str:
     return render_project_file(path)
 
 
+def _check_output(parser: argparse.ArgumentParser, option: str, out: Path | None) -> None:
+    """Refuse an output path that cannot be written, before the report is read (exit code 2)."""
+    if out is None:
+        return
+    folder = out.parent
+    if not folder.exists():
+        parser.error(f"argument {option}: folder '{folder}' does not exist")
+    if not folder.is_dir():
+        parser.error(f"argument {option}: '{folder}' is not a directory")
+    if out.is_dir():
+        parser.error(f"argument {option}: '{out}' is a directory, not a file")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Classify every number shown in a project report by its source."
@@ -463,6 +476,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--json", type=Path, help="write the result as JSON to this file")
     parser.add_argument("--markdown", type=Path, help="write the Markdown table to this file")
     args = parser.parse_args(argv)
+    _check_output(parser, "--json", args.json)
+    _check_output(parser, "--markdown", args.markdown)
     from mrfoundry.project import ProjectFileError
 
     try:

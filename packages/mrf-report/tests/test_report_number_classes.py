@@ -141,7 +141,6 @@ def test_counts_of_the_project_section_keep_their_value(tmp_path: Path) -> None:
 def test_every_import_parameter_is_still_shown_with_its_unit(tmp_path: Path) -> None:
     report = _report(tmp_path)
     expected = {
-        "scale_to_m": "0.001 m",
         "reader_linear_deflection_m": "0.0001509970330838325 m",
         "reader_angular_deflection_rad": "0.5 rad",
         "reader_relative_linear_deflection": "0.001",
@@ -156,6 +155,10 @@ def test_every_import_parameter_is_still_shown_with_its_unit(tmp_path: Path) -> 
     }
     for key, si in expected.items():
         assert f'{key}=<span data-si="{si}" title="{si}">{si}</span>' in report, key
+    # The stored import scale is a ratio, not a length: same unit text as the Model import table.
+    assert (
+        'scale_to_m=<span data-si="0.001 m" title="0.001 m">0.001 m</span> per original unit'
+    ) in report
     # Text values, None and bools stay as stored.
     assert "source_file=&#x27;t_junction.step&#x27;" in report
     assert "requested_spacing_m=None" in report
