@@ -657,6 +657,7 @@ class MainWindow(QMainWindow):
         )
         main_window_profile.update_profile_status(self)
         self.quit_action.setText(self.tr("&Quit"))
+        self.quit_action.setStatusTip(self.tr("Quit the application"))
         self.analysis_menu.setTitle(self.tr("A&nalysis"))
         self.analyze_action.setText(self.tr("&Analyze"))
         self.analyze_action.setStatusTip(
@@ -696,6 +697,13 @@ class MainWindow(QMainWindow):
         for dock in self.panel_view_actions:
             side_panel.retranslate_title_bar_buttons(dock)
         self.language_menu.setTitle(self.tr("&Language"))
+        for language, action in self.language_actions.items():
+            # The language name stays in that language, as in the menu entry itself.
+            action.setStatusTip(
+                self.tr("Show the application in {language}").format(
+                    language=LANGUAGE_NAMES[language]
+                )
+            )
         self.help_menu.setTitle(self.tr("&Help"))
         self.user_guide_action.setText(self.tr("&User guide"))
         self.user_guide_action.setStatusTip(self.tr("Read the user guide (works offline)"))
@@ -704,8 +712,15 @@ class MainWindow(QMainWindow):
             self.tr("List the keyboard shortcuts of the window")
         )
         self.about_action.setText(self.tr("&About"))
+        self.about_action.setStatusTip(
+            self.tr("Show the version of the application and its log file")
+        )
         self.licenses_action.setText(self.tr("&Third-party licenses"))
+        self.licenses_action.setStatusTip(
+            self.tr("Show the licenses of the third-party software used by the application")
+        )
         self.about_qt_action.setText(self.tr("About &Qt"))
+        self.about_qt_action.setStatusTip(self.tr("Show the version and license of Qt"))
         self._update_actions()  # the tool tips of the mold-top actions
         if self.view_unavailable_label is not None:
             self.view_unavailable_label.setText(self.view_unavailable_text())
