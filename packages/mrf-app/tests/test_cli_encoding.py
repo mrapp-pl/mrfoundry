@@ -77,16 +77,29 @@ def _run_redirected(tmp_path: Path, **extra_env: str) -> bytes:
     return out_file.read_bytes()
 
 
+# Exit status of the probe below when the locale is missing; any other failure is not a skip.
+_NO_LOCALE_EXIT = 3
+_LOCALE_PROBE = (
+    "import locale, sys\n"
+    "try:\n"
+    "    locale.setlocale(locale.LC_ALL, 'C.UTF-8')\n"
+    "except locale.Error:\n"
+    f"    sys.exit({_NO_LOCALE_EXIT})\n"
+)
+
+
 @functools.cache
 def _c_utf8_locale_exists() -> bool:
     """Whether a child process can switch to the ``C.UTF-8`` locale on this system."""
     result = subprocess.run(
-        [sys.executable, "-c", "import locale; locale.setlocale(locale.LC_ALL, 'C.UTF-8')"],
+        [sys.executable, "-c", _LOCALE_PROBE],
         env=_child_env(),
         capture_output=True,
         check=False,
         timeout=60,
     )
+    # Any other failure of the child is a broken setup, not a missing locale: fail loudly.
+    assert result.returncode in (0, _NO_LOCALE_EXIT), result.stderr
     return result.returncode == 0
 
 
