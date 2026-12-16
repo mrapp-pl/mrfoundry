@@ -28,6 +28,7 @@ import re
 import signal
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from multiprocessing.connection import Connection, wait
@@ -228,6 +229,14 @@ _MAX_IDLE_STEP_READERS = 1
 # be reported; a process that closed the pipe is already exiting.
 _STEP_READER_EXIT_WAIT_S = 5.0
 
+# The longest single wait for a reader's answer, in seconds. A platform limit, not a physical
+# constant: ``multiprocessing.connection.wait`` passes its timeout in whole milliseconds to
+# ``poll`` (a C ``int``) on POSIX and to ``WaitForMultipleObjects`` (a 32-bit ``DWORD``) on
+# Windows, and raises ``OverflowError`` beyond that (#1199). This is the largest whole number of
+# seconds whose milliseconds fit a signed 32-bit integer (about 24.8 days); a longer time limit
+# is waited for in several waits of at most this length.
+_MAX_SINGLE_WAIT_S = float((2**31 - 1) // 1000)
+
 
 STEP_VERIFY_RTOL = 1e-6
 """Relative tolerance of the read-back check of :func:`write_step` (``verify=True``) for volume
@@ -358,7 +367,9 @@ def read_step(path: str | Path, *, timeout_s: float = STEP_READ_TIMEOUT_S) -> To
             shape, or its length unit has a conversion factor that is zero, negative or not
             finite. :class:`StepReadTimeoutError` when OCCT did not finish within
             ``timeout_s``, :class:`StepReadCrashError` when it crashed.
-        ValueError: ``timeout_s`` is not a positive finite number.
+        ValueError: ``timeout_s`` is not a positive finite number (an ``int`` too large to
+            convert to ``float`` included). Any positive finite limit is honored: a limit
+            longer than one wait of the platform allows is waited for in several waits.
     """
     return read_step_with_unit(path, timeout_s=timeout_s)[0]
 
@@ -404,15 +415,15 @@ def read_step_with_unit(
             ``timeout_s``, :class:`StepReadCrashError` when the reader process crashed.
             Each names the file.
         ValueError: the file declares no length unit and ``assumed_unit`` is not a known
-            length unit, or ``timeout_s`` is not a positive finite number.
+            length unit, or ``timeout_s`` is not a positive finite number (an ``int`` too
+            large to convert to ``float`` included). Any positive finite limit is honored: a
+            limit longer than one wait of the platform allows is waited for in several waits.
     """
-    # ``bool`` is an ``int`` subclass, so ``True`` would pass as one second.
-    if isinstance(timeout_s, bool) or not (math.isfinite(timeout_s) and timeout_s > 0.0):
-        raise ValueError(f"timeout_s must be a positive finite number, got {timeout_s!r}")
+    limit_s = _checked_timeout_s(timeout_s)
     file_path = _existing_step_file(path)
     reader = _take_step_reader()
     try:
-        reply = reader.read(file_path, assumed_unit, timeout_s)
+        reply = reader.read(file_path, assumed_unit, limit_s)
     except BaseException:
         # A reader that timed out, crashed or was interrupted is in an unknown state.
         reader.close()
@@ -422,6 +433,20 @@ def read_step_with_unit(
         raise reply
     brep, unit = reply
     return _shape_from_brep(brep, file_path), unit
+
+
+def _checked_timeout_s(timeout_s: float) -> float:
+    """``timeout_s`` as a ``float``; ``ValueError`` unless it is a positive finite number."""
+    # ``bool`` is an ``int`` subclass, so ``True`` would pass as one second.
+    if not isinstance(timeout_s, bool):
+        try:
+            limit_s = float(timeout_s)
+        except OverflowError:  # an ``int`` beyond the range of ``float`` (#1199)
+            pass
+        else:
+            if math.isfinite(limit_s) and limit_s > 0.0:
+                return limit_s
+    raise ValueError(f"timeout_s must be a positive finite number, got {timeout_s!r}")
 
 
 def _existing_step_file(path: str | Path) -> Path:
@@ -596,7 +621,7 @@ class _StepReader:
             self._connection.send((str(file_path), assumed_unit, working_directory))
             # The process sentinel too: on Windows the pipe does not report a dead reader, so
             # a crash would otherwise wait out the whole time limit.
-            ready = wait([self._connection, self._process.sentinel], timeout_s)
+            ready = self._wait_for_answer(timeout_s)
             if not ready:
                 raise StepReadTimeoutError(
                     f"STEP file could not be read within {format_significant(timeout_s)} s; "
@@ -619,6 +644,23 @@ class _StepReader:
             f"the STEP reader stopped unexpectedly (exit code {self._process.exitcode}); "
             f"OCCT cannot read the file: {file_path}"
         )
+
+    def _wait_for_answer(self, timeout_s: float) -> list[object]:
+        """Wait up to ``timeout_s`` for an answer or the end of the process; what is ready.
+
+        A limit longer than :data:`_MAX_SINGLE_WAIT_S` is waited for in several waits, so any
+        finite limit works (#1199). An empty list means the limit has passed.
+        """
+        watched: list[Connection | int] = [self._connection, self._process.sentinel]
+        deadline = time.monotonic() + timeout_s
+        remaining_s = timeout_s
+        while True:
+            ready: list[object] = list(wait(watched, min(remaining_s, _MAX_SINGLE_WAIT_S)))
+            if ready:
+                return ready
+            remaining_s = deadline - time.monotonic()
+            if remaining_s <= 0.0:
+                return []
 
     def close(self) -> None:
         """Close the pipe and stop the process if it still runs."""
