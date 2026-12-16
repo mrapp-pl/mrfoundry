@@ -87,7 +87,6 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.spatial import cKDTree
 
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh.voxel_grid import VoxelGrid
@@ -409,6 +408,8 @@ def _section_depths(
     radius = 0.5 * thin_section_m * (1.0 - _THIN_SECTION_RTOL)
     b_max = 2.0 * math.sin(0.5 * OPPOSITE_FACE_ANGLE_RAD)
     scale = 0.5 * thin_section_m / b_max
+    from scipy.spatial import cKDTree  # heavy: keep it off the import path of the CLI
+
     tree = cKDTree(np.hstack([points[facing], scale * inward[facing]]))
     p, m = points[asked], inward[asked]
     centers = np.hstack([p + 0.5 * thin_section_m * m, -scale * m])
