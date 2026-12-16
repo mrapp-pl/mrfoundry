@@ -179,25 +179,6 @@ _log = logging.getLogger(__name__)
 APP_NAME = "mrFOUNDRY Cast Design"
 """Product name; not translated."""
 
-_file_logging_off: tuple[Path, str] | None = None
-"""Folder and error of the last failed file logging set-up; ``None`` after a successful one.
-
-Kept here for Help > About: the windowed installer build has no stderr, so the About text is
-the only place that says no log file is written (see :func:`record_file_logging_off`)."""
-
-
-def record_file_logging_off(folder: Path, error: OSError) -> None:
-    """Remember that the log file in ``folder`` cannot be written, for Help > About."""
-    global _file_logging_off
-    _file_logging_off = (folder, str(error))
-
-
-def record_file_logging_on() -> None:
-    """Forget an earlier failure of the file logging set-up."""
-    global _file_logging_off
-    _file_logging_off = None
-
-
 STL_UNITS: tuple[str, ...] = LENGTH_UNITS
 """Length units offered for STL files, in the order of :meth:`MainWindow.stl_unit_names`.
 The same units as the command line (:data:`mrfoundry.core.units.LENGTH_UNITS`). STL files
@@ -860,8 +841,14 @@ class MainWindow(QMainWindow):
         log_file = current_log_file()
         if log_file is not None:
             text += "\n\n" + self.tr("Log file: {path}").format(path=log_file)
-        elif _file_logging_off is not None:
-            folder, error = _file_logging_off
+        else:
+            # Imported here: mrfoundry.app.main imports this module.
+            from mrfoundry.app.main import file_logging_off
+
+            failure = file_logging_off()
+            if failure is None:
+                return text
+            folder, error = failure
             text += "\n\n" + self.tr(
                 "No log file is written: cannot write to {folder}: {error}"
             ).format(folder=folder, error=error)

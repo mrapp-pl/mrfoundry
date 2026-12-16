@@ -23,13 +23,7 @@ from PySide6.QtWidgets import QApplication
 from mrfoundry.app.app_icon import app_icon
 from mrfoundry.app.languages import LanguageSwitcher, load_language
 from mrfoundry.app.logging_setup import configure_file_logging, install_excepthooks
-from mrfoundry.app.main_window import (
-    APP_NAME,
-    PROJECT_SUFFIX,
-    MainWindow,
-    record_file_logging_off,
-    record_file_logging_on,
-)
+from mrfoundry.app.main_window import APP_NAME, PROJECT_SUFFIX, MainWindow
 from mrfoundry.app.main_window_drop import (
     DropKind,
     DroppedFile,
@@ -63,6 +57,19 @@ def default_log_folder() -> Path:
     return Path(location)
 
 
+_file_logging_off: tuple[Path, str] | None = None
+"""Folder and error of the last failed :func:`setup_logging`; ``None`` after a successful one."""
+
+
+def file_logging_off() -> tuple[Path, str] | None:
+    """Return the folder and the error of a failed :func:`setup_logging`, or ``None``.
+
+    Help > About shows it: the windowed installer build has no stderr, so the About text is
+    the only place that says no log file is written.
+    """
+    return _file_logging_off
+
+
 def setup_logging(folder: Path) -> Path | None:
     """Log to a file in ``folder`` and log uncaught exceptions; return the log file path.
 
@@ -72,19 +79,20 @@ def setup_logging(folder: Path) -> Path | None:
     place it shows in the windowed build: that build has no stderr. The exception hooks are
     installed either way.
     """
+    global _file_logging_off
     log_file: Path | None
     try:
         log_file = configure_file_logging(folder)
     except OSError as error:
         log_file = None
-        record_file_logging_off(folder, error)
+        _file_logging_off = (folder, str(error))
         if sys.stderr is not None:
             print(
                 f"warning: file logging is off, cannot write to {folder}: {error}",
                 file=sys.stderr,
             )
     else:
-        record_file_logging_on()
+        _file_logging_off = None
     install_excepthooks()
     return log_file
 

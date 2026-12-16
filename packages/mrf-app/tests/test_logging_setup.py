@@ -11,7 +11,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from mrfoundry.app import cli, logging_setup, main_window
+from mrfoundry.app import cli, logging_setup
+from mrfoundry.app import main as app_main
 from mrfoundry.app.logging_setup import (
     LOG_FILE_NAME,
     ROOT_LOGGER_NAME,
@@ -34,8 +35,8 @@ def _restore_project_logger(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     Also restores the file logging failure that ``setup_logging`` records for Help > About,
     so a failed set-up here does not change the About text of later tests.
     """
-    saved = getattr(main_window, "_file_logging_off", None)
-    monkeypatch.setattr(main_window, "_file_logging_off", saved, raising=False)
+    saved = getattr(app_main, "_file_logging_off", None)
+    monkeypatch.setattr(app_main, "_file_logging_off", saved, raising=False)
     logger = logging.getLogger(ROOT_LOGGER_NAME)
     handlers, level = list(logger.handlers), logger.level
     yield
@@ -205,7 +206,8 @@ def test_about_says_why_no_log_file_is_written_when_the_folder_cannot_be_written
     blocker = tmp_path / "blocker"
     blocker.write_text("a file, not a folder", encoding="utf-8")
     folder = blocker / "logs"
-    with pytest.raises((NotADirectoryError, FileNotFoundError)) as raised:  # POSIX, Windows
+    # NotADirectoryError on POSIX; FileExistsError on Windows (mkdir of the parent).
+    with pytest.raises((NotADirectoryError, FileExistsError, FileNotFoundError)) as raised:
         folder.mkdir(parents=True)
     error = str(raised.value)  # what configure_file_logging(folder) fails with
     english, polish = _about_text_after_setup_logging(folder, qapp, tmp_path, dispose_window)
@@ -225,7 +227,7 @@ def test_about_says_why_no_log_file_is_written_when_the_folder_cannot_be_written
 
 
 @pytest.mark.gui
-def test_about_says_no_more_than_the_log_file_after_a_later_successful_set_up(
+def test_about_forgets_the_failure_after_a_successful_set_up(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     qapp: "QApplication",
@@ -249,7 +251,7 @@ def test_setup_logging_prints_nothing_without_stderr(
     blocker = tmp_path / "blocker"
     blocker.write_text("a file, not a folder", encoding="utf-8")
     assert setup_logging(blocker / "logs") is None
-    assert getattr(main_window, "_file_logging_off", None) is not None
+    assert getattr(app_main, "_file_logging_off", None) is not None
     assert capsys.readouterr().out == ""
 
 
