@@ -197,3 +197,28 @@ def test_the_pdf_example_is_what_the_print_variant_prints(tmp_path: Path) -> Non
     assert format_significant(float(stored_m)) != stored_m, "the example SI value is rounded"
     report = _sample_report(tmp_path, modulus_m=float(stored_m), for_print=True)
     assert f"<td>{text}</td>" in report
+
+
+_IMPORT_TABLE = re.compile(r"<h2>Model import</h2>\s*(<table.*?</table>)", re.S)
+_DOC_IMPORT = re.compile(r"^### Model import$(.*?)^###? ", re.S | re.M)
+_DOC_BULLET = re.compile(r"^- (.*)$", re.M)
+_BOLD = re.compile(r"\*\*(.*?)\*\*")
+
+
+def test_the_model_import_bullets_follow_the_row_order_of_the_report(tmp_path: Path) -> None:
+    """The bullets of "Model import" explain its table rows in the order the report shows them.
+
+    The page promises that order; the "CAD solid" rows come after "Parting plane" (#1288).
+    """
+    table = _IMPORT_TABLE.search(_sample_report(tmp_path))
+    section = _DOC_IMPORT.search(REPORT_DOC.read_text(encoding="utf-8"))
+    assert table is not None, "the sample report has no Model import table"
+    assert section is not None, 'docs/report.md has no "Model import" section'
+    rows = list(dict.fromkeys(unescape(label) for label in _ROW_LABEL.findall(table.group(1))))
+    named = [
+        title
+        for bullet in _DOC_BULLET.findall(section.group(1))
+        for title in _BOLD.findall(bullet)
+        if title in rows
+    ]
+    assert named == rows
