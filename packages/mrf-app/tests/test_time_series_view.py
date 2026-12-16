@@ -26,8 +26,10 @@ _SPACING_M = (0.01, 0.01, 0.01)
 
 
 def _grid() -> VoxelGrid:
+    # Not symmetric: C and Fortran order of the mask pick different voxels.
     mask = np.ones(_SHAPE, dtype=bool)
-    mask[0, 0, 0] = False
+    mask[1, 0, 0] = False
+    mask[2, 1, 0] = False
     return VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=_SPACING_M)
 
 
@@ -49,20 +51,36 @@ class _StubActor:
     pass
 
 
+class _StubRenderer:
+    """The renderer calls of the legend labels, recorded."""
+
+    def __init__(self) -> None:
+        self.actors: list[Any] = []
+
+    def add_actor(self, actor: Any, **_kwargs: Any) -> None:
+        self.actors.append(actor)
+
+    def remove_actor(self, actor: Any, **_kwargs: Any) -> None:
+        self.actors.remove(actor)
+
+
 class _StubPlotter:
     """The plotter calls TimeSeriesView makes, recorded instead of rendered."""
 
     def __init__(self) -> None:
         self.meshes: list[tuple[Any, dict[str, Any], _StubActor]] = []
         self.removed: list[_StubActor] = []
-        self.bars: dict[str, object] = {}
+        self.bars: dict[str, Any] = {}
+        self.renderer = _StubRenderer()
         self.removed_bars: list[str] = []
         self.render_count = 0
 
     def add_mesh(self, mesh: Any, **kwargs: Any) -> _StubActor:
         actor = _StubActor()
         self.meshes.append((mesh, kwargs, actor))
-        self.bars[kwargs["scalar_bar_args"]["title"]] = object()
+        from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor
+
+        self.bars[kwargs["scalar_bar_args"]["title"]] = vtkScalarBarActor()
         return actor
 
     def remove_actor(self, actor: _StubActor, **_kwargs: Any) -> bool:
@@ -83,6 +101,13 @@ class _StubPlotter:
 
     def __contains__(self, title: object) -> bool:
         return title in self.bars
+
+    def __getitem__(self, title: str) -> Any:
+        return self.bars[title]
+
+
+def mesh_cell_count(plotter: _StubPlotter) -> int:
+    return int(plotter.meshes[0][0].n_cells)
 
 
 def _view(source: Any, plotter: _StubPlotter | None = None) -> tuple[TimeSeriesView, _StubPlotter]:
@@ -180,14 +205,17 @@ def test_the_drawn_values_follow_the_frame(qapp: QApplication) -> None:
 def test_values_follow_the_vtk_cell_order(qapp: QApplication) -> None:
     from mrfoundry.app.time_series_view import InMemoryTimeSeries
 
-    grid = VoxelGrid(mask=np.ones(_SHAPE, dtype=bool), origin_m=(0, 0, 0), spacing_m=_SPACING_M)
+    grid = _grid()
     values = np.arange(np.prod(_SHAPE), dtype=np.float64).reshape(_SHAPE)
     view, plotter = _view(InMemoryTimeSeries("t", "K", grid, [0.0], [values]))
+    assert mesh_cell_count(plotter) == int(grid.mask.sum())
     mesh, _, _ = plotter.meshes[0]
     centers = mesh.cell_centers().points
     indices = np.floor(centers / np.array(_SPACING_M)).astype(int)
     shown = view.shown_values()
     assert shown is not None
+    # Every drawn cell is a voxel inside the solid, with that voxel's value.
+    assert grid.mask[indices[:, 0], indices[:, 1], indices[:, 2]].all()
     expected = values[indices[:, 0], indices[:, 1], indices[:, 2]]
     np.testing.assert_array_equal(shown, expected)
 
@@ -246,6 +274,15 @@ def test_pause_stops(qapp: QApplication) -> None:
     assert view.frame_index == 1
 
 
+def test_speed_change_while_playing_keeps_playing(qapp: QApplication) -> None:
+    view, _ = _view(_series(4))
+    view.play()
+    view.speed_combo.setCurrentIndex(0)
+    assert view.is_playing
+    assert view.timer.interval() == 1000
+    view.pause()
+
+
 def test_speed_changes_the_timer_interval(qapp: QApplication) -> None:
     from mrfoundry.app.time_series_view import (
         DEFAULT_FRAMES_PER_SECOND,
@@ -281,7 +318,8 @@ def test_the_color_range_is_the_range_over_all_frames(qapp: QApplication) -> Non
     grid = _grid()
     outside = ~grid.mask
     first = np.where(grid.mask, 300.0, np.nan)
-    first[1, 0, 0] = 290.0
+    first[0, 0, 0] = 290.0
+    first[1, 0, 0] = 1.0  # outside the solid
     second = np.where(grid.mask, 310.0, np.nan)
     second[2, 1, 1] = 1500.0
     second[outside] = 9999.0  # outside the solid: not part of the range
@@ -295,10 +333,9 @@ def test_the_color_range_is_the_range_over_all_frames(qapp: QApplication) -> Non
     assert kwargs["clim"] == (290.0, 1500.0)
     assert kwargs["scalar_bar_args"]["title"] == "temperature [K]"
     assert view.range_label.text() == "Color range over all frames: 290\u20131500 K"
-    # The range stays when another frame is shown: the colors do not jump.
+    # Another frame reuses the actor and its color range: the colors do not jump.
     view.set_frame(1)
     assert len(plotter.meshes) == 1
-    assert plotter.meshes[0][1]["clim"] == (290.0, 1500.0)
 
 
 def test_one_frame_does_not_crash(qapp: QApplication) -> None:
@@ -308,9 +345,9 @@ def test_one_frame_does_not_crash(qapp: QApplication) -> None:
     view.play_button.click()
     assert not view.is_playing
     assert not view.play_button.isChecked()
-    # A single value: no color range for VTK, but the text gives it.
+    # A single value: the range is that value (VTK draws it with one color).
     assert view.value_range == (0.0, 0.0)
-    assert plotter.meshes[0][1]["clim"] is None
+    assert plotter.meshes[0][1]["clim"] == (0.0, 0.0)
     view.clear()
 
 
@@ -344,15 +381,73 @@ def test_without_a_plotter_only_the_controls_work(qapp: QApplication) -> None:
     assert not view.is_playing
 
 
+def test_a_series_with_only_nan_draws_nothing(qapp: QApplication) -> None:
+    from mrfoundry.app.time_series_view import InMemoryTimeSeries
+
+    frames = [np.full(_SHAPE, np.nan), np.full(_SHAPE, np.nan)]
+    view, plotter = _view(InMemoryTimeSeries("t", "K", _grid(), [0.0, 1.0], frames))
+    assert view.value_range is None
+    view.set_frame(1)
+    assert plotter.meshes == []
+    assert view.range_label.text() == "No values to show."
+
+
 def test_clear_removes_the_actor_and_the_color_bar(qapp: QApplication) -> None:
     view, plotter = _view(_series(3))
     _, _, actor = plotter.meshes[0]
+    assert len(plotter.renderer.actors) == 5
     view.play()
     view.clear()
     assert not view.is_playing
     assert plotter.removed == [actor]
     assert plotter.removed_bars == ["fill_fraction [1]"]
+    assert plotter.renderer.actors == []
     assert view.shown_values() is None
+    assert view.shown_legend_labels() == []
+    # The view is finished: the controls are off and nothing comes back.
+    assert not view.slider.isEnabled()
+    assert not view.play_button.isEnabled()
+    view.set_frame(2)
+    view.play()
+    assert not view.is_playing
+    assert len(plotter.meshes) == 1
+
+
+# -- color bar -----------------------------------------------------------------------
+
+
+def test_the_color_bar_uses_the_app_legend_layout(qapp: QApplication) -> None:
+    from mrfoundry.app.legend_labels import LEGEND_LABEL_COUNT, LEGEND_POSITION, LEGEND_SIZE
+
+    _, plotter = _view(_series(3))
+    args = plotter.meshes[0][1]["scalar_bar_args"]
+    assert args["n_labels"] == LEGEND_LABEL_COUNT
+    assert (args["position_x"], args["position_y"]) == LEGEND_POSITION
+    assert (args["width"], args["height"]) == LEGEND_SIZE
+    assert not args["vertical"]
+
+
+def test_the_color_bar_labels_use_the_decimal_point_of_the_ui(qapp: QApplication) -> None:
+    view, plotter = _view(_series(3))
+    assert view.shown_legend_labels() == ["0.0", "0.5", "1.0", "1.5", "2.0"]
+    bar = plotter.bars["fill_fraction [1]"]
+    assert not bar.GetDrawTickLabels()
+    view.decimal_point = lambda: ","
+    view.retranslate_ui()
+    assert view.shown_legend_labels() == ["0,0", "0,5", "1,0", "1,5", "2,0"]
+    # The labels are replaced, not added again.
+    assert len(plotter.renderer.actors) == 5
+
+
+def test_close_frame_times_read_differently(qapp: QApplication) -> None:
+    from mrfoundry.app.time_series_view import InMemoryTimeSeries
+
+    frames = [np.zeros(_SHAPE), np.ones(_SHAPE)]
+    view, _ = _view(InMemoryTimeSeries("t", "K", _grid(), [1000.2, 1000.4], frames))
+    first = view.time_label.text()
+    view.set_frame(1)
+    assert view.time_label.text() != first
+    assert view.time_label.text() == "Frame 2 of 2, t = 1000.4 s"
 
 
 # -- translation ---------------------------------------------------------------------
@@ -369,6 +464,9 @@ def test_the_texts_follow_a_switch_to_polish(qapp: QApplication) -> None:
     assert translator.load(str(ensure_translation_binary("pl")))
     qapp.installTranslator(translator)
     try:
+        # Installing a translator sends LanguageChange; the view retranslates itself.
+        qapp.processEvents()
+        assert view.play_button.text() == "&Odtwórz"
         view.decimal_point = lambda: ","
         view.retranslate_ui()
         assert view.time_label.text() == "Klatka 2 z 3, t = 0,5 s"

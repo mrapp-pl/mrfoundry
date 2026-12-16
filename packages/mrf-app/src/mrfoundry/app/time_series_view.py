@@ -39,7 +39,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mrfoundry.app.legend_labels import legend_label_format
+from mrfoundry.app.legend_labels import (
+    LEGEND_LABEL_COUNT,
+    LEGEND_POSITION,
+    LEGEND_SIZE,
+    legend_label_format,
+    legend_tick_actors,
+    legend_tick_texts,
+)
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.core.units import format_significant
 from mrfoundry.mesh import VoxelGrid
@@ -66,8 +73,10 @@ FRAMES_PER_SECOND_CHOICES: Final = (1, 2, 5, 10, 25)
 DEFAULT_FRAMES_PER_SECOND: Final = 5
 """Playback speed chosen when the player opens."""
 _MS_PER_S: Final = 1000
-_SHOWN_DIGITS: Final = 4
-"""Significant digits of the shown time and values (display only)."""
+_VALUE_DIGITS: Final = 4
+"""Significant digits of the shown values (display only)."""
+_TIME_DIGITS: Final = 6
+"""Significant digits of the shown frame time, so close frames read differently."""
 _COLORMAP: Final = "viridis"
 _EN_DASH: Final = "\N{EN DASH}"
 
@@ -223,6 +232,8 @@ class TimeSeriesView(QWidget):
         self._plotter = plotter
         self._actor: Any = None
         self._bar_title: str | None = None
+        self._legend_label_actors: list[Any] = []
+        self._cleared = False
         self._cells: pv.UnstructuredGrid | None = None
         self._cell_indices: NDArray[np.intp] | None = None
         self._value_range = series_value_range(source)
@@ -303,7 +314,7 @@ class TimeSeriesView(QWidget):
 
     def play(self) -> None:
         """Start playing from the shown frame; from the first one when at the last frame."""
-        if self._source.frame_count < 2:
+        if self._source.frame_count < 2 or self._cleared:
             self.play_button.setChecked(False)
             return
         if self.frame_index >= self._source.frame_count - 1:
@@ -349,7 +360,12 @@ class TimeSeriesView(QWidget):
 
     def _draw(self) -> None:
         """Show the current frame in the plotter (the first call adds the actor)."""
-        if self._plotter is None or self._source.frame_count == 0:
+        if (
+            self._plotter is None
+            or self._cleared
+            or self._source.frame_count == 0
+            or self._value_range is None
+        ):
             return
         values = np.asarray(self._source.frame_values(self.frame_index), dtype=np.float64)
         if self._cells is None or self._cell_indices is None:
@@ -362,17 +378,24 @@ class TimeSeriesView(QWidget):
                 self._cells,
                 scalars=SERIES_ARRAY,
                 cmap=_COLORMAP,
-                clim=self._clim(),
+                # Fixed over all frames, so a color means the same value in every frame.
+                clim=self._value_range,
                 nan_opacity=0.0,
                 lighting=True,
                 render=False,
                 reset_camera=False,
                 scalar_bar_args={
                     "title": self._bar_title,
-                    "fmt": self._legend_format(),
+                    "n_labels": LEGEND_LABEL_COUNT,
+                    "fmt": legend_label_format(*self._value_range),
                     "vertical": False,
+                    "position_x": LEGEND_POSITION[0],
+                    "position_y": LEGEND_POSITION[1],
+                    "width": LEGEND_SIZE[0],
+                    "height": LEGEND_SIZE[1],
                 },
             )
+            self._add_legend_labels()
         elif self._cells.n_cells:
             np.copyto(
                 self._cells.cell_data[SERIES_ARRAY], values.ravel(order="F")[self._cell_indices]
@@ -380,16 +403,37 @@ class TimeSeriesView(QWidget):
             self._cells.Modified()
         self._plotter.render()
 
-    def _clim(self) -> tuple[float, float] | None:
-        """The fixed color range, or ``None`` when the range is empty or a single value."""
-        if self._value_range is None or self._value_range[0] >= self._value_range[1]:
-            return None
-        return self._value_range
+    def _remove_legend_labels(self) -> None:
+        if self._plotter is not None:
+            for label in self._legend_label_actors:
+                self._plotter.renderer.remove_actor(label, render=False)
+        self._legend_label_actors = []
 
-    def _legend_format(self) -> str:
-        if self._value_range is None:
-            return legend_label_format(0.0, 0.0)
-        return legend_label_format(*self._value_range)
+    def _add_legend_labels(self) -> None:
+        """Label the color bar's ticks with the decimal separator of the UI language.
+
+        VTK prints its own labels with a dot, so they are replaced by text actors, as the
+        main window does for the distance field (:mod:`mrfoundry.app.legend_labels`).
+        """
+        self._remove_legend_labels()
+        if self._plotter is None or self._bar_title is None or self._value_range is None:
+            return
+        if self._bar_title not in self._plotter.scalar_bars:
+            return
+        bar = self._plotter.scalar_bars[self._bar_title]
+        low, high = self._value_range
+        texts = legend_tick_texts(
+            low, high, LEGEND_LABEL_COUNT, legend_label_format(low, high), self.decimal_point()
+        )
+        for label in legend_tick_actors(bar, texts, LEGEND_POSITION, LEGEND_SIZE):
+            self._plotter.renderer.add_actor(
+                label, reset_camera=False, pickable=False, render=False
+            )
+            self._legend_label_actors.append(label)
+
+    def shown_legend_labels(self) -> list[str]:
+        """The tick labels drawn under the color bar (empty without a color bar)."""
+        return [str(label.GetInput()) for label in self._legend_label_actors]
 
     def shown_values(self) -> NDArray[np.float64] | None:
         """The values drawn for the voxels inside the solid, or ``None`` when none are drawn."""
@@ -398,8 +442,15 @@ class TimeSeriesView(QWidget):
         return np.array(self._cells.cell_data[SERIES_ARRAY], dtype=np.float64)
 
     def clear(self) -> None:
-        """Stop playing and remove the actor and the color bar from the plotter."""
+        """Stop playing, remove the actor and the color bar, and disable the controls.
+
+        The view is finished afterwards: a new time series needs a new view.
+        """
         self.pause()
+        self._cleared = True
+        for widget in (self.slider, self.play_button, self.speed_combo):
+            widget.setEnabled(False)
+        self._remove_legend_labels()
         if self._plotter is not None and self._actor is not None:
             self._plotter.remove_actor(self._actor, render=False)
             if self._bar_title is not None and self._bar_title in self._plotter.scalar_bars:
@@ -414,7 +465,7 @@ class TimeSeriesView(QWidget):
 
     def number(self, value: float) -> str:
         """Return ``value`` with the shown digits and the decimal separator of the UI."""
-        return localize_number(format_significant(value, _SHOWN_DIGITS), self.decimal_point())
+        return localize_number(format_significant(value, _VALUE_DIGITS), self.decimal_point())
 
     def legend_title(self) -> str:
         """Title of the color bar: the quantity and its unit."""
@@ -440,6 +491,9 @@ class TimeSeriesView(QWidget):
         self._update_play_text()
         self._update_time()
         self.range_label.setText(self.range_text())
+        if self._actor is not None and self._plotter is not None:
+            self._add_legend_labels()
+            self._plotter.render()
 
     def _update_play_text(self) -> None:
         if self.play_button.isChecked():
@@ -460,7 +514,10 @@ class TimeSeriesView(QWidget):
         return self.tr("Frame {index} of {count}, t = {time} s").format(
             index=self.frame_index + 1,
             count=count,
-            time=self.number(self._source.frame_time_s(self.frame_index)),
+            time=localize_number(
+                format_significant(self._source.frame_time_s(self.frame_index), _TIME_DIGITS),
+                self.decimal_point(),
+            ),
         )
 
     def range_text(self) -> str:
