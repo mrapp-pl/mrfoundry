@@ -824,6 +824,17 @@ $ mrf hardware --json
 The examples ran in a Linux container without OpenCL, as separate runs, so the available
 memory differs between them.
 
+The CI runners have no GPU. The Linux leg of the `checks` job in `.github/workflows/ci.yml`
+therefore installs PoCL, a CPU OpenCL runtime (`pocl-opencl-icd`), and the ICD loader
+(`ocl-icd-libopencl1`) from the Ubuntu archive after the tests, runs `mrf hardware --json` and
+fails when the output lists no OpenCL device of type `CPU`. This checks the real OpenCL loading
+code against a real device; the unit tests use fake sources. To run the same check on Ubuntu:
+
+```text
+$ sudo apt-get install --no-install-recommends pocl-opencl-icd ocl-icd-libopencl1
+$ uv run mrf hardware --json
+```
+
 ## Output encoding
 
 When stdout or stderr is redirected to a file or a pipe (not a console), `mrf` writes UTF-8,

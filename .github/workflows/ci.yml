@@ -94,3 +94,20 @@ jobs:
       - name: Translations check (.ts complete)
         if: runner.os == 'Linux'
         run: uv run python tools/check_translations.py
+
+      # The runners have no GPU, so the tests reach the OpenCL path of detect_hardware() only
+      # through fake sources. PoCL (a CPU OpenCL runtime, MIT) and the ocl-icd loader
+      # (libOpenCL.so.1, BSD-2-Clause) from the Ubuntu archive give the real ctypes code a real
+      # device. Installed after pytest, so the tests above run as before. Linux only.
+      - name: Install a CPU OpenCL runtime (PoCL)
+        if: runner.os == 'Linux'
+        run: |
+          # The package lists are fresh: the setup-uv-qt step above ran apt-get update.
+          sudo apt-get install -y --no-install-recommends pocl-opencl-icd ocl-icd-libopencl1
+
+      - name: OpenCL detection finds the PoCL CPU device
+        if: runner.os == 'Linux'
+        run: |
+          uv run mrf hardware --json > "$RUNNER_TEMP/hardware.json"
+          cat "$RUNNER_TEMP/hardware.json"
+          uv run python -c "import json, sys; info = json.load(open(sys.argv[1])); cpus = [d for d in info['opencl_devices'] if 'CPU' in d['device_type'].split('+')]; sys.exit(0 if cpus else 'error: no OpenCL device of type CPU in mrf hardware --json')" "$RUNNER_TEMP/hardware.json"
