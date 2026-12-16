@@ -11,18 +11,30 @@ this page names the same actions.
 | File | Open project... | Ctrl+O |
 | File | Save | Ctrl+S |
 | File | Save as... | Ctrl+Shift+S (fallback) |
+| File | Export report... | Ctrl+E |
+| File | Export STEP... | Ctrl+Shift+E |
+| File | Open model... | Ctrl+Shift+O |
 | File | Quit | Ctrl+Q (fallback) |
+| Analysis | Find hot spots | Shift+F5 |
+| Orientation | Reset view | Ctrl+0 |
 | Help | User guide | F1 |
+| Help | Keyboard shortcuts | Ctrl+F1 |
 
-Each action uses the standard key of the system for that command (New, Open, Save, Save As,
-Quit, Help). Windows has no standard key for Save As or Quit, so there the app uses the common
-keys marked *fallback* above. The fallback is used on any system that has no standard key for the
-command. On other systems the keys can differ (for example, macOS uses the Command key instead of
-Ctrl); Help > Keyboard shortcuts shows them, and it says "No key on this system" for an action
-without a key.
+New project from model, Open project, Save, Save as, Quit and User guide use the standard key of
+the system for that command (New, Open, Save, Save As, Quit, Help). Windows has no standard key
+for Save As or Quit, so there the app uses the common keys marked *fallback* above. The fallback
+is used on any system that has no standard key for the command. On other systems the keys can
+differ (for example, macOS uses the Command key instead of Ctrl); Help > Keyboard shortcuts shows
+them, and it says "No key on this system" for an action without a key.
 
-Quit and its shortcut are disabled while the app is working on a background job. Help > Keyboard
-shortcuts itself has no key: there is no standard key for it, and the app does not invent one.
+The other actions in the table have no standard key on any system, so the app gives them its own
+keys, the same on every system (on macOS, Ctrl is shown as the Command key). Analyze has no key:
+F5 is the standard Refresh key, so the app does not use it for Analyze.
+
+An action keeps its key when it is disabled, and the key does nothing then. For example, Quit,
+Open model and the export actions are disabled while the app is working on a background job, and
+the export actions are disabled until there is something to export. Reset view, User guide and
+Keyboard shortcuts work while a job runs.
 
 ## 3D view
 

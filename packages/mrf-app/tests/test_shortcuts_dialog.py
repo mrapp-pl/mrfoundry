@@ -95,7 +95,9 @@ def test_the_page_names_exactly_the_actions_of_the_table(window: MainWindow) -> 
 def test_the_page_gives_the_fallback_keys(window: MainWindow) -> None:
     rows = {action: keys for _menu, action, keys in _page_rows()}
     for label, shortcut in zip(_labels(window), WINDOW_SHORTCUTS.values(), strict=True):
-        if shortcut.fallback is None:
+        if shortcut.custom_key is not None:  # the same key everywhere: not a fallback
+            assert rows[label] == shortcut.custom_key, label
+        elif shortcut.fallback is None:
             assert not rows[label].endswith(_FALLBACK_MARK), label
         else:
             assert rows[label] == shortcut.fallback + _FALLBACK_MARK, label
@@ -112,9 +114,10 @@ def test_the_help_menu_opens_the_shortcut_list(window: MainWindow) -> None:
     assert window.keyboard_shortcuts_action.statusTip() == (
         "List the keyboard shortcuts of the window"
     )
-    # No key is invented for it: it is not in the table and has none.
-    assert "keyboard_shortcuts_action" not in WINDOW_SHORTCUTS
-    assert window.keyboard_shortcuts_action.shortcuts() == []
+    # Its custom key comes from the table (issue #1349).
+    assert window.keyboard_shortcuts_action.shortcuts() == key_sequences(
+        WINDOW_SHORTCUTS["keyboard_shortcuts_action"]
+    )
     assert window.shortcuts_dialog is None
 
     window.keyboard_shortcuts_action.trigger()
