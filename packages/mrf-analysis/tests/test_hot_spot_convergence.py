@@ -19,6 +19,7 @@ from mrfoundry.analysis.hot_spot_convergence import (
     HOT_SPOT_POSITION_OFFSET_QUANTITY,
     HOT_SPOT_UNMATCHED_QUANTITY,
     HotSpotComparison,
+    HotSpotConvergence,
     compare_hot_spots,
     hot_spot_convergence,
     position_reach_m,
@@ -533,29 +534,41 @@ THIN_PLATE_SPACING_M = 0.006
 THIN_PLATE = t0.plate(0.012, 0.12, 0.12).mesh
 
 
+@pytest.fixture(scope="module")
+def thin_plate() -> HotSpotConvergence:
+    return hot_spot_convergence(THIN_PLATE, THIN_PLATE_SPACING_M)
+
+
 def _wall_warnings(warnings: tuple[RuleWarning, ...]) -> list[RuleWarning]:
     return [w for w in warnings if w.quantity == VOXELS_ACROSS_WALL_QUANTITY]
 
 
-def test_thinnest_wall_warning_is_listed_once_per_grid() -> None:
-    result = hot_spot_convergence(THIN_PLATE, THIN_PLATE_SPACING_M)
+def test_thinnest_wall_warning_is_listed_once_per_grid(thin_plate: HotSpotConvergence) -> None:
+    result = thin_plate
 
     # Both parts of the coarse grid carry the warning; the fine grid resolves the wall.
     (study_warning,) = _wall_warnings(result.study.coarse.warnings)
     (hot_spot_warning,) = _wall_warnings(result.coarse.warnings)
     assert study_warning.value == pytest.approx(2.0)
     assert hot_spot_warning.value == study_warning.value
+    assert hot_spot_warning.valid_range == study_warning.valid_range
     assert not _wall_warnings(result.study.fine.warnings)
     assert not _wall_warnings(result.fine.warnings)
-    # The whole list names the wall once: the grid's warning, in its place.
-    assert _wall_warnings(result.warnings) == [study_warning]
-    assert result.warnings[: len(result.study.warnings)] == result.study.warnings
-    others = [w for w in result.coarse.warnings if w is not hot_spot_warning]
-    assert all(w in result.warnings for w in others)
+    # The whole list names the wall once, with the hot spot analysis's advice (a finer
+    # spacing): the convergence check takes no wall thickness.
+    assert _wall_warnings(result.warnings) == [hot_spot_warning]
+    assert all(w is not study_warning for w in result.warnings)
+    others = [w for w in result.study.warnings if w is not study_warning]
+    assert list(result.warnings[: len(others)]) == others
+    assert all(w in result.warnings for w in result.coarse.warnings)
+    # The parts keep their own warnings.
+    assert study_warning in result.study.warnings
 
 
-def test_thinnest_wall_warning_with_another_count_is_kept() -> None:
-    result = hot_spot_convergence(THIN_PLATE, THIN_PLATE_SPACING_M)
+def test_thinnest_wall_warning_with_another_count_is_kept(
+    thin_plate: HotSpotConvergence,
+) -> None:
+    result = thin_plate
     (hot_spot_warning,) = _wall_warnings(result.coarse.warnings)
     assert hot_spot_warning.value is not None
     other = hot_spot_warning.model_copy(update={"value": hot_spot_warning.value + 0.5})
@@ -569,6 +582,34 @@ def test_thinnest_wall_warning_with_another_count_is_kept() -> None:
 
     (study_warning,) = _wall_warnings(result.study.coarse.warnings)
     assert _wall_warnings(changed.warnings) == [study_warning, other]
+
+
+def test_thinnest_wall_warning_of_the_hot_spots_alone_is_kept() -> None:
+    # With one voxel required the grid generation does not warn, the hot spot analysis
+    # (which always requires MIN_VOXELS_ACROSS_WALL) still does.
+    result = hot_spot_convergence(THIN_PLATE, THIN_PLATE_SPACING_M, min_voxels_across_wall=1.0)
+
+    assert not _wall_warnings(result.study.warnings)
+    hot_spot_warnings = _wall_warnings(result.coarse.warnings)
+    assert len(hot_spot_warnings) == 1
+    assert _wall_warnings(result.warnings) == hot_spot_warnings
+
+
+def test_thinnest_wall_warning_with_the_stricter_requirement_is_kept() -> None:
+    # Five voxels required: on the coarse grid both warn with the same count, and the grid
+    # generation's copy, which asks for more voxels, stays; on the fine grid (4 voxels) only
+    # the grid generation warns.
+    result = hot_spot_convergence(THIN_PLATE, THIN_PLATE_SPACING_M, min_voxels_across_wall=5.0)
+
+    (study_coarse,) = _wall_warnings(result.study.coarse.warnings)
+    (hot_spot_coarse,) = _wall_warnings(result.coarse.warnings)
+    (study_fine,) = _wall_warnings(result.study.fine.warnings)
+    assert not _wall_warnings(result.fine.warnings)
+    assert hot_spot_coarse.value == study_coarse.value
+    assert study_coarse.valid_range is not None
+    assert hot_spot_coarse.valid_range is not None
+    assert study_coarse.valid_range.min > hot_spot_coarse.valid_range.min
+    assert _wall_warnings(result.warnings) == [study_coarse, study_fine]
 
 
 def test_invalid_input() -> None:

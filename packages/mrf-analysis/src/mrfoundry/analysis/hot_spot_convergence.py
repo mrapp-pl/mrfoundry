@@ -710,17 +710,39 @@ def compare_hot_spots(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> HotSpot
     )
 
 
-def _without_repeated_wall_warning(
-    hot_spot_warnings: tuple[RuleWarning, ...], grid_warnings: tuple[RuleWarning, ...]
-) -> tuple[RuleWarning, ...]:
-    """The warnings of a hot spot analysis without the thinnest-wall warning that the
-    analysis of the same grid in the study already carries with the same count."""
-    counts = {w.value for w in grid_warnings if w.quantity == VOXELS_ACROSS_WALL_QUANTITY}
-    return tuple(
-        w
-        for w in hot_spot_warnings
-        if not (w.quantity == VOXELS_ACROSS_WALL_QUANTITY and w.value in counts)
-    )
+def _required_voxels(warning: RuleWarning) -> float:
+    """The required count of a thinnest-wall warning: the lower end of its range."""
+    return warning.valid_range.min if warning.valid_range is not None else -math.inf
+
+
+def _repeated_wall_warnings(
+    grid_warnings: tuple[RuleWarning, ...], hot_spot_warnings: tuple[RuleWarning, ...]
+) -> list[RuleWarning]:
+    """The copies of the thinnest-wall warning that :attr:`HotSpotConvergence.warnings`
+    leaves out for one grid.
+
+    A wall warning of the grid's analysis in the study and one of the hot spot analysis of
+    the same grid with the same count report the same wall, so one of the two is left out.
+    The copy with the larger required count stays; for the same required count, the hot
+    spot analysis's, whose advice (a finer voxel spacing) fits this check, which takes no
+    wall thickness.
+
+    Args:
+        grid_warnings: Warnings of the grid's analysis in the study.
+        hot_spot_warnings: Warnings of the hot spot analysis of the same grid.
+    """
+    grid_walls = [w for w in grid_warnings if w.quantity == VOXELS_ACROSS_WALL_QUANTITY]
+    hot_spot_walls = [w for w in hot_spot_warnings if w.quantity == VOXELS_ACROSS_WALL_QUANTITY]
+    repeated: list[RuleWarning] = []
+    for grid_wall in grid_walls:
+        for hot_spot_wall in hot_spot_walls:
+            if grid_wall.value != hot_spot_wall.value:
+                continue
+            if _required_voxels(hot_spot_wall) >= _required_voxels(grid_wall):
+                repeated.append(grid_wall)
+            else:
+                repeated.append(hot_spot_wall)
+    return repeated
 
 
 @dataclass(frozen=True, eq=False)
@@ -754,17 +776,23 @@ class HotSpotConvergence:
         comparison's.
 
         The grid generation and the hot spot analysis of one grid both check the thinnest
-        wall on the same field (:mod:`.hot_spots`, "Warnings"), so on a grid that does not
-        resolve it both carry the warning
-        :data:`~mrfoundry.mesh.resolution.VOXELS_ACROSS_WALL_QUANTITY` with the same count.
-        That warning is listed once per grid, the study's; a hot spot analysis's wall warning
-        with another count stays. :attr:`study`, :attr:`coarse` and :attr:`fine` keep their
-        own warnings unchanged.
+        wall on the same field (:mod:`.hot_spots`, "Warnings"). When the study's analysis
+        and the hot spot analysis of the same grid both carry the warning
+        :data:`~mrfoundry.mesh.resolution.VOXELS_ACROSS_WALL_QUANTITY` with the same count,
+        it is listed once for that grid. Their required counts may differ: the study's
+        follows ``min_voxels_across_wall`` of :func:`hot_spot_convergence`, the hot spot
+        analysis always requires :data:`~mrfoundry.mesh.resolution.MIN_VOXELS_ACROSS_WALL`.
+        The copy with the larger required count stays, and for the same required count the
+        hot spot analysis's, whose advice (a finer voxel spacing) fits this check. A wall
+        warning with another count, or one that only one of the two carries, stays.
+        :attr:`study`, :attr:`coarse` and :attr:`fine` keep their own warnings unchanged.
         """
+        repeated = _repeated_wall_warnings(
+            self.study.coarse.warnings, self.coarse.warnings
+        ) + _repeated_wall_warnings(self.study.fine.warnings, self.fine.warnings)
+        listed = self.study.warnings + self.coarse.warnings + self.fine.warnings
         return (
-            self.study.warnings
-            + _without_repeated_wall_warning(self.coarse.warnings, self.study.coarse.warnings)
-            + _without_repeated_wall_warning(self.fine.warnings, self.study.fine.warnings)
+            tuple(w for w in listed if not any(w is left_out for left_out in repeated))
             + self.comparison.warnings
         )
 
