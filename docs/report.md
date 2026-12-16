@@ -29,8 +29,12 @@ was run but not saved yet is not in it.
 ### Title and note
 
 The title (browser tab and heading) is the project name. A note under it repeats that all numbers
-are read from the stored records and are not recomputed, that lengths are in millimeters, and
-where the exact SI value is.
+are read from the stored records and are not recomputed, that lengths are in millimeters, areas
+in cm2 and volumes in cm3, and where the exact SI value is. It also names the three places that
+show stored values in SI, unconverted: the parameters of the workflow steps, the values of the
+warnings and the grid provenance. So a value can appear twice in different units, for example
+a given thinnest wall as `20 mm` in the analysis table and as `given_thinnest_wall_m=0.02 m` in
+the `analysis` workflow step.
 
 ### Project
 
@@ -84,6 +88,9 @@ Shown when the project has a casting model; otherwise it reads "No casting model
 - **Workflow steps**: one row per recorded step (`import`, `analysis`, ...) with its time and its
   scalar parameters (for the import step: the source file name and its SHA-256, the reader, the
   requested and source unit, ...) and, when there are any, the archive paths the step produced.
+  The parameters are shown **as stored, in SI units and not converted** (for example
+  `extent_x_m=0.1 m`, not `100 mm`), as the note under the title says; in the browser report
+  each number still has its exact value in the `data-si` attribute.
 
 ### Analysis N: name
 

@@ -790,12 +790,15 @@ def _units_note() -> str:
         return (
             "Lengths are shown in millimeters, areas in cm2 and volumes in cm3; the exact "
             "stored SI value (m, m2 or m3) of each converted number is printed in "
-            "parentheses after it."
+            "parentheses after it. The parameters of the workflow steps, the values of the "
+            "warnings and the grid provenance are stored values and are shown in SI, "
+            "unconverted."
         )
     return (
         "Lengths are shown in millimeters, areas in cm2 and volumes in cm3; the exact SI "
         "value (m, m2 or m3) is in the <code>data-si</code> attribute and the tooltip of "
-        "each value."
+        "each value. The parameters of the workflow steps, the values of the warnings and "
+        "the grid provenance are stored values and are shown in SI, unconverted."
     )
 
 
