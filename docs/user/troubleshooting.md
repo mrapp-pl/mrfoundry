@@ -232,16 +232,16 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   details."
 - **Details:** one of two messages (`ModelImportError`, from
   `mrf-workflow/src/mrfoundry/workflow/model_import.py`, `create_project_from_import`):
-  - `<file> changed after it was imported; import it again`: the model file was changed since
+  - `<path> changed after it was imported; import it again`: the model file was changed since
     it was opened, for example exported again from CAD to the same path.
-  - `<file> cannot be read after it was imported (<reason>); import it again`: the model file
+  - `<path> cannot be read after it was imported (<reason>); import it again`: the model file
     is gone (deleted or moved; the reason is then `No such file or directory`) or cannot be read.
 - **Cause:** Save as stores the model as it was when it was opened, and checks that the file
   still holds it. No project file is written. **File > New project from model...** runs the
   same check right after its import, so it can show the same dialog only if the file changes
-  in that short time.
+  or disappears in that short time.
 - **What to do:** open the model again with **File > Open model...** (it reads the file as it
-  is now), check it, then use **File > Save as...** again. Or create the project at once with
+  is now; open it from where it is now, or restore it first if it was deleted), check it, then use **File > Save as...** again. Or create the project at once with
   **File > New project from model...**.
 
 ### Old analyses
