@@ -32,12 +32,12 @@ import dataclasses
 import json
 from typing import Final, TextIO
 
+from mrfoundry.app.cli_args import EXIT_OK
 from mrfoundry.app.hardware import HardwareInfo, OpenCLDevice, detect_hardware
 from mrfoundry.app.hot_spot_cost import BYTES_PER_GIB
 
 __all__ = ["EXIT_OK", "add_hardware_parser", "hardware_json", "hardware_text", "run_hardware"]
 
-EXIT_OK: Final = 0
 NOT_REPORTED: Final = "not reported"
 NO_DEVICES: Final = "no OpenCL devices"
 

@@ -44,6 +44,7 @@ from typing import Final, TextIO
 
 from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
+from mrfoundry.app.cli_args import EXIT_OK, EXIT_USAGE
 from mrfoundry.app.feeding_zone_rows import (
     MISSING_ASCII,
     ZoneRow,
@@ -68,10 +69,6 @@ from mrfoundry.workflow import (
 )
 
 __all__ = ["add_hot_spots_parser", "run_hot_spots"]
-
-EXIT_OK: Final = 0
-EXIT_USAGE: Final = 2
-"""Exit codes of ``cli.main`` (not imported from it: ``cli`` imports this module)."""
 
 _POSITION_SEPARATOR: Final = ", "
 """Joins the three coordinates in the line of a zone (the table cell uses ``"; "``)."""

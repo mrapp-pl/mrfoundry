@@ -17,11 +17,11 @@ from __future__ import annotations
 import argparse
 import math
 import os
-import sys
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Final, TextIO
 
+from mrfoundry.app.cli_args import EXIT_OK, positive_length
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.modulus_text import (
     DEVIATION_LIMIT_PERCENT,
@@ -48,9 +48,6 @@ from mrfoundry.project import AnalysisRecord, AnalysisWarning
 from mrfoundry.workflow import ANALYSIS_STEP_NAME, run_distance_analysis
 
 __all__ = ["add_analysis_parsers", "positive_length"]
-
-EXIT_OK: Final = 0
-"""Exit code of ``cli.main`` on success (not imported from it: ``cli`` imports this module)."""
 
 _ESTIMATE_WARNING_QUANTITIES: Final = frozenset(
     {WALL_ESTIMATE_QUANTITY, HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY}
@@ -109,27 +106,6 @@ def _add_analysis_options(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="store only the provenance, not the distance field",
     )
-
-
-def positive_length(text: str) -> float:
-    """Parse a length in mm for ``--spacing-mm`` and ``--thinnest-wall-mm`` (also used by the app).
-
-    Raises:
-        argparse.ArgumentTypeError: ``text`` is not a positive, finite number.
-    """
-    try:
-        value = float(text)
-    except ValueError:
-        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
-    if not (math.isfinite(value) and value > 0.0):
-        raise argparse.ArgumentTypeError(f"must be positive and finite, got {text!r}")
-    if value < sys.float_info.min:
-        # A subnormal number has lost precision, and its conversion to metres can underflow
-        # to zero (5e-324 mm) or overflow the cell count (1e-320 mm).
-        raise argparse.ArgumentTypeError(
-            f"too small, must be at least {sys.float_info.min:.3g}, got {text!r}"
-        )
-    return value
 
 
 def _run_analysis_step(args: argparse.Namespace) -> tuple[Path, AnalysisRecord]:
