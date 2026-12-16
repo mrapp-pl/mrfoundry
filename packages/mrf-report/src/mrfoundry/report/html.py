@@ -803,6 +803,8 @@ def _grid_block(grid: Mapping[str, object]) -> str:
     """The stored grid provenance as a table: one row per stored value, keys sorted."""
     rows = _provenance_rows(None, grid)
     table = _table(rows) if rows else "<p>Nothing is stored.</p>"
+    if any(_QUOTED_KEY_MARK in label for label, _ in rows):
+        table += f"<p>{_QUOTED_KEY_NOTE}</p>"
     if _FOR_PRINT.get():
         return f"<h4>Grid provenance (stored, SI)</h4>{table}"
     return f"<details><summary>Grid provenance (stored, SI)</summary>{table}</details>"
@@ -860,15 +862,29 @@ def _provenance_rows(path: str | None, value: object, key: str = "") -> list[tup
     return [(label, _provenance_value(key, value))]
 
 
+# Characters that build a row label path: ``a.b`` is the key ``b`` under ``a``, ``a[0]`` the
+# first item of the list ``a``, and ``""`` the empty key. A stored key that holds one of them
+# is shown as a JSON string, so it cannot read as a path through other keys.
+_PATH_CHARACTERS = frozenset('".[]')
+# Every quoted key starts with a quote, and an unquoted key never holds one.
+_QUOTED_KEY_MARK = '"'
+_QUOTED_KEY_NOTE = (
+    "A key in double quotes is one stored key, written as a JSON string: it is empty or "
+    "holds a quote, a dot or a bracket. Outside quotes, a dot leads to a nested key and "
+    "[n] to item n of a list."
+)
+
+
 def _provenance_name(name: object) -> str:
     """A stored key as one piece of a row label (not yet HTML-escaped).
 
-    The empty key is shown as ``""``. A key with a quote in it is shown as a JSON string too,
-    so it cannot read as the empty key or as a path through one (``'a.""'`` becomes
-    ``"a.\\"\\""``, not ``a.""``). The bidi scopes of the key close inside the quotes.
+    The empty key is shown as ``""``. A key that holds a quote, a dot or a bracket is shown
+    as a JSON string too, so it cannot read as the empty key or as a path through other keys
+    (``'a.b'`` becomes ``"a.b"``, not the key ``b`` under ``a``; ``'a.""'`` becomes
+    ``"a.\\"\\""``). The bidi scopes of the key close inside the quotes.
     """
     text = str(name)
-    if not text or '"' in text:
+    if not text or not _PATH_CHARACTERS.isdisjoint(text):
         return json.dumps(_closed(text), ensure_ascii=False)
     return _closed(text)
 

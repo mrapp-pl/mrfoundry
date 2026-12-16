@@ -329,3 +329,57 @@ def test_a_key_with_a_quote_cannot_read_as_the_empty_key(tmp_path: Path) -> None
     assert len(labels) == len(set(labels)) == 5
     assert f"<th>a.{EMPTY}</th><td>5.5</td>" in _grid_rows(report)
     assert f"<th>{EMPTY}.x</th><td>3.5</td>" in _grid_rows(report)
+
+
+def _grid_labels(report: str) -> list[str]:
+    return [re.findall(r"<th>(.*?)</th>", row)[0] for row in _grid_rows(report)]
+
+
+# A row label in the report quotes a key that holds a quote, a dot or a bracket (HTML-escaped).
+NOTE = "A key in double quotes is one stored key, written as a JSON string"
+
+
+def test_a_key_with_a_dot_cannot_read_as_a_nested_key(tmp_path: Path) -> None:
+    # #1260: {"a.b": 1, "a": {"b": 2}} gave two rows labeled a.b.
+    report = _report(tmp_path, grid={"a.b": 1.5, "a": {"b": 2.5}})
+    assert _grid_rows(report) == [
+        "<th>a.b</th><td>2.5</td>",
+        "<th>&quot;a.b&quot;</th><td>1.5</td>",
+    ]
+    assert NOTE in report
+
+
+def test_a_key_with_brackets_cannot_read_as_a_list_index(tmp_path: Path) -> None:
+    # #1260: the key "a[0]" with an object in it read like the first item of the list a.
+    grid = {"a[0]": {"b": 1.5}, "a": [{"b": 2.5}], "c]": {"[d": 3.5}}
+    report = _report(tmp_path, grid=grid)
+    assert _grid_rows(report) == [
+        "<th>a[0].b</th><td>2.5</td>",
+        "<th>&quot;a[0]&quot;.b</th><td>1.5</td>",
+        "<th>&quot;c]&quot;.&quot;[d&quot;</th><td>3.5</td>",
+    ]
+    labels = _grid_labels(report)
+    assert len(labels) == len(set(labels))
+
+
+def test_dotted_paths_and_quoted_keys_give_distinct_labels(tmp_path: Path) -> None:
+    grid = {
+        "a.b.c": 1.5,
+        "a.b": {"c": 2.5},
+        "a": {"b.c": 3.5, "b": {"c": 4.5}},
+        '"a.b"': 5.5,
+    }
+    labels = _grid_labels(_report(tmp_path, grid=grid))
+    assert len(labels) == len(set(labels)) == 5
+
+
+def test_ordinary_keys_are_not_quoted_and_get_no_note(tmp_path: Path) -> None:
+    grid = {"shape": [30], "a": {"b_m": 0.5, "c": [{"d": 1.5}]}}
+    report = _report(tmp_path, grid=grid)
+    assert _grid_labels(report) == ["a.b_m", "a.c[0].d", "shape"]
+    assert "&quot;" not in "".join(_grid_rows(report))
+    assert NOTE not in report
+
+
+def test_the_note_explains_the_empty_key_too(tmp_path: Path) -> None:
+    assert NOTE in _report(tmp_path, grid={"": {}})
