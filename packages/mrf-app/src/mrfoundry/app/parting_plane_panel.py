@@ -72,11 +72,11 @@ class PartingPlanePanel(QDockWidget):
         self._range_m: tuple[float, float] | None = None
         self._offset_m: float | None = None
         self._has_orientation = False
-        self._controls_mm: tuple[float, float] | None = None
         # The range of the slider and spin box in mm. It stays fixed while the user moves
         # the plane, so the slider is not rescaled under the user (see _update_controls_range).
-        self._slider_driven = False
+        self._controls_mm: tuple[float, float] | None = None
         # True while a slider move is being applied: the handle then stays where it is.
+        self._slider_driven = False
 
         body = QWidget(self)
         body.setMinimumWidth(_PANEL_MIN_WIDTH_PX)
@@ -141,11 +141,12 @@ class PartingPlanePanel(QDockWidget):
         ``False`` while the window does not accept changes (for example during an
         analysis). A stored offset outside the range is shown as it is: the range of the
         controls grows to include it rather than moving the plane, and the hint warns that
-        the plane lies outside the model (AGENTS.md rule 11). The widened range is kept
-        while the plane moves within it and the model range stays the same, so a slider
-        that the user moves does not rescale under the user.
+        the plane lies outside the model (AGENTS.md rule 11). When the state repeats the
+        model range and the offset the panel already shows (as the window does after
+        :attr:`offset_chosen`), the range of the controls is kept, so a slider that the
+        user moves does not rescale under the user; any other state recomputes it.
         """
-        same_model_range = range_m == self._range_m
+        same_model_range = range_m == self._range_m and offset_m == self._offset_m
         self._range_m = range_m
         self._offset_m = offset_m
         self._update_controls_range(keep=same_model_range)

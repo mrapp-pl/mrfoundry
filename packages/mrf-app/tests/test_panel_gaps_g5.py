@@ -283,6 +283,17 @@ def test_a_new_state_with_another_model_range_recomputes_the_controls(
     assert parting_panel.offset_slider.value() == 500
 
 
+def test_another_offset_with_the_same_model_range_recomputes_the_controls(
+    parting_panel: PartingPlanePanel,
+) -> None:
+    # For example another project with the same model and mold top: the widened range
+    # of the previous plane does not carry over.
+    parting_panel.set_state((0.0, 0.12), 0.2, has_orientation=True, editable=True)
+    parting_panel.set_state((0.0, 0.12), 0.06, has_orientation=True, editable=True)
+    assert parting_panel.offset_spin.maximum() == pytest.approx(120.0)
+    assert parting_panel.offset_slider.value() == 500
+
+
 def test_switching_the_plane_off_drops_the_widened_range(
     parting_panel: PartingPlanePanel,
 ) -> None:
