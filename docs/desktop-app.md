@@ -123,7 +123,8 @@ and "STEP AP242 (*.step *.STEP *.stp *.STP)".
 
 If a file cannot be imported, a warning "Cannot open model" says why and the view keeps its
 content. If a project cannot be opened or saved, "Cannot open project" or "Cannot save project"
-says why.
+says why. When **Save as...** finds that the model file changed or is gone since it was opened,
+"Cannot save project" appears, not "Cannot open model" (see [Save as](#save-as)).
 
 ### Open recent
 
@@ -530,8 +531,14 @@ after a question (see [Replacing files](#replacing-files)). The status bar then 
 - **With a model opened by File > Open model** the dialog starts at the model's name with
   `.mrcast`. A new project is created from the model, as **New project from model...** creates
   it from the same file and unit (a STEP solid is stored too), and is opened. The model file
-  must not have changed since it was opened; otherwise "Cannot save project" appears and
-  nothing is written. An analysis run before the project existed is not stored in it: the
+  must still be there and must not have changed since it was opened; otherwise "Cannot save
+  project" appears with the reason "The casting model could not be imported. See the
+  details." and nothing is written. **Show Details...** then says `<path> changed after it
+  was imported; import it again` (the file was changed, for example exported again from CAD)
+  or `<path> cannot be read after it was imported (<reason>); import it again` (the file was
+  deleted, moved or cannot be read). Open the model again with **File > Open model...** (from
+  where it is now; restore it first if it was deleted), then use **Save as...** again (see [troubleshooting](user/troubleshooting.md#save-as-says-the-casting-model-could-not-be-imported)).
+  An analysis run before the project existed is not stored in it: the
   shown distance field is cleared, and **Analysis > Analyze** stores the next analysis in the
   new project.
 

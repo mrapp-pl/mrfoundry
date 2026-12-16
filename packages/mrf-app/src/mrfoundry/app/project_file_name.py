@@ -11,9 +11,11 @@ def project_output_path(target: Path) -> Path:
     """Return ``target`` with ``.mrcast`` added unless it already has that suffix.
 
     The suffix is compared without regard to case. Another suffix is kept and ``.mrcast`` is
-    added after it (``project.zip`` becomes ``project.zip.mrcast``). The desktop app's New
+    added after it (``project.zip`` becomes ``project.zip.mrcast``). A name that is just the
+    suffix (``.mrcast``, in any case, also in a folder) is kept as it is, although
+    :attr:`pathlib.PurePath.suffix` of such a dot-file name is empty. The desktop app's New
     project and Save as dialogs and ``mrf import -o`` all use this rule.
     """
-    if target.suffix.lower() == PROJECT_SUFFIX:
+    if target.suffix.lower() == PROJECT_SUFFIX or target.name.lower() == PROJECT_SUFFIX:
         return target
     return target.with_name(target.name + PROJECT_SUFFIX)

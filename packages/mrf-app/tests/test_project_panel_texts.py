@@ -5,15 +5,24 @@ Builds the panel on its own (no main window); the language is set through the pa
 here: no translator is installed.
 """
 
-from collections.abc import Iterator
-from datetime import UTC, datetime
+import time
+from collections.abc import Callable, Iterator
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from mrfoundry.analysis.modulus import MODULUS_METHOD, MODULUS_METHOD_VERSION
-from mrfoundry.app.project_panel import MOLD_TOP_LABELS, ProjectPanel, mold_top_label
+from mrfoundry.app.project_panel import (
+    DATE_FORMAT,
+    DATE_TIME_FORMAT,
+    MOLD_TOP_LABELS,
+    UTC_SUFFIX,
+    ProjectPanel,
+    format_analysis_time,
+    mold_top_label,
+)
 from mrfoundry.mesh.fill_check import VOLUME_DEVIATION_QUANTITY
 from mrfoundry.project import (
     AnalysisInputRef,
@@ -312,3 +321,69 @@ def _modulus_tip(panel: ProjectPanel) -> str:
     item = panel.analyses_list.topLevelItem(0)
     assert item is not None
     return item.toolTip(3)
+
+
+# -- analysis time in a non-UTC local time zone --------------------------------------------
+
+_EARLIEST = datetime.fromisoformat("0001-01-01T00:00:00Z")
+"""A stored time that cannot be shown west of UTC: local time would fall before year 1."""
+
+
+@pytest.fixture
+def local_time_zone(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str], None]]:
+    """Set the process's local time zone from a POSIX ``TZ`` string (no tz database needed)."""
+    tzset = getattr(time, "tzset", None)
+    if tzset is None:
+        pytest.skip("time.tzset is not available on this platform (Windows)")
+
+    def set_zone(zone: str) -> None:
+        monkeypatch.setenv("TZ", zone)
+        tzset()
+
+    yield set_zone
+    monkeypatch.undo()
+    tzset()
+
+
+def test_earliest_time_west_of_utc_is_shown_in_utc_labeled_utc(
+    panel: ProjectPanel, local_time_zone: Callable[[str], None]
+) -> None:
+    local_time_zone("EST+5")
+    with pytest.raises(OverflowError):
+        _EARLIEST.astimezone()
+    panel.set_project(_project(_record(created_at=_EARLIEST)), None)
+    # Compared with strftime itself: "%Y" pads year 1 to "0001" on Windows and macOS
+    # but not with glibc ("1-01-01"), so a literal would pin one platform's output.
+    assert panel.row_texts(0)[0] == _EARLIEST.strftime(DATE_FORMAT) + UTC_SUFFIX
+    item = panel.analyses_list.topLevelItem(0)
+    assert item is not None
+    assert item.toolTip(0) == _EARLIEST.strftime(DATE_TIME_FORMAT) + UTC_SUFFIX
+    assert item.toolTip(0).endswith(" UTC")
+
+
+def test_latest_time_east_of_utc_is_shown_in_utc_labeled_utc(
+    local_time_zone: Callable[[str], None],
+) -> None:
+    local_time_zone("JST-9")
+    latest = datetime(9999, 12, 31, 23, 59, tzinfo=UTC)
+    assert format_analysis_time(latest, DATE_FORMAT) == "9999-12-31 23:59 UTC"
+
+
+def test_time_that_cannot_be_shown_in_utc_either_is_shown_as_its_iso_text(
+    local_time_zone: Callable[[str], None],
+) -> None:
+    # AnalysisRecord only accepts UTC times; this guards the helper for other callers.
+    local_time_zone("EST+5")
+    stored = datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=1)))
+    assert format_analysis_time(stored, DATE_TIME_FORMAT) == "0001-01-01T00:00:00+01:00"
+
+
+def test_normal_time_is_still_shown_in_local_time_without_a_label(
+    panel: ProjectPanel, local_time_zone: Callable[[str], None]
+) -> None:
+    local_time_zone("EST+5")
+    panel.set_project(_project(_record()), None)
+    assert panel.row_texts(0)[0] == "2026-11-02 04:00"
+    item = panel.analyses_list.topLevelItem(0)
+    assert item is not None
+    assert item.toolTip(0) == "2026-11-02 04:00:00"

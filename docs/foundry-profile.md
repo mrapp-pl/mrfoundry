@@ -13,7 +13,7 @@ Module docstring, `profile.py:1-26`; the file names are `MANIFEST_FILE`, `REFS_F
 - `materials/*.toml`: the ADR 0010 material layer, loaded by `mrfoundry.core.materials` on top of the public one.
 - The section directories below, each holding `*.toml` data files directly in it.
 
-Every TOML file of a profile (`profile.toml`, the section files and `materials/*.toml`) must be UTF-8 without a byte order mark, as TOML requires. A file that is not valid UTF-8 or starts with a byte order mark fails to load with a message that says so, and the checkers report it once and go on with the other files (`read_toml_text`, `tomlfile.py:25`). A named pipe or another entry that is not a regular file is never opened, since reading it could wait forever: it fails to load as `not a regular file`.
+Every TOML file of a profile (`profile.toml`, the section files and `materials/*.toml`) must be UTF-8 without a byte order mark, as TOML requires. A file that is not valid UTF-8 or starts with a byte order mark fails to load with a message that says so, and the checkers report it once and go on with the other files (`read_toml_text`, `tomlfile.py:26`). A named pipe or another entry that is not a regular file is never opened, since reading it could wait forever: it fails to load as `not a regular file`.
 
 A `*.toml` file anywhere else (or with a non-lowercase suffix, or named just `.toml`) is an error, never skipped; `materials/` is checked by the materials loader instead (`unexpected_profile_paths`, `profile.py:1298`; `load_profile`, `profile.py:1548`).
 

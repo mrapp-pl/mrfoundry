@@ -26,7 +26,7 @@ import sys
 from types import FrameType
 
 EXIT_INTERRUPTED = 130
-"""Exit code after Ctrl-C, the same as ``mrfoundry.app.cli.EXIT_INTERRUPTED``."""
+"""Exit code after Ctrl-C, the same as ``mrfoundry.app.cli_args.EXIT_INTERRUPTED``."""
 
 
 def main() -> int:
@@ -71,7 +71,9 @@ def main() -> int:
 
 def _interrupted() -> int:
     """Report Ctrl-C as ``cli.main`` does and end the process by SIGINT where possible."""
-    print("error: interrupted", file=sys.stderr)
+    if sys.stderr is not None:  # closed (``2>&-``): ``print(file=None)`` would write to stdout
+        with contextlib.suppress(OSError, ValueError):
+            print("error: interrupted", file=sys.stderr)
     _exit_by_sigint()
     return EXIT_INTERRUPTED
 

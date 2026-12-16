@@ -322,7 +322,7 @@
     </message>
     <message>
         <source>The solid has {count} voxels.</source>
-        <translation>Bryła ma {count} wokseli.</translation>
+        <translation>Liczba wokseli bryły: {count}.</translation>
     </message>
     <message>
         <source>Finding hot spots took about {low} to {high} s on the measurement computer for grids of this size.</source>
@@ -334,7 +334,7 @@
     </message>
     <message>
         <source>At h/2 the solid has about {count} voxels: {coarse} at h times {factor}, the cube of the refinement factor of the check.</source>
-        <translation>Przy h/2 bryła ma około {count} wokseli: {coarse} przy h razy {factor}, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
+        <translation>Przy h/2 liczba wokseli bryły wynosi około {count}: {coarse} przy h razy {factor}, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
     </message>
     <message>
         <source>The whole check took about {low} to {high} s on the measurement computer for 1 million voxels at h and more; fewer voxels took less.</source>
@@ -537,7 +537,7 @@
     </message>
     <message>
         <source>Voxels across the thinnest wall: {count} (at least {minimum})</source>
-        <translation>Wokseli na grubości najcieńszej ścianki: {count} (co najmniej {minimum})</translation>
+        <translation>Liczba wokseli na grubości najcieńszej ścianki: {count} (co najmniej {minimum})</translation>
     </message>
     <message>
         <source>&amp;Slice axis:</source>
@@ -601,11 +601,11 @@
     </message>
     <message>
         <source>Only {count} voxels across the thinnest wall (at least {minimum} are needed); the distance field may be inaccurate.</source>
-        <translation>Tylko {count} wokseli na grubości najcieńszej ścianki (potrzeba co najmniej {minimum}); pole odległości może być niedokładne.</translation>
+        <translation>Tylko {count} woksela na grubości najcieńszej ścianki (potrzeba co najmniej {minimum}); pole odległości może być niedokładne.</translation>
     </message>
     <message>
         <source>Only {count} voxels across the smallest dimension of the model (at least {minimum} are needed); the distance field is unreliable. Give a thinnest wall no thicker than the model, or a finer voxel spacing.</source>
-        <translation>Tylko {count} wokseli w najmniejszym wymiarze modelu (potrzeba co najmniej {minimum}); pole odległości jest niepewne. Podaj najcieńszą ściankę nie grubszą niż model albo mniejszy rozmiar woksela.</translation>
+        <translation>Tylko {count} woksela w najmniejszym wymiarze modelu (potrzeba co najmniej {minimum}); pole odległości jest niepewne. Podaj najcieńszą ściankę nie grubszą niż model albo mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>The given thinnest wall of {wall} mm is thicker than the model ({extent} mm at its smallest dimension), so it cannot be its thinnest wall. Give the thinnest wall of the model itself.</source>
@@ -649,7 +649,7 @@
     </message>
     <message>
         <source>The moduli of the feeding zones cannot be checked: the surface mesh is open or inverted, so it gives no reference volume for the voxel volume of the zones. Repair the model.</source>
-        <translation>Nie można sprawdzić modułów stref zasilania: siatka powierzchni jest otwarta albo odwrócona, więc nie daje objętości odniesienia dla objętości wokselowej stref. Napraw model.</translation>
+        <translation>Nie można sprawdzić modułów stref zasilania: siatka powierzchniowa jest otwarta albo odwrócona, więc nie daje objętości odniesienia dla objętości wokselowej stref. Napraw model.</translation>
     </message>
     <message>
         <source>The solidification modulus may be too large: {share} % of the casting surface has no voxel of the casting nearby, so its cooling area is not counted. Give a finer voxel spacing.</source>
@@ -665,7 +665,7 @@
     </message>
     <message>
         <source>A hot spot has an inscribed diameter of only {count} voxels (at least {minimum} are needed); its position and its existence depend on the grid. Give a finer voxel spacing.</source>
-        <translation>Gorący węzeł ma średnicę kuli wpisanej równą tylko {count} wokseli (potrzeba co najmniej {minimum}); jego położenie i samo istnienie zależą od siatki. Podaj mniejszy rozmiar woksela.</translation>
+        <translation>Gorący węzeł ma średnicę kuli wpisanej równą tylko {count} woksela (potrzeba co najmniej {minimum}); jego położenie i samo istnienie zależą od siatki. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>A feeding zone holds a local maximum {prominence} mm high that is below the hot spot threshold; it may be a separate hot spot that the grid does not resolve. Repeat the analysis with a finer voxel spacing.</source>
@@ -768,6 +768,10 @@
     <message>
         <source>Tool bar</source>
         <translation>Pasek narzędzi</translation>
+    </message>
+    <message>
+        <source>Job progress</source>
+        <translation>Postęp zadania</translation>
     </message>
     <message>
         <source>&amp;View</source>
@@ -1712,6 +1716,65 @@ wall [mm]</source>
     <message>
         <source>No key on this system</source>
         <translation>Brak skrótu w tym systemie</translation>
+    </message>
+</context>
+<context>
+    <name>TimeSeriesView</name>
+    <message>
+        <source>{quantity} [{unit}]</source>
+        <translation>{quantity} [{unit}]</translation>
+    </message>
+    <message>
+        <source>Move through the frames of the time series</source>
+        <translation>Przesuń po klatkach serii czasowej</translation>
+    </message>
+    <message>
+        <source>Frame</source>
+        <translation>Klatka</translation>
+    </message>
+    <message>
+        <source>&amp;Speed:</source>
+        <translation>&amp;Szybkość:</translation>
+    </message>
+    <message>
+        <source>Frames shown per second of playback</source>
+        <translation>Liczba klatek pokazywanych na sekundę odtwarzania</translation>
+    </message>
+    <message>
+        <source>{count} frames/s</source>
+        <translation>{count} kl./s</translation>
+    </message>
+    <message>
+        <source>&amp;Pause</source>
+        <translation>&amp;Wstrzymaj</translation>
+    </message>
+    <message>
+        <source>Stop playing at the shown frame</source>
+        <translation>Zatrzymaj odtwarzanie na pokazanej klatce</translation>
+    </message>
+    <message>
+        <source>&amp;Play</source>
+        <translation>&amp;Odtwórz</translation>
+    </message>
+    <message>
+        <source>Play the frames up to the last one</source>
+        <translation>Odtwórz klatki do ostatniej</translation>
+    </message>
+    <message>
+        <source>No frames to play.</source>
+        <translation>Brak klatek do odtworzenia.</translation>
+    </message>
+    <message>
+        <source>Frame {index} of {count}, t = {time} s</source>
+        <translation>Klatka {index} z {count}, t = {time} s</translation>
+    </message>
+    <message>
+        <source>No values to show.</source>
+        <translation>Brak wartości do pokazania.</translation>
+    </message>
+    <message>
+        <source>Color range over all frames: {low}{dash}{high} {unit}</source>
+        <translation>Zakres kolorów dla wszystkich klatek: {low}{dash}{high} {unit}</translation>
     </message>
 </context>
 <context>

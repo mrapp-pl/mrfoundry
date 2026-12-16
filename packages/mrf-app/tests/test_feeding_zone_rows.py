@@ -168,3 +168,25 @@ def test_length_mm_text_and_picometer_residue() -> None:
     assert length_mm_text(None) == MISSING
     assert length_mm_text(1e-19) == "0"
     assert zone_row(_zone(position_m=(4.3e-19, -1e-19, 0.1))).position_mm == ("0", "0", "100")
+
+
+def test_value_not_finite_after_the_conversion_is_missing() -> None:
+    # 1e306 m is finite, 1e309 mm is not: the conversion overflows to inf.
+    assert length_mm_text(1e306) == MISSING
+    assert length_mm_text(-1e306) == MISSING
+    assert length_mm_text(1e306, missing=MISSING_ASCII) == MISSING_ASCII
+    row = zone_row(_zone(volume_m3=1e306, cooling_area_m2=1e306, contact_area_m2=-1e306))
+    assert (row.volume_cm3, row.cooling_area_cm2, row.contact_area_cm2) == (
+        MISSING,
+        MISSING,
+        MISSING,
+    )
+    assert "inf" not in " ".join(row.cells()).lower()
+
+
+def test_exponent_boundary_of_the_shown_unit() -> None:
+    # Plain decimals reach up to below 1e15 in the shown unit (format_significant);
+    # from there the exponent is kept instead of a string of zeros.
+    assert length_mm_text(9.999e11) == "999900000000000"
+    assert length_mm_text(1e12) == "1e+15"
+    assert length_mm_text(2e12) == "2e+15"

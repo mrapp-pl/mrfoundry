@@ -110,6 +110,19 @@ def test_source_file_is_up_to_date_with_the_code(language: str, tmp_path: Path) 
     )
 
 
+def test_polish_noun_does_not_follow_a_voxel_count() -> None:
+    # Polish picks the noun form from the number: "3,50 woksela", "1 234 562 woksele",
+    # "5 wokseli". The counts are decimals or arbitrary integers, so the genitive plural
+    # "wokseli" right after a placeholder is wrong for many of them.
+    after_placeholder = re.compile(r"\{[a-z_]+\} wokseli")
+    wrong = [
+        translation.text
+        for _context, _source, translation in _messages(translation_source("pl"))
+        if after_placeholder.search(translation.text or "")
+    ]
+    assert wrong == []
+
+
 def test_language_choice_round_trips_through_settings(tmp_path: Path) -> None:
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
     save_language(settings, "pl")

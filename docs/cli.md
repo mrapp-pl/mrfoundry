@@ -36,6 +36,8 @@ positional arguments:
     report       write a report of a .mrcast project (HTML; PDF is a draft)
     export-step  write a solid stored in a .mrcast project to a STEP file
     profile      show or check a foundry profile directory
+    hardware     show the processor, memory and OpenCL devices this computer
+                 reports
 
 options:
   -h, --help     show this help message and exit
@@ -309,8 +311,9 @@ model, the command stops with `error:` (exit 1) and leaves the file as it is.
   stored or given with `--top`.
 - `--no-parting-plane`: removes the plane, keeping the mold top.
 
-At least one option is required. Setting what is stored already changes nothing, and the
-command prints `unchanged`.
+At least one option is required; without one the command is an invalid command line (exit
+code 2), reported before the project file is read. Setting what is stored already changes
+nothing, and the command prints `unchanged`.
 
 ```text
 $ mrf set-mold block.mrcast --top +z --parting-height 20
@@ -660,8 +663,8 @@ error: the project has no STEP solid in 'cad/': its model 'input/block.stl' is n
 Only a project that has a solid in `cad/` can be exported. `mrf import` of a STEP file stores
 one (see above); a project imported from an STL file, a STEP import whose solid could not be
 stored (`mrf import` printed a warning, for example because the model is not a closed solid),
-or a STEP project made by the desktop app (which
-does not store a solid yet) has none and is an error. The error says which case applies.
+or a STEP project made by an app version that did not store a solid yet has none and is an
+error. The error says which case applies.
 
 ### `mrf profile`
 
@@ -755,6 +758,83 @@ section materials: 2 material(s)
 warning: profile 'fictitious_foundry_b' r1 is a draft; every parameter, preset and table value resolved with it carries a warning
 ```
 
+### `mrf hardware`
+
+Shows what mrFOUNDRY detects on this computer: the logical and physical processor cores (on
+Windows also the processor groups and the cores per efficiency class, that is performance and
+efficiency cores), the total and available physical memory and the commit limit, and every
+OpenCL device with its name, vendor, type, global memory, largest single allocation, compute
+units and double precision (`cl_khr_fp64`) support. Use it to check what the program sees, or
+send its output to support. Nothing is changed.
+
+```text
+$ mrf hardware --help
+usage: mrf hardware [-h] [--json]
+
+Show the processor cores, the physical memory and the OpenCL devices that
+mrFOUNDRY detects on this computer. Sizes are in GiB with the exact byte
+count. Nothing is changed.
+
+options:
+  -h, --help  show this help message and exit
+  --json      print the result as JSON (sizes in bytes) instead of text
+```
+
+Sizes are printed in GiB, followed by the exact number of bytes. A value the operating system
+does not report is `not reported`. Without an OpenCL library, or when it reports no device, the
+output says `no OpenCL devices`; this is not an error. On Linux the commit limit is
+`CommitLimit` of `/proc/meminfo` (swap plus part of the memory, enforced only in strict
+overcommit mode), so it can be lower than the total memory; on Windows it is the physical
+memory plus the page files. Inside a container the total memory is the host's. A call that
+failed adds a `note:` line at the end; the command still exits with code 0.
+
+```text
+$ mrf hardware
+logical cores: 4
+physical cores: 4
+memory total: 15.7 GiB (16868507648 bytes)
+memory available: 15.2 GiB (16275890176 bytes)
+commit limit: 7.9 GiB (8434253824 bytes)
+no OpenCL devices
+```
+
+`--json` prints the same result as one JSON object and nothing else on stdout: the field names
+of `mrfoundry.app.hardware` (`cpu`, `memory`, `opencl_devices`, `notes`), sizes in bytes,
+`null` for a value that is not reported and an empty `opencl_devices` list without devices.
+
+```text
+$ mrf hardware --json
+{
+  "cpu": {
+    "logical_cores": 4,
+    "physical_cores": 4,
+    "processor_groups": null,
+    "efficiency_classes": null
+  },
+  "memory": {
+    "total_bytes": 16868507648,
+    "available_bytes": 16257216512,
+    "commit_limit_bytes": 8434253824
+  },
+  "opencl_devices": [],
+  "notes": []
+}
+```
+
+The examples ran in a Linux container without OpenCL, as separate runs, so the available
+memory differs between them.
+
+The CI runners have no GPU. The Linux leg of the `checks` job in `.github/workflows/ci.yml`
+therefore installs PoCL, a CPU OpenCL runtime (`pocl-opencl-icd`), and the ICD loader
+(`ocl-icd-libopencl1`) from the Ubuntu archive after the tests, runs `mrf hardware --json` and
+fails when the output lists no OpenCL device of type `CPU`. This checks the real OpenCL loading
+code against a real device; the unit tests use fake sources. To run the same check on Ubuntu:
+
+```text
+$ sudo apt-get install --no-install-recommends pocl-opencl-icd ocl-icd-libopencl1
+$ uv run mrf hardware --json
+```
+
 ## Output encoding
 
 When stdout or stderr is redirected to a file or a pipe (not a console), `mrf` writes UTF-8,
@@ -778,7 +858,12 @@ kept. The output that had no reader is lost. `mrf` normally keeps its short outp
 until the command has finished; with unbuffered output (`PYTHONUNBUFFERED`) the command stops at
 the write that failed, so what it would have done after that write (for example storing the
 solid of a STEP import, or printing the warnings of an analysis) is not done. A closed stderr is
-not treated this way: the command stops with exit code 1.
+not treated this way: the command stops with exit code 1. This includes a stderr that is closed
+when `mrf` starts (`2>&-`): the command stops at its first `warning:`, `hint:` or `note:` line,
+so what it would have done after that line is not done (for example, `mrf import` of an STL file
+without `--unit` stops at its `note:` and creates no project). No line meant for stderr, the
+`error:` line included, goes to stdout. A command that has nothing to write on stderr runs as
+usual.
 
 When a command is interrupted with Ctrl-C, `mrf` prints the one line `error: interrupted` on
 stderr, without a Python traceback, and exits with code 130 (128 plus the number of SIGINT, the
