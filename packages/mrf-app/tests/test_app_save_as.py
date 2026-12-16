@@ -338,6 +338,25 @@ def test_save_as_after_open_model_does_not_store_a_changed_model(
     assert not (tmp_path / "kept.mrcast").exists()
     assert window.project_path is None
     assert [title for title, _text in shown] == ["Cannot save project"]
+    # Issue #1223: the reason names the casting model, not "The data is not valid ...".
+    assert "The casting model could not be imported." in shown[0][1]
+
+
+def test_save_as_after_open_model_reports_a_deleted_model(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = _open_stl_model(window, tmp_path)
+    model.unlink()
+    shown = _no_error_dialog(monkeypatch)
+
+    assert window.save_project_as(tmp_path / "kept.mrcast")
+    _finish_job(window)
+
+    assert not (tmp_path / "kept.mrcast").exists()
+    assert window.project_path is None
+    assert [title for title, _text in shown] == ["Cannot save project"]
+    # Issue #1223: not "The file was not found.", which reads as if the project was missing.
+    assert "The casting model could not be imported." in shown[0][1]
 
 
 def test_save_as_after_open_model_stores_the_step_solid(

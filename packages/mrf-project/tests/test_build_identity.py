@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -138,6 +139,41 @@ def test_each_redirecting_variable_is_ignored(
         path.mkdir()
     monkeypatch.setenv(variable, str(path))
     assert read_git_identity(root) == BuildIdentity(commit=commit, modified=False, source="git")
+
+
+@needs_git
+def test_the_callers_alternate_object_store_is_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The checkout's commit object exists only in the caller's alternate object store.
+
+    An alternate only adds objects, so the cases above cannot fail for
+    ``GIT_ALTERNATE_OBJECT_DIRECTORIES``: a missing or empty alternate adds nothing. Here
+    the commit object is moved out of the checkout, so git reads the status only if it uses
+    the caller's alternate; without it the modified state is unknown.
+    """
+    root, commit = _repo(tmp_path)
+    store = tmp_path / "store"
+    shutil.copytree(root / ".git" / "objects", store)
+    commit_object = root / ".git" / "objects" / commit[:2] / commit[2:]
+    commit_object.chmod(stat.S_IREAD | stat.S_IWRITE)  # git writes it read-only (Windows)
+    commit_object.unlink()
+    expected = BuildIdentity(commit=commit, modified=None, source="git")
+    assert read_git_identity(root) == expected
+    # Check that the case can fail: git that keeps the variable reads the commit. Not
+    # through _git(), which drops the variable.
+    env = {key: value for key, value in os.environ.items() if key not in _GIT_REPOSITORY_ENV_VARS}
+    env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = str(store)
+    with_alternate = subprocess.run(
+        ["git", "-C", str(root), "status", "--porcelain", "--untracked-files=no"],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    assert (with_alternate.returncode, with_alternate.stdout) == (0, "")
+    monkeypatch.setenv("GIT_ALTERNATE_OBJECT_DIRECTORIES", str(store))
+    assert read_git_identity(root) == expected
 
 
 def test_a_directory_without_git_gives_unknown(tmp_path: Path) -> None:

@@ -21,6 +21,7 @@ import html
 import json
 import math
 import os
+import unicodedata
 from collections.abc import Iterable, Mapping
 from contextvars import ContextVar
 from importlib import metadata
@@ -30,6 +31,7 @@ from typing import Final
 
 from mrfoundry.core.units import (
     LENGTH_ZERO_BELOW_M,
+    PLAIN_DECIMAL_MAX,
     VECTOR_COMPONENT_ZERO_BELOW,
     display_zero,
     format_significant,
@@ -757,6 +759,27 @@ def _bidi_closers(text: str) -> str:
     return "".join(reversed(stack))
 
 
+# Bidi classes (UAX #9) that can make a stored name right-to-left: right-to-left letters
+# (Hebrew R, Arabic AL) and the explicit controls RLE, RLO, RLI and FSI.
+_RIGHT_TO_LEFT_CLASSES = frozenset({"R", "AL", "RLE", "RLO", "RLI", "FSI"})
+_FSI = "\u2068"  # FIRST STRONG ISOLATE
+
+
+def _isolated(value: object) -> str:
+    """Escape a stored name for HTML; isolate it when it may be right-to-left.
+
+    A right-to-left name followed directly by a number takes the number into its run (UAX #9
+    rules W2 and N1), so ``<name> 1.5 s`` would show the number before the name and away from
+    its unit. Such a name is wrapped in FSI ... PDI, which browsers and ``QTextDocument`` both
+    honor (``<bdi>`` is not understood by Qt). A name without right-to-left text is only
+    escaped, so its HTML stays as it was.
+    """
+    text = _closed(value)
+    if any(unicodedata.bidirectional(c) in _RIGHT_TO_LEFT_CLASSES for c in text):
+        text = f"{_FSI}{text}{_PDI}"
+    return html.escape(text, quote=True)
+
+
 def _table_open() -> str:
     attributes = ' cellpadding="4" cellspacing="0"' if _FOR_PRINT.get() else ""
     return f"<table{attributes}>"
@@ -897,9 +920,9 @@ def _step_parameter(key: str, value: object) -> str:
     is shown as its ``repr``.
     """
     if isinstance(value, bool) or not isinstance(value, int | float):
-        return f"{_e(key)}={_e(repr(value))}"
+        return f"{_isolated(key)}={_isolated(repr(value))}"
     suffix = next((s for s in _PARAMETER_UNITS if key.endswith(s)), None)
-    return f"{_e(key)}={_exact(value, '' if suffix is None else _PARAMETER_UNITS[suffix])}"
+    return f"{_isolated(key)}={_exact(value, '' if suffix is None else _PARAMETER_UNITS[suffix])}"
 
 
 def _mm(length_m: float) -> str:
@@ -1002,13 +1025,25 @@ def _modulus_rows(modulus: ModulusRecord | None) -> list[tuple[str, str]]:
 
 
 def _timings(record: AnalysisRecord) -> str:
-    """Seconds per stage (HTML), rounded to milliseconds; the exact value is in ``data-si``."""
+    """Seconds per stage (HTML), rounded to milliseconds; the exact value is in ``data-si``.
+
+    From ``PLAIN_DECIMAL_MAX`` seconds up, three decimals would print a string of hundreds of
+    digits (``1e300`` as a decimal), so there the duration is shown by
+    :func:`format_significant` in exponent notation (``1e+300 s``).
+    """
     if not record.timings_s:
         return "none recorded"
     return ", ".join(
-        f"{_e(stage)} {_exact(seconds, 's', shown=f'{seconds:.3f} s')}"
+        f"{_isolated(stage)} {_exact(seconds, 's', shown=f'{_seconds(seconds)} s')}"
         for stage, seconds in record.timings_s.items()
     )
+
+
+def _seconds(seconds: float) -> str:
+    """A stored duration for display: three decimals, or significant digits when huge."""
+    if abs(seconds) < PLAIN_DECIMAL_MAX:
+        return f"{seconds:.3f}"
+    return format_significant(seconds)
 
 
 def _grid_shape(record: AnalysisRecord) -> str:

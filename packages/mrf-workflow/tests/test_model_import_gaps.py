@@ -351,17 +351,34 @@ def test_changed_source_does_not_clobber_an_existing_project(tmp_path: Path) -> 
     create_project_from_import(result, project_path, now=NOW)
     before = project_path.read_bytes()
     _write_block_stl(source, "cm")
-    with pytest.raises(ValueError, match="changed after it was imported"):
+    with pytest.raises(ModelImportError, match="changed after it was imported") as caught:
         create_project_from_import(result, project_path, now=NOW, overwrite=True)
+    assert str(source) in str(caught.value)
     assert project_path.read_bytes() == before
 
 
-def test_deleted_source_is_file_not_found(tmp_path: Path) -> None:
+def test_deleted_source_is_a_model_import_error(tmp_path: Path) -> None:
+    # Issue #1223: a bare FileNotFoundError read as if the project file was missing.
     source = _write_block_stl(tmp_path / "a.stl", "mm")
     result = import_casting_model(source, "mm", registry=STL_ONLY, now=NOW)
     source.unlink()
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(ModelImportError, match="cannot be read after it was imported") as caught:
         create_project_from_import(result, tmp_path / "p.mrcast", now=NOW)
+    assert str(source) in str(caught.value)
+    assert isinstance(caught.value.__cause__, FileNotFoundError)
+    assert not (tmp_path / "p.mrcast").exists()
+
+
+def test_unreadable_source_is_a_model_import_error(tmp_path: Path) -> None:
+    # The model path now names a folder: reading it fails with an OSError on every system.
+    source = _write_block_stl(tmp_path / "a.stl", "mm")
+    result = import_casting_model(source, "mm", registry=STL_ONLY, now=NOW)
+    source.unlink()
+    source.mkdir()
+    with pytest.raises(ModelImportError, match="cannot be read after it was imported") as caught:
+        create_project_from_import(result, tmp_path / "p.mrcast", now=NOW)
+    assert str(source) in str(caught.value)
+    assert isinstance(caught.value.__cause__, OSError)
     assert not (tmp_path / "p.mrcast").exists()
 
 
