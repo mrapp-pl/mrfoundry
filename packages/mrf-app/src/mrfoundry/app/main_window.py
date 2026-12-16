@@ -53,6 +53,7 @@ from PySide6.QtGui import (
     QKeyEvent,
 )
 from PySide6.QtWidgets import (
+    QApplication,
     QDockWidget,
     QFileDialog,
     QInputDialog,
@@ -1815,7 +1816,11 @@ class MainWindow(QMainWindow):
         self._finish_job()
 
     def _finish_job(self) -> None:
-        """Enable the actions again and emit :attr:`job_finished`; the job's thread ended."""
+        """Enable the actions again and emit :attr:`job_finished`; the job's thread ended.
+
+        When the window is not active, its taskbar entry flashes (see
+        :meth:`_alert_if_inactive`).
+        """
         worker, kind = self._worker, self._worker_kind
         self._worker = None
         self._worker_kind = None
@@ -1831,6 +1836,8 @@ class MainWindow(QMainWindow):
         self._update_progress_bar_texts()
         self.progress_bar.hide()
         self.statusBar().showMessage(message if message is not None else self.status_text())
+        if kind is not None:
+            self._alert_if_inactive()
         if worker is not None:
             worker.deleteLater()
         then, self._after_save = self._after_save, None
@@ -1840,6 +1847,16 @@ class MainWindow(QMainWindow):
             self.job_finished.emit(kind, self._job_succeeded)
         if then is not None and kind == JOB_SAVE_PROJECT and self._job_succeeded:
             then()
+
+    def _alert_if_inactive(self) -> None:
+        """Flash the taskbar entry when a job ended while the window is not active.
+
+        A long job (analysis, hot spots, import) may end while the user works in another
+        program. The alert lasts until the user activates the window (duration 0). Nothing
+        happens while the window is active.
+        """
+        if not self.isActiveWindow():
+            QApplication.alert(self, 0)
 
     # -- analysis results --------------------------------------------------------------
 
