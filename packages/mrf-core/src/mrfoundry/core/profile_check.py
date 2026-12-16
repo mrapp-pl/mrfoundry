@@ -30,13 +30,16 @@ The check fails (exit code 1) when:
 - a reference does not resolve: material ids, mold types, pour time methods and their chart
   tables (over ``mass_kg``, in ``s``), ladles, basins, filters, and calibration datasets with
   their canonical hash,
-- a calibrated parameter disagrees with its dataset (ADR 0017 section 6): a pour uses another
-  ``pour_time_definition`` or does not match its ``applies_to`` (alloy, alloy family, system,
-  mold type, mold class, filter, mass range), fewer than ``sample_count`` pours agree, fewer
-  than ``sample_count`` agreeing pours lie inside its ``input_domain``, or its value lies
-  outside its ``spread``; a coefficient in ``s/kg^0.5``, fitted on every agreeing pour, also
-  fails when ``sample_count`` is below their number, when one of them lies outside its
-  ``input_domain`` or when its ``input_domain`` is wider than their span,
+- a calibrated parameter disagrees with its dataset (ADR 0017 section 6): fewer than
+  ``sample_count`` pours agree with it, fewer than ``sample_count`` agreeing pours lie inside
+  its ``input_domain``, or its value lies outside its ``spread``; a coefficient in
+  ``s/kg^0.5``, fitted on every agreeing pour, also fails when ``sample_count`` is below their
+  number, when one of them lies outside its ``input_domain`` or when its ``input_domain`` is
+  wider than their span. A pour agrees when it uses the parameter's ``pour_time_definition``
+  and matches its ``applies_to`` (alloy, alloy family, system, mold type, mold class, filter,
+  mass range; :func:`pour_mismatches`). One dataset may serve several parameters: a pour that
+  does not agree is left out of that parameter's calibration and ``sample_count``, and is
+  listed with the reason in one note per parameter (:attr:`CheckReport.notes`), not an error,
 - a parameter in ``s/kg^0.5`` names a pour time method that is not ``sqrt_mass`` or that
   states another ``mass_basis`` (the mass of mu is the gross poured mass, whatever the method),
 - pour time methods that name one chart table state different ``mass_basis`` (a chart is
@@ -119,6 +122,7 @@ __all__ = [
     "CheckReport",
     "check_profile",
     "main",
+    "pour_mismatches",
     "release_profile",
     "unexpected_profile_path_message",
 ]
@@ -147,6 +151,10 @@ class CheckReport:
     file_count: int = 0
     entry_count: int = 0
     manifest: Manifest | None = None
+    notes: list[str] = field(default_factory=list)
+    """Information that is neither an error nor a warning: the pours of a dataset left out of
+    a calibrated parameter, one note per parameter. Last, so that the positional order of the
+    fields above stays as it was."""
 
     @property
     def ok(self) -> bool:
@@ -504,14 +512,25 @@ def _check_dataset(context: _Context, where: str, parameter: Parameter) -> None:
     parsed = next((item for file, item in context.files if file.resolve() == path.resolve()), None)
     if parsed is None:
         return  # the file did not load; that error is already reported
+    pours = [record for record in parsed.records if isinstance(record, PourRecord)]
     agreeing: list[PourRecord] = []
-    for pour in (record for record in parsed.records if isinstance(record, PourRecord)):
-        problems = _pour_disagreements(context, parameter, pour)
-        context.report.errors.extend(
-            f"{where}: pour {pour.id} of dataset {dataset.file!r} {problem}" for problem in problems
+    skipped: list[str] = []
+    for pour in pours:
+        mismatches = pour_mismatches(
+            parameter,
+            pour,
+            alloy_family=_alloy_family(context, pour.alloy_id),
+            mold_class=_mold_class(context, pour.mold_type),
         )
-        if not problems:
+        if mismatches:
+            skipped.append(f"pour {pour.id} {' and '.join(mismatches)}")
+        else:
             agreeing.append(pour)
+    if skipped:
+        context.report.notes.append(
+            f"{where}: left {len(skipped)} of the {len(pours)} pour(s) in dataset "
+            f"{dataset.file!r} out of its calibration and sample_count: {'; '.join(skipped)}"
+        )
     counted = (
         f"the {len(agreeing)} pour(s) in dataset {dataset.file!r} that use its "
         "pour_time_definition and agree with its applies_to"
@@ -571,16 +590,31 @@ def _check_spread(context: _Context, where: str, parameter: Parameter) -> None:
         )
 
 
-def _pour_disagreements(context: _Context, parameter: Parameter, pour: PourRecord) -> list[str]:
-    """How a pour of a calibrated parameter's dataset disagrees with the parameter.
+def pour_mismatches(
+    parameter: Parameter,
+    pour: PourRecord,
+    *,
+    alloy_family: AlloyFamily | None,
+    mold_class: MoldClass | None,
+) -> tuple[str, ...]:
+    """Why a measured pour does not count for a calibrated parameter; empty if it counts.
+
+    This is the one test of which pours of a dataset belong to a parameter's calibration and
+    its ``sample_count`` (ADR 0017 section 6: pours are grouped by ``mass_basis`` and the
+    ``applies_to`` keys). The checker uses it, and so must the code that fits the parameter,
+    so that both count the same pours. One dataset may serve several parameters; a pour that
+    does not count for one is left out of that one only.
 
     The pour must use the parameter's ``pour_time_definition`` (the value was fitted on pours
-    timed by that method record, ADR 0017 section 6) and match every ``applies_to`` key a pour
-    record carries: ``alloy_id``, ``alloy_family`` (of the pour's alloy), ``system``,
-    ``mold_type``, ``mold`` (the class of the pour's mold type), ``filter`` (a pour without
-    ``filter`` used none) and ``mass_range_kg`` (over the mass that :func:`_pour_inputs` gives
-    for ``mass_kg``). A family or mold class that cannot be looked up is not compared: the
-    missing material or record is reported by itself.
+    timed by that method record) and match every ``applies_to`` key a pour record carries:
+    ``alloy_id``, ``alloy_family`` (of the pour's alloy), ``system``, ``mold_type``, ``mold``
+    (the class of the pour's mold type), ``filter`` (a pour without ``filter`` used none) and
+    ``mass_range_kg`` (over the mass of the parameter's ``mass_basis``, else the gross poured
+    mass). ``alloy_family`` and ``mold_class`` are those of the pour's alloy and mold type,
+    looked up by the caller; ``None`` (not found) is not compared. ``None`` means "not
+    compared", not "mismatch", so a caller must reject or report a pour whose alloy or mold
+    type it cannot look up before it calls this, or that pour counts unclassified (the checker
+    reports the missing material or mold type as an error of its own). Pure: no I/O.
     """
     problems: list[str] = []
     if pour.pour_time_definition != parameter.pour_time_definition:
@@ -590,14 +624,12 @@ def _pour_disagreements(context: _Context, parameter: Parameter, pour: PourRecor
             "pour time method record)"
         )
     applies_to = parameter.applies_to
-    family = _alloy_family(context, pour.alloy_id)
-    mold_class = _mold_class(context, pour.mold_type)
     compared: tuple[tuple[str, object, object, str], ...] = (
         ("alloy_id", applies_to.alloy_id, pour.alloy_id, ""),
         (
             "alloy_family",
             applies_to.alloy_family,
-            None if family is None else family.value,
+            None if alloy_family is None else alloy_family.value,
             f" (alloy {pour.alloy_id!r})",
         ),
         ("system", applies_to.system, pour.system, ""),
@@ -623,7 +655,7 @@ def _pour_disagreements(context: _Context, parameter: Parameter, pour: PourRecor
             f"has mass_kg {mass} kg{note} outside applies_to mass_range_kg "
             f"[{mass_range.min}, {mass_range.max})"
         )
-    return problems
+    return tuple(problems)
 
 
 def _pour_inputs(parameter: Parameter, pour: PourRecord) -> dict[str, tuple[float | None, str]]:
@@ -995,6 +1027,8 @@ def release_profile(
 
 
 def _print_report(report: CheckReport, out: TextIO, *, released: bool) -> None:
+    for note in report.notes:
+        print(f"note: {note}", file=out)
     for warning in report.warnings:
         print(f"warning: {warning}", file=out)
     for error in report.errors:
@@ -1010,7 +1044,8 @@ def _print_report(report: CheckReport, out: TextIO, *, released: bool) -> None:
     print(
         f"check_profile: {status}: {profile}{action}, {report.entry_count} "
         f"entr{'y' if report.entry_count == 1 else 'ies'} in {report.file_count} file(s), "
-        f"{len(report.errors)} error(s), {len(report.warnings)} warning(s)",
+        f"{len(report.errors)} error(s), {len(report.warnings)} warning(s), "
+        f"{len(report.notes)} note(s)",
         file=out,
     )
 
