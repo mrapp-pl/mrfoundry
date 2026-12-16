@@ -21,6 +21,7 @@ along it.
 """
 
 import math
+import re
 import sys
 from collections.abc import Mapping
 from datetime import datetime, timedelta
@@ -149,8 +150,32 @@ def _whole_minute_offset(value: datetime) -> datetime:
     return value
 
 
-_Timestamp = Annotated[AwareDatetime, AfterValidator(_whole_minute_offset)]
-"""Aware datetime whose UTC offset is a whole number of minutes, so it round-trips."""
+_UNIX_TIME_TEXT: Final = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", re.ASCII)
+"""A string that lax pydantic reads as Unix time instead of an ISO 8601 date-time."""
+
+
+def _iso_datetime(value: object) -> object:
+    # Lax pydantic reads a JSON number, and a string holding a number such as "0", as Unix time
+    # in UTC, so a damaged file holding ``"created_at": 0`` would load as 1970-01-01.
+    # Python ``datetime`` objects pass; the formats of a string are left to pydantic.
+    if isinstance(value, datetime):
+        return value
+    if not isinstance(value, str):
+        msg = f"a timestamp must be an ISO 8601 date-time string, got {type(value).__name__}"
+        raise ValueError(msg)
+    if _UNIX_TIME_TEXT.fullmatch(value):
+        msg = (
+            f"a timestamp must be an ISO 8601 date-time string, not a number (Unix time): {value!r}"
+        )
+        raise ValueError(msg)
+    return value
+
+
+_IsoDatetime = Annotated[AwareDatetime, BeforeValidator(_iso_datetime)]
+"""Aware datetime read only from a ``datetime`` or an ISO 8601 date-time string."""
+
+_Timestamp = Annotated[_IsoDatetime, AfterValidator(_whole_minute_offset)]
+"""Aware :data:`_IsoDatetime` whose UTC offset is a whole number of minutes, so it round-trips."""
 
 
 _MAX_INT_DIGITS: Final = sys.int_info.default_max_str_digits
@@ -408,7 +433,7 @@ class AnalysisRecord(_FiniteFrozenModel):
 
     name: str = Field(min_length=1, description="Analysis name, e.g. 'mrfoundry.analysis...'.")
     version: str = Field(min_length=1, description="Version of the analysis.")
-    created_at: AwareDatetime = Field(description="When the analysis ran, in UTC.")
+    created_at: _IsoDatetime = Field(description="When the analysis ran, in UTC.")
     input_model: AnalysisInputRef = Field(description="The casting model analyzed.")
     grid: Annotated[dict[str, JsonValue], AfterValidator(_readable_ints)] = Field(
         description="Provenance of the voxel grid (mrfoundry.mesh to_provenance())."

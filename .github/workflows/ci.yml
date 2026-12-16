@@ -4,6 +4,8 @@ on:
   push:
     branches: [main, "integration/**"]
   pull_request:
+  # The merge queue on main runs the required checks on the queued merge commit.
+  merge_group:
 
 permissions:
   contents: read

@@ -105,7 +105,6 @@ import errno
 import hashlib
 import io
 import logging
-import math
 import os
 import signal
 import sys
@@ -120,7 +119,16 @@ from mrfoundry.app.alloy_choice import (
     load_alloy_registry,
     require_alloy,
 )
-from mrfoundry.app.cli_analysis import _print_analysis, add_analysis_parsers, positive_length
+from mrfoundry.app.cli_analysis import _print_analysis, add_analysis_parsers
+from mrfoundry.app.cli_args import (
+    EXIT_ERROR,
+    EXIT_INTERRUPTED,
+    EXIT_OK,
+    EXIT_USAGE,
+    finite_length,
+    positive_length,
+    project_name,
+)
 from mrfoundry.app.cli_encoding import use_utf8_when_redirected
 from mrfoundry.app.cli_hardware import add_hardware_parser
 from mrfoundry.app.cli_hot_spots import add_hot_spots_parser
@@ -169,18 +177,24 @@ from mrfoundry.workflow import (
     merge_stored_analyses,
 )
 
-__all__ = ["DEFAULT_MESH_UNIT", "build_registry", "main", "positive_length"]
+__all__ = [
+    "DEFAULT_MESH_UNIT",
+    "EXIT_ERROR",
+    "EXIT_INTERRUPTED",
+    "EXIT_OK",
+    "EXIT_USAGE",
+    "build_registry",
+    "finite_length",
+    "main",
+    "positive_length",
+    "project_name",
+]
+"""Public names; the exit codes and the value parsers are re-exported from ``cli_args``."""
 
 DEFAULT_MESH_UNIT: Final = "mm"
 """Length unit assumed for files without units (STL) when ``--unit`` is not given."""
 
 _log = logging.getLogger(__name__)
-
-EXIT_OK: Final = 0
-EXIT_ERROR: Final = 1
-EXIT_USAGE: Final = 2
-EXIT_INTERRUPTED: Final = 130
-"""Exit code after Ctrl-C: 128 plus the number of SIGINT, the convention of POSIX shells."""
 
 type CommandHandler = Callable[[argparse.Namespace, TextIO, TextIO], int]
 """A command function: takes the parsed arguments, stdout and stderr; returns the exit code."""
@@ -649,34 +663,6 @@ def _store_solid(project: Path, out: TextIO, err: TextIO) -> None:
         return
     if solid is not None:
         print(f"solid: {solid}", file=out)
-
-
-def project_name(text: str) -> str:
-    """Parse ``--name``: a non-blank, single-line project name.
-
-    Raises:
-        argparse.ArgumentTypeError: ``text`` is empty, blank or has a line break.
-    """
-    if not text.strip():
-        raise argparse.ArgumentTypeError("must not be empty")
-    if text.splitlines() != [text]:
-        raise argparse.ArgumentTypeError("must be a single line")
-    return text
-
-
-def finite_length(text: str) -> float:
-    """Parse a signed length in mm for ``--parting-height`` (zero and negative allowed).
-
-    Raises:
-        argparse.ArgumentTypeError: ``text`` is not a finite number.
-    """
-    try:
-        value = float(text)
-    except ValueError:
-        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
-    if not math.isfinite(value):
-        raise argparse.ArgumentTypeError(f"must be finite, got {text!r}")
-    return value
 
 
 def _require_project_file(project: str | Path) -> Path:
