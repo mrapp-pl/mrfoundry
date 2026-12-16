@@ -45,6 +45,7 @@ __all__ = [
     "create_project_from_import",
     "import_casting_model",
     "import_casting_model_from_project",
+    "tool_versions",
 ]
 
 IMPORT_STEP_NAME = "import"
