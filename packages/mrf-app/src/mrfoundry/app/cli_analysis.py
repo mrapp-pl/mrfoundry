@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     # trimesh and SciPy, which ``mrf --help`` and the commands without a model do not need.
     from mrfoundry.mesh.errors import CellLimitError
 
-__all__ = ["add_analysis_parsers", "positive_length"]
+__all__ = ["add_analysis_parsers", "analysis_threads", "positive_length"]
 
 
 def add_analysis_parsers(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -64,10 +64,11 @@ def add_analysis_parsers(commands: argparse._SubParsersAction[argparse.ArgumentP
 def analysis_threads() -> int:
     """Threads for the distance-field analysis: the CPUs this process may run on.
 
-    ``os.process_cpu_count()`` honors the CPU affinity (``taskset``, ``start /affinity``, a
-    container or a batch scheduler) and ``PYTHON_CPU_COUNT``; ``os.cpu_count()`` counts every
-    logical processor of the machine, which starts more threads than the process can run.
-    The window's analysis jobs (:mod:`mrfoundry.app.analysis_worker`) use this too.
+    ``os.process_cpu_count()`` honors ``PYTHON_CPU_COUNT`` everywhere and, where the platform
+    reports it (Linux), the CPU affinity set by ``taskset``, a cpuset or a batch scheduler;
+    on Windows and macOS it equals ``os.cpu_count()``, every logical processor of the machine.
+    A CPU quota (``docker --cpus``) is not an affinity and is not seen. The window's analysis
+    jobs (:mod:`mrfoundry.app.analysis_worker`) use this too.
     """
     return os.process_cpu_count() or 1
 
