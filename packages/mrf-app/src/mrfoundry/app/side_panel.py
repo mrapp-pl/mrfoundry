@@ -5,14 +5,33 @@ dock layout plans for, so a fixed body would cut its last lines. Each panel ther
 its body in a vertical scroll area: the panel is never narrower than its body needs, it
 asks the dock layout for the full height of its wrapped lines, and when it still gets less
 height than that, a scroll bar reaches the rest.
+
+The module also gives the title-bar buttons of a panel their screen-reader texts again after
+a language switch (:func:`retranslate_title_bar_buttons`).
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtWidgets import QDockWidget, QFrame, QScrollArea, QWidget
+from PySide6.QtCore import QCoreApplication, QSize, Qt
+from PySide6.QtWidgets import QAbstractButton, QDockWidget, QFrame, QScrollArea, QWidget
 
-__all__ = ["BodyScrollArea", "fit_width_to_body", "set_scrollable_body"]
+__all__ = [
+    "BodyScrollArea",
+    "fit_width_to_body",
+    "retranslate_title_bar_buttons",
+    "set_scrollable_body",
+]
+
+# Qt names the title-bar buttons of a dock widget and gives them an accessible name and
+# description from its own ``qtbase`` catalog (context ``QDockWidget``) when the dock is
+# created, but does not set them again on a language change. These are Qt's object names
+# and source texts. They are kept out of literal ``translate()`` calls on purpose: the texts
+# belong to Qt's catalog, not to the app's ``.ts`` file, so lupdate must not collect them.
+_DOCK_CONTEXT = "QDockWidget"
+_TITLE_BAR_BUTTONS = (
+    ("qt_dockwidget_floatbutton", "Float", "Undocks and re-attaches the dock widget"),
+    ("qt_dockwidget_closebutton", "Close", "Closes the dock widget"),
+)
 
 
 class BodyScrollArea(QScrollArea):
@@ -60,3 +79,17 @@ def fit_width_to_body(area: QScrollArea) -> None:
     width = max(body.minimumWidth(), body.minimumSizeHint().width())
     area.setMinimumWidth(width + area.verticalScrollBar().sizeHint().width())
     area.updateGeometry()
+
+
+def retranslate_title_bar_buttons(dock: QDockWidget) -> None:
+    """Set the accessible name and description of the title-bar buttons of ``dock`` again.
+
+    Call after a language switch, so screen readers announce the buttons in the new
+    language. A button that is not found (a custom title bar, another Qt version) is skipped.
+    """
+    for object_name, name, description in _TITLE_BAR_BUTTONS:
+        button = dock.findChild(QAbstractButton, object_name)
+        if button is None:
+            continue
+        button.setAccessibleName(QCoreApplication.translate(_DOCK_CONTEXT, name))
+        button.setAccessibleDescription(QCoreApplication.translate(_DOCK_CONTEXT, description))
