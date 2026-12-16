@@ -18,6 +18,7 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
+from mrfoundry.analysis import modulus
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.modulus import (
     CASTING_REGION,
@@ -250,6 +251,49 @@ def test_a_region_without_casting_surface_has_no_modulus() -> None:
     # The contact section is the same from both sides.
     assert shell.contact_area_m2 == pytest.approx(inner.contact_area_m2)
     assert not shell.warnings
+
+
+@pytest.mark.parametrize("slab_cells", [1, 37, 10**9])
+@pytest.mark.parametrize("dtype", [np.int64, np.int32, np.uint8, np.uint64])
+def test_region_moduli_of_one_scan_match_region_modulus(
+    monkeypatch: pytest.MonkeyPatch, slab_cells: int, dtype: type[np.integer]
+) -> None:
+    # zone_moduli counts the voxels and the contact faces of all regions in one pass over
+    # the label array, slab by slab (review finding: one pass per region before). Every
+    # result must equal that of region_modulus, whatever the slabs, the label type, labels
+    # that are not asked for (above and below the largest region asked for) and a region
+    # with no voxel.
+    monkeypatch.setattr(modulus, "_SLAB_CELLS", slab_cells)
+    solid = t0.cube(SIZE_M)
+    grid = generate_voxel_grid(solid.mesh, SIZE_M / 8).grid
+    rng = np.random.default_rng(1216)
+    labels = np.where(grid.mask, rng.integers(0, 6, size=grid.shape), 0)
+    labels[labels == 5] = 200  # above every region asked for
+    labels = labels.astype(dtype)
+    attribution = attribute_surface(grid, labels, solid.mesh.triangles_m)
+    regions = (1, 2, 4, 7, 3)  # 7 has no voxel; 200 is not asked for
+
+    results = modulus._region_moduli(grid, labels, regions, solid.mesh.triangles_m)
+
+    expected = tuple(
+        region_modulus(grid, labels, r, solid.mesh.triangles_m, attribution=attribution)
+        for r in regions
+    )
+    assert results == expected
+    assert results[3].voxel_count == 0
+    assert all(r.contact_area_m2 > 0.0 for r in results if r.voxel_count)
+
+
+def test_region_moduli_of_a_mask_and_of_no_region() -> None:
+    solid = t0.cube(SIZE_M)
+    grid = generate_voxel_grid(solid.mesh, SIZE_M / 8).grid
+    (whole,) = modulus._region_moduli(grid, grid.mask, [CASTING_REGION], solid.mesh.triangles_m)
+    assert whole == region_modulus(grid, grid.mask, CASTING_REGION, solid.mesh.triangles_m)
+    assert whole.contact_area_m2 == 0.0
+    assert modulus._region_moduli(grid, grid.mask, [], solid.mesh.triangles_m) == ()
+    for bad in (0, -1, True, 1.0):
+        with pytest.raises(ValueError, match="region labels"):
+            modulus._region_moduli(grid, grid.mask, [bad], solid.mesh.triangles_m)  # type: ignore[list-item]
 
 
 def test_an_empty_region_warns() -> None:

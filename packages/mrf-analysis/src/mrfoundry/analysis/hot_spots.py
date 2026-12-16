@@ -259,8 +259,7 @@ from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.edt_field import DistanceField
 from mrfoundry.analysis.modulus import (
     RegionModulus,
-    attribute_surface,
-    region_modulus,
+    _region_moduli,
     volume_deviation_warning,
 )
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
@@ -1090,7 +1089,10 @@ def zone_moduli(
     """Modulus ``V/A`` of every feeding zone (ADR 0005, option 1).
 
     The casting surface is attributed to the zones once and shared between them; the necks
-    between zones are not cooling surface.
+    between zones are not cooling surface. The zone labels are checked once and the voxels
+    and necks of all zones are counted in one pass over the grid, so the time does not grow
+    with the number of zones times the grid cells; every result equals that of
+    :func:`~mrfoundry.analysis.modulus.region_modulus` of the zone.
 
     A zone has no reference volume of its own, but the zones together fill the casting: when
     the voxel volume of all zones together deviates from ``reference_volume_m3`` by more
@@ -1133,10 +1135,8 @@ def zone_moduli(
                 "field was computed from)"
             ),
         )
-    attribution = attribute_surface(grid, analysis.zones, triangles_m)
-    moduli = tuple(
-        region_modulus(grid, analysis.zones, spot.zone, triangles_m, attribution=attribution)
-        for spot in analysis.hot_spots
+    moduli = _region_moduli(
+        grid, analysis.zones, [spot.zone for spot in analysis.hot_spots], triangles_m
     )
     if deviation_warning is None:
         return moduli
