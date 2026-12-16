@@ -3,10 +3,13 @@
 The jobs live in ``solver_process_jobs.py``: the ``spawn`` child imports them by name.
 """
 
+import gc
 import importlib
+import logging
 import multiprocessing
 import os
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -132,6 +135,84 @@ def test_cancel_after_the_job_ended_keeps_the_result() -> None:
         assert process.wait() == "counted to 2"
         process.cancel()
         assert not process.is_alive()
+
+
+def test_a_second_wait_after_the_answer_is_refused() -> None:
+    with SolverProcess(jobs.count_to, (2,)) as process:
+        assert process.wait() == "counted to 2"
+        with pytest.raises(RuntimeError, match="received already"):
+            process.wait()
+
+
+def test_a_second_wait_after_a_crash_is_refused() -> None:
+    with SolverProcess(jobs.exit_with, (3,)) as process:
+        with pytest.raises(JobCrashedError):
+            process.wait()
+        with pytest.raises(RuntimeError, match="received already"):
+            process.wait()
+
+
+def test_a_wait_may_resume_after_the_progress_callback_raised() -> None:
+    def fail(message: Any) -> None:
+        raise LookupError(message)
+
+    with SolverProcess(jobs.count_to, (2,)) as process:
+        with pytest.raises(LookupError):
+            process.wait(fail)
+        assert process.wait() == "counted to 2"
+
+
+def _start_and_drop() -> int | None:
+    process = SolverProcess(jobs.sleep_quietly)
+    return process.pid
+
+
+def test_a_dropped_runner_still_ends_its_child_at_exit() -> None:
+    pid = _start_and_drop()
+    gc.collect()
+
+    (process,) = solver_process._live_processes
+    assert process.pid == pid
+    assert process.is_alive()
+    solver_process._end_live_processes()
+    assert not process.is_alive()
+    assert list(solver_process._live_processes) == []
+
+
+DROP_AN_UNCLOSED_RUNNER = """
+import gc
+import sys
+
+sys.path.append(sys.argv[1])
+import solver_process_jobs
+from mrfoundry.app.solver_process import SolverProcess
+
+
+def start_and_drop():
+    SolverProcess(solver_process_jobs.sleep_quietly)
+
+
+if __name__ == "__main__":
+    start_and_drop()
+    gc.collect()
+"""
+
+
+def test_the_interpreter_exits_with_a_dropped_unclosed_runner(tmp_path: Path) -> None:
+    script = tmp_path / "drop_an_unclosed_runner.py"
+    script.write_text(DROP_AN_UNCLOSED_RUNNER, encoding="utf-8")
+
+    # Before the fix this hung until the timeout: the child of a dropped runner was joined
+    # forever at exit.
+    completed = subprocess.run(
+        [sys.executable, str(script), _TESTS_DIRECTORY],
+        timeout=60.0,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
 
 
 def test_close_ends_a_running_child() -> None:
@@ -276,6 +357,25 @@ def test_the_priority_option_is_honored(
     assert lowered == ([True] if below_normal_priority else [])
 
 
+def test_an_answer_for_a_parent_that_closed_its_end_is_dropped() -> None:
+    here, there = multiprocessing.Pipe(duplex=False)
+    here.close()
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            solver_process._run_job(there, jobs.return_unpicklable, (), False)
+        except BaseException as error:
+            errors.append(error)
+
+    # In a thread: the job runner ignores SIGINT only in a main thread.
+    runner = threading.Thread(target=run)
+    runner.start()
+    runner.join(CANCEL_LIMIT_S)
+
+    assert errors == []
+
+
 def test_windows_out_of_memory_exit_code_is_reported_as_out_of_memory() -> None:
     error = solver_process._error_for_exit(0xC0000017, cancelled=False, platform="win32")
 
@@ -305,7 +405,9 @@ class FakeKernel32:
 
     def SetPriorityClass(self, process: object, priority_class: int) -> int:
         self.calls.append((process, priority_class))
-        return 1
+        return self.succeeds
+
+    succeeds = 1
 
 
 def test_windows_gets_below_normal_priority() -> None:
@@ -320,3 +422,13 @@ def test_other_platforms_keep_their_priority() -> None:
 
     assert not solver_process._lower_priority("linux", kernel32)
     assert kernel32.calls == []
+
+
+def test_a_failed_priority_change_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    kernel32 = FakeKernel32()
+    kernel32.succeeds = 0
+
+    with caplog.at_level(logging.WARNING, logger=solver_process.__name__):
+        assert not solver_process._lower_priority("win32", kernel32)
+
+    assert "could not lower the priority" in caplog.text

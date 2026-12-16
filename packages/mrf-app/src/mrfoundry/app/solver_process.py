@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import atexit
 import contextlib
+import logging
 import multiprocessing
 import os
 import pickle
@@ -34,7 +35,6 @@ import signal
 import sys
 import threading
 import traceback
-import weakref
 from collections.abc import Callable
 from multiprocessing.connection import Connection, wait
 from typing import Any, Final, Literal
@@ -55,6 +55,8 @@ __all__ = [
 ProgressReport = Callable[[Any], None]
 """The ``report`` callable a job gets: sends one progress message to the parent."""
 
+_log = logging.getLogger(__name__)
+
 _SPAWN_CONTEXT = multiprocessing.get_context("spawn")
 
 PROCESS_NAME: Final = "mrfoundry-solver"
@@ -71,6 +73,12 @@ _WINDOWS_BELOW_NORMAL_PRIORITY_CLASS: Final = 0x00004000
 
 _WINDOWS_STATUS_NO_MEMORY: Final = 0xC0000017
 """``STATUS_NO_MEMORY`` (``ntstatus.h``): the exit code of a process that ran out of memory."""
+
+_WINDOWS_EXIT_CODE_MASK: Final = 0xFFFFFFFF
+"""Windows exit codes are unsigned 32-bit values; Python may show them as negative."""
+
+_WINDOWS_LARGEST_PLAIN_EXIT_CODE: Final = 0xFFFF
+"""Exit codes above this are NTSTATUS values of a crash, not a program's own exit code."""
 
 _KIND_PROGRESS: Final = "progress"
 _KIND_RESULT: Final = "result"
@@ -143,7 +151,8 @@ def _picklable(error: BaseException) -> BaseException:
 def _lower_priority(platform: str = sys.platform, kernel32: Any = None) -> bool:
     """Run this process at below-normal priority on Windows; return whether it was changed.
 
-    Elsewhere nothing is changed. ``platform`` and ``kernel32`` are for tests.
+    Elsewhere nothing is changed. A failed Windows call is logged. ``platform`` and
+    ``kernel32`` are for tests.
     """
     if platform != "win32":
         return False
@@ -151,10 +160,19 @@ def _lower_priority(platform: str = sys.platform, kernel32: Any = None) -> bool:
         if sys.platform != "win32":  # a test passed ``platform`` without ``kernel32``
             return False
         import ctypes
+        from ctypes import wintypes
 
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        # Declared, so the pseudo-handle (-1) is not cut down to a C ``int``.
+        kernel32.GetCurrentProcess.argtypes = []
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel32.SetPriorityClass.restype = wintypes.BOOL
     process = kernel32.GetCurrentProcess()
-    return bool(kernel32.SetPriorityClass(process, _WINDOWS_BELOW_NORMAL_PRIORITY_CLASS))
+    if kernel32.SetPriorityClass(process, _WINDOWS_BELOW_NORMAL_PRIORITY_CLASS):
+        return True
+    _log.warning("could not lower the priority of the solver process; it runs at normal priority")
+    return False
 
 
 def _end_with_parent() -> None:
@@ -216,11 +234,14 @@ def _run_job(
         answer = (_KIND_RESULT, result)
     try:
         connection.send(answer)
+    except OSError:  # the parent closed its end: nobody waits for the answer
+        pass
     except Exception as error:  # the result does not pickle
         failure = JobFailedError(
             f"the job's answer could not be sent to the parent: {type(error).__name__}: {error}"
         )
-        connection.send((_KIND_ERROR, (failure, traceback.format_exc())))
+        with contextlib.suppress(OSError):
+            connection.send((_KIND_ERROR, (failure, traceback.format_exc())))
     connection.close()
 
 
@@ -234,11 +255,12 @@ def _error_for_exit(
     if cancelled:
         return JobCancelledError("the computation was cancelled")
     if platform == "win32" and exit_code is not None:
-        if exit_code & 0xFFFFFFFF == _WINDOWS_STATUS_NO_MEMORY:
+        unsigned = exit_code & _WINDOWS_EXIT_CODE_MASK
+        if unsigned == _WINDOWS_STATUS_NO_MEMORY:
             return JobOutOfMemoryError("the computation ran out of memory")
         # Windows exit codes of a crash are NTSTATUS values, read in hexadecimal.
-        if exit_code & 0xFFFFFFFF > 0xFFFF:
-            shown = f"0x{exit_code & 0xFFFFFFFF:08X}"
+        if unsigned > _WINDOWS_LARGEST_PLAIN_EXIT_CODE:
+            shown = f"0x{unsigned:08X}"
             return JobCrashedError(
                 f"the computation stopped unexpectedly (exit code {shown})", exit_code
             )
@@ -253,7 +275,9 @@ def _error_for_exit(
     )
 
 
-_live_processes: weakref.WeakSet[SolverProcess[Any]] = weakref.WeakSet()
+# Strong references: a runner its owner dropped without closing must still end its child at
+# exit, or multiprocessing's exit handler would wait for that child forever.
+_live_processes: set[SolverProcess[Any]] = set()
 _LIVE_PROCESSES_LOCK = threading.Lock()
 
 
@@ -300,6 +324,7 @@ class SolverProcess[R]:
         self._cancelled = False
         self._waiting = False
         self._closed = False
+        self._finished = False
         here, there = _SPAWN_CONTEXT.Pipe(duplex=False)
         self._connection = here
         self._process = _SPAWN_CONTEXT.Process(
@@ -334,7 +359,8 @@ class SolverProcess[R]:
 
     def cancel(self) -> None:
         """End the child process; a :meth:`wait` running meanwhile raises
-        :class:`JobCancelledError`. Does nothing once the child has ended."""
+        :class:`JobCancelledError`, unless the child had already sent its answer: then
+        :meth:`wait` returns that answer. Does nothing once the child has ended."""
         with self._lock:
             if self._process.exitcode is not None:
                 return
@@ -358,13 +384,16 @@ class SolverProcess[R]:
                 not be read.
             Exception: the exception the job raised, with the child's traceback as a
                 :class:`RemoteTraceback` in its ``__cause__``.
-            RuntimeError: another thread waits already, or the runner was closed.
+            RuntimeError: another thread waits already, an earlier call received the job's
+                answer already, or the runner was closed.
         """
         with self._lock:
             if self._waiting:
                 raise RuntimeError("another thread waits for this job already")
             if self._closed:
                 raise RuntimeError("the job runner was closed")
+            if self._finished:
+                raise RuntimeError("the job's answer was received already; wait only once")
             self._waiting = True
         try:
             return self._receive(on_progress)
@@ -394,6 +423,7 @@ class SolverProcess[R]:
         while True:
             message = self._next_message()
             if message is None:
+                self._finished = True
                 self._process.join()
                 raise _error_for_exit(self._process.exitcode, cancelled=self._cancelled)
             kind, payload = message
@@ -401,6 +431,7 @@ class SolverProcess[R]:
                 if on_progress is not None:
                     on_progress(payload)
                 continue
+            self._finished = True
             self._join_after_answer()
             if kind == _KIND_RESULT:
                 result: R = payload
@@ -431,6 +462,7 @@ class SolverProcess[R]:
         else:
             return message
         # Raised outside the handler, so the error does not keep the unpickler's frames.
+        self._finished = True
         self.cancel()
         self._process.join()
         raise JobFailedError(f"a message from the job could not be read: {unreadable}")
