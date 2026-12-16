@@ -14,6 +14,7 @@ the files out later cannot be tricked into writing outside its directory.
 """
 
 import errno
+import functools
 import io
 import json
 import lzma
@@ -81,6 +82,9 @@ classes. Set-user-ID, set-group-ID and sticky bits are not copied."""
 _METADATA_REFUSED_ERRNOS = frozenset({errno.EPERM, errno.EACCES, errno.ENOTSUP, errno.EOPNOTSUPP})
 """Errors of ``os.fchown`` and ``os.fchmod`` after which a save goes on without the change:
 the process may not make it, or the file system cannot store it."""
+_IDENTITY_ID_MAP = ("0", "0", "4294967295")
+"""Content of ``/proc/self/uid_map`` (and ``gid_map``) outside a user namespace: all 2**32
+IDs mapped to themselves, as described in the Linux ``user_namespaces(7)`` manual page."""
 _OWNER_REFUSED_ERRNOS = _METADATA_REFUSED_ERRNOS | {errno.EINVAL}
 """Errors of ``os.fchown`` after which a save goes on without the change. Besides
 :data:`_METADATA_REFUSED_ERRNOS`, Linux raises ``EINVAL`` when the owner or group has no
@@ -148,8 +152,9 @@ def save_project(
     set-group-ID and sticky bits are not copied. Its owner and group are kept as far as
     the process may set them: a non-root process keeps the group if it is a member of it,
     and root keeps both. Where the process or the file system refuses to set the owner,
-    group or mode, or the process's user namespace has no mapping for the owner or group
-    (Linux, ``EINVAL``), the save still succeeds with what could be set. A read-only
+    group or mode, or the process's Linux user namespace has no mapping for the owner or
+    group (shown as the overflow ID, or refused with ``EINVAL``), the save still succeeds
+    with what could be set. A read-only
     project (``0o444``) is replaced like any other file and stays read-only: the save
     succeeds, because replacing a file needs write access to its folder, not to the file.
 
@@ -339,22 +344,46 @@ def _keep_owner_and_mode(fd: int, existing: os.stat_result) -> None:
 
     Best effort: an owner, group or mode the process may not set, or the file system
     cannot store, is left as created; so is an owner or group the process's user namespace
-    cannot map (``EINVAL``). The owner goes first, because changing it can clear mode bits.
-    Any other error propagates.
+    cannot map. Such an owner shows as the overflow ID (see :func:`_overflow_id`), which is
+    not the real owner, so it is not copied; where the kernel still refuses an ID with
+    ``EINVAL``, that is skipped too. The owner goes first, because changing it can clear
+    mode bits. Any other error propagates.
     """
     if sys.platform == "win32":
         return
+    uid = -1 if existing.st_uid == _overflow_id("uid") else existing.st_uid
+    gid = -1 if existing.st_gid == _overflow_id("gid") else existing.st_gid
     current = os.fstat(fd)
-    if (current.st_uid, current.st_gid) != (existing.st_uid, existing.st_gid):
+    if uid not in (-1, current.st_uid) or gid not in (-1, current.st_gid):
         try:
-            os.fchown(fd, existing.st_uid, existing.st_gid)
+            os.fchown(fd, uid, gid)
         except OSError as error:
             if error.errno not in _OWNER_REFUSED_ERRNOS:
                 raise
             # Only root may give a file away; a member of the group may still set it.
-            _ignore_refusal(_OWNER_REFUSED_ERRNOS, os.fchown, fd, -1, existing.st_gid)
+            if gid not in (-1, current.st_gid):
+                _ignore_refusal(_OWNER_REFUSED_ERRNOS, os.fchown, fd, -1, gid)
     mode = stat.S_IMODE(existing.st_mode) & _PERMISSION_BITS
     _ignore_refusal(_METADATA_REFUSED_ERRNOS, os.fchmod, fd, mode)
+
+
+@functools.cache
+def _overflow_id(kind: str) -> int | None:
+    """Return the ID that ``stat`` shows for an unmapped ``kind`` (``"uid"`` or ``"gid"``).
+
+    Inside a Linux user namespace, a file whose owner or group has no mapping shows as the
+    overflow ID (usually 65534). Copying it would give the saved file to that ID instead of
+    the real owner. ``None`` outside a user namespace (the identity map of all IDs), on
+    other systems, or when ``/proc`` cannot be read: then every ID is the real one.
+    """
+    try:
+        with open(f"/proc/self/{kind}_map", encoding="ascii") as id_map:
+            if tuple(id_map.read().split()) == _IDENTITY_ID_MAP:
+                return None
+        with open(f"/proc/sys/kernel/overflow{kind}", encoding="ascii") as overflow:
+            return int(overflow.read())
+    except (OSError, ValueError):
+        return None
 
 
 def _ignore_refusal(refused: frozenset[int], call: Callable[..., None], *args: int) -> None:

@@ -27,6 +27,7 @@ from mrfoundry.project import (
     ProvenanceStep,
     UnsafeArchiveError,
     UnsupportedSchemaVersionError,
+    archive,
     load_project,
     load_project_bytes,
     save_project,
@@ -422,6 +423,7 @@ def test_save_goes_on_when_owner_and_mode_cannot_be_set(
         # Pretend the temporary file got another owner, so the save tries to change it.
         values = list(real_fstat(fd))
         values[stat.ST_UID] = created.st_uid + 1
+        values[stat.ST_GID] = created.st_gid + 1
         return os.stat_result(values)
 
     real_fstat = os.fstat
@@ -436,22 +438,76 @@ def test_save_goes_on_when_owner_and_mode_cannot_be_set(
     assert [p.name for p in tmp_path.iterdir()] == ["bracket.mrcast"]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX owners and file modes only")
+def test_save_does_not_copy_an_unmapped_owner_shown_as_the_overflow_id(
+    tmp_path: Path,
+    project: Project,
+    files: dict[str, bytes],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # In a user namespace an unmapped owner shows as the overflow ID; where that ID is
+    # mapped (rootless containers), copying it would give the file to that ID.
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files)
+    os.chmod(path, 0o640)
+    created = os.stat(path)
+    real_fstat = os.fstat
+    chowns: list[tuple[int, ...]] = []
+
+    def saver_owned(fd: int) -> os.stat_result:
+        # The temporary file belongs to the saver, not to the overflow ID.
+        values = list(real_fstat(fd))
+        values[stat.ST_UID] = created.st_uid + 1
+        values[stat.ST_GID] = created.st_gid + 1
+        return os.stat_result(values)
+
+    def overflow(kind: str) -> int:
+        return created.st_uid if kind == "uid" else created.st_gid
+
+    monkeypatch.setattr(archive, "_overflow_id", overflow)
+    monkeypatch.setattr(os, "fstat", saver_owned)
+    monkeypatch.setattr(os, "fchown", lambda *args: chowns.append(args[1:]))
+    save_project(project.model_copy(update={"name": "Bracket T0 rev B"}), path, files)
+    monkeypatch.undo()
+
+    assert chowns == []
+    assert stat.S_IMODE(path.stat().st_mode) == 0o640
+    assert load_project(path).project.name == "Bracket T0 rev B"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux user namespaces")
+def test_overflow_id_reads_the_user_namespace_of_the_process() -> None:
+    with open("/proc/self/uid_map", encoding="ascii") as uid_map:
+        outside = tuple(uid_map.read().split()) == ("0", "0", "4294967295")
+    if outside:
+        assert archive._overflow_id("uid") is None
+    else:
+        with open("/proc/sys/kernel/overflowuid", encoding="ascii") as overflowuid:
+            assert archive._overflow_id("uid") == int(overflowuid.read())
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes only")
+# EINVAL is skipped for the owner only (user namespaces); from fchmod it is a real error.
+@pytest.mark.parametrize("broken_errno", [errno.EIO, errno.EINVAL])
 def test_save_does_not_hide_other_errors_when_setting_the_mode(
-    tmp_path: Path, project: Project, files: dict[str, bytes], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    project: Project,
+    files: dict[str, bytes],
+    monkeypatch: pytest.MonkeyPatch,
+    broken_errno: int,
 ) -> None:
     path = tmp_path / "bracket.mrcast"
     save_project(project, path, files)
 
     def broken(*_args: object) -> None:
-        raise OSError(errno.EIO, os.strerror(errno.EIO))
+        raise OSError(broken_errno, os.strerror(broken_errno))
 
     monkeypatch.setattr(os, "fchmod", broken)
-    with pytest.raises(OSError, match=re.escape(os.strerror(errno.EIO))) as raised:
+    with pytest.raises(OSError, match=re.escape(os.strerror(broken_errno))) as raised:
         save_project(project, path, files)
     monkeypatch.undo()
 
-    assert raised.value.errno == errno.EIO
+    assert raised.value.errno == broken_errno
     assert [p.name for p in tmp_path.iterdir()] == ["bracket.mrcast"]
 
 
