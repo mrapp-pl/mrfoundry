@@ -249,3 +249,31 @@ def test_analyze_without_a_model_analyzes_the_demo_solid_and_ends(tmp_path: Path
     assert completed.returncode == 0, completed.stderr
     assert "error:" not in completed.stderr
     assert output.is_file()
+
+
+# Runs the tool with MainWindow.start_analysis replaced by one that starts nothing.
+_ANALYSIS_DOES_NOT_START = """
+import runpy
+import sys
+
+from mrfoundry.app.main_window import MainWindow
+
+MainWindow.start_analysis = lambda *_args, **_kwargs: False
+tool = sys.argv.pop(1)
+sys.argv[0] = tool
+runpy.run_path(tool, run_name="__main__")
+"""
+
+
+@pytest.mark.gui
+def test_analyze_that_does_not_start_ends_the_run_with_an_error(tmp_path: Path) -> None:
+    output = tmp_path / "x.png"
+    env = {**os.environ, "MRF_SCREENSHOT_IN_XVFB": "1", "QT_QPA_PLATFORM": "offscreen"}
+    command = [sys.executable, "-c", _ANALYSIS_DOES_NOT_START, str(TOOL), str(output)]
+    command += ["--wait-ms", "10", "--analyze"]
+    completed = subprocess.run(
+        command, env=env, capture_output=True, text=True, timeout=_RUN_TIMEOUT_S, check=False
+    )
+    assert completed.returncode == 1, completed.stderr
+    assert "error: the analysis did not start" in completed.stderr
+    assert not output.exists()

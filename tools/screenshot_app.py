@@ -119,8 +119,9 @@ def _start_analysis(window: "MainWindow", stop: Callable[[int], None]) -> None:
     """Start the analysis of the shown model, or end the run when it does not start.
 
     ``MainWindow.start_analysis`` returns ``False`` without emitting ``analysis_finished``
-    (for example while a background job is running, or when no model is shown), so waiting
-    for that signal would never end: print an error and call ``stop(1)`` instead.
+    when it starts nothing (for example while a background job is still running), so
+    waiting for that signal would never end: print an error and call ``stop(1)`` instead.
+    A defensive guard: the tool's own flow does not reach that case today.
     """
     if not window.start_analysis():
         print("error: the analysis did not start", file=sys.stderr)
@@ -215,6 +216,9 @@ def _take_screenshot(args: argparse.Namespace) -> int:
             def open_finished(kind: str, succeeded: bool) -> None:
                 if kind == JOB_ANALYSIS:
                     return  # the analysis started below reports through analysis_finished
+                # Only the open job counts: a later job (such as a save before the
+                # analysis) must not start a second analysis.
+                window.job_finished.disconnect(open_finished)
                 if not succeeded:
                     print(f"error: cannot open {args.project or args.model}", file=sys.stderr)
                     stop(1)
