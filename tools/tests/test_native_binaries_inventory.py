@@ -85,6 +85,51 @@ def test_lists_the_qt_catalogs_with_their_owner(tool: ModuleType, tmp_path: Path
     assert (binary.owner, binary.match) == ("PySide6_Essentials 6.12", "path")
 
 
+def test_lists_versioned_linux_shared_libraries(tool: ModuleType, tmp_path: Path) -> None:
+    bundle = tmp_path / "b"
+    h_core = _put(bundle, "_internal/PySide6/Qt/lib/libQt6Core.so.6", b"core")
+    _put(bundle, "_internal/scipy.libs/libgfortran-040039e1.so.5.0.0", b"gfortran")
+    _put(bundle, "_internal/PySide6/QtCore.abi3.so", b"abi3")
+    _put(bundle, "_internal/notes/foo.so.txt", b"text, not a library")
+    _put(bundle, "_internal/notes/foo.so.", b"no version digits")
+    _put(bundle, "_internal/notes/foo.so.6a", b"not a version")
+    dists = [
+        tool.DistFiles(
+            "PySide6_Essentials",
+            "6.12",
+            {"pyside6/qt/lib/libqt6core.so.6": h_core, "pyside6/readme.so.txt": None},
+        )
+    ]
+    found = {b.path: b for b in tool.build_inventory(bundle, dists)}
+    assert set(found) == {
+        "_internal/PySide6/Qt/lib/libQt6Core.so.6",
+        "_internal/scipy.libs/libgfortran-040039e1.so.5.0.0",
+        "_internal/PySide6/QtCore.abi3.so",
+    }
+    core = found["_internal/PySide6/Qt/lib/libQt6Core.so.6"]
+    assert (core.owner, core.match) == ("PySide6_Essentials 6.12", "path")
+
+
+@pytest.mark.parametrize(
+    ("rel", "listed"),
+    [
+        ("a/libQt6Core.so.6", True),
+        ("a/libfoo.so.5.0.0", True),
+        ("a/ext.so", True),
+        ("a/x.dll", True),
+        ("a/x.pyd", True),
+        ("a/x.dylib", True),
+        ("a/foo.so.txt", False),
+        ("a/foo.so.", False),
+        ("a/foo.so.6a", False),
+        ("a/foo.so\n", False),
+        ("a/foo.sox", False),
+    ],
+)
+def test_is_listed_native_suffixes(tool: ModuleType, rel: str, listed: bool) -> None:
+    assert tool.is_listed(rel) is listed
+
+
 def test_name_fallback_when_unique(tool: ModuleType, tmp_path: Path) -> None:
     bundle = tmp_path / "b"
     _put(bundle, "_internal/flat.dll", b"x")
