@@ -82,6 +82,8 @@ def test_redirected_stdout_with_strict_errors_escapes_a_surrogate(tmp_path: Path
 
 @_posix_only
 def test_console_with_strict_errors_escapes_a_surrogate() -> None:
+    if sys.platform == "win32":  # skipped there anyway; tells mypy that pty.openpty exists
+        return
     import pty
 
     leader, follower = pty.openpty()
