@@ -476,6 +476,33 @@ def test_load_reports_a_damaged_provenance_json(tmp_path: Path) -> None:
         load_project(path)
 
 
+DEEP_NESTING = 900
+"""Nesting depth that ``json.loads`` parses but ``copy.deepcopy`` cannot copy."""
+DEEPLY_NESTED_LIST = b"[" * DEEP_NESTING + b"]" * DEEP_NESTING
+
+
+@pytest.mark.parametrize("schema_version", [1, 2])
+@pytest.mark.parametrize("nested_in", ["project.json", "provenance.json"])
+def test_load_reports_deeply_nested_json_in_an_old_schema_as_damaged(
+    tmp_path: Path, schema_version: int, nested_in: str
+) -> None:
+    # json.loads accepts this depth; only the migration of an old schema copies it.
+    json.loads(DEEPLY_NESTED_LIST)
+    project_json = _project_json(schema_version=schema_version)
+    provenance_json = b"{}"
+    if nested_in == "project.json":
+        project_json = project_json[:-1] + b', "x": ' + DEEPLY_NESTED_LIST + b"}"
+    else:
+        provenance_json = b'{"x": ' + DEEPLY_NESTED_LIST + b"}"
+    entries = {"project.json": project_json, "provenance.json": provenance_json}
+    path = _write_zip(tmp_path / "p.mrcast", entries)
+
+    with pytest.raises(CorruptedProjectError, match="is nested too deeply"):
+        load_project(path)
+    with pytest.raises(CorruptedProjectError, match=r"^p\.mrcast is damaged"):
+        load_project_bytes(path.read_bytes(), name="p.mrcast")
+
+
 def test_load_reports_a_missing_casting_model_file(tmp_path: Path) -> None:
     casting_model = {"path": "input/a.stl", "original_units": "mm", "scale_to_m": 1.0e-3}
     entries = _valid_entries(**{"project.json": _project_json(casting_model=casting_model)})

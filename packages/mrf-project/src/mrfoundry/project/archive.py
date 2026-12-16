@@ -347,6 +347,12 @@ def _load(
             # and keep the exact exception class a migration raised.
             msg = f"{source}: {exc}"
             raise type(exc)(msg) from exc
+        except RecursionError as exc:
+            # The migration deep-copies both documents, and copy.deepcopy uses about two
+            # Python frames per nesting level, so it overflows on nesting that json.loads
+            # still parses. Report it like the same file in the current schema version.
+            msg = f"{source} is damaged: {PROJECT_JSON} or {PROVENANCE_JSON} is nested too deeply"
+            raise CorruptedProjectError(msg) from exc
         project_raw, provenance_raw = migrated.project, migrated.provenance
 
     project = _validate(Project, project_raw, PROJECT_JSON, source)
