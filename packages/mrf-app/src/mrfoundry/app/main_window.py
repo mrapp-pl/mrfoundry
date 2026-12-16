@@ -136,7 +136,12 @@ from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.profile_setting import ProfileSettingCheck
 from mrfoundry.app.project_file_name import PROJECT_SUFFIX as PROJECT_SUFFIX
 from mrfoundry.app.project_file_name import project_output_path
-from mrfoundry.app.project_panel import DATE_TIME_FORMAT, MOLD_TOP_LABELS, ProjectPanel
+from mrfoundry.app.project_panel import (
+    DATE_TIME_FORMAT,
+    MOLD_TOP_LABELS,
+    ProjectPanel,
+    format_analysis_time,
+)
 from mrfoundry.app.recent_projects import (
     add_recent_project,
     clear_recent_projects,
@@ -763,7 +768,7 @@ class MainWindow(QMainWindow):
                     self.tr(
                         "Stored analysis of {date}. Voxel spacing {spacing} mm, warnings: {count}."
                     ).format(
-                        date=created_at.astimezone().strftime(DATE_TIME_FORMAT),
+                        date=format_analysis_time(created_at, DATE_TIME_FORMAT),
                         spacing=spacing,
                         count=count,
                     )

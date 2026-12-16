@@ -278,6 +278,59 @@ def test_reopened_project_lists_and_shows_the_stored_analysis(
         assert window.slice_actor is not None
 
 
+def test_stored_analysis_time_out_of_local_range_is_shown_in_utc_in_the_status_bar(
+    make_window: Callable[[], "MainWindow"],
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stored time at the start of the ``datetime`` range cannot be shown west of UTC.
+
+    ``astimezone()`` raises ``OverflowError`` for it; the status bar shows it in UTC, as the
+    project panel does, instead of failing.
+    """
+    from datetime import datetime
+
+    from mrfoundry.app.project_panel import DATE_TIME_FORMAT, UTC_SUFFIX
+    from mrfoundry.project import load_project, save_project
+
+    tzset = getattr(time, "tzset", None)
+    if tzset is None:
+        pytest.skip("time.tzset is not available on this platform (Windows)")
+    first = make_window()
+    project = _new_project(first, step_file, tmp_path)
+    _analyze(first, wait_until)
+    first.close()
+
+    earliest = datetime.fromisoformat("0001-01-01T00:00:00Z")
+    loaded = load_project(project)
+    record = loaded.project.analyses[0].model_copy(update={"created_at": earliest})
+    save_project(
+        loaded.project.model_copy(update={"analyses": [record]}),
+        project,
+        loaded.files,
+        provenance=loaded.provenance,
+    )
+
+    monkeypatch.setenv("TZ", "EST+5")
+    tzset()
+    try:
+        with pytest.raises(OverflowError):
+            earliest.astimezone()
+        window = make_window()
+        assert window.open_project(project)
+        _finish_job(window)
+        window.project_panel.select(0)
+        status = window.statusBar().currentMessage()
+    finally:
+        monkeypatch.delenv("TZ")
+        tzset()
+    # Compared with strftime itself: "%Y" pads year 1 to "0001" on some platforms only.
+    date = earliest.strftime(DATE_TIME_FORMAT) + UTC_SUFFIX
+    assert status.startswith(f"Stored analysis of {date}. ")
+
+
 def test_gui_and_command_show_the_same_numbers(
     window: "MainWindow", step_file: Path, tmp_path: Path, wait_until: WaitUntil
 ) -> None:
