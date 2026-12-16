@@ -8,8 +8,10 @@ import itertools
 import json
 import math
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -276,3 +278,47 @@ def test_main_writes_the_results_as_json(
     assert [r["label"] for r in data["rows"]] == ["reference", "default", "ratio"]
     assert data["rows"][2]["requested_ratio"] == 1.0
     assert len(data["summary"]) == 1
+
+
+def _missing_folder(tmp_path: Path) -> tuple[Path, str]:
+    return tmp_path / "nodir" / "x.json", f"folder '{tmp_path / 'nodir'}' does not exist"
+
+
+def _folder_is_a_file(tmp_path: Path) -> tuple[Path, str]:
+    blocker = tmp_path / "file.txt"
+    blocker.write_text("not a folder", encoding="utf-8")
+    return blocker / "x.json", f"'{blocker}' is not a directory"
+
+
+def _out_is_a_directory(tmp_path: Path) -> tuple[Path, str]:
+    return tmp_path, f"'{tmp_path}' is a directory, not a file"
+
+
+@pytest.mark.parametrize(
+    "bad_out",
+    [_missing_folder, _folder_is_a_file, _out_is_a_directory],
+    ids=["missing-folder", "folder-is-a-file", "out-is-a-directory"],
+)
+def test_main_rejects_a_bad_out_before_any_case(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    bad_out: Callable[[Path], tuple[Path, str]],
+) -> None:
+    """A bad ``--out`` is an argparse error (exit 2) before any case runs (#1194)."""
+    tool = _load_tool()
+    runs: list[tuple[Any, ...]] = []
+
+    def run(*args: Any) -> tuple[list[Any], list[str]]:
+        runs.append(args)
+        return [], []
+
+    monkeypatch.setattr(tool, "run", run)
+    out, message = bad_out(tmp_path)
+    with pytest.raises(SystemExit) as raised:
+        tool.main(["--cases", "cube", "--ratios", "1", "--out", str(out)])
+    assert raised.value.code == 2
+    err = capsys.readouterr().err
+    assert f"argument --out: {message}" in err
+    assert runs == []
+    assert not out.is_file()

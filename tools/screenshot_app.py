@@ -20,7 +20,8 @@ of the analysis.
 A ``--model`` file, or a ``--project`` file to open, that does not exist is refused before
 the app starts. The tool never waits for a click: a dialog the app shows (for example
 "Cannot open model") is printed to stderr and closed, and a model or project that cannot be
-opened ends the run with ``error: cannot open ...`` and exit code 1.
+opened ends the run with ``error: cannot open ...`` and exit code 1. An analysis that
+fails, or that the app does not start, ends the run with ``error: ...`` and exit code 1.
 
 On Linux without a display the script restarts itself under ``xvfb-run`` (install the
 ``xvfb`` package). The language is applied for this run only; the user's stored
@@ -33,10 +34,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from mrfoundry.app.languages import SOURCE_LANGUAGE, SUPPORTED_LANGUAGES
 from mrfoundry.core.units import LENGTH_UNITS
+
+if TYPE_CHECKING:
+    from mrfoundry.app.main_window import MainWindow
 
 _IN_XVFB_ENV = "MRF_SCREENSHOT_IN_XVFB"
 _XVFB_SCREEN = "1280x1024x24"
@@ -109,6 +115,19 @@ def _rerun_under_xvfb(argv: list[str]) -> int:
     return subprocess.run(command, env=env, check=False).returncode
 
 
+def _start_analysis(window: "MainWindow", stop: Callable[[int], None]) -> None:
+    """Start the analysis of the shown model, or end the run when it does not start.
+
+    ``MainWindow.start_analysis`` returns ``False`` without emitting ``analysis_finished``
+    when it starts nothing (for example while a background job is still running), so
+    waiting for that signal would never end: print an error and call ``stop(1)`` instead.
+    A defensive guard: the tool's own flow does not reach that case today.
+    """
+    if not window.start_analysis():
+        print("error: the analysis did not start", file=sys.stderr)
+        stop(1)
+
+
 def _take_screenshot(args: argparse.Namespace) -> int:
     from PySide6.QtCore import QSettings, QTimer
     from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
@@ -159,6 +178,11 @@ def _take_screenshot(args: argparse.Namespace) -> int:
             window.close()
             return 1
 
+        def stop(code: int) -> None:
+            result.append(code)
+            window.close()
+            app.quit()
+
         def grab() -> None:
             if window.plotter is not None:
                 window.plotter.render()
@@ -170,9 +194,7 @@ def _take_screenshot(args: argparse.Namespace) -> int:
             args.output.parent.mkdir(parents=True, exist_ok=True)
             saved = pixmap.save(str(args.output), "PNG")
             print(f"{'saved' if saved else 'FAILED to save'} {args.output}")
-            result.append(0 if saved else 1)
-            window.close()
-            app.quit()
+            stop(0 if saved else 1)
 
         def opened_and_shown() -> None:
             if args.analyze:
@@ -180,14 +202,12 @@ def _take_screenshot(args: argparse.Namespace) -> int:
                 def analysis_finished(succeeded: bool) -> None:
                     if not succeeded:
                         print("error: the analysis failed", file=sys.stderr)
-                        result.append(1)
-                        window.close()
-                        app.quit()
+                        stop(1)
                         return
                     QTimer.singleShot(args.wait_ms, grab)
 
                 window.analysis_finished.connect(analysis_finished)
-                QTimer.singleShot(0, window.start_analysis)
+                QTimer.singleShot(0, lambda: _start_analysis(window, stop))
             else:
                 QTimer.singleShot(args.wait_ms, grab)
 
@@ -196,11 +216,12 @@ def _take_screenshot(args: argparse.Namespace) -> int:
             def open_finished(kind: str, succeeded: bool) -> None:
                 if kind == JOB_ANALYSIS:
                     return  # the analysis started below reports through analysis_finished
+                # Only the open job counts: a later job (such as a save before the
+                # analysis) must not start a second analysis.
+                window.job_finished.disconnect(open_finished)
                 if not succeeded:
                     print(f"error: cannot open {args.project or args.model}", file=sys.stderr)
-                    result.append(1)
-                    window.close()
-                    app.quit()
+                    stop(1)
                     return
                 opened_and_shown()
 
