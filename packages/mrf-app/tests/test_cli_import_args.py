@@ -79,7 +79,7 @@ def test_project_name_refuses_a_format_character(name: str, code_point: str) -> 
 
 
 def test_project_name_keeps_visible_unicode() -> None:
-    assert project_name("Odlew żeliwny 1") == "Odlew żeliwny 1"
+    assert project_name("Café flange Ø120") == "Café flange Ø120"
 
 
 @pytest.mark.parametrize("text", ["5e-324", "1e-320", "2.2e-308"])

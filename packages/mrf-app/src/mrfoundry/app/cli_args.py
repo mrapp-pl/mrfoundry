@@ -93,6 +93,6 @@ def project_name(text: str) -> str:
     for char in text:
         if unicodedata.category(char) == "Cf":
             raise argparse.ArgumentTypeError(
-                f"must not contain the invisible format character U+{ord(char):04X}"
+                f"must not contain the format character U+{ord(char):04X}"
             )
     return text
