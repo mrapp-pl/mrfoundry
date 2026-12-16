@@ -1,0 +1,629 @@
+"""The child-process runner of long computations (``solver_process``), with dummy jobs.
+
+The jobs live in ``solver_process_jobs.py``: the ``spawn`` child imports them by name.
+"""
+
+import gc
+import importlib
+import logging
+import multiprocessing
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from mrfoundry.app import solver_process
+from mrfoundry.app.solver_process import (
+    PROCESS_NAME,
+    JobCancelledError,
+    JobCrashedError,
+    JobFailedError,
+    JobOutOfMemoryError,
+    RemoteTraceback,
+    SolverProcess,
+    run_in_child_process,
+)
+
+CANCEL_LIMIT_S = 10.0
+"""The bound on how long a cancel may take to end the child (generous for a slow CI)."""
+
+
+def _sigkill() -> signal.Signals:
+    """``signal.SIGKILL``, which exists only on POSIX (its tests are skipped elsewhere)."""
+    return signal.Signals["SIGKILL"]
+
+
+# The child inherits ``sys.path`` and imports the jobs from this directory.
+_TESTS_DIRECTORY = str(Path(__file__).resolve().parent)
+if _TESTS_DIRECTORY not in sys.path:
+    sys.path.append(_TESTS_DIRECTORY)
+jobs = importlib.import_module("solver_process_jobs")
+
+
+def _solver_children() -> list[multiprocessing.process.BaseProcess]:
+    """The running children this module's runner started (not, say, STEP readers)."""
+    return [child for child in multiprocessing.active_children() if child.name == PROCESS_NAME]
+
+
+@pytest.fixture(autouse=True)
+def _no_child_left() -> Iterator[None]:
+    """Every test must leave no child process behind."""
+    yield
+    try:
+        assert _solver_children() == []
+        assert list(solver_process._live_processes) == []
+    finally:
+        # A failed test must not fail every later one with its leftover children.
+        solver_process._end_live_processes()
+
+
+def test_progress_is_delivered_in_order_and_the_result_returned() -> None:
+    received: list[Any] = []
+
+    result = run_in_child_process(jobs.count_to, (50,), on_progress=received.append)
+
+    assert received == list(range(50))
+    assert result == "counted to 50"
+
+
+def test_progress_may_be_ignored() -> None:
+    assert run_in_child_process(jobs.count_to, (3,)) == "counted to 3"
+
+
+def test_a_crash_is_reported_with_the_exit_code() -> None:
+    received: list[Any] = []
+
+    with pytest.raises(JobCrashedError, match=r"exit code 3\b") as caught:
+        run_in_child_process(jobs.exit_with, (3,), on_progress=received.append)
+
+    assert caught.value.exit_code == 3
+    assert received == ["about to exit"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_a_segmentation_fault_is_reported_as_a_crash() -> None:
+    with pytest.raises(JobCrashedError, match="SIGSEGV") as caught:
+        run_in_child_process(jobs.kill_self, (signal.SIGSEGV,))
+
+    assert caught.value.exit_code == -signal.SIGSEGV
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_a_kill_from_outside_is_a_crash_that_mentions_the_out_of_memory_killer() -> None:
+    with pytest.raises(JobCrashedError, match="out-of-memory killer") as caught:
+        run_in_child_process(jobs.kill_self, (_sigkill(),))
+
+    assert caught.value.exit_code == -_sigkill()
+
+
+def test_cancel_ends_the_child_within_a_bounded_time() -> None:
+    with SolverProcess(jobs.report_then_sleep) as process:
+        started = threading.Event()
+        outcome: list[BaseException] = []
+
+        def wait_for_job() -> None:
+            try:
+                process.wait(lambda message: started.set())
+            except BaseException as error:
+                outcome.append(error)
+
+        waiter = threading.Thread(target=wait_for_job)
+        waiter.start()
+        assert started.wait(CANCEL_LIMIT_S * 6)
+        begin = time.monotonic()
+        process.cancel()
+        waiter.join(CANCEL_LIMIT_S)
+        elapsed_s = time.monotonic() - begin
+
+        assert not waiter.is_alive()
+        assert elapsed_s < CANCEL_LIMIT_S
+        assert not process.is_alive()
+        assert len(outcome) == 1
+        assert isinstance(outcome[0], JobCancelledError)
+
+
+def test_cancel_from_the_progress_callback() -> None:
+    with SolverProcess(jobs.report_then_sleep) as process, pytest.raises(JobCancelledError):
+        process.wait(lambda message: process.cancel())
+
+
+def test_no_progress_is_delivered_after_a_cancel() -> None:
+    received: list[Any] = []
+
+    def cancel_on_first(message: Any) -> None:
+        received.append(message)
+        process.cancel()
+
+    # Many messages, so some are still in the pipe when the cancel ends the child.
+    with SolverProcess(jobs.count_to, (20000,)) as process, pytest.raises(JobCancelledError):
+        process.wait(cancel_on_first)
+
+    assert received == [0]
+
+
+def test_no_progress_is_delivered_after_a_close_from_the_callback() -> None:
+    received: list[Any] = []
+    process = SolverProcess(jobs.count_to, (20000,))
+
+    def close_on_first(message: Any) -> None:
+        received.append(message)
+        process.close()
+
+    with pytest.raises(JobCancelledError):
+        process.wait(close_on_first)
+
+    assert received == [0]
+
+
+@pytest.mark.parametrize("stop", ["cancel", "close"])
+def test_no_progress_is_delivered_after_a_cancel_once_the_child_has_ended(stop: str) -> None:
+    received: list[Any] = []
+    process = SolverProcess(jobs.count_to, (200,))
+
+    def stop_on_first(message: Any) -> None:
+        received.append(message)
+        deadline = time.monotonic() + CANCEL_LIMIT_S
+        while process.is_alive() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        getattr(process, stop)()
+
+    # The child has sent everything and ended: the answer stays, the progress is dropped.
+    assert process.wait(stop_on_first) == "counted to 200"
+    process.close()
+
+    assert received == [0]
+
+
+def test_a_close_survives_a_child_reaped_by_another_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    process = SolverProcess(jobs.count_to, (1,))
+    assert process.wait() == "counted to 1"
+
+    def reaped_elsewhere() -> None:
+        raise ValueError("Cannot close a process while it is still running")
+
+    # What ``Process.close()`` does when another thread collected the child's exit status.
+    monkeypatch.setattr(process._process, "close", reaped_elsewhere)
+    process.close()
+
+    assert list(solver_process._live_processes) == []
+    monkeypatch.undo()
+
+
+def test_a_runner_that_cannot_be_closed_does_not_stop_the_exit_handler(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    broken = SolverProcess(jobs.sleep_quietly)
+    other = SolverProcess(jobs.sleep_quietly)
+
+    def fail() -> None:
+        raise OSError("cannot end it")
+
+    monkeypatch.setattr(broken, "cancel", fail)
+    solver_process._end_live_processes()
+
+    assert not other.is_alive()
+    monkeypatch.undo()
+    broken.close()
+
+
+def test_cancel_after_the_job_ended_keeps_the_result() -> None:
+    with SolverProcess(jobs.count_to, (2,)) as process:
+        assert process.wait() == "counted to 2"
+        process.cancel()
+        assert not process.is_alive()
+
+
+def test_a_second_wait_after_the_answer_is_refused() -> None:
+    with SolverProcess(jobs.count_to, (2,)) as process:
+        assert process.wait() == "counted to 2"
+        with pytest.raises(RuntimeError, match="outcome was reported already"):
+            process.wait()
+
+
+def test_a_second_wait_after_a_crash_is_refused() -> None:
+    with SolverProcess(jobs.exit_with, (3,)) as process:
+        with pytest.raises(JobCrashedError):
+            process.wait()
+        with pytest.raises(RuntimeError, match="outcome was reported already"):
+            process.wait()
+
+
+def test_a_wait_may_resume_after_the_progress_callback_raised() -> None:
+    def fail(message: Any) -> None:
+        raise LookupError(message)
+
+    with SolverProcess(jobs.count_to, (2,)) as process:
+        with pytest.raises(LookupError):
+            process.wait(fail)
+        assert process.wait() == "counted to 2"
+
+
+def test_a_runner_waited_on_but_not_closed_is_not_kept() -> None:
+    process = SolverProcess(jobs.count_to, (1,))
+
+    assert process.wait() == "counted to 1"
+
+    assert list(solver_process._live_processes) == []
+    process.close()
+
+
+def test_a_runner_whose_child_crashed_is_not_kept() -> None:
+    process = SolverProcess(jobs.exit_with, (3,))
+
+    with pytest.raises(JobCrashedError):
+        process.wait()
+
+    assert list(solver_process._live_processes) == []
+    process.close()
+
+
+def _start_and_drop() -> int | None:
+    process = SolverProcess(jobs.sleep_quietly)
+    return process.pid
+
+
+def test_a_dropped_runner_still_ends_its_child_at_exit() -> None:
+    pid = _start_and_drop()
+    gc.collect()
+
+    (process,) = solver_process._live_processes
+    assert process.pid == pid
+    assert process.is_alive()
+    solver_process._end_live_processes()
+    assert not process.is_alive()
+    assert list(solver_process._live_processes) == []
+
+
+DROP_AN_UNCLOSED_RUNNER = """
+import gc
+import sys
+
+sys.path.append(sys.argv[1])
+import solver_process_jobs
+from mrfoundry.app.solver_process import SolverProcess
+
+
+def start_and_drop():
+    SolverProcess(solver_process_jobs.sleep_quietly)
+
+
+if __name__ == "__main__":
+    start_and_drop()
+    gc.collect()
+"""
+
+
+def test_the_interpreter_exits_with_a_dropped_unclosed_runner(tmp_path: Path) -> None:
+    script = tmp_path / "drop_an_unclosed_runner.py"
+    script.write_text(DROP_AN_UNCLOSED_RUNNER, encoding="utf-8")
+
+    # Before the fix this hung until the timeout: the child of a dropped runner was joined
+    # forever at exit.
+    completed = subprocess.run(
+        [sys.executable, str(script), _TESTS_DIRECTORY],
+        timeout=60.0,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+
+
+def test_close_ends_a_running_child() -> None:
+    process = SolverProcess(jobs.sleep_quietly)
+    assert process.is_alive()
+
+    process.close()
+
+    assert not process.is_alive()
+
+
+def test_close_may_be_called_again() -> None:
+    process = SolverProcess(jobs.count_to, (1,))
+    pid = process.pid
+    assert process.wait() == "counted to 1"
+
+    process.close()
+    process.close()
+    process.cancel()
+
+    assert not process.is_alive()
+    assert process.pid == pid
+
+
+def _open_file_descriptors() -> int:
+    return len(os.listdir("/proc/self/fd"))
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc")
+@pytest.mark.parametrize("wait_first", [True, False])
+def test_closed_runners_release_their_file_descriptors(wait_first: bool) -> None:
+    closed: list[SolverProcess[str]] = []
+    # One runner first, so lazily opened descriptors (say, the resource tracker's) count in
+    # the baseline.
+    with SolverProcess(jobs.count_to, (1,)) as first:
+        first.wait()
+    before = _open_file_descriptors()
+
+    for _ in range(10):
+        process = SolverProcess(jobs.count_to, (1,))
+        if wait_first:
+            process.wait()
+        process.close()
+        closed.append(process)  # kept, so garbage collection cannot release anything
+
+    assert _open_file_descriptors() == before
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc")
+def test_a_close_while_waiting_releases_the_file_descriptors_when_the_wait_returns() -> None:
+    with SolverProcess(jobs.count_to, (1,)) as first:
+        first.wait()
+    before = _open_file_descriptors()
+    process = SolverProcess(jobs.report_then_sleep)
+
+    with pytest.raises(JobCancelledError):
+        process.wait(lambda message: process.close())
+
+    assert _open_file_descriptors() == before
+
+
+def test_close_from_another_thread_while_waiting_reports_a_cancel() -> None:
+    process = SolverProcess(jobs.report_then_sleep)
+    started = threading.Event()
+    outcome: list[BaseException] = []
+
+    def wait_for_job() -> None:
+        try:
+            process.wait(lambda message: started.set())
+        except BaseException as error:
+            outcome.append(error)
+
+    waiter = threading.Thread(target=wait_for_job)
+    waiter.start()
+    assert started.wait(CANCEL_LIMIT_S * 6)
+    process.close()
+    waiter.join(CANCEL_LIMIT_S)
+
+    assert not waiter.is_alive()
+    assert len(outcome) == 1
+    assert isinstance(outcome[0], JobCancelledError)
+    with pytest.raises(RuntimeError, match="closed"):
+        process.wait()
+
+
+def test_close_from_the_progress_callback_reports_a_cancel() -> None:
+    process = SolverProcess(jobs.report_then_sleep)
+
+    with pytest.raises(JobCancelledError):
+        process.wait(lambda message: process.close())
+
+    assert not process.is_alive()
+
+
+def test_a_job_may_start_a_child_process_of_its_own() -> None:
+    assert run_in_child_process(jobs.run_a_nested_job) == "nested: counted to 2"
+
+
+def _has_ended(pid: int) -> bool:
+    """Whether process ``pid`` is gone or a zombie (an orphan nobody reaps)."""
+    try:
+        status = Path(f"/proc/{pid}/status").read_text(encoding="ascii")
+    except FileNotFoundError:
+        return True
+    return "\nState:\tZ" in status
+
+
+@pytest.mark.skipif(not Path("/proc/self/status").exists(), reason="needs /proc")
+def test_a_child_ends_when_its_parent_dies() -> None:
+    received: list[Any] = []
+
+    with pytest.raises(JobCrashedError):
+        run_in_child_process(jobs.orphan_a_child, on_progress=received.append)
+
+    (orphan_pid,) = received
+    deadline = time.monotonic() + CANCEL_LIMIT_S
+    while not _has_ended(orphan_pid) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    ended = _has_ended(orphan_pid)
+    if not ended:
+        os.kill(orphan_pid, _sigkill())
+    assert ended
+
+
+def test_an_exception_in_the_job_is_raised_with_its_message_and_traceback() -> None:
+    with pytest.raises(ValueError, match="the gate is too small") as caught:
+        run_in_child_process(jobs.raise_value_error, ("the gate is too small",))
+
+    cause = caught.value.__cause__
+    assert isinstance(cause, RemoteTraceback)
+    assert "raise_value_error" in str(cause)
+    assert "ValueError: the gate is too small" in str(cause)
+
+
+def test_an_unpicklable_exception_is_reported_by_type_and_message() -> None:
+    with pytest.raises(JobFailedError, match="UnpicklableError: bad mesh"):
+        run_in_child_process(jobs.raise_unpicklable_error)
+
+
+def test_an_unpicklable_result_is_reported() -> None:
+    with pytest.raises(JobFailedError, match="could not be sent"):
+        run_in_child_process(jobs.return_unpicklable)
+
+
+def test_system_exit_of_the_job_does_not_end_the_parent() -> None:
+    with pytest.raises(JobFailedError, match="SystemExit: 4"):
+        run_in_child_process(jobs.exit_the_process)
+
+
+def test_a_message_the_parent_cannot_read_is_reported_and_the_child_ended() -> None:
+    with (
+        SolverProcess(jobs.report_unreadable) as process,
+        pytest.raises(JobFailedError, match="this message cannot be loaded"),
+    ):
+        process.wait()
+
+    assert not process.is_alive()
+
+
+def test_a_memory_error_is_reported_as_out_of_memory() -> None:
+    with pytest.raises(JobOutOfMemoryError):
+        run_in_child_process(jobs.run_out_of_memory)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="os.nice is POSIX only")
+@pytest.mark.parametrize("below_normal_priority", [True, False])
+def test_the_priority_is_not_changed_outside_windows(below_normal_priority: bool) -> None:
+    niceness = run_in_child_process(jobs.own_niceness, below_normal_priority=below_normal_priority)
+
+    if sys.platform != "win32":  # narrows the platform for mypy; skipped on Windows
+        assert niceness == os.nice(0)
+
+
+@pytest.mark.parametrize("below_normal_priority", [True, False])
+def test_the_priority_option_is_honored(
+    monkeypatch: pytest.MonkeyPatch, below_normal_priority: bool
+) -> None:
+    lowered: list[bool] = []
+    monkeypatch.setattr(solver_process, "_lower_priority", lambda: lowered.append(True))
+    here, there = multiprocessing.Pipe(duplex=False)
+    # In a thread: the job runner ignores SIGINT only in a main thread.
+    runner = threading.Thread(
+        target=solver_process._run_job,
+        args=(there, jobs.count_to, (1,), below_normal_priority),
+    )
+    runner.start()
+    runner.join(CANCEL_LIMIT_S)
+    messages = [here.recv(), here.recv()]
+    here.close()
+
+    assert messages == [("progress", 0), ("result", "counted to 1")]
+    assert lowered == ([True] if below_normal_priority else [])
+
+
+def test_an_answer_for_a_parent_that_closed_its_end_is_dropped() -> None:
+    here, there = multiprocessing.Pipe(duplex=False)
+    here.close()
+    # ``Any``: on Windows ``Pipe`` gives a ``PipeConnection``, which mypy does not accept as
+    # the ``Connection`` that ``_run_job`` declares.
+    child_end: Any = there
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            solver_process._run_job(child_end, jobs.return_unpicklable, (), False)
+        except BaseException as error:
+            errors.append(error)
+
+    # In a thread: the job runner ignores SIGINT only in a main thread.
+    runner = threading.Thread(target=run)
+    runner.start()
+    runner.join(CANCEL_LIMIT_S)
+
+    assert errors == []
+
+
+def test_a_failed_priority_change_is_sent_to_the_parent_as_a_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail() -> bool:
+        raise OSError("SetPriorityClass failed (Windows error 5)")
+
+    monkeypatch.setattr(solver_process, "_lower_priority", fail)
+    here, there = multiprocessing.Pipe(duplex=False)
+    # In a thread: the job runner ignores SIGINT only in a main thread.
+    runner = threading.Thread(
+        target=solver_process._run_job, args=(there, jobs.count_to, (0,), True)
+    )
+    runner.start()
+    runner.join(CANCEL_LIMIT_S)
+    messages = [here.recv(), here.recv()]
+    here.close()
+
+    assert messages == [
+        (
+            "warning",
+            "could not lower the priority of the solver process: "
+            "SetPriorityClass failed (Windows error 5)",
+        ),
+        ("result", "counted to 0"),
+    ]
+
+
+def test_a_warning_of_the_child_is_logged_by_the_parent(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    received: list[Any] = []
+
+    with caplog.at_level(logging.WARNING, logger=solver_process.__name__):
+        result = run_in_child_process(jobs.warn_then_count_to, (2,), on_progress=received.append)
+
+    assert result == "counted to 2"
+    assert received == [0, 1]
+    assert "the test job's warning" in caplog.text
+
+
+def test_windows_out_of_memory_exit_code_is_reported_as_out_of_memory() -> None:
+    error = solver_process._error_for_exit(0xC0000017, cancelled=False, platform="win32")
+
+    assert isinstance(error, JobOutOfMemoryError)
+
+
+def test_windows_crash_codes_are_shown_in_hexadecimal() -> None:
+    error = solver_process._error_for_exit(0xC0000005, cancelled=False, platform="win32")
+
+    assert isinstance(error, JobCrashedError)
+    assert error.exit_code == 0xC0000005
+    assert "exit code 0xC0000005" in str(error)
+
+
+def test_a_cancel_wins_over_the_exit_code() -> None:
+    error = solver_process._error_for_exit(-9, cancelled=True, platform="linux")
+
+    assert isinstance(error, JobCancelledError)
+
+
+class FakeKernel32:
+    def __init__(self) -> None:
+        self.calls: list[tuple[object, int]] = []
+
+    def GetCurrentProcess(self) -> object:
+        return "this process"
+
+    def SetPriorityClass(self, process: object, priority_class: int) -> int:
+        self.calls.append((process, priority_class))
+        return self.succeeds
+
+    succeeds = 1
+
+
+def test_windows_gets_below_normal_priority() -> None:
+    kernel32 = FakeKernel32()
+
+    assert solver_process._lower_priority("win32", kernel32)
+    assert kernel32.calls == [("this process", 0x00004000)]
+
+
+def test_other_platforms_keep_their_priority() -> None:
+    kernel32 = FakeKernel32()
+
+    assert not solver_process._lower_priority("linux", kernel32)
+    assert kernel32.calls == []
+
+
+def test_a_failed_priority_change_raises_with_the_windows_error() -> None:
+    kernel32 = FakeKernel32()
+    kernel32.succeeds = 0
+
+    with pytest.raises(OSError, match="Windows error 5"):
+        solver_process._lower_priority("win32", kernel32, lambda: 5)
