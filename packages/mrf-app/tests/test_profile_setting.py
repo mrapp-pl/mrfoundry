@@ -247,7 +247,7 @@ def test_a_settings_file_that_cannot_be_written_logs_a_warning(
             change(settings)  # returns normally, so the window keeps working
         [record] = caplog.records
         assert record.levelname == "WARNING"
-        assert str(path) in record.getMessage()
+        assert path.as_posix() in record.getMessage()  # Qt names files with "/"
         assert PROFILE_DIR_SETTINGS_KEY in record.getMessage()
         assert not path.exists()
 
