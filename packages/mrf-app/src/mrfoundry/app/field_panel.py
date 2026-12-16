@@ -89,6 +89,10 @@ DEFAULT_SLICE_AXIS = 1
 """Axis of the first slice shown after an analysis: Y, a vertical section through the middle."""
 
 _PANEL_MIN_WIDTH_PX = 260
+
+_FIRST_LAYER_NUMBER = 1
+"""Number of the first voxel layer on the slice slider and in the line below it (counted from 1)."""
+
 # Quantity names that mrf-mesh uses in its warnings, with the matching translated message.
 _SPACING_QUANTITY = "spacing_m"
 _INSIDE_CELLS_QUANTITY = "inside_cells"
@@ -198,8 +202,10 @@ class FieldPanel(QDockWidget):
         form.addRow(self.axis_label, self.axis_combo)
         layout.addLayout(form)
 
+        # The slider counts layers from 1, as the line below it does, so that a screen reader
+        # announces the layer the panel shows; :attr:`index` stays 0-based.
         self.slider = QSlider(Qt.Orientation.Horizontal, body)
-        self.slider.setRange(0, 0)
+        self.slider.setRange(_FIRST_LAYER_NUMBER, _FIRST_LAYER_NUMBER)
         self.slider.setTracking(True)
         layout.addWidget(self.slider)
         self.position_label = QLabel(body)
@@ -230,8 +236,8 @@ class FieldPanel(QDockWidget):
 
     @property
     def index(self) -> int:
-        """The voxel layer shown along :attr:`axis`."""
-        return self.slider.value()
+        """The voxel layer shown along :attr:`axis`, counted from 0."""
+        return self.slider.value() - _FIRST_LAYER_NUMBER
 
     @property
     def result(self) -> ShownAnalysis | None:
@@ -252,8 +258,8 @@ class FieldPanel(QDockWidget):
     def _reset_slider(self) -> None:
         count = self._result.field.grid.shape[self.axis] if self._result is not None else 1
         self.slider.blockSignals(True)
-        self.slider.setRange(0, count - 1)
-        self.slider.setValue(count // 2)
+        self.slider.setRange(_FIRST_LAYER_NUMBER, count - 1 + _FIRST_LAYER_NUMBER)
+        self.slider.setValue(count // 2 + _FIRST_LAYER_NUMBER)
         self.slider.blockSignals(False)
 
     def _on_axis_changed(self, _index: int) -> None:
@@ -301,7 +307,7 @@ class FieldPanel(QDockWidget):
             return ""
         field = self._result.field
         return self.tr("Layer {index} of {count}, {axis} = {position} mm").format(
-            index=self.index + 1,
+            index=self.index + _FIRST_LAYER_NUMBER,
             count=field.grid.shape[self.axis],
             axis=AXIS_NAMES[self.axis],
             position=self.mm(slice_position_m(field, self.axis, self.index)),

@@ -19,6 +19,7 @@ import errno
 import hashlib
 import html
 import json
+import math
 import os
 from collections.abc import Iterable, Mapping
 from contextvars import ContextVar
@@ -29,6 +30,7 @@ from typing import Final
 
 from mrfoundry.core.units import (
     LENGTH_ZERO_BELOW_M,
+    PLAIN_DECIMAL_MAX,
     VECTOR_COMPONENT_ZERO_BELOW,
     display_zero,
     format_significant,
@@ -858,12 +860,14 @@ def _table(rows: list[tuple[str, str]]) -> str:
 def _scaled(value_si: float, shown: float, unit_si: str, unit: str) -> str:
     """A converted value with its exact stored SI value.
 
-    Normally in ``data-si`` and the tooltip; for print, inline in parentheses.
+    Normally in ``data-si`` and the tooltip; for print, inline in parentheses. When the
+    conversion overflows (a huge stored value becomes ``inf``) or is not a number, the stored SI
+    value is shown instead of the converted one, so a finite stored value never reads ``inf``.
     """
     si = f"{value_si!r} {unit_si}"
-    text = f"{format_significant(shown)} {unit}"
+    text = f"{format_significant(shown)} {unit}" if math.isfinite(shown) else si
     if _FOR_PRINT.get():
-        return f"{_e(text)} ({_e(si)})"
+        return _e(text) if text == si else f"{_e(text)} ({_e(si)})"
     return f'<span data-si="{_e(si)}" title="{_e(si)}">{_e(text)}</span>'
 
 
@@ -999,13 +1003,25 @@ def _modulus_rows(modulus: ModulusRecord | None) -> list[tuple[str, str]]:
 
 
 def _timings(record: AnalysisRecord) -> str:
-    """Seconds per stage (HTML), rounded to milliseconds; the exact value is in ``data-si``."""
+    """Seconds per stage (HTML), rounded to milliseconds; the exact value is in ``data-si``.
+
+    From ``PLAIN_DECIMAL_MAX`` seconds up, three decimals would print a string of hundreds of
+    digits (``1e300`` as a decimal), so there the duration is shown by
+    :func:`format_significant` in exponent notation (``1e+300 s``).
+    """
     if not record.timings_s:
         return "none recorded"
     return ", ".join(
-        f"{_e(stage)} {_exact(seconds, 's', shown=f'{seconds:.3f} s')}"
+        f"{_e(stage)} {_exact(seconds, 's', shown=f'{_seconds(seconds)} s')}"
         for stage, seconds in record.timings_s.items()
     )
+
+
+def _seconds(seconds: float) -> str:
+    """A stored duration for display: three decimals, or significant digits when huge."""
+    if abs(seconds) < PLAIN_DECIMAL_MAX:
+        return f"{seconds:.3f}"
+    return format_significant(seconds)
 
 
 def _grid_shape(record: AnalysisRecord) -> str:
