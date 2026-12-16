@@ -61,6 +61,9 @@ two limits (large ratios on small radii), a larger linear deflection changes not
 The ratios and the case dimensions are measurement settings, not physical constants, and the
 tool changes no default: it reports numbers only. Results are in SI units; the Markdown tables
 show millimeters.
+
+An ``--out`` whose folder is missing or not a folder, or that is a directory, ends with exit
+code 2 before any case runs.
 """
 
 from __future__ import annotations
