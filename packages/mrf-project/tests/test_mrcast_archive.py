@@ -347,10 +347,13 @@ def test_save_through_a_symbolic_link_keeps_the_mode_of_its_target(
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX owners only")
-@pytest.mark.skipif(os.name != "nt" and os.geteuid() != 0, reason="needs root to set owners")
 def test_save_as_root_keeps_the_owner_and_group_of_the_file(
     tmp_path: Path, project: Project, files: dict[str, bytes]
 ) -> None:
+    if sys.platform == "win32":  # skipped there anyway; tells mypy that os.chown exists
+        return
+    if os.geteuid() != 0:
+        pytest.skip("needs root to set owners")
     path = tmp_path / "bracket.mrcast"
     save_project(project, path, files)
     os.chown(path, 65534, 65533)
@@ -367,6 +370,8 @@ def test_save_as_root_keeps_the_owner_and_group_of_the_file(
 def test_save_keeps_a_group_the_process_is_a_member_of(
     tmp_path: Path, project: Project, files: dict[str, bytes]
 ) -> None:
+    if sys.platform == "win32":  # skipped there anyway; tells mypy that os.chown exists
+        return
     path = tmp_path / "bracket.mrcast"
     save_project(project, path, files)
     other_groups = [gid for gid in os.getgroups() if gid != path.stat().st_gid]
