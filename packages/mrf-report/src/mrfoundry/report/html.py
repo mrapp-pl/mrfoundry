@@ -221,7 +221,7 @@ def _summary_section(loaded: LoadedProject) -> str:
     total = sum(len(a.warnings) for a in project.analyses)
     rows = [
         ("Project name", _e(project.name)),
-        ("Schema version", _e(project.schema_version)),
+        ("Schema version", _e(loaded.stored_schema_version)),
         ("Internal units", _e(project.units)),
         ("Created", _e(project.created_at.isoformat())),
         ("Modified", _e(project.modified_at.isoformat())),
@@ -673,7 +673,7 @@ def _versions_section(loaded: LoadedProject) -> str:
     commit = versions.pop(BUILD_COMMIT_KEY, None)
     app = versions.pop(APP_VERSION_KEY, None)
     rows = [
-        ("Project schema version", _e(loaded.project.schema_version)),
+        ("Project schema version", _e(loaded.stored_schema_version)),
         ("Report generator (mrf-report)", _e(_own_version())),
         ("Build commit", f"<code>{_e(commit)}</code>" if commit else "not recorded"),
         ("App version (mrf-app)", _e(app) if app else "not recorded"),

@@ -28,13 +28,14 @@ was run but not saved yet is not in it.
 
 ### Title and note
 
-The title (browser tab and heading) is the project name. A note under it repeats that all numbers
-are read from the stored records and are not recomputed, that lengths are in millimeters, areas
-in cm2 and volumes in cm3, and where the exact SI value is. It also names the three places that
-show stored values in SI, unconverted: the parameters of the workflow steps, the warnings (their
-messages and values) and the grid provenance. So a value can appear twice in different units, for example
-a given thinnest wall as `20 mm` in the analysis table and as `given_thinnest_wall_m=0.02 m` in
-the `analysis` workflow step.
+The browser tab shows `<project name> - mrFOUNDRY report`, and the heading shows the project
+name. A note under it repeats that all numbers are read from the stored records and are not
+recomputed, that lengths are in millimeters, areas in cm2 and volumes in cm3, and where the exact
+SI value is. It also names the three places that show stored values in SI, unconverted: the
+parameters of the workflow steps, the warnings (their messages and values) and the grid
+provenance. So a value can appear twice in different units, for example a given thinnest wall as
+`20 mm` in the analysis table and as `given_thinnest_wall_m=0.02 m` in the `analysis` workflow
+step.
 
 ### Project
 

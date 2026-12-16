@@ -520,3 +520,28 @@ def test_browser_print_keeps_rows_warnings_and_headings_together(tmp_path: Path)
     # The print variant (the source of the PDF through Qt) has no print media rule.
     printed = render_html(load_project(path), project_sha256="0" * 64, for_print=True)
     assert "@media print" not in printed
+
+
+STORED_FIXTURES = Path(__file__).parents[2] / "mrf-project" / "tests" / "data"
+
+
+def _schema_version_cells(report: str) -> list[str]:
+    """The "Schema version" (summary) and "Project schema version" (versions) cells."""
+    return re.findall(r"<th>(?:Project s|S)chema version</th><td>([^<]*)</td>", report)
+
+
+@pytest.mark.parametrize(
+    ("fixture", "stored"), [("v1_cube_import.mrcast", "1"), ("v2_with_analysis.mrcast", "2")]
+)
+def test_schema_version_is_the_one_stored_in_the_file(fixture: str, stored: str) -> None:
+    # An older file is migrated to the current schema on loading; the report must still
+    # name the version the file itself declares (docs/report.md), not the migrated one.
+    report = render_project_file(STORED_FIXTURES / fixture)
+    assert _schema_version_cells(report) == [stored, stored]
+
+
+def test_schema_version_of_a_current_file_is_the_current_one(tmp_path: Path) -> None:
+    path, _ = _save(tmp_path, [])
+    report = render_project_file(path)
+    current = str(Project(name="x", created_at=NOW, modified_at=NOW).schema_version)
+    assert _schema_version_cells(report) == [current, current]
