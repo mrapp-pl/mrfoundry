@@ -64,12 +64,13 @@ def test_maximum_has_no_fixed_cap() -> None:
     assert result.budget_bytes == huge_total_bytes - RESERVE_BYTES
 
 
-def test_reserve_equal_to_total_gives_zero_without_warning() -> None:
+def test_reserve_equal_to_total_gives_zero_and_a_warning() -> None:
     result = memory_budget(_hardware(TOTAL_BYTES), reserve_bytes=TOTAL_BYTES)
 
     assert isinstance(result, MemoryBudget)
     assert result.budget_bytes == 0
-    assert result.warnings == ()
+    assert len(result.warnings) == 1
+    assert "not smaller than the total memory" in result.warnings[0]
 
 
 def test_reserve_larger_than_total_gives_zero_and_a_warning() -> None:
@@ -79,7 +80,7 @@ def test_reserve_larger_than_total_gives_zero_and_a_warning() -> None:
     assert result.budget_bytes == 0
     assert result.maximum_bytes == 0
     assert len(result.warnings) == 1
-    assert "larger than the total memory" in result.warnings[0]
+    assert "not smaller than the total memory" in result.warnings[0]
 
 
 def test_reserve_larger_than_total_also_lowers_a_custom_budget_to_zero() -> None:

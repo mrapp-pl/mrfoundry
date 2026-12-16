@@ -82,7 +82,12 @@ class TotalMemoryUnknown:
     """No budget: the hardware result does not report the total physical memory."""
 
     notes: tuple[str, ...]
-    """The hardware result's notes (:attr:`HardwareInfo.notes`): why the memory is unknown."""
+    """The hardware result's notes (:attr:`HardwareInfo.notes`).
+
+    They may explain why the memory is unknown, but they also hold processor and OpenCL
+    failures, and they can be empty when the operating system simply does not report the
+    total memory.
+    """
 
 
 @dataclass(frozen=True)
@@ -120,7 +125,7 @@ def memory_budget(
 
     Returns:
         The budget, or :class:`TotalMemoryUnknown` when ``hardware`` does not report the total
-        physical memory. When the reserve is larger than the total memory the budget is 0 and
+        physical memory. When the reserve is not smaller than the total memory the budget is 0 and
         a custom value above the maximum is lowered to it; both add a line to
         :attr:`MemoryBudget.warnings`.
 
@@ -141,9 +146,9 @@ def memory_budget(
 
     warnings: list[str] = []
     maximum_bytes = total_bytes - reserve_bytes
-    if maximum_bytes < 0:
+    if maximum_bytes <= 0:
         warnings.append(
-            f"the reserve of {reserve_bytes} bytes is larger than the total memory of "
+            f"the reserve of {reserve_bytes} bytes is not smaller than the total memory of "
             f"{total_bytes} bytes; the budget is 0 bytes"
         )
         maximum_bytes = 0
