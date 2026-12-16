@@ -108,3 +108,39 @@ def test_main_writes_reports_and_exit_codes(
     assert tool.main([a, b, str(out), "--fail-on-diff"]) == 1
     assert tool.main([a, a, str(out), "--fail-on-diff"]) == 0
     assert tool.main([a, str(tmp_path / "nope"), str(out)]) == 2
+
+
+def test_main_refuses_an_empty_bundle(
+    tool: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    a, b = tmp_path / "a", tmp_path / "b"
+    _put(a, "f.dll", b"x")
+    (b / "_internal" / "empty").mkdir(parents=True)  # folders, but no file
+    out = tmp_path / "out"
+    for args in ([a, b], [b, a], [b, b]):
+        assert tool.main([str(args[0]), str(args[1]), str(out), "--fail-on-diff"]) == 2
+        assert f"error: {b} holds no file" in capsys.readouterr().err
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("output", ["file", "file/sub"])
+def test_main_refuses_an_output_path_at_or_under_a_file(
+    tool: ModuleType,
+    bundles: tuple[Path, Path],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    output: str,
+) -> None:
+    (tmp_path / "file").write_text("not a folder", encoding="utf-8")
+
+    def no_compare(*_args: object) -> None:
+        raise AssertionError("compare must not run")
+
+    monkeypatch.setattr(tool, "compare", no_compare)
+    a, b = (str(p) for p in bundles)
+    assert tool.main([a, b, str(tmp_path / output)]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith(f"error: cannot create {tmp_path / output}: ")
+    assert "Traceback" not in err
+    assert (tmp_path / "file").read_text(encoding="utf-8") == "not a folder"
