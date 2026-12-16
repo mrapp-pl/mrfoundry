@@ -281,6 +281,36 @@ def test_placeholders_are_escaped_outside_code_only() -> None:
     )
 
 
+def _rendered(markdown: str) -> str:
+    from PySide6.QtGui import QTextDocument
+
+    from mrfoundry.app.help_viewer import escape_angle_brackets
+
+    document = QTextDocument()
+    document.setMarkdown(escape_angle_brackets(markdown))
+    return document.toPlainText()
+
+
+def test_an_escaped_placeholder_is_not_escaped_again(qapp: "QApplication") -> None:
+    from mrfoundry.app.help_viewer import escape_angle_brackets
+
+    assert escape_angle_brackets("\\<x>\n") == "\\<x>\n"
+    assert _rendered("\\<x>\n") == "<x>"
+    # An escaped backslash does not escape the ``<`` after it: that one still needs a backslash.
+    assert escape_angle_brackets("\\\\<x> tail\n") == "\\\\\\<x> tail\n"
+    assert _rendered("\\\\<x> tail\n") == "\\<x> tail"
+
+
+def test_a_fence_closes_only_at_a_bare_fence_line(qapp: "QApplication") -> None:
+    from mrfoundry.app.help_viewer import escape_angle_brackets
+
+    markdown = "```\n<x>\n```python\n<y>\n```\n<z>\n"
+    assert escape_angle_brackets(markdown) == "```\n<x>\n```python\n<y>\n```\n\\<z>\n"
+    assert _rendered(markdown).split("\n") == ["<x>", "```python", "<y>", "<z>"]
+    # Trailing whitespace after the fence characters still closes the fence.
+    assert escape_angle_brackets("~~~~\n<a>\n~~~~ \t\n<b>\n") == "~~~~\n<a>\n~~~~ \t\n\\<b>\n"
+
+
 @pytest.mark.parametrize("page", sorted(path.name for path in _REPO_GUIDE.glob("*.md")))
 def test_every_page_renders_all_its_headings(viewer: "HelpViewer", page: str) -> None:
     """A ``<placeholder>`` in the text must not swallow the rest of the page (Qt reads HTML)."""

@@ -320,12 +320,18 @@ def _numeric_array(values: ArrayLike, *, name: str) -> NDArray[np.float64]:
 
     A bool, a string or any other object (e.g. ``Fraction``, ``None``) is rejected before
     the conversion to float64, which would turn ``True`` into 1 and ``"0.15"`` into 0.15.
-    A list that mixes bools with numbers converts to a numeric array, so its items are
-    checked one by one. An int beyond the int64 range makes NumPy hold the components as
-    objects; they are then converted one by one, and an int too large for a float is
-    rejected as not finite, as for the scalar inputs.
+    A byte buffer (``bytes``, ``bytearray``, ``memoryview``), given as a whole or as an
+    item, is rejected too: NumPy would read its bytes as unsigned ints. A list that mixes
+    bools with numbers converts to a numeric array, so its items are checked one by one.
+    An int beyond the int64 range makes NumPy hold the components as objects; they are
+    then converted one by one, and an int too large for a float is rejected as not
+    finite, as for the scalar inputs.
     """
     raw = np.asarray(values)
+    # After the conversion, which rejects a list that contains itself.
+    buffer = _byte_buffer(values)
+    if buffer is not None:
+        raise TypeError(f"{name} {_NOT_NUMBERS}, got a {type(buffer).__name__}")
     if raw.dtype.kind == "O":
         return _numeric_objects(raw, name=name)
     if raw.dtype.kind not in _NUMERIC_KINDS:
@@ -335,6 +341,23 @@ def _numeric_array(values: ArrayLike, *, name: str) -> NDArray[np.float64]:
         if any(_is_bool(item) for item in items):
             raise TypeError(f"{name} {_NOT_NUMBERS}, got a bool component")
     return np.asarray(raw, dtype=np.float64)
+
+
+def _byte_buffer(values: object) -> object | None:
+    """Return the first byte buffer in ``values`` or its nested sequences, else ``None``.
+
+    Iterating over a ``bytes``, ``bytearray`` or ``memoryview``, or converting it with
+    NumPy, gives its bytes as ints, so a buffer is never taken as numbers. A NumPy array
+    and a string are not searched.
+    """
+    if isinstance(values, bytes | bytearray | memoryview):
+        return values
+    if isinstance(values, Sequence) and not isinstance(values, str):
+        for item in values:
+            buffer = _byte_buffer(item)
+            if buffer is not None:
+                return buffer
+    return None
 
 
 def _is_bool(item: object) -> bool:
@@ -593,7 +616,8 @@ def _riser_volume_items(riser_volumes_m3: object) -> list[object]:
     """Return the riser volumes as a list of items, each checked later by :func:`_positive`.
 
     A NumPy array must be one-dimensional; its items become Python scalars. Any other
-    sequence except a string is taken item by item.
+    sequence except a string or a byte buffer is taken item by item; the items of a byte
+    buffer are its bytes, not volumes.
     """
     if isinstance(riser_volumes_m3, np.ndarray):
         if riser_volumes_m3.ndim != 1:
@@ -603,7 +627,9 @@ def _riser_volume_items(riser_volumes_m3: object) -> list[object]:
             )
         items: list[object] = riser_volumes_m3.tolist()
         return items
-    if isinstance(riser_volumes_m3, str | bytes) or not isinstance(riser_volumes_m3, Sequence):
+    if isinstance(riser_volumes_m3, str | bytes | bytearray | memoryview) or not isinstance(
+        riser_volumes_m3, Sequence
+    ):
         raise TypeError(
             "riser_volumes_m3 must be a sequence of numbers or a one-dimensional array, got "
             f"{type(riser_volumes_m3).__name__}"

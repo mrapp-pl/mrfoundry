@@ -45,6 +45,7 @@ __all__ = [
     "create_project_from_import",
     "import_casting_model",
     "import_casting_model_from_project",
+    "tool_versions",
 ]
 
 IMPORT_STEP_NAME = "import"
@@ -52,6 +53,9 @@ IMPORT_STEP_NAME = "import"
 
 _HASH_CHUNK_BYTES = 1024**2
 _UNSAFE_FILE_NAME_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
+# Code points that UTF-8 cannot encode: the surrogates. A file name with bytes that are not
+# valid UTF-8 holds them after ``os.fsdecode`` ("surrogateescape").
+_SURROGATES = re.compile(r"[\ud800-\udfff]")
 # Distributions whose versions are recorded in the provenance of an import.
 _TRACKED_DISTRIBUTIONS = ("mrf-core", "mrf-geometry", "mrf-project", "mrf-workflow", "trimesh")
 # Added when the reader is STEP: its geometry comes from OCCT through mrf-cad (not for STL).
@@ -95,6 +99,10 @@ def import_casting_model(
 ) -> ImportResult:
     """Read a casting model file and convert it to a surface mesh in meters.
 
+    A file name that is not valid UTF-8 (possible on Linux and macOS) is recorded as
+    ``source_file`` with each undecodable character replaced by U+FFFD; ``source_path``
+    of the result keeps the real path.
+
     Args:
         path: The model file; its suffix selects the reader.
         source_unit: Length unit the file is drawn in (``"mm"``, ``"cm"``, ``"m"`` or
@@ -132,7 +140,7 @@ def import_casting_model(
     mesh = read.mesh
     extent_m = mesh.extent_m
     parameters: dict[str, str | int | float | bool | None] = {
-        "source_file": file_path.name,
+        "source_file": _valid_utf8(file_path.name),
         "source_sha256": digest,
         "reader": read.reader,
         "requested_unit": source_unit,
@@ -180,7 +188,8 @@ def create_project_from_import(
     Args:
         result: The import to store.
         project_path: The ``.mrcast`` file to write.
-        name: Project name; the model's file name without suffix when ``None``.
+        name: Project name. When ``None``, the model's file name without suffix, with
+            each character of the file name that is not valid UTF-8 replaced by U+FFFD.
         now: Creation time of the project; the current UTC time when ``None``.
         overwrite: Replace an existing file at ``project_path``.
 
@@ -191,13 +200,18 @@ def create_project_from_import(
         IsADirectoryError: ``project_path`` is a directory, or a symbolic link to one,
             whether or not ``overwrite`` is true; its ``filename`` is ``project_path``.
         FileExistsError: ``project_path`` exists and ``overwrite`` is false.
-        ValueError: The model file changed since it was imported.
+        ValueError: ``project_path`` is the model file itself, also through a symbolic
+            link, whether or not ``overwrite`` is true (saving would replace the model with
+            the project archive); or the model file changed since it was imported. No file
+            is written.
     """
     target = Path(project_path)
     if target.is_dir():
         raise IsADirectoryError(
             errno.EISDIR, "project path is a directory, not a file", str(target)
         )
+    if _same_file(target, result.source_path):
+        raise ValueError(f"the project file must differ from the casting model file: {target}")
     if target.exists() and not overwrite:
         raise FileExistsError(f"project file already exists: {target}")
     content = result.source_path.read_bytes()
@@ -207,7 +221,7 @@ def create_project_from_import(
     created_at = now if now is not None else datetime.now(UTC)
     member = INPUT_DIR + _safe_file_name(result.source_path.name)
     project = Project(
-        name=name if name is not None else result.source_path.stem or "casting",
+        name=name if name is not None else _valid_utf8(result.source_path.stem) or "casting",
         casting_model=CastingModelRef(
             path=member, original_units=result.source_unit, scale_to_m=result.scale_to_m
         ),
@@ -220,6 +234,16 @@ def create_project_from_import(
     )
     save_project(project, target, {member: content}, provenance=provenance)
     return project
+
+
+def _same_file(first: Path, second: Path) -> bool:
+    """Whether both paths name one existing file, following symbolic links."""
+    try:
+        return os.path.samefile(first, second)
+    except OSError:
+        # One of them does not exist (or cannot be checked), so writing ``first`` cannot
+        # replace ``second``; the caller reports a missing model when it reads it.
+        return False
 
 
 def import_casting_model_from_project(
@@ -309,6 +333,11 @@ def _sha256(path: Path) -> str:
         while chunk := handle.read(_HASH_CHUNK_BYTES):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _valid_utf8(text: str) -> str:
+    """Return ``text`` with each surrogate replaced by U+FFFD, so it encodes as UTF-8."""
+    return _SURROGATES.sub("\ufffd", text)
 
 
 def _safe_file_name(name: str) -> str:

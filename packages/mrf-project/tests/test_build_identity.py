@@ -198,6 +198,10 @@ def test_a_stamp_with_an_unknown_modified_state_keeps_the_commit(tmp_path: Path)
     assert identity.label == f"{COMMIT} (modified state unknown)"
 
 
+_DEEP_NESTING = 200_000
+"""Nesting depth of a stamp that makes ``json.loads`` raise ``RecursionError``."""
+
+
 @pytest.mark.parametrize(
     "content",
     [
@@ -207,6 +211,8 @@ def test_a_stamp_with_an_unknown_modified_state_keeps_the_commit(tmp_path: Path)
         json.dumps({"commit": "abc123", "modified": False}),  # abbreviated: not a full name
         json.dumps({"commit": COMMIT.upper(), "modified": False}),
         json.dumps({"modified": False}),
+        "[" * _DEEP_NESTING,  # deeper than the recursion limit of the JSON decoder
+        '{"commit": ' * _DEEP_NESTING,
     ],
 )
 def test_a_bad_stamp_gives_unknown_and_never_falls_back_to_git(

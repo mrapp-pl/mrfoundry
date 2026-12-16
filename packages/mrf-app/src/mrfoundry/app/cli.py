@@ -72,6 +72,10 @@ one of the source checkout, or the one given with ``--public-materials``.
 ``mrf set-alloy`` is the only other command that takes a profile; it loads the whole profile
 but uses only its materials.
 
+``mrf hardware`` prints the processor, memory and OpenCL devices this computer reports
+(:func:`mrfoundry.app.hardware.detect_hardware`), as text or with ``--json`` as JSON;
+:mod:`mrfoundry.app.cli_hardware` implements it.
+
 ``mrf --version`` prints ``mrf <version>``, the version of the installed ``mrf-app``
 (:func:`mrfoundry.app.version.app_version`, also shown in the About box of the desktop app),
 and exits with code 0 without a command.
@@ -118,6 +122,7 @@ from mrfoundry.app.alloy_choice import (
 )
 from mrfoundry.app.cli_analysis import _print_analysis, add_analysis_parsers, positive_length
 from mrfoundry.app.cli_encoding import use_utf8_when_redirected
+from mrfoundry.app.cli_hardware import add_hardware_parser
 from mrfoundry.app.cli_hot_spots import add_hot_spots_parser
 from mrfoundry.app.cli_profile import manifest_warnings, public_layer
 from mrfoundry.app.cli_profile import register as add_profile_parser
@@ -188,6 +193,19 @@ def build_registry() -> ReaderRegistry:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return its exit code."""
+    # Started with stderr closed (``2>&-``): ``print(file=None)`` would write to stdout. Without
+    # a stdout either (no console at all) nothing can reach stdout, and the commands run as before.
+    if sys.stderr is None and sys.stdout is not None:
+        sys.stderr = _ClosedStderr()
+        try:
+            return _main(argv)
+        finally:
+            sys.stderr = None
+    return _main(argv)
+
+
+def _main(argv: Sequence[str] | None) -> int:
+    """Run the CLI with the standard streams :func:`main` has set up."""
     use_utf8_when_redirected()
     parser = _parser()
     args = parser.parse_args(argv)
@@ -200,6 +218,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             out.flush()  # a closed stdout fails here, not at interpreter shutdown
     except BrokenPipeError:
         if out is None or not out.reader_gone:  # another pipe (stderr) broke: a real error
+            _flush_or_discard(out)
             return EXIT_ERROR
         # Caught before OSError: the reader of stdout has gone, so there is no one to tell.
         # The command's own exit code stands when only the final flush failed.
@@ -208,7 +227,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
         if _caused_by_interrupt(exc):
             return _interrupted(started_as_program=argv is None)
-        print(f"error: {exc}", file=sys.stderr)
+        _print_error(f"error: {exc}")
         return EXIT_ERROR
     except KeyboardInterrupt:  # Ctrl-C: not an Exception, so it is caught on its own
         return _interrupted(started_as_program=argv is None)
@@ -216,9 +235,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         if _caused_by_interrupt(exc):  # e.g. OCP's ImportError raised from a Ctrl-C
             return _interrupted(started_as_program=argv is None)
         _log.exception("unexpected error in 'mrf %s'", args.command)
-        print(f"error: unexpected {type(exc).__name__}: {exc}", file=sys.stderr)
+        _print_error(f"error: unexpected {type(exc).__name__}: {exc}")
         return EXIT_ERROR
     return code
+
+
+def _flush_or_discard(out: _StdoutGuard | None) -> None:
+    """Flush stdout after stderr broke; if its reader has gone too, discard what is buffered.
+
+    Otherwise Python's last flush at shutdown fails and the process exits with code 120.
+    """
+    if out is None:
+        return
+    try:
+        out.flush()
+    except BrokenPipeError:
+        _discard_stdout()
+    except (OSError, ValueError):  # stdout fails in another way: nothing more to do
+        return
+
+
+def _print_error(message: str) -> None:
+    """Print ``message`` on stderr; a closed or broken stderr loses it, never sends it to stdout."""
+    if sys.stderr is None:  # ``print(file=None)`` would write to stdout
+        return
+    with contextlib.suppress(OSError, ValueError):  # the exit code still says it failed
+        print(message, file=sys.stderr)
 
 
 def _caused_by_interrupt(exc: BaseException) -> bool:
@@ -245,7 +287,7 @@ def _caused_by_interrupt(exc: BaseException) -> bool:
 
 def _interrupted(*, started_as_program: bool) -> int:
     """Report a Ctrl-C and return ``EXIT_INTERRUPTED``; as the program, end by SIGINT on POSIX."""
-    print("error: interrupted", file=sys.stderr)
+    _print_error("error: interrupted")
     if started_as_program:  # not called from Python with arguments
         _exit_by_sigint()
     return EXIT_INTERRUPTED
@@ -269,6 +311,25 @@ def _exit_by_sigint() -> None:
             stream.flush()  # the default action of SIGINT does not flush Python's buffers
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     os.kill(os.getpid(), signal.SIGINT)
+
+
+class _ClosedStderr(io.TextIOBase):
+    """Stand in for ``sys.stderr`` when ``mrf`` was started with stderr closed (``2>&-``).
+
+    Python then sets ``sys.stderr`` to ``None``, and ``print(..., file=None)`` writes to
+    stdout, which would mix warnings and errors into the result. Every write here raises
+    ``BrokenPipeError`` instead, as a stderr whose reader has gone does: the command stops at
+    its first warning, hint or note, and ``main`` returns ``EXIT_ERROR`` without an
+    ``error:`` line, which has nowhere to go.
+    """
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, s: str) -> int:
+        if not s:
+            return 0
+        raise BrokenPipeError(errno.EPIPE, "stderr is closed")
 
 
 class _StdoutGuard(io.TextIOBase):
@@ -431,7 +492,7 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     plane.add_argument("--no-parting-plane", action="store_true", help="remove the parting plane")
-    set_mold.set_defaults(handler=_set_mold)
+    set_mold.set_defaults(usage_error=set_mold.error, handler=_set_mold)
 
     set_alloy = commands.add_parser(
         "set-alloy",
@@ -531,6 +592,7 @@ def _parser() -> argparse.ArgumentParser:
     export_step.set_defaults(usage_error=export_step.error, handler=_export_step_command)
 
     add_profile_parser(commands)
+    add_hardware_parser(commands)
     return parser
 
 
@@ -679,11 +741,13 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 
 def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    path = _require_project_file(args.project)
     axis: MoldUpAxis | None = args.top
     height_mm: float | None = args.parting_height
     if axis is None and height_mm is None and not args.no_parting_plane:
-        raise ValueError("nothing to set: give --top, --parting-height or --no-parting-plane")
+        # An invalid command line: usage, one error line and exit code 2, before the project
+        # is read, so a missing project file does not hide the missing option.
+        args.usage_error("nothing to set: give --top, --parting-height or --no-parting-plane")
+    path = _require_project_file(args.project)
     loaded = load_project(path)
     reference = loaded.project.casting_model
     if reference is None:
