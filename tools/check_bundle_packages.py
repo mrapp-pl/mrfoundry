@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import os
 import re
 import sys
 from collections.abc import Iterable
@@ -131,19 +132,27 @@ def forbidden_native_libraries(bundle: Path) -> list[tuple[str, str]]:
 
     ``path`` is relative to ``bundle``, with ``/`` as separator; ``pattern`` is the entry of
     :data:`FORBIDDEN_NATIVE_LIBRARIES` it matches. Any entry that is not a directory counts (a
-    symbolic link too). Sorted by path.
+    symbolic link too); symbolic links to folders are not followed. Sorted by path.
+
+    A folder that cannot be read raises :class:`OSError` instead of being skipped, so the check
+    never passes on a bundle it could not read in full.
     """
     found: list[tuple[str, str]] = []
-    for path in bundle.rglob("*"):
-        if path.is_dir():
-            continue
-        name = path.name.lower()
-        pattern = next(
-            (p for p in FORBIDDEN_NATIVE_LIBRARIES if fnmatch.fnmatchcase(name, p.lower())), None
-        )
-        if pattern is not None:
-            found.append((path.relative_to(bundle).as_posix(), pattern))
+    for folder, _dirs, files in os.walk(bundle, onerror=_raise):
+        for file_name in files:
+            name = file_name.lower()
+            pattern = next(
+                (p for p in FORBIDDEN_NATIVE_LIBRARIES if fnmatch.fnmatchcase(name, p.lower())),
+                None,
+            )
+            if pattern is not None:
+                path = Path(folder, file_name)
+                found.append((path.relative_to(bundle).as_posix(), pattern))
     return sorted(found)
+
+
+def _raise(error: OSError) -> None:
+    raise error
 
 
 def group_by_top_level(modules: Iterable[str]) -> str:

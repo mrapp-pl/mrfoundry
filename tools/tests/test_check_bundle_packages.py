@@ -312,3 +312,10 @@ def test_every_gpu_runtime_library_is_reported(
         f"GPU vendor runtime library in the bundle: {relative} (matches {pattern})"
         for pattern, relative in sorted(GPU_RUNTIME_FILES, key=lambda item: item[1])
     ]
+
+
+def test_a_folder_that_cannot_be_read_is_an_error(tool: ModuleType, tmp_path: Path) -> None:
+    # os.walk reports an unreadable folder (here: one that does not exist) through onerror; the
+    # check raises instead of skipping it, so it cannot pass on a bundle it did not read in full.
+    with pytest.raises(FileNotFoundError):
+        tool.forbidden_native_libraries(tmp_path / "nowhere")
