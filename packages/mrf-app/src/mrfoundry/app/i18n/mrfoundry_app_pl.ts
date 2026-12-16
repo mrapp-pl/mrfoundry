@@ -649,7 +649,7 @@
     </message>
     <message>
         <source>The moduli of the feeding zones cannot be checked: the surface mesh is open or inverted, so it gives no reference volume for the voxel volume of the zones. Repair the model.</source>
-        <translation>Nie można sprawdzić modułów stref zasilania: siatka powierzchni jest otwarta albo odwrócona, więc nie daje objętości odniesienia dla objętości wokselowej stref. Napraw model.</translation>
+        <translation>Nie można sprawdzić modułów stref zasilania: siatka powierzchniowa jest otwarta albo odwrócona, więc nie daje objętości odniesienia dla objętości wokselowej stref. Napraw model.</translation>
     </message>
     <message>
         <source>The solidification modulus may be too large: {share} % of the casting surface has no voxel of the casting nearby, so its cooling area is not counted. Give a finer voxel spacing.</source>
