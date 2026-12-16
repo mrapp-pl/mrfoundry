@@ -240,6 +240,35 @@ def test_copy_in_the_context_menu_copies_the_full_text(project_panel: ProjectPan
     menu.deleteLater()
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "part_\U0001f600_\U0001f600_\U0001f600.stl",  # emoji, short enough to fit
+        "\U0001d54f" * 60 + ".stl",  # a long word outside the BMP that gets broken
+    ],
+)
+def test_select_all_and_copy_copy_a_name_with_emoji_in_full(
+    qapp: QApplication, name: str
+) -> None:
+    # Qt selects in UTF-16 code units, so a character outside the BMP counts twice.
+    label = WrapAnywhereLabel()
+    label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    label.wrap_width_px = 250
+    text = f"Model: {name}"
+    label.set_full_text(text)
+    menu = label.create_context_menu()
+    _copy, select_all = (action for action in menu.actions() if not action.isSeparator())
+    select_all.trigger()
+    menu.deleteLater()
+    assert label.selectedText() == label.text()
+    QGuiApplication.clipboard().setText("before")
+    menu = label.create_context_menu()
+    menu.actions()[0].trigger()
+    assert QGuiApplication.clipboard().text() == text
+    menu.deleteLater()
+    label.deleteLater()
+
+
 def test_the_context_menu_texts_come_from_qts_catalog(qapp: QApplication) -> None:
     from PySide6.QtCore import QLibraryInfo, QTranslator
 

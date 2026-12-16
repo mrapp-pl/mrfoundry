@@ -186,8 +186,14 @@ class WrapAnywhereLabel(QLabel):
             QCoreApplication.translate(_TEXT_CONTROL_CONTEXT, _SELECT_ALL_TEXT)
         )
         select_all.setEnabled(bool(self.text()))
-        select_all.triggered.connect(lambda: self.setSelection(0, len(self.text())))
+        select_all.triggered.connect(self.select_all)
         return menu
+
+    def select_all(self) -> None:
+        """Select the whole text, as Select All in Qt's own menu does."""
+        # setSelection counts UTF-16 code units, len() counts code points: every character
+        # outside the BMP (an emoji) takes two units, so len() would leave the end out.
+        self.setSelection(0, len(self.text().encode("utf-16-le")) // 2)
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
         selectable = Qt.TextInteractionFlag.TextSelectableByMouse
