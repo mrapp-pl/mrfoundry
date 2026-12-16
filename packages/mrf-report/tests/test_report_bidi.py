@@ -148,9 +148,14 @@ FSI = "\u2068"  # FIRST STRONG ISOLATE
 
 
 def _report_with_names(
-    tmp_path: Path, stages: list[str], parameters: list[str], *, for_print: bool
+    tmp_path: Path,
+    stages: list[str],
+    parameters: list[str],
+    *,
+    for_print: bool,
+    values: tuple[str | int | float | None, ...] = (5, 7, "x"),
 ) -> str:
-    """A report whose stages take 1.5, 2.25, 3.0 s and whose parameters are 5, 7, "x"."""
+    """A report whose stages take 1.5, 2.25, 3.0 s and whose parameters hold ``values``."""
     record = AnalysisRecord(
         name="distance",
         version="2",
@@ -182,7 +187,7 @@ def _report_with_names(
             ProvenanceStep(
                 name="import",
                 timestamp=NOW,
-                parameters=dict(zip(parameters, [5, 7, "x"], strict=True)),
+                parameters=dict(zip(parameters, values, strict=True)),
                 outputs=[],
             )
         ],
@@ -248,3 +253,21 @@ def test_latin_names_are_written_as_before(tmp_path: Path, for_print: bool) -> N
         ["distance_field", "mesh", "total"],
         ["unit", "count", "size_m"],
     )
+
+
+@pytest.mark.parametrize("for_print", [False, True])
+def test_a_right_to_left_value_is_isolated_from_the_next_parameter(
+    tmp_path: Path, for_print: bool
+) -> None:
+    # Left alone, a right-to-left string value would take the number of the next parameter
+    # into its run and show it inside the quotes of the value.
+    value = "\u05e2\u05d1\u05e8\u05d9\u05ea"
+    report = _report_with_names(
+        tmp_path,
+        ["a", "b", "c"],
+        ["x", "\u05e2\u05d5\u05d1\u05d9", "z"],
+        for_print=for_print,
+        values=(value, 5, "plain"),
+    )
+    assert f"x={FSI}&#x27;{value}&#x27;{PDI}, {FSI}\u05e2\u05d5\u05d1\u05d9{PDI}=" in report
+    assert "z=&#x27;plain&#x27;" in report  # a Latin value is written as before

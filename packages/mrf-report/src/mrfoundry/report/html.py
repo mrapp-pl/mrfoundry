@@ -920,7 +920,7 @@ def _step_parameter(key: str, value: object) -> str:
     is shown as its ``repr``.
     """
     if isinstance(value, bool) or not isinstance(value, int | float):
-        return f"{_isolated(key)}={_e(repr(value))}"
+        return f"{_isolated(key)}={_isolated(repr(value))}"
     suffix = next((s for s in _PARAMETER_UNITS if key.endswith(s)), None)
     return f"{_isolated(key)}={_exact(value, '' if suffix is None else _PARAMETER_UNITS[suffix])}"
 
