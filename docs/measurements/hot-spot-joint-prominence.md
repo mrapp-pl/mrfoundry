@@ -15,7 +15,7 @@ numbers. No threshold, constant or source file was changed.** Whether 0.5 stays 
   `t` of 4, 5.5, 7, 9.5, 12 and 16 voxels; L legs `4 t`, T flange `6 t` and web `3 t`, X span `6 t`, depth `3 t`.
 - Rotations: 18 per joint and thickness, extrinsic x, y, z angles: (1, 2, 0), (5, 3, 0), (0, 0, 45), (33, -12, 7),
   (10, 20, 30), (45, 35.26, 0) degrees and 12 uniformly random rotations (seed 984). Three random grid offsets per
-  rotation, uniform within half a voxel on each axis. 3 x 6 x 18 x 3 = 972 cases.
+  rotation, uniform in `[-0.5, 0.5)` voxels on each axis (one voxel period). 3 x 6 x 18 x 3 = 972 cases.
 - Voxel mask: a voxel is inside when its center is inside the solid, as in the grid generator and in the 120-solid
   measurement (a center on a face counts by the generator's half-open `[min, max)` rule); cubic voxels of 2 mm. Field:
   `distance_field_m`. Analysis: `find_hot_spots` with `min_prominence_m = 0` (every regional maximum) and with the
@@ -50,8 +50,9 @@ Worst spurious prominence per joint and thickness, in voxel edges (and in units 
 
 - **Worst value on these joints: 0.955 voxel edges, 0.551 of the default threshold**, on the X joint of `t` = 16 voxels
   rotated by (83.6, 45.6, 86.9) degrees (two of its three offsets). The maximum lies on the junction line (0.00 and 0.02
-  `t` from it), in the flat middle part of the ridge (depth 0.71 and 0.72). It is not the worst known value; see the
-  tilted plate below.
+  `t` from it), in the flat part of the ridge but near its end (depth 0.71 and 0.72; the exact ridge of the X joint is
+  flat from 0.24 to 0.76 of the depth, where the distance to the end faces reaches the inscribed radius `t / sqrt(2)`).
+  It is not the worst known value; see the tilted plate below.
 - **6 of 972 cases are above 0.5 of the threshold**: that X joint at `t` = 16 (2 cases, 0.551), the X joint of
   `t` = 12 at (48.2, 14, -94.9) degrees (3 cases, 0.502) and the T joint of `t` = 12 at (83.6, 45.6, 86.9) degrees
   (1 case, 0.532). All six lie on the junction line (at most 0.05 `t` from it). Each of them gives the
@@ -88,3 +89,10 @@ separates all known spurious maxima, the worst at 0.556 of it.
 Choosing a new fraction, or keeping 0.5 and accepting the false warnings on tilted joints and plates, is left to ADR
 0011; this page does not propose a value. The sweep samples 18 rotations; other rotations or thicknesses may give larger
 values.
+
+Texts in the repo that predate this measurement: the module docstring of `mrfoundry.analysis.hot_spots` ("Threshold")
+and the user guide [Hot spots and feeding zones](../user/hot-spots-and-feeding-zones.md) report only the 0.45 of the
+120-solid measurement. "Warnings (rule 11)" and the docstring of `UNRESOLVED_PROMINENCE_FRACTION` say the 0.5 limit lies
+above the largest spurious prominence measured, and the docstring of `DEFAULT_MIN_PROMINENCE_DIAGONALS` says the
+threshold is more than twice it; neither holds against 0.556 (the threshold is 1.8 times it). Correcting them waits for
+the fraction chosen in ADR 0011; issue #241 (point 5) tracks it.
