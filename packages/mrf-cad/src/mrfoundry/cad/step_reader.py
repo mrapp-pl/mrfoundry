@@ -20,6 +20,8 @@ from typing import Final
 from OCP.Bnd import Bnd_Box
 from OCP.BRepBndLib import BRepBndLib
 from OCP.Precision import Precision
+from OCP.TopAbs import TopAbs_FACE
+from OCP.TopExp import TopExp_Explorer
 
 from mrfoundry.cad.step_io import StepError, read_step_with_unit
 from mrfoundry.cad.tessellation import TessellationError, tessellate
@@ -238,7 +240,11 @@ def _size_hint(diagonal_m: float, unit_name: str) -> str:
 
 
 def _bounding_box_diagonal_m(shape: object, path: Path) -> float:
-    """The diagonal of the bounding box of ``shape`` in meters.
+    """The diagonal of the bounding box of the faces of ``shape`` in meters.
+
+    Only the faces are tessellated, so only they are measured: an infinite construction
+    line next to a solid does not change the size. A shape without faces is measured
+    whole, so that the tessellation error names its size.
 
     Raises:
         ModelImportError: The box is empty, or it is open or its diagonal is not finite.
@@ -248,18 +254,22 @@ def _bounding_box_diagonal_m(shape: object, path: Path) -> float:
             unbounded. Such a box has no real size, so the message gives none.
     """
     box = Bnd_Box()
-    BRepBndLib.Add_s(shape, box)
+    faces = TopExp_Explorer(shape, TopAbs_FACE)
+    while faces.More():
+        BRepBndLib.Add_s(faces.Current(), box)
+        faces.Next()
+    if box.IsVoid():
+        BRepBndLib.Add_s(shape, box)
     if box.IsVoid():
         raise ModelImportError("the STEP shape has an empty bounding box")
-    degenerate = ModelImportError(
-        f"the STEP geometry of {path} is degenerate (collapsed below the OCCT tolerance or "
-        "unbounded), so it has no measurable size; check the length unit of the file and "
-        "the model in CAD"
-    )
-    if box.IsOpen():
-        raise degenerate
-    low, high = box.CornerMin(), box.CornerMax()
-    diagonal_m = math.dist(low.Coord(), high.Coord())
+    diagonal_m = math.inf
+    if not box.IsOpen():
+        low, high = box.CornerMin(), box.CornerMax()
+        diagonal_m = math.dist(low.Coord(), high.Coord())
     if not math.isfinite(diagonal_m):
-        raise degenerate
+        raise ModelImportError(
+            f"the STEP geometry of {path} is degenerate (collapsed below the OCCT tolerance "
+            "or unbounded), so it has no measurable size; check the length unit of the file "
+            "and the model in CAD"
+        )
     return diagonal_m

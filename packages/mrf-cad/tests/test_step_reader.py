@@ -7,12 +7,14 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
+from OCP.Bnd import Bnd_Box
+from OCP.BRep import BRep_Builder
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeVertex
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
-from OCP.gp import gp_Pnt
+from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
 from OCP.Interface import Interface_Static
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
-from OCP.TopoDS import TopoDS_Shape
+from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape
 
 from mrfoundry.cad import (
     StepReader,
@@ -24,6 +26,7 @@ from mrfoundry.cad import (
     volume_m3,
     write_step,
 )
+from mrfoundry.cad import step_reader as step_reader_module
 from mrfoundry.geometry.model_readers import (
     ModelImportError,
     ReaderRegistry,
@@ -239,3 +242,40 @@ def test_step_reader_rejects_geometry_collapsed_below_the_occt_tolerance(
     # No size is given: the box corners are not the model's size.
     assert "diagonal" not in message
     assert "e+100" not in message
+
+
+def test_step_reader_measures_only_the_faces_so_an_infinite_line_does_not_open_the_box(
+    tmp_path: Path,
+) -> None:
+    # An infinite construction line next to a solid opens the bounding box of the whole
+    # shape, but only the faces are tessellated, so the solid keeps its real size.
+    compound = TopoDS_Compound()
+    builder = BRep_Builder()
+    builder.MakeCompound(compound)
+    builder.Add(compound, _box())
+    builder.Add(compound, BRepBuilderAPI_MakeEdge(gp_Lin(gp_Pnt(0, 0, 0), gp_Dir(1, 0, 0))).Edge())
+    path = tmp_path / "box_and_line.step"
+    write_step(compound, path)
+    result = StepReader().read(path, None)
+    np.testing.assert_allclose(result.mesh.extent_m, BOX_M, rtol=SIZE_RTOL)
+    assert result.mesh.is_watertight
+
+
+class _HugeBox(Bnd_Box):  # type: ignore[misc]  # OCP has no type stubs
+    """A closed bounding box whose corners are so far apart that the diagonal overflows."""
+
+    def CornerMin(self) -> gp_Pnt:
+        return gp_Pnt(-1.5e308, -1.5e308, -1.5e308)
+
+    def CornerMax(self) -> gp_Pnt:
+        return gp_Pnt(1.5e308, 1.5e308, 1.5e308)
+
+
+def test_step_reader_rejects_a_bounding_box_diagonal_that_is_not_finite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _write_step_in(_box(), tmp_path / "box.step", "MM")
+    monkeypatch.setattr(step_reader_module, "Bnd_Box", _HugeBox)
+    with pytest.raises(ModelImportError, match="is degenerate") as caught:
+        StepReader().read(path, None)
+    assert "diagonal" not in str(caught.value)
