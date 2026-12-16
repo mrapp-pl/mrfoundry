@@ -1,0 +1,342 @@
+"""Run a long computation in a child process with progress messages and cancel.
+
+A computation that runs in a thread of the app (``background_jobs.JobWorker``) takes the
+whole window down when it crashes, runs out of memory or loses its GPU, and it cannot be
+stopped. :class:`SolverProcess` runs a job function in a separate process instead, the way
+:mod:`mrfoundry.cad.step_io` reads STEP files: the child is started with
+:mod:`multiprocessing` (``spawn``), sends its progress messages and its answer over a pipe,
+and the parent waits on both the pipe and the process sentinel, so a crash is seen at once
+on every platform. Cancelling ends the child process.
+
+A job is a picklable function, defined at module level, with the signature
+``job(report, *args) -> result``. ``report(message)`` sends one picklable progress
+message to the parent; the messages arrive in the order they were sent. The result must be
+picklable too; for a large result, write a file and return its path.
+
+The child is started with ``spawn`` on every platform: it is the only start method on
+Windows, and forking a process that runs threads (the Qt app) is unsafe. A script that
+starts a job at module level must therefore guard its main code with
+``if __name__ == "__main__":``, and a frozen program must call
+:func:`multiprocessing.freeze_support` first (the PyInstaller entry scripts in
+``installer/`` do).
+
+Not wired into the window yet.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import multiprocessing
+import pickle
+import signal
+import sys
+import threading
+import traceback
+from collections.abc import Callable
+from multiprocessing.connection import Connection, wait
+from typing import Any, Final, Literal
+
+__all__ = [
+    "JobCancelledError",
+    "JobCrashedError",
+    "JobFailedError",
+    "JobOutOfMemoryError",
+    "ProgressReport",
+    "RemoteTraceback",
+    "SolverProcess",
+    "SolverProcessError",
+    "run_in_child_process",
+]
+
+ProgressReport = Callable[[Any], None]
+"""The ``report`` callable a job gets: sends one progress message to the parent."""
+
+_SPAWN_CONTEXT = multiprocessing.get_context("spawn")
+
+_EXIT_WAIT_S: Final = 5.0
+"""How long the parent waits for the child to end on its own after it sent its answer."""
+
+_WINDOWS_BELOW_NORMAL_PRIORITY_CLASS: Final = 0x00004000
+"""``BELOW_NORMAL_PRIORITY_CLASS`` of the Win32 ``SetPriorityClass`` function."""
+
+_WINDOWS_STATUS_NO_MEMORY: Final = 0xC0000017
+"""``STATUS_NO_MEMORY`` (``ntstatus.h``): the exit code of a process that ran out of memory."""
+
+_KIND_PROGRESS: Final = "progress"
+_KIND_RESULT: Final = "result"
+_KIND_ERROR: Final = "error"
+_KIND_OUT_OF_MEMORY: Final = "out-of-memory"
+
+_Kind = Literal["progress", "result", "error", "out-of-memory"]
+
+
+class SolverProcessError(Exception):
+    """The job in the child process gave no result: the base of this module's errors."""
+
+
+class JobCrashedError(SolverProcessError):
+    """The child process ended without an answer (a crash, or killed from outside).
+
+    Attributes:
+        exit_code: the exit code of the child; on POSIX a negative number is the signal
+            that ended it. ``None`` if it is unknown.
+    """
+
+    def __init__(self, message: str, exit_code: int | None) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
+
+
+class JobCancelledError(SolverProcessError):
+    """The job was cancelled: :meth:`SolverProcess.cancel` ended the child process."""
+
+
+class JobOutOfMemoryError(SolverProcessError):
+    """The child process ran out of memory.
+
+    Detected when the job raised :class:`MemoryError` or, on Windows, when the child ended
+    with ``STATUS_NO_MEMORY``. A process the Linux out-of-memory killer ends is reported as a
+    :class:`JobCrashedError` (signal 9): it cannot be told apart from another ``SIGKILL``.
+    """
+
+
+class JobFailedError(SolverProcessError):
+    """Stands for an exception of the job that could not be sent to the parent as it was.
+
+    The message holds the type name and text of the original exception.
+    """
+
+
+class RemoteTraceback(Exception):
+    """The traceback of a job's exception in the child, set as that exception's ``__cause__``."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(text)
+        self.text = text
+
+    def __str__(self) -> str:
+        return self.text
+
+
+def _picklable(error: BaseException) -> BaseException:
+    """``error`` if it survives pickling, else a :class:`JobFailedError` with its type and text.
+
+    The same fallback as :func:`mrfoundry.cad.step_io._picklable`, with an error of this module.
+    """
+    try:
+        pickle.loads(pickle.dumps(error))
+    except Exception:
+        return JobFailedError(f"{type(error).__name__}: {error}")
+    return error
+
+
+def _lower_priority(platform: str = sys.platform, kernel32: Any = None) -> bool:
+    """Run this process at below-normal priority on Windows; return whether it was changed.
+
+    Elsewhere nothing is changed. ``platform`` and ``kernel32`` are for tests.
+    """
+    if platform != "win32":
+        return False
+    if kernel32 is None:
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    process = kernel32.GetCurrentProcess()
+    return bool(kernel32.SetPriorityClass(process, _WINDOWS_BELOW_NORMAL_PRIORITY_CLASS))
+
+
+def _run_job(
+    connection: Connection,
+    job: Callable[..., Any],
+    args: tuple[Any, ...],
+    below_normal_priority: bool,
+) -> None:
+    """Main function of the child process: run ``job`` and send its answer to the parent.
+
+    Every message is ``(kind, payload)``: any number of progress messages, then one answer,
+    the result, the job's exception (picklable form, and its traceback text) or an
+    out-of-memory note. Ctrl+C is left to the parent, which ends this process if it is
+    interrupted.
+    """
+    with contextlib.suppress(ValueError, OSError):  # no SIGINT outside the main thread
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+    if below_normal_priority:
+        with contextlib.suppress(OSError, AttributeError):
+            _lower_priority()
+
+    def report(message: Any) -> None:
+        connection.send((_KIND_PROGRESS, message))
+
+    answer: tuple[_Kind, Any]
+    try:
+        result = job(report, *args)
+    except MemoryError:
+        answer = (_KIND_OUT_OF_MEMORY, None)
+    except BaseException as error:  # SystemExit and KeyboardInterrupt of the job too
+        answer = (_KIND_ERROR, (_picklable(error), traceback.format_exc()))
+    else:
+        answer = (_KIND_RESULT, result)
+    try:
+        connection.send(answer)
+    except Exception as error:  # the result does not pickle
+        failure = JobFailedError(
+            f"the job's answer could not be sent to the parent: {type(error).__name__}: {error}"
+        )
+        connection.send((_KIND_ERROR, (failure, traceback.format_exc())))
+    connection.close()
+
+
+class SolverProcess[R]:
+    """One job running in a child process.
+
+    The child starts in the constructor. Call :meth:`wait` (in a worker thread of the app)
+    to receive the progress messages and the result; :meth:`cancel` may be called from any
+    thread. Use it as a context manager, or call :meth:`close`, so the child never outlives
+    its owner.
+
+    Args:
+        job: a picklable function defined at module level, ``job(report, *args) -> R``.
+        args: the further, picklable, arguments of ``job``.
+        below_normal_priority: on Windows the child runs at below-normal priority, so the
+            window stays responsive; ``False`` keeps the normal priority. Elsewhere the
+            priority is not changed.
+    """
+
+    def __init__(
+        self,
+        job: Callable[..., R],
+        args: tuple[Any, ...] = (),
+        *,
+        below_normal_priority: bool = True,
+    ) -> None:
+        self._lock = threading.Lock()
+        self._cancelled = False
+        here, there = _SPAWN_CONTEXT.Pipe(duplex=False)
+        self._process = _SPAWN_CONTEXT.Process(
+            target=_run_job,
+            args=(there, job, args, below_normal_priority),
+            name="mrfoundry-solver",
+            daemon=True,
+        )
+        try:
+            self._process.start()
+        finally:
+            there.close()
+        self._connection = here
+
+    def __enter__(self) -> SolverProcess[R]:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
+    @property
+    def pid(self) -> int | None:
+        """The process id of the child."""
+        return self._process.pid
+
+    def is_alive(self) -> bool:
+        """Whether the child process still runs."""
+        return self._process.is_alive()
+
+    def cancel(self) -> None:
+        """End the child process; a :meth:`wait` running meanwhile raises
+        :class:`JobCancelledError`. Does nothing once the job has ended."""
+        with self._lock:
+            if not self._process.is_alive():
+                return
+            self._cancelled = True
+            self._process.kill()
+
+    def wait(self, on_progress: ProgressReport | None = None) -> R:
+        """Wait for the job; pass each progress message to ``on_progress`` in order.
+
+        ``on_progress`` runs in the thread that calls this method.
+
+        Returns:
+            the job's result.
+
+        Raises:
+            JobCancelledError: :meth:`cancel` ended the child.
+            JobOutOfMemoryError: the child ran out of memory (where detectable).
+            JobCrashedError: the child ended without an answer; holds its exit code.
+            JobFailedError: the job raised an exception that does not pickle.
+            BaseException: the exception the job raised, with the child's traceback as a
+                :class:`RemoteTraceback` in its ``__cause__``.
+        """
+        while True:
+            message = self._next_message()
+            if message is None:
+                raise self._ended_without_answer()
+            kind, payload = message
+            if kind == _KIND_PROGRESS:
+                if on_progress is not None:
+                    on_progress(payload)
+                continue
+            self._join_after_answer()
+            if kind == _KIND_RESULT:
+                result: R = payload
+                return result
+            if kind == _KIND_OUT_OF_MEMORY:
+                raise JobOutOfMemoryError("the computation ran out of memory")
+            error, traceback_text = payload
+            error.__cause__ = RemoteTraceback(traceback_text)
+            raise error
+
+    def close(self) -> None:
+        """Close the pipe and end the child if it still runs."""
+        with self._lock:
+            self._connection.close()
+            if self._process.is_alive():
+                self._process.kill()
+            self._process.join()
+
+    def _next_message(self) -> tuple[_Kind, Any] | None:
+        """The next message of the child, or ``None`` if it ended and left no more."""
+        try:
+            # The process sentinel too: on Windows the pipe does not report a dead child.
+            ready = wait([self._connection, self._process.sentinel])
+            if self._connection not in ready and not self._connection.poll():
+                return None
+            message: tuple[_Kind, Any] = self._connection.recv()
+        except (EOFError, OSError):
+            return None
+        return message
+
+    def _join_after_answer(self) -> None:
+        """Let the child end after its answer; end it if it does not within a short time."""
+        self._process.join(_EXIT_WAIT_S)
+        if self._process.is_alive():
+            self._process.kill()
+            self._process.join()
+
+    def _ended_without_answer(self) -> SolverProcessError:
+        """The error for a child that ended (or was ended) without an answer."""
+        self._process.join()
+        exit_code = self._process.exitcode
+        if self._cancelled:
+            return JobCancelledError("the computation was cancelled")
+        if sys.platform == "win32" and exit_code is not None:
+            if exit_code & 0xFFFFFFFF == _WINDOWS_STATUS_NO_MEMORY:
+                return JobOutOfMemoryError("the computation ran out of memory")
+        detail = ""
+        if exit_code is not None and exit_code < 0:
+            with contextlib.suppress(ValueError):
+                detail = f", signal {signal.Signals(-exit_code).name}"
+                if -exit_code == getattr(signal, "SIGKILL", None):
+                    detail += ", possibly the system's out-of-memory killer"
+        return JobCrashedError(
+            f"the computation stopped unexpectedly (exit code {exit_code}{detail})", exit_code
+        )
+
+
+def run_in_child_process[R](
+    job: Callable[..., R],
+    args: tuple[Any, ...] = (),
+    *,
+    on_progress: ProgressReport | None = None,
+    below_normal_priority: bool = True,
+) -> R:
+    """Run ``job`` in a child process and wait for its result; see :class:`SolverProcess`."""
+    with SolverProcess(job, args, below_normal_priority=below_normal_priority) as process:
+        return process.wait(on_progress)
