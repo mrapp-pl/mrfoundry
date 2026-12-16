@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 import trimesh
 
-from mrfoundry.app import cli
+from mrfoundry.app import cli, cli_project_edit
 from mrfoundry.project import load_project, save_project
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -198,7 +198,7 @@ def test_a_profile_that_does_not_load_is_an_error(
 def test_the_public_layer_is_required_outside_a_checkout(
     project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(cli, "public_layer", lambda: None)
+    monkeypatch.setattr(cli_project_edit, "public_layer", lambda: None)
     capsys.readouterr()
     code = cli.main(["set-alloy", str(project), "--alloy", ALLOY, "--profile", str(PROFILE_A)])
     assert code == cli.EXIT_ERROR

@@ -53,6 +53,7 @@ from PySide6.QtGui import (
     QKeyEvent,
 )
 from PySide6.QtWidgets import (
+    QApplication,
     QDockWidget,
     QFileDialog,
     QInputDialog,
@@ -225,6 +226,15 @@ def bring_to_front(window: QWidget) -> None:
     window.show()
     window.raise_()
     window.activateWindow()
+
+
+def language_menu_text(name: str) -> str:
+    """Return the Language menu text of a language ``name``, with a mnemonic on its start.
+
+    The names stay plain in :data:`~mrfoundry.app.languages.LANGUAGE_NAMES` (the docs quote
+    them), so the ``&`` is added here; a literal ``&`` in a name is escaped as ``&&``.
+    """
+    return "&" + name.replace("&", "&&")
 
 
 class View3D(QtInteractor):
@@ -518,7 +528,8 @@ class MainWindow(QMainWindow):
         self._language_group.setExclusive(True)
         self.language_actions: dict[str, QAction] = {}
         for language in SUPPORTED_LANGUAGES:
-            action = QAction(LANGUAGE_NAMES[language], self)
+            # &English and &Polski: their letters are unique in this menu in both languages.
+            action = QAction(language_menu_text(LANGUAGE_NAMES[language]), self)
             action.setCheckable(True)
             action.setData(language)
             action.triggered.connect(lambda _checked=False, lang=language: self.set_language(lang))
@@ -841,6 +852,17 @@ class MainWindow(QMainWindow):
         log_file = current_log_file()
         if log_file is not None:
             text += "\n\n" + self.tr("Log file: {path}").format(path=log_file)
+        else:
+            # Imported here: mrfoundry.app.main imports this module.
+            from mrfoundry.app.main import file_logging_off
+
+            failure = file_logging_off()
+            if failure is None:
+                return text
+            folder, error = failure
+            text += "\n\n" + self.tr(
+                "No log file is written: cannot write to {folder}: {error}"
+            ).format(folder=folder, error=error)
         return text
 
     def show_about(self) -> None:
@@ -1776,6 +1798,7 @@ class MainWindow(QMainWindow):
         self._job_status_kind = None
         self._show_busy_progress()
         handler, self._job_success_handler = self._job_success_handler, None
+        self._alert_if_inactive()
         self._in_job_handler = True
         try:
             if handler is not None:
@@ -1791,6 +1814,7 @@ class MainWindow(QMainWindow):
         self._job_status_kind = None
         self._show_busy_progress()
         handler, self._job_failure_handler = self._job_failure_handler, None
+        self._alert_if_inactive()
         self._in_job_handler = True
         try:
             if handler is not None:
@@ -1840,6 +1864,19 @@ class MainWindow(QMainWindow):
             self.job_finished.emit(kind, self._job_succeeded)
         if then is not None and kind == JOB_SAVE_PROJECT and self._job_succeeded:
             then()
+
+    def _alert_if_inactive(self) -> None:
+        """Flash the taskbar entry when a job ended while the window is not active.
+
+        A long job (analysis, hot spots, import) may end while the user works in another
+        program. The result handlers call this when the job's result or error arrives,
+        before the handler runs: a failure handler shows a modal error dialog, and the
+        user should be told before it, not after it was dismissed. The alert lasts until
+        the user activates the window (duration 0). Nothing happens while the window is
+        active.
+        """
+        if not self.isActiveWindow():
+            QApplication.alert(self, 0)
 
     # -- analysis results --------------------------------------------------------------
 

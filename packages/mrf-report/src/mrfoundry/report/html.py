@@ -221,7 +221,7 @@ def _summary_section(loaded: LoadedProject) -> str:
     total = sum(len(a.warnings) for a in project.analyses)
     rows = [
         ("Project name", _e(project.name)),
-        ("Schema version", _e(project.schema_version)),
+        ("Schema version", _e(loaded.stored_schema_version)),
         ("Internal units", _e(project.units)),
         ("Created", _e(project.created_at.isoformat())),
         ("Modified", _e(project.modified_at.isoformat())),
@@ -673,7 +673,7 @@ def _versions_section(loaded: LoadedProject) -> str:
     commit = versions.pop(BUILD_COMMIT_KEY, None)
     app = versions.pop(APP_VERSION_KEY, None)
     rows = [
-        ("Project schema version", _e(loaded.project.schema_version)),
+        ("Project schema version", _e(loaded.stored_schema_version)),
         ("Report generator (mrf-report)", _e(_own_version())),
         ("Build commit", f"<code>{_e(commit)}</code>" if commit else "not recorded"),
         ("App version (mrf-app)", _e(app) if app else "not recorded"),
@@ -801,8 +801,10 @@ def _units_note() -> str:
 
 def _grid_block(grid: Mapping[str, object]) -> str:
     """The stored grid provenance as a table: one row per stored value, keys sorted."""
-    rows = _provenance_rows("", grid)
+    rows = _provenance_rows(None, grid)
     table = _table(rows) if rows else "<p>Nothing is stored.</p>"
+    if any(_QUOTED_KEY_MARK in label for label, _ in rows):
+        table += f"<p>{_QUOTED_KEY_NOTE}</p>"
     if _FOR_PRINT.get():
         return f"<h4>Grid provenance (stored, SI)</h4>{table}"
     return f"<details><summary>Grid provenance (stored, SI)</summary>{table}</details>"
@@ -830,30 +832,66 @@ def _provenance_unit(key: str) -> str | None:
     return None
 
 
-def _provenance_rows(path: str, value: object, key: str = "") -> list[tuple[str, str]]:
+def _provenance_rows(path: str | None, value: object, key: str = "") -> list[tuple[str, str]]:
     """Rows ``(path, html)`` of a stored JSON value; nested objects and lists of them unfold.
 
-    ``key`` names the unit of a number (see :func:`_provenance_unit`).
+    ``path`` is ``None`` for the top level, so a value stored under an empty key keeps a row
+    and a label of its own (see :func:`_provenance_name`). ``key`` names the unit of a number
+    (see :func:`_provenance_unit`).
     """
     if isinstance(value, dict):
         if not value:
-            return [(path, "{}")] if path else []
+            return [] if path is None else [(path, "{}")]
         rows: list[tuple[str, str]] = []
         # A stored warning names its quantity next to its value: the unit follows it.
         quantity = value.get("quantity")
         for name in sorted(value, key=str):
             unit_key = quantity if name == "value" and isinstance(quantity, str) else str(name)
-            child = f"{path}.{_closed(name)}" if path else _closed(name)
+            label = _provenance_name(name)
+            child = label if path is None else f"{path}.{label}"
             rows.extend(_provenance_rows(child, value[name], unit_key))
         return rows
+    label = path or ""  # never None here: the top level is always an object
     if isinstance(value, list):
         if any(isinstance(item, dict | list) for item in value):
             rows = []
             for index, item in enumerate(value):
-                rows.extend(_provenance_rows(f"{path}[{index}]", item, key))
+                rows.extend(_provenance_rows(f"{label}[{index}]", item, key))
             return rows
-        return [(path, "[" + ", ".join(_provenance_value(key, item) for item in value) + "]")]
-    return [(path, _provenance_value(key, value))]
+        return [(label, "[" + ", ".join(_provenance_value(key, item) for item in value) + "]")]
+    return [(label, _provenance_value(key, value))]
+
+
+# Characters that build a row label path: ``a.b`` is the key ``b`` under ``a``, ``a[0]`` the
+# first item of the list ``a``, and ``""`` the empty key. A stored key that holds one of them
+# is shown as a JSON string, so it cannot read as a path through other keys.
+_PATH_CHARACTERS = frozenset('".[]')
+# Bidi controls in a key are shown as \uXXXX escapes: closing their scopes instead would give
+# the keys "x<RLO>" and "x<RLO><PDF>" the same label.
+_BIDI_CONTROLS = _BIDI_EMBEDDINGS | _BIDI_ISOLATES | {_PDF, _PDI}
+# Every quoted key starts with a quote, and an unquoted key never holds one.
+_QUOTED_KEY_MARK = '"'
+_QUOTED_KEY_NOTE = (
+    "A key in double quotes is one stored key, written as a JSON string: it is empty or "
+    "holds a quote, a dot, a bracket or a bidirectional control character (shown as "
+    "\\uXXXX). Outside quotes, a dot leads to a nested key and [n] to item n of a list."
+)
+
+
+def _provenance_name(name: object) -> str:
+    """A stored key as one piece of a row label (not yet HTML-escaped).
+
+    The empty key is shown as ``""``. A key that holds a quote, a dot or a bracket is shown
+    as a JSON string too, so it cannot read as the empty key or as a path through other keys
+    (``'a.b'`` becomes ``"a.b"``, not the key ``b`` under ``a``; ``'a.""'`` becomes
+    ``"a.\\"\\""``). A key with a bidi control is quoted too, with each control written as a
+    ``\\uXXXX`` escape, so it reorders no text and two such keys keep different labels.
+    """
+    text = str(name)
+    if text and _PATH_CHARACTERS.isdisjoint(text) and _BIDI_CONTROLS.isdisjoint(text):
+        return text
+    quoted = json.dumps(text, ensure_ascii=False)
+    return "".join(f"\\u{ord(c):04x}" if c in _BIDI_CONTROLS else c for c in quoted)
 
 
 def _provenance_value(key: str, value: object) -> str:
