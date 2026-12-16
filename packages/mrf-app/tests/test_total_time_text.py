@@ -129,6 +129,7 @@ def _total_text(lines: list[str], pattern: str) -> str:
 def test_cli_and_app_show_milliseconds(
     qapp: "QApplication", monkeypatch: pytest.MonkeyPatch, command: str, point: str
 ) -> None:
+    assert SECONDS_DECIMALS == 3
     record = _record(MILLISECOND_TIMINGS_S)
     cli_total = _total_text(_cli_lines(monkeypatch, command, record), r"total time: (-?\d+\.\d+) s")
     app_total = _total_text(
@@ -138,8 +139,7 @@ def test_cli_and_app_show_milliseconds(
     for text, sep in ((cli_total, "."), (app_total, point)):
         assert len(text.split(sep)[1]) == SECONDS_DECIMALS
     assert app_total.replace(point, ".") == cli_total
-    total_s = total_time_s(MILLISECOND_TIMINGS_S.values())
-    assert cli_total == f"{total_s:.{SECONDS_DECIMALS}f}"
+    assert cli_total == "1.257"
 
 
 # -- the CLI ----------------------------------------------------------------------------
