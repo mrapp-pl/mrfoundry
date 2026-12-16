@@ -150,12 +150,12 @@ def _whole_minute_offset(value: datetime) -> datetime:
     return value
 
 
-_UNIX_TIME_TEXT: Final = re.compile(r"[+-]?\d+(?:\.\d*)?")
+_UNIX_TIME_TEXT: Final = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", re.ASCII)
 """A string that lax pydantic reads as Unix time instead of an ISO 8601 date-time."""
 
 
 def _iso_datetime(value: object) -> object:
-    # Lax pydantic reads a JSON number, and a string of digits such as "0", as Unix time
+    # Lax pydantic reads a JSON number, and a string holding a number such as "0", as Unix time
     # in UTC, so a damaged file holding ``"created_at": 0`` would load as 1970-01-01.
     # Python ``datetime`` objects pass; the formats of a string are left to pydantic.
     if isinstance(value, datetime):
@@ -164,7 +164,9 @@ def _iso_datetime(value: object) -> object:
         msg = f"a timestamp must be an ISO 8601 date-time string, got {type(value).__name__}"
         raise ValueError(msg)
     if _UNIX_TIME_TEXT.fullmatch(value):
-        msg = f"a timestamp must be an ISO 8601 date-time string, not Unix time {value!r}"
+        msg = (
+            f"a timestamp must be an ISO 8601 date-time string, not a number (Unix time): {value!r}"
+        )
         raise ValueError(msg)
     return value
 
