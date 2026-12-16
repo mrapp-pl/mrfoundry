@@ -12,6 +12,7 @@ Run only this suite with ``uv run pytest -m acceptance`` (see ``docs/m0-acceptan
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -282,3 +283,25 @@ def test_report_exits_nonzero_on_a_real_failure(
     assert status == 1
     assert "| 3 modulus = V/A | cube | **FAIL** |" in captured.out
     assert "M0 acceptance failed: 3 cube" in captured.err
+
+
+def test_stdout_of_a_run_is_the_report_alone(tmp_path: Path) -> None:
+    """OCCT log lines and progress lines stay off stdout: every stdout line is a report line.
+
+    The tool runs in a child process, so output that OCCT writes straight to file
+    descriptor 1 (which ``capsys`` would not see) lands in the captured stdout too.
+    """
+    out = tmp_path / "m0.md"
+    proc = subprocess.run(
+        [sys.executable, str(TOOL), "--solids", "cube", "--out", str(out)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=600,
+    )
+    assert proc.returncode == 0, proc.stderr
+    report_lines = out.read_text(encoding="utf-8").splitlines()
+    stray = [line for line in proc.stdout.splitlines() if line not in report_lines]
+    assert stray == [], f"stdout lines outside the report: {stray}"
+    assert proc.stdout == out.read_text(encoding="utf-8")
+    assert "importing cube ..." in proc.stderr.splitlines()
