@@ -1,0 +1,533 @@
+"""Play back a time series of scalar fields on a voxel grid in the 3D view.
+
+A stored simulation result, such as the fill fraction during filling or the temperature
+during solidification, is a sequence of frames: each frame has a time in seconds and one
+scalar value per voxel of a :class:`~mrfoundry.mesh.VoxelGrid`. :class:`TimeSeriesSource`
+is the interface the player reads them through; no file format is chosen here, and
+:class:`InMemoryTimeSeries` holds frames that are already in memory (for tests and for
+results computed in the same process).
+
+:class:`TimeSeriesView` is the player: a timeline slider, a play/pause button, a speed
+choice and a label with the current time. It draws the voxels inside the solid in the
+window's plotter (a ``QtInteractor``) with a color bar whose range is the range over all
+frames (:func:`series_value_range`), so a color means the same value in every frame.
+
+Values stay in SI units (rule 1): the time is shown in seconds and the values in the unit
+the source gives. Numbers are formatted with
+:func:`~mrfoundry.core.units.format_significant` and the decimal separator of the UI
+language (:func:`~mrfoundry.app.number_text.localize_number`).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from itertools import pairwise
+from typing import TYPE_CHECKING, Any, Final, Protocol, cast, runtime_checkable
+
+import numpy as np
+import pyvista as pv
+from numpy.typing import NDArray
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtWidgets import (
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSlider,
+    QVBoxLayout,
+    QWidget,
+)
+
+from mrfoundry.app.legend_labels import (
+    LEGEND_LABEL_COUNT,
+    LEGEND_POSITION,
+    LEGEND_SIZE,
+    legend_label_format,
+    legend_tick_actors,
+    legend_tick_texts,
+)
+from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
+from mrfoundry.core.units import format_significant
+from mrfoundry.mesh import VoxelGrid
+
+if TYPE_CHECKING:
+    from pyvistaqt import QtInteractor
+
+__all__ = [
+    "DEFAULT_FRAMES_PER_SECOND",
+    "FRAMES_PER_SECOND_CHOICES",
+    "SERIES_ARRAY",
+    "InMemoryTimeSeries",
+    "TimeSeriesSource",
+    "TimeSeriesView",
+    "frame_interval_ms",
+    "series_value_range",
+    "shown_cells",
+]
+
+SERIES_ARRAY: Final = "time_series_value"
+"""Name of the cell array that holds the values of the shown frame."""
+FRAMES_PER_SECOND_CHOICES: Final = (1, 2, 5, 10, 25)
+"""Playback speeds offered in the speed box, in frames per second of wall-clock time."""
+DEFAULT_FRAMES_PER_SECOND: Final = 5
+"""Playback speed chosen when the player opens."""
+_MS_PER_S: Final = 1000
+_VALUE_DIGITS: Final = 4
+"""Significant digits of the shown values (display only)."""
+_TIME_DIGITS: Final = 6
+"""Significant digits of the shown frame time, so close frames read differently."""
+_COLORMAP: Final = "viridis"
+_EN_DASH: Final = "\N{EN DASH}"
+
+
+@runtime_checkable
+class TimeSeriesSource(Protocol):
+    """A time series of scalar fields on one voxel grid, read frame by frame.
+
+    Frames are numbered from 0 to :attr:`frame_count` - 1 in the order of their times.
+    """
+
+    @property
+    def quantity(self) -> str:
+        """Name of the quantity, e.g. ``"fill_fraction"`` or ``"temperature"``."""
+        ...
+
+    @property
+    def unit(self) -> str:
+        """SI unit of the values, e.g. ``"1"`` for a fraction or ``"K"`` for a temperature."""
+        ...
+
+    @property
+    def grid(self) -> VoxelGrid:
+        """The voxel grid of every frame; only the voxels of its mask are shown."""
+        ...
+
+    @property
+    def frame_count(self) -> int:
+        """Number of frames (may be 0)."""
+        ...
+
+    def frame_time_s(self, index: int) -> float:
+        """Time of frame ``index`` in seconds."""
+        ...
+
+    def frame_values(self, index: int) -> NDArray[np.float64]:
+        """Values of frame ``index``: an array of the grid's shape ``(nx, ny, nz)``.
+
+        A NaN value marks a voxel without a value in that frame; it is drawn transparent.
+        """
+        ...
+
+
+@dataclass(frozen=True)
+class InMemoryTimeSeries:
+    """A :class:`TimeSeriesSource` whose frames are arrays in memory.
+
+    Raises:
+        ValueError: the numbers of times and frames differ, a frame does not have the
+            grid's shape, or the times are not finite and increasing.
+    """
+
+    quantity: str
+    unit: str
+    grid: VoxelGrid
+    times_s: Sequence[float]
+    frames: Sequence[NDArray[np.float64]] = field(repr=False)
+
+    def __post_init__(self) -> None:
+        times = tuple(float(t) for t in self.times_s)
+        if len(times) != len(self.frames):
+            raise ValueError(f"{len(times)} times but {len(self.frames)} frames")
+        if not all(np.isfinite(times)):
+            raise ValueError("frame times must be finite")
+        if any(later <= earlier for earlier, later in pairwise(times)):
+            raise ValueError("frame times must increase")
+        frames = []
+        for index, values in enumerate(self.frames):
+            array = np.array(values, dtype=np.float64, copy=True)
+            if array.shape != self.grid.mask.shape:
+                raise ValueError(
+                    f"frame {index} has shape {array.shape}, the grid {self.grid.mask.shape}"
+                )
+            array.flags.writeable = False
+            frames.append(array)
+        object.__setattr__(self, "times_s", times)
+        object.__setattr__(self, "frames", tuple(frames))
+
+    @property
+    def frame_count(self) -> int:
+        """Number of frames."""
+        return len(self.frames)
+
+    def frame_time_s(self, index: int) -> float:
+        """Time of frame ``index`` in seconds."""
+        return self.times_s[index]
+
+    def frame_values(self, index: int) -> NDArray[np.float64]:
+        """Values of frame ``index`` (read-only)."""
+        return self.frames[index]
+
+
+def series_value_range(source: TimeSeriesSource) -> tuple[float, float] | None:
+    """Return the smallest and largest finite value inside the solid over all frames.
+
+    ``None`` when there is no such value (no frames, an empty mask, or only NaN).
+    """
+    mask = source.grid.mask
+    low = np.inf
+    high = -np.inf
+    for index in range(source.frame_count):
+        values = np.asarray(source.frame_values(index), dtype=np.float64)[mask]
+        finite = values[np.isfinite(values)]
+        if finite.size:
+            low = min(low, float(finite.min()))
+            high = max(high, float(finite.max()))
+    if low > high:
+        return None
+    return low, high
+
+
+def frame_interval_ms(frames_per_second: int) -> int:
+    """Return the timer interval in milliseconds for ``frames_per_second`` (at least 1 ms)."""
+    if frames_per_second <= 0:
+        raise ValueError(f"frames_per_second must be positive, got {frames_per_second}")
+    return max(1, round(_MS_PER_S / frames_per_second))
+
+
+def shown_cells(grid: VoxelGrid) -> tuple[pv.UnstructuredGrid, NDArray[np.intp]]:
+    """Return the voxels inside the solid as cells in meters, with their flat grid indices.
+
+    The indices are positions in ``values.ravel(order="F")`` of an ``(nx, ny, nz)`` array,
+    the cell order of VTK (x fastest), so one frame's values for the cells are
+    ``values.ravel(order="F")[indices]``.
+    """
+    dimensions = [n + 1 for n in grid.mask.shape]
+    image = pv.ImageData(dimensions=dimensions, spacing=grid.spacing_m, origin=grid.origin_m)
+    indices = np.flatnonzero(grid.mask.ravel(order="F"))
+    # pyvista's stubs name the builtin ``int`` as the dtype, which numpy arrays never have.
+    cells = image.extract_cells(cast("Any", indices))
+    return cells, indices
+
+
+class TimeSeriesView(QWidget):
+    """Controls that play a :class:`TimeSeriesSource` in a plotter.
+
+    ``plotter`` is the window's 3D view; without one (no usable OpenGL) only the controls
+    work. Every user-visible string is set in :meth:`retranslate_ui`.
+    """
+
+    frame_changed = Signal(int)
+    """Another frame is shown: its index."""
+
+    def __init__(
+        self,
+        source: TimeSeriesSource,
+        plotter: QtInteractor | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("timeSeriesView")
+        self._source = source
+        self._plotter = plotter
+        self._actor: Any = None
+        self._bar_title: str | None = None
+        self._legend_label_actors: list[Any] = []
+        self._cleared = False
+        self._cells: pv.UnstructuredGrid | None = None
+        self._cell_indices: NDArray[np.intp] | None = None
+        self._value_range = series_value_range(source)
+        self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
+        """Decimal separator of the UI language (set by the window); a dot by default."""
+
+        layout = QVBoxLayout(self)
+        self.slider = QSlider(Qt.Orientation.Horizontal, self)
+        self.slider.setRange(0, max(0, source.frame_count - 1))
+        self.slider.setTracking(True)
+        layout.addWidget(self.slider)
+        self.time_label = QLabel(self)
+        layout.addWidget(self.time_label)
+
+        buttons = QHBoxLayout()
+        self.play_button = QPushButton(self)
+        self.play_button.setCheckable(True)
+        buttons.addWidget(self.play_button)
+        self.speed_label = QLabel(self)
+        buttons.addWidget(self.speed_label)
+        self.speed_combo = QComboBox(self)
+        for frames_per_second in FRAMES_PER_SECOND_CHOICES:
+            self.speed_combo.addItem("", frames_per_second)
+        self.speed_combo.setCurrentIndex(FRAMES_PER_SECOND_CHOICES.index(DEFAULT_FRAMES_PER_SECOND))
+        self.speed_label.setBuddy(self.speed_combo)
+        buttons.addWidget(self.speed_combo)
+        buttons.addStretch(1)
+        layout.addLayout(buttons)
+
+        self.range_label = QLabel(self)
+        self.range_label.setWordWrap(True)
+        layout.addWidget(self.range_label)
+
+        self.timer = QTimer(self)
+        self.timer.setInterval(frame_interval_ms(DEFAULT_FRAMES_PER_SECOND))
+        self.timer.timeout.connect(self._advance)
+
+        has_frames = source.frame_count > 0
+        for widget in (self.slider, self.play_button, self.speed_combo):
+            widget.setEnabled(has_frames)
+
+        self.slider.valueChanged.connect(self._on_slider_changed)
+        self.play_button.toggled.connect(self._on_play_toggled)
+        self.speed_combo.currentIndexChanged.connect(self._on_speed_changed)
+        self.retranslate_ui()
+        self._draw()
+
+    # -- state -------------------------------------------------------------------------
+
+    @property
+    def source(self) -> TimeSeriesSource:
+        """The played time series."""
+        return self._source
+
+    @property
+    def frame_index(self) -> int:
+        """Index of the shown frame (0 without frames)."""
+        return self.slider.value()
+
+    @property
+    def is_playing(self) -> bool:
+        """Whether the frames are being played."""
+        return self.timer.isActive()
+
+    @property
+    def frames_per_second(self) -> int:
+        """The chosen playback speed."""
+        return int(self.speed_combo.currentData())
+
+    @property
+    def value_range(self) -> tuple[float, float] | None:
+        """The color range: the value range over all frames, or ``None`` without values."""
+        return self._value_range
+
+    def set_frame(self, index: int) -> None:
+        """Show frame ``index`` (clamped to the frames there are)."""
+        self.slider.setValue(index)
+
+    def play(self) -> None:
+        """Start playing from the shown frame; from the first one when at the last frame."""
+        if self._source.frame_count < 2 or self._cleared:
+            self.play_button.setChecked(False)
+            return
+        if self.frame_index >= self._source.frame_count - 1:
+            self.set_frame(0)
+        self.timer.start()
+        self._set_play_checked(True)
+
+    def pause(self) -> None:
+        """Stop playing; the shown frame stays."""
+        self.timer.stop()
+        self._set_play_checked(False)
+
+    def _set_play_checked(self, checked: bool) -> None:
+        self.play_button.blockSignals(True)
+        self.play_button.setChecked(checked)
+        self.play_button.blockSignals(False)
+        self._update_play_text()
+
+    def _on_play_toggled(self, checked: bool) -> None:
+        if checked:
+            self.play()
+        else:
+            self.pause()
+
+    def _advance(self) -> None:
+        last = self._source.frame_count - 1
+        if self.frame_index >= last:
+            self.pause()
+            return
+        self.set_frame(self.frame_index + 1)
+        if self.frame_index >= last:
+            self.pause()
+
+    def _on_speed_changed(self, _index: int) -> None:
+        self.timer.setInterval(frame_interval_ms(self.frames_per_second))
+
+    def _on_slider_changed(self, _value: int) -> None:
+        self._update_time()
+        self._draw()
+        self.frame_changed.emit(self.frame_index)
+
+    # -- 3D view -----------------------------------------------------------------------
+
+    def _draw(self) -> None:
+        """Show the current frame in the plotter (the first call adds the actor)."""
+        if (
+            self._plotter is None
+            or self._cleared
+            or self._source.frame_count == 0
+            or self._value_range is None
+        ):
+            return
+        values = np.asarray(self._source.frame_values(self.frame_index), dtype=np.float64)
+        if self._cells is None or self._cell_indices is None:
+            self._cells, self._cell_indices = shown_cells(self._source.grid)
+            if self._cells.n_cells == 0:
+                return
+            self._cells.cell_data[SERIES_ARRAY] = values.ravel(order="F")[self._cell_indices]
+            self._bar_title = self.legend_title()
+            self._actor = self._plotter.add_mesh(
+                self._cells,
+                scalars=SERIES_ARRAY,
+                cmap=_COLORMAP,
+                # Fixed over all frames, so a color means the same value in every frame.
+                clim=self._value_range,
+                nan_opacity=0.0,
+                lighting=True,
+                render=False,
+                reset_camera=False,
+                scalar_bar_args={
+                    "title": self._bar_title,
+                    "n_labels": LEGEND_LABEL_COUNT,
+                    "fmt": legend_label_format(*self._value_range),
+                    "vertical": False,
+                    "position_x": LEGEND_POSITION[0],
+                    "position_y": LEGEND_POSITION[1],
+                    "width": LEGEND_SIZE[0],
+                    "height": LEGEND_SIZE[1],
+                },
+            )
+            self._add_legend_labels()
+        elif self._cells.n_cells:
+            np.copyto(
+                self._cells.cell_data[SERIES_ARRAY], values.ravel(order="F")[self._cell_indices]
+            )
+            self._cells.Modified()
+        self._plotter.render()
+
+    def _remove_legend_labels(self) -> None:
+        if self._plotter is not None:
+            for label in self._legend_label_actors:
+                self._plotter.renderer.remove_actor(label, render=False)
+        self._legend_label_actors = []
+
+    def _add_legend_labels(self) -> None:
+        """Label the color bar's ticks with the decimal separator of the UI language.
+
+        VTK prints its own labels with a dot, so they are replaced by text actors, as the
+        main window does for the distance field (:mod:`mrfoundry.app.legend_labels`).
+        """
+        self._remove_legend_labels()
+        if self._plotter is None or self._bar_title is None or self._value_range is None:
+            return
+        if self._bar_title not in self._plotter.scalar_bars:
+            return
+        bar = self._plotter.scalar_bars[self._bar_title]
+        low, high = self._value_range
+        texts = legend_tick_texts(
+            low, high, LEGEND_LABEL_COUNT, legend_label_format(low, high), self.decimal_point()
+        )
+        for label in legend_tick_actors(bar, texts, LEGEND_POSITION, LEGEND_SIZE):
+            self._plotter.renderer.add_actor(
+                label, reset_camera=False, pickable=False, render=False
+            )
+            self._legend_label_actors.append(label)
+
+    def shown_legend_labels(self) -> list[str]:
+        """The tick labels drawn under the color bar (empty without a color bar)."""
+        return [str(label.GetInput()) for label in self._legend_label_actors]
+
+    def shown_values(self) -> NDArray[np.float64] | None:
+        """The values drawn for the voxels inside the solid, or ``None`` when none are drawn."""
+        if self._cells is None or self._cells.n_cells == 0:
+            return None
+        return np.array(self._cells.cell_data[SERIES_ARRAY], dtype=np.float64)
+
+    def clear(self) -> None:
+        """Stop playing, remove the actor and the color bar, and disable the controls.
+
+        The view is finished afterwards: a new time series needs a new view.
+        """
+        self.pause()
+        self._cleared = True
+        for widget in (self.slider, self.play_button, self.speed_combo):
+            widget.setEnabled(False)
+        self._remove_legend_labels()
+        if self._plotter is not None and self._actor is not None:
+            self._plotter.remove_actor(self._actor, render=False)
+            if self._bar_title is not None and self._bar_title in self._plotter.scalar_bars:
+                self._plotter.scalar_bars.remove_scalar_bar(self._bar_title, render=False)
+            self._plotter.render()
+        self._actor = None
+        self._bar_title = None
+        self._cells = None
+        self._cell_indices = None
+
+    # -- texts -------------------------------------------------------------------------
+
+    def number(self, value: float) -> str:
+        """Return ``value`` with the shown digits and the decimal separator of the UI."""
+        return localize_number(format_significant(value, _VALUE_DIGITS), self.decimal_point())
+
+    def legend_title(self) -> str:
+        """Title of the color bar: the quantity and its unit."""
+        return self.tr("{quantity} [{unit}]").format(
+            quantity=self._source.quantity, unit=self._source.unit
+        )
+
+    def changeEvent(self, event: QEvent) -> None:
+        if event.type() == QEvent.Type.LanguageChange:
+            self.retranslate_ui()
+        super().changeEvent(event)
+
+    def retranslate_ui(self) -> None:
+        """Set every user-visible string in the current language."""
+        self.slider.setToolTip(self.tr("Move through the frames of the time series"))
+        self.slider.setAccessibleName(self.tr("Frame"))
+        self.speed_label.setText(self.tr("&Speed:"))
+        self.speed_combo.setToolTip(self.tr("Frames shown per second of playback"))
+        for item, frames_per_second in enumerate(FRAMES_PER_SECOND_CHOICES):
+            self.speed_combo.setItemText(
+                item, self.tr("{count} frames/s").format(count=frames_per_second)
+            )
+        self._update_play_text()
+        self._update_time()
+        self.range_label.setText(self.range_text())
+        if self._actor is not None and self._plotter is not None:
+            self._add_legend_labels()
+            self._plotter.render()
+
+    def _update_play_text(self) -> None:
+        if self.play_button.isChecked():
+            self.play_button.setText(self.tr("&Pause"))
+            self.play_button.setToolTip(self.tr("Stop playing at the shown frame"))
+        else:
+            self.play_button.setText(self.tr("&Play"))
+            self.play_button.setToolTip(self.tr("Play the frames up to the last one"))
+
+    def _update_time(self) -> None:
+        self.time_label.setText(self.time_text())
+
+    def time_text(self) -> str:
+        """Return the text that describes the shown frame."""
+        count = self._source.frame_count
+        if count == 0:
+            return self.tr("No frames to play.")
+        return self.tr("Frame {index} of {count}, t = {time} s").format(
+            index=self.frame_index + 1,
+            count=count,
+            time=localize_number(
+                format_significant(self._source.frame_time_s(self.frame_index), _TIME_DIGITS),
+                self.decimal_point(),
+            ),
+        )
+
+    def range_text(self) -> str:
+        """Return the text that gives the color range over all frames."""
+        if self._value_range is None:
+            return self.tr("No values to show.")
+        low, high = self._value_range
+        return self.tr("Color range over all frames: {low}{dash}{high} {unit}").format(
+            low=self.number(low),
+            dash=_EN_DASH,
+            high=self.number(high),
+            unit=self._source.unit,
+        )
