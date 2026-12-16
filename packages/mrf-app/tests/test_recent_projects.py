@@ -312,14 +312,15 @@ def test_a_write_after_a_temporary_failure_logs_nothing(
     folder.mkdir()
     caplog.clear()
     with caplog.at_level("WARNING", logger="mrfoundry.app.recent_projects"):
-        # Fresh settings share the unsaved changes of ``settings``, so read the file itself.
+        # Fresh settings share the unsaved changes of ``settings``, so read the file itself
+        # (by file name: an INI file writes a Windows path with its backslashes doubled).
         remove_recent_project(settings, project)
-        assert str(project) not in path.read_text()
-        assert str(other) in path.read_text()
+        assert project.name not in path.read_text()
+        assert other.name in path.read_text()
         add_recent_project(settings, project)
-        assert str(project) in path.read_text()
+        assert project.name in path.read_text()
         clear_recent_projects(settings)
-        assert str(other) not in path.read_text()
+        assert other.name not in path.read_text()
     assert caplog.records == []
 
     shutil.rmtree(folder)  # it fails again
