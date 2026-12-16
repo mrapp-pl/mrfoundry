@@ -1,4 +1,4 @@
-"""Redirected CLI output is UTF-8, whatever the console code page is."""
+"""Redirected CLI output is UTF-8, and no standard stream fails on a lone surrogate."""
 
 from __future__ import annotations
 
@@ -118,3 +118,21 @@ def test_stream_errors_are_kept_or_made_safe() -> None:
     use_utf8_when_redirected(strict, escaping)
     assert (strict.encoding, strict.errors) == ("utf-8", "backslashreplace")
     assert (escaping.encoding, escaping.errors) == ("utf-8", "surrogateescape")
+
+
+@_posix_only
+def test_redirected_stderr_keeps_backslashreplace(tmp_path: Path) -> None:
+    # Python gives stderr ``backslashreplace``; an ``error:`` line naming the path must survive.
+    script = (
+        "import sys\n"
+        "from mrfoundry.app.cli_encoding import use_utf8_when_redirected as f\n"
+        "f()\n"
+        "print('error: x\\udcff.mrcast', file=sys.stderr)\n"
+    )
+    err_file = tmp_path / "err.txt"
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONIOENCODING"}
+    with err_file.open("wb") as handle:
+        subprocess.run(
+            [sys.executable, "-c", script], stderr=handle, env=env, check=True, timeout=60
+        )
+    assert err_file.read_bytes().strip() == b"error: x\\udcff.mrcast"

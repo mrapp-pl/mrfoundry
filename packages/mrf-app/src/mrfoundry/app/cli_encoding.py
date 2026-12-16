@@ -1,4 +1,4 @@
-"""Text encoding of the CLI's standard streams when they are not a console."""
+"""Text encoding and error handler of the CLI's standard streams."""
 
 from __future__ import annotations
 
@@ -13,6 +13,8 @@ _FALLBACK_ERRORS = "backslashreplace"
 
 def use_utf8_when_redirected(*streams: TextIO) -> None:
     """Make redirected standard streams write UTF-8, and no stream fail on a character.
+
+    The name predates the error handler part: console streams are reconfigured too.
 
     A stream that is not a console (a file or a pipe) is switched to UTF-8, so
     characters such as ``±`` are not written in the Windows console code page.
