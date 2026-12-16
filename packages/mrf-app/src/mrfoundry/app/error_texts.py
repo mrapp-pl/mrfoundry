@@ -181,11 +181,33 @@ def technical_detail(error: BaseException) -> str:
 def log_error(logger: logging.Logger, what: str, error: BaseException) -> None:
     """Log that ``what`` failed, with the technical (English) detail and the traceback.
 
-    The traceback is released afterwards: it keeps every frame of the failed job (and its
-    arrays) alive for as long as the window holds the exception.
+    The tracebacks are released afterwards, those of ``error`` and of every exception in
+    its ``__cause__``/``__context__`` chain: each keeps the frames of the failed job (and
+    their arrays) alive for as long as the window holds the exception.
     """
     logger.error("%s: %s: %s", what, type(error).__name__, error, exc_info=error)
-    error.__traceback__ = None
+    _release_tracebacks(error)
+
+
+def _release_tracebacks(error: BaseException) -> None:
+    """Clear the traceback of ``error`` and of every exception chained to it.
+
+    Follows ``__cause__`` and ``__context__`` (and the members of exception groups),
+    visiting each exception once, so a cycle in the chain ends the walk.
+    """
+    seen: set[int] = set()
+    pending: list[BaseException] = [error]
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        current.__traceback__ = None
+        for linked in (current.__cause__, current.__context__):
+            if linked is not None:
+                pending.append(linked)
+        if isinstance(current, BaseExceptionGroup):
+            pending.extend(current.exceptions)
 
 
 def show_error_dialog(parent: QWidget | None, title: str, text: str, error: BaseException) -> None:
