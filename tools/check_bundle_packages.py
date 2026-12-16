@@ -1,4 +1,4 @@
-"""Check that no dev or build-only Python package is in the Windows (or Linux) bundle.
+"""Check that no dev or build-only package or GPU vendor runtime is in the app bundle.
 
 The build environment has no ``dev`` group (``uv sync --no-dev`` in build-windows.yml) and the
 spec excludes setuptools, but a package can still reach the bundle by an optional import.
@@ -7,9 +7,13 @@ Run 47730625657 had jsonschema, jsonschema_specifications, rpds and setuptools f
 archives of ``mrfoundry.exe`` and ``mrf.exe`` (see the ``excludes`` comment in
 ``installer/mrfoundry.spec``).
 
-Two places are checked:
+Three places are checked:
 
 - ``_internal``: top-level folders and ``*.dist-info`` folders, by name;
+- every file under the bundle folder, for a GPU vendor runtime library
+  (:data:`FORBIDDEN_NATIVE_LIBRARIES`, matched case-insensitively on the file name): the
+  installer must not ship one (``OpenCL.dll`` comes with the GPU driver on the user's computer,
+  and the CUDA, HIP and oneAPI/SYCL runtimes are never bundled);
 - the PYZ archive embedded in each executable (pure-Python modules go there, not to
   ``_internal``). The executables are read with ``PyInstaller.archive.readers``, the reader of
   PyInstaller's own archive viewer (``pyi-archive_viewer``), so this tool needs the build
@@ -27,13 +31,15 @@ Usage (from the repository root, in the build environment)::
 
     uv run --no-sync python tools/check_bundle_packages.py dist/mrfoundry
 
-Exit code 1 when a forbidden package is found, when an executable has no PYZ archive or an
-empty one, or when ``mrfoundry`` is not in a PYZ (a sign that the check read the wrong thing).
+Exit code 1 when a forbidden package or GPU vendor runtime library is found, when an executable
+has no PYZ archive or an empty one, or when ``mrfoundry`` is not in a PYZ (a sign that the check
+read the wrong thing).
 """
 
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import re
 import sys
 from collections.abc import Iterable
@@ -58,6 +64,23 @@ FORBIDDEN: tuple[str, ...] = (
     "importlinter",
     "grimp",
     "PyInstaller",
+)
+
+# File name patterns (fnmatch, compared case-insensitively) of GPU vendor runtime libraries that
+# must not be anywhere in the bundle: the installer never ships a GPU vendor runtime. OpenCL.dll
+# comes with the GPU driver on the user's computer, and the CUDA, HIP and oneAPI/SYCL runtimes
+# are never bundled. Windows names first, then the Linux names of the same libraries
+# (the same spec also builds on Linux, installer/README.md).
+FORBIDDEN_NATIVE_LIBRARIES: tuple[str, ...] = (
+    "OpenCL.dll",  # OpenCL ICD loader: installed with the GPU driver
+    "cudart*.dll",  # NVIDIA CUDA runtime (cudart64_12.dll): never bundled
+    "nvcuda.dll",  # NVIDIA CUDA driver API: part of the NVIDIA driver
+    "amdhip*.dll",  # AMD HIP runtime (amdhip64_6.dll): never bundled
+    "sycl*.dll",  # Intel oneAPI/SYCL runtime (sycl8.dll): never bundled
+    "libOpenCL.so*",  # OpenCL ICD loader on Linux
+    "libcudart.so*",  # NVIDIA CUDA runtime on Linux
+    "libamdhip64.so*",  # AMD HIP runtime on Linux
+    "libsycl.so*",  # Intel oneAPI/SYCL runtime on Linux
 )
 
 # The executables of the bundle (installer/mrfoundry.spec: EXE name="mrfoundry" and "mrf"), with
@@ -100,6 +123,26 @@ def forbidden_internal_entries(names: Iterable[str]) -> list[str]:
         key = match.group(1) if match else name
         if _normalize(key) in _FORBIDDEN_NORMALIZED:
             found.append(name)
+    return sorted(found)
+
+
+def forbidden_native_libraries(bundle: Path) -> list[tuple[str, str]]:
+    """Return ``(path, pattern)`` for every GPU vendor runtime library under ``bundle``.
+
+    ``path`` is relative to ``bundle``, with ``/`` as separator; ``pattern`` is the entry of
+    :data:`FORBIDDEN_NATIVE_LIBRARIES` it matches. Any entry that is not a directory counts (a
+    symbolic link too). Sorted by path.
+    """
+    found: list[tuple[str, str]] = []
+    for path in bundle.rglob("*"):
+        if path.is_dir():
+            continue
+        name = path.name.lower()
+        pattern = next(
+            (p for p in FORBIDDEN_NATIVE_LIBRARIES if fnmatch.fnmatchcase(name, p.lower())), None
+        )
+        if pattern is not None:
+            found.append((path.relative_to(bundle).as_posix(), pattern))
     return sorted(found)
 
 
@@ -162,6 +205,11 @@ def check_bundle(bundle: Path) -> list[str]:
     if found:
         problems.append(f"dev or build-only packages in _internal: {', '.join(found)}")
 
+    libraries = forbidden_native_libraries(bundle)
+    print(f"GPU vendor runtime libraries in the bundle: {len(libraries)}")
+    for path, pattern in libraries:
+        problems.append(f"GPU vendor runtime library in the bundle: {path} (matches {pattern})")
+
     executables, missing = find_executables(bundle)
     problems.extend(missing)
     for exe in executables:
@@ -194,6 +242,7 @@ def main(argv: list[str] | None = None) -> int:
         for problem in problems:
             print(f"error: {problem}", file=sys.stderr)
         return 1
+    print(f"OK: none of {', '.join(FORBIDDEN_NATIVE_LIBRARIES)} is in {args.bundle}")
     print(f"OK: none of {', '.join(FORBIDDEN)} is in {args.bundle}")
     return 0
 
