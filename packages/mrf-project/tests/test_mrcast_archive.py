@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import stat
 import sys
 import zipfile
@@ -497,9 +498,10 @@ def test_load_reports_deeply_nested_json_in_an_old_schema_as_damaged(
     entries = {"project.json": project_json, "provenance.json": provenance_json}
     path = _write_zip(tmp_path / "p.mrcast", entries)
 
-    with pytest.raises(CorruptedProjectError, match="is nested too deeply"):
+    message = rf" is damaged: {re.escape(nested_in)} is nested too deeply$"
+    with pytest.raises(CorruptedProjectError, match=re.escape(str(path)) + message):
         load_project(path)
-    with pytest.raises(CorruptedProjectError, match=r"^p\.mrcast is damaged"):
+    with pytest.raises(CorruptedProjectError, match=r"^p\.mrcast" + message):
         load_project_bytes(path.read_bytes(), name="p.mrcast")
 
 
