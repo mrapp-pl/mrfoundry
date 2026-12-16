@@ -5,11 +5,11 @@ importlib mode gives test modules names the child cannot import. The tests put t
 directory on ``sys.path``, which the child inherits.
 """
 
+import multiprocessing.connection as connection_module
 import os
 import sys
 import threading
 import time
-from multiprocessing.connection import Connection
 from typing import Any
 
 from mrfoundry.app.solver_process import ProgressReport
@@ -117,7 +117,8 @@ def warn_then_count_to(report: ProgressReport, n: int) -> str:
     (connection,) = (
         cell.cell_contents
         for cell in getattr(report, "__closure__", None) or ()
-        if isinstance(cell.cell_contents, Connection)
+        # The common base of ``Connection`` and the ``PipeConnection`` of Windows.
+        if isinstance(cell.cell_contents, connection_module._ConnectionBase)
     )
     connection.send(("warning", "the test job's warning"))
     return count_to(report, n)
