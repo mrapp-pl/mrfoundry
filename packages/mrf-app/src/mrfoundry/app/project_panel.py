@@ -43,7 +43,6 @@ from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.side_panel import (
     WrapAnywhereLabel,
     fit_width_to_body,
-    make_text_selectable,
     set_scrollable_body,
 )
 from mrfoundry.app.wall_text import (
@@ -223,7 +222,6 @@ class ProjectPanel(QDockWidget):
         self.info_label = WrapAnywhereLabel(body)
         margins = layout.contentsMargins()
         self.info_label.wrap_width_px = _PANEL_MIN_WIDTH_PX - margins.left() - margins.right()
-        make_text_selectable(self.info_label)
         layout.addWidget(self.info_label)
         self.analyses_label = QLabel(body)
         layout.addWidget(self.analyses_label)
