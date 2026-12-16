@@ -217,3 +217,25 @@ def test_step_reader_rejects_a_vertex_only_file_with_model_import_error(tmp_path
         StepReader().read(path, None)
     # The message points at the size, since a unit mix-up is the likely cause.
     assert "check the length unit" in str(caught.value)
+
+
+def test_step_reader_rejects_geometry_collapsed_below_the_occt_tolerance(
+    tmp_path: Path,
+) -> None:
+    # A 1 x 2 x 3 m box in a millimeter file with every coordinate scaled from E+03 to E-12:
+    # a valid file whose model (1e-15 m to 3e-15 m) collapses below the OCCT tolerance, so
+    # OCCT gives an open bounding box with corners at its "infinite" value (#1200).
+    source = tmp_path / "box.step"
+    write_step(BRepPrimAPI_MakeBox(1.0, 2.0, 3.0).Shape(), source)
+    text = source.read_text(encoding="ascii")
+    assert "E+03" in text
+    path = tmp_path / "collapsed.step"
+    path.write_text(text.replace("E+03", "E-12"), encoding="ascii")
+    with pytest.raises(ModelImportError, match="is degenerate") as caught:
+        StepReader().read(path, None)
+    message = str(caught.value)
+    assert "collapsed below the OCCT tolerance or unbounded" in message
+    assert "check the length unit of the file and the model in CAD" in message
+    # No size is given: the box corners are not the model's size.
+    assert "diagonal" not in message
+    assert "e+100" not in message

@@ -175,7 +175,7 @@ class StepReader:
                 )
             )
 
-        diagonal_m = _bounding_box_diagonal_m(shape)
+        diagonal_m = _bounding_box_diagonal_m(shape, path)
         # Checked before tessellating: OCCT rejects a deflection below its tolerance.
         linear_deflection_m = max(
             self.relative_linear_deflection * diagonal_m, _MIN_LINEAR_DEFLECTION_M
@@ -237,10 +237,29 @@ def _size_hint(diagonal_m: float, unit_name: str) -> str:
     )
 
 
-def _bounding_box_diagonal_m(shape: object) -> float:
+def _bounding_box_diagonal_m(shape: object, path: Path) -> float:
+    """The diagonal of the bounding box of ``shape`` in meters.
+
+    Raises:
+        ModelImportError: The box is empty, or it is open or its diagonal is not finite.
+            OCCT opens a box (and puts its corners at its own "infinite" value) when the
+            geometry collapses below its tolerance, for example coordinates written with the
+            wrong exponent or a unit with a zero factor (#1200), or when the geometry is
+            unbounded. Such a box has no real size, so the message gives none.
+    """
     box = Bnd_Box()
     BRepBndLib.Add_s(shape, box)
     if box.IsVoid():
         raise ModelImportError("the STEP shape has an empty bounding box")
+    degenerate = ModelImportError(
+        f"the STEP geometry of {path} is degenerate (collapsed below the OCCT tolerance or "
+        "unbounded), so it has no measurable size; check the length unit of the file and "
+        "the model in CAD"
+    )
+    if box.IsOpen():
+        raise degenerate
     low, high = box.CornerMin(), box.CornerMax()
-    return math.dist(low.Coord(), high.Coord())
+    diagonal_m = math.dist(low.Coord(), high.Coord())
+    if not math.isfinite(diagonal_m):
+        raise degenerate
+    return diagonal_m
