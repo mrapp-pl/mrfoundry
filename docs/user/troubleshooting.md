@@ -61,11 +61,15 @@ prints the traceback on the terminal ([cli.md](../cli.md#exit-codes-and-errors))
 ## Opening a model
 
 The dialog "Cannot open model" says "The file <name> could not be opened as a casting model:" and
-then a short general sentence, for example "The casting model could not be imported. See the details."
-It does not show the English reason from the table below. That reason is under **Show Details...**
-in the dialog (as `ModelImportError: <reason>`) and in the log file. This holds for every reason
-in the table, including the messages about truncated STL files. The command line prints the reason
-itself after `error:`. The reason is one of:
+then a short general sentence (`mrf-app/src/mrfoundry/app/error_texts.py`, `describe_error`). It
+does not show the English reason from the table below. That reason is under **Show Details...** in
+the dialog (as `<exception type>: <reason>`, `technical_detail`) and in the log file. For most
+reasons in the table, including the messages about truncated STL files, the exception type is
+`ModelImportError` and the sentence is "The casting model could not be imported. See the details."
+Two reasons differ: `no reader for '.xyz' files; ...` is an `UnsupportedFormatError` and the
+dialog says "This file format is not supported."; `casting model file not found: <path>` is a
+`FileNotFoundError` and the dialog says "The file was not found." The command line prints the
+reason itself after `error:`. The reason is one of:
 
 | Reason (from the code) | Cause and what to do | Code |
 | --- | --- | --- |
@@ -263,10 +267,15 @@ method. The stored result is not changed until you do.
 
 "Analysis failed" says "The distance field could not be computed:\n<reason>". The reason in the
 dialog is a short translated sentence (`mrf-app/src/mrfoundry/app/error_texts.py`,
-`describe_error`). The English message of the code is under **Show Details...** in the dialog, in
-the log file, and printed by `mrf` after `error:`.
+`describe_error`). The English message of the code is under **Show Details...** in the dialog and
+in the log file. `mrf analyze` and `mrf run` print the same message after `error:`, except for the
+two cell-limit messages: they keep the text before the first `;` and replace the hint about
+`max_cells` with `; use a coarser --spacing-mm` when `--spacing-mm` was given, or with
+`; try giving the voxel spacing with --spacing-mm` when it was not
+(`mrf-app/src/mrfoundry/app/cli_analysis.py`, `_cell_limit_text`). For example:
+`error: the grid would have N cells, more than max_cells=100000000; use a coarser --spacing-mm`.
 
-| The dialog shows | English message (details, log, `mrf`) | Cause and what to do | Code |
+| The dialog shows | English message (details, log) | Cause and what to do | Code |
 | --- | --- | --- | --- |
 | "The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first." | `voxelization needs a watertight surface mesh; repair the model in CAD first` | Open surface; see above. | `mrf-mesh/src/mrfoundry/mesh/voxelization.py` (`OpenSurfaceError`) |
 | "The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing." | `the grid would have N cells, more than max_cells=100000000; use a coarser spacing or raise max_cells` | The explicit voxel spacing in "Analysis resolution" is too small for this model. Enter a larger spacing, or untick it for the automatic spacing. The app and `mrf` do not let you raise the limit of 100 million cells. | `mrf-mesh/src/mrfoundry/mesh/generate.py` (`MAX_CELLS`, `CellLimitError`) |
