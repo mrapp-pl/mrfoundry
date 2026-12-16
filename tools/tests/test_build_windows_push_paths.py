@@ -5,8 +5,10 @@
 each of them, or a push to main that changes only such a file (for example a page of the
 offline user guide in ``docs/user/``) builds no new bundle (#1210).
 
-A path without a suffix is a directory; it counts as covered when a file inside it is. The
-workflow is read line by line, without a YAML library, as in ``test_workflow_tool_paths.py``.
+A path that is a directory in the repo counts as covered when a file directly inside it is.
+Only the literal form ``REPO_ROOT / "..."`` is found: a path built another way (``joinpath``,
+an f-string) is not checked, so the spec keeps to that form. The workflow is read line by line,
+without a YAML library, as in ``test_workflow_tool_paths.py``.
 """
 
 import re
@@ -84,9 +86,9 @@ def _pattern_regex(pattern: str) -> re.Pattern[str]:
     return re.compile("".join(parts))
 
 
-def is_covered(path: str, patterns: list[str]) -> bool:
+def is_covered(path: str, patterns: list[str], root: Path = ROOT) -> bool:
     """Return whether a change to ``path`` (a file in it, for a directory) triggers the filter."""
-    probe = path if Path(path).suffix else f"{path}/any_file.md"
+    probe = f"{path}/any_file.md" if (root / path).is_dir() else path
     covered = False
     for pattern in patterns:
         negated = pattern.startswith("!")
@@ -162,5 +164,7 @@ def test_push_paths_needs_a_filter() -> None:
         ("tools/x.py", ["tools/**", "!tools/x.py"], False),
     ],
 )
-def test_is_covered(path: str, patterns: list[str], expected: bool) -> None:
-    assert is_covered(path, patterns) is expected
+def test_is_covered(path: str, patterns: list[str], expected: bool, tmp_path: Path) -> None:
+    for directory in ("docs/user/images", "packages/mrf-app/src/mrfoundry/app/i18n"):
+        (tmp_path / directory).mkdir(parents=True)
+    assert is_covered(path, patterns, tmp_path) is expected
