@@ -51,6 +51,10 @@ class _CheckError(Exception):
     """A ``.ts`` file could not be checked; the message names the file and the reason."""
 
 
+class _CheckEnded(_CheckError):
+    """The check of a ``.ts`` file cannot go on (a Qt tool is missing, or a copy failed)."""
+
+
 def _parse(ts_path: Path, reported_as: str | None = None) -> ET.Element:
     """Return the root element of a ``.ts`` file.
 
@@ -65,10 +69,10 @@ def _parse(ts_path: Path, reported_as: str | None = None) -> ET.Element:
         raise _CheckError(f"{reported_as or ts_path}: cannot be read: {error}") from error
 
 
-def _messages(ts_path: Path, reported_as: str | None = None) -> list[tuple[str, str, ET.Element]]:
-    """Return ``(context, source, translation element)`` for every message of a ``.ts`` file."""
+def _messages(root: ET.Element) -> list[tuple[str, str, ET.Element]]:
+    """Return ``(context, source, translation element)`` for every message of a ``.ts`` root."""
     result = []
-    for context in _parse(ts_path, reported_as).iter("context"):
+    for context in root.iter("context"):
         name = context.findtext("name", default="")
         for message in context.iter("message"):
             translation = message.find("translation")
@@ -82,22 +86,38 @@ def _code_sources(i18n_dir: Path) -> list[Path]:
     return sorted(i18n_dir.parent.glob("*.py"))
 
 
-def _updated_copy(source: Path, code: list[Path], tmp_dir: Path) -> Path:
-    """Run ``pyside6-lupdate`` on a copy of ``source``; return the copy.
+def _run_qt_tool(source: Path, name: str, args: list[str]) -> subprocess.CompletedProcess[str]:
+    """Run the PySide6 tool ``name`` with ``args`` for the check of ``source``.
 
-    No ``-no-obsolete``: a message whose text left the code stays, marked ``vanished``, and
-    a text missing from the file is added as ``unfinished``.
+    Raise ``_CheckEnded`` when the tool is not installed or cannot be started.
     """
-    root = _parse(source)
+    try:
+        return subprocess.run([_qt_tool(name), *args], capture_output=True, text=True)
+    except OSError as error:  # FileNotFoundError from _qt_tool, or a failed start
+        raise _CheckEnded(f"{source}: cannot run {name}: {error}") from error
+
+
+def _updated_copy(source: Path, root: ET.Element, code: list[Path], tmp_dir: Path) -> Path:
+    """Run ``pyside6-lupdate`` on a copy of ``source`` (whose parsed root is ``root``).
+
+    Return the copy. No ``-no-obsolete``: a message whose text left the code stays, marked
+    ``vanished``, and a text missing from the file is added as ``unfinished``. Raise
+    ``_CheckEnded`` when the copy cannot be made or ``pyside6-lupdate`` cannot run, and
+    ``_CheckError`` when ``pyside6-lupdate`` fails.
+    """
     language = root.get("language", "")
     source_language = root.get("sourcelanguage", _DEFAULT_SOURCE_LANGUAGE)
     updated = tmp_dir / source.name
-    shutil.copyfile(source, updated)
-    command = [_qt_tool("pyside6-lupdate"), *(str(path) for path in code)]
-    command += ["-source-language", source_language, "-locations", "none"]
+    try:
+        shutil.copyfile(source, updated)
+    except OSError as error:
+        reason = error.strerror or error
+        raise _CheckEnded(f"{source}: cannot be copied to {updated}: {reason}") from error
+    args = [str(path) for path in code]
+    args += ["-source-language", source_language, "-locations", "none"]
     if language:
-        command += ["-target-language", language]
-    result = subprocess.run([*command, "-ts", str(updated)], capture_output=True, text=True)
+        args += ["-target-language", language]
+    result = _run_qt_tool(source, "pyside6-lupdate", [*args, "-ts", str(updated)])
     if result.returncode != 0:
         output = (result.stderr or result.stdout).strip()
         raise _CheckError(f"{source}: pyside6-lupdate failed: {output}")
@@ -109,7 +129,9 @@ def check_file(source: Path, code: list[Path], tmp_dir: Path) -> list[str]:
 
     A ``.ts`` file that cannot be read ends its check with one message. A failure of
     ``pyside6-lupdate`` is one more problem: the ones found before it are kept and
-    ``pyside6-lrelease`` still runs.
+    ``pyside6-lrelease`` still runs. A Qt tool that is missing or cannot be started, or a
+    copy of the file that cannot be made, ends the check with one more problem (the ones
+    found before it are kept).
     """
     try:
         return _check_file(source, code, tmp_dir)
@@ -119,7 +141,9 @@ def check_file(source: Path, code: list[Path], tmp_dir: Path) -> list[str]:
 
 def _check_file(source: Path, code: list[Path], tmp_dir: Path) -> list[str]:
     problems: list[str] = []
-    for context, text, translation in _messages(source):
+    root = _parse(source)
+    messages = _messages(root)
+    for context, text, translation in messages:
         kind = translation.get("type")
         if kind in _GONE:
             problems.append(f"{source}: {context}: {text!r} is no longer in the code ({kind})")
@@ -127,36 +151,40 @@ def _check_file(source: Path, code: list[Path], tmp_dir: Path) -> list[str]:
             problems.append(f"{source}: {context}: {text!r} is not finished ({kind})")
         elif not translation.text:
             problems.append(f"{source}: {context}: {text!r} has an empty translation")
-    known = {(context, text): tr.get("type") for context, text, tr in _messages(source)}
+    known = {(context, text): tr.get("type") for context, text, tr in messages}
     if code:
         try:
-            problems += _compare_with_code(source, code, tmp_dir, known)
+            problems += _compare_with_code(source, root, code, tmp_dir, known)
+        except _CheckEnded as error:
+            return [*problems, str(error)]
         except _CheckError as error:
             # The .ts file itself was read above; keep its problems and still run lrelease.
             problems.append(str(error))
     built = tmp_dir / source.with_suffix(".qm").name
-    result = subprocess.run(
-        [_qt_tool("pyside6-lrelease"), str(source), "-qm", str(built)],
-        capture_output=True,
-        text=True,
-    )
+    try:
+        result = _run_qt_tool(source, "pyside6-lrelease", [str(source), "-qm", str(built)])
+    except _CheckEnded as error:
+        return [*problems, str(error)]
     if result.returncode != 0 or not built.exists():
         problems.append(f"{source}: pyside6-lrelease failed: {result.stderr.strip()}")
     return problems
 
 
 def _compare_with_code(
-    source: Path, code: list[Path], tmp_dir: Path, known: dict[tuple[str, str], str | None]
+    source: Path,
+    root: ET.Element,
+    code: list[Path],
+    tmp_dir: Path,
+    known: dict[tuple[str, str], str | None],
 ) -> list[str]:
     """Return the ``tr()`` texts that differ between the code and ``source``.
 
     Raise ``_CheckError`` when ``pyside6-lupdate`` fails or writes a file that is not XML.
     """
     problems: list[str] = []
-    updated = _updated_copy(source, code, tmp_dir)
-    for context, text, translation in _messages(
-        updated, reported_as=f"{source}: the file written by pyside6-lupdate"
-    ):
+    updated = _updated_copy(source, root, code, tmp_dir)
+    updated_root = _parse(updated, reported_as=f"{source}: the file written by pyside6-lupdate")
+    for context, text, translation in _messages(updated_root):
         if (context, text) not in known:
             problems.append(f"{source}: {context}: {text!r} is in the code but not in the file")
         elif translation.get("type") in _GONE and known[(context, text)] not in _GONE:

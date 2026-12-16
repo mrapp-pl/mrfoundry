@@ -22,6 +22,7 @@ __all__ = [
     "REPORT_FORMATS",
     "OutputIsProjectFileError",
     "PdfFontsMissingError",
+    "PdfQtMissingError",
     "ProjectReplacedError",
     "check_report_arguments",
     "read_project_once",
@@ -64,6 +65,10 @@ class PdfFontsMissingError(RuntimeError):
     """The PDF report cannot be rendered: the Qt platform has no fonts installed."""
 
 
+class PdfQtMissingError(RuntimeError):
+    """The PDF report cannot be rendered: a Qt library, or a system library it needs, is missing."""
+
+
 class ProjectReplacedError(RuntimeError):
     """The project file on disk holds another casting model than the project in the window."""
 
@@ -86,14 +91,25 @@ def write_project_report(
     :class:`OutputIsProjectFileError` (a ``ValueError``) when ``output`` is the project
     file itself, ``FileExistsError`` when
     ``output`` exists and ``overwrite`` is false, ``ProjectFileError`` for an unreadable
-    project and ``OSError`` when writing fails. ``fmt`` is ``html`` or ``pdf`` (draft); by
-    default it follows the suffix of ``output`` (see :func:`report_format`).
+    project and ``OSError`` when writing fails. A PDF raises :class:`PdfQtMissingError`
+    when the Qt renderer cannot be imported (for example a missing system library such as
+    ``libEGL.so.1``) and :class:`PdfFontsMissingError` when Qt has no fonts; neither writes
+    ``output``. ``fmt`` is ``html`` or ``pdf`` (draft); by default it follows the suffix of
+    ``output`` (see :func:`report_format`).
     """
     kind = report_format(output, fmt)
     html = render_report_html(project, output, overwrite=overwrite, fmt=fmt)
     content = html.encode("utf-8")
     if kind == "pdf":
-        from mrfoundry.app.report_pdf import html_to_pdf_bytes
+        try:
+            from mrfoundry.app.report_pdf import html_to_pdf_bytes
+        except ImportError as exc:
+            if (exc.name or "").startswith("mrfoundry"):
+                raise  # our own module is broken: a program error, not the environment
+            detail = " ".join(str(exc).split())  # one line, whatever the loader printed
+            raise PdfQtMissingError(
+                f"the PDF report needs the Qt libraries, and one could not be loaded: {detail}"
+            ) from exc
 
         content = html_to_pdf_bytes(html)
     write_report_bytes(output, content)

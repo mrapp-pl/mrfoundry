@@ -262,7 +262,7 @@ The agreement is recorded in [this comment on PR #80](https://github.com/mrapp-p
 
 ## 6. Reading: how problems are reported
 
-The project file errors of `errors.py` all derive from `ProjectFileError`; `NewerSchemaVersionError` is a subclass of `UnsupportedSchemaVersionError`. `load_project` (`archive.py`) reports:
+The project file errors of `errors.py` all derive from `ProjectFileError`; `NewerSchemaVersionError` is a subclass of `UnsupportedSchemaVersionError`. `load_project` (`archive.py`) reports the errors below. `load_project_bytes` (`archive.py`) reads an archive that is already in memory and reports the same errors except the two `path` rows (`FileNotFoundError`, `IsADirectoryError`), because it does not touch the file system; its `name` argument stands for the file in the messages:
 
 | Situation | Exception |
 |---|---|
@@ -285,6 +285,8 @@ The project file errors of `errors.py` all derive from `ProjectFileError`; `Newe
 | Two entry names that differ only in letter case (equal after `str.casefold`), in Unicode normalization (equal after NFC normalization) or in trailing dots or spaces of a component, checked before the size limit and before any entry is read | `UnsafeArchiveError` |
 | A file entry name that is also a folder of another entry name (`input/a.stl` and `input/a.stl/b.stl`), compared the same way, checked before the size limit and before any entry is read | `UnsafeArchiveError` |
 | Total uncompressed size over `max_uncompressed_bytes` (default `DEFAULT_MAX_UNCOMPRESSED_BYTES`, 2 GiB, a software safety limit against ZIP bombs), checked on declared sizes and again while reading | `ArchiveTooLargeError` |
+
+`ArchiveTooLargeError` carries the size that went over the limit in `size_bytes` and the limit in `limit_bytes`, both in bytes. For a load, `size_bytes` is the total size declared in the central directory, or, when the limit is passed while reading, the bytes counted until then (a lower bound of the real size, at most one read chunk over the limit); each attribute is `None` only when the error is raised without it (`mrfoundry.project.errors`: `ArchiveTooLargeError`).
 
 The archive is read fully into memory and never extracted to disk by this module. The result is a `LoadedProject` with `project`, `provenance` and `files` (a mapping from archive path to bytes, for entries under `input/`, `cad/` and `results/`).
 
