@@ -101,11 +101,34 @@ jobs:
       # through fake sources. PoCL (a CPU OpenCL runtime, MIT) and the ocl-icd loader
       # (libOpenCL.so.1, BSD-2-Clause) from the Ubuntu archive give the real ctypes code a real
       # device. Installed after pytest, so the tests above run as before. Linux only.
+      # The download (about 70 MB with LLVM) is bounded: a mirror that hangs or crawls once
+      # used up the whole job timeout. apt's own timeout only catches a stalled connection,
+      # not a slow one, so each attempt also runs under `timeout`, and a second attempt opens
+      # new connections. Only the download is retried; the install then runs from the local
+      # cache, so a killed attempt never leaves dpkg half done. If both attempts fail, the job
+      # fails with an error that names the mirror, so the detection check below stays
+      # meaningful instead of being skipped.
       - name: Install a CPU OpenCL runtime (PoCL)
         if: runner.os == 'Linux'
+        timeout-minutes: 8
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pocl-opencl-icd ocl-icd-libopencl1
+          apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+          pkgs=(pocl-opencl-icd ocl-icd-libopencl1)
+          downloaded=false
+          for attempt in 1 2; do
+            if sudo timeout 60 apt-get "${apt_opts[@]}" update \
+              && sudo timeout 120 apt-get "${apt_opts[@]}" install -y --no-install-recommends \
+                --download-only "${pkgs[@]}"; then
+              downloaded=true
+              break
+            fi
+            echo "::warning::PoCL download attempt $attempt failed or timed out (slow or unreachable apt mirror)"
+          done
+          if [ "$downloaded" != true ]; then
+            echo "::error::Could not download PoCL from the apt mirror in 2 attempts. This is an infrastructure failure, not a test failure: re-run the job."
+            exit 1
+          fi
+          sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends "${pkgs[@]}"
 
       - name: OpenCL detection finds the PoCL CPU device
         if: runner.os == 'Linux'
