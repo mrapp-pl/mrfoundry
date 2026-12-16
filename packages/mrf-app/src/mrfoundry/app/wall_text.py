@@ -4,7 +4,7 @@ This module does not import Qt, so the command-line interface can use it; the de
 uses the same functions, so both show the same digits. The words around the numbers are
 translated in the app (:mod:`mrfoundry.app.field_panel`, :mod:`mrfoundry.app.project_panel`).
 
-* An **estimated** thinnest wall is shown with its stated uncertainty, ``38.3 ± 5.8`` mm.
+* An **estimated** thinnest wall is shown with its stated uncertainty, ``38.3 ± 2.4`` mm.
   The uncertainty is rounded to two significant digits when its first three digits are 100
   to 354, and to one significant digit otherwise (355 to 999 rounds up to the next power of
   ten with two digits), and the value to the same decimal place: a common convention

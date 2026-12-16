@@ -72,6 +72,10 @@ one of the source checkout, or the one given with ``--public-materials``.
 ``mrf set-alloy`` is the only other command that takes a profile; it loads the whole profile
 but uses only its materials.
 
+``mrf hardware`` prints the processor, memory and OpenCL devices this computer reports
+(:func:`mrfoundry.app.hardware.detect_hardware`), as text or with ``--json`` as JSON;
+:mod:`mrfoundry.app.cli_hardware` implements it.
+
 ``mrf --version`` prints ``mrf <version>``, the version of the installed ``mrf-app``
 (:func:`mrfoundry.app.version.app_version`, also shown in the About box of the desktop app),
 and exits with code 0 without a command.
@@ -101,14 +105,13 @@ import errno
 import hashlib
 import io
 import logging
-import math
 import os
 import signal
 import sys
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final, TextIO, cast
+from typing import TYPE_CHECKING, Final, TextIO, cast
 
 from mrfoundry.app.alloy_choice import (
     AlloyChoice,
@@ -116,20 +119,23 @@ from mrfoundry.app.alloy_choice import (
     load_alloy_registry,
     require_alloy,
 )
-from mrfoundry.app.cli_analysis import _print_analysis, add_analysis_parsers, positive_length
+from mrfoundry.app.cli_analysis import _print_analysis, add_analysis_parsers
+from mrfoundry.app.cli_args import (
+    EXIT_ERROR,
+    EXIT_INTERRUPTED,
+    EXIT_OK,
+    EXIT_USAGE,
+    finite_length,
+    positive_length,
+    project_name,
+)
 from mrfoundry.app.cli_encoding import use_utf8_when_redirected
+from mrfoundry.app.cli_hardware import add_hardware_parser
 from mrfoundry.app.cli_hot_spots import add_hot_spots_parser
 from mrfoundry.app.cli_profile import manifest_warnings, public_layer
 from mrfoundry.app.cli_profile import register as add_profile_parser
 from mrfoundry.app.logging_setup import configure_cli_logging
-from mrfoundry.app.model_readers import build_reader_registry, model_format_for
-from mrfoundry.app.parting_range import model_range_along_m, parting_height_in_range
 from mrfoundry.app.project_file_name import project_output_path
-from mrfoundry.app.report_export import (
-    REPORT_FORMATS,
-    PdfFontsMissingError,
-    write_project_report,
-)
 from mrfoundry.app.version import app_version
 from mrfoundry.core.constants import TODO_SOURCE
 from mrfoundry.core.materials import MaterialLoadError
@@ -143,8 +149,6 @@ from mrfoundry.core.units import (
     m_to_mm,
     mm_to_m,
 )
-from mrfoundry.geometry import VOLUME_UNRELIABLE_CODES
-from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.project import (
     AXIS_DIRECTIONS,
     CastingModelRef,
@@ -156,26 +160,39 @@ from mrfoundry.project import (
     load_project,
     save_project,
 )
-from mrfoundry.workflow import (
-    ImportResult,
-    create_project_from_import,
-    import_casting_model,
-    import_casting_model_from_project,
-    merge_stored_analyses,
-)
 
-__all__ = ["DEFAULT_MESH_UNIT", "build_registry", "main", "positive_length"]
+if TYPE_CHECKING:
+    # The model readers, the report and the workflow are imported in the commands that use
+    # them: they load trimesh and SciPy, which ``mrf --help`` and the commands without a
+    # model (``mrf profile``, ``mrf hardware``) do not need.
+    from mrfoundry.geometry.model_readers import ReaderRegistry
+    from mrfoundry.workflow import ImportResult
+
+__all__ = [
+    "DEFAULT_MESH_UNIT",
+    "EXIT_ERROR",
+    "EXIT_INTERRUPTED",
+    "EXIT_OK",
+    "EXIT_USAGE",
+    "build_registry",
+    "finite_length",
+    "main",
+    "positive_length",
+    "project_name",
+]
+"""Public names; the exit codes and the value parsers are re-exported from ``cli_args``."""
 
 DEFAULT_MESH_UNIT: Final = "mm"
 """Length unit assumed for files without units (STL) when ``--unit`` is not given."""
 
-_log = logging.getLogger(__name__)
+_REPORT_FORMATS: Final = ("html", "pdf")
+"""The choices of ``mrf report --format``: ``report_export.REPORT_FORMATS``, which a test checks.
 
-EXIT_OK: Final = 0
-EXIT_ERROR: Final = 1
-EXIT_USAGE: Final = 2
-EXIT_INTERRUPTED: Final = 130
-"""Exit code after Ctrl-C: 128 plus the number of SIGINT, the convention of POSIX shells."""
+Not imported from there: ``report_export`` loads the analysis modules, which ``mrf --help``
+does not need.
+"""
+
+_log = logging.getLogger(__name__)
 
 type CommandHandler = Callable[[argparse.Namespace, TextIO, TextIO], int]
 """A command function: takes the parsed arguments, stdout and stderr; returns the exit code."""
@@ -183,11 +200,26 @@ type CommandHandler = Callable[[argparse.Namespace, TextIO, TextIO], int]
 
 def build_registry() -> ReaderRegistry:
     """Return the reader registry of the CLI: STL, and STEP from mrf-cad."""
+    from mrfoundry.app.model_readers import build_reader_registry
+
     return build_reader_registry()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return its exit code."""
+    # Started with stderr closed (``2>&-``): ``print(file=None)`` would write to stdout. Without
+    # a stdout either (no console at all) nothing can reach stdout, and the commands run as before.
+    if sys.stderr is None and sys.stdout is not None:
+        sys.stderr = _ClosedStderr()
+        try:
+            return _main(argv)
+        finally:
+            sys.stderr = None
+    return _main(argv)
+
+
+def _main(argv: Sequence[str] | None) -> int:
+    """Run the CLI with the standard streams :func:`main` has set up."""
     use_utf8_when_redirected()
     parser = _parser()
     args = parser.parse_args(argv)
@@ -200,15 +232,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             out.flush()  # a closed stdout fails here, not at interpreter shutdown
     except BrokenPipeError:
         if out is None or not out.reader_gone:  # another pipe (stderr) broke: a real error
+            _flush_or_discard(out)
             return EXIT_ERROR
         # Caught before OSError: the reader of stdout has gone, so there is no one to tell.
         # The command's own exit code stands when only the final flush failed.
         _discard_stdout()
         return code
-    except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
+    # ModelImportError is a ValueError: caught here without importing the model readers.
+    except (OSError, ValueError, MemoryError, ProjectFileError) as exc:
         if _caused_by_interrupt(exc):
             return _interrupted(started_as_program=argv is None)
-        print(f"error: {exc}", file=sys.stderr)
+        _print_error(f"error: {exc}")
         return EXIT_ERROR
     except KeyboardInterrupt:  # Ctrl-C: not an Exception, so it is caught on its own
         return _interrupted(started_as_program=argv is None)
@@ -216,9 +250,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         if _caused_by_interrupt(exc):  # e.g. OCP's ImportError raised from a Ctrl-C
             return _interrupted(started_as_program=argv is None)
         _log.exception("unexpected error in 'mrf %s'", args.command)
-        print(f"error: unexpected {type(exc).__name__}: {exc}", file=sys.stderr)
+        _print_error(f"error: unexpected {type(exc).__name__}: {exc}")
         return EXIT_ERROR
     return code
+
+
+def _flush_or_discard(out: _StdoutGuard | None) -> None:
+    """Flush stdout after stderr broke; if its reader has gone too, discard what is buffered.
+
+    Otherwise Python's last flush at shutdown fails and the process exits with code 120.
+    """
+    if out is None:
+        return
+    try:
+        out.flush()
+    except BrokenPipeError:
+        _discard_stdout()
+    except (OSError, ValueError):  # stdout fails in another way: nothing more to do
+        return
+
+
+def _print_error(message: str) -> None:
+    """Print ``message`` on stderr; a closed or broken stderr loses it, never sends it to stdout."""
+    if sys.stderr is None:  # ``print(file=None)`` would write to stdout
+        return
+    with contextlib.suppress(OSError, ValueError):  # the exit code still says it failed
+        print(message, file=sys.stderr)
 
 
 def _caused_by_interrupt(exc: BaseException) -> bool:
@@ -245,7 +302,7 @@ def _caused_by_interrupt(exc: BaseException) -> bool:
 
 def _interrupted(*, started_as_program: bool) -> int:
     """Report a Ctrl-C and return ``EXIT_INTERRUPTED``; as the program, end by SIGINT on POSIX."""
-    print("error: interrupted", file=sys.stderr)
+    _print_error("error: interrupted")
     if started_as_program:  # not called from Python with arguments
         _exit_by_sigint()
     return EXIT_INTERRUPTED
@@ -269,6 +326,25 @@ def _exit_by_sigint() -> None:
             stream.flush()  # the default action of SIGINT does not flush Python's buffers
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     os.kill(os.getpid(), signal.SIGINT)
+
+
+class _ClosedStderr(io.TextIOBase):
+    """Stand in for ``sys.stderr`` when ``mrf`` was started with stderr closed (``2>&-``).
+
+    Python then sets ``sys.stderr`` to ``None``, and ``print(..., file=None)`` writes to
+    stdout, which would mix warnings and errors into the result. Every write here raises
+    ``BrokenPipeError`` instead, as a stderr whose reader has gone does: the command stops at
+    its first warning, hint or note, and ``main`` returns ``EXIT_ERROR`` without an
+    ``error:`` line, which has nowhere to go.
+    """
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, s: str) -> int:
+        if not s:
+            return 0
+        raise BrokenPipeError(errno.EPIPE, "stderr is closed")
 
 
 class _StdoutGuard(io.TextIOBase):
@@ -431,7 +507,7 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     plane.add_argument("--no-parting-plane", action="store_true", help="remove the parting plane")
-    set_mold.set_defaults(handler=_set_mold)
+    set_mold.set_defaults(usage_error=set_mold.error, handler=_set_mold)
 
     set_alloy = commands.add_parser(
         "set-alloy",
@@ -479,7 +555,7 @@ def _parser() -> argparse.ArgumentParser:
     report.add_argument("-o", "--output", required=True, help="the report file to create")
     report.add_argument(
         "--format",
-        choices=REPORT_FORMATS,
+        choices=_REPORT_FORMATS,
         help="html (the default) or pdf (draft); by default taken from the suffix of the output",
     )
     report.add_argument(
@@ -531,10 +607,14 @@ def _parser() -> argparse.ArgumentParser:
     export_step.set_defaults(usage_error=export_step.error, handler=_export_step_command)
 
     add_profile_parser(commands)
+    add_hardware_parser(commands)
     return parser
 
 
 def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    from mrfoundry.app.model_readers import model_format_for
+    from mrfoundry.workflow import create_project_from_import, import_casting_model
+
     model, given = Path(args.model), Path(args.output)
     # A folder gets its own error, as import_casting_model gives it one (worded "folder" like
     # the other CLI errors); the project commands keep "not found" for a folder, see
@@ -589,34 +669,6 @@ def _store_solid(project: Path, out: TextIO, err: TextIO) -> None:
         print(f"solid: {solid}", file=out)
 
 
-def project_name(text: str) -> str:
-    """Parse ``--name``: a non-blank, single-line project name.
-
-    Raises:
-        argparse.ArgumentTypeError: ``text`` is empty, blank or has a line break.
-    """
-    if not text.strip():
-        raise argparse.ArgumentTypeError("must not be empty")
-    if text.splitlines() != [text]:
-        raise argparse.ArgumentTypeError("must be a single line")
-    return text
-
-
-def finite_length(text: str) -> float:
-    """Parse a signed length in mm for ``--parting-height`` (zero and negative allowed).
-
-    Raises:
-        argparse.ArgumentTypeError: ``text`` is not a finite number.
-    """
-    try:
-        value = float(text)
-    except ValueError:
-        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
-    if not math.isfinite(value):
-        raise argparse.ArgumentTypeError(f"must be finite, got {text!r}")
-    return value
-
-
 def _require_project_file(project: str | Path) -> Path:
     """Return ``project`` as a path, or raise the CLI's error for a missing or non-file path.
 
@@ -646,6 +698,8 @@ def _require_output_folder(output: Path) -> None:
 
 
 def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    from mrfoundry.workflow import import_casting_model_from_project
+
     loaded = load_project(_require_project_file(args.project))
     project = loaded.project
     print(f"project: {project.name}", file=out)
@@ -679,11 +733,15 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 
 def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    path = _require_project_file(args.project)
+    from mrfoundry.workflow import merge_stored_analyses
+
     axis: MoldUpAxis | None = args.top
     height_mm: float | None = args.parting_height
     if axis is None and height_mm is None and not args.no_parting_plane:
-        raise ValueError("nothing to set: give --top, --parting-height or --no-parting-plane")
+        # An invalid command line: usage, one error line and exit code 2, before the project
+        # is read, so a missing project file does not hide the missing option.
+        args.usage_error("nothing to set: give --top, --parting-height or --no-parting-plane")
+    path = _require_project_file(args.project)
     loaded = load_project(path)
     reference = loaded.project.casting_model
     if reference is None:
@@ -730,6 +788,8 @@ def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 
 def _set_alloy(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    from mrfoundry.workflow import merge_stored_analyses
+
     path = _require_project_file(args.project)  # before the materials, which take longer
     public_dir: Path | None = args.public_materials
     if public_dir is None:
@@ -797,6 +857,9 @@ def _check_parting_range(
     a model with float32 vertices is accepted and then stored as the true edge. A note on
     ``err`` says so when the stored height differs from the given one as displayed.
     """
+    from mrfoundry.app.parting_range import model_range_along_m, parting_height_in_range
+    from mrfoundry.workflow import import_casting_model_from_project
+
     surface = import_casting_model_from_project(loaded, build_registry()).mesh
     low_m, high_m = model_range_along_m(surface.vertices_m, orientation.up)
     if not parting_height_in_range(offset_m, low_m, high_m):
@@ -818,6 +881,8 @@ def _check_parting_range(
 
 
 def _report(args: argparse.Namespace, out: TextIO) -> int:
+    from mrfoundry.app.report_export import PdfFontsMissingError, write_project_report
+
     project, output = Path(args.project), Path(args.output)
     _require_output_folder(output)
     try:
@@ -885,6 +950,8 @@ def _export_step_output(args: argparse.Namespace) -> Path:
 
 
 def _print_model(result: ImportResult, out: TextIO) -> None:
+    from mrfoundry.geometry import VOLUME_UNRELIABLE_CODES
+
     mesh = result.mesh
     extent_m = mesh.extent_m
     print(f"reader: {result.reader}", file=out)

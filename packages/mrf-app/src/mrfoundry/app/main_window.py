@@ -78,6 +78,7 @@ from mrfoundry.app import (
     main_window_save_as,
     main_window_step,
     main_window_zones,
+    side_panel,
 )
 from mrfoundry.app.alloy_choice import AlloyChoice
 from mrfoundry.app.analysis_resolution import (
@@ -136,7 +137,12 @@ from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.profile_setting import ProfileSettingCheck
 from mrfoundry.app.project_file_name import PROJECT_SUFFIX as PROJECT_SUFFIX
 from mrfoundry.app.project_file_name import project_output_path
-from mrfoundry.app.project_panel import DATE_TIME_FORMAT, MOLD_TOP_LABELS, ProjectPanel
+from mrfoundry.app.project_panel import (
+    DATE_TIME_FORMAT,
+    MOLD_TOP_LABELS,
+    ProjectPanel,
+    format_analysis_time,
+)
 from mrfoundry.app.recent_projects import (
     add_recent_project,
     clear_recent_projects,
@@ -653,10 +659,16 @@ class MainWindow(QMainWindow):
             )
         )
         self.tool_bar.setWindowTitle(self.tr("Tool bar"))
+        self.progress_bar.setAccessibleName(self.tr("Job progress"))
+        self._update_progress_bar_texts()  # the running job's message in the new language
         self.orientation_menu.setTitle(self.tr("&Orientation"))
-        for axis, action in self.mold_top_actions.items():
+        # A number mnemonic (&1 ... &6, in the order of MOLD_TOP_LABELS) picks an entry in the
+        # open menu: the entries share their first letters (+X and -X) in both languages. The
+        # prefix stays outside tr(), as in File > Open recent, so the translation is unchanged.
+        for number, (axis, action) in enumerate(self.mold_top_actions.items(), start=1):
             label = MOLD_TOP_LABELS[axis]
-            action.setText(self.tr("Mold top: {direction}").format(direction=label))
+            text = self.tr("Mold top: {direction}").format(direction=label)
+            action.setText(f"&{number} {text}")
             action.setStatusTip(
                 self.tr("The mold top is in the {direction} direction of the model").format(
                     direction=label
@@ -670,6 +682,8 @@ class MainWindow(QMainWindow):
             self.tr("Choose the alloy of the open project from the alloys of the foundry profile")
         )
         self.view_menu.setTitle(self.tr("&View"))
+        for dock in self.panel_view_actions:
+            side_panel.retranslate_title_bar_buttons(dock)
         self.language_menu.setTitle(self.tr("&Language"))
         self.help_menu.setTitle(self.tr("&Help"))
         self.user_guide_action.setText(self.tr("&User guide"))
@@ -763,7 +777,7 @@ class MainWindow(QMainWindow):
                     self.tr(
                         "Stored analysis of {date}. Voxel spacing {spacing} mm, warnings: {count}."
                     ).format(
-                        date=created_at.astimezone().strftime(DATE_TIME_FORMAT),
+                        date=format_analysis_time(created_at, DATE_TIME_FORMAT),
                         spacing=spacing,
                         count=count,
                     )
@@ -1682,6 +1696,7 @@ class MainWindow(QMainWindow):
         self._elapsed_timer.start()
         self._update_actions()
         self._show_busy_progress()
+        self._update_progress_bar_texts()
         self.progress_bar.show()
         self.statusBar().showMessage(self.status_text())
         worker.start()
@@ -1701,6 +1716,7 @@ class MainWindow(QMainWindow):
         self._job_stage = stage
         # A new stage starts without a fraction until the job reports one.
         self._show_busy_progress()
+        self._update_progress_bar_texts()
         self.statusBar().showMessage(self.status_text())
 
     def _on_elapsed_tick(self) -> None:
@@ -1736,6 +1752,18 @@ class MainWindow(QMainWindow):
             return
         self.progress_bar.setRange(0, total)
         self.progress_bar.setValue(done)
+
+    def _update_progress_bar_texts(self) -> None:
+        """Give the progress bar the running job's message as tool tip and description.
+
+        The message is the one the status bar shows, without the elapsed time, so a screen
+        reader can tell what runs even while the bar is a busy indicator. It is empty when no
+        job runs.
+        """
+        job_message = self._job_message()
+        text = job_message if job_message is not None else ""
+        self.progress_bar.setToolTip(text)
+        self.progress_bar.setAccessibleDescription(text)
 
     def _show_busy_progress(self) -> None:
         """Turn the progress bar back into a busy indicator (no fraction)."""
@@ -1800,6 +1828,7 @@ class MainWindow(QMainWindow):
         message, self._job_done_message = self._job_done_message, None
         self._update_actions()
         self._show_busy_progress()
+        self._update_progress_bar_texts()
         self.progress_bar.hide()
         self.statusBar().showMessage(message if message is not None else self.status_text())
         if worker is not None:
@@ -1865,8 +1894,11 @@ class MainWindow(QMainWindow):
         for axis, action in self.mold_top_actions.items():
             action.setEnabled(idle and has_model)
             action.setChecked(axis == current)
+            # the menu text without its number mnemonic: a tool tip shows "&" as it is
             action.setToolTip(
-                action.text() if has_model else self.tr("Open a project to choose the mold top.")
+                self.tr("Mold top: {direction}").format(direction=MOLD_TOP_LABELS[axis])
+                if has_model
+                else self.tr("Open a project to choose the mold top.")
             )
         self._update_view_actions()
         plane = self.parting_plane

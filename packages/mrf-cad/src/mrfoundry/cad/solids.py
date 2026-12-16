@@ -224,7 +224,7 @@ def make_cylindrical_riser(
         neck_d_m: neck diameter.
         neck_h_m: neck height; ``0`` builds the body without a neck.
         position_m: center of the neck base, the point where the riser meets the casting.
-        axis: direction from the casting into the riser; any non-zero length.
+        axis: direction from the casting into the riser; any non-zero finite length.
 
     The neck spans ``[0, neck_h_m]`` along ``axis`` from ``position_m`` and the body
     spans ``[neck_h_m, neck_h_m + h_m]``.
@@ -244,10 +244,15 @@ def make_cylindrical_riser(
     _require_zero_or_positive("neck_h_m", neck_h_m)
     _require_finite_vector("position_m", position_m)
     _require_finite_vector("axis", axis)
-    length = math.hypot(*axis)
-    if length == 0.0:
+    # Scale by the largest absolute component first, so that the length of a finite axis
+    # such as (1.5e308, 1.5e308, 1.5e308) does not overflow to inf.
+    components = tuple(float(component) for component in axis)
+    scale = max(abs(component) for component in components)
+    if scale == 0.0:
         raise ValueError("axis must be a non-zero vector")
-    ux, uy, uz = (component / length for component in axis)
+    scaled = tuple(component / scale for component in components)
+    length = math.hypot(*scaled)
+    ux, uy, uz = (component / length for component in scaled)
     px, py, pz = position_m
 
     with _occt_errors("build the riser body"):

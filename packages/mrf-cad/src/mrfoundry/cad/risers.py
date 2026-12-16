@@ -39,7 +39,7 @@ class CylinderRiserGeometry:
         neck_d_m: neck diameter.
         neck_h_m: neck height; ``0`` means no neck.
         position_m: center of the neck base, the point where the riser meets the casting.
-        axis: direction from the casting into the riser; any non-zero length.
+        axis: direction from the casting into the riser; any non-zero finite length.
     """
 
     d_m: float

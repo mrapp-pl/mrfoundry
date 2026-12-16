@@ -38,6 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, TextIO
 
+from mrfoundry.app.cli_args import EXIT_ERROR, EXIT_OK
 from mrfoundry.app.source_keys import refs_bib_path
 from mrfoundry.core.constants import TODO_SOURCE
 from mrfoundry.core.materials import material_files
@@ -59,10 +60,6 @@ from mrfoundry.core.profile_check import (
 )
 
 __all__ = ["NOT_BUNDLED_MESSAGE", "PublicLayer", "public_layer", "register", "run_profile"]
-
-EXIT_OK: Final = 0
-EXIT_ERROR: Final = 1
-"""Exit codes of ``cli.main``."""
 
 _REPO_ROOT_PARENT_INDEX: Final = 5
 """This module is in ``packages/mrf-app/src/mrfoundry/app``; its fifth parent is the root."""
