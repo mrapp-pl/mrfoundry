@@ -248,8 +248,8 @@ Warnings and hints go to stderr and do not change the exit code, as with `mrf an
 Prints the project: name, schema version, units, dates, the casting model reference and its
 properties, one `cad file:` line for every file in the `cad/` folder, the provenance steps and
 every stored analysis (same block as above, indented), and last the state of the ten workflow
-steps (see below). A `cad file:` line has the archive path,
-the size of the stored bytes and their SHA-256, for example
+steps (see below). A `cad file:` line has the archive path, the size of the stored bytes and
+their SHA-256, for example
 `cad file: cad/casting.step (4096 bytes, SHA-256 <64 hex digits>)`. A project without solids
 (an STL import) has no such line.
 

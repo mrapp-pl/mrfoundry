@@ -113,12 +113,17 @@ def test_info_of_a_project_with_model_mold_top_and_alloy(
 
 
 def test_the_existing_info_output_is_unchanged(
-    set_up_project: Path, capsys: pytest.CaptureFixture[str]
+    set_up_project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The step lines are only appended: what came before them is the old output."""
-    lines = _info(set_up_project, capsys)
+    """The step lines are only appended: what came before them is the old output.
 
-    before_steps = lines[:-10]
-    assert not any(line.startswith(STEP_LINE_PREFIX) for line in before_steps)
-    assert before_steps[0] == "project: block"
-    assert before_steps[-1] == "analyses: 0"
+    The old output is ``mrf info`` with the step lines switched off.
+    """
+    lines = _info(set_up_project, capsys)
+    monkeypatch.setattr(cli, "_print_workflow_steps", lambda _loaded, _out: None)
+    without_steps = _info(set_up_project, capsys)
+
+    assert lines[:-10] == without_steps
+    assert not any(line.startswith(STEP_LINE_PREFIX) for line in without_steps)
+    assert without_steps[0] == "project: block"
+    assert without_steps[-1] == "analyses: 0"
