@@ -573,9 +573,10 @@ def _require_project_file(project: str | Path) -> Path:
     """Return ``project`` as a path, or raise the CLI's error for a missing or non-file path.
 
     The text is the one ``report``, ``hot-spots`` and ``export-step`` use too (and the check
-    that ``analyze`` and ``run`` repeat in :mod:`mrfoundry.app.cli_analysis`), so every
-    command reports a missing path and a folder with the same line; main() prints it as
-    ``error:`` with exit code 1.
+    that ``analyze`` and ``run`` repeat in :mod:`mrfoundry.app.cli_analysis`, and ``set-mold``
+    and ``set-alloy`` in :mod:`mrfoundry.app.cli_project_edit`), so every command reports a
+    missing path and a folder with the same line; main() prints it as ``error:`` with exit
+    code 1.
     """
     path = Path(project)
     if not path.is_file():
