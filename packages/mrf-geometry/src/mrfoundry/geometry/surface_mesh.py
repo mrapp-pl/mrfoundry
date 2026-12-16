@@ -19,13 +19,14 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
 import numpy as np
-import trimesh
 from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.core.validity import ValidityRange
 from mrfoundry.project import ProvenanceStep
 
 if TYPE_CHECKING:
+    import trimesh
+
     from mrfoundry.geometry.shells import ShellStructure
 
 __all__ = [
@@ -143,6 +144,8 @@ class SurfaceMesh:
         triangles = np.array(faces, dtype=np.int64, copy=True)
         _validate_arrays(vertices, triangles)  # before trimesh sees the arrays
         if merge_vertices:
+            import trimesh  # heavy: keep it off the import path of the CLI
+
             merged = trimesh.Trimesh(vertices=vertices, faces=triangles, process=False)
             merged.merge_vertices()
             vertices = np.array(merged.vertices, dtype=np.float64, copy=True)
@@ -158,6 +161,8 @@ class SurfaceMesh:
 
     def to_trimesh(self) -> trimesh.Trimesh:
         """Return a trimesh copy of this surface (in meters)."""
+        import trimesh
+
         return trimesh.Trimesh(
             vertices=np.array(self.vertices_m), faces=np.array(self.faces), process=False
         )

@@ -176,8 +176,11 @@ def test_slice_follows_the_axis_and_the_slider(window: "MainWindow", wait_until:
     panel = window.field_panel
     for axis in (0, 1, 2):
         panel.axis_combo.setCurrentIndex(axis)
-        assert panel.slider.maximum() == result.field.grid.shape[axis] - 1
-        panel.slider.setValue(1)
+        # The slider counts layers from 1 (issue #1178); value 2 is the 0-based layer 1.
+        assert panel.slider.minimum() == 1
+        assert panel.slider.maximum() == result.field.grid.shape[axis]
+        panel.slider.setValue(2)
+        assert panel.index == 1
         actor = window.slice_actor
         assert actor is not None
         low, high = actor.GetBounds()[2 * axis : 2 * axis + 2]

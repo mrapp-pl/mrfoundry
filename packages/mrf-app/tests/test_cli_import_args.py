@@ -91,6 +91,8 @@ def test_analyze_rejects_a_subnormal_spacing_as_a_usage_error(
         ("project.zip", "project.zip.mrcast"),
         ("project.mrcast", "project.mrcast"),
         ("project.MRCAST", "project.MRCAST"),
+        (".mrcast", ".mrcast"),
+        (".MRCAST", ".MRCAST"),
     ],
 )
 def test_import_adds_the_project_suffix_as_save_as_does(

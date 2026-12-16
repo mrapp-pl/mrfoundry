@@ -1,7 +1,8 @@
 """Side panel of the open ``.mrcast`` project: its file and the analyses stored in it.
 
 The file lines also show the mold top, the parting plane and the alloy (``Project.alloy_id``).
-Each stored analysis is one row: when it ran (local time), the voxel spacing (one number,
+Each stored analysis is one row: when it ran (local time, or UTC labeled "UTC" when the
+stored time cannot be shown in local time), the voxel spacing (one number,
 or its range with the three edges in the tool tip), the thinnest wall in millimeters (an
 estimate with its uncertainty, "not determined" when part of the solid is not resolved; see
 :mod:`mrfoundry.app.wall_text`), the solidification modulus of the whole casting in
@@ -17,6 +18,7 @@ no field and opens no message.
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, Qt, Signal
@@ -38,7 +40,11 @@ from mrfoundry.app.modulus_text import (
     outdated_modulus_version,
 )
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
-from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
+from mrfoundry.app.side_panel import (
+    fit_width_to_body,
+    make_text_selectable,
+    set_scrollable_body,
+)
 from mrfoundry.app.wall_text import (
     PLUS_MINUS,
     format_with_uncertainty_mm,
@@ -47,13 +53,24 @@ from mrfoundry.app.wall_text import (
 from mrfoundry.core.units import VECTOR_COMPONENT_ZERO_BELOW, display_zero, format_significant
 from mrfoundry.project import AnalysisRecord, MoldOrientation, MoldUpAxis, Project
 
-__all__ = ["DATE_FORMAT", "DATE_TIME_FORMAT", "MOLD_TOP_LABELS", "ProjectPanel", "mold_top_label"]
+__all__ = [
+    "DATE_FORMAT",
+    "DATE_TIME_FORMAT",
+    "MOLD_TOP_LABELS",
+    "UTC_SUFFIX",
+    "ProjectPanel",
+    "format_analysis_time",
+    "mold_top_label",
+]
 
 DATE_FORMAT = "%Y-%m-%d %H:%M"
 """Date and time of an analysis in the list (local time; not translated)."""
 
 DATE_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 """Date and time of an analysis with seconds, in tool tips and the status bar."""
+
+UTC_SUFFIX = " UTC"
+"""Label after a time shown in UTC because it cannot be shown in local time (not translated)."""
 
 MOLD_TOP_LABELS: dict[MoldUpAxis, str] = {
     "+x": "+X",
@@ -64,6 +81,24 @@ MOLD_TOP_LABELS: dict[MoldUpAxis, str] = {
     "-z": "\N{MINUS SIGN}Z",
 }
 """Display names of the axis-aligned mold-top directions (axis names; not translated)."""
+
+
+def format_analysis_time(created_at: datetime, time_format: str) -> str:
+    """Return ``created_at`` in local time with ``time_format``; never raise.
+
+    A stored time near the ends of the ``datetime`` range (e.g. ``0001-01-01T00:00:00Z``)
+    cannot always be converted to local time: ``astimezone()`` then raises ``OverflowError``.
+    Such a time is shown in UTC with :data:`UTC_SUFFIX`, and if even that fails, as the stored
+    ISO 8601 text, so that one odd date in a project file cannot break the panel.
+    """
+    try:
+        return created_at.astimezone().strftime(time_format)
+    except (OverflowError, ValueError, OSError):
+        pass
+    try:
+        return created_at.astimezone(UTC).strftime(time_format) + UTC_SUFFIX
+    except (OverflowError, ValueError, OSError):
+        return created_at.isoformat()
 
 
 def mold_top_label(orientation: MoldOrientation, decimal_point: str = C_DECIMAL_POINT) -> str:
@@ -186,7 +221,7 @@ class ProjectPanel(QDockWidget):
         # A project name or alloy id may contain "<": never read it as rich text.
         self.info_label.setTextFormat(Qt.TextFormat.PlainText)
         self.info_label.setWordWrap(True)
-        self.info_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        make_text_selectable(self.info_label)
         layout.addWidget(self.info_label)
         self.analyses_label = QLabel(body)
         layout.addWidget(self.analyses_label)
@@ -309,7 +344,7 @@ class ProjectPanel(QDockWidget):
                 continue
             for column, text in enumerate(self._row(record)):
                 item.setText(column, text)
-            item.setToolTip(0, record.created_at.astimezone().strftime(DATE_TIME_FORMAT))
+            item.setToolTip(0, format_analysis_time(record.created_at, DATE_TIME_FORMAT))
             item.setToolTip(
                 _SPACING_COLUMN,
                 self.tr("Voxel spacing: {spacing} mm").format(
@@ -427,7 +462,7 @@ class ProjectPanel(QDockWidget):
     def _row(self, record: AnalysisRecord) -> list[str]:
         wall = self.wall_cell_text(record)
         return [
-            record.created_at.astimezone().strftime(DATE_FORMAT),
+            format_analysis_time(record.created_at, DATE_FORMAT),
             format_spacing_range_mm(record.spacing_m, decimal_point=self.decimal_point()),
             wall,
             self.modulus_cell_text(record),
