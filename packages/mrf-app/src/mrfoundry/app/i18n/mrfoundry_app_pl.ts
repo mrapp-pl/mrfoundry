@@ -1068,6 +1068,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Plik dziennika: {path}</translation>
     </message>
     <message>
+        <source>No log file is written: cannot write to {folder}: {error}</source>
+        <translation>Plik dziennika nie jest zapisywany: nie można zapisać w {folder}: {error}</translation>
+    </message>
+    <message>
         <source>User guide</source>
         <translation>Podręcznik użytkownika</translation>
     </message>

@@ -852,6 +852,17 @@ class MainWindow(QMainWindow):
         log_file = current_log_file()
         if log_file is not None:
             text += "\n\n" + self.tr("Log file: {path}").format(path=log_file)
+        else:
+            # Imported here: mrfoundry.app.main imports this module.
+            from mrfoundry.app.main import file_logging_off
+
+            failure = file_logging_off()
+            if failure is None:
+                return text
+            folder, error = failure
+            text += "\n\n" + self.tr(
+                "No log file is written: cannot write to {folder}: {error}"
+            ).format(folder=folder, error=error)
         return text
 
     def show_about(self) -> None:
