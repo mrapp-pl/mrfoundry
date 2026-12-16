@@ -18,7 +18,8 @@ When a change cannot be written to the settings file (for example a read-only co
 folder or a full disk), a warning names the file and the key. The functions still return
 normally: ``QSettings`` keeps the change in memory for the rest of the session, but it is lost
 at the next start. A change written after an earlier failure logs nothing, although the
-``QSettings`` object keeps reporting that failure (see :func:`_sync`).
+``QSettings`` object keeps reporting that failure (see :func:`_sync`). A file that cannot be
+parsed is not a failure of the write: Qt writes over it, dropping the lines it cannot read.
 """
 
 import logging
@@ -92,8 +93,12 @@ def _sync(settings: QSettings, paths: list[Path]) -> None:
     The status of a ``QSettings`` object keeps its first error for the life of the object, so
     after a temporary failure (for example a full disk that is freed later) it reports the
     error for every later write too. When it is not ``NoError``, fresh settings on the same
-    file decide: they try the writes still pending for that file again and read the list
-    back, and the warning is logged only when they report an error or a different list.
+    file decide. For an INI file Qt shares the unsaved changes between all ``QSettings``
+    objects on one file, and the fresh object tries to write the ones still pending again
+    when it is created, so its status tells whether this write reached the file; reading the
+    list back cannot tell, as it gives the shared unsaved value. Where nothing is shared (the
+    Windows registry writes each value at once), the read-back does: the warning is logged
+    when the fresh settings report an error or a different list.
     """
     settings.sync()
     if settings.status() == QSettings.Status.NoError:
