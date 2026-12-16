@@ -1,6 +1,7 @@
 """Keep ``docs/mrcast-format.md`` in step with the project models and the code it cites."""
 
 import ast
+import inspect
 import re
 from pathlib import Path
 
@@ -19,6 +20,9 @@ from mrfoundry.project import (
     Project,
     Provenance,
     ProvenanceStep,
+    errors,
+    load_project,
+    save_project,
 )
 
 REPO = Path(__file__).resolve().parents[3]
@@ -117,3 +121,41 @@ def test_doc_cites_symbols_that_exist(doc_text: str) -> None:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         problems.extend(f"{module} has no {name}" for name in names if not _has_symbol(tree, name))
     assert not problems, f"stale cites in {DOC.name}: " + "; ".join(problems)
+
+
+_ERROR_SECTION = re.compile(r"^## 6\. .*?(?=^## )", re.MULTILINE | re.DOTALL)
+# An exception named at the start of a line of a Google-style "Raises:" section.
+_RAISES_ENTRY = re.compile(r"^\s+(\w+(?:Error|Exception)):", re.MULTILINE)
+
+
+@pytest.fixture(scope="module")
+def error_section(doc_text: str) -> str:
+    match = _ERROR_SECTION.search(doc_text)
+    assert match is not None, f"section 6 not found in {DOC.name}"
+    return match.group()
+
+
+def test_error_section_names_every_project_file_error(error_section: str) -> None:
+    classes = [
+        name
+        for name, value in vars(errors).items()
+        if inspect.isclass(value)
+        and issubclass(value, errors.ProjectFileError)
+        and value.__module__ == errors.__name__
+    ]
+    assert "NewerSchemaVersionError" in classes
+    missing = [name for name in classes if f"`{name}`" not in error_section]
+    assert not missing, f"section 6 of {DOC.name} does not name {missing}"
+
+
+@pytest.mark.parametrize("function", [load_project, save_project], ids=lambda f: f.__name__)
+def test_error_section_names_every_documented_exception(
+    function: object, error_section: str
+) -> None:
+    """Each exception in the ``Raises:`` section of the docstring is named in section 6."""
+    docstring = inspect.getdoc(function) or ""
+    raises = docstring.partition("Raises:")[2]
+    names = _RAISES_ENTRY.findall(raises)
+    assert len(names) >= 6, f"found only {names} in the docstring; did its format change?"
+    missing = [name for name in names if f"`{name}`" not in error_section]
+    assert not missing, f"section 6 of {DOC.name} does not name {missing}"
