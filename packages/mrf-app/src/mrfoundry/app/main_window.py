@@ -228,6 +228,15 @@ def bring_to_front(window: QWidget) -> None:
     window.activateWindow()
 
 
+def language_menu_text(name: str) -> str:
+    """Return the Language menu text of a language ``name``, with a mnemonic on its start.
+
+    The names stay plain in :data:`~mrfoundry.app.languages.LANGUAGE_NAMES` (the docs quote
+    them), so the ``&`` is added here; a literal ``&`` in a name is escaped as ``&&``.
+    """
+    return "&" + name.replace("&", "&&")
+
+
 class View3D(QtInteractor):
     """The 3D view: a ``QtInteractor`` that passes no keys to pyvista or VTK.
 
@@ -519,7 +528,8 @@ class MainWindow(QMainWindow):
         self._language_group.setExclusive(True)
         self.language_actions: dict[str, QAction] = {}
         for language in SUPPORTED_LANGUAGES:
-            action = QAction(LANGUAGE_NAMES[language], self)
+            # &English and &Polski: their letters are unique in this menu in both languages.
+            action = QAction(language_menu_text(LANGUAGE_NAMES[language]), self)
             action.setCheckable(True)
             action.setData(language)
             action.triggered.connect(lambda _checked=False, lang=language: self.set_language(lang))
