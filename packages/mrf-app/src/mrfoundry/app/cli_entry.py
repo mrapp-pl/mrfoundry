@@ -26,7 +26,7 @@ import sys
 from types import FrameType
 
 EXIT_INTERRUPTED = 130
-"""Exit code after Ctrl-C, the same as ``mrfoundry.app.cli.EXIT_INTERRUPTED``."""
+"""Exit code after Ctrl-C, the same as ``mrfoundry.app.cli_args.EXIT_INTERRUPTED``."""
 
 
 def main() -> int:

@@ -36,7 +36,8 @@ Status of a row: ``pass``; ``FAIL``; ``pending decision`` for a known gap listed
 :data:`PENDING_DECISIONS` (an ``xfail(strict=True)`` in ``tools/tests/test_m0_acceptance.py``);
 ``FAIL (unexpected pass)`` when a listed gap passes, so the list must be updated; and
 ``measured`` for the timing and the rows that only add measurements. The exit status is 1
-when any row fails, otherwise 0.
+when any row fails, otherwise 0. An ``--out`` whose folder does not exist, or that is a
+directory, is a usage error with status 2 before any check runs.
 
 Lengths are printed in millimeters and times in seconds; the
 conversion happens only here, on output (rule 1). Nothing here is a physical constant: the
@@ -748,8 +749,23 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _check_out(parser: argparse.ArgumentParser, out: Path | None) -> None:
+    """Refuse an ``--out`` that cannot be written, before any check runs (exit code 2)."""
+    if out is None:
+        return
+    folder = out.parent
+    if not folder.exists():
+        parser.error(f"argument --out: folder '{folder}' does not exist")
+    if not folder.is_dir():
+        parser.error(f"argument --out: '{folder}' is not a directory")
+    if out.is_dir():
+        parser.error(f"argument --out: '{out}' is a directory, not a file")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    _check_out(parser, args.out)
     if args.threads < 1:
         raise SystemExit("--threads must be at least 1")
     checks = run_checks(list(dict.fromkeys(args.solids)), args.threads)

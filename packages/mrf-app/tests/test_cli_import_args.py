@@ -1,6 +1,7 @@
 """Tests of the argument checks of `mrf import` and `--spacing-mm` (in-process)."""
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -41,7 +42,9 @@ def test_import_refuses_the_model_under_another_spelling_of_its_path(
     assert model.read_bytes() == before
 
 
-@pytest.mark.parametrize("name", ["", "   ", "a\nb", "a\r\nb", "a\n", "a\x0bb"])
+@pytest.mark.parametrize(
+    "name", ["", "   ", "a\nb", "a\r\nb", "a\n", "a\x0bb", "a\u200bb", "\ufeffab", "a\u202eb"]
+)
 def test_import_rejects_a_bad_name_as_a_usage_error(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
 ) -> None:
@@ -62,6 +65,41 @@ def test_project_name_keeps_a_good_name() -> None:
     assert project_name("Casting 1") == "Casting 1"
     with pytest.raises(argparse.ArgumentTypeError):
         project_name("")
+
+
+@pytest.mark.parametrize("text", ["Café flange Ø120", "Naïve core ½ size", "Bracket µ 2°"])
+def test_project_name_accepts_ordinary_non_ascii_text(text: str) -> None:
+    assert project_name(text) == text
+
+
+@pytest.mark.parametrize(
+    ("text", "code_point"),
+    [
+        ("zero\u200bwidth", "U+200B"),
+        ("\ufeffbom", "U+FEFF"),
+        ("part\u202egnp", "U+202E"),
+    ],
+)
+def test_project_name_rejects_format_characters(text: str, code_point: str) -> None:
+    with pytest.raises(
+        argparse.ArgumentTypeError, match=re.escape(f"format character {code_point}")
+    ):
+        project_name(text)
+
+
+def test_import_rejects_a_name_with_a_format_character_as_a_usage_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    model = _stl(tmp_path / "model.stl")
+    output = tmp_path / "p.mrcast"
+    with pytest.raises(SystemExit) as raised:
+        main(["import", str(model), "--unit", "m", "-o", str(output), "--name", "a\u202eb"])
+    assert raised.value.code == EXIT_USAGE
+    err = capsys.readouterr().err
+    assert "--name" in err
+    assert "U+202E" in err
+    assert "Traceback" not in err
+    assert not output.exists()
 
 
 @pytest.mark.parametrize("text", ["5e-324", "1e-320", "2.2e-308"])
@@ -91,6 +129,8 @@ def test_analyze_rejects_a_subnormal_spacing_as_a_usage_error(
         ("project.zip", "project.zip.mrcast"),
         ("project.mrcast", "project.mrcast"),
         ("project.MRCAST", "project.MRCAST"),
+        (".mrcast", ".mrcast"),
+        (".MRCAST", ".MRCAST"),
     ],
 )
 def test_import_adds_the_project_suffix_as_save_as_does(

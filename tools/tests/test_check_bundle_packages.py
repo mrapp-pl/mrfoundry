@@ -217,3 +217,105 @@ def test_find_executables_prefers_the_windows_name_and_skips_folders(
     found, problems = tool.find_executables(tmp_path)
     assert found == [tmp_path / "mrfoundry.exe"]
     assert problems == [f"{tmp_path / 'mrf.exe'} does not exist, nor does {tmp_path / 'mrf'}"]
+
+
+# GPU vendor runtime libraries (FORBIDDEN_NATIVE_LIBRARIES). These tests replace pyz_modules,
+# so they need no PyInstaller: only the file walk of the bundle folder is under test.
+
+# One file per forbidden pattern: (pattern, path relative to the bundle). Upper and mixed case
+# and nested folders show that the match ignores case and looks anywhere under the bundle.
+GPU_RUNTIME_FILES = (
+    ("OpenCL.dll", "_internal/OPENCL.DLL"),
+    ("cudart*.dll", "_internal/torch/lib/cudart64_12.dll"),
+    ("nvcuda.dll", "nvcuda.dll"),
+    ("amdhip*.dll", "_internal/AmdHip64_6.dll"),
+    ("sycl*.dll", "_internal/sycl8.dll"),
+    ("libOpenCL.so*", "_internal/libOpenCL.so.1"),
+    ("libcudart.so*", "_internal/nvidia/cuda_runtime/lib/libcudart.so.12"),
+    ("libamdhip64.so*", "_internal/libamdhip64.so.6"),
+    ("libsycl.so*", "_internal/libsycl.so"),
+)
+
+
+def _gpu_bundle(
+    tool: ModuleType, tmp_path: Path, files: list[str], monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """A bundle folder with placeholder executables, a clean PYZ, and ``files`` (relative)."""
+    bundle = tmp_path / "mrfoundry"
+    (bundle / "_internal" / "PySide6").mkdir(parents=True)
+    for exe in WINDOWS_NAMES:
+        (bundle / exe).write_bytes(b"")
+    for relative in files:
+        path = bundle / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"")
+    monkeypatch.setattr(tool, "pyz_modules", lambda exe: {"PYZ.pyz": ["mrfoundry", "numpy"]})
+    return bundle
+
+
+def test_every_forbidden_native_pattern_has_a_test_file(tool: ModuleType) -> None:
+    assert tuple(pattern for pattern, _ in GPU_RUNTIME_FILES) == tool.FORBIDDEN_NATIVE_LIBRARIES
+
+
+def test_a_bundle_without_gpu_runtimes_passes(
+    tool: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Native libraries the app does ship, and names that only look like a forbidden one.
+    near_misses = [
+        "_internal/PySide6/Qt6Core.dll",
+        "_internal/vtkmodules/vtkCommonCore-9.4.dll",
+        "_internal/libGL.so.1",
+        "_internal/OpenCL.dll.txt",
+        "_internal/myOpenCL.dll",
+        "_internal/libOpenCLwrapper.so",
+        "_internal/nvcuda.py",
+        "_internal/cudart64_12.pdb",
+        "_internal/mysycl8.dll",
+    ]
+    bundle = _gpu_bundle(tool, tmp_path, near_misses, monkeypatch)
+    (bundle / "_internal" / "OpenCL.dll.d").mkdir()  # a folder never counts
+    assert tool.forbidden_native_libraries(bundle) == []
+    assert tool.main([str(bundle)]) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert "GPU vendor runtime libraries in the bundle: 0" in captured.out.splitlines()
+
+
+@pytest.mark.parametrize(("pattern", "relative"), GPU_RUNTIME_FILES)
+def test_a_gpu_runtime_library_fails_and_is_named(
+    tool: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    pattern: str,
+    relative: str,
+) -> None:
+    bundle = _gpu_bundle(tool, tmp_path, [relative], monkeypatch)
+    assert tool.forbidden_native_libraries(bundle) == [(relative, pattern)]
+    assert tool.main([str(bundle)]) == 1
+    errors = capsys.readouterr().err.splitlines()
+    assert errors == [
+        f"error: GPU vendor runtime library in the bundle: {relative} (matches {pattern})"
+    ]
+
+
+def test_every_gpu_runtime_library_is_reported(
+    tool: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = [relative for _, relative in GPU_RUNTIME_FILES]
+    bundle = _gpu_bundle(tool, tmp_path, files, monkeypatch)
+    problems = tool.check_bundle(bundle)
+    assert problems == [
+        f"GPU vendor runtime library in the bundle: {relative} (matches {pattern})"
+        for pattern, relative in sorted(GPU_RUNTIME_FILES, key=lambda item: item[1])
+    ]
+
+
+def test_a_folder_that_cannot_be_read_is_an_error(tool: ModuleType, tmp_path: Path) -> None:
+    # os.walk reports an unreadable folder (here: one that does not exist) through onerror; the
+    # check raises instead of skipping it, so it cannot pass on a bundle it did not read in full.
+    with pytest.raises(FileNotFoundError):
+        tool.forbidden_native_libraries(tmp_path / "nowhere")

@@ -29,6 +29,7 @@ on:
       - "tools/compare_bundles.py"
       - "tools/tests/test_compare_bundles.py"
       - "installer/mrfoundry.iss"
+      - "installer/mrfoundry.spec"
 
 permissions:
   contents: read

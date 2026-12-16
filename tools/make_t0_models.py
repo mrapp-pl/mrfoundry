@@ -51,6 +51,22 @@ BUILDERS: dict[str, Callable[[], t0.T0Solid]] = {
 """The demo T0 solids by name, in the same shapes as ``tools/m0_acceptance_report.py``."""
 
 
+def _output_dir_error(directory: Path) -> str | None:
+    """Return why ``directory`` cannot be the output folder, or ``None`` if it can.
+
+    The first existing path among ``directory`` and its parents must be a folder, or
+    ``mkdir`` fails with a traceback before any file is written.
+    """
+    for path in (directory, *directory.parents):
+        if path.exists() or path.is_symlink():
+            if path.is_dir():
+                return None
+            if path == directory:
+                return f"'{directory}' exists and is not a directory"
+            return f"'{path}' in '{directory}' is not a directory"
+    return None
+
+
 def write_t0_models(directory: Path, names: Sequence[str] | None = None) -> list[Path]:
     """Write ``<name>.step`` and ``<name>.stl`` for the given T0 solids (default: all).
 
@@ -80,6 +96,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--solids", nargs="+", choices=list(BUILDERS), metavar="NAME", help="default: all"
     )
     args = parser.parse_args(argv)
+    error = _output_dir_error(args.output_dir)
+    if error is not None:
+        parser.error(f"argument output_dir: {error}")
     for path in write_t0_models(args.output_dir, args.solids):
         print(f"wrote {path}")
     return 0

@@ -770,6 +770,10 @@
         <translation>Pasek narzędzi</translation>
     </message>
     <message>
+        <source>Job progress</source>
+        <translation>Postęp zadania</translation>
+    </message>
+    <message>
         <source>&amp;View</source>
         <translation>Wido&amp;k</translation>
     </message>
@@ -1712,6 +1716,65 @@ wall [mm]</source>
     <message>
         <source>No key on this system</source>
         <translation>Brak skrótu w tym systemie</translation>
+    </message>
+</context>
+<context>
+    <name>TimeSeriesView</name>
+    <message>
+        <source>{quantity} [{unit}]</source>
+        <translation>{quantity} [{unit}]</translation>
+    </message>
+    <message>
+        <source>Move through the frames of the time series</source>
+        <translation>Przesuń po klatkach serii czasowej</translation>
+    </message>
+    <message>
+        <source>Frame</source>
+        <translation>Klatka</translation>
+    </message>
+    <message>
+        <source>&amp;Speed:</source>
+        <translation>&amp;Szybkość:</translation>
+    </message>
+    <message>
+        <source>Frames shown per second of playback</source>
+        <translation>Liczba klatek pokazywanych na sekundę odtwarzania</translation>
+    </message>
+    <message>
+        <source>{count} frames/s</source>
+        <translation>{count} kl./s</translation>
+    </message>
+    <message>
+        <source>&amp;Pause</source>
+        <translation>&amp;Wstrzymaj</translation>
+    </message>
+    <message>
+        <source>Stop playing at the shown frame</source>
+        <translation>Zatrzymaj odtwarzanie na pokazanej klatce</translation>
+    </message>
+    <message>
+        <source>&amp;Play</source>
+        <translation>&amp;Odtwórz</translation>
+    </message>
+    <message>
+        <source>Play the frames up to the last one</source>
+        <translation>Odtwórz klatki do ostatniej</translation>
+    </message>
+    <message>
+        <source>No frames to play.</source>
+        <translation>Brak klatek do odtworzenia.</translation>
+    </message>
+    <message>
+        <source>Frame {index} of {count}, t = {time} s</source>
+        <translation>Klatka {index} z {count}, t = {time} s</translation>
+    </message>
+    <message>
+        <source>No values to show.</source>
+        <translation>Brak wartości do pokazania.</translation>
+    </message>
+    <message>
+        <source>Color range over all frames: {low}{dash}{high} {unit}</source>
+        <translation>Zakres kolorów dla wszystkich klatek: {low}{dash}{high} {unit}</translation>
     </message>
 </context>
 <context>
