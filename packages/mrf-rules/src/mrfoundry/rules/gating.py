@@ -60,6 +60,7 @@ from mrfoundry.core.validity import (
     is_normal_positive,
 )
 from mrfoundry.rules.sources import (
+    _BINARY_TYPES,
     SourceKeys,
     check_finite,
     check_source_keys,
@@ -367,11 +368,9 @@ def _enum[E: StrEnum](kind: type[E], value: E | str, *, name: str) -> E:
         raise ValueError(f"{name} must be one of {allowed}, got {value!r}") from None
 
 
-# A binary sequence iterates as integers (b"ab" as 97 and 98), so it is rejected as a
-# sequence input like a string is, and not read as numbers nobody meant.
-_BINARY_TYPES: Final = (bytes, bytearray, memoryview)
-
-
+# A binary sequence (one of _BINARY_TYPES, shared with mrfoundry.rules.sources) iterates
+# as integers (b"ab" as 97 and 98), so it is rejected as a sequence input like a string is,
+# and not read as numbers nobody meant.
 def _reject_text(value: object, *, name: str, items: str) -> None:
     """Raise TypeError if a sequence input is a string or a binary sequence."""
     if isinstance(value, str):

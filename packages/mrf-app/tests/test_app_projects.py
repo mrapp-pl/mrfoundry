@@ -1275,16 +1275,23 @@ def test_polish_mold_top_texts(
 ) -> None:
     _stl_project(window, tmp_path)
     assert window.set_mold_top("-x")
+    minus_x = "\N{MINUS SIGN}X"
+    # the tool tip is the menu text without its number mnemonic (a tool tip shows "&" as is)
+    assert window.mold_top_actions["-x"].toolTip() == f"Mold top: {minus_x}"
     window.language_actions["pl"].trigger()
 
     def pl(context: str, source: str) -> str:
         return ui_translation("pl", context, source)
 
-    minus_x = "\N{MINUS SIGN}X"
     assert window.orientation_menu.title() == pl("MainWindow", "&Orientation")
-    assert window.mold_top_actions["-x"].text() == pl("MainWindow", "Mold top: {direction}").format(
-        direction=minus_x
-    )
+    # -X is the second entry of MOLD_TOP_LABELS, so its number mnemonic is &2
+    assert window.mold_top_actions["-x"].text() == "&2 " + pl(
+        "MainWindow", "Mold top: {direction}"
+    ).format(direction=minus_x)
+    assert window.mold_top_actions["-x"].toolTip() == pl(
+        "MainWindow", "Mold top: {direction}"
+    ).format(direction=minus_x)
+    assert not any("&" in action.toolTip() for action in window.mold_top_actions.values())
     panel_line = pl("ProjectPanel", "Mold top: {direction}").format(direction=minus_x)
     assert panel_line in window.project_panel.info_text()
     assert window.save_current_project()
