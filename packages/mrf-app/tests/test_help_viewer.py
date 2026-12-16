@@ -323,6 +323,8 @@ def test_contents_before_any_page_says_the_index_is_missing(
 def test_the_missing_page_notice_follows_a_language_switch(
     qapp: "QApplication", copied_viewer: "HelpViewer"
 ) -> None:
+    from PySide6.QtCore import QUrl
+
     from mrfoundry.app.languages import LanguageSwitcher
 
     guide = copied_viewer.guide_dir
@@ -336,7 +338,8 @@ def test_the_missing_page_notice_follows_a_language_switch(
     try:
         polish = copied_viewer.link_notice.text()
         assert polish != english
-        assert polish.endswith(" " + (guide / USER_GUIDE_INDEX_NAME).as_uri())
+        address = QUrl.fromLocalFile(str(guide / USER_GUIDE_INDEX_NAME)).toString()
+        assert polish.endswith(" " + address)
     finally:
         switcher.set_language("en")
         qapp.processEvents()

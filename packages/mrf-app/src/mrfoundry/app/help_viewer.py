@@ -189,21 +189,21 @@ class _GuideBrowser(QTextBrowser):
     :attr:`page_missing` instead of showing an empty page.
     """
 
-    page_missing = Signal(QUrl)
-    """A page to be shown is not a page of the guide any more; the URL of that page."""
+    page_missing = Signal(object, QUrl)
+    """A page to be shown is not a page of the guide (any more): its :class:`LinkKind`, URL."""
 
     def __init__(self, guide_dir: Path) -> None:
         super().__init__()
         self.guide_dir = guide_dir
 
     def _refuse_missing(self, url: QUrl) -> bool:
-        """Emit :attr:`page_missing` and return ``True`` when ``url`` is no guide page."""
+        """Emit :attr:`page_missing` and return ``True`` when ``url`` is not a guide page."""
         if not url.isLocalFile():
             return False
         kind, _resolved = classify_link(QUrl(), url, self.guide_dir)
         if kind is LinkKind.PAGE:
             return False
-        self.page_missing.emit(url)
+        self.page_missing.emit(kind, url)
         return True
 
     def doSetSource(
@@ -388,9 +388,9 @@ class HelpViewer(QWidget):
         self._notice = (kind, link)
         self._show_notice()
 
-    def _page_missing(self, url: QUrl) -> None:
-        """Say that the page ``url`` (Contents, Back or Forward) is gone; keep the page shown."""
-        self._notice = (LinkKind.MISSING, url)
+    def _page_missing(self, kind: LinkKind, url: QUrl) -> None:
+        """Say why the page ``url`` (Contents, Back or Forward) is not shown; keep the page."""
+        self._notice = (kind, url)
         self._show_notice()
 
     def _page_shown(self, url: QUrl) -> None:
