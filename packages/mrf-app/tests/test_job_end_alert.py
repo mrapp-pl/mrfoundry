@@ -1,9 +1,11 @@
 """The taskbar entry flashes when a background job ends while the window is not active.
 
 ``QApplication.alert`` is called once, with duration 0 (until the user activates the window),
-when a job ends with success or failure and the main window is not the active window. While
-the window is active, nothing is called. The offscreen platform has no active window, so the
-tests patch ``isActiveWindow`` to drive both cases.
+when a job ends with success or failure and the main window is not the active window. It is
+called before the job's result handler runs, since a failure handler shows a modal error
+dialog. While the window is active, nothing is called. The offscreen platform has no active
+window, so the tests patch ``isActiveWindow`` to drive both cases. Jobs cannot be cancelled
+(see :mod:`mrfoundry.app.background_jobs`), so there is no cancel case.
 """
 
 import threading
@@ -53,7 +55,7 @@ def alerts(monkeypatch: pytest.MonkeyPatch) -> list[tuple["QWidget", int]]:
 
     calls: list[tuple[QWidget, int]] = []
 
-    def record(widget: "QWidget", duration: int = 0) -> None:
+    def record(widget: "QWidget", duration: int) -> None:
         calls.append((widget, duration))
 
     monkeypatch.setattr(QApplication, "alert", record)
@@ -72,8 +74,14 @@ def _wait_until(condition: Callable[[], bool]) -> bool:
     return True
 
 
-def _run_job(window: "MainWindow", *, fails: bool) -> list[str]:
-    """Run a hot-spot job that succeeds or fails; return the handler that ran."""
+def _run_job(
+    window: "MainWindow", alerts: list[tuple["QWidget", int]], *, fails: bool
+) -> list[str]:
+    """Run a hot-spot job that succeeds or fails.
+
+    Return the handler that ran and the number of alerts recorded when it started, e.g.
+    ``["failed", "alerts=1"]``.
+    """
     from mrfoundry.app.main_window import JOB_HOT_SPOTS
 
     release = threading.Event()
@@ -88,8 +96,8 @@ def _run_job(window: "MainWindow", *, fails: bool) -> list[str]:
     assert window._start_job(
         JOB_HOT_SPOTS,
         job,
-        on_success=lambda _result: outcome.append("succeeded"),
-        on_failure=lambda _error: outcome.append("failed"),
+        on_success=lambda _result: outcome.extend(["succeeded", f"alerts={len(alerts)}"]),
+        on_failure=lambda _error: outcome.extend(["failed", f"alerts={len(alerts)}"]),
         first_stage=STAGE_HOT_SPOTS,
     )
     release.set()
@@ -105,8 +113,9 @@ def test_an_inactive_window_is_alerted_once_when_a_job_ends(
     fails: bool,
 ) -> None:
     monkeypatch.setattr(window, "isActiveWindow", lambda: False)
-    outcome = _run_job(window, fails=fails)
-    assert outcome == ["failed" if fails else "succeeded"]
+    outcome = _run_job(window, alerts, fails=fails)
+    # The alert comes before the handler, which may show a modal error dialog.
+    assert outcome == ["failed" if fails else "succeeded", "alerts=1"]
     assert alerts == [(window, 0)]
 
 
@@ -118,8 +127,8 @@ def test_an_active_window_is_not_alerted(
     fails: bool,
 ) -> None:
     monkeypatch.setattr(window, "isActiveWindow", lambda: True)
-    outcome = _run_job(window, fails=fails)
-    assert outcome == ["failed" if fails else "succeeded"]
+    outcome = _run_job(window, alerts, fails=fails)
+    assert outcome == ["failed" if fails else "succeeded", "alerts=0"]
     assert alerts == []
 
 

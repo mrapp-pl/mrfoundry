@@ -1777,6 +1777,7 @@ class MainWindow(QMainWindow):
         self._job_status_kind = None
         self._show_busy_progress()
         handler, self._job_success_handler = self._job_success_handler, None
+        self._alert_if_inactive()
         self._in_job_handler = True
         try:
             if handler is not None:
@@ -1792,6 +1793,7 @@ class MainWindow(QMainWindow):
         self._job_status_kind = None
         self._show_busy_progress()
         handler, self._job_failure_handler = self._job_failure_handler, None
+        self._alert_if_inactive()
         self._in_job_handler = True
         try:
             if handler is not None:
@@ -1816,11 +1818,7 @@ class MainWindow(QMainWindow):
         self._finish_job()
 
     def _finish_job(self) -> None:
-        """Enable the actions again and emit :attr:`job_finished`; the job's thread ended.
-
-        When the window is not active, its taskbar entry flashes (see
-        :meth:`_alert_if_inactive`).
-        """
+        """Enable the actions again and emit :attr:`job_finished`; the job's thread ended."""
         worker, kind = self._worker, self._worker_kind
         self._worker = None
         self._worker_kind = None
@@ -1836,8 +1834,6 @@ class MainWindow(QMainWindow):
         self._update_progress_bar_texts()
         self.progress_bar.hide()
         self.statusBar().showMessage(message if message is not None else self.status_text())
-        if kind is not None:
-            self._alert_if_inactive()
         if worker is not None:
             worker.deleteLater()
         then, self._after_save = self._after_save, None
@@ -1852,8 +1848,11 @@ class MainWindow(QMainWindow):
         """Flash the taskbar entry when a job ended while the window is not active.
 
         A long job (analysis, hot spots, import) may end while the user works in another
-        program. The alert lasts until the user activates the window (duration 0). Nothing
-        happens while the window is active.
+        program. The result handlers call this when the job's result or error arrives,
+        before the handler runs: a failure handler shows a modal error dialog, and the
+        user should be told before it, not after it was dismissed. The alert lasts until
+        the user activates the window (duration 0). Nothing happens while the window is
+        active.
         """
         if not self.isActiveWindow():
             QApplication.alert(self, 0)
