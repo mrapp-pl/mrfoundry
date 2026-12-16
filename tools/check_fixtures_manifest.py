@@ -10,6 +10,8 @@ license per geometry fixture. Columns checked (the CI rule agreed in the P5 back
   file (checkout without LFS) the ``oid sha256:`` of the pointer is used instead.
 
 Any further columns are ignored (TODO(source): PLAN.md does not define source/author columns).
+The manifest must be UTF-8 text; a leading UTF-8 byte order mark (as written by spreadsheet
+programs) is accepted and ignored.
 An absent or empty fixtures directory passes.
 
 Usage: uv run python tools/check_fixtures_manifest.py [DIR]
@@ -19,6 +21,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
 import re
 import sys
 from pathlib import Path
@@ -57,8 +60,14 @@ def check(directory: Path) -> list[str]:
             return [f"{MANIFEST_NAME} is missing but fixtures exist: {', '.join(files)}"]
         return []
 
+    try:
+        # ``utf-8-sig`` drops a leading byte order mark, so the first header stays ``file``.
+        text = manifest.read_bytes().decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return [f"{MANIFEST_NAME}: not UTF-8 text; save it with UTF-8 encoding"]
+
     problems: list[str] = []
-    with manifest.open(newline="", encoding="utf-8") as handle:
+    with io.StringIO(text, newline="") as handle:
         reader = csv.DictReader(handle)
         missing = [c for c in REQUIRED_COLUMNS if c not in (reader.fieldnames or [])]
         if missing:
