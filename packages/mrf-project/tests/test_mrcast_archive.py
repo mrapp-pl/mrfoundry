@@ -388,13 +388,22 @@ def test_save_keeps_a_group_the_process_is_a_member_of(
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX owners and file modes only")
-@pytest.mark.parametrize("refused", [errno.EPERM, errno.ENOTSUP])
+@pytest.mark.parametrize(
+    ("owner_refused", "mode_refused"),
+    [
+        (errno.EPERM, errno.EPERM),
+        (errno.ENOTSUP, errno.ENOTSUP),
+        # Linux: the owner or group has no mapping in the process's user namespace.
+        (errno.EINVAL, errno.EPERM),
+    ],
+)
 def test_save_goes_on_when_owner_and_mode_cannot_be_set(
     tmp_path: Path,
     project: Project,
     files: dict[str, bytes],
     monkeypatch: pytest.MonkeyPatch,
-    refused: int,
+    owner_refused: int,
+    mode_refused: int,
 ) -> None:
     path = tmp_path / "bracket.mrcast"
     save_project(project, path, files)
@@ -402,7 +411,7 @@ def test_save_goes_on_when_owner_and_mode_cannot_be_set(
     created = os.stat(path)
     calls: list[str] = []
 
-    def refuse(name: str) -> Any:
+    def refuse(name: str, refused: int) -> Any:
         def call(*_args: object) -> None:
             calls.append(name)
             raise OSError(refused, os.strerror(refused))
@@ -417,8 +426,8 @@ def test_save_goes_on_when_owner_and_mode_cannot_be_set(
 
     real_fstat = os.fstat
     monkeypatch.setattr(os, "fstat", foreign_owner)
-    monkeypatch.setattr(os, "fchown", refuse("fchown"))
-    monkeypatch.setattr(os, "fchmod", refuse("fchmod"))
+    monkeypatch.setattr(os, "fchown", refuse("fchown", owner_refused))
+    monkeypatch.setattr(os, "fchmod", refuse("fchmod", mode_refused))
     save_project(project.model_copy(update={"name": "Bracket T0 rev B"}), path, files)
     monkeypatch.undo()
 

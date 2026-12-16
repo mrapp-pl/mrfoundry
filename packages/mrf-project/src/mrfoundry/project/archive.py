@@ -81,6 +81,10 @@ classes. Set-user-ID, set-group-ID and sticky bits are not copied."""
 _METADATA_REFUSED_ERRNOS = frozenset({errno.EPERM, errno.EACCES, errno.ENOTSUP, errno.EOPNOTSUPP})
 """Errors of ``os.fchown`` and ``os.fchmod`` after which a save goes on without the change:
 the process may not make it, or the file system cannot store it."""
+_OWNER_REFUSED_ERRNOS = _METADATA_REFUSED_ERRNOS | {errno.EINVAL}
+"""Errors of ``os.fchown`` after which a save goes on without the change. Besides
+:data:`_METADATA_REFUSED_ERRNOS`, Linux raises ``EINVAL`` when the owner or group has no
+mapping in the process's user namespace (sandboxes such as Flatpak or rootless containers)."""
 
 
 def _temp_prefix(target_name: str) -> str:
@@ -143,10 +147,11 @@ def save_project(
     private (``0o600``) or group-shared (``0o660``) project stays so; set-user-ID,
     set-group-ID and sticky bits are not copied. Its owner and group are kept as far as
     the process may set them: a non-root process keeps the group if it is a member of it,
-    and root keeps both. Where the file system refuses to set the owner, group or mode,
-    the save still succeeds with what could be set. A read-only project (``0o444``) is
-    replaced like any other file and stays read-only: the save succeeds, because
-    replacing a file needs write access to its folder, not to the file.
+    and root keeps both. Where the process or the file system refuses to set the owner,
+    group or mode, or the process's user namespace has no mapping for the owner or group
+    (Linux, ``EINVAL``), the save still succeeds with what could be set. A read-only
+    project (``0o444``) is replaced like any other file and stays read-only: the save
+    succeeds, because replacing a file needs write access to its folder, not to the file.
 
     On Windows no mode or owner is copied, and saving over a read-only project raises
     :class:`PermissionError`, because Windows refuses to replace a read-only file; the
@@ -333,8 +338,9 @@ def _keep_owner_and_mode(fd: int, existing: os.stat_result) -> None:
     """Give the open file ``fd`` the owner, group and permission bits of ``existing``.
 
     Best effort: an owner, group or mode the process may not set, or the file system
-    cannot store, is left as created. The owner goes first, because changing it can
-    clear mode bits. Any other error propagates.
+    cannot store, is left as created; so is an owner or group the process's user namespace
+    cannot map (``EINVAL``). The owner goes first, because changing it can clear mode bits.
+    Any other error propagates.
     """
     if sys.platform == "win32":
         return
@@ -343,19 +349,20 @@ def _keep_owner_and_mode(fd: int, existing: os.stat_result) -> None:
         try:
             os.fchown(fd, existing.st_uid, existing.st_gid)
         except OSError as error:
-            if error.errno not in _METADATA_REFUSED_ERRNOS:
+            if error.errno not in _OWNER_REFUSED_ERRNOS:
                 raise
             # Only root may give a file away; a member of the group may still set it.
-            _ignore_refusal(os.fchown, fd, -1, existing.st_gid)
-    _ignore_refusal(os.fchmod, fd, stat.S_IMODE(existing.st_mode) & _PERMISSION_BITS)
+            _ignore_refusal(_OWNER_REFUSED_ERRNOS, os.fchown, fd, -1, existing.st_gid)
+    mode = stat.S_IMODE(existing.st_mode) & _PERMISSION_BITS
+    _ignore_refusal(_METADATA_REFUSED_ERRNOS, os.fchmod, fd, mode)
 
 
-def _ignore_refusal(call: Callable[..., None], *args: int) -> None:
-    """Run ``call(*args)``, ignoring an error that only says the change is not allowed."""
+def _ignore_refusal(refused: frozenset[int], call: Callable[..., None], *args: int) -> None:
+    """Run ``call(*args)``, ignoring an error whose ``errno`` is in ``refused``."""
     try:
         call(*args)
     except OSError as error:
-        if error.errno not in _METADATA_REFUSED_ERRNOS:
+        if error.errno not in refused:
             raise
 
 
