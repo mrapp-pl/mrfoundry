@@ -25,6 +25,7 @@ from mrfoundry.core.units import (
     m2_to_cm2,
 )
 from mrfoundry.core.validity import Result, ValidityRange, WarningCode
+from mrfoundry.rules import gating, sources
 from mrfoundry.rules.gating import (
     CASTING_HEIGHT_ABOVE_GATE_QUANTITY,
     CHOKE_QUANTITY,
@@ -765,6 +766,14 @@ def test_a_binary_sequence_input_is_rejected(name: str, kind: str) -> None:
     items, rule = SEQUENCE_INPUTS[name]
     with pytest.raises(TypeError, match=rf"^{name} must be a sequence of {items}, not {kind}$"):
         rule(BINARY_TYPES[kind](b"ab"))
+
+
+def test_gating_and_sources_share_one_tuple_of_binary_types() -> None:
+    # One definition, so a type added for the source keys is also rejected as a sequence
+    # input of the gating rules (issue #1077). Read through vars(): gating imports the
+    # name from sources and does not re-export it.
+    assert vars(gating)["_BINARY_TYPES"] is sources._BINARY_TYPES
+    assert (bytes, bytearray, memoryview) == sources._BINARY_TYPES
 
 
 @pytest.mark.parametrize("kind", ["str", *BINARY_TYPES])

@@ -6,7 +6,10 @@ Only the ``.ts`` files are committed; the compiled ``.qm`` files are built from 
 * misses a ``tr()`` source text of the code (``pyside6-lupdate`` would add it),
 * still holds a message whose source text is gone from the code (``vanished``/``obsolete``),
 * has a message that is not translated (``unfinished``, or an empty translation),
-* is not valid for ``pyside6-lrelease``.
+* is not valid XML, or is not valid for ``pyside6-lupdate`` or ``pyside6-lrelease``.
+
+A directory without ``.ts`` files, or without ``*.py`` modules to read the ``tr()`` texts
+from, is a problem too: the check could not compare anything.
 
 The ``tr()`` texts are read from every ``*.py`` module in the directory above the ``i18n``
 directory, as in ``packages/mrf-app/tests/test_translations.py``.
@@ -44,10 +47,28 @@ def _qt_tool(name: str) -> str:
     return found
 
 
-def _messages(ts_path: Path) -> list[tuple[str, str, ET.Element]]:
+class _CheckError(Exception):
+    """A ``.ts`` file could not be checked; the message names the file and the reason."""
+
+
+def _parse(ts_path: Path, reported_as: str | None = None) -> ET.Element:
+    """Return the root element of a ``.ts`` file.
+
+    Raise ``_CheckError`` when it cannot be read or is not XML. The message starts with
+    ``reported_as`` when given (a temporary copy is reported under its source file).
+    """
+    try:
+        return ET.parse(ts_path).getroot()
+    except ET.ParseError as error:
+        raise _CheckError(f"{reported_as or ts_path}: is not valid XML: {error}") from error
+    except OSError as error:
+        raise _CheckError(f"{reported_as or ts_path}: cannot be read: {error}") from error
+
+
+def _messages(ts_path: Path, reported_as: str | None = None) -> list[tuple[str, str, ET.Element]]:
     """Return ``(context, source, translation element)`` for every message of a ``.ts`` file."""
     result = []
-    for context in ET.parse(ts_path).getroot().iter("context"):
+    for context in _parse(ts_path, reported_as).iter("context"):
         name = context.findtext("name", default="")
         for message in context.iter("message"):
             translation = message.find("translation")
@@ -67,7 +88,7 @@ def _updated_copy(source: Path, code: list[Path], tmp_dir: Path) -> Path:
     No ``-no-obsolete``: a message whose text left the code stays, marked ``vanished``, and
     a text missing from the file is added as ``unfinished``.
     """
-    root = ET.parse(source).getroot()
+    root = _parse(source)
     language = root.get("language", "")
     source_language = root.get("sourcelanguage", _DEFAULT_SOURCE_LANGUAGE)
     updated = tmp_dir / source.name
@@ -76,12 +97,22 @@ def _updated_copy(source: Path, code: list[Path], tmp_dir: Path) -> Path:
     command += ["-source-language", source_language, "-locations", "none"]
     if language:
         command += ["-target-language", language]
-    subprocess.run([*command, "-ts", str(updated)], check=True, capture_output=True)
+    result = subprocess.run([*command, "-ts", str(updated)], capture_output=True, text=True)
+    if result.returncode != 0:
+        output = (result.stderr or result.stdout).strip()
+        raise _CheckError(f"{source}: pyside6-lupdate failed: {output}")
     return updated
 
 
 def check_file(source: Path, code: list[Path], tmp_dir: Path) -> list[str]:
     """Return one message per problem of one ``.ts`` file (empty when it is complete)."""
+    try:
+        return _check_file(source, code, tmp_dir)
+    except _CheckError as error:
+        return [str(error)]
+
+
+def _check_file(source: Path, code: list[Path], tmp_dir: Path) -> list[str]:
     problems: list[str] = []
     for context, text, translation in _messages(source):
         kind = translation.get("type")
@@ -93,7 +124,10 @@ def check_file(source: Path, code: list[Path], tmp_dir: Path) -> list[str]:
             problems.append(f"{source}: {context}: {text!r} has an empty translation")
     known = {(context, text): tr.get("type") for context, text, tr in _messages(source)}
     if code:
-        for context, text, translation in _messages(_updated_copy(source, code, tmp_dir)):
+        updated = _updated_copy(source, code, tmp_dir)
+        for context, text, translation in _messages(
+            updated, reported_as=f"{source}: the file written by pyside6-lupdate"
+        ):
             if (context, text) not in known:
                 problems.append(f"{source}: {context}: {text!r} is in the code but not in the file")
             elif translation.get("type") in _GONE and known[(context, text)] not in _GONE:
@@ -116,6 +150,10 @@ def check_directory(i18n_dir: Path) -> list[str]:
         return [f"{i18n_dir}: no .ts files"]
     code = _code_sources(i18n_dir)
     problems: list[str] = []
+    if not code:
+        problems.append(
+            f"{i18n_dir.parent}: no *.py files, so the tr() texts of the code were not compared"
+        )
     with tempfile.TemporaryDirectory() as tmp:
         for source in sources:
             problems += check_file(source, code, Path(tmp))

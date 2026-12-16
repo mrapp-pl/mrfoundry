@@ -12,7 +12,8 @@ Usage (from the repository root)::
 
 Writes ``OUTPUT_DIR/bundle-comparison.json`` and ``OUTPUT_DIR/bundle-comparison.md``. The exit
 code is 0 whatever the result (it is a measurement); ``--fail-on-diff`` makes it 1 when the
-bundles are not identical.
+bundles are not identical. It is 2, before anything is hashed, when a bundle is not a directory
+or holds no file, or when the output directory cannot be created.
 """
 
 from __future__ import annotations
@@ -78,6 +79,14 @@ def scan(root: Path) -> dict[str, FileInfo]:
             rel = path.relative_to(root).as_posix()
             files[rel] = FileInfo(sha256=sha256_of(path), size=path.stat().st_size)
     return files
+
+
+def has_file(root: Path) -> bool:
+    """Whether ``root`` holds at least one regular file (the files that ``scan`` counts)."""
+    for dirpath, _dirs, names in os.walk(root):
+        if any((Path(dirpath) / name).is_file() for name in names):
+            return True
+    return False
 
 
 def byte_difference(path_a: Path, path_b: Path) -> tuple[int, int | None]:
@@ -225,8 +234,15 @@ def main(argv: list[str] | None = None) -> int:
         if not bundle.is_dir():
             print(f"error: {bundle} is not a directory", file=sys.stderr)
             return 2
+        if not has_file(bundle):
+            print(f"error: {bundle} holds no file", file=sys.stderr)
+            return 2
+    try:
+        args.output.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        print(f"error: cannot create {args.output}: {exc.strerror}", file=sys.stderr)
+        return 2
     result = compare(args.bundle_a, args.bundle_b)
-    args.output.mkdir(parents=True, exist_ok=True)
     (args.output / JSON_NAME).write_text(render_json(result), encoding="utf-8")
     (args.output / MARKDOWN_NAME).write_text(render_markdown(result), encoding="utf-8")
     print(
