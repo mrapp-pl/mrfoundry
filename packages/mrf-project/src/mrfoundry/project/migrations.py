@@ -16,7 +16,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
-from mrfoundry.project.errors import UnsupportedSchemaVersionError
+from mrfoundry.project.errors import CorruptedProjectError, UnsupportedSchemaVersionError
 
 JsonObject = dict[str, Any]
 
@@ -67,11 +67,16 @@ class MigrationRegistry:
         Raises:
             UnsupportedSchemaVersionError: A step in the chain has no migration,
                 or ``from_version`` is newer than ``to_version``.
+            CorruptedProjectError: A document is nested too deeply to copy. The
+                message names the document but not the file.
         """
         if from_version > to_version:
             msg = f"cannot migrate down from schema version {from_version} to {to_version}"
             raise UnsupportedSchemaVersionError(msg)
-        current = RawDocuments(deepcopy(documents.project), deepcopy(documents.provenance))
+        current = RawDocuments(
+            _copy_document(documents.project, "project.json"),
+            _copy_document(documents.provenance, "provenance.json"),
+        )
         for version in range(from_version, to_version):
             migration = self._migrations.get(version)
             if migration is None:
@@ -83,6 +88,22 @@ class MigrationRegistry:
             current = migration(current)
             current.project["schema_version"] = version + 1
         return current
+
+
+def _copy_document(document: JsonObject, name: str) -> JsonObject:
+    """Return a deep copy of ``document``, the JSON document ``name`` of the archive.
+
+    ``copy.deepcopy`` uses about two Python frames per nesting level, so it overflows
+    the stack on nesting that ``json.loads`` still parses.
+
+    Raises:
+        CorruptedProjectError: ``document`` is nested too deeply to copy.
+    """
+    try:
+        return deepcopy(document)
+    except RecursionError as exc:
+        msg = f"{name} is nested too deeply"
+        raise CorruptedProjectError(msg) from exc
 
 
 DEFAULT_MIGRATIONS = MigrationRegistry()
