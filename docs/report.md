@@ -63,9 +63,6 @@ Shown when the project has a casting model; otherwise it reads "No casting model
 - **Model file**: the path inside the project archive, for example `input/block.stl`. The model
   is stored inside the project.
 - **Model file SHA-256**: the hash of those stored bytes.
-- **CAD solid**: one row for every file in the `cad/` folder of the project (the solid stored by
-  a STEP import), with its archive path and the SHA-256 of the stored bytes. There is no such row
-  when the project has no solid, for example after an STL import.
 - **Original length unit** and **Scale to meters**: the unit the file was read in (`mm`, `cm`,
   `m` or `in`) and the factor to meters, for example `0.001 m per original unit`. An STL file
   has no unit; `mrf import` assumes millimeters unless `--unit` is given, so check this row when
@@ -79,6 +76,9 @@ Shown when the project has a casting model; otherwise it reads "No casting model
   mold top direction`. The offset is in millimeters, and the meters are in the `data-si`
   attribute. `not set` when the project has no parting plane. A parting plane is only stored
   together with a mold orientation.
+- **CAD solid**: one row for every file in the `cad/` folder of the project (the solid stored by
+  a STEP import), with its archive path and the SHA-256 of the stored bytes. There is no such row
+  when the project has no solid, for example after an STL import.
 - **Import warnings**: a red-framed box "Import warnings (n)" under the table, with one line per
   warning code the stored `import` step recorded (its `warnings` parameter), for example
   `unit_unknown`. A known code, for example `not_watertight`, is followed by the English text of
