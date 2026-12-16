@@ -13,10 +13,12 @@ profile loads; :attr:`ProfileSettingCheck.is_draft` tells the caller to show a w
 A stored value that is not a non-empty string (for example written by hand or by another
 version) reads as nothing stored. The module imports neither VTK nor any widget.
 
-When the settings file cannot be written (for example a read-only configuration folder or a
-full disk, or a file that cannot be parsed), a warning names the file and the key. The functions
-still return normally: ``QSettings`` keeps the change in memory for the rest of the session,
-but it is lost at the next start.
+When a change cannot be written to the settings file (for example a read-only configuration
+folder or a full disk), a warning names the file and the key. The functions still return
+normally: ``QSettings`` keeps the change in memory for the rest of the session, but it is lost
+at the next start. A change written after an earlier failure logs nothing, although the
+``QSettings`` object keeps reporting that failure (see :func:`_sync`). A file that cannot be
+parsed is not a failure of the write: Qt writes over it, dropping the lines it cannot read.
 """
 
 from __future__ import annotations
@@ -107,14 +109,14 @@ def save_profile_dir(settings: QSettings, path: Path) -> Path:
     """
     stored = _resolved(path)
     settings.setValue(PROFILE_DIR_SETTINGS_KEY, str(stored))
-    _sync(settings)
+    _sync(settings, stored)
     return stored
 
 
 def clear_profile_dir(settings: QSettings) -> None:
     """Forget the chosen profile directory in ``settings``."""
     settings.remove(PROFILE_DIR_SETTINGS_KEY)
-    _sync(settings)
+    _sync(settings, None)
 
 
 def check_profile_setting(
@@ -158,23 +160,36 @@ def check_profile_setting(
     return ProfileSettingCheck(directory, profile=profile)
 
 
-def _sync(settings: QSettings) -> None:
-    """Write ``settings`` to its file; log a warning when its status is not ``NoError``.
+def _sync(settings: QSettings, stored: Path | None) -> None:
+    """Write ``settings`` to its file; log a warning when ``stored`` did not reach it.
 
-    The status keeps the first error for the life of the ``QSettings`` object (an earlier
-    failed write, or a file that could not be parsed), so the warning says what the file
-    reports rather than claiming that this write failed.
+    ``stored`` is the directory just saved, or ``None`` after clearing it. The status of a
+    ``QSettings`` object keeps its first error for the life of the object, so after a
+    temporary failure (for example a full disk that is freed later) it reports the error for
+    every later write too. When it is not ``NoError``, fresh settings on the same file decide.
+    For an INI file Qt shares the unsaved changes between all ``QSettings`` objects on one
+    file, and the fresh object tries to write the ones still pending again when it is
+    created, so its status tells whether this write reached the file; reading the directory
+    back cannot tell, as it gives the shared unsaved value. Where nothing is shared (the
+    Windows registry writes each value at once), the read-back does: the warning is logged
+    when the fresh settings report an error or a different directory.
     """
     settings.sync()
-    status = settings.status()
-    if status != QSettings.Status.NoError:
-        _log.warning(
-            "the settings file %s reports %s after saving the profile directory (%s); "
-            "the change may be lost at the next start",
-            settings.fileName(),
-            status.name,
-            PROFILE_DIR_SETTINGS_KEY,
-        )
+    if settings.status() == QSettings.Status.NoError:
+        return
+    check = QSettings(settings.fileName(), settings.format())
+    status = check.status()
+    if status == QSettings.Status.NoError and load_profile_dir(check) == stored:
+        return
+    if status == QSettings.Status.NoError:
+        status = settings.status()
+    _log.warning(
+        "the settings file %s reports %s after saving the profile directory (%s); "
+        "the change may be lost at the next start",
+        settings.fileName(),
+        status.name,
+        PROFILE_DIR_SETTINGS_KEY,
+    )
 
 
 def _exists(path: Path) -> bool:
