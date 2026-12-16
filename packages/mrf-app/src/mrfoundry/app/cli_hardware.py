@@ -68,9 +68,13 @@ def add_hardware_parser(commands: argparse._SubParsersAction[argparse.ArgumentPa
 
 
 def run_hardware(args: argparse.Namespace, out: TextIO, _err: TextIO) -> int:
-    """Run ``mrf hardware`` as a ``CommandHandler`` (it writes nothing to stderr)."""
+    """Run ``mrf hardware`` as a ``CommandHandler`` (it writes nothing to stderr).
+
+    ``out`` is ``None`` when the process has no stdout (started with ``>&-``, or under
+    ``pythonw``); ``print(file=None)`` then writes nothing, as in the other commands.
+    """
     info = detect_hardware()
-    out.write(hardware_json(info) if args.json else hardware_text(info))
+    print(hardware_json(info) if args.json else hardware_text(info), end="", file=out)
     return EXIT_OK
 
 
