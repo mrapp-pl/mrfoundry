@@ -79,6 +79,9 @@ def test_total_time_of_huge_times_is_inf_not_an_exception() -> None:
 )
 def test_format_seconds(seconds: float, text: str) -> None:
     assert format_seconds(seconds) == text
+
+
+def test_cli_and_app_show_milliseconds() -> None:
     assert SECONDS_DECIMALS == 3
 
 
