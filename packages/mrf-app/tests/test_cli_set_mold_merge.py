@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 import trimesh
 
-from mrfoundry.app import cli
+from mrfoundry.app import cli, cli_project_edit
 from mrfoundry.project import LoadedProject, MoldOrientation, PartingPlane, load_project
 
 BLOCK_M = np.array([0.12, 0.08, 0.04])
@@ -43,7 +43,7 @@ def project(tmp_path: Path) -> Path:
 
 def _run_meanwhile(monkeypatch: pytest.MonkeyPatch, action: Callable[[], None]) -> None:
     """Run ``action`` after ``mrf set-mold`` read the project and before it saves."""
-    original: CheckRange = cli._check_parting_range
+    original: CheckRange = cli_project_edit._check_parting_range
 
     def check_and_act(
         loaded: LoadedProject, orientation: MoldOrientation, offset_m: float, err: TextIO
@@ -52,7 +52,7 @@ def _run_meanwhile(monkeypatch: pytest.MonkeyPatch, action: Callable[[], None]) 
         action()
         return stored_m
 
-    monkeypatch.setattr(cli, "_check_parting_range", check_and_act)
+    monkeypatch.setattr(cli_project_edit, "_check_parting_range", check_and_act)
 
 
 def test_an_analysis_stored_while_set_mold_ran_is_kept(
@@ -117,7 +117,7 @@ def test_an_analysis_stored_while_only_the_top_was_set_is_kept(
             assert cli.main(["analyze", str(project), "--spacing-mm", "15"]) == cli.EXIT_OK
         return loaded
 
-    monkeypatch.setattr(cli, "load_project", load_then_analyze)
+    monkeypatch.setattr(cli_project_edit, "load_project", load_then_analyze)
     code = cli.main(["set-mold", str(project), "--top", "+x"])
     captured = capsys.readouterr()
     assert code == cli.EXIT_OK, captured.err
