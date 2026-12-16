@@ -38,6 +38,7 @@ from OCP.XCAFApp import XCAFApp_Application
 from OCP.XCAFDoc import XCAFDoc_DocumentTool
 
 from mrfoundry.cad import (
+    StepError,
     StepReader,
     casting_model_to_cad,
     read_cad_solid,
@@ -401,6 +402,58 @@ def test_a_single_context_in_centimeters_with_a_mass_unit_keeps_its_scale(tmp_pa
     assert tuple(result.mesh.extent_m) == pytest.approx(
         tuple(size * 10.0 for size in BOX_M), rel=EXTENT_RTOL
     )
+
+
+# --- A conversion-based length unit with an invalid factor (#1198) ------------------------
+
+# OCCT computes these factors (LengthDone() is True) and applies them in the transfer, so the
+# unit is not undeclared: before the fix the shape was scaled a second time with the assumed
+# unit (-25.4: 1000 times smaller than OCCT's result) or collapsed (0) without an error.
+_BAD_FACTOR_UNIT = "#346 = ( CONVERSION_BASED_UNIT('BAD',#1002) LENGTH_UNIT() NAMED_UNIT(#1003) );"
+_BAD_FACTOR_ENTITIES = """\
+#1002 = LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE({factor}),#1004);
+#1003 = DIMENSIONAL_EXPONENTS(1.,0.,0.,0.,0.,0.,0.);
+#1004 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );
+"""
+_BAD_FACTORS = pytest.mark.parametrize("factor", ["-25.4", "0."], ids=["negative", "zero"])
+
+
+def _box_with_factor(tmp_path: Path, factor: str) -> Path:
+    return _edited_box(
+        tmp_path,
+        "bad_factor.step",
+        unit=_BAD_FACTOR_UNIT,
+        extra=_BAD_FACTOR_ENTITIES.format(factor=factor),
+    )
+
+
+def test_a_conversion_based_unit_with_a_positive_factor_is_read(tmp_path: Path) -> None:
+    # Control for the files below: the same entities with the inch factor.
+    path = _box_with_factor(tmp_path, "25.4")
+    shape, unit = read_step_with_unit(path)
+    assert (unit.name, unit.declared) == ("in", True)
+    _assert_extent(shape, 25.4)
+
+
+@_BAD_FACTORS
+@pytest.mark.parametrize("assumed_unit", [None, "mm", "in"])
+def test_read_step_with_unit_rejects_a_length_unit_with_an_invalid_factor(
+    tmp_path: Path, factor: str, assumed_unit: str | None
+) -> None:
+    path = _box_with_factor(tmp_path, factor)
+    with pytest.raises(StepError, match="invalid conversion factor") as raised:
+        read_step_with_unit(path, assumed_unit=assumed_unit)
+    assert str(path) in str(raised.value)
+    assert "length unit" in str(raised.value)
+
+
+@_BAD_FACTORS
+def test_step_reader_rejects_a_length_unit_with_an_invalid_factor(
+    tmp_path: Path, factor: str
+) -> None:
+    path = _box_with_factor(tmp_path, factor)
+    with pytest.raises(ModelImportError, match="invalid conversion factor"):
+        StepReader().read(path, "mm")
 
 
 # --- A unit requested for a file that declares none (#242, finding 6) ---------------------
