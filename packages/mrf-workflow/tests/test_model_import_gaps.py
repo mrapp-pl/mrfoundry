@@ -225,6 +225,36 @@ def test_project_name_defaults_to_the_file_stem(
     assert load_project(tmp_path / "p.mrcast").project.name == expected_name
 
 
+@pytest.mark.parametrize(
+    ("file_name", "expected_name"),
+    [
+        ("line1\nline2.stl", "line1 line2"),
+        ("a\rb.stl", "a b"),
+        ("a\r\nb.stl", "a b"),
+        ("tab\there.stl", "tab here"),
+        ("x\x01.stl", "x"),
+        ("a\x7f\x85\u2028b.stl", "a b"),
+        ("\nlead and trail\t.stl", "lead and trail"),
+        (" .stl", "casting"),
+        ("\n\t.stl", "casting"),
+    ],
+)
+def test_project_name_from_the_file_stem_is_one_non_blank_line(
+    tmp_path: Path, file_name: str, expected_name: str
+) -> None:
+    result = _import(tmp_path, "mm", file_name)
+    project = create_project_from_import(result, tmp_path / "p.mrcast", now=NOW)
+    assert project.name == expected_name
+    assert project.name.splitlines() == [project.name]
+    assert load_project(tmp_path / "p.mrcast").project.name == expected_name
+
+
+def test_explicit_project_name_is_not_cleaned(tmp_path: Path) -> None:
+    result = _import(tmp_path, "mm", "a\nb.stl")
+    project = create_project_from_import(result, tmp_path / "p.mrcast", name=" x\ty ", now=NOW)
+    assert project.name == " x\ty "
+
+
 def test_explicit_project_name_wins(tmp_path: Path) -> None:
     result = _import(tmp_path)
     project = create_project_from_import(result, tmp_path / "p.mrcast", name="Custom", now=NOW)
