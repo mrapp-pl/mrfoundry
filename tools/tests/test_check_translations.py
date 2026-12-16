@@ -205,7 +205,7 @@ def test_a_broken_lupdate_output_is_reported_under_the_source(
     tool = _load_tool()
     i18n = _app(tmp_path, COMPLETE)
 
-    def broken_copy(source: Path, _code: list[Path], tmp_dir: Path) -> Path:
+    def broken_copy(source: Path, _root: object, _code: list[Path], tmp_dir: Path) -> Path:
         updated = tmp_dir / source.name
         updated.write_text("garbage\n", encoding="utf-8")
         return updated
@@ -264,7 +264,7 @@ def test_a_broken_lupdate_output_keeps_the_problems_of_the_file(
     tool = _load_tool()
     i18n = _app(tmp_path, [("Open", "Otwórz", "unfinished"), ("Close", "Zamknij", "")])
 
-    def broken_copy(source: Path, _code: list[Path], tmp_dir: Path) -> Path:
+    def broken_copy(source: Path, _root: object, _code: list[Path], tmp_dir: Path) -> Path:
         updated = tmp_dir / source.name
         updated.write_text("garbage\n", encoding="utf-8")
         return updated
@@ -274,3 +274,107 @@ def test_a_broken_lupdate_output_keeps_the_problems_of_the_file(
     assert len(problems) == 2
     assert "'Open' is not finished (unfinished)" in problems[0]
     assert "the file written by pyside6-lupdate: is not valid XML: " in problems[1]
+
+
+def _second_file(i18n: Path) -> Path:
+    """Add a German ``.ts`` file with an empty translation next to the Polish one."""
+    polish = (i18n / "app_pl.ts").read_text(encoding="utf-8")
+    german = i18n / "app_de.ts"
+    german.write_text(
+        polish.replace('language="pl"', 'language="de"')
+        .replace("Otwórz", "Öffnen")
+        .replace("Zamknij", ""),
+        encoding="utf-8",
+    )
+    return german
+
+
+@pytest.mark.parametrize("missing", ["pyside6-lupdate", "pyside6-lrelease"])
+def test_a_missing_qt_tool_is_reported_without_a_traceback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    missing: str,
+) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, COMPLETE)
+    german = _second_file(i18n)
+    real = tool._qt_tool
+
+    def qt_tool(name: str) -> str:
+        if name == missing:
+            raise FileNotFoundError(f"{name} not found; run `uv sync` first")
+        return str(real(name))
+
+    monkeypatch.setattr(tool, "_qt_tool", qt_tool)
+    cause = f"cannot run {missing}: {missing} not found; run `uv sync` first"
+    expected = [
+        f"{german}: Panel: 'Close' has an empty translation",
+        f"{german}: {cause}",
+        f"{i18n / 'app_pl.ts'}: {cause}",
+    ]
+    assert tool.check_directory(i18n) == expected
+    assert tool.main([str(i18n)]) == 1
+    err = capsys.readouterr().err
+    assert all(f"error: {problem}" in err for problem in expected)
+    assert "Traceback" not in err
+
+
+def test_a_qt_tool_that_cannot_start_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, COMPLETE)
+    not_a_program = tmp_path / "not-a-program"
+    not_a_program.mkdir()
+    real = tool._qt_tool
+    monkeypatch.setattr(
+        tool,
+        "_qt_tool",
+        lambda name: str(not_a_program) if name == "pyside6-lrelease" else real(name),
+    )
+    problems = tool.check_directory(i18n)
+    assert len(problems) == 1
+    assert problems[0].startswith(f"{i18n / 'app_pl.ts'}: cannot run pyside6-lrelease: ")
+
+
+def test_a_copy_error_is_reported_without_a_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, COMPLETE)
+    german = _second_file(i18n)
+    polish = i18n / "app_pl.ts"
+    real_copy = tool.shutil.copyfile
+
+    def copyfile(source: Path, target: Path) -> object:
+        if Path(source) == polish:
+            raise PermissionError(13, "Permission denied", str(target))
+        return real_copy(source, target)
+
+    monkeypatch.setattr(tool.shutil, "copyfile", copyfile)
+    problems = tool.check_directory(i18n)
+    assert problems[0] == f"{german}: Panel: 'Close' has an empty translation"
+    assert len(problems) == 2
+    assert problems[1].startswith(f"{polish}: cannot be copied to ")
+    assert "Permission denied" in problems[1]
+    assert tool.main([str(i18n)]) == 1
+    err = capsys.readouterr().err
+    assert f"error: {polish}: cannot be copied to " in err
+    assert "Traceback" not in err
+
+
+def test_each_ts_file_is_parsed_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, COMPLETE)
+    parsed: list[Path] = []
+    real_parse = tool.ET.parse
+
+    def parse(path: Path) -> object:
+        parsed.append(Path(path))
+        return real_parse(path)
+
+    monkeypatch.setattr(tool.ET, "parse", parse)
+    assert tool.check_directory(i18n) == []
+    assert parsed.count(i18n / "app_pl.ts") == 1
+    assert len(parsed) == 2  # the source and the copy written by pyside6-lupdate
