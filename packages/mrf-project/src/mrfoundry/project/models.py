@@ -21,6 +21,7 @@ along it.
 """
 
 import math
+import re
 import sys
 from collections.abc import Mapping
 from datetime import datetime, timedelta
@@ -76,10 +77,51 @@ _PositiveLength = _PositiveNumber
 _Duration = _NonNegativeNumber
 
 
+def _check_utf8(value: str) -> None:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        # ``!a`` shows the lone surrogate as an escape instead of a character that
+        # cannot be printed.
+        msg = f"text cannot be encoded as UTF-8 (lone surrogate): {value!a}"
+        raise ValueError(msg) from exc
+
+
+def _utf8_strings[J](value: J) -> J:
+    """Return ``value`` if every string in it, dict keys included, can be encoded as UTF-8.
+
+    Pydantic checks a plain ``str`` field only in some cases, and dict keys and the strings
+    inside a dict or a list not at all. A lone surrogate (what Python gives for a file name
+    that is not valid UTF-8) would then either make saving fail with an undocumented
+    pydantic error or be written as U+FFFD, so the loaded model would differ from the saved
+    one. Nested models are skipped: they check their own fields.
+    """
+    pending: list[object] = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            _check_utf8(item)
+        elif isinstance(item, dict):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            pending.extend(item)
+    return value
+
+
 class _FiniteFrozenModel(BaseModel):
-    """Frozen model whose floats must be finite, so that it round-trips through JSON."""
+    """Frozen model that round-trips through JSON.
+
+    Its floats must be finite, and every string in it, including dict keys and the
+    strings inside dicts and lists, must be encodable as UTF-8.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    @field_validator("*")
+    @classmethod
+    def _strings_encode_as_utf8[J](cls, value: J) -> J:
+        return _utf8_strings(value)
 
 
 def _safe_member_name(value: str) -> str:
@@ -108,8 +150,32 @@ def _whole_minute_offset(value: datetime) -> datetime:
     return value
 
 
-_Timestamp = Annotated[AwareDatetime, AfterValidator(_whole_minute_offset)]
-"""Aware datetime whose UTC offset is a whole number of minutes, so it round-trips."""
+_UNIX_TIME_TEXT: Final = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", re.ASCII)
+"""A string that lax pydantic reads as Unix time instead of an ISO 8601 date-time."""
+
+
+def _iso_datetime(value: object) -> object:
+    # Lax pydantic reads a JSON number, and a string holding a number such as "0", as Unix time
+    # in UTC, so a damaged file holding ``"created_at": 0`` would load as 1970-01-01.
+    # Python ``datetime`` objects pass; the formats of a string are left to pydantic.
+    if isinstance(value, datetime):
+        return value
+    if not isinstance(value, str):
+        msg = f"a timestamp must be an ISO 8601 date-time string, got {type(value).__name__}"
+        raise ValueError(msg)
+    if _UNIX_TIME_TEXT.fullmatch(value):
+        msg = (
+            f"a timestamp must be an ISO 8601 date-time string, not a number (Unix time): {value!r}"
+        )
+        raise ValueError(msg)
+    return value
+
+
+_IsoDatetime = Annotated[AwareDatetime, BeforeValidator(_iso_datetime)]
+"""Aware datetime read only from a ``datetime`` or an ISO 8601 date-time string."""
+
+_Timestamp = Annotated[_IsoDatetime, AfterValidator(_whole_minute_offset)]
+"""Aware :data:`_IsoDatetime` whose UTC offset is a whole number of minutes, so it round-trips."""
 
 
 _MAX_INT_DIGITS: Final = sys.int_info.default_max_str_digits
@@ -367,7 +433,7 @@ class AnalysisRecord(_FiniteFrozenModel):
 
     name: str = Field(min_length=1, description="Analysis name, e.g. 'mrfoundry.analysis...'.")
     version: str = Field(min_length=1, description="Version of the analysis.")
-    created_at: AwareDatetime = Field(description="When the analysis ran, in UTC.")
+    created_at: _IsoDatetime = Field(description="When the analysis ran, in UTC.")
     input_model: AnalysisInputRef = Field(description="The casting model analyzed.")
     grid: Annotated[dict[str, JsonValue], AfterValidator(_readable_ints)] = Field(
         description="Provenance of the voxel grid (mrfoundry.mesh to_provenance())."
