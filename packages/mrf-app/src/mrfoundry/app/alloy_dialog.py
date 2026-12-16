@@ -26,6 +26,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
+from PySide6 import QtGui
 from PySide6.QtCore import QCoreApplication, QEvent, QItemSelectionModel, QModelIndex, QObject, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
@@ -59,6 +60,19 @@ __all__ = [
 
 _COLUMN_COUNT: Final = 6
 _LIST_MIN_HEIGHT_PX: Final = 160
+
+
+def _plain_tool_tip(text: str) -> str:
+    """Return ``text`` as a tool tip that Qt shows literally.
+
+    Qt has no plain-text setting for tool tips and reads a text that looks like markup
+    (a description such as ``Cu <i>max 0.05 %``) as rich text. An alloy's description comes
+    from the material files, a foundry profile's too, so it is escaped as the Casting model
+    panel escapes its file names; long lines still wrap.
+    """
+    if not text:
+        return ""
+    return QtGui.Qt.convertFromPlainText(text, Qt.WhiteSpaceMode.WhiteSpaceNormal)
 
 
 class AlloyProblem(StrEnum):
@@ -248,7 +262,7 @@ class AlloyDialog(QDialog):
                 continue
             for column, text in enumerate(self._row(choice)):
                 item.setText(column, text)
-            item.setToolTip(0, choice.description)
+            item.setToolTip(0, _plain_tool_tip(choice.description))
         for column in range(_COLUMN_COUNT):
             self.alloy_list.resizeColumnToContents(column)
 
