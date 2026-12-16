@@ -229,7 +229,13 @@ def test_write_step_never_touches_the_process_umask(
 
 
 def _requested_value(name: str) -> str:
+    """The value ``write_step(..., "AP242")`` asks OCCT to set for ``name``."""
     return {"write.step.schema": "AP242DIS", "write.step.unit": "MM"}[name]
+
+
+def _other_valid_value(name: str) -> str:
+    """A value OCCT accepts for ``name`` that differs from :func:`_requested_value`."""
+    return {"write.step.schema": "AP214IS", "write.step.unit": "M"}[name]
 
 
 @pytest.mark.parametrize("name", ["write.step.schema", "write.step.unit"])
@@ -237,25 +243,38 @@ def _requested_value(name: str) -> str:
 def test_write_step_fails_when_occt_does_not_take_the_setting(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, mode: str
 ) -> None:
+    # OCCT registers the STEP statics when the first writer is created; before that
+    # CVal_s returns '' and write_step's own writer would change the value under the test.
+    STEPControl_Writer()
     real_set = Interface_Static.SetCVal_s
-    before = Interface_Static.CVal_s(name)
-    if mode == "ignored" and before == _requested_value(name):
-        pytest.skip("an ignored setting is indistinguishable when it already holds the value")
+    original = Interface_Static.CVal_s(name)
+    try:
+        if mode == "ignored":
+            # An ignored setting is only visible when the current value differs from the
+            # requested one, so move it away from the requested value first.
+            other = _other_valid_value(name)
+            assert other != _requested_value(name)
+            assert real_set(name, other)
+            assert Interface_Static.CVal_s(name) == other
+        before = Interface_Static.CVal_s(name)
 
-    def fake_set(param: str, value: str) -> bool:
-        if param != name:
-            return bool(real_set(param, value))
-        # "ignored" claims success but leaves the old value
-        return mode != "refused"
+        def fake_set(param: str, value: str) -> bool:
+            if param != name:
+                return bool(real_set(param, value))
+            # "ignored" claims success but leaves the old value
+            return mode != "refused"
 
-    monkeypatch.setattr(Interface_Static, "SetCVal_s", staticmethod(fake_set), raising=False)
-    path = tmp_path / "out.step"
-    with pytest.raises(StepError, match=name):
-        write_step(make_box_with_cylinder(), path, "AP242")
+        monkeypatch.setattr(Interface_Static, "SetCVal_s", staticmethod(fake_set), raising=False)
+        path = tmp_path / "out.step"
+        with pytest.raises(StepError, match=name):
+            write_step(make_box_with_cylinder(), path, "AP242")
 
-    monkeypatch.undo()
-    assert list(tmp_path.iterdir()) == []
-    assert Interface_Static.CVal_s(name) == before
+        monkeypatch.undo()
+        assert list(tmp_path.iterdir()) == []
+        assert Interface_Static.CVal_s(name) == before
+    finally:
+        monkeypatch.undo()
+        real_set(name, original)
 
 
 def _file_name_entity(path: Path) -> str:

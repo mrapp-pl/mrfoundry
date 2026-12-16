@@ -19,10 +19,12 @@ evidence that decides it (the file it read and the number that counts):
    both programs are ``done``.
 2. **Every number in the HTML report has a source.** The report of a project (``--report``,
    a ``.mrcast`` project or an HTML report) is classified by the functions of
-   ``tools/report_number_audit.py``. ``done`` when no number has ``TODO(source)`` in its
-   detail. The count of unclassified numbers (class ``d``: neither a ``data-si`` value nor
-   a source row) is shown as information and does not decide the state. Without
-   ``--report`` the check is ``not done`` with the reason.
+   ``tools/report_number_audit.py``. ``done`` when it has at least one number and no number
+   has ``TODO(source)`` in its detail; a report with no numbers is ``not done`` with the
+   reason (it shows nothing to check, like an empty table in check 1). The count of
+   unclassified numbers (class ``d``: neither a ``data-si`` value nor a source row) is shown
+   as information and does not decide the state. Without ``--report`` the check is
+   ``not done`` with the reason.
 3. **Hot spot check.** Partner A's part: a fixed row ``pending (A)``, with no logic here.
 
 States: ``done``; ``not done``; ``pending (A)`` (partner A's part, not checked here). The
@@ -226,7 +228,7 @@ def _audit_tool() -> ModuleType:
 
 
 def check_report_sources(report: Path | None) -> Check:
-    """Check 2: no number of the report has ``TODO(source)``."""
+    """Check 2: the report has numbers and none of them has ``TODO(source)``."""
     title = "every number in the HTML report has a source"
     if report is None:
         return Check("2", title, State.NOT_DONE, "no report given (--report)")
@@ -246,7 +248,9 @@ def check_report_sources(report: Path | None) -> Check:
         f"{unclassified} unclassified (class {UNCLASSIFIED}, for information) "
         "by tools/report_number_audit.py"
     )
-    done = todo == 0
+    if not numbers:
+        evidence += "; the report has no numbers, so there is nothing to check"
+    done = bool(numbers) and todo == 0
     return Check("2", title, State.DONE if done else State.NOT_DONE, evidence)
 
 

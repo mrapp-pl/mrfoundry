@@ -655,9 +655,13 @@ class MainWindow(QMainWindow):
         )
         self.tool_bar.setWindowTitle(self.tr("Tool bar"))
         self.orientation_menu.setTitle(self.tr("&Orientation"))
-        for axis, action in self.mold_top_actions.items():
+        # A number mnemonic (&1 ... &6, in the order of MOLD_TOP_LABELS) picks an entry in the
+        # open menu: the entries share their first letters (+X and -X) in both languages. The
+        # prefix stays outside tr(), as in File > Open recent, so the translation is unchanged.
+        for number, (axis, action) in enumerate(self.mold_top_actions.items(), start=1):
             label = MOLD_TOP_LABELS[axis]
-            action.setText(self.tr("Mold top: {direction}").format(direction=label))
+            text = self.tr("Mold top: {direction}").format(direction=label)
+            action.setText(f"&{number} {text}")
             action.setStatusTip(
                 self.tr("The mold top is in the {direction} direction of the model").format(
                     direction=label
@@ -1868,8 +1872,11 @@ class MainWindow(QMainWindow):
         for axis, action in self.mold_top_actions.items():
             action.setEnabled(idle and has_model)
             action.setChecked(axis == current)
+            # the menu text without its number mnemonic: a tool tip shows "&" as it is
             action.setToolTip(
-                action.text() if has_model else self.tr("Open a project to choose the mold top.")
+                self.tr("Mold top: {direction}").format(direction=MOLD_TOP_LABELS[axis])
+                if has_model
+                else self.tr("Open a project to choose the mold top.")
             )
         self._update_view_actions()
         plane = self.parting_plane
