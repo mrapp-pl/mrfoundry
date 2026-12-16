@@ -324,7 +324,8 @@ def test_stored_analysis_time_out_of_local_range_is_shown_in_utc_in_the_status_b
         window.project_panel.select(0)
         status = window.statusBar().currentMessage()
     finally:
-        monkeypatch.delenv("TZ")
+        # Restore TZ first and then apply it, so a TZ set before the test is in effect again.
+        monkeypatch.undo()
         tzset()
     # Compared with strftime itself: "%Y" pads year 1 to "0001" on some platforms only.
     date = earliest.strftime(DATE_TIME_FORMAT) + UTC_SUFFIX
