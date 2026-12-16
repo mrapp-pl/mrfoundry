@@ -191,13 +191,18 @@ def create_project_from_import(
         IsADirectoryError: ``project_path`` is a directory, or a symbolic link to one,
             whether or not ``overwrite`` is true; its ``filename`` is ``project_path``.
         FileExistsError: ``project_path`` exists and ``overwrite`` is false.
-        ValueError: The model file changed since it was imported.
+        ValueError: ``project_path`` is the model file itself, also through a symbolic
+            link, whether or not ``overwrite`` is true (saving would replace the model with
+            the project archive); or the model file changed since it was imported. No file
+            is written.
     """
     target = Path(project_path)
     if target.is_dir():
         raise IsADirectoryError(
             errno.EISDIR, "project path is a directory, not a file", str(target)
         )
+    if _same_file(target, result.source_path):
+        raise ValueError(f"the project file must differ from the casting model file: {target}")
     if target.exists() and not overwrite:
         raise FileExistsError(f"project file already exists: {target}")
     content = result.source_path.read_bytes()
@@ -220,6 +225,16 @@ def create_project_from_import(
     )
     save_project(project, target, {member: content}, provenance=provenance)
     return project
+
+
+def _same_file(first: Path, second: Path) -> bool:
+    """Whether both paths name one existing file, following symbolic links."""
+    try:
+        return os.path.samefile(first, second)
+    except OSError:
+        # One of them does not exist (or cannot be checked), so writing ``first`` cannot
+        # replace ``second``; the caller reports a missing model when it reads it.
+        return False
 
 
 def import_casting_model_from_project(
