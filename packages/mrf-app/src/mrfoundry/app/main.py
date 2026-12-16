@@ -57,19 +57,42 @@ def default_log_folder() -> Path:
     return Path(location)
 
 
+_file_logging_off: tuple[Path, str] | None = None
+"""Folder and error of the last failed :func:`setup_logging`; ``None`` after a successful one."""
+
+
+def file_logging_off() -> tuple[Path, str] | None:
+    """Return the folder and the error of a failed :func:`setup_logging`, or ``None``.
+
+    Help > About shows it: the windowed installer build has no stderr, so the About text is
+    the only place that says no log file is written.
+    """
+    return _file_logging_off
+
+
 def setup_logging(folder: Path) -> Path | None:
     """Log to a file in ``folder`` and log uncaught exceptions; return the log file path.
 
     A folder that cannot be written (read-only profile, no space) must not stop the app from
-    starting: the app then runs without file logging and ``None`` is returned. The
-    exception hooks are installed either way.
+    starting: the app then runs without file logging and ``None`` is returned. The failure
+    is printed to stderr (a console start) and recorded for Help > About, which is the only
+    place it shows in the windowed build: that build has no stderr. The exception hooks are
+    installed either way.
     """
+    global _file_logging_off
     log_file: Path | None
     try:
         log_file = configure_file_logging(folder)
     except OSError as error:
         log_file = None
-        print(f"warning: file logging is off, cannot write to {folder}: {error}", file=sys.stderr)
+        _file_logging_off = (folder, str(error))
+        if sys.stderr is not None:
+            print(
+                f"warning: file logging is off, cannot write to {folder}: {error}",
+                file=sys.stderr,
+            )
+    else:
+        _file_logging_off = None
     install_excepthooks()
     return log_file
 
