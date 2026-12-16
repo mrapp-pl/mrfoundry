@@ -15,6 +15,7 @@ import math
 import os
 import re
 import tempfile
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -197,8 +198,9 @@ def create_project_from_import(
         name: Project name, used as given. When ``None``, the model's file name without
             suffix, with each character of the file name that is not valid UTF-8 replaced
             by U+FFFD, each run of control characters (line breaks, tabs, ...) replaced by
-            one space, and leading and trailing white space stripped; ``"casting"`` when
-            nothing is left.
+            one space, each format character (Unicode category ``Cf``: zero-width and
+            bidirectional marks such as U+200B, U+FEFF and U+202E) dropped, and leading and
+            trailing white space stripped; ``"casting"`` when nothing is left.
         now: Creation time of the project; the current UTC time when ``None``.
         overwrite: Replace an existing file at ``project_path``.
 
@@ -361,8 +363,13 @@ def _valid_utf8(text: str) -> str:
 
 
 def _name_from_stem(stem: str) -> str:
-    """Return a non-blank, single-line project name made from a file name's ``stem``."""
-    name = _NAME_CONTROL_CHARS.sub(" ", _valid_utf8(stem)).strip()
+    """Return a non-blank, single-line project name made from a file name's ``stem``.
+
+    Format characters (category ``Cf``) are dropped: they are invisible, and the
+    bidirectional ones (U+202E RIGHT-TO-LEFT OVERRIDE) would show the name reversed.
+    """
+    visible = "".join(char for char in _valid_utf8(stem) if unicodedata.category(char) != "Cf")
+    name = _NAME_CONTROL_CHARS.sub(" ", visible).strip()
     return name or _DEFAULT_PROJECT_NAME
 
 

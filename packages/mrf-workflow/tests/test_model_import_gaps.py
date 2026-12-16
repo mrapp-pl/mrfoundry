@@ -232,6 +232,12 @@ def test_project_name_defaults_to_the_file_stem(
 _POSIX_FILE_NAME = pytest.mark.skipif(
     sys.platform == "win32", reason="Windows file names cannot hold C0 control characters"
 )
+# No file with an invisible format character (U+200B, U+FEFF, U+202E) in its name is created
+# on Windows; ``test_name_from_stem_is_one_non_blank_line`` covers these characters on every
+# platform without a file.
+_NO_FORMAT_CHAR_FILE_ON_WINDOWS = pytest.mark.skipif(
+    sys.platform == "win32", reason="no file with a format character is created on Windows"
+)
 _STEM_NAMES = [
     ("line1\nline2", "line1 line2"),
     ("a\rb", "a b"),
@@ -243,6 +249,12 @@ _STEM_NAMES = [
     (" ", "casting"),
     ("\n\t", "casting"),
     ("", "casting"),
+    ("part\u200bA", "partA"),
+    ("\ufeffpart", "part"),
+    ("part\u202egnp", "partgnp"),
+    ("a\n\u200b\nb", "a b"),
+    (" \u202e \ufeff", "casting"),
+    ("\u200b", "casting"),
 ]
 
 
@@ -262,6 +274,10 @@ def test_name_from_stem_is_one_non_blank_line(stem: str, expected_name: str) -> 
         pytest.param("x\x01.stl", "x", marks=_POSIX_FILE_NAME),
         ("a\x7f\x85\u2028b.stl", "a b"),
         (" .stl", "casting"),
+        pytest.param("part\u200bA.stl", "partA", marks=_NO_FORMAT_CHAR_FILE_ON_WINDOWS),
+        pytest.param("\ufeffpart.stl", "part", marks=_NO_FORMAT_CHAR_FILE_ON_WINDOWS),
+        pytest.param("part\u202egnp.stl", "partgnp", marks=_NO_FORMAT_CHAR_FILE_ON_WINDOWS),
+        pytest.param("\u202e.stl", "casting", marks=_NO_FORMAT_CHAR_FILE_ON_WINDOWS),
     ],
 )
 def test_project_name_from_the_file_stem_is_one_non_blank_line(
