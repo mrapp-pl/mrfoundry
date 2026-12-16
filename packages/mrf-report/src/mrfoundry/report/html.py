@@ -910,6 +910,9 @@ def _exact(value: float, unit: str = "", *, shown: str | None = None) -> str:
 
 # SI unit of a stored parameter by the unit suffix of its name (AGENTS.md rule 1).
 _PARAMETER_UNITS = {"_m": "m", "_m2": "m2", "_m3": "m3", "_s": "s", "_rad": "rad"}
+# A stored model import scale is meters per source unit, not a length: its ``_m`` suffix
+# would otherwise give it the unit of a length. Shown as in the Model import table.
+_SCALE_TO_M_KEY = "scale_to_m"
 
 
 def _step_parameter(key: str, value: object) -> str:
@@ -917,10 +920,13 @@ def _step_parameter(key: str, value: object) -> str:
 
     A number (not a bool) gets its exact value in ``data-si``, with the SI unit named by the
     suffix of the key, or none for a count or another dimensionless setting. Every other value
-    is shown as its ``repr``.
+    is shown as its ``repr``. The stored import scale ``scale_to_m`` is a ratio, shown in
+    meters per original unit.
     """
     if isinstance(value, bool) or not isinstance(value, int | float):
         return f"{_isolated(key)}={_isolated(repr(value))}"
+    if key == _SCALE_TO_M_KEY:
+        return f"{_isolated(key)}={_exact(value, 'm')} per original unit"
     suffix = next((s for s in _PARAMETER_UNITS if key.endswith(s)), None)
     return f"{_isolated(key)}={_exact(value, '' if suffix is None else _PARAMETER_UNITS[suffix])}"
 
