@@ -595,7 +595,7 @@ def test_the_highlighted_zone_is_the_row_last_clicked_not_the_smallest_label(
 def test_tab_leaves_the_read_only_tables(analyzed: MainWindow) -> None:
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QWidget
 
     _find(analyzed)
     panel = _panel(analyzed)
@@ -620,9 +620,25 @@ def test_tab_leaves_the_read_only_tables(analyzed: MainWindow) -> None:
     QTest.keyClick(panel.zone_table, Qt.Key.Key_Tab)
     QApplication.processEvents()
 
-    # Focus moves on to the neck table instead of to the next cell of the zone table.
-    assert QApplication.focusWidget() is panel.neck_table
+    # Focus leaves the zone table instead of moving to its next cell. It reaches the text of
+    # the necks label first (Tab reaches the panel labels, #1246), then the neck table.
+    assert QApplication.focusWidget() is panel.necks_label
     assert (panel.zone_table.currentRow(), panel.zone_table.currentColumn()) == (0, 0)
+    QTest.keyClick(panel.necks_label, Qt.Key.Key_Tab)
+    QApplication.processEvents()
+    assert QApplication.focusWidget() is panel.neck_table
+
+    # Further Tabs still reach the enabled buttons below the tables.
+    reached = []
+    for _ in range(len(panel.findChildren(QWidget))):
+        focused = QApplication.focusWidget()
+        assert focused is not None
+        QTest.keyClick(focused, Qt.Key.Key_Tab)
+        QApplication.processEvents()
+        reached.append(QApplication.focusWidget())
+    buttons = [b for b in (panel.convergence_button, panel.routes_button) if b.isEnabled()]
+    assert buttons
+    assert all(button in reached for button in buttons)
 
 
 def test_the_tables_carry_accessible_names_in_both_languages(analyzed: MainWindow) -> None:

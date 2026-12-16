@@ -288,3 +288,44 @@ def test_the_assumptions_row_of_the_required_voxels_has_its_exact_value(tmp_path
     assert row in _report(tmp_path).split("<h2>Assumptions</h2>")[1]
     printed = _report(tmp_path, for_print=True).split("<h2>Assumptions</h2>")[1]
     assert "<td>Voxels required across the wall</td><td>4 (4.0)</td>" in printed
+
+
+# The empty key as its row label shows it: "" (HTML-escaped).
+EMPTY = "&quot;&quot;"
+
+
+def _grid_rows(report: str) -> list[str]:
+    block = report.split("<summary>Grid provenance (stored, SI)</summary>")[1]
+    return re.findall(r"<tr>(.*?)</tr>", block.split("</details>")[0])
+
+
+def test_an_empty_object_under_an_empty_key_has_a_row(tmp_path: Path) -> None:
+    # #1177: the empty key was taken for the top level, so its empty object had no row.
+    assert _grid_rows(_report(tmp_path, grid={"": {}})) == [f"<th>{EMPTY}</th><td>{{}}</td>"]
+    one = '<span data-si="1" title="1">1</span>'
+    assert _grid_rows(_report(tmp_path, grid={"": {}, "shape": [1]})) == [
+        f"<th>{EMPTY}</th><td>{{}}</td>",
+        f"<th>shape</th><td>[{one}]</td>",
+    ]
+
+
+def test_a_value_under_an_empty_key_is_not_labeled_as_a_top_level_value(tmp_path: Path) -> None:
+    # #1177: {"": {"shape": ...}} was labeled "shape", the same as the top-level shape.
+    report = _report(tmp_path, grid={"shape": [30], "": {"shape": [1], "": 2.5}, "a": {"": 3}})
+    one = '<span data-si="1" title="1">1</span>'
+    thirty = '<span data-si="30" title="30">30</span>'
+    assert _grid_rows(report) == [
+        f"<th>{EMPTY}.{EMPTY}</th><td>2.5</td>",
+        f"<th>{EMPTY}.shape</th><td>[{one}]</td>",
+        f"<th>a.{EMPTY}</th><td>3</td>",
+        f"<th>shape</th><td>[{thirty}]</td>",
+    ]
+
+
+def test_a_key_with_a_quote_cannot_read_as_the_empty_key(tmp_path: Path) -> None:
+    grid = {'""': 1.5, '"".x': 2.5, "": {"x": 3.5}, 'a.""': 4.5, "a": {"": 5.5}}
+    report = _report(tmp_path, grid=grid)
+    labels = [re.findall(r"<th>(.*?)</th>", row)[0] for row in _grid_rows(report)]
+    assert len(labels) == len(set(labels)) == 5
+    assert f"<th>a.{EMPTY}</th><td>5.5</td>" in _grid_rows(report)
+    assert f"<th>{EMPTY}.x</th><td>3.5</td>" in _grid_rows(report)
