@@ -284,7 +284,7 @@ def test_project_name_from_the_file_stem_is_one_non_blank_line(
 # Format characters are valid in file names on Windows too, but the issue asks for no such
 # files there; ``test_name_from_stem_is_one_non_blank_line`` covers them on every platform.
 _NOT_ON_WINDOWS = pytest.mark.skipif(
-    sys.platform == "win32", reason="no files with invisible format characters on Windows"
+    sys.platform == "win32", reason="no files with format characters on Windows"
 )
 
 

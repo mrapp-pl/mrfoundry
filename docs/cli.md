@@ -80,7 +80,7 @@ options:
   --force              overwrite the project file if it exists
 ```
 
-`--name` must be a non-blank, single-line text without invisible Unicode format characters
+`--name` must be a non-blank, single-line text without Unicode format characters
 (category `Cf`, such as U+200B ZERO WIDTH SPACE or U+202E RIGHT-TO-LEFT OVERRIDE); a usage error
 names what is wrong otherwise. Without `--name`, the project name is the model file name without
 its suffix, with format characters dropped and line breaks and tabs turned into spaces. The `-o`

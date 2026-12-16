@@ -79,7 +79,7 @@ def project_name(text: str) -> str:
     """Parse ``--name``: a non-blank, single-line project name without format characters.
 
     Format characters (Unicode category ``Cf``, such as U+200B ZERO WIDTH SPACE, U+FEFF and
-    U+202E RIGHT-TO-LEFT OVERRIDE) are invisible, and some reorder the text on screen.
+    U+202E RIGHT-TO-LEFT OVERRIDE) mostly do not show on screen, and some reorder the text.
 
     Raises:
         argparse.ArgumentTypeError: ``text`` is empty, blank, has a line break or has a
@@ -92,6 +92,6 @@ def project_name(text: str) -> str:
     for char in text:
         if unicodedata.category(char) == "Cf":
             raise argparse.ArgumentTypeError(
-                f"must not contain the invisible format character U+{ord(char):04X}"
+                f"must not contain the format character U+{ord(char):04X}"
             )
     return text

@@ -42,7 +42,9 @@ def test_import_refuses_the_model_under_another_spelling_of_its_path(
     assert model.read_bytes() == before
 
 
-@pytest.mark.parametrize("name", ["", "   ", "a\nb", "a\r\nb", "a\n", "a\x0bb"])
+@pytest.mark.parametrize(
+    "name", ["", "   ", "a\nb", "a\r\nb", "a\n", "a\x0bb", "a\u200bb", "\ufeffab", "a\u202eb"]
+)
 def test_import_rejects_a_bad_name_as_a_usage_error(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
 ) -> None:
@@ -63,6 +65,11 @@ def test_project_name_keeps_a_good_name() -> None:
     assert project_name("Casting 1") == "Casting 1"
     with pytest.raises(argparse.ArgumentTypeError):
         project_name("")
+
+
+@pytest.mark.parametrize("text", ["Café flange Ø120", "Naïve core ½ size", "Bracket µ 2°"])
+def test_project_name_accepts_ordinary_non_ascii_text(text: str) -> None:
+    assert project_name(text) == text
 
 
 @pytest.mark.parametrize(

@@ -61,7 +61,7 @@ _SURROGATES = re.compile(r"[\ud800-\udfff]")
 # every character that ``str.splitlines`` breaks at is among them. A project name derived
 # from a file name gets one space for each run, so it stays on one line.
 _NAME_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
-# Unicode general category of the format characters: invisible, and some of them (U+202E
+# Unicode general category of the format characters: most do not show, and some (U+202E
 # RIGHT-TO-LEFT OVERRIDE, U+2066..U+2069 isolates) reorder the text around them on screen.
 # A project name derived from a file name drops them.
 _FORMAT_CATEGORY = "Cf"
