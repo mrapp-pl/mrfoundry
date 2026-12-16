@@ -1080,6 +1080,15 @@ def locate_grid_quality(
     points, definitions and constants as that fill check, so the located counts sum to its
     shares.
 
+    The thin-section measure is not taken for a given thinnest wall, nor when the material
+    side of the triangles is not known (as in the fill check): its flags are then ``None``.
+    The flags are ``False`` on triangles without a sample (see
+    :class:`~mrfoundry.mesh.fill_check.LocatedFillCheck`).
+
+    ``generated`` must come from ``surface_mesh``: the located counts mean nothing for the
+    grid of another mesh. Only a mesh that does not fit in the grid is caught (every
+    generated grid has empty voxel layers around the bounding box of its mesh).
+
     Args:
         surface_mesh: The surface mesh the grid was generated from.
         generated: The result of :func:`generate_voxel_grid` for ``surface_mesh``.
@@ -1088,9 +1097,19 @@ def locate_grid_quality(
         The sample counts and flags of each triangle of ``surface_mesh``.
 
     Raises:
-        ValueError: For an open mesh.
+        ValueError: For an open mesh, or a mesh that does not fit in the grid.
     """
     require_watertight(surface_mesh)
+    grid = generated.grid
+    low = np.asarray(grid.origin_m)
+    high = low + np.asarray(grid.shape) * np.asarray(grid.spacing_m)
+    bounds = surface_mesh.bounds_m
+    if np.any(bounds[0] < low) or np.any(bounds[1] > high):
+        raise ValueError(
+            "the surface mesh does not fit in the voxel grid: the grid was not generated "
+            f"from it (mesh bounds {bounds.tolist()}, grid from {low.tolist()} to "
+            f"{high.tolist()} m)"
+        )
     fill = generated.fill_check
     if fill is not None:
         thin_section_m = fill.thin_section_m
@@ -1098,4 +1117,4 @@ def locate_grid_quality(
         thin_section_m = None
     else:
         thin_section_m = generated.min_voxels_across_wall * generated.grid.max_spacing_m
-    return _FillSource.of(surface_mesh).locate(generated.grid, thin_section_m)
+    return _FillSource.of(surface_mesh).locate(grid, thin_section_m)

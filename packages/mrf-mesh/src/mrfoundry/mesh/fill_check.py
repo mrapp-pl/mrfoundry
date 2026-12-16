@@ -537,7 +537,7 @@ def check_fill(
     )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class LocatedFillCheck:
     """The surface, gap and thin-section measures located on the surface triangles.
 
@@ -546,8 +546,21 @@ class LocatedFillCheck:
     points, the same definitions and the same constants, counted per triangle instead of
     summed. The counts summed over all triangles give the shares of :func:`check_fill` on
     the same grid exactly. Every array has one entry per triangle of the surface mesh, in
-    its order. A triangle with no sample point (too small for the sample density) has no
-    count and no flag: the measures say nothing about it, as in :func:`check_fill`.
+    its order.
+
+    The sample density is that of :func:`check_fill`: it follows the surface area and the
+    voxel face, not the number of triangles, and the thin-section measure queries a
+    thinner subset of the samples. A triangle with no sample point has no count and no
+    flag: the measure says nothing about it, as in :func:`check_fill`. Its flag is then
+    ``False`` for want of evidence, not because the place was checked and found resolved;
+    :attr:`sampled` and :attr:`thin_section_sampled` tell the two apart. On a finely
+    tessellated model most triangles can be without a sample.
+
+    A flag is set by a single sample: it marks a place the measure counts, also when the
+    share over the whole surface stays within its tolerance and :func:`check_fill` gives no
+    warning (sharp edges, for example).
+
+    Instances compare by identity: their fields are NumPy arrays.
 
     Attributes:
         samples: Sample points of the surface and the gap measure on each triangle.
@@ -569,6 +582,22 @@ class LocatedFillCheck:
     thin_section_m: float | None = None
     thin_section_samples: NDArray[np.int64] | None = None
     thin_section_hits: NDArray[np.int64] | None = None
+
+    @property
+    def sampled(self) -> NDArray[np.bool_]:
+        """Per triangle: whether the surface and the gap measure have a sample on it (the
+        flags :attr:`unresolved_surface` and :attr:`unresolved_gap` say something)."""
+        flags: NDArray[np.bool_] = self.samples > 0
+        return flags
+
+    @property
+    def thin_section_sampled(self) -> NDArray[np.bool_] | None:
+        """Per triangle: whether the thin-section measure queried a sample on it (the flag
+        :attr:`thin_section` says something); ``None`` when the measure was not taken."""
+        if self.thin_section_samples is None:
+            return None
+        flags: NDArray[np.bool_] = self.thin_section_samples > 0
+        return flags
 
     @property
     def unresolved_surface(self) -> NDArray[np.bool_]:

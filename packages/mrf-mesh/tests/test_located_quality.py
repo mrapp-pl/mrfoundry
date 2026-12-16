@@ -102,6 +102,25 @@ def _overlapping_bodies() -> SurfaceMesh:
     )
 
 
+def _subdivided(mesh: SurfaceMesh, times: int) -> SurfaceMesh:
+    """The same solid with every triangle split into four at its edge midpoints, ``times``
+    times over (a finely tessellated model with the same shape)."""
+    triangles = mesh.triangles_m
+    for _ in range(times):
+        a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
+        ab, bc, ca = (a + b) / 2.0, (b + c) / 2.0, (c + a) / 2.0
+        triangles = np.concatenate(
+            [
+                np.stack([a, ab, ca], axis=1),
+                np.stack([ab, b, bc], axis=1),
+                np.stack([ca, bc, c], axis=1),
+                np.stack([ab, bc, ca], axis=1),
+            ]
+        )
+    faces = np.arange(3 * len(triangles)).reshape(-1, 3)
+    return SurfaceMesh.from_arrays(triangles.reshape(-1, 3), faces)
+
+
 def _centroids(mesh: SurfaceMesh) -> np.ndarray:
     centroids: np.ndarray = mesh.triangles_m.mean(axis=1)
     return centroids
@@ -120,11 +139,20 @@ def _assert_agrees(located: LocatedFillCheck, generated: GeneratedVoxelGrid) -> 
     assert np.all(located.unresolved_gap_samples <= located.samples)
     assert np.array_equal(located.unresolved_surface, located.unresolved_surface_samples > 0)
     assert np.array_equal(located.unresolved_gap, located.unresolved_gap_samples > 0)
+    # A flag is only ever set where the measure has a sample.
+    assert np.array_equal(located.sampled, located.samples > 0)
+    assert not (located.unresolved_surface & ~located.sampled).any()
+    assert not (located.unresolved_gap & ~located.sampled).any()
     if located.thin_section_samples is not None:
         assert located.thin_section_hits is not None
         assert located.thin_section is not None
+        assert located.thin_section_sampled is not None
         assert np.all(located.thin_section_hits <= located.thin_section_samples)
         assert np.array_equal(located.thin_section, located.thin_section_hits > 0)
+        assert np.array_equal(located.thin_section_sampled, located.thin_section_samples > 0)
+        assert not (located.thin_section & ~located.thin_section_sampled).any()
+    else:
+        assert located.thin_section_sampled is None
 
 
 CASES = [
@@ -259,3 +287,44 @@ def test_locate_fill_check_rejects_a_bad_threshold(thin_section_m: float) -> Non
     grid = generate_voxel_grid(mesh, 0.004).grid
     with pytest.raises(ValueError, match="thin_section_m"):
         locate_fill_check(grid, mesh.triangles_m, thin_section_m=thin_section_m)
+
+
+def test_a_finely_tessellated_model_leaves_triangles_without_a_sample() -> None:
+    # The measures sample the surface at the density of the fill check, which follows the
+    # area and the voxel face, not the triangle count. On a finely tessellated model many
+    # triangles carry no sample: their flags are False for want of evidence, which only
+    # `sampled` (and `thin_section_sampled`) tell apart from a checked, resolved place.
+    coarse = _block_with_fin()
+    mesh = _subdivided(coarse, 4)
+    assert len(mesh.faces) == 256 * len(coarse.faces)
+    generated = generate_voxel_grid(mesh, 0.025)
+    located = locate_grid_quality(mesh, generated)
+    _assert_agrees(located, generated)
+    on_fin = _centroids(mesh)[:, 2] > BLOCK_M + _ON_PLANE_M
+    assert located.unresolved_surface.any()
+    assert not (located.unresolved_surface & ~on_fin).any()
+    # Some fin triangles have no sample, so no flag, although the fin is lost.
+    assert (on_fin & ~located.sampled).any()
+    assert located.thin_section_sampled is not None
+    assert (~located.thin_section_sampled).sum() > (~located.sampled).sum()
+    # The coarse model gets a sample on every triangle.
+    coarse_located = locate_grid_quality(coarse, generate_voxel_grid(coarse, 0.025))
+    assert coarse_located.sampled.all()
+
+
+def test_the_located_check_compares_by_identity() -> None:
+    # NumPy fields: an element-wise == would raise on the truth value of an array.
+    mesh = _mesh([((0.0, 0.0, 0.0), (0.1, 0.1, 0.1))])
+    generated = generate_voxel_grid(mesh, 0.01)
+    located = locate_grid_quality(mesh, generated)
+    assert located == located
+    assert located != locate_grid_quality(mesh, generated)
+
+
+def test_a_mesh_outside_the_grid_is_rejected() -> None:
+    # The grid of another mesh: the located counts would mean nothing.
+    mesh = _mesh([((0.0, 0.0, 0.0), (0.1, 0.1, 0.1))])
+    generated = generate_voxel_grid(mesh, 0.01)
+    moved = _mesh([((0.05, 0.0, 0.0), (0.15, 0.1, 0.1))])
+    with pytest.raises(ValueError, match="grid"):
+        locate_grid_quality(moved, generated)
