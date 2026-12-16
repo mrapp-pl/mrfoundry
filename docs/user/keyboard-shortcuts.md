@@ -11,7 +11,6 @@ this page names the same actions.
 | File | Open project... | Ctrl+O |
 | File | Save | Ctrl+S |
 | File | Save as... | Ctrl+Shift+S (fallback) |
-| File | Export report... | Ctrl+E |
 | File | Export STEP... | Ctrl+Shift+E |
 | File | Open model... | Ctrl+Shift+O |
 | File | Quit | Ctrl+Q (fallback) |
@@ -28,13 +27,14 @@ differ (for example, macOS uses the Command key instead of Ctrl); Help > Keyboar
 them, and it says "No key on this system" for an action without a key.
 
 The other actions in the table have no standard key on any system, so the app gives them its own
-keys, the same on every system (on macOS, Ctrl is shown as the Command key). Analyze has no key:
-F5 is the standard Refresh key, so the app does not use it for Analyze.
+keys, the same on every system (on macOS, Ctrl is shown as the Command key). Analyze and Export
+report have no key: F5 is the standard Refresh key, and Ctrl+E moves to the end of a line on
+Linux, so the app uses neither.
 
 An action keeps its key when it is disabled, and the key does nothing then. For example, Quit,
-Open model and the export actions are disabled while the app is working on a background job, and
-the export actions are disabled until there is something to export. Reset view, User guide and
-Keyboard shortcuts work while a job runs.
+Open model and Export STEP are disabled while the app is working on a background job. Export STEP
+is also disabled until the open project holds a STEP model, and Reset view until a model is
+shown. Reset view, User guide and Keyboard shortcuts stay enabled while a job runs.
 
 ## 3D view
 

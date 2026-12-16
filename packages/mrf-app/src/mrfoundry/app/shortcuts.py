@@ -67,8 +67,9 @@ WINDOW_SHORTCUTS: Final[Mapping[str, Shortcut]] = MappingProxyType(
         # Qt defines no standard Save As key on Windows, so there the common Ctrl+Shift+S
         # is used.
         "save_project_as_action": Shortcut("SaveAs", fallback="Ctrl+Shift+S", all_bindings=True),
-        # Custom keys (issue #1349): Qt has no standard key for these actions.
-        "export_report_action": Shortcut(fallback="Ctrl+E"),
+        # Custom keys (issue #1349): Qt has no standard key for these actions. Export report
+        # has none: Ctrl+E, asked for in the issue, is the standard MoveToEndOfLine key of
+        # Qt's X11 key scheme (Linux desktops).
         "export_step_action": Shortcut(fallback="Ctrl+Shift+E"),
         "open_model_action": Shortcut(fallback="Ctrl+Shift+O"),
         # Qt defines no standard Quit key on Windows, so there the common Ctrl+Q is used.

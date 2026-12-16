@@ -220,20 +220,21 @@ def test_the_collision_check_finds_a_standard_key_and_a_shared_key(qapp: "QAppli
 # -- the analysis keys (issue #1349) ---------------------------------------------------
 
 _ANALYSIS_KEYS = {
-    "export_report_action": "Ctrl+E",
     "export_step_action": "Ctrl+Shift+E",
     "open_model_action": "Ctrl+Shift+O",
     "find_hot_spots_action": "Shift+F5",
     "reset_view_action": "Ctrl+0",
     "keyboard_shortcuts_action": "Ctrl+F1",
 }
-"""The custom keys of issue #1349. Analyze asked for F5, Qt's standard Refresh key: dropped."""
+"""The custom keys of issue #1349. Dropped as standard keys: F5 for Analyze (Refresh) and
+Ctrl+E for Export report (MoveToEndOfLine in Qt's X11 key scheme, which CI does not use)."""
 
 
 def test_the_analysis_actions_have_their_custom_keys() -> None:
     for name, key in _ANALYSIS_KEYS.items():
         assert WINDOW_SHORTCUTS[name] == Shortcut(fallback=key), name
     assert "analyze_action" not in WINDOW_SHORTCUTS
+    assert "export_report_action" not in WINDOW_SHORTCUTS
 
 
 def test_f5_is_a_standard_key_so_analyze_does_not_get_it(qapp: "QApplication") -> None:
@@ -259,10 +260,8 @@ def test_a_disabled_action_keeps_its_key_and_the_key_does_nothing(
     from PySide6.QtTest import QTest
 
     ctrl_shift = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
-    # No project and no STEP solid: the export actions are disabled and keep their keys.
+    # No STEP solid: Export STEP is disabled and keeps its key.
     window._update_actions()
-    assert not window.export_report_action.isEnabled()
-    assert window.export_report_action.shortcuts() == [QKeySequence("Ctrl+E")]
     assert not window.export_step_action.isEnabled()
     assert window.export_step_action.shortcuts() == [QKeySequence("Ctrl+Shift+E")]
 
@@ -272,7 +271,7 @@ def test_a_disabled_action_keeps_its_key_and_the_key_does_nothing(
     window.open_model_action.triggered.connect(lambda *_args: fired.append(True))
     window.show()
     window.activateWindow()
-    QTest.qWaitForWindowActive(window)
+    assert QTest.qWaitForWindowActive(window), "the window must be active for its shortcuts"
     QTest.keyClick(window, Qt.Key.Key_O, ctrl_shift)
     assert fired == [True]  # the key works while the action is enabled
 
