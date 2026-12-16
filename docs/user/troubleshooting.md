@@ -349,7 +349,7 @@ example and the exit codes are in [cli.md](../cli.md#mrf-hot-spots); what the nu
 too (**Analysis > Find hot spots**, see
 [In the desktop app](hot-spots-and-feeding-zones.md#in-the-desktop-app)); this section is about
 the command. Errors are one line on stderr starting with `error:` and exit
-code 1; a wrong option gives the usage text and exit code 2 (`mrf-app/src/mrfoundry/app/cli.py`:
+code 1; a wrong option gives the usage text and exit code 2 (`mrf-app/src/mrfoundry/app/cli_args.py`:
 `EXIT_ERROR`, `EXIT_USAGE`; `cli_hot_spots.py`).
 
 ### No distance field (after `--no-field`)
@@ -409,7 +409,7 @@ code 1; a wrong option gives the usage text and exit code 2 (`mrf-app/src/mrfoun
 
 Errors of `mrf` are one line starting with `error:` and exit code 1; a wrong command line gives
 code 2; success (warnings allowed) is 0 ([cli.md](../cli.md#exit-codes-and-errors);
-`mrf-app/src/mrfoundry/app/cli.py`: `EXIT_OK`, `EXIT_ERROR`, `EXIT_USAGE`). An unexpected error
+`mrf-app/src/mrfoundry/app/cli_args.py`: `EXIT_OK`, `EXIT_ERROR`, `EXIT_USAGE`). An unexpected error
 reads `error: unexpected <ExceptionType>: ...`; run `mrf --verbose <command>` for the traceback.
 The desktop app exports the same solid with **File > Export STEP...**; from a terminal use `mrf export-step`
 ([cli.md](../cli.md#mrf-export-step)). The messages below are those of the command. The app does

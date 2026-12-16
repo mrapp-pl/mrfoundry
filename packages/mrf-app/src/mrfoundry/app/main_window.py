@@ -659,6 +659,8 @@ class MainWindow(QMainWindow):
             )
         )
         self.tool_bar.setWindowTitle(self.tr("Tool bar"))
+        self.progress_bar.setAccessibleName(self.tr("Job progress"))
+        self._update_progress_bar_texts()  # the running job's message in the new language
         self.orientation_menu.setTitle(self.tr("&Orientation"))
         # A number mnemonic (&1 ... &6, in the order of MOLD_TOP_LABELS) picks an entry in the
         # open menu: the entries share their first letters (+X and -X) in both languages. The
@@ -1694,6 +1696,7 @@ class MainWindow(QMainWindow):
         self._elapsed_timer.start()
         self._update_actions()
         self._show_busy_progress()
+        self._update_progress_bar_texts()
         self.progress_bar.show()
         self.statusBar().showMessage(self.status_text())
         worker.start()
@@ -1713,6 +1716,7 @@ class MainWindow(QMainWindow):
         self._job_stage = stage
         # A new stage starts without a fraction until the job reports one.
         self._show_busy_progress()
+        self._update_progress_bar_texts()
         self.statusBar().showMessage(self.status_text())
 
     def _on_elapsed_tick(self) -> None:
@@ -1748,6 +1752,18 @@ class MainWindow(QMainWindow):
             return
         self.progress_bar.setRange(0, total)
         self.progress_bar.setValue(done)
+
+    def _update_progress_bar_texts(self) -> None:
+        """Give the progress bar the running job's message as tool tip and description.
+
+        The message is the one the status bar shows, without the elapsed time, so a screen
+        reader can tell what runs even while the bar is a busy indicator. It is empty when no
+        job runs.
+        """
+        job_message = self._job_message()
+        text = job_message if job_message is not None else ""
+        self.progress_bar.setToolTip(text)
+        self.progress_bar.setAccessibleDescription(text)
 
     def _show_busy_progress(self) -> None:
         """Turn the progress bar back into a busy indicator (no fraction)."""
@@ -1812,6 +1828,7 @@ class MainWindow(QMainWindow):
         message, self._job_done_message = self._job_done_message, None
         self._update_actions()
         self._show_busy_progress()
+        self._update_progress_bar_texts()
         self.progress_bar.hide()
         self.statusBar().showMessage(message if message is not None else self.status_text())
         if worker is not None:
