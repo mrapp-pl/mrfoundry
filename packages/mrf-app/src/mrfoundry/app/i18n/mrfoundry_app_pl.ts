@@ -770,6 +770,10 @@
         <translation>Pasek narzędzi</translation>
     </message>
     <message>
+        <source>Job progress</source>
+        <translation>Postęp zadania</translation>
+    </message>
+    <message>
         <source>&amp;View</source>
         <translation>Wido&amp;k</translation>
     </message>
