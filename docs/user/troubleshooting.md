@@ -225,6 +225,25 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 - **What to do:** do not overwrite the other file. Restore it, and keep your work in a new
   project.
 
+### Save as says the casting model could not be imported
+
+- **The dialog shows:** "Cannot save project" after **File > Save as...** of a model opened with
+  **File > Open model...**, with the reason "The casting model could not be imported. See the
+  details."
+- **Details:** one of two messages (`ModelImportError`, from
+  `mrf-workflow/src/mrfoundry/workflow/model_import.py`, `create_project_from_import`):
+  - `<path> changed after it was imported; import it again`: the model file was changed since
+    it was opened, for example exported again from CAD to the same path.
+  - `<path> cannot be read after it was imported (<reason>); import it again`: the model file
+    is gone (deleted or moved; the reason is then `No such file or directory`) or cannot be read.
+- **Cause:** Save as stores the model as it was when it was opened, and checks that the file
+  still holds it. No project file is written. **File > New project from model...** runs the
+  same check right after its import, so it can show the same dialog only if the file changes
+  or disappears in that short time.
+- **What to do:** open the model again with **File > Open model...** (it reads the file as it
+  is now; open it from where it is now, or restore it first if it was deleted), check it, then use **File > Save as...** again. Or create the project at once with
+  **File > New project from model...**.
+
 ### Old analyses
 
 An analysis stored before the solidification modulus existed shows "Solidification modulus: not
