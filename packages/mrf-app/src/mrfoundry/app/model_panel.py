@@ -10,7 +10,6 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from PySide6 import QtGui
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QDockWidget, QVBoxLayout, QWidget
 
@@ -18,7 +17,9 @@ from mrfoundry.app.field_panel import format_mm
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.side_panel import (
     SelectableLabel,
+    WrapAnywhereLabel,
     fit_width_to_body,
+    plain_tool_tip,
     set_scrollable_body,
 )
 from mrfoundry.core.units import m2_to_cm2, m3_to_cm3
@@ -48,18 +49,6 @@ def format_quantity(value: float, decimal_point: str = C_DECIMAL_POINT) -> str:
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return localize_number(text, decimal_point)
-
-
-def _plain_tool_tip(text: str) -> str:
-    """Return ``text`` as a tool tip that Qt shows literally, line by line.
-
-    Qt has no plain-text setting for tool tips and reads a text that looks like markup
-    (a file name such as ``a<b>c.stl``) as rich text. The text is therefore escaped and
-    its line breaks kept; long lines still wrap, as a plain-text tool tip does.
-    """
-    if not text:
-        return ""
-    return QtGui.Qt.convertFromPlainText(text, Qt.WhiteSpaceMode.WhiteSpaceNormal)
 
 
 @dataclass(frozen=True)
@@ -112,10 +101,11 @@ class ModelPanel(QDockWidget):
         body = QWidget(self)
         body.setMinimumWidth(_PANEL_MIN_WIDTH_PX)
         layout = QVBoxLayout(body)
-        self.info_label = SelectableLabel(body)
-        # A file name may contain "<" or "&": never read it as rich text.
-        self.info_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.info_label.setWordWrap(True)
+        # A file name may contain "<" or "&": the label never reads it as rich text, and
+        # a file name without spaces wraps at any character instead of widening the panel.
+        self.info_label = WrapAnywhereLabel(body)
+        margins = layout.contentsMargins()
+        self.info_label.wrap_width_px = _PANEL_MIN_WIDTH_PX - margins.left() - margins.right()
         layout.addWidget(self.info_label)
         self.warnings_label = SelectableLabel(body)
         # An untranslated warning falls back to its own text, which may name the file.
@@ -151,7 +141,7 @@ class ModelPanel(QDockWidget):
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
         self.setWindowTitle(self.tr("Casting model"))
-        self.info_label.setText(self.info_text())
+        self.info_label.set_full_text(self.info_text())
         self.warnings_label.setText(self.warnings_text())
         # The technical (English) details of every warning, for a support request.
         details = (
@@ -159,7 +149,7 @@ class ModelPanel(QDockWidget):
             if self._result is not None
             else ""
         )
-        self.warnings_label.setToolTip(_plain_tool_tip(details))
+        self.warnings_label.setToolTip(plain_tool_tip(details))
         fit_width_to_body(self.scroll_area)
 
     def info_text(self) -> str:

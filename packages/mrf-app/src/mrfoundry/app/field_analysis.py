@@ -15,7 +15,6 @@ command, so both show the same numbers. This module only
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -24,6 +23,7 @@ import pyvista as pv
 from numpy.typing import NDArray
 
 from mrfoundry.analysis.edt_field import DistanceField
+from mrfoundry.app.time_text import total_time_s
 from mrfoundry.core.units import m_to_mm
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.project import AnalysisRecord, AnalysisWarning, ModulusRecord
@@ -100,7 +100,7 @@ class ShownAnalysis:
             voxels_across_thinnest_wall=record.voxels_across_thinnest_wall,
             min_voxels_across_wall=record.min_voxels_across_wall,
             warnings=tuple(record.warnings),
-            elapsed_s=math.fsum(record.timings_s.values()),
+            elapsed_s=total_time_s(record.timings_s.values()),
             record=record,
             thinnest_wall_uncertainty_m=record.thinnest_wall_uncertainty_m,
             modulus=record.modulus,

@@ -6,6 +6,11 @@ its body in a vertical scroll area: the panel is never narrower than its body ne
 asks the dock layout for the full height of its wrapped lines, and when it still gets less
 height than that, a scroll bar reaches the rest.
 
+A word wider than a panel, such as a model or project name without spaces, would still make
+the panel as wide as that word, because a label breaks lines only between words.
+:class:`WrapAnywhereLabel` therefore lets such a word break at any character and keeps the
+full text in its tool tip.
+
 The module also gives the title-bar buttons of a panel their screen-reader texts again after
 a language switch (:func:`retranslate_title_bar_buttons`), and lets the mouse and the keyboard
 select the text lines of a panel (:class:`SelectableLabel`).
@@ -13,21 +18,37 @@ select the text lines of a panel (:class:`SelectableLabel`).
 
 from __future__ import annotations
 
-from PySide6.QtCore import QCoreApplication, QSize, Qt
+import re
+
+from PySide6 import QtGui
+from PySide6.QtCore import QCoreApplication, QEvent, QSize, Qt, QTextBoundaryFinder
+from PySide6.QtGui import (
+    QClipboard,
+    QContextMenuEvent,
+    QFontMetrics,
+    QGuiApplication,
+    QKeyEvent,
+    QKeySequence,
+)
 from PySide6.QtWidgets import (
     QAbstractButton,
     QDockWidget,
     QFrame,
     QLabel,
+    QMenu,
     QScrollArea,
     QWidget,
 )
 
 __all__ = [
+    "BREAK_OPPORTUNITY",
     "SELECTABLE_TEXT",
     "BodyScrollArea",
     "SelectableLabel",
+    "WrapAnywhereLabel",
+    "break_long_words",
     "fit_width_to_body",
+    "plain_tool_tip",
     "retranslate_title_bar_buttons",
     "set_scrollable_body",
 ]
@@ -83,6 +104,177 @@ class SelectableLabel(QLabel):
             self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         else:
             self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+
+
+# Qt's own context menu for selectable text: its context and source texts in Qt's catalog.
+_TEXT_CONTROL_CONTEXT = "QWidgetTextControl"
+_COPY_TEXT = "&Copy"
+_SELECT_ALL_TEXT = "Select All"
+
+BREAK_OPPORTUNITY = "\N{ZERO WIDTH SPACE}"
+"""Invisible character after which a line may break, also inside a word."""
+
+_WHITESPACE = re.compile(r"(\s+)")
+
+
+def break_long_words(text: str, metrics: QFontMetrics, width_px: int) -> str:
+    """Return ``text`` with a break opportunity between the characters of every long word.
+
+    A word is long when it is wider than ``width_px`` in ``metrics``; the other words, the
+    whitespace and the line breaks are kept as they are, so a text without long words is
+    returned unchanged. The breaks go between grapheme clusters, so a letter with its
+    accents, or an emoji, is never split.
+    """
+    parts = _WHITESPACE.split(text)
+    for index, part in enumerate(parts):
+        if index % 2 == 0 and part and metrics.horizontalAdvance(part) > width_px:
+            parts[index] = BREAK_OPPORTUNITY.join(_graphemes(part))
+    return "".join(parts)
+
+
+def _graphemes(word: str) -> list[str]:
+    """Split ``word`` into its grapheme clusters (the characters a reader sees).
+
+    Qt reports the boundaries as UTF-16 positions, which differ from Python's code point
+    positions after a character outside the Basic Multilingual Plane (an emoji, a flag),
+    so the word is cut in UTF-16 and each cluster decoded on its own.
+    """
+    utf16 = word.encode("utf-16-le")
+    finder = QTextBoundaryFinder(QTextBoundaryFinder.BoundaryType.Grapheme, word)
+    clusters: list[str] = []
+    start = 0
+    end = finder.toNextBoundary()
+    while end != -1:
+        if end > start:
+            clusters.append(utf16[2 * start : 2 * end].decode("utf-16-le"))
+        start = end
+        end = finder.toNextBoundary()
+    return clusters
+
+
+class WrapAnywhereLabel(SelectableLabel):
+    """Plain-text, word-wrapped, selectable label that also breaks a word too wide for the panel.
+
+    Set the text with :meth:`set_full_text`. A word wider than :attr:`wrap_width_px` then
+    gets a break opportunity between its characters, so it wraps instead of widening the
+    panel, and the tool tip and the accessible name hold the full text. Text copied from
+    the label (Ctrl+C, Copy in the context menu, or the X11 mouse selection) is the full
+    text, without the break opportunities. The breaks are worked out again when the font changes.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWordWrap(True)
+        self.wrap_width_px = 0
+        """Width the label always has at least; a wider word breaks at any character."""
+        self._full_text = ""
+        # Only X11 has a mouse selection; elsewhere this signal is never sent.
+        QGuiApplication.clipboard().selectionChanged.connect(self._clean_selection)
+
+    def full_text(self) -> str:
+        """Return the text as set, without the break opportunities."""
+        return self._full_text
+
+    def set_full_text(self, text: str) -> None:
+        """Show ``text``, breaking its words wider than :attr:`wrap_width_px` anywhere."""
+        self._full_text = text
+        shown = break_long_words(text, self.fontMetrics(), self.wrap_width_px)
+        self.setText(shown)
+        broken = shown != text
+        self.setToolTip(plain_tool_tip(text) if broken else "")
+        # An empty accessible name lets Qt use the label's text, as for any label.
+        self.setAccessibleName(text if broken else "")
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        # Qt may send a font change from the base constructor, before the text exists.
+        if event.type() == QEvent.Type.FontChange and hasattr(self, "_full_text"):
+            self.set_full_text(self._full_text)
+
+    # -- copying -----------------------------------------------------------------------
+    # Qt would copy the break opportunities with the text, and on Windows it tells the app
+    # about a clipboard change only later, if at all. The label therefore copies by itself,
+    # for Ctrl+C and for Copy in its context menu.
+
+    def copyable_text(self) -> str:
+        """Return the selected text as it is copied: full lines, no break opportunities."""
+        # The selected text separates its lines with U+2029, the clipboard with "\n".
+        selected = self.selectedText().replace("\N{PARAGRAPH SEPARATOR}", "\n")
+        return selected.replace(BREAK_OPPORTUNITY, "")
+
+    def copy(self) -> None:
+        """Copy the selected text, without break opportunities, to the clipboard."""
+        if self.hasSelectedText():
+            QGuiApplication.clipboard().setText(self.copyable_text())
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.matches(QKeySequence.StandardKey.Copy) and self.hasSelectedText():
+            self.copy()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def create_context_menu(self) -> QMenu:
+        """Return the context menu of the selectable label: Copy and Select All.
+
+        The texts are the ones of Qt's own menu for selectable text (its ``qtbase``
+        catalog, context ``QWidgetTextControl``), so they follow the UI language as before.
+        """
+        menu = QMenu(self)
+        copy = menu.addAction(QCoreApplication.translate(_TEXT_CONTROL_CONTEXT, _COPY_TEXT))
+        copy.setShortcut(QKeySequence(QKeySequence.StandardKey.Copy))
+        copy.setEnabled(self.hasSelectedText())
+        copy.triggered.connect(self.copy)
+        menu.addSeparator()
+        select_all = menu.addAction(
+            QCoreApplication.translate(_TEXT_CONTROL_CONTEXT, _SELECT_ALL_TEXT)
+        )
+        select_all.setEnabled(bool(self.text()))
+        select_all.triggered.connect(self.select_all)
+        return menu
+
+    def select_all(self) -> None:
+        """Select the whole text, as Select All in Qt's own menu does."""
+        # setSelection counts UTF-16 code units, len() counts code points: every character
+        # outside the BMP (an emoji) takes two units, so len() would leave the end out.
+        self.setSelection(0, len(self.text().encode("utf-16-le")) // 2)
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        selectable = Qt.TextInteractionFlag.TextSelectableByMouse
+        if (
+            not self.textInteractionFlags() & selectable
+            or self.contextMenuPolicy() != Qt.ContextMenuPolicy.DefaultContextMenu
+        ):
+            super().contextMenuEvent(event)
+            return
+        menu = self.create_context_menu()
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.popup(event.globalPos())
+        event.accept()
+
+    def _clean_selection(self) -> None:
+        """Remove the break opportunities from the X11 mouse selection made in this label."""
+        if not self.hasSelectedText():
+            return
+        clipboard = QGuiApplication.clipboard()
+        mode = QClipboard.Mode.Selection
+        copied = clipboard.text(mode)
+        selected = self.selectedText().replace("\N{PARAGRAPH SEPARATOR}", "\n")
+        if BREAK_OPPORTUNITY in copied and copied == selected:
+            clipboard.setText(self.copyable_text(), mode)
+
+
+def plain_tool_tip(text: str) -> str:
+    """Return ``text`` as a tool tip that Qt shows literally, line by line.
+
+    Qt has no plain-text setting for tool tips and reads a text that looks like markup
+    (a file name such as ``a<b>c.stl``) as rich text. The text is therefore escaped and
+    its line breaks kept; long lines still wrap, as a plain-text tool tip does.
+    """
+    if not text:
+        return ""
+    return QtGui.Qt.convertFromPlainText(text, Qt.WhiteSpaceMode.WhiteSpaceNormal)
 
 
 class BodyScrollArea(QScrollArea):

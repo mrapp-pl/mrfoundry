@@ -57,6 +57,7 @@ from mrfoundry.app.side_panel import (
     fit_width_to_body,
     set_scrollable_body,
 )
+from mrfoundry.app.time_text import format_seconds
 from mrfoundry.app.wall_text import (
     format_length_mm,
     format_with_uncertainty_mm,
@@ -374,7 +375,7 @@ class FieldPanel(QDockWidget):
         lines.append(self.comparison_text(analysis))
         lines.append(
             self.tr("Computed in {seconds} s").format(
-                seconds=self.number(f"{analysis.elapsed_s:.2f}")
+                seconds=self.number(format_seconds(analysis.elapsed_s))
             )
         )
         if analysis.record is None:
