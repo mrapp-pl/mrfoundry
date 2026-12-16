@@ -73,14 +73,15 @@ _FEEDING_ZONE_LABELS = (
 def test_feeding_zone_panel_labels_are_selectable_by_keyboard_and_reached_by_tab(
     qapp: QApplication,
 ) -> None:
+    from mrfoundry.app.side_panel import SELECTABLE_TEXT
+
     panel = FeedingZonePanel()
     labels = [getattr(panel, name) for name in _FEEDING_ZONE_LABELS]
     # The list covers every label of the panel, so a new one cannot miss the check.
     assert set(panel.findChildren(QLabel)) == set(labels)
     for name, label in zip(_FEEDING_ZONE_LABELS, labels, strict=True):
-        flags = label.textInteractionFlags()
-        assert flags & Qt.TextInteractionFlag.TextSelectableByMouse, name
-        assert flags & Qt.TextInteractionFlag.TextSelectableByKeyboard, name
-        assert label.focusPolicy() & Qt.FocusPolicy.TabFocus, name
+        # The exact flags and focus policy of make_text_selectable, as in the other panels.
+        assert label.textInteractionFlags() == SELECTABLE_TEXT, name
+        assert label.focusPolicy() == Qt.FocusPolicy.StrongFocus, name
         assert label.wordWrap(), name
     panel.deleteLater()
