@@ -15,56 +15,85 @@ physical constant.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakeSphere
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
 from OCP.TopoDS import TopoDS_Solid
 
-from mrfoundry.cad.solids import fuse_solids
+from mrfoundry.cad.solids import _occt_errors, _require_positive, fuse_solids
 from mrfoundry.geometry.t0 import Box, T0Solid
 
 __all__ = ["T0_SOLID_NAMES", "make_t0_solid"]
 
-T0_SOLID_NAMES = ("cube", "plate", "cylinder", "sphere", "l_junction", "t_junction", "x_junction")
+_PARAMETER_NAMES: dict[str, tuple[str, ...]] = {
+    "cube": ("edge_m",),
+    "plate": ("thickness_m", "length_m", "width_m"),
+    "cylinder": ("radius_m", "height_m"),
+    "sphere": ("radius_m",),
+    "l_junction": ("thickness_m", "leg_m", "depth_m"),
+    "t_junction": ("thickness_m", "flange_width_m", "web_height_m", "depth_m"),
+    "x_junction": ("thickness_m", "span_m", "depth_m"),
+}
+"""The parameters each T0 solid needs, as :mod:`mrfoundry.geometry.t0` names them."""
+
+T0_SOLID_NAMES = tuple(_PARAMETER_NAMES)
 """Names of the T0 solids that :func:`make_t0_solid` builds."""
 
 
-def _box(box: Box) -> TopoDS_Solid:
+def _checked_parameters(solid: T0Solid) -> Mapping[str, float]:
+    """Return the parameters of ``solid`` after checking its name and every needed value.
+
+    Raises:
+        ValueError: The name is unknown, a needed parameter is missing, or one is not a
+            finite, positive, normal float (the check of the other solid builders).
+    """
+    names = _PARAMETER_NAMES.get(solid.name)
+    if names is None:
+        raise ValueError(f"unknown T0 solid {solid.name!r}; expected one of {T0_SOLID_NAMES}")
+    p = solid.parameters
+    for name in names:
+        if name not in p:
+            raise ValueError(f"T0 {solid.name} is missing the parameter {name!r}")
+        _require_positive(f"T0 {solid.name} parameter {name}", p[name])
+    return p
+
+
+def _box(box: Box, what: str) -> TopoDS_Solid:
     (x0, y0, z0), (x1, y1, z1) = box
-    return BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, z0), gp_Pnt(x1, y1, z1)).Solid()
+    with _occt_errors(f"build a box of {what}"):
+        return BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, z0), gp_Pnt(x1, y1, z1)).Solid()
 
 
 def _union(boxes: Sequence[Box], what: str) -> TopoDS_Solid:
     first, *rest = boxes
-    solid = _box(first)
+    solid = _box(first, what)
     for box in rest:
-        solid = fuse_solids(solid, _box(box), what)
+        solid = fuse_solids(solid, _box(box, what), what)
     return solid
 
 
-def _boxes(solid: T0Solid) -> list[Box]:
+def _boxes(name: str, p: Mapping[str, float]) -> list[Box]:
     """The boxes of a box-built T0 solid, as :mod:`mrfoundry.geometry.t0` places them."""
-    p = solid.parameters
-    if solid.name == "cube":
+    if name == "cube":
         half = p["edge_m"] / 2.0
         return [((-half, -half, -half), (half, half, half))]
-    if solid.name == "plate":
+    if name == "plate":
         t, length, w = p["thickness_m"], p["length_m"], p["width_m"]
         return [((-length / 2, -w / 2, -t / 2), (length / 2, w / 2, t / 2))]
-    if solid.name == "l_junction":
+    if name == "l_junction":
         t, leg, d = p["thickness_m"], p["leg_m"], p["depth_m"]
         return [((0.0, 0.0, 0.0), (leg, t, d)), ((0.0, 0.0, 0.0), (t, leg, d))]
-    if solid.name == "t_junction":
+    if name == "t_junction":
         t, w, h, d = p["thickness_m"], p["flange_width_m"], p["web_height_m"], p["depth_m"]
         return [((-w / 2, 0.0, 0.0), (w / 2, t, d)), ((-t / 2, t, 0.0), (t / 2, t + h, d))]
-    if solid.name == "x_junction":
+    if name == "x_junction":
         t, s, d = p["thickness_m"], p["span_m"], p["depth_m"]
         return [
             ((-s / 2, -t / 2, 0.0), (s / 2, t / 2, d)),
             ((-t / 2, -s / 2, 0.0), (t / 2, s / 2, d)),
         ]
-    raise ValueError(f"unknown T0 solid {solid.name!r}; expected one of {T0_SOLID_NAMES}")
+    raise AssertionError(f"no boxes for the T0 solid {name!r}")  # pragma: no cover
 
 
 def make_t0_solid(solid: T0Solid) -> TopoDS_Solid:
@@ -75,16 +104,24 @@ def make_t0_solid(solid: T0Solid) -> TopoDS_Solid:
             ``parameters`` define the shape.
 
     Raises:
-        ValueError: The name is not one of :data:`T0_SOLID_NAMES`.
+        ValueError: The name is not one of :data:`T0_SOLID_NAMES`, a parameter that the
+            solid needs is missing, or one is a ``bool``, not finite, or not positive and
+            normal (below ``sys.float_info.min``).
+        RuntimeError: OCCT fails to build the solid (an OCCT exception is wrapped and
+            chained), for example for a box edge of ``1e300`` or ``1e-9``, or the OCCT
+            boolean union of a junction fails.
     """
-    p = solid.parameters
+    p = _checked_parameters(solid)
+    what = f"T0 {solid.name}"
     if solid.name == "cylinder":
         r, h = p["radius_m"], p["height_m"]
         axis = gp_Ax2(gp_Pnt(0.0, 0.0, -h / 2.0), gp_Dir(0.0, 0.0, 1.0))
-        return BRepPrimAPI_MakeCylinder(axis, r, h).Solid()
+        with _occt_errors(f"build the {what}"):
+            return BRepPrimAPI_MakeCylinder(axis, r, h).Solid()
     if solid.name == "sphere":
-        return BRepPrimAPI_MakeSphere(gp_Pnt(0.0, 0.0, 0.0), p["radius_m"]).Solid()
-    boxes = _boxes(solid)
+        with _occt_errors(f"build the {what}"):
+            return BRepPrimAPI_MakeSphere(gp_Pnt(0.0, 0.0, 0.0), p["radius_m"]).Solid()
+    boxes = _boxes(solid.name, p)
     if len(boxes) == 1:
-        return _box(boxes[0])
-    return _union(boxes, f"T0 {solid.name}")
+        return _box(boxes[0], what)
+    return _union(boxes, what)

@@ -176,6 +176,47 @@ def test_a_missing_page_of_the_guide_is_reported(viewer: "HelpViewer") -> None:
     assert viewer.link_notice.text() == "This page of the user guide is missing: no-such-page.md"
 
 
+def test_a_link_with_a_nul_is_a_missing_page(viewer: "HelpViewer") -> None:
+    _click(viewer, "a%00b.md")
+    assert viewer.current_page() == _REPO_GUIDE / "README.md"
+    assert viewer.link_notice.text() == "This page of the user guide is missing: a%00b.md"
+
+
+def test_a_path_that_cannot_be_checked_is_classified_missing(tmp_path: Path) -> None:
+    from PySide6.QtCore import QUrl
+
+    from mrfoundry.app.help_viewer import LinkKind, classify_link
+
+    readme = QUrl.fromLocalFile(str(tmp_path / USER_GUIDE_INDEX_NAME))
+    kind, resolved = classify_link(readme, QUrl("a%00b.md"), tmp_path)
+    assert kind is LinkKind.MISSING
+    assert resolved == readme.resolved(QUrl("a%00b.md"))
+
+
+def test_a_page_that_is_not_utf8_is_not_shown_and_raises_nothing(
+    qapp: "QApplication", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QTextDocument
+
+    from mrfoundry.app.help_viewer import HelpViewer
+
+    reported: list[object] = []
+    monkeypatch.setattr(sys, "excepthook", lambda *args: reported.append(args))
+    page = tmp_path / USER_GUIDE_INDEX_NAME
+    page.write_bytes(b"# T\xff\xfe [x](a.md)\n")
+    help_viewer = HelpViewer(tmp_path)
+    resource = help_viewer.browser.loadResource(
+        QTextDocument.ResourceType.MarkdownResource.value, QUrl.fromLocalFile(str(page))
+    )
+    help_viewer.show_index()
+    qapp.processEvents()
+    help_viewer.deleteLater()
+    qapp.processEvents()
+    assert resource is None
+    assert reported == []
+
+
 def test_the_notice_clears_on_the_next_page(viewer: "HelpViewer") -> None:
     _click(viewer, "../cli.md")
     assert viewer.link_notice.text()
@@ -238,6 +279,36 @@ def test_placeholders_are_escaped_outside_code_only() -> None:
         "```\n"
         "After \\<y>.\n"
     )
+
+
+def _rendered(markdown: str) -> str:
+    from PySide6.QtGui import QTextDocument
+
+    from mrfoundry.app.help_viewer import escape_angle_brackets
+
+    document = QTextDocument()
+    document.setMarkdown(escape_angle_brackets(markdown))
+    return document.toPlainText()
+
+
+def test_an_escaped_placeholder_is_not_escaped_again(qapp: "QApplication") -> None:
+    from mrfoundry.app.help_viewer import escape_angle_brackets
+
+    assert escape_angle_brackets("\\<x>\n") == "\\<x>\n"
+    assert _rendered("\\<x>\n") == "<x>"
+    # An escaped backslash does not escape the ``<`` after it: that one still needs a backslash.
+    assert escape_angle_brackets("\\\\<x> tail\n") == "\\\\\\<x> tail\n"
+    assert _rendered("\\\\<x> tail\n") == "\\<x> tail"
+
+
+def test_a_fence_closes_only_at_a_bare_fence_line(qapp: "QApplication") -> None:
+    from mrfoundry.app.help_viewer import escape_angle_brackets
+
+    markdown = "```\n<x>\n```python\n<y>\n```\n<z>\n"
+    assert escape_angle_brackets(markdown) == "```\n<x>\n```python\n<y>\n```\n\\<z>\n"
+    assert _rendered(markdown).split("\n") == ["<x>", "```python", "<y>", "<z>"]
+    # Trailing whitespace after the fence characters still closes the fence.
+    assert escape_angle_brackets("~~~~\n<a>\n~~~~ \t\n<b>\n") == "~~~~\n<a>\n~~~~ \t\n\\<b>\n"
 
 
 @pytest.mark.parametrize("page", sorted(path.name for path in _REPO_GUIDE.glob("*.md")))

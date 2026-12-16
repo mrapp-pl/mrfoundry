@@ -32,14 +32,18 @@ SourceKeys = tuple[str, ...]
 _KEY_RE: Final = re.compile(BIBTEX_KEY_PATTERN)
 
 # A binary sequence iterates as integers (b"ab" as 97 and 98) and an empty one would pass
-# as no keys, so it is rejected by its type like a string is.
+# as no keys, so it is rejected by its type like a string is. The gating rules share this
+# one definition for their sequence inputs (mrfoundry.rules.gating imports it from here).
 _BINARY_TYPES: Final = (bytes, bytearray, memoryview)
 
 
 def check_source_keys(source_keys: SourceKeys, *, parameter: str) -> SourceKeys:
     """Validate the source keys of ``parameter`` and return them without duplicates.
 
-    An empty tuple is allowed: it means the parameter has no source yet.
+    An empty tuple is allowed: it means the parameter has no source yet. Any other iterable
+    of keys (a list, an iterator, a generator) is read once into a tuple before the keys are
+    validated, as the sequence inputs of the gating rules are, so a one-shot iterator gives
+    the same keys as a list.
 
     Raises:
         TypeError: if ``source_keys`` is a single string instead of a tuple of keys (a
@@ -54,7 +58,10 @@ def check_source_keys(source_keys: SourceKeys, *, parameter: str) -> SourceKeys:
         raise TypeError(
             f"source keys of {parameter} must be a tuple of keys, not {type(source_keys).__name__}"
         )
-    for key in source_keys:
+    # Materialized once: validating a one-shot iterator would otherwise consume it, and
+    # its keys would be lost before they are returned.
+    keys = tuple(source_keys)
+    for key in keys:
         if not isinstance(key, str):
             raise TypeError(f"source key {key!r} of {parameter} is not a string")
         if TODO_SOURCE in key:
@@ -63,7 +70,7 @@ def check_source_keys(source_keys: SourceKeys, *, parameter: str) -> SourceKeys:
             )
         if _KEY_RE.fullmatch(key) is None:
             raise ValueError(f"source key {key!r} of {parameter} is not a valid BibTeX key")
-    return tuple(dict.fromkeys(source_keys))
+    return tuple(dict.fromkeys(keys))
 
 
 def missing_source_warning(*, quantity: str, value: float) -> RuleWarning:
