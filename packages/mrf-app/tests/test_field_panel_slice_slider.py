@@ -6,6 +6,7 @@ slider's value, so the slider counts from 1 as well, while :attr:`FieldPanel.ind
 """
 
 import re
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -75,15 +76,18 @@ def _announced(panel: "FieldPanel") -> tuple[str, float, float]:
 
 
 @pytest.fixture
-def panel(qapp: "QApplication") -> "FieldPanel":
+def panel(qapp: "QApplication") -> Iterator["FieldPanel"]:
+    """A panel with a result, with accessibility on as for a screen reader (restored after)."""
     from PySide6.QtGui import QAccessible
 
     from mrfoundry.app.field_panel import FieldPanel
 
+    was_active = QAccessible.isActive()
     QAccessible.setActive(True)
     panel = FieldPanel()
     panel.set_result(_shown())
-    return panel
+    yield panel
+    QAccessible.setActive(was_active)
 
 
 def _assert_announces_the_shown_layer(panel: "FieldPanel") -> None:
