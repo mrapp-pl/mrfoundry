@@ -61,3 +61,43 @@ def return_unpicklable(report: ProgressReport) -> Any:
 
 def own_niceness(report: ProgressReport) -> int:
     return os.nice(0)
+
+
+def sleep_quietly(report: ProgressReport) -> None:
+    time.sleep(600.0)
+
+
+def exit_the_process(report: ProgressReport) -> None:
+    raise SystemExit(4)
+
+
+def _refuse_to_load() -> None:
+    raise ValueError("this message cannot be loaded")
+
+
+class Unreadable:
+    """Pickles in the child, but unpickling it raises."""
+
+    def __reduce__(self) -> Any:
+        return (_refuse_to_load, ())
+
+
+def report_unreadable(report: ProgressReport) -> None:
+    report(Unreadable())
+    time.sleep(600.0)
+
+
+def run_a_nested_job(report: ProgressReport) -> str:
+    from mrfoundry.app.solver_process import run_in_child_process
+
+    nested: str = run_in_child_process(count_to, (2,))
+    return f"nested: {nested}"
+
+
+def orphan_a_child(report: ProgressReport) -> None:
+    """Start a sleeping job, report its process id, then end this process abruptly."""
+    from mrfoundry.app.solver_process import SolverProcess
+
+    process = SolverProcess(sleep_quietly)
+    report(process.pid)
+    os._exit(0)
