@@ -79,9 +79,11 @@ riser flush with a side of the casting it reaches into), both copies lie on the 
 the material, but the metal cools through that surface once. Only the copy of the shell
 that comes first in the rebuilt mesh counts; the other copy is internal surface. A sample
 point is such a second copy when it lies on a triangle of an earlier shell whose material is
-on the same side, within :data:`_COINCIDENT_FRACTION` of the bounding-box diagonal: half the
-offset of the material-boundary test, so that both copies pass that test. The triangles of
-earlier shells in the same plane as a triangle are found once, from the triangles. Example:
+on the same side, within :data:`_COINCIDENT_FRACTION` of the bounding-box diagonal: below the
+offset of the material-boundary test, so that the copy that stays passes that test too. The
+triangles of earlier shells in the same plane as a triangle are found once, from the
+triangles, allowing for the tilt that rounding gives the normal of a long, narrow triangle
+(:data:`_COPLANAR_SEARCH_RADIUS`). Example:
 the riser of the example above reaching 50 mm into the cube, its four sides flush with
 those of the cube: ``A`` is again 800 cm2, not the 1000 cm2 of both outer surfaces.
 
@@ -158,7 +160,6 @@ from typing import Any, Final, Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
-from scipy.spatial import cKDTree
 
 from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
@@ -258,17 +259,21 @@ _NEIGHBOR_OFFSETS: Final = np.array(list(np.ndindex(3, 3, 3)), dtype=np.int64) -
 # the test could find internal; a software parameter for speed only.
 _NEAR_OTHER_SHELL_FRACTION: Final = 1e-3
 # Largest distance, as a fraction of the bounding-box diagonal, at which a sample point lies
-# on a triangle of another shell (module docstring, "Internal surface"): half the offset of
-# the material-boundary test (1e-6 of the diagonal), so that both copies of a face this
-# close pass that test; far above the rounding of single-precision coordinates (STL, about
-# 6e-8 of a coordinate). A numerical tolerance, not a physical constant.
+# on a triangle of another shell (module docstring, "Internal surface"). It must stay below
+# the offset of the material-boundary test (1e-6 of the diagonal): a point is dropped only
+# when the copy it lies on passes that test too, and a copy farther inside than the offset
+# fails it. Half the offset leaves a margin; a gap between half and the whole offset (below
+# a micrometer on a casting) still counts both copies. Far above the rounding of
+# single-precision coordinates (STL, about 6e-8 of a coordinate). A numerical tolerance,
+# not a physical constant.
 _COINCIDENT_FRACTION: Final = 5e-7
 # Radius of the search for triangles of other shells in the same plane as a triangle, in the
 # space of the unit normal and the distance of the plane from the center of the bounding box
-# (as a fraction of its diagonal). Coplanar triangles differ there by the rounding of their
-# corners over their width: far less, unless a triangle with single-precision corners is
-# narrower than about 1e-4 of the diagonal. The exact test then decides. A software
-# parameter.
+# (as a fraction of its diagonal), and the tilt, in radians, by which the planes of two
+# coplanar triangles may differ when they are paired. Rounding the corners tilts the normal
+# of a triangle by about the rounding over its width: far less, unless a triangle with
+# single-precision corners is narrower than about 1e-4 of its largest coordinate. The
+# exact test on the points then decides. A software parameter.
 _COPLANAR_SEARCH_RADIUS: Final = 1e-3
 
 
@@ -741,13 +746,18 @@ def _coplanar_partners(
     triangle and the partners (module docstring, "Internal surface").
 
     A partner lies in a shell with a lower index whose box meets the triangle's shell, has
-    the material on the same side, all three corners of the triangle lie within
-    ``coincident`` of its plane, and the boxes of both triangles meet. Only the triangles
-    with a triangle of the other shell nearly in their plane (a k-d tree over the oriented
-    planes) are paired; the pairs come from k-d trees over the centroids, one per size
+    the material on the same side, the plane through each corner of the triangle parallel
+    to the partner's plane lies within ``coincident`` of the partner's plane, give or take a
+    tilt of :data:`_COPLANAR_SEARCH_RADIUS` over the distance from the partner's corner, and
+    the boxes of both triangles meet. The exact test is left to the points
+    (:meth:`_MaterialBoundary._second_copy`). Only the triangles with a triangle of the
+    other shell nearly in their plane (:func:`_near_plane_candidates`, one search for all
+    shells) are paired; the pairs come from k-d trees over the centroids, one per size
     class of the partners, so that a pair is found from the distance of the centroids, at
     most ``_CHUNK`` pairs at a time.
     """
+    from scipy.spatial import cKDTree  # heavy: keep it off the import path of the CLI
+
     count = len(corners)
     # The direction away from the material of each triangle's shell, as in the boundary test.
     away = weights[:, None].astype(np.float64) * normals
@@ -759,16 +769,25 @@ def _coplanar_partners(
     radii = np.linalg.norm(corners - centroids[:, None, :], axis=2).max(axis=1)
     low = corners.min(axis=1) - coincident
     high = corners.max(axis=1) + coincident
-    with_area = np.any(normals != 0.0, axis=1)
+    with_area = np.flatnonzero(np.any(normals != 0.0, axis=1))
+    candidates = _near_plane_candidates(planes[with_area], face_shell[with_area], meeting)
+    shell_count = len(meeting)
+    # The triangles of shell k with a plane of shell j nearby, for every pair (k, j).
+    keys = face_shell[with_area[candidates[:, 0]]] * shell_count + candidates[:, 1]
+    order = np.argsort(keys, kind="stable")
+    keys, candidate_faces = keys[order], with_area[candidates[order, 0]]
+
+    def near_faces(k: int, j: int) -> NDArray[np.int64]:
+        key = k * shell_count + j
+        first, last = np.searchsorted(keys, [key, key + 1])
+        selected: NDArray[np.int64] = candidate_faces[first:last]
+        return selected
+
     found: list[tuple[NDArray[np.int64], NDArray[np.int64]]] = []
     for k, j in zip(*np.nonzero(np.tril(meeting, -1)), strict=True):
-        own = np.flatnonzero(with_area & (face_shell == k))
-        other = np.flatnonzero(with_area & (face_shell == j))
+        own = near_faces(k, j)
+        other = near_faces(j, k)
         if not len(own) or not len(other):
-            continue
-        own = own[_near_planes(planes[own], planes[other])]
-        other = other[_near_planes(planes[other], planes[own])] if len(own) else other[:0]
-        if not len(other):
             continue
         # Size classes of the partners: radii within a factor of two.
         size_class = np.floor(np.log2(radii[other]))
@@ -791,12 +810,14 @@ def _coplanar_partners(
                 near = tree.query_ball_point(centroids[faces[start:stop]], reach[start:stop])
                 face = np.repeat(faces[start:stop], counts[start:stop])
                 partner = members[np.concatenate([np.asarray(n, dtype=np.int64) for n in near])]
-                offsets = np.einsum(
-                    "ikj,ij->ik", corners[face] - corners[partner, :1], normals[partner]
-                )
+                relative = corners[face] - corners[partner, :1]
+                offsets = np.einsum("ikj,ij->ik", relative, normals[partner])
+                # Rounding the corners tilts the normal of a narrow triangle: over the
+                # length of a long triangle, far more than ``coincident``.
+                slack = coincident + _COPLANAR_SEARCH_RADIUS * np.linalg.norm(relative, axis=2)
                 keep = (
                     (np.einsum("ij,ij->i", away[face], away[partner]) > 0.0)
-                    & np.all(np.abs(offsets) <= coincident, axis=1)
+                    & np.all(np.abs(offsets) <= slack, axis=1)
                     & np.all((low[face] <= high[partner]) & (low[partner] <= high[face]), axis=1)
                 )
                 found.append((face[keep], partner[keep]))
@@ -809,14 +830,48 @@ def _coplanar_partners(
     return start_of, partners[order]
 
 
-def _near_planes(planes: NDArray[np.float64], others: NDArray[np.float64]) -> NDArray[np.bool_]:
-    """Whether each oriented plane has one of ``others`` within the search radius."""
-    # The triangles of one flat face share their plane: one copy each keeps the tree small.
-    distances, _ = cKDTree(np.unique(others, axis=0)).query(
-        planes, distance_upper_bound=_COPLANAR_SEARCH_RADIUS
+def _near_plane_candidates(
+    planes: NDArray[np.float64], face_shell: NDArray[np.int64], meeting: NDArray[np.bool_]
+) -> NDArray[np.int64]:
+    """Pairs of a triangle and a shell meeting its own with a triangle nearly in its plane,
+    shape ``(pairs, 2)``: the row of the triangle in ``planes`` and the other shell.
+
+    The oriented planes fall into cells of :data:`_COPLANAR_SEARCH_RADIUS`; two planes
+    within that radius lie in the same or neighboring cells. The triangles of one flat face
+    share a cell, so one k-d tree over the distinct cells of every shell stays small, and one
+    search over it finds the neighboring cells of all shells at once (a superset of the
+    planes within the radius; the pairs are tested exactly later).
+    """
+    from scipy.spatial import cKDTree  # heavy: keep it off the import path of the CLI
+
+    if not len(planes):
+        return np.zeros((0, 2), dtype=np.int64)
+    cells = np.floor(planes / _COPLANAR_SEARCH_RADIUS).astype(np.int64)
+    records, record_of = np.unique(
+        np.column_stack([cells, face_shell]), axis=0, return_inverse=True
     )
-    near: NDArray[np.bool_] = np.isfinite(distances)
-    return near
+    record_of = record_of.ravel()
+    pairs = cKDTree(records[:, :4]).query_pairs(1.0, p=np.inf, output_type="ndarray")
+    pairs = pairs[meeting[records[pairs[:, 0], 4], records[pairs[:, 1], 4]]]
+    # Each record with the shell of the other, both ways, once.
+    near = np.unique(
+        np.concatenate(
+            [
+                np.column_stack([pairs[:, 0], records[pairs[:, 1], 4]]),
+                np.column_stack([pairs[:, 1], records[pairs[:, 0], 4]]),
+            ]
+        ),
+        axis=0,
+    )
+    # Every triangle of each record, with the other shell.
+    by_record = np.argsort(record_of, kind="stable")
+    counts = np.bincount(record_of, minlength=len(records))
+    starts = np.cumsum(counts) - counts
+    repeat = counts[near[:, 0]]
+    rank = np.arange(int(repeat.sum())) - np.repeat(np.cumsum(repeat) - repeat, repeat)
+    rows = by_record[np.repeat(starts[near[:, 0]], repeat) + rank]
+    candidates: NDArray[np.int64] = np.column_stack([rows, np.repeat(near[:, 1], repeat)])
+    return candidates
 
 
 @dataclass(frozen=True)
