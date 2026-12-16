@@ -102,7 +102,7 @@ jobs:
       - name: Install a CPU OpenCL runtime (PoCL)
         if: runner.os == 'Linux'
         run: |
-          # The package lists are fresh: the setup-uv-qt step above ran apt-get update.
+          sudo apt-get update
           sudo apt-get install -y --no-install-recommends pocl-opencl-icd ocl-icd-libopencl1
 
       - name: OpenCL detection finds the PoCL CPU device
