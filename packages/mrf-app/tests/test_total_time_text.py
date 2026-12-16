@@ -8,6 +8,7 @@ show the same number of decimals.
 import argparse
 import io
 import math
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -23,6 +24,9 @@ if TYPE_CHECKING:
 
 HUGE_S = 1e308
 """A finite stage time whose double overflows a float."""
+
+MILLISECOND_TIMINGS_S = {"grid": 1.25, "edt": 0.0067}
+"""Stage times whose total, 1.2567 s, shows a different text at every precision up to 4."""
 
 # (stage times, total text)
 CASES = [
@@ -81,8 +85,61 @@ def test_format_seconds(seconds: float, text: str) -> None:
     assert format_seconds(seconds) == text
 
 
-def test_cli_and_app_show_milliseconds() -> None:
-    assert SECONDS_DECIMALS == 3
+def _cli_lines(monkeypatch: pytest.MonkeyPatch, command: str, record: AnalysisRecord) -> list[str]:
+    """Return the output lines of the CLI ``command`` for the stored analysis ``record``."""
+    monkeypatch.setattr(
+        cli_analysis, "_run_analysis_step", lambda _args: (Path("p.mrcast"), record)
+    )
+    out = io.StringIO()
+    assert getattr(cli_analysis, command)(argparse.Namespace(), out, io.StringIO()) == 0
+    return out.getvalue().splitlines()
+
+
+def _panel_lines(record: AnalysisRecord, point: str) -> list[str]:
+    """Return the info text lines of the Distance panel showing ``record``."""
+    import numpy as np
+
+    from mrfoundry.analysis.edt_field import distance_field_m
+    from mrfoundry.app.field_analysis import ShownAnalysis
+    from mrfoundry.app.field_panel import FieldPanel
+    from mrfoundry.mesh import VoxelGrid
+
+    mask = np.zeros((3, 3, 3), dtype=bool)
+    mask[1, 1, 1] = True
+    grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=record.spacing_m)
+    panel = FieldPanel()
+    panel.decimal_point = lambda: point
+    panel.set_result(ShownAnalysis.from_record(record, distance_field_m(grid)))
+    return panel.info_text().splitlines()
+
+
+def _total_text(lines: list[str], pattern: str) -> str:
+    """Return the one total time number in ``lines`` that matches ``pattern``."""
+    matches = [m.group(1) for line in lines if (m := re.fullmatch(pattern, line))]
+    assert len(matches) == 1, lines
+    return matches[0]
+
+
+# -- the CLI and the app together -------------------------------------------------------
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("point", [".", ","])
+@pytest.mark.parametrize("command", ["_run", "_analyze"])
+def test_cli_and_app_show_milliseconds(
+    qapp: "QApplication", monkeypatch: pytest.MonkeyPatch, command: str, point: str
+) -> None:
+    record = _record(MILLISECOND_TIMINGS_S)
+    cli_total = _total_text(_cli_lines(monkeypatch, command, record), r"total time: (-?\d+\.\d+) s")
+    app_total = _total_text(
+        _panel_lines(record, point), rf"Computed in (-?\d+{re.escape(point)}\d+) s"
+    )
+
+    for text, sep in ((cli_total, "."), (app_total, point)):
+        assert len(text.split(sep)[1]) == SECONDS_DECIMALS
+    assert app_total.replace(point, ".") == cli_total
+    total_s = total_time_s(MILLISECOND_TIMINGS_S.values())
+    assert cli_total == f"{total_s:.{SECONDS_DECIMALS}f}"
 
 
 # -- the CLI ----------------------------------------------------------------------------
@@ -93,15 +150,9 @@ def test_cli_and_app_show_milliseconds() -> None:
 def test_cli_prints_the_total_time(
     monkeypatch: pytest.MonkeyPatch, command: str, timings_s: dict[str, float], total: str
 ) -> None:
-    record = _record(timings_s)
-    monkeypatch.setattr(
-        cli_analysis, "_run_analysis_step", lambda _args: (Path("p.mrcast"), record)
-    )
-    out, err = io.StringIO(), io.StringIO()
-    assert getattr(cli_analysis, command)(argparse.Namespace(), out, err) == 0
-    lines = out.getvalue().splitlines()
+    lines = _cli_lines(monkeypatch, command, _record(timings_s))
     assert f"total time: {total} s" in lines
-    assert "-0.000" not in out.getvalue()
+    assert not any("-0.000" in line for line in lines)
 
 
 def test_cli_stage_times_of_negative_zero_have_no_minus_sign(
@@ -125,19 +176,5 @@ def test_cli_stage_times_of_negative_zero_have_no_minus_sign(
 def test_field_panel_shows_the_total_time_like_the_cli(
     qapp: "QApplication", point: str, timings_s: dict[str, float], total: str
 ) -> None:
-    import numpy as np
-
-    from mrfoundry.analysis.edt_field import distance_field_m
-    from mrfoundry.app.field_analysis import ShownAnalysis
-    from mrfoundry.app.field_panel import FieldPanel
-    from mrfoundry.mesh import VoxelGrid
-
-    record = _record(timings_s)
-    mask = np.zeros((3, 3, 3), dtype=bool)
-    mask[1, 1, 1] = True
-    grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=record.spacing_m)
-    panel = FieldPanel()
-    panel.decimal_point = lambda: point
-    panel.set_result(ShownAnalysis.from_record(record, distance_field_m(grid)))
-    lines = panel.info_text().splitlines()
+    lines = _panel_lines(_record(timings_s), point)
     assert f"Computed in {total.replace('.', point)} s" in lines
