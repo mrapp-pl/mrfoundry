@@ -1,0 +1,261 @@
+"""The fill check and the resolution check located on the surface triangles (issue #1147).
+
+The Mesh step (ADR 0021, draft) colors the places where the grid is too coarse: surface with
+no inside voxel nearby (a thin wall lost), surface with no outside voxel nearby (a gap
+closed) and surface on sections with fewer voxels across than required. These are the
+surface, gap and thin-section measures of :mod:`mrfoundry.mesh.fill_check`, attributed to the
+triangle each surface sample lies on. The solids are fictitious, built from boxes.
+"""
+
+from collections.abc import Callable
+
+import numpy as np
+import pytest
+
+from mrfoundry.geometry import SurfaceMesh, t0
+from mrfoundry.mesh import (
+    MIN_VOXELS_ACROSS_WALL,
+    GeneratedVoxelGrid,
+    LocatedFillCheck,
+    generate_voxel_grid,
+    locate_grid_quality,
+)
+from mrfoundry.mesh.fill_check import check_fill, locate_fill_check
+
+BLOCK_M = 0.2
+"""Edge of the block that carries the fin."""
+FIN_X_M = 0.1071
+"""Position of the fin on the block (off the voxel planes)."""
+FIN_M = 0.005
+"""Thickness of the fin."""
+FIN_HEIGHT_M = 0.15
+"""Height of the fin above the block."""
+
+ARM_M = 0.03
+"""Thickness of each arm of the C section and of each flange of the web solid."""
+SIZE_M = 0.08
+"""Length and width of the arms and flanges."""
+BACK_WALL_M = 0.02
+"""Thickness of the back wall of the C section."""
+SLOT_M = 0.004
+"""Width of the slot between the arms of the C section."""
+
+WEB_M = 0.008
+"""Thickness of the web between the flanges."""
+WEB_HEIGHT_M = 0.012
+"""Height of the web between the flanges."""
+
+# Distance within which a triangle centroid counts as lying on a plane of the solid: far
+# below any dimension of the solids, far above rounding.
+_ON_PLANE_M = 1e-9
+
+
+def _mesh(boxes: list[t0.Box]) -> SurfaceMesh:
+    mesh = t0.boxes_union_mesh(boxes)
+    return SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
+
+
+def _block_with_fin() -> SurfaceMesh:
+    """A 200 mm cube with a 5 mm thick, 150 mm tall fin on top."""
+    return _mesh(
+        [
+            ((0.0, 0.0, 0.0), (BLOCK_M, BLOCK_M, BLOCK_M)),
+            ((FIN_X_M, 0.0, BLOCK_M), (FIN_X_M + FIN_M, BLOCK_M, BLOCK_M + FIN_HEIGHT_M)),
+        ]
+    )
+
+
+def _c_section() -> SurfaceMesh:
+    """Two 80 x 80 x 30 mm arms joined by a 20 mm back wall, 4 mm apart in z."""
+    top = ARM_M + SLOT_M
+    return _mesh(
+        [
+            ((0.0, 0.0, 0.0), (SIZE_M, SIZE_M, ARM_M)),
+            ((0.0, 0.0, top), (SIZE_M, SIZE_M, top + ARM_M)),
+            ((0.0, 0.0, 0.0), (BACK_WALL_M, SIZE_M, top + ARM_M)),
+        ]
+    )
+
+
+def _web() -> SurfaceMesh:
+    """Two 80 x 80 x 30 mm flanges joined by an 8 mm web, 12 mm tall."""
+    x0 = (SIZE_M - WEB_M) / 2.0
+    return _mesh(
+        [
+            ((0.0, 0.0, 0.0), (SIZE_M, SIZE_M, ARM_M)),
+            ((x0, 0.0, ARM_M), (x0 + WEB_M, SIZE_M, ARM_M + WEB_HEIGHT_M)),
+            ((0.0, 0.0, ARM_M + WEB_HEIGHT_M), (SIZE_M, SIZE_M, 2.0 * ARM_M + WEB_HEIGHT_M)),
+        ]
+    )
+
+
+def _overlapping_bodies() -> SurfaceMesh:
+    """Two separate 100 mm box bodies overlapping by 50 mm, in one mesh."""
+    parts = [
+        t0.boxes_union_mesh([box])
+        for box in [((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)), ((0.05, 0.0, 0.0), (0.15, 0.1, 0.1))]
+    ]
+    return SurfaceMesh.from_arrays(
+        np.vstack([p.vertices for p in parts]),
+        np.vstack([parts[0].faces, parts[1].faces + len(parts[0].vertices)]),
+        merge_vertices=False,
+    )
+
+
+def _centroids(mesh: SurfaceMesh) -> np.ndarray:
+    centroids: np.ndarray = mesh.triangles_m.mean(axis=1)
+    return centroids
+
+
+def _assert_agrees(located: LocatedFillCheck, generated: GeneratedVoxelGrid) -> None:
+    """The located measures sum to the shares of the fill check of the generator."""
+    fill = generated.fill_check
+    assert fill is not None
+    assert located.unresolved_surface_fraction == fill.unresolved_surface_fraction
+    assert located.unresolved_gap_fraction == fill.unresolved_gap_fraction
+    assert located.thin_section_m == fill.thin_section_m
+    assert located.thin_section_fraction == fill.thin_section_fraction
+    # Every flagged triangle carries the samples that flag it.
+    assert np.all(located.unresolved_surface_samples <= located.samples)
+    assert np.all(located.unresolved_gap_samples <= located.samples)
+    assert np.array_equal(located.unresolved_surface, located.unresolved_surface_samples > 0)
+    assert np.array_equal(located.unresolved_gap, located.unresolved_gap_samples > 0)
+    if located.thin_section_samples is not None:
+        assert located.thin_section_hits is not None
+        assert located.thin_section is not None
+        assert np.all(located.thin_section_hits <= located.thin_section_samples)
+        assert np.array_equal(located.thin_section, located.thin_section_hits > 0)
+
+
+CASES = [
+    pytest.param(_block_with_fin, 0.025, id="lost-fin"),
+    pytest.param(_c_section, 0.008, id="closed-slot"),
+    pytest.param(_web, 0.004, id="thin-web"),
+    pytest.param(lambda: _mesh([((0.0, 0.0, 0.0), (0.1, 0.1, 0.1))]), 0.01, id="cube"),
+    pytest.param(_overlapping_bodies, 0.005, id="overlapping-bodies"),
+]
+
+
+@pytest.mark.parametrize(("solid", "spacing_m"), CASES)
+def test_the_located_measures_sum_to_the_fill_check(
+    solid: Callable[[], SurfaceMesh], spacing_m: float
+) -> None:
+    mesh = solid()
+    generated = generate_voxel_grid(mesh, spacing_m)
+    located = locate_grid_quality(mesh, generated)
+    n = len(mesh.faces)
+    for flags in (located.unresolved_surface, located.unresolved_gap, located.thin_section):
+        assert flags is not None
+        assert flags.shape == (n,)
+        assert flags.dtype == np.bool_
+    _assert_agrees(located, generated)
+
+
+def test_the_located_measures_sum_to_the_fill_check_of_the_automatic_grid() -> None:
+    mesh = _web()
+    generated = generate_voxel_grid(mesh)
+    assert generated.spacing_mode == "auto"
+    _assert_agrees(locate_grid_quality(mesh, generated), generated)
+
+
+def test_a_lost_fin_is_flagged_on_the_fin_only() -> None:
+    mesh = _block_with_fin()
+    generated = generate_voxel_grid(mesh, 0.025)
+    fill = generated.fill_check
+    assert fill is not None
+    assert not fill.surface_resolved
+    located = locate_grid_quality(mesh, generated)
+    on_fin = _centroids(mesh)[:, 2] > BLOCK_M + _ON_PLANE_M
+    assert located.unresolved_surface.any()
+    assert not (located.unresolved_surface & ~on_fin).any()
+    assert not located.unresolved_gap.any()
+
+
+def test_a_closed_slot_is_flagged_on_the_slot_faces_only() -> None:
+    mesh = _c_section()
+    generated = generate_voxel_grid(mesh, 0.008)
+    fill = generated.fill_check
+    assert fill is not None
+    assert not fill.gaps_resolved
+    located = locate_grid_quality(mesh, generated)
+    z = _centroids(mesh)[:, 2]
+    in_slot = (z > ARM_M - _ON_PLANE_M) & (z < ARM_M + SLOT_M + _ON_PLANE_M)
+    assert located.unresolved_gap.any()
+    assert not (located.unresolved_gap & ~in_slot).any()
+    assert not located.unresolved_surface.any()
+
+
+def test_a_thin_web_is_flagged_on_the_web_only() -> None:
+    mesh = _web()
+    generated = generate_voxel_grid(mesh, 0.004)
+    fill = generated.fill_check
+    assert fill is not None
+    assert fill.resolved
+    assert not fill.sections_resolved
+    located = locate_grid_quality(mesh, generated)
+    assert located.thin_section_m == pytest.approx(MIN_VOXELS_ACROSS_WALL * 0.004)
+    assert located.thin_section is not None
+    z = _centroids(mesh)[:, 2]
+    on_web = (z > ARM_M + _ON_PLANE_M) & (z < ARM_M + WEB_HEIGHT_M - _ON_PLANE_M)
+    assert located.thin_section.any()
+    assert not (located.thin_section & ~on_web).any()
+    assert not located.unresolved_surface.any()
+    assert not located.unresolved_gap.any()
+
+
+def test_a_resolved_solid_is_flagged_nowhere() -> None:
+    mesh = _mesh([((0.0, 0.0, 0.0), (0.1, 0.1, 0.1))])
+    generated = generate_voxel_grid(mesh, 0.01)
+    assert not generated.warnings
+    located = locate_grid_quality(mesh, generated)
+    assert located.thin_section is not None
+    assert not located.unresolved_surface.any()
+    assert not located.unresolved_gap.any()
+    assert not located.thin_section.any()
+    assert located.samples.sum() > 0
+
+
+def test_a_given_thickness_locates_no_thin_sections() -> None:
+    # As in the fill check, a given wall is the thinnest relevant one.
+    mesh = _web()
+    generated = generate_voxel_grid(mesh, thinnest_wall_m=0.03)
+    located = locate_grid_quality(mesh, generated)
+    assert located.thin_section_m is None
+    assert located.thin_section is None
+    assert located.thin_section_samples is None
+    assert located.thin_section_hits is None
+    assert located.thin_section_fraction is None
+    _assert_agrees(located, generated)
+
+
+def test_locate_fill_check_agrees_with_check_fill() -> None:
+    mesh = _web()
+    generated = generate_voxel_grid(mesh, 0.004)
+    triangles = mesh.triangles_m
+    normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    inward = -normals / np.linalg.norm(normals, axis=1)[:, None]
+    threshold = MIN_VOXELS_ACROSS_WALL * generated.grid.max_spacing_m
+    check = check_fill(
+        generated.grid,
+        triangles,
+        mesh.volume_m3,
+        inward_normals=inward,
+        thin_section_m=threshold,
+    )
+    located = locate_fill_check(
+        generated.grid, triangles, inward_normals=inward, thin_section_m=threshold
+    )
+    assert located.unresolved_surface_fraction == check.unresolved_surface_fraction
+    assert located.unresolved_gap_fraction == check.unresolved_gap_fraction
+    assert located.thin_section_fraction == check.thin_section_fraction
+    # Without the material side the thin-section measure is not taken.
+    unaware = locate_fill_check(generated.grid, triangles, thin_section_m=threshold)
+    assert unaware.thin_section is None
+
+
+@pytest.mark.parametrize("thin_section_m", [0.0, -1.0, float("nan"), float("inf")])
+def test_locate_fill_check_rejects_a_bad_threshold(thin_section_m: float) -> None:
+    mesh = _web()
+    grid = generate_voxel_grid(mesh, 0.004).grid
+    with pytest.raises(ValueError, match="thin_section_m"):
+        locate_fill_check(grid, mesh.triangles_m, thin_section_m=thin_section_m)

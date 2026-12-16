@@ -13,12 +13,14 @@ from mrfoundry.mesh.alignment import (
     layout_voxel_grid,
 )
 from mrfoundry.mesh.errors import CellLimitError, OpenSurfaceError
+from mrfoundry.mesh.fill_check import LocatedFillCheck
 from mrfoundry.mesh.generate import (
     DEFAULT_ALIGNMENT,
     MAX_CELLS,
     EstimatePass,
     GeneratedVoxelGrid,
     generate_voxel_grid,
+    locate_grid_quality,
 )
 from mrfoundry.mesh.resolution import (
     MIN_VOXELS_ACROSS_WALL,
@@ -40,6 +42,7 @@ __all__ = [
     "EstimatePass",
     "GeneratedVoxelGrid",
     "GridLayout",
+    "LocatedFillCheck",
     "OpenSurfaceError",
     "PlanePlacement",
     "ReferencePlane",
@@ -48,6 +51,7 @@ __all__ = [
     "estimate_thinnest_wall",
     "generate_voxel_grid",
     "layout_voxel_grid",
+    "locate_grid_quality",
     "voxelize",
     "voxels_across_wall",
 ]
