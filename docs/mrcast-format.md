@@ -278,6 +278,7 @@ The project file errors of `errors.py` all derive from `ProjectFileError`; `Newe
 | `schema_version` missing, not an integer (booleans included) or negative | `CorruptedProjectError` |
 | **Newer** `schema_version` than `CURRENT_SCHEMA_VERSION`; the message asks to update mrFOUNDRY. Checked after the entry names, duplicate and encrypted entries, the entry count and the declared size limit, but before unknown entries, the content of any other entry and `provenance.json` | `NewerSchemaVersionError` (a subclass of `UnsupportedSchemaVersionError`) |
 | **Older** version: migrated in memory (section 5); a version with no registered migration step cannot be opened | `UnsupportedSchemaVersionError` (only when a step is missing) |
+| **Older** version whose `project.json` or `provenance.json` is nested too deeply to copy for the migration (the message names the document) | `CorruptedProjectError` |
 | JSON does not match the models (wrong type, unknown field, failed validation, e.g. a parting plane without orientation) | `CorruptedProjectError` with the pydantic message |
 | `casting_model.path`, or a `results_file` of a stored analysis, is not in the archive | `CorruptedProjectError` |
 | Entry name that could escape the project or is unsafe to extract: any name rule of section 2 (empty name, over 65 535 bytes, a path component over 255 bytes, backslash, absolute, NUL, colon, control character, character Windows forbids, component ending in a dot or a space, empty, `.` or `..` component, Windows reserved device name) | `UnsafeArchiveError` |

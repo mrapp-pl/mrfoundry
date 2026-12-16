@@ -347,6 +347,11 @@ def _load(
             # and keep the exact exception class a migration raised.
             msg = f"{source}: {exc}"
             raise type(exc)(msg) from exc
+        except CorruptedProjectError as exc:
+            # The migration names the damaged document; add the file like every other
+            # load error.
+            msg = f"{source} is damaged: {exc}"
+            raise CorruptedProjectError(msg) from exc
         project_raw, provenance_raw = migrated.project, migrated.provenance
 
     project = _validate(Project, project_raw, PROJECT_JSON, source)
