@@ -142,6 +142,33 @@ def _finite_triple(values: ArrayLike, name: str) -> NDArray[np.float64]:
     return array
 
 
+def _lattice_coordinates_m(
+    origin: NDArray[np.float64], spacing: NDArray[np.float64], shape: tuple[int, ...]
+) -> list[NDArray[np.float64]]:
+    """Coordinates of the lattice points along each axis, checked to be finite and distinct.
+
+    Finite inputs can still overflow (a huge origin or spacing) or collapse (a spacing too
+    small to move away from a large origin); either would give a surface with infinite
+    vertices or zero-area triangles, so it is refused instead.
+    """
+    coordinates = []
+    for axis, count in enumerate(shape):
+        with np.errstate(over="ignore", invalid="ignore"):
+            points = origin[axis] + np.arange(count + 1, dtype=np.float64) * spacing[axis]
+        if not np.all(np.isfinite(points)):
+            raise ValueError(
+                f"grid lattice along axis {axis} is not finite: origin_m={origin[axis]!r}, "
+                f"spacing_m={spacing[axis]!r}, {count} voxels"
+            )
+        if np.any(np.diff(points) <= 0.0):
+            raise ValueError(
+                f"grid lattice points along axis {axis} are not distinct: "
+                f"spacing_m={spacing[axis]!r} is too small next to origin_m={origin[axis]!r}"
+            )
+        coordinates.append(points)
+    return coordinates
+
+
 def _read_only[T: np.generic](array: NDArray[T]) -> NDArray[T]:
     array.flags.writeable = False
     return array
@@ -168,7 +195,9 @@ def voxel_boundary_surface(
 
     Raises:
         ValueError: If the mask is not 3-D, or the origin or the spacing is not finite, or
-            a spacing is not positive.
+            a spacing is not positive, or the lattice points of the grid (voxel corners)
+            overflow or are not distinct along an axis. The grid geometry is checked
+            whatever the mask holds.
     """
     inside = np.asarray(mask, dtype=bool)
     if inside.ndim != _AXES:
@@ -177,6 +206,8 @@ def voxel_boundary_surface(
     spacing = _finite_triple(spacing_m, "spacing_m")
     if np.any(spacing <= 0.0):
         raise ValueError(f"spacing_m must be positive, got {spacing_m!r}")
+    lattice_shape = tuple(n + 1 for n in inside.shape)
+    axis_coordinates_m = _lattice_coordinates_m(origin, spacing, inside.shape)
 
     # One layer of outside voxels around the grid exposes the faces on the grid border.
     padded = np.pad(inside, 1)
@@ -199,15 +230,24 @@ def voxel_boundary_surface(
     face_voxels = face_voxels[order]
     face_directions = face_directions[order]
 
-    # Corners of each face as lattice points, merged so that faces share their vertices.
-    corners = face_voxels[:, None, :] + _CORNER_OFFSETS[face_directions]
-    lattice_shape = tuple(n + 1 for n in inside.shape)
-    flat_corners = np.ravel_multi_index(tuple(corners.reshape(-1, _AXES).T), lattice_shape)
+    # Corners of each face as flat lattice indices (the voxel's own lattice point plus the
+    # flat offset of each corner), merged so that faces share their vertices. Working on
+    # flat indices avoids an (F, 4, 3) array of corner triples.
+    lattice_strides = np.array(
+        [int(np.prod(lattice_shape[axis + 1 :])) for axis in range(_AXES)], dtype=np.int64
+    )
+    flat_offsets = _CORNER_OFFSETS @ lattice_strides
+    flat_voxel_points = np.asarray(
+        np.ravel_multi_index(tuple(face_voxels.T), lattice_shape), dtype=np.int64
+    )
+    flat_corners = flat_voxel_points[:, None] + flat_offsets[face_directions]
     lattice_points, quad_vertices = np.unique(flat_corners, return_inverse=True)
     quads = quad_vertices.reshape(-1, _CORNERS_PER_FACE).astype(np.int64, copy=False)
 
-    lattice = np.stack(np.unravel_index(lattice_points, lattice_shape), axis=1)
-    vertices_m = (origin + lattice * spacing).reshape(-1, _AXES)
+    lattice = np.unravel_index(lattice_points, lattice_shape)
+    vertices_m = np.stack(
+        [axis_coordinates_m[axis][lattice[axis]] for axis in range(_AXES)], axis=1
+    ).reshape(-1, _AXES)
     triangles = quads[:, _QUAD_TRIANGLES].reshape(-1, 3)
 
     return VoxelBoundarySurface(

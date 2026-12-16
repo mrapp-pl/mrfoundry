@@ -286,3 +286,31 @@ def test_grid_border_faces_for_every_direction() -> None:
     surface = voxel_boundary_surface(mask, ZERO, UNIT)
     assert surface.face_count == 4 * 6
     _assert_watertight(surface)
+
+
+@pytest.mark.parametrize(
+    ("shape", "origin", "spacing", "match"),
+    [
+        # Finite inputs whose lattice points overflow to infinity.
+        ((1, 1, 1), (1e308, 0.0, 0.0), (1e308, 1.0, 1.0), "finite"),
+        ((3, 1, 1), (0.0, 0.0, 0.0), (1e308, 1.0, 1.0), "finite"),
+        # A spacing too small to move away from the origin gives coincident lattice points.
+        ((1, 1, 1), (1.0, 0.0, 0.0), (1e-20, 1.0, 1.0), "distinct"),
+        ((2, 2, 2), (0.0, 0.0, 1e20), (1.0, 1.0, 1.0), "distinct"),
+    ],
+)
+def test_grid_geometry_without_distinct_finite_lattice_points_is_refused(
+    shape: tuple[int, int, int],
+    origin: tuple[float, float, float],
+    spacing: tuple[float, float, float],
+    match: str,
+) -> None:
+    with pytest.raises(ValueError, match=match):
+        voxel_boundary_surface(np.ones(shape, dtype=bool), origin, spacing)
+
+
+def test_lattice_check_covers_the_whole_grid_for_an_empty_mask() -> None:
+    # The geometry is checked even when no face is drawn, so the answer does not depend
+    # on the mask.
+    with pytest.raises(ValueError, match="finite"):
+        voxel_boundary_surface(np.zeros((3, 1, 1), dtype=bool), ZERO, (1e308, 1.0, 1.0))
