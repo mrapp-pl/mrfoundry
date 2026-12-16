@@ -224,3 +224,63 @@ def test_a_ts_entry_that_cannot_be_read_is_reported(tmp_path: Path) -> None:
     problems = tool.check_directory(i18n)
     assert len(problems) == 1
     assert problems[0].startswith(f"{i18n / 'app_de.ts'}: cannot be read: ")
+
+
+def _failing_tool(tmp_path: Path, tool: ModuleType, name: str) -> Path:
+    """Write a script that prints ``broken`` to stderr and exits with 1; return its path."""
+    fails = tmp_path / (f"{name}.cmd" if tool.sys.platform == "win32" else f"{name}.sh")
+    if tool.sys.platform == "win32":
+        fails.write_text("@echo broken 1>&2\r\n@exit /b 1\r\n", encoding="ascii")
+    else:
+        fails.write_text("#!/bin/sh\necho broken >&2\nexit 1\n", encoding="ascii")
+        fails.chmod(0o755)
+    return fails
+
+
+def test_a_failing_lupdate_keeps_the_problems_of_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, [("Open", "Otwórz", ""), ("Close", "", "")])
+    real = tool._qt_tool
+    fails = _failing_tool(tmp_path, tool, "lupdate")
+    monkeypatch.setattr(
+        tool, "_qt_tool", lambda name: str(fails) if name == "pyside6-lupdate" else real(name)
+    )
+    source = i18n / "app_pl.ts"
+    assert tool.check_directory(i18n) == [
+        f"{source}: Panel: 'Close' has an empty translation",
+        f"{source}: pyside6-lupdate failed: broken",
+    ]
+
+
+def test_lrelease_still_runs_when_lupdate_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, COMPLETE)
+    fails = _failing_tool(tmp_path, tool, "both")
+    monkeypatch.setattr(tool, "_qt_tool", lambda _name: str(fails))
+    source = i18n / "app_pl.ts"
+    assert tool.check_directory(i18n) == [
+        f"{source}: pyside6-lupdate failed: broken",
+        f"{source}: pyside6-lrelease failed: broken",
+    ]
+
+
+def test_a_broken_lupdate_output_keeps_the_problems_of_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, [("Open", "Otwórz", "unfinished"), ("Close", "Zamknij", "")])
+
+    def broken_copy(source: Path, _code: list[Path], tmp_dir: Path) -> Path:
+        updated = tmp_dir / source.name
+        updated.write_text("garbage\n", encoding="utf-8")
+        return updated
+
+    monkeypatch.setattr(tool, "_updated_copy", broken_copy)
+    problems = tool.check_directory(i18n)
+    assert len(problems) == 2
+    assert "'Open' is not finished (unfinished)" in problems[0]
+    assert "the file written by pyside6-lupdate: is not valid XML: " in problems[1]
