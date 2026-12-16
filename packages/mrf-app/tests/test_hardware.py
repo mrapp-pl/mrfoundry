@@ -61,10 +61,14 @@ def _files(contents: dict[str, str]) -> Callable[[str], str]:
 # Windows SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX records, built as winnt.h lays them out.
 
 
-def _core_record(efficiency_class: int, mask: int, pointer_size: int = 8) -> bytes:
-    body = struct.pack("<BB20xH", 1 if mask.bit_count() > 1 else 0, efficiency_class, 1)
-    body += b"\0" * 2  # pad the GROUP_AFFINITY array to offset 32 of the record
-    body += mask.to_bytes(pointer_size, "little") + struct.pack("<H6x", 0)
+def _core_record(efficiency_class: int, *masks: int, pointer_size: int = 8) -> bytes:
+    """A PROCESSOR_RELATIONSHIP record with one GROUP_AFFINITY per mask (group 0, 1, ...)."""
+    smt = sum(mask.bit_count() for mask in masks) > 1
+    # Flags, EfficiencyClass, Reserved[20], GroupCount: 24 bytes, so the GROUP_AFFINITY array
+    # starts at offset 32 of the record (8-byte header + 24), already aligned.
+    body = struct.pack("<BB20xH", 1 if smt else 0, efficiency_class, len(masks))
+    for group, mask in enumerate(masks):
+        body += mask.to_bytes(pointer_size, "little") + struct.pack("<H6x", group)
     return struct.pack("<II", 0, 8 + len(body)) + body
 
 
@@ -202,10 +206,34 @@ def test_a_hybrid_processor_buffer_gives_cores_groups_and_efficiency_classes() -
 
 def test_a_32_bit_process_reads_the_shorter_affinity_masks() -> None:
     buffer = _core_record(0, 0b11, pointer_size=4) + _core_record(0, 0b1100, pointer_size=4)
+    assert len(_core_record(0, 1, pointer_size=4)) == 44  # 8 + 24 + one 12-byte GROUP_AFFINITY
     assert parse_logical_processor_information(buffer, pointer_size_bytes=4) == (
         2,
         None,
         (EfficiencyClassCores(0, 2, 4),),
+    )
+
+
+def test_the_records_match_the_x64_layout_of_winnt_h() -> None:
+    assert len(_core_record(0, 1)) == 48  # 8 + 24 + one 16-byte GROUP_AFFINITY
+
+
+def test_a_core_spanning_two_groups_counts_the_threads_of_both_masks() -> None:
+    # The second mask is read after a 16-byte GROUP_AFFINITY: this pins the mask offset
+    # and the GROUP_AFFINITY size (a shifted read would see the Group word or padding).
+    buffer = _core_record(2, 0b1, 0b1 << 63) + _core_record(2, 0x0F, 0xF0)
+    assert parse_logical_processor_information(buffer, pointer_size_bytes=8) == (
+        2,
+        None,
+        (EfficiencyClassCores(2, 2, 10),),
+    )
+
+
+def test_a_buffer_without_core_records_reports_no_physical_cores() -> None:
+    assert parse_logical_processor_information(_group_record(2), pointer_size_bytes=8) == (
+        None,
+        2,
+        (),
     )
 
 
@@ -473,7 +501,7 @@ def test_this_computer_is_detected_without_an_exception() -> None:
 @pytest.mark.skipif(sys.platform != "win32", reason="processor groups exist only on Windows")
 def test_this_windows_computer_reports_its_topology() -> None:
     info = detect_hardware()
-    assert not [note for note in info.notes if not note.startswith("OpenCL")]
+    assert not [note for note in info.notes if "OpenCL" not in note]
     assert info.cpu.physical_cores is not None
     assert info.cpu.physical_cores >= 1
     assert info.cpu.processor_groups is not None

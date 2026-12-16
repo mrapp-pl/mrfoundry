@@ -119,7 +119,10 @@ class MemoryInfo:
     """Physical memory; a field is ``None`` where the operating system does not report it."""
 
     total_bytes: int | None
-    """Installed physical memory the operating system can use."""
+    """Physical memory the operating system can use (``MemTotal``, ``ullTotalPhys``).
+
+    Not reduced by container limits (cgroups): inside a container this is the host's memory.
+    """
 
     available_bytes: int | None
     """Physical memory available to new allocations without swapping.
@@ -129,8 +132,14 @@ class MemoryInfo:
     """
 
     commit_limit_bytes: int | None
-    """Commit limit: physical memory plus page file or swap (``ullTotalPageFile`` on Windows,
-    ``CommitLimit`` in ``/proc/meminfo``)."""
+    """Commit limit the operating system reports; its meaning differs between systems.
+
+    On Windows it is ``ullTotalPageFile``: physical memory plus the page files, enforced for
+    every allocation. On Linux it is ``CommitLimit`` from ``/proc/meminfo``: swap plus
+    ``vm.overcommit_ratio`` percent of the physical memory (half by default), enforced only
+    when ``vm.overcommit_memory`` is 2, so it can be smaller than :attr:`total_bytes` and is
+    not an upper bound of what a process may allocate there.
+    """
 
 
 @dataclass(frozen=True)
@@ -311,7 +320,7 @@ def _logical_processor_information(kernel32: Any) -> bytes:
 
 def parse_logical_processor_information(
     buffer: bytes, *, pointer_size_bytes: int
-) -> tuple[int, int | None, tuple[EfficiencyClassCores, ...]]:
+) -> tuple[int | None, int | None, tuple[EfficiencyClassCores, ...]]:
     """Parse a ``SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX`` buffer.
 
     Args:
@@ -319,8 +328,9 @@ def parse_logical_processor_information(
         pointer_size_bytes: size of ``KAFFINITY`` (a pointer) in the calling process.
 
     Returns:
-        The physical cores, the active processor groups (``None`` without a group record),
-        and the cores per efficiency class, lowest class first.
+        The physical cores (``None`` without a core record), the active processor groups
+        (``None`` without a group record), and the cores per efficiency class, lowest class
+        first.
 
     Raises:
         ValueError: the buffer is malformed.
@@ -349,7 +359,7 @@ def parse_logical_processor_information(
         EfficiencyClassCores(cls, cores, threads)
         for cls, (cores, threads) in sorted(per_class.items())
     )
-    return physical, groups, classes
+    return physical or None, groups, classes
 
 
 def _core_logical_processors(record: bytes, pointer_size_bytes: int) -> int:
