@@ -29,6 +29,9 @@ The first tolerance in the default list is ``DEFAULT_RELATIVE_LINEAR_DEFLECTION`
 Nothing here changes a default or a threshold, and nothing is validated: the dimensions of
 the cases are test geometry, not physical constants. The T1 and T4 parts are PLACEHOLDERs.
 The tool reports numbers only.
+
+An ``--out`` whose folder is missing or not a folder, or that is a directory, ends with exit
+code 2 before any case runs.
 """
 
 from __future__ import annotations
@@ -349,6 +352,19 @@ def _git_commit() -> str:
     return out.stdout.strip()
 
 
+def _check_out(parser: argparse.ArgumentParser, out: Path | None) -> None:
+    """Refuse an ``--out`` that cannot be written, before any case runs (exit code 2)."""
+    if out is None:
+        return
+    folder = out.parent
+    if not folder.exists():
+        parser.error(f"argument --out: folder '{folder}' does not exist")
+    if not folder.is_dir():
+        parser.error(f"argument --out: '{folder}' is not a directory")
+    if out.is_dir():
+        parser.error(f"argument --out: '{out}' is a directory, not a file")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the tool and return its exit code."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0] if __doc__ else None)
@@ -366,6 +382,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     for value in args.tolerances:
         if not (math.isfinite(value) and value > 0.0):
             parser.error(f"a tolerance must be positive and finite, got {value!r}")
+    _check_out(parser, args.out)
 
     results = run(args.cases, args.tolerances)
     meta = {

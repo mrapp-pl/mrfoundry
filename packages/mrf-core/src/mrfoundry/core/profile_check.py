@@ -30,17 +30,20 @@ The check fails (exit code 1) when:
 - a reference does not resolve: material ids, mold types, pour time methods and their chart
   tables (over ``mass_kg``, in ``s``), ladles, basins, filters, and calibration datasets with
   their canonical hash,
-- a calibrated parameter disagrees with its dataset (ADR 0017 section 6): a pour uses another
-  ``pour_time_definition`` or does not match its ``applies_to`` (alloy, alloy family, system,
-  mold type, mold class, filter, mass range), fewer than ``sample_count`` pours agree, fewer
-  than ``sample_count`` agreeing pours lie inside its ``input_domain``, or its value lies
-  outside its ``spread``; a coefficient in ``s/kg^0.5``, fitted on every agreeing pour, also
-  fails when ``sample_count`` is below their number, when one of them lies outside its
-  ``input_domain`` or when its ``input_domain`` is wider than their span,
-- a parameter in ``s/kg^0.5`` names a pour time method that is not ``sqrt_mass``, or a
-  parameter's ``mass_basis`` differs from that of the pour time method it names,
+- a calibrated parameter disagrees with its dataset (ADR 0017 section 6): fewer than
+  ``sample_count`` pours agree with it, fewer than ``sample_count`` agreeing pours lie inside
+  its ``input_domain``, or its value lies outside its ``spread``; a coefficient in
+  ``s/kg^0.5``, fitted on every agreeing pour, also fails when ``sample_count`` is below their
+  number, when one of them lies outside its ``input_domain`` or when its ``input_domain`` is
+  wider than their span. A pour agrees when it uses the parameter's ``pour_time_definition``
+  and matches its ``applies_to`` (alloy, alloy family, system, mold type, mold class, filter,
+  mass range; :func:`pour_mismatches`). One dataset may serve several parameters: a pour that
+  does not agree is left out of that parameter's calibration and ``sample_count``, and is
+  listed with the reason in one note per parameter (:attr:`CheckReport.notes`), not an error,
+- a parameter in ``s/kg^0.5`` names a pour time method that is not ``sqrt_mass`` or that
+  states another ``mass_basis`` (the mass of mu is the gross poured mass, whatever the method),
 - pour time methods that name one chart table state different ``mass_basis`` (a chart is
-  valid for one mass basis),
+  valid for one mass basis), or the chart table states another ``mass_basis`` than they do,
 - two entries of one id make resolution depend on file order (``applies_to`` conflicts and
   overlapping ``mass_range_kg``, ADR 0017 section 4),
 - a released profile does not match its ``content_hash``.
@@ -115,7 +118,14 @@ from mrfoundry.core.profile import (
 )
 from mrfoundry.core.validity import ValidityRange
 
-__all__ = ["CheckReport", "check_profile", "main", "release_profile"]
+__all__ = [
+    "CheckReport",
+    "check_profile",
+    "main",
+    "pour_mismatches",
+    "release_profile",
+    "unexpected_profile_path_message",
+]
 
 BIBTEX_FILE_RELATIVE = Path("docs") / "theory" / "refs.bib"
 MATERIALS_DIR_RELATIVE = Path("data") / "materials"
@@ -141,6 +151,10 @@ class CheckReport:
     file_count: int = 0
     entry_count: int = 0
     manifest: Manifest | None = None
+    notes: list[str] = field(default_factory=list)
+    """Information that is neither an error nor a warning: the pours of a dataset left out of
+    a calibrated parameter, one note per parameter. Last, so that the positional order of the
+    fields above stays as it was."""
 
     @property
     def ok(self) -> bool:
@@ -498,14 +512,25 @@ def _check_dataset(context: _Context, where: str, parameter: Parameter) -> None:
     parsed = next((item for file, item in context.files if file.resolve() == path.resolve()), None)
     if parsed is None:
         return  # the file did not load; that error is already reported
+    pours = [record for record in parsed.records if isinstance(record, PourRecord)]
     agreeing: list[PourRecord] = []
-    for pour in (record for record in parsed.records if isinstance(record, PourRecord)):
-        problems = _pour_disagreements(context, parameter, pour)
-        context.report.errors.extend(
-            f"{where}: pour {pour.id} of dataset {dataset.file!r} {problem}" for problem in problems
+    skipped: list[str] = []
+    for pour in pours:
+        mismatches = pour_mismatches(
+            parameter,
+            pour,
+            alloy_family=_alloy_family(context, pour.alloy_id),
+            mold_class=_mold_class(context, pour.mold_type),
         )
-        if not problems:
+        if mismatches:
+            skipped.append(f"pour {pour.id} {' and '.join(mismatches)}")
+        else:
             agreeing.append(pour)
+    if skipped:
+        context.report.notes.append(
+            f"{where}: left {len(skipped)} of the {len(pours)} pour(s) in dataset "
+            f"{dataset.file!r} out of its calibration and sample_count: {'; '.join(skipped)}"
+        )
     counted = (
         f"the {len(agreeing)} pour(s) in dataset {dataset.file!r} that use its "
         "pour_time_definition and agree with its applies_to"
@@ -565,16 +590,31 @@ def _check_spread(context: _Context, where: str, parameter: Parameter) -> None:
         )
 
 
-def _pour_disagreements(context: _Context, parameter: Parameter, pour: PourRecord) -> list[str]:
-    """How a pour of a calibrated parameter's dataset disagrees with the parameter.
+def pour_mismatches(
+    parameter: Parameter,
+    pour: PourRecord,
+    *,
+    alloy_family: AlloyFamily | None,
+    mold_class: MoldClass | None,
+) -> tuple[str, ...]:
+    """Why a measured pour does not count for a calibrated parameter; empty if it counts.
+
+    This is the one test of which pours of a dataset belong to a parameter's calibration and
+    its ``sample_count`` (ADR 0017 section 6: pours are grouped by ``mass_basis`` and the
+    ``applies_to`` keys). The checker uses it, and so must the code that fits the parameter,
+    so that both count the same pours. One dataset may serve several parameters; a pour that
+    does not count for one is left out of that one only.
 
     The pour must use the parameter's ``pour_time_definition`` (the value was fitted on pours
-    timed by that method record, ADR 0017 section 6) and match every ``applies_to`` key a pour
-    record carries: ``alloy_id``, ``alloy_family`` (of the pour's alloy), ``system``,
-    ``mold_type``, ``mold`` (the class of the pour's mold type), ``filter`` (a pour without
-    ``filter`` used none) and ``mass_range_kg`` (over the mass that :func:`_pour_inputs` gives
-    for ``mass_kg``). A family or mold class that cannot be looked up is not compared: the
-    missing material or record is reported by itself.
+    timed by that method record) and match every ``applies_to`` key a pour record carries:
+    ``alloy_id``, ``alloy_family`` (of the pour's alloy), ``system``, ``mold_type``, ``mold``
+    (the class of the pour's mold type), ``filter`` (a pour without ``filter`` used none) and
+    ``mass_range_kg`` (over the mass of the parameter's ``mass_basis``, else the gross poured
+    mass). ``alloy_family`` and ``mold_class`` are those of the pour's alloy and mold type,
+    looked up by the caller; ``None`` (not found) is not compared. ``None`` means "not
+    compared", not "mismatch", so a caller must reject or report a pour whose alloy or mold
+    type it cannot look up before it calls this, or that pour counts unclassified (the checker
+    reports the missing material or mold type as an error of its own). Pure: no I/O.
     """
     problems: list[str] = []
     if pour.pour_time_definition != parameter.pour_time_definition:
@@ -584,14 +624,12 @@ def _pour_disagreements(context: _Context, parameter: Parameter, pour: PourRecor
             "pour time method record)"
         )
     applies_to = parameter.applies_to
-    family = _alloy_family(context, pour.alloy_id)
-    mold_class = _mold_class(context, pour.mold_type)
     compared: tuple[tuple[str, object, object, str], ...] = (
         ("alloy_id", applies_to.alloy_id, pour.alloy_id, ""),
         (
             "alloy_family",
             applies_to.alloy_family,
-            None if family is None else family.value,
+            None if alloy_family is None else alloy_family.value,
             f" (alloy {pour.alloy_id!r})",
         ),
         ("system", applies_to.system, pour.system, ""),
@@ -617,15 +655,16 @@ def _pour_disagreements(context: _Context, parameter: Parameter, pour: PourRecor
             f"has mass_kg {mass} kg{note} outside applies_to mass_range_kg "
             f"[{mass_range.min}, {mass_range.max})"
         )
-    return problems
+    return tuple(problems)
 
 
 def _pour_inputs(parameter: Parameter, pour: PourRecord) -> dict[str, tuple[float | None, str]]:
     """The ``input_domain`` quantities of a pour, each with a note for messages.
 
-    ``mass_kg`` is the mass of the parameter's ``mass_basis``; a parameter without one (the loss
-    coefficient mu) takes the gross poured mass, the m of mu_i = m/(rho*A*t*sqrt(2*g*H_eff))
-    (ADR 0017 section 6).
+    ``mass_kg`` is the mass of the parameter's ``mass_basis``; a parameter without one takes the
+    gross poured mass. The loss coefficient mu states ``gross_poured`` or nothing (an entry
+    written before ``mass_basis`` was required): its mass is the m of
+    mu_i = m/(rho*A*t*sqrt(2*g*H_eff)) (ADR 0017 section 6).
     """
     if parameter.mass_basis == "casting":
         mass = (pour.casting_mass_kg, " (casting mass)")
@@ -705,19 +744,22 @@ def _check_pour_time_method(context: _Context, where: str, parameter: Parameter)
     """A parameter agrees with the pour time method record it names.
 
     A parameter in ``s/kg^0.5`` (the coefficient s of tau = s * sqrt(m)) needs a ``sqrt_mass``
-    method, and a parameter that states ``mass_basis`` the record's ``mass_basis``. A name that
-    is not a pour time method record is reported by the reference check.
+    method with its ``mass_basis``. Any other parameter (mu, or one with ``mass_basis`` for a
+    mass range) keeps its own basis. A name that is not a pour time method record is reported
+    by the reference check.
     """
     record_id = parameter.pour_time_definition
     record = context.records().get(record_id) if record_id is not None else None
     if not isinstance(record, PourTimeMethodRecord):
         return
-    if parameter.unit == SQRT_MASS_COEFFICIENT_UNIT and record.method != "sqrt_mass":
+    if parameter.unit != SQRT_MASS_COEFFICIENT_UNIT:
+        return
+    if record.method != "sqrt_mass":
         context.report.errors.append(
             f"{where}: pour_time_definition {record_id!r} has method {record.method!r}; a "
             f"parameter in {SQRT_MASS_COEFFICIENT_UNIT!r} needs a 'sqrt_mass' method"
         )
-    if parameter.mass_basis is not None and parameter.mass_basis != record.mass_basis:
+    if parameter.mass_basis != record.mass_basis:
         stated = (
             "states no mass_basis"
             if record.mass_basis is None
@@ -742,6 +784,12 @@ def _check_references(context: _Context) -> None:
         for table in parsed.tables
         if table.x_quantity != "mass_kg" or table.y_unit != POUR_TIME_UNIT
     }
+    table_bases = [
+        (table.id, table.entry_key, table.mass_basis)
+        for _, parsed in context.files
+        for table in parsed.tables
+        if table.mass_basis is not None
+    ]
     chart_methods: dict[str, PourTimeMethodRecord] = {}
     for path, parsed in context.files:
         for entry in parsed.entries:
@@ -779,6 +827,15 @@ def _check_references(context: _Context) -> None:
                         f"with mass_basis {first.mass_basis!r}, but this method has mass_basis "
                         f"{entry.mass_basis!r}; the methods of one chart need one mass_basis"
                     )
+                context.report.errors.extend(
+                    f"{where}: chart table {entry.table!r} ({key}) states mass_basis {basis!r}, "
+                    f"but this method has mass_basis {entry.mass_basis!r}; a chart table states "
+                    "the mass_basis of its methods"
+                    for table_id, key, basis in table_bases
+                    if table_id == entry.table
+                    and entry.mass_basis is not None
+                    and basis != entry.mass_basis
+                )
             elif isinstance(entry, PourRecord):
                 _check_material(context, where, entry.alloy_id, _ALLOY)
                 refs = (
@@ -970,6 +1027,8 @@ def release_profile(
 
 
 def _print_report(report: CheckReport, out: TextIO, *, released: bool) -> None:
+    for note in report.notes:
+        print(f"note: {note}", file=out)
     for warning in report.warnings:
         print(f"warning: {warning}", file=out)
     for error in report.errors:
@@ -985,7 +1044,8 @@ def _print_report(report: CheckReport, out: TextIO, *, released: bool) -> None:
     print(
         f"check_profile: {status}: {profile}{action}, {report.entry_count} "
         f"entr{'y' if report.entry_count == 1 else 'ies'} in {report.file_count} file(s), "
-        f"{len(report.errors)} error(s), {len(report.warnings)} warning(s)",
+        f"{len(report.errors)} error(s), {len(report.warnings)} warning(s), "
+        f"{len(report.notes)} note(s)",
         file=out,
     )
 

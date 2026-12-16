@@ -220,11 +220,13 @@ class FeedingZoneAnalysis:
         necks: Necks between touching zones, sorted by their zone labels.
         timings_s: Wall-clock time of each stage in seconds (:data:`STAGE_HOT_SPOTS`,
             :data:`STAGE_ZONE_MODULI`).
-        warnings: All warnings of the hot spots, of the zone moduli and of the voxel
-            volume of the casting (module docstring), each once, in the form a project
-            stores them (rule 11). The warnings of the grid and of the distance field stay
-            with the :class:`~mrfoundry.workflow.CastingModelAnalysis`; its warning on the
-            voxel volume comes again here, as the zone moduli carry the same error.
+        warnings: All warnings of the hot spot analysis, of the zone moduli and of the
+            voxel volume of the casting (module docstring), each once, in the form a
+            project stores them (rule 11). The warnings of the grid and of the distance
+            field stay with the :class:`~mrfoundry.workflow.CastingModelAnalysis`; its
+            warning on the voxel volume comes again here, as the zone moduli carry the same
+            error, and so can its warning on too few voxels across the thinnest wall, which
+            the hot spot analysis checks on the field itself (issue #983).
         voxel_volume_m3: Voxel volume of all zones together.
         reference_volume_m3: Volume enclosed by the surface mesh, or ``None`` when it is
             not positive (a warning says so).
