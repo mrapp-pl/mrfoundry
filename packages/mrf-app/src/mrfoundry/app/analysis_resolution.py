@@ -12,7 +12,7 @@ with the same options as ``mrf analyze``:
   same meaning as ``--spacing-mm`` with ``--thinnest-wall-mm``).
 
 The dialog proposes no value and sets no limit beyond the CLI's: a length must be a
-positive, finite number (:func:`mrfoundry.app.cli.positive_length`). It converts the
+positive, finite number (:func:`mrfoundry.app.cli_args.positive_length`). It converts the
 millimeters to meters for the workflow call; it computes no spacing itself.
 
 The dialog starts with the last choice of the project, read from the provenance step that
@@ -40,7 +40,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mrfoundry.app.cli import positive_length
+from mrfoundry.app.cli_args import positive_length
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.numeric_input import parse_decimal
 from mrfoundry.app.shortcuts import without_mnemonic
