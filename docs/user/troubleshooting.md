@@ -61,8 +61,8 @@ prints the traceback on the terminal ([cli.md](../cli.md#exit-codes-and-errors))
 ### Help > About says that no log file is written
 
 - **You see:** in **Help > About**, instead of "Log file: <path>", the line
-  `No log file is written: cannot write to <folder>: <error>` (in Polish: `Plik dziennika nie
-  jest zapisywany: nie można zapisać w <folder>: <error>`). `<folder>` is the log folder above and
+  "No log file is written: cannot write to <folder>: <error>" (in Polish: "Plik dziennika nie
+  jest zapisywany: nie można zapisać w <folder>: <error>"). `<folder>` is the log folder above and
   `<error>` is the reason the system gave. The installed Windows app has no console, so About is
   the only place this shows. Run from a terminal outside the installed build (for example from a
   source install), the app also prints
