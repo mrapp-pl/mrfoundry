@@ -24,7 +24,7 @@ runs:
     # The apt download is bounded: a mirror that hangs or crawls once used up a whole job
     # timeout (the PoCL step in ci.yml, issue #1290). A composite action step cannot set
     # timeout-minutes, so each attempt runs under `timeout` instead, with `-k 10` so apt-get is
-    # killed with SIGKILL if it ignores SIGTERM (for example while it holds the dpkg lock).
+    # killed with SIGKILL if it or one of its download children does not exit after SIGTERM.
     # Exit status 124 (stopped by SIGTERM) and 137 (killed by SIGKILL) both count as a mirror
     # timeout. apt's own timeout only catches a stalled connection, not a slow one, and a second
     # attempt opens new connections.

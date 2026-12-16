@@ -104,7 +104,7 @@ jobs:
       # The download (about 70 MB with LLVM) is bounded: a mirror that hangs or crawls once
       # used up the whole job timeout. apt's own timeout only catches a stalled connection,
       # not a slow one, so each attempt also runs under `timeout`, with `-k 10` so apt-get is
-      # killed with SIGKILL if it ignores SIGTERM (for example while it holds the dpkg lock).
+      # killed with SIGKILL if it or one of its download children does not exit after SIGTERM.
       # Exit status 124 (stopped by SIGTERM) and 137 (killed by SIGKILL) both count as a
       # mirror timeout. A second attempt opens new connections. Only the download is retried;
       # the install then runs from the local cache, so a killed attempt never leaves dpkg half
