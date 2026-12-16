@@ -34,9 +34,13 @@ def _strict_points(values: object) -> object:
     A bool is an int, so it is excluded by name; a string such as ``"2"`` is not coerced.
     Any other iterable pydantic would accept as a tuple (a list, a generator) is turned into
     a tuple first, so pydantic validates the very items checked here and a generator is read
-    only once. A str, bytes or a mapping is not split into items; pydantic rejects it.
+    only once. A str or a mapping is not split into items; pydantic rejects it. A byte
+    buffer (bytes, bytearray, memoryview) is rejected here: its items are its bytes, and
+    pydantic would turn a memoryview into a tuple of them.
     """
-    if isinstance(values, str | bytes | bytearray | Mapping) or not isinstance(values, Iterable):
+    if isinstance(values, bytes | bytearray | memoryview):
+        raise ValueError(f"points must be a sequence of numbers, not a {type(values).__name__}")
+    if isinstance(values, str | Mapping) or not isinstance(values, Iterable):
         return values
     try:
         points = tuple(values)
