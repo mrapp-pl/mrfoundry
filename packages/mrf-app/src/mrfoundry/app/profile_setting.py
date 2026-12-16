@@ -143,8 +143,9 @@ def check_profile_setting(
         )
     try:
         profile = load_profile(directory, public_materials_dir=public_materials_dir)
-    except (ProfileLoadError, OSError, ValueError) as error:
-        # ValueError covers a file that is not UTF-8 (UnicodeDecodeError), as in ``cli_profile``
+    except (ProfileLoadError, OSError, ValueError, RecursionError) as error:
+        # ValueError covers a file that is not UTF-8 (UnicodeDecodeError), as in ``cli_profile``;
+        # RecursionError covers a TOML file nested too deeply for the parser
         return ProfileSettingCheck(directory, problem=ProfileProblem.LOAD_ERROR, message=str(error))
     return ProfileSettingCheck(directory, profile=profile)
 
@@ -157,7 +158,12 @@ def _exists(path: Path) -> bool:
 
 
 def _resolved(path: Path) -> Path:
+    """Return ``path`` resolved, or only made absolute when it cannot be resolved.
+
+    Resolving fails, for example, on a symlink loop (``OSError`` or ``RuntimeError``) and on
+    a path with a NUL character (``ValueError`` on POSIX).
+    """
     try:
         return path.resolve()
-    except (OSError, RuntimeError):  # for example a symlink loop
+    except (OSError, RuntimeError, ValueError):
         return path.absolute()

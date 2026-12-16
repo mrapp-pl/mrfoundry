@@ -83,7 +83,8 @@ the zone, whose distance is within ``min_prominence_m`` of the peak: the voxels 
 be told from the peak on this grid. When the zone holds an unresolved maximum (see
 "Warnings") whose saddle lies in that range, the core keeps only the voxels above the
 saddle, so it does not reach across the neck to that maximum. Its voxel count and centroid
-are reported.
+are reported, and so is the highest saddle of an unresolved maximum of the zone
+(:attr:`HotSpot.unresolved_saddle_m`), so that other analyses can stop at it as well.
 
 The core is not a good place to look for the position. Next to a junction of plates the
 true distance over the mid-planes of the plates is lower than at the junction by much less
@@ -180,6 +181,34 @@ the plateau, where the field falls as fast along the plate as across it. Since t
 changes by at most one voxel edge between face neighbors, the estimate lies between
 ``2 d_peak - h`` and ``2 d_peak``.
 
+That check covers the walls that hold a hot spot only. A wall that holds none, such as a fin
+or a plate whose mid-plane drains into a thicker section, is not resolved by the grid either
+when it is thinner than :data:`~mrfoundry.mesh.resolution.MIN_VOXELS_ACROSS_WALL` voxels:
+the field in it, and so the zones, the necks and any hot spot that a finer grid would show
+there, depend on the grid (issue #983). The analysis therefore also carries the warning
+:data:`~mrfoundry.mesh.resolution.VOXELS_ACROSS_WALL_QUANTITY` (the number of voxels across
+the thinnest wall) when the thinnest wall of the casting is below that count. The wall is
+the thinnest-wall estimate of :func:`mrfoundry.mesh.resolution.estimate_thinnest_wall`,
+taken on this field: the same ``d + d_1`` as above, but its smallest value over the ridge
+points of the whole field instead of over the tops of the hot spots; the count and its
+rounding tolerance are those of :func:`mrfoundry.mesh.resolution.wall_resolution_check`.
+So this warning agrees with the thinnest-wall warning of the grid generator when the
+generator estimates the wall (it computes the same field). A section that the estimate
+leaves out gives no warning here, and neither does it in the generator: the estimate takes
+ridges only, so a thin rib that is short and ends in a thicker section is not counted as a
+wall (:mod:`mrfoundry.mesh.resolution`, "Hidden ridges" and "Limitations"). Measured on a
+cube of 40 voxels with a rib of 3 voxels across on one face, at voxels of 1 to 5 mm: a rib
+up to 5 or 6 voxels long gives no warning (the estimate is either the cube, with a hidden
+ridge of 4 voxels, or 4 voxels), a longer one gives one of 3 voxels. A strict xfail test
+records this gap (follow-up of issue #983). On walls oblique to the grid axes and on curved
+walls the estimate can be more than a voxel too small (:mod:`mrfoundry.mesh.resolution`,
+"Measured accuracy"), so a wall slightly thicker than the required count can warn as well:
+of the 120 random solids of the threshold measurement (see "Threshold"), two tilted
+cylinders of 5.0 and 4.6 voxels diameter do, with estimates of 3.97 and 3.65 voxels. A wall
+that holds a hot spot and is also the thinnest gives both warnings, one about the hot spot
+and one about the wall. The warning belongs to the analysis, not to a hot spot, because the
+estimate gives no place.
+
 A maximum whose prominence is larger than :data:`UNRESOLVED_PROMINENCE_FRACTION` (one half)
 of ``min_prominence_m`` but not larger than ``min_prominence_m`` is not a hot spot. With the
 default threshold it is above the largest spurious prominence measured (0.45 of the
@@ -196,7 +225,12 @@ The two loops over all neighbor pairs (steepest ascent, passes between basins) r
 blocks of the grid; the rest works on the inside voxels with int32 indices. Peak memory is
 about 30 bytes per inside voxel plus 8 bytes per grid cell on top of the field, more when
 the field has many spurious maxima (about 70 bytes per inside voxel on a tilted plate with
-one maximum per thousand voxels).
+one maximum per thousand voxels). The thinnest-wall estimate of the warning above (see
+"Warnings") runs before the loops; it needs about 9 bytes per grid cell (measured on a
+sphere and a plate of 80^3 cells) plus 16 bytes per local maximum of the field, and 8 bytes
+per grid cell more for a field that is not 0 outside the solid, less than the loops. It
+adds about 10 to 20 % to the time of :func:`find_hot_spots` (0.08 to 0.15 s of 0.66 to
+0.75 s, measured on a block, a plate and a block with a fin of 160^3 cells).
 
 Feeding-zone moduli
 -------------------
@@ -221,6 +255,7 @@ from typing import Any, Final
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.edt_field import DistanceField
 from mrfoundry.analysis.modulus import (
     RegionModulus,
@@ -229,7 +264,13 @@ from mrfoundry.analysis.modulus import (
     volume_deviation_warning,
 )
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
-from mrfoundry.mesh.resolution import MIN_VOXELS_ACROSS_WALL, voxels_across_wall_range
+from mrfoundry.mesh.resolution import (
+    MIN_VOXELS_ACROSS_WALL,
+    VOXELS_ACROSS_WALL_QUANTITY,
+    estimate_thinnest_wall,
+    voxels_across_wall_range,
+    wall_resolution_check,
+)
 
 __all__ = [
     "DEFAULT_MIN_PROMINENCE_DIAGONALS",
@@ -315,6 +356,11 @@ class HotSpot:
             follows the mid-planes of plates that meet at a junction).
         zone_voxel_count: Number of voxels in the feeding zone.
         zone_volume_m3: Voxel volume of the feeding zone.
+        unresolved_saddle_m: Highest saddle of an unresolved maximum of the zone (module
+            docstring, "Warnings"): the core keeps only the voxels above it (module
+            docstring, "Core and position"), which changes the core only when it lies
+            within ``min_prominence_m`` of the peak. ``None`` when the zone holds no
+            unresolved maximum.
         warnings: Warnings (rule 11).
     """
 
@@ -328,6 +374,7 @@ class HotSpot:
     core_centroid_m: tuple[float, float, float]
     zone_voxel_count: int
     zone_volume_m3: float
+    unresolved_saddle_m: float | None = None
     warnings: tuple[RuleWarning, ...] = ()
 
     def to_provenance(self) -> dict[str, Any]:
@@ -343,7 +390,8 @@ class HotSpot:
             "core_centroid_m": list(self.core_centroid_m),
             "zone_voxel_count": self.zone_voxel_count,
             "zone_volume_m3": self.zone_volume_m3,
-            "warnings": [_warning_to_dict(w) for w in self.warnings],
+            "unresolved_saddle_m": self.unresolved_saddle_m,
+            "warnings": [warning_provenance(w) for w in self.warnings],
         }
 
 
@@ -382,7 +430,9 @@ class HotSpotAnalysis:
         connections: Necks between touching zones, sorted by ``(zone_a, zone_b)``.
         min_prominence_m: Prominence threshold the hot spots were selected with.
         regional_maxima: Number of regional maxima of the field before the selection.
-        warnings: All warnings of the hot spots (rule 11).
+        warnings: All warnings of the hot spots, then the warning that the thinnest wall
+            of the casting has too few voxels across, if it does (rule 11; module
+            docstring, "Warnings").
     """
 
     field: DistanceField
@@ -407,17 +457,8 @@ class HotSpotAnalysis:
             "regional_maxima": self.regional_maxima,
             "hot_spots": [spot.to_provenance() for spot in self.hot_spots],
             "connections": [connection.to_provenance() for connection in self.connections],
-            "warnings": [_warning_to_dict(w) for w in self.warnings],
+            "warnings": [warning_provenance(w) for w in self.warnings],
         }
-
-
-def _warning_to_dict(warning: RuleWarning) -> dict[str, Any]:
-    return {
-        "code": warning.code.value,
-        "quantity": warning.quantity,
-        "value": warning.value,
-        "message": warning.message,
-    }
 
 
 class _UnionFind:
@@ -632,6 +673,52 @@ def _diameters_across_ridge_m(
     return result
 
 
+def _thin_wall_warnings(
+    field: DistanceField, inside_values_m: NDArray[np.float64]
+) -> list[RuleWarning]:
+    """Warning that the thinnest wall of the casting has too few voxels across (module
+    docstring, "Warnings"), or none.
+
+    The wall is the thinnest-wall estimate of :mod:`mrfoundry.mesh.resolution` taken on
+    this field, and the count and its tolerance are those of
+    :func:`~mrfoundry.mesh.resolution.wall_resolution_check`, so the grid generator and this
+    analysis warn for the same walls.
+
+    Args:
+        field: The distance field.
+        inside_values_m: The values of ``field`` inside the solid (already checked to be
+            finite and non-negative).
+    """
+    grid = field.grid
+    distance_m = field.values_m
+    # The field is 0 outside the solid, but find_hot_spots reads no value outside it: a field
+    # with other values there (more non-zero values than inside) is masked first.
+    if np.count_nonzero(distance_m) != np.count_nonzero(inside_values_m):
+        distance_m = np.where(grid.mask, distance_m, 0.0)
+    estimate = estimate_thinnest_wall(grid, distance_m=distance_m)
+    if estimate is None:
+        return []
+    check = wall_resolution_check(estimate.thickness_m, grid.spacing_m, "estimated")
+    if not check.warnings:
+        return []
+    count = check.value
+    return [
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=VOXELS_ACROSS_WALL_QUANTITY,
+            value=count,
+            valid_range=voxels_across_wall_range(MIN_VOXELS_ACROSS_WALL),
+            message=(
+                f"only about {count:.2f} voxels across the thinnest wall of the casting "
+                f"(estimated {estimate.thickness_m:.6g} m, voxel {grid.max_spacing_m:.6g} m; "
+                f"at least {MIN_VOXELS_ACROSS_WALL:g} are needed): the distance field in "
+                "that wall is unreliable, so the hot spots, feeding zones and necks in it "
+                "and next to it depend on the grid; give a finer voxel spacing"
+            ),
+        )
+    ]
+
+
 def find_hot_spots(
     field: DistanceField, *, min_prominence_m: float | None = None
 ) -> HotSpotAnalysis:
@@ -648,8 +735,8 @@ def find_hot_spots(
     Raises:
         TypeError: If ``field`` is not a :class:`~.edt_field.DistanceField`.
         ValueError: If ``min_prominence_m`` is negative or not finite, the grid has no
-            voxel inside the solid, or a field value inside the solid is negative or not
-            finite.
+            voxel inside the solid, or a field value inside the solid is negative, not
+            finite or larger than the diagonal of the grid.
     """
     if not isinstance(field, DistanceField):
         raise TypeError(f"find_hot_spots takes a DistanceField, got {type(field).__name__}")
@@ -678,7 +765,20 @@ def find_hot_spots(
     values = np.asarray(field.values_m[grid.mask], dtype=np.float64)
     if not (np.all(np.isfinite(values)) and np.all(values >= 0.0)):
         raise ValueError("the distance field must be finite and >= 0 inside the solid")
+    # No inside voxel center is farther than the grid diagonal from an outside voxel center
+    # (the grid is padded with outside voxels), so a larger value is not a distance field of
+    # this grid; the thinnest-wall estimate would size its windows from it.
+    grid_diagonal_m = math.sqrt(
+        sum((size * step) ** 2 for size, step in zip(grid.shape, grid.spacing_m, strict=True))
+    )
+    if float(values.max()) > grid_diagonal_m:
+        raise ValueError(
+            f"the distance field exceeds the grid diagonal ({float(values.max()):.6g} m > "
+            f"{grid_diagonal_m:.6g} m), so it is not a distance field of this grid"
+        )
     spacing = np.asarray(grid.spacing_m, dtype=np.float64)
+    # Before the steps below, so its working memory does not add to theirs.
+    wall_warnings = _thin_wall_warnings(field, values)
 
     def neighbors(
         ids: NDArray[np.integer[Any]] | None, offset: tuple[int, int, int]
@@ -957,6 +1057,7 @@ def find_hot_spots(
                 ),
                 zone_voxel_count=int(zone_count_voxels[z]),
                 zone_volume_m3=float(zone_count_voxels[z]) * voxel_volume,
+                unresolved_saddle_m=float(cut[z]) if math.isfinite(cut[z]) else None,
                 warnings=tuple(warnings),
             )
         )
@@ -976,7 +1077,7 @@ def find_hot_spots(
         connections=connections,
         min_prominence_m=float(min_prominence_m),
         regional_maxima=basin_count,
-        warnings=tuple(all_warnings),
+        warnings=(*all_warnings, *wall_warnings),
     )
 
 

@@ -15,7 +15,7 @@ The output below was produced by the commands shown, on a 120 x 80 x 40 mm block
 
 ```text
 $ mrf --help
-usage: mrf [-h] [--verbose] COMMAND ...
+usage: mrf [-h] [--verbose] [--version] COMMAND ...
 
 mrFOUNDRY Cast Design
 
@@ -36,11 +36,22 @@ positional arguments:
     report       write a report of a .mrcast project (HTML; PDF is a draft)
     export-step  write a solid stored in a .mrcast project to a STEP file
     profile      show or check a foundry profile directory
+    hardware     show the processor, memory and OpenCL devices this computer
+                 reports
 
 options:
   -h, --help     show this help message and exit
   --verbose      show the traceback of an unexpected error on stderr (give it
                  before the command)
+  --version      show program's version number and exit
+```
+
+`mrf --version` prints `mrf` and the version of the installed `mrf-app` (the version the About
+box of the desktop app shows) and exits with code 0; it needs no command:
+
+```text
+$ mrf --version
+mrf 0.0.0
 ```
 
 ### `mrf import`
@@ -63,13 +74,20 @@ options:
   -h, --help           show this help message and exit
   --unit {mm,cm,m,in}  length unit of an STL file, or of a STEP file that
                        declares none (default: mm)
-  -o, --output OUTPUT  the .mrcast project file to create
+  -o, --output OUTPUT  the .mrcast project file to create (.mrcast is added
+                       when missing)
   --name NAME          project name (default: the model file name)
   --force              overwrite the project file if it exists
 ```
 
 `--name` must be a non-blank, single-line text (a usage error otherwise). The `-o` file must differ
 from the model file; `mrf import` stops with `error:` and leaves the model untouched otherwise.
+
+The `-o` file name gets the suffix `.mrcast` when it does not end in it, as the desktop app's
+Save as does: `-o project` writes `project.mrcast`, and `-o project.zip` writes
+`project.zip.mrcast` (another suffix is kept, and `.mrcast` is added after it). A name that already
+ends in `.mrcast`, in any letter case, is used as given. The `created` line prints the name of the
+file actually written, and `--force` and the check for an existing file apply to that name.
 
 The units are `mm`, `cm`, `m` and `in`. An STL file without `--unit` is read as millimeters,
 and a `note:` on stderr says so. A STEP file declares its own unit, and `--unit` is then ignored
@@ -293,8 +311,9 @@ model, the command stops with `error:` (exit 1) and leaves the file as it is.
   stored or given with `--top`.
 - `--no-parting-plane`: removes the plane, keeping the mold top.
 
-At least one option is required. Setting what is stored already changes nothing, and the
-command prints `unchanged`.
+At least one option is required; without one the command is an invalid command line (exit
+code 2), reported before the project file is read. Setting what is stored already changes
+nothing, and the command prints `unchanged`.
 
 ```text
 $ mrf set-mold block.mrcast --top +z --parting-height 20
@@ -469,8 +488,10 @@ glossary), so each `match:` line also gives the offset and its limit, and the la
 largest of each and `result: converged` or `result: not converged: the hot spots depend on the
 grid`. From 625 000 inside voxels at h, where the window asks before the check, a `note:` on
 stderr gives the estimated size at h/2 (eight times as many voxels), the indicative time and
-memory, and says the figures come from one computer only. The
-convergence check rebuilds the grid at h from the casting model, so the zone numbers in its
+memory, and says the figures come from one computer only. The time part has the meaning of the
+window's text: "the whole check took about L to H s on the measurement computer for 1 million
+voxels at h and more; fewer voxels took less". The convergence check rebuilds the grid at h from
+the casting model, so the zone numbers in its
 `match:` lines refer to that grid, not necessarily to the zone table above. Both
 parts print after the zone table, on stdout; their warnings go to stderr. Nothing is stored.
 For the dumbbell above:
@@ -503,7 +524,7 @@ speed; the analysis run before it warned that only about 2 voxels cross the thin
 use a finer `--spacing-mm` for real work.
 
 Exit codes are the ones of the other commands: 0 success (warnings allowed), 1 error, 2 invalid
-command line.
+command line, 130 interrupted with Ctrl-C.
 
 ```text
 $ mrf hot-spots dumbbell.mrcast --analysis 5
@@ -511,7 +532,9 @@ error: the project has 1 analysis, no analysis 5
 (exit 1)
 
 $ mrf hot-spots dumbbell.mrcast --min-prominence-mm -1
-usage: mrf hot-spots [-h] [--analysis N] [--min-prominence-mm X] project
+usage: mrf hot-spots [-h] [--analysis N] [--min-prominence-mm X]
+                     [--convergence] [--riser-zone N]
+                     project
 mrf hot-spots: error: argument --min-prominence-mm: must be 0 or more and finite, got '-1'
 (exit 2)
 ```
@@ -735,6 +758,72 @@ section materials: 2 material(s)
 warning: profile 'fictitious_foundry_b' r1 is a draft; every parameter, preset and table value resolved with it carries a warning
 ```
 
+### `mrf hardware`
+
+Shows what mrFOUNDRY detects on this computer: the logical and physical processor cores (on
+Windows also the processor groups and the cores per efficiency class, that is performance and
+efficiency cores), the total and available physical memory and the commit limit, and every
+OpenCL device with its name, vendor, type, global memory, largest single allocation, compute
+units and double precision (`cl_khr_fp64`) support. Use it to check what the program sees, or
+send its output to support. Nothing is changed.
+
+```text
+$ mrf hardware --help
+usage: mrf hardware [-h] [--json]
+
+Show the processor cores, the physical memory and the OpenCL devices that
+mrFOUNDRY detects on this computer. Sizes are in GiB with the exact byte
+count. Nothing is changed.
+
+options:
+  -h, --help  show this help message and exit
+  --json      print the result as JSON (sizes in bytes) instead of text
+```
+
+Sizes are printed in GiB, followed by the exact number of bytes. A value the operating system
+does not report is `not reported`. Without an OpenCL library, or when it reports no device, the
+output says `no OpenCL devices`; this is not an error. On Linux the commit limit is
+`CommitLimit` of `/proc/meminfo` (swap plus part of the memory, enforced only in strict
+overcommit mode), so it can be lower than the total memory; on Windows it is the physical
+memory plus the page files. Inside a container the total memory is the host's. A call that
+failed adds a `note:` line at the end; the command still exits with code 0.
+
+```text
+$ mrf hardware
+logical cores: 4
+physical cores: 4
+memory total: 15.7 GiB (16868507648 bytes)
+memory available: 15.2 GiB (16275890176 bytes)
+commit limit: 7.9 GiB (8434253824 bytes)
+no OpenCL devices
+```
+
+`--json` prints the same result as one JSON object and nothing else on stdout: the field names
+of `mrfoundry.app.hardware` (`cpu`, `memory`, `opencl_devices`, `notes`), sizes in bytes,
+`null` for a value that is not reported and an empty `opencl_devices` list without devices.
+
+```text
+$ mrf hardware --json
+{
+  "cpu": {
+    "logical_cores": 4,
+    "physical_cores": 4,
+    "processor_groups": null,
+    "efficiency_classes": null
+  },
+  "memory": {
+    "total_bytes": 16868507648,
+    "available_bytes": 16257216512,
+    "commit_limit_bytes": 8434253824
+  },
+  "opencl_devices": [],
+  "notes": []
+}
+```
+
+The examples ran in a Linux container without OpenCL, as separate runs, so the available
+memory differs between them.
+
 ## Output encoding
 
 When stdout or stderr is redirected to a file or a pipe (not a console), `mrf` writes UTF-8,
@@ -748,6 +837,28 @@ console keeps its own encoding.
 | 0 | Success (warnings allowed) |
 | 1 | Error |
 | 2 | Invalid command line (printed by the argument parser) |
+| 130 | Interrupted with Ctrl-C (prints `error: interrupted`) |
+
+When the reader of stdout goes away before `mrf` has written everything (for example
+`mrf info block.mrcast | head -1`, or a pipe whose reading end is closed early), `mrf` stops
+writing and exits quietly: no `error:` line and no message from Python on stderr, and exit
+code 0. When only the last write of a finished command fails, the command's own exit code is
+kept. The output that had no reader is lost. `mrf` normally keeps its short output in a buffer
+until the command has finished; with unbuffered output (`PYTHONUNBUFFERED`) the command stops at
+the write that failed, so what it would have done after that write (for example storing the
+solid of a STEP import, or printing the warnings of an analysis) is not done. A closed stderr is
+not treated this way: the command stops with exit code 1. This includes a stderr that is closed
+when `mrf` starts (`2>&-`): the command stops at its first `warning:`, `hint:` or `note:` line,
+so what it would have done after that line is not done (for example, `mrf import` of an STL file
+without `--unit` stops at its `note:` and creates no project). No line meant for stderr, the
+`error:` line included, goes to stdout. A command that has nothing to write on stderr runs as
+usual.
+
+When a command is interrupted with Ctrl-C, `mrf` prints the one line `error: interrupted` on
+stderr, without a Python traceback, and exits with code 130 (128 plus the number of SIGINT, the
+convention of POSIX shells). On Linux and macOS `mrf` ends itself by SIGINT after that line, as
+an interrupted program does, so a shell loop or script that runs `mrf` stops at the same Ctrl-C
+instead of going on with the next command; the shell reports the exit status as 130.
 
 An error is one line on stderr, starting with `error:`. Examples with their exit codes:
 

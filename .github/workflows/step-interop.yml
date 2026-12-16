@@ -15,19 +15,28 @@ on:
       - "packages/mrf-cad/**"
       - "packages/mrf-core/**"
       - "packages/mrf-mesh/**"
-      - "packages/mrf-app/src/mrfoundry/app/cli.py"
-      - "packages/mrf-app/src/mrfoundry/app/step_export.py"
-      - "packages/mrf-app/src/mrfoundry/app/model_readers.py"
+      # `mrf` (import, export-step, analyze, report) is mrfoundry.app.cli, which imports
+      # modules from all over the app package, and `uv sync` runs the package's build hook
+      # (hatch_build.py), so the whole package is listed.
+      - "packages/mrf-app/**"
       - "packages/mrf-workflow/**"
+      - "packages/mrf-analysis/**"
       - "packages/mrf-project/**"
       - "packages/mrf-geometry/**"
       - "uv.lock"
+      - "pyproject.toml"
+      - ".python-version"
       - "tools/step_interop_freecad*.py"
       - "packages/mrf-report/**"
       - "tools/m1_acceptance_report.py"
       - "tools/report_number_audit.py"
+      # Read by tools/m1_acceptance_report.py (the Onshape table) and
+      # tools/report_number_audit.py (the bibliography).
+      - "docs/measurements/step-interop.md"
+      - "docs/theory/refs.bib"
       - "tools/make_t0_models.py"
       - ".github/workflows/step-interop.yml"
+      - ".github/actions/setup-uv-qt/**"
   schedule:
     - cron: "47 3 * * 1"  # weekly, Monday 03:47 UTC, an off-peak minute
   workflow_dispatch:
@@ -78,11 +87,7 @@ jobs:
         run: freecadcmd --version
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.13.13"
-          enable-cache: true
-          cache-dependency-glob: uv.lock
+        uses: ./.github/actions/setup-uv-qt
 
       - name: Install the workspace
         id: workspace

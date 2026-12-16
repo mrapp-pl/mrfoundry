@@ -1,0 +1,7 @@
+# Configuration for zizmor, the workflow security linter run by the zizmor job in
+# .github/workflows/workflow-lint.yml. Every rule turned off or ignored here gives its reason.
+rules:
+  self-repository:
+    # Style-only "help" finding; its suggested `uses: $/...` form is rejected by actionlint 1.7.12
+    # ("ref is missing"), so following it would break the actionlint job.
+    disable: true

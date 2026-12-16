@@ -94,11 +94,12 @@ _STEP_VOLUME_REL_TOL = 1e-6
 _STEP_READER_NAME = "step"
 """Name of the STEP reader in ``ImportResult.reader``."""
 
-_STEP_ONLY_DISTRIBUTIONS: tuple[str, ...] = ()
-"""Distributions recorded only when the model was imported from a STEP file (none yet).
+_STEP_ONLY_DISTRIBUTIONS: tuple[str, ...] = ("mrf-cad", "cadquery-ocp-novtk")
+"""Distributions recorded only when the model was imported from a STEP file.
 
-:func:`_expected_distributions` adds them when the reader was :data:`_STEP_READER_NAME`; the
-STEP reader change (PR #365) extends this tuple (``mrf-cad``, ``cadquery-ocp-novtk``).
+:func:`_expected_distributions` adds them when the reader was :data:`_STEP_READER_NAME`. They
+are ``_STEP_DISTRIBUTIONS`` of :mod:`mrfoundry.workflow.model_import`, which records them in
+``tool_versions`` for a STEP import (a test checks the two tuples are equal).
 """
 
 

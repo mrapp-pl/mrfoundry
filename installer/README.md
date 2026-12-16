@@ -32,7 +32,9 @@ Inno Setup 6 comes from <https://jrsoftware.org/isinfo.php> or `choco install in
 
 The same PyInstaller command works on Linux (bundle `dist/mrfoundry/mrfoundry`), which is a
 quick way to check the spec without Windows; run the bundle's smoke test there under
-`xvfb-run -a`.
+`xvfb-run -a`. `uv run --no-sync python tools/check_qt_gpl_only.py dist/mrfoundry` checks that
+bundle too: it knows the Linux file names (`libQt6Charts.so.6`, `QtCharts.abi3.so`) and the
+`PySide6/Qt/` layout of the Linux wheel.
 
 ## Bumping the build interpreter
 
@@ -75,8 +77,10 @@ To bump it (for example when the runner image moves to a newer 3.13.x and the bu
 - The `mrf-app` package metadata (the About dialog shows its version).
 - OCP (`cadquery-ocp-novtk`, OpenCASCADE) and `mrfoundry.cad`, for reading and writing STEP.
   The app opens STEP files with the reader of `mrfoundry.cad` (ADR 0008);
-  `mrfoundry.app.model_readers` loads that package by name, so the spec lists it in
-  `hiddenimports`, and the smoke test fails when the STEP reader is missing from the bundle.
+  `mrfoundry.app.model_readers` imports that package statically, inside
+  `build_reader_registry`. The spec lists it in `hiddenimports` anyway, as a guard, so the
+  bundle keeps the STEP reader even if that import moves; the smoke test fails when the STEP
+  reader is missing from the bundle.
   The OCP wheel has one extension module and the OpenCASCADE libraries in
   `cadquery_ocp_novtk.libs/`; PyInstaller finds both without a hook and keeps that directory
   name, which the wheel's own loader code expects. No OpenCASCADE data files are needed.
@@ -166,8 +170,8 @@ The app (and Qt) write three per-user things at run time (code references are in
 
 | What | Path (Windows, per-user) | Where it comes from |
 | --- | --- | --- |
-| Log file `mrfoundry.log` plus rotated copies `mrfoundry.log.1` to `.3` | `%LOCALAPPDATA%\mrapp\mrFOUNDRY Cast Design\` (`C:\Users\<USER>\AppData\Local\mrapp\mrFOUNDRY Cast Design`) | Folder: `QStandardPaths.AppLocalDataLocation` (`main.py:40-43`, used at `main.py:127`), with organization `mrapp` (`main.py:27`, `main.py:35`) and application name `mrFOUNDRY Cast Design` (`main_window.py:119`, `main.py:36`). File name: `logging_setup.py:40`; rotation: `logging_setup.py:45,48,74-76` |
-| Settings (UI language, key `ui/language`; recent projects, key `files/recent_projects`) | registry key `HKEY_CURRENT_USER\Software\mrapp\mrFOUNDRY Cast Design` (the key `ui/language` is the value `language` under the subkey `ui`; the key `files/recent_projects` is the value `recent_projects` under the subkey `files`) | `QSettings()` with no arguments (`main.py:83`), passed on to the main window: user scope, native format, names as above. Keys: `LANGUAGE_SETTINGS_KEY` in `languages.py` and `RECENT_PROJECTS_SETTINGS_KEY` in `recent_projects.py` |
+| Log file `mrfoundry.log` plus rotated copies `mrfoundry.log.1` to `.3` | `%LOCALAPPDATA%\mrapp\mrFOUNDRY Cast Design\` (`C:\Users\<USER>\AppData\Local\mrapp\mrFOUNDRY Cast Design`) | Folder: `QStandardPaths.AppLocalDataLocation` (`default_log_folder()` in `main.py`, passed to `setup_logging()` by `main()`), with organization `mrapp` (`ORGANIZATION_NAME` in `main.py`) and application name `mrFOUNDRY Cast Design` (`APP_NAME` in `main_window.py`), both set by `configure_application()` in `main.py`. File name: `LOG_FILE_NAME` in `logging_setup.py`; rotation: `_MAX_LOG_BYTES` and `_BACKUP_COUNT`, used by `configure_file_logging()` in `logging_setup.py` |
+| Settings (UI language, key `ui/language`; recent projects, key `files/recent_projects`; foundry profile folder, key `profile/directory`; window size, position and maximized state, key `window/geometry`; dock layout, key `window/state`) | registry key `HKEY_CURRENT_USER\Software\mrapp\mrFOUNDRY Cast Design` (the key `ui/language` is the value `language` under the subkey `ui`; the key `files/recent_projects` is the value `recent_projects` under the subkey `files`; the key `profile/directory` is the value `directory` under the subkey `profile`; the key `window/geometry` is the value `geometry` under the subkey `window`; the key `window/state` is the value `state` under the subkey `window`) | `QSettings()` with no arguments (in `create_main_window()` in `main.py`), passed on to the main window: user scope, native format, names as above. Keys: `LANGUAGE_SETTINGS_KEY` in `languages.py`, `RECENT_PROJECTS_SETTINGS_KEY` in `recent_projects.py`, `PROFILE_DIR_SETTINGS_KEY` in `profile_setting.py`, and `WINDOW_GEOMETRY_SETTINGS_KEY` and `WINDOW_STATE_SETTINGS_KEY` in `window_geometry.py` |
 | Qt shader cache, folder `cache\qtshadercache-*` (seen: `cache\qtshadercache-x86_64-little_endian-llp64`) | inside the same folder: `%LOCALAPPDATA%\mrapp\mrFOUNDRY Cast Design\cache\` | Written by Qt itself (OpenGL program-binary cache), not by our code; it uses the same organization and application name. Seen on a development machine, not derived from Qt documentation |
 
 The folder and key names were also checked by running the code on Windows

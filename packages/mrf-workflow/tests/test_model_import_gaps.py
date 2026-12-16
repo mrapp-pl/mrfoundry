@@ -1,9 +1,13 @@
 """Further tests for model import: units, errors, overwrite semantics and provenance."""
 
+import errno
 import hashlib
+import inspect
 import json
 import shutil
 import subprocess
+import tempfile
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
@@ -13,8 +17,13 @@ import pytest
 import trimesh
 
 from mrfoundry.core.units import length_unit_scale_to_m
-from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry, StlReader
-from mrfoundry.project import Project, build_identity, load_project, save_project
+from mrfoundry.geometry.model_readers import (
+    ModelImportError,
+    ReaderRegistry,
+    StlReader,
+    SurfaceMeshReadResult,
+)
+from mrfoundry.project import CastingModelRef, Project, build_identity, load_project, save_project
 from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY, UNKNOWN
 from mrfoundry.workflow import (
     IMPORT_STEP_NAME,
@@ -22,6 +31,7 @@ from mrfoundry.workflow import (
     create_project_from_import,
     import_casting_model,
     import_casting_model_from_project,
+    model_import,
 )
 from mrfoundry.workflow.model_import import tool_versions
 
@@ -79,7 +89,7 @@ def test_missing_file_is_file_not_found(tmp_path: Path) -> None:
 
 def test_directory_is_not_a_model_file(tmp_path: Path) -> None:
     (tmp_path / "dir.stl").mkdir()
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(IsADirectoryError):
         import_casting_model(tmp_path / "dir.stl", "mm", registry=STL_ONLY)
 
 
@@ -332,3 +342,87 @@ def test_reimport_from_project_with_empty_registry_fails_clearly(tmp_path: Path)
     loaded = load_project(tmp_path / "p.mrcast")
     with pytest.raises(ModelImportError, match="no reader"):
         import_casting_model_from_project(loaded, ReaderRegistry())
+
+
+TEMP_DIR_PREFIX = "mrfoundry-model-"
+
+
+def _project_with_model(tmp_path: Path, member: str, content: bytes) -> Path:
+    """A project whose casting model ``member`` holds ``content`` as given (in mm)."""
+    project = Project(
+        name="damaged",
+        casting_model=CastingModelRef(
+            path=member, original_units="mm", scale_to_m=length_unit_scale_to_m("mm")
+        ),
+        created_at=NOW,
+        modified_at=NOW,
+    )
+    path = tmp_path / "damaged.mrcast"
+    save_project(project, path, {member: content})
+    return path
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"solid x\nfacet normal 0 0 1\n" + b"\x00" * 90,  # ASCII without endsolid
+        b"\x00" * 80 + (5).to_bytes(4, "little") + b"\x00" * 20,  # binary, too short
+    ],
+)
+def test_damaged_stl_in_a_project_names_the_archive_member(tmp_path: Path, content: bytes) -> None:
+    loaded = load_project(_project_with_model(tmp_path, "input/a.stl", content))
+    with pytest.raises(ModelImportError, match="truncated") as raised:
+        import_casting_model_from_project(loaded, STL_ONLY)
+    message = str(raised.value)
+    assert "input/a.stl" in message
+    assert TEMP_DIR_PREFIX not in message
+    assert tempfile.gettempdir() not in message
+
+
+class _BadMeshError(ModelImportError):
+    """A reader's own subclass of ModelImportError."""
+
+
+@dataclass
+class _PathCarryingReader:
+    """A reader that fails with messages naming the path it was given, as OSError does."""
+
+    name: str = "fake"
+    suffixes: frozenset[str] = frozenset({".fake"})
+    declares_units: bool = False
+    seen: list[Path] = field(default_factory=list)
+
+    def read(self, path: Path, source_unit: str | None) -> SurfaceMeshReadResult:
+        self.seen.append(path)
+        error = OSError(errno.EIO, "I/O error", str(path))
+        raise _BadMeshError(f"cannot read {path}: {error}")
+
+
+def test_reader_error_with_a_path_names_the_archive_member(tmp_path: Path) -> None:
+    loaded = load_project(_project_with_model(tmp_path, "input/part.fake", b"anything"))
+    reader = _PathCarryingReader()
+    with pytest.raises(_BadMeshError) as raised:
+        import_casting_model_from_project(loaded, ReaderRegistry([reader]))
+    temp_path = reader.seen[0]
+    assert TEMP_DIR_PREFIX in str(temp_path)
+    assert (
+        str(raised.value) == "cannot read input/part.fake: [Errno 5] I/O error: 'input/part.fake'"
+    )
+    assert str(temp_path.parent) not in str(raised.value)
+    # The original error, with the temporary path, stays available for debugging.
+    assert isinstance(raised.value.__cause__, _BadMeshError)
+    assert str(temp_path) in str(raised.value.__cause__)
+
+
+def test_every_public_function_and_class_of_the_module_is_in_all() -> None:
+    # Other modules (distance_analysis) and tools/check_bundle_tool_versions.py use these
+    # names as API, so a public name defined here must not be left out of __all__.
+    defined = {
+        name
+        for name, obj in vars(model_import).items()
+        if not name.startswith("_")
+        and (inspect.isfunction(obj) or inspect.isclass(obj))
+        and obj.__module__ == model_import.__name__
+    }
+    assert "tool_versions" in defined
+    assert defined <= set(model_import.__all__)

@@ -6,8 +6,9 @@ not literature or foundry values. The source keys are made up and are not real r
 """
 
 import math
+import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
 import pytest
@@ -24,6 +25,7 @@ from mrfoundry.core.units import (
     m2_to_cm2,
 )
 from mrfoundry.core.validity import Result, ValidityRange, WarningCode
+from mrfoundry.rules import gating, sources
 from mrfoundry.rules.gating import (
     CASTING_HEIGHT_ABOVE_GATE_QUANTITY,
     CHOKE_QUANTITY,
@@ -34,6 +36,7 @@ from mrfoundry.rules.gating import (
     GRAVITY_QUANTITY,
     INGATE_VELOCITY_QUANTITY,
     LOSS_COEFFICIENT_QUANTITY,
+    MAX_COUNT,
     MOLD_CLASS_QUANTITY,
     POUR_TIME_CHART_MASS_QUANTITY,
     POUR_TIME_CHART_QUANTITY,
@@ -43,6 +46,7 @@ from mrfoundry.rules.gating import (
     VELOCITY_REDUCER_QUANTITY,
     FilterCriterion,
     FilterPosition,
+    GatingAreas,
     GatingElement,
     GatingRatio,
     GatingType,
@@ -233,11 +237,80 @@ def test_effective_head_clamps_p_with_a_warning(above_m: float, clamped_m: float
     assert warning.valid_range == ValidityRange(min=0.0, max=0.2, unit="m")
 
 
-@pytest.mark.parametrize("head_m", [0.1, 0.05])
-def test_effective_head_not_positive_is_an_error(head_m: float) -> None:
-    # H - C / 2 = 0.1 - 0.1 = 0 and 0.05 - 0.1 < 0.
-    with pytest.raises(ValueError, match="too low"):
-        effective_head_m(head_m, casting_height_above_gate_m=0.2, casting_height_m=0.2)
+@pytest.mark.parametrize(
+    ("head_m", "above_m", "height_m"),
+    [
+        # H - C / 2 = 0.1 - 0.1 = 0 and 0.05 - 0.1 < 0: H_eff <= 0 needs H < P.
+        (0.1, 0.2, 0.2),
+        (0.05, 0.2, 0.2),
+        # H just below P.
+        (math.nextafter(0.2, 0.0), 0.2, 0.2),
+        (math.nextafter(0.1, 0.0), 0.1, 1.0),
+        # P^2 / (2 C) < H < P: H_eff = 0.05 m and 0.055 m would be positive (issue #718).
+        (0.15, 0.2, 0.2),
+        (0.06, 0.1, 1.0),
+        # Near H = P^2 / (2 C), H_eff would be about 1e-17 m by cancellation (issue #718).
+        (math.nextafter(0.1, 1.0), 0.2, 0.2),
+    ],
+)
+def test_a_metal_level_below_the_casting_top_is_an_error(
+    head_m: float, above_m: float, height_m: float
+) -> None:
+    with pytest.raises(ValueError, match="below the top of the casting"):
+        effective_head_m(head_m, casting_height_above_gate_m=above_m, casting_height_m=height_m)
+
+
+def test_a_metal_level_at_the_casting_top_is_allowed() -> None:
+    # H = P = C: H_eff = H - C / 2.
+    result = effective_head_m(0.2, casting_height_above_gate_m=0.2, casting_height_m=0.2)
+    assert result.value == pytest.approx(0.1, rel=1e-15)
+    assert result.warnings == ()
+
+
+def test_the_metal_level_is_checked_against_the_clamped_p() -> None:
+    # P = 0.25 m is clamped to C = 0.2 m; H = 0.21 m is below the given P but not the clamped.
+    result = effective_head_m(0.21, casting_height_above_gate_m=0.25, casting_height_m=0.2)
+    assert result.value == pytest.approx(0.21 - 0.1, rel=1e-15)
+    (warning,) = result.warnings
+    assert warning.quantity == CASTING_HEIGHT_ABOVE_GATE_QUANTITY
+    # The error names the given P next to the clamped one, as the warning is lost with it.
+    with pytest.raises(ValueError, match=re.escape("P = 0.2 m (clamped from 0.25 m)")):
+        effective_head_m(0.15, casting_height_above_gate_m=0.25, casting_height_m=0.2)
+    with pytest.raises(ValueError, match=re.escape("P = 0.2 m (C = 0.2 m)")):
+        effective_head_m(0.15, casting_height_above_gate_m=0.2, casting_height_m=0.2)
+
+
+@pytest.mark.parametrize("riser_top_m", [0.35, 0.3, math.nextafter(0.3, 1.0)])
+def test_a_metal_level_not_above_the_highest_riser_top_is_an_error(riser_top_m: float) -> None:
+    # H = 0.3 m must exceed the riser top; equal is not enough.
+    with pytest.raises(ValueError, match="highest riser top"):
+        effective_head_m(
+            0.3,
+            casting_height_above_gate_m=0.1,
+            casting_height_m=0.2,
+            riser_top_height_above_gate_m=riser_top_m,
+        )
+
+
+@pytest.mark.parametrize("riser_top_m", [0.25, math.nextafter(0.3, 0.0)])
+def test_a_riser_top_below_the_metal_level_leaves_the_head_unchanged(riser_top_m: float) -> None:
+    result = effective_head_m(
+        0.3,
+        casting_height_above_gate_m=0.1,
+        casting_height_m=0.2,
+        riser_top_height_above_gate_m=riser_top_m,
+    )
+    assert result == effective_head_m(0.3, casting_height_above_gate_m=0.1, casting_height_m=0.2)
+
+
+def test_a_riser_top_that_is_not_a_number_is_a_type_error() -> None:
+    with pytest.raises(TypeError, match="must be a number"):
+        effective_head_m(
+            0.3,
+            casting_height_above_gate_m=0.1,
+            casting_height_m=0.2,
+            riser_top_height_above_gate_m="0.25",  # type: ignore[arg-type]
+        )
 
 
 @given(head=positive, fraction=st.floats(min_value=0.0, max_value=1.0), height=positive)
@@ -245,12 +318,17 @@ def test_effective_head_lies_between_h_minus_c_over_2_and_h(
     head: float, fraction: float, height: float
 ) -> None:
     above = fraction * height
-    if head - above * above / (2.0 * height) <= 0.0:
-        return
     if 0.0 < above < sys.float_info.min:
         return  # a subnormal P is rejected (issue #504)
+    if head < above:
+        # The metal level is below the top of the casting (issue #718).
+        with pytest.raises(ValueError, match="below the top of the casting"):
+            effective_head_m(head, casting_height_above_gate_m=above, casting_height_m=height)
+        return
     value = effective_head_m(head, casting_height_above_gate_m=above, casting_height_m=height).value
     assert head - height / 2.0 - 1e-12 * head <= value <= head
+    # With P <= H and P <= C, H_eff >= H / 2 (up to rounding).
+    assert value >= head / 2.0 * (1.0 - 1e-15)
 
 
 # ---------------------------------------------------------------------------
@@ -350,6 +428,20 @@ def test_chart_rejects_wrong_units_and_times() -> None:
                 chart_mass_basis=MassBasis.CASTING,
                 chart_source_keys=KEY,
             )
+
+
+def test_a_chart_interpolation_that_overflows_is_rejected() -> None:
+    # The exact time at 1e299 kg is about 1e299 s, but the table's partial product
+    # (y1 - y0) (at - x0) overflows to inf; the rule raises instead of returning it.
+    chart = PiecewiseLinearTable.from_points((1.0, 1e300), (1.0, 1e300), x_unit="kg", y_unit="s")
+    with pytest.raises(ValueError, match="pour_time_s = inf is outside the normal"):
+        pour_time_chart_s(
+            1e299,
+            mass_basis=MassBasis.CASTING,
+            chart=chart,
+            chart_mass_basis=MassBasis.CASTING,
+            chart_source_keys=KEY,
+        )
 
 
 def test_chart_rejects_a_mass_on_another_basis() -> None:
@@ -480,7 +572,7 @@ def test_choke_rejects_an_unknown_mold_class() -> None:
         ((1.0, 1.1, 1.2), SystemType.UNPRESSURIZED, GatingElement.SPRUE_BOTTOM),
         ((1.0, 4.0, 4.0), "unpressurized", GatingElement.SPRUE_BOTTOM),
         ((1.0, 1.0, 1.0), SystemType.NATURALLY_PRESSURIZED, GatingElement.SPRUE_BOTTOM),
-        ((1.0, 1.0, 1.0), SystemType.UNPRESSURIZED, GatingElement.SPRUE_BOTTOM),
+        ((1.0, 1.0, 2.0), SystemType.NATURALLY_PRESSURIZED, GatingElement.SPRUE_BOTTOM),
         ((1.6, 1.3, 1.0), SystemType.PRESSURIZED, GatingElement.INGATE),
         # A tie of the runner and the ingates: the ingates, the pressurized choke.
         ((2.0, 1.0, 1.0), SystemType.PRESSURIZED, GatingElement.INGATE),
@@ -507,6 +599,12 @@ def test_choke_location(
         ((2.0, 1.0, 1.5), SystemType.NATURALLY_PRESSURIZED, "chokes at the runner"),
         ((2.0, 1.0, 1.0), SystemType.UNPRESSURIZED, "chokes at the ingate"),
         ((2.0, 1.0, 1.0), SystemType.NATURALLY_PRESSURIZED, "chokes at the ingate"),
+        # An unpressurized system grows downstream of the sprue: the runner and the ingates
+        # are both strictly larger than the sprue bottom (issue #718).
+        ((1.0, 1.0, 1.0), SystemType.UNPRESSURIZED, "does not grow downstream"),
+        ((1.0, 1.0, 2.0), SystemType.UNPRESSURIZED, "does not grow downstream"),
+        ((1.0, 2.0, 1.0), SystemType.UNPRESSURIZED, "does not grow downstream"),
+        ((1.0, 1.0, 1.0), "unpressurized", "an unpressurized system has"),
     ],
 )
 def test_a_ratio_that_disagrees_with_its_system_type_fails(
@@ -526,7 +624,7 @@ def test_a_bad_ratio_is_rejected(ratio: tuple[float, ...]) -> None:
 
 @given(
     sprue=st.floats(min_value=0.1, max_value=1.0),
-    runner_extra=st.floats(min_value=0.0, max_value=5.0),
+    runner_extra=st.floats(min_value=0.01, max_value=5.0),
     ingate_extra=st.floats(min_value=0.01, max_value=5.0),
     choke_area=positive,
     count=st.integers(min_value=1, max_value=8),
@@ -623,6 +721,299 @@ def test_gating_areas_reject_a_bool_count() -> None:
             ratio_source_keys=KEY,
             ingate_count=True,
         )
+
+
+# Every sequence input of the gating rules: the word its messages use for one item, and
+# the rule as a function of that input. A string or a binary sequence (bytes, bytearray,
+# memoryview) iterates as characters or integers, so it would be read as numbers that
+# nobody meant; each one is rejected by its type instead.
+SEQUENCE_INPUTS: dict[str, tuple[str, Callable[[object], object]]] = {
+    "ingate_split": (
+        "fractions",
+        lambda value: gating_areas(
+            1e-4,
+            ratio=(1.0, 2.0, 2.0),
+            system_type=SystemType.UNPRESSURIZED,
+            ratio_source_keys=KEY,
+            ingate_count=2,
+            ingate_split=value,  # type: ignore[arg-type]
+        ),
+    ),
+    "ingate_areas_m2": ("areas", lambda value: velocities(value)),  # type: ignore[arg-type]
+    "flow_split": (
+        "fractions",
+        lambda value: velocities((1e-3, 1e-3), split=value),  # type: ignore[arg-type]
+    ),
+}
+BINARY_TYPES: dict[str, Callable[[bytes], object]] = {
+    "bytes": bytes,
+    "bytearray": bytearray,
+    "memoryview": memoryview,
+}
+
+
+@pytest.mark.parametrize("name", list(SEQUENCE_INPUTS))
+def test_a_string_sequence_input_is_rejected(name: str) -> None:
+    items, rule = SEQUENCE_INPUTS[name]
+    with pytest.raises(TypeError, match=rf"^{name} must be a sequence of {items}, not a string$"):
+        rule("ab")
+
+
+@pytest.mark.parametrize("kind", list(BINARY_TYPES))
+@pytest.mark.parametrize("name", list(SEQUENCE_INPUTS))
+def test_a_binary_sequence_input_is_rejected(name: str, kind: str) -> None:
+    # b"ab" would otherwise be read as the numbers 97 and 98.
+    items, rule = SEQUENCE_INPUTS[name]
+    with pytest.raises(TypeError, match=rf"^{name} must be a sequence of {items}, not {kind}$"):
+        rule(BINARY_TYPES[kind](b"ab"))
+
+
+def test_gating_and_sources_share_one_tuple_of_binary_types() -> None:
+    # One definition, so a type added for the source keys is also rejected as a sequence
+    # input of the gating rules (issue #1077). Read through vars(): gating imports the
+    # name from sources and does not re-export it.
+    assert vars(gating)["_BINARY_TYPES"] is sources._BINARY_TYPES
+    assert (bytes, bytearray, memoryview) == sources._BINARY_TYPES
+
+
+@pytest.mark.parametrize("kind", ["str", *BINARY_TYPES])
+def test_a_string_or_binary_ratio_is_rejected(kind: str) -> None:
+    # Three characters or bytes have the length of a ratio; b"abc" would be read as 97:98:99.
+    ratio = "abc" if kind == "str" else BINARY_TYPES[kind](b"abc")
+    with pytest.raises(ValueError, match="a gating ratio has three numbers"):
+        choke_location(ratio, system_type=SystemType.UNPRESSURIZED)  # type: ignore[arg-type]
+
+
+# Every rule that takes a number of ingates or filters, as a function of that number.
+COUNT_RULES: dict[str, Callable[[int], object]] = {
+    "gating_areas": lambda count: gating_areas(
+        1e-4,
+        ratio=(1.0, 2.0, 2.0),
+        system_type=SystemType.UNPRESSURIZED,
+        ratio_source_keys=KEY,
+        ingate_count=count,
+    ),
+    "check_series_runner_split": lambda count: check_series_runner_split(
+        runner_type=RunnerType.SERIES_ONE_SIDE, ingate_count=count
+    ),
+    "filter_areas_by_capacity": lambda count: filter_areas(
+        10.0, filter_count=count, choke_area_m2=1e-3, capacity_kg_per_m2=1e4
+    ),
+    "filter_areas_by_the_choke": lambda count: filter_areas(
+        10.0, filter_count=count, choke_area_m2=1e-3, filter_to_choke_ratio=2.0
+    ),
+}
+
+
+@pytest.mark.parametrize("rule", list(COUNT_RULES.values()), ids=list(COUNT_RULES))
+def test_a_count_beyond_the_float_range_is_a_value_error(rule: Callable[[int], object]) -> None:
+    # 10**400 is above the largest float: converting it raises OverflowError, which the
+    # rules report as the ValueError of their Raises sections.
+    with pytest.raises(ValueError, match="too large for a float"):
+        rule(10**400)
+
+
+@pytest.mark.parametrize("rule", list(COUNT_RULES.values()), ids=list(COUNT_RULES))
+def test_a_count_above_the_software_limit_is_rejected(rule: Callable[[int], object]) -> None:
+    rule(MAX_COUNT)
+    with pytest.raises(ValueError, match=rf"= {MAX_COUNT + 1} is above {MAX_COUNT}, the software"):
+        rule(MAX_COUNT + 1)
+
+
+def test_the_count_limit_is_a_positive_integer() -> None:
+    assert isinstance(MAX_COUNT, int)
+    assert MAX_COUNT >= 1
+
+
+def test_the_count_limit_is_one_thousand() -> None:
+    # Issue #980: a software resource limit, not a physical value.
+    assert MAX_COUNT == 1_000
+
+
+def test_ingate_velocities_accept_areas_up_to_the_software_limit() -> None:
+    result = velocities((1e-3,) * MAX_COUNT)
+    assert len(result.value.ingates) == MAX_COUNT
+    with pytest.raises(
+        ValueError,
+        match=rf"len\(ingate_areas_m2\) = {MAX_COUNT + 1} is above {MAX_COUNT}, the software "
+        r"limit of the rules on the number of ingates or filters \(MAX_COUNT\)",
+    ):
+        velocities((1e-3,) * (MAX_COUNT + 1))
+
+
+def test_ingate_velocities_check_the_count_before_the_areas() -> None:
+    # Too many areas are rejected before each one is checked: the limit bounds the work.
+    with pytest.raises(ValueError, match="software limit"):
+        velocities((0.0,) * (MAX_COUNT + 1))
+
+
+class _UnreadableAreas(Sequence[float]):
+    """A sequence with a length but no readable areas: reading one fails the test."""
+
+    def __init__(self, length: int) -> None:
+        self._length = length
+
+    def __len__(self) -> int:
+        return self._length
+
+    def __getitem__(self, index: Any) -> Any:
+        pytest.fail("an area was read before the count was checked")
+
+
+def test_ingate_velocities_check_the_length_before_reading_the_areas() -> None:
+    # Too many areas are rejected from the length alone: none is read or copied.
+    with pytest.raises(
+        ValueError, match=rf"len\(ingate_areas_m2\) = {10 * MAX_COUNT} is above {MAX_COUNT}"
+    ):
+        velocities(_UnreadableAreas(10 * MAX_COUNT))  # type: ignore[arg-type]
+
+
+def test_ingate_velocities_read_at_most_one_area_past_the_limit_of_an_iterator() -> None:
+    read = 0
+
+    def areas() -> Iterator[float]:
+        # Far more areas than the limit; reading them all would be the unbounded work.
+        nonlocal read
+        for _ in range(100 * MAX_COUNT):
+            read += 1
+            yield 1e-3
+
+    with pytest.raises(
+        ValueError,
+        match=rf"len\(ingate_areas_m2\) is above {MAX_COUNT}, the software limit of the rules "
+        r"on the number of ingates or filters \(MAX_COUNT\)",
+    ):
+        velocities(areas())  # type: ignore[arg-type]
+    assert read == MAX_COUNT + 1
+
+
+def test_ingate_velocities_accept_an_iterator_of_areas_up_to_the_limit() -> None:
+    result = velocities(iter((1e-3,) * MAX_COUNT))  # type: ignore[arg-type]
+    assert len(result.value.ingates) == MAX_COUNT
+
+
+def test_an_accepted_ingate_split_is_renormalized() -> None:
+    # The fractions add up to 1 + 9e-10, inside SPLIT_SUM_TOLERANCE: accepted, and scaled
+    # so that the ingate areas add up to the total to rounding, not to 9e-10.
+    split = (0.5, 0.5 + 9e-10)
+    areas = gating_areas(
+        1e-3,
+        ratio=(1.0, 2.0, 2.0),
+        system_type=SystemType.UNPRESSURIZED,
+        ratio_source_keys=KEY,
+        ingate_count=2,
+        ingate_split=split,
+    ).value
+    assert math.fsum(areas.ingate_areas_m2) == pytest.approx(
+        areas.ingate_total_m2, rel=4 * sys.float_info.epsilon, abs=0.0
+    )
+    first, second = areas.ingate_areas_m2
+    assert second / first == pytest.approx(split[1] / split[0], rel=4 * sys.float_info.epsilon)
+
+
+def _areas_with_split(split: Any) -> Result[GatingAreas]:
+    return gating_areas(
+        1e-3,
+        ratio=(1.0, 2.0, 2.0),
+        system_type=SystemType.UNPRESSURIZED,
+        ratio_source_keys=KEY,
+        ingate_count=2,
+        ingate_split=split,
+    )
+
+
+def _velocities_with_split(split: Any) -> Result[IngateVelocities]:
+    return velocities((1e-3, 1e-3), split=split)
+
+
+SPLIT_RULES = [
+    pytest.param(_areas_with_split, "ingate_split", id="gating_areas"),
+    pytest.param(_velocities_with_split, "flow_split", id="ingate_velocities"),
+]
+
+
+class _UnreadableSplit(Sequence[float]):
+    """A split with a length but no readable fractions: reading one fails the test."""
+
+    def __init__(self, length: int) -> None:
+        self._length = length
+
+    def __len__(self) -> int:
+        return self._length
+
+    def __getitem__(self, index: Any) -> Any:
+        pytest.fail("a fraction was read before the length of the split was checked")
+
+
+@pytest.mark.parametrize(("rule", "name"), SPLIT_RULES)
+def test_a_split_is_rejected_from_its_length_before_a_fraction_is_read(
+    rule: Callable[[Any], object], name: str
+) -> None:
+    # Far more fractions than ingates: checking each one would be work the count does not
+    # bound, so the length alone rejects the split.
+    with pytest.raises(
+        ValueError, match=rf"^{name} has {100 * MAX_COUNT} fractions for 2 ingates$"
+    ):
+        rule(_UnreadableSplit(100 * MAX_COUNT))
+
+
+@pytest.mark.parametrize(("rule", "name"), SPLIT_RULES)
+def test_a_split_iterator_is_read_at_most_one_fraction_past_the_count(
+    rule: Callable[[Any], object], name: str
+) -> None:
+    read = 0
+
+    def split() -> Iterator[float]:
+        nonlocal read
+        for _ in range(100 * MAX_COUNT):
+            read += 1
+            yield 0.5
+
+    with pytest.raises(ValueError, match=rf"^{name} has more than 2 fractions for 2 ingates$"):
+        rule(split())
+    assert read == 3
+
+
+@pytest.mark.parametrize(("rule", "name"), SPLIT_RULES)
+def test_a_short_split_iterator_is_rejected_with_its_length(
+    rule: Callable[[Any], object], name: str
+) -> None:
+    with pytest.raises(ValueError, match=rf"^{name} has 1 fractions for 2 ingates$"):
+        rule(iter((1.0,)))
+
+
+def _ingate_areas(split: Any) -> tuple[float, ...]:
+    return _areas_with_split(split).value.ingate_areas_m2
+
+
+def _ingate_flows(split: Any) -> tuple[float, ...]:
+    return tuple(ingate.flow_m3_per_s for ingate in _velocities_with_split(split).value.ingates)
+
+
+@pytest.mark.parametrize(
+    ("per_ingate", "expected"),
+    [
+        # ingate_total_m2 = 2 * 1e-3 m2 for the ratio 1:2:2 on a 1e-3 m2 sprue.
+        pytest.param(_ingate_areas, (0.5e-3, 1.5e-3), id="gating_areas"),
+        # The total flow of velocities() is 1e-3 m3/s.
+        pytest.param(_ingate_flows, (0.25e-3, 0.75e-3), id="ingate_velocities"),
+    ],
+)
+def test_a_split_iterator_of_the_right_length_is_used_in_order(
+    per_ingate: Callable[[Any], tuple[float, ...]], expected: tuple[float, ...]
+) -> None:
+    # The fractions read from an iterator are the ones applied, in their order.
+    assert per_ingate(iter((0.25, 0.75))) == pytest.approx(expected, rel=1e-14)
+    assert per_ingate(iter((0.25, 0.75))) == pytest.approx(per_ingate((0.25, 0.75)), rel=1e-15)
+
+
+@pytest.mark.parametrize(("rule", "name"), SPLIT_RULES)
+def test_the_length_of_a_split_is_checked_before_its_fractions(
+    rule: Callable[[Any], object], name: str
+) -> None:
+    # A bad fraction in a split of the wrong length: the length is reported.
+    with pytest.raises(ValueError, match=rf"^{name} has 3 fractions for 2 ingates$"):
+        rule((0.0, 0.5, 0.5))
 
 
 # ---------------------------------------------------------------------------
@@ -733,6 +1124,17 @@ def test_given_flow_split_and_exceeded_limit_name_the_ingate() -> None:
     assert warning.value == second.velocity_m_per_s
     assert "ingate 2 of 2" in warning.message
     assert "Fixture2000" in warning.message
+
+
+def test_an_accepted_flow_split_is_renormalized() -> None:
+    # sum Q_i = Q to rounding (ADR 0016 section 9) for a split inside SPLIT_SUM_TOLERANCE.
+    split = (0.5, 0.5 + 9e-10)
+    result = velocities((1e-3, 1e-3), split=split).value
+    flows = [ingate.flow_m3_per_s for ingate in result.ingates]
+    assert math.fsum(flows) == pytest.approx(
+        result.flow_m3_per_s, rel=4 * sys.float_info.epsilon, abs=0.0
+    )
+    assert flows[1] / flows[0] == pytest.approx(split[1] / split[0], rel=4 * sys.float_info.epsilon)
 
 
 def test_a_velocity_at_the_limit_does_not_exceed_it() -> None:
@@ -1210,6 +1612,15 @@ def _scalar_calls() -> list[tuple[str, Callable[[float], object]]]:
             lambda x: effective_head_m(0.3, casting_height_above_gate_m=0.0, casting_height_m=x),
         ),
         (
+            "riser_top_height_above_gate_m",
+            lambda x: effective_head_m(
+                0.3,
+                casting_height_above_gate_m=0.0,
+                casting_height_m=0.1,
+                riser_top_height_above_gate_m=x,
+            ),
+        ),
+        (
             "mass_kg",
             lambda x: pour_time_sqrt_mass_s(
                 x,
@@ -1390,10 +1801,9 @@ def _subnormal_calls() -> list[tuple[str, Callable[[], object]]]:
     return [
         (
             "effective_head_m",
+            # H = P = C = 3e-308 is normal, and H_eff = H / 2 = 1.5e-308 is subnormal.
             lambda: effective_head_m(
-                1e-300,
-                casting_height_above_gate_m=math.nextafter(2e-300, 0.0),
-                casting_height_m=math.nextafter(2e-300, 0.0),
+                3e-308, casting_height_above_gate_m=3e-308, casting_height_m=3e-308
             ),
         ),
         (
@@ -1447,6 +1857,26 @@ def _subnormal_calls() -> list[tuple[str, Callable[[], object]]]:
         (
             "denominator of flow_m3_per_s",
             lambda: pour_flow_m3_per_s(1e-305, liquid_density_kg_per_m3=1e-160, pour_time_s=1e-155),
+        ),
+        # A given split whose sum is inside SPLIT_SUM_TOLERANCE but above 1 is scaled by
+        # that sum: the smallest normal fraction becomes subnormal, while the area or flow
+        # it gives would be normal again.
+        (
+            "ingate_split\\[0\\] scaled by the sum of ingate_split",
+            lambda: gating_areas(
+                1e3,
+                ratio=(1.0, 2.0, 2.0),
+                system_type=SystemType.UNPRESSURIZED,
+                ratio_source_keys=KEY,
+                ingate_count=2,
+                ingate_split=(sys.float_info.min, 1.0 + 5e-10),
+            ),
+        ),
+        (
+            "flow_split\\[0\\] scaled by the sum of flow_split",
+            lambda: velocities(
+                (1e-3, 1e-3), flow=1e10, limit=1e20, split=(sys.float_info.min, 1.0 + 5e-10)
+            ),
         ),
         ("velocity of ingate 1", lambda: velocities((1e10,), flow=1e-300)),
         # Area-proportional split: ingate 1 has a subnormal share of the total area.
@@ -1521,12 +1951,12 @@ def test_a_zero_casting_height_above_gate_is_still_allowed() -> None:
     assert result.warnings == ()
 
 
-def test_a_subnormal_p_over_c_keeps_the_effective_head_accurate() -> None:
-    # P / C = 1e-308 is subnormal, and H_eff = 1e-307 - 1 / (2e308) = 9.5e-308 is normal.
-    # C is at most the largest float, so a subnormal P / C needs P < 4 and its absolute
-    # error is then at most one step of the smallest normal float: H_eff stays accurate.
-    result = effective_head_m(1e-307, casting_height_above_gate_m=1.0, casting_height_m=1e308)
-    assert result.value == pytest.approx(9.5e-308, rel=1e-15)
+def test_a_subnormal_p_over_c_is_accepted() -> None:
+    # P / C = 1e-308 is subnormal and may underflow without an error. With H >= P required
+    # (issue #718) the term P (P / C) / 2, about 5e-309, is far below one step of H, so this
+    # only checks that the underflow is accepted and H_eff equals H.
+    result = effective_head_m(1.0, casting_height_above_gate_m=1.0, casting_height_m=1e308)
+    assert result.value == pytest.approx(1.0, rel=1e-15)
 
 
 @pytest.mark.parametrize("subnormal", SUBNORMALS)

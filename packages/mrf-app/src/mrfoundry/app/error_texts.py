@@ -15,7 +15,11 @@ import zipfile
 from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QMessageBox, QWidget
 
-from mrfoundry.app.report_export import OutputIsProjectFileError, ProjectReplacedError
+from mrfoundry.app.report_export import (
+    OutputIsProjectFileError,
+    PdfFontsMissingError,
+    ProjectReplacedError,
+)
 from mrfoundry.geometry.model_readers import ModelImportError, UnsupportedFormatError
 from mrfoundry.mesh import CellLimitError, OpenSurfaceError
 from mrfoundry.project import (
@@ -74,8 +78,11 @@ def describe_error(error: BaseException, *, automatic_spacing: bool = False) -> 
     if isinstance(error, UnsupportedFormatError):
         return QCoreApplication.translate("ErrorTexts", "This file format is not supported.")
     if isinstance(error, ModelImportError):
+        # Not only damaged files raise it: also an STL without a stated unit, a file that
+        # changed while it was read, an unreadable file or a re-import in another scale.
+        # The text must not blame the file; the reason is in "Show Details...".
         return QCoreApplication.translate(
-            "ErrorTexts", "The file is damaged or is not a valid casting model."
+            "ErrorTexts", "The casting model could not be imported. See the details."
         )
     if isinstance(error, ProjectMismatchError):
         return QCoreApplication.translate(
@@ -86,6 +93,11 @@ def describe_error(error: BaseException, *, automatic_spacing: bool = False) -> 
         return QCoreApplication.translate(
             "ErrorTexts",
             "The project file was replaced by another program. Reopen it, then export again.",
+        )
+    if isinstance(error, PdfFontsMissingError):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The PDF report needs fonts, and this Qt platform has none installed.",
         )
     if isinstance(error, OpenSurfaceError):
         return QCoreApplication.translate(
@@ -110,6 +122,8 @@ def describe_error(error: BaseException, *, automatic_spacing: bool = False) -> 
         )
     if isinstance(error, (zipfile.BadZipFile, EOFError)):
         return QCoreApplication.translate("ErrorTexts", "The file is damaged or incomplete.")
+    if isinstance(error, IsADirectoryError):
+        return QCoreApplication.translate("ErrorTexts", "The path is a folder, not a file.")
     if isinstance(error, FileExistsError):
         return QCoreApplication.translate("ErrorTexts", "The file already exists.")
     if isinstance(error, FileNotFoundError):

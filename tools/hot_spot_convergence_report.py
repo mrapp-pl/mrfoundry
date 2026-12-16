@@ -22,6 +22,12 @@ repository defines no criterion for "converged" for the hot-spot set (the functi
 people who own the acceptance criteria (see ``docs/measurements/hot-spots.md``, "Not
 measured"); until then the exit status is 0 whenever the study ran.
 
+The tool exits with a one-line error and prints no table when the study cannot run, for
+example when the grid at h/2 is not finer than the one at h (a voxel spacing larger than
+the solid). The folder of ``--out`` is checked before any study runs, as in
+``tools/convergence_report.py``: a missing folder, a folder that is not a directory, or an
+``--out`` that is a directory ends with exit code 2 and a usage message.
+
 Lengths below one picometer (``LENGTH_ZERO_BELOW_M``) are printed as 0.
 
 The T0 solids and their symmetric grid placement are those of ``tools/convergence_report.py``.
@@ -32,7 +38,6 @@ from __future__ import annotations
 
 import argparse
 import importlib
-import json
 import math
 import sys
 from collections.abc import Sequence
@@ -50,6 +55,8 @@ DEFAULT_T0_WALL_MM: float = _CONVERGENCE_REPORT.DEFAULT_T0_WALL_MM
 DEFAULT_VOXEL_MM: float = _CONVERGENCE_REPORT.DEFAULT_VOXEL_MM
 T0_SOLIDS: tuple[str, ...] = _CONVERGENCE_REPORT.T0_SOLIDS
 t0_cases = _CONVERGENCE_REPORT.t0_cases
+out_path_error = _CONVERGENCE_REPORT.out_path_error
+write_out = _CONVERGENCE_REPORT.write_out
 
 
 def _mm(value: float | None) -> str:
@@ -121,7 +128,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
 
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.out is not None and (out_error := out_path_error(args.out)) is not None:
+        parser.error(f"argument --out: {out_error}")
     if args.threads < 1:
         raise SystemExit("--threads must be at least 1")
     try:
@@ -132,12 +142,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     results = []
     for case in cases:
         print(f"running {case.label} at {args.voxel_mm:g} mm ...", file=sys.stderr)
-        result = hot_spot_convergence(
-            case.mesh,
-            mm_to_m(args.voxel_mm),
-            alignment=case.alignment,
-            parallel=args.threads,
-        )
+        try:
+            result = hot_spot_convergence(
+                case.mesh,
+                mm_to_m(args.voxel_mm),
+                alignment=case.alignment,
+                parallel=args.threads,
+            )
+        except ValueError as error:
+            # Raised before any table is printed, e.g. when the grid at h/2 is not finer
+            # than the grid at h; the message of the library is one line.
+            raise SystemExit(f"{case.label}: {error}") from error
         results.append((case.label, result))
 
     print(f"## Hot-spot convergence h vs h/2 (h = {args.voxel_mm:g} mm requested)\n")
@@ -147,7 +162,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         record: list[dict[str, Any]] = [
             {"case": label, "convergence": result.to_provenance()} for label, result in results
         ]
-        args.out.write_text(json.dumps(record, indent=2), encoding="utf-8")
+        write_out(args.out, record)
     return 0
 
 

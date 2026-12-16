@@ -6,7 +6,8 @@ arithmetic is the unit conversion of lengths from meters (the stored SI unit) to
 millimeters (the display unit of the app and the CLI). The exact SI value of every
 converted length is kept in a ``data-si`` attribute.
 
-All text that comes from the project file goes through :func:`html.escape`.
+All text that comes from the project file goes through :func:`escape_bidi_closed`, which
+escapes it for HTML and closes every bidi scope it leaves open.
 
 This first version covers what exists today: the project, the import provenance and the
 distance analyses. The plan also asks for the source key and validity range of every
@@ -14,17 +15,22 @@ number; where no source key is known the report says so (``TODO(source)``) inste
 inventing one.
 """
 
+import errno
 import hashlib
 import html
 import json
+import math
 import os
 from collections.abc import Iterable, Mapping
 from contextvars import ContextVar
 from importlib import metadata
 from pathlib import Path
+from types import MappingProxyType
+from typing import Final
 
 from mrfoundry.core.units import (
     LENGTH_ZERO_BELOW_M,
+    PLAIN_DECIMAL_MAX,
     VECTOR_COMPONENT_ZERO_BELOW,
     display_zero,
     format_significant,
@@ -38,11 +44,11 @@ from mrfoundry.project import (
     CastingModelRef,
     LoadedProject,
     ModulusRecord,
-    load_project,
+    load_project_bytes,
 )
 from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY
 
-__all__ = ["SOURCE_KEYS", "render_html", "render_project_file"]
+__all__ = ["SOURCE_KEYS", "escape_bidi_closed", "render_html", "render_project_file"]
 
 # Source key (an entry of docs/theory/refs.bib) per method-derived quantity, keyed by
 # ``(quantity, method id)``. The method id is the stable identifier of the method and its
@@ -53,7 +59,8 @@ __all__ = ["SOURCE_KEYS", "render_html", "render_project_file"]
 SOURCE_KEYS: dict[tuple[str, str], str] = {}
 
 _CSS = """
-body{font-family:system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;color:#1b1b1b}
+body{font-family:system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;color:#1b1b1b;
+overflow-wrap:anywhere}
 h1{margin-bottom:.2rem}h2{margin-top:2rem;border-bottom:2px solid #ccc;padding-bottom:.2rem}
 table{border-collapse:collapse;width:100%;margin:.5rem 0}
 th,td{text-align:left;padding:.25rem .6rem;border-bottom:1px solid #ddd;vertical-align:top}
@@ -65,7 +72,26 @@ code{font-family:ui-monospace,monospace;font-size:.9em;word-break:break-all}
 pre{background:#f5f5f5;padding:.5rem;overflow-x:auto}
 """
 
-_HASH_CHUNK_BYTES = 1024**2
+# Screen only: text may wrap anywhere (``overflow-wrap`` above), so on a narrow screen a fixed
+# label column would squeeze the value column to a few characters. Left out of the print
+# variant because Qt's QTextDocument applies a ``screen`` media rule without its width test,
+# which would change the PDF.
+_SCREEN_CSS = "@media screen and (max-width:40rem){th{width:auto}}\n"
+
+# Browser print only (a browser's own "Print" of the HTML report): a table row or a red warning
+# block is not split across pages, and a heading stays on the page of the content after it. Each
+# rule is given twice, as ``break-*`` and as the older ``page-break-*`` that older browsers read.
+# Left out of the print variant (the source of the PDF) so its output stays as before. A closed
+# ``<details>`` (the grid provenance) prints as its summary line only: CSS cannot open it.
+_BROWSER_PRINT_CSS = (
+    "@media print{tr,.warnings{break-inside:avoid;page-break-inside:avoid}"
+    "h1,h2,h3{break-after:avoid;page-break-after:avoid}}\n"
+)
+
+# Print only: Qt's QTextDocument reads a ``rem`` length as zero, so the ``th,td`` padding of
+# ``_CSS`` would leave the PDF cells without padding (and override the ``cellpadding`` of
+# ``_table_open``). The same padding in ``em``, which Qt understands, keeps the columns apart.
+_PRINT_CSS = "th,td{padding:.25em .6em}\n"
 
 # True while a print rendering (``render_html(for_print=True)``) is being built; read by the
 # small formatting helpers so the flag need not be threaded through every section.
@@ -75,6 +101,14 @@ _FOR_PRINT: ContextVar[bool] = ContextVar("mrf_report_for_print", default=False)
 # gave none (the report then has no "older method" note). Set by ``render_html``.
 _CURRENT_MODULUS_VERSION: ContextVar[str | None] = ContextVar(
     "mrf_report_current_modulus_version", default=None
+)
+
+# SHA-256 (hex) of each archive member already hashed in the current ``render_html`` call, keyed
+# by member name. Several analyses usually refer to the same (often large) model file, and the
+# summary, each analysis section and the hash table all show its hash; the cache hashes every
+# member at most once per report. ``None`` outside a rendering.
+_MEMBER_DIGESTS: ContextVar[dict[str, str] | None] = ContextVar(
+    "mrf_report_member_digests", default=None
 )
 
 
@@ -88,16 +122,25 @@ def render_project_file(
 
     ``for_print`` and ``current_modulus_version`` are passed to :func:`render_html`.
 
+    The file is read once: the SHA-256 in the report and the rendered project come from
+    the same bytes, so a file replaced during the call cannot make them disagree.
+
     Raises:
         FileNotFoundError: ``path`` does not exist.
+        IsADirectoryError: ``path`` is a directory; its ``filename`` is ``path``.
+        PermissionError: The file cannot be read (for example, on Windows, while another
+            program holds it locked).
         ProjectFileError: The file is not a valid project (see
             :func:`mrfoundry.project.load_project`).
     """
     source = Path(path)
-    project_sha256 = _sha256_file(source)
+    # Checked up front because Windows reports opening a directory as PermissionError.
+    if source.is_dir():
+        raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(source))
+    content = source.read_bytes()
     return render_html(
-        load_project(source),
-        project_sha256=project_sha256,
+        load_project_bytes(content, name=source),
+        project_sha256=hashlib.sha256(content).hexdigest(),
         for_print=for_print,
         current_modulus_version=current_modulus_version,
     )
@@ -127,9 +170,11 @@ def render_html(
     """
     token = _FOR_PRINT.set(for_print)
     version_token = _CURRENT_MODULUS_VERSION.set(current_modulus_version)
+    digests_token = _MEMBER_DIGESTS.set({})
     try:
         return _render(loaded, project_sha256)
     finally:
+        _MEMBER_DIGESTS.reset(digests_token)
         _CURRENT_MODULUS_VERSION.reset(version_token)
         _FOR_PRINT.reset(token)
 
@@ -140,7 +185,8 @@ def _render(loaded: LoadedProject, project_sha256: str) -> str:
         "<!DOCTYPE html>",
         '<html lang="en"><head><meta charset="utf-8">',
         f"<title>{_e(project.name)} - mrFOUNDRY report</title>",
-        f"<style>{_CSS}</style></head><body>",
+        f"<style>{_CSS}{_PRINT_CSS if _FOR_PRINT.get() else _SCREEN_CSS + _BROWSER_PRINT_CSS}"
+        "</style></head><body>",
         f"<h1>{_e(project.name)}</h1>",
         '<p class="note">mrFOUNDRY Cast Design - project report. All numbers are read from '
         "the stored records of the project and are not recomputed. " + _units_note() + "</p>",
@@ -196,7 +242,7 @@ def _import_section(loaded: LoadedProject) -> str:
         return "<h2>Model import</h2><p>No casting model is imported.</p>"
     rows = [
         ("Model file", f"<code>{_e(reference.path)}</code>"),
-        ("Model file SHA-256", _sha(loaded.files.get(reference.path))),
+        ("Model file SHA-256", _sha(loaded, reference.path)),
         ("Original length unit", _e(reference.original_units)),
         (
             "Scale to meters",
@@ -210,10 +256,10 @@ def _import_section(loaded: LoadedProject) -> str:
         ("Mold top direction", _orientation(reference)),
         ("Parting plane", _parting_plane(reference)),
     ]
-    rows.extend(("CAD solid", _cad_file(name, data)) for name, data in loaded.cad_files.items())
+    rows.extend(("CAD solid", _cad_file(loaded, name)) for name in loaded.cad_files)
     out = ["<h2>Model import</h2>", _table(rows)]
     if import_codes := _import_warning_codes(loaded):
-        items = [f"<li><strong>{_e(code)}</strong></li>" for code in import_codes]
+        items = [_import_warning_item(code) for code in import_codes]
         out.append(_notice_block("Import warnings", items))
     steps = loaded.provenance.steps
     if steps:
@@ -224,7 +270,7 @@ def _import_section(loaded: LoadedProject) -> str:
         )
         for step in steps:
             params = ", ".join(_step_parameter(k, v) for k, v in step.parameters.items())
-            outputs = ", ".join(step.outputs)
+            outputs = ", ".join(_closed(output) for output in step.outputs)
             detail = params + (f"<br>outputs: {_e(outputs)}" if outputs else "")
             out.append(
                 f"<tr><td>{_e(step.name)}</td><td>{_e(step.timestamp.isoformat())}</td>"
@@ -305,10 +351,10 @@ def _warnings_block(warnings: Iterable[AnalysisWarning]) -> str:
 def _warning_values(warning: AnalysisWarning) -> str:
     """The values a warning refers to, as stored (SI)."""
     # "1" is the stored marker of a dimensionless value: it is not a unit to print.
-    unit = f" {warning.unit}" if warning.unit and warning.unit != "1" else ""
+    unit = f" {_closed(warning.unit)}" if warning.unit and warning.unit != "1" else ""
     bits = []
     if warning.quantity is not None:
-        bits.append(f"quantity {warning.quantity}")
+        bits.append(f"quantity {_closed(warning.quantity)}")
     if warning.value is not None:
         bits.append(f"value {format_significant(warning.value)}{unit}")
     if warning.valid_min is not None or warning.valid_max is not None:
@@ -336,16 +382,20 @@ def _import_warning_codes(loaded: LoadedProject) -> list[str]:
     return [c for c in raw.split(",") if c] if isinstance(raw, str) else []
 
 
+def _import_warning_item(code: str) -> str:
+    """One stored import warning code, with its sentence when the code is known."""
+    sentence = _IMPORT_WARNING_SENTENCES.get(code)
+    tail = "" if sentence is None else f": {_e(sentence)}"
+    return f"<li><strong>{_e(code)}</strong>{tail}</li>"
+
+
 def _model_hash_mismatch(record: AnalysisRecord, loaded: LoadedProject) -> tuple[str, str] | None:
     """``(analysis hash, stored model hash)`` when both name the same file but differ."""
     reference = loaded.project.casting_model
     if reference is None or record.input_model.path != reference.path:
         return None
-    content = loaded.files.get(reference.path)
-    if content is None:
-        return None
-    actual = hashlib.sha256(content).hexdigest()
-    if actual == record.input_model.sha256:
+    actual = _member_sha256(loaded, reference.path)
+    if actual is None or actual == record.input_model.sha256:
         return None
     return record.input_model.sha256, actual
 
@@ -366,6 +416,36 @@ def _model_hash_block(record: AnalysisRecord, loaded: LoadedProject) -> str:
 
 _NOT_RECORDED = "not recorded"
 _IMPORT_STEP = "import"  # mrfoundry.workflow.model_import.IMPORT_STEP_NAME
+# One English sentence per mrfoundry.geometry.surface_mesh.ImportWarningCode value, the
+# English source texts of mrfoundry.app.model_panel.ModelPanel.message_for_code (the report
+# depends on neither package); a test in mrf-app keeps the two equal. A stored code that is
+# not listed here is shown without a sentence.
+_IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "implausible_size": "The model size is implausible for a casting; check the length unit.",
+        "not_watertight": (
+            "The surface is not watertight, so it does not enclose a volume; repair the "
+            "model in CAD before the analysis."
+        ),
+        "inconsistent_winding": (
+            "Neighboring triangles have opposite orientation; the volume is unreliable."
+        ),
+        "inverted": (
+            "The surface, or one of the separate bodies of the model, is closed but its "
+            "normals point inwards, so the volume of the surface is wrong. Fix the "
+            "orientation in CAD."
+        ),
+        "overlapping_shells": (
+            "Separate bodies of the model overlap; the analysis uses their union, but the "
+            "volume of the surface counts the overlap more than once. Merge the bodies in "
+            "CAD if they form one casting."
+        ),
+        "unit_ignored": "The file declares its own length unit; the chosen unit was ignored.",
+        "unit_unknown": (
+            "The file declares no length unit or inconsistent units; an assumption was made."
+        ),
+    }
+)
 # Mirrors mrfoundry.app.wall_text.UNRESOLVED_SOLID_QUANTITIES plus the gap quantity (the
 # report does not depend on mrf-mesh); a test in mrf-app keeps it equal to the three mesh
 # quantity constants.
@@ -467,6 +547,8 @@ def _analysis_assumption_rows(number: int, record: AnalysisRecord) -> list[_Row]
     source = record.thinnest_wall_source
     if source is None:
         wall = "no thinnest wall determined" if record.thinnest_wall_m is None else _NOT_RECORDED
+    elif _wall_not_determined(record):
+        wall = f"{_e(source)}, not determined"
     else:
         wall = _e(source)
         uncertainty = record.thinnest_wall_uncertainty_m
@@ -550,15 +632,21 @@ def _method_quantities(record: AnalysisRecord) -> list[tuple[str, str, str, bool
 
     A thinnest wall given by the user is an input, not a method result, so it has no row.
     An estimated thinnest wall and its stated uncertainty are our own numerical method
-    (``own method`` is true): they have no literature source to look up.
+    (``own method`` is true): they have no literature source to look up. A thinnest wall the
+    report calls not determined (``_wall_not_determined``) has no rows either, also when an
+    older record still stores a value.
     """
     analysis_id = f"{record.name}@{record.version}"
-    analysis_label = f"{record.name} v{record.version}"
+    analysis_label = f"{_closed(record.name)} v{_closed(record.version)}"
     found = [("Largest distance", analysis_id, analysis_label, False)]
-    if record.thinnest_wall_m is not None and record.thinnest_wall_source != "given":
+    if (
+        record.thinnest_wall_m is not None
+        and record.thinnest_wall_source != "given"
+        and not _wall_not_determined(record)
+    ):
         label = record.thinnest_wall_source or "method not recorded"
         own = record.thinnest_wall_source == "estimated"
-        method = f"{analysis_label}, thinnest wall {label}"
+        method = f"{analysis_label}, thinnest wall {_closed(label)}"
         found.append(("Thinnest wall", f"{analysis_id}:{label}", method, own))
         if own and record.thinnest_wall_uncertainty_m is not None:
             found.append(
@@ -570,7 +658,7 @@ def _method_quantities(record: AnalysisRecord) -> list[tuple[str, str, str, bool
             (
                 "Solidification modulus",
                 f"{modulus.method}@{modulus.version}",
-                f"{modulus.method} v{modulus.version}",
+                f"{_closed(modulus.method)} v{_closed(modulus.version)}",
                 False,
             )
         )
@@ -608,15 +696,66 @@ def _hash_section(loaded: LoadedProject, project_sha256: str) -> str:
             else "not recorded (no constants registry yet)",
         ),
     ]
-    rows.extend((f"File {name} SHA-256", _sha(loaded.files[name])) for name in sorted(loaded.files))
+    rows.extend(
+        (f"File {_closed(name)} SHA-256", _sha(loaded, name)) for name in sorted(loaded.files)
+    )
     return "<h2>Hashes</h2>" + _table(rows)
 
 
 # --- helpers ----------------------------------------------------------------------------
 
 
-def _e(value: object) -> str:
-    return html.escape(str(value), quote=True)
+# Unicode bidi controls (UAX #9) that open a scope: embeddings and overrides end at
+# POP DIRECTIONAL FORMATTING (U+202C), isolates at POP DIRECTIONAL ISOLATE (U+2069).
+_BIDI_EMBEDDINGS = frozenset("\u202a\u202b\u202d\u202e")  # LRE, RLE, LRO, RLO
+_BIDI_ISOLATES = frozenset("\u2066\u2067\u2068")  # LRI, RLI, FSI
+_PDF = "\u202c"
+_PDI = "\u2069"
+
+
+def escape_bidi_closed(value: object) -> str:
+    """Escape ``value`` for HTML and close any bidi scope it leaves open.
+
+    Stored text (project and analysis names, units, step parameters, profile fields, ...)
+    may hold an unterminated override, embedding or isolate. Left open, it would reorder the
+    report text after the field. The text itself is kept; only the missing closers are
+    appended. Every report section escapes stored text with this function.
+    """
+    return html.escape(_closed(value), quote=True)
+
+
+_e = escape_bidi_closed
+
+
+def _closed(value: object) -> str:
+    """``value`` as text with every bidi scope it opens closed (not yet HTML-escaped).
+
+    Used for each stored piece of a string that is joined before :func:`_e` escapes it, so
+    a piece cannot reorder the text of the pieces after it.
+    """
+    text = str(value)
+    return text + _bidi_closers(text)
+
+
+def _bidi_closers(text: str) -> str:
+    """The PDF and PDI characters that close every bidi scope ``text`` leaves open."""
+    if not any(c in _BIDI_EMBEDDINGS or c in _BIDI_ISOLATES for c in text):
+        return ""
+    stack: list[str] = []  # _PDF for an open embedding or override, _PDI for an isolate
+    for char in text:
+        if char in _BIDI_EMBEDDINGS:
+            stack.append(_PDF)
+        elif char in _BIDI_ISOLATES:
+            stack.append(_PDI)
+        elif char == _PDF:
+            # Closes the innermost embedding, but never one outside an open isolate.
+            if stack and stack[-1] == _PDF:
+                stack.pop()
+        elif char == _PDI and _PDI in stack:
+            # Closes the innermost isolate and every embedding opened inside it.
+            while stack.pop() != _PDI:
+                pass
+    return "".join(reversed(stack))
 
 
 def _table_open() -> str:
@@ -632,8 +771,9 @@ def _units_note() -> str:
             "parentheses after it."
         )
     return (
-        "Lengths are shown in millimeters; the exact SI value (meters) is in the "
-        "<code>data-si</code> attribute and the tooltip of each value."
+        "Lengths are shown in millimeters, areas in cm2 and volumes in cm3; the exact SI "
+        "value (m, m2 or m3) is in the <code>data-si</code> attribute and the tooltip of "
+        "each value."
     )
 
 
@@ -681,7 +821,7 @@ def _provenance_rows(path: str, value: object, key: str = "") -> list[tuple[str,
         quantity = value.get("quantity")
         for name in sorted(value, key=str):
             unit_key = quantity if name == "value" and isinstance(quantity, str) else str(name)
-            child = f"{path}.{name}" if path else str(name)
+            child = f"{path}.{_closed(name)}" if path else _closed(name)
             rows.extend(_provenance_rows(child, value[name], unit_key))
         return rows
     if isinstance(value, list):
@@ -720,12 +860,14 @@ def _table(rows: list[tuple[str, str]]) -> str:
 def _scaled(value_si: float, shown: float, unit_si: str, unit: str) -> str:
     """A converted value with its exact stored SI value.
 
-    Normally in ``data-si`` and the tooltip; for print, inline in parentheses.
+    Normally in ``data-si`` and the tooltip; for print, inline in parentheses. When the
+    conversion overflows (a huge stored value becomes ``inf``) or is not a number, the stored SI
+    value is shown instead of the converted one, so a finite stored value never reads ``inf``.
     """
     si = f"{value_si!r} {unit_si}"
-    text = f"{format_significant(shown)} {unit}"
+    text = f"{format_significant(shown)} {unit}" if math.isfinite(shown) else si
     if _FOR_PRINT.get():
-        return f"{_e(text)} ({_e(si)})"
+        return _e(text) if text == si else f"{_e(text)} ({_e(si)})"
     return f'<span data-si="{_e(si)}" title="{_e(si)}">{_e(text)}</span>'
 
 
@@ -788,14 +930,22 @@ def _parting_plane(reference: CastingModelRef) -> str:
     return f"flat, {offset} from the model origin along the mold top direction"
 
 
-def _wall(record: AnalysisRecord) -> str:
-    # As in the app and the CLI (mrfoundry.app.wall_text.wall_not_determined): an estimate on a
-    # grid that misses part of the solid, or closes a gap in it, is "not determined", also when
-    # an older record still stores a value. Without such a warning no wall is "not found".
-    lost = record.thinnest_wall_source == "estimated" and any(
+def _wall_not_determined(record: AnalysisRecord) -> bool:
+    """Whether the report treats the thinnest wall of ``record`` as not determined.
+
+    As in the app and the CLI (mrfoundry.app.wall_text.wall_not_determined): an estimate on a
+    grid that misses part of the solid, or closes a gap in it, is "not determined", also when
+    an older record still stores a value and an uncertainty. The analysis table, the
+    Assumptions section and the Sources table all use this one check.
+    """
+    return record.thinnest_wall_source == "estimated" and any(
         w.quantity in _UNRESOLVED_SOLID_QUANTITIES for w in record.warnings
     )
-    if lost:
+
+
+def _wall(record: AnalysisRecord) -> str:
+    # Only without such a warning is a missing wall "not found".
+    if _wall_not_determined(record):
         return "not determined"
     if record.thinnest_wall_m is None:
         return "not found"
@@ -809,7 +959,9 @@ def _wall(record: AnalysisRecord) -> str:
     uncertainty = record.thinnest_wall_uncertainty_m
     if uncertainty is not None:
         value = f"{value} ± {_mm(uncertainty)}"
-    return f"{value} ({_e(record.thinnest_wall_source)}{across})"
+    source = record.thinnest_wall_source
+    shown = _NOT_RECORDED if source is None else _e(source)
+    return f"{value} ({shown}{across})"
 
 
 def _volume(volume_m3: float) -> str:
@@ -851,18 +1003,31 @@ def _modulus_rows(modulus: ModulusRecord | None) -> list[tuple[str, str]]:
 
 
 def _timings(record: AnalysisRecord) -> str:
-    """Seconds per stage (HTML), rounded to milliseconds; the exact value is in ``data-si``."""
+    """Seconds per stage (HTML), rounded to milliseconds; the exact value is in ``data-si``.
+
+    From ``PLAIN_DECIMAL_MAX`` seconds up, three decimals would print a string of hundreds of
+    digits (``1e300`` as a decimal), so there the duration is shown by
+    :func:`format_significant` in exponent notation (``1e+300 s``).
+    """
     if not record.timings_s:
         return "none recorded"
     return ", ".join(
-        f"{_e(stage)} {_exact(seconds, 's', shown=f'{seconds:.3f} s')}"
+        f"{_e(stage)} {_exact(seconds, 's', shown=f'{_seconds(seconds)} s')}"
         for stage, seconds in record.timings_s.items()
     )
 
 
+def _seconds(seconds: float) -> str:
+    """A stored duration for display: three decimals, or significant digits when huge."""
+    if abs(seconds) < PLAIN_DECIMAL_MAX:
+        return f"{seconds:.3f}"
+    return format_significant(seconds)
+
+
 def _grid_shape(record: AnalysisRecord) -> str:
     shape = record.grid.get("shape")
-    if not isinstance(shape, list):
+    # An empty list passes the element check below but has no count to show.
+    if not isinstance(shape, list) or not shape:
         return "unknown"
     counts = [n for n in shape if isinstance(n, int) and not isinstance(n, bool)]
     if len(counts) != len(shape):
@@ -873,26 +1038,36 @@ def _grid_shape(record: AnalysisRecord) -> str:
 def _results_file(record: AnalysisRecord, loaded: LoadedProject) -> str:
     if record.results_file is None:
         return "none"
-    sha = _sha(loaded.files.get(record.results_file))
+    sha = _sha(loaded, record.results_file)
     return f"<code>{_e(record.results_file)}</code><br>SHA-256 {sha}"
 
 
-def _cad_file(name: str, content: bytes) -> str:
-    return f"<code>{_e(name)}</code><br>SHA-256 {_sha(content)}"
+def _cad_file(loaded: LoadedProject, name: str) -> str:
+    return f"<code>{_e(name)}</code><br>SHA-256 {_sha(loaded, name)}"
 
 
-def _sha(content: bytes | None) -> str:
-    if content is None:
+def _sha(loaded: LoadedProject, name: str) -> str:
+    digest = _member_sha256(loaded, name)
+    if digest is None:
         return "not available"
-    return f"<code>{hashlib.sha256(content).hexdigest()}</code>"
+    return f"<code>{digest}</code>"
 
 
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(_HASH_CHUNK_BYTES), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+def _member_sha256(loaded: LoadedProject, name: str) -> str | None:
+    """SHA-256 (hex) of the archive member ``name``, or ``None`` when the project lacks it.
+
+    Within a ``render_html`` call each member is hashed at most once (see ``_MEMBER_DIGESTS``).
+    """
+    cache = _MEMBER_DIGESTS.get()
+    if cache is not None and name in cache:
+        return cache[name]
+    content = loaded.files.get(name)
+    if content is None:
+        return None
+    digest = hashlib.sha256(content).hexdigest()
+    if cache is not None:
+        cache[name] = digest
+    return digest
 
 
 def _own_version() -> str:

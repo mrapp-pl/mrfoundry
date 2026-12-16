@@ -60,3 +60,18 @@ def test_the_unchanged_coordinate_still_reads(tmp_path: Path) -> None:
     # Control: the same file with the original coordinate.
     path = _box_with_coordinate(tmp_path, "300.")
     assert not read_step(path).IsNull()
+
+
+def test_names_written_as_dollar_do_not_reject_the_file(tmp_path: Path) -> None:
+    # OCCT records "$" instead of a quoted name as a fail, reads the name as an empty
+    # string and the geometry completely; the check of damaged files (#705) ignores it.
+    source = tmp_path / "source.step"
+    write_step(BRepPrimAPI_MakeBox(*BOX_M).Shape(), source)
+    text = source.read_text(encoding="latin-1")
+    dollar = text.replace("CARTESIAN_POINT('',", "CARTESIAN_POINT($,").replace(
+        "ADVANCED_FACE('',", "ADVANCED_FACE($,"
+    )
+    assert dollar != text
+    path = tmp_path / "dollar.step"
+    path.write_text(dollar, encoding="latin-1", newline="")
+    assert not read_step(path).IsNull()

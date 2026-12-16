@@ -35,14 +35,14 @@ the window stays responsive; the actions that would conflict are disabled meanwh
 """
 
 import logging
+import time
 from collections.abc import Callable
 from functools import partial
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Final
 
 import pyvista as pv
-from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -50,9 +50,10 @@ from PySide6.QtGui import (
     QDesktopServices,
     QDragEnterEvent,
     QDropEvent,
-    QKeySequence,
+    QKeyEvent,
 )
 from PySide6.QtWidgets import (
+    QDockWidget,
     QFileDialog,
     QInputDialog,
     QLabel,
@@ -77,13 +78,20 @@ from mrfoundry.app import (
     main_window_save_as,
     main_window_step,
     main_window_zones,
+    side_panel,
 )
 from mrfoundry.app.alloy_choice import AlloyChoice
 from mrfoundry.app.analysis_resolution import (
     AUTOMATIC,
     AnalysisResolution,
 )
-from mrfoundry.app.background_jobs import Job, JobWorker, StepSchema
+from mrfoundry.app.background_jobs import (
+    Job,
+    JobWorker,
+    ProgressJob,
+    StepSchema,
+    is_progress_fraction,
+)
 from mrfoundry.app.demo_model import DEMO_COLOR
 from mrfoundry.app.demo_model import demo_solid as demo_solid
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
@@ -127,13 +135,23 @@ from mrfoundry.app.notices import notices_file
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.profile_setting import ProfileSettingCheck
-from mrfoundry.app.project_panel import DATE_TIME_FORMAT, MOLD_TOP_LABELS, ProjectPanel
+from mrfoundry.app.project_file_name import PROJECT_SUFFIX as PROJECT_SUFFIX
+from mrfoundry.app.project_file_name import project_output_path
+from mrfoundry.app.project_panel import (
+    DATE_TIME_FORMAT,
+    MOLD_TOP_LABELS,
+    ProjectPanel,
+    format_analysis_time,
+)
 from mrfoundry.app.recent_projects import (
     add_recent_project,
     clear_recent_projects,
     load_recent_projects,
     remove_recent_project,
 )
+from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS, key_sequences
+from mrfoundry.app.shortcuts_dialog import ShortcutsDialog
+from mrfoundry.app.version import app_version as app_version
 from mrfoundry.app.window_geometry import restore_window_layout, save_window_layout
 from mrfoundry.app.workflow_steps_panel import WorkflowStepsPanel
 from mrfoundry.core.units import LENGTH_UNITS
@@ -167,9 +185,6 @@ The same units as the command line (:data:`mrfoundry.core.units.LENGTH_UNITS`). 
 carry no unit, so the user states it when opening one; the first, millimeters, is
 preselected."""
 
-PROJECT_SUFFIX: Final = ".mrcast"
-"""File name suffix of a project."""
-
 """Analysis > Analyze: the distance-field analysis."""
 JOB_IMPORT: Final = "import"
 """File > Open model: import a casting model without a project."""
@@ -182,32 +197,60 @@ JOB_SAVE_PROJECT: Final = "save_project"
 
 _DEFAULT_WINDOW_SIZE_PX = (1280, 800)
 _PROGRESS_BAR_WIDTH_PX = 160
+_ELAPSED_TICK_MS = 1000
+"""How often the elapsed time of a running job is refreshed in the status bar."""
+_SECONDS_PER_MINUTE = 60
+_SECONDS_PER_HOUR = 3600
 
 
-def save_as_shortcuts() -> list[QKeySequence]:
-    """Return the keys of File > Save as: the platform's standard Save As keys.
+def format_elapsed(elapsed_s: float) -> str:
+    """Return ``elapsed_s`` as ``mm:ss``, or ``h:mm:ss`` from one hour on.
 
-    Qt defines no standard Save As key on Windows, so there the common Ctrl+Shift+S is used.
+    Fractions of a second are dropped and a negative value counts as zero.
     """
-    keys = QKeySequence.keyBindings(QKeySequence.StandardKey.SaveAs)
-    return keys if keys else [QKeySequence("Ctrl+Shift+S")]
+    total_s = max(0, int(elapsed_s))
+    hours, rest_s = divmod(total_s, _SECONDS_PER_HOUR)
+    minutes, seconds = divmod(rest_s, _SECONDS_PER_MINUTE)
+    if hours:
+        return f"{hours}:{minutes:02d}:{seconds:02d}"
+    return f"{minutes:02d}:{seconds:02d}"
 
 
-def quit_shortcuts() -> list[QKeySequence]:
-    """Return the keys of File > Quit: the platform's standard Quit keys.
+def bring_to_front(window: QWidget) -> None:
+    """Show ``window`` un-minimized, raise it and give it the focus.
 
-    Qt defines no standard Quit key on Windows, so there the common Ctrl+Q is used.
+    Only the minimized bit is cleared, so a maximized window comes back maximized.
     """
-    keys = QKeySequence.keyBindings(QKeySequence.StandardKey.Quit)
-    return keys if keys else [QKeySequence("Ctrl+Q")]
+    window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
+    window.show()
+    window.raise_()
+    window.activateWindow()
 
 
-def app_version() -> str:
-    """Return the installed version of the ``mrf-app`` distribution."""
-    try:
-        return version("mrf-app")
-    except PackageNotFoundError:
-        return "0.0.0"
+class View3D(QtInteractor):
+    """The 3D view: a ``QtInteractor`` that passes no keys to pyvista or VTK.
+
+    By default pyvista binds keys in its render window (for example ``v`` for an isometric
+    view, the Up and Down arrows for zoom, ``q`` to close) and the VTK interactor style
+    binds more (``w`` wireframe, ``s`` surface, ``3`` stereo, ``p`` pick, ``f`` fly to,
+    ``r`` reset camera, ``j``/``t`` joystick or trackball). With the view focused they
+    changed the rendering silently, without a menu entry or undo (#766). Here the view
+    ignores key presses and releases, so Qt hands them to the parent widgets and the app's
+    own shortcuts (:mod:`mrfoundry.app.shortcuts`) are the only keys; pyvista's key table is
+    emptied as well. Mouse rotate, pan and zoom are unchanged.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.iren.clear_key_event_callbacks()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        """Ignore the key: VTK never sees it (pyvista's and VTK's default keys are off)."""
+        event.ignore()
+
+    def keyReleaseEvent(self, event: QKeyEvent) -> None:
+        """Ignore the key release, as :meth:`keyPressEvent` ignores the press."""
+        event.ignore()
 
 
 class MainWindow(QMainWindow):
@@ -218,6 +261,9 @@ class MainWindow(QMainWindow):
 
     With ``view_3d=False`` (no usable OpenGL, see :mod:`mrfoundry.app.opengl`) the window
     shows a message in place of the 3D view, and :attr:`plotter` is ``None``.
+
+    ``clock`` returns seconds from an arbitrary start, like :func:`time.monotonic`; the
+    status bar measures the elapsed time of a running job with it.
     """
 
     analysis_finished = Signal(bool)
@@ -234,6 +280,7 @@ class MainWindow(QMainWindow):
         parent: QWidget | None = None,
         *,
         view_3d: bool = True,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         super().__init__(parent)
         self._switcher = switcher
@@ -263,6 +310,15 @@ class MainWindow(QMainWindow):
         # end of the thread is handled after it returns.
         self._in_job_handler = False
         self._finish_pending = False
+        # The elapsed time of the running job: its start on ``clock``, and a timer that
+        # refreshes the status bar once a second (see _on_elapsed_tick).
+        self._clock = clock
+        self._job_started_s: float | None = None
+        self._elapsed_timer = QTimer(self)
+        # Precise: a coarse timer may fire a little early and show the same second twice.
+        self._elapsed_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._elapsed_timer.setInterval(_ELAPSED_TICK_MS)
+        self._elapsed_timer.timeout.connect(self._on_elapsed_tick)
         self._closed = False
         self._legend_refit_pending = False
         self._analysis_failed = False
@@ -314,7 +370,8 @@ class MainWindow(QMainWindow):
         self.parting_plane_panel.set_ui_language(switcher.language)
 
         self.progress_bar = QProgressBar(self)
-        self.progress_bar.setRange(0, 0)  # busy indicator: the stages report no fraction
+        # A busy indicator, until a job reports a fraction (see _on_job_progress).
+        self.progress_bar.setRange(0, 0)
         self.progress_bar.setMaximumWidth(_PROGRESS_BAR_WIDTH_PX)
         self.progress_bar.hide()
         self.statusBar().addPermanentWidget(self.progress_bar)
@@ -330,7 +387,7 @@ class MainWindow(QMainWindow):
         self.plotter: QtInteractor | None = None
         self.view_unavailable_label: QLabel | None = None
         if view_3d:
-            self.plotter = QtInteractor(self)
+            self.plotter = View3D(self)
             self.plotter.installEventFilter(self)
             # pyvistaqt's own drop handler would add any dropped mesh file to the scene;
             # drops go to the window instead (see dropEvent).
@@ -349,11 +406,9 @@ class MainWindow(QMainWindow):
         menu_bar = self.menuBar()
         self.file_menu = menu_bar.addMenu("")
         self.new_project_action = QAction(self)
-        self.new_project_action.setShortcut(QKeySequence.StandardKey.New)
         self.new_project_action.triggered.connect(self.new_project_dialog)
         self.file_menu.addAction(self.new_project_action)
         self.open_project_action = QAction(self)
-        self.open_project_action.setShortcut(QKeySequence.StandardKey.Open)
         self.open_project_action.triggered.connect(self.open_project_dialog)
         self.file_menu.addAction(self.open_project_action)
         self.recent_menu = QMenu(self)
@@ -362,13 +417,11 @@ class MainWindow(QMainWindow):
         self.clear_recent_action = QAction(self)
         self.clear_recent_action.triggered.connect(self.clear_recent_projects)
         self.save_project_action = QAction(self)
-        self.save_project_action.setShortcut(QKeySequence.StandardKey.Save)
         self.save_project_action.triggered.connect(
             lambda _checked=False: self.save_current_project()
         )
         self.file_menu.addAction(self.save_project_action)
         self.save_project_as_action = QAction(self)
-        self.save_project_as_action.setShortcuts(save_as_shortcuts())
         self.save_project_as_action.triggered.connect(self.save_as_dialog)
         self.file_menu.addAction(self.save_project_as_action)
         self.export_report_action = QAction(self)
@@ -394,7 +447,6 @@ class MainWindow(QMainWindow):
         self.file_menu.addMenu(self.profile_menu)
         self.file_menu.addSeparator()
         self.quit_action = QAction(self)
-        self.quit_action.setShortcuts(quit_shortcuts())
         self.quit_action.triggered.connect(self.close)
         self.file_menu.addAction(self.quit_action)
 
@@ -439,6 +491,28 @@ class MainWindow(QMainWindow):
         self.choose_alloy_action.triggered.connect(self.choose_alloy_dialog)
         self.material_menu.addAction(self.choose_alloy_action)
 
+        # A panel closed with its title-bar button comes back through this menu. Each entry is
+        # the panel's own toggle action: its text is the panel title and its check mark follows
+        # whether the panel is shown. The panels still appear and hide by themselves as before.
+        self.view_menu = menu_bar.addMenu("")
+        self.panel_view_actions: dict[QDockWidget, QAction] = {}
+        dock: QDockWidget
+        for dock in (
+            self.project_panel,
+            self.parting_plane_panel,
+            self.workflow_steps_panel,
+            self.model_panel,
+            self.field_panel,
+            self.feeding_zone_panel,
+        ):
+            action = dock.toggleViewAction()
+            self.view_menu.addAction(action)
+            self.panel_view_actions[dock] = action
+            # A panel is emptied just before it hides itself, by code that does not always
+            # call _update_actions: its entry is updated when its visibility changes.
+            dock.visibilityChanged.connect(self._on_panel_visibility_changed)
+        self.view_menu.aboutToShow.connect(self._update_view_actions)
+
         self.language_menu = menu_bar.addMenu("")
         self._language_group = QActionGroup(self)
         self._language_group.setExclusive(True)
@@ -456,10 +530,14 @@ class MainWindow(QMainWindow):
         self.help_menu = menu_bar.addMenu("")
         # Never disabled by _update_actions: the guide can be read while a job runs.
         self.user_guide_action = QAction(self)
-        self.user_guide_action.setShortcut(QKeySequence.StandardKey.HelpContents)
         self.user_guide_action.triggered.connect(self.show_user_guide)
         self.help_menu.addAction(self.user_guide_action)
         self.help_viewer: HelpViewer | None = None
+        # Not in WINDOW_SHORTCUTS: Qt has no standard key for it, and no key is invented.
+        self.keyboard_shortcuts_action = QAction(self)
+        self.keyboard_shortcuts_action.triggered.connect(self.show_keyboard_shortcuts)
+        self.help_menu.addAction(self.keyboard_shortcuts_action)
+        self.shortcuts_dialog: ShortcutsDialog | None = None
         self.about_action = QAction(self)
         self.about_action.triggered.connect(self.show_about)
         self.help_menu.addAction(self.about_action)
@@ -469,6 +547,7 @@ class MainWindow(QMainWindow):
         self.about_qt_action = QAction(self)
         self.about_qt_action.triggered.connect(self.show_about_qt)
         self.help_menu.addAction(self.about_qt_action)
+        self._set_shortcuts()
 
         self.setAcceptDrops(True)
         main_window_drop.forward_floating_dock_drops(self)
@@ -509,6 +588,12 @@ class MainWindow(QMainWindow):
         if event.type() == QEvent.Type.LanguageChange:
             self.retranslate_ui()
         super().changeEvent(event)
+
+    def _set_shortcuts(self) -> None:
+        """Give the actions of :data:`~mrfoundry.app.shortcuts.WINDOW_SHORTCUTS` their keys."""
+        for name, shortcut in WINDOW_SHORTCUTS.items():
+            action: QAction = getattr(self, name)
+            action.setShortcuts(key_sequences(shortcut))
 
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
@@ -575,9 +660,13 @@ class MainWindow(QMainWindow):
         )
         self.tool_bar.setWindowTitle(self.tr("Tool bar"))
         self.orientation_menu.setTitle(self.tr("&Orientation"))
-        for axis, action in self.mold_top_actions.items():
+        # A number mnemonic (&1 ... &6, in the order of MOLD_TOP_LABELS) picks an entry in the
+        # open menu: the entries share their first letters (+X and -X) in both languages. The
+        # prefix stays outside tr(), as in File > Open recent, so the translation is unchanged.
+        for number, (axis, action) in enumerate(self.mold_top_actions.items(), start=1):
             label = MOLD_TOP_LABELS[axis]
-            action.setText(self.tr("Mold top: {direction}").format(direction=label))
+            text = self.tr("Mold top: {direction}").format(direction=label)
+            action.setText(f"&{number} {text}")
             action.setStatusTip(
                 self.tr("The mold top is in the {direction} direction of the model").format(
                     direction=label
@@ -590,10 +679,17 @@ class MainWindow(QMainWindow):
         self.choose_alloy_action.setStatusTip(
             self.tr("Choose the alloy of the open project from the alloys of the foundry profile")
         )
+        self.view_menu.setTitle(self.tr("&View"))
+        for dock in self.panel_view_actions:
+            side_panel.retranslate_title_bar_buttons(dock)
         self.language_menu.setTitle(self.tr("&Language"))
         self.help_menu.setTitle(self.tr("&Help"))
         self.user_guide_action.setText(self.tr("&User guide"))
         self.user_guide_action.setStatusTip(self.tr("Read the user guide (works offline)"))
+        self.keyboard_shortcuts_action.setText(self.tr("&Keyboard shortcuts"))
+        self.keyboard_shortcuts_action.setStatusTip(
+            self.tr("List the keyboard shortcuts of the window")
+        )
         self.about_action.setText(self.tr("&About"))
         self.licenses_action.setText(self.tr("&Third-party licenses"))
         self.about_qt_action.setText(self.tr("About &Qt"))
@@ -601,6 +697,8 @@ class MainWindow(QMainWindow):
         if self.view_unavailable_label is not None:
             self.view_unavailable_label.setText(self.view_unavailable_text())
         self.statusBar().showMessage(self.status_text())
+        if self.shortcuts_dialog is not None:  # it shows the menu texts set above
+            self.shortcuts_dialog.retranslate_ui()
         if self._shown is not None:
             # The legend title is drawn in the 3D scene; redraw it in the new language.
             self._show_slice()
@@ -645,8 +743,8 @@ class MainWindow(QMainWindow):
         }
         return texts.get(kind, self.tr("Working..."))
 
-    def status_text(self) -> str:
-        """Return the status bar message for the current state."""
+    def _job_message(self) -> str | None:
+        """Return the message of the running job without its elapsed time, if a job runs."""
         if self._job_status_kind in (
             JOB_ANALYSIS,
             JOB_HOT_SPOTS,
@@ -656,6 +754,13 @@ class MainWindow(QMainWindow):
             return self.stage_text(self._job_stage or "")
         if self._job_status_kind is not None:
             return self.job_text(self._job_status_kind)
+        return None
+
+    def status_text(self) -> str:
+        """Return the status bar message for the current state."""
+        job_message = self._job_message()
+        if job_message is not None:
+            return self._with_elapsed_time(job_message)
         parts: list[str] = []
         shown = self._shown
         result = self._import_result
@@ -670,7 +775,7 @@ class MainWindow(QMainWindow):
                     self.tr(
                         "Stored analysis of {date}. Voxel spacing {spacing} mm, warnings: {count}."
                     ).format(
-                        date=created_at.astimezone().strftime(DATE_TIME_FORMAT),
+                        date=format_analysis_time(created_at, DATE_TIME_FORMAT),
                         spacing=spacing,
                         count=count,
                     )
@@ -699,6 +804,13 @@ class MainWindow(QMainWindow):
         if self._loaded_project is None:
             parts.append(self.tr("Without a project, analysis results are not saved."))
         return " ".join(parts)
+
+    def _with_elapsed_time(self, message: str) -> str:
+        """Return ``message`` of the running job followed by its elapsed time."""
+        if self._job_started_s is None:
+            return message
+        elapsed = format_elapsed(self._clock() - self._job_started_s)
+        return self.tr("{message} Elapsed time: {elapsed}").format(message=message, elapsed=elapsed)
 
     def legend_title(self) -> str:
         """Return the title of the color legend; its unit is millimeters."""
@@ -749,9 +861,14 @@ class MainWindow(QMainWindow):
                 self.help_viewer.deleteLater()
             self.help_viewer = HelpViewer(guide_dir, self)
             self.help_viewer.show_index()
-        self.help_viewer.show()
-        self.help_viewer.raise_()
-        self.help_viewer.activateWindow()
+        bring_to_front(self.help_viewer)
+
+    def show_keyboard_shortcuts(self) -> None:
+        """Show the list of the window's keyboard shortcuts (Help > Keyboard shortcuts)."""
+        if self.shortcuts_dialog is None:
+            actions = {name: getattr(self, name) for name in WINDOW_SHORTCUTS}
+            self.shortcuts_dialog = ShortcutsDialog(actions, self)
+        bring_to_front(self.shortcuts_dialog)
 
     def show_third_party_notices(self) -> None:
         """Open the installed third-party notices file, or say that this run has none."""
@@ -856,10 +973,12 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def project_output_path(target: Path) -> Path:
-        """Return ``target`` with ``.mrcast`` added unless it already has that suffix."""
-        if target.suffix.lower() == PROJECT_SUFFIX:
-            return target
-        return target.with_name(target.name + PROJECT_SUFFIX)
+        """Return ``target`` with ``.mrcast`` added unless it already has that suffix.
+
+        The rule is :func:`mrfoundry.app.project_file_name.project_output_path`, shared with
+        ``mrf import -o``.
+        """
+        return project_output_path(target)
 
     def open_project_dialog(self) -> None:
         """Ask for a project file and open it (:meth:`open_project`)."""
@@ -1045,9 +1164,9 @@ class MainWindow(QMainWindow):
         """
         if self.is_busy:
             return False
-        if project.suffix.lower() != PROJECT_SUFFIX:
-            project = project.with_name(project.name + PROJECT_SUFFIX)
-            overwrite = False
+        target = project_output_path(project)
+        if target != project:
+            project, overwrite = target, False
         return self._start_job(
             JOB_CREATE_PROJECT,
             partial(
@@ -1290,8 +1409,9 @@ class MainWindow(QMainWindow):
         export).
         ``finalize(chosen, selected_filter)`` turns the name the dialog returned into the
         final path, adding a suffix when the name has none. Returns ``None`` when the dialog
-        is cancelled or the user declines to replace an existing file that the added suffix
-        led to (see :meth:`_confirm_added_suffix_overwrite`).
+        is cancelled, the final path is an existing folder, or the user declines to replace
+        an existing file that the added suffix led to (see
+        :meth:`_confirm_added_suffix_overwrite`).
         """
         target, selected_filter = QFileDialog.getSaveFileName(
             self, title, str(start), ";;".join(filters)
@@ -1307,8 +1427,19 @@ class MainWindow(QMainWindow):
 
         The dialog confirms overwriting only the name the user typed. When a suffix was added
         afterwards (``final`` differs from ``chosen``) and that file exists, the user is asked
-        here; a name that was not changed needs no second question.
+        here; a name that was not changed needs no second question. When ``final`` is an
+        existing folder, nothing is offered for replacement: the user is told and the save
+        does not start.
         """
+        if final.is_dir():
+            QMessageBox.warning(
+                self,
+                self.tr("Folder exists"),
+                self.tr("A folder named {name} already exists. Choose another name.").format(
+                    name=final.name
+                ),
+            )
+            return False
         if final == chosen or not final.exists():
             return True
         answer = QMessageBox.question(
@@ -1524,7 +1655,7 @@ class MainWindow(QMainWindow):
     def _start_job(
         self,
         kind: str,
-        job: Job,
+        job: Job | ProgressJob,
         *,
         on_success: Callable[[object], None],
         on_failure: Callable[[BaseException], None],
@@ -1536,7 +1667,8 @@ class MainWindow(QMainWindow):
         not touch the window. While it runs the conflicting actions are disabled, the
         progress bar is shown and the status bar tells what is going on. ``on_success`` gets
         the job's result and ``on_failure`` the exception it raised, both on the GUI thread;
-        then the actions are enabled again and :attr:`job_finished` is emitted.
+        then the actions are enabled again and :attr:`job_finished` is emitted. The progress
+        bar is a busy indicator, except while a :class:`ProgressJob` reports a fraction.
         """
         if self.is_busy:
             return False
@@ -1544,6 +1676,7 @@ class MainWindow(QMainWindow):
         # Bound methods of the window: the signals come from the worker thread and must be
         # queued to the GUI thread.
         worker.stage_changed.connect(self._on_job_stage)
+        worker.progress_changed.connect(self._on_job_progress)
         worker.succeeded.connect(self._on_job_succeeded)
         worker.failed.connect(self._on_job_failed)
         worker.finished.connect(self._on_worker_finished)
@@ -1557,7 +1690,10 @@ class MainWindow(QMainWindow):
         self._finish_pending = False
         self._job_success_handler = on_success
         self._job_failure_handler = on_failure
+        self._job_started_s = self._clock()
+        self._elapsed_timer.start()
         self._update_actions()
+        self._show_busy_progress()
         self.progress_bar.show()
         self.statusBar().showMessage(self.status_text())
         worker.start()
@@ -1575,12 +1711,54 @@ class MainWindow(QMainWindow):
         if not self._job_is_current() or self._job_status_kind is None:
             return
         self._job_stage = stage
+        # A new stage starts without a fraction until the job reports one.
+        self._show_busy_progress()
         self.statusBar().showMessage(self.status_text())
+
+    def _on_elapsed_tick(self) -> None:
+        """Show the job's message with its new elapsed time (the timer of _start_job)."""
+        # Not once the job's result has arrived: its handler sets the status bar itself.
+        if not self._job_is_current():
+            return
+        job_message = self._job_message()
+        if job_message is None:
+            return
+        # Another message (a refused drop or close) stays until the job's next stage; an
+        # empty bar (a status tip was cleared) shows the job's message again.
+        shown = self.statusBar().currentMessage()
+        if shown and not shown.startswith(job_message):
+            return
+        self.statusBar().showMessage(self.status_text())
+
+    def _drop_elapsed_time(self) -> None:
+        """Show the job's message without its elapsed time: the job's result has arrived.
+
+        Its handler may keep the status bar as it is while a dialog is open; the time must
+        not stay there frozen. Another message shown during the job is left alone.
+        """
+        job_message = self._job_message()
+        if job_message is not None and self.statusBar().currentMessage().startswith(job_message):
+            self.statusBar().showMessage(job_message)
+
+    def _on_job_progress(self, done: int, total: int) -> None:
+        """Show ``done`` of ``total`` in the progress bar; ignore a report that is no fraction."""
+        if not self._job_is_current() or self._job_status_kind is None:
+            return
+        if not is_progress_fraction(done, total):
+            return
+        self.progress_bar.setRange(0, total)
+        self.progress_bar.setValue(done)
+
+    def _show_busy_progress(self) -> None:
+        """Turn the progress bar back into a busy indicator (no fraction)."""
+        self.progress_bar.setRange(0, 0)
 
     def _on_job_succeeded(self, result: object) -> None:
         if not self._job_is_current():
             return
+        self._drop_elapsed_time()
         self._job_status_kind = None
+        self._show_busy_progress()
         handler, self._job_success_handler = self._job_success_handler, None
         self._in_job_handler = True
         try:
@@ -1593,7 +1771,9 @@ class MainWindow(QMainWindow):
     def _on_job_failed(self, error: BaseException) -> None:
         if not self._job_is_current():
             return
+        self._drop_elapsed_time()
         self._job_status_kind = None
+        self._show_busy_progress()
         handler, self._job_failure_handler = self._job_failure_handler, None
         self._in_job_handler = True
         try:
@@ -1623,12 +1803,15 @@ class MainWindow(QMainWindow):
         worker, kind = self._worker, self._worker_kind
         self._worker = None
         self._worker_kind = None
+        self._elapsed_timer.stop()
+        self._job_started_s = None
         self._job_status_kind = None
         self._job_stage = None
         self._job_success_handler = None
         self._job_failure_handler = None
         message, self._job_done_message = self._job_done_message, None
         self._update_actions()
+        self._show_busy_progress()
         self.progress_bar.hide()
         self.statusBar().showMessage(message if message is not None else self.status_text())
         if worker is not None:
@@ -1694,9 +1877,13 @@ class MainWindow(QMainWindow):
         for axis, action in self.mold_top_actions.items():
             action.setEnabled(idle and has_model)
             action.setChecked(axis == current)
+            # the menu text without its number mnemonic: a tool tip shows "&" as it is
             action.setToolTip(
-                action.text() if has_model else self.tr("Open a project to choose the mold top.")
+                self.tr("Mold top: {direction}").format(direction=MOLD_TOP_LABELS[axis])
+                if has_model
+                else self.tr("Open a project to choose the mold top.")
             )
+        self._update_view_actions()
         plane = self.parting_plane
         self.parting_plane_panel.set_state(
             self.parting_plane_range_m(),
@@ -1704,6 +1891,37 @@ class MainWindow(QMainWindow):
             has_orientation=orientation is not None,
             editable=idle,
         )
+
+    def _panel_has_content(self, panel: QDockWidget) -> bool:
+        """Return whether ``panel`` has something to show (see :meth:`_update_view_actions`)."""
+        if panel is self.model_panel:
+            return self._import_result is not None
+        if panel is self.field_panel:
+            return self._shown is not None
+        if panel is self.feeding_zone_panel:
+            return self.feeding_zone_panel.analysis is not None
+        # The project, parting plane and workflow steps panels.
+        return self._loaded_project is not None
+
+    def _update_view_actions(self) -> None:
+        """Enable a View menu entry only while its panel has something to show.
+
+        The panels hide themselves while they are empty; the menu would otherwise show an
+        empty panel. A shown panel can always be closed from the menu.
+        """
+        for panel, action in self.panel_view_actions.items():
+            action.setEnabled(not panel.isHidden() or self._panel_has_content(panel))
+
+    def _on_panel_visibility_changed(self, _visible: bool) -> None:
+        self._update_view_actions()
+
+    def createPopupMenu(self) -> QMenu | None:
+        """Return the right-click menu of the panels and the tool bar.
+
+        It holds the same panel entries as the View menu, so they are updated first.
+        """
+        self._update_view_actions()
+        return super().createPopupMenu()
 
     def _on_slice_changed(self, _axis: int, _index: int) -> None:
         main_window_analysis.on_slice_changed(self, _axis, _index)

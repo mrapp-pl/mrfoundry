@@ -133,8 +133,9 @@ excludes = [
     "vtkmodules.vtkAcceleratorsVTKmFilters",
 ]
 
-# mrfoundry.app.model_readers loads mrfoundry.cad by name (ADR 0008), which PyInstaller's
-# import analysis does not follow. OCP (cadquery-ocp-novtk) itself needs no hook: its single
+# mrfoundry.app.model_readers imports mrfoundry.cad statically, inside build_reader_registry
+# (ADR 0008). The spec lists it here anyway, as a guard, so the bundle keeps the STEP reader
+# even if that import moves. OCP (cadquery-ocp-novtk) itself needs no hook: its single
 # extension module is found through the imports of mrfoundry.cad, and PyInstaller collects
 # the OpenCASCADE libraries it links against (cadquery_ocp_novtk.libs, a
 # delvewheel/auditwheel directory) by binary analysis.
@@ -351,7 +352,7 @@ exe = EXE(
     version=str(GUI_VERSION_FILE),
 )
 
-# Second executable in the same folder: the command-line tool `mrf` (mrfoundry.app.cli.main).
+# Second executable in the same folder: the command-line tool `mrf` (mrfoundry.app.cli_entry.main).
 # It is a console program, so `mrf --help` prints to the terminal. Both executables go into
 # one COLLECT ("Multipackaging with One-Folder Apps" in the PyInstaller manual, Spec Files:
 # "use a shared COLLECT statement"), so they share one _internal folder.

@@ -27,7 +27,7 @@ from mrfoundry.mesh.resolution import (
     voxels_across_wall,
 )
 from mrfoundry.mesh.voxel_grid import GENERATOR_NAME, GENERATOR_VERSION, VoxelGrid
-from mrfoundry.mesh.voxelize import voxelize
+from mrfoundry.mesh.voxelization import voxelize
 
 __all__ = [
     "DEFAULT_ALIGNMENT",

@@ -278,6 +278,60 @@ def test_reopened_project_lists_and_shows_the_stored_analysis(
         assert window.slice_actor is not None
 
 
+def test_stored_analysis_time_out_of_local_range_is_shown_in_utc_in_the_status_bar(
+    make_window: Callable[[], "MainWindow"],
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stored time at the start of the ``datetime`` range cannot be shown west of UTC.
+
+    ``astimezone()`` raises ``OverflowError`` for it; the status bar shows it in UTC, as the
+    project panel does, instead of failing.
+    """
+    from datetime import datetime
+
+    from mrfoundry.app.project_panel import DATE_TIME_FORMAT, UTC_SUFFIX
+    from mrfoundry.project import load_project, save_project
+
+    tzset = getattr(time, "tzset", None)
+    if tzset is None:
+        pytest.skip("time.tzset is not available on this platform (Windows)")
+    first = make_window()
+    project = _new_project(first, step_file, tmp_path)
+    _analyze(first, wait_until)
+    first.close()
+
+    earliest = datetime.fromisoformat("0001-01-01T00:00:00Z")
+    loaded = load_project(project)
+    record = loaded.project.analyses[0].model_copy(update={"created_at": earliest})
+    save_project(
+        loaded.project.model_copy(update={"analyses": [record]}),
+        project,
+        loaded.files,
+        provenance=loaded.provenance,
+    )
+
+    monkeypatch.setenv("TZ", "EST+5")
+    tzset()
+    try:
+        with pytest.raises(OverflowError):
+            earliest.astimezone()
+        window = make_window()
+        assert window.open_project(project)
+        _finish_job(window)
+        window.project_panel.select(0)
+        status = window.statusBar().currentMessage()
+    finally:
+        # Restore TZ first and then apply it, so a TZ set before the test is in effect again.
+        monkeypatch.undo()
+        tzset()
+    # Compared with strftime itself: "%Y" pads year 1 to "0001" on some platforms only.
+    date = earliest.strftime(DATE_TIME_FORMAT) + UTC_SUFFIX
+    assert status.startswith(f"Stored analysis of {date}. ")
+
+
 def test_gui_and_command_show_the_same_numbers(
     window: "MainWindow", step_file: Path, tmp_path: Path, wait_until: WaitUntil
 ) -> None:
@@ -1221,16 +1275,23 @@ def test_polish_mold_top_texts(
 ) -> None:
     _stl_project(window, tmp_path)
     assert window.set_mold_top("-x")
+    minus_x = "\N{MINUS SIGN}X"
+    # the tool tip is the menu text without its number mnemonic (a tool tip shows "&" as is)
+    assert window.mold_top_actions["-x"].toolTip() == f"Mold top: {minus_x}"
     window.language_actions["pl"].trigger()
 
     def pl(context: str, source: str) -> str:
         return ui_translation("pl", context, source)
 
-    minus_x = "\N{MINUS SIGN}X"
     assert window.orientation_menu.title() == pl("MainWindow", "&Orientation")
-    assert window.mold_top_actions["-x"].text() == pl("MainWindow", "Mold top: {direction}").format(
-        direction=minus_x
-    )
+    # -X is the second entry of MOLD_TOP_LABELS, so its number mnemonic is &2
+    assert window.mold_top_actions["-x"].text() == "&2 " + pl(
+        "MainWindow", "Mold top: {direction}"
+    ).format(direction=minus_x)
+    assert window.mold_top_actions["-x"].toolTip() == pl(
+        "MainWindow", "Mold top: {direction}"
+    ).format(direction=minus_x)
+    assert not any("&" in action.toolTip() for action in window.mold_top_actions.values())
     panel_line = pl("ProjectPanel", "Mold top: {direction}").format(direction=minus_x)
     assert panel_line in window.project_panel.info_text()
     assert window.save_current_project()
@@ -1344,6 +1405,28 @@ def test_unchecking_removes_the_parting_plane(window: "MainWindow", tmp_path: Pa
     assert not panel.offset_spin.isEnabled()
     assert window.save_current_project()
     _finish_job(window)
+
+
+def test_a_new_project_does_not_show_the_previous_parting_height(
+    window: "MainWindow", tmp_path: Path
+) -> None:
+    panel = window.parting_plane_panel
+    first, second = tmp_path / "first", tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    _stl_project(window, first)
+    assert window.set_mold_top("+z")
+    assert window.set_parting_plane(0.005)
+    assert window.save_current_project()
+    _finish_job(window)
+    assert panel.offset_spin.text() == "5.00 mm"
+
+    _stl_project(window, second)  # File > New project from model: no mold top, no plane
+
+    assert window.parting_plane is None
+    assert panel.offset_spin.text() == panel.offset_spin.specialValueText()
+    assert (panel.offset_spin.minimum(), panel.offset_spin.maximum()) == (0.0, 0.0)
+    assert panel.offset_slider.value() == panel.offset_slider.minimum()
 
 
 def test_another_mold_top_removes_the_parting_plane(window: "MainWindow", tmp_path: Path) -> None:
@@ -1487,7 +1570,7 @@ def test_polish_parting_plane_texts(
 
     panel = window.parting_plane_panel
     assert panel.windowTitle() == pl("PartingPlanePanel", "Parting plane")
-    assert panel.enabled_check.text() == pl("PartingPlanePanel", "Flat parting plane")
+    assert panel.enabled_check.text() == pl("PartingPlanePanel", "Flat &parting plane")
     assert panel.hint_text() == pl("PartingPlanePanel", "Undercuts are not checked yet.")
     panel_line = pl("ProjectPanel", "Parting plane: {offset} mm along the mold top").format(
         offset="12,5"
@@ -1674,6 +1757,37 @@ def test_no_duplicate_mnemonics_between_menu_bar_and_docked_panels(
     assert len(owners) >= 9  # menu bar titles plus the panel labels were found
     duplicates = {letter: texts for letter, texts in owners.items() if len(texts) > 1}
     assert not duplicates
+
+
+@pytest.mark.parametrize(("language", "letter"), [("en", "p"), ("pl", "i")])
+def test_flat_parting_plane_check_box_has_its_own_mnemonic(
+    window: "MainWindow", language: str, letter: str
+) -> None:
+    """Alt+letter reaches the check box, and no other control of the panel uses the letter."""
+    import re
+
+    from PySide6.QtWidgets import QAbstractButton, QGroupBox, QLabel
+
+    window.language_actions[language].trigger()
+    panel = window.parting_plane_panel
+    widget = panel.widget()
+    assert widget is not None
+
+    def letters(text: str) -> list[str]:
+        return [match.group(1).casefold() for match in re.finditer(r"&(?!&)(.)", text)]
+
+    assert letters(panel.enabled_check.text()) == [letter]
+    others = [
+        *(label.text() for label in widget.findChildren(QLabel)),
+        *(
+            button.text()
+            for button in widget.findChildren(QAbstractButton)
+            if button is not panel.enabled_check
+        ),
+        *(group.title() for group in widget.findChildren(QGroupBox)),
+    ]
+    assert any(letters(text) for text in others)  # the label and the button were found
+    assert [text for text in others if letter in letters(text)] == []
 
 
 # -- audit 2026-12-07: save action, pending spin input, UI-language numbers -----------------

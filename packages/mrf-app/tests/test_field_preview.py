@@ -113,12 +113,12 @@ def _run_analysis(window: "MainWindow", wait_until: WaitUntil) -> "ShownAnalysis
 
 def _english_labels(window: "MainWindow") -> list[str]:
     """Return the legend's tick labels as the English UI draws them (with a dot)."""
-    from mrfoundry.app.legend_labels import legend_tick_texts
+    from mrfoundry.app.legend_labels import legend_label_format, legend_tick_texts
 
     actor = window.slice_actor
     assert actor is not None
     low_mm, high_mm = actor.mapper.scalar_range
-    return legend_tick_texts(low_mm, high_mm, 5, "%.1f")
+    return legend_tick_texts(low_mm, high_mm, 5, legend_label_format(low_mm, high_mm))
 
 
 def _text_actors_in_view(window: "MainWindow") -> list[str]:
@@ -176,8 +176,11 @@ def test_slice_follows_the_axis_and_the_slider(window: "MainWindow", wait_until:
     panel = window.field_panel
     for axis in (0, 1, 2):
         panel.axis_combo.setCurrentIndex(axis)
-        assert panel.slider.maximum() == result.field.grid.shape[axis] - 1
-        panel.slider.setValue(1)
+        # The slider counts layers from 1 (issue #1178); value 2 is the 0-based layer 1.
+        assert panel.slider.minimum() == 1
+        assert panel.slider.maximum() == result.field.grid.shape[axis]
+        panel.slider.setValue(2)
+        assert panel.index == 1
         actor = window.slice_actor
         assert actor is not None
         low, high = actor.GetBounds()[2 * axis : 2 * axis + 2]

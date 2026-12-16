@@ -8,13 +8,18 @@ The check fails (exit code 1) when:
   that is not valid UTF-8 also leaves the content hash uncompared), an entry of either file
   is never closed (it hides every entry after it: one error each; for the profile's
   ``refs.bib`` its keys are then not checked and the content hash is not compared), or the
-  manifest fails its schema (unknown ``schema_version``, a released profile without
+  manifest is not valid UTF-8, starts with a UTF-8 byte order mark, is not valid TOML or
+  fails its schema (unknown ``schema_version``, a released profile without
   ``content_hash``, ...),
-- a ``*.toml`` file lies outside ``profile.toml``, the sections and ``materials/``, so it would
-  not be loaded (rule 11),
-- a data file is not valid TOML, fails the schema of :mod:`mrfoundry.core.profile` (units,
-  ranges, origin metadata and confidence ceilings, preset ratio against its system type, ...)
-  or holds an entry kind that does not belong in its section,
+- a ``*.toml`` file lies outside ``profile.toml``, the sections and ``materials/``, or lies
+  in a section but would not be loaded (a suffix not in lowercase, the bare name ``.toml``)
+  (rule 11),
+- a data file is not a regular file (a named pipe, ...; it is never opened), is not valid
+  UTF-8, starts with a UTF-8 byte order mark, is not valid TOML, fails the schema of
+  :mod:`mrfoundry.core.profile` (units, ranges, origin metadata and confidence ceilings,
+  preset ratio against its system type, ...) or holds an entry kind that does not belong in
+  its section (one error per data file of a section, however many checks read it; a
+  dataset outside the sections is reported by each parameter that points to it),
 - an entry id repeats, one parameter id is given in two units (or in another unit than the
   public constant of that id), or tables of one id differ in ``x_quantity`` or ``y_unit``,
 - the ADR 0010 materials checker fails on ``materials/`` (layered on the public materials),
@@ -24,27 +29,44 @@ The check fails (exit code 1) when:
 - an entry still has ``source = "TODO(source)"``, unless ``--allow-todo`` is given,
 - a reference does not resolve: material ids, mold types, pour time methods and their chart
   tables (over ``mass_kg``, in ``s``), ladles, basins, filters, and calibration datasets with
-  their canonical hash and at least ``sample_count`` pours,
+  their canonical hash,
+- a calibrated parameter disagrees with its dataset (ADR 0017 section 6): fewer than
+  ``sample_count`` pours agree with it, fewer than ``sample_count`` agreeing pours lie inside
+  its ``input_domain``, or its value lies outside its ``spread``; a coefficient in
+  ``s/kg^0.5``, fitted on every agreeing pour, also fails when ``sample_count`` is below their
+  number, when one of them lies outside its ``input_domain`` or when its ``input_domain`` is
+  wider than their span. A pour agrees when it uses the parameter's ``pour_time_definition``
+  and matches its ``applies_to`` (alloy, alloy family, system, mold type, mold class, filter,
+  mass range; :func:`pour_mismatches`). One dataset may serve several parameters: a pour that
+  does not agree is left out of that parameter's calibration and ``sample_count``, and is
+  listed with the reason in one note per parameter (:attr:`CheckReport.notes`), not an error,
+- a parameter in ``s/kg^0.5`` names a pour time method that is not ``sqrt_mass`` or that
+  states another ``mass_basis`` (the mass of mu is the gross poured mass, whatever the method),
+- pour time methods that name one chart table state different ``mass_basis`` (a chart is
+  valid for one mass basis), or the chart table states another ``mass_basis`` than they do,
 - two entries of one id make resolution depend on file order (``applies_to`` conflicts and
   overlapping ``mass_range_kg``, ADR 0017 section 4),
 - a released profile does not match its ``content_hash``.
 
-A draft profile passes with a warning. ``--release`` checks the profile, requires a changelog
-entry for its revision, then writes ``content_hash`` (at the top and in that changelog entry)
-and sets ``status = "released"`` in ``profile.toml``. A revision whose changelog entry already
-records another hash is not released again: changed content needs a new revision.
+A directory without ``profile.toml`` is one error and nothing else is checked, so a wrong
+``--path`` does not walk a whole tree. A draft profile passes with a warning. ``--release``
+checks the profile, requires a changelog entry for its revision, then writes ``content_hash``
+(at the top and in that changelog entry) and sets ``status = "released"`` in ``profile.toml``.
+A revision whose changelog entry already records another hash is not released again: changed
+content needs a new revision.
 
 Exit code 0 means the profile passed (and, with ``--release``, was released). Exit code 2 means
 wrong command-line arguments.
 """
 
 import argparse
+import math
 import re
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TextIO
+from typing import Final, TextIO
 
 from mrfoundry.core.bibtex import (
     BIBTEX_READ_ERRORS,
@@ -70,6 +92,7 @@ from mrfoundry.core.profile import (
     MATERIALS_DIR,
     POUR_TIME_UNIT,
     REFS_FILE,
+    SQRT_MASS_COEFFICIENT_UNIT,
     AppliesTo,
     ChillRecord,
     Manifest,
@@ -90,14 +113,33 @@ from mrfoundry.core.profile import (
     profile_data_files,
     read_profile_file,
     read_profile_refs,
+    unexpected_profile_path_message,
     unexpected_profile_paths,
 )
+from mrfoundry.core.validity import ValidityRange
 
-__all__ = ["CheckReport", "check_profile", "main", "release_profile"]
+__all__ = [
+    "CheckReport",
+    "check_profile",
+    "main",
+    "pour_mismatches",
+    "release_profile",
+    "unexpected_profile_path_message",
+]
 
 BIBTEX_FILE_RELATIVE = Path("docs") / "theory" / "refs.bib"
 MATERIALS_DIR_RELATIVE = Path("data") / "materials"
 CONSTANTS_DIR_RELATIVE = Path("data") / "constants"
+
+_FLOAT_STEPS: Final = 8
+"""How many float steps (``math.ulp``) a recorded bound may miss the value it bounds by.
+
+A property of the float type, not a physical constant (rule 2): a least-squares s and the
+per-pour s_i of its spread are each rounded a few times, so a correctly fitted s can lie a
+step or two outside its own ``[min, max]``. The relative rounding errors of the fit (square
+root, product, two correctly rounded sums, division: 5 unit roundoffs) and of an s_i (square
+root, division: 2) add up to 7 unit roundoffs, at most 7 steps of the bound.
+"""
 
 
 @dataclass
@@ -109,6 +151,10 @@ class CheckReport:
     file_count: int = 0
     entry_count: int = 0
     manifest: Manifest | None = None
+    notes: list[str] = field(default_factory=list)
+    """Information that is neither an error nor a warning: the pours of a dataset left out of
+    a calibrated parameter, one note per parameter. Last, so that the positional order of the
+    fields above stays as it was."""
 
     @property
     def ok(self) -> bool:
@@ -128,12 +174,21 @@ class _Context:
     materials: MaterialRegistry | None
     files: list[tuple[Path, ProfileFile]]
     allow_todo: bool
+    _records: dict[str, object] | None = field(default=None, init=False, repr=False)
 
     def records(self) -> dict[str, object]:
-        return {record.id: record for _, parsed in self.files for record in parsed.records}
+        """Every record of the profile by id, built once (``files`` does not change)."""
+        if self._records is None:
+            self._records = _records_by_id(self.files)
+        return self._records
 
     def where(self, path: Path, entry_key: str) -> str:
         return f"{path}: {entry_key}"
+
+
+def _records_by_id(files: Sequence[tuple[Path, ProfileFile]]) -> dict[str, object]:
+    """Every record of ``files`` by id; of two records with one id, the later one."""
+    return {record.id: record for _, parsed in files for record in parsed.records}
 
 
 def check_profile(
@@ -145,6 +200,9 @@ def check_profile(
     allow_todo: bool = False,
 ) -> CheckReport:
     """Check a profile directory; every file is checked and every problem listed.
+
+    Without ``profile.toml`` the directory is most likely not a profile: that is the only
+    error, and nothing below the directory is read.
 
     Args:
         profile_dir: the profile directory.
@@ -162,6 +220,10 @@ def check_profile(
         report.manifest = load_manifest(profile_dir)
     except ProfileLoadError as error:
         report.errors.append(str(error))
+        if not (profile_dir / MANIFEST_FILE).exists():
+            # Most likely not a profile directory at all (a wrong --path): walking it could
+            # take minutes and bury this one error under many others.
+            return report
     public_keys: frozenset[str] | None = None
     try:
         public_bibtex = load_bibtex(bibtex_path)
@@ -172,7 +234,7 @@ def check_profile(
         report.errors.extend(bibtex_problem_error(bibtex_path, p) for p in public_bibtex.problems)
     profile_keys = _read_profile_keys(report, profile_dir)
     for path in unexpected_profile_paths(profile_dir):
-        report.errors.append(f"{path}: looks like profile data but is not in a profile section")
+        report.errors.append(f"{path}: {unexpected_profile_path_message(profile_dir, path)}")
 
     files: list[tuple[Path, ProfileFile]] = []
     for section, path in profile_data_files(profile_dir):
@@ -422,6 +484,7 @@ def _check_dataset(context: _Context, where: str, parameter: Parameter) -> None:
     dataset = parameter.dataset
     if dataset is None:
         return
+    _check_spread(context, where, parameter)
     relative = Path(dataset.file)
     if relative.is_absolute() or ".." in relative.parts or relative.parts[:1] != ("measurements",):
         context.report.errors.append(
@@ -429,13 +492,17 @@ def _check_dataset(context: _Context, where: str, parameter: Parameter) -> None:
         )
         return
     path = context.directory / relative
-    if not path.is_file():
+    if not path.exists() and not path.is_symlink():
         context.report.errors.append(f"{where}: dataset file {dataset.file!r} does not exist")
         return
     try:
         actual = canonical_file_hash(path)
     except ProfileLoadError as error:
-        context.report.errors.append(f"{where}: dataset: {error}")
+        # A dataset that is a data file of the measurements section has had the same error
+        # reported by its loader already (not valid UTF-8, a named pipe, ...): one error per
+        # file. One outside the section is not loaded, so the parameter reports it here.
+        if str(error) not in context.report.errors:
+            context.report.errors.append(f"{where}: dataset: {error}")
         return
     if actual != dataset.hash:
         context.report.errors.append(
@@ -445,11 +512,262 @@ def _check_dataset(context: _Context, where: str, parameter: Parameter) -> None:
     parsed = next((item for file, item in context.files if file.resolve() == path.resolve()), None)
     if parsed is None:
         return  # the file did not load; that error is already reported
-    pours = sum(isinstance(record, PourRecord) for record in parsed.records)
-    if parameter.sample_count is not None and parameter.sample_count > pours:
+    pours = [record for record in parsed.records if isinstance(record, PourRecord)]
+    agreeing: list[PourRecord] = []
+    skipped: list[str] = []
+    for pour in pours:
+        mismatches = pour_mismatches(
+            parameter,
+            pour,
+            alloy_family=_alloy_family(context, pour.alloy_id),
+            mold_class=_mold_class(context, pour.mold_type),
+        )
+        if mismatches:
+            skipped.append(f"pour {pour.id} {' and '.join(mismatches)}")
+        else:
+            agreeing.append(pour)
+    if skipped:
+        context.report.notes.append(
+            f"{where}: left {len(skipped)} of the {len(pours)} pour(s) in dataset "
+            f"{dataset.file!r} out of its calibration and sample_count: {'; '.join(skipped)}"
+        )
+    counted = (
+        f"the {len(agreeing)} pour(s) in dataset {dataset.file!r} that use its "
+        "pour_time_definition and agree with its applies_to"
+    )
+    if parameter.sample_count is not None and parameter.sample_count > len(agreeing):
         context.report.errors.append(
-            f"{where}: sample_count {parameter.sample_count} is above the {pours} pour(s) in "
-            f"dataset {dataset.file!r}"
+            f"{where}: sample_count {parameter.sample_count} is above {counted}"
+        )
+    elif (
+        parameter.sample_count is not None
+        and _fitted_on_every_pour(parameter)
+        and parameter.sample_count < len(agreeing)
+    ):
+        context.report.errors.append(
+            f"{where}: sample_count {parameter.sample_count} is below {counted}; "
+            f"{_FITTED_ON_EVERY_POUR}"
+        )
+    _check_input_domain(context, where, parameter, agreeing)
+
+
+_FITTED_ON_EVERY_POUR: Final = (
+    f"a coefficient in {SQRT_MASS_COEFFICIENT_UNIT!r} is fitted on every pour that agrees with it"
+)
+
+
+def _fitted_on_every_pour(parameter: Parameter) -> bool:
+    """Whether the calibrated value was fitted on every pour of its group (ADR 0017 section 6).
+
+    The coefficient s is the least-squares fit over all the pours grouped by its ``mass_basis``
+    and ``applies_to``. The loss coefficient mu leaves out a pour whose mu_i is outside (0, 1],
+    which this checker cannot tell: mu_i needs the liquid density at the pouring temperature.
+    """
+    return parameter.unit == SQRT_MASS_COEFFICIENT_UNIT
+
+
+def _at_most(low: float, high: float) -> bool:
+    """``low <= high``, allowing ``_FLOAT_STEPS`` float steps of rounding beyond ``high``."""
+    return low <= high or (math.isfinite(high) and low - high <= _FLOAT_STEPS * math.ulp(high))
+
+
+def _check_spread(context: _Context, where: str, parameter: Parameter) -> None:
+    """The calibrated value lies inside its ``spread`` (ADR 0017 section 6).
+
+    The stored mu is the mean of the per-pour mu_i, and the stored s the least-squares fit
+    through the origin, sum(t_i * sqrt(m_i)) / sum(m_i), which is the mean of the per-pour s_i
+    weighted by m_i: either lies between the minimum and the maximum of the per-pour values,
+    up to ``_FLOAT_STEPS`` float steps of rounding.
+    """
+    spread = parameter.spread
+    if spread is not None and not (
+        _at_most(spread.min, parameter.value) and _at_most(parameter.value, spread.max)
+    ):
+        context.report.errors.append(
+            f"{where}: value {parameter.value} is outside its spread [{spread.min}, "
+            f"{spread.max}] (a mean or a least-squares fit through the origin lies between the "
+            "per-pour minimum and maximum)"
+        )
+
+
+def pour_mismatches(
+    parameter: Parameter,
+    pour: PourRecord,
+    *,
+    alloy_family: AlloyFamily | None,
+    mold_class: MoldClass | None,
+) -> tuple[str, ...]:
+    """Why a measured pour does not count for a calibrated parameter; empty if it counts.
+
+    This is the one test of which pours of a dataset belong to a parameter's calibration and
+    its ``sample_count`` (ADR 0017 section 6: pours are grouped by ``mass_basis`` and the
+    ``applies_to`` keys). The checker uses it, and so must the code that fits the parameter,
+    so that both count the same pours. One dataset may serve several parameters; a pour that
+    does not count for one is left out of that one only.
+
+    The pour must use the parameter's ``pour_time_definition`` (the value was fitted on pours
+    timed by that method record) and match every ``applies_to`` key a pour record carries:
+    ``alloy_id``, ``alloy_family`` (of the pour's alloy), ``system``, ``mold_type``, ``mold``
+    (the class of the pour's mold type), ``filter`` (a pour without ``filter`` used none) and
+    ``mass_range_kg`` (over the mass of the parameter's ``mass_basis``, else the gross poured
+    mass). ``alloy_family`` and ``mold_class`` are those of the pour's alloy and mold type,
+    looked up by the caller; ``None`` (not found) is not compared. ``None`` means "not
+    compared", not "mismatch", so a caller must reject or report a pour whose alloy or mold
+    type it cannot look up before it calls this, or that pour counts unclassified (the checker
+    reports the missing material or mold type as an error of its own). Pure: no I/O.
+    """
+    problems: list[str] = []
+    if pour.pour_time_definition != parameter.pour_time_definition:
+        problems.append(
+            f"uses pour_time_definition {pour.pour_time_definition!r}, not "
+            f"{parameter.pour_time_definition!r} (the value was fitted on pours timed by its own "
+            "pour time method record)"
+        )
+    applies_to = parameter.applies_to
+    compared: tuple[tuple[str, object, object, str], ...] = (
+        ("alloy_id", applies_to.alloy_id, pour.alloy_id, ""),
+        (
+            "alloy_family",
+            applies_to.alloy_family,
+            None if alloy_family is None else alloy_family.value,
+            f" (alloy {pour.alloy_id!r})",
+        ),
+        ("system", applies_to.system, pour.system, ""),
+        ("mold_type", applies_to.mold_type, pour.mold_type, ""),
+        ("mold", applies_to.mold, mold_class, f" (mold_type {pour.mold_type!r})"),
+    )
+    for key, expected, actual, detail in compared:
+        if expected is None or actual is None:
+            continue
+        expected_text = getattr(expected, "value", expected)
+        if actual != expected_text:
+            problems.append(
+                f"has {key} {actual!r}{detail}, but applies_to says {key}={expected_text}"
+            )
+    if applies_to.filter == "required" and pour.filter is None:
+        problems.append("has no filter, but applies_to says filter=required")
+    elif applies_to.filter == "none" and pour.filter is not None:
+        problems.append(f"has filter {pour.filter!r}, but applies_to says filter=none")
+    mass_range = applies_to.mass_range_kg
+    mass, note = _pour_inputs(parameter, pour)["mass_kg"]
+    if mass_range is not None and mass is not None and not mass_range.contains(mass):
+        problems.append(
+            f"has mass_kg {mass} kg{note} outside applies_to mass_range_kg "
+            f"[{mass_range.min}, {mass_range.max})"
+        )
+    return tuple(problems)
+
+
+def _pour_inputs(parameter: Parameter, pour: PourRecord) -> dict[str, tuple[float | None, str]]:
+    """The ``input_domain`` quantities of a pour, each with a note for messages.
+
+    ``mass_kg`` is the mass of the parameter's ``mass_basis``; a parameter without one takes the
+    gross poured mass. The loss coefficient mu states ``gross_poured`` or nothing (an entry
+    written before ``mass_basis`` was required): its mass is the m of
+    mu_i = m/(rho*A*t*sqrt(2*g*H_eff)) (ADR 0017 section 6).
+    """
+    if parameter.mass_basis == "casting":
+        mass = (pour.casting_mass_kg, " (casting mass)")
+    else:
+        mass = (pour.gross_poured_mass_kg, " (gross poured mass)")
+    return {
+        "mass_kg": mass,
+        "h_eff_m": (pour.effective_head_m, ""),
+        "pouring_temperature_k": (pour.pouring_temperature_k, ""),
+    }
+
+
+def _check_input_domain(
+    context: _Context, where: str, parameter: Parameter, pours: Sequence[PourRecord]
+) -> None:
+    """The agreeing pours against ``input_domain``, the span of the sample (ADR 0017 section 6).
+
+    A value fitted on every agreeing pour (:func:`_fitted_on_every_pour`, the coefficient s)
+    has their span as its domain: each pour outside it is an error, and so is a domain wider
+    than the span. The loss coefficient mu may have left pours out of its fit, so only fewer
+    than ``sample_count`` agreeing pours inside is an error, reported for each pour outside;
+    a mu domain wider than its pours is not checked. Bounds allow ``_FLOAT_STEPS`` float
+    steps of rounding.
+    """
+    domain = parameter.input_domain
+    dataset = parameter.dataset
+    if domain is None or dataset is None:
+        return
+    every = _fitted_on_every_pour(parameter)
+    inputs = [_pour_inputs(parameter, pour) for pour in pours]
+    outside: list[str] = []
+    inside = 0
+    for pour, values in zip(pours, inputs, strict=True):
+        problems = []
+        for name, bounds in domain.items():
+            value, note = values[name]
+            if value is not None and not (
+                _at_most(bounds.min, value) and _at_most(value, bounds.max)
+            ):
+                problems.append(
+                    f"{where}: pour {pour.id} of dataset {dataset.file!r} has {name} {value}"
+                    f"{bounds.unit_suffix()}{note} outside input_domain {bounds.format_bounds()}"
+                )
+        outside.extend(problems)
+        inside += not problems
+    if every:
+        context.report.errors.extend(f"{problem}; {_FITTED_ON_EVERY_POUR}" for problem in outside)
+        for name, bounds in domain.items():
+            known = [
+                (value, note)
+                for value, note in (item[name] for item in inputs)
+                if value is not None
+            ]
+            if not known:
+                continue
+            low = min(value for value, _ in known)
+            high = max(value for value, _ in known)
+            if _at_most(low, bounds.min) and _at_most(bounds.max, high):
+                continue
+            span = ValidityRange(min=low, max=high, unit=bounds.unit).format_bounds()
+            context.report.errors.append(
+                f"{where}: input_domain {name} {bounds.format_bounds()} is wider than "
+                f"{span}{known[0][1]}, the span of the {len(known)} pour(s) in dataset "
+                f"{dataset.file!r} that agree with the parameter; {_FITTED_ON_EVERY_POUR}"
+            )
+        return
+    required = len(pours) if parameter.sample_count is None else parameter.sample_count
+    if inside < required:
+        context.report.errors.extend(
+            f"{problem}; only {inside} of the {len(pours)} pour(s) that agree with the parameter "
+            f"lie inside it, fewer than sample_count {required}"
+            for problem in outside
+        )
+
+
+def _check_pour_time_method(context: _Context, where: str, parameter: Parameter) -> None:
+    """A parameter agrees with the pour time method record it names.
+
+    A parameter in ``s/kg^0.5`` (the coefficient s of tau = s * sqrt(m)) needs a ``sqrt_mass``
+    method with its ``mass_basis``. Any other parameter (mu, or one with ``mass_basis`` for a
+    mass range) keeps its own basis. A name that is not a pour time method record is reported
+    by the reference check.
+    """
+    record_id = parameter.pour_time_definition
+    record = context.records().get(record_id) if record_id is not None else None
+    if not isinstance(record, PourTimeMethodRecord):
+        return
+    if parameter.unit != SQRT_MASS_COEFFICIENT_UNIT:
+        return
+    if record.method != "sqrt_mass":
+        context.report.errors.append(
+            f"{where}: pour_time_definition {record_id!r} has method {record.method!r}; a "
+            f"parameter in {SQRT_MASS_COEFFICIENT_UNIT!r} needs a 'sqrt_mass' method"
+        )
+    if parameter.mass_basis != record.mass_basis:
+        stated = (
+            "states no mass_basis"
+            if record.mass_basis is None
+            else f"has mass_basis {record.mass_basis!r}"
+        )
+        context.report.errors.append(
+            f"{where}: mass_basis is {parameter.mass_basis!r}, but its pour_time_definition "
+            f"{record_id!r} {stated}"
         )
 
 
@@ -466,6 +784,13 @@ def _check_references(context: _Context) -> None:
         for table in parsed.tables
         if table.x_quantity != "mass_kg" or table.y_unit != POUR_TIME_UNIT
     }
+    table_bases = [
+        (table.id, table.entry_key, table.mass_basis)
+        for _, parsed in context.files
+        for table in parsed.tables
+        if table.mass_basis is not None
+    ]
+    chart_methods: dict[str, PourTimeMethodRecord] = {}
     for path, parsed in context.files:
         for entry in parsed.entries:
             where = context.where(path, entry.entry_key)
@@ -479,6 +804,7 @@ def _check_references(context: _Context) -> None:
                     entry.pour_time_definition,
                     "pour_time_method",
                 )
+                _check_pour_time_method(context, where, entry)
                 _check_dataset(context, where, entry)
             elif isinstance(entry, MoldRecord | SleeveRecord):
                 _check_material(context, where, entry.material_id, _MOLD)
@@ -494,6 +820,22 @@ def _check_references(context: _Context) -> None:
                         f"{where}: every chart table {entry.table!r} must be a table over "
                         f"mass_kg in {POUR_TIME_UNIT!r}"
                     )
+                first = chart_methods.setdefault(entry.table, entry)
+                if first.mass_basis != entry.mass_basis:
+                    context.report.errors.append(
+                        f"{where}: chart table {entry.table!r} is also named by {first.id} "
+                        f"with mass_basis {first.mass_basis!r}, but this method has mass_basis "
+                        f"{entry.mass_basis!r}; the methods of one chart need one mass_basis"
+                    )
+                context.report.errors.extend(
+                    f"{where}: chart table {entry.table!r} ({key}) states mass_basis {basis!r}, "
+                    f"but this method has mass_basis {entry.mass_basis!r}; a chart table states "
+                    "the mass_basis of its methods"
+                    for table_id, key, basis in table_bases
+                    if table_id == entry.table
+                    and entry.mass_basis is not None
+                    and basis != entry.mass_basis
+                )
             elif isinstance(entry, PourRecord):
                 _check_material(context, where, entry.alloy_id, _ALLOY)
                 refs = (
@@ -534,7 +876,10 @@ def _check_manifest(context: _Context) -> None:
         actual = profile_content_hash(context.directory, omit_refs_not_a_regular_file=True)
     except ProfileLoadError as error:
         if error.path != context.directory / REFS_FILE:
-            context.report.errors.append(str(error))
+            # The hash reads every TOML file again: a file the checks above have already
+            # reported (not valid UTF-8, invalid TOML, ...) is not reported twice.
+            if str(error) not in context.report.errors:
+                context.report.errors.append(str(error))
             return
         # The hash covers refs.bib, which cannot be read or holds an unclosed entry (reported
         # once): not compared.
@@ -682,6 +1027,8 @@ def release_profile(
 
 
 def _print_report(report: CheckReport, out: TextIO, *, released: bool) -> None:
+    for note in report.notes:
+        print(f"note: {note}", file=out)
     for warning in report.warnings:
         print(f"warning: {warning}", file=out)
     for error in report.errors:
@@ -697,7 +1044,8 @@ def _print_report(report: CheckReport, out: TextIO, *, released: bool) -> None:
     print(
         f"check_profile: {status}: {profile}{action}, {report.entry_count} "
         f"entr{'y' if report.entry_count == 1 else 'ies'} in {report.file_count} file(s), "
-        f"{len(report.errors)} error(s), {len(report.warnings)} warning(s)",
+        f"{len(report.errors)} error(s), {len(report.warnings)} warning(s), "
+        f"{len(report.notes)} note(s)",
         file=out,
     )
 

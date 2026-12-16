@@ -213,6 +213,18 @@ def test_default_html_is_the_screen_variant_not_the_print_one(tmp_path: Path) ->
     assert "printed in parentheses" not in report
 
 
+def test_browser_units_note_names_millimeters_cm2_and_cm3(tmp_path: Path) -> None:
+    # The browser report shows areas in cm2 and volumes in cm3 too (#865), so its note must
+    # name them and the SI units of the data-si values, as the print note does.
+    path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
+    report = render_html(load_project(path), project_sha256="0" * 64)
+    assert (
+        "Lengths are shown in millimeters, areas in cm2 and volumes in cm3; the exact SI "
+        "value (m, m2 or m3) is in the <code>data-si</code> attribute and the tooltip of "
+        "each value." in report
+    )
+
+
 def test_for_print_prints_si_inline_and_drops_details_and_data_si(tmp_path: Path) -> None:
     path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
     report = render_html(load_project(path), project_sha256="0" * 64, for_print=True)
@@ -306,7 +318,15 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # the wall, the voxels required, the timings and the grid provenance cells as the only change.
 # Re-taken after the Assumptions row "Voxels required across the wall" got a data-si span
 # (#550): a diff of the rendered fixture against main showed that cell as the only change.
-_DEFAULT_REPORT_SHA256 = "b726ab37a897b5c9d7615d1a28e533325aa64b989c887d569f599689505875f7"
+# Re-taken after the body style got ``overflow-wrap:anywhere`` and narrow screens a label
+# column of automatic width (#608): a diff of the rendered fixture against main showed those
+# two style lines as the only change.
+# Re-taken after the browser units note named cm2 and cm3 (#865): a diff of the rendered
+# fixture against main showed the note under the title as the only change.
+# Re-taken after the browser variant got an ``@media print`` rule that keeps table rows, warning
+# blocks and headings together (#886): a diff of the rendered fixture against main showed that
+# style line as the only change; the print variant of the fixture is byte-identical to main.
+_DEFAULT_REPORT_SHA256 = "0e737016b5ebaded7041ba6672c75d7421f9144d7842fee0872c7d5db9660df8"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
@@ -351,6 +371,15 @@ def test_mold_top_vector_residue_is_shown_as_zero(tmp_path: Path) -> None:
     assert "e-" not in row
 
 
+@pytest.mark.parametrize("shape", [[], [30, "20", 10], [30, True, 10], "30 x 20 x 10"])
+def test_a_grid_shape_the_report_cannot_show_reads_unknown(
+    tmp_path: Path, shape: list[object] | str
+) -> None:
+    record = _record().model_copy(update={"grid": {"shape": shape}})
+    report = render_project_file(_save(tmp_path, [record])[0])
+    assert _row(report, "Grid") == "unknown voxels"
+
+
 def _wall_row(report: str) -> str:
     match = re.search(r"Thinnest wall</th>\s*<td[^>]*>(.*?)</td>", report, re.S)
     assert match, "no thinnest wall row"
@@ -381,6 +410,15 @@ def test_no_wall_without_such_a_warning_reads_not_found(tmp_path: Path) -> None:
     row = _wall_row(render_project_file(_save(tmp_path, [record])[0]))
     assert "not found" in row
     assert "not determined" not in row
+
+
+def test_a_wall_without_a_stored_source_reads_not_recorded(tmp_path: Path) -> None:
+    record = _record(wall_m=0.004).model_copy(update={"thinnest_wall_source": None})
+    report = render_project_file(_save(tmp_path, [record])[0])
+    row = _wall_row(report)
+    assert "(not recorded, " in row
+    assert "voxels across)" in row
+    assert re.search(r"\bNone\b", report) is None
 
 
 BUILD_COMMIT = "0123456789abcdef0123456789abcdef01234567"
@@ -416,3 +454,51 @@ def test_versions_table_of_a_project_without_a_build_identity(tmp_path: Path) ->
     report = _versions_report(tmp_path, {"numpy": "2"})
     assert "<th>Build commit</th><td>not recorded</td>" in report
     assert "<th>App version (mrf-app)</th><td>not recorded</td>" in report
+
+
+def test_long_unbroken_text_may_wrap_anywhere_in_the_browser(tmp_path: Path) -> None:
+    # A long name without a break opportunity (project, analysis, timing stage, step parameter)
+    # must wrap inside its heading or cell instead of widening the page (#608). Measured in
+    # Chromium with a 300-character project name: the page scrolled sideways by about 6000 px
+    # without the rule and fit 1000 px and 390 px viewports with it. Qt's PDF ignores it.
+    path, _ = _save(tmp_path, [_record()], name="X" * 300)
+    report = render_html(load_project(path), project_sha256="0" * 64)
+    body_rule = re.search(r"\bbody\{([^}]*)\}", report)
+    assert body_rule is not None
+    declarations = [d.strip() for d in body_rule.group(1).split(";")]
+    assert "overflow-wrap:anywhere" in declarations
+    # With text that may wrap anywhere, a fixed 16rem label column would squeeze the value
+    # column on a phone (83 px value cells at 390 px in Chromium); there it gets an automatic
+    # width instead.
+    narrow_rule = "@media screen and (max-width:40rem){th{width:auto}}"
+    assert narrow_rule in report
+    # Qt's QTextDocument applies a screen media rule without its width test, so the print
+    # variant (the source of the PDF) leaves it out and its layout stays as before.
+    printed = render_html(load_project(path), project_sha256="0" * 64, for_print=True)
+    assert "overflow-wrap:anywhere" in printed
+    assert narrow_rule not in printed
+
+
+def test_browser_print_keeps_rows_warnings_and_headings_together(tmp_path: Path) -> None:
+    # A browser's own "Print" of the HTML report must not split a table row or a red warning
+    # block across pages, and must not leave a heading alone at the bottom of a page (#886).
+    warning = AnalysisWarning(code="resolution", message="only 2.5 voxels across the wall")
+    path, _ = _save(tmp_path, [_record(warnings=(warning,))])
+    report = render_html(load_project(path), project_sha256="0" * 64)
+    style = re.search(r"<style>(.*?)</style>", report, flags=re.S)
+    assert style is not None
+    media = re.search(r"@media print\{(.*)\}", style.group(1))
+    assert media is not None
+    rules = {
+        selector.strip(): {d.strip() for d in body.split(";") if d.strip()}
+        for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", media.group(1))
+    }
+    avoid_inside = {"break-inside:avoid", "page-break-inside:avoid"}
+    avoid_after = {"break-after:avoid", "page-break-after:avoid"}
+    assert avoid_inside <= rules["tr,.warnings"]
+    assert avoid_after <= rules["h1,h2,h3"]
+    # The warning blocks are tables with the class "warnings", so the rule above reaches them.
+    assert '<table class="warnings"' in report
+    # The print variant (the source of the PDF through Qt) has no print media rule.
+    printed = render_html(load_project(path), project_sha256="0" * 64, for_print=True)
+    assert "@media print" not in printed

@@ -261,6 +261,63 @@ def test_warning_values_must_be_finite() -> None:
         AnalysisWarning(code="out_of_range", message="x", valid_max=math.inf)
 
 
+@pytest.mark.parametrize("field", ["thinnest_wall_m", "voxels_across_thinnest_wall"])
+@pytest.mark.parametrize("value", [0.0, -1.0, -3])
+def test_a_wall_field_that_is_not_positive_is_rejected(field: str, value: float) -> None:
+    with pytest.raises(ValidationError, match=field):
+        _record(**{field: value})
+
+
+def test_the_wall_fields_may_be_unset() -> None:
+    record = _record(
+        thinnest_wall_m=None, thinnest_wall_source=None, voxels_across_thinnest_wall=None
+    )
+
+    assert record.thinnest_wall_m is None
+    assert record.voxels_across_thinnest_wall is None
+
+
+@pytest.mark.parametrize(
+    ("field", "value"), [("thinnest_wall_m", -0.0101), ("voxels_across_thinnest_wall", 0.0)]
+)
+def test_a_stored_wall_field_that_is_not_positive_does_not_load(
+    tmp_path: Path, field: str, value: float
+) -> None:
+    path = tmp_path / "cube.mrcast"
+    save_project(_project(_record()), path, {"input/cube.stl": STL_BYTES, RESULTS_FILE: NPZ_BYTES})
+    damaged = tmp_path / "damaged.mrcast"
+    with zipfile.ZipFile(path) as source, zipfile.ZipFile(damaged, "w") as out:
+        for info in source.infolist():
+            data = source.read(info)
+            if info.filename == "project.json":
+                document = json.loads(data)
+                document["analyses"][0][field] = value
+                data = json.dumps(document).encode("utf-8")
+            out.writestr(info, data)
+
+    with pytest.raises(CorruptedProjectError, match=field):
+        load_project(damaged)
+
+
+def test_a_warning_range_with_the_ends_swapped_is_rejected() -> None:
+    with pytest.raises(ValidationError, match=r"valid_min 5\.0 is greater than valid_max 1\.0"):
+        AnalysisWarning(code="out_of_range", message="x", valid_min=5, valid_max=1)
+
+
+@pytest.mark.parametrize(
+    ("valid_min", "valid_max"),
+    [(1.0, 1.0), (1.0, 5.0), (4.0, None), (None, 0.25), (None, None), (-2.0, -1.0)],
+)
+def test_a_warning_range_with_ordered_or_open_ends_is_accepted(
+    valid_min: float | None, valid_max: float | None
+) -> None:
+    warning = AnalysisWarning(
+        code="out_of_range", message="x", valid_min=valid_min, valid_max=valid_max
+    )
+
+    assert (warning.valid_min, warning.valid_max) == (valid_min, valid_max)
+
+
 def test_modulus_is_older_than_a_newer_method_version() -> None:
     old = _modulus(version="1")
     assert old.is_older_than("2")

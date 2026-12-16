@@ -26,7 +26,8 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
-from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QItemSelectionModel, QModelIndex, QObject, Qt
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -82,7 +83,7 @@ class AlloyOffer:
 
 
 def alloy_offer(check: ProfileSettingCheck | None, *, has_public_materials: bool) -> AlloyOffer:
-    """The alloys of the profile check ``check`` (the window's last one), or why there are none.
+    """The alloys of the profile check ``check``, or why there are none.
 
     ``check`` is ``None`` when the window could not check the profile for lack of public
     materials; ``has_public_materials`` tells whether the public materials are there at all.
@@ -151,8 +152,12 @@ class AlloyDialog(QDialog):
 
         self.alloy_list.itemSelectionChanged.connect(self._update_ok_button)
         self.alloy_list.itemDoubleClicked.connect(lambda _item, _column: self.accept())
-        if current_alloy_id is not None:
-            self.select_alloy(current_alloy_id)
+        if current_alloy_id is None or not self.select_alloy(current_alloy_id):
+            # Left alone, focus-in makes row 0 current without selecting it, and the first
+            # Down key then selects row 1. With an explicitly empty current index the first
+            # Down selects row 0; Space, End and PageDown are handled in eventFilter.
+            self.alloy_list.setCurrentIndex(QModelIndex())
+        self.alloy_list.installEventFilter(self)
         self._update_ok_button()
         self.retranslate_ui()
 
@@ -175,6 +180,23 @@ class AlloyDialog(QDialog):
                     self.alloy_list.setCurrentItem(item)
                     return True
         return False
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        # With no current item the view would select nothing on Space and the first row on
+        # End or PageDown. Select the first alloy on Space; start End and PageDown from it.
+        if (
+            watched is self.alloy_list
+            and isinstance(event, QKeyEvent)
+            and event.type() == QEvent.Type.KeyPress
+            and self.alloy_list.currentItem() is None
+        ):
+            first = self.alloy_list.topLevelItem(0)
+            if first is not None and event.key() == Qt.Key.Key_Space:
+                self.alloy_list.setCurrentItem(first)
+                return True
+            if first is not None and event.key() in (Qt.Key.Key_End, Qt.Key.Key_PageDown):
+                self.alloy_list.setCurrentItem(first, 0, QItemSelectionModel.SelectionFlag.NoUpdate)
+        return super().eventFilter(watched, event)
 
     def row_texts(self, index: int) -> list[str]:
         """Return the texts of the row of alloy ``index``, one per column."""
@@ -202,7 +224,9 @@ class AlloyDialog(QDialog):
 
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
-        self.setWindowTitle(self.tr("Alloy of the project"))
+        title = self.tr("Alloy of the project")
+        self.setWindowTitle(title)
+        self.alloy_list.setAccessibleName(title)
         self.profile_label.setText(self._profile_text())
         notice = self.notice_text()
         self.notice_label.setText(notice)
@@ -284,13 +308,20 @@ class AlloyDialog(QDialog):
 def choose_alloy_dialog(window: MainWindow) -> bool:
     """Show the alloy dialog for the open project and set the chosen alloy.
 
+    The stored profile directory is checked again first (as at start), so the dialog and the
+    status bar show the profile as it is now, not as it was at the last check.
+
     Returns whether an alloy was set: ``False`` without a project, while a background job
     runs, and when the dialog is cancelled or offers nothing.
     """
     loaded = window._loaded_project
     if loaded is None or window.is_busy:
         return False
-    offer = alloy_offer(window._profile_check, has_public_materials=public_layer() is not None)
+    # Read the profile again: its directory may have been moved, deleted or changed (or come
+    # back) since the last check, and the offer must match what `mrf set-alloy --profile`
+    # would load now. This also updates the status bar.
+    check = window.check_profile()
+    offer = alloy_offer(check, has_public_materials=public_layer() is not None)
     dialog = AlloyDialog(
         offer,
         profile_text=lambda: profile_status_text(window),

@@ -11,7 +11,7 @@
           "type": "string"
         },
         "outputs": {
-          "description": "Archive paths the step produced.",
+          "description": "Archive paths the step produced. Each must pass the archive entry name check (validate_member_name), whose complete rules are listed in docs/mrcast-format.md, section 2, under 'Archive entry names'. The path need not exist in the archive.",
           "items": {
             "type": "string"
           },

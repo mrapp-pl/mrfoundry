@@ -4,7 +4,8 @@ Usage::
 
     uv run python tools/bench_project_io.py [--edge-voxels 32 64 128] [--solid sphere]
         [--repeat 3] [--out results.json]
-    uv run python tools/bench_project_io.py --limit-demo
+    uv run python tools/bench_project_io.py --limit-demo [--out demo.json]
+    uv run python tools/bench_project_io.py --blob-mib 64 256 [--out blobs.json]
 
 For every requested size the tool builds a project through the public API and CLI (an
 STL of a T0 solid, ``mrf import``, ``mrf analyze`` with a fixed voxel size, so the
@@ -20,9 +21,15 @@ file by hand) and then measures, each in a fresh child process:
 * ``info``: ``mrf info``.
 
 For each it reports wall time (median of ``--repeat`` runs) and the peak memory of the
-whole child process, read from the operating system (peak working set on Windows, maximum
-resident set size elsewhere; see ``bench_edt.native_peak_memory``). The peak includes the
-interpreter and the imported libraries; the baseline after the imports is reported too.
+whole child process, read from the operating system: ``VmHWM`` of ``/proc/self/status`` on
+Linux, the peak working set on Windows and the maximum resident set size elsewhere (see
+``bench_edt.native_peak_memory``). Linux does not use ``getrusage`` because a child's
+``ru_maxrss`` after fork and exec starts at the resident size of the parent at spawn time,
+so a light phase would report the peak of the parent (which imports the model itself);
+``VmHWM`` belongs to the child's own address space. When ``VmHWM`` cannot be read the peak
+is ``null`` ("n/a" in the table), never the inherited value. The peak includes the
+interpreter and the imported libraries; the baseline after the imports
+(``baseline_peak_bytes``) is the child's own peak at that point, measured the same way.
 The ``save`` row reports the peak after the project was loaded and the peak after it was
 saved, because the child has to load the project first.
 
@@ -39,6 +46,14 @@ deflate does not make the data much larger.
 ``--limit-demo`` shows what the CLI prints when the limit is reached: it lowers the default
 limit of ``save_project`` inside one child process only (nothing in the package changes)
 and runs ``mrf analyze`` on a small project.
+
+``--blob-mib`` saves and loads projects that hold an incompressible results blob of the given
+sizes. ``--out`` writes the raw JSON of whichever mode ran.
+
+Sizes and counts are checked before any run: ``--edge-voxels``, ``--repeat`` and
+``--blob-mib`` must be at least 1, the ``--estimate-*`` values and ``--timeout-s`` positive
+and finite, and the directory of ``--out`` must exist while ``--out`` itself is not a
+directory.
 
 The large sizes are a measurement of the machine they run on, not part of CI. Keep the peak
 below the free memory of the machine: check it before each large size.
@@ -157,7 +172,45 @@ def _load_bench_edt() -> ModuleType:
     return sys.modules[spec.name]
 
 
+PROC_STATUS = Path("/proc/self/status")
+"""Status file of the running process on Linux (holds ``VmHWM``)."""
+
+
+def linux_peak_rss_bytes(status_path: Path = PROC_STATUS) -> int | None:
+    """Peak resident set size (``VmHWM``) of the process in bytes, from a Linux status file.
+
+    Unlike ``getrusage(RUSAGE_SELF).ru_maxrss``, ``VmHWM`` belongs to the address space the
+    process got at ``exec``, so a child does not inherit the peak of its parent.
+
+    Args:
+        status_path: The ``/proc/<pid>/status`` file to read; this process by default.
+
+    Returns:
+        The peak in bytes, or ``None`` when the file cannot be read or has no ``VmHWM``
+        line in kB.
+    """
+    try:
+        text = status_path.read_text(encoding="ascii", errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if line.startswith("VmHWM:"):
+            fields = line.split()
+            if len(fields) == 3 and fields[2] == "kB" and fields[1].isdigit():
+                return int(fields[1]) * 1024
+            return None
+    return None
+
+
 def _peak_bytes() -> int | None:
+    """Peak memory of this process in bytes, or ``None`` when it cannot be measured.
+
+    On Linux it is ``VmHWM`` (see ``linux_peak_rss_bytes``) and there is no fallback to
+    ``ru_maxrss``, which would carry the peak of the parent. Elsewhere it is
+    ``bench_edt.native_peak_memory``.
+    """
+    if sys.platform.startswith("linux"):
+        return linux_peak_rss_bytes()
     peak, _source = _load_bench_edt().native_peak_memory()
     return int(peak) if peak is not None else None
 
@@ -375,7 +428,7 @@ def bench_size(
             runs = [_spawn(["--worker", phase, *base], timeout_s) for _ in range(repeat)]
             merged = dict(runs[-1])
             merged["seconds"] = _median([r["seconds"] for r in runs])
-            merged["peak_bytes"] = max(r["peak_bytes"] for r in runs)
+            merged["peak_bytes"] = _max_or_none([r["peak_bytes"] for r in runs])
             phases[phase] = merged
             if merged.get("exit_code", 0) != 0:
                 raise RuntimeError(f"{phase} failed: {merged['stderr']}")
@@ -383,6 +436,12 @@ def bench_size(
         shape = _field_shape(project)
     voxels = math.prod(shape) if shape else grid_voxels([BOX_MM] * 3, spacing_mm)
     return SizeResult(edge_voxels, spacing_mm, shape, voxels, npz_bytes, mrcast_bytes, phases)
+
+
+def _max_or_none(values: Sequence[int | None]) -> int | None:
+    """Largest measured value, or ``None`` when no run could measure it."""
+    measured = [v for v in values if v is not None]
+    return max(measured) if measured else None
 
 
 def _field_shape(project: Path) -> list[int] | None:
@@ -462,15 +521,49 @@ def _free_memory_gb() -> float | None:
         return None
 
 
+def _positive_int(text: str) -> int:
+    """Argparse type: an integer of at least 1."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"must be an integer, got {text!r}") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {text!r}")
+    return value
+
+
+def _positive(text: str) -> float:
+    """Argparse type: a positive finite number."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"must be a number, got {text!r}") from None
+    if not (math.isfinite(value) and value > 0.0):
+        raise argparse.ArgumentTypeError(f"must be positive and finite, got {text!r}")
+    return value
+
+
+def _write_json(path: Path | None, data: Any) -> None:
+    """Write ``data`` as indented JSON to ``path`` when ``--out`` was given."""
+    if path is not None:
+        path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0] if __doc__ else None)
-    parser.add_argument("--edge-voxels", type=int, nargs="+", default=[16, 32, 64])
+    parser.add_argument("--edge-voxels", type=_positive_int, nargs="+", default=[16, 32, 64])
     parser.add_argument("--solid", choices=SOLIDS, default="sphere")
-    parser.add_argument("--repeat", type=int, default=3, help="runs per phase (median time)")
-    parser.add_argument("--timeout-s", type=float, default=3600.0)
-    parser.add_argument("--out", type=Path, help="write the raw results as JSON")
-    parser.add_argument("--estimate-bbox-mm", type=float, nargs=3, default=list(DEFAULT_BBOX_MM))
-    parser.add_argument("--estimate-voxel-mm", type=float, nargs="+", default=[2.0, 1.5, 1.0, 0.9])
+    parser.add_argument(
+        "--repeat", type=_positive_int, default=3, help="runs per phase (median time)"
+    )
+    parser.add_argument("--timeout-s", type=_positive, default=3600.0)
+    parser.add_argument("--out", type=Path, help="write the raw results of any mode as JSON")
+    parser.add_argument(
+        "--estimate-bbox-mm", type=_positive, nargs=3, default=list(DEFAULT_BBOX_MM)
+    )
+    parser.add_argument(
+        "--estimate-voxel-mm", type=_positive, nargs="+", default=[2.0, 1.5, 1.0, 0.9]
+    )
     parser.add_argument("--limit-demo", action="store_true")
     parser.add_argument(
         "--min-free-gb",
@@ -482,7 +575,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--worker-project", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--worker-scratch", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--worker-spacing-mm", type=float, help=argparse.SUPPRESS)
-    parser.add_argument("--blob-mib", type=int, nargs="+", help="measure incompressible blobs")
+    parser.add_argument(
+        "--blob-mib", type=_positive_int, nargs="+", help="measure incompressible blobs"
+    )
     parser.add_argument("--worker-blob", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--worker-limit-demo", type=Path, help=argparse.SUPPRESS)
     return parser
@@ -490,7 +585,14 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the tool and return its exit code."""
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.out is not None:
+        # Checked before any run, so a long benchmark is not lost to a bad path at the end.
+        if not args.out.parent.is_dir():
+            parser.error(f"--out: directory {str(args.out.parent)!r} does not exist")
+        if args.out.is_dir():
+            parser.error(f"--out: {str(args.out)!r} is a directory, not a file")
     if args.worker is not None:
         result = _worker(
             args.worker, args.worker_project, args.worker_scratch, args.worker_spacing_mm
@@ -502,8 +604,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(json.dumps(_blob_worker(Path(tmp), args.worker_blob)))
         return 0
     if args.blob_mib:
+        blobs = []
         for mib in args.blob_mib:
-            print(json.dumps(_spawn(["--worker-blob", str(mib)], args.timeout_s)))
+            blobs.append(_spawn(["--worker-blob", str(mib)], args.timeout_s))
+            print(json.dumps(blobs[-1]))
+        _write_json(args.out, blobs)
         return 0
     if args.worker_limit_demo is not None:
         print(json.dumps(_limit_demo(args.worker_limit_demo, args.edge_voxels[0], args.solid)))
@@ -515,6 +620,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.timeout_s,
             )
         print(json.dumps(demo, indent=2))
+        _write_json(args.out, demo)
         return 0
 
     from mrfoundry.project import DEFAULT_MAX_UNCOMPRESSED_BYTES
@@ -539,8 +645,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"\nFinest voxel size whose raw float32 field fits {DEFAULT_MAX_UNCOMPRESSED_BYTES} "
         f"bytes at {args.estimate_bbox_mm} mm: {finest:.4f} mm"
     )
-    if args.out is not None:
-        args.out.write_text(json.dumps([r.__dict__ for r in results], indent=2), encoding="utf-8")
+    _write_json(args.out, [r.__dict__ for r in results])
     return 0
 
 

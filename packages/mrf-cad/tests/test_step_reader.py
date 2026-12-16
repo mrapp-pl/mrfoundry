@@ -79,6 +79,13 @@ def test_tessellate_rejects_bad_deflections(linear_m: float, angular_rad: float)
         tessellate(_box(), linear_m, angular_rad)
 
 
+@pytest.mark.parametrize(("linear_m", "angular_rad"), [(True, 0.5), (1e-4, True), (False, 0.5)])
+def test_tessellate_rejects_bool_deflections(linear_m: float, angular_rad: float) -> None:
+    # ``bool`` is an ``int``, so ``True`` would otherwise pass as a deflection of 1.
+    with pytest.raises(ValueError, match="not a bool"):
+        tessellate(_box(), linear_m, angular_rad)
+
+
 @pytest.mark.parametrize("unit", list(OCCT_UNITS))
 def test_read_step_with_unit_reports_the_declared_unit(tmp_path: Path, unit: str) -> None:
     path = _write_step_in(_box(), tmp_path / f"box_{unit}.step", OCCT_UNITS[unit])

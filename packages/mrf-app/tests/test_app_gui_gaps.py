@@ -1,6 +1,8 @@
 """GUI paths that the other app tests do not reach.
 
-* a stored analysis without a distance field file, and one whose file cannot be read,
+* a stored analysis without a distance field file, and one whose file cannot be read or
+  does not fit in memory,
+* moving through the stored analyses with the arrow keys (only Enter or a click shows one),
 * Analyze on a modified project when saving it first fails (the file now holds another
   casting model),
 * closing the window while an analysis runs,
@@ -212,6 +214,45 @@ def test_stored_distance_field_that_cannot_be_read_shows_a_warning(
     assert not window.is_modified
 
 
+def test_stored_distance_field_that_does_not_fit_in_memory_shows_a_warning(
+    window: "MainWindow",
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from mrfoundry.app import main_window_analysis
+
+    _window_with_stored_analysis(window, tmp_path, wait_until)
+    window._shown = None
+
+    def out_of_memory(*_args: object, **_kwargs: object) -> object:
+        raise MemoryError
+
+    monkeypatch.setattr(main_window_analysis, "load_distance_field", out_of_memory)
+    messages = _Messages(monkeypatch)
+
+    with caplog.at_level(logging.ERROR, logger=main_window_analysis.__name__):
+        window.project_panel.select(0)  # as a click on the row
+        assert not window.show_stored_analysis(0)
+
+    assert messages.informations == []
+    assert len(messages.warnings) == 2
+    for title, text in messages.warnings:
+        assert title == "Cannot show analysis"
+        assert text == (
+            "The stored distance field could not be read:\n"
+            "Not enough memory. Try a coarser resolution or close other programs."
+        )
+    assert [record.exc_info[0] for record in caplog.records if record.exc_info] == [
+        MemoryError,
+        MemoryError,
+    ]
+    assert window.project_panel.selected_index is None  # not left on the row
+    assert window.shown_analysis is None
+    assert not window.is_modified
+
+
 def test_analyze_starts_nothing_when_saving_the_modified_project_fails(
     window: "MainWindow", tmp_path: Path, wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -389,3 +430,182 @@ def test_missing_translation_file_on_language_change_keeps_the_language(
 @pytest.fixture
 def settings_path_of(tmp_path: Path) -> Callable[[], Path]:
     return lambda: tmp_path / "settings.ini"
+
+
+def _window_with_three_analyses_middle_without_field(
+    window: "MainWindow", tmp_path: Path, wait_until: WaitUntil
+) -> "MainWindow":
+    """Three stored analyses; the middle one was stored without its distance field file."""
+    from datetime import timedelta
+
+    from mrfoundry.project import Project
+
+    _window_with_stored_analysis(window, tmp_path, wait_until)
+    loaded = window._loaded_project
+    assert loaded is not None
+    first = loaded.project.analyses[0]
+    middle = first.model_copy(
+        update={"created_at": first.created_at + timedelta(minutes=1), "results_file": None}
+    )
+    last = first.model_copy(update={"created_at": first.created_at + timedelta(minutes=2)})
+    project: Project = loaded.project.model_copy(update={"analyses": [first, middle, last]})
+    _replace_loaded(window, project=project)
+    window.project_panel.set_project(project, window.project_path)
+    window._shown = None
+    return window
+
+
+def _count_field_loads(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Make every read of a stored distance field append to the returned list."""
+    from mrfoundry.app import main_window_analysis
+    from mrfoundry.workflow import load_distance_field as load
+
+    loads: list[int] = []
+
+    def counting_load(*args: Any, **kwargs: Any) -> Any:
+        loads.append(1)
+        return load(*args, **kwargs)
+
+    monkeypatch.setattr(main_window_analysis, "load_distance_field", counting_load)
+    return loads
+
+
+def _row_click(tree: Any, row: int, *, double: bool = False) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    viewport = tree.viewport()
+    center = tree.visualItemRect(tree.topLevelItem(row)).center()
+    QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=center)
+    if double:  # a real double click: QTest.mouseDClick sends only its double-click event
+        QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=center)
+        QTest.mouseDClick(viewport, Qt.MouseButton.LeftButton, pos=center)
+        QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=center)
+
+
+def test_arrow_keys_in_the_stored_analyses_only_move_the_selection(
+    window: "MainWindow", tmp_path: Path, wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    _window_with_three_analyses_middle_without_field(window, tmp_path, wait_until)
+    analyses = window.project_panel.analyses_list
+    window.project_panel.select(0, notify=False)
+    loads = _count_field_loads(monkeypatch)
+    messages = _Messages(monkeypatch)
+
+    QTest.keyClick(analyses, Qt.Key.Key_Down)  # onto the analysis without a field
+    QTest.keyClick(analyses, Qt.Key.Key_Down)  # past it
+
+    assert window.project_panel.selected_index == 2
+    assert loads == []
+    assert messages.informations == []
+    assert window.shown_analysis is None
+
+    QTest.keyClick(analyses, Qt.Key.Key_Return)  # Enter shows the selected analysis
+
+    assert loads == [1]
+    shown = window.shown_analysis
+    assert shown is not None
+    assert window._loaded_project is not None
+    assert shown.record == window._loaded_project.project.analyses[2]
+    assert window.project_panel.selected_index == 2
+
+
+def test_the_analysis_without_a_field_says_so_only_when_activated(
+    window: "MainWindow", tmp_path: Path, wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    _window_with_three_analyses_middle_without_field(window, tmp_path, wait_until)
+    analyses = window.project_panel.analyses_list
+    window.project_panel.select(0, notify=False)
+    messages = _Messages(monkeypatch)
+
+    QTest.keyClick(analyses, Qt.Key.Key_Down)
+    assert messages.informations == []
+    assert window.project_panel.selected_index == 1
+
+    QTest.keyClick(analyses, Qt.Key.Key_Enter)
+
+    assert messages.informations == [
+        ("No distance field", "This analysis was stored without its distance field.")
+    ]
+    assert window.shown_analysis is None
+    assert window.project_panel.selected_index is None  # back to what the window shows
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="mouse clicks need the shown window, which CI cannot show"
+)
+def test_one_click_on_a_stored_analysis_shows_it_once(
+    window: "MainWindow", tmp_path: Path, wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    _window_with_three_analyses_middle_without_field(window, tmp_path, wait_until)
+    analyses = window.project_panel.analyses_list
+    loads = _count_field_loads(monkeypatch)
+    messages = _Messages(monkeypatch)
+    assert window._loaded_project is not None
+    records = window._loaded_project.project.analyses
+
+    _row_click(analyses, 2)
+
+    assert loads == [1]
+    shown = window.shown_analysis
+    assert shown is not None
+    assert shown.record == records[2]
+
+    _row_click(analyses, 0, double=True)  # the click shows it; the double click adds no load
+
+    assert loads == [1, 1]
+    shown = window.shown_analysis
+    assert shown is not None
+    assert shown.record == records[0]
+
+    _row_click(analyses, 0)  # a click on the shown, selected row reads nothing again
+
+    assert loads == [1, 1]
+
+    QTest.keyClick(analyses, Qt.Key.Key_Down)
+    QTest.keyClick(analyses, Qt.Key.Key_Down)
+    _row_click(analyses, 2)  # selected by the arrow keys but not shown: one click shows it
+
+    assert loads == [1, 1, 1]
+    shown = window.shown_analysis
+    assert shown is not None
+    assert shown.record == records[2]
+
+    QTest.keyClick(analyses, Qt.Key.Key_Up)
+    QTest.keyClick(analyses, Qt.Key.Key_Up)
+    _row_click(analyses, 0, double=True)  # the double click on such a row loads it once
+
+    assert loads == [1, 1, 1, 1]
+    shown = window.shown_analysis
+    assert shown is not None
+    assert shown.record == records[0]
+
+    viewport = analyses.viewport()
+    item = analyses.topLevelItem(2)
+    assert item is not None
+    center = analyses.visualItemRect(item).center()
+    QTest.mouseClick(viewport, Qt.MouseButton.RightButton, pos=center)  # selects, shows nothing
+    assert (loads, window.project_panel.selected_index) == ([1, 1, 1, 1], 2)
+    _row_click(analyses, 2)  # the left click then shows it
+
+    assert loads == [1, 1, 1, 1, 1]
+    shown = window.shown_analysis
+    assert shown is not None
+    assert shown.record == records[2]
+
+    _row_click(analyses, 1)
+
+    assert messages.informations == [
+        ("No distance field", "This analysis was stored without its distance field.")
+    ]
+    assert loads == [1, 1, 1, 1, 1]
+    assert window.project_panel.selected_index == 2  # back to the shown analysis

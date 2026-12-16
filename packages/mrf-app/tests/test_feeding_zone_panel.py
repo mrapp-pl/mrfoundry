@@ -216,8 +216,8 @@ def test_a_large_step_asks_first_and_declining_starts_nothing(
     title, text = asked[0]
     assert title == "Find hot spots"
     assert "6,000,000 voxels" in text
-    assert "about 5.7 to 12.5 s on the measurement computer" in text
-    assert "3.3 GiB" in text  # 6e6 voxels x 592 B
+    assert "about 4.6 to 10.4 s on the measurement computer" in text
+    assert "0.5 GiB" in text  # 6e6 voxels x 88.2 B
     assert "measured only on a plain block" in text  # 6e6: only the block was measured
     assert "extrapolation" not in text
     assert "one computer only" in text
@@ -490,7 +490,7 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     assert title == "Check convergence (h/2)"
     assert "At h/2 the solid has about 8,000,000 voxels: 1,000,000 at h times 8" in text
     assert (
-        "The whole check took about 4.4 to 20.4 s on the measurement computer "
+        "The whole check took about 6.1 to 22.6 s on the measurement computer "
         "for 1 million voxels at h and more; fewer voxels took less."
     ) in text
     assert "about 0.9 GiB" in text  # 1e6 voxels x 977 B (measured at about 1e6: 584 to 941 MiB)
@@ -590,3 +590,59 @@ def test_the_highlighted_zone_is_the_row_last_clicked_not_the_smallest_label(
     assert emitted[-1] == 1
     panel.select_zone(NO_ZONE)
     assert emitted[-1] == NO_ZONE
+
+
+def test_tab_leaves_the_read_only_tables(analyzed: MainWindow) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    _find(analyzed)
+    panel = _panel(analyzed)
+    tables = (panel.zone_table, panel.neck_table, panel.route_table)
+    assert [table.tabKeyNavigation() for table in tables] == [False, False, False]
+    assert panel.zone_table.rowCount() == 2
+    assert panel.neck_table.isVisibleTo(panel)
+
+    # The arrow keys still move inside a table.
+    panel.zone_table.setCurrentCell(0, 0)
+    QTest.keyClick(panel.zone_table, Qt.Key.Key_Down)
+    assert panel.zone_table.currentRow() == 1
+
+    if sys.platform == "win32":
+        return  # the window is not shown there (see the fixture), so it has no focus
+    panel.zone_table.setCurrentCell(0, 0)
+    analyzed.activateWindow()
+    panel.zone_table.setFocus(Qt.FocusReason.OtherFocusReason)
+    QApplication.processEvents()
+    assert panel.zone_table.hasFocus()
+
+    QTest.keyClick(panel.zone_table, Qt.Key.Key_Tab)
+    QApplication.processEvents()
+
+    # Focus moves on to the neck table instead of to the next cell of the zone table.
+    assert QApplication.focusWidget() is panel.neck_table
+    assert (panel.zone_table.currentRow(), panel.zone_table.currentColumn()) == (0, 0)
+
+
+def test_the_tables_carry_accessible_names_in_both_languages(analyzed: MainWindow) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    _find(analyzed)
+    panel = _panel(analyzed)
+    tables = (panel.zone_table, panel.neck_table, panel.route_table)
+    assert [table.accessibleName() for table in tables] == [
+        "Feeding zones",
+        "Necks between touching zones",
+        "Feeding routes",
+    ]
+    analyzed.set_language("pl")
+    QApplication.processEvents()
+    assert [table.accessibleName() for table in tables] == [
+        "Strefy zasilania",
+        "Przewężenia między stykającymi się strefami",
+        "Drogi zasilania",
+    ]
+    analyzed.set_language("en")
+    QApplication.processEvents()
+    assert panel.neck_table.accessibleName() == "Necks between touching zones"

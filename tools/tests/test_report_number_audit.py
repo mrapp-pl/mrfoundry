@@ -410,3 +410,36 @@ def test_the_build_identity_of_a_real_import_is_not_unclassified(block_project: 
     build = [n for n in numbers if n.context in ("Build commit", "App version (mrf-app)")]
     assert [n.context for n in build if n.context == "App version (mrf-app)"]
     assert all(n.number_class == "c" for n in build)
+
+
+# --- the mold top direction -------------------------------------------------------------
+
+
+def test_the_mold_top_unit_vector_is_an_identifier(block_project: Path) -> None:
+    numbers = _by_context(_audit(block_project), "Model import", "Mold top direction")
+    assert [(n.text, n.number_class) for n in numbers] == [("0", "c"), ("0", "c"), ("1", "c")]
+    assert all("direction in model coordinates" in n.detail for n in numbers)
+
+
+def test_only_the_unit_vector_of_the_mold_top_row_is_an_identifier() -> None:
+    html = (
+        "<h2>Model import</h2><table>"
+        "<tr><th>Mold top direction</th>"
+        "<td>+z axis, unit vector (0, 0, 1) in model coordinates, 7 more</td></tr>"
+        "<tr><th>Mold top direction</th><td>tilted 5, unit vector (0.6, 0, 0.8)</td></tr>"
+        "<tr><th>Parting plane</th><td>unit vector (0, 0, 1)</td></tr>"
+        "</table>"
+    )
+    assert _texts(html) == [
+        ("0", "c"),
+        ("0", "c"),
+        ("1", "c"),
+        ("7", "d"),
+        ("5", "d"),
+        ("0.6", "c"),
+        ("0", "c"),
+        ("0.8", "c"),
+        ("0", "d"),
+        ("0", "d"),
+        ("1", "d"),
+    ]

@@ -1,9 +1,13 @@
-"""Indicative cost of the hot spot step (docs/measurements/hot-spots.md, table "Result")."""
+"""Indicative cost of the hot spot step (docs/measurements/hot-spots.md, tables "Result" and
+"Windows, step" of the 2026-12-08 re-measurement)."""
 
 import pytest
 
+from mrfoundry.analysis.convergence import REFINEMENT_FACTOR
+from mrfoundry.app import hot_spot_cost
 from mrfoundry.app.hot_spot_cost import (
     BLOCK_ONLY_MAX_VOXELS,
+    BYTES_PER_GIB,
     CONVERGENCE_BLOCK_ONLY_MAX_VOXELS,
     CONVERGENCE_MEASURED_VOXELS_RANGE,
     CONVERGENCE_MEMORY_BYTES_PER_VOXEL,
@@ -12,6 +16,7 @@ from mrfoundry.app.hot_spot_cost import (
     DEFAULT_MEMORY_BYTES_PER_VOXEL,
     DEFAULT_TIME_WARNING_VOXELS,
     MEASURED_VOXELS_RANGE,
+    REFINEMENT_VOXEL_FACTOR,
     TIME_RANGE_AT_WARNING_S,
     convergence_check_cost,
     hot_spot_step_cost,
@@ -22,8 +27,11 @@ MIB = 1024 * 1024
 
 def test_defaults_are_the_measurement_page_values() -> None:
     assert DEFAULT_TIME_WARNING_VOXELS == 5_000_000
-    assert DEFAULT_MEMORY_BYTES_PER_VOXEL == 592
-    assert TIME_RANGE_AT_WARNING_S == (5.66, 12.50)
+    # Second measurement (docs/measurements/hot-spots.md, "Re-measured after #377 and #378
+    # (2026-12-08)", table "Windows, step"): "The highest B/voxel of the table is now 88.2
+    # and the time range of the rows at or above 5e6 inside voxels is 4.62 to 10.37 s".
+    assert DEFAULT_MEMORY_BYTES_PER_VOXEL == 88.2
+    assert TIME_RANGE_AT_WARNING_S == (4.62, 10.37)
     # Every shape of the table: smallest row .. smallest of the shapes' largest rows (plate).
     assert MEASURED_VOXELS_RANGE == (1_009_714, 5_023_517)
     assert BLOCK_ONLY_MAX_VOXELS == 10_091_250
@@ -38,28 +46,38 @@ def test_convergence_memory_per_voxel_is_the_measured_977() -> None:
 
 
 def test_time_range_covers_every_measured_row_at_or_above_the_threshold() -> None:
-    # Medians of the table rows with >= 5e6 inside voxels: block 1e7, cylinder 5e6, plate 5e6.
+    # Medians of the second measurement's rows with >= 5e6 inside voxels: block 1e7,
+    # cylinder 5e6, plate 5e6.
     low, high = TIME_RANGE_AT_WARNING_S
-    for measured_s in (5.66, 9.65, 12.50):
+    for measured_s in (4.62, 8.19, 10.37):
         assert low <= measured_s <= high
 
 
 def test_memory_estimate_is_not_below_any_measured_peak_in_the_table() -> None:
-    # (inside voxels, measured peak in MiB) of all nine rows of the table. The old
-    # 240 B/voxel gave 231 MiB for the 1.0e6 cylinder, which measured 570 MiB.
+    # (inside voxels, median peak in MiB) of all nine rows of the second measurement's table
+    # "Windows, step". The page rounds the peaks to whole MiB and the B/voxel to 0.1 (the
+    # raw value of the cylinder at 1.0e6 is 88.21), so the estimate may fall short of a
+    # rounded peak by at most half a MiB (the cylinder at 1.0e6: 84.97 MiB against 85).
     rows = [
-        (1_021_650, 137),
-        (3_000_000, 296),
-        (10_091_250, 700),
-        (1_009_714, 220),
-        (3_023_973, 509),
-        (5_023_517, 752),
-        (1_010_137, 570),
-        (3_023_308, 682),
-        (5_037_498, 828),
+        (1_021_650, 37),
+        (3_000_000, 105),
+        (10_091_250, 351),
+        (1_009_714, 69),
+        (3_023_973, 201),
+        (5_023_517, 335),
+        (1_010_137, 85),
+        (3_023_308, 202),
+        (5_037_498, 334),
     ]
     for voxels, peak_mib in rows:
-        assert hot_spot_step_cost(voxels).memory_estimate_bytes >= peak_mib * MIB
+        assert hot_spot_step_cost(voxels).memory_estimate_bytes >= (peak_mib - 0.5) * MIB
+
+
+def test_memory_estimate_is_a_whole_number_of_bytes() -> None:
+    # 88.2 B per voxel: the estimate is rounded to whole bytes.
+    cost = hot_spot_step_cost(1_010_137)
+    assert isinstance(cost.memory_estimate_bytes, int)
+    assert cost.memory_estimate_bytes == 89_094_083
 
 
 def test_below_threshold_does_not_warn_and_gives_no_time() -> None:
@@ -71,8 +89,8 @@ def test_below_threshold_does_not_warn_and_gives_no_time() -> None:
 def test_at_threshold_warns_with_the_measured_time_range() -> None:
     cost = hot_spot_step_cost(DEFAULT_TIME_WARNING_VOXELS)
     assert cost.warn
-    assert cost.time_range_s == (5.66, 12.50)
-    assert cost.memory_estimate_bytes == 5_000_000 * 592
+    assert cost.time_range_s == (4.62, 10.37)
+    assert cost.memory_estimate_bytes == 441_000_000  # 5e6 x 88.2 B
     assert not cost.outside_measured_range
 
 
@@ -130,25 +148,26 @@ def test_bad_thresholds_rejected(kwargs: dict[str, int]) -> None:
         hot_spot_step_cost(10, **kwargs)
 
 
-# -- convergence check: docs/measurements/hot-spots.md, "Result: --step convergence" ------
+# -- convergence check: docs/measurements/hot-spots.md, "Re-measured after #377 and #378
+# (2026-12-08)", table "Windows, `--step convergence`" --------------------------------------
 
 # (inside voxels at h, median total s, Peak +MiB) of the ten rows of the table.
 CONVERGENCE_ROWS = [
-    (105_105, 0.61, 42),
-    (305_970, 1.56, 140),
-    (1_021_650, 4.41, 475),
-    (3_000_000, 14.82, 1442),
-    (102_383, 2.12, 114),
-    (304_249, 5.65, 268),
-    (1_009_714, 20.37, 896),
-    (101_913, 1.98, 185),
-    (306_621, 4.94, 431),
-    (1_010_137, 18.39, 1064),
+    (105_105, 0.81, 49),
+    (305_970, 1.92, 139),
+    (1_021_650, 6.13, 485),
+    (3_000_000, 20.73, 1434),
+    (102_383, 2.36, 116),
+    (304_249, 6.02, 271),
+    (1_009_714, 22.59, 886),
+    (101_913, 2.30, 103),
+    (306_621, 6.04, 269),
+    (1_010_137, 22.47, 900),
 ]
 
 
 def test_convergence_defaults_are_the_measurement_page_values() -> None:
-    assert CONVERGENCE_TIME_RANGE_S == (4.41, 20.37)
+    assert CONVERGENCE_TIME_RANGE_S == (6.13, 22.59)
     assert CONVERGENCE_MEASURED_VOXELS_RANGE == (105_105, 1_009_714)
     assert CONVERGENCE_BLOCK_ONLY_MAX_VOXELS == 3_000_000
     assert CONVERGENCE_WARNING_VOXELS == 625_000  # 5e6 at h/2 divided by 2**3
@@ -159,6 +178,9 @@ def test_convergence_time_range_covers_the_rows_from_1e6_at_h() -> None:
     for voxels, seconds, _mib in CONVERGENCE_ROWS:
         if voxels >= 1_000_000:
             assert low <= seconds <= high
+    # The range is exactly the (min, max) of those rows, not only a cover of them.
+    from_1e6 = [seconds for voxels, seconds, _mib in CONVERGENCE_ROWS if voxels >= 1_000_000]
+    assert (low, high) == (min(from_1e6), max(from_1e6))
 
 
 # (inside voxels at h, "B/voxel at h") of the rows from 1.0e6 at h of the current cloud table
@@ -179,13 +201,18 @@ def test_convergence_memory_estimate_is_not_below_a_measured_figure_from_1e6_at_
         assert convergence_check_cost(voxels).memory_estimate_bytes >= voxels * bytes_per_voxel
 
 
-def test_convergence_cost_is_far_below_the_hot_spot_step_estimate_at_h_over_2() -> None:
-    # The audit case: 1 009 714 voxels at h. The step table over-stated it about 5 to 9 times.
+def test_convergence_cost_uses_its_own_figures_not_the_step_estimate_at_h_over_2() -> None:
+    # The audit case: 1 009 714 voxels at h. The check is estimated from its own measured
+    # 977 B per voxel at h, not from the hot spot step at h/2 (8 x 88.2 = 705.6 B per voxel
+    # at h in the second measurement): the check also builds the grids and distance fields,
+    # which the step measurement does not include.
     voxels = 1_009_714
     check = convergence_check_cost(voxels)
     step_at_h2 = hot_spot_step_cost(voxels * 8)
-    assert check.memory_estimate_bytes < step_at_h2.memory_estimate_bytes / 4
-    assert check.time_range_s == (4.41, 20.37)
+    assert check.memory_estimate_bytes == voxels * 977
+    assert check.time_range_s == (6.13, 22.59)
+    # The step at h/2 would now under-state the check by about a quarter: 705.6 against 977 B.
+    assert step_at_h2.memory_estimate_bytes < 0.75 * check.memory_estimate_bytes
 
 
 def test_convergence_cost_warns_from_the_threshold() -> None:
@@ -224,3 +251,10 @@ def test_convergence_cost_rejects_bad_arguments() -> None:
         convergence_check_cost(10, warning_voxels=0)
     with pytest.raises(ValueError, match="must be"):
         convergence_check_cost(10, memory_bytes_per_voxel=0)
+
+
+def test_the_text_conversion_factors_are_their_definitions() -> None:
+    # One definition for the CLI note and the window's question (issue #664).
+    assert BYTES_PER_GIB == 1024**3
+    assert REFINEMENT_VOXEL_FACTOR == REFINEMENT_FACTOR**3
+    assert {"BYTES_PER_GIB", "REFINEMENT_VOXEL_FACTOR"} <= set(hot_spot_cost.__all__)

@@ -44,7 +44,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mrfoundry.analysis.convergence import REFINEMENT_FACTOR
 from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
 from mrfoundry.app.feeding_zone_rows import (
@@ -56,9 +55,10 @@ from mrfoundry.app.feeding_zone_rows import (
     zone_rows,
 )
 from mrfoundry.app.field_panel import format_spacing_mm
-from mrfoundry.app.hot_spot_cost import HotSpotCost
+from mrfoundry.app.hot_spot_cost import BYTES_PER_GIB, REFINEMENT_VOXEL_FACTOR, HotSpotCost
 from mrfoundry.app.hot_spot_markers import zone_color_rgb
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
+from mrfoundry.app.shortcuts import without_mnemonic
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.project import AnalysisWarning
@@ -72,7 +72,6 @@ NO_ZONE = 0
 _PANEL_MIN_WIDTH_PX = 420
 _ZONE_TABLE_ROWS_SHOWN = 6
 _NECK_TABLE_ROWS_SHOWN = 4
-_BYTES_PER_GIB = 1024**3
 _ZONE_COLUMNS = 10
 _ROUTE_COLUMNS = 6
 _ROUTE_TABLE_ROWS_SHOWN = 4
@@ -84,11 +83,12 @@ def convergence_voxel_estimate(inside_voxels: int) -> int:
     """Indicative inside voxel count at h/2 from the count at h.
 
     The count at h times the cube of the refinement factor of the check
-    (:data:`mrfoundry.analysis.convergence.REFINEMENT_FACTOR`): the grid at h/2 has that
+    (:data:`~mrfoundry.app.hot_spot_cost.REFINEMENT_VOXEL_FACTOR`, from
+    :data:`mrfoundry.analysis.convergence.REFINEMENT_FACTOR`): the grid at h/2 has that
     many cells per cell at h. It is an estimate for the question asked before the step;
     the true count is known only once the grid at h/2 is built.
     """
-    return round(inside_voxels * REFINEMENT_FACTOR**3)
+    return round(inside_voxels * REFINEMENT_VOXEL_FACTOR)
 
 
 def _finite_or_none(value: float | None) -> float | None:
@@ -208,6 +208,8 @@ class FeedingZonePanel(QDockWidget):
     @staticmethod
     def _set_up_table(table: QTableWidget, rows_shown: int) -> None:
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        # Read-only: Tab moves on to the next widget; the arrow keys still move inside.
+        table.setTabKeyNavigation(False)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         table.verticalHeader().hide()
@@ -338,7 +340,13 @@ class FeedingZonePanel(QDockWidget):
 
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
-        self.setWindowTitle(self.tr("Feeding zones"))
+        title = self.tr("Feeding zones")
+        self.setWindowTitle(title)
+        # Screen readers name each table after the wording the panel shows near it: the
+        # panel title for the zones, the opening words of the neck heading, and the text of
+        # the routes button for the routes (named once that text is set, below).
+        self.zone_table.setAccessibleName(title)
+        self.neck_table.setAccessibleName(self.tr("Necks between touching zones"))
         self.method_label.setText(self.method_text())
         self.stored_label.setText(self.stored_text())
         self.markers_check.setText(self.tr("Show mar&kers in the 3D view"))
@@ -356,6 +364,7 @@ class FeedingZonePanel(QDockWidget):
             )
         )
         self.routes_button.setText(self.tr("Feeding &routes"))
+        self.route_table.setAccessibleName(without_mnemonic(self.routes_button.text()))
         self.routes_button.setToolTip(
             self.tr("Feeding routes and the Heuvers check for the selected riser zones")
         )
@@ -569,7 +578,7 @@ class FeedingZonePanel(QDockWidget):
             ).format(
                 count=self._grouped_integer(convergence_voxel_estimate(cost.inside_voxels)),
                 coarse=self._grouped_integer(cost.inside_voxels),
-                factor=self.number(f"{REFINEMENT_FACTOR**3:g}"),
+                factor=self.number(f"{REFINEMENT_VOXEL_FACTOR:g}"),
             )
         ]
         if cost.time_range_s is not None:
@@ -588,7 +597,7 @@ class FeedingZonePanel(QDockWidget):
 
     def _cost_tail(self, cost: HotSpotCost, memory_text: str | None = None) -> list[str]:
         """The memory estimate (``memory_text``), the extrapolation note and the question."""
-        gib = cost.memory_estimate_bytes / _BYTES_PER_GIB
+        gib = cost.memory_estimate_bytes / BYTES_PER_GIB
         if memory_text is None:
             memory_text = self.tr(
                 "The memory estimate is about {memory} GiB (the highest measured use per "

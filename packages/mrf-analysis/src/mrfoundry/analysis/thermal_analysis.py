@@ -1,6 +1,6 @@
 """Thermal analysis (ATD) cooling curves: data model, CSV import and the first derivative.
 
-This is the skeleton from the proposed ADR 0010, section 6. It reads a cooling curve recorded in
+This is the skeleton from ADR 0010, section 6. It reads a cooling curve recorded in
 a thermal analysis cup, converts it to SI (time in s, temperature in K; rule 1 in AGENTS.md) and
 computes the cooling rate dT/dt.
 
@@ -31,12 +31,14 @@ import csv
 import hashlib
 import io
 import math
+import numbers
+import operator
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final, Literal, SupportsIndex, cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -153,13 +155,25 @@ class CsvFormatError(ValueError):
 class CurveMetadata:
     """What is known about a recorded cooling curve. Every field is optional.
 
-    Every field is free text except ``recorded_at``, which is an ISO 8601 calendar date in the
-    extended format (``2026-03-14``), optionally with a time and a UTC offset
+    The text fields are free text except ``recorded_at``, which is an ISO 8601 calendar date in
+    the extended format (``2026-03-14``), optionally with a time and a UTC offset
     (``2026-03-14T09:30:00+01:00``). ``source_file`` and ``source_sha256`` are filled by
     :func:`read_cooling_curve_csv`.
 
+    The numeric fields (ADR 0010, section 6) are stored as given; nothing is computed from them
+    yet:
+
+    - ``thermocouple_count``: the number of thermocouples in the cup, an integer of at least 1.
+    - ``thermocouple_radial_positions_m``: the radial position of each thermocouple, in m, one
+      finite value >= 0 per thermocouple, in thermocouple order; it requires
+      ``thermocouple_count``. An ordered sequence of real numbers (such as a list, a tuple or a
+      1-D NumPy array) is accepted and stored as a tuple of ``float``; sets, mappings and
+      iterators are refused.
+    - ``sampling_interval_s``: the instrument's sampling interval, in s, finite and > 0.
+
     Raises:
-        ValueError: on construction, if ``recorded_at`` is not such a date or date and time.
+        ValueError: on construction, if ``recorded_at`` is not such a date or date and time, or
+            if a numeric field breaks the rules above.
     """
 
     sample_id: str | None = None
@@ -174,10 +188,81 @@ class CurveMetadata:
     source_file: str | None = None
     source_sha256: str | None = None
     notes: str | None = None
+    thermocouple_count: int | None = None
+    thermocouple_radial_positions_m: tuple[float, ...] | None = None
+    sampling_interval_s: float | None = None
 
     def __post_init__(self) -> None:
         if self.recorded_at is not None:
             _check_iso_8601(self.recorded_at)
+        count = self.thermocouple_count
+        if count is not None:
+            count = _thermocouple_count(count)
+            object.__setattr__(self, "thermocouple_count", count)
+        if self.thermocouple_radial_positions_m is not None:
+            positions = _radial_positions_m(self.thermocouple_radial_positions_m, count)
+            object.__setattr__(self, "thermocouple_radial_positions_m", positions)
+        if self.sampling_interval_s is not None:
+            interval = _real_number(self.sampling_interval_s, "sampling_interval_s")
+            if not (math.isfinite(interval) and interval > 0.0):
+                raise ValueError(f"sampling_interval_s must be finite and > 0, got {interval}")
+            object.__setattr__(self, "sampling_interval_s", interval)
+
+
+def _is_bool(value: object) -> bool:
+    return isinstance(value, (bool, np.bool_))
+
+
+def _thermocouple_count(count: object) -> int:
+    """The thermocouple count as an ``int``; any integer type except ``bool`` is accepted."""
+    message = f"thermocouple_count must be an integer of at least 1, got {count!r}"
+    if _is_bool(count):
+        raise ValueError(message)
+    try:
+        value = operator.index(count)  # type: ignore[arg-type]
+    except TypeError:
+        raise ValueError(message) from None
+    if value < 1:
+        raise ValueError(message)
+    return value
+
+
+def _real_number(value: object, name: str) -> float:
+    """``value`` as a ``float``; any real number type except ``bool`` is accepted."""
+    if _is_bool(value) or not isinstance(value, numbers.Real):
+        raise ValueError(f"{name} must be a real number, got {value!r}")
+    try:
+        return float(value)
+    except OverflowError:
+        raise ValueError(f"{name} must be finite, got a value too large for a float") from None
+
+
+def _radial_positions_m(positions: object, count: int | None) -> tuple[float, ...]:
+    """The positions as a tuple of ``float``, in the given order (one per thermocouple).
+
+    Only ordered containers are accepted: a ``Sequence`` other than ``str`` or a byte buffer
+    (``bytes``, ``bytearray``, ``memoryview``, whose items are its bytes), or a 1-D NumPy
+    array. Sets, mappings and iterators are refused, so the order cannot change silently.
+    """
+    name = "thermocouple_radial_positions_m"
+    is_1d_array = isinstance(positions, np.ndarray) and positions.ndim == 1
+    is_sequence = isinstance(positions, Sequence) and not isinstance(
+        positions, (str, bytes, bytearray, memoryview)
+    )
+    if not (is_1d_array or is_sequence):
+        raise ValueError(f"{name} must be a sequence of numbers, got {positions!r}")
+    items = cast("np.ndarray | Sequence[object]", positions)
+    values = tuple(_real_number(value, f"{name}[{i}]") for i, value in enumerate(items))
+    if count is None:
+        raise ValueError(f"{name} requires thermocouple_count")
+    if len(values) != count:
+        plural = "value" if len(values) == 1 else "values"
+        raise ValueError(f"{name} has {len(values)} {plural} but thermocouple_count is {count}")
+    for i, value in enumerate(values):
+        if not (math.isfinite(value) and value >= 0.0):
+            raise ValueError(f"{name}[{i}] must be finite and >= 0, got {value}")
+    # Adding 0.0 turns -0.0 into 0.0, so the stored tuple never shows a negative zero.
+    return tuple(value + 0.0 for value in values)
 
 
 def _check_iso_8601(text: str) -> None:
@@ -260,55 +345,130 @@ class CoolingCurve:
         """Number of recorded points."""
         return int(self.time_s.size)
 
-    def cooling_rate(self, *, smoothing_window: int | None = None) -> CoolingRate:
+    def cooling_rate(self, *, smoothing_window: SupportsIndex | None = None) -> CoolingRate:
         """Return dT/dt, optionally after a centered moving average of the temperature.
 
         The derivative is the second-order central difference for non-uniform spacing inside
         the curve and a first-order one-sided difference at both ends (``numpy.gradient``
-        with ``edge_order=1``).
+        with ``edge_order=1``). Time steps below about ``1e-154`` s can make its coefficient
+        products underflow into subnormals. The rate then stays finite but loses precision with
+        no warning, and the error depends on the grid: for ``t = [0, h, 2h, 3.5h]`` s it is
+        about ``1e-5`` relative at ``h = 1e-160``, and at ``h = 1e-161`` an interior rate has
+        the wrong sign; only below about ``1.5e-162`` s does the rate overflow and raise. This
+        is accepted because such steps do not occur in thermal analysis data.
 
         Args:
             smoothing_window: odd number of points of the centered moving average applied to
                 the temperature first (a numerical parameter, not a physical constant), or
                 ``None`` for no smoothing. The window counts points, so on a non-uniform grid
-                it spans different time intervals.
+                it spans different time intervals. Any integer type is accepted (e.g. a NumPy
+                integer) except ``bool``; the result records it as an ``int``.
 
         Raises:
             ValueError: if the window is not an odd integer of at least 3 and at most the
-                number of points.
+                number of points, or if a rate is not finite (a time step so small, or
+                temperatures so large, that the difference quotient overflows).
         """
+        window = None if smoothing_window is None else _window_points(smoothing_window)
         temperature = self.temperature_k
-        if smoothing_window is not None:
-            temperature = moving_average(temperature, smoothing_window)
-        rate = np.gradient(temperature, self.time_s, edge_order=1)
+        # An overflow gives inf or NaN; it is reported below as an error, not as a warning.
+        with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+            if window is not None:
+                temperature = _moving_average(temperature, window)
+            rate = np.gradient(temperature, self.time_s, edge_order=1)
+        not_finite = np.flatnonzero(~np.isfinite(rate))
+        if not_finite.size:
+            index = int(not_finite[0])
+            raise ValueError(
+                f"the cooling rate at point {index} ({self.time_s[index]} s) is not finite: the "
+                "time steps are too small or the temperatures too large for floating point"
+            )
         return CoolingRate(
             time_s=self.time_s,
             rate_k_per_s=_read_only(rate),
-            smoothing_window=smoothing_window,
+            smoothing_window=window,
         )
 
 
-def moving_average(values: NDArray[np.float64], window: int) -> NDArray[np.float64]:
+def _window_points(window: SupportsIndex) -> int:
+    """The smoothing window as an ``int``; any integer type except ``bool`` is accepted."""
+    message = "the smoothing window must be an integer number of points"
+    if isinstance(window, bool):
+        raise ValueError(message)
+    try:
+        return operator.index(window)
+    except TypeError:
+        raise ValueError(message) from None
+
+
+def moving_average(values: NDArray[np.float64], window: SupportsIndex) -> NDArray[np.float64]:
     """Centered moving average over ``window`` points (odd).
 
     Near the ends the window shrinks symmetrically, so every average stays centered on its
-    point and the first and last values are kept as they are.
+    point and the first and last values are kept as they are. Each average is computed from
+    the values inside its window only, so a value outside it cannot change the result.
+
+    ``window`` may be any integer type (e.g. a NumPy integer) except ``bool``.
 
     Raises:
-        ValueError: if ``window`` is not an odd integer of at least 3 and at most ``len(values)``.
+        ValueError: if ``values`` is not one-dimensional, if ``window`` is not an odd integer of
+            at least 3 and at most ``len(values)``, if a value is not finite, or if an average
+            is not finite (values so large that the sum of a window overflows).
     """
     data = np.asarray(values, dtype=np.float64)
-    if isinstance(window, bool) or not isinstance(window, int):
-        raise ValueError("the smoothing window must be an integer number of points")
+    # An overflow gives inf or NaN; it is reported below as an error, not as a warning.
+    with np.errstate(over="ignore", invalid="ignore"):
+        result = _moving_average(data, window)
+    bad = np.flatnonzero(~np.isfinite(data))
+    if bad.size:
+        raise ValueError(f"values[{int(bad[0])}] is not a finite number")
+    not_finite = np.flatnonzero(~np.isfinite(result))
+    if not_finite.size:
+        raise ValueError(
+            f"the moving average at point {int(not_finite[0])} is not finite: the sum of the "
+            "values in its window overflows floating point"
+        )
+    return result
+
+
+def _moving_average(values: NDArray[np.float64], window: SupportsIndex) -> NDArray[np.float64]:
+    """``moving_average`` without the check for non-finite values and averages."""
+    data = np.asarray(values, dtype=np.float64)
+    if data.ndim != 1:
+        raise ValueError("values must be one-dimensional")
+    window = _window_points(window)
     if window < 3 or window % 2 == 0:
         raise ValueError(f"the smoothing window must be an odd number of at least 3, not {window}")
     if window > data.size:
         raise ValueError(f"the smoothing window ({window}) is longer than the curve ({data.size})")
     half = window // 2
-    cumulative = np.concatenate(([0.0], np.cumsum(data)))
-    index = np.arange(data.size)
-    reach = np.minimum(np.minimum(index, data.size - 1 - index), half)
-    sums = cumulative[index + reach + 1] - cumulative[index - reach]
+    count = data.size
+    # Each window is summed on its own, never as the difference of two running sums: such a
+    # difference lets a huge value outside the window cancel the small ones inside it (#989).
+    sums = np.empty(count, dtype=np.float64)
+    # Points with a full window. The curve is cut into blocks of ``window`` points, and each
+    # block gets its partial sums from the left and from the right. A full window either is
+    # one block or reaches from inside one block into the next, so its sum is the sum from its
+    # start to the end of the first block plus the sum from the start of the next block to its
+    # end. Both hold only values inside the window, and the cost does not grow with the window.
+    blocks = -(-count // window)
+    padded = np.zeros(blocks * window, dtype=np.float64)
+    padded[:count] = data
+    grid = padded.reshape(blocks, window)
+    from_left = np.cumsum(grid, axis=1).ravel()
+    from_right = np.cumsum(grid[:, ::-1], axis=1)[:, ::-1].ravel()
+    start = np.arange(count - 2 * half)
+    interior = from_right[start]
+    split = start % window != 0
+    interior[split] += from_left[start[split] + window - 1]
+    sums[half : count - half] = interior
+    # Near the ends the window shrinks symmetrically, so it always starts at the first point
+    # (or ends at the last one): its sum is a partial sum of that end, of an odd length.
+    edge = 2 * half - 1
+    sums[:half] = np.cumsum(data[:edge])[::2]
+    sums[count - half :] = np.cumsum(data[::-1][:edge])[::2][::-1]
+    index = np.arange(count)
+    reach = np.minimum(np.minimum(index, count - 1 - index), half)
     result: NDArray[np.float64] = sums / (2 * reach + 1)
     return result
 
@@ -531,6 +691,15 @@ def parse_cooling_curve_csv(
                 f"line {line_of_point[index]}: time {times[index]} goes back from "
                 f"{times[index - 1]}; the time must be strictly increasing"
             )
+    # Distinct times can still meet after the conversion to s (e.g. subnormal ms values).
+    collapsed = np.flatnonzero(np.diff(time_s) <= 0.0)
+    if collapsed.size:
+        index = int(collapsed[0]) + 1
+        raise CsvFormatError(
+            f"line {line_of_point[index]}: time {times[index]} {time_unit} is {time_s[index]} s, "
+            f"not later than the {time_s[index - 1]} s of line {line_of_point[index - 1]}; the "
+            "times are too close to stay strictly increasing in s"
+        )
     try:
         if temperature_unit == "degC":
             temperature_k = np.array([degc_to_k(t) for t in temperatures], dtype=np.float64)

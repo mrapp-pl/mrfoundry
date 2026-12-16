@@ -26,6 +26,7 @@ Translate = Callable[[str, str], str]
 _MENU_TEXTS = [
     ("file_menu", "&File"),
     ("analysis_menu", "A&nalysis"),
+    ("view_menu", "&View"),
     ("language_menu", "&Language"),
     ("help_menu", "&Help"),
 ]
@@ -549,6 +550,28 @@ def test_user_guide_opens_at_its_index(window: "MainWindow") -> None:
     assert viewer.current_page() == user_guide_index()
     window.user_guide_action.trigger()  # a second time: the same window, shown again
     assert window.help_viewer is viewer
+
+
+def test_help_actions_restore_a_minimized_window(window: "MainWindow") -> None:
+    # Issue #804: the action only called show(), raise_() and activateWindow(), so a
+    # minimized guide or shortcut list stayed minimized and nothing seemed to happen.
+    from PySide6.QtCore import Qt
+
+    for action, opened in (
+        (window.user_guide_action, lambda: window.help_viewer),
+        (window.keyboard_shortcuts_action, lambda: window.shortcuts_dialog),
+    ):
+        action.trigger()
+        shown = opened()
+        assert shown is not None
+        shown.setWindowState(shown.windowState() | Qt.WindowState.WindowMaximized)
+        shown.showMinimized()
+        assert shown.windowState() & Qt.WindowState.WindowMinimized
+        action.trigger()
+        assert opened() is shown
+        assert shown.isVisible()
+        assert not shown.windowState() & Qt.WindowState.WindowMinimized
+        assert shown.windowState() & Qt.WindowState.WindowMaximized  # other bits are kept
 
 
 def test_user_guide_stays_available_while_a_job_runs(window: "MainWindow") -> None:

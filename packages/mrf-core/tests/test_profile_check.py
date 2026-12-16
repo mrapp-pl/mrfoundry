@@ -4,6 +4,7 @@ The profiles are the fictitious fixtures of ``tests/fixtures/profiles/`` and cop
 changed here; every value, name and key is made up for the tests.
 """
 
+import math
 import os
 import shutil
 import sys
@@ -15,13 +16,17 @@ import pytest
 
 from mrfoundry.core import materials_check, profile_check
 from mrfoundry.core.bibtex import BibtexParse, bibtex_read_error, load_bibtex
+from mrfoundry.core.materials import AlloyFamily
 from mrfoundry.core.profile import (
+    PourRecord,
     ProfileQuery,
     ProfileResolver,
+    canonical_file_hash,
     load_profile,
     profile_content_hash,
+    unexpected_profile_path_message,
 )
-from mrfoundry.core.profile_check import check_profile, main, release_profile
+from mrfoundry.core.profile_check import check_profile, main, pour_mismatches, release_profile
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "profiles"
@@ -29,6 +34,10 @@ PROFILE_A = FIXTURES / "fictitious_foundry_a"
 PROFILE_B = FIXTURES / "fictitious_foundry_b"
 PUBLIC_MATERIALS = REPO_ROOT / "data" / "materials"
 PUBLIC_BIB = REPO_ROOT / "docs" / "theory" / "refs.bib"
+IN_SECTION_NOT_LOADED = (
+    "is in a profile section but is not loaded "
+    "(a data file there is named <name>.toml, with the suffix in lowercase)"
+)
 
 FIXTURE_BIB = "@book{Fixture2000,\n  title = {Fixture},\n}\n"
 
@@ -200,6 +209,20 @@ def test_broken_profiles_fail(tmp_path: Path, file: Path, old: str, new: str, me
     assert any(message in error for error in errors), errors
 
 
+def test_a_calibrated_parameter_with_high_confidence_fails(tmp_path: Path) -> None:
+    # The ceiling of foundry_calibration is medium until a criterion on sample count and
+    # spread is set (issue #1056).
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    edit(
+        profile / LOSS,
+        'confidence = "medium"\norigin = "foundry_calibration"',
+        'confidence = "high"\norigin = "foundry_calibration"',
+    )
+    message = "confidence 'high' is above the ceiling 'medium' for origin 'foundry_calibration'"
+    errors = check(profile)
+    assert any(message in error for error in errors), errors
+
+
 SECOND_CHART = """
 [[tables]]
 id = "mass_time_chart"
@@ -229,6 +252,42 @@ def test_tables_of_one_id_share_their_axes(tmp_path: Path) -> None:
         for error in errors
     ), errors
     assert any("every chart table 'mass_time_chart' must be" in error for error in errors), errors
+
+
+SECOND_CHART_METHOD = """
+[[records]]
+kind = "pour_time_method"
+id = "a_chart_stopper_to_full"
+method = "chart"
+start_event = "FICTITIOUS: the ladle stopper opens"
+stop_event = "FICTITIOUS: the mold is full"
+mass_basis = "{basis}"
+table = "mass_time_chart"
+description = "FICTITIOUS second chart method of foundry A."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test fixture value."
+"""
+
+
+@pytest.mark.parametrize(("basis", "fails"), [("gross_poured", True), ("casting", False)])
+def test_methods_of_one_chart_share_their_mass_basis(
+    tmp_path: Path, basis: str, fails: bool
+) -> None:
+    # A chart is valid for one mass basis; the resolver enforces it (ADR 0016, ADR 0017).
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    path = profile / "process" / "pour_time.toml"
+    text = path.read_text(encoding="utf-8") + SECOND_CHART_METHOD.format(basis=basis)
+    path.write_text(text, encoding="utf-8")
+    errors = check(profile)
+    expected = (
+        f"{path}: a_chart_stopper_to_full: chart table 'mass_time_chart' is also named by "
+        "a_chart_stopper_to_riser with mass_basis 'casting', but this method has "
+        "mass_basis 'gross_poured'; the methods of one chart need one mass_basis"
+    )
+    assert errors == ([expected] if fails else []), errors
 
 
 def test_vendor_documents_in_materials_cite_the_profile_refs(tmp_path: Path) -> None:
@@ -364,6 +423,119 @@ def test_unloadable_parts_are_all_reported(tmp_path: Path) -> None:
         "kind",
     ):
         assert any(message in error for error in errors), (message, errors)
+
+
+def test_a_directory_without_profile_toml_is_one_error_and_is_not_walked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A wrong --path (a home directory, a repository) is not walked file by file (#710)."""
+    (tmp_path / "process").mkdir()
+    (tmp_path / "process" / "broken.toml").write_text("not toml [", encoding="utf-8")
+    (tmp_path / "stray.toml").write_text("x = 1\n", encoding="utf-8")
+
+    def must_not_walk(directory: Path) -> tuple[Any, ...]:
+        raise AssertionError(f"walked {directory}")
+
+    monkeypatch.setattr(profile_check, "unexpected_profile_paths", must_not_walk)
+    monkeypatch.setattr(profile_check, "profile_data_files", must_not_walk)
+    errors = check(tmp_path)
+    assert len(errors) == 1, errors
+    assert errors[0].startswith(f"{tmp_path / 'profile.toml'}: cannot read file: ")
+
+
+def test_a_section_file_named_only_toml_is_reported(tmp_path: Path) -> None:
+    """``Path(".toml").suffix`` is empty; the file is neither loaded nor hashed (#710)."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    before = profile_content_hash(profile)
+    bare = profile / "process" / ".toml"
+    shutil.copy(profile / LOSS, bare)
+    edit(bare, "0.122", "0.199")
+    assert check(profile) == [f"{bare}: {IN_SECTION_NOT_LOADED}"]
+    assert profile_content_hash(profile) == before
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes (os.mkfifo)")
+@pytest.mark.parametrize(
+    ("relative", "message"),
+    [
+        ("process/extra.toml", "not a regular file"),
+        ("materials/extra.toml", "not a regular file"),
+        ("stray.toml", "looks like profile data but is not in a profile section"),
+    ],
+)
+def test_a_named_pipe_toml_file_is_one_error_and_is_not_opened(
+    tmp_path: Path, relative: str, message: str
+) -> None:
+    """Opening a named pipe would wait for a writer forever, so it is not opened (#710)."""
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    pipe = profile / relative
+    if sys.platform != "win32":  # skipped there; tells mypy os.mkfifo exists
+        os.mkfifo(pipe)
+    reports: list[profile_check.CheckReport] = []
+    worker = threading.Thread(
+        target=lambda: reports.append(
+            check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+        ),
+        daemon=True,
+    )
+    worker.start()
+    worker.join(timeout=60)
+    assert not worker.is_alive(), "check_profile hangs on a named pipe"
+    assert [error for error in reports[0].errors if str(pipe) in error] == [f"{pipe}: {message}"], (
+        reports[0].errors
+    )
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes (os.mkfifo)")
+def test_a_named_pipe_dataset_is_one_error_not_a_missing_file(tmp_path: Path) -> None:
+    """The pipe exists; its parameter does not call it missing as well (#710)."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    pipe = profile / POURS
+    pipe.unlink()
+    if sys.platform != "win32":  # skipped there; tells mypy os.mkfifo exists
+        os.mkfifo(pipe)
+    reports: list[profile_check.CheckReport] = []
+    worker = threading.Thread(
+        target=lambda: reports.append(
+            check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+        ),
+        daemon=True,
+    )
+    worker.start()
+    worker.join(timeout=60)
+    assert not worker.is_alive(), "check_profile hangs on a named pipe dataset"
+    errors = reports[0].errors
+    assert [error for error in errors if POURS.name in error] == [f"{pipe}: not a regular file"], (
+        errors
+    )
+
+
+def test_the_record_index_is_built_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every record reference looks up one index, so the check grows linearly (#710)."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    first_pour = (profile / POURS).read_text(encoding="utf-8").split("[[records]]")[1]
+    pour_count = 3000
+    (profile / "measurements" / "many_pours_fictitious.toml").write_text(
+        "".join(
+            "[[records]]" + first_pour.replace('"a_pour_001"', f'"a_extra_pour_{index:04d}"')
+            for index in range(pour_count)
+        ),
+        encoding="utf-8",
+    )
+    builds: list[int] = []
+    build = profile_check._records_by_id
+
+    def counting_build(files: Any) -> dict[str, object]:
+        records = build(files)
+        builds.append(len(records))
+        return records
+
+    monkeypatch.setattr(profile_check, "_records_by_id", counting_build)
+    report = check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    assert report.ok, report.errors[:5]
+    assert report.entry_count > pour_count
+    assert len(builds) == 1
+    assert builds[0] > pour_count
 
 
 def test_missing_directory_and_bib(tmp_path: Path) -> None:
@@ -847,3 +1019,895 @@ def test_main_prints_a_missing_bib_once(tmp_path: Path, capsys: pytest.CaptureFi
     lines = [line for line in err.splitlines() if str(bib) in line]
     assert len(lines) == 1, err
     assert lines[0].startswith(f"error: {bib}: cannot read BibTeX file")
+
+
+# ---------------------------------------------------------------------------
+# Files that are not valid UTF-8 or start with a byte order mark (issue #646)
+# ---------------------------------------------------------------------------
+
+UTF8_BOM = b"\xef\xbb\xbf"
+SPOILED_MESSAGES = {
+    "cp1250": "not valid UTF-8 (invalid start byte at byte ",
+    "bom": "starts with a UTF-8 byte order mark (BOM); save the file as UTF-8 without BOM",
+    "invalid_toml": "invalid TOML: ",
+}
+
+
+def spoil(path: Path, how: str) -> None:
+    """Save ``path`` as Windows-1250 (with a degree sign), with a BOM, or as invalid TOML."""
+    text = path.read_text(encoding="utf-8")
+    if how == "cp1250":
+        path.write_bytes(("# FICTITIOUS, at 20 °C\n" + text).encode("cp1250"))
+    elif how == "bom":
+        path.write_bytes(UTF8_BOM + text.encode("utf-8"))
+    else:
+        path.write_text("broken [\n" + text, encoding="utf-8")
+
+
+def errors_naming(errors: list[str], path: Path) -> list[str]:
+    """The errors that name ``path``: at their start or after another location."""
+    return [error for error in errors if error.startswith(f"{path}: ") or f" {path}: " in error]
+
+
+@pytest.mark.parametrize("how", sorted(SPOILED_MESSAGES))
+def test_a_bad_data_file_and_a_bad_material_are_one_error_each(tmp_path: Path, how: str) -> None:
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    bad_data = profile / EQUIPMENT
+    bad_material = profile / "materials" / "fictitious_steel_b.toml"
+    spoil(bad_data, how)
+    spoil(bad_material, how)
+    # A schema error in another file is still found.
+    riser = profile / "process" / "riser_practice.toml"
+    edit(riser, 'origin = "foundry_practice"', 'origin = "fictitious_origin"')
+    report = check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    for path in (bad_data, bad_material):
+        named = errors_naming(report.errors, path)
+        assert len(named) == 1, report.errors
+        assert named[0].startswith(f"{path}: {SPOILED_MESSAGES[how]}"), named
+    riser_errors = errors_naming(report.errors, riser)
+    assert len(riser_errors) == 1, report.errors
+    assert "origin" in riser_errors[0]
+    assert report.file_count == 8
+
+
+@pytest.mark.parametrize("how", sorted(SPOILED_MESSAGES))
+def test_a_bad_manifest_is_one_error_and_the_rest_is_checked(tmp_path: Path, how: str) -> None:
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    spoil(profile / "profile.toml", how)
+    edit(profile / EQUIPMENT, "333.0", "-1.0")
+    report = check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    assert report.manifest is None
+    named = errors_naming(report.errors, profile / "profile.toml")
+    assert len(named) == 1, report.errors
+    assert named[0].startswith(f"{profile / 'profile.toml'}: {SPOILED_MESSAGES[how]}")
+    assert any("must be above 0" in error for error in report.errors), report.errors
+
+
+@pytest.mark.parametrize("how", sorted(SPOILED_MESSAGES))
+def test_a_bad_dataset_file_is_one_error(tmp_path: Path, how: str) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    spoil(profile / POURS, how)
+    report = check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    named = errors_naming(report.errors, profile / POURS)
+    assert len(named) == 1, report.errors
+    assert named[0].startswith(f"{profile / POURS}: {SPOILED_MESSAGES[how]}")
+
+
+def test_main_prints_a_badly_encoded_file_once_without_a_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    spoil(profile / EQUIPMENT, "cp1250")
+    argv = ["--path", str(profile), "--public-materials", str(PUBLIC_MATERIALS)]
+    assert main(argv, root=REPO_ROOT) == 1
+    err = capsys.readouterr().err
+    lines = [line for line in err.splitlines() if f"{profile / EQUIPMENT}: " in line]
+    assert len(lines) == 1, err
+    assert lines[0].startswith(f"error: {profile / EQUIPMENT}: not valid UTF-8"), err
+    assert "Traceback" not in err
+
+
+def test_a_bad_dataset_outside_the_section_keeps_its_parameter_location(tmp_path: Path) -> None:
+    # Only a section data file is reported once by its loader; a dataset in a subdirectory of
+    # measurements/ is not loaded, so the parameter that points to it still reports it.
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    nested = Path("measurements") / "sub" / POURS.name
+    (profile / nested).parent.mkdir()
+    (profile / POURS).rename(profile / nested)
+    edit(profile / "process" / "loss_coefficient.toml", POURS.as_posix(), nested.as_posix())
+    spoil(profile / nested, "cp1250")
+    report = check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    named = errors_naming(report.errors, profile / nested)
+    assert len(named) == 2, report.errors
+    assert any(
+        error.startswith(f"{profile / nested}: looks like profile data but is not in a profile")
+        for error in named
+    ), named
+    assert any(
+        f": dataset: {profile / nested}: not valid UTF-8 (invalid start byte at byte " in error
+        for error in named
+    ), named
+
+
+# ---------------------------------------------------------------------------
+# A calibrated parameter and the pours of its dataset (issue #709)
+# ---------------------------------------------------------------------------
+
+CALIBRATED = "a_loss_coefficient_steel_green_sand_filtered"
+POUR_TIME = Path("process") / "pour_time.toml"
+
+
+def rehash_dataset(profile: Path) -> None:
+    """Point the calibrated loss coefficient at the edited pours (the hash check passes)."""
+    loss = profile / LOSS
+    text = loss.read_text(encoding="utf-8")
+    old = text.split('hash = "', 1)[1].split('"', 1)[0]
+    loss.write_text(text.replace(old, canonical_file_hash(profile / POURS)), encoding="utf-8")
+
+
+def edit_pour(profile: Path, pour_id: str, old: str, new: str) -> None:
+    """Replace ``old`` in the pour ``pour_id`` only, then rehash the dataset."""
+    path = profile / POURS
+    head, rest = path.read_text(encoding="utf-8").split(f'id = "{pour_id}"\n', 1)
+    body, sep, tail = rest.partition("[[records]]")
+    assert old in body, old
+    path.write_text(
+        f'{head}id = "{pour_id}"\n{body.replace(old, new, 1)}{sep}{tail}', encoding="utf-8"
+    )
+    rehash_dataset(profile)
+
+
+def calibrated_where(profile: Path) -> str:
+    return f"{profile / LOSS}: {CALIBRATED}"
+
+
+def sample_count_error(profile: Path, agreeing: int) -> str:
+    return (
+        f"{calibrated_where(profile)}: sample_count 2 is above the {agreeing} pour(s) in dataset "
+        f"{POURS.as_posix()!r} that use its pour_time_definition and agree with its applies_to"
+    )
+
+
+def check_notes(profile: Path) -> tuple[list[str], list[str]]:
+    """The errors and the notes of a check."""
+    report = check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    return report.errors, report.notes
+
+
+def skipped_note(where: str, total: int, skipped: list[tuple[str, str]]) -> str:
+    """The note that lists the pours of the dataset left out of the parameter at ``where``."""
+    pours = "; ".join(f"pour {pour_id} {reason}" for pour_id, reason in skipped)
+    return (
+        f"{where}: left {len(skipped)} of the {total} pour(s) in dataset {POURS.as_posix()!r} "
+        f"out of its calibration and sample_count: {pours}"
+    )
+
+
+def add_alloy(profile: Path, alloy_id: str, family: str) -> None:
+    source = (profile / "materials" / "fictitious_steel_a.toml").read_text(encoding="utf-8")
+    text = source.replace('id = "fictitious_steel_a"', f'id = "{alloy_id}"', 1)
+    text = text.replace('family = "cast_steel"', f'family = "{family}"', 1)
+    (profile / "materials" / f"{alloy_id}.toml").write_text(text, encoding="utf-8")
+
+
+def test_rehashed_fixture_still_passes(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    edit_pour(profile, "a_pour_001", "pour_time_s = 11.1", "pour_time_s = 11.2")
+    assert check(profile) == []
+
+
+def test_the_fixture_dataset_leaves_no_pour_out(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    assert check_notes(profile) == ([], [])
+
+
+def test_pours_of_another_pour_time_definition_are_left_out(tmp_path: Path) -> None:
+    # Issue #981: a pour timed by another method record does not count for the parameter; it
+    # is a note, and only too few pours left for sample_count is an error.
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    for pour_id in ("a_pour_001", "a_pour_002"):
+        edit_pour(
+            profile,
+            pour_id,
+            'pour_time_definition = "a_sqrt_mass_stopper_to_riser"',
+            'pour_time_definition = "a_chart_stopper_to_riser"',
+        )
+    reason = (
+        "uses pour_time_definition 'a_chart_stopper_to_riser', not "
+        "'a_sqrt_mass_stopper_to_riser' (the value was fitted on pours timed by its own pour "
+        "time method record)"
+    )
+    assert check_notes(profile) == (
+        [sample_count_error(profile, 0)],
+        [
+            skipped_note(
+                calibrated_where(profile),
+                2,
+                [("a_pour_001", reason), ("a_pour_002", reason)],
+            )
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "problem"),
+    [
+        (
+            'system = "unpressurized"',
+            'system = "pressurized"',
+            "has system 'pressurized', but applies_to says system=unpressurized",
+        ),
+        (
+            'filter = "a_filter_1"\n',
+            "",
+            "has no filter, but applies_to says filter=required",
+        ),
+        (
+            'alloy_id = "fictitious_steel_a"',
+            'alloy_id = "fictitious_aluminum_b"',
+            "has alloy_family 'aluminum' (alloy 'fictitious_aluminum_b'), but applies_to says "
+            "alloy_family=cast_steel",
+        ),
+        (
+            'mold_type = "a_green_sand"',
+            'mold_type = "a_no_bake"',
+            "has mold_type 'a_no_bake', but applies_to says mold_type=a_green_sand",
+        ),
+    ],
+)
+def test_a_pour_that_does_not_match_applies_to_is_left_out(
+    tmp_path: Path, old: str, new: str, problem: str
+) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    add_alloy(profile, "fictitious_aluminum_b", "aluminum")
+    equipment = profile / EQUIPMENT
+    no_bake = equipment.read_text(encoding="utf-8").split("[[records]]")[-1]
+    no_bake = no_bake.replace('id = "a_green_sand"', 'id = "a_no_bake"')
+    equipment.write_text(
+        equipment.read_text(encoding="utf-8") + "\n[[records]]" + no_bake, encoding="utf-8"
+    )
+    edit_pour(profile, "a_pour_001", old, new)
+    assert check_notes(profile) == (
+        [sample_count_error(profile, 1)],
+        [skipped_note(calibrated_where(profile), 2, [("a_pour_001", problem)])],
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "problem"),
+    [
+        (
+            'alloy_family = "cast_steel", system',
+            'alloy_id = "fictitious_steel_a", alloy_family = "cast_steel", system',
+            "has alloy_id 'fictitious_steel_c', but applies_to says alloy_id=fictitious_steel_a",
+        ),
+        (
+            'filter = "required"',
+            'filter = "none"',
+            "has filter 'a_filter_1', but applies_to says filter=none",
+        ),
+        (
+            ', mold_type = "a_green_sand" }',
+            ', mold = "permanent" }',
+            "has mold 'sand' (mold_type 'a_green_sand'), but applies_to says mold=permanent",
+        ),
+    ],
+)
+def test_applies_to_that_matches_no_pour_leaves_too_few(
+    tmp_path: Path, old: str, new: str, problem: str
+) -> None:
+    # Here the parameter changes, so both pours disagree with it.
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    add_alloy(profile, "fictitious_steel_c", "cast_steel")
+    edit_pour(profile, "a_pour_001", "fictitious_steel_a", "fictitious_steel_c")
+    edit_pour(profile, "a_pour_002", "fictitious_steel_a", "fictitious_steel_c")
+    if "alloy_id" not in old + new:
+        # Only the alloy_id case wants pours of another alloy than its applies_to.
+        edit_pour(profile, "a_pour_001", "fictitious_steel_c", "fictitious_steel_a")
+        edit_pour(profile, "a_pour_002", "fictitious_steel_c", "fictitious_steel_a")
+    edit(profile / LOSS, old, new)
+    assert check_notes(profile) == (
+        [sample_count_error(profile, 0)],
+        [
+            skipped_note(
+                calibrated_where(profile),
+                2,
+                [("a_pour_001", problem), ("a_pour_002", problem)],
+            )
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    ("mass_range", "pour_ids"),
+    [
+        # The loss coefficient has no mass_basis, so the gross poured mass (66 and 77 kg) is
+        # compared, not the casting mass (55 and 60 kg).
+        ("{ min = 56.0, max = 1000.0 }", []),
+        ("{ min = 70.0, max = 1000.0 }", ["a_pour_001"]),
+        ("{ min = 0.0, max = 77.0 }", ["a_pour_002"]),
+    ],
+)
+def test_a_pour_outside_mass_range_kg_is_left_out(
+    tmp_path: Path, mass_range: str, pour_ids: list[str]
+) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    edit(
+        profile / LOSS, 'filter = "required"', f'filter = "required", mass_range_kg = {mass_range}'
+    )
+    masses = {"a_pour_001": "66.0", "a_pour_002": "77.0"}
+    bounds = mass_range.replace("{ min = ", "[").replace(", max = ", ", ").replace(" }", ")")
+    skipped = [
+        (
+            pour_id,
+            f"has mass_kg {masses[pour_id]} kg (gross poured mass) outside applies_to "
+            f"mass_range_kg {bounds}",
+        )
+        for pour_id in pour_ids
+    ]
+    assert check_notes(profile) == (
+        [sample_count_error(profile, 2 - len(pour_ids))] if pour_ids else [],
+        [skipped_note(calibrated_where(profile), 2, skipped)] if pour_ids else [],
+    )
+
+
+@pytest.mark.parametrize(("steps", "fails"), [(1, False), (8, False), (100, True)])
+def test_the_spread_allows_a_few_float_steps(tmp_path: Path, steps: int, fails: bool) -> None:
+    # A least-squares s can round a float step or two beyond the per-pour s_i it lies between.
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    below = 0.122 - steps * math.ulp(0.122)
+    edit(profile / LOSS, "min = 0.115, max = 0.129", f"min = 0.115, max = {below!r}")
+    errors = check(profile)
+    assert bool(errors) is fails, errors
+
+
+def test_the_value_must_lie_inside_its_spread(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    edit(profile / LOSS, "min = 0.115, max = 0.129", "min = 0.15, max = 0.19")
+    assert check(profile) == [
+        f"{calibrated_where(profile)}: value 0.122 is outside its spread [0.15, 0.19] (a mean "
+        "or a least-squares fit through the origin lies between the per-pour minimum and "
+        "maximum)"
+    ]
+
+
+def domain_error(
+    where: str, pour_id: str, value: str, bounds: str, inside: int, agreeing: int = 2
+) -> str:
+    return (
+        f"{where}: pour {pour_id} of dataset {POURS.as_posix()!r} has {value} outside "
+        f"input_domain {bounds}; only {inside} of the {agreeing} pour(s) that agree with the "
+        "parameter lie inside it, fewer than sample_count 2"
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "errors"),
+    [
+        (
+            "mass_kg = { min = 50.0, max = 80.0 }",
+            "mass_kg = { min = 500.0, max = 800.0 }",
+            [
+                ("a_pour_001", "mass_kg 66.0 kg (gross poured mass)", "[500.0, 800.0] kg", 0),
+                ("a_pour_002", "mass_kg 77.0 kg (gross poured mass)", "[500.0, 800.0] kg", 0),
+            ],
+        ),
+        (
+            # Without mass_basis the mass is the gross poured mass (ADR 0017 section 6): the
+            # casting mass of the second pour, 60 kg, would lie inside.
+            "mass_kg = { min = 50.0, max = 80.0 }",
+            "mass_kg = { min = 50.0, max = 70.0 }",
+            [("a_pour_002", "mass_kg 77.0 kg (gross poured mass)", "[50.0, 70.0] kg", 1)],
+        ),
+        (
+            "h_eff_m = { min = 0.2, max = 0.3 }",
+            "h_eff_m = { min = 0.23, max = 0.3 }",
+            [("a_pour_002", "h_eff_m 0.222 m", "[0.23, 0.3] m", 1)],
+        ),
+        (
+            "h_eff_m = { min = 0.2, max = 0.3 }",
+            "h_eff_m = { min = 0.2, max = 0.3 }, "
+            "pouring_temperature_k = { min = 1880.0, max = 1900.0 }",
+            [("a_pour_002", "pouring_temperature_k 1877.0 K", "[1880.0, 1900.0] K", 1)],
+        ),
+    ],
+)
+def test_the_pours_must_lie_inside_input_domain(
+    tmp_path: Path, old: str, new: str, errors: list[tuple[str, str, str, int]]
+) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    edit(profile / LOSS, old, new)
+    where = calibrated_where(profile)
+    assert check(profile) == [domain_error(where, *error) for error in errors]
+
+
+def add_third_pour(profile: Path, old: str, new: str) -> None:
+    """Append a copy of the second pour, as ``a_pour_003`` with ``old`` replaced by ``new``."""
+    path = profile / POURS
+    third = path.read_text(encoding="utf-8").split("[[records]]")[-1]
+    third = third.replace("a_pour_002", "a_pour_003").replace(
+        "FICTITIOUS-A-002", "FICTITIOUS-A-003"
+    )
+    assert old in third, old
+    third = third.replace(old, new, 1)
+    path.write_text(path.read_text(encoding="utf-8") + "\n[[records]]" + third, encoding="utf-8")
+    rehash_dataset(profile)
+
+
+def test_pours_beyond_sample_count_may_lie_outside_input_domain(tmp_path: Path) -> None:
+    # A pour whose mu_i is outside (0, 1] is excluded from the fit, and input_domain is the
+    # span of the pours that were kept (ADR 0017 section 6), so the dataset may hold pours
+    # outside it as long as sample_count pours lie inside.
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    add_third_pour(profile, "gross_poured_mass_kg = 77.0", "gross_poured_mass_kg = 555.0")
+    assert check(profile) == []
+    edit(profile / LOSS, "sample_count = 2", "sample_count = 3")
+    assert check(profile) == [
+        domain_error(
+            calibrated_where(profile),
+            "a_pour_003",
+            "mass_kg 555.0 kg (gross poured mass)",
+            "[50.0, 80.0] kg",
+            2,
+            3,
+        ).replace("sample_count 2", "sample_count 3")
+    ]
+
+
+SQRT_MASS_CASTING = """
+[[records]]
+kind = "pour_time_method"
+id = "a_sqrt_mass_casting"
+method = "sqrt_mass"
+start_event = "FICTITIOUS: the ladle stopper opens"
+stop_event = "FICTITIOUS: metal shows in the riser"
+mass_basis = "casting"
+description = "FICTITIOUS pour time method of foundry A, in casting mass."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test fixture value."
+
+[[parameters]]
+id = "pour_time_coefficient_s_per_kg0_5"
+entry_id = "a_pour_time_coefficient_calibrated"
+value = 1.44
+unit = "s/kg^0.5"
+mass_basis = "casting"
+pour_time_definition = "a_sqrt_mass_casting"
+valid_range = {{ min = 1.0, max = 2.0, unit = "s/kg^0.5" }}
+applies_to = {{ alloy_family = "cast_steel", system = "unpressurized" }}
+input_domain = {{ {domain} }}
+description = "FICTITIOUS calibrated coefficient s, in casting mass."
+confidence = "medium"
+origin = "foundry_calibration"
+method = "sqrt_mass_least_squares"
+dataset = {{ file = "measurements/a_pours_fictitious.toml", hash = "{hash}" }}
+sample_count = {sample_count}
+spread = {{ std = 0.1, min = 1.4, max = 1.6 }}
+date = "2026-12-05"
+author = "FA"
+"""
+
+S_CALIBRATED = "a_pour_time_coefficient_calibrated"
+# The span of the two fixture pours: casting mass 55 and 60 kg, H_eff 0.25 - 0.05^2/(2*0.1)
+# = 0.2375 m and 0.222 m.
+S_DOMAIN = "mass_kg = { min = 55.0, max = 60.0 }, h_eff_m = { min = 0.222, max = 0.2375 }"
+S_FITTED_ON_ALL = "a coefficient in 's/kg^0.5' is fitted on every pour that agrees with it"
+
+
+def add_calibrated_s(
+    profile: Path, *, domain: str = S_DOMAIN, sample_count: int = 2, third: bool = False
+) -> str:
+    """Add a calibrated s in casting mass on the fixture pours; return its error location."""
+    pour_ids = ["a_pour_001", "a_pour_002"] + (["a_pour_003"] if third else [])
+    for pour_id in pour_ids:
+        edit_pour(profile, pour_id, '"a_sqrt_mass_stopper_to_riser"', '"a_sqrt_mass_casting"')
+    edit(profile / LOSS, '"a_sqrt_mass_stopper_to_riser"', '"a_sqrt_mass_casting"')
+    block = SQRT_MASS_CASTING.format(
+        domain=domain, sample_count=sample_count, hash=canonical_file_hash(profile / POURS)
+    )
+    path = profile / POUR_TIME
+    path.write_text(path.read_text(encoding="utf-8") + block, encoding="utf-8")
+    return f"{path}: {S_CALIBRATED}"
+
+
+def s_outside(where: str, pour_id: str, value: str, bounds: str) -> str:
+    return (
+        f"{where}: pour {pour_id} of dataset {POURS.as_posix()!r} has {value} outside "
+        f"input_domain {bounds}; {S_FITTED_ON_ALL}"
+    )
+
+
+def s_wider(where: str, name: str, bounds: str, span: str) -> str:
+    return (
+        f"{where}: input_domain {name} {bounds} is wider than {span}, the span of the 2 "
+        f"pour(s) in dataset {POURS.as_posix()!r} that agree with the parameter; "
+        f"{S_FITTED_ON_ALL}"
+    )
+
+
+def test_a_calibrated_s_on_the_span_of_its_pours_passes(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    add_calibrated_s(profile)
+    assert check(profile) == []
+
+
+def test_a_calibrated_s_allows_a_few_float_steps_at_its_input_domain(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    inner = f"min = {math.nextafter(55.0, math.inf)!r}, max = {math.nextafter(60.0, 0.0)!r}"
+    add_calibrated_s(profile, domain=f"mass_kg = {{ {inner} }}")
+    assert check(profile) == []
+
+
+@pytest.mark.parametrize(
+    ("domain", "expected"),
+    [
+        (
+            # Casting mass 55 kg of the first pour lies below; its gross poured mass would not.
+            "mass_kg = { min = 58.0, max = 66.0 }",
+            [
+                ("outside", "a_pour_001", "mass_kg 55.0 kg (casting mass)", "[58.0, 66.0] kg"),
+                ("wider", "mass_kg", "[58.0, 66.0] kg", "[55.0, 60.0] kg (casting mass)"),
+            ],
+        ),
+        (
+            "mass_kg = { min = 50.0, max = 60.0 }",
+            [("wider", "mass_kg", "[50.0, 60.0] kg", "[55.0, 60.0] kg (casting mass)")],
+        ),
+        (
+            "mass_kg = { min = 0.001, max = 1000000.0 }, h_eff_m = { min = 0.001, max = 100.0 }",
+            [
+                ("wider", "mass_kg", "[0.001, 1000000.0] kg", "[55.0, 60.0] kg (casting mass)"),
+                ("wider", "h_eff_m", "[0.001, 100.0] m", "[0.222, 0.2375] m"),
+            ],
+        ),
+        (
+            "h_eff_m = { min = 0.23, max = 0.2375 }",
+            [("outside", "a_pour_002", "h_eff_m 0.222 m", "[0.23, 0.2375] m")],
+        ),
+    ],
+    ids=["narrower_and_wider", "wider", "much_wider", "narrower"],
+)
+def test_the_input_domain_of_a_calibrated_s_is_the_span_of_its_pours(
+    tmp_path: Path, domain: str, expected: list[tuple[str, str, str, str]]
+) -> None:
+    # s is fitted on every pour of its group (ADR 0017 section 6), so input_domain is exactly
+    # their span: no pour lies outside it, and it is no wider than they are.
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    where = add_calibrated_s(profile, domain=domain)
+    assert check(profile) == [
+        s_outside(where, *rest) if kind == "outside" else s_wider(where, *rest)
+        for kind, *rest in expected
+    ]
+
+
+def test_a_calibrated_s_counts_every_agreeing_pour(tmp_path: Path) -> None:
+    # A third pour of 600 kg casting mass agrees with the parameter, so s was fitted on it
+    # too: sample_count 2 and an input_domain that leaves it out are both wrong.
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    add_third_pour(
+        profile,
+        "casting_mass_kg = 60.0\ngross_poured_mass_kg = 77.0",
+        "casting_mass_kg = 600.0\ngross_poured_mass_kg = 700.0",
+    )
+    where = add_calibrated_s(profile, third=True)
+    assert check(profile) == [
+        f"{where}: sample_count 2 is below the 3 pour(s) in dataset {POURS.as_posix()!r} that "
+        f"use its pour_time_definition and agree with its applies_to; {S_FITTED_ON_ALL}",
+        s_outside(where, "a_pour_003", "mass_kg 600.0 kg (casting mass)", "[55.0, 60.0] kg"),
+    ]
+
+
+# ---------------------------------------------------------------------------
+# One dataset for several parameters (issue #981)
+# ---------------------------------------------------------------------------
+
+STOPPER = "'a_sqrt_mass_stopper_to_riser'"
+CASTING = "'a_sqrt_mass_casting'"
+
+
+def timed_by(used: str, fitted: str) -> str:
+    return (
+        f"uses pour_time_definition {used}, not {fitted} (the value was fitted on pours timed "
+        "by its own pour time method record)"
+    )
+
+
+def copy_pour(profile: Path, source_id: str, new_id: str, replace: dict[str, str]) -> None:
+    """Append a copy of the pour ``source_id`` as ``new_id``, with ``replace`` applied."""
+    path = profile / POURS
+    text = path.read_text(encoding="utf-8")
+    block = next(b for b in text.split("[[records]]") if f'id = "{source_id}"\n' in b)
+    number = source_id.rsplit("_", 1)[1]
+    block = block.replace(f'id = "{source_id}"', f'id = "{new_id}"').replace(
+        f"FICTITIOUS-A-{number}", f"FICTITIOUS-A-{new_id.rsplit('_', 1)[1]}"
+    )
+    for old, new in replace.items():
+        assert old in block, old
+        block = block.replace(old, new, 1)
+    path.write_text(f"{text}\n[[records]]{block}", encoding="utf-8")
+    rehash_dataset(profile)
+
+
+def test_one_dataset_serves_a_calibrated_mu_and_a_calibrated_s(tmp_path: Path) -> None:
+    # mu was fitted on the two stopper-to-riser pours, s on two pours timed by another method
+    # record: each parameter leaves the other's pours out and counts its own two.
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    casting = {'"a_sqrt_mass_stopper_to_riser"': '"a_sqrt_mass_casting"'}
+    copy_pour(profile, "a_pour_002", "a_pour_003", casting)
+    copy_pour(profile, "a_pour_001", "a_pour_004", casting)
+    block = SQRT_MASS_CASTING.format(
+        domain=S_DOMAIN, sample_count=2, hash=canonical_file_hash(profile / POURS)
+    )
+    path = profile / POUR_TIME
+    path.write_text(path.read_text(encoding="utf-8") + block, encoding="utf-8")
+    errors, notes = check_notes(profile)
+    assert errors == []
+    assert notes == [
+        skipped_note(
+            calibrated_where(profile),
+            4,
+            [
+                ("a_pour_003", timed_by(CASTING, STOPPER)),
+                ("a_pour_004", timed_by(CASTING, STOPPER)),
+            ],
+        ),
+        skipped_note(
+            f"{path}: {S_CALIBRATED}",
+            4,
+            [
+                ("a_pour_001", timed_by(STOPPER, CASTING)),
+                ("a_pour_002", timed_by(STOPPER, CASTING)),
+            ],
+        ),
+    ]
+
+
+def test_a_left_out_pour_counts_neither_for_sample_count_nor_input_domain(
+    tmp_path: Path,
+) -> None:
+    # The third pour of 600 kg is pressurized: it does not count for s (unlike in
+    # test_a_calibrated_s_counts_every_agreeing_pour), so sample_count 2 and the span of the
+    # other two pours are right. It does not count for mu either.
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    add_third_pour(
+        profile,
+        "casting_mass_kg = 60.0\ngross_poured_mass_kg = 77.0",
+        "casting_mass_kg = 600.0\ngross_poured_mass_kg = 700.0",
+    )
+    edit_pour(profile, "a_pour_003", 'system = "unpressurized"', 'system = "pressurized"')
+    where = add_calibrated_s(profile, third=True)
+    reason = "has system 'pressurized', but applies_to says system=unpressurized"
+    assert check_notes(profile) == (
+        [],
+        [
+            skipped_note(calibrated_where(profile), 3, [("a_pour_003", reason)]),
+            skipped_note(where, 3, [("a_pour_003", reason)]),
+        ],
+    )
+
+
+def test_a_pour_left_out_for_several_reasons_lists_each(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    copy_pour(
+        profile,
+        "a_pour_002",
+        "a_pour_003",
+        {
+            '"a_sqrt_mass_stopper_to_riser"': '"a_chart_stopper_to_riser"',
+            'system = "unpressurized"': 'system = "pressurized"',
+        },
+    )
+    reasons = (
+        timed_by("'a_chart_stopper_to_riser'", STOPPER)
+        + " and has system 'pressurized', but applies_to says system=unpressurized"
+    )
+    assert check_notes(profile) == (
+        [],
+        [skipped_note(calibrated_where(profile), 3, [("a_pour_003", reasons)])],
+    )
+
+
+def test_main_prints_the_left_out_pours_as_notes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    copy_pour(
+        profile, "a_pour_002", "a_pour_003", {'system = "unpressurized"': 'system = "pressurized"'}
+    )
+    argv = ["--path", str(profile), "--public-materials", str(PUBLIC_MATERIALS)]
+    assert main(argv, root=REPO_ROOT) == 0
+    out = capsys.readouterr().out
+    reason = "has system 'pressurized', but applies_to says system=unpressurized"
+    note = skipped_note(calibrated_where(profile), 3, [("a_pour_003", reason)])
+    assert f"note: {note}\n" in out, out
+    assert "check_profile: OK" in out, out
+    # The summary line counts the notes, so it alone shows that pours were left out.
+    assert ", 0 error(s), 2 warning(s), 1 note(s)\n" in out, out
+
+
+def test_check_report_keeps_its_positional_fields() -> None:
+    # notes came after the fields CheckReport had before it, so a positional call still
+    # fills errors, warnings, file_count, entry_count and manifest as before.
+    report = profile_check.CheckReport(["an error"], ["a warning"], 3, 4, None)
+    assert report.errors == ["an error"]
+    assert report.warnings == ["a warning"]
+    assert report.file_count == 3
+    assert report.entry_count == 4
+    assert report.manifest is None
+    assert report.notes == []
+
+
+def test_pour_mismatches_is_pure_and_empty_for_a_matching_pour() -> None:
+    profile = load_profile(PROFILE_A, public_materials_dir=PUBLIC_MATERIALS)
+    parameter = next(entry for entry in profile.parameters if entry.entry_key == CALIBRATED)
+    pours = [record for record in profile.records if isinstance(record, PourRecord)]
+    assert len(pours) == 2
+    for pour in pours:
+        assert (
+            pour_mismatches(parameter, pour, alloy_family=AlloyFamily.CAST_STEEL, mold_class="sand")
+            == ()
+        )
+        # A family or mold class the caller could not look up is not compared.
+        assert pour_mismatches(parameter, pour, alloy_family=None, mold_class=None) == ()
+    assert pour_mismatches(
+        parameter, pours[0], alloy_family=AlloyFamily.ALUMINUM, mold_class="permanent"
+    ) == (
+        "has alloy_family 'aluminum' (alloy 'fictitious_steel_a'), but applies_to says "
+        "alloy_family=cast_steel",
+    )
+
+
+# ---------------------------------------------------------------------------
+# A coefficient s and its pour time method record (issue #709)
+# ---------------------------------------------------------------------------
+
+S_WHERE = "a_pour_time_coefficient_steel"
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "problems"),
+    [
+        (
+            'mass_basis = "gross_poured"\npour_time_definition',
+            'mass_basis = "casting"\npour_time_definition',
+            [
+                "mass_basis is 'casting', but its pour_time_definition "
+                "'a_sqrt_mass_stopper_to_riser' has mass_basis 'gross_poured'"
+            ],
+        ),
+        (
+            'pour_time_definition = "a_sqrt_mass_stopper_to_riser"\nvalid_range',
+            'pour_time_definition = "a_chart_stopper_to_riser"\nvalid_range',
+            [
+                "pour_time_definition 'a_chart_stopper_to_riser' has method 'chart'; a "
+                "parameter in 's/kg^0.5' needs a 'sqrt_mass' method",
+                "mass_basis is 'gross_poured', but its pour_time_definition "
+                "'a_chart_stopper_to_riser' has mass_basis 'casting'",
+            ],
+        ),
+        (
+            'mass_basis = "gross_poured"\npour_time_definition = "a_sqrt_mass_stopper_to_riser"',
+            'mass_basis = "casting"\npour_time_definition = "a_chart_stopper_to_riser"',
+            [
+                "pour_time_definition 'a_chart_stopper_to_riser' has method 'chart'; a "
+                "parameter in 's/kg^0.5' needs a 'sqrt_mass' method",
+            ],
+        ),
+    ],
+    ids=["other_mass_basis", "chart_method_other_basis", "chart_method_same_basis"],
+)
+def test_a_coefficient_s_must_agree_with_its_method_record(
+    tmp_path: Path, old: str, new: str, problems: list[str]
+) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    path = profile / POUR_TIME
+    edit(path, old, new)
+    assert check(profile) == [f"{path}: {S_WHERE}: {problem}" for problem in problems]
+
+
+MANUAL_METHOD = """
+[[records]]
+kind = "pour_time_method"
+id = "a_manual"
+method = "manual"
+start_event = "FICTITIOUS: the ladle stopper opens"
+stop_event = "FICTITIOUS: metal shows in the riser"
+description = "FICTITIOUS manual pour time of foundry A."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test fixture value."
+"""
+
+
+def test_a_coefficient_s_needs_a_method_with_a_mass_basis(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    path = profile / POUR_TIME
+    path.write_text(path.read_text(encoding="utf-8") + MANUAL_METHOD, encoding="utf-8")
+    edit(
+        path,
+        'pour_time_definition = "a_sqrt_mass_stopper_to_riser"\nvalid_range',
+        'pour_time_definition = "a_manual"\nvalid_range',
+    )
+    assert check(profile) == [
+        f"{path}: {S_WHERE}: pour_time_definition 'a_manual' has method 'manual'; a parameter "
+        "in 's/kg^0.5' needs a 'sqrt_mass' method",
+        f"{path}: {S_WHERE}: mass_basis is 'gross_poured', but its pour_time_definition "
+        "'a_manual' states no mass_basis",
+    ]
+
+
+# ---------------------------------------------------------------------------
+# The mass basis of mass ranges and mass input domains (issue #719)
+# ---------------------------------------------------------------------------
+
+RISER = Path("process") / "riser_practice.toml"
+MU_WHERE = "a_loss_coefficient_steel_green_sand_filtered"
+
+
+def test_mass_ranges_and_mass_domains_state_their_mass_basis(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    for entry in ("a_riser_margin_light", "a_riser_margin_heavy"):
+        edit(
+            profile / RISER,
+            f'entry_id = "{entry}"\n',
+            f'entry_id = "{entry}"\nmass_basis = "casting"\n',
+        )
+    loss = profile / LOSS
+    edit(loss, "sample_count = 2\n", 'sample_count = 2\nmass_basis = "gross_poured"\n')
+    assert check(profile) == []
+    # The mass of mu is the gross poured mass (ADR 0017 section 6).
+    edit(loss, 'mass_basis = "gross_poured"', 'mass_basis = "casting"')
+    errors = check(profile)
+    assert len(errors) == 1
+    assert str(loss) in errors[0]
+    assert "the mass of the loss coefficient mu (loss_coefficient) is the gross poured" in errors[0]
+
+
+def test_mu_keeps_the_gross_poured_mass_whatever_its_pour_time_method(tmp_path: Path) -> None:
+    # Only s takes the mass basis of its sqrt_mass method; mu, timed with the same method,
+    # stays on the gross poured mass.
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    edit(profile / LOSS, "sample_count = 2\n", 'sample_count = 2\nmass_basis = "gross_poured"\n')
+    path = profile / POUR_TIME
+    edit(
+        path,
+        'mass_basis = "gross_poured"\ndescription = "FICTITIOUS pour time method',
+        'mass_basis = "casting"\ndescription = "FICTITIOUS pour time method',
+    )
+    assert check(profile) == [
+        f"{path}: {S_WHERE}: mass_basis is 'gross_poured', but its pour_time_definition "
+        "'a_sqrt_mass_stopper_to_riser' has mass_basis 'casting'"
+    ]
+
+
+@pytest.mark.parametrize(("basis", "fails"), [("gross_poured", True), ("casting", False)])
+def test_a_chart_table_states_the_mass_basis_of_its_methods(
+    tmp_path: Path, basis: str, fails: bool
+) -> None:
+    # A chart table with a mass range may state mass_basis; it is that of the pour time methods
+    # that name it, or every query that states a basis would fail.
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    path = profile / POUR_TIME
+    edit(
+        path,
+        'applies_to = { alloy_family = "cast_steel" }\ndescription = "FICTITIOUS mass-time chart',
+        'applies_to = { alloy_family = "cast_steel", mass_range_kg = { min = 0.0, max = inf } }\n'
+        f'mass_basis = "{basis}"\ndescription = "FICTITIOUS mass-time chart',
+    )
+    expected = (
+        f"{path}: a_chart_stopper_to_riser: chart table 'mass_time_chart' "
+        "(a_mass_time_chart_steel) states mass_basis 'gross_poured', but this method has "
+        "mass_basis 'casting'; a chart table states the mass_basis of its methods"
+    )
+    assert check(profile) == ([expected] if fails else [])
+
+
+def test_unexpected_profile_path_message_is_exported() -> None:
+    """The shared message helper is public API of the checker (issue #982)."""
+    exported = {name: getattr(profile_check, name) for name in profile_check.__all__}
+    assert exported.get("unexpected_profile_path_message") is unexpected_profile_path_message

@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from mrfoundry.core.materials_check import check_materials, main
+from mrfoundry.core.materials import Origin
+from mrfoundry.core.materials_check import PUBLIC_LAYER_ORIGINS, check_materials, main
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -353,3 +354,121 @@ def test_vendor_documents_are_not_public_and_may_cite_extra_keys(tmp_path: Path)
         materials, bib, public_layer=False, extra_bibtex_keys=frozenset({"fixture_vendor"})
     )
     assert report.errors == []
+
+
+# Issue #646: a material file that is not valid UTF-8 or starts with a UTF-8 byte order mark is
+# one error, and the other files are still checked.
+GOOD_CP1250 = GOOD.replace("Fictitious alloy for tests,", "Fictitious alloy at 20 °C,").encode(
+    "cp1250"
+)
+GOOD_WITH_BOM = b"\xef\xbb\xbf" + GOOD.encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (GOOD_CP1250, "not valid UTF-8 (invalid start byte at byte "),
+        (GOOD_WITH_BOM, "starts with a UTF-8 byte order mark (BOM); save the file as UTF-8"),
+    ],
+    ids=["cp1250", "bom"],
+)
+def test_a_badly_encoded_file_is_one_error_and_the_rest_is_checked(
+    tmp_path: Path, data: bytes, message: str
+) -> None:
+    assert GOOD.encode("cp1250") != GOOD_CP1250  # the degree sign is in it
+    materials, bib = make_repo(tmp_path, named(UNKNOWN_KEY))
+    bad = materials / "example_fictitious_alloy.toml"
+    bad.write_bytes(data)
+    report = check_materials(materials, bib)
+    assert report.file_count == 2
+    assert report.material_count == 1
+    assert len(report.errors) == 2, report.errors
+    assert report.errors[0].startswith(f"{bad}: {message}")
+    assert "'Unknown1999' is not in" in report.errors[1]
+
+
+@pytest.mark.parametrize("data", [GOOD_CP1250, GOOD_WITH_BOM], ids=["cp1250", "bom"])
+def test_a_badly_encoded_user_layer_file_is_one_error(tmp_path: Path, data: bytes) -> None:
+    public, bib = make_repo(tmp_path, named(GOOD))
+    user = tmp_path / "user"
+    user.mkdir()
+    (user / "example_fictitious_alloy.toml").write_bytes(data)
+    (user / "example_fictitious_other.toml").write_text(UNKNOWN_KEY, encoding="utf-8")
+    report = check_materials(user, bib, public_layer=False, public_dir=public)
+    assert [error.split(": ", 1)[0] for error in report.errors] == [
+        str(user / "example_fictitious_alloy.toml"),
+        str(user / "example_fictitious_other.toml"),
+    ], report.errors
+
+
+def test_main_prints_a_badly_encoded_file_without_a_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    materials, _ = make_repo(tmp_path, named(UNKNOWN_KEY))
+    (materials / "example_fictitious_alloy.toml").write_bytes(GOOD_CP1250)
+    assert main([], root=tmp_path) == 1
+    err = capsys.readouterr().err
+    assert f"error: {materials / 'example_fictitious_alloy.toml'}: not valid UTF-8" in err
+    assert "Unknown1999" in err
+    assert "2 error(s)" in err
+
+
+# Issue #720, decision 6: CALPHAD data stays in user layers until the license question is
+# settled, whatever license the database declares.
+CALPHAD_PERMISSIVE = LICENSED.replace('license = "ODbL-1.0"', 'license = "CC-BY-4.0"').replace(
+    "composition_reference",
+    'source = { bibtex_key = "Fixture2000", page = "1" }\ncomposition_reference',
+)
+
+
+def test_calphad_is_not_a_public_layer_origin(tmp_path: Path) -> None:
+    assert Origin.CALPHAD not in PUBLIC_LAYER_ORIGINS
+    materials, bib = make_repo(tmp_path, named(CALPHAD_PERMISSIVE))
+    report = check_materials(materials, bib)
+    assert not report.ok
+    assert any("origin 'calphad'" in error for error in report.errors), report.errors
+    assert any("user layer" in error for error in report.errors), report.errors
+    # It stays allowed in a user layer.
+    assert check_materials(materials, bib, public_layer=False).ok
+
+
+# Issue #720, decision 5: a composition whose mass fractions sum above 1 is a warning, never an
+# error.
+COMPOSITION = """
+[[properties]]
+property = "composition"
+element = "{element}"
+value = {value}
+unit = "1"
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = {{ bibtex_key = "Fixture2000", page = "2" }}
+valid_range = {{ min = 0.0, max = 1.0, unit = "1" }}
+"""
+
+
+def test_composition_sum_above_one_is_a_warning(tmp_path: Path) -> None:
+    text = GOOD + COMPOSITION.format(element="Fe", value=0.9)
+    text += COMPOSITION.format(element="C", value=0.9)
+    materials, bib = make_repo(tmp_path, named(text))
+    report = check_materials(materials, bib)
+    assert report.ok, report.errors
+    assert len(report.warnings) == 1, report.warnings
+    assert "example_fictitious_alloy" in report.warnings[0]
+    assert "1.8" in report.warnings[0]
+
+
+def test_user_layer_composition_sum_is_checked_merged(tmp_path: Path) -> None:
+    public = GOOD + COMPOSITION.format(element="Fe", value=0.97)
+    materials, bib = make_repo(tmp_path, named(public))
+    user = tmp_path / "user"
+    user.mkdir()
+    header = GOOD[: GOOD.index("[[properties]]")]
+    (user / "example_fictitious_alloy.toml").write_text(
+        header + COMPOSITION.format(element="C", value=0.3), encoding="utf-8"
+    )
+    report = check_materials(user, bib, public_layer=False, public_dir=materials)
+    assert report.ok, report.errors
+    assert len(report.warnings) == 1, report.warnings
+    assert "1.27" in report.warnings[0]

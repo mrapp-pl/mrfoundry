@@ -21,14 +21,18 @@ along it.
 """
 
 import math
+import re
+import sys
 from collections.abc import Mapping
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import MappingProxyType
 from typing import Annotated, Final, Literal
 
 from pydantic import (
+    AfterValidator,
     AwareDatetime,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     JsonValue,
@@ -44,21 +48,175 @@ CURRENT_SCHEMA_VERSION = 3
 """Schema version written by this version of mrFOUNDRY."""
 
 JsonScalar = str | int | float | bool | None
-_PositiveLength = Annotated[float, Field(gt=0.0)]
-_Duration = Annotated[float, Field(ge=0.0)]
+
+
+def _real_number(value: object) -> object:
+    # ``bool`` is a subclass of ``int``, and ``numpy.bool_`` and numeric strings are
+    # turned into floats by lax pydantic, so check the type before pydantic converts.
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        msg = f"a number must be an int or a float, got {type(value).__name__}"
+        raise ValueError(msg)
+    return value
+
+
+_RealNumber = Annotated[float, BeforeValidator(_real_number)]
+"""A float stored in ``project.json`` that must be given as an int or a float.
+
+Lax pydantic would read a JSON ``true`` as ``1.0`` and ``"2.5"`` as ``2.5``, so a damaged
+file holding ``"offset_m": true`` would load as 1 m."""
+
+# A constraint must come before the validator in ``Annotated``: after it, pydantic cannot
+# put the constraint into the JSON schema (it writes ``gt`` instead of ``exclusiveMinimum``).
+_PositiveNumber = Annotated[float, Field(gt=0.0), BeforeValidator(_real_number)]
+"""A :data:`_RealNumber` greater than 0."""
+
+_NonNegativeNumber = Annotated[float, Field(ge=0.0), BeforeValidator(_real_number)]
+"""A :data:`_RealNumber` greater than or equal to 0."""
+
+_PositiveLength = _PositiveNumber
+_Duration = _NonNegativeNumber
+
+
+def _check_utf8(value: str) -> None:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        # ``!a`` shows the lone surrogate as an escape instead of a character that
+        # cannot be printed.
+        msg = f"text cannot be encoded as UTF-8 (lone surrogate): {value!a}"
+        raise ValueError(msg) from exc
+
+
+def _utf8_strings[J](value: J) -> J:
+    """Return ``value`` if every string in it, dict keys included, can be encoded as UTF-8.
+
+    Pydantic checks a plain ``str`` field only in some cases, and dict keys and the strings
+    inside a dict or a list not at all. A lone surrogate (what Python gives for a file name
+    that is not valid UTF-8) would then either make saving fail with an undocumented
+    pydantic error or be written as U+FFFD, so the loaded model would differ from the saved
+    one. Nested models are skipped: they check their own fields.
+    """
+    pending: list[object] = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            _check_utf8(item)
+        elif isinstance(item, dict):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            pending.extend(item)
+    return value
 
 
 class _FiniteFrozenModel(BaseModel):
-    """Frozen model whose floats must be finite, so that it round-trips through JSON."""
+    """Frozen model that round-trips through JSON.
+
+    Its floats must be finite, and every string in it, including dict keys and the
+    strings inside dicts and lists, must be encodable as UTF-8.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
+    @field_validator("*")
+    @classmethod
+    def _strings_encode_as_utf8[J](cls, value: J) -> J:
+        return _utf8_strings(value)
 
-def _file_under(value: str, directory: str, what: str) -> str:
+
+def _safe_member_name(value: str) -> str:
+    """Return ``value`` if it is a safe archive entry name; raise ``ValueError`` otherwise."""
     try:
         validate_member_name(value)
     except UnsafeArchiveError as exc:
         raise ValueError(str(exc)) from exc
+    return value
+
+
+_ArchivePath = Annotated[str, AfterValidator(_safe_member_name)]
+"""Archive entry name checked with :func:`~mrfoundry.project.paths.validate_member_name`."""
+
+
+def _whole_minute_offset(value: datetime) -> datetime:
+    # JSON stores the UTC offset as +HH:MM: the seconds and microseconds of an offset
+    # would be dropped on save and move the stored instant without an error.
+    offset = value.utcoffset()
+    if offset is not None and offset % timedelta(minutes=1):
+        msg = (
+            f"the UTC offset of a timestamp must be a whole number of minutes, got {offset} "
+            f"in {value.isoformat()}"
+        )
+        raise ValueError(msg)
+    return value
+
+
+_UNIX_TIME_TEXT: Final = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", re.ASCII)
+"""A string that lax pydantic reads as Unix time instead of an ISO 8601 date-time."""
+
+
+def _iso_datetime(value: object) -> object:
+    # Lax pydantic reads a JSON number, and a string holding a number such as "0", as Unix time
+    # in UTC, so a damaged file holding ``"created_at": 0`` would load as 1970-01-01.
+    # Python ``datetime`` objects pass; the formats of a string are left to pydantic.
+    if isinstance(value, datetime):
+        return value
+    if not isinstance(value, str):
+        msg = f"a timestamp must be an ISO 8601 date-time string, got {type(value).__name__}"
+        raise ValueError(msg)
+    if _UNIX_TIME_TEXT.fullmatch(value):
+        msg = (
+            f"a timestamp must be an ISO 8601 date-time string, not a number (Unix time): {value!r}"
+        )
+        raise ValueError(msg)
+    return value
+
+
+_IsoDatetime = Annotated[AwareDatetime, BeforeValidator(_iso_datetime)]
+"""Aware datetime read only from a ``datetime`` or an ISO 8601 date-time string."""
+
+_Timestamp = Annotated[_IsoDatetime, AfterValidator(_whole_minute_offset)]
+"""Aware :data:`_IsoDatetime` whose UTC offset is a whole number of minutes, so it round-trips."""
+
+
+_MAX_INT_DIGITS: Final = sys.int_info.default_max_str_digits
+"""Most decimal digits of an integer that ``json.loads`` reads with Python's default limit.
+
+Python's default of ``sys.get_int_max_str_digits()``, not a physical quantity. The fixed
+default is used instead of the current process's setting, so a file written by a process
+that raised or disabled the limit can still be opened with the default."""
+
+_INT_DIGITS_BOUND: Final = 10**_MAX_INT_DIGITS
+"""The smallest integer with more than :data:`_MAX_INT_DIGITS` decimal digits."""
+
+
+def _check_int_digits(value: object) -> None:
+    # ``int(str)``, and so ``json.loads``, refuses integers with more digits than the
+    # limit. Pydantic would write such an integer, and the saved file could then not be
+    # loaded.
+    if isinstance(value, int) and not isinstance(value, bool) and abs(value) >= _INT_DIGITS_BOUND:
+        msg = (
+            "an integer has too many digits to be read back from JSON "
+            f"(the limit is {_MAX_INT_DIGITS} digits)"
+        )
+        raise ValueError(msg)
+
+
+def _readable_ints[J](value: J) -> J:
+    """Return ``value`` if every integer in it can be read back by ``json.loads``."""
+    pending: list[object] = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+        else:
+            _check_int_digits(item)
+    return value
+
+
+def _file_under(value: str, directory: str, what: str) -> str:
+    _safe_member_name(value)
     if value.endswith("/") or not value.startswith(directory):
         msg = f"{what} path must be a file under '{directory}', got {value!r}"
         raise ValueError(msg)
@@ -69,6 +227,13 @@ MoldUpAxis = Literal["+x", "-x", "+y", "-y", "+z", "-z"]
 """Axis-aligned mold-top directions, named by the model axis and its sense."""
 
 Vector3 = tuple[float, float, float]
+
+
+_CheckedVector3 = tuple[_RealNumber, _RealNumber, _RealNumber]
+"""A :data:`Vector3` whose components must be ints or floats, never booleans or strings.
+
+Without the check, a damaged file holding ``[true, false, false]`` would load as the +x
+direction."""
 
 AXIS_DIRECTIONS: Final[Mapping[MoldUpAxis, Vector3]] = MappingProxyType(
     {
@@ -96,7 +261,7 @@ class MoldOrientation(_FiniteFrozenModel):
     axis-aligned ones offered by the app are reported by :attr:`axis`.
     """
 
-    up: Vector3 = Field(
+    up: _CheckedVector3 = Field(
         description="Unit vector in model coordinates pointing to the mold top (against gravity)."
     )
 
@@ -138,7 +303,7 @@ class PartingPlane(_FiniteFrozenModel):
     only exists together with a mold orientation.
     """
 
-    offset_m: float = Field(
+    offset_m: _RealNumber = Field(
         description=(
             "Signed distance in meters from the model origin to the plane, along the "
             "mold-top direction."
@@ -153,8 +318,8 @@ class CastingModelRef(_FiniteFrozenModel):
     original_units: str = Field(
         min_length=1, description="Length unit the model was drawn in, e.g. 'mm'."
     )
-    scale_to_m: float = Field(
-        gt=0.0, description="Factor that converts the original model units to meters."
+    scale_to_m: _PositiveNumber = Field(
+        description="Factor that converts the original model units to meters."
     )
     mold_orientation: MoldOrientation | None = Field(
         default=None,
@@ -189,7 +354,7 @@ class AnalysisInputRef(_FiniteFrozenModel):
         pattern=r"^[0-9a-f]{64}$", description="SHA-256 of the model file, hex-encoded."
     )
     source_unit: str = Field(min_length=1, description="Length unit the model was read in.")
-    scale_to_m: float = Field(gt=0.0, description="Length of one source unit in meters.")
+    scale_to_m: _PositiveNumber = Field(description="Length of one source unit in meters.")
 
     @field_validator("path")
     @classmethod
@@ -206,10 +371,18 @@ class AnalysisWarning(_FiniteFrozenModel):
     code: str = Field(min_length=1, description="Machine-readable warning code.")
     message: str = Field(min_length=1, description="Human-readable explanation.")
     quantity: str | None = Field(default=None, description="Name of the checked quantity.")
-    value: float | None = Field(default=None, description="Value of the quantity (SI).")
-    valid_min: float | None = Field(default=None, description="Lower end of the valid range.")
-    valid_max: float | None = Field(default=None, description="Upper end of the valid range.")
+    value: _RealNumber | None = Field(default=None, description="Value of the quantity (SI).")
+    valid_min: _RealNumber | None = Field(default=None, description="Lower end of the valid range.")
+    valid_max: _RealNumber | None = Field(default=None, description="Upper end of the valid range.")
     unit: str | None = Field(default=None, description="SI unit of the value and the range.")
+
+    @model_validator(mode="after")
+    def _range_ordered(self) -> "AnalysisWarning":
+        low, high = self.valid_min, self.valid_max
+        if low is not None and high is not None and low > high:
+            msg = f"valid_min {low} is greater than valid_max {high}"
+            raise ValueError(msg)
+        return self
 
 
 class ModulusRecord(_FiniteFrozenModel):
@@ -225,23 +398,22 @@ class ModulusRecord(_FiniteFrozenModel):
     region: Literal["whole_casting"] = Field(
         default="whole_casting", description="The region the modulus is computed for."
     )
-    modulus_m: float | None = Field(
+    modulus_m: _PositiveNumber | None = Field(
         default=None,
-        gt=0.0,
         description="V/A; None when the region has no voxel or no cooling surface.",
     )
-    volume_m3: float = Field(ge=0.0, description="Voxel volume of the region.")
-    cooling_area_m2: float = Field(
-        ge=0.0, description="Area of the casting surface attributed to the region."
+    volume_m3: _NonNegativeNumber = Field(description="Voxel volume of the region.")
+    cooling_area_m2: _NonNegativeNumber = Field(
+        description="Area of the casting surface attributed to the region."
     )
-    contact_area_m2: float = Field(
-        default=0.0, ge=0.0, description="Contact area with neighboring regions (not cooling)."
+    contact_area_m2: _NonNegativeNumber = Field(
+        default=0.0, description="Contact area with neighboring regions (not cooling)."
     )
-    unattributed_area_m2: float = Field(
-        default=0.0, ge=0.0, description="Casting surface area with no region voxel near it."
+    unattributed_area_m2: _NonNegativeNumber = Field(
+        default=0.0, description="Casting surface area with no region voxel near it."
     )
-    reference_volume_m3: float | None = Field(
-        default=None, gt=0.0, description="Volume enclosed by the surface mesh, for the check."
+    reference_volume_m3: _PositiveNumber | None = Field(
+        default=None, description="Volume enclosed by the surface mesh, for the check."
     )
 
     def is_older_than(self, current_version: str) -> bool:
@@ -261,35 +433,35 @@ class AnalysisRecord(_FiniteFrozenModel):
 
     name: str = Field(min_length=1, description="Analysis name, e.g. 'mrfoundry.analysis...'.")
     version: str = Field(min_length=1, description="Version of the analysis.")
-    created_at: AwareDatetime = Field(description="When the analysis ran, in UTC.")
+    created_at: _IsoDatetime = Field(description="When the analysis ran, in UTC.")
     input_model: AnalysisInputRef = Field(description="The casting model analyzed.")
-    grid: dict[str, JsonValue] = Field(
+    grid: Annotated[dict[str, JsonValue], AfterValidator(_readable_ints)] = Field(
         description="Provenance of the voxel grid (mrfoundry.mesh to_provenance())."
     )
     spacing_m: tuple[_PositiveLength, _PositiveLength, _PositiveLength] = Field(
         description="Voxel edge lengths along x, y and z."
     )
-    max_distance_m: float = Field(ge=0.0, description="Largest value of the distance field.")
-    thinnest_wall_m: float | None = Field(
-        default=None, description="Thinnest-wall thickness used for the resolution check."
+    max_distance_m: _NonNegativeNumber = Field(description="Largest value of the distance field.")
+    thinnest_wall_m: _PositiveNumber | None = Field(
+        default=None,
+        description="Thinnest-wall thickness used for the resolution check.",
     )
     thinnest_wall_source: Literal["given", "estimated"] | None = Field(
         default=None, description="Whether the thinnest wall was given or estimated."
     )
-    thinnest_wall_uncertainty_m: float | None = Field(
+    thinnest_wall_uncertainty_m: _NonNegativeNumber | None = Field(
         default=None,
-        ge=0.0,
         description=(
             "Stated uncertainty of an estimated thinnest wall (plus or minus); None for a "
             "given wall, for an estimate of fewer than four voxels (not stated), and in "
             "analyses stored before it was recorded."
         ),
     )
-    voxels_across_thinnest_wall: float | None = Field(
+    voxels_across_thinnest_wall: _PositiveNumber | None = Field(
         default=None, description="Thinnest wall over the largest voxel edge."
     )
-    min_voxels_across_wall: float = Field(
-        gt=0.0, description="Voxels required across the thinnest wall."
+    min_voxels_across_wall: _PositiveNumber = Field(
+        description="Voxels required across the thinnest wall."
     )
     timings_s: dict[str, _Duration] = Field(
         default_factory=dict, description="Wall-clock time of each stage in seconds."
@@ -336,8 +508,8 @@ class Project(_FiniteFrozenModel):
     alloy_id: str | None = Field(
         default=None, description="Alloy identifier (placeholder until the alloy catalog)."
     )
-    created_at: AwareDatetime = Field(description="When the project was created.")
-    modified_at: AwareDatetime = Field(description="When the project was last modified.")
+    created_at: _Timestamp = Field(description="When the project was created.")
+    modified_at: _Timestamp = Field(description="When the project was last modified.")
     analyses: list[AnalysisRecord] = Field(
         default_factory=list, description="Analyses run on the project, oldest first."
     )
@@ -347,11 +519,19 @@ class ProvenanceStep(_FiniteFrozenModel):
     """One recorded step of the workflow that produced the project content."""
 
     name: str = Field(min_length=1, description="Step name, e.g. 'import'.")
-    timestamp: AwareDatetime = Field(description="When the step ran.")
-    parameters: dict[str, JsonScalar] = Field(
+    timestamp: _Timestamp = Field(description="When the step ran.")
+    parameters: Annotated[dict[str, JsonScalar], AfterValidator(_readable_ints)] = Field(
         default_factory=dict, description="Scalar parameters the step was called with."
     )
-    outputs: list[str] = Field(default_factory=list, description="Archive paths the step produced.")
+    outputs: list[_ArchivePath] = Field(
+        default_factory=list,
+        description=(
+            "Archive paths the step produced. Each must pass the archive entry name "
+            "check (validate_member_name), whose complete rules are listed in "
+            "docs/mrcast-format.md, section 2, under 'Archive entry names'. The path "
+            "need not exist in the archive."
+        ),
+    )
 
 
 class Provenance(_FiniteFrozenModel):

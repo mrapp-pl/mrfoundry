@@ -1,6 +1,7 @@
 """Tests for mrfoundry.rules.sources. The keys are made up, not real references."""
 
 import math
+from collections.abc import Callable, Iterable, Iterator
 
 import pytest
 
@@ -14,6 +15,42 @@ def test_source_keys_pass_through_without_duplicates() -> None:
     assert keys == ("Fixture2000", "Fixture2001")
 
 
+def _generator(keys: tuple[str, ...]) -> Iterator[str]:
+    yield from keys
+
+
+ITERABLE_KINDS: dict[str, Callable[[tuple[str, ...]], Iterable[str]]] = {
+    "tuple": tuple,
+    "list": list,
+    "iterator": iter,
+    "generator": _generator,
+}
+
+
+@pytest.mark.parametrize("kind", list(ITERABLE_KINDS))
+def test_any_iterable_of_keys_is_read_once(kind: str) -> None:
+    # A one-shot iterator or generator is materialized once before it is validated, so its
+    # keys are returned like those of a list instead of being consumed by the validation.
+    source_keys = ITERABLE_KINDS[kind](("Fixture2000", "Fixture2001", "Fixture2000"))
+    keys = check_source_keys(source_keys, parameter="p")  # type: ignore[arg-type]
+    assert keys == ("Fixture2000", "Fixture2001")
+
+
+@pytest.mark.parametrize("kind", list(ITERABLE_KINDS))
+def test_an_empty_iterable_is_no_keys(kind: str) -> None:
+    source_keys = ITERABLE_KINDS[kind](())
+    assert check_source_keys(source_keys, parameter="p") == ()  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("kind", list(ITERABLE_KINDS))
+def test_an_invalid_key_in_any_iterable_is_rejected(kind: str) -> None:
+    source_keys = ITERABLE_KINDS[kind](("Fixture2000", "Fixture 2001"))
+    with pytest.raises(
+        ValueError, match=r"^source key 'Fixture 2001' of p is not a valid BibTeX key$"
+    ):
+        check_source_keys(source_keys, parameter="p")  # type: ignore[arg-type]
+
+
 def test_foundry_profile_source_keys_are_accepted() -> None:
     # ADR 0017 section 4: a profile value reaches a rule with this key, unchanged.
     key = profile_source_key("fictitious_foundry", 3, "fictitious_entry")
@@ -25,12 +62,31 @@ def test_no_source_keys_is_allowed() -> None:
 
 
 def test_a_string_is_not_a_tuple_of_keys() -> None:
-    with pytest.raises(TypeError, match="not a string"):
+    with pytest.raises(
+        TypeError, match=r"^source keys of p must be a tuple of keys, not a string$"
+    ):
         check_source_keys("Fixture2000", parameter="p")  # type: ignore[arg-type]
 
 
+BINARY_TYPES: dict[str, Callable[[bytes], object]] = {
+    "bytes": bytes,
+    "bytearray": bytearray,
+    "memoryview": memoryview,
+}
+
+
+@pytest.mark.parametrize("content", [b"", b"ab"])
+@pytest.mark.parametrize("kind", list(BINARY_TYPES))
+def test_a_binary_sequence_is_not_a_tuple_of_keys(kind: str, content: bytes) -> None:
+    # An empty one would otherwise pass as no keys, and b"ab" would be read as the keys 97
+    # and 98; each one is rejected by its type, like a string.
+    source_keys = BINARY_TYPES[kind](content)
+    with pytest.raises(TypeError, match=rf"^source keys of p must be a tuple of keys, not {kind}$"):
+        check_source_keys(source_keys, parameter="p")  # type: ignore[arg-type]
+
+
 def test_a_key_must_be_a_string() -> None:
-    with pytest.raises(TypeError, match="not a string"):
+    with pytest.raises(TypeError, match=r"^source key 2000 of p is not a string$"):
         check_source_keys((2000,), parameter="p")  # type: ignore[arg-type]
 
 

@@ -13,6 +13,7 @@ import pytest
 from scipy import ndimage
 from scipy.spatial.transform import Rotation
 
+from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
 from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
 from mrfoundry.analysis.hot_spots import (
@@ -35,7 +36,7 @@ from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import VoxelGrid, generate_voxel_grid
-from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.resolution import MIN_VOXELS_ACROSS_WALL, VOXELS_ACROSS_WALL_QUANTITY
 
 H = 0.0025
 """Grid spacing of most tests, in meters."""
@@ -594,6 +595,25 @@ def test_unresolved_maximum_does_not_pull_the_position_into_the_neck() -> None:
     assert spot.position_m[0] < 0.03
 
 
+def test_unresolved_saddle_is_reported() -> None:
+    coarse = _analyze(TWIN_CUBES)
+    (spot,) = coarse.hot_spots
+    (warning,) = spot.warnings
+    assert warning.value is not None
+    # The highest saddle of the unresolved maximum (the second cube, peak 15 mm like the
+    # first): its peak minus its prominence, within the threshold of the hot spot's peak, so
+    # the core stops at it.
+    assert spot.unresolved_saddle_m is not None
+    assert spot.unresolved_saddle_m == pytest.approx(spot.inscribed_radius_m - warning.value)
+    assert spot.inscribed_radius_m - coarse.min_prominence_m < spot.unresolved_saddle_m
+    assert spot.to_provenance()["unresolved_saddle_m"] == spot.unresolved_saddle_m
+
+    # Without an unresolved maximum there is no saddle.
+    fine = _analyze(TWIN_CUBES, H / 2)
+    assert all(s.unresolved_saddle_m is None for s in fine.hot_spots)
+    assert all(s.to_provenance()["unresolved_saddle_m"] is None for s in fine.hot_spots)
+
+
 def test_no_warning_below_half_the_threshold() -> None:
     field = distance_field_m(generate_voxel_grid(TWIN_CUBES, H).grid)
     # Prominence 2.5 mm: at or below half of a 5 mm threshold, so no warning.
@@ -714,12 +734,14 @@ def test_unresolved_hot_spot_warns() -> None:
     coarse = _analyze(plate.mesh, 0.008)
     fine = _analyze(plate.mesh, H)
 
-    (warning,) = coarse.warnings
+    # The plate is also the thinnest wall, which warns once more on the analysis (#983).
+    warning, wall_warning = coarse.warnings
     assert warning.code == WarningCode.OUT_OF_RANGE
     assert warning.quantity == HOT_SPOT_VOXELS_ACROSS_QUANTITY
     assert warning.value is not None
     assert warning.value < 4.0
     assert coarse.hot_spots[0].warnings == (warning,)
+    assert wall_warning.quantity == VOXELS_ACROSS_WALL_QUANTITY
     assert coarse.has_warnings
     assert not fine.has_warnings
 
@@ -756,15 +778,99 @@ def test_voxels_across_a_wall_count_like_the_thinnest_wall_estimate(voxels: int)
     assert grid_warns == bool(spot.warnings)
 
 
+def _block_with_fin(fin_voxels: int) -> SurfaceMesh:
+    # A 60 mm block with a fin of `fin_voxels` voxels of WALL_VOXEL_H attached: the fin's
+    # mid-plane drains into the block, so the only hot spot is in the block.
+    fin_m = fin_voxels * WALL_VOXEL_H
+    return _boxes(
+        ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
+        ((0.06, 0.0, 0.02), (0.2, 0.06, 0.02 + fin_m)),
+    )
+
+
+@pytest.mark.parametrize("voxels", [2, 3, 4, 5])
+def test_a_wall_too_thin_for_the_grid_warns_without_a_hot_spot_in_it(voxels: int) -> None:
+    # Issue #983: a wall of 3 voxels that holds no hot spot gave no rule-11 warning, while
+    # the thinnest-wall check of the grid warned for the same wall.
+    generated = generate_voxel_grid(_block_with_fin(voxels), WALL_VOXEL_H)
+    analysis = find_hot_spots(distance_field_m(generated.grid))
+
+    (spot,) = analysis.hot_spots
+    assert not spot.warnings
+    wall = [w for w in analysis.warnings if w.quantity == VOXELS_ACROSS_WALL_QUANTITY]
+    grid_warns = VOXELS_ACROSS_WALL_QUANTITY in {w.quantity for w in generated.warnings}
+    assert grid_warns == bool(wall)
+    if voxels < MIN_VOXELS_ACROSS_WALL:
+        (warning,) = wall
+        assert analysis.warnings == (warning,)
+        assert warning.code == WarningCode.OUT_OF_RANGE
+        assert warning.value == pytest.approx(voxels)
+        assert warning.valid_range is not None
+        assert warning.valid_range.min == MIN_VOXELS_ACROSS_WALL
+        assert "hot spots" in warning.message
+        record = json.loads(json.dumps(analysis.to_provenance(), allow_nan=False))
+        assert record["warnings"] == [warning_provenance(warning)]
+        assert record["hot_spots"][0]["warnings"] == []
+    else:
+        assert not analysis.has_warnings
+
+
+def test_a_wall_too_thin_for_the_grid_warns_beside_its_hot_spot() -> None:
+    # A plate of 3 voxels holds its hot spot: both the hot spot and the wall warn.
+    plate = t0.plate(3 * WALL_VOXEL_H, 0.1, 0.1)
+    analysis = find_hot_spots(distance_field_m(generate_voxel_grid(plate.mesh, WALL_VOXEL_H).grid))
+    (spot,) = analysis.hot_spots
+    (spot_warning,) = spot.warnings
+    assert spot_warning.quantity == HOT_SPOT_VOXELS_ACROSS_QUANTITY
+    (wall_warning,) = (w for w in analysis.warnings if w.quantity == VOXELS_ACROSS_WALL_QUANTITY)
+    assert analysis.warnings == (spot_warning, wall_warning)
+    assert wall_warning.value == pytest.approx(spot_warning.value)
+
+
+def _block_with_short_rib(rib_voxels: int) -> DistanceField:
+    # A cube of 40 voxels of H with a rib of 3 voxels across, 40 wide and `rib_voxels` long
+    # on one face.
+    mask = np.zeros((44 + rib_voxels, 44, 44), dtype=bool)
+    mask[2:42, 2:42, 2:42] = True
+    mask[42 : 42 + rib_voxels, 2:42, 20:23] = True
+    return distance_field_m(VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(H, H, H)))
+
+
+def test_a_long_rib_too_thin_for_the_grid_warns() -> None:
+    # From 7 voxels length on, the thinnest-wall estimate sees the 3-voxel rib.
+    analysis = find_hot_spots(_block_with_short_rib(7))
+    (warning,) = analysis.warnings
+    assert warning.quantity == VOXELS_ACROSS_WALL_QUANTITY
+    assert warning.value == pytest.approx(3.0)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=ValueError,
+    reason=(
+        "follow-up of issue #983: the thinnest-wall estimate takes ridges only, so a 3-voxel "
+        "rib up to 5 or 6 voxels long on a thicker section is not counted as a wall (module "
+        "docstring, 'Warnings'); how to measure it needs a decision"
+    ),
+)
+@pytest.mark.parametrize("rib_voxels", [3, 5])
+def test_a_short_rib_too_thin_for_the_grid_warns(rib_voxels: int) -> None:
+    analysis = find_hot_spots(_block_with_short_rib(rib_voxels))
+    (warning,) = (w for w in analysis.warnings if w.quantity == VOXELS_ACROSS_WALL_QUANTITY)
+    assert warning.value == pytest.approx(3.0)
+
+
 def test_voxels_across_use_the_largest_edge() -> None:
     # 3 voxels of 5 mm across the plate, along the finest axis of an anisotropic grid
     # whose largest edge is 7.5 mm: 2 voxels of the largest edge.
     plate = t0.plate(3 * WALL_VOXEL_H, 0.15, 0.15)
     spacing = (1.5 * WALL_VOXEL_H, 1.5 * WALL_VOXEL_H, WALL_VOXEL_H)
     analysis = find_hot_spots(distance_field_m(generate_voxel_grid(plate.mesh, spacing).grid))
-    (warning,) = analysis.warnings
+    warning, wall_warning = analysis.warnings
     assert warning.quantity == HOT_SPOT_VOXELS_ACROSS_QUANTITY
     assert warning.value == pytest.approx(2.0)
+    assert wall_warning.quantity == VOXELS_ACROSS_WALL_QUANTITY
+    assert wall_warning.value == pytest.approx(2.0)
 
 
 @pytest.mark.parametrize("bad", [math.nan, math.inf, -1e-3])
@@ -783,6 +889,21 @@ def test_invalid_field_values_are_rejected(bad: float) -> None:
     mask[1, 1, 1] = False
     outside = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(H, H, H))
     assert find_hot_spots(DistanceField(grid=outside, values_m=values)).hot_spots
+
+
+def test_a_field_larger_than_its_grid_is_rejected() -> None:
+    # No voxel center inside the grid is farther than the grid diagonal from the nearest
+    # outside voxel center. A larger value is not a distance field of this grid; the
+    # thinnest-wall estimate ran out of memory on such a field (1e12 m on a 1 mm grid).
+    grid = VoxelGrid(
+        mask=np.ones((4, 4, 4), dtype=bool), origin_m=(0.0, 0.0, 0.0), spacing_m=(H, H, H)
+    )
+    diagonal_m = math.sqrt(3.0) * 4 * H
+    values = np.full(grid.shape, H)
+    assert find_hot_spots(DistanceField(grid=grid, values_m=values)).hot_spots
+    values[1, 1, 1] = 1.01 * diagonal_m
+    with pytest.raises(ValueError, match="grid diagonal"):
+        find_hot_spots(DistanceField(grid=grid, values_m=values))
 
 
 SPHERE_COARSE_H = 0.1 / 6
@@ -851,16 +972,23 @@ def test_every_zone_gets_the_voxel_volume_warning() -> None:
 def test_provenance_records_the_warnings() -> None:
     # Review #241 finding 9: the provenance dropped the rule-11 warnings.
     analysis = _analyze(T0_SOLIDS["plate"].mesh, 0.008)
-    (warning,) = analysis.warnings
-    expected = {
-        "code": warning.code.value,
-        "quantity": warning.quantity,
-        "value": warning.value,
-        "message": warning.message,
-    }
+    expected = [
+        {
+            "code": warning.code.value,
+            "quantity": warning.quantity,
+            "value": warning.value,
+            "message": warning.message,
+        }
+        for warning in analysis.warnings
+    ]
+    # The warning of the hot spot, then that of the thinnest wall (#983).
+    assert [w["quantity"] for w in expected] == [
+        HOT_SPOT_VOXELS_ACROSS_QUANTITY,
+        VOXELS_ACROSS_WALL_QUANTITY,
+    ]
     record = json.loads(json.dumps(analysis.to_provenance(), allow_nan=False))
-    assert record["warnings"] == [expected]
-    assert record["hot_spots"][0]["warnings"] == [expected]
+    assert record["warnings"] == expected
+    assert record["hot_spots"][0]["warnings"] == expected[:1]
     clean = _analyze(T0_SOLIDS["plate"].mesh, H).to_provenance()
     assert clean["warnings"] == []
     assert clean["hot_spots"][0]["warnings"] == []
@@ -921,8 +1049,9 @@ def test_spurious_prominence_stays_below_the_default_threshold() -> None:
     # The measurement quoted in the module docstring ("Threshold"): 120 solids.
     rng = np.random.default_rng(1)
     worst = 0.0
+    thin_walls = []
     for kind in ("cylinder", "sphere", "plate"):
-        for _ in range(40):
+        for i in range(40):
             field = _random_solid(rng, kind)
             every = find_hot_spots(field, min_prominence_m=0.0)
             h = field.grid.max_spacing_m
@@ -931,6 +1060,13 @@ def test_spurious_prominence_stays_below_the_default_threshold() -> None:
                     worst = max(worst, spot.prominence_m / h)
             default = find_hot_spots(field)
             assert len(default.hot_spots) == 1
-            assert not default.has_warnings
+            assert not default.hot_spots[0].warnings
+            if default.has_warnings:
+                (warning,) = default.warnings
+                assert warning.quantity == VOXELS_ACROSS_WALL_QUANTITY
+                thin_walls.append((kind, i))
+    # Two tilted cylinders of 5.0 and 4.6 voxels diameter: the thinnest-wall estimate gives
+    # 3.97 and 3.65 voxels, within its error on curved walls (module docstring, "Warnings").
+    assert thin_walls == [("cylinder", 1), ("cylinder", 36)]
     assert worst < UNRESOLVED_PROMINENCE_FRACTION * DEFAULT_MIN_PROMINENCE_DIAGONALS * math.sqrt(3)
     assert worst == pytest.approx(0.78, abs=0.01)

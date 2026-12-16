@@ -42,7 +42,6 @@ import math
 from pathlib import Path
 from typing import Final, TextIO
 
-from mrfoundry.analysis.convergence import REFINEMENT_FACTOR
 from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
 from mrfoundry.app.feeding_zone_rows import (
@@ -52,7 +51,12 @@ from mrfoundry.app.feeding_zone_rows import (
     neck_rows,
     zone_rows,
 )
-from mrfoundry.app.hot_spot_cost import HotSpotCost, convergence_check_cost
+from mrfoundry.app.hot_spot_cost import (
+    BYTES_PER_GIB,
+    REFINEMENT_VOXEL_FACTOR,
+    HotSpotCost,
+    convergence_check_cost,
+)
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.core.units import format_significant, m_to_mm, mm_to_m
 from mrfoundry.core.validity import RuleWarning
@@ -68,8 +72,6 @@ __all__ = ["add_hot_spots_parser", "run_hot_spots"]
 EXIT_OK: Final = 0
 EXIT_USAGE: Final = 2
 """Exit codes of ``cli.main`` (not imported from it: ``cli`` imports this module)."""
-
-_BYTES_PER_GIB: Final = 1024**3
 
 _POSITION_SEPARATOR: Final = ", "
 """Joins the three coordinates in the line of a zone (the table cell uses ``"; "``)."""
@@ -121,6 +123,7 @@ def add_hot_spots_parser(commands: argparse._SubParsersAction[argparse.ArgumentP
             "numbered in the zone list; repeat for several risers (no default)"
         ),
     )
+    parser.set_defaults(handler=run_hot_spots)
 
 
 def _non_negative_length(text: str) -> float:
@@ -219,7 +222,7 @@ def _print_convergence_cost(cost: HotSpotCost, err: TextIO) -> None:
     """The note before a slow check: what the window asks from the same size on."""
     if not cost.warn:
         return
-    factor = REFINEMENT_FACTOR**3
+    factor = REFINEMENT_VOXEL_FACTOR
     estimate = f"{round(cost.inside_voxels * factor):,}".replace(",", " ")
     coarse = f"{cost.inside_voxels:,}".replace(",", " ")
     parts = [
@@ -230,10 +233,10 @@ def _print_convergence_cost(cost: HotSpotCost, err: TextIO) -> None:
         low_s, high_s = cost.time_range_s
         parts.append(
             f"the whole check took about {low_s:.1f} to {high_s:.1f} s on the measurement "
-            f"computer for grids of this size"
+            f"computer for 1 million voxels at h and more; fewer voxels took less"
         )
     parts.append(
-        f"memory estimate about {cost.memory_estimate_bytes / _BYTES_PER_GIB:.1f} GiB "
+        f"memory estimate about {cost.memory_estimate_bytes / BYTES_PER_GIB:.1f} GiB "
         f"(the highest measured use per voxel)"
     )
     if cost.only_block_measured:

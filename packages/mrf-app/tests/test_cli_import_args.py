@@ -82,3 +82,39 @@ def test_analyze_rejects_a_subnormal_spacing_as_a_usage_error(
         main(["analyze", str(tmp_path / "p.mrcast"), "--spacing-mm", "1e-320"])
     assert raised.value.code == EXIT_USAGE
     assert "too small" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("given", "written"),
+    [
+        ("project", "project.mrcast"),
+        ("project.zip", "project.zip.mrcast"),
+        ("project.mrcast", "project.mrcast"),
+        ("project.MRCAST", "project.MRCAST"),
+    ],
+)
+def test_import_adds_the_project_suffix_as_save_as_does(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], given: str, written: str
+) -> None:
+    model = _stl(tmp_path / "model.stl")
+    assert main(["import", str(model), "--unit", "m", "-o", str(tmp_path / given)]) == 0
+    assert sorted(path.name for path in tmp_path.iterdir()) == sorted(["model.stl", written])
+    assert f"created {tmp_path / written}\n" in capsys.readouterr().out
+
+
+def test_import_checks_the_existing_file_under_the_name_with_the_suffix(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    model = _stl(tmp_path / "model.stl")
+    existing = tmp_path / "project.mrcast"
+    existing.write_bytes(b"keep")
+    assert main(["import", str(model), "--unit", "m", "-o", str(tmp_path / "project")]) == (
+        EXIT_ERROR
+    )
+    assert f"project file already exists: {existing}" in capsys.readouterr().err
+    assert existing.read_bytes() == b"keep"
+    assert not (tmp_path / "project").exists()
+    forced = ["import", str(model), "--unit", "m", "-o", str(tmp_path / "project"), "--force"]
+    assert main(forced) == 0
+    assert existing.read_bytes() != b"keep"
+    assert not (tmp_path / "project").exists()

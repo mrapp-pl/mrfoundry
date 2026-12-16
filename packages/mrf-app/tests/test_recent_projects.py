@@ -207,6 +207,31 @@ def test_valid_entries_of_a_partly_corrupt_list_are_kept(tmp_path: Path) -> None
     assert load_recent_projects(settings) == [project]
 
 
+def test_an_entry_with_a_nul_character_can_be_loaded_added_and_removed(tmp_path: Path) -> None:
+    from mrfoundry.app.recent_projects import (
+        RECENT_PROJECTS_SETTINGS_KEY,
+        add_recent_project,
+        load_recent_projects,
+        remove_recent_project,
+    )
+
+    # A hand-edited settings file can hold a path that no file system accepts. On POSIX
+    # resolving it raises ValueError; on Windows it falls back to the absolute path.
+    nul_entry = tmp_path.resolve() / "a\x00b.mrcast"
+    path = tmp_path / "settings.ini"
+    project = _project_file(tmp_path / "c.mrcast")
+    settings = _settings(path)
+    settings.setValue(RECENT_PROJECTS_SETTINGS_KEY, [str(nul_entry), str(project)])
+    settings.sync()
+
+    settings = _settings(path)
+    assert load_recent_projects(settings) == [nul_entry, project]
+    assert add_recent_project(settings, nul_entry) == [nul_entry, project]
+    assert add_recent_project(settings, project) == [project, nul_entry]
+    assert remove_recent_project(settings, nul_entry) == [project]
+    assert load_recent_projects(_settings(path)) == [project]
+
+
 # -- the menu ----------------------------------------------------------------------------
 
 

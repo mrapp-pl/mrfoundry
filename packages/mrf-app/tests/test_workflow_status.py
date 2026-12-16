@@ -51,11 +51,12 @@ def _loaded(
     analysis: bool = False,
     cad: bool = False,
     alloy_id: str | None = None,
+    model_path: str = "input/part.stl",
 ) -> LoadedProject:
     casting_model = None
     if model:
         casting_model = CastingModelRef(
-            path="input/part.stl",
+            path=model_path,
             original_units="mm",
             scale_to_m=1.0e-3,
             mold_orientation=MoldOrientation.from_axis("+z") if orientation else None,
@@ -147,9 +148,59 @@ def test_reasons_only_for_states_that_need_one() -> None:
     assert reasons[7] is StepReason.NEEDS_GATING_RULES
     assert reasons[8] is StepReason.NEEDS_RISERS_AND_GATING
     assert reasons[10] is StepReason.REPORT_NOT_STORED
-    assert all(reasons[n] is None for n in (1, 2, 3, 5, 9))
+    assert reasons[3] is StepReason.MOLD_TOP_NOT_SET
+    assert all(reasons[n] is None for n in (1, 2, 5, 9))
     with_alloy = workflow_status(_loaded(model=True, alloy_id="AlSi7Mg"))
     assert with_alloy[3].reason is None
+
+
+@pytest.mark.parametrize("model", [False, True])
+def test_without_a_mold_top_step_3_is_not_set_with_a_reason(model: bool) -> None:
+    status = workflow_status(_loaded(model=model))[2]
+    assert status == StepStatus(
+        WorkflowStep.PARTING, StepState.NOT_SET, StepReason.MOLD_TOP_NOT_SET
+    )
+
+
+def test_without_a_project_step_3_is_not_set_with_a_reason() -> None:
+    assert workflow_status(None)[2].reason is StepReason.MOLD_TOP_NOT_SET
+
+
+def test_with_a_mold_top_step_3_is_not_set_without_a_reason() -> None:
+    status = workflow_status(_loaded(model=True, orientation=True))[2]
+    assert status == StepStatus(WorkflowStep.PARTING, StepState.NOT_SET)
+
+
+def test_a_stored_parting_plane_makes_step_3_done_without_a_reason() -> None:
+    status = workflow_status(_loaded(model=True, orientation=True, parting=True))[2]
+    assert status == StepStatus(WorkflowStep.PARTING, StepState.DONE)
+
+
+@pytest.mark.parametrize("model_path", ["input/part.stl", "input/part.STL", "input/part.obj"])
+def test_a_model_that_is_not_step_gives_step_9_a_reason(model_path: str) -> None:
+    status = workflow_status(_loaded(model=True, model_path=model_path))[8]
+    assert status == StepStatus(
+        WorkflowStep.STEP_EXPORT, StepState.NOT_SET, StepReason.MODEL_NOT_STEP
+    )
+
+
+@pytest.mark.parametrize("model_path", ["input/part.step", "input/part.stp", "input/part.STEP"])
+def test_a_step_model_without_a_stored_solid_gives_step_9_a_reason(model_path: str) -> None:
+    status = workflow_status(_loaded(model=True, model_path=model_path))[8]
+    assert status == StepStatus(
+        WorkflowStep.STEP_EXPORT, StepState.NOT_SET, StepReason.STEP_SOLID_NOT_STORED
+    )
+
+
+@pytest.mark.parametrize("model_path", ["input/part.stl", "input/part.step"])
+def test_a_stored_solid_makes_step_9_done_without_a_reason(model_path: str) -> None:
+    status = workflow_status(_loaded(model=True, cad=True, model_path=model_path))[8]
+    assert status == StepStatus(WorkflowStep.STEP_EXPORT, StepState.DONE)
+
+
+def test_without_a_model_step_9_has_no_reason() -> None:
+    for loaded in (None, _loaded()):
+        assert workflow_status(loaded)[8] == StepStatus(WorkflowStep.STEP_EXPORT, StepState.NOT_SET)
 
 
 def test_status_is_a_value() -> None:

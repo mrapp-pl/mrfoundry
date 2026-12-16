@@ -64,6 +64,16 @@ def test_a_relative_path_is_stored_resolved(
     assert load_profile_dir(settings) == PROFILE_A.resolve()
 
 
+def test_a_path_with_a_nul_character_is_stored_absolute(tmp_path: Path) -> None:
+    # No file system accepts this path. On POSIX resolving it raises ValueError, so the path
+    # is only made absolute; on Windows resolving it does not raise and gives the same path.
+    nul_dir = tmp_path.resolve() / "a\x00b"
+    settings = _settings(tmp_path)
+    assert save_profile_dir(settings, nul_dir) == nul_dir
+    assert settings.value(PROFILE_DIR_SETTINGS_KEY) == str(nul_dir)
+    assert load_profile_dir(_settings(tmp_path)) == nul_dir
+
+
 def test_a_stored_valid_profile_loads(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
     save_profile_dir(settings, PROFILE_A)
@@ -150,6 +160,20 @@ def test_a_stored_directory_that_fails_to_load_gives_the_reason(tmp_path: Path) 
     assert check.directory == profile.resolve()
     assert MANIFEST_FILE in check.message
     assert not check.is_draft
+
+
+def test_a_deeply_nested_manifest_gives_a_load_error(tmp_path: Path) -> None:
+    # the TOML parser recurses once per "[", so this exceeds the recursion limit
+    profile = tmp_path / "profile"
+    shutil.copytree(PROFILE_A, profile)
+    (profile / MANIFEST_FILE).write_text("a = " + "[" * 200_000, encoding="utf-8")
+    settings = _settings(tmp_path)
+    save_profile_dir(settings, profile)
+    check = check_profile_setting(settings, public_materials_dir=PUBLIC_MATERIALS)
+    assert check.problem is ProfileProblem.LOAD_ERROR
+    assert check.profile is None
+    assert check.directory == profile.resolve()
+    assert check.message
 
 
 def test_a_released_profile_changed_after_release_gives_the_reason(tmp_path: Path) -> None:
