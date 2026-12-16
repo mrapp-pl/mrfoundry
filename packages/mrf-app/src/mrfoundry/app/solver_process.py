@@ -333,6 +333,7 @@ class SolverProcess[R]:
         below_normal_priority: bool = True,
     ) -> None:
         self._lock = threading.Lock()
+        self._close_lock = threading.Lock()
         self._cancelled = False
         self._waiting = False
         self._closed = False
@@ -351,6 +352,7 @@ class SolverProcess[R]:
             raise
         finally:
             there.close()
+        self._pid = self._process.pid
         with _LIVE_PROCESSES_LOCK:
             _live_processes.add(self)
 
@@ -363,18 +365,23 @@ class SolverProcess[R]:
     @property
     def pid(self) -> int | None:
         """The process id of the child."""
-        return self._process.pid
+        return self._pid
 
     def is_alive(self) -> bool:
         """Whether the child process still runs."""
-        return self._process.is_alive()
+        with self._lock:
+            return not self._closed and self._process.is_alive()
 
     def cancel(self) -> None:
         """End the child process; a :meth:`wait` running meanwhile raises
         :class:`JobCancelledError`, unless the child had already sent its answer: then
-        :meth:`wait` returns that answer. Does nothing once the child has ended."""
+        :meth:`wait` returns that answer. Does nothing once the child has ended.
+
+        Progress messages the child sent before it was ended are dropped, not passed to the
+        ``on_progress`` of :meth:`wait`.
+        """
         with self._lock:
-            if self._process.exitcode is not None:
+            if self._closed or self._process.exitcode is not None:
                 return
             self._cancelled = True
             self._process.kill()
@@ -383,6 +390,8 @@ class SolverProcess[R]:
         """Wait for the job; pass each progress message to ``on_progress`` in order.
 
         ``on_progress`` runs in the thread that calls this method. Only one thread may wait.
+        Once :meth:`cancel` or :meth:`close` was called, ``on_progress`` is not called any
+        more: the progress messages still in the pipe are dropped.
 
         Returns:
             the job's result.
@@ -413,22 +422,35 @@ class SolverProcess[R]:
             with self._lock:
                 self._waiting = False
                 if self._closed:
-                    self._connection.close()
+                    self._release()
 
     def close(self) -> None:
-        """End the child if it still runs and release the pipe.
+        """End the child if it still runs and release the pipe and the process handle.
 
         A :meth:`wait` running in another thread meanwhile raises
-        :class:`JobCancelledError` and releases the pipe when it returns.
+        :class:`JobCancelledError` and releases them when it returns. Calling it again does
+        nothing.
         """
-        self.cancel()
-        self._process.join()
-        with self._lock:
-            self._closed = True
-            if not self._waiting:
-                self._connection.close()
-        with _LIVE_PROCESSES_LOCK:
-            _live_processes.discard(self)
+        with self._close_lock:
+            with self._lock:
+                if self._closed:
+                    return
+            self.cancel()
+            self._process.join()
+            with self._lock:
+                self._closed = True
+                if not self._waiting:
+                    self._release()
+            with _LIVE_PROCESSES_LOCK:
+                _live_processes.discard(self)
+
+    def _release(self) -> None:
+        """Close the pipe and the process handle (its sentinel); the child has ended.
+
+        Called with ``self._lock`` held, once the runner is closed and no :meth:`wait` runs.
+        """
+        self._connection.close()
+        self._process.close()
 
     def _receive(self, on_progress: ProgressReport | None) -> R:
         """The body of :meth:`wait`."""
@@ -440,7 +462,8 @@ class SolverProcess[R]:
                 raise _error_for_exit(self._process.exitcode, cancelled=self._cancelled)
             kind, payload = message
             if kind == _KIND_PROGRESS:
-                if on_progress is not None:
+                # After a cancel the progress still in the pipe is stale: drop it.
+                if on_progress is not None and not self._cancelled:
                     on_progress(payload)
                 continue
             if kind == _KIND_WARNING:

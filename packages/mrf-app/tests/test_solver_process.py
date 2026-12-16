@@ -134,6 +134,34 @@ def test_cancel_from_the_progress_callback() -> None:
         process.wait(lambda message: process.cancel())
 
 
+def test_no_progress_is_delivered_after_a_cancel() -> None:
+    received: list[Any] = []
+
+    def cancel_on_first(message: Any) -> None:
+        received.append(message)
+        process.cancel()
+
+    # Many messages, so some are still in the pipe when the cancel ends the child.
+    with SolverProcess(jobs.count_to, (20000,)) as process, pytest.raises(JobCancelledError):
+        process.wait(cancel_on_first)
+
+    assert received == [0]
+
+
+def test_no_progress_is_delivered_after_a_close_from_the_callback() -> None:
+    received: list[Any] = []
+    process = SolverProcess(jobs.count_to, (20000,))
+
+    def close_on_first(message: Any) -> None:
+        received.append(message)
+        process.close()
+
+    with pytest.raises(JobCancelledError):
+        process.wait(close_on_first)
+
+    assert received == [0]
+
+
 def test_cancel_after_the_job_ended_keeps_the_result() -> None:
     with SolverProcess(jobs.count_to, (2,)) as process:
         assert process.wait() == "counted to 2"
@@ -245,6 +273,56 @@ def test_close_ends_a_running_child() -> None:
     process.close()
 
     assert not process.is_alive()
+
+
+def test_close_may_be_called_again() -> None:
+    process = SolverProcess(jobs.count_to, (1,))
+    pid = process.pid
+    assert process.wait() == "counted to 1"
+
+    process.close()
+    process.close()
+    process.cancel()
+
+    assert not process.is_alive()
+    assert process.pid == pid
+
+
+def _open_file_descriptors() -> int:
+    return len(os.listdir("/proc/self/fd"))
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc")
+@pytest.mark.parametrize("wait_first", [True, False])
+def test_closed_runners_release_their_file_descriptors(wait_first: bool) -> None:
+    closed: list[SolverProcess[str]] = []
+    # One runner first, so lazily opened descriptors (say, the resource tracker's) count in
+    # the baseline.
+    with SolverProcess(jobs.count_to, (1,)) as first:
+        first.wait()
+    before = _open_file_descriptors()
+
+    for _ in range(10):
+        process = SolverProcess(jobs.count_to, (1,))
+        if wait_first:
+            process.wait()
+        process.close()
+        closed.append(process)  # kept, so garbage collection cannot release anything
+
+    assert _open_file_descriptors() == before
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc")
+def test_a_close_while_waiting_releases_the_file_descriptors_when_the_wait_returns() -> None:
+    with SolverProcess(jobs.count_to, (1,)) as first:
+        first.wait()
+    before = _open_file_descriptors()
+    process = SolverProcess(jobs.report_then_sleep)
+
+    with pytest.raises(JobCancelledError):
+        process.wait(lambda message: process.close())
+
+    assert _open_file_descriptors() == before
 
 
 def test_close_from_another_thread_while_waiting_reports_a_cancel() -> None:
