@@ -127,3 +127,27 @@ def test_the_tool_tip_is_the_job_message_while_it_runs(window: "MainWindow", fai
     assert _wait_until(lambda: not window.is_busy)
     assert outcome == ["failed" if fails else "succeeded"]
     assert _texts(window) == ("", "")
+
+
+def test_a_job_without_stages_shows_its_kind_message(window: "MainWindow") -> None:
+    from mrfoundry.app.main_window import JOB_SAVE_PROJECT
+
+    release = threading.Event()
+    started = threading.Event()
+
+    def job(_report_stage: StageReporter) -> object:
+        started.set()
+        assert release.wait(_BLOCK_TIMEOUT_S)
+        return None
+
+    message = window.job_text(JOB_SAVE_PROJECT)
+    assert window._start_job(
+        JOB_SAVE_PROJECT, job, on_success=lambda _result: None, on_failure=lambda _error: None
+    )
+    try:
+        assert started.wait(_BLOCK_TIMEOUT_S)
+        assert _texts(window) == (message, message)
+    finally:
+        release.set()
+    assert _wait_until(lambda: not window.is_busy)
+    assert _texts(window) == ("", "")
