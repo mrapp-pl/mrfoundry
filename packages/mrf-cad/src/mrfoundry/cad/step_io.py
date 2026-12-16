@@ -914,7 +914,7 @@ def _mapped_item_transformation_problems(model: StepData_StepModel) -> list[str]
         ):
             problems.append(
                 f"{_entity_name(index, entity)}: the transformation scales by "
-                f"{target.Scale():g}, which OCCT applies inverted"
+                f"{target.Scale()!r}, which OCCT applies inverted"
             )
         axes = (
             _operator_axis(target.Axis1() if target.HasAxis1() else None, 0),

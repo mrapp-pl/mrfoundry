@@ -127,6 +127,14 @@ def test_a_scaling_operator_is_rejected(tmp_path: Path, scale: str) -> None:
     assert str(path) in str(error.value)
 
 
+def test_a_scale_just_outside_rounding_of_one_is_printed_in_full(tmp_path: Path) -> None:
+    # Six significant digits would print 1.0000001 as "1" and contradict the reason.
+    path = _mapped_box(tmp_path, "nearly_one.step", IDENTITY, "1.0000001")
+    with pytest.raises(StepError, match=r"scales by 1\.0000001,") as error:
+        read_step(path)
+    assert "scales by 1," not in str(error.value)
+
+
 # Direction ratios need not be unit length; only the sign of the frame counts.
 MIRROR_X_UNNORMALIZED = ("-2.,0.,0.", "0.,3.,0.", "0.,0.,5.")
 
