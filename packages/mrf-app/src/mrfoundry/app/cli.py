@@ -111,7 +111,7 @@ import sys
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final, TextIO, cast
+from typing import TYPE_CHECKING, Final, TextIO, cast
 
 from mrfoundry.app.alloy_choice import (
     AlloyChoice,
@@ -135,14 +135,7 @@ from mrfoundry.app.cli_hot_spots import add_hot_spots_parser
 from mrfoundry.app.cli_profile import manifest_warnings, public_layer
 from mrfoundry.app.cli_profile import register as add_profile_parser
 from mrfoundry.app.logging_setup import configure_cli_logging
-from mrfoundry.app.model_readers import build_reader_registry, model_format_for
-from mrfoundry.app.parting_range import model_range_along_m, parting_height_in_range
 from mrfoundry.app.project_file_name import project_output_path
-from mrfoundry.app.report_export import (
-    REPORT_FORMATS,
-    PdfFontsMissingError,
-    write_project_report,
-)
 from mrfoundry.app.version import app_version
 from mrfoundry.core.constants import TODO_SOURCE
 from mrfoundry.core.materials import MaterialLoadError
@@ -156,8 +149,6 @@ from mrfoundry.core.units import (
     m_to_mm,
     mm_to_m,
 )
-from mrfoundry.geometry import VOLUME_UNRELIABLE_CODES
-from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.project import (
     AXIS_DIRECTIONS,
     CastingModelRef,
@@ -169,13 +160,13 @@ from mrfoundry.project import (
     load_project,
     save_project,
 )
-from mrfoundry.workflow import (
-    ImportResult,
-    create_project_from_import,
-    import_casting_model,
-    import_casting_model_from_project,
-    merge_stored_analyses,
-)
+
+if TYPE_CHECKING:
+    # The model readers, the report and the workflow are imported in the commands that use
+    # them: they load trimesh and SciPy, which ``mrf --help`` and the commands without a
+    # model (``mrf profile``, ``mrf hardware``) do not need.
+    from mrfoundry.geometry.model_readers import ReaderRegistry
+    from mrfoundry.workflow import ImportResult
 
 __all__ = [
     "DEFAULT_MESH_UNIT",
@@ -194,6 +185,13 @@ __all__ = [
 DEFAULT_MESH_UNIT: Final = "mm"
 """Length unit assumed for files without units (STL) when ``--unit`` is not given."""
 
+_REPORT_FORMATS: Final = ("html", "pdf")
+"""The choices of ``mrf report --format``: ``report_export.REPORT_FORMATS``, which a test checks.
+
+Not imported from there: ``report_export`` loads the analysis modules, which ``mrf --help``
+does not need.
+"""
+
 _log = logging.getLogger(__name__)
 
 type CommandHandler = Callable[[argparse.Namespace, TextIO, TextIO], int]
@@ -202,6 +200,8 @@ type CommandHandler = Callable[[argparse.Namespace, TextIO, TextIO], int]
 
 def build_registry() -> ReaderRegistry:
     """Return the reader registry of the CLI: STL, and STEP from mrf-cad."""
+    from mrfoundry.app.model_readers import build_reader_registry
+
     return build_reader_registry()
 
 
@@ -238,7 +238,8 @@ def _main(argv: Sequence[str] | None) -> int:
         # The command's own exit code stands when only the final flush failed.
         _discard_stdout()
         return code
-    except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
+    # ModelImportError is a ValueError: caught here without importing the model readers.
+    except (OSError, ValueError, MemoryError, ProjectFileError) as exc:
         if _caused_by_interrupt(exc):
             return _interrupted(started_as_program=argv is None)
         _print_error(f"error: {exc}")
@@ -554,7 +555,7 @@ def _parser() -> argparse.ArgumentParser:
     report.add_argument("-o", "--output", required=True, help="the report file to create")
     report.add_argument(
         "--format",
-        choices=REPORT_FORMATS,
+        choices=_REPORT_FORMATS,
         help="html (the default) or pdf (draft); by default taken from the suffix of the output",
     )
     report.add_argument(
@@ -611,6 +612,9 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    from mrfoundry.app.model_readers import model_format_for
+    from mrfoundry.workflow import create_project_from_import, import_casting_model
+
     model, given = Path(args.model), Path(args.output)
     # A folder gets its own error, as import_casting_model gives it one (worded "folder" like
     # the other CLI errors); the project commands keep "not found" for a folder, see
@@ -694,6 +698,8 @@ def _require_output_folder(output: Path) -> None:
 
 
 def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    from mrfoundry.workflow import import_casting_model_from_project
+
     loaded = load_project(_require_project_file(args.project))
     project = loaded.project
     print(f"project: {project.name}", file=out)
@@ -727,6 +733,8 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 
 def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    from mrfoundry.workflow import merge_stored_analyses
+
     axis: MoldUpAxis | None = args.top
     height_mm: float | None = args.parting_height
     if axis is None and height_mm is None and not args.no_parting_plane:
@@ -780,6 +788,8 @@ def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 
 def _set_alloy(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    from mrfoundry.workflow import merge_stored_analyses
+
     path = _require_project_file(args.project)  # before the materials, which take longer
     public_dir: Path | None = args.public_materials
     if public_dir is None:
@@ -847,6 +857,9 @@ def _check_parting_range(
     a model with float32 vertices is accepted and then stored as the true edge. A note on
     ``err`` says so when the stored height differs from the given one as displayed.
     """
+    from mrfoundry.app.parting_range import model_range_along_m, parting_height_in_range
+    from mrfoundry.workflow import import_casting_model_from_project
+
     surface = import_casting_model_from_project(loaded, build_registry()).mesh
     low_m, high_m = model_range_along_m(surface.vertices_m, orientation.up)
     if not parting_height_in_range(offset_m, low_m, high_m):
@@ -868,6 +881,8 @@ def _check_parting_range(
 
 
 def _report(args: argparse.Namespace, out: TextIO) -> int:
+    from mrfoundry.app.report_export import PdfFontsMissingError, write_project_report
+
     project, output = Path(args.project), Path(args.output)
     _require_output_folder(output)
     try:
@@ -935,6 +950,8 @@ def _export_step_output(args: argparse.Namespace) -> Path:
 
 
 def _print_model(result: ImportResult, out: TextIO) -> None:
+    from mrfoundry.geometry import VOLUME_UNRELIABLE_CODES
+
     mesh = result.mesh
     extent_m = mesh.extent_m
     print(f"reader: {result.reader}", file=out)

@@ -34,12 +34,18 @@ from typing import Final, TextIO
 
 from mrfoundry.app.cli_args import EXIT_OK
 from mrfoundry.app.hardware import HardwareInfo, OpenCLDevice, detect_hardware
-from mrfoundry.app.hot_spot_cost import BYTES_PER_GIB
 
 __all__ = ["EXIT_OK", "add_hardware_parser", "hardware_json", "hardware_text", "run_hardware"]
 
 NOT_REPORTED: Final = "not reported"
 NO_DEVICES: Final = "no OpenCL devices"
+
+_BYTES_PER_GIB: Final = 1024**3
+"""Bytes in one GiB, as ``hot_spot_cost.BYTES_PER_GIB`` (a test checks that they agree).
+
+Not imported from there: ``hot_spot_cost`` loads the convergence analysis and SciPy, which
+``mrf hardware`` does not need.
+"""
 
 
 def add_hardware_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -125,4 +131,4 @@ def _size(size_bytes: int | None) -> str:
     """``12.3 GiB (13207024435 bytes)``: GiB for reading, the exact bytes for support."""
     if size_bytes is None:
         return NOT_REPORTED
-    return f"{size_bytes / BYTES_PER_GIB:.1f} GiB ({size_bytes} bytes)"
+    return f"{size_bytes / _BYTES_PER_GIB:.1f} GiB ({size_bytes} bytes)"
