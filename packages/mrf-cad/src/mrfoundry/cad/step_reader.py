@@ -103,7 +103,12 @@ class StepReader:
             # ``bool`` is an ``int`` subclass, so ``True`` would pass as ``1``.
             if isinstance(value, bool):
                 raise ValueError(f"{label} must be a number, not a bool, got {value!r}")
-            if not (math.isfinite(value) and value > 0.0):
+            try:
+                finite = math.isfinite(value)
+            except OverflowError:
+                # An ``int`` beyond the ``float`` range cannot be converted to test it.
+                finite = False
+            if not (finite and value > 0.0):
                 raise ValueError(f"{label} must be positive and finite, got {value!r}")
         self.relative_linear_deflection = relative_linear_deflection
         self.angular_deflection_rad = angular_deflection_rad

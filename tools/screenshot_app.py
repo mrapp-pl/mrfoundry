@@ -17,6 +17,11 @@ replacing an existing file), otherwise it opens the project (File > Open project
 screenshot shows its slice, legend and side panels; ``--wait-ms`` then counts from the end
 of the analysis.
 
+A ``--model`` file, or a ``--project`` file to open, that does not exist is refused before
+the app starts. The tool never waits for a click: a dialog the app shows (for example
+"Cannot open model") is printed to stderr and closed, and a model or project that cannot be
+opened ends the run with ``error: cannot open ...`` and exit code 1.
+
 On Linux without a display the script restarts itself under ``xvfb-run`` (install the
 ``xvfb`` package). The language is applied for this run only; the user's stored
 language choice is not changed.
@@ -35,6 +40,8 @@ from mrfoundry.core.units import LENGTH_UNITS
 
 _IN_XVFB_ENV = "MRF_SCREENSHOT_IN_XVFB"
 _XVFB_SCREEN = "1280x1024x24"
+# How often the tool looks for a modal dialog to close (a dialog would wait for a click).
+_DIALOG_POLL_MS = 50
 
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
@@ -69,6 +76,19 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _missing_input_error(args: argparse.Namespace) -> str | None:
+    """Return the error for an input file that does not exist, or ``None`` when all exist.
+
+    ``--model`` must name a file. ``--project`` must name one only when it is opened (no
+    ``--model``); with ``--model`` the project is created there.
+    """
+    if args.model is not None and not args.model.is_file():
+        return f"--model file not found: {args.model}"
+    if args.project is not None and args.model is None and not args.project.is_file():
+        return f"--project file not found: {args.project}"
+    return None
+
+
 def _needs_virtual_display() -> bool:
     return (
         sys.platform.startswith("linux")
@@ -91,7 +111,7 @@ def _rerun_under_xvfb(argv: list[str]) -> int:
 
 def _take_screenshot(args: argparse.Namespace) -> int:
     from PySide6.QtCore import QSettings, QTimer
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
     from mrfoundry.app.main import create_main_window
     from mrfoundry.app.main_window import JOB_ANALYSIS
@@ -103,6 +123,27 @@ def _take_screenshot(args: argparse.Namespace) -> int:
         window = create_main_window(app, settings, language=args.language)
         window.show()
         result: list[int] = []
+
+        def close_modal_dialog() -> None:
+            # A dialog (an error box such as "Cannot open model") runs its own event loop
+            # and waits for a click that never comes here: print its text and close it, so
+            # the job that showed it can end and report through job_finished.
+            dialog = QApplication.activeModalWidget()
+            if dialog is None:
+                return
+            shown = [dialog.windowTitle()]
+            if isinstance(dialog, QMessageBox):
+                shown.append(dialog.text())
+            print("dialog: " + ": ".join(part for part in shown if part), file=sys.stderr)
+            if isinstance(dialog, QDialog):
+                dialog.reject()
+            else:
+                dialog.close()
+
+        dialog_watch = QTimer(window)
+        dialog_watch.setInterval(_DIALOG_POLL_MS)
+        dialog_watch.timeout.connect(close_modal_dialog)
+        dialog_watch.start()
         # STEP files declare their own unit; --unit applies to STL only.
         unit = None if args.model is not None and args.model.suffix.lower() != ".stl" else args.unit
         if args.project is not None and args.model is not None:
@@ -173,6 +214,10 @@ def _take_screenshot(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     args = _parse_args(argv)
+    missing = _missing_input_error(args)
+    if missing is not None:
+        print(f"error: {missing}", file=sys.stderr)
+        return 1
     if _needs_virtual_display():
         return _rerun_under_xvfb(argv)
     return _take_screenshot(args)
