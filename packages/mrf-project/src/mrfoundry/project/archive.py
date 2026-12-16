@@ -24,7 +24,7 @@ import struct
 import sys
 import zipfile
 import zlib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NoReturn
@@ -78,6 +78,9 @@ _TEMP_SUFFIX = ".tmp"
 _PERMISSION_BITS = 0o777
 """Mode bits copied from an existing project file: read, write and execute for all three
 classes. Set-user-ID, set-group-ID and sticky bits are not copied."""
+_METADATA_REFUSED_ERRNOS = frozenset({errno.EPERM, errno.EACCES, errno.ENOTSUP, errno.EOPNOTSUPP})
+"""Errors of ``os.fchown`` and ``os.fchmod`` after which a save goes on without the change:
+the process may not make it, or the file system cannot store it."""
 
 
 def _temp_prefix(target_name: str) -> str:
@@ -134,13 +137,20 @@ def save_project(
     existing project is never left half-written. The output is byte-for-byte
     reproducible for the same input.
 
-    File mode on POSIX: a new file gets ``0o666`` masked by the umask. Saving over an
-    existing regular file keeps that file's permission bits (``0o777`` of its mode; for a
-    symbolic link, those of the file it points to), so a private (``0o600``) or
-    group-shared (``0o660``) project stays so. A read-only project (``0o444``) is replaced
-    like any other file and stays read-only: the save succeeds, because replacing a file
-    needs write access to its folder, not to the file. The owner and group of the saved
-    file are those of the process, as for any new file. On Windows no mode is copied.
+    File mode on POSIX: a new file gets ``0o666`` masked by the umask and the owner and
+    group of the process. Saving over an existing regular file (for a symbolic link, the
+    file it points to) keeps that file's permission bits, ``0o777`` of its mode, so a
+    private (``0o600``) or group-shared (``0o660``) project stays so; set-user-ID,
+    set-group-ID and sticky bits are not copied. Its owner and group are kept as far as
+    the process may set them: a non-root process keeps the group if it is a member of it,
+    and root keeps both. Where the file system refuses to set the owner, group or mode,
+    the save still succeeds with what could be set. A read-only project (``0o444``) is
+    replaced like any other file and stays read-only: the save succeeds, because
+    replacing a file needs write access to its folder, not to the file.
+
+    On Windows no mode or owner is copied, and saving over a read-only project raises
+    :class:`PermissionError`, because Windows refuses to replace a read-only file; the
+    temporary file is removed.
 
     Raises:
         ValueError: The project schema version is not the current one, a file
@@ -202,15 +212,15 @@ def save_project(
     _reject_directory(Path(path))
     target = _resolve_save_target(path)
     _check_save_folder(target.parent, path)
-    mode = _existing_permission_bits(target)
+    existing = _existing_regular_file(target)
     fd, tmp_name = create_temp_file(
         target.parent, prefix=_temp_prefix(target.name), suffix=_TEMP_SUFFIX
     )
     try:
         with os.fdopen(fd, "wb") as handle:
-            if mode is not None:
+            if existing is not None:
                 # Set on the open descriptor, so a read-only mode does not stop the write.
-                os.fchmod(handle.fileno(), mode)
+                _keep_owner_and_mode(handle.fileno(), existing)
             with zipfile.ZipFile(handle, "w") as archive:
                 for name, content in entries.items():
                     info = zipfile.ZipInfo(name, date_time=_FIXED_ZIP_DATE_TIME)
@@ -301,12 +311,12 @@ def _resolve_save_target(path: str | os.PathLike[str]) -> Path:
     return target
 
 
-def _existing_permission_bits(target: Path) -> int | None:
-    """Return the permission bits a save over ``target`` must keep, or ``None``.
+def _existing_regular_file(target: Path) -> os.stat_result | None:
+    """Return the status of ``target`` if a save over it must keep its owner and mode.
 
-    ``None`` means the saved file keeps the mode it was created with (``0o666`` masked by
-    the umask): ``target`` does not exist or is not a regular file, or the platform is
-    Windows, where ``os.chmod`` only sets the read-only flag.
+    ``None`` means the saved file keeps the owner, group and mode it was created with:
+    ``target`` does not exist or is not a regular file, or the platform is Windows, where
+    ``os.chmod`` only sets the read-only flag.
     """
     if sys.platform == "win32":
         return None
@@ -316,7 +326,37 @@ def _existing_permission_bits(target: Path) -> int | None:
         return None
     if not stat.S_ISREG(status.st_mode):
         return None
-    return stat.S_IMODE(status.st_mode) & _PERMISSION_BITS
+    return status
+
+
+def _keep_owner_and_mode(fd: int, existing: os.stat_result) -> None:
+    """Give the open file ``fd`` the owner, group and permission bits of ``existing``.
+
+    Best effort: an owner, group or mode the process may not set, or the file system
+    cannot store, is left as created. The owner goes first, because changing it can
+    clear mode bits. Any other error propagates.
+    """
+    if sys.platform == "win32":
+        return
+    current = os.fstat(fd)
+    if (current.st_uid, current.st_gid) != (existing.st_uid, existing.st_gid):
+        try:
+            os.fchown(fd, existing.st_uid, existing.st_gid)
+        except OSError as error:
+            if error.errno not in _METADATA_REFUSED_ERRNOS:
+                raise
+            # Only root may give a file away; a member of the group may still set it.
+            _ignore_refusal(os.fchown, fd, -1, existing.st_gid)
+    _ignore_refusal(os.fchmod, fd, stat.S_IMODE(existing.st_mode) & _PERMISSION_BITS)
+
+
+def _ignore_refusal(call: Callable[..., None], *args: int) -> None:
+    """Run ``call(*args)``, ignoring an error that only says the change is not allowed."""
+    try:
+        call(*args)
+    except OSError as error:
+        if error.errno not in _METADATA_REFUSED_ERRNOS:
+            raise
 
 
 def _check_save_folder(folder: Path, path: str | os.PathLike[str]) -> None:

@@ -1,5 +1,6 @@
 """Tests for saving and loading ``.mrcast`` project files."""
 
+import errno
 import hashlib
 import json
 import os
@@ -262,7 +263,7 @@ def umask_value(request: pytest.FixtureRequest) -> Iterator[int]:
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes only")
-@pytest.mark.parametrize("umask_value", [0o022, 0o077, 0o002], indirect=True, ids=oct)
+@pytest.mark.parametrize("umask_value", [0o022, 0o002, 0o011], indirect=True, ids=oct)
 @pytest.mark.parametrize("mode", [0o600, 0o660, 0o640, 0o755], ids=oct)
 def test_save_over_an_existing_file_keeps_its_mode(
     tmp_path: Path, project: Project, files: dict[str, bytes], umask_value: int, mode: int
@@ -312,7 +313,10 @@ def test_save_does_not_copy_set_id_or_sticky_bits(
 ) -> None:
     path = tmp_path / "bracket.mrcast"
     save_project(project, path, files)
-    path.chmod(0o640 | stat.S_ISUID | stat.S_ISVTX)
+    try:
+        path.chmod(0o640 | stat.S_ISUID | stat.S_ISVTX)
+    except OSError:  # BSD and macOS refuse the sticky bit on a file for non-root users
+        pytest.skip("the file system does not take set-user-ID and sticky bits")
     if stat.S_IMODE(path.stat().st_mode) != 0o640 | stat.S_ISUID | stat.S_ISVTX:
         pytest.skip("the file system does not keep set-user-ID and sticky bits")
 
@@ -322,7 +326,7 @@ def test_save_does_not_copy_set_id_or_sticky_bits(
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes and symbolic links")
-@pytest.mark.parametrize("umask_value", [0o022, 0o077], indirect=True, ids=oct)
+@pytest.mark.parametrize("umask_value", [0o022, 0o011], indirect=True, ids=oct)
 @pytest.mark.parametrize("mode", [0o600, 0o660], ids=oct)
 def test_save_through_a_symbolic_link_keeps_the_mode_of_its_target(
     tmp_path: Path, project: Project, files: dict[str, bytes], umask_value: int, mode: int
@@ -340,6 +344,118 @@ def test_save_through_a_symbolic_link_keeps_the_mode_of_its_target(
     assert link.is_symlink()
     assert stat.S_IMODE(target.stat().st_mode) == mode
     assert load_project(target).project.name == "Bracket T0 rev B"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX owners only")
+@pytest.mark.skipif(os.name != "nt" and os.geteuid() != 0, reason="needs root to set owners")
+def test_save_as_root_keeps_the_owner_and_group_of_the_file(
+    tmp_path: Path, project: Project, files: dict[str, bytes]
+) -> None:
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files)
+    os.chown(path, 65534, 65533)
+    path.chmod(0o600)
+
+    save_project(project, path, files)
+
+    status = path.stat()
+    assert (status.st_uid, status.st_gid) == (65534, 65533)
+    assert stat.S_IMODE(status.st_mode) == 0o600
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX owners only")
+def test_save_keeps_a_group_the_process_is_a_member_of(
+    tmp_path: Path, project: Project, files: dict[str, bytes]
+) -> None:
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files)
+    other_groups = [gid for gid in os.getgroups() if gid != path.stat().st_gid]
+    if not other_groups:
+        pytest.skip("the process is a member of only one group")
+    os.chown(path, -1, other_groups[0])
+    path.chmod(0o660)
+
+    save_project(project, path, files)
+
+    status = path.stat()
+    assert status.st_gid == other_groups[0]
+    assert stat.S_IMODE(status.st_mode) == 0o660
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX owners and file modes only")
+@pytest.mark.parametrize("refused", [errno.EPERM, errno.ENOTSUP])
+def test_save_goes_on_when_owner_and_mode_cannot_be_set(
+    tmp_path: Path,
+    project: Project,
+    files: dict[str, bytes],
+    monkeypatch: pytest.MonkeyPatch,
+    refused: int,
+) -> None:
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files)
+    os.chmod(path, 0o600)
+    created = os.stat(path)
+    calls: list[str] = []
+
+    def refuse(name: str) -> Any:
+        def call(*_args: object) -> None:
+            calls.append(name)
+            raise OSError(refused, os.strerror(refused))
+
+        return call
+
+    def foreign_owner(fd: int) -> os.stat_result:
+        # Pretend the temporary file got another owner, so the save tries to change it.
+        values = list(real_fstat(fd))
+        values[stat.ST_UID] = created.st_uid + 1
+        return os.stat_result(values)
+
+    real_fstat = os.fstat
+    monkeypatch.setattr(os, "fstat", foreign_owner)
+    monkeypatch.setattr(os, "fchown", refuse("fchown"))
+    monkeypatch.setattr(os, "fchmod", refuse("fchmod"))
+    save_project(project.model_copy(update={"name": "Bracket T0 rev B"}), path, files)
+    monkeypatch.undo()
+
+    assert calls == ["fchown", "fchown", "fchmod"]
+    assert load_project(path).project.name == "Bracket T0 rev B"
+    assert [p.name for p in tmp_path.iterdir()] == ["bracket.mrcast"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes only")
+def test_save_does_not_hide_other_errors_when_setting_the_mode(
+    tmp_path: Path, project: Project, files: dict[str, bytes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files)
+
+    def broken(*_args: object) -> None:
+        raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    monkeypatch.setattr(os, "fchmod", broken)
+    with pytest.raises(OSError, match=re.escape(os.strerror(errno.EIO))) as raised:
+        save_project(project, path, files)
+    monkeypatch.undo()
+
+    assert raised.value.errno == errno.EIO
+    assert [p.name for p in tmp_path.iterdir()] == ["bracket.mrcast"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows read-only flag")
+def test_save_over_a_read_only_file_is_refused_on_windows(
+    tmp_path: Path, project: Project, files: dict[str, bytes]
+) -> None:
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files)
+    before = path.read_bytes()
+    path.chmod(stat.S_IREAD)
+    try:
+        with pytest.raises(PermissionError):
+            save_project(project.model_copy(update={"name": "Bracket T0 rev B"}), path, files)
+        assert path.read_bytes() == before
+        assert [p.name for p in tmp_path.iterdir()] == ["bracket.mrcast"]
+    finally:
+        path.chmod(stat.S_IREAD | stat.S_IWRITE)
 
 
 def test_save_never_touches_the_process_umask(
