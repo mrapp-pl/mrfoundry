@@ -41,8 +41,8 @@ from mrfoundry.app.modulus_text import (
 )
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.side_panel import (
+    SelectableLabel,
     fit_width_to_body,
-    make_text_selectable,
     set_scrollable_body,
 )
 from mrfoundry.app.wall_text import (
@@ -217,11 +217,10 @@ class ProjectPanel(QDockWidget):
         body = QWidget(self)
         body.setMinimumWidth(_PANEL_MIN_WIDTH_PX)
         layout = QVBoxLayout(body)
-        self.info_label = QLabel(body)
+        self.info_label = SelectableLabel(body)
         # A project name or alloy id may contain "<": never read it as rich text.
         self.info_label.setTextFormat(Qt.TextFormat.PlainText)
         self.info_label.setWordWrap(True)
-        make_text_selectable(self.info_label)
         layout.addWidget(self.info_label)
         self.analyses_label = QLabel(body)
         layout.addWidget(self.analyses_label)

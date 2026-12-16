@@ -8,7 +8,7 @@ height than that, a scroll bar reaches the rest.
 
 The module also gives the title-bar buttons of a panel their screen-reader texts again after
 a language switch (:func:`retranslate_title_bar_buttons`), and lets the mouse and the keyboard
-select the text lines of a panel (:func:`make_text_selectable`).
+select the text lines of a panel (:class:`SelectableLabel`).
 """
 
 from __future__ import annotations
@@ -26,8 +26,8 @@ from PySide6.QtWidgets import (
 __all__ = [
     "SELECTABLE_TEXT",
     "BodyScrollArea",
+    "SelectableLabel",
     "fit_width_to_body",
-    "make_text_selectable",
     "retranslate_title_bar_buttons",
     "set_scrollable_body",
 ]
@@ -48,15 +48,39 @@ SELECTABLE_TEXT = (
 )
 """Text a user can select and copy with the mouse and the keyboard.
 
-Qt gives such a label only click focus, so :func:`make_text_selectable` also gives it Tab
-focus: a keyboard user can then reach the label, select its text and copy it.
+Qt gives such a label only click focus, so :class:`SelectableLabel` also gives it Tab focus
+while it shows text: a keyboard user can then reach the label, select its text and copy it.
 """
 
 
-def make_text_selectable(label: QLabel) -> None:
-    """Let the mouse and the keyboard select the text of ``label`` (Tab reaches it)."""
-    label.setTextInteractionFlags(SELECTABLE_TEXT)
-    label.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+class SelectableLabel(QLabel):
+    """Label whose text the mouse and the keyboard can select; Tab reaches it while it shows text.
+
+    An empty label is no Tab stop: Tab would stop on a widget that shows nothing. The label
+    takes Tab focus as soon as :meth:`setText` gives it text and loses it again when
+    :meth:`setText` or :meth:`clear` empties it. Text with only white space shows nothing, so
+    it counts as empty.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setTextInteractionFlags(SELECTABLE_TEXT)
+        self._update_tab_focus()
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        self._update_tab_focus()
+
+    def clear(self) -> None:
+        super().clear()
+        self._update_tab_focus()
+
+    def _update_tab_focus(self) -> None:
+        # Click focus is what Qt itself gives a selectable label: it keeps it off the Tab chain.
+        if self.text().strip():
+            self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        else:
+            self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
 
 
 class BodyScrollArea(QScrollArea):

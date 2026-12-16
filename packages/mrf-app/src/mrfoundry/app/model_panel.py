@@ -11,13 +11,13 @@ from collections.abc import Callable
 
 from PySide6 import QtGui
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtWidgets import QDockWidget, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDockWidget, QVBoxLayout, QWidget
 
 from mrfoundry.app.field_panel import format_mm
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.side_panel import (
+    SelectableLabel,
     fit_width_to_body,
-    make_text_selectable,
     set_scrollable_body,
 )
 from mrfoundry.core.units import m2_to_cm2, m3_to_cm3
@@ -80,17 +80,15 @@ class ModelPanel(QDockWidget):
         body = QWidget(self)
         body.setMinimumWidth(_PANEL_MIN_WIDTH_PX)
         layout = QVBoxLayout(body)
-        self.info_label = QLabel(body)
+        self.info_label = SelectableLabel(body)
         # A file name may contain "<" or "&": never read it as rich text.
         self.info_label.setTextFormat(Qt.TextFormat.PlainText)
         self.info_label.setWordWrap(True)
-        make_text_selectable(self.info_label)
         layout.addWidget(self.info_label)
-        self.warnings_label = QLabel(body)
+        self.warnings_label = SelectableLabel(body)
         # An untranslated warning falls back to its own text, which may name the file.
         self.warnings_label.setTextFormat(Qt.TextFormat.PlainText)
         self.warnings_label.setWordWrap(True)
-        make_text_selectable(self.warnings_label)
         layout.addWidget(self.warnings_label)
         layout.addStretch(1)
         self.scroll_area = set_scrollable_body(self, body)
