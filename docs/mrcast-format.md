@@ -59,6 +59,7 @@ Properties of `save_project` (`archive.py`):
 - Models forbid unknown fields (`extra="forbid"`) and are frozen. A file with an extra field fails validation on load and is reported as damaged (section 6).
 - All models also reject `NaN` and infinity, so they round-trip through JSON. On load, the `NaN`, `Infinity` and `-Infinity` literals and numbers too large for a float (such as `1e999`) make the document invalid JSON (section 6).
 - Every float field must be given as an int or a float: a JSON boolean or a numeric string makes the model invalid instead of being read as a number (lax pydantic would read `true` as `1.0`). This holds for the scalar fields, the components of `MoldOrientation.up` and `AnalysisRecord.spacing_m`, and the values of `AnalysisRecord.timings_s`.
+- Every string in the models must be encodable as UTF-8: a lone surrogate (what Python gives for a file name that is not valid UTF-8 on Linux or macOS) makes the model invalid. This holds for plain string fields, dict keys and the strings inside dicts and lists at any depth, such as the keys and values of `Provenance.tool_versions` and `ProvenanceStep.parameters` and the keys and nested strings of `AnalysisRecord.grid` and the keys of `AnalysisRecord.timings_s` (`_FiniteFrozenModel` in `models.py`). Without the check, `save_project` would fail on such a value or write such a key as U+FFFD. On load, a lone surrogate written as a JSON escape (`"\udc80"`) makes `load_project` report the file as damaged, because it does not match the models (section 6).
 - Timestamps are timezone-aware datetimes (`AwareDatetime`). They are always supplied by the caller; the package never reads the clock.
 - JSON stores a UTC offset as `+HH:MM`, so `Project.created_at`, `Project.modified_at` and `ProvenanceStep.timestamp` reject an offset that is not a whole number of minutes (for example `+00:19:32`, a historical local mean time). Such an offset would lose its seconds on save and move the stored instant. `AnalysisRecord.created_at` must be in UTC.
 - `AnalysisRecord.grid` (at any depth) and `ProvenanceStep.parameters` reject an integer with more digits than Python reads back from JSON with Python's default limit (`sys.int_info.default_max_str_digits`, 4300), whatever limit the writing process has set. Loading refuses such a number (section 6), so a file holding it could not be opened.
@@ -231,9 +232,9 @@ Both keys are written whenever the tool versions are recorded: when a project is
 | `name` | str, non-empty | required | Step name, e.g. `import`. |
 | `timestamp` | datetime with timezone | required | When the step ran. |
 | `parameters` | object (str to str, int, float, bool or null) | `{}` | Scalar parameters the step was called with. |
-| `outputs` | list of str | `[]` | Archive paths the step produced. |
+| `outputs` | list of str | `[]` | Archive paths the step produced. Each must be a valid archive entry name (section 2). |
 
-The code does not validate that `outputs` are existing archive paths.
+Every entry of `outputs` is checked with `validate_member_name`, so the archive entry name rules of section 2 apply to it (`models.py`: `_ArchivePath`). A name that breaks one of them makes the model invalid: `ProvenanceStep(..., outputs=["../evil"])` raises `ValidationError`, and loading a file whose step has such an output, for example `input/nul.stl`, is refused as damaged with `CorruptedProjectError`, not `UnsafeArchiveError`, because the name is part of the `provenance.json` document and not an entry name (section 6). Beyond that name check, `outputs` is not compared with the archive: an entry need not exist in the archive or lie under a data directory, may end in `/`, and the rules that compare names with each other (`validate_member_names_distinct_case`, `validate_member_names_file_or_folder`) are not applied to it.
 
 ## 5. Schema versions and migrations
 

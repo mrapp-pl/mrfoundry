@@ -76,10 +76,51 @@ _PositiveLength = _PositiveNumber
 _Duration = _NonNegativeNumber
 
 
+def _check_utf8(value: str) -> None:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        # ``!a`` shows the lone surrogate as an escape instead of a character that
+        # cannot be printed.
+        msg = f"text cannot be encoded as UTF-8 (lone surrogate): {value!a}"
+        raise ValueError(msg) from exc
+
+
+def _utf8_strings[J](value: J) -> J:
+    """Return ``value`` if every string in it, dict keys included, can be encoded as UTF-8.
+
+    Pydantic checks a plain ``str`` field only in some cases, and dict keys and the strings
+    inside a dict or a list not at all. A lone surrogate (what Python gives for a file name
+    that is not valid UTF-8) would then either make saving fail with an undocumented
+    pydantic error or be written as U+FFFD, so the loaded model would differ from the saved
+    one. Nested models are skipped: they check their own fields.
+    """
+    pending: list[object] = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            _check_utf8(item)
+        elif isinstance(item, dict):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            pending.extend(item)
+    return value
+
+
 class _FiniteFrozenModel(BaseModel):
-    """Frozen model whose floats must be finite, so that it round-trips through JSON."""
+    """Frozen model that round-trips through JSON.
+
+    Its floats must be finite, and every string in it, including dict keys and the
+    strings inside dicts and lists, must be encodable as UTF-8.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    @field_validator("*")
+    @classmethod
+    def _strings_encode_as_utf8[J](cls, value: J) -> J:
+        return _utf8_strings(value)
 
 
 def _safe_member_name(value: str) -> str:
@@ -461,8 +502,9 @@ class ProvenanceStep(_FiniteFrozenModel):
         default_factory=list,
         description=(
             "Archive paths the step produced. Each must pass the archive entry name "
-            "check: not empty, relative, with no empty, '.' or '..' component, and no "
-            "backslash, colon, control character or Windows reserved device name."
+            "check (validate_member_name), whose complete rules are listed in "
+            "docs/mrcast-format.md, section 2, under 'Archive entry names'. The path "
+            "need not exist in the archive."
         ),
     )
 
