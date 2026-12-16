@@ -238,7 +238,8 @@ def _main(argv: Sequence[str] | None) -> int:
         # The command's own exit code stands when only the final flush failed.
         _discard_stdout()
         return code
-    except (OSError, ValueError, MemoryError, ProjectFileError) as exc:  # ModelImportError is a ValueError
+    # ModelImportError is a ValueError: caught here without importing the model readers.
+    except (OSError, ValueError, MemoryError, ProjectFileError) as exc:
         if _caused_by_interrupt(exc):
             return _interrupted(started_as_program=argv is None)
         _print_error(f"error: {exc}")
