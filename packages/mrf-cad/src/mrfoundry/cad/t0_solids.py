@@ -48,7 +48,7 @@ _OCCT_CONFUSION_M: Final = Precision.Confusion_s()
 as OCCT works in the units of the model. OCCT treats points closer than this as one, so
 a shorter length or gap gives an invalid solid or a solid with the wrong volume."""
 
-_AXES = ("x", "y", "z")
+_AXES: Final = ("x", "y", "z")
 
 
 def _checked_parameters(solid: T0Solid) -> Mapping[str, float]:

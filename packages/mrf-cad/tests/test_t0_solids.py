@@ -5,7 +5,6 @@ All STEP files are generated in ``tmp_path``; no CAD files are committed.
 
 import dataclasses
 import math
-import re
 from pathlib import Path
 
 import numpy as np
@@ -173,17 +172,23 @@ TINY_M = 5e-8
 @pytest.mark.parametrize(
     ("solid", "message"),
     [
-        (t0.sphere(TINY_M), "T0 sphere parameter radius_m is 5e-08 m"),
-        (t0.cylinder(TINY_M, 1.0), "T0 cylinder parameter radius_m is 5e-08 m"),
-        (t0.cylinder(1.0, TINY_M), "T0 cylinder parameter height_m is 5e-08 m"),
-        (t0.l_junction(0.01, 0.01 + TINY_M, 0.1), "T0 l_junction: the distance 4.99"),
-        (t0.x_junction(0.01, 0.01 + 2 * TINY_M, 0.1), "T0 x_junction: the distance 4.99"),
-        (t0.cube(TINY_M), "T0 cube parameter edge_m is 5e-08 m"),
+        (t0.sphere(TINY_M), r"T0 sphere parameter radius_m is 5e\-08 m"),
+        (t0.cylinder(TINY_M, 1.0), r"T0 cylinder parameter radius_m is 5e\-08 m"),
+        (t0.cylinder(1.0, TINY_M), r"T0 cylinder parameter height_m is 5e\-08 m"),
+        (
+            t0.l_junction(0.01, 0.01 + TINY_M, 0.1),
+            r"T0 l_junction: the distance 4\.99\d*e-08 m between the box faces at x = ",
+        ),
+        (
+            t0.x_junction(0.01, 0.01 + 2 * TINY_M, 0.1),
+            r"T0 x_junction: the distance 4\.99\d*e-08 m between the box faces at x = ",
+        ),
+        (t0.cube(TINY_M), r"T0 cube parameter edge_m is 5e\-08 m"),
     ],
     ids=["sphere", "cylinder-radius", "cylinder-height", "l_junction", "x_junction", "cube"],
 )
 def test_length_below_the_occt_tolerance_is_rejected(solid: t0.T0Solid, message: str) -> None:
-    with pytest.raises(ValueError, match=re.escape(message)) as info:
+    with pytest.raises(ValueError, match=message) as info:
         make_t0_solid(solid)
     assert "not larger than the OCCT confusion tolerance" in str(info.value)
 
