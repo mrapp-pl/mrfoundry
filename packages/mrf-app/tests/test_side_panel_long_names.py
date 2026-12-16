@@ -247,9 +247,7 @@ def test_copy_in_the_context_menu_copies_the_full_text(project_panel: ProjectPan
         "\U0001d54f" * 60 + ".stl",  # a long word outside the BMP that gets broken
     ],
 )
-def test_select_all_and_copy_copy_a_name_with_emoji_in_full(
-    qapp: QApplication, name: str
-) -> None:
+def test_select_all_and_copy_copy_a_name_with_emoji_in_full(qapp: QApplication, name: str) -> None:
     # Qt selects in UTF-16 code units, so a character outside the BMP counts twice.
     label = WrapAnywhereLabel()
     label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
