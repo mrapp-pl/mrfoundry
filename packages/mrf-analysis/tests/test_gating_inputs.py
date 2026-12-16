@@ -229,10 +229,10 @@ NOT_NUMBER_COMPONENTS = "must hold int or float components"
         np.array(["0", "0", "1"]),
         [b"0", b"0", b"1"],
         # The bytes of a buffer are ints, but they are not components.
-        b"\x00\x00\x01",
-        bytearray(b"\x00\x00\x01"),
-        memoryview(b"\x00\x00\x01"),
-        memoryview(np.array([0.0, 0.0, 1.0])),
+        pytest.param(b"\x00\x00\x01", id="bytes"),
+        pytest.param(bytearray(b"\x00\x00\x01"), id="bytearray"),
+        pytest.param(memoryview(b"\x00\x00\x01"), id="memoryview"),
+        pytest.param(memoryview(np.array([0.0, 0.0, 1.0])), id="memoryview-float64"),
         [Fraction(0), Fraction(0), Fraction(1)],
         [Decimal(0), Decimal(0), Decimal(1)],
         [None, 0.0, 1.0],
@@ -540,11 +540,12 @@ def test_invalid_ingate_points_are_rejected(points: object, match: str) -> None:
         [[Fraction(1), Fraction(0), Fraction(0)]],
         [[None, 0.0, 0.0]],
         [[1j, 0.0, 0.0]],
-        bytearray(b"\x00\x00\x00"),
-        [bytearray(b"\x00\x00\x00")],
-        [memoryview(b"\x00\x00\x00")],
-        [[0.0, 0.0, 0.0], bytearray(b"\x00\x00\x00")],
-        [[10**30, 0, 0], bytearray(b"\x00\x00\x00")],
+        # The bytes of a buffer are ints, but they are not coordinates.
+        pytest.param(bytearray(b"\x00\x00\x00"), id="bytearray"),
+        pytest.param([bytearray(b"\x00\x00\x00")], id="bytearray-point"),
+        pytest.param([memoryview(b"\x00\x00\x00")], id="memoryview-point"),
+        pytest.param([[0.0, 0.0, 0.0], bytearray(b"\x00\x00\x00")], id="float-and-bytearray"),
+        pytest.param([[10**30, 0, 0], bytearray(b"\x00\x00\x00")], id="big-int-and-bytearray"),
     ],
 )
 def test_ingate_points_that_are_not_numbers_are_rejected(points: object) -> None:

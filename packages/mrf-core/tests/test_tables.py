@@ -367,7 +367,7 @@ def test_strict_points_reject_a_mapping_and_a_string() -> None:
 )
 def test_strict_points_reject_a_byte_buffer(points: object) -> None:
     # Iterating over a byte buffer gives its bytes as ints; they are not points.
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError, match="points must be a sequence of numbers"):
         PiecewiseLinearTable(x=points, y=(1.0, 2.0), x_unit="K", y_unit="1")  # type: ignore[arg-type]
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError, match="points must be a sequence of numbers"):
         PiecewiseLinearTable(x=(1.0, 2.0), y=points, x_unit="K", y_unit="1")  # type: ignore[arg-type]
