@@ -492,7 +492,7 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     plane.add_argument("--no-parting-plane", action="store_true", help="remove the parting plane")
-    set_mold.set_defaults(handler=_set_mold)
+    set_mold.set_defaults(usage_error=set_mold.error, handler=_set_mold)
 
     set_alloy = commands.add_parser(
         "set-alloy",
@@ -741,11 +741,13 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 
 def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    path = _require_project_file(args.project)
     axis: MoldUpAxis | None = args.top
     height_mm: float | None = args.parting_height
     if axis is None and height_mm is None and not args.no_parting_plane:
-        raise ValueError("nothing to set: give --top, --parting-height or --no-parting-plane")
+        # An invalid command line: usage, one error line and exit code 2, before the project
+        # is read, so a missing project file does not hide the missing option.
+        args.usage_error("nothing to set: give --top, --parting-height or --no-parting-plane")
+    path = _require_project_file(args.project)
     loaded = load_project(path)
     reference = loaded.project.casting_model
     if reference is None:

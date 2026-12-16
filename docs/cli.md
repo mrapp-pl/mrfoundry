@@ -311,8 +311,9 @@ model, the command stops with `error:` (exit 1) and leaves the file as it is.
   stored or given with `--top`.
 - `--no-parting-plane`: removes the plane, keeping the mold top.
 
-At least one option is required. Setting what is stored already changes nothing, and the
-command prints `unchanged`.
+At least one option is required; without one the command is an invalid command line (exit
+code 2), reported before the project file is read. Setting what is stored already changes
+nothing, and the command prints `unchanged`.
 
 ```text
 $ mrf set-mold block.mrcast --top +z --parting-height 20

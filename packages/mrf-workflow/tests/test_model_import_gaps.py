@@ -2,6 +2,7 @@
 
 import errno
 import hashlib
+import inspect
 import json
 import shutil
 import subprocess
@@ -30,6 +31,7 @@ from mrfoundry.workflow import (
     create_project_from_import,
     import_casting_model,
     import_casting_model_from_project,
+    model_import,
 )
 from mrfoundry.workflow.model_import import tool_versions
 
@@ -410,3 +412,17 @@ def test_reader_error_with_a_path_names_the_archive_member(tmp_path: Path) -> No
     # The original error, with the temporary path, stays available for debugging.
     assert isinstance(raised.value.__cause__, _BadMeshError)
     assert str(temp_path) in str(raised.value.__cause__)
+
+
+def test_every_public_function_and_class_of_the_module_is_in_all() -> None:
+    # Other modules (distance_analysis) and tools/check_bundle_tool_versions.py use these
+    # names as API, so a public name defined here must not be left out of __all__.
+    defined = {
+        name
+        for name, obj in vars(model_import).items()
+        if not name.startswith("_")
+        and (inspect.isfunction(obj) or inspect.isclass(obj))
+        and obj.__module__ == model_import.__name__
+    }
+    assert "tool_versions" in defined
+    assert defined <= set(model_import.__all__)
