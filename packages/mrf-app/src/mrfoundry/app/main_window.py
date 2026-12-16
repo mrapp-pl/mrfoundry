@@ -700,7 +700,7 @@ class MainWindow(QMainWindow):
         for language, action in self.language_actions.items():
             # The language name stays in that language, as in the menu entry itself.
             action.setStatusTip(
-                self.tr("Show the application in {language}").format(
+                self.tr("Switch the application to {language}").format(
                     language=LANGUAGE_NAMES[language]
                 )
             )

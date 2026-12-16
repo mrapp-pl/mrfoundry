@@ -786,8 +786,8 @@
         <translation>&amp;Język</translation>
     </message>
     <message>
-        <source>Show the application in {language}</source>
-        <translation>Wyświetlaj program w języku: {language}</translation>
+        <source>Switch the application to {language}</source>
+        <translation>Przełącz program na język: {language}</translation>
     </message>
     <message>
         <source>&amp;Help</source>
