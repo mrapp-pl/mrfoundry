@@ -61,6 +61,17 @@ def add_analysis_parsers(commands: argparse._SubParsersAction[argparse.ArgumentP
     run.set_defaults(handler=_run)
 
 
+def analysis_threads() -> int:
+    """Threads for the distance-field analysis: the CPUs this process may run on.
+
+    ``os.process_cpu_count()`` honors the CPU affinity (``taskset``, ``start /affinity``, a
+    container or a batch scheduler) and ``PYTHON_CPU_COUNT``; ``os.cpu_count()`` counts every
+    logical processor of the machine, which starts more threads than the process can run.
+    The window's analysis jobs (:mod:`mrfoundry.app.analysis_worker`) use this too.
+    """
+    return os.process_cpu_count() or 1
+
+
 def _add_analysis_options(parser: argparse.ArgumentParser) -> None:
     """Add the project argument and the options shared by ``analyze`` and ``run``."""
     parser.add_argument("project", help="the .mrcast project file (updated in place)")
@@ -106,7 +117,7 @@ def _run_analysis_step(args: argparse.Namespace) -> tuple[Path, AnalysisRecord]:
             store_field=not args.no_field,
             registry=build_reader_registry(),
             thinnest_wall_m=None if wall_mm is None else mm_to_m(wall_mm),
-            parallel=os.cpu_count() or 1,
+            parallel=analysis_threads(),
         )
     except CellLimitError as exc:
         raise ValueError(_cell_limit_text(exc, spacing_given=spacing_mm is not None)) from exc
