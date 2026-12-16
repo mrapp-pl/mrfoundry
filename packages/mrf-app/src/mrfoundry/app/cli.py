@@ -634,13 +634,17 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 
 def _report(args: argparse.Namespace, out: TextIO) -> int:
-    from mrfoundry.app.report_export import PdfFontsMissingError, write_project_report
+    from mrfoundry.app.report_export import (
+        PdfFontsMissingError,
+        PdfQtMissingError,
+        write_project_report,
+    )
 
     project, output = Path(args.project), Path(args.output)
     _require_output_folder(output)
     try:
         write_project_report(project, output, overwrite=args.force, fmt=args.format)
-    except PdfFontsMissingError as exc:
+    except (PdfFontsMissingError, PdfQtMissingError) as exc:
         raise ValueError(str(exc)) from exc  # reported like any other error, see main()
     print(f"wrote {output}", file=out)
     return EXIT_OK
