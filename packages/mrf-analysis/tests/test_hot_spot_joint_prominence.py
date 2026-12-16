@@ -53,8 +53,8 @@ from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import VoxelGrid, generate_voxel_grid
 
-H = 0.002
-"""Voxel edge of the measurement, in meters. The results scale with it: every size below
+VOXEL_EDGE_M = 0.002
+"""Voxel edge of the measurement. The results scale with it: every size below
 is given in voxels."""
 
 THICKNESSES_VOXELS = (4.0, 5.5, 7.0, 9.5, 12.0, 16.0)
@@ -78,8 +78,8 @@ RANDOM_ROTATIONS = 12
 """Number of uniformly random rotations added to :data:`FIXED_ANGLES_DEG`."""
 
 OFFSETS_PER_ROTATION = 3
-"""Number of random offsets of the grid against the solid (uniform in half a voxel on
-each axis) per joint, thickness and rotation."""
+"""Number of random offsets of the grid against the solid (uniform in ``[-0.5, 0.5)``
+voxels on each axis, one voxel period) per joint, thickness and rotation."""
 
 SEED = 984
 
@@ -103,53 +103,55 @@ class JointCase:
 
 
 def _joint_boxes(
-    kind: str, t: float
+    kind: str, thickness_m: float
 ) -> list[tuple[tuple[float, float, float], tuple[float, float, float]]]:
-    """Boxes of the L, T or X joint of :mod:`mrfoundry.geometry.t0`, in its frame."""
-    depth = 3.0 * t
+    """Boxes of the L, T or X joint of :mod:`mrfoundry.geometry.t0`, in its frame, in
+    meters."""
+    t_m = thickness_m
+    depth_m = 3.0 * t_m
     if kind == "L":
-        leg = 4.0 * t
-        return [((0.0, 0.0, 0.0), (leg, t, depth)), ((0.0, 0.0, 0.0), (t, leg, depth))]
+        leg_m = 4.0 * t_m
+        return [((0.0, 0.0, 0.0), (leg_m, t_m, depth_m)), ((0.0, 0.0, 0.0), (t_m, leg_m, depth_m))]
     if kind == "T":
-        width, web = 6.0 * t, 3.0 * t
+        width_m, web_m = 6.0 * t_m, 3.0 * t_m
         return [
-            ((-width / 2, 0.0, 0.0), (width / 2, t, depth)),
-            ((-t / 2, t, 0.0), (t / 2, t + web, depth)),
+            ((-width_m / 2, 0.0, 0.0), (width_m / 2, t_m, depth_m)),
+            ((-t_m / 2, t_m, 0.0), (t_m / 2, t_m + web_m, depth_m)),
         ]
-    span = 6.0 * t
+    span_m = 6.0 * t_m
     return [
-        ((-span / 2, -t / 2, 0.0), (span / 2, t / 2, depth)),
-        ((-t / 2, -span / 2, 0.0), (t / 2, span / 2, depth)),
+        ((-span_m / 2, -t_m / 2, 0.0), (span_m / 2, t_m / 2, depth_m)),
+        ((-t_m / 2, -span_m / 2, 0.0), (t_m / 2, span_m / 2, depth_m)),
     ]
 
 
-def _junction_line_xy(kind: str, t: float) -> tuple[float, float]:
+def _junction_line_xy(kind: str, thickness_m: float) -> tuple[float, float]:
     """Section-plane position of the centers of the largest inscribed spheres of the joint
-    (the radii of :mod:`mrfoundry.geometry.t0`): the junction line, along z."""
+    (the radii of :mod:`mrfoundry.geometry.t0`), in meters: the junction line, along z."""
     if kind == "L":
-        r = (2.0 - math.sqrt(2.0)) * t
-        return r, r
+        r_m = (2.0 - math.sqrt(2.0)) * thickness_m
+        return r_m, r_m
     if kind == "T":
-        return 0.0, 5.0 * t / 8.0
+        return 0.0, 5.0 * thickness_m / 8.0
     return 0.0, 0.0
 
 
 def _rotated_joint(
-    kind: str, t: float, rotation: Rotation, offset_m: np.ndarray
+    kind: str, thickness_m: float, rotation: Rotation, offset_m: np.ndarray
 ) -> tuple[DistanceField, np.ndarray]:
     """Distance field of the joint rotated about the center of its bounding box, which
     lies at the world origin, on a grid centered at ``offset_m``; also that center in the
     frame of the joint."""
-    boxes = _joint_boxes(kind, t)
+    boxes = _joint_boxes(kind, thickness_m)
     lo = np.min([b[0] for b in boxes], axis=0)
     hi = np.max([b[1] for b in boxes], axis=0)
     center = (lo + hi) / 2
     corners = np.array([[x, y, z] for x in (0, 1) for y in (0, 1) for z in (0, 1)])
     corners_m = lo + corners * (hi - lo) - center
     reach = np.abs(rotation.apply(corners_m)).max(axis=0)
-    shape = np.ceil(2 * reach / H).astype(int) + 4
-    origin = -shape * H / 2 + offset_m
-    axes = [origin[i] + (np.arange(shape[i]) + 0.5) * H for i in range(3)]
+    shape = np.ceil(2 * reach / VOXEL_EDGE_M).astype(int) + 4
+    origin = -shape * VOXEL_EDGE_M / 2 + offset_m
+    axes = [origin[i] + (np.arange(shape[i]) + 0.5) * VOXEL_EDGE_M for i in range(3)]
     points = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
     local = rotation.inv().apply(points) + center
     inside = np.zeros(len(local), dtype=bool)
@@ -159,7 +161,7 @@ def _rotated_joint(
     grid = VoxelGrid(
         mask=inside.reshape(tuple(shape)),
         origin_m=(float(origin[0]), float(origin[1]), float(origin[2])),
-        spacing_m=(H, H, H),
+        spacing_m=(VOXEL_EDGE_M, VOXEL_EDGE_M, VOXEL_EDGE_M),
     )
     return distance_field_m(grid), center
 
@@ -167,9 +169,9 @@ def _rotated_joint(
 def _measure(
     kind: str, thickness_voxels: float, angles_deg: tuple[float, float, float], offset: np.ndarray
 ) -> JointCase:
-    t = thickness_voxels * H
+    thickness_m = thickness_voxels * VOXEL_EDGE_M
     rotation = Rotation.from_euler("xyz", angles_deg, degrees=True)
-    field, center = _rotated_joint(kind, t, rotation, offset * H)
+    field, center = _rotated_joint(kind, thickness_m, rotation, offset * VOXEL_EDGE_M)
     every = find_hot_spots(field, min_prominence_m=0.0)
     default = find_hot_spots(field)
     spurious = [spot for spot in every.hot_spots if spot.prominence_m is not None]
@@ -179,9 +181,9 @@ def _measure(
     if worst is not None and worst.prominence_m is not None:
         worst_m = worst.prominence_m
         local = rotation.inv().apply(np.asarray(worst.position_m)) + center
-        x, y = _junction_line_xy(kind, t)
-        axis_distance_t = float(math.hypot(local[0] - x, local[1] - y) / t)
-        depth_fraction = float(local[2] / (3.0 * t))
+        x, y = _junction_line_xy(kind, thickness_m)
+        axis_distance_t = float(math.hypot(local[0] - x, local[1] - y) / thickness_m)
+        depth_fraction = float(local[2] / (3.0 * thickness_m))
     unresolved = any(
         warning.quantity == HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY
         for spot in default.hot_spots
@@ -194,7 +196,7 @@ def _measure(
         offset_voxels=(float(offset[0]), float(offset[1]), float(offset[2])),
         cells=int(field.grid.mask.size),
         regional_maxima=every.regional_maxima,
-        worst_edges=worst_m / H,
+        worst_edges=worst_m / VOXEL_EDGE_M,
         worst_threshold_fraction=worst_m / default.min_prominence_m,
         worst_axis_distance_t=axis_distance_t,
         worst_depth_fraction=depth_fraction,
@@ -238,7 +240,8 @@ def _row(case: JointCase) -> str:
 
 
 def test_a_rotated_l_joint_has_spurious_maxima_below_half_the_threshold() -> None:
-    # One fast case of the sweep: the L joint of 8 voxels rotated by (5, 3, 0) degrees.
+    # A fast case like those of the sweep (not one of them: 8 voxels is not in
+    # THICKNESSES_VOXELS, and the offset is zero): the L joint rotated by (5, 3, 0) degrees.
     case = _measure("L", 8.0, (5.0, 3.0, 0.0), np.zeros(3))
     assert case.regional_maxima > 1
     assert case.worst_axis_distance_t is not None
@@ -253,7 +256,9 @@ def test_the_joint_mask_follows_the_half_open_rule_of_the_grid_generator() -> No
     # The grid generator counts a center on a face by the half-open [min, max) rule, so
     # every voxel of the solid is inside, and the web stays joined to the flange.
     t_voxels = 4
-    field, _ = _rotated_joint("T", t_voxels * H, Rotation.identity(), np.array([0.0, H / 2, 0.0]))
+    field, _ = _rotated_joint(
+        "T", t_voxels * VOXEL_EDGE_M, Rotation.identity(), np.array([0.0, VOXEL_EDGE_M / 2, 0.0])
+    )
     mask = field.grid.mask
     # Flange 6t x t x 3t plus web t x 3t x 3t, in voxels.
     assert int(mask.sum()) == 27 * t_voxels**3
