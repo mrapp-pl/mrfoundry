@@ -80,6 +80,22 @@ def test_tessellate_rejects_a_shape_without_faces() -> None:
         tessellate(edge, 1e-3, 0.5)
 
 
+@pytest.mark.parametrize(
+    ("linear", "angular"),
+    [
+        pytest.param(10**400, 0.5, id="huge-int-linear"),
+        pytest.param(-(10**400), 0.5, id="huge-negative-int-linear"),
+        pytest.param(1e-3, 10**400, id="huge-int-angular"),
+    ],
+)
+def test_tessellate_rejects_an_int_deflection_beyond_the_float_range(
+    linear: float, angular: float
+) -> None:
+    # ``math.isfinite`` raises ``OverflowError`` for such an ``int``.
+    with pytest.raises(ValueError, match="must be positive and finite"):
+        tessellate(make_box_with_cylinder(), linear, angular)
+
+
 def test_tessellate_reports_a_failed_mesher(monkeypatch: pytest.MonkeyPatch) -> None:
     class FailingMesher:
         def __init__(self, *args: object) -> None:
@@ -190,6 +206,10 @@ def test_reader_that_returns_a_null_shape_is_reported(
         (1e-3, -0.5),
         (1e-3, math.nan),
         (1e-3, math.inf),
+        # An ``int`` beyond the ``float`` range must not raise ``OverflowError``.
+        pytest.param(10**400, 0.5, id="huge-int-relative"),
+        pytest.param(-(10**400), 0.5, id="huge-negative-int-relative"),
+        pytest.param(1e-3, 10**400, id="huge-int-angular"),
     ],
 )
 def test_step_reader_rejects_bad_deflection_settings(relative: float, angular: float) -> None:

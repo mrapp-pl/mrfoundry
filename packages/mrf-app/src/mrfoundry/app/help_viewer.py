@@ -54,6 +54,9 @@ _DEFAULT_SIZE_PX: Final = (820, 640)
 # Heading anchors as GitHub makes them: lower case, punctuation dropped, spaces to hyphens.
 _SLUG_DROP_RE: Final = re.compile(r"[^\w\- ]")
 _FENCE_RE: Final = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_FENCE_CLOSE_RE: Final = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
+# A ``<`` after an even number of backslashes (none included) is not escaped yet.
+_UNESCAPED_LT_RE: Final = re.compile(r"(?<!\\)((?:\\\\)*)<")
 _BACKTICKS_RE: Final = re.compile(r"`+")
 
 
@@ -89,10 +92,16 @@ def classify_link(current: QUrl, link: QUrl, guide_dir: Path) -> tuple[LinkKind,
     resolved = current.resolved(link)
     if resolved.scheme() not in _LOCAL_SCHEMES or not resolved.isLocalFile():
         return LinkKind.EXTERNAL, link
-    target = Path(resolved.toLocalFile()).resolve()
-    if not target.is_relative_to(guide_dir.resolve()):
-        return LinkKind.OUTSIDE, resolved
-    if target.suffix.lower() != _PAGE_SUFFIX or not target.is_file():
+    # A path the system cannot resolve or check (for example one with an embedded NUL) is a
+    # page the guide does not have: the viewer shows the usual notice instead of raising.
+    try:
+        target = Path(resolved.toLocalFile()).resolve()
+        if not target.is_relative_to(guide_dir.resolve()):
+            return LinkKind.OUTSIDE, resolved
+        is_page = target.suffix.lower() == _PAGE_SUFFIX and target.is_file()
+    except (OSError, ValueError):
+        return LinkKind.MISSING, resolved
+    if not is_page:
         return LinkKind.MISSING, resolved
     return LinkKind.PAGE, resolved
 
@@ -103,7 +112,9 @@ def escape_angle_brackets(markdown: str) -> str:
     The guide writes placeholders such as ``"Log file: <path>"`` in running text. Qt's
     Markdown import reads them as HTML tags and drops the rest of the page, so the viewer
     escapes them. Fenced code blocks and code spans (which may wrap to the next line of a
-    paragraph) are left as they are: a backslash would show there.
+    paragraph) are left as they are: a backslash would show there. A ``<`` that is already
+    escaped stays as it is, and a fence closes only on a line that holds nothing but the
+    fence characters and optional whitespace, as in CommonMark.
     """
     out: list[str] = []
     prose: list[str] = []  # lines of the current run outside fenced code
@@ -121,7 +132,8 @@ def escape_angle_brackets(markdown: str) -> str:
             out.append(line)
         elif fence is not None:
             out.append(line)
-            if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence):
+            closing = _FENCE_CLOSE_RE.match(line.rstrip("\r\n"))
+            if closing and closing.group(1)[0] == fence[0] and len(closing.group(1)) >= len(fence):
                 fence = None
         else:
             prose.append(line)
@@ -131,6 +143,8 @@ def escape_angle_brackets(markdown: str) -> str:
 
 def _escape_outside_code_spans(text: str) -> str:
     """Escape ``<`` in ``text`` except inside code spans (a backtick run closed by an equal one).
+
+    A ``<`` that a backslash already escapes is left alone.
 
     A run with no equal closing run before the end of its paragraph is literal text, as in
     CommonMark.
@@ -149,14 +163,19 @@ def _escape_outside_code_spans(text: str) -> str:
                 closing = candidate
                 break
         if closing is None:
-            pieces.append(text[position : opening.end()].replace("<", "\\<"))
+            pieces.append(_escape_lt(text[position : opening.end()]))
             position = opening.end()
             continue
-        pieces.append(text[position : opening.start()].replace("<", "\\<"))
+        pieces.append(_escape_lt(text[position : opening.start()]))
         pieces.append(text[opening.start() : closing.end()])
         position = closing.end()
-    pieces.append(text[position:].replace("<", "\\<"))
+    pieces.append(_escape_lt(text[position:]))
     return "".join(pieces)
+
+
+def _escape_lt(text: str) -> str:
+    """Escape every ``<`` in ``text`` that no backslash escapes yet."""
+    return _UNESCAPED_LT_RE.sub(r"\1\\<", text)
 
 
 class _GuideBrowser(QTextBrowser):
@@ -168,7 +187,7 @@ class _GuideBrowser(QTextBrowser):
         if resource_type == QTextDocument.ResourceType.MarkdownResource.value and url.isLocalFile():
             try:
                 text = Path(url.toLocalFile()).read_text(encoding="utf-8")
-            except OSError:
+            except (OSError, ValueError):  # ValueError: not UTF-8, or a NUL in the path
                 return None
             return escape_angle_brackets(text)
         return super().loadResource(resource_type, name)
