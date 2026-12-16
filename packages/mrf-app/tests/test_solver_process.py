@@ -360,11 +360,14 @@ def test_the_priority_option_is_honored(
 def test_an_answer_for_a_parent_that_closed_its_end_is_dropped() -> None:
     here, there = multiprocessing.Pipe(duplex=False)
     here.close()
+    # ``Any``: on Windows ``Pipe`` gives a ``PipeConnection``, which mypy does not accept as
+    # the ``Connection`` that ``_run_job`` declares.
+    child_end: Any = there
     errors: list[BaseException] = []
 
     def run() -> None:
         try:
-            solver_process._run_job(there, jobs.return_unpicklable, (), False)
+            solver_process._run_job(child_end, jobs.return_unpicklable, (), False)
         except BaseException as error:
             errors.append(error)
 
