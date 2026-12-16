@@ -228,6 +228,11 @@ NOT_NUMBER_COMPONENTS = "must hold int or float components"
         ["0", "0", "1"],
         np.array(["0", "0", "1"]),
         [b"0", b"0", b"1"],
+        # The bytes of a buffer are ints, but they are not components.
+        b"\x00\x00\x01",
+        bytearray(b"\x00\x00\x01"),
+        memoryview(b"\x00\x00\x01"),
+        memoryview(np.array([0.0, 0.0, 1.0])),
         [Fraction(0), Fraction(0), Fraction(1)],
         [Decimal(0), Decimal(0), Decimal(1)],
         [None, 0.0, 1.0],
@@ -535,6 +540,11 @@ def test_invalid_ingate_points_are_rejected(points: object, match: str) -> None:
         [[Fraction(1), Fraction(0), Fraction(0)]],
         [[None, 0.0, 0.0]],
         [[1j, 0.0, 0.0]],
+        bytearray(b"\x00\x00\x00"),
+        [bytearray(b"\x00\x00\x00")],
+        [memoryview(b"\x00\x00\x00")],
+        [[0.0, 0.0, 0.0], bytearray(b"\x00\x00\x00")],
+        [[10**30, 0, 0], bytearray(b"\x00\x00\x00")],
     ],
 )
 def test_ingate_points_that_are_not_numbers_are_rejected(points: object) -> None:
@@ -810,6 +820,22 @@ def test_a_subnormal_gating_mass_is_rejected(value: float) -> None:
     with pytest.raises(ValueError, match=rf"gating_mass_kg = .* {SUBNORMAL_MESSAGE}"):
         mass_balance(
             _box(), density_solid_kg_per_m3=DENSITY, riser_volumes_m3=(), gating_mass_kg=value
+        )
+
+
+@pytest.mark.parametrize(
+    "volumes",
+    [b"\x01", bytearray(b"\x01"), memoryview(b"\x01"), memoryview(np.array([0.001]))],
+    ids=["bytes", "bytearray", "memoryview", "memoryview-float64"],
+)
+def test_riser_volumes_in_a_byte_buffer_are_rejected(volumes: object) -> None:
+    # The items of a byte buffer are its bytes, not volumes in cubic meters.
+    with pytest.raises(TypeError, match="riser_volumes_m3"):
+        mass_balance(
+            _box(),
+            density_solid_kg_per_m3=DENSITY,
+            riser_volumes_m3=volumes,  # type: ignore[arg-type]
+            gating_mass_kg=0.0,
         )
 
 

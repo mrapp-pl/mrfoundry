@@ -358,3 +358,16 @@ def test_strict_points_reject_a_mapping_and_a_string() -> None:
         PiecewiseLinearTable(x="12", y=(1.0, 2.0), x_unit="K", y_unit="1")  # type: ignore[arg-type]
     with pytest.raises(ValidationError):
         PiecewiseLinearTable(x={1.0: 1, 2.0: 2}, y=(1.0, 2.0), x_unit="K", y_unit="1")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "points",
+    [b"\x01\x02", bytearray(b"\x01\x02"), memoryview(b"\x01\x02")],
+    ids=["bytes", "bytearray", "memoryview"],
+)
+def test_strict_points_reject_a_byte_buffer(points: object) -> None:
+    # Iterating over a byte buffer gives its bytes as ints; they are not points.
+    with pytest.raises(ValidationError):
+        PiecewiseLinearTable(x=points, y=(1.0, 2.0), x_unit="K", y_unit="1")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        PiecewiseLinearTable(x=(1.0, 2.0), y=points, x_unit="K", y_unit="1")  # type: ignore[arg-type]
