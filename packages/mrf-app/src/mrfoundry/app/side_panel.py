@@ -6,18 +6,38 @@ its body in a vertical scroll area: the panel is never narrower than its body ne
 asks the dock layout for the full height of its wrapped lines, and when it still gets less
 height than that, a scroll bar reaches the rest.
 
+A word wider than a panel, such as a model or project name without spaces, would still make
+the panel as wide as that word, because a label breaks lines only between words.
+:class:`WrapAnywhereLabel` therefore lets such a word break at any character and keeps the
+full text in its tool tip.
+
 The module also gives the title-bar buttons of a panel their screen-reader texts again after
 a language switch (:func:`retranslate_title_bar_buttons`).
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import QCoreApplication, QSize, Qt
-from PySide6.QtWidgets import QAbstractButton, QDockWidget, QFrame, QScrollArea, QWidget
+import re
+
+from PySide6 import QtGui
+from PySide6.QtCore import QCoreApplication, QSize, Qt, QTextBoundaryFinder
+from PySide6.QtGui import QClipboard, QFontMetrics, QGuiApplication
+from PySide6.QtWidgets import (
+    QAbstractButton,
+    QDockWidget,
+    QFrame,
+    QLabel,
+    QScrollArea,
+    QWidget,
+)
 
 __all__ = [
+    "BREAK_OPPORTUNITY",
     "BodyScrollArea",
+    "WrapAnywhereLabel",
+    "break_long_words",
     "fit_width_to_body",
+    "plain_tool_tip",
     "retranslate_title_bar_buttons",
     "set_scrollable_body",
 ]
@@ -32,6 +52,100 @@ _TITLE_BAR_BUTTONS = (
     ("qt_dockwidget_floatbutton", "Float", "Undocks and re-attaches the dock widget"),
     ("qt_dockwidget_closebutton", "Close", "Closes the dock widget"),
 )
+
+BREAK_OPPORTUNITY = "\N{ZERO WIDTH SPACE}"
+"""Invisible character after which a line may break, also inside a word."""
+
+_WHITESPACE = re.compile(r"(\s+)")
+
+
+def break_long_words(text: str, metrics: QFontMetrics, width_px: int) -> str:
+    """Return ``text`` with a break opportunity between the characters of every long word.
+
+    A word is long when it is wider than ``width_px`` in ``metrics``; the other words, the
+    whitespace and the line breaks are kept as they are, so a text without long words is
+    returned unchanged. The breaks go between grapheme clusters, so a letter with its
+    accents, or an emoji, is never split.
+    """
+    parts = _WHITESPACE.split(text)
+    for index, part in enumerate(parts):
+        if index % 2 == 0 and part and metrics.horizontalAdvance(part) > width_px:
+            parts[index] = BREAK_OPPORTUNITY.join(_graphemes(part))
+    return "".join(parts)
+
+
+def _graphemes(word: str) -> list[str]:
+    """Split ``word`` into its grapheme clusters (the characters a reader sees)."""
+    finder = QTextBoundaryFinder(QTextBoundaryFinder.BoundaryType.Grapheme, word)
+    clusters: list[str] = []
+    start = 0
+    end = finder.toNextBoundary()
+    while end != -1:
+        if end > start:
+            clusters.append(word[start:end])
+        start = end
+        end = finder.toNextBoundary()
+    return clusters
+
+
+class WrapAnywhereLabel(QLabel):
+    """Plain-text, word-wrapped label that also breaks a word too wide for the panel.
+
+    Set the text with :meth:`set_full_text`. A word wider than :attr:`wrap_width_px` then
+    gets a break opportunity between its characters, so it wraps instead of widening the
+    panel, and the tool tip shows the full text. Text copied from the label, to the
+    clipboard or to the mouse selection, gets back the full text without the break
+    opportunities.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWordWrap(True)
+        self.wrap_width_px = 0
+        """Width the label always has at least; a wider word breaks at any character."""
+        self._full_text = ""
+        clipboard = QGuiApplication.clipboard()
+        clipboard.dataChanged.connect(self._clean_clipboard)
+        clipboard.selectionChanged.connect(self._clean_selection)
+
+    def full_text(self) -> str:
+        """Return the text as set, without the break opportunities."""
+        return self._full_text
+
+    def set_full_text(self, text: str) -> None:
+        """Show ``text``, breaking its words wider than :attr:`wrap_width_px` anywhere."""
+        self._full_text = text
+        shown = break_long_words(text, self.fontMetrics(), self.wrap_width_px)
+        self.setText(shown)
+        self.setToolTip(plain_tool_tip(text) if shown != text else "")
+
+    def _clean_clipboard(self) -> None:
+        self._remove_breaks(QClipboard.Mode.Clipboard)
+
+    def _clean_selection(self) -> None:
+        self._remove_breaks(QClipboard.Mode.Selection)
+
+    def _remove_breaks(self, mode: QClipboard.Mode) -> None:
+        """Remove the break opportunities from text that was just copied from this label."""
+        if not self.hasSelectedText():
+            return
+        clipboard = QGuiApplication.clipboard()
+        copied = clipboard.text(mode)
+        if BREAK_OPPORTUNITY in copied and copied == self.selectedText():
+            clipboard.setText(copied.replace(BREAK_OPPORTUNITY, ""), mode)
+
+
+def plain_tool_tip(text: str) -> str:
+    """Return ``text`` as a tool tip that Qt shows literally, line by line.
+
+    Qt has no plain-text setting for tool tips and reads a text that looks like markup
+    (a file name such as ``a<b>c.stl``) as rich text. The text is therefore escaped and
+    its line breaks kept; long lines still wrap, as a plain-text tool tip does.
+    """
+    if not text:
+        return ""
+    return QtGui.Qt.convertFromPlainText(text, Qt.WhiteSpaceMode.WhiteSpaceNormal)
 
 
 class BodyScrollArea(QScrollArea):
