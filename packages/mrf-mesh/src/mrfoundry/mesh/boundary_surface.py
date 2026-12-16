@@ -6,7 +6,7 @@ the surface of the solid, not with its volume. :func:`voxel_boundary_surface` tu
 mask and its grid geometry into that surface as a triangle mesh:
 
 * the vertices are the lattice points (voxel corners) that some exposed face uses, each
-  once, in metres;
+  once, in meters;
 * each exposed face is split into two triangles along the diagonal from its first corner,
   wound counterclockwise seen from outside the solid, so that the right-hand normal points
   along the face direction (out of the voxel);
@@ -108,7 +108,7 @@ class VoxelBoundarySurface:
     Build it with :func:`voxel_boundary_surface`. All arrays are read-only.
 
     Attributes:
-        vertices_m: ``(V, 3)`` float64 lattice points used by the surface, in metres.
+        vertices_m: ``(V, 3)`` float64 lattice points used by the surface, in meters.
         triangles: ``(T, 3)`` int64 vertex indices, counterclockwise seen from outside.
         triangle_voxels: ``(T, 3)`` int64 ``(i, j, k)`` index of each triangle's voxel.
         triangle_directions: ``(T,)`` int8 :class:`FaceDirection` value of each triangle.
