@@ -202,8 +202,11 @@ def create_project_from_import(
         FileExistsError: ``project_path`` exists and ``overwrite`` is false.
         ValueError: ``project_path`` is the model file itself, also through a symbolic
             link, whether or not ``overwrite`` is true (saving would replace the model with
-            the project archive); or the model file changed since it was imported. No file
-            is written.
+            the project archive). No file is written.
+        mrfoundry.geometry.model_readers.ModelImportError: The model file changed since it
+            was imported, or it is gone or cannot be read (the ``OSError`` is its
+            ``__cause__``). The message names the model file. It is a ``ValueError``. No
+            file is written.
     """
     target = Path(project_path)
     if target.is_dir():
@@ -214,9 +217,17 @@ def create_project_from_import(
         raise ValueError(f"the project file must differ from the casting model file: {target}")
     if target.exists() and not overwrite:
         raise FileExistsError(f"project file already exists: {target}")
-    content = result.source_path.read_bytes()
+    try:
+        content = result.source_path.read_bytes()
+    except OSError as error:
+        reason = error.strerror or str(error)
+        raise ModelImportError(
+            f"{result.source_path} cannot be read after it was imported ({reason}); import it again"
+        ) from error
     if hashlib.sha256(content).hexdigest() != result.sha256:
-        raise ValueError(f"{result.source_path} changed after it was imported; import it again")
+        raise ModelImportError(
+            f"{result.source_path} changed after it was imported; import it again"
+        )
 
     created_at = now if now is not None else datetime.now(UTC)
     member = INPUT_DIR + _safe_file_name(result.source_path.name)
