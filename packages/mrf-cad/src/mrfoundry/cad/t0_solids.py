@@ -16,9 +16,12 @@ physical constant.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from itertools import pairwise
+from typing import Final
 
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakeSphere
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+from OCP.Precision import Precision
 from OCP.TopoDS import TopoDS_Solid
 
 from mrfoundry.cad.solids import _occt_errors, _require_positive, fuse_solids
@@ -40,6 +43,13 @@ _PARAMETER_NAMES: dict[str, tuple[str, ...]] = {
 T0_SOLID_NAMES = tuple(_PARAMETER_NAMES)
 """Names of the T0 solids that :func:`make_t0_solid` builds."""
 
+_OCCT_CONFUSION_M: Final = Precision.Confusion_s()
+"""OCCT's confusion tolerance (``Precision::Confusion``), read from OCCT; in meters here,
+as OCCT works in the units of the model. OCCT treats points closer than this as one, so
+a shorter length or gap gives an invalid solid or a solid with the wrong volume."""
+
+_AXES = ("x", "y", "z")
+
 
 def _checked_parameters(solid: T0Solid) -> Mapping[str, float]:
     """Return the parameters of ``solid`` after checking its name and every needed value.
@@ -56,7 +66,36 @@ def _checked_parameters(solid: T0Solid) -> Mapping[str, float]:
         if name not in p:
             raise ValueError(f"T0 {solid.name} is missing the parameter {name!r}")
         _require_positive(f"T0 {solid.name} parameter {name}", p[name])
+    for name in names:
+        # Every T0 parameter is a length of the solid.
+        if p[name] <= _OCCT_CONFUSION_M:
+            raise ValueError(
+                f"T0 {solid.name} parameter {name} is {p[name]!r} m, not larger than the "
+                f"OCCT confusion tolerance of {_OCCT_CONFUSION_M!r} m"
+            )
     return p
+
+
+def _check_box_gaps(boxes: Sequence[Box], what: str) -> None:
+    """Require every gap between two distinct box face planes to exceed the OCCT tolerance.
+
+    Along each axis, the face planes of all boxes are sorted; two neighboring planes that
+    are distinct but not more than :data:`_OCCT_CONFUSION_M` apart (for example a junction
+    leg only slightly longer than its thickness) would be welded by OCCT.
+
+    Raises:
+        ValueError: A gap is positive but not larger than the tolerance.
+    """
+    for axis, name in enumerate(_AXES):
+        planes = sorted({corner[axis] for box in boxes for corner in box})
+        for low, high in pairwise(planes):
+            gap = high - low
+            if gap <= _OCCT_CONFUSION_M:
+                raise ValueError(
+                    f"{what}: the distance {gap!r} m between the box faces at {name} = "
+                    f"{low!r} m and {name} = {high!r} m is not larger than the OCCT "
+                    f"confusion tolerance of {_OCCT_CONFUSION_M!r} m"
+                )
 
 
 def _box(box: Box, what: str) -> TopoDS_Solid:
@@ -106,10 +145,15 @@ def make_t0_solid(solid: T0Solid) -> TopoDS_Solid:
     Raises:
         ValueError: The name is not one of :data:`T0_SOLID_NAMES`, a parameter that the
             solid needs is missing, or one is a ``bool``, not finite, or not positive and
-            normal (below ``sys.float_info.min``).
+            normal (below ``sys.float_info.min``). Also raised, before anything is built,
+            when a parameter (every one is a length) or a distance between two distinct
+            box face planes along an axis (such as ``leg_m - thickness_m`` of an L
+            junction) is not larger than OCCT's confusion tolerance
+            (``Precision::Confusion``, ``1e-7`` m), which OCCT would build into an
+            invalid solid or one with the wrong volume.
         RuntimeError: OCCT fails to build the solid (an OCCT exception is wrapped and
-            chained), for example for a box edge of ``1e300`` or ``1e-9``, or the OCCT
-            boolean union of a junction fails.
+            chained), for example for a box edge of ``1e300``, or the OCCT boolean union
+            of a junction fails.
     """
     p = _checked_parameters(solid)
     what = f"T0 {solid.name}"
@@ -122,6 +166,7 @@ def make_t0_solid(solid: T0Solid) -> TopoDS_Solid:
         with _occt_errors(f"build the {what}"):
             return BRepPrimAPI_MakeSphere(gp_Pnt(0.0, 0.0, 0.0), p["radius_m"]).Solid()
     boxes = _boxes(solid.name, p)
+    _check_box_gaps(boxes, what)
     if len(boxes) == 1:
         return _box(boxes[0], what)
     return _union(boxes, what)
