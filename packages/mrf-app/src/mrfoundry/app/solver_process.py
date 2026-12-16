@@ -84,8 +84,9 @@ _KIND_PROGRESS: Final = "progress"
 _KIND_RESULT: Final = "result"
 _KIND_ERROR: Final = "error"
 _KIND_OUT_OF_MEMORY: Final = "out-of-memory"
+_KIND_WARNING: Final = "warning"
 
-_Kind = Literal["progress", "result", "error", "out-of-memory"]
+_Kind = Literal["progress", "result", "error", "out-of-memory", "warning"]
 
 
 class SolverProcessError(Exception):
@@ -148,11 +149,18 @@ def _picklable(error: BaseException) -> BaseException:
     return error
 
 
-def _lower_priority(platform: str = sys.platform, kernel32: Any = None) -> bool:
+def _lower_priority(
+    platform: str = sys.platform,
+    kernel32: Any = None,
+    get_last_error: Callable[[], int] | None = None,
+) -> bool:
     """Run this process at below-normal priority on Windows; return whether it was changed.
 
-    Elsewhere nothing is changed. A failed Windows call is logged. ``platform`` and
-    ``kernel32`` are for tests.
+    Elsewhere nothing is changed. ``platform``, ``kernel32`` and ``get_last_error`` are for
+    tests.
+
+    Raises:
+        OSError: the Windows call failed; the message holds the Windows error code.
     """
     if platform != "win32":
         return False
@@ -168,11 +176,12 @@ def _lower_priority(platform: str = sys.platform, kernel32: Any = None) -> bool:
         kernel32.GetCurrentProcess.restype = wintypes.HANDLE
         kernel32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
         kernel32.SetPriorityClass.restype = wintypes.BOOL
+        get_last_error = ctypes.get_last_error
     process = kernel32.GetCurrentProcess()
     if kernel32.SetPriorityClass(process, _WINDOWS_BELOW_NORMAL_PRIORITY_CLASS):
         return True
-    _log.warning("could not lower the priority of the solver process; it runs at normal priority")
-    return False
+    code = get_last_error() if get_last_error is not None else None
+    raise OSError(f"SetPriorityClass failed (Windows error {code})")
 
 
 def _end_with_parent() -> None:
@@ -204,16 +213,21 @@ def _run_job(
 
     Every message is ``(kind, payload)``: any number of progress messages, then one answer,
     the result, the job's exception (picklable form, and its traceback text) or an
-    out-of-memory note. Ctrl+C is left to the parent, which ends this process if it is
-    interrupted. The priority is lowered only here, after ``spawn`` has imported the job's
-    modules.
+    out-of-memory note. A failed priority change comes first as a warning text, which the
+    parent logs: this process has none of the app's logging set up. Ctrl+C is left to the
+    parent, which ends this process if it is interrupted. The priority is lowered only here,
+    after ``spawn`` has imported the job's modules.
     """
     with contextlib.suppress(ValueError, OSError):  # no SIGINT outside the main thread
         signal.signal(signal.SIGINT, signal.SIG_IGN)
     _end_with_parent()
     if below_normal_priority:
-        with contextlib.suppress(OSError, AttributeError):
+        try:
             _lower_priority()
+        except (OSError, AttributeError) as error:
+            warning = f"could not lower the priority of the solver process: {error}"
+            with contextlib.suppress(OSError):
+                connection.send((_KIND_WARNING, warning))
 
     def report(message: Any) -> None:
         connection.send((_KIND_PROGRESS, message))
@@ -234,9 +248,7 @@ def _run_job(
         answer = (_KIND_RESULT, result)
     try:
         connection.send(answer)
-    except OSError:  # the parent closed its end: nobody waits for the answer
-        pass
-    except Exception as error:  # the result does not pickle
+    except Exception as error:  # the result does not pickle, or the parent end is closed
         failure = JobFailedError(
             f"the job's answer could not be sent to the parent: {type(error).__name__}: {error}"
         )
@@ -393,7 +405,7 @@ class SolverProcess[R]:
             if self._closed:
                 raise RuntimeError("the job runner was closed")
             if self._finished:
-                raise RuntimeError("the job's answer was received already; wait only once")
+                raise RuntimeError("the job has ended and its outcome was reported already")
             self._waiting = True
         try:
             return self._receive(on_progress)
@@ -423,16 +435,19 @@ class SolverProcess[R]:
         while True:
             message = self._next_message()
             if message is None:
-                self._finished = True
                 self._process.join()
+                self._finish()
                 raise _error_for_exit(self._process.exitcode, cancelled=self._cancelled)
             kind, payload = message
             if kind == _KIND_PROGRESS:
                 if on_progress is not None:
                     on_progress(payload)
                 continue
-            self._finished = True
+            if kind == _KIND_WARNING:
+                _log.warning("%s", payload)
+                continue
             self._join_after_answer()
+            self._finish()
             if kind == _KIND_RESULT:
                 result: R = payload
                 return result
@@ -462,10 +477,20 @@ class SolverProcess[R]:
         else:
             return message
         # Raised outside the handler, so the error does not keep the unpickler's frames.
-        self._finished = True
         self.cancel()
         self._process.join()
+        self._finish()
         raise JobFailedError(f"a message from the job could not be read: {unreadable}")
+
+    def _finish(self) -> None:
+        """Note that the child has ended and its outcome was reported.
+
+        The runner leaves the live set here already, so one that is waited on but never
+        closed is not kept for the rest of the program: it has no child left to end at exit.
+        """
+        self._finished = True
+        with _LIVE_PROCESSES_LOCK:
+            _live_processes.discard(self)
 
     def _join_after_answer(self) -> None:
         """Let the child end after its answer; end it if it does not within a short time."""

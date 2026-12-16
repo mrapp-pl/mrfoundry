@@ -56,8 +56,12 @@ def _solver_children() -> list[multiprocessing.process.BaseProcess]:
 def _no_child_left() -> Iterator[None]:
     """Every test must leave no child process behind."""
     yield
-    assert _solver_children() == []
-    assert list(solver_process._live_processes) == []
+    try:
+        assert _solver_children() == []
+        assert list(solver_process._live_processes) == []
+    finally:
+        # A failed test must not fail every later one with its leftover children.
+        solver_process._end_live_processes()
 
 
 def test_progress_is_delivered_in_order_and_the_result_returned() -> None:
@@ -140,7 +144,7 @@ def test_cancel_after_the_job_ended_keeps_the_result() -> None:
 def test_a_second_wait_after_the_answer_is_refused() -> None:
     with SolverProcess(jobs.count_to, (2,)) as process:
         assert process.wait() == "counted to 2"
-        with pytest.raises(RuntimeError, match="received already"):
+        with pytest.raises(RuntimeError, match="outcome was reported already"):
             process.wait()
 
 
@@ -148,7 +152,7 @@ def test_a_second_wait_after_a_crash_is_refused() -> None:
     with SolverProcess(jobs.exit_with, (3,)) as process:
         with pytest.raises(JobCrashedError):
             process.wait()
-        with pytest.raises(RuntimeError, match="received already"):
+        with pytest.raises(RuntimeError, match="outcome was reported already"):
             process.wait()
 
 
@@ -160,6 +164,25 @@ def test_a_wait_may_resume_after_the_progress_callback_raised() -> None:
         with pytest.raises(LookupError):
             process.wait(fail)
         assert process.wait() == "counted to 2"
+
+
+def test_a_runner_waited_on_but_not_closed_is_not_kept() -> None:
+    process = SolverProcess(jobs.count_to, (1,))
+
+    assert process.wait() == "counted to 1"
+
+    assert list(solver_process._live_processes) == []
+    process.close()
+
+
+def test_a_runner_whose_child_crashed_is_not_kept() -> None:
+    process = SolverProcess(jobs.exit_with, (3,))
+
+    with pytest.raises(JobCrashedError):
+        process.wait()
+
+    assert list(solver_process._live_processes) == []
+    process.close()
 
 
 def _start_and_drop() -> int | None:
@@ -379,6 +402,46 @@ def test_an_answer_for_a_parent_that_closed_its_end_is_dropped() -> None:
     assert errors == []
 
 
+def test_a_failed_priority_change_is_sent_to_the_parent_as_a_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail() -> bool:
+        raise OSError("SetPriorityClass failed (Windows error 5)")
+
+    monkeypatch.setattr(solver_process, "_lower_priority", fail)
+    here, there = multiprocessing.Pipe(duplex=False)
+    # In a thread: the job runner ignores SIGINT only in a main thread.
+    runner = threading.Thread(
+        target=solver_process._run_job, args=(there, jobs.count_to, (0,), True)
+    )
+    runner.start()
+    runner.join(CANCEL_LIMIT_S)
+    messages = [here.recv(), here.recv()]
+    here.close()
+
+    assert messages == [
+        (
+            "warning",
+            "could not lower the priority of the solver process: "
+            "SetPriorityClass failed (Windows error 5)",
+        ),
+        ("result", "counted to 0"),
+    ]
+
+
+def test_a_warning_of_the_child_is_logged_by_the_parent(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    received: list[Any] = []
+
+    with caplog.at_level(logging.WARNING, logger=solver_process.__name__):
+        result = run_in_child_process(jobs.warn_then_count_to, (2,), on_progress=received.append)
+
+    assert result == "counted to 2"
+    assert received == [0, 1]
+    assert "the test job's warning" in caplog.text
+
+
 def test_windows_out_of_memory_exit_code_is_reported_as_out_of_memory() -> None:
     error = solver_process._error_for_exit(0xC0000017, cancelled=False, platform="win32")
 
@@ -427,11 +490,9 @@ def test_other_platforms_keep_their_priority() -> None:
     assert kernel32.calls == []
 
 
-def test_a_failed_priority_change_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+def test_a_failed_priority_change_raises_with_the_windows_error() -> None:
     kernel32 = FakeKernel32()
     kernel32.succeeds = 0
 
-    with caplog.at_level(logging.WARNING, logger=solver_process.__name__):
-        assert not solver_process._lower_priority("win32", kernel32)
-
-    assert "could not lower the priority" in caplog.text
+    with pytest.raises(OSError, match="Windows error 5"):
+        solver_process._lower_priority("win32", kernel32, lambda: 5)

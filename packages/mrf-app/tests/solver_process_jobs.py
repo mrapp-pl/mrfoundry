@@ -9,6 +9,7 @@ import os
 import sys
 import threading
 import time
+from multiprocessing.connection import Connection
 from typing import Any
 
 from mrfoundry.app.solver_process import ProgressReport
@@ -105,3 +106,18 @@ def orphan_a_child(report: ProgressReport) -> None:
     process = SolverProcess(sleep_quietly)
     report(process.pid)
     os._exit(0)
+
+
+def warn_then_count_to(report: ProgressReport, n: int) -> str:
+    """Send a warning as the child does after a failed priority change, then count.
+
+    The job reaches the pipe through the closure of ``report``: test-only, so the parent's
+    handling of a warning is tested end to end on every platform.
+    """
+    (connection,) = (
+        cell.cell_contents
+        for cell in getattr(report, "__closure__", None) or ()
+        if isinstance(cell.cell_contents, Connection)
+    )
+    connection.send(("warning", "the test job's warning"))
+    return count_to(report, n)
