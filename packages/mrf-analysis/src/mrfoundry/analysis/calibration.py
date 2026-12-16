@@ -33,7 +33,10 @@ in s/kg^0.5. The spread is that of the per-pour ``s_i = t_i / sqrt(m_i)``. All t
 of one fit must state their mass on the same basis (casting or gross poured mass, ADR 0016
 section 2). The fit takes that basis as ``mass_basis`` and states it in its result, as ADR
 0017 section 6 requires of every fit of ``s``; grouping the pours by mass basis and by their
-``applies_to`` keys is the caller's job.
+``applies_to`` keys is the caller's job. For a profile parameter, of ``mu`` or of ``s``, the
+caller picks the pours with :func:`mrfoundry.core.profile_check.pour_mismatches`: a pour
+counts when it returns no reason, so the fit uses the same pours that the profile checker
+counts in ``sample_count``.
 
 Sample size and input domain
 ----------------------------
