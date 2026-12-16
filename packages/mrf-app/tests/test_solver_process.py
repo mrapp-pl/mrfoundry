@@ -162,6 +162,59 @@ def test_no_progress_is_delivered_after_a_close_from_the_callback() -> None:
     assert received == [0]
 
 
+@pytest.mark.parametrize("stop", ["cancel", "close"])
+def test_no_progress_is_delivered_after_a_cancel_once_the_child_has_ended(stop: str) -> None:
+    received: list[Any] = []
+    process = SolverProcess(jobs.count_to, (200,))
+
+    def stop_on_first(message: Any) -> None:
+        received.append(message)
+        deadline = time.monotonic() + CANCEL_LIMIT_S
+        while process.is_alive() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        getattr(process, stop)()
+
+    # The child has sent everything and ended: the answer stays, the progress is dropped.
+    assert process.wait(stop_on_first) == "counted to 200"
+    process.close()
+
+    assert received == [0]
+
+
+def test_a_close_survives_a_child_reaped_by_another_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    process = SolverProcess(jobs.count_to, (1,))
+    assert process.wait() == "counted to 1"
+
+    def reaped_elsewhere() -> None:
+        raise ValueError("Cannot close a process while it is still running")
+
+    # What ``Process.close()`` does when another thread collected the child's exit status.
+    monkeypatch.setattr(process._process, "close", reaped_elsewhere)
+    process.close()
+
+    assert list(solver_process._live_processes) == []
+    monkeypatch.undo()
+
+
+def test_a_runner_that_cannot_be_closed_does_not_stop_the_exit_handler(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    broken = SolverProcess(jobs.sleep_quietly)
+    other = SolverProcess(jobs.sleep_quietly)
+
+    def fail() -> None:
+        raise OSError("cannot end it")
+
+    monkeypatch.setattr(broken, "cancel", fail)
+    solver_process._end_live_processes()
+
+    assert not other.is_alive()
+    monkeypatch.undo()
+    broken.close()
+
+
 def test_cancel_after_the_job_ended_keeps_the_result() -> None:
     with SolverProcess(jobs.count_to, (2,)) as process:
         assert process.wait() == "counted to 2"

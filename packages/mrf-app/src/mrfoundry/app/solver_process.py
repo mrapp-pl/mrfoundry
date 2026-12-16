@@ -305,7 +305,11 @@ def _end_live_processes() -> None:
     with _LIVE_PROCESSES_LOCK:
         processes = list(_live_processes)
     for process in processes:
-        process.close()
+        try:
+            process.close()
+        except Exception:
+            # One runner that cannot be closed must not keep the others' children running.
+            _log.exception("a child process could not be ended at exit")
 
 
 class SolverProcess[R]:
@@ -335,6 +339,7 @@ class SolverProcess[R]:
         self._lock = threading.Lock()
         self._close_lock = threading.Lock()
         self._cancelled = False
+        self._progress_stopped = False
         self._waiting = False
         self._closed = False
         self._finished = False
@@ -381,6 +386,7 @@ class SolverProcess[R]:
         ``on_progress`` of :meth:`wait`.
         """
         with self._lock:
+            self._progress_stopped = True
             if self._closed or self._process.exitcode is not None:
                 return
             self._cancelled = True
@@ -428,21 +434,24 @@ class SolverProcess[R]:
         """End the child if it still runs and release the pipe and the process handle.
 
         A :meth:`wait` running in another thread meanwhile raises
-        :class:`JobCancelledError` and releases them when it returns. Calling it again does
+        :class:`JobCancelledError` (or returns the answer the child had sent already, as
+        after :meth:`cancel`) and releases them when it returns. Calling it again does
         nothing.
         """
         with self._close_lock:
             with self._lock:
                 if self._closed:
                     return
-            self.cancel()
-            self._process.join()
-            with self._lock:
-                self._closed = True
-                if not self._waiting:
-                    self._release()
-            with _LIVE_PROCESSES_LOCK:
-                _live_processes.discard(self)
+            try:
+                self.cancel()
+                self._process.join()
+                with self._lock:
+                    self._closed = True
+                    if not self._waiting:
+                        self._release()
+            finally:
+                with _LIVE_PROCESSES_LOCK:
+                    _live_processes.discard(self)
 
     def _release(self) -> None:
         """Close the pipe and the process handle (its sentinel); the child has ended.
@@ -450,7 +459,14 @@ class SolverProcess[R]:
         Called with ``self._lock`` held, once the runner is closed and no :meth:`wait` runs.
         """
         self._connection.close()
-        self._process.close()
+        try:
+            self._process.close()
+        except ValueError:
+            # Another thread reaped the child first (``multiprocessing.active_children()`` or
+            # a ``Process.start()`` elsewhere does), so its exit code was never recorded and
+            # ``Process.close()`` takes it for running. The child has ended: garbage
+            # collection releases the handle instead.
+            _log.debug("the handle of child process %s is left to garbage collection", self._pid)
 
     def _receive(self, on_progress: ProgressReport | None) -> R:
         """The body of :meth:`wait`."""
@@ -463,7 +479,7 @@ class SolverProcess[R]:
             kind, payload = message
             if kind == _KIND_PROGRESS:
                 # After a cancel the progress still in the pipe is stale: drop it.
-                if on_progress is not None and not self._cancelled:
+                if on_progress is not None and not self._progress_stopped:
                     on_progress(payload)
                 continue
             if kind == _KIND_WARNING:
