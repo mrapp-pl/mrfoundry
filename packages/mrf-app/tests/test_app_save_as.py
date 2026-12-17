@@ -331,8 +331,18 @@ def test_save_as_rescues_unsaved_changes_when_the_open_file_cannot_be_read(
     stored = load_project(rescue).project.casting_model
     assert stored is not None
     assert stored.mold_orientation == orientation
-    assert [title for title, _text in warnings] == ["Analyses not merged"]
-    assert "block.mrcast" in warnings[0][1]
+    if damage == "garbage":
+        expected = (
+            "The project was saved as rescue.mrcast, but the open file block.mrcast could not be "
+            "read, so analyses another program may have added to it are not in rescue.mrcast:\n"
+            "The file is damaged or is not a valid mrFOUNDRY project."
+        )
+    else:  # the file was read: it holds another model, and Save as never writes it
+        expected = (
+            "The project was saved as rescue.mrcast, but the open file block.mrcast now holds "
+            "another casting model, so its analyses are not in rescue.mrcast."
+        )
+    assert warnings == [("Analyses not merged", expected)]
 
 
 def test_save_as_after_open_model_drops_the_unstored_analysis(

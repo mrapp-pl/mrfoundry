@@ -27,6 +27,7 @@ from PySide6.QtWidgets import QMessageBox
 from mrfoundry.app import background_jobs
 from mrfoundry.app.error_texts import describe_error
 from mrfoundry.app.project_file_name import PROJECT_SUFFIX
+from mrfoundry.workflow import ProjectMismatchError
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
@@ -119,12 +120,28 @@ def _on_project_saved_as(window: "MainWindow", source: Path, target: Path, saved
         QMessageBox.warning(
             window,
             QCoreApplication.translate("MainWindow", "Analyses not merged"),
-            QCoreApplication.translate(
-                "MainWindow",
-                "The project was saved as {new}, but the open file {old} could not be read, "
-                "so analyses another program may have added to it are not in {new}:\n{reason}",
-            ).format(new=target.name, old=source.name, reason=describe_error(saved.not_merged)),
+            _not_merged_text(source, target, saved.not_merged),
         )
+
+
+def _not_merged_text(source: Path, target: Path, error: BaseException) -> str:
+    """The text of "Analyses not merged" after Save as wrote ``target`` without merging.
+
+    A replaced open file was read: it holds another casting model. Its reason text from
+    :func:`describe_error` is written for File > Save ("...so it was not overwritten."), which
+    does not fit here, where the new file was written and the open file is never written.
+    """
+    if isinstance(error, ProjectMismatchError):
+        return QCoreApplication.translate(
+            "MainWindow",
+            "The project was saved as {new}, but the open file {old} now holds another casting "
+            "model, so its analyses are not in {new}.",
+        ).format(new=target.name, old=source.name)
+    return QCoreApplication.translate(
+        "MainWindow",
+        "The project was saved as {new}, but the open file {old} could not be read, "
+        "so analyses another program may have added to it are not in {new}:\n{reason}",
+    ).format(new=target.name, old=source.name, reason=describe_error(error))
 
 
 def _on_model_saved_as_project(window: "MainWindow", opened: object) -> None:

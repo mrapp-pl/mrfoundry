@@ -1420,6 +1420,10 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
 {reason}</translation>
     </message>
     <message>
+        <source>The project was saved as {new}, but the open file {old} now holds another casting model, so its analyses are not in {new}.</source>
+        <translation>Projekt zapisano jako {new}, ale otwarty plik {old} zawiera teraz inny model odlewu, więc jego analiz nie ma w {new}.</translation>
+    </message>
+    <message>
         <source>Foundry pro&amp;file</source>
         <translation>Profil o&amp;dlewni</translation>
     </message>
