@@ -299,7 +299,7 @@ def make_t0_solid(solid: T0Solid) -> TopoDS_Solid:
             volume differs from the analytic ``solid.volume_m3`` by more than
             :data:`~mrfoundry.cad.step_io.STEP_VERIFY_RTOL` relative; OCCT builds both
             invalid without an error for a radius far outside any casting scale (seen
-            from about ``1e9`` m upward, such as ``t0.cylinder(1e50, 1.0)`` or
+            from about ``3e8`` m upward, such as ``t0.cylinder(1e50, 1.0)`` or
             ``t0.sphere(1e50)``). The message names the solid.
     """
     p = _checked_parameters(solid)
