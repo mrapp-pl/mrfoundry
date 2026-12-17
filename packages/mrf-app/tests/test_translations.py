@@ -105,6 +105,10 @@ def test_a_translation_with_other_format_fields_is_reported(translation: str) ->
     assert _field_mismatch("Alloy of the project: {alloy}", translation) is not None
 
 
+def test_a_source_that_is_not_a_format_string_is_reported() -> None:
+    assert _field_mismatch("Stray brace }", "Zbłąkany nawias }") is not None
+
+
 @pytest.mark.parametrize(
     ("source", "translation"),
     [
