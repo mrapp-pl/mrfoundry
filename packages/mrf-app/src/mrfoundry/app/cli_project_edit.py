@@ -179,7 +179,8 @@ def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         offset_m = mm_to_m(height_mm)
         offset_m = _check_parting_range(loaded, orientation, offset_m, err)
         plane = PartingPlane(offset_m=offset_m)
-    if removed_by_top and plane is None:
+    if removed_by_top and plane is None and not args.no_parting_plane:
+        # --no-parting-plane removes the plane on purpose: no note asks to place it again.
         print(
             "note: the parting plane was removed: place it again for the new mold top",
             file=err,

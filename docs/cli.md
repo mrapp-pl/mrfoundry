@@ -338,13 +338,14 @@ model, the command stops with `error:` (exit 1) and leaves the file as it is.
   negative axis must be written with an equals sign: `--top=-z`. Another mold top removes
   the parting plane, because its offset is measured along the mold top (a note on stderr
   says so); give `--parting-height` in the same call to place it again, and the note is
-  not printed.
+  not printed. With `--no-parting-plane` in the same call the plane is removed on purpose,
+  and the note is not printed either.
 - `--parting-height MM`: the signed offset of the plane in mm from the model origin along
   the mold top, as the panel shows it. It must lie within the range of the model along the
   mold top (the range of the panel's controls); otherwise the command fails and the project
   is unchanged. A negative value is written `--parting-height=-30`. It needs a mold top,
   stored or given with `--top`.
-- `--no-parting-plane`: removes the plane, keeping the mold top.
+- `--no-parting-plane`: removes the plane; the mold top is kept unless `--top` changes it.
 
 At least one option is required; without one the command is an invalid command line (exit
 code 2), reported before the project file is read. Setting what is stored already changes

@@ -68,6 +68,24 @@ def test_another_top_removes_the_plane_with_a_note(
     assert reference.parting_plane is None
 
 
+def test_another_top_with_no_parting_plane_removes_the_plane_without_a_note(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cli.main(["set-mold", str(project), "--top", "+z", "--parting-height", "20"])
+    capsys.readouterr()
+    args = ["set-mold", str(project), "--top", "+x", "--no-parting-plane"]
+    assert cli.main(args) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert "note:" not in captured.err
+    assert "mold top: +x" in captured.out
+    assert "parting plane: not set" in captured.out
+    reference = load_project(project).project.casting_model
+    assert reference is not None
+    assert reference.mold_orientation is not None
+    assert reference.mold_orientation.axis == "+x"
+    assert reference.parting_plane is None
+
+
 def test_another_top_with_a_height_places_the_plane_again_without_a_note(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
