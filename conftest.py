@@ -1,11 +1,11 @@
 """Workspace-wide pytest configuration.
 
-Tests are skipped, not failed, when the machine cannot run them. There are three skip paths:
+Tests that need Qt are skipped when the machine cannot run them. There are three skip paths:
 
 - Tests marked ``gui`` are skipped at collection when no usable Qt platform is available:
   PySide6 is not installed, or a Linux machine has none of ``DISPLAY``, ``WAYLAND_DISPLAY``
-  and ``QT_QPA_PLATFORM`` (set ``QT_QPA_PLATFORM=offscreen`` to run them headless). The
-  reason comes from ``_gui_skip_reason``.
+  and ``QT_QPA_PLATFORM`` set to a non-empty value (set ``QT_QPA_PLATFORM=offscreen`` to
+  run them headless). The reason comes from ``_gui_skip_reason``.
 - The ``qapp`` fixture skips any test that requests it in the same case, with the same
   reason, whether or not the test is marked ``gui``.
 - The ``pdf_fonts`` fixture skips a test that renders a PDF when the Qt platform has no
