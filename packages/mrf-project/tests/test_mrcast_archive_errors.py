@@ -359,6 +359,10 @@ _UNSAFE_ENTRY_CASES = {
         ("input/b.stl", "input/B.stl"),
         "archive entries 'input/b.stl' and 'input/B.stl' differ only in letter case",
     ),
+    "normalization": (
+        ("input/\u00e9.stl", "input/e\u0301.stl"),
+        "archive entries 'input/\u00e9.stl' and 'input/e\u0301.stl' differ only in Unicode",
+    ),
     "file and folder": (
         ("input/b.stl", "input/b.stl/c.stl"),
         "archive entry 'input/b.stl' is a file, but archive entry 'input/b.stl/c.stl'",
@@ -399,6 +403,7 @@ def test_load_bytes_names_the_file_in_an_unsafe_entry_error(tmp_path: Path, case
 
     assert type(raised.value) is UnsafeArchiveError
     assert str(raised.value).startswith(f"u.mrcast: {entry_message}")
+    assert isinstance(raised.value.__cause__, UnsafeArchiveError)
 
 
 @pytest.mark.parametrize(
