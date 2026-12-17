@@ -129,6 +129,6 @@ def test_pydantic_serializes_the_limit() -> None:
 
 
 def test_pydantic_does_not_serialize_one_level_more() -> None:
-    # If this fails, pydantic writes deeper values now: raise _MAX_GRID_NESTING to match.
+    # If this fails, pydantic writes deeper values now: change the offset in _MAX_GRID_NESTING.
     with pytest.raises(PydanticSerializationError, match="depth"):
         _unchecked_project(_MAX_GRID_NESTING + 1).model_dump_json()

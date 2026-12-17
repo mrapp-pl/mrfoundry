@@ -39,6 +39,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic_core._pydantic_core import _recursion_limit as _pydantic_recursion_limit
 
 from mrfoundry.core.units import format_significant
 from mrfoundry.project.errors import UnsafeArchiveError
@@ -215,14 +216,16 @@ def _readable_ints[J](value: J) -> J:
     return value
 
 
-_MAX_GRID_NESTING: Final = 253
+_MAX_GRID_NESTING: Final = _pydantic_recursion_limit - 2
 """Most lists or dicts a value of ``AnalysisRecord.grid`` may be nested in, per entry.
 
 Not a physical quantity: it is the depth that pydantic's JSON serializer writes for a
-``JsonValue``. Its validator accepts one level more, so a deeper grid would validate and
-load but fail to save with ``PydanticSerializationError``. Measured with pydantic-core
-2.50.5; ``test_mrcast_grid_nesting.py`` checks it against the installed pydantic, so
-an upgrade that changes the serializer depth fails a test instead of a save."""
+``JsonValue``, two less than pydantic-core's recursion limit. Pydantic's validator accepts
+one level more, so a deeper grid would validate and load but fail to save with
+``PydanticSerializationError``. The limit depends on how pydantic-core was built: with
+pydantic-core 2.50.5 it is 253, and 97 on Windows. ``test_mrcast_grid_nesting.py`` checks it
+against the installed pydantic, so an upgrade that changes the serializer depth fails a test
+instead of a save."""
 
 
 def _serializable_nesting[J](value: J) -> J:

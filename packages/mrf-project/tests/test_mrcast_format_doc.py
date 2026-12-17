@@ -54,7 +54,8 @@ def test_doc_mentions_current_schema_version(doc_text: str) -> None:
 
 
 def test_doc_states_the_grid_nesting_limit(doc_text: str) -> None:
-    assert f"`_MAX_GRID_NESTING` ({_MAX_GRID_NESTING})" in doc_text
+    (line,) = [line for line in doc_text.splitlines() if "`_MAX_GRID_NESTING`" in line]
+    assert f" {_MAX_GRID_NESTING}" in line
 
 
 @pytest.mark.parametrize("model", MODELS, ids=lambda model: model.__name__)
