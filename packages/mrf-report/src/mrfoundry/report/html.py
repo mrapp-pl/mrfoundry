@@ -350,29 +350,65 @@ def _warnings_block(warnings: Iterable[AnalysisWarning]) -> str:
 
 
 def _warning_values(warning: AnalysisWarning) -> str:
-    """The values a warning refers to, as stored (SI); a stored ``-0.0`` reads ``0``."""
+    """The values a warning refers to, as stored (SI); a stored ``-0.0`` reads ``0``.
+
+    The value and the range ends are rounded to the same number of significant digits: six,
+    or more where a value that differs from a range end would otherwise read as equal to it
+    (``3.999999`` against ``4``), so a value outside its range never reads as inside it.
+    """
     # "1" is the stored marker of a dimensionless value: it is not a unit to print.
     unit = f" {_closed(warning.unit)}" if warning.unit and warning.unit != "1" else ""
+    digits = _warning_digits(warning)
     bits = []
     if warning.quantity is not None:
         bits.append(f"quantity {_closed(warning.quantity)}")
     if warning.value is not None:
-        bits.append(f"value {format_significant(display_zero(warning.value))}{unit}")
+        bits.append(f"value {_warning_number(warning.value, digits)}{unit}")
     if warning.valid_min is not None or warning.valid_max is not None:
-        low = (
-            "-inf"
-            if warning.valid_min is None
-            else format_significant(display_zero(warning.valid_min))
-        )
-        high = (
-            "+inf"
-            if warning.valid_max is None
-            else format_significant(display_zero(warning.valid_max))
-        )
+        low = "-inf" if warning.valid_min is None else _warning_number(warning.valid_min, digits)
+        high = "+inf" if warning.valid_max is None else _warning_number(warning.valid_max, digits)
         bits.append(f"valid range [{low}, {high}]{unit}")
     if not bits:
         return ""
     return f'<br><span class="note">{_e("; ".join(bits))}</span>'
+
+
+# Significant digits of a warning value by default, and the most that can be needed: 17 digits
+# tell any two different IEEE 754 doubles apart.
+_WARNING_DIGITS = 6
+_ROUND_TRIP_DIGITS = 17
+
+
+def _warning_number(value: float, digits: int) -> str:
+    """``value`` with ``digits`` significant digits; at the most digits, its shortest exact text.
+
+    The shortest text that reads back as the stored value, so ``0.3`` never reads
+    ``0.29999999999999999``; two different doubles still read differently.
+    """
+    shown = display_zero(value)
+    if digits >= _ROUND_TRIP_DIGITS:
+        for fewer in range(1, _ROUND_TRIP_DIGITS):
+            text = format_significant(shown, fewer)
+            if float(text) == shown:
+                return text
+    return format_significant(shown, digits)
+
+
+def _warning_digits(warning: AnalysisWarning) -> int:
+    """The fewest digits (at least six) at which the value differs from each different end."""
+    value = warning.value
+    ends = [end for end in (warning.valid_min, warning.valid_max) if end is not None]
+    if value is None:
+        return _WARNING_DIGITS
+    # A NaN differs from every end and reads "nan"; an end equal to the value may read equal.
+    different = [end for end in ends if end != value]
+    for digits in range(_WARNING_DIGITS, _ROUND_TRIP_DIGITS + 1):
+        # Compare the rounded numbers, not their texts: the same number can be written in two
+        # notations (1e+15 and 1000000000000000), which would read as equal although they differ.
+        shown = float(_warning_number(value, digits))
+        if all(float(_warning_number(end, digits)) != shown for end in different):
+            return digits
+    return _ROUND_TRIP_DIGITS
 
 
 def _notice_block(title: str, items: list[str]) -> str:
