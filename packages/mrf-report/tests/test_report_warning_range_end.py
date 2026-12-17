@@ -2,7 +2,7 @@
 
 The value and the range ends of a warning are rounded to six significant digits. A value just
 outside the range rounded to the end it crosses (``3.999999`` read ``4`` in ``[4, +inf]``); the
-report now shows more digits when the rounded texts would be equal.
+report now shows more digits when the rounded numbers would be equal.
 """
 
 from datetime import UTC, datetime
