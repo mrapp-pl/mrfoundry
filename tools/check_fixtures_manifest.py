@@ -5,8 +5,8 @@ license per geometry fixture. Columns checked (the CI rule agreed in the P5 back
 "each file has a row with a license and a SHA-256"):
 
 * ``file``    path relative to the fixtures directory (forward slashes); an absolute path, a
-  Windows drive (``C:``), a ``..`` part or a backslash is refused, so a row cannot name a
-  file outside the directory;
+  Windows drive (``C:``), a ``..`` part or a backslash is refused (symbolic links are
+  followed and not checked);
 * ``license`` non-empty, not a ``TODO`` placeholder;
 * ``sha256``  64 hex digits; must equal the SHA-256 of the file content. For a Git LFS pointer
   file (checkout without LFS) the ``oid sha256:`` of the pointer is used instead.
