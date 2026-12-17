@@ -32,14 +32,24 @@ def test_any_iterable_of_keys_is_read_once(kind: str) -> None:
     # A one-shot iterator or generator is materialized once before it is validated, so its
     # keys are returned like those of a list instead of being consumed by the validation.
     source_keys = ITERABLE_KINDS[kind](("Fixture2000", "Fixture2001", "Fixture2000"))
-    keys = check_source_keys(source_keys, parameter="p")  # type: ignore[arg-type]
+    keys = check_source_keys(source_keys, parameter="p")
     assert keys == ("Fixture2000", "Fixture2001")
+
+
+def test_a_list_a_generator_and_a_tuple_give_the_same_keys() -> None:
+    # Passed directly, without a type-ignore, so the type checker also checks that the
+    # parameter accepts any iterable of keys, not only a tuple.
+    keys = ("Fixture2000", "Fixture2001", "Fixture2000")
+    from_tuple = check_source_keys(keys, parameter="p")
+    from_list = check_source_keys(list(keys), parameter="p")
+    from_generator = check_source_keys((key for key in keys), parameter="p")
+    assert from_tuple == from_list == from_generator == ("Fixture2000", "Fixture2001")
 
 
 @pytest.mark.parametrize("kind", list(ITERABLE_KINDS))
 def test_an_empty_iterable_is_no_keys(kind: str) -> None:
     source_keys = ITERABLE_KINDS[kind](())
-    assert check_source_keys(source_keys, parameter="p") == ()  # type: ignore[arg-type]
+    assert check_source_keys(source_keys, parameter="p") == ()
 
 
 @pytest.mark.parametrize("kind", list(ITERABLE_KINDS))
@@ -48,7 +58,7 @@ def test_an_invalid_key_in_any_iterable_is_rejected(kind: str) -> None:
     with pytest.raises(
         ValueError, match=r"^source key 'Fixture 2001' of p is not a valid BibTeX key$"
     ):
-        check_source_keys(source_keys, parameter="p")  # type: ignore[arg-type]
+        check_source_keys(source_keys, parameter="p")
 
 
 def test_foundry_profile_source_keys_are_accepted() -> None:
@@ -65,7 +75,7 @@ def test_a_string_is_not_a_tuple_of_keys() -> None:
     with pytest.raises(
         TypeError, match=r"^source keys of p must be a tuple of keys, not a string$"
     ):
-        check_source_keys("Fixture2000", parameter="p")  # type: ignore[arg-type]
+        check_source_keys("Fixture2000", parameter="p")
 
 
 BINARY_TYPES: dict[str, Callable[[bytes], object]] = {

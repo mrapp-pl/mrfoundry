@@ -14,6 +14,7 @@ for ``data/constants/``. Here a key only has to look like a BibTeX key.
 
 import math
 import re
+from collections.abc import Iterable
 from typing import Final
 
 from mrfoundry.core.constants import BIBTEX_KEY_PATTERN, TODO_SOURCE
@@ -37,13 +38,16 @@ _KEY_RE: Final = re.compile(BIBTEX_KEY_PATTERN)
 _BINARY_TYPES: Final = (bytes, bytearray, memoryview)
 
 
-def check_source_keys(source_keys: SourceKeys, *, parameter: str) -> SourceKeys:
+def check_source_keys(source_keys: Iterable[str], *, parameter: str) -> SourceKeys:
     """Validate the source keys of ``parameter`` and return them without duplicates.
 
     An empty tuple is allowed: it means the parameter has no source yet. Any other iterable
     of keys (a list, an iterator, a generator) is read once into a tuple before the keys are
     validated, as the sequence inputs of the gating rules are, so a one-shot iterator gives
     the same keys as a list.
+
+    A single string is an ``Iterable[str]`` to a type checker, so the signature accepts it,
+    but it is rejected at runtime: it would be read as one-letter keys.
 
     Raises:
         TypeError: if ``source_keys`` is a single string instead of a tuple of keys (a
