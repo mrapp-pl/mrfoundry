@@ -5,10 +5,13 @@ as classes that derive directly from ``Exception``. The builders document only
 ``ValueError`` and ``RuntimeError``, so an OCCT exception must come out as a
 ``RuntimeError`` with the original exception chained as ``__cause__``.
 
-Where a real input makes OCCT raise (a box edge of ``1e300`` or ``1e-300``, a riser neck
-height of ``1e-300``), the test uses that input. The cylinder primitive and the boolean
-union raised for no input tried, so those paths are simulated by replacing the OCP class
-used by the module, as in ``test_cad_error_paths.py``.
+Where a real input makes OCCT raise (a box edge of ``1e300``), the test uses that input.
+The cylinder primitive, the boolean union and the merge of coplanar faces raised for no
+input tried that passes the builders' own checks, so those paths are simulated by
+replacing the OCP class used by the module, as in ``test_cad_error_paths.py``. The inputs
+that made OCCT raise there before (a box edge of ``1e-300``, a riser neck height of
+``1e-300``) are now rejected before building, as not larger than the OCCT confusion
+tolerance (#1416).
 """
 
 from typing import Any
@@ -43,7 +46,7 @@ def _box(size_m: float = 0.1) -> Any:
 
 @pytest.mark.parametrize(
     "box_size_m",
-    [(1e300, 1.0, 1.0), (1.0, 1.0, 1e300), (1e-300, 1.0, 1.0)],
+    [(1e300, 1.0, 1.0), (1.0, 1.0, 1e300)],
 )
 def test_box_that_occt_rejects_raises_runtime_error(box_size_m: tuple[float, ...]) -> None:
     with pytest.raises(RuntimeError, match=r"^OCCT failed to build the box: ") as caught:
@@ -53,12 +56,29 @@ def test_box_that_occt_rejects_raises_runtime_error(box_size_m: tuple[float, ...
     assert not str(caught.value).endswith(": ")
 
 
-def test_riser_with_a_neck_height_occt_cannot_merge_raises_runtime_error() -> None:
-    """A neck height of ``1e-300`` builds, but merging the coplanar faces fails."""
+def test_box_edge_below_the_occt_tolerance_is_rejected_before_building() -> None:
+    """A box edge of ``1e-300`` made OCCT raise; it is now a ``ValueError`` up front."""
+    with pytest.raises(ValueError, match=r"^box x is 1e-300 m, not larger than the OCCT"):
+        make_box_with_cylinder((1e-300, 1.0, 1.0))
+
+
+def test_riser_neck_height_below_the_occt_tolerance_is_rejected_before_building() -> None:
+    """A neck height of ``1e-300`` made merging the coplanar faces fail; now a ``ValueError``."""
+    with pytest.raises(ValueError, match=r"^neck_h_m is 1e-300 m, not larger than the OCCT"):
+        make_cylindrical_riser(**{**RISER_KWARGS, "neck_h_m": 1e-300})
+
+
+def test_merge_of_coplanar_faces_exception_is_wrapped(monkeypatch: pytest.MonkeyPatch) -> None:
+    class RaisingUnify:
+        def __init__(self, *_args: object) -> None:
+            raise Standard_ConstructionError("simulated merge failure")
+
+    monkeypatch.setattr(solids_module, "ShapeUpgrade_UnifySameDomain", RaisingUnify)
+
     with pytest.raises(
         RuntimeError, match=r"^OCCT failed to merge the coplanar faces of riser: "
     ) as caught:
-        make_cylindrical_riser(**{**RISER_KWARGS, "neck_h_m": 1e-300})
+        make_cylindrical_riser(**RISER_KWARGS)
 
     assert isinstance(caught.value.__cause__, Standard_ConstructionError)
 

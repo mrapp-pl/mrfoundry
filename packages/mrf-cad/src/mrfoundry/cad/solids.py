@@ -10,6 +10,7 @@ import math
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import Final
 
 from OCP.BRep import BRep_Tool
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
@@ -19,6 +20,7 @@ from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
 from OCP.collections import IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
 from OCP.GProp import GProp_GProps
+from OCP.Precision import Precision
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCP.TopAbs import (
     TopAbs_EDGE,
@@ -49,6 +51,12 @@ __all__ = [
 
 Vector3 = tuple[float, float, float]
 """A point or direction in 3D, in meters for points."""
+
+_OCCT_CONFUSION_M: Final = Precision.Confusion_s()
+"""OCCT's confusion tolerance (``Precision::Confusion``), read from OCCT; in meters here,
+as OCCT works in the units of the model. OCCT treats points closer than this as one, so
+a shorter length gives an invalid solid or a solid with the wrong volume. The same value
+as ``_OCCT_CONFUSION_M`` in :mod:`.t0_solids`."""
 
 
 def _require_number(name: str, value: object) -> None:
@@ -125,6 +133,18 @@ def _require_finite_vector(name: str, vector: Vector3) -> None:
         )
 
 
+def _require_above_occt_tolerance(name: str, value: float) -> None:
+    """Require a length larger than :data:`_OCCT_CONFUSION_M`, checked before OCCT builds.
+
+    Call it after :func:`_require_positive`, so ``value`` is already a finite float.
+    """
+    if value <= _OCCT_CONFUSION_M:
+        raise ValueError(
+            f"{name} is {value!r} m, not larger than the OCCT confusion tolerance of "
+            f"{_OCCT_CONFUSION_M!r} m"
+        )
+
+
 @contextmanager
 def _occt_errors(action: str) -> Iterator[None]:
     """Turn an OCCT exception raised inside the block into a chained ``RuntimeError``.
@@ -174,6 +194,53 @@ def _fuse(first: TopoDS_Shape, second: TopoDS_Shape, what: str) -> TopoDS_Solid:
     return _single_solid(unified, what)
 
 
+def _checked_build(solid: TopoDS_Solid, what: str, expected_volume_m3: float) -> TopoDS_Solid:
+    """Return ``solid`` after checking that it is valid and has the closed-form volume.
+
+    For dimensions a few times the OCCT confusion tolerance, OCCT can return a solid that
+    is invalid, or a valid one that lacks one of the fused primitives (#1416); so it can
+    for dimensions far outside any casting scale, such as a riser diameter of ``1e300``.
+    The volume must match ``expected_volume_m3`` within ``STEP_VERIFY_RTOL``, the
+    repository's bound for OCCT volumes.
+
+    Raises:
+        RuntimeError: ``solid`` is invalid or its volume differs from the closed form.
+    """
+    # Imported here: step_io imports this module.
+    from mrfoundry.cad.step_io import STEP_VERIFY_RTOL
+
+    hint = (
+        "a dimension is probably too close to the OCCT confusion tolerance of "
+        f"{_OCCT_CONFUSION_M!r} m or far outside any casting scale"
+    )
+    if not is_valid(solid):
+        raise RuntimeError(
+            f"OCCT built an invalid solid for {what} (BRepCheck_Analyzer found an error); " + hint
+        )
+    volume = volume_m3(solid)
+    if not math.isclose(volume, expected_volume_m3, rel_tol=STEP_VERIFY_RTOL):
+        raise RuntimeError(
+            f"OCCT built {what} with a volume of {volume!r} m3 instead of "
+            f"{expected_volume_m3!r} m3 (relative tolerance {STEP_VERIFY_RTOL!r}); " + hint
+        )
+    return solid
+
+
+def _checked_fuse(
+    first: TopoDS_Shape, second: TopoDS_Shape, what: str, expected_volume_m3: float
+) -> TopoDS_Solid:
+    """:func:`_fuse` for two primitives that touch by construction, with :func:`_checked_build`.
+
+    Their union is always one solid, so a result with another number of solids is an OCCT
+    failure: a ``RuntimeError`` here, not the ``ValueError`` of :func:`_fuse`.
+    """
+    try:
+        solid = _fuse(first, second, what)
+    except ValueError as exc:
+        raise RuntimeError(f"OCCT boolean union for {what} is not one solid: {exc}") from exc
+    return _checked_build(solid, what, expected_volume_m3)
+
+
 def make_box_with_cylinder(
     box_size_m: Vector3 = (0.1, 0.08, 0.05),
     cylinder_d_m: float = 0.04,
@@ -187,25 +254,44 @@ def make_box_with_cylinder(
 
     Raises:
         ValueError: a ``box_size_m`` component is a ``bool`` or not finite, or a
-            dimension is a ``bool``, not finite, or not positive and normal (below
-            ``sys.float_info.min``).
+            dimension is a ``bool``, not finite, not positive and normal (below
+            ``sys.float_info.min``), or not larger than the OCCT confusion tolerance
+            (``Precision::Confusion``, 1e-7 m), for example a ``cylinder_d_m`` of ``5e-8``.
         RuntimeError: OCCT fails to build the box or the cylinder (an OCCT exception
-            is wrapped and chained), for example for a box edge of ``1e300`` or
-            ``1e-300``, or the OCCT boolean union fails.
+            is wrapped and chained), for example for a box edge of ``1e300``; the OCCT
+            boolean union fails or is not one solid; or the result is invalid or its
+            volume differs from the closed form (box plus cylinder) by more than
+            ``STEP_VERIFY_RTOL`` relative, which OCCT gives for dimensions a few times
+            its confusion tolerance, for example a box height of ``1.5e-7``.
     """
     _require_finite_vector("box_size_m", box_size_m)
     size_x, size_y, size_z = box_size_m
-    for name, value in (("box x", size_x), ("box y", size_y), ("box z", size_z)):
+    dimensions = (
+        ("box x", size_x),
+        ("box y", size_y),
+        ("box z", size_z),
+        ("cylinder_d_m", cylinder_d_m),
+        ("cylinder_h_m", cylinder_h_m),
+    )
+    for name, value in dimensions:
         _require_positive(name, value)
-    _require_positive("cylinder_d_m", cylinder_d_m)
-    _require_positive("cylinder_h_m", cylinder_h_m)
+    for name, value in dimensions:
+        _require_above_occt_tolerance(name, value)
 
     with _occt_errors("build the box"):
         box = BRepPrimAPI_MakeBox(size_x, size_y, size_z).Shape()
     with _occt_errors("build the cylinder"):
         cylinder_axis = gp_Ax2(gp_Pnt(size_x / 2.0, size_y / 2.0, size_z), gp_Dir(0.0, 0.0, 1.0))
         cylinder = BRepPrimAPI_MakeCylinder(cylinder_axis, cylinder_d_m / 2.0, cylinder_h_m).Shape()
-    return _fuse(box, cylinder, "box with cylinder")
+    expected_volume_m3 = size_x * size_y * size_z + _cylinder_volume_m3(cylinder_d_m, cylinder_h_m)
+    return _checked_fuse(box, cylinder, "box with cylinder", expected_volume_m3)
+
+
+def _cylinder_volume_m3(d_m: float, h_m: float) -> float:
+    """Closed-form volume of a cylinder of diameter ``d_m`` and height ``h_m``."""
+    radius_m = d_m / 2.0
+    # ``radius_m * radius_m`` gives ``inf`` for a huge radius; ``radius_m**2`` raises.
+    return math.pi * radius_m * radius_m * h_m
 
 
 def make_cylindrical_riser(
@@ -232,11 +318,19 @@ def make_cylindrical_riser(
     Raises:
         ValueError: a dimension is a ``bool``, not finite, or not positive and normal
             (below ``sys.float_info.min``; ``neck_h_m`` may also be ``0``), a vector
-            component is a ``bool`` or not finite, or ``axis`` is zero.
+            component is a ``bool`` or not finite, or ``axis`` is zero; or a dimension
+            that is built (``neck_d_m`` only with a neck) is not larger than the OCCT
+            confusion tolerance (``Precision::Confusion``, 1e-7 m), for example a
+            ``d_m`` of ``1e-7``.
         RuntimeError: OCCT fails to build the neck or the body (an OCCT exception is
-            wrapped and chained), or the OCCT boolean union of the neck and the body
-            fails, for example for a diameter far outside any casting scale such as
-            ``1e300``.
+            wrapped and chained); the OCCT boolean union of the neck and the body fails,
+            for example for a diameter far outside any casting scale such as ``1e300``
+            or a ``neck_h_m`` of ``2e-7``, or is not one solid; or the result is invalid
+            or its volume differs from the closed form (neck plus body) by more than
+            ``STEP_VERIFY_RTOL`` relative, which OCCT gives for dimensions a few times
+            its confusion tolerance, for example an ``h_m`` of ``2e-7`` or a
+            ``neck_d_m`` of ``2e-7``, or far outside any casting scale, for example a
+            ``d_m`` of ``1e300`` without a neck.
     """
     _require_positive("d_m", d_m)
     _require_positive("h_m", h_m)
@@ -244,6 +338,11 @@ def make_cylindrical_riser(
     _require_zero_or_positive("neck_h_m", neck_h_m)
     _require_finite_vector("position_m", position_m)
     _require_finite_vector("axis", axis)
+    built = [("d_m", d_m), ("h_m", h_m)]
+    if neck_h_m != 0.0:
+        built += [("neck_d_m", neck_d_m), ("neck_h_m", neck_h_m)]
+    for name, value in built:
+        _require_above_occt_tolerance(name, value)
     # Scale by the largest absolute component first, so that the length of a finite axis
     # such as (1.5e308, 1.5e308, 1.5e308) does not overflow to inf.
     components = tuple(float(component) for component in axis)
@@ -259,13 +358,15 @@ def make_cylindrical_riser(
         direction = gp_Dir(ux, uy, uz)
         body_base = gp_Pnt(px + ux * neck_h_m, py + uy * neck_h_m, pz + uz * neck_h_m)
         body = BRepPrimAPI_MakeCylinder(gp_Ax2(body_base, direction), d_m / 2.0, h_m).Shape()
+    body_volume_m3 = _cylinder_volume_m3(d_m, h_m)
     if neck_h_m == 0.0:
-        return _to_solid(body)
+        return _checked_build(_to_solid(body), "riser", body_volume_m3)
 
     with _occt_errors("build the riser neck"):
         neck_axis = gp_Ax2(gp_Pnt(px, py, pz), direction)
         neck = BRepPrimAPI_MakeCylinder(neck_axis, neck_d_m / 2.0, neck_h_m).Shape()
-    return _fuse(neck, body, "riser")
+    expected_volume_m3 = body_volume_m3 + _cylinder_volume_m3(neck_d_m, neck_h_m)
+    return _checked_fuse(neck, body, "riser", expected_volume_m3)
 
 
 def fuse_solids(
