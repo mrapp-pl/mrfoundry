@@ -181,6 +181,10 @@ def write_report_bytes(output: Path, content: bytes) -> None:
     missing folder or a folder path that is a file gives an error naming ``output`` (its
     ``filename``) and the folder, not the temporary file, and nothing is left behind.
 
+    The temporary file is flushed and ``fsync``-ed before it is moved into place, as
+    ``save_project`` does, so a crash right after the rename cannot leave ``output``
+    empty or truncated.
+
     Raises:
         FileNotFoundError: the folder of ``output`` (or of its link target) does not exist.
         NotADirectoryError: the folder of ``output`` (or of its link target), or a part of
@@ -188,7 +192,8 @@ def write_report_bytes(output: Path, content: bytes) -> None:
         OSError: ``output`` is a symbolic link that loops (``errno.ELOOP``), the folder
             cannot be used for another reason, or the temporary file cannot be written or
             moved into place. If the file system changes after the folder check, the error
-            may still name the temporary file, which is removed all the same.
+            may still name the temporary file, which is removed all the same. A failed
+            ``fsync`` also removes the temporary file and leaves ``output`` unchanged.
     """
     target = _resolve_write_target(output)
     _check_output_folder(target.parent, output, link_target=target != output)
@@ -198,6 +203,9 @@ def write_report_bytes(output: Path, content: bytes) -> None:
     try:
         with os.fdopen(handle, "wb") as file:
             file.write(content)
+            # The bytes must be on disk before the rename makes them the report file.
+            file.flush()
+            os.fsync(file.fileno())
         os.replace(temporary, target)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
