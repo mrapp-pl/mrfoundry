@@ -434,15 +434,24 @@ class FieldPanel(QDockWidget):
                 thickness=self.mm(analysis.thinnest_wall_m)
             )
         uncertainty = analysis.thinnest_wall_uncertainty_m
-        if uncertainty is None or uncertainty <= 0.0:
-            # No stated uncertainty (fewer than four voxels, with a warning), or stored
-            # before the uncertainty was recorded: the value alone.
-            return self.tr("Thinnest wall (estimate): {thickness} mm").format(
-                thickness=self.mm(analysis.thinnest_wall_m)
-            )
-        value, plus_minus = format_with_uncertainty_mm(analysis.thinnest_wall_m, uncertainty)
-        return self.tr("Thinnest wall (estimate): {thickness} mm ± {uncertainty} mm").format(
-            thickness=self.number(value), uncertainty=self.number(plus_minus)
+        if uncertainty is not None and uncertainty > 0.0:
+            try:
+                value, plus_minus = format_with_uncertainty_mm(
+                    analysis.thinnest_wall_m, uncertainty
+                )
+            except ValueError:
+                # In practice too large for millimeters (the project accepts any finite
+                # length; the uncertainty is positive here): the value alone below,
+                # instead of an exception.
+                pass
+            else:
+                return self.tr(
+                    "Thinnest wall (estimate): {thickness} mm ± {uncertainty} mm"
+                ).format(thickness=self.number(value), uncertainty=self.number(plus_minus))
+        # No stated uncertainty (fewer than four voxels, with a warning), stored before the
+        # uncertainty was recorded, or too large for millimeters: the value alone.
+        return self.tr("Thinnest wall (estimate): {thickness} mm").format(
+            thickness=self.mm(analysis.thinnest_wall_m)
         )
 
     def warnings_text(self) -> str:
