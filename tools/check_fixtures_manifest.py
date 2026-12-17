@@ -4,7 +4,9 @@ PLAN.md ("tests/fixtures/geometry/ STL/STEP (Git LFS) + MANIFEST.csv with licens
 license per geometry fixture. Columns checked (the CI rule agreed in the P5 backlog item is
 "each file has a row with a license and a SHA-256"):
 
-* ``file``    path relative to the fixtures directory (forward slashes);
+* ``file``    path relative to the fixtures directory (forward slashes); an absolute path, a
+  Windows drive (``C:``), a ``..`` part or a backslash is refused, so a row cannot name a
+  file outside the directory;
 * ``license`` non-empty, not a ``TODO`` placeholder;
 * ``sha256``  64 hex digits; must equal the SHA-256 of the file content. For a Git LFS pointer
   file (checkout without LFS) the ``oid sha256:`` of the pointer is used instead.
@@ -24,7 +26,7 @@ import hashlib
 import io
 import re
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DIR = REPO_ROOT / "tests" / "fixtures" / "geometry"
@@ -43,6 +45,14 @@ def file_sha256(path: Path) -> str:
         if match:
             return match.group(1).decode("ascii")
     return hashlib.sha256(data).hexdigest()
+
+
+def is_inside_path(name: str) -> bool:
+    """True if ``name`` is a relative forward-slash path that cannot leave the directory."""
+    if "\\" in name or PureWindowsPath(name).drive:
+        return False
+    path = PurePosixPath(name)
+    return not path.is_absolute() and ".." not in path.parts
 
 
 def check(directory: Path) -> list[str]:
@@ -78,6 +88,9 @@ def check(directory: Path) -> list[str]:
             where = f"{MANIFEST_NAME}:{number} ({name or '?'})"
             if not name:
                 problems.append(f"{where}: empty file name")
+                continue
+            if not is_inside_path(name):
+                problems.append(f"{where}: path must be relative and inside the fixtures directory")
                 continue
             if name in seen:
                 problems.append(f"{where}: duplicate row")
