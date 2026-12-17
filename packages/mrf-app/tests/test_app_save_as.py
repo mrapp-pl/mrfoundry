@@ -259,6 +259,38 @@ def test_save_as_after_open_model_creates_a_project_holding_the_model(
     assert loaded.project.analyses == []
 
 
+@pytest.mark.parametrize(
+    ("model_name", "suggested_name"),
+    [
+        ("..stl", "..mrcast"),
+        ("x..stl", "x..mrcast"),
+        ("cube.stl", "cube.mrcast"),
+        # Only the model's suffix is replaced, as in New project: ``.mrcast`` is not collapsed.
+        ("a.mrcast.stl", "a.mrcast.mrcast"),
+    ],
+)
+def test_save_as_after_open_model_suggests_the_name_new_project_suggests(
+    window: "MainWindow",
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    model_name: str,
+    suggested_name: str,
+) -> None:
+    # A model named ``..stl`` has the stem ``.``: ``Path.with_suffix("")`` raises for it.
+    model = _stl_file(tmp_path / model_name)
+    assert window.load_model(model, "mm")
+    _finish_job(window)
+    assert window.project_path is None
+    seen = _answer_save_dialog(monkeypatch, None)
+
+    assert not window.save_as_dialog()
+    assert window.ask_project_target(model) is None
+
+    suggested = str(tmp_path / suggested_name)
+    assert [start for _title, start, _filters in seen] == [suggested, suggested]
+    assert list(tmp_path.glob("*.mrcast")) == []
+
+
 @pytest.mark.parametrize("damage", ["garbage", "another model"])
 def test_save_as_rescues_unsaved_changes_when_the_open_file_cannot_be_read(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
