@@ -12,21 +12,27 @@ cell, and link the table from the release notes.
 - **CPU** and **RAM**: model and installed memory, as Settings > System > About shows them.
 - **GPU and driver version**: every GPU of the machine (integrated and discrete) with its
   driver version, as Device Manager > Display adapters > Properties > Driver shows them.
-- **Detected hardware**: what the installed app detects on the machine. Open a command prompt
-  in the install folder (`mrf.exe` is there and is not on `PATH`), run `mrf hardware --json`,
-  and paste its output in the cell, or save it to a file (for example
-  `mrf hardware --json > hardware.json`), attach the file to the release and write its name in
-  the cell. The output is one JSON object with four top-level keys:
-  - `cpu`: `logical_cores`, `physical_cores`, `processor_groups` and `efficiency_classes` (on
-    Windows the cores of each efficiency class, `null` elsewhere).
-  - `memory`: `total_bytes`, `available_bytes` and `commit_limit_bytes`, in bytes.
+- **Detected hardware**: what the installed app detects on the machine. `mrf.exe` is in the
+  install folder (by default `%LOCALAPPDATA%\Programs\mrFOUNDRY Cast Design`, or
+  `C:\Program Files\mrFOUNDRY Cast Design` for an all-users install) and is not on `PATH`. Open
+  Command Prompt or PowerShell in that folder and run
+  `.\mrf.exe hardware --json > "$env:USERPROFILE\hardware.json"` (PowerShell) or
+  `.\mrf.exe hardware --json > "%USERPROFILE%\hardware.json"` (Command Prompt), so the file
+  lands in a folder you can write to. The output spans several lines, so do not paste it into
+  the table: attach the file to the release under a name that says which machine it is from
+  and write that name in the cell. The output is one JSON object with four top-level keys
+  (sizes in bytes, `null` for a value the operating system does not report); see
+  [docs/cli.md, mrf hardware](../cli.md#mrf-hardware) for the details:
+  - `cpu`: `logical_cores`, `physical_cores`, `processor_groups` and `efficiency_classes`. The
+    last two are reported on Windows only (`null` elsewhere); `efficiency_classes` is a list
+    with one object (`efficiency_class`, `physical_cores`, `logical_cores`) per class.
+  - `memory`: `total_bytes`, `available_bytes` and `commit_limit_bytes`.
   - `opencl_devices`: one object per OpenCL device (`name`, `vendor`, `device_type`,
-    `global_memory_bytes`, `max_allocation_bytes`, `compute_units`, `fp64`); an empty list when
-    no OpenCL runtime or device is found.
+    `global_memory_bytes`, `max_allocation_bytes`, `compute_units`, `fp64`). The list is empty
+    when no OpenCL runtime or device is found, and also when the OpenCL calls fail; `notes`
+    then says why.
   - `notes`: the detection calls that failed, in plain text; an empty list when everything was
     read.
-
-  A value the operating system does not report is `null`.
 - **Smoke test**: run the smoke test of the installed app as
   [installer/README.md, Smoke test](../../installer/README.md#smoke-test) describes, and write
   the last line of its log (`PASSED`, or the `FAILED: ...` line) and the `OpenGL:` line (with
