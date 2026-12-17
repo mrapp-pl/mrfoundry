@@ -5,7 +5,8 @@ Only the ``.ts`` files are committed; the compiled ``.qm`` files are built from 
 
 * misses a ``tr()`` source text of the code (``pyside6-lupdate`` would add it),
 * still holds a message whose source text is gone from the code (``vanished``/``obsolete``),
-* has a message that is not translated (``unfinished``, or an empty translation),
+* has a message that is not translated (``unfinished``, or a translation that is empty or
+  holds only whitespace),
 * is not valid XML, or is not valid for ``pyside6-lupdate`` or ``pyside6-lrelease``.
 
 A directory without ``.ts`` files, or without ``*.py`` modules to read the ``tr()`` texts
@@ -149,7 +150,7 @@ def _check_file(source: Path, code: list[Path], tmp_dir: Path) -> list[str]:
             problems.append(f"{source}: {context}: {text!r} is no longer in the code ({kind})")
         elif kind is not None:
             problems.append(f"{source}: {context}: {text!r} is not finished ({kind})")
-        elif not translation.text:
+        elif not (translation.text or "").strip():
             problems.append(f"{source}: {context}: {text!r} has an empty translation")
     known = {(context, text): tr.get("type") for context, text, tr in messages}
     if code:

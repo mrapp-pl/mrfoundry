@@ -117,6 +117,15 @@ def test_unfinished_and_empty_translations_are_reported(tmp_path: Path) -> None:
     assert tool.main([str(i18n)]) == 1
 
 
+@pytest.mark.parametrize("blank", ["   ", "\n", "\t \n  "])
+def test_a_whitespace_only_translation_is_reported_as_empty(tmp_path: Path, blank: str) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, [("Open", "Otwórz", ""), ("Close", blank, "")])
+    problems = tool.check_directory(i18n)
+    assert problems == [f"{i18n / 'app_pl.ts'}: Panel: 'Close' has an empty translation"]
+    assert tool.main([str(i18n)]) == 1
+
+
 def test_a_directory_without_ts_files_is_reported(tmp_path: Path) -> None:
     tool = _load_tool()
     problems = tool.check_directory(tmp_path)
