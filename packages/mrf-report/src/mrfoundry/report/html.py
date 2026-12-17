@@ -350,17 +350,25 @@ def _warnings_block(warnings: Iterable[AnalysisWarning]) -> str:
 
 
 def _warning_values(warning: AnalysisWarning) -> str:
-    """The values a warning refers to, as stored (SI)."""
+    """The values a warning refers to, as stored (SI); a stored ``-0.0`` reads ``0``."""
     # "1" is the stored marker of a dimensionless value: it is not a unit to print.
     unit = f" {_closed(warning.unit)}" if warning.unit and warning.unit != "1" else ""
     bits = []
     if warning.quantity is not None:
         bits.append(f"quantity {_closed(warning.quantity)}")
     if warning.value is not None:
-        bits.append(f"value {format_significant(warning.value)}{unit}")
+        bits.append(f"value {format_significant(display_zero(warning.value))}{unit}")
     if warning.valid_min is not None or warning.valid_max is not None:
-        low = "-inf" if warning.valid_min is None else format_significant(warning.valid_min)
-        high = "+inf" if warning.valid_max is None else format_significant(warning.valid_max)
+        low = (
+            "-inf"
+            if warning.valid_min is None
+            else format_significant(display_zero(warning.valid_min))
+        )
+        high = (
+            "+inf"
+            if warning.valid_max is None
+            else format_significant(display_zero(warning.valid_max))
+        )
         bits.append(f"valid range [{low}, {high}]{unit}")
     if not bits:
         return ""
@@ -926,9 +934,10 @@ def _scaled(value_si: float, shown: float, unit_si: str, unit: str) -> str:
     Normally in ``data-si`` and the tooltip; for print, inline in parentheses. When the
     conversion overflows (a huge stored value becomes ``inf``) or is not a number, the stored SI
     value is shown instead of the converted one, so a finite stored value never reads ``inf``.
+    A stored ``-0.0`` is shown as ``0``; ``data-si`` and the tooltip keep the stored value.
     """
     si = f"{value_si!r} {unit_si}"
-    text = f"{format_significant(shown)} {unit}" if math.isfinite(shown) else si
+    text = f"{format_significant(display_zero(shown))} {unit}" if math.isfinite(shown) else si
     if _FOR_PRINT.get():
         return _e(text) if text == si else f"{_e(text)} ({_e(si)})"
     return f'<span data-si="{_e(si)}" title="{_e(si)}">{_e(text)}</span>'
@@ -1087,7 +1096,11 @@ def _timings(record: AnalysisRecord) -> str:
 
 
 def _seconds(seconds: float) -> str:
-    """A stored duration for display: three decimals, or significant digits when huge."""
+    """A stored duration for display: three decimals, or significant digits when huge.
+
+    A stored ``-0.0`` is shown as ``0.000``, not ``-0.000``.
+    """
+    seconds = display_zero(seconds)
     if abs(seconds) < PLAIN_DECIMAL_MAX:
         return f"{seconds:.3f}"
     return format_significant(seconds)
