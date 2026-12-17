@@ -140,8 +140,9 @@ def _make_repo_with_bytes_names(tmp_path: Path, tracked: list[bytes]) -> Path:
     repo.mkdir()
     _git(repo, "init", "-q")
     for name in tracked:
-        target = os.path.join(os.fsencode(repo), name)
         try:
+            # Windows refuses a bytes path that is not UTF-8 already here (UnicodeDecodeError).
+            target = os.path.join(os.fsencode(repo), name)
             os.makedirs(os.path.dirname(target), exist_ok=True)
             with open(target, "wb") as handle:
                 handle.write(b"x = 1\n")
