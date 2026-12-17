@@ -5,6 +5,7 @@ temporary ``QSettings`` INI file: a window is changed and closed, and a new wind
 with the same settings file must look the same.
 """
 
+import shutil
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -205,3 +206,119 @@ def test_save_then_restore_reports_both_parts_restored(
     assert second_dock.isHidden()
     first.deleteLater()
     second.deleteLater()
+
+
+# -- a settings file that cannot be written -----------------------------------------------
+# The language is saved the same way (:func:`mrfoundry.app.languages.save_language`), so its
+# warning is tested here too.
+
+
+def _settings_that_cannot_be_written(folder: Path) -> "QSettings":
+    """Settings whose file exists and was read, and which then cannot be written.
+
+    The folder is replaced by a regular file, as in ``test_recent_projects.py``. This fails
+    for every user, root included, unlike a read-only folder.
+    """
+    from PySide6.QtCore import QSettings
+
+    folder.mkdir()
+    settings = _settings(folder / "settings.ini")
+    settings.setValue("other/key", "value")
+    settings.sync()
+    assert settings.status() == QSettings.Status.NoError
+    settings = _settings(folder / "settings.ini")
+    assert settings.allKeys()  # read the file before its folder goes away
+    shutil.rmtree(folder)
+    folder.write_bytes(b"")
+    return settings
+
+
+def test_a_window_layout_that_cannot_be_saved_logs_a_warning(
+    qapp: "QApplication", tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from PySide6.QtWidgets import QMainWindow
+
+    from mrfoundry.app.window_geometry import (
+        WINDOW_GEOMETRY_SETTINGS_KEY,
+        WINDOW_STATE_SETTINGS_KEY,
+        save_window_layout,
+    )
+
+    folder = tmp_path / "config"
+    settings = _settings_that_cannot_be_written(folder)
+    window = QMainWindow()
+    with caplog.at_level("WARNING", logger="mrfoundry.app.window_geometry"):
+        save_window_layout(settings, window)  # returns normally, so the window closes
+    [record] = caplog.records
+    message = record.getMessage()
+    assert (folder / "settings.ini").as_posix() in message  # Qt names files with "/"
+    assert WINDOW_GEOMETRY_SETTINGS_KEY in message
+    assert WINDOW_STATE_SETTINGS_KEY in message
+    assert "AccessError" in message
+    window.deleteLater()
+
+
+def test_a_language_that_cannot_be_saved_logs_a_warning(
+    qapp: "QApplication", tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from mrfoundry.app.languages import LANGUAGE_SETTINGS_KEY, save_language
+
+    folder = tmp_path / "config"
+    settings = _settings_that_cannot_be_written(folder)
+    with caplog.at_level("WARNING", logger="mrfoundry.app.languages"):
+        save_language(settings, "pl")  # returns normally, so the switch goes on
+    [record] = caplog.records
+    message = record.getMessage()
+    assert (folder / "settings.ini").as_posix() in message
+    assert LANGUAGE_SETTINGS_KEY in message
+    assert "AccessError" in message
+
+
+def test_a_save_after_a_temporary_failure_logs_nothing(
+    qapp: "QApplication", tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """One ``QSettings`` for the session, as in the app: it keeps reporting the failure."""
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QMainWindow
+
+    from mrfoundry.app.languages import LANGUAGE_SETTINGS_KEY, save_language
+    from mrfoundry.app.window_geometry import WINDOW_GEOMETRY_SETTINGS_KEY, save_window_layout
+
+    folder = tmp_path / "config"
+    path = folder / "settings.ini"
+    settings = _settings_that_cannot_be_written(folder)
+    window = QMainWindow()
+    with caplog.at_level("WARNING"):
+        save_language(settings, "pl")
+        save_window_layout(settings, window)
+    assert len(caplog.records) == 2
+
+    folder.unlink()  # the folder can be written again, e.g. a full disk was freed
+    folder.mkdir()
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        save_language(settings, "en")
+        save_window_layout(settings, window)
+    assert caplog.records == []
+    assert settings.status() != QSettings.Status.NoError
+    stored = _settings(path)
+    assert stored.value(LANGUAGE_SETTINGS_KEY) == "en"
+    assert stored.contains(WINDOW_GEOMETRY_SETTINGS_KEY)
+    window.deleteLater()
+
+
+def test_saves_to_a_settings_file_that_can_be_written_log_nothing(
+    qapp: "QApplication", tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from PySide6.QtWidgets import QMainWindow
+
+    from mrfoundry.app.languages import save_language
+    from mrfoundry.app.window_geometry import save_window_layout
+
+    settings = _settings(tmp_path / "settings.ini")
+    window = QMainWindow()
+    with caplog.at_level("WARNING"):
+        save_language(settings, "pl")
+        save_window_layout(settings, window)
+    assert caplog.records == []
+    window.deleteLater()

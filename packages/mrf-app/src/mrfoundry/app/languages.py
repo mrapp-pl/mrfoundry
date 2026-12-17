@@ -20,6 +20,13 @@ lupdate reads every module of the package, so strings in new modules are picked 
 
 The tests in ``tests/test_translations.py`` and ``tools/check_translations.py`` fail when the
 ``.ts`` file is out of date with the code or has untranslated entries.
+
+When the chosen language cannot be written to the settings file (for example a read-only
+configuration folder or a full disk), a warning names the file and the key. The language is
+still switched: ``QSettings`` keeps it in memory for the rest of the session, but it is lost at
+the next start. A write after an earlier failure logs nothing, although the ``QSettings`` object
+keeps reporting that failure (see :func:`_sync`), as for the recent projects in
+:mod:`mrfoundry.app.recent_projects`.
 """
 
 import logging
@@ -111,10 +118,40 @@ def load_language(settings: QSettings) -> str:
 
 
 def save_language(settings: QSettings, language: str) -> None:
-    """Store ``language`` in ``settings`` so it is used on the next start."""
+    """Store ``language`` in ``settings`` so it is used on the next start.
+
+    A failed write to the settings file logs a warning and returns normally.
+    """
     _check_supported(language)
     settings.setValue(LANGUAGE_SETTINGS_KEY, language)
+    _sync(settings, language)
+
+
+def _sync(settings: QSettings, language: str) -> None:
+    """Write ``settings`` to its file; log a warning when ``language`` did not reach it.
+
+    The same rule as ``recent_projects._sync``: the status of a ``QSettings`` object keeps its
+    first error for the life of the object, so when it is not ``NoError``, fresh settings on the
+    same file decide. For an INI file they try to write the changes still pending again when
+    they are created, so their status tells whether this write reached the file; where nothing
+    is shared (the Windows registry), reading the language back does.
+    """
     settings.sync()
+    if settings.status() == QSettings.Status.NoError:
+        return
+    check = QSettings(settings.fileName(), settings.format())
+    status = check.status()
+    if status == QSettings.Status.NoError and check.value(LANGUAGE_SETTINGS_KEY) == language:
+        return
+    if status == QSettings.Status.NoError:
+        status = settings.status()
+    _log.warning(
+        "the settings file %s reports %s after saving the language (%s); "
+        "the change may be lost at the next start",
+        settings.fileName(),
+        status.name,
+        LANGUAGE_SETTINGS_KEY,
+    )
 
 
 def _check_supported(language: str) -> None:
