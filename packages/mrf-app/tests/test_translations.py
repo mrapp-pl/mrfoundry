@@ -2,6 +2,7 @@
 
 import re
 import shutil
+import string
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -24,7 +25,35 @@ from mrfoundry.app.languages import (
 TRANSLATED_LANGUAGES = [lang for lang in SUPPORTED_LANGUAGES if lang != SOURCE_LANGUAGE]
 # Every module of the app package, so tr() strings added in a new module are checked too.
 SOURCES_WITH_TR = sorted(Path(languages.__file__).resolve().parent.glob("*.py"))
-_PLACEHOLDER = re.compile(r"\{[a-z_]+\}")
+
+
+def _format_fields(text: str) -> list[tuple[str, str | None, str]]:
+    """Return the sorted ``(name, conversion, format spec)`` of every field in ``text``.
+
+    The fields are read the way ``str.format`` reads them, so positional fields (``{}``,
+    ``{0}``), names in any case and conversions count too. An unmatched brace raises
+    ``ValueError``, as ``str.format`` would.
+    """
+    return sorted(
+        (name, conversion, spec or "")
+        for _literal, name, spec, conversion in string.Formatter().parse(text)
+        if name is not None
+    )
+
+
+def _field_mismatch(source: str, translation: str) -> str | None:
+    """Return why ``translation`` cannot be formatted like ``source``, or ``None`` if it can."""
+    try:
+        expected = _format_fields(source)
+    except ValueError as error:
+        return f"source {source!r} is not a valid format string: {error}"
+    try:
+        actual = _format_fields(translation)
+    except ValueError as error:
+        return f"translation {translation!r} is not a valid format string: {error}"
+    if actual != expected:
+        return f"translation {translation!r} has fields {actual}, source has {expected}"
+    return None
 
 
 def _messages(ts_path: Path) -> list[tuple[str, str, ET.Element]]:
@@ -51,10 +80,46 @@ def test_every_message_is_translated(language: str) -> None:
 
 @pytest.mark.parametrize("language", TRANSLATED_LANGUAGES)
 def test_translations_keep_the_placeholders(language: str) -> None:
-    for _context, source, translation in _messages(translation_source(language)):
-        assert sorted(_PLACEHOLDER.findall(translation.text or "")) == sorted(
-            _PLACEHOLDER.findall(source)
-        ), source
+    mismatches = [
+        mismatch
+        for _context, source, translation in _messages(translation_source(language))
+        if (mismatch := _field_mismatch(source, translation.text or "")) is not None
+    ]
+    assert mismatches == []
+
+
+@pytest.mark.parametrize(
+    "translation",
+    [
+        "Stop projektu: {alloy} {0}",
+        "Stop projektu: {alloy} {Alloy}",
+        "Stop projektu: {alloy} {alloy2}",
+        "Stop projektu: {alloy} }",
+        "Stop projektu: {alloy} {}",
+        "Stop projektu: {alloy!r}",
+        "Stop projektu: {alloy:>10}",
+        "Stop projektu:",
+    ],
+)
+def test_a_translation_with_other_format_fields_is_reported(translation: str) -> None:
+    assert _field_mismatch("Alloy of the project: {alloy}", translation) is not None
+
+
+def test_a_source_that_is_not_a_format_string_is_reported() -> None:
+    assert _field_mismatch("Stray brace }", "Zbłąkany nawias }") is not None
+
+
+@pytest.mark.parametrize(
+    ("source", "translation"),
+    [
+        ("Alloy of the project: {alloy}", "Stop projektu: {alloy}"),
+        ("{count} of {total}", "{total}: {count}"),
+        ("Open project", "Otwórz projekt"),
+        ("Braces {{kept}}: {name}", "Nawiasy {{zostają}}: {name}"),
+    ],
+)
+def test_a_translation_with_the_same_format_fields_passes(source: str, translation: str) -> None:
+    assert _field_mismatch(source, translation) is None
 
 
 @pytest.mark.parametrize("language", TRANSLATED_LANGUAGES)
