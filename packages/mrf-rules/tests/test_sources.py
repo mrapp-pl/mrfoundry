@@ -15,6 +15,12 @@ def test_source_keys_pass_through_without_duplicates() -> None:
     assert keys == ("Fixture2000", "Fixture2001")
 
 
+def test_source_keys_keep_the_order_they_are_given_in() -> None:
+    # The docstring promises the input order (first of two duplicates), not a sorted one.
+    keys = check_source_keys(["Fixture2001", "Fixture2000", "Fixture2001"], parameter="p")
+    assert keys == ("Fixture2001", "Fixture2000")
+
+
 def _generator(keys: tuple[str, ...]) -> Iterator[str]:
     yield from keys
 

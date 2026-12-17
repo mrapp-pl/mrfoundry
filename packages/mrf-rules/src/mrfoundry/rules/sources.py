@@ -41,18 +41,19 @@ _BINARY_TYPES: Final = (bytes, bytearray, memoryview)
 def check_source_keys(source_keys: Iterable[str], *, parameter: str) -> SourceKeys:
     """Validate the source keys of ``parameter`` and return them without duplicates.
 
-    An empty tuple is allowed: it means the parameter has no source yet. Any other iterable
-    of keys (a list, an iterator, a generator) is read once into a tuple before the keys are
-    validated, as the sequence inputs of the gating rules are, so a one-shot iterator gives
-    the same keys as a list.
-
-    A single string is an ``Iterable[str]`` to a type checker, so the signature accepts it,
-    but it is rejected at runtime: it would be read as one-letter keys.
+    An empty iterable is allowed: it means the parameter has no source yet. Any iterable of
+    keys (a tuple, a list, an iterator, a generator) is read once into a tuple before the
+    keys are validated, as the sequence inputs of the gating rules are, so a one-shot
+    iterator gives the same keys as a list. The keys keep the order in which
+    ``source_keys`` yields them (the first of two duplicates stays), so an unordered
+    ``set`` gives them in an order that can change between runs: pass a tuple or a list.
 
     Raises:
-        TypeError: if ``source_keys`` is a single string instead of a tuple of keys (a
-            string would be read as a tuple of one-letter keys), or a binary sequence
-            (``bytes``, ``bytearray`` or ``memoryview``), even an empty one.
+        TypeError: if ``source_keys`` is a single string instead of an iterable of keys,
+            or a binary sequence (``bytes``, ``bytearray`` or ``memoryview``), even an
+            empty one. A string is an ``Iterable[str]`` to a type checker, so the
+            signature accepts it, but it is rejected at runtime because it would be read
+            as one-letter keys.
         ValueError: if a key is not a valid BibTeX key, e.g. blank, with a space, or the
             ``TODO(source)`` placeholder (pass no key instead).
     """
