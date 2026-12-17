@@ -152,7 +152,7 @@ def load_baseline(path: Path) -> tuple[dict[str, Any] | None, str]:
 def _hot_spots_failure(result: dict[str, Any]) -> str:
     """``status: detail`` of a hot-spots result that is not ok (``status`` alone without detail).
 
-    ``bench_hot_spots.py`` writes ``aborted`` (with the memory or time limit it passed) or
+    ``bench_hot_spots.py`` writes ``aborted`` (with the memory limit it passed) or
     ``failed`` (with the child's exit code) as ``status`` and the reason as ``detail``.
     """
     status = _flat(str(result.get("status") or "")) or "no status"
