@@ -215,7 +215,7 @@ def _git(root: Path, *args: str) -> str | None:
         flags = subprocess.CREATE_NO_WINDOW
     try:
         # Bytes, not text: with ``core.quotePath=false`` git prints file names as they are,
-        # which need not decode in the locale encoding.
+        # which need not decode in the locale encoding or in UTF-8.
         completed = subprocess.run(
             ["git", "-C", str(root), *args],
             capture_output=True,
@@ -228,5 +228,6 @@ def _git(root: Path, *args: str) -> str | None:
         return None
     if completed.returncode != 0:
         return None
-    # A commit name is ASCII; a file name that does not decode only has to stay non-empty.
+    # The commit hash from rev-parse is ASCII; a status line whose file name does not decode
+    # only has to stay non-empty.
     return completed.stdout.decode("utf-8", errors="replace")
