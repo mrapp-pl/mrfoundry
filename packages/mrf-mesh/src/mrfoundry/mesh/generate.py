@@ -363,7 +363,8 @@ class GeneratedVoxelGrid:
         located_fill_check: :attr:`fill_check` located on the triangles of the surface
             mesh, as :func:`locate_grid_quality` gives it; ``None`` unless
             :func:`generate_voxel_grid` was asked for it (``locate_quality=True``). Not part
-            of the provenance.
+            of the provenance, and left out of equality, hash and ``repr``: a result
+            compares as its grid and parameters alone.
     """
 
     grid: VoxelGrid
@@ -380,7 +381,9 @@ class GeneratedVoxelGrid:
     estimate_stable: bool | None = None
     fill_check: FillCheck | None = None
     thinnest_wall_uncertainty_m: float | None = None
-    located_fill_check: LocatedFillCheck | None = None
+    located_fill_check: LocatedFillCheck | None = dataclasses.field(
+        default=None, compare=False, repr=False
+    )
 
     @property
     def has_warnings(self) -> bool:

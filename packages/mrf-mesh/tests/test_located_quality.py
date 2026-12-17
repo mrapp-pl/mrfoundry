@@ -428,3 +428,15 @@ def test_the_generator_searches_the_shells_once(monkeypatch: pytest.MonkeyPatch)
     assert len(calls) == 1
     locate_grid_quality(mesh, generated)
     assert len(calls) == 2
+
+
+def test_the_located_check_takes_no_part_in_equality_hash_or_repr() -> None:
+    # The located check is not part of the provenance: two results of the same call
+    # compare, hash and print as the grid alone does.
+    mesh = _web()
+    default = generate_voxel_grid(mesh, 0.01)
+    first = generate_voxel_grid(mesh, 0.01, locate_quality=True)
+    second = generate_voxel_grid(mesh, 0.01, locate_quality=True)
+    assert first == second == default
+    assert hash(first) == hash(second) == hash(default)
+    assert repr(first) == repr(default)
