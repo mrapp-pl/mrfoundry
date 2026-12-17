@@ -7,6 +7,7 @@ attribute on the source module; nothing is computed for real on the failing path
 from __future__ import annotations
 
 import io
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -141,3 +142,40 @@ def test_a_bundled_user_guide_passes(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     stream = io.StringIO()
     smoke_test._check_user_guide(_Log(stream))
     assert "user guide: index loaded, " in stream.getvalue()
+
+
+def _unwritable_log_paths(tmp_path: Path) -> dict[str, Path]:
+    """Log paths that cannot be written: under a regular file, and an existing folder."""
+    regular_file = tmp_path / "file"
+    regular_file.write_text("", encoding="utf-8")
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    return {"under a file": regular_file / "log.txt", "a folder": folder}
+
+
+@pytest.mark.parametrize("case", ["under a file", "a folder"])
+def test_an_unwritable_log_path_fails_with_one_error_line(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    case: str,
+) -> None:
+    def must_not_run(_qt_argv: list[str], _log: _Log) -> int:
+        raise AssertionError("the smoke test ran without a log file")
+
+    monkeypatch.setattr(smoke_test, "_run_logged", must_not_run)
+    log_path = _unwritable_log_paths(tmp_path)[case]
+    assert smoke_test.run_smoke_test([], log_path) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    lines = captured.err.splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith(f"error: cannot write the smoke test log to {log_path}: ")
+
+
+def test_an_unwritable_log_path_without_stderr_fails_silently(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(smoke_test, "_run_logged", lambda _qt_argv, _log: 0)
+    monkeypatch.setattr(sys, "stderr", None)
+    assert smoke_test.run_smoke_test([], _unwritable_log_paths(tmp_path)["a folder"]) == 1
