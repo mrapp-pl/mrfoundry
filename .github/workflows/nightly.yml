@@ -141,11 +141,11 @@ jobs:
 
       # Hot-spot convergence h vs h/2 (PLAN section 5, ADR 0011 "To verify"). Report only: the
       # repository has no threshold for it (TODO(source), see tools/hot_spot_convergence_report.py),
-      # so numbers and the function's warnings go to the summary and a step failure does not
-      # hide the other results.
+      # so numbers and the function's warnings go to the summary and no result fails the step.
+      # A crash of the report (a non-zero exit or a traceback) fails the step and the job; the
+      # later steps still run, because they all have `!cancelled()` or `always()`.
       - name: Hot-spot convergence report of the T0 solids
         if: ${{ !cancelled() }}
-        continue-on-error: true
         run: |
           set -o pipefail
           {
