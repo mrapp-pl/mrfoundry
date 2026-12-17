@@ -1,6 +1,6 @@
 # PyInstaller spec of the desktop app, --onedir mode. See installer/README.md.
 #
-# Build from the repository root (the same commands as the "Build" section of
+# Build from the repository root (the bundle commands of the "Build" section of
 # installer/README.md):
 #     uv sync --all-packages --locked --no-dev --group installer
 #     uv run --no-sync python -m mrfoundry.app.translation_build
