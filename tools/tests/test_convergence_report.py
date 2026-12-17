@@ -85,6 +85,58 @@ def test_rejects_invalid_input(tmp_path: Path) -> None:
         tool.main(["--threads", "0"])
 
 
+@pytest.mark.parametrize(
+    "t0_option",
+    [["--t0-solids", "cube"], ["--t0-size-mm", "50"], ["--t0-wall-mm", "10"]],
+)
+def test_t0_options_with_a_mesh_file_need_t0(
+    t0_option: list[str], capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    # Issue #1368: a T0 option given with a mesh file but without --t0 had no effect, no
+    # message and exit code 0. It is a usage error now, raised before any study runs.
+    from mrfoundry.geometry import t0
+
+    path = tmp_path / "part.stl"
+    t0.cube(40.0).mesh.to_trimesh().export(path)
+    tool = _load_tool()
+    with pytest.raises(SystemExit) as excinfo:
+        tool.main([str(path), *t0_option, "--voxel-mm", "10", "--check"])
+    assert excinfo.value.code == 2
+    captured = capsys.readouterr()
+    assert f"{t0_option[0]} needs --t0 when a mesh file is given" in captured.err
+    assert captured.out == ""
+    assert "running" not in captured.err
+
+
+def test_t0_options_with_a_mesh_file_name_every_option(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    path = tmp_path / "part.stl"
+    path.write_text("solid empty\nendsolid empty\n", encoding="utf-8")
+    tool = _load_tool()
+    with pytest.raises(SystemExit) as excinfo:
+        tool.main([str(path), "--t0-size-mm", "50", "--t0-wall-mm", "10"])
+    assert excinfo.value.code == 2
+    assert "--t0-size-mm, --t0-wall-mm need --t0 when a mesh file is given" in (
+        capsys.readouterr().err
+    )
+
+
+def test_t0_options_with_a_mesh_file_and_t0_run_both(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    from mrfoundry.geometry import t0
+
+    path = tmp_path / "part.stl"
+    t0.cube(40.0).mesh.to_trimesh().export(path)
+    tool = _load_tool()
+    argv = [str(path), "--t0", "--t0-solids", "cube", "--t0-size-mm", "40", "--t0-wall-mm", "10"]
+    assert tool.main([*argv, "--voxel-mm", "10"]) == 0
+    text = capsys.readouterr().out
+    assert "\n| T0 cube |" in text
+    assert "\n| part.stl | 10 | 5 |" in text
+
+
 def test_check_passes_when_both_grids_are_exact(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
