@@ -20,6 +20,7 @@ language (:func:`~mrfoundry.app.number_text.localize_number`).
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
@@ -61,6 +62,7 @@ __all__ = [
     "InMemoryTimeSeries",
     "TimeSeriesSource",
     "TimeSeriesView",
+    "distinguishing_digits",
     "frame_interval_ms",
     "series_value_range",
     "shown_cells",
@@ -74,9 +76,14 @@ DEFAULT_FRAMES_PER_SECOND: Final = 5
 """Playback speed chosen when the player opens."""
 _MS_PER_S: Final = 1000
 _VALUE_DIGITS: Final = 4
-"""Significant digits of the shown values (display only)."""
+"""Fewest significant digits of the shown values (display only); the two ends of the color
+range get more where they would otherwise read the same (:func:`distinguishing_digits`)."""
 _TIME_DIGITS: Final = 6
-"""Significant digits of the shown frame time, so close frames read differently."""
+"""Fewest significant digits of the shown frame time; a series whose neighboring frame
+times would read the same with them gets more (:func:`distinguishing_digits`), so two
+frames never show the same time."""
+_MAX_DIGITS: Final = 17
+"""Most significant digits ever shown: enough to tell any two different doubles apart."""
 _COLORMAP: Final = "viridis"
 _EN_DASH: Final = "\N{EN DASH}"
 
@@ -188,6 +195,28 @@ def series_value_range(source: TimeSeriesSource) -> tuple[float, float] | None:
     return low, high
 
 
+def distinguishing_digits(values: Sequence[float], min_digits: int) -> int:
+    """Return the fewest significant digits, at least ``min_digits``, that tell ``values`` apart.
+
+    With that many digits :func:`~mrfoundry.core.units.format_significant` gives every
+    two different values in ``values`` different texts. Equal values always read the same;
+    they do not add digits, and neither do values that are not finite (``nan``, ``inf``).
+    No more than 17 digits are added, which tell any two different finite doubles apart.
+    For display only.
+    """
+    if min_digits < 1:
+        raise ValueError(f"min_digits must be positive, got {min_digits}")
+    # Rounding keeps the order, so it is enough to compare neighbors of the sorted values.
+    ordered = sorted({value for value in values if math.isfinite(value)})
+    digits = min_digits
+    while digits < _MAX_DIGITS and any(
+        format_significant(left, digits) == format_significant(right, digits)
+        for left, right in pairwise(ordered)
+    ):
+        digits += 1
+    return digits
+
+
 def frame_interval_ms(frames_per_second: int) -> int:
     """Return the timer interval in milliseconds for ``frames_per_second`` (at least 1 ms)."""
     if frames_per_second <= 0:
@@ -237,6 +266,10 @@ class TimeSeriesView(QWidget):
         self._cells: pv.UnstructuredGrid | None = None
         self._cell_indices: NDArray[np.intp] | None = None
         self._value_range = series_value_range(source)
+        self._time_digits = distinguishing_digits(
+            [source.frame_time_s(index) for index in range(source.frame_count)], _TIME_DIGITS
+        )
+        self._range_digits = distinguishing_digits(self._value_range or (), _VALUE_DIGITS)
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
         """Decimal separator of the UI language (set by the window); a dot by default."""
 
@@ -463,9 +496,9 @@ class TimeSeriesView(QWidget):
 
     # -- texts -------------------------------------------------------------------------
 
-    def number(self, value: float) -> str:
-        """Return ``value`` with the shown digits and the decimal separator of the UI."""
-        return localize_number(format_significant(value, _VALUE_DIGITS), self.decimal_point())
+    def number(self, value: float, digits: int = _VALUE_DIGITS) -> str:
+        """Return ``value`` with ``digits`` significant digits and the UI's decimal separator."""
+        return localize_number(format_significant(value, digits), self.decimal_point())
 
     def legend_title(self) -> str:
         """Title of the color bar: the quantity and its unit."""
@@ -514,20 +547,20 @@ class TimeSeriesView(QWidget):
         return self.tr("Frame {index} of {count}, t = {time} s").format(
             index=self.frame_index + 1,
             count=count,
-            time=localize_number(
-                format_significant(self._source.frame_time_s(self.frame_index), _TIME_DIGITS),
-                self.decimal_point(),
-            ),
+            time=self.number(self._source.frame_time_s(self.frame_index), self._time_digits),
         )
 
     def range_text(self) -> str:
-        """Return the text that gives the color range over all frames."""
+        """Return the text that gives the color range over all frames.
+
+        Both ends get the same digits, enough that different ends never read the same.
+        """
         if self._value_range is None:
             return self.tr("No values to show.")
         low, high = self._value_range
         return self.tr("Color range over all frames: {low}{dash}{high} {unit}").format(
-            low=self.number(low),
+            low=self.number(low, self._range_digits),
             dash=_EN_DASH,
-            high=self.number(high),
+            high=self.number(high, self._range_digits),
             unit=self._source.unit,
         )
