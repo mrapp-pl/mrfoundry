@@ -17,10 +17,15 @@ Two entry points differ only in where the distance field comes from:
 The stored field is float32 converted to float64, so its zones can differ from those of the
 field in memory; the tests record how.
 
-A mesh that is not the one of the field makes ``analyze_hot_spots`` raise ``ValueError``; the
-job lets it pass, and :class:`~mrfoundry.app.background_jobs.JobWorker` reports it as a failure
-(not as a result). All quantities are SI; the stages are ``STAGE_HOT_SPOTS`` and
-``STAGE_ZONE_MODULI`` of ``mrfoundry.workflow``.
+``analyze_hot_spots`` checks the mesh only against the bounding box of the field: it raises
+``ValueError`` when a voxel inside the solid has its center more than half a voxel edge
+outside the bounding box of the mesh. The job lets that error pass, and
+:class:`~mrfoundry.app.background_jobs.JobWorker` reports it as a failure (not as a result).
+Another mesh that encloses the solid voxels raises nothing: the job returns zones whose cooling
+areas come from that mesh, and only the warnings of the result point at it, above all the
+voxel-volume warning (quantity
+:data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_QUANTITY`). All quantities are SI;
+the stages are ``STAGE_HOT_SPOTS`` and ``STAGE_ZONE_MODULI`` of ``mrfoundry.workflow``.
 """
 
 from __future__ import annotations
@@ -51,7 +56,9 @@ def analyze_shown_feeding_zones(
     prominence threshold in meters, or ``None`` for the default of the analysis.
 
     Raises:
-        ValueError: ``mesh`` is not the mesh of the field, or the threshold is invalid.
+        ValueError: A voxel inside the solid lies outside the bounding box of ``mesh``, or
+            the threshold is invalid. Another mesh that encloses the solid voxels is not an
+            error; the voxel-volume warning of the result points at it (module docstring).
     """
     return analyze_hot_spots(
         shown.field, mesh, min_prominence_m=min_prominence_m, report_stage=report_stage
@@ -70,7 +77,10 @@ def analyze_stored_feeding_zones(
     file and the mesh is that of ``opened.result``.
 
     Raises:
-        ValueError: The stored field is incomplete, or the mesh is not the mesh of the field.
+        ValueError: The stored field is incomplete, a voxel inside the solid lies outside
+            the bounding box of the mesh, or the threshold is invalid. Another mesh that
+            encloses the solid voxels is not an error; the voxel-volume warning of the result
+            points at it (module docstring).
         KeyError: The results file is not in the project.
     """
     field = load_distance_field(opened.loaded, record)
