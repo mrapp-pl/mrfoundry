@@ -316,10 +316,15 @@ def test_save_as_rescues_unsaved_changes_when_the_open_file_cannot_be_read(
         result = import_casting_model(other / "block.stl", "mm", registry=build_reader_registry())
         create_project_from_import(result, project, overwrite=True)
     old_bytes = project.read_bytes()
-    warnings: list[tuple[str, str]] = []
+    # (title, text, "Show Details..." text). A plain QMessageBox.warning has no details.
+    warnings: list[tuple[str, str, str]] = []
     monkeypatch.setattr(
         "PySide6.QtWidgets.QMessageBox.warning",
-        lambda _parent, title, text, *_args: warnings.append((title, text)),
+        lambda _parent, title, text, *_args: warnings.append((title, text, "")),
+    )
+    monkeypatch.setattr(
+        "PySide6.QtWidgets.QMessageBox.exec",
+        lambda box: warnings.append((box.windowTitle(), box.text(), box.detailedText())),
     )
     rescue = tmp_path / "rescue.mrcast"
 
@@ -337,12 +342,20 @@ def test_save_as_rescues_unsaved_changes_when_the_open_file_cannot_be_read(
             "read, so analyses another program may have added to it are not in rescue.mrcast:\n"
             "The file is damaged or is not a valid mrFOUNDRY project."
         )
+        error_class = "CorruptedProjectError"
     else:  # the file was read: it holds another model, and Save as never writes it
         expected = (
             "The project was saved as rescue.mrcast, but the open file block.mrcast now holds "
             "another casting model, so its analyses are not in rescue.mrcast."
         )
-    assert warnings == [("Analyses not merged", expected)]
+        error_class = "ProjectMismatchError"
+    assert [(title, text) for title, text, _details in warnings] == [
+        ("Analyses not merged", expected)
+    ]
+    # The technical detail of the error is under "Show Details...", not in the main text.
+    details = warnings[0][2]
+    assert details.startswith(f"{error_class}: ")
+    assert details.removeprefix(f"{error_class}: ")
 
 
 def test_save_as_after_open_model_drops_the_unstored_analysis(

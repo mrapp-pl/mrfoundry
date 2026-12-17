@@ -1251,8 +1251,9 @@ class MainWindow(QMainWindow):
         not_stored = opened.solid_not_stored
         if not_stored is not None:
             # The project is usable; only STEP export is missing. Tell the user, as
-            # ``mrf import`` prints a warning.
-            QMessageBox.warning(
+            # ``mrf import`` prints a warning. The technical detail of the error goes under
+            # "Show Details...", as in the other error dialogs (``error_texts``).
+            show_error_dialog(
                 self,
                 self.tr("Solid not stored"),
                 self.tr(
@@ -1260,6 +1261,7 @@ class MainWindow(QMainWindow):
                     "not be stored in it, so the project cannot be exported to a STEP "
                     "file:\n{reason}"
                 ).format(name=opened.path.name, reason=describe_error(not_stored.error)),
+                not_stored.error,
             )
 
     def _on_create_project_failed(self, model: Path, project: Path, error: BaseException) -> None:
