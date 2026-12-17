@@ -12,14 +12,15 @@ runs are repetitions of the same benchmark; the tool reduces every case to the m
 total time and records the spread across the repetitions, so that the noise of the runner is
 measured before any threshold is trusted. An EDT case is identified by label, grid path and
 voxel size (time = grid + EDT); a hot-spots case by shape and target voxel count (time = the
-median ``total_s`` of the run's repetitions; cases whose status is not ``ok`` are skipped).
+median ``total_s`` of the run's repetitions; cases whose status is not ``ok`` are failures).
 The step (``--step``) is part of a hot-spots key unless it is the default ``zones``.
 
 Cases that did not end ok never reach the summary, so they are reported as ``::warning::``
-annotations and in the Markdown report: an EDT case with an ``error`` (crashed, killed at the
-memory limit, unreadable model) in any run (``edt`` kind only: a hot-spots file records no
-error); and, for both kinds, a case that is ok in only some of the runs (it is compared from
-fewer samples) and a baseline case that is missing or not ok in the current runs. A set of
+annotations and in the Markdown report: a case that failed in any run, with why (an EDT case
+with an ``error``: crashed, killed at the memory limit, unreadable model; a hot-spots case whose
+``status`` is ``aborted`` or ``failed``, with its ``detail``; a case of either kind without a
+total time); a case that is ok in only some of the runs (it is compared from fewer samples);
+and a baseline case that is missing or not ok in the current runs. A set of
 runs in which no case ended ok at all is reported the same way and is the one condition that
 makes the tool exit with status 1 (after writing the summary and the report; the nightly
 appends the report to the job summary before it fails the step): it means the benchmark itself
@@ -148,21 +149,44 @@ def load_baseline(path: Path) -> tuple[dict[str, Any] | None, str]:
     return data, ""
 
 
-def _read_hot_spots(data: list[dict[str, Any]]) -> dict[str, float]:
+def _hot_spots_failure(result: dict[str, Any]) -> str:
+    """``status: detail`` of a hot-spots result that is not ok (``status`` alone without detail).
+
+    ``bench_hot_spots.py`` writes ``aborted`` (with the memory or time limit it passed) or
+    ``failed`` (with the child's exit code) as ``status`` and the reason as ``detail``.
+    """
+    status = _flat(str(result.get("status") or "")) or "no status"
+    detail = _flat(str(result.get("detail") or ""))
+    return f"{status}: {detail}" if detail else status
+
+
+def _read_hot_spots(
+    data: list[dict[str, Any]], failures: dict[str, str] | None = None
+) -> dict[str, float]:
     times: dict[str, float] = {}
+    seen: set[str] = set()
     for entry in data:
         result = entry.get("result", {})
-        if result.get("status") != "ok":
-            continue
-        total = entry.get("summary", {}).get("median_total_s")
-        if total is None:
-            reps = [seconds(r["total_s"]) for r in result.get("reps", [])]
-            if not reps:
-                continue
-            total = statistics.median(reps)
         key = hot_spots_case_key(result)
-        if key in times:
+        if key in seen:
             raise ValueError(f"duplicate benchmark case {key!r} in one file")
+        seen.add(key)
+        failure = ""
+        total = None
+        if result.get("status") != "ok":
+            failure = _hot_spots_failure(result)
+        else:
+            total = entry.get("summary", {}).get("median_total_s")
+            if total is None:
+                reps = [seconds(r["total_s"]) for r in result.get("reps", [])]
+                if reps:
+                    total = statistics.median(reps)
+                else:
+                    failure = "no total time"
+        if failure:
+            if failures is not None:
+                failures[key] = failure
+            continue
         times[key] = seconds(total)
     return times
 
@@ -194,9 +218,10 @@ def read_run_and_failures(
 ) -> tuple[dict[str, float], dict[str, str]]:
     """:func:`read_run` and the failed cases of the file: case key to its one-line error.
 
-    Only ``edt`` files record why a case failed (the ``error`` of a ``bench_edt.py`` row,
-    or ``no total time``); a ``hot-spots`` file gives no failures here (its non-ok cases are
-    still reported as partial or missing).
+    The error of an ``edt`` case is the ``error`` of its ``bench_edt.py`` row; that of a
+    ``hot-spots`` case whose ``status`` is not ``ok`` is ``status: detail`` of its
+    ``bench_hot_spots.py`` result (for example ``aborted: memory ... passed the limit ...``).
+    A case of either kind that has no total time fails with ``no total time``.
     """
     data = load_json(path)
     actual = detect_kind(data, str(path))
@@ -207,7 +232,7 @@ def read_run_and_failures(
     failures: dict[str, str] = {}
     try:
         if kind == "hot-spots":
-            return _read_hot_spots(data), failures
+            return _read_hot_spots(data, failures), failures
         return _read_edt(data, failures), failures
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise SystemExit(
