@@ -5,14 +5,14 @@ uses the same functions, so both show the same digits. The words around the numb
 translated in the app (:mod:`mrfoundry.app.field_panel`, :mod:`mrfoundry.app.project_panel`).
 
 * An **estimated** thinnest wall is shown with its stated uncertainty, ``38.3 ± 2.4`` mm.
-  The uncertainty is rounded to two significant digits when its first three digits are 100
-  to 354, and to one significant digit otherwise (355 to 999 rounds up to the next power of
-  ten with two digits), and the value to the same decimal place: a common convention
-  (the rounding rule of the Particle Data Group's Review of Particle Physics), so an
-  uncertainty of millimeters never comes with two decimals. An estimate of fewer than four
-  voxels has no stated uncertainty (it may come from a step of the voxelized surface) and
-  shows the value alone, next to the warning that the grid is too coarse and the estimate
-  unreliable; so do analyses stored before the uncertainty was recorded.
+  The uncertainty is rounded by its first three significant digits: 100 to 354 keep two
+  significant digits, 355 to 949 keep one, and 950 to 999 round up to the next power of ten
+  with two digits (0.95 is ``1.0``). The value is rounded to the same decimal place. This is
+  a common convention (the rounding rule of the Particle Data Group's Review of Particle
+  Physics), so an uncertainty of millimeters never comes with two decimals. An estimate of
+  fewer than four voxels has no stated uncertainty (it may come from a step of the voxelized
+  surface) and shows the value alone, next to the warning that the grid is too coarse and
+  the estimate unreliable; so do analyses stored before the uncertainty was recorded.
 * A **given** thinnest wall is shown as given, without an uncertainty.
 * The **voxels across** the thinnest wall that the analysis flags as too few (the warning
   ``VOXELS_ACROSS_WALL_QUANTITY``) are never shown as the minimum: :func:`voxel_count_below`
