@@ -5,6 +5,7 @@ INI file; the menu on a ``MainWindow`` with such a file. The STL models are gene
 ``tmp_path``; no CAD files are committed. The file dialogs and questions are monkeypatched.
 """
 
+import errno
 import shutil
 import sys
 import time
@@ -532,6 +533,63 @@ def test_a_missing_project_gives_a_message_and_is_removed(
     ]
     assert window.recent_projects == [second]
     assert _entry_texts(window) == ["&1 second.mrcast"]
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (PermissionError(errno.EACCES, "Permission denied"), "Access to the file was denied."),
+        (
+            OSError(errno.ENAMETOOLONG, "File name too long"),
+            "A file operation failed (disk, permissions, or the file is in use).",
+        ),
+    ],
+)
+def test_a_project_whose_path_cannot_be_checked_gives_a_message_and_is_kept(
+    window: "MainWindow",
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: OSError,
+    reason: str,
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    first = _create_project(window, tmp_path / "first.mrcast")
+    second = _create_project(window, tmp_path / "second.mrcast")
+    shown: list[tuple[str, str, str]] = []
+    # Error dialogs are QMessageBox instances shown with exec (show_error_dialog).
+    monkeypatch.setattr(
+        QMessageBox,
+        "exec",
+        lambda box: shown.append((box.windowTitle(), box.text(), box.detailedText())),
+    )
+    uncaught: list[BaseException] = []
+    monkeypatch.setattr(sys, "excepthook", lambda _type, value, _tb: uncaught.append(value))
+    original_exists = Path.exists
+
+    def exists(path: Path, *, follow_symlinks: bool = True) -> bool:
+        if path == first:
+            raise error
+        return original_exists(path, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "exists", exists)
+
+    window.recent_project_actions[1].trigger()
+    assert not window.open_recent_project(first)
+
+    assert uncaught == []
+    assert not window.is_busy
+    assert window.project_path == tmp_path / "second.mrcast"
+    message = (
+        "Cannot open project",
+        f"The project first.mrcast at {first} cannot be reached:\n{reason}\n"
+        "It stays in the list of recent projects.",
+        f"{type(error).__name__}: {error}",
+    )
+    assert shown == [message, message]
+    assert window.recent_projects == [second, first]
+    assert _entry_texts(window) == ["&1 second.mrcast", "&2 first.mrcast"]
 
 
 @pytest.mark.gui
