@@ -51,7 +51,11 @@ a folder that is not a directory, or an ``--out`` that is a directory ends with 
 and a usage message, as in ``tools/bench_hot_spots.py``.
 
 A model file that cannot be read (for example an empty STL file or an unsupported suffix)
-ends with one ``error:`` line and exit code 1 before any study runs.
+ends with one ``error:`` line and exit code 1 before any study runs. A study that cannot
+run (for example a model surface that is not watertight, so it cannot be voxelized, or a
+``--voxel-mm`` so small that a grid would exceed the cell limit) ends with one ``error:``
+line that names the case, and exit code 1, before any table is printed, as in
+``tools/hot_spot_convergence_report.py``.
 """
 
 from __future__ import annotations
@@ -176,7 +180,7 @@ def out_path_error(path: Path) -> str | None:
     return None
 
 
-def error_line(subject: Path, error: BaseException) -> str:
+def error_line(subject: Path | str, error: BaseException) -> str:
     """A one-line ``error:`` message that names ``subject`` once."""
     message = " ".join(str(error).split())
     if str(subject) not in message:
@@ -387,14 +391,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     results = []
     for case in cases:
         print(f"running {case.label} at {args.voxel_mm:g} mm ...", file=sys.stderr)
-        study = convergence_study(
-            case.mesh,
-            mm_to_m(args.voxel_mm),
-            alignment=case.alignment,
-            reference_max_distance_m=case.reference_max_distance_m,
-            reference_volume_m3=case.reference_volume_m3,
-            parallel=args.threads,
-        )
+        try:
+            study = convergence_study(
+                case.mesh,
+                mm_to_m(args.voxel_mm),
+                alignment=case.alignment,
+                reference_max_distance_m=case.reference_max_distance_m,
+                reference_volume_m3=case.reference_volume_m3,
+                parallel=args.threads,
+            )
+        except ValueError as error:
+            # Raised before any table is printed, e.g. for a surface that is not watertight
+            # (OpenSurfaceError) or a grid over the cell limit (CellLimitError).
+            raise SystemExit(error_line(case.label, error)) from error
         not_finer = refinement_error(
             case.label, study.coarse.grid.spacing_m, study.fine.grid.spacing_m
         )
