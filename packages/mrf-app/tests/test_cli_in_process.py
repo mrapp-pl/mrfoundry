@@ -318,8 +318,8 @@ def test_wall_text_shows_an_uncertainty_only_for_an_estimate(analyzed_project: P
 @pytest.mark.parametrize(
     ("wall_m", "uncertainty_m", "wall_line"),
     [
-        (1e306, 0.006, "thinnest wall: inf mm"),
-        (0.0384655, 1e306, "thinnest wall: 38.47 mm"),
+        (1e306, 0.006, "thinnest wall: inf mm (estimated"),
+        (0.0384655, 1e306, "thinnest wall: 38.47 mm (estimated"),
     ],
     ids=["huge value", "huge uncertainty"],
 )
