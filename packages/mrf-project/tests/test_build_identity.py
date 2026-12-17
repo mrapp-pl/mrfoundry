@@ -74,6 +74,26 @@ def test_git_source_flags_a_modified_tracked_file(tmp_path: Path) -> None:
 
 
 @needs_git
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a bytes file name that is not UTF-8")
+def test_a_modified_file_name_that_does_not_decode_is_still_read(tmp_path: Path) -> None:
+    # With core.quotePath=false git prints the name raw; 0xE9 alone is not valid UTF-8.
+    root, _ = _repo(tmp_path)
+    name = os.path.join(os.fsencode(root), b"caf\xe9.txt")
+    try:
+        with open(name, "wb") as file:
+            file.write(b"one\n")
+    except OSError:
+        pytest.skip("the file system cannot hold a file name that is not UTF-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "--no-gpg-sign", "-m", "second")
+    commit = _git(root, "rev-parse", "HEAD")
+    _git(root, "config", "core.quotePath", "false")
+    with open(name, "wb") as file:
+        file.write(b"two\n")
+    assert read_git_identity(root) == BuildIdentity(commit=commit, modified=True, source="git")
+
+
+@needs_git
 def test_an_untracked_file_does_not_make_the_tree_modified(tmp_path: Path) -> None:
     root, commit = _repo(tmp_path)
     (root / "scratch.txt").write_text("not tracked\n", encoding="utf-8")
