@@ -396,6 +396,9 @@ def test_save_keeps_a_group_the_process_is_a_member_of(
         (errno.ENOTSUP, errno.ENOTSUP),
         # Linux: the owner or group has no mapping in the process's user namespace.
         (errno.EINVAL, errno.EPERM),
+        # Any other owner error is skipped too, e.g. a FUSE file system without chown.
+        (errno.ENOSYS, errno.EPERM),
+        (errno.EIO, errno.EACCES),
     ],
 )
 def test_save_goes_on_when_owner_and_mode_cannot_be_set(
@@ -436,6 +439,41 @@ def test_save_goes_on_when_owner_and_mode_cannot_be_set(
     assert calls == ["fchown", "fchown", "fchmod"]
     assert load_project(path).project.name == "Bracket T0 rev B"
     assert [p.name for p in tmp_path.iterdir()] == ["bracket.mrcast"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX owners and file modes only")
+def test_save_sets_the_group_once_when_only_the_group_differs(
+    tmp_path: Path,
+    project: Project,
+    files: dict[str, bytes],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files)
+    os.chmod(path, 0o640)
+    created = os.stat(path)
+    real_fstat = os.fstat
+    chowns: list[tuple[int, ...]] = []
+
+    def other_group(fd: int) -> os.stat_result:
+        # The temporary file has the right owner but another group.
+        values = list(real_fstat(fd))
+        values[stat.ST_GID] = created.st_gid + 1
+        return os.stat_result(values)
+
+    def refused(*args: int) -> None:
+        chowns.append(args[1:])
+        raise OSError(errno.EPERM, os.strerror(errno.EPERM))
+
+    monkeypatch.setattr(os, "fstat", other_group)
+    monkeypatch.setattr(os, "fchown", refused)
+    save_project(project.model_copy(update={"name": "Bracket T0 rev B"}), path, files)
+    monkeypatch.undo()
+
+    # The first call already set only the group, so a refusal is not retried.
+    assert chowns == [(created.st_uid, created.st_gid)]
+    assert stat.S_IMODE(path.stat().st_mode) == 0o640
+    assert load_project(path).project.name == "Bracket T0 rev B"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX owners and file modes only")
@@ -487,7 +525,7 @@ def test_overflow_id_reads_the_user_namespace_of_the_process() -> None:
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes only")
-# EINVAL is skipped for the owner only (user namespaces); from fchmod it is a real error.
+# Every owner error is skipped, but from fchmod only refusals are; EIO or EINVAL stops the save.
 @pytest.mark.parametrize("broken_errno", [errno.EIO, errno.EINVAL])
 def test_save_does_not_hide_other_errors_when_setting_the_mode(
     tmp_path: Path,
