@@ -12,10 +12,21 @@ cell, and link the table from the release notes.
 - **CPU** and **RAM**: model and installed memory, as Settings > System > About shows them.
 - **GPU and driver version**: every GPU of the machine (integrated and discrete) with its
   driver version, as Device Manager > Display adapters > Properties > Driver shows them.
-- **Detected hardware**: the output of the planned `mrf hardware --json` command. That command
-  does not exist on `main` yet (2026-12-16), so leave the cell as `n/a (no command yet)`. When
-  the command is merged, this page gets a description of its output and the column is filled
-  from it.
+- **Detected hardware**: what the installed app detects on the machine. Open a command prompt
+  in the install folder (`mrf.exe` is there and is not on `PATH`), run `mrf hardware --json`,
+  and paste its output in the cell, or save it to a file (for example
+  `mrf hardware --json > hardware.json`), attach the file to the release and write its name in
+  the cell. The output is one JSON object with four top-level keys:
+  - `cpu`: `logical_cores`, `physical_cores`, `processor_groups` and `efficiency_classes` (on
+    Windows the cores of each efficiency class, `null` elsewhere).
+  - `memory`: `total_bytes`, `available_bytes` and `commit_limit_bytes`, in bytes.
+  - `opencl_devices`: one object per OpenCL device (`name`, `vendor`, `device_type`,
+    `global_memory_bytes`, `max_allocation_bytes`, `compute_units`, `fp64`); an empty list when
+    no OpenCL runtime or device is found.
+  - `notes`: the detection calls that failed, in plain text; an empty list when everything was
+    read.
+
+  A value the operating system does not report is `null`.
 - **Smoke test**: run the smoke test of the installed app as
   [installer/README.md, Smoke test](../../installer/README.md#smoke-test) describes, and write
   the last line of its log (`PASSED`, or the `FAILED: ...` line) and the `OpenGL:` line (with
