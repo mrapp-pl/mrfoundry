@@ -1,7 +1,7 @@
 """File > Export report writes the HTML report of the open project (``mrfoundry.report``)."""
 
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -19,7 +19,11 @@ _POLL_INTERVAL_S = 0.001
 
 
 @pytest.fixture
-def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
+def window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.main import create_main_window
@@ -32,8 +36,7 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     # A test may end with unsaved changes; closing must never open the real "Unsaved
     # changes" dialog (it blocks the whole run).
     created._set_modified(False)
-    created.close()
-    qapp.processEvents()
+    dispose_window(qapp, created)
 
 
 def _finish_job(window: "MainWindow") -> None:
