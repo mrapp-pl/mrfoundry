@@ -156,7 +156,8 @@ def format_mm(length_m: float, *, decimal_point: str = C_DECIMAL_POINT) -> str:
 # layer centers (one spacing apart) never show the same text, even with a float error at a tie.
 _POSITION_STEPS_PER_SPACING = 2
 # Upper bound of the decimals of a layer position (a spacing of 2 nm), against a loop over
-# a degenerate spacing.
+# a degenerate spacing. A finer spacing is far below any voxel grid the app builds, so the
+# cap only bounds the text; neighboring layers of such a grid could read the same.
 _POSITION_MAX_DECIMALS = 6
 # Relative tolerance of the spacing comparison, so that a spacing of 0.2 mm (0.0002 m, not
 # exactly representable) still counts as two steps of 0.1 mm.
