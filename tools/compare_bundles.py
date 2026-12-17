@@ -14,6 +14,10 @@ Writes ``OUTPUT_DIR/bundle-comparison.json`` and ``OUTPUT_DIR/bundle-comparison.
 code is 0 whatever the result (it is a measurement); ``--fail-on-diff`` makes it 1 when the
 bundles are not identical. It is 2, before anything is hashed, when a bundle is not a directory
 or holds no file, or when the output directory cannot be created.
+
+A file name that is not valid Unicode (bytes that are not UTF-8 on Linux, an unpaired surrogate
+on Windows) is written to both reports with the bad parts as backslash escapes, for example
+``bad\\xff.dll``.
 """
 
 from __future__ import annotations
@@ -132,8 +136,23 @@ def compare(root_a: Path, root_b: Path) -> Comparison:
     )
 
 
+def readable(name: str) -> str:
+    """``name`` as valid Unicode text: undecodable parts become backslash escapes.
+
+    ``os.walk`` keeps a file name that is not valid UTF-8 as lone surrogates (``\\udcff`` for
+    the byte ``0xff`` on Linux; an unpaired UTF-16 surrogate on Windows), which cannot be
+    written as UTF-8. Bytes that ``surrogateescape`` produced come back as ``\\xff``, other
+    surrogates as ``\\ud800``. Valid names are returned unchanged.
+    """
+    try:
+        raw = name.encode("utf-8", "surrogateescape")
+    except UnicodeEncodeError:
+        return name.encode("utf-8", "backslashreplace").decode("utf-8")
+    return raw.decode("utf-8", "backslashreplace")
+
+
 def suffix_of(rel: str) -> str:
-    return Path(rel).suffix.lower() or NO_SUFFIX
+    return readable(Path(rel).suffix.lower()) or NO_SUFFIX
 
 
 def group_counts(paths: list[str]) -> dict[str, int]:
@@ -155,9 +174,9 @@ def to_json_data(result: Comparison) -> dict[str, object]:
         "different_by_extension": group_counts([d.path for d in result.different]),
         "missing_by_extension": group_counts(list(result.missing)),
         "extra_by_extension": group_counts(list(result.extra)),
-        "different": [asdict(d) for d in result.different],
-        "missing": {rel: asdict(info) for rel, info in result.missing.items()},
-        "extra": {rel: asdict(info) for rel, info in result.extra.items()},
+        "different": [asdict(d) | {"path": readable(d.path)} for d in result.different],
+        "missing": {readable(rel): asdict(info) for rel, info in result.missing.items()},
+        "extra": {readable(rel): asdict(info) for rel, info in result.extra.items()},
     }
 
 
@@ -170,7 +189,9 @@ def _only_table(title: str, files: dict[str, FileInfo]) -> list[str]:
     if not files:
         return [*lines, "None."]
     lines += ["| File | Size | SHA-256 |", "| --- | ---: | --- |"]
-    lines += [f"| `{rel}` | {info.size:,} | `{info.sha256}` |" for rel, info in files.items()]
+    lines += [
+        f"| `{readable(rel)}` | {info.size:,} | `{info.sha256}` |" for rel, info in files.items()
+    ]
     return lines
 
 
@@ -211,7 +232,7 @@ def render_markdown(result: Comparison) -> str:
             nbytes = "(sizes differ)" if d.differing_bytes is None else f"{d.differing_bytes:,}"
             first = "" if d.first_difference_offset is None else f"{d.first_difference_offset:,}"
             lines.append(
-                f"| `{d.path}` | {d.a.size:,} | {d.b.size:,} | {nbytes} | {first} "
+                f"| `{readable(d.path)}` | {d.a.size:,} | {d.b.size:,} | {nbytes} | {first} "
                 f"| `{d.a.sha256}` | `{d.b.sha256}` |"
             )
     else:
@@ -247,7 +268,8 @@ def main(argv: list[str] | None = None) -> int:
     (args.output / MARKDOWN_NAME).write_text(render_markdown(result), encoding="utf-8")
     print(
         f"identical {len(result.identical)}, different {len(result.different)}, "
-        f"only in A {len(result.missing)}, only in B {len(result.extra)}; report in {args.output}"
+        f"only in A {len(result.missing)}, only in B {len(result.extra)}; "
+        f"report in {readable(str(args.output))}"
     )
     return 1 if args.fail_on_diff and not result.is_identical else 0
 

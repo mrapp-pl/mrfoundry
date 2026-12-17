@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -144,3 +145,46 @@ def test_main_refuses_an_output_path_at_or_under_a_file(
     assert err.startswith(f"error: cannot create {tmp_path / output}: ")
     assert "Traceback" not in err
     assert (tmp_path / "file").read_text(encoding="utf-8") == "not a folder"
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("plain.dll", "plain.dll"),
+        ("zażółć.txt", "zażółć.txt"),
+        ("bad\udcff.dll", "bad\\xff.dll"),  # the byte 0xff kept by surrogateescape (Linux)
+        ("lone\ud800.dll", "lone\\ud800.dll"),  # an unpaired UTF-16 surrogate (Windows)
+    ],
+)
+def test_readable_escapes_names_that_are_not_valid_unicode(
+    tool: ModuleType, name: str, expected: str
+) -> None:
+    assert tool.readable(name) == expected
+
+
+def _put_non_utf8(root: Path) -> None:
+    """Create ``bad<0xff>.dll`` in ``root``, or skip where the file system refuses the name."""
+    path = os.path.join(os.fsencode(root), b"bad\xff.dll")
+    try:
+        with open(path, "wb"):
+            pass
+    except (OSError, UnicodeError) as exc:
+        pytest.skip(f"the file system refuses a file name that is not UTF-8: {exc}")
+
+
+@pytest.mark.parametrize(("fail_on_diff", "code"), [(False, 0), (True, 1)])
+def test_main_writes_both_reports_for_a_file_name_that_is_not_utf8(
+    tool: ModuleType, tmp_path: Path, fail_on_diff: bool, code: int
+) -> None:
+    a, b = tmp_path / "a", tmp_path / "b"
+    for root in (a, b):
+        _put(root, "ok", b"")
+    _put_non_utf8(a)
+    out = tmp_path / "out"
+    args = [str(a), str(b), str(out)] + (["--fail-on-diff"] if fail_on_diff else [])
+    assert tool.main(args) == code
+    data = json.loads((out / tool.JSON_NAME).read_text(encoding="utf-8"))
+    assert list(data["missing"]) == ["bad\\xff.dll"]
+    assert data["missing_by_extension"] == {".dll": 1}
+    md = (out / tool.MARKDOWN_NAME).read_text(encoding="utf-8")
+    assert "| `bad\\xff.dll` | 0 |" in md
