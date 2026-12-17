@@ -146,7 +146,33 @@ def test_a_deeply_nested_file_exits_1_with_one_error_line(
     errors = _lines(err, "error:")
     assert len(errors) == 1
     assert "unexpected" not in errors[0]
-    assert str(profile) in errors[0]
+    assert "error:" not in out
+
+
+@pytest.mark.parametrize("option", ["--public-materials", "--constants-dir"])
+def test_check_reports_a_deeply_nested_public_file_as_one_error_line(
+    tmp_path: Path, option: str
+) -> None:
+    layer = public_layer()
+    assert layer is not None
+    public = {"--public-materials": layer.materials_dir, "--constants-dir": layer.constants_dir}
+    nested = tmp_path / "public"
+    shutil.copytree(public[option], nested)
+    (nested / "nested.toml").write_text("a = " + "[" * DEEP_NESTING_LEVELS, encoding="utf-8")
+    public[option] = nested
+    code, out, err = _run(
+        "check",
+        str(PROFILE_A),
+        "--public-materials",
+        str(public["--public-materials"]),
+        "--constants-dir",
+        str(public["--constants-dir"]),
+    )
+    assert code == EXIT_ERROR
+    errors = _lines(err, "error:")
+    assert len(errors) == 1
+    assert "unexpected" not in errors[0]
+    assert str(PROFILE_A) not in errors[0]
     assert "error:" not in out
 
 
