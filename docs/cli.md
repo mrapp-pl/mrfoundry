@@ -345,7 +345,7 @@ model, the command stops with `error:` (exit 1) and leaves the file as it is.
   mold top (the range of the panel's controls); otherwise the command fails and the project
   is unchanged. A negative value is written `--parting-height=-30`. It needs a mold top,
   stored or given with `--top`.
-- `--no-parting-plane`: removes the plane, keeping the mold top.
+- `--no-parting-plane`: removes the plane; the mold top is kept unless `--top` changes it.
 
 At least one option is required; without one the command is an invalid command line (exit
 code 2), reported before the project file is read. Setting what is stored already changes
