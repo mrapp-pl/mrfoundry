@@ -13,7 +13,9 @@ module. Entry names are still checked against zip slip, so a caller that writes
 the files out later cannot be tricked into writing outside its directory.
 """
 
+import contextlib
 import errno
+import functools
 import io
 import json
 import lzma
@@ -21,6 +23,7 @@ import math
 import os
 import stat
 import struct
+import sys
 import zipfile
 import zlib
 from collections.abc import Mapping
@@ -74,6 +77,16 @@ those bits as a mode when the creator system is Unix.
 _MAX_NAME_BYTES = 255
 _TEMP_RANDOM_BYTES = 16  # ``create_temp_file`` puts 16 hex digits between prefix and suffix
 _TEMP_SUFFIX = ".tmp"
+_PERMISSION_BITS = 0o777
+"""Mode bits copied from an existing project file: read, write and execute for all three
+classes. Set-user-ID, set-group-ID and sticky bits are not copied."""
+_MODE_REFUSED_ERRNOS = frozenset({errno.EPERM, errno.EACCES, errno.ENOTSUP, errno.EOPNOTSUPP})
+"""Errors of ``os.fchmod`` after which a save goes on without the change: the process may
+not make it, or the file system cannot store it. Any ``os.fchown`` error is skipped (see
+:func:`_keep_owner_and_mode`)."""
+_IDENTITY_ID_MAP = ("0", "0", "4294967295")
+"""Content of ``/proc/self/uid_map`` (and ``gid_map``) outside a user namespace: all 2**32
+IDs mapped to themselves, as described in the Linux ``user_namespaces(7)`` manual page."""
 
 
 def _temp_prefix(target_name: str) -> str:
@@ -129,6 +142,26 @@ def save_project(
     points to, if ``path`` is a symbolic link) and then moved into place, so an
     existing project is never left half-written. The output is byte-for-byte
     reproducible for the same input.
+
+    File mode on POSIX: a new file gets ``0o666`` masked by the umask and the owner and
+    group of the process. Saving over an existing regular file (for a symbolic link, the
+    file it points to) keeps that file's permission bits, ``0o777`` of its mode, so a
+    private (``0o600``) or group-shared (``0o660``) project stays so; set-user-ID,
+    set-group-ID and sticky bits are not copied. Its owner and group are kept as far as
+    the process may set them: a non-root process keeps the group if it is a member of it,
+    and root keeps both. Keeping the owner and group never stops a save: any error from
+    setting them (for example ``EPERM``, ``EINVAL`` for an ID the process's Linux user
+    namespace cannot map, or ``ENOSYS`` from a FUSE file system) leaves them as created,
+    and an unmapped owner or group shown as the overflow ID is not copied. Where the
+    process or the file system refuses to set the mode, the save still succeeds with the
+    mode it was created with; any other error from setting the mode (for example ``EIO``)
+    stops the save. A read-only
+    project (``0o444``) is replaced like any other file and stays read-only: the save
+    succeeds, because replacing a file needs write access to its folder, not to the file.
+
+    On Windows no mode or owner is copied, and saving over a read-only project raises
+    :class:`PermissionError`, because Windows refuses to replace a read-only file; the
+    temporary file is removed.
 
     Raises:
         ValueError: The project schema version is not the current one, a file
@@ -190,11 +223,15 @@ def save_project(
     _reject_directory(Path(path))
     target = _resolve_save_target(path)
     _check_save_folder(target.parent, path)
+    existing = _existing_regular_file(target)
     fd, tmp_name = create_temp_file(
         target.parent, prefix=_temp_prefix(target.name), suffix=_TEMP_SUFFIX
     )
     try:
         with os.fdopen(fd, "wb") as handle:
+            if existing is not None:
+                # Set on the open descriptor, so a read-only mode does not stop the write.
+                _keep_owner_and_mode(handle.fileno(), existing)
             with zipfile.ZipFile(handle, "w") as archive:
                 for name, content in entries.items():
                     info = zipfile.ZipInfo(name, date_time=_FIXED_ZIP_DATE_TIME)
@@ -283,6 +320,77 @@ def _resolve_save_target(path: str | os.PathLike[str]) -> Path:
         # ``realpath`` stops at a link loop and returns a path that is still a link.
         raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), os.fspath(path))
     return target
+
+
+def _existing_regular_file(target: Path) -> os.stat_result | None:
+    """Return the status of ``target`` if a save over it must keep its owner and mode.
+
+    ``None`` means the saved file keeps the owner, group and mode it was created with:
+    ``target`` does not exist or is not a regular file, or the platform is Windows, where
+    ``os.chmod`` only sets the read-only flag.
+    """
+    if sys.platform == "win32":
+        return None
+    try:
+        status = os.stat(target)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(status.st_mode):
+        return None
+    return status
+
+
+def _keep_owner_and_mode(fd: int, existing: os.stat_result) -> None:
+    """Give the open file ``fd`` the owner, group and permission bits of ``existing``.
+
+    Best effort. Keeping the owner and group never stops a save: any error from setting
+    them leaves them as created, whether the process may not give the file away, the user
+    namespace cannot map the ID (``EINVAL``), or the file system has no owners (for example
+    ``ENOSYS`` from a FUSE file system). An owner or group the process's user namespace
+    cannot map shows as the overflow ID (see :func:`_overflow_id`), which is not the real
+    owner, so it is not copied. A mode the process may not set, or the file system cannot
+    store, is left as created too; any other error from setting the mode propagates. The
+    owner goes first, because changing it can clear mode bits.
+    """
+    if sys.platform == "win32":
+        return
+    uid = -1 if existing.st_uid == _overflow_id("uid") else existing.st_uid
+    gid = -1 if existing.st_gid == _overflow_id("gid") else existing.st_gid
+    current = os.fstat(fd)
+    if uid not in (-1, current.st_uid) or gid not in (-1, current.st_gid):
+        try:
+            os.fchown(fd, uid, gid)
+        except OSError:
+            # Only root may give a file away; a member of the group may still set it. Retry
+            # the group alone only if the failed call also tried to change the owner.
+            if uid not in (-1, current.st_uid) and gid not in (-1, current.st_gid):
+                with contextlib.suppress(OSError):
+                    os.fchown(fd, -1, gid)
+    mode = stat.S_IMODE(existing.st_mode) & _PERMISSION_BITS
+    try:
+        os.fchmod(fd, mode)
+    except OSError as error:
+        if error.errno not in _MODE_REFUSED_ERRNOS:
+            raise
+
+
+@functools.cache
+def _overflow_id(kind: str) -> int | None:
+    """Return the ID that ``stat`` shows for an unmapped ``kind`` (``"uid"`` or ``"gid"``).
+
+    Inside a Linux user namespace, a file whose owner or group has no mapping shows as the
+    overflow ID (usually 65534). Copying it would give the saved file to that ID instead of
+    the real owner. ``None`` outside a user namespace (the identity map of all IDs), on
+    other systems, or when ``/proc`` cannot be read: then every ID is the real one.
+    """
+    try:
+        with open(f"/proc/self/{kind}_map", encoding="ascii") as id_map:
+            if tuple(id_map.read().split()) == _IDENTITY_ID_MAP:
+                return None
+        with open(f"/proc/sys/kernel/overflow{kind}", encoding="ascii") as overflow:
+            return int(overflow.read())
+    except (OSError, ValueError):
+        return None
 
 
 def _check_save_folder(folder: Path, path: str | os.PathLike[str]) -> None:
