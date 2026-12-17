@@ -66,7 +66,14 @@ def make_window(
         return window
 
     yield make
+    # Deleting a window whose background job still runs aborts the process (a test that
+    # failed mid-job): let the job end first.
+    deadline = time.monotonic() + _WAIT_TIMEOUT_S
     for window in windows:
+        while window.is_busy:
+            assert time.monotonic() < deadline, "the background job did not finish"
+            qapp.processEvents()
+            time.sleep(_POLL_INTERVAL_S)
         window.set_language("en")
         dispose_window(qapp, window)
 

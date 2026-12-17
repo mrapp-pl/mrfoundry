@@ -65,6 +65,9 @@ def window(
         main_window.show()
     qapp.processEvents()
     yield main_window
+    # Deleting a window whose background job still runs aborts the process (a test that
+    # failed mid-job): let the job end first.
+    _wait_idle(main_window)
     main_window.set_language("en")
     dispose_window(qapp, main_window)
 
