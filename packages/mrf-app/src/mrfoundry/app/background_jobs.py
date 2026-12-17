@@ -2,9 +2,11 @@
 
 The window runs its long operations through :class:`JobWorker`, one job at a time, so its
 event loop keeps running: the distance-field analysis
-(:mod:`mrfoundry.app.analysis_worker`), the model import, project create, open and save,
-report export and STEP export jobs below, and the Find hot spots, Check convergence (h/2)
-and Feeding routes jobs of :mod:`mrfoundry.app.main_window_zones`. A job is a plain function
+(:mod:`mrfoundry.app.analysis_worker`), the model import, project create, open, save and
+save as, report export and STEP export jobs below, and the Find hot spots
+(:mod:`mrfoundry.app.feeding_zone_job`), Check convergence (h/2) and Feeding routes
+(:mod:`mrfoundry.app.feeding_zone_extras_job`) jobs, which
+:mod:`mrfoundry.app.main_window_zones` starts. A job is a plain function
 without Qt: it gets its inputs as arguments (bound with :func:`functools.partial`) plus a
 stage reporter, and returns its result. The worker's signals are delivered to the GUI thread
 through queued connections, so a job must not touch widgets; the window updates itself when
