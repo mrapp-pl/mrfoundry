@@ -173,47 +173,78 @@ def render_loaded_report_html(loaded: LoadedProject, project_sha256: str, fmt: s
 def write_report_bytes(output: Path, content: bytes) -> None:
     """Write ``content`` to ``output`` through a temporary file in the same directory.
 
-    The folder of ``output`` is checked before the temporary file is created, so a missing
-    folder or a folder path that is a file gives an error naming ``output`` (its
+    When ``output`` is a symbolic link, the file it points to is written and the link is
+    kept, as ``save_project`` does (see :func:`_resolve_write_target`); a dangling link gets
+    its target created. The temporary file then goes in the target's folder.
+
+    The folder of the written file is checked before the temporary file is created, so a
+    missing folder or a folder path that is a file gives an error naming ``output`` (its
     ``filename``) and the folder, not the temporary file, and nothing is left behind.
 
     Raises:
-        FileNotFoundError: the folder of ``output`` does not exist.
-        NotADirectoryError: the folder of ``output``, or a part of its path, is not a
-            directory.
-        OSError: the folder cannot be used for another reason, or the temporary file cannot
-            be written or moved into place. If the file system changes after the folder
-            check, the error may still name the temporary file, which is removed all the same.
+        FileNotFoundError: the folder of ``output`` (or of its link target) does not exist.
+        NotADirectoryError: the folder of ``output`` (or of its link target), or a part of
+            its path, is not a directory.
+        OSError: ``output`` is a symbolic link that loops (``errno.ELOOP``), the folder
+            cannot be used for another reason, or the temporary file cannot be written or
+            moved into place. If the file system changes after the folder check, the error
+            may still name the temporary file, which is removed all the same.
     """
-    _check_output_folder(output)
+    target = _resolve_write_target(output)
+    _check_output_folder(target.parent, output, link_target=target != output)
     handle, temporary = create_temp_file(
-        output.parent, prefix=_temp_prefix(output.name), suffix=_TEMP_SUFFIX
+        target.parent, prefix=_temp_prefix(target.name), suffix=_TEMP_SUFFIX
     )
     try:
         with os.fdopen(handle, "wb") as file:
             file.write(content)
-        os.replace(temporary, output)
+        os.replace(temporary, target)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise
 
 
-def _check_output_folder(output: Path) -> None:
-    """Raise an :class:`OSError` naming ``output`` if its folder cannot hold the report.
+def _resolve_write_target(output: Path) -> Path:
+    """Return the file a write to ``output`` must replace, following a symbolic link.
 
-    Mirrors the folder check of ``save_project``: checked before the temporary file is
-    created, not atomic with the write.
+    ``os.replace`` replaces a symbolic link itself, so a write through a link would turn
+    the link into a regular file and leave the linked file unchanged. Writing to the
+    link's target instead keeps the link and updates the file it points to; a dangling
+    link gets its target created. This is the rule ``save_project`` in
+    ``mrfoundry.project.archive`` follows. An ``output`` that is not a link is returned
+    unchanged, so its error messages keep the path the caller gave.
+
+    Raises:
+        OSError: ``output`` is a symbolic link that loops (``errno.ELOOP``).
     """
-    folder = output.parent
+    if not output.is_symlink():
+        return output
+    target = Path(os.path.realpath(output))
+    if target.is_symlink():
+        # ``realpath`` stops at a link loop and returns a path that is still a link.
+        raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), os.fspath(output))
+    return target
+
+
+def _check_output_folder(folder: Path, output: Path, *, link_target: bool = False) -> None:
+    """Raise an :class:`OSError` naming ``output`` if ``folder`` cannot hold the report.
+
+    ``folder`` is the directory the temporary file goes in: the folder of ``output``, or
+    of its link target when ``link_target`` is true. Mirrors the folder check of
+    ``save_project``: checked before the temporary file is created, not atomic with the
+    write.
+    """
+    its = "the folder of its link target" if link_target else "its folder"
     try:
         info = os.stat(folder)
     except OSError as error:
         if error.errno == errno.ENOENT:
-            reason = f"its folder {str(folder)!r} does not exist"
+            reason = f"{its} {str(folder)!r} does not exist"
         elif error.errno == errno.ENOTDIR:
-            reason = f"a part of its folder path {str(folder)!r} is not a directory"
+            path_of = "the folder path of its link target" if link_target else "its folder path"
+            reason = f"a part of {path_of} {str(folder)!r} is not a directory"
         else:
-            reason = f"its folder {str(folder)!r} cannot be used: {error.strerror}"
+            reason = f"{its} {str(folder)!r} cannot be used: {error.strerror}"
         # ``OSError`` with ``ENOENT`` or ``ENOTDIR`` creates the matching subclass.
         raise OSError(
             error.errno, f"cannot write the report: {reason}", os.fspath(output)
@@ -221,6 +252,6 @@ def _check_output_folder(output: Path) -> None:
     if not stat.S_ISDIR(info.st_mode):
         raise NotADirectoryError(
             errno.ENOTDIR,
-            f"cannot write the report: its folder {str(folder)!r} is not a directory",
+            f"cannot write the report: {its} {str(folder)!r} is not a directory",
             os.fspath(output),
         )
