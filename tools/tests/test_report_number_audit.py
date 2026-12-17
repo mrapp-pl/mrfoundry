@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -382,6 +383,72 @@ def test_main_refuses_an_unwritable_output_before_reading_the_report(
     assert message in err
     assert "Traceback" not in err
     assert not good.exists()
+
+
+TINY_REPORT = "<html><body><p>12</p></body></html>"
+"""A report with one number: enough to reach the writing of the outputs."""
+
+
+def _no_space_left(*args: object, **kwargs: object) -> None:
+    raise OSError(28, "No space left on device")
+
+
+@pytest.mark.parametrize("option", ["--json", "--markdown"])
+def test_main_reports_an_output_it_cannot_write_in_one_line(
+    option: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    report = tmp_path / "report.html"
+    report.write_text(TINY_REPORT, encoding="utf-8")
+    out = tmp_path / "out.txt"
+    monkeypatch.setattr(Path, "write_text", _no_space_left)
+    assert tool.main([str(report), option, str(out)]) == 1
+    captured = capsys.readouterr()
+    assert captured.err == (f"report_number_audit: cannot write {out}: No space left on device\n")
+    assert captured.out == ""
+
+
+def test_main_reports_a_standard_output_it_cannot_write_in_one_line(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    report = tmp_path / "report.html"
+    report.write_text(TINY_REPORT, encoding="utf-8")
+
+    class FullStdout:
+        def write(self, text: str) -> int:
+            raise OSError(28, "No space left on device")
+
+        def flush(self) -> None:
+            pass
+
+    monkeypatch.setattr(sys, "stdout", FullStdout())
+    assert tool.main([str(report)]) == 1
+    assert capsys.readouterr().err == (
+        "report_number_audit: cannot write <stdout>: No space left on device\n"
+    )
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+@pytest.mark.parametrize("to_stdout", [False, True])
+def test_a_full_device_ends_without_a_traceback(tmp_path: Path, to_stdout: bool) -> None:
+    report = tmp_path / "report.html"
+    report.write_text(TINY_REPORT, encoding="utf-8")
+    command = [sys.executable, str(TOOL), str(report)]
+    if to_stdout:
+        with Path("/dev/full").open("w", encoding="utf-8") as full:
+            result = subprocess.run(
+                command, stdout=full, stderr=subprocess.PIPE, text=True, timeout=120
+            )
+    else:
+        command += ["--markdown", "/dev/full"]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    target = "<stdout>" if to_stdout else "/dev/full"
+    assert result.returncode == 1
+    assert result.stderr == f"report_number_audit: cannot write {target}: No space left on device\n"
 
 
 def test_names_file_names_and_json_versions_are_identifiers() -> None:

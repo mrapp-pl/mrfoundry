@@ -46,13 +46,17 @@ Usage (from the repository root)::
     uv run python tools/report_number_audit.py REPORT.html ...
 
 The Markdown table is printed when neither output is given. Exit code 0 on success, 1 when
-the input cannot be read, 2 on an invalid command line. Nothing in the report code changes.
+the input cannot be read or an output (a file or the standard output) cannot be written, 2 on
+an invalid command line. The outputs are written in the order ``--json``, ``--markdown``; the
+first that fails ends the run, so an output written before it stays and a file that fails
+partway can be left incomplete. Nothing in the report code changes.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from collections import Counter
@@ -468,6 +472,36 @@ def _check_output(parser: argparse.ArgumentParser, option: str, out: Path | None
         parser.error(f"argument {option}: '{out}' is a directory, not a file")
 
 
+STDOUT_NAME = "<stdout>"
+"""How an error message names the standard output."""
+
+
+def _write_stdout(text: str) -> None:
+    """Write ``text`` to the standard output and flush it, so a write error is raised here."""
+    sys.stdout.write(text)
+    sys.stdout.flush()
+
+
+def _silence_stdout() -> None:
+    """Point the standard output at the null device after a failed write.
+
+    The text that could not be written stays in the buffer, and Python would try to flush it
+    again at exit and print a second error. Without a real file descriptor (a test capture)
+    there is nothing to do.
+    """
+    try:
+        stdout_fd = sys.stdout.fileno()
+    except (AttributeError, OSError, ValueError):
+        return
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    try:
+        os.dup2(devnull, stdout_fd)
+    except OSError:
+        pass
+    finally:
+        os.close(devnull)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Classify every number shown in a project report by its source."
@@ -487,12 +521,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     numbers = audit_html(report)
     bib = bibliography()
-    if args.json is not None:
-        args.json.write_text(to_json(numbers, bib), encoding="utf-8")
-    if args.markdown is not None:
-        args.markdown.write_text(to_markdown(numbers, bib), encoding="utf-8")
-    if args.json is None and args.markdown is None:
-        sys.stdout.write(to_markdown(numbers, bib))
+    target: Path | None = None
+    try:
+        if args.json is not None:
+            target = args.json
+            args.json.write_text(to_json(numbers, bib), encoding="utf-8")
+        if args.markdown is not None:
+            target = args.markdown
+            args.markdown.write_text(to_markdown(numbers, bib), encoding="utf-8")
+        if args.json is None and args.markdown is None:
+            _write_stdout(to_markdown(numbers, bib))
+    except OSError as error:
+        if target is None:
+            _silence_stdout()
+        reason = error.strerror or error
+        name = STDOUT_NAME if target is None else target
+        print(f"report_number_audit: cannot write {name}: {reason}", file=sys.stderr)
+        return 1
     return 0
 
 
