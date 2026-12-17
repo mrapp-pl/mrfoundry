@@ -536,6 +536,75 @@ def test_a_failed_routes_job_shows_the_error_dialog(
     assert _panel(analyzed).routes is None
 
 
+def _failed_convergence_dialogs(
+    analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> list[tuple[str, str]]:
+    """The dialogs shown when the convergence job raises ``error``."""
+    from PySide6.QtWidgets import QMessageBox
+
+    def fail(*_args: object) -> None:
+        raise error
+
+    monkeypatch.setattr("mrfoundry.app.main_window_zones.run_hot_spot_convergence", fail)
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
+    )
+    _find(analyzed)
+    _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
+    assert _panel(analyzed).convergence is None
+    return shown
+
+
+def test_a_cell_limit_in_the_convergence_check_names_the_finer_grid_of_the_check(
+    analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.mesh import CellLimitError
+
+    detail = "the grid would have 126506008 cells, more than max_cells=100000000"
+    shown = _failed_convergence_dialogs(analyzed, monkeypatch, CellLimitError(detail))
+    assert [title for title, _text in shown] == ["Convergence check failed"]
+    text = shown[0][1]
+    assert text == (
+        "The convergence of the hot spots could not be checked:\n"
+        "The finer voxel grid of the check (half the voxel spacing of the shown analysis) "
+        "would exceed the cell limit. Run the analysis with a coarser resolution first, "
+        "then check the convergence again."
+    )
+    assert "Enter a coarser voxel spacing" not in text  # the check has no spacing to enter
+    assert detail not in text  # English detail only under "Details"
+
+
+def test_other_convergence_errors_keep_the_general_error_text(
+    analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app.error_texts import describe_error
+
+    error = ValueError("the mesh is not the mesh of the field")
+    shown = _failed_convergence_dialogs(analyzed, monkeypatch, error)
+    assert shown == [
+        (
+            "Convergence check failed",
+            "The convergence of the hot spots could not be checked:\n" + describe_error(error),
+        )
+    ]
+
+
+def test_the_cell_limit_text_of_the_convergence_check_is_translated(
+    analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.mesh import CellLimitError
+
+    analyzed.set_language("pl")
+    shown = _failed_convergence_dialogs(analyzed, monkeypatch, CellLimitError("too many cells"))
+    assert [title for title, _text in shown] == ["Sprawdzenie zbieżności nie powiodło się"]
+    assert shown[0][1].endswith(
+        "Drobniejsza siatka wokselowa sprawdzenia (połowa rozmiaru woksela pokazanej analizy) "
+        "przekroczyłaby limit liczby komórek. Najpierw wykonaj analizę z mniejszą "
+        "rozdzielczością, a potem ponownie sprawdź zbieżność."
+    )
+
+
 def test_extra_texts_follow_the_language(analyzed: MainWindow) -> None:
     _find(analyzed)
     panel = _panel(analyzed)
