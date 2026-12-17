@@ -45,6 +45,7 @@ def _fixtures(tmp_path: Path, rows: list[str]) -> Path:
         ("./a.stl", "./sub/b.stl"),
         ("a.stl", "sub//b.stl"),
         ("./a.stl", "sub/./b.stl"),
+        ("a.stl/", "sub/b.stl/"),
     ],
 )
 def test_a_non_normalized_path_counts_as_a_row(tmp_path: Path, a_name: str, b_name: str) -> None:

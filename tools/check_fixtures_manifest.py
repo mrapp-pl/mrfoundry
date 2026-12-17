@@ -7,7 +7,7 @@ license per geometry fixture. Columns checked (the CI rule agreed in the P5 back
 * ``file``    path relative to the fixtures directory (forward slashes); an absolute path, a
   Windows drive (``C:``), a ``..`` part or a backslash is refused (symbolic links are
   followed and not checked); the path is normalized before the duplicate and missing-row
-  checks, so ``./a.stl`` and ``a//b.stl`` name ``a.stl`` and ``a/b.stl``;
+  checks, so ``./a.stl``, ``a//b.stl`` and ``a.stl/`` name ``a.stl``, ``a/b.stl`` and ``a.stl``;
 * ``license`` non-empty, not a ``TODO`` placeholder;
 * ``sha256``  64 hex digits; must equal the SHA-256 of the file content. For a Git LFS pointer
   file (checkout without LFS) the ``oid sha256:`` of the pointer is used instead.
