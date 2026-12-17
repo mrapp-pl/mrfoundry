@@ -377,7 +377,9 @@ def read_step(path: str | Path, *, timeout_s: float = STEP_READ_TIMEOUT_S) -> To
             ``filename`` is ``path``.
         PermissionError: the file cannot be opened for reading, or a folder on the way to
             it may not be searched; its ``filename`` is ``path``. Checked before OCCT reads
-            the file. Other :class:`OSError` subclasses come through the same way.
+            the file.
+        OSError: any other error of the operating system when checking or opening the
+            file (for example a file name that is too long), unchanged.
         StepError: ``path`` exists but is not a regular file (a device, a named pipe or a
             socket); checked before OCCT reads the file. Also when the file cannot be parsed,
             has syntax errors in an entity, has geometry OCCT cannot read (for example a
@@ -431,7 +433,9 @@ def read_step_with_unit(
             ``filename`` is ``path``.
         PermissionError: the file cannot be opened for reading, or a folder on the way to
             it may not be searched; its ``filename`` is ``path``. Checked before OCCT reads
-            the file. Other :class:`OSError` subclasses come through the same way.
+            the file.
+        OSError: any other error of the operating system when checking or opening the
+            file (for example a file name that is too long), unchanged.
         StepError: ``path`` exists but is not a regular file (a device, a named pipe or a
             socket); checked before OCCT reads the file. Also when the file cannot be parsed,
             has syntax errors in an entity, has geometry OCCT cannot read (for example a
@@ -1473,7 +1477,9 @@ def verify_step_file(shape: TopoDS_Shape, path: str | Path) -> ShapeSignature:
         FileNotFoundError: ``path`` does not exist (not wrapped, unlike other read errors).
         IsADirectoryError: ``path`` is a directory, or a symbolic link to one (not wrapped
             either).
-        PermissionError: ``path`` cannot be opened for reading (not wrapped either).
+        PermissionError: ``path`` cannot be opened for reading (not wrapped either); other
+            :class:`OSError` subclasses from checking or opening ``path`` are not wrapped
+            either.
         StepVerificationError: the file cannot be read back, the shape read back has no
             geometry (the message names the file), or the file differs from ``shape`` (the
             message lists every difference).

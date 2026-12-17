@@ -134,8 +134,9 @@ class StepReader:
         try:
             shape, unit = read_step_with_unit(path, assumed_unit=source_unit)
         except (StepError, OSError, ValueError) as exc:
-            # ``OSError`` covers a missing file, a directory and a file the user may not read
-            # (``PermissionError``, #1556): all of them are files that cannot be read.
+            # ``OSError`` covers a missing file, a directory, a file the user may not read
+            # (``PermissionError``, #1556) and any other operating system error of the read,
+            # for example from starting the reader process: the file cannot be read.
             raise ModelImportError(str(exc)) from exc
 
         found: list[ImportWarning] = []

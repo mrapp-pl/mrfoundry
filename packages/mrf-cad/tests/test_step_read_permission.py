@@ -158,7 +158,9 @@ def test_a_named_pipe_is_reported_as_not_a_regular_file(
     assert "not found" not in str(caught.value)
 
 
-@pytest.mark.skipif(not Path("/dev/null").exists(), reason="needs /dev/null")
+@pytest.mark.skipif(
+    sys.platform == "win32" or not Path("/dev/null").exists(), reason="needs a POSIX /dev/null"
+)
 def test_a_device_is_reported_as_not_a_regular_file() -> None:
     with pytest.raises(StepError, match=r"not a regular file.*: /dev/null$"):
         read_step("/dev/null")
