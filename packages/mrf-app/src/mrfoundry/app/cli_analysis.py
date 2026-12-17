@@ -80,7 +80,10 @@ def _add_analysis_options(parser: argparse.ArgumentParser) -> None:
         "--spacing-mm",
         type=positive_length,
         metavar="X",
-        help="voxel edge length in mm (default: chosen from the thinnest wall)",
+        help=(
+            "largest voxel edge length in mm, fitted to the model per axis "
+            "(default: chosen from the thinnest wall)"
+        ),
     )
     parser.add_argument(
         "--thinnest-wall-mm",
