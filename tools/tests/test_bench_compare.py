@@ -235,6 +235,40 @@ def test_hot_spots_duplicate_case_in_one_file_is_an_error(tmp_path: Path) -> Non
     _one_line_exit(excinfo, run)
 
 
+def test_edt_duplicate_case_in_one_file_is_an_error(tmp_path: Path) -> None:
+    # bench_edt.py labels a mesh case by its file name, so a/part.stl and b/part.stl
+    # give the same key; the last row must not silently replace the first.
+    tool = _load_tool()
+    run = _write_run(tmp_path / "r.json", [_row("part.stl", 1.0), _row("part.stl", 50.0)])
+    with pytest.raises(
+        SystemExit, match=r"duplicate benchmark case 'part\.stl/fixed/2mm'"
+    ) as excinfo:
+        tool.read_run(run)
+    _one_line_exit(excinfo, run)
+
+
+def test_edt_ok_and_failed_case_with_one_key_in_one_file_is_an_error(tmp_path: Path) -> None:
+    tool = _load_tool()
+    run = _write_run(
+        tmp_path / "r.json", [_row("part.stl", 1.0), _row("part.stl", 1.0, error="boom")]
+    )
+    with pytest.raises(SystemExit, match=r"duplicate benchmark case 'part\.stl/fixed/2mm'"):
+        tool.read_run_and_failures(run)
+
+
+def test_edt_same_label_at_other_voxel_size_or_path_is_not_a_duplicate(tmp_path: Path) -> None:
+    tool = _load_tool()
+    run = _write_run(
+        tmp_path / "r.json",
+        [_row("part.stl", 1.0), _row("part.stl", 2.0, voxel_m=0.001), _row("part.stl", 3.0, None)],
+    )
+    assert tool.read_run(run) == {
+        "part.stl/fixed/2mm": 1.0,
+        "part.stl/fixed/1mm": 2.0,
+        "part.stl/auto/auto": 3.0,
+    }
+
+
 def test_missing_cases_lists_baseline_cases_absent_from_the_current_summary() -> None:
     tool = _load_tool()
     base = tool.summarize([{"block/1000000vox": 1.0, "block/3000000vox": 2.0}])
