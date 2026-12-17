@@ -154,7 +154,8 @@ def save_project(
     namespace cannot map, or ``ENOSYS`` from a FUSE file system) leaves them as created,
     and an unmapped owner or group shown as the overflow ID is not copied. Where the
     process or the file system refuses to set the mode, the save still succeeds with the
-    mode it was created with. A read-only
+    mode it was created with; any other error from setting the mode (for example ``EIO``)
+    stops the save. A read-only
     project (``0o444``) is replaced like any other file and stays read-only: the save
     succeeds, because replacing a file needs write access to its folder, not to the file.
 
