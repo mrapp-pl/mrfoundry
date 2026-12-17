@@ -185,13 +185,12 @@ def test_occt_failure_in_the_touch_check_names_the_riser_index() -> None:
 def test_occt_failure_in_the_fuse_loop_names_the_riser_index(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The touch check fuses each riser with the casting alone; the fuse loop fuses riser 1
-    # with the casting and riser 0. Only the second kind fails here.
-    calls: list[None] = []
+    # The touch check fuses each riser with the casting itself. The fuse loop fuses riser 0
+    # with the casting itself, then riser 1 with the union of both: only that call fails.
+    box = _box()
 
     def fuse(casting: TopoDS_Shape, riser: TopoDS_Shape) -> TopoDS_Shape:
-        calls.append(None)
-        if len(calls) == len(RISERS) + 2:
+        if casting is not box:
             raise RuntimeError("OCCT boolean union failed for casting with riser")
         return fuse_with_casting(casting, riser)
 
@@ -200,7 +199,7 @@ def test_occt_failure_in_the_fuse_loop_names_the_riser_index(
     with pytest.raises(
         RuntimeError, match=r"^fusing riser 1 with the casting: OCCT boolean union"
     ) as info:
-        casting_with_risers(_box(), RISERS)
+        casting_with_risers(box, RISERS)
 
     assert isinstance(info.value.__cause__, RuntimeError)
 

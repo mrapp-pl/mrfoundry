@@ -67,7 +67,8 @@ def _build_and_check_overlaps(risers: Sequence[CylinderRiserGeometry]) -> list[T
     Two risers overlap when the boolean intersection of the whole riser solids contains a
     solid, also when that part lies inside the casting. Risers that only touch (share a
     face, an edge or a point) do not overlap. A ``ValueError`` or ``RuntimeError`` from
-    building a riser is raised again, chained, with the riser index in front.
+    building a riser is raised again, chained, with the riser index in front. An OCCT
+    failure in the intersection raises a ``RuntimeError`` naming both risers.
     """
     solids: list[TopoDS_Solid] = []
     for index, riser in enumerate(risers):
@@ -129,7 +130,7 @@ def casting_with_risers(
             invalid dimensions, two risers overlap, a riser does not touch the casting,
             or a union is not one valid solid; the message names the riser index.
         RuntimeError: OCCT built a riser invalid or with the wrong volume, or an OCCT
-            boolean operation fails; the message names the riser index.
+            boolean operation fails; the message names the riser indices.
     """
     if not is_valid(casting) or shape_signature(casting).solids != 1:
         raise ValueError("the casting must be one valid solid")
