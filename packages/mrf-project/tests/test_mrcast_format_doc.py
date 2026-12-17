@@ -26,6 +26,7 @@ from mrfoundry.project import (
     load_project,
     save_project,
 )
+from mrfoundry.project.models import _MAX_GRID_NESTING
 
 REPO = Path(__file__).resolve().parents[3]
 DOC = REPO / "docs" / "mrcast-format.md"
@@ -50,6 +51,11 @@ def doc_text() -> str:
 
 def test_doc_mentions_current_schema_version(doc_text: str) -> None:
     assert f"schema version {CURRENT_SCHEMA_VERSION}" in doc_text
+
+
+def test_doc_states_the_grid_nesting_limit(doc_text: str) -> None:
+    (line,) = [line for line in doc_text.splitlines() if "`_MAX_GRID_NESTING`" in line]
+    assert f" {_MAX_GRID_NESTING}" in line
 
 
 @pytest.mark.parametrize("model", MODELS, ids=lambda model: model.__name__)
