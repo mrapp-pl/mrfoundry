@@ -183,7 +183,8 @@ def write_report_bytes(output: Path, content: bytes) -> None:
 
     The temporary file is flushed and ``fsync``-ed before it is moved into place, as
     ``save_project`` does, so a crash right after the rename cannot leave ``output``
-    empty or truncated.
+    empty or truncated. The folder itself is not synced, so after a power loss the
+    rename may be lost and ``output`` may keep its old contents.
 
     Raises:
         FileNotFoundError: the folder of ``output`` (or of its link target) does not exist.

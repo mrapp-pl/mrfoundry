@@ -284,7 +284,7 @@ def test_write_report_bytes_syncs_the_temporary_before_the_rename(
         calls.append(("fsync", info.st_ino, info.st_size))
         real_fsync(fd)
 
-    def recording_replace(src: str, dst: str) -> None:
+    def recording_replace(src: str, dst: Path) -> None:
         info = os.stat(src)
         calls.append(("replace", info.st_ino, info.st_size))
         real_replace(src, dst)
