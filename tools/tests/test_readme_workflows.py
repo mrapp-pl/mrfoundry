@@ -40,13 +40,17 @@ def workflow_name(text: str) -> str:
 _ON = re.compile(r"""^(?:on|"on"|'on'):(?P<rest>.*)$""")
 _COMMENT = re.compile(r"(?:^|[ \t])#.*$")
 _INDENTED_KEY = re.compile(r"^(?P<indent>[ ]+)(?P<key>[\w-]+|'[^']*'|\"[^\"]*\"):")
+# A single event or a flow list closed on the same line, e.g. `push` or `[push, merge_group]`.
+_INLINE = re.compile(r"^(?:[\w-]+|\[[^\[\]{}&*]*\])$")
 
 
 def triggers(text: str) -> set[str]:
     """Return the event names under the top-level ``on:`` key of a workflow file.
 
-    Handles the three forms GitHub accepts: a mapping (``on:`` with indented keys), a flow
-    list (``on: [push, pull_request]``) and a single event (``on: push``).
+    Handles the three forms GitHub documents: a mapping (``on:`` with indented keys), a
+    one-line flow list (``on: [push, pull_request]``) and a single event (``on: push``).
+    Raises ``ValueError`` on any other form (block or multi-line lists, flow mappings,
+    anchors), so a ``merge_group`` trigger is never missed silently.
     """
     lines = text.splitlines()
     found = next(
@@ -57,6 +61,8 @@ def triggers(text: str) -> set[str]:
     index, match = found
     inline = _COMMENT.sub("", match.group("rest")).strip()
     if inline:
+        if _INLINE.match(inline) is None:
+            raise ValueError(f"unsupported on: form {inline!r}")
         return {item.strip().strip("'\"") for item in inline.strip("[]").split(",") if item.strip()}
     events: set[str] = set()
     indent: str | None = None
@@ -67,6 +73,8 @@ def triggers(text: str) -> set[str]:
             break
         key = _INDENTED_KEY.match(line)
         if key is None:
+            if indent is None:
+                raise ValueError(f"unsupported on: form {line.strip()!r}")
             continue
         if indent is None:
             indent = key.group("indent")
@@ -196,6 +204,21 @@ def test_workflow_name(text: str, expected: str) -> None:
 )
 def test_triggers(text: str, expected: set[str]) -> None:
     assert triggers(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "on:\n  - push\n  - merge_group\n",
+        "on: {push: {branches: [main]}, merge_group: {}}\n",
+        "on: [push,\n     merge_group]\n",
+        "on:\n  [push, merge_group]\n",
+        "on: &t\n  merge_group:\n",
+    ],
+)
+def test_triggers_rejects_unsupported_forms(text: str) -> None:
+    with pytest.raises(ValueError, match="unsupported on: form"):
+        triggers(text)
 
 
 def test_triggers_missing() -> None:
