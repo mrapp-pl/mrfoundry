@@ -319,5 +319,14 @@ class PartingPlanePanel(QDockWidget):
         ).format(low=self._format_mm(low_m), high=self._format_mm(high_m))
 
     def _format_mm(self, length_m: float) -> str:
-        """Return a length in meters as millimeters (no unit), as the spin box shows it."""
-        return self.offset_spin.textFromValue(m_to_mm(display_zero(length_m, LENGTH_ZERO_BELOW_M)))
+        """Return a length in meters as millimeters (no unit), as the spin box shows it.
+
+        A length that rounds to zero at the spin box's decimals (e.g. a model end a few
+        nanometers below the origin) is shown as zero without a minus sign, as the spin box
+        shows it, not as ``-0.00``.
+        """
+        spin = self.offset_spin
+        length_mm = m_to_mm(display_zero(length_m, LENGTH_ZERO_BELOW_M))
+        if spin.textFromValue(abs(length_mm)) == spin.textFromValue(0.0):
+            length_mm = 0.0
+        return spin.textFromValue(length_mm)
