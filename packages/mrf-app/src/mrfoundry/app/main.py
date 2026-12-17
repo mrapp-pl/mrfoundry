@@ -2,7 +2,8 @@
 
 A file given on the command line is opened at start-up the same way as dropping that file on
 the window (:mod:`mrfoundry.app.main_window_drop`): a ``.mrcast`` project is opened (this is how
-the Windows file association starts the app), and a casting model whose suffix the reader
+the Windows file association starts the app; a file named just ``.mrcast``, in any case, is a
+project too, by the rule that names new project files), and a casting model whose suffix the reader
 registry knows (STL, STEP) starts File > New project from model with that file. Only the first
 such file is used. Options (other arguments go to Qt):
 
@@ -23,12 +24,13 @@ from PySide6.QtWidgets import QApplication
 from mrfoundry.app.app_icon import app_icon
 from mrfoundry.app.languages import LanguageSwitcher, load_language
 from mrfoundry.app.logging_setup import configure_file_logging, install_excepthooks
-from mrfoundry.app.main_window import APP_NAME, PROJECT_SUFFIX, MainWindow
+from mrfoundry.app.main_window import APP_NAME, MainWindow
 from mrfoundry.app.main_window_drop import (
     DropKind,
     DroppedFile,
     Refusal,
     is_existing_file,
+    is_project_path,
     open_dropped_file,
     refusal_text,
 )
@@ -132,12 +134,14 @@ def create_main_window(
 def _file_kind(arg: str) -> DropKind | None:
     """Return how a drop would open a file named ``arg``, or ``None`` when it would not.
 
-    The suffixes are those of the drop path: the project suffix of ``MainWindow`` and the
-    reader registry's (case-insensitive, as both use them). Options (``-style``) never count.
+    The rules are those of the drop path: a project by
+    :func:`mrfoundry.app.main_window_drop.is_project_path` (so ``.mrcast`` alone is one), a
+    casting model by the reader registry's suffixes (case-insensitive). Options (``-style``)
+    never count.
     """
     if arg.startswith("-"):
         return None
-    if Path(arg).suffix.lower() == PROJECT_SUFFIX:
+    if is_project_path(Path(arg)):
         return DropKind.PROJECT
     try:
         model_format_for(arg)
