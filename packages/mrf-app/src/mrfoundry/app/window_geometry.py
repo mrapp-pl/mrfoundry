@@ -18,8 +18,8 @@ version) or rejected by Qt leaves the window's default size and layout, and neve
 
 When the layout cannot be written to the settings file (for example a read-only configuration
 folder or a full disk), a warning names the file and the keys. Saving still returns normally,
-so the window closes; the layout is lost at the next start. A write after an earlier failure
-logs nothing, although the ``QSettings`` object keeps reporting that failure (see
+so the window closes; the layout is lost at the next start. A save written after an earlier
+failure logs nothing, although the ``QSettings`` object keeps reporting that failure (see
 :func:`_sync`), as for the recent projects in :mod:`mrfoundry.app.recent_projects`.
 """
 

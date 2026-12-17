@@ -255,6 +255,7 @@ def test_a_window_layout_that_cannot_be_saved_logs_a_warning(
     assert WINDOW_GEOMETRY_SETTINGS_KEY in message
     assert WINDOW_STATE_SETTINGS_KEY in message
     assert "AccessError" in message
+    assert not (folder / "settings.ini").exists()
     window.deleteLater()
 
 
@@ -272,6 +273,7 @@ def test_a_language_that_cannot_be_saved_logs_a_warning(
     assert (folder / "settings.ini").as_posix() in message
     assert LANGUAGE_SETTINGS_KEY in message
     assert "AccessError" in message
+    assert not (folder / "settings.ini").exists()
 
 
 def test_a_save_after_a_temporary_failure_logs_nothing(
@@ -281,8 +283,8 @@ def test_a_save_after_a_temporary_failure_logs_nothing(
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QMainWindow
 
-    from mrfoundry.app.languages import LANGUAGE_SETTINGS_KEY, save_language
-    from mrfoundry.app.window_geometry import WINDOW_GEOMETRY_SETTINGS_KEY, save_window_layout
+    from mrfoundry.app.languages import save_language
+    from mrfoundry.app.window_geometry import save_window_layout
 
     folder = tmp_path / "config"
     path = folder / "settings.ini"
@@ -301,9 +303,10 @@ def test_a_save_after_a_temporary_failure_logs_nothing(
         save_window_layout(settings, window)
     assert caplog.records == []
     assert settings.status() != QSettings.Status.NoError
-    stored = _settings(path)
-    assert stored.value(LANGUAGE_SETTINGS_KEY) == "en"
-    assert stored.contains(WINDOW_GEOMETRY_SETTINGS_KEY)
+    # Fresh settings share the unsaved changes of ``settings``, so read the file itself.
+    text = path.read_text()
+    assert "language=en" in text
+    assert "geometry=" in text
     window.deleteLater()
 
 

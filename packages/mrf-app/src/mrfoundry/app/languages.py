@@ -24,9 +24,9 @@ The tests in ``tests/test_translations.py`` and ``tools/check_translations.py`` 
 When the chosen language cannot be written to the settings file (for example a read-only
 configuration folder or a full disk), a warning names the file and the key. The language is
 still switched: ``QSettings`` keeps it in memory for the rest of the session, but it is lost at
-the next start. A write after an earlier failure logs nothing, although the ``QSettings`` object
-keeps reporting that failure (see :func:`_sync`), as for the recent projects in
-:mod:`mrfoundry.app.recent_projects`.
+the next start. A save written after an earlier failure logs nothing, although the
+``QSettings`` object keeps reporting that failure (see :func:`_sync`), as for the recent
+projects in :mod:`mrfoundry.app.recent_projects`.
 """
 
 import logging
