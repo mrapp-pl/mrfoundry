@@ -108,6 +108,20 @@ def test_t0_options_with_a_mesh_file_need_t0(
     assert "running" not in captured.err
 
 
+def test_t0_options_with_a_mesh_file_name_every_option(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    path = tmp_path / "part.stl"
+    path.write_text("solid empty\nendsolid empty\n", encoding="utf-8")
+    tool = _load_tool()
+    with pytest.raises(SystemExit) as excinfo:
+        tool.main([str(path), "--t0-size-mm", "50", "--t0-wall-mm", "10"])
+    assert excinfo.value.code == 2
+    assert "--t0-size-mm, --t0-wall-mm need --t0 when a mesh file is given" in (
+        capsys.readouterr().err
+    )
+
+
 def test_t0_options_with_a_mesh_file_and_t0_run_both(
     capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:

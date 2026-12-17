@@ -309,9 +309,24 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("meshes", nargs="*", type=Path, help="local model files (STL/STEP)")
     parser.add_argument("--t0", action="store_true", help="run on the generated T0 solids")
     # The T0 options default to None so that main() can tell whether they were given.
-    parser.add_argument("--t0-solids", nargs="+", choices=T0_SOLIDS, metavar="NAME")
-    parser.add_argument("--t0-size-mm", type=_positive)
-    parser.add_argument("--t0-wall-mm", type=_positive)
+    needs_t0 = "needs --t0 when mesh files are given"
+    parser.add_argument(
+        "--t0-solids",
+        nargs="+",
+        choices=T0_SOLIDS,
+        metavar="NAME",
+        help=f"T0 solids to run (default: all); {needs_t0}",
+    )
+    parser.add_argument(
+        "--t0-size-mm",
+        type=_positive,
+        help=f"T0 characteristic size (default: {DEFAULT_T0_SIZE_MM:g}); {needs_t0}",
+    )
+    parser.add_argument(
+        "--t0-wall-mm",
+        type=_positive,
+        help=f"T0 wall (default: {DEFAULT_T0_WALL_MM:g}); {needs_t0}",
+    )
     parser.add_argument("--voxel-mm", type=_positive, default=DEFAULT_VOXEL_MM, help="spacing h")
     parser.add_argument(
         "--mesh-unit", choices=LENGTH_UNITS, default="mm", help="length unit of STL files"
@@ -341,7 +356,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     }
     given = [flag for flag, value in t0_options.items() if value is not None]
     if args.meshes and not args.t0 and given:
-        parser.error(f"{', '.join(given)} needs --t0 when a mesh file is given")
+        verb = "needs" if len(given) == 1 else "need"
+        parser.error(f"{', '.join(given)} {verb} --t0 when a mesh file is given")
     if args.t0_solids is None:
         args.t0_solids = list(T0_SOLIDS)
     if args.t0_size_mm is None:
