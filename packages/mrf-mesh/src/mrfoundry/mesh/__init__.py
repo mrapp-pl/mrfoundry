@@ -31,6 +31,7 @@ from mrfoundry.mesh.resolution import (
     estimate_thinnest_wall,
     voxels_across_wall,
 )
+from mrfoundry.mesh.volume_fractions import CutCellFractions, cut_cell_fractions
 from mrfoundry.mesh.voxel_grid import GENERATOR_NAME, GENERATOR_VERSION, VoxelGrid
 from mrfoundry.mesh.voxelization import voxelize
 
@@ -42,6 +43,7 @@ __all__ = [
     "MIN_VOXELS_ACROSS_WALL",
     "Alignment",
     "CellLimitError",
+    "CutCellFractions",
     "EstimatePass",
     "FaceDirection",
     "GeneratedVoxelGrid",
@@ -52,6 +54,7 @@ __all__ = [
     "VoxelBoundarySurface",
     "VoxelGrid",
     "WallEstimate",
+    "cut_cell_fractions",
     "estimate_thinnest_wall",
     "generate_voxel_grid",
     "layout_voxel_grid",
