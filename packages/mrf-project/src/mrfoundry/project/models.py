@@ -215,6 +215,41 @@ def _readable_ints[J](value: J) -> J:
     return value
 
 
+_MAX_GRID_NESTING: Final = 253
+"""Most lists or dicts a value of ``AnalysisRecord.grid`` may be nested in, per entry.
+
+Not a physical quantity: it is the depth that pydantic's JSON serializer writes for a
+``JsonValue``. Its validator accepts one level more, so a deeper grid would validate and
+load but fail to save with ``PydanticSerializationError``. Measured with pydantic-core
+2.50.5; ``test_mrcast_round_trip_limits.py`` checks it against the installed pydantic, so
+an upgrade that changes the serializer depth fails a test instead of a save."""
+
+
+def _serializable_nesting[J](value: J) -> J:
+    """Return ``value`` if no entry of the dict nests deeper than :data:`_MAX_GRID_NESTING`.
+
+    The entry itself is at level 0, and each list or dict it holds adds a level to its
+    items, so ``[[1]]`` puts ``1`` at level 2. An empty list or dict adds no level.
+    """
+    if not isinstance(value, dict):
+        return value
+    # Iterative, so a deep value cannot hit Python's recursion limit here.
+    pending: list[tuple[object, int]] = [(item, 0) for item in value.values()]
+    while pending:
+        item, level = pending.pop()
+        if level > _MAX_GRID_NESTING:
+            msg = (
+                "a value is nested too deeply to be saved as JSON "
+                f"(the limit is {_MAX_GRID_NESTING} levels of lists or dicts)"
+            )
+            raise ValueError(msg)
+        if isinstance(item, dict):
+            pending.extend((child, level + 1) for child in item.values())
+        elif isinstance(item, list):
+            pending.extend((child, level + 1) for child in item)
+    return value
+
+
 def _file_under(value: str, directory: str, what: str) -> str:
     _safe_member_name(value)
     if value.endswith("/") or not value.startswith(directory):
@@ -435,9 +470,11 @@ class AnalysisRecord(_FiniteFrozenModel):
     version: str = Field(min_length=1, description="Version of the analysis.")
     created_at: _IsoDatetime = Field(description="When the analysis ran, in UTC.")
     input_model: AnalysisInputRef = Field(description="The casting model analyzed.")
-    grid: Annotated[dict[str, JsonValue], AfterValidator(_readable_ints)] = Field(
-        description="Provenance of the voxel grid (mrfoundry.mesh to_provenance())."
-    )
+    grid: Annotated[
+        dict[str, JsonValue],
+        AfterValidator(_readable_ints),
+        AfterValidator(_serializable_nesting),
+    ] = Field(description="Provenance of the voxel grid (mrfoundry.mesh to_provenance()).")
     spacing_m: tuple[_PositiveLength, _PositiveLength, _PositiveLength] = Field(
         description="Voxel edge lengths along x, y and z."
     )
