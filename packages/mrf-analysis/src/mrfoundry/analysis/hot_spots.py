@@ -339,13 +339,18 @@ class HotSpot:
             to their centroid (module docstring, "Core and position").
         position_m: Center of that voxel, in meters.
         inscribed_radius_m: Distance field at the peak: the radius of the largest sphere
-            inscribed at the hot spot. It is the distance to the nearest outside voxel
-            center, so it is biased high: by 0 to ``h / 2`` across a wall whose faces lie on
-            voxel faces (``h / 2`` for an odd number of voxels across, a third too large on
-            a wall of 3 voxels), by up to almost a voxel edge where a face lies just beyond
-            the outer voxel centers (module docstring, "Threshold"). The voxels-across
-            warning corrects for it (module docstring, "Warnings"); this value is not
-            corrected.
+            inscribed at the hot spot. It is the distance from the peak voxel center to
+            the nearest outside voxel center, so its grid error has either sign, depending
+            on where the grid falls. It is high by up to about one voxel diagonal where the
+            field overestimates the distance to the surface, more at a re-entrant edge or
+            in a gap narrower than a diagonal (module docstring, "Threshold"): by 0 to
+            ``h / 2`` across a wall whose faces lie on voxel faces (``h / 2`` for an odd
+            number of voxels across, a third too large on a wall of 3 voxels), by almost a
+            voxel edge where a face lies just beyond the outer voxel centers. It is low by
+            up to half a voxel diagonal where the peak voxel center misses the center of
+            the largest inscribed sphere (a sphere, or the axis of a cylinder, with an even
+            number of voxels across). The voxels-across warning corrects for the high error
+            (module docstring, "Warnings"); this value is not corrected.
         peak_index: Voxel index of the highest voxel of the zone.
         prominence_m: ``d_peak - d_saddle`` toward a higher hot spot; ``None`` for the
             highest hot spot of a connected body.
@@ -403,9 +408,12 @@ class ZoneConnection:
         zone_b: The zone with the larger label.
         neck_radius_m: Highest pass between the zones: the largest ``min(d_u, d_v)`` over
             neighboring voxels ``u`` in one zone and ``v`` in the other. A value of the
-            distance field, so biased high like :attr:`HotSpot.inscribed_radius_m`: by 0 to
-            ``h / 2`` where the faces of the neck lie on voxel faces, by up to almost a voxel
-            edge otherwise; not corrected.
+            distance field, so its grid error has either sign like that of
+            :attr:`HotSpot.inscribed_radius_m`: high by up to about one voxel diagonal where
+            the field overestimates the distance to the surface, more at a re-entrant edge
+            (0 to ``h / 2`` where the faces of the neck lie on voxel faces), low by up to
+            half a voxel diagonal where the voxel centers lie off the axis of the neck; not
+            corrected.
     """
 
     zone_a: int
