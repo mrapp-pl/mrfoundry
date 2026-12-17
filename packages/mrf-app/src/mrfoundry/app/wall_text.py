@@ -5,9 +5,9 @@ uses the same functions, so both show the same digits. The words around the numb
 translated in the app (:mod:`mrfoundry.app.field_panel`, :mod:`mrfoundry.app.project_panel`).
 
 * An **estimated** thinnest wall is shown with its stated uncertainty, ``38.3 ± 2.4`` mm.
-  The uncertainty is rounded by its first three significant digits: 100 to 354 keep two
-  significant digits, 355 to 949 keep one, and 950 to 999 round up to the next power of ten
-  with two digits (0.95 is ``1.0``). The value is rounded to the same decimal place. This is
+  The rounding of the uncertainty depends on its first three significant digits: 100 to 354
+  keep two significant digits, 355 to 949 keep one, and 950 to 999 round up to the next power
+  of ten with two digits (0.95 is ``1.0``). The value is rounded to the same decimal place. This is
   a common convention (the rounding rule of the Particle Data Group's Review of Particle
   Physics), so an uncertainty of millimeters never comes with two decimals. An estimate of
   fewer than four voxels has no stated uncertainty (it may come from a step of the voxelized
