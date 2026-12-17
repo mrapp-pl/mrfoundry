@@ -23,9 +23,9 @@ uv run mrf analyze plate.mrcast
 uv run python tools/report_number_audit.py plate.mrcast --json audit.json --markdown audit.md
 ```
 
-(`uv run --project <repo>` from outside the repository.) The analysis is `mrfoundry.analysis.distance_field` v4 with the modulus method `mrfoundry.analysis.modulus.region_volume_over_cooling_area` v3, automatic spacing (settled after 3 grid passes), no warnings. Timestamps and hashes in the table below are those of this run; a new run gives other timestamps and timings, and so other hashes of the project and results files.
+(`uv run --project <repo>` from outside the repository.) The analysis is `mrfoundry.analysis.distance_field` v4 with the modulus method `mrfoundry.analysis.modulus.region_volume_over_cooling_area` v3, automatic spacing (settled after 3 grid passes), no warnings. Timestamps and hashes in the table below are those of this run; a new run gives other timestamps and timings, and so another hash of the project file; the results file and its hashes did not change between two runs of the recipe.
 
-This page replaces the first run of 2026-12-08 (commit `00f8276`, 155 numbers, 93 of them in class d). Since then the report prints the grid provenance as a table instead of JSON and gives a `data-si` value to the stored numbers that had none, so the counts below differ.
+This page replaces the first run of 2026-12-08 (commit `00f8276`, 155 numbers, 93 of them in class d). Since then the report prints the grid provenance as a table instead of JSON and gives a `data-si` value to most of the stored numbers that had none; the 3 components of the mold top direction became class c, and the modulus method went from v2 to v3. So the counts below differ.
 
 ## Result
 
@@ -48,9 +48,9 @@ This page replaces the first run of 2026-12-08 (commit `00f8276`, 155 numbers, 9
    - 18 in the analysis: the input length unit, 3 grid dimensions, 3 voxel spacings, the modulus volume, cooling, contact and unattributed areas, the reference model volume, the voxels required across the wall and 5 timings.
    - 2 counts in the project summary and 1 "voxels required across the wall" in "Assumptions".
 
-   Class a means only that the number carries its stored value in `data-si` and has no source row. It also holds stored settings (the voxels required across the wall, the cell limit), timings and counts, not only quantities measured from the geometry. The report's sources section says that volume, area, grid size, spacings and hashes are measured from the stored geometry and are not method results; it does not name the other kinds. Whether they need more than their stored value is a decision for the report owner; this audit only lists them.
+   Class a means only that the number carries its stored value in `data-si` and has no source row. It also holds stored settings (the voxels required across the wall, the requested spacing, the cell limit), timings and counts, not only quantities measured from the geometry. The grid provenance table also repeats method results without a source row: the thinnest wall of the final grid and of each of the 3 estimate passes (4 values), its uncertainty and the voxels across it (rows 85, 114, 143, 156, 157 and 158). The same quantities are class b where the analysis shows them (finding 3); here they are class a. The report's sources section says that volume, area, grid size, spacings and hashes are measured from the stored geometry and are not method results; it does not name the other kinds. Whether they need more than their stored value is a decision for the report owner; this audit only lists them.
 5. **Class c (102 numbers):** 49 row labels (48 estimate pass indices in the grid provenance table and 1 in "Software and schema versions"), 27 versions, 10 SHA-256 hashes, 7 analysis numbers or row keys, 5 timestamps, 3 components of the mold top unit vector and 1 heading number.
-6. **Not counted:** digits after a hyphen or running into letters (`rev-2`, `10mm`) are part of a word. In this sample report such forms stand only in units (`cm3`, `m2`), JSON keys, hashes, timestamps and `SHA-256`, but a project name, a file name or a warning message could hide a number this way.
+6. **Not counted:** digits after a hyphen or running into letters (`rev-2`, `10mm`) are part of a word. In this sample report such forms stand only in units (`cm3`, `m2`), grid provenance and workflow step parameter keys (`mesh_volume_m3`, `source_sha256`), hashes, timestamps and `SHA-256`, but a project name, a file name or a warning message could hide a number this way.
 
 ## Every number of the sample report
 
