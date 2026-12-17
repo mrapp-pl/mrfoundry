@@ -79,6 +79,43 @@ def test_neighboring_labels_always_differ(high: float, count: int) -> None:
     assert not any("e" in text.lower() for text in texts), texts
 
 
+def _polish_labels(low: float, high: float, count: int = LEGEND_LABEL_COUNT) -> list[str]:
+    """Return the Polish labels over ``low`` to ``high`` in the format chosen for them."""
+    return legend_tick_texts(low, high, count, legend_label_format(low, high), ",")
+
+
+@pytest.mark.parametrize(
+    ("low", "high", "expected"),
+    [
+        # One decimal printed -0,0 0,0 0,1 0,2 0,3: zero twice, once with a minus sign.
+        (-0.04, 0.28, ["-0,04", "0,04", "0,12", "0,20", "0,28"]),
+        # One decimal printed -0,0 0,2 0,5 0,7 1,0 for a range a rounding error below 0.
+        (-1e-12, 1.0, ["0,0", "0,2", "0,5", "0,7", "1,0"]),
+        # Two decimals printed -0,00 0,00 0,01 0,02 0,03.
+        (-0.004, 0.028, ["-0,004", "0,004", "0,012", "0,020", "0,028"]),
+    ],
+)
+def test_ranges_starting_just_below_zero_label_zero_once_and_unsigned(
+    low: float, high: float, expected: list[str]
+) -> None:
+    texts = _polish_labels(low, high)
+    assert texts == expected
+    assert all(left != right for left, right in itertools.pairwise(texts)), texts
+    for count in LEGEND_LABEL_COUNTS:
+        assert not any(
+            text.startswith("-") and float(text.replace(",", ".")) == 0.0
+            for text in _polish_labels(low, high, count)
+        )
+
+
+def test_tick_texts_never_sign_a_zero() -> None:
+    # A value that rounds to zero is labeled zero in every format, as is zero itself.
+    assert legend_tick_texts(-0.04, 0.0, 2, _FORMAT) == ["0.0", "0.0"]
+    assert legend_tick_texts(-0.004, 0.004, 3, "%.2f", ",") == ["0,00", "0,00", "0,00"]
+    assert legend_tick_texts(-0.0, -0.0, 2, _FORMAT) == ["0.0", "0.0"]
+    assert legend_tick_texts(-0.06, 0.0, 2, _FORMAT) == ["-0.1", "0.0"]
+
+
 def test_fewer_label_counts_label_ticks_of_the_first_count() -> None:
     # legend_label_format chooses its format for the first count only; that is enough
     # because the ticks of every other count are among the first count's ticks.

@@ -86,7 +86,9 @@ def legend_label_format(low: float, high: float, count: int = LEGEND_LABEL_COUNT
 
     It is :data:`LEGEND_LABEL_FORMAT` (one decimal) when that prints every two
     neighboring ticks as different numbers, and otherwise the format with the fewest
-    more decimals that does, so the decimals follow the tick step. The format is always
+    more decimals that does, so the decimals follow the tick step. A tick just below
+    zero and a zero next to it read the same number (:func:`legend_tick_texts` never
+    signs a zero), so they get more decimals too. The format is always
     fixed-point, never an exponent. A range too short even for
     :data:`LEGEND_LABEL_MAX_DECIMALS` decimals gets that many. An empty range
     (``low == high``, every tick the same value) or one with a value that is not finite
@@ -119,11 +121,23 @@ def legend_tick_texts(
 
     The values are evenly spaced from ``low`` to ``high`` (both included), formatted with
     the printf-style ``number_format`` (such as ``"%.1f"``) and given ``decimal_point``.
+    A small negative value that rounds to zero is labeled as zero, without a minus sign
+    (``0.0``, never ``-0.0``), so it reads as the same number as a zero next to it.
     """
     if count < 2:
         raise ValueError(f"a legend needs at least 2 tick labels, got {count}")
     values = [low + index / (count - 1) * (high - low) for index in range(count)]
-    return [localize_number(number_format % value, decimal_point) for value in values]
+    return [localize_number(_format_tick(number_format, value), decimal_point) for value in values]
+
+
+def _format_tick(number_format: str, value: float) -> str:
+    """Return ``value`` formatted with ``number_format``, with no minus sign on a zero."""
+    text = number_format % value
+    # printf rounds a small negative value to a signed zero ("-0.0"); the format of -0.0
+    # itself is exactly that text, whatever the decimals.
+    if text == number_format % -0.0:
+        return number_format % 0.0
+    return text
 
 
 def legend_tick_actors(
