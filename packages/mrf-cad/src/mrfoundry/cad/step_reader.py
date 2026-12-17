@@ -126,11 +126,16 @@ class StepReader:
 
         Raises:
             ModelImportError: The file cannot be read or tessellated, or it declares no
-                length unit and ``source_unit`` is not a known length unit.
+                length unit and ``source_unit`` is not a known length unit. A file that is
+                missing, is a directory or is not a regular file, or that the user may not
+                read, is reported this way too; the :class:`OSError` or :class:`StepError`
+                is its ``__cause__``.
         """
         try:
             shape, unit = read_step_with_unit(path, assumed_unit=source_unit)
-        except (StepError, FileNotFoundError, IsADirectoryError, ValueError) as exc:
+        except (StepError, OSError, ValueError) as exc:
+            # ``OSError`` covers a missing file, a directory and a file the user may not read
+            # (``PermissionError``, #1556): all of them are files that cannot be read.
             raise ModelImportError(str(exc)) from exc
 
         found: list[ImportWarning] = []
