@@ -7,8 +7,10 @@ The functions here are plain logic over a ``QSettings``; the menu is built by
 
 Paths are stored resolved, and two entries name the same project when their paths are
 equal (on Windows also ignoring the letter case, as the file system does), so a project is
-listed once. Only a newly added or removed path is resolved: reading the list does not touch
-the file system, so a stored project on an unreachable network drive cannot stall the window.
+listed once. A removed path also matches an entry equal to it as given, as a stored entry
+need not equal its own resolution (see :func:`remove_recent_project`). Only a newly added or
+removed path is resolved: reading the list does not touch the file system, so a stored
+project on an unreachable network drive cannot stall the window.
 
 A stored value that is not a list of paths (for example written by hand or by another
 version) is ignored: the list then reads as empty or keeps only its valid entries, and never
@@ -66,9 +68,16 @@ def add_recent_project(settings: QSettings, path: Path) -> list[Path]:
 
 
 def remove_recent_project(settings: QSettings, path: Path) -> list[Path]:
-    """Remove ``path`` from the recent projects in ``settings``; return the new list."""
-    key = _key(_resolved(path))
-    paths = [entry for entry in load_recent_projects(settings) if _key(entry) != key]
+    """Remove ``path`` from the recent projects in ``settings``; return the new list.
+
+    An entry is removed when it names ``path`` as given (made absolute) or resolved. A stored
+    entry need not equal its own resolution: its folder can have become a symlink since it
+    was added, or a hand-edited entry can hold ``..``. File > Open recent removes a missing
+    project with the entry as listed, so that entry must match even when it no longer
+    resolves to itself.
+    """
+    keys = {_key(path.absolute()), _key(_resolved(path))}
+    paths = [entry for entry in load_recent_projects(settings) if _key(entry) not in keys]
     _store(settings, paths)
     return paths
 
