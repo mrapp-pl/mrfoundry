@@ -1100,6 +1100,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Brak podręcznika użytkownika: {path}</translation>
     </message>
     <message>
+        <source>Language</source>
+        <translation>Język</translation>
+    </message>
+    <message>
+        <source>The language {language} could not be loaded: {error}</source>
+        <translation>Nie można wczytać języka {language}: {error}</translation>
+    </message>
+    <message>
         <source>Third-party licenses</source>
         <translation>Licencje innych firm</translation>
     </message>

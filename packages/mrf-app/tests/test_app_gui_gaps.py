@@ -411,14 +411,28 @@ def test_missing_translation_file_on_language_change_keeps_the_language(
     settings_path_of: Callable[[], Path],
     missing_qm: Path,
     caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QMessageBox
 
     from mrfoundry.app.languages import LANGUAGE_SETTINGS_KEY
 
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        staticmethod(lambda _parent, title, text: shown.append((title, text))),
+    )
     with caplog.at_level(logging.WARNING):
         window.language_actions["pl"].trigger()  # as a click on the menu entry
 
+    # The user is told, in the current language, which file could not be loaded.
+    assert len(shown) == 1
+    title, text = shown[0]
+    assert title == "Language"
+    assert text.startswith("The language Polski could not be loaded: ")
+    assert str(missing_qm) in text
     assert window.file_menu.title() == "&File"
     assert window.language_actions["en"].isChecked()
     assert not window.language_actions["pl"].isChecked()
