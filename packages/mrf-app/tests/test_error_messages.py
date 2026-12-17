@@ -3,7 +3,7 @@
 import logging
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -30,7 +30,11 @@ def qapp() -> "QApplication":
 
 
 @pytest.fixture
-def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
+def window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.main import create_main_window
@@ -44,8 +48,7 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     yield main_window
     # Translators are installed application-wide: leave the next test in English.
     main_window.set_language("en")
-    main_window.close()
-    qapp.processEvents()
+    dispose_window(qapp, main_window)
 
 
 @pytest.mark.parametrize(

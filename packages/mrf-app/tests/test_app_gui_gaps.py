@@ -44,7 +44,11 @@ def qapp() -> "QApplication":
 
 
 @pytest.fixture
-def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "MainWindow"]]:
+def make_window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator[Callable[[], "MainWindow"]]:
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.main import create_main_window
@@ -64,8 +68,7 @@ def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "
     yield make
     for window in windows:
         window.set_language("en")
-        window.close()
-    qapp.processEvents()
+        dispose_window(qapp, window)
 
 
 @pytest.fixture
@@ -387,6 +390,7 @@ def test_missing_translation_file_at_startup_falls_back_to_english(
     tmp_path: Path,
     missing_qm: Path,
     caplog: pytest.LogCaptureFixture,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
 ) -> None:
     from PySide6.QtCore import QSettings
 
@@ -403,7 +407,7 @@ def test_missing_translation_file_at_startup_falls_back_to_english(
         assert any(str(missing_qm) in record.getMessage() for record in caplog.records)
         assert settings.value(LANGUAGE_SETTINGS_KEY) == "pl"  # the choice is not overwritten
     finally:
-        window.close()
+        dispose_window(qapp, window)
 
 
 def test_missing_translation_file_on_language_change_keeps_the_language(
