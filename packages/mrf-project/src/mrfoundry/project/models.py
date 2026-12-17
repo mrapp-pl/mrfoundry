@@ -221,7 +221,7 @@ _MAX_GRID_NESTING: Final = 253
 Not a physical quantity: it is the depth that pydantic's JSON serializer writes for a
 ``JsonValue``. Its validator accepts one level more, so a deeper grid would validate and
 load but fail to save with ``PydanticSerializationError``. Measured with pydantic-core
-2.50.5; ``test_mrcast_round_trip_limits.py`` checks it against the installed pydantic, so
+2.50.5; ``test_mrcast_grid_nesting.py`` checks it against the installed pydantic, so
 an upgrade that changes the serializer depth fails a test instead of a save."""
 
 
