@@ -111,6 +111,8 @@ _COORDINATE_BAND_QUANTITY = "coordinate_band_voxels"
 # Quantity of the import warnings that a stored analysis carries (mrfoundry.workflow).
 _IMPORT_QUANTITY = "import"
 _TIMES = " \u00d7 "
+# Significant digits of a length shown by format_length_mm (the start of a longer wall text).
+_WALL_SIGNIFICANT_DIGITS = 4
 _EN_DASH = "\u2013"
 
 
@@ -138,6 +140,23 @@ def _fixed_significant_above(value: float, limit: float, digits: int = 3) -> str
             break
         text = _fixed_significant(value, digits + extra)
     return text
+
+
+def _wall_above_extent_mm(wall_m: float, extent_m: float | None) -> str:
+    """Return a given wall in millimeters (dot separator) that reads as above the shown extent.
+
+    Both lengths are shown with :func:`format_length_mm` (4 significant digits), so a wall just
+    above the smallest extent of the model (100.01 mm against 100 mm) would read as the extent
+    itself and the warning would contradict itself. Digits are then added, without an exponent,
+    until the wall reads larger than the shown extent; any other wall keeps its usual text.
+    """
+    text = format_length_mm(wall_m)
+    if extent_m is None or not wall_m > extent_m:
+        return text
+    shown_extent_mm = float(format_length_mm(extent_m))
+    if float(text) > shown_extent_mm:
+        return text
+    return _fixed_significant_above(m_to_mm(wall_m), shown_extent_mm, _WALL_SIGNIFICANT_DIGITS)
 
 
 def format_mm(length_m: float, *, decimal_point: str = C_DECIMAL_POINT) -> str:
@@ -559,7 +578,7 @@ class FieldPanel(QDockWidget):
                 "at its smallest dimension), so it cannot be its thinnest wall. Give the "
                 "thinnest wall of the model itself."
             ).format(
-                wall=self.mm(warning.value),
+                wall=self.number(_wall_above_extent_mm(warning.value, extent)),
                 extent=self.mm(extent) if extent is not None else "?",
             )
         if warning.quantity == _SPACING_QUANTITY and warning.value is not None:
