@@ -1,8 +1,9 @@
 """The total computation time of a stored analysis in the CLI and the Distance panel.
 
 Stage times near ``1e308`` (a hand-edited or damaged project) must not raise
-``OverflowError``, a stored ``-0.0`` must not print as ``-0.000``, and the CLI and the app
-show the same number of decimals.
+``OverflowError``, a stored ``-0.0`` must not print as ``-0.000``, a huge stored time such as
+``1e300`` is shown in exponent notation as the report shows it, and the CLI and the app show
+the same number of decimals.
 """
 
 import argparse
@@ -17,13 +18,18 @@ import pytest
 
 from mrfoundry.app import cli_analysis
 from mrfoundry.app.time_text import SECONDS_DECIMALS, format_seconds, total_time_s
+from mrfoundry.core.units import PLAIN_DECIMAL_MAX
 from mrfoundry.project import AnalysisInputRef, AnalysisRecord
+from mrfoundry.report.html import _seconds as report_seconds
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
 
 HUGE_S = 1e308
 """A finite stage time whose double overflows a float."""
+
+VERY_LARGE_S = 1e300
+"""A finite stage time that fits in a float but is 305 characters as a three-decimal number."""
 
 MILLISECOND_TIMINGS_S = {"grid": 1.25, "edt": 0.0067}
 """Stage times whose total, 1.2567 s, shows a different text at every precision up to 4."""
@@ -34,6 +40,8 @@ CASES = [
     ({"a": -0.0}, "0.000"),
     ({"a": -0.0, "b": -0.0}, "0.000"),
     ({"a": HUGE_S, "b": HUGE_S}, "inf"),
+    ({"distance_field": VERY_LARGE_S}, "1e+300"),
+    ({"distance_field": 1.5 * VERY_LARGE_S}, "1.5e+300"),
 ]
 
 
@@ -79,10 +87,22 @@ def test_total_time_of_huge_times_is_inf_not_an_exception() -> None:
         (-1.0, "-1.000"),
         (math.inf, "inf"),
         (math.nan, "nan"),
+        (VERY_LARGE_S, "1e+300"),
+        (-VERY_LARGE_S, "-1e+300"),
+        (PLAIN_DECIMAL_MAX, "1e+15"),
+        (999_999_999_999.5, "999999999999.500"),
     ],
 )
 def test_format_seconds(seconds: float, text: str) -> None:
     assert format_seconds(seconds) == text
+
+
+@pytest.mark.parametrize(
+    "seconds",
+    [0.0, -0.0, 1.5, 1.2567, 999_999_999_999.5, PLAIN_DECIMAL_MAX, VERY_LARGE_S, HUGE_S],
+)
+def test_format_seconds_matches_the_report(seconds: float) -> None:
+    assert format_seconds(seconds) == report_seconds(seconds)
 
 
 def _cli_lines(monkeypatch: pytest.MonkeyPatch, command: str, record: AnalysisRecord) -> list[str]:
@@ -165,6 +185,13 @@ def test_cli_stage_times_of_negative_zero_have_no_minus_sign(
     out = io.StringIO()
     cli_analysis._analyze(argparse.Namespace(), out, io.StringIO())
     assert "timings: grid 0.000 s, edt 0.250 s" in out.getvalue().splitlines()
+
+
+def test_cli_stage_times_of_huge_values_are_short(monkeypatch: pytest.MonkeyPatch) -> None:
+    record = _record({"grid": VERY_LARGE_S, "edt": 0.25})
+    lines = _cli_lines(monkeypatch, "_analyze", record)
+    assert "timings: grid 1e+300 s, edt 0.250 s" in lines
+    assert "total time: 1e+300 s" in lines
 
 
 # -- the Distance panel -----------------------------------------------------------------
