@@ -315,6 +315,48 @@ def test_wall_text_shows_an_uncertainty_only_for_an_estimate(analyzed_project: P
     assert cli_analysis._wall_text(no_uncertainty) == "38 mm"
 
 
+@pytest.mark.parametrize(
+    ("wall_m", "uncertainty_m", "wall_line"),
+    [
+        (1e306, 0.006, "thinnest wall: inf mm"),
+        (0.0384655, 1e306, "thinnest wall: 38.47 mm"),
+    ],
+    ids=["huge value", "huge uncertainty"],
+)
+def test_info_shows_an_estimate_too_large_for_millimeters_without_its_uncertainty(
+    analyzed_project: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    wall_m: float,
+    uncertainty_m: float,
+    wall_line: str,
+) -> None:
+    # Issue #1370: format_with_uncertainty_mm raised ValueError and `mrf info` stopped.
+    from mrfoundry.project import save_project
+
+    loaded = load_project(analyzed_project)
+    record = loaded.project.analyses[0].model_copy(
+        update={
+            "thinnest_wall_m": wall_m,
+            "thinnest_wall_source": "estimated",
+            "thinnest_wall_uncertainty_m": uncertainty_m,
+        }
+    )
+    path = tmp_path / "huge.mrcast"
+    save_project(
+        loaded.project.model_copy(update={"analyses": [record]}),
+        path,
+        loaded.files,
+        provenance=loaded.provenance,
+    )
+    capsys.readouterr()
+    assert cli.main(["info", str(path)]) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert wall_line in captured.out
+    assert "shape-factor comparison" in captured.out  # the output after the wall line
+
+
 def test_modulus_text_when_the_analysis_predates_the_modulus(analyzed_project: Path) -> None:
     record = _record(analyzed_project).model_copy(update={"modulus": None})
     assert (

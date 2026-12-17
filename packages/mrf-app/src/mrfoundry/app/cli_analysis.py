@@ -306,14 +306,23 @@ def _deviation_text(record: AnalysisRecord) -> str | None:
 
 
 def _wall_text(record: AnalysisRecord) -> str:
-    """``"38 mm ± 6 mm"`` for an estimate, ``"40 mm"`` without a stated uncertainty."""
+    """``"38 mm ± 6 mm"`` for an estimate, ``"40 mm"`` without a stated uncertainty.
+
+    An estimate whose value or uncertainty is too large to be shown in millimeters (a stored
+    1e306 m) is shown as the value alone, as a given wall of that size, so ``mrf info``
+    prints the rest of the project instead of stopping with an error.
+    """
     from mrfoundry.app.wall_text import PLUS_MINUS, format_length_mm, format_with_uncertainty_mm
 
     assert record.thinnest_wall_m is not None
     uncertainty = record.thinnest_wall_uncertainty_m
     if record.thinnest_wall_source == "estimated" and uncertainty is not None and uncertainty > 0:
-        value, plus_minus = format_with_uncertainty_mm(record.thinnest_wall_m, uncertainty)
-        return f"{value} mm {PLUS_MINUS} {plus_minus} mm"
+        try:
+            value, plus_minus = format_with_uncertainty_mm(record.thinnest_wall_m, uncertainty)
+        except ValueError:
+            pass  # too large for millimeters: fall through to the value alone
+        else:
+            return f"{value} mm {PLUS_MINUS} {plus_minus} mm"
     return f"{format_length_mm(record.thinnest_wall_m)} mm"
 
 
