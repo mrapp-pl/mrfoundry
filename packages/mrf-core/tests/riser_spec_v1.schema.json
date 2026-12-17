@@ -1,0 +1,196 @@
+{
+  "$defs": {
+    "RiserDimensions": {
+      "additionalProperties": false,
+      "description": "Size of a cylindrical riser: the body and an optional neck on the same axis.",
+      "properties": {
+        "body_d_m": {
+          "description": "Diameter of the riser body, m.",
+          "exclusiveMinimum": 0.0,
+          "title": "Body D M",
+          "type": "number"
+        },
+        "body_h_m": {
+          "description": "Height of the riser body along the riser axis, m.",
+          "exclusiveMinimum": 0.0,
+          "title": "Body H M",
+          "type": "number"
+        },
+        "neck": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RiserNeck"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The neck, or None for a riser without a neck."
+        }
+      },
+      "required": [
+        "body_d_m",
+        "body_h_m",
+        "neck"
+      ],
+      "title": "RiserDimensions",
+      "type": "object"
+    },
+    "RiserNeck": {
+      "additionalProperties": false,
+      "description": "The cylindrical neck between the casting and the riser body.\n\nA riser without a neck has ``neck=None`` in :class:`RiserDimensions`, never a neck with\nzero height.",
+      "properties": {
+        "d_m": {
+          "description": "Diameter of the neck, m.",
+          "exclusiveMinimum": 0.0,
+          "title": "D M",
+          "type": "number"
+        },
+        "h_m": {
+          "description": "Height of the neck along the riser axis, m.",
+          "exclusiveMinimum": 0.0,
+          "title": "H M",
+          "type": "number"
+        }
+      },
+      "required": [
+        "d_m",
+        "h_m"
+      ],
+      "title": "RiserNeck",
+      "type": "object"
+    },
+    "RiserPlacement": {
+      "additionalProperties": false,
+      "description": "Where a riser sits on the casting and which way it points.",
+      "properties": {
+        "base_m": {
+          "description": "Center of the neck base, or of the body base for a riser without a neck, in the coordinates of the casting model, m. A point on the casting surface.",
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Base M",
+          "type": "array"
+        },
+        "axis": {
+          "description": "Unit vector along the riser axis, from the casting into the riser.",
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Axis",
+          "type": "array"
+        }
+      },
+      "required": [
+        "base_m",
+        "axis"
+      ],
+      "title": "RiserPlacement",
+      "type": "object"
+    },
+    "SourceRef": {
+      "additionalProperties": false,
+      "description": "A citation: a key in ``docs/theory/refs.bib`` and a page (or page range, table).",
+      "properties": {
+        "bibtex_key": {
+          "pattern": "^[^\\s,{}()]+$",
+          "title": "Bibtex Key",
+          "type": "string"
+        },
+        "page": {
+          "minLength": 1,
+          "title": "Page",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bibtex_key",
+        "page"
+      ],
+      "title": "SourceRef",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "One riser: its kind, size, placement, optional sleeve and sources (version 1).",
+  "properties": {
+    "spec_version": {
+      "const": 1,
+      "default": 1,
+      "description": "Version of the riser spec.",
+      "title": "Spec Version",
+      "type": "integer"
+    },
+    "id": {
+      "description": "Id of the riser, unique within a project: lowercase snake_case.",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "title": "Id",
+      "type": "string"
+    },
+    "kind": {
+      "description": "open (reaches the mold top) or blind.",
+      "enum": [
+        "open",
+        "blind"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "dimensions": {
+      "$ref": "#/$defs/RiserDimensions"
+    },
+    "placement": {
+      "$ref": "#/$defs/RiserPlacement"
+    },
+    "sleeve_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Id of an insulating or exothermic sleeve, a reference only; no geometry.",
+      "title": "Sleeve Id"
+    },
+    "sources": {
+      "default": [],
+      "description": "Citations behind the size and placement of the riser.",
+      "items": {
+        "$ref": "#/$defs/SourceRef"
+      },
+      "title": "Sources",
+      "type": "array"
+    }
+  },
+  "required": [
+    "id",
+    "kind",
+    "dimensions",
+    "placement"
+  ],
+  "title": "RiserSpec",
+  "type": "object"
+}
