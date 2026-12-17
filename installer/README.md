@@ -75,6 +75,22 @@ To bump it (for example when the runner image moves to a newer 3.13.x and the bu
   `uv run python tools/build_app_icon.py`. The smoke test fails when the bundle has no icon
   images.
 - The `mrf-app` package metadata (the About dialog shows its version).
+- `docs/theory/refs.bib`: the public bibliography. `mrfoundry.app.source_keys.refs_bib_path`
+  finds it under the bundle's resource root. The app checks the source keys a user enters
+  against it, and it is the default `--bib` of `mrf profile check`.
+- `docs/user/*.md`, and `docs/user/images` when that folder exists: the offline user guide of
+  Help > User guide, found by `mrfoundry.app.help_viewer.user_guide_dir`. The spec stops when
+  `docs/user` has no page.
+- `mrfoundry/project/build_stamp.json`: the build stamp, written at build time by
+  `write_build_stamp` with the commit the bundle is built from. The bundle has no `.git`, so
+  `mrfoundry.project.build_identity` reads the build commit of a project's provenance from
+  this file. When the commit is not known at build time, the stamp holds none and the
+  provenance records it as "unknown".
+- The package metadata of `TRACKED_DISTRIBUTIONS` in `tools/check_bundle_tool_versions.py`
+  (workspace packages such as `mrf-core`, `mrf-geometry` and `mrf-mesh`, and libraries such as
+  `numpy` and `scipy`). The provenance of a project records their versions in `tool_versions`
+  through `importlib.metadata.version`, which needs a `*.dist-info` folder for each. That tool
+  checks the built bundle for those folders.
 - OCP (`cadquery-ocp-novtk`, OpenCASCADE) and `mrfoundry.cad`, for reading and writing STEP.
   The app opens STEP files with the reader of `mrfoundry.cad` (ADR 0008);
   `mrfoundry.app.model_readers` imports that package statically, inside
@@ -98,6 +114,18 @@ To bump it (for example when the runner image moves to a newer 3.13.x and the bu
   [docs/third-party-credits.md](../docs/third-party-credits.md)). The OCP bindings
   (`cadquery-ocp-novtk`, `cadquery-ocp-proxy`) ship no license file; their upstream Apache-2.0
   LICENSE comes from `BINDING_PACKAGES` in `tools/notices_ocp.py`.
+
+Not bundled: the public layer `data/materials` and `data/constants`. In a frozen app
+`mrfoundry.app.cli_profile.public_layer` returns `None`. Two things follow in the installed
+app:
+
+- `mrf profile check` has no default public layer. Without both `--public-materials` and
+  `--constants-dir` it fails with "error: public layer not bundled: this installation has no
+  data/materials and data/constants; give both with --public-materials and --constants-dir"
+  and exit code 1.
+- The alloy dialog offers no alloy. `alloy_offer` in `mrfoundry.app.alloy_dialog` returns
+  `AlloyProblem.NO_PUBLIC_MATERIALS`, and the dialog says that the installation has no public
+  materials.
 
 Some of the bundled libraries are LGPL-licensed: Qt through PySide6 and shiboken6, and `edt`.
 In the install folder they are separate files (Qt's DLLs and the Python extension modules
@@ -197,8 +225,10 @@ The app version, the About dialog and the installer all use one number: the `ver
 `packages/mrf-app/pyproject.toml`. `build-windows.yml` reads it with
 `importlib.metadata.version('mrf-app')`, passes it to Inno Setup as `/DAppVersion`
 (installer name `mrfoundry-cast-design-<version>-setup.exe`) and bundles the metadata for
-the About dialog (`copy_metadata("mrf-app")` in the spec). The other workspace packages are
-not read by the build.
+the About dialog (`copy_metadata("mrf-app")` in the spec). Only the `mrf-app` version is used
+as the release version. The spec also bundles the metadata of the other workspace packages in
+`TRACKED_DISTRIBUTIONS` (`mrf-core`, `mrf-geometry` and others), but only for the provenance of
+a project (see "What the bundle contains"), not for the release version.
 
 `mrfoundry.exe` and `mrf.exe` also carry this number in their Windows version resource
 (file Properties, Details): `FileVersion` and `ProductVersion` are the version, `ProductName`
