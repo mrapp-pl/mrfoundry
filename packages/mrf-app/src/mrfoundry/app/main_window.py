@@ -576,9 +576,17 @@ class MainWindow(QMainWindow):
         try:
             self._switcher.set_language(language)
         except FileNotFoundError as error:
-            # A missing compiled translation: keep the current language and its menu mark.
+            # A missing compiled translation: keep the current language and its menu mark,
+            # and tell the user (the windowed build has no console for the log line).
             _log.warning("cannot switch to the language %r: %s", language, error)
             self.language_actions[self._switcher.language].setChecked(True)
+            QMessageBox.warning(
+                self,
+                self.tr("Language"),
+                self.tr("The language {language} could not be loaded: {error}").format(
+                    language=LANGUAGE_NAMES.get(language, language), error=error
+                ),
+            )
             return
         save_language(self._settings, language)
         self.language_actions[language].setChecked(True)
