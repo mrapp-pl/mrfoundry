@@ -28,6 +28,7 @@ from PySide6.QtCore import QCoreApplication
 from mrfoundry.app import background_jobs
 from mrfoundry.app.background_jobs import StepSchema
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
+from mrfoundry.app.main_window_report import is_project_read_error
 from mrfoundry.app.model_readers import STEP_SUFFIXES
 
 if TYPE_CHECKING:
@@ -126,7 +127,7 @@ def export_step(window: "MainWindow", output: Path, schema: StepSchema = "AP214"
         JOB_EXPORT_STEP,
         partial(background_jobs.export_step, path, held, output, schema),
         on_success=partial(_on_step_written, window),
-        on_failure=partial(_show_step_export_error, window, output),
+        on_failure=partial(_show_step_export_error, window, output, project=path),
     )
 
 
@@ -137,13 +138,25 @@ def _on_step_written(window: "MainWindow", output: object) -> None:
     ).format(file=output.name)
 
 
-def _show_step_export_error(window: "MainWindow", output: Path, error: BaseException) -> None:
-    log_error(_log, f"STEP file {output.name}", error)
-    show_error_dialog(
-        window,
-        QCoreApplication.translate("MainWindow", "Cannot export STEP"),
-        QCoreApplication.translate(
+def _show_step_export_error(
+    window: "MainWindow", output: Path, error: BaseException, *, project: Path | None = None
+) -> None:
+    """Show why the STEP file ``output`` was not written.
+
+    ``project`` is the project file the job read. When ``error`` came from reading it
+    (:func:`~mrfoundry.app.main_window_report.is_project_read_error`), the text names the
+    project, not the STEP file.
+    """
+    if project is not None and is_project_read_error(project, error):
+        log_error(_log, f"project {project.name}", error)
+        text = QCoreApplication.translate(
+            "MainWindow", "The project {name} could not be opened:\n{reason}"
+        ).format(name=project.name, reason=describe_error(error))
+    else:
+        log_error(_log, f"STEP file {output.name}", error)
+        text = QCoreApplication.translate(
             "MainWindow", "The STEP file {name} could not be written:\n{reason}"
-        ).format(name=output.name, reason=describe_error(error)),
-        error,
+        ).format(name=output.name, reason=describe_error(error))
+    show_error_dialog(
+        window, QCoreApplication.translate("MainWindow", "Cannot export STEP"), text, error
     )
