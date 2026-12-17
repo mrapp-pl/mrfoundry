@@ -163,6 +163,11 @@ def run_profile(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         # ValueError covers a file that is not UTF-8 (UnicodeDecodeError), as in ``cli.main``
         print(f"error: {error}", file=err)
         return EXIT_ERROR
+    except RecursionError as error:
+        # a TOML file nested too deeply for the parser, a load error as in ``profile_setting``;
+        # the message names no file, so the line names the profile directory
+        print(f"error: {args.directory}: {error}", file=err)
+        return EXIT_ERROR
 
 
 def _show(directory: Path, out: TextIO, err: TextIO) -> int:
