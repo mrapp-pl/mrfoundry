@@ -22,10 +22,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from PySide6.QtCore import QCoreApplication
-from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app import background_jobs
-from mrfoundry.app.error_texts import describe_error
+from mrfoundry.app.error_texts import describe_error, show_error_dialog
 from mrfoundry.app.project_file_name import PROJECT_SUFFIX
 from mrfoundry.workflow import ProjectMismatchError
 
@@ -117,10 +116,13 @@ def _on_project_saved_as(window: "MainWindow", source: Path, target: Path, saved
     window._remember_project(target)
     window._job_done_message = _saved_message(target)
     if saved.not_merged is not None:
-        QMessageBox.warning(
+        # The technical detail of the error goes under "Show Details...", as in the other
+        # error dialogs (``error_texts``).
+        show_error_dialog(
             window,
             QCoreApplication.translate("MainWindow", "Analyses not merged"),
             _not_merged_text(source, target, saved.not_merged),
+            saved.not_merged,
         )
 
 
