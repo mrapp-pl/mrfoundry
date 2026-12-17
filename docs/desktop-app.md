@@ -365,7 +365,7 @@ saved alloy. The model's mass stays a `TODO(source)`: no density with a source e
 ### View menu
 
 Each panel can be closed with the button in its title bar. The **View** menu ("Widok" in
-Polish) brings it back: it lists the panels "Project", "Parting plane", "Workflow steps",
+Polish) brings it back: it first lists the panels "Project", "Parting plane", "Workflow steps",
 "Casting model", "Distance field" and "Feeding zones", each with a check mark while the panel is
 shown. Choosing a panel shows it, or closes it if it is shown.
 
