@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO
 
 from mrfoundry.app.cli_args import EXIT_OK, EXIT_USAGE
-from mrfoundry.core.units import format_significant, m_to_mm, mm_to_m
+from mrfoundry.core.units import mm_to_m
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.project import AnalysisRecord, load_project
 
@@ -344,10 +344,16 @@ def _position(position_m: tuple[float, float, float]) -> str:
 
 
 def _spacing(spacing_m: tuple[float, float, float]) -> str:
-    """One number for a cubic voxel, otherwise the three edges joined by " x " (``mrf analyze``)."""
-    if len(set(spacing_m)) == 1:
-        return _mm(spacing_m[0])
-    return " x ".join(format_significant(m_to_mm(edge)) for edge in spacing_m)
+    """One number when the three edges print the same, otherwise the three joined by " x ".
+
+    The decision is made on the printed texts, as ``format_spacing_mm`` of the field panel
+    does: the stored spacing is rounded to float32 per axis, so the edges of a cubic voxel
+    can differ in the last bits.
+    """
+    texts = [_mm(edge) for edge in spacing_m]
+    if len(set(texts)) == 1:
+        return texts[0]
+    return " x ".join(texts)
 
 
 def _select_analysis(
