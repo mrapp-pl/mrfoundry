@@ -132,6 +132,12 @@ of the 27 voxels around every sampled voxel were built at once and the label arr
 copied three times as int64, and the internal-surface test (issue #242) took the points,
 triangles and voxels of all samples at once: 575 MB on that plate, 593 MB as two bodies.
 
+The moduli of several regions of one label array (the feeding zones of
+:func:`mrfoundry.analysis.hot_spots.zone_moduli`) check the labels once and count the
+voxels and contact faces of all regions in one pass over the label array, ``_SLAB_CELLS``
+cells at a time, so that pass takes a few arrays of one slab, not of the grid, and its time
+does not grow with the number of regions times the grid cells.
+
 All quantities are SI. Nothing here is a physical constant; the numerical parameters are
 named and marked as such.
 """
@@ -139,7 +145,7 @@ named and marked as such.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
@@ -237,6 +243,10 @@ _SMALLEST_AREA_M2: Final = math.nextafter(0.0, 1.0)
 surface: the smallest positive float, so that the value 0 of that warning lies outside its
 range. Not a tolerance."""
 _NEIGHBOR_OFFSETS: Final = np.array(list(np.ndindex(3, 3, 3)), dtype=np.int64) - 1
+# Grid cells per slab of the label array when the voxels and contact faces of several
+# regions are counted in one pass (module docstring, "Memory"): the temporary arrays of the
+# pass are those of one slab, not of the grid. A software parameter.
+_SLAB_CELLS: Final = 1 << 20
 # Distance, as a fraction of the bounding-box diagonal, within which a sample point must
 # come to the bounding box of another shell to be tested for the material boundary. Far
 # above the offset of that test (1e-6 of the diagonal), so the filter never skips a point
@@ -848,19 +858,119 @@ def region_modulus(
         ValueError: Invalid labels, region (not a positive integer), triangles or reference
             volume.
     """
-    if isinstance(region, bool) or not isinstance(region, int | np.integer):
-        raise ValueError(f"region labels are integers, got {region!r}")
-    region = int(region)
-    if region <= 0:
-        raise ValueError(f"region labels are positive, got {region!r}")
+    region = _region_number(region)
     _check_reference_volume(reference_volume_m3)
     label_array = _labels(grid, labels)
     if attribution is None:
         attribution = _attribute(grid, label_array, _triangles(triangles_m))
     count = int(np.count_nonzero(label_array == region))
+    contact = _contact_area_m2(grid, label_array, region)
+    return _region_result(grid, region, count, contact, attribution, reference_volume_m3)
+
+
+def _region_number(region: int) -> int:
+    """``region`` as a Python ``int``, checked to be a positive integer."""
+    if isinstance(region, bool) or not isinstance(region, int | np.integer):
+        raise ValueError(f"region labels are integers, got {region!r}")
+    region = int(region)
+    if region <= 0:
+        raise ValueError(f"region labels are positive, got {region!r}")
+    return region
+
+
+def _region_moduli(
+    grid: VoxelGrid,
+    labels: ArrayLike,
+    regions: Iterable[int],
+    triangles_m: ArrayLike,
+) -> tuple[RegionModulus, ...]:
+    """:func:`region_modulus` of each of ``regions`` (no reference volume), in their order.
+
+    The results equal those of :func:`region_modulus` with a shared attribution, but the
+    labels are checked once and the voxels and contact faces of all regions are counted in
+    one pass over the label array (module docstring, "Memory"), so the time does not grow
+    with the number of regions times the grid cells. The counts take one bin per label up
+    to the largest region asked for, so the regions should be small labels, as the feeding
+    zones (1 to the number of zones) are; for a large region number (say ``2**31``) the
+    bins alone would not fit in memory, where :func:`region_modulus` still works.
+
+    Raises:
+        ValueError: Invalid labels, a region that is not a positive integer, or invalid
+            triangles.
+    """
+    numbers = [_region_number(region) for region in regions]
+    label_array = _labels(grid, labels)
+    attribution = _attribute(grid, label_array, _triangles(triangles_m))
+    if not numbers:
+        return ()
+    counts, faces = _region_counts(label_array, max(numbers))
+    sx, sy, sz = grid.spacing_m
+    face_areas = (sy * sz, sx * sz, sx * sy)
+    results = []
+    for region in numbers:
+        # The same sum, in the same order, as _contact_area_m2.
+        contact = 0.0
+        for axis, face in enumerate(face_areas):
+            contact += int(faces[axis, region]) * face
+        results.append(
+            _region_result(grid, region, int(counts[region]), contact, attribution, None)
+        )
+    return tuple(results)
+
+
+def _region_counts(
+    labels: NDArray[np.integer[Any]], top: int
+) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+    """Voxel count, and contact faces per axis, of every label up to ``top``, in one pass.
+
+    Returns ``counts`` (``counts[r]`` voxels of label ``r``) and ``faces`` (``faces[axis,
+    r]`` voxel faces normal to ``axis`` between label ``r`` and another nonzero label), for
+    ``r`` up to ``top``. Every label above ``top`` is counted as ``top + 1``, one extra bin
+    that only keeps those labels out of the bins up to ``top``: a face between two labels
+    above ``top`` is not counted at all, so ``faces[:, top + 1]`` is not the contact of
+    those labels and is never read, while the counts up to ``top`` stay exact. When
+    ``top + 1`` does not fit the label type, no label lies above ``top`` and the labels are
+    counted as they are. The label array is read in slabs of about ``_SLAB_CELLS`` cells
+    along the first axis, each with the first plane of the next slab for the faces between
+    them.
+    """
+    cap = top + 1
+    clip = cap <= np.iinfo(labels.dtype).max
+    counts = np.zeros(cap + 1, dtype=np.int64)
+    faces = np.zeros((3, cap + 1), dtype=np.int64)
+    planes = labels.shape[0]
+    plane_cells = labels.shape[1] * labels.shape[2]
+    step = max(1, _SLAB_CELLS // max(plane_cells, 1))
+    for start in range(0, planes, step):
+        stop = min(start + step, planes)
+        block = labels[start : min(stop + 1, planes)]
+        if clip:
+            block = np.minimum(block, cap)
+        own = block[: stop - start]
+        counts += np.bincount(own.ravel(), minlength=cap + 1)
+        pairs = (
+            (block[:-1], block[1:]),
+            (own[:, :-1], own[:, 1:]),
+            (own[:, :, :-1], own[:, :, 1:]),
+        )
+        for axis, (a, b) in enumerate(pairs):
+            contact = (a != b) & (a != 0) & (b != 0)
+            faces[axis] += np.bincount(a[contact], minlength=cap + 1)
+            faces[axis] += np.bincount(b[contact], minlength=cap + 1)
+    return counts, faces
+
+
+def _region_result(
+    grid: VoxelGrid,
+    region: int,
+    count: int,
+    contact: float,
+    attribution: SurfaceAttribution,
+    reference_volume_m3: float | None,
+) -> RegionModulus:
+    """The :class:`RegionModulus` of a region of ``count`` voxels, with its warnings."""
     volume = count * grid.voxel_volume_m3
     cooling = attribution.area_by_label_m2.get(region, 0.0)
-    contact = _contact_area_m2(grid, label_array, region)
 
     warnings: list[RuleWarning] = []
     modulus: float | None = None

@@ -13,6 +13,7 @@ import pytest
 from scipy import ndimage
 from scipy.spatial.transform import Rotation
 
+from mrfoundry.analysis import modulus as modulus_module
 from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
 from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
@@ -31,6 +32,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
     casting_modulus,
+    region_modulus,
 )
 from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import t0
@@ -446,6 +448,36 @@ def test_dumbbell_zone_moduli_exclude_the_neck() -> None:
     # The zones share the whole casting surface.
     total = big.cooling_area_m2 + small.cooling_area_m2
     assert total == pytest.approx(DUMBBELL.area_m2)
+
+
+def test_zone_moduli_scan_the_labels_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Review finding: every zone validated and rescanned the whole label array (its voxel
+    # count and its contact area), so the time grew with zones x cells. The zones are now
+    # checked once and counted in one pass, with the same results.
+    analysis = _analyze(DUMBBELL)
+    grid = analysis.field.grid
+    expected = tuple(
+        region_modulus(grid, analysis.zones, spot.zone, DUMBBELL.triangles_m)
+        for spot in analysis.hot_spots
+    )
+    calls = 0
+    original = modulus_module._labels
+
+    def counting_labels(*args: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        return original(*args)
+
+    def no_contact_per_zone(*args: Any) -> float:
+        raise AssertionError("the contact area is counted for all zones at once")
+
+    monkeypatch.setattr(modulus_module, "_labels", counting_labels)
+    monkeypatch.setattr(modulus_module, "_contact_area_m2", no_contact_per_zone)
+    moduli = zone_moduli(analysis, DUMBBELL.triangles_m)
+
+    assert calls == 1
+    assert moduli == expected
+    assert len(moduli) == 2
 
 
 def test_prominence_threshold_selects_the_hot_spots() -> None:
