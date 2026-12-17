@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -416,7 +417,15 @@ def test_main_reports_a_standard_output_it_cannot_write_in_one_line(
 ) -> None:
     report = tmp_path / "report.html"
     report.write_text(TINY_REPORT, encoding="utf-8")
-    monkeypatch.setattr(tool, "_write_stdout", _no_space_left)
+
+    class FullStdout:
+        def write(self, text: str) -> int:
+            raise OSError(28, "No space left on device")
+
+        def flush(self) -> None:
+            pass
+
+    monkeypatch.setattr(sys, "stdout", FullStdout())
     assert tool.main([str(report)]) == 1
     assert capsys.readouterr().err == (
         "report_number_audit: cannot write <stdout>: No space left on device\n"
@@ -426,17 +435,17 @@ def test_main_reports_a_standard_output_it_cannot_write_in_one_line(
 @pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
 @pytest.mark.parametrize("to_stdout", [False, True])
 def test_a_full_device_ends_without_a_traceback(tmp_path: Path, to_stdout: bool) -> None:
-    import subprocess
-
     report = tmp_path / "report.html"
     report.write_text(TINY_REPORT, encoding="utf-8")
     command = [sys.executable, str(TOOL), str(report)]
-    with Path("/dev/full").open("w", encoding="utf-8") as full:
-        if to_stdout:
-            result = subprocess.run(command, stdout=full, stderr=subprocess.PIPE, text=True)
-        else:
-            command += ["--markdown", "/dev/full"]
-            result = subprocess.run(command, capture_output=True, text=True)
+    if to_stdout:
+        with Path("/dev/full").open("w", encoding="utf-8") as full:
+            result = subprocess.run(
+                command, stdout=full, stderr=subprocess.PIPE, text=True, timeout=120
+            )
+    else:
+        command += ["--markdown", "/dev/full"]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=120)
     target = "<stdout>" if to_stdout else "/dev/full"
     assert result.returncode == 1
     assert result.stderr == f"report_number_audit: cannot write {target}: No space left on device\n"

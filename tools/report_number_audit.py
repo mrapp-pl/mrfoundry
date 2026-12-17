@@ -47,7 +47,9 @@ Usage (from the repository root)::
 
 The Markdown table is printed when neither output is given. Exit code 0 on success, 1 when
 the input cannot be read or an output (a file or the standard output) cannot be written, 2 on
-an invalid command line. Nothing in the report code changes.
+an invalid command line. The outputs are written in the order ``--json``, ``--markdown``; the
+first that fails ends the run, so an output written before it stays and a file that fails
+partway can be left incomplete. Nothing in the report code changes.
 """
 
 from __future__ import annotations
@@ -488,11 +490,16 @@ def _silence_stdout() -> None:
     there is nothing to do.
     """
     try:
-        devnull = os.open(os.devnull, os.O_WRONLY)
-        os.dup2(devnull, sys.stdout.fileno())
-        os.close(devnull)
-    except (OSError, ValueError):
+        stdout_fd = sys.stdout.fileno()
+    except (AttributeError, OSError, ValueError):
+        return
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    try:
+        os.dup2(devnull, stdout_fd)
+    except OSError:
         pass
+    finally:
+        os.close(devnull)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -514,7 +521,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     numbers = audit_html(report)
     bib = bibliography()
-    target: Path | str = STDOUT_NAME
+    target: Path | None = None
     try:
         if args.json is not None:
             target = args.json
@@ -523,13 +530,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             target = args.markdown
             args.markdown.write_text(to_markdown(numbers, bib), encoding="utf-8")
         if args.json is None and args.markdown is None:
-            target = STDOUT_NAME
             _write_stdout(to_markdown(numbers, bib))
     except OSError as error:
-        if target == STDOUT_NAME:
+        if target is None:
             _silence_stdout()
         reason = error.strerror or error
-        print(f"report_number_audit: cannot write {target}: {reason}", file=sys.stderr)
+        name = STDOUT_NAME if target is None else target
+        print(f"report_number_audit: cannot write {name}: {reason}", file=sys.stderr)
         return 1
     return 0
 
