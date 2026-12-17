@@ -110,9 +110,16 @@ def test_voxel_warnings_do_not_round_up_to_the_minimum(
         (".", 0.0123401, 0.01234, "12.3401", "12.34"),
         # At the tolerance of the check (COUNT_RTOL = 1e-9): ten significant digits.
         (".", 0.1000000002, 0.1, "100.0000002", "100"),
+        # The extent rounds up to the shown 100 mm: it gets digits too.
+        (".", 0.099997, 0.099996, "99.997", "99.996"),
+        (",", 0.0999962, 0.0999961, "99,9962", "99,996"),
+        (".", 0.0099999, 0.0099996, "9.9999", "9.9996"),
+        # Above 10000 mm both read 12346 without decimals.
+        (".", 12.3457, 12.3456, "12345.7", "12345.6"),
         # Ordinary cases keep their usual text.
         (".", 0.12, 0.04, "120", "40"),
         (",", 0.0125, 0.01, "12,5", "10"),
+        (".", 0.0999, 0.1, "99.9", "100"),
     ],
 )
 def test_given_wall_above_extent_reads_larger_than_the_extent(

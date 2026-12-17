@@ -111,8 +111,12 @@ _COORDINATE_BAND_QUANTITY = "coordinate_band_voxels"
 # Quantity of the import warnings that a stored analysis carries (mrfoundry.workflow).
 _IMPORT_QUANTITY = "import"
 _TIMES = " \u00d7 "
-# Significant digits of a length shown by format_length_mm (the start of a longer wall text).
+# Significant digits of a length shown by format_length_mm (wall_text._SIGNIFICANT_DIGITS), the
+# start of a longer wall text in the warning on a given wall thicker than the model.
 _WALL_SIGNIFICANT_DIGITS = 4
+# Upper bound of those digits, against a loop over float noise: ten reach the relative
+# tolerance (1e-9) of the mesh check on a given wall.
+_WALL_MAX_SIGNIFICANT_DIGITS = 12
 _EN_DASH = "\u2013"
 
 
@@ -142,21 +146,33 @@ def _fixed_significant_above(value: float, limit: float, digits: int = 3) -> str
     return text
 
 
-def _wall_above_extent_mm(wall_m: float, extent_m: float | None) -> str:
-    """Return a given wall in millimeters (dot separator) that reads as above the shown extent.
+def _strip_zeros(text: str) -> str:
+    """Return a fixed-point number without trailing zeros after the decimal point."""
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+def _wall_above_extent_mm(wall_m: float, extent_m: float) -> tuple[str, str]:
+    """Return a given wall and the smallest extent in millimeters (dot separator).
 
     Both lengths are shown with :func:`format_length_mm` (4 significant digits), so a wall just
-    above the smallest extent of the model (100.01 mm against 100 mm) would read as the extent
-    itself and the warning would contradict itself. Digits are then added, without an exponent,
-    until the wall reads larger than the shown extent; any other wall keeps its usual text.
+    above the smallest extent of the model (100.01 mm against 100 mm, or 99.997 mm against
+    99.996 mm, which both read as 100) would read the same as the extent and the warning would
+    contradict itself. Digits are then added to the wall, and to the extent while its shown text
+    is above its true value, until the wall reads larger; never with an exponent. Any other
+    pair keeps its usual text.
     """
-    text = format_length_mm(wall_m)
-    if extent_m is None or not wall_m > extent_m:
-        return text
-    shown_extent_mm = float(format_length_mm(extent_m))
-    if float(text) > shown_extent_mm:
-        return text
-    return _fixed_significant_above(m_to_mm(wall_m), shown_extent_mm, _WALL_SIGNIFICANT_DIGITS)
+    wall_text = format_length_mm(wall_m)
+    extent_text = format_length_mm(extent_m)
+    if not wall_m > extent_m or float(wall_text) > float(extent_text):
+        return wall_text, extent_text
+    wall_mm, extent_mm = m_to_mm(wall_m), m_to_mm(extent_m)
+    for digits in range(_WALL_SIGNIFICANT_DIGITS + 1, _WALL_MAX_SIGNIFICANT_DIGITS + 1):
+        if float(extent_text) > extent_mm:
+            extent_text = _strip_zeros(_fixed_significant(extent_mm, digits))
+        wall_text = _strip_zeros(_fixed_significant(wall_mm, digits))
+        if float(wall_text) > float(extent_text):
+            break
+    return wall_text, extent_text
 
 
 def format_mm(length_m: float, *, decimal_point: str = C_DECIMAL_POINT) -> str:
@@ -573,14 +589,17 @@ class FieldPanel(QDockWidget):
             )
         if warning.quantity == GIVEN_WALL_ABOVE_EXTENT_QUANTITY and warning.value is not None:
             extent = warning.valid_max
+            if extent is None:
+                wall_text, extent_text = self.mm(warning.value), "?"
+            else:
+                wall_text, extent_text = (
+                    self.number(text) for text in _wall_above_extent_mm(warning.value, extent)
+                )
             return self.tr(
                 "The given thinnest wall of {wall} mm is thicker than the model ({extent} mm "
                 "at its smallest dimension), so it cannot be its thinnest wall. Give the "
                 "thinnest wall of the model itself."
-            ).format(
-                wall=self.number(_wall_above_extent_mm(warning.value, extent)),
-                extent=self.mm(extent) if extent is not None else "?",
-            )
+            ).format(wall=wall_text, extent=extent_text)
         if warning.quantity == _SPACING_QUANTITY and warning.value is not None:
             return self.tr("The cell limit forces a coarser voxel spacing of {spacing} mm.").format(
                 spacing=self.mm(warning.value)
