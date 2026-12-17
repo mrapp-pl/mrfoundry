@@ -521,6 +521,10 @@ class MainWindow(QMainWindow):
             # A panel is emptied just before it hides itself, by code that does not always
             # call _update_actions: its entry is updated when its visibility changes.
             dock.visibilityChanged.connect(self._on_panel_visibility_changed)
+        # The camera command is also where users look for it: the same action as in the
+        # Orientation menu, so it keeps one key, one enabled state and one text.
+        self.view_menu.addSeparator()
+        self.view_menu.addAction(self.reset_view_action)
         self.view_menu.aboutToShow.connect(self._update_view_actions)
 
         self.language_menu = menu_bar.addMenu("")
