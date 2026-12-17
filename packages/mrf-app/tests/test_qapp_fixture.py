@@ -19,6 +19,8 @@ import pytest
 
 _ROOT_CONFTEST = Path(__file__).resolve().parents[3] / "conftest.py"
 _PLATFORM_VARIABLES = ("QT_QPA_PLATFORM", "DISPLAY", "WAYLAND_DISPLAY")
+# A developer's -k, -m or --lf would deselect the child's tests and break the counts.
+_REMOVED_VARIABLES = (*_PLATFORM_VARIABLES, "PYTEST_ADDOPTS")
 _TESTS = """
 from PySide6.QtWidgets import QApplication
 
@@ -36,15 +38,23 @@ _TIMEOUT_S = 120.0
 def _run_pytest(tmp_path: Path, platform: str | None) -> subprocess.CompletedProcess[str]:
     shutil.copyfile(_ROOT_CONFTEST, tmp_path / "conftest.py")
     (tmp_path / "test_qapp_user.py").write_text(_TESTS, encoding="utf-8")
-    env = {k: v for k, v in os.environ.items() if k not in _PLATFORM_VARIABLES}
+    # An own ini file keeps the repo's pyproject.toml out when the base temp is inside it.
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k not in _REMOVED_VARIABLES}
     if platform is not None:
         env["QT_QPA_PLATFORM"] = platform
     return subprocess.run(
-        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-rs", "-q", str(tmp_path)],
+        [
+            sys.executable,
+            *("-m", "pytest", "-p", "no:cacheprovider", "-rs", "-q"),
+            *("-c", str(tmp_path / "pytest.ini"), "--rootdir", str(tmp_path)),
+            str(tmp_path),
+        ],
         cwd=tmp_path,
         env=env,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=_TIMEOUT_S,
         check=False,
     )
