@@ -128,12 +128,15 @@ def test_main_missing_run_file(tmp_path: Path) -> None:
         tool.main([str(tmp_path / "nope.json"), "--out", str(tmp_path / "s.json")])
 
 
-def _hs_entry(shape: str, target: float, total_s: float, status: str = "ok") -> dict[str, Any]:
+def _hs_entry(
+    shape: str, target: float, total_s: float, status: str = "ok", detail: str = ""
+) -> dict[str, Any]:
     return {
         "result": {
             "shape": shape,
             "target_voxels": target,
             "status": status,
+            "detail": detail,
             "reps": [{"total_s": total_s}] if status == "ok" else [],
         },
         "summary": {"median_total_s": total_s} if status == "ok" else {},
@@ -542,3 +545,71 @@ def test_cli_with_no_ok_case_exits_1(tmp_path: Path) -> None:
     assert proc.returncode == 1
     assert "has no ok case" in proc.stdout
     assert "Traceback" not in proc.stderr
+
+
+def test_read_run_and_failures_lists_non_ok_hot_spots_cases(tmp_path: Path) -> None:
+    # Issue #1363: a hot-spots case that was aborted or failed gave no failure.
+    tool = _load_tool()
+    no_time = _hs_entry("tilted_cylinder", 3e6, 0.0)
+    no_time["summary"] = {}
+    no_time["result"]["reps"] = []
+    run = _write_hs(
+        tmp_path / "h.json",
+        [
+            _hs_entry("block", 1e6, 1.0),
+            _hs_entry("tilted_plate", 1e6, 0.0, "aborted", "memory 2.10 GB\n passed the limit"),
+            _hs_entry("block", 3e6, 0.0, "failed", "child exit code -9"),
+            _hs_entry("tilted_plate", 3e6, 0.0, "failed"),
+            no_time,
+        ],
+    )
+    times, failures = tool.read_run_and_failures(run, "hot-spots")
+    assert times == {"block/1000000vox": 1.0}
+    assert failures == {
+        "tilted_plate/1000000vox": "aborted: memory 2.10 GB passed the limit",
+        "block/3000000vox": "failed: child exit code -9",
+        "tilted_plate/3000000vox": "failed",
+        "tilted_cylinder/3000000vox": "no total time",
+    }
+
+
+def test_hot_spots_ok_and_aborted_case_with_one_key_in_one_file_is_an_error(
+    tmp_path: Path,
+) -> None:
+    tool = _load_tool()
+    run = _write_hs(
+        tmp_path / "h.json",
+        [_hs_entry("block", 1e6, 1.0), _hs_entry("block", 1e6, 0.0, "aborted", "time")],
+    )
+    with pytest.raises(SystemExit, match="duplicate benchmark case 'block/1000000vox'"):
+        tool.read_run_and_failures(run)
+
+
+def test_main_hot_spots_warns_about_a_case_aborted_in_every_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Issue #1363: tilted_plate aborted in both runs and no baseline: nothing mentioned it.
+    tool = _load_tool()
+    detail = "memory 2.10 GB passed the limit of 2.00 GB"
+    runs = [
+        _write_hs(
+            tmp_path / f"hs-{i}.json",
+            [
+                _hs_entry("block", 1e6, total),
+                _hs_entry("tilted_plate", 1e6, 0.0, status="aborted", detail=detail),
+            ],
+        )
+        for i, total in enumerate((1.0, 1.1))
+    ]
+    md = tmp_path / "r.md"
+    args = [*map(str, runs), "--kind", "hot-spots", "--out", str(tmp_path / "s.json")]
+    assert tool.main([*args, "--markdown", str(md)]) == 0
+    out = capsys.readouterr().out
+    assert (
+        "::warning title=Hot-spots benchmark case failed::tilted_plate/1000000vox failed in 2 "
+        f"of 2 runs (aborted: {detail}); it is left out of the summary"
+    ) in out
+    assert "block/1000000vox failed" not in out
+    report = md.read_text(encoding="utf-8")
+    assert f"tilted_plate/1000000vox (2 of 2 runs: aborted: {detail})" in report
+    assert "tilted_plate" not in json.loads((tmp_path / "s.json").read_text("utf-8"))["cases"]
