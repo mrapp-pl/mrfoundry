@@ -79,7 +79,7 @@ table, with the columns "Action" (the menu text of the action) and "Keys" (its k
 system in use). An action without a key on this system shows "No key on this system". The
 window is not modal, so it can stay open next to the main window, and it follows the chosen
 language. The same table is described in [Keyboard shortcuts](user/keyboard-shortcuts.md).
-The entry itself has no key, and it stays available while an analysis or another job runs.
+The entry has the key Ctrl+F1, and it stays available while an analysis or another job runs.
 
 **Help > About** shows the version and, when the app could write one, the path of its log file.
 **Help > Third-party licenses** opens the license notices installed with the app.
@@ -114,7 +114,11 @@ where English shows `12.5`. Only the separator changes, not the digits or the ro
 New, Open project, Save, Save as and Quit use the standard keyboard shortcuts of the platform
 (the code binds them to the standard New, Open, Save, Save As and Quit keys). Windows has no
 standard Save As or Quit key, so there Save as uses Ctrl+Shift+S and Quit uses Ctrl+Q. The
-Quit shortcut is disabled together with Quit while the app is working.
+Quit shortcut is disabled together with Quit while the app is working. Export STEP has the key
+Ctrl+Shift+E and Open model the key Ctrl+Shift+O, the same on every platform; Export report has
+no key. A key does nothing while its entry is disabled. Find hot spots (Shift+F5), Reset view
+(Ctrl+0) and Help > Keyboard shortcuts (Ctrl+F1) have keys too; [Keyboard
+shortcuts](user/keyboard-shortcuts.md) lists them all.
 
 The file dialogs filter for "Casting models (*.stl *.STL *.step *.STEP *.stp *.STP)" (also
 separately "STL files" and "STEP files"), "mrFOUNDRY projects (*.mrcast)" and "HTML reports

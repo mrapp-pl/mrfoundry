@@ -544,7 +544,7 @@ class MainWindow(QMainWindow):
         self.user_guide_action.triggered.connect(self.show_user_guide)
         self.help_menu.addAction(self.user_guide_action)
         self.help_viewer: HelpViewer | None = None
-        # Not in WINDOW_SHORTCUTS: Qt has no standard key for it, and no key is invented.
+        # Never disabled either: its key (WINDOW_SHORTCUTS) works while a job runs.
         self.keyboard_shortcuts_action = QAction(self)
         self.keyboard_shortcuts_action.triggered.connect(self.show_keyboard_shortcuts)
         self.help_menu.addAction(self.keyboard_shortcuts_action)

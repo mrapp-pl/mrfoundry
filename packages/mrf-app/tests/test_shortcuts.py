@@ -215,3 +215,73 @@ def test_the_collision_check_finds_a_standard_key_and_a_shared_key(qapp: "QAppli
         f"a: {_CUSTOM} is a key of b",
         f"b: {_CUSTOM} is a key of a",
     ]
+
+
+# -- the analysis keys (issue #1349) ---------------------------------------------------
+
+_ANALYSIS_KEYS = {
+    "export_step_action": "Ctrl+Shift+E",
+    "open_model_action": "Ctrl+Shift+O",
+    "find_hot_spots_action": "Shift+F5",
+    "reset_view_action": "Ctrl+0",
+    "keyboard_shortcuts_action": "Ctrl+F1",
+}
+"""The custom keys of issue #1349. Dropped as standard keys: F5 for Analyze (Refresh) and
+Ctrl+E for Export report (MoveToEndOfLine in Qt's X11 key scheme, which CI does not use)."""
+
+
+def test_the_analysis_actions_have_their_custom_keys() -> None:
+    for name, key in _ANALYSIS_KEYS.items():
+        assert WINDOW_SHORTCUTS[name] == Shortcut(fallback=key), name
+    assert "analyze_action" not in WINDOW_SHORTCUTS
+    assert "export_report_action" not in WINDOW_SHORTCUTS
+
+
+def test_f5_is_a_standard_key_so_analyze_does_not_get_it(qapp: "QApplication") -> None:
+    # Why Analyze has no key: F5 is bound to the standard Refresh key here.
+    assert _standard_bindings().get("F5") == "Refresh"
+
+
+@pytest.mark.gui
+def test_the_table_is_in_the_order_of_the_window_menus(window: "MainWindow") -> None:
+    menus = (window.file_menu, window.analysis_menu, window.orientation_menu, window.help_menu)
+    menu_order = [action for menu in menus for action in menu.actions()]
+    table_actions = [getattr(window, name) for name in WINDOW_SHORTCUTS]
+    assert all(action in menu_order for action in table_actions)
+    assert table_actions == sorted(table_actions, key=menu_order.index)
+
+
+@pytest.mark.gui
+def test_a_disabled_action_keeps_its_key_and_the_key_does_nothing(
+    window: "MainWindow", qapp: "QApplication", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QKeySequence
+    from PySide6.QtTest import QTest
+
+    ctrl_shift = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
+    # No STEP solid: Export STEP is disabled and keeps its key.
+    window._update_actions()
+    assert not window.export_step_action.isEnabled()
+    assert window.export_step_action.shortcuts() == [QKeySequence("Ctrl+Shift+E")]
+
+    # Open model counts its triggers instead of opening a file dialog.
+    fired: list[bool] = []
+    window.open_model_action.triggered.disconnect()
+    window.open_model_action.triggered.connect(lambda *_args: fired.append(True))
+    window.show()
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window), "the window must be active for its shortcuts"
+    QTest.keyClick(window, Qt.Key.Key_O, ctrl_shift)
+    assert fired == [True]  # the key works while the action is enabled
+
+    # While a job runs, Open model is disabled: it keeps its key, and the key does nothing.
+    monkeypatch.setattr(type(window), "is_busy", property(lambda _self: True))
+    window._update_actions()
+    assert not window.open_model_action.isEnabled()
+    assert window.open_model_action.shortcuts() == [QKeySequence("Ctrl+Shift+O")]
+    QTest.keyClick(window, Qt.Key.Key_O, ctrl_shift)
+    qapp.processEvents()
+    assert fired == [True]
+    # The shortcut list can still be opened while a job runs.
+    assert window.keyboard_shortcuts_action.isEnabled()
