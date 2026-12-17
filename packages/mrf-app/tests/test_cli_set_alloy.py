@@ -195,6 +195,37 @@ def test_a_profile_that_does_not_load_is_an_error(
     assert load_project(project).project.alloy_id is None
 
 
+DEEP_NESTING = 100_000  # far beyond the recursion limit of the TOML parser
+
+
+@pytest.mark.parametrize(
+    ("option", "failed"),
+    [("--profile", "profile does not load"), ("--materials", "materials do not load")],
+)
+def test_a_deeply_nested_toml_file_is_an_error_and_leaves_the_project(
+    project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], option: str, failed: str
+) -> None:
+    if option == "--profile":
+        source = tmp_path / "profile"
+        shutil.copytree(PROFILE_A, source)
+        deep = source / "profile.toml"
+        deep.write_text("x = " + "[" * DEEP_NESTING + "]" * DEEP_NESTING + "\n", encoding="utf-8")
+    else:
+        source = tmp_path / "materials"
+        source.mkdir()
+        (source / "deep.toml").write_text("x = " + "[" * DEEP_NESTING + "\n", encoding="utf-8")
+    content = project.read_bytes()
+    capsys.readouterr()
+    code = cli.main(["set-alloy", str(project), "--alloy", ALLOY, option, str(source)])
+    err = capsys.readouterr().err
+    assert code == cli.EXIT_ERROR
+    assert err.startswith(f"error: {failed}: a TOML file in {source} or ")
+    assert "unexpected" not in err
+    assert err.endswith(" is nested too deeply\n")
+    assert err.count("\n") == 1
+    assert project.read_bytes() == content
+
+
 def test_the_public_layer_is_required_outside_a_checkout(
     project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
