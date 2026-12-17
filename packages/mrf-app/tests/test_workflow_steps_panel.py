@@ -58,7 +58,11 @@ _NAMES = [
 
 
 @pytest.fixture
-def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "MainWindow"]]:
+def make_window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator[Callable[[], "MainWindow"]]:
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QMessageBox
 
@@ -82,8 +86,7 @@ def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "
         patch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
         for window in windows:
             window.set_language("en")
-            window.close()
-        qapp.processEvents()
+            dispose_window(qapp, window)
 
 
 @pytest.fixture
