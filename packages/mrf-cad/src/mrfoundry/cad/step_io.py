@@ -52,6 +52,8 @@ from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Wr
 from OCP.StepData import StepData_StepModel
 from OCP.StepGeom import (
     StepGeom_CartesianPoint,
+    StepGeom_CartesianTransformationOperator3d,
+    StepGeom_Direction,
     StepGeom_GeometricRepresentationContextAndGlobalUnitAssignedContext,
     StepGeom_GeometricRepresentationItem,
     StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx,
@@ -125,6 +127,15 @@ _SHAPE_UNIT_MM = m_to_mm(1.0)
 _FILE_LENGTH_UNIT = "MM"
 # Relative tolerance for recognizing a declared unit as one of the known length units.
 _UNIT_MATCH_RTOL = 1e-9
+
+# Relative tolerance for a mapped-item transformation scale to count as 1 (no scaling). The
+# scale is a plain real in the file; the tolerance only absorbs a scale written with rounding
+# (for example ``0.9999999999``), the same relative tolerance as :data:`_UNIT_MATCH_RTOL`.
+_MAPPED_ITEM_SCALE_RTOL = 1e-9
+
+# The default axes of a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` whose axis is omitted (ISO
+# 10303-42, ``base_axis``): x, y and z of the frame of the operator.
+_DEFAULT_OPERATOR_AXES = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 
 # The OCCT classes of a geometric context that assigns units: with an uncertainty block
 # (``GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT``, as OCCT itself writes) and without one.
@@ -366,7 +377,10 @@ def read_step(path: str | Path, *, timeout_s: float = STEP_READ_TIMEOUT_S) -> To
         StepError: the file cannot be parsed, has syntax errors in an entity, has geometry
             OCCT cannot read (for example a reference cycle), or contains no transferable
             shape, or its length unit has a conversion factor that is zero, negative or not
-            finite. :class:`StepReadTimeoutError` when OCCT did not finish within
+            finite. Also when a ``MAPPED_ITEM`` places a shape with a
+            ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` that scales or whose axes form a
+            left-handed frame (a mirror): OCCT would build the shape with the wrong size or
+            orientation (#1335). :class:`StepReadTimeoutError` when OCCT did not finish within
             ``timeout_s``, :class:`StepReadCrashError` when it crashed.
         ValueError: ``timeout_s`` is not a positive finite number (an ``int`` too large to
             convert to ``float`` included). Any positive finite limit is honored: a limit
@@ -412,7 +426,10 @@ def read_step_with_unit(
         StepError: the file cannot be parsed, has syntax errors in an entity, has geometry
             OCCT cannot read (for example a reference cycle), or contains no transferable
             shape, or its length unit has a conversion factor that is zero, negative or not
-            finite. :class:`StepReadTimeoutError` when OCCT did not finish within
+            finite, or a ``MAPPED_ITEM`` places a shape with a
+            ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` that scales or whose axes form a
+            left-handed frame (a mirror), which OCCT would build with the wrong size or
+            orientation (#1335). :class:`StepReadTimeoutError` when OCCT did not finish within
             ``timeout_s``, :class:`StepReadCrashError` when the reader process crashed.
             Each names the file.
         ValueError: the file declares no length unit and ``assumed_unit`` is not a known
@@ -718,6 +735,9 @@ def _scaled(shape: TopoDS_Shape, factor: float) -> TopoDS_Shape:
 def _reject_damaged_files(reader: STEPControl_Reader, file_path: Path) -> None:
     """Reject a file with syntax errors or with geometry OCCT crashes on, before ``ReadFile``.
 
+    A file whose mapped item scales or mirrors is rejected here too: OCCT reads it without a
+    warning but with the wrong geometry (:func:`_mapped_item_transformation_problems`).
+
     ``ReadFile`` returns ``IFSelect_RetDone`` even when an entity has a syntax error (for
     example ``NaN`` as a coordinate); OCCT then drops the entity and the shape comes out
     wrong without a warning (#240). Worse, OCCT can crash the interpreter on a damaged file
@@ -778,6 +798,13 @@ def _reject_damaged_files(reader: STEPControl_Reader, file_path: Path) -> None:
         raise StepError(
             f"STEP file has invalid geometry ({len(problems)} found, first: {problems[0]}); "
             f"OCCT cannot read it: {file_path}"
+        )
+    transformations = _mapped_item_transformation_problems(model)
+    if transformations:
+        raise StepError(
+            f"STEP file places a shape with a transformation OCCT does not apply correctly "
+            f"({len(transformations)} found, first: {transformations[0]}); the geometry "
+            f"would be wrong: {file_path}"
         )
 
 
@@ -853,6 +880,72 @@ def _vertex_problems(model: StepData_StepModel) -> list[str]:
                     f"{_entity_name(index, entity)}: the point is {kind}, not a 3D CARTESIAN_POINT"
                 )
     return problems
+
+
+def _mapped_item_transformation_problems(model: StepData_StepModel) -> list[str]:
+    """Mapped items of ``model`` whose transformation OCCT reads wrong (#1335).
+
+    A ``MAPPED_ITEM`` places a representation with a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D``
+    target. OCCT builds the shape with the wrong transformation, and without a warning, when
+    the operator scales (OCCT applies the inverse scale, to the translation too) or when its
+    axes form a left-handed frame (OCCT turns the mirror into a rotation or drops it). Such a
+    mapped item is reported here; the transformation is not corrected, because OCCT builds
+    the shape.
+
+    The scale counts as 1 within :data:`_MAPPED_ITEM_SCALE_RTOL`; an omitted scale is 1. The
+    frame is left-handed when the determinant of its three axes is negative, an omitted axis
+    taking its default from :data:`_DEFAULT_OPERATOR_AXES`. ISO 10303-42 (``base_axis``)
+    builds the frame from axis3, then axis1, then axis2 by projection, and projection in that
+    order keeps the sign of the determinant. A degenerate frame (determinant 0, for example
+    two parallel axes) is not reported here. ISO takes (0,1,0) instead of (1,0,0) for an
+    omitted axis1 when axis3 is along x; that case is not modeled and gives a determinant of
+    0 here, and OCCT finds no transferable shape in such a file.
+    """
+    problems: list[str] = []
+    for index in range(1, model.NbEntities() + 1):
+        entity = model.Value(index)
+        if not isinstance(entity, StepRepr_MappedItem):
+            continue
+        target = entity.MappingTarget()
+        if not isinstance(target, StepGeom_CartesianTransformationOperator3d):
+            continue
+        if target.HasScale() and not math.isclose(
+            target.Scale(), 1.0, rel_tol=_MAPPED_ITEM_SCALE_RTOL
+        ):
+            problems.append(
+                f"{_entity_name(index, entity)}: the transformation scales by "
+                f"{target.Scale()!r}, which OCCT applies inverted"
+            )
+        axes = (
+            _operator_axis(target.Axis1() if target.HasAxis1() else None, 0),
+            _operator_axis(target.Axis2() if target.HasAxis2() else None, 1),
+            _operator_axis(target.Axis3() if target.HasAxis3() else None, 2),
+        )
+        if _determinant(*axes) < 0.0:
+            problems.append(
+                f"{_entity_name(index, entity)}: the axes of the transformation form a "
+                f"left-handed frame (a mirror), which OCCT does not apply"
+            )
+    return problems
+
+
+def _operator_axis(direction: StepGeom_Direction | None, position: int) -> tuple[float, ...]:
+    """The direction ratios of an operator axis, or the default axis at ``position``.
+
+    A direction without three ratios (a 2D direction in a 3D operator) counts as omitted.
+    """
+    if direction is None or direction.NbDirectionRatios() != 3:
+        return _DEFAULT_OPERATOR_AXES[position]
+    return tuple(direction.DirectionRatiosValue(number) for number in (1, 2, 3))
+
+
+def _determinant(a: tuple[float, ...], b: tuple[float, ...], c: tuple[float, ...]) -> float:
+    """The determinant of the 3x3 matrix with rows ``a``, ``b`` and ``c``."""
+    return (
+        a[0] * (b[1] * c[2] - b[2] * c[1])
+        - a[1] * (b[0] * c[2] - b[2] * c[0])
+        + a[2] * (b[0] * c[1] - b[1] * c[0])
+    )
 
 
 # Part 21 tokens that matter for references (ISO 10303-21): a string (an apostrophe inside it
