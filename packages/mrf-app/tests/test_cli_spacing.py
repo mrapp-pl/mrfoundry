@@ -16,8 +16,8 @@ from mrfoundry.app import cli, cli_analysis
 from mrfoundry.project import AnalysisInputRef, AnalysisRecord, Project, save_project
 
 # A cubic voxel of 20/3 mm whose edges differ only in the last bits: the float32 value stored
-# by `mrf analyze` for a 120 x 80 x 40 mm block (issue #1478), the exact double, and the
-# next float32 above it.
+# by `mrf analyze` for a 120 x 80 x 40 mm block (issue #1478), the exact double, and a value
+# just above it.
 _CUBIC_M = (0.006666666517655055, 0.006666666666666667, 0.006666667)
 # An anisotropic voxel (a 120 x 80 x 40 mm block with --spacing-mm 3.3).
 _ANISOTROPIC_M = (0.0032432432, 0.0032, 0.0030769231)
