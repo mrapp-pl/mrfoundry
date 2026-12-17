@@ -23,6 +23,9 @@ Inputs:
   analytic inscribed radius and volume. The grids are placed with the flat faces on voxel
   faces and the symmetry planes through the center of the inscribed sphere on voxel
   centers, the controlled placement under which the error is expected to decrease.
+  ``--t0-solids``, ``--t0-size-mm`` and ``--t0-wall-mm`` imply ``--t0`` only when no mesh
+  file is given. Given together with a mesh file but without ``--t0`` they are a usage
+  error (exit code 2), so they never go unused without notice.
 * Casting model files (STL or STEP) given as **local paths**. Customer castings are never
   committed to this repository (it is public); keep them outside it. They are read through
   ``mrfoundry.workflow.import_casting_model`` with the reader registry of the app (ADR
@@ -305,11 +308,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("meshes", nargs="*", type=Path, help="local model files (STL/STEP)")
     parser.add_argument("--t0", action="store_true", help="run on the generated T0 solids")
+    # The T0 options default to None so that main() can tell whether they were given.
+    needs_t0 = "needs --t0 when mesh files are given"
     parser.add_argument(
-        "--t0-solids", nargs="+", choices=T0_SOLIDS, default=list(T0_SOLIDS), metavar="NAME"
+        "--t0-solids",
+        nargs="+",
+        choices=T0_SOLIDS,
+        metavar="NAME",
+        help=f"T0 solids to run (default: all); {needs_t0}",
     )
-    parser.add_argument("--t0-size-mm", type=_positive, default=DEFAULT_T0_SIZE_MM)
-    parser.add_argument("--t0-wall-mm", type=_positive, default=DEFAULT_T0_WALL_MM)
+    parser.add_argument(
+        "--t0-size-mm",
+        type=_positive,
+        help=f"T0 characteristic size (default: {DEFAULT_T0_SIZE_MM:g}); {needs_t0}",
+    )
+    parser.add_argument(
+        "--t0-wall-mm",
+        type=_positive,
+        help=f"T0 wall (default: {DEFAULT_T0_WALL_MM:g}); {needs_t0}",
+    )
     parser.add_argument("--voxel-mm", type=_positive, default=DEFAULT_VOXEL_MM, help="spacing h")
     parser.add_argument(
         "--mesh-unit", choices=LENGTH_UNITS, default="mm", help="length unit of STL files"
@@ -332,6 +349,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.out is not None and (out_error := out_path_error(args.out)) is not None:
         parser.error(f"argument --out: {out_error}")
+    t0_options = {
+        "--t0-solids": args.t0_solids,
+        "--t0-size-mm": args.t0_size_mm,
+        "--t0-wall-mm": args.t0_wall_mm,
+    }
+    given = [flag for flag, value in t0_options.items() if value is not None]
+    if args.meshes and not args.t0 and given:
+        verb = "needs" if len(given) == 1 else "need"
+        parser.error(f"{', '.join(given)} {verb} --t0 when a mesh file is given")
+    if args.t0_solids is None:
+        args.t0_solids = list(T0_SOLIDS)
+    if args.t0_size_mm is None:
+        args.t0_size_mm = DEFAULT_T0_SIZE_MM
+    if args.t0_wall_mm is None:
+        args.t0_wall_mm = DEFAULT_T0_WALL_MM
     if args.threads < 1:
         raise SystemExit("--threads must be at least 1")
     missing = [str(p) for p in args.meshes if not p.is_file()]

@@ -200,11 +200,12 @@ def create_project_from_import(
         result: The import to store.
         project_path: The ``.mrcast`` file to write.
         name: Project name, used as given. When ``None``, the model's file name without
-            suffix, with each character of the file name that is not valid UTF-8 replaced
-            by U+FFFD, each Unicode format character (category ``Cf``: zero-width space,
-            byte order mark, bidirectional overrides, ...) dropped, each run of control
-            characters (line breaks, tabs, ...) replaced by one space, and leading and
-            trailing white space stripped; ``"casting"`` when nothing is left.
+            suffix, normalized to Unicode NFC, with each character of the file name that is
+            not valid UTF-8 replaced by U+FFFD, each Unicode format character (category
+            ``Cf``: zero-width space, byte order mark, bidirectional overrides, ...) dropped,
+            each run of control characters (line breaks, tabs, ...) replaced by one space,
+            and leading and trailing white space stripped; ``"casting"`` when nothing is
+            left.
         now: Creation time of the project; the current UTC time when ``None``.
         overwrite: Replace an existing file at ``project_path``.
 
@@ -245,9 +246,12 @@ def create_project_from_import(
         )
 
     created_at = now if now is not None else datetime.now(UTC)
-    member = INPUT_DIR + _safe_file_name(result.source_path.name)
+    # The same visible name arrives in NFC or NFD depending on the file system (macOS
+    # HFS+ volumes return NFD), so both derived names start from the NFC form.
+    source_name = Path(unicodedata.normalize("NFC", result.source_path.name))
+    member = INPUT_DIR + _safe_file_name(source_name.name)
     project = Project(
-        name=name if name is not None else _name_from_stem(result.source_path.stem),
+        name=name if name is not None else _name_from_stem(source_name.stem),
         casting_model=CastingModelRef(
             path=member, original_units=result.source_unit, scale_to_m=result.scale_to_m
         ),
