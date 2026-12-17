@@ -170,7 +170,7 @@ analyzed block.mrcast
 analysis: mrfoundry.analysis.distance_field v4
 created: 2026-12-05T20:31:53.362745+00:00
 grid: 21 x 15 x 9 voxels
-spacing: 6.31579 x 6.15385 x 5.71429 mm
+spacing: 6.316 x 6.154 x 5.714 mm
 thinnest wall: 40 mm ± 13 mm (estimated, settled after 3 grid passes, 6.33 voxels across; at least 4 needed)
 max distance: 22.86 mm
 modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
@@ -230,7 +230,7 @@ ran block.mrcast
 analysis: mrfoundry.analysis.distance_field v4
 created: 2026-12-05T20:58:23.278141+00:00
 grid: 21 x 15 x 9 voxels
-spacing: 6.31579 x 6.15385 x 5.71429 mm
+spacing: 6.316 x 6.154 x 5.714 mm
 thinnest wall: 40 mm ± 13 mm (estimated, settled after 3 grid passes, 6.33 voxels across; at least 4 needed)
 max distance: 22.86 mm
 modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)

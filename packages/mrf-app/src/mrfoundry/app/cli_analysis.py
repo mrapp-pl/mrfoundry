@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, TextIO
 
 from mrfoundry.app.cli_args import EXIT_OK, positive_length
 from mrfoundry.app.time_text import format_seconds, total_time_s
-from mrfoundry.core.units import format_significant, m_to_mm, mm_to_m
+from mrfoundry.core.units import format_significant, mm_to_m
 from mrfoundry.project import AnalysisRecord, AnalysisWarning
 
 if TYPE_CHECKING:
@@ -229,7 +229,12 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     print(f"{indent}analysis: {record.name} v{record.version}", file=out)
     print(f"{indent}created: {record.created_at.isoformat()}", file=out)
     print(f"{indent}grid: {_grid_shape(record)} voxels", file=out)
-    spacing = " x ".join(format_significant(m_to_mm(h)) for h in record.spacing_m)
+    # One number when the three edges print the same, otherwise the three joined by " x ".
+    # The decision is made on the printed texts, as the field panel and mrf hot-spots do:
+    # the stored spacing is rounded to float32 per axis, so the edges of a cubic voxel can
+    # differ in the last bits.
+    edges = [format_length_mm(h) for h in record.spacing_m]
+    spacing = edges[0] if len(set(edges)) == 1 else " x ".join(edges)
     print(f"{indent}spacing: {spacing} mm", file=out)
     if wall_not_determined(record.thinnest_wall_m, record.thinnest_wall_source, record.warnings):
         print(
