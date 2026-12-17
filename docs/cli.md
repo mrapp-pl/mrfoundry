@@ -711,8 +711,9 @@ directory or a file that is not valid UTF-8 in its place is an error, with the s
 `mrf profile check`). `mrf profile check` runs the full check of
 `tools/check_profile.py`: schema, units, origins, sources, references, `applies_to` conflicts and
 the content hash, against the public materials and constants. Releasing a profile
-(`tools/check_profile.py --release`) writes into the profile and stays in the tool. No other
-command takes a profile yet.
+(`tools/check_profile.py --release`) writes into the profile and stays in the tool. Besides
+`mrf profile`, only `mrf set-alloy --profile DIR` takes a profile (see
+[`mrf set-alloy`](#mrf-set-alloy)).
 
 ```text
 $ mrf profile --help
