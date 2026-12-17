@@ -1136,6 +1136,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Projekt {name} już nie istnieje w {path}. Usunięto go z listy ostatnich projektów.</translation>
     </message>
     <message>
+        <source>The project {name} at {path} cannot be reached:
+{reason}
+It stays in the list of recent projects.</source>
+        <translation>Projekt {name} w {path} jest niedostępny:
+{reason}
+Pozostaje na liście ostatnich projektów.</translation>
+    </message>
+    <message>
         <source>Please wait until the current operation has finished, then drop the file.</source>
         <translation>Poczekaj, aż bieżąca operacja się zakończy, a potem upuść plik.</translation>
     </message>

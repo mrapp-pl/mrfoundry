@@ -1036,13 +1036,30 @@ class MainWindow(QMainWindow):
         """Open the recent project ``path`` as File > Open project opens a chosen file.
 
         Unsaved changes of the open project are offered for saving first. When ``path`` no
-        longer exists, a message says so and it is removed from the list instead. Returns
-        whether the opening goes on (as :meth:`maybe_save_changes`); ``False`` also while
-        another job runs.
+        longer exists, a message says so and it is removed from the list instead. When the
+        check itself fails (for example permission denied on a parent folder, a name that is
+        too long, or a network share that cannot be reached), a message names the path and
+        the reason, and the entry stays in the list: the folder may be reachable again
+        later. Returns whether the opening goes on (as :meth:`maybe_save_changes`); ``False``
+        also while another job runs.
         """
         if self.is_busy:
             return False
-        if not path.exists():
+        try:
+            exists = path.exists()
+        except OSError as error:
+            log_error(_log, f"checking recent project {path}", error)
+            show_error_dialog(
+                self,
+                self.tr("Cannot open project"),
+                self.tr(
+                    "The project {name} at {path} cannot be reached:\n{reason}\nIt stays in "
+                    "the list of recent projects."
+                ).format(name=path.name, path=path, reason=describe_error(error)),
+                error,
+            )
+            return False
+        if not exists:
             remove_recent_project(self._settings, path)
             self._update_recent_menu()
             QMessageBox.warning(
