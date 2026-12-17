@@ -568,10 +568,10 @@ def test_a_project_whose_path_cannot_be_checked_gives_a_message_and_is_kept(
     monkeypatch.setattr(sys, "excepthook", lambda _type, value, _tb: uncaught.append(value))
     original_exists = Path.exists
 
-    def exists(path: Path, *args: object, **kwargs: object) -> bool:
+    def exists(path: Path, *, follow_symlinks: bool = True) -> bool:
         if path == first:
             raise error
-        return original_exists(path, *args, **kwargs)  # type: ignore[arg-type]
+        return original_exists(path, follow_symlinks=follow_symlinks)
 
     monkeypatch.setattr(Path, "exists", exists)
 
