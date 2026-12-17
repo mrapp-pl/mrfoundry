@@ -348,9 +348,10 @@ All of them, and the meaning of the numbers: [Warnings](../desktop-app.md#warnin
 
 ### Analyze, Save, Quit are grayed out
 
-A job (opening, saving, exporting, analysis) is running. Actions that would conflict are
-disabled until it ends, and a job cannot be cancelled. Closing the window meanwhile shows "Please
-wait until the current operation has finished, then close." See
+A job (opening, saving, exporting, analysis, Find hot spots, Check convergence (h/2), Feeding
+routes) is running. Actions that would conflict are disabled until it ends, and a job cannot be
+cancelled. Closing the window meanwhile shows "Please wait until the current operation has
+finished, then close." See
 [Closing while the app works](../desktop-app.md#closing-while-the-app-works).
 
 ### Nothing is saved after the analysis

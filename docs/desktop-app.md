@@ -619,14 +619,14 @@ was not changed gets no second question. Declining writes nothing.
 
 ## Closing while the app works
 
-Opening, creating, saving and exporting, importing a model and the analysis run in the
-background, one at a time. While one runs, the progress bar is shown and the actions that would
-conflict (New project, Open project, Open recent, Open model, Analyze, Find hot spots, Save,
-Save as, Export report, Export STEP, Quit, the mold-top choices of the Orientation menu,
-Material > Alloy, the
-Parting plane panel, the analyses list and the "Check convergence (h/2)" and "Feeding routes"
-buttons of the Feeding zones panel) are disabled, and files dropped on the window are refused. A
-job cannot be interrupted.
+Opening, creating, saving and exporting, importing a model, the analysis, Find hot spots,
+Check convergence (h/2) and Feeding routes run in the background, one at a time. While one
+runs, the progress bar is shown and the actions that would conflict (New project, Open project,
+Open recent, Open model, Analyze, Find hot spots, Save, Save as, Export report, Export STEP,
+Quit, the mold-top choices of the Orientation menu, Material > Alloy, the Parting plane panel,
+the analyses list and the "Check convergence (h/2)" and "Feeding routes" buttons of the Feeding
+zones panel) are disabled, and files dropped on the window are refused. A job cannot be
+interrupted.
 
 If you close the window with its close button during a job, the app does not close; the status
 bar says "Please wait until the current operation has finished, then close." This holds for

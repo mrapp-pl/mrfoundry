@@ -1,18 +1,21 @@
 """Background thread that runs one job of the main window off the GUI thread.
 
-The window runs its long operations, the distance-field analysis
-(:mod:`mrfoundry.app.analysis_worker`) and the model import, project open, project save
-and report export jobs below, through :class:`JobWorker`, one job at a time, so its event
-loop keeps running. A job is a plain function without Qt: it gets its inputs as arguments
-(bound with :func:`functools.partial`) plus a stage reporter, and returns its result. The
-worker's signals are delivered to the GUI thread through queued connections, so a job must
-not touch widgets; the window updates itself when the result or the error arrives.
+The window runs its long operations through :class:`JobWorker`, one job at a time, so its
+event loop keeps running: the distance-field analysis
+(:mod:`mrfoundry.app.analysis_worker`), the model import, project create, open and save,
+report export and STEP export jobs below, and the Find hot spots, Check convergence (h/2)
+and Feeding routes jobs of :mod:`mrfoundry.app.main_window_zones`. A job is a plain function
+without Qt: it gets its inputs as arguments (bound with :func:`functools.partial`) plus a
+stage reporter, and returns its result. The worker's signals are delivered to the GUI thread
+through queued connections, so a job must not touch widgets; the window updates itself when
+the result or the error arrives.
 
 The jobs that read a casting model get a :data:`RegistrySource` instead of the reader registry
 and call it in the background thread: building the registry loads OCP, which takes about a
 second (see :mod:`mrfoundry.app.model_readers`).
 
-Cancelling a running job is not supported: the window waits for it when it closes.
+Cancelling a running job is not supported. The window does not wait for a running job when
+it closes: it refuses to close while any job runs (see ``MainWindow.closeEvent``).
 """
 
 from __future__ import annotations
