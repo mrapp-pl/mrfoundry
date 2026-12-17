@@ -81,7 +81,7 @@ pipeline: analysis
 ran demo-t0/cube.mrcast
 analysis: mrfoundry.analysis.distance_field v4
 grid: 8 x 8 x 8 voxels
-spacing: 16.6667 x 16.6667 x 16.6667 mm
+spacing: 16.67 mm
 thinnest wall: 100 mm ± 33 mm (estimated, settled after 2 grid passes, 6 voxels across; at least 4 needed)
 max distance: 50 mm
 modulus: 16.67 mm (V = 1000 cm3, A = 600 cm2)

@@ -82,7 +82,7 @@ $ uv run mrf analyze demo-placeholders/t1.mrcast --spacing-mm 5
 ```text
 analysis: mrfoundry.analysis.distance_field v4
 grid: 62 x 62 x 22 voxels
-spacing: 4.99646 x 4.99823 x 5 mm
+spacing: 4.996 x 4.998 x 5 mm
 max distance: 47.14 mm
 modulus: 16.7 mm (V = 3300 cm3, A = 1976 cm2)
 modulus voxel volume deviation: +0.3 % from the model volume (the modulus carries this error; tolerance 8 %)
@@ -140,7 +140,7 @@ triangles: 188
 watertight: yes
 volume: 0.009024 m3
 grid: 122 x 82 x 16 voxels
-spacing: 5 x 5 x 5 mm
+spacing: 5 mm
 max distance: 20 mm
 modulus: 12.52 mm (V = 9024 cm3, A = 7208 cm2)
 warnings: 0
