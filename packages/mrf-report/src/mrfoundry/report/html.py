@@ -403,8 +403,10 @@ def _warning_digits(warning: AnalysisWarning) -> int:
     # A NaN differs from every end and reads "nan"; an end equal to the value may read equal.
     different = [end for end in ends if end != value]
     for digits in range(_WARNING_DIGITS, _ROUND_TRIP_DIGITS + 1):
-        shown = _warning_number(value, digits)
-        if all(_warning_number(end, digits) != shown for end in different):
+        # Compare the rounded numbers, not their texts: the same number can be written in two
+        # notations (1e+15 and 1000000000000000), which would read as equal although they differ.
+        shown = float(_warning_number(value, digits))
+        if all(float(_warning_number(end, digits)) != shown for end in different):
             return digits
     return _ROUND_TRIP_DIGITS
 
