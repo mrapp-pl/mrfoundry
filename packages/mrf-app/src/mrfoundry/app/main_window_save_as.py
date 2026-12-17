@@ -26,6 +26,7 @@ from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app import background_jobs
 from mrfoundry.app.error_texts import describe_error
+from mrfoundry.app.project_file_name import PROJECT_SUFFIX
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
@@ -55,8 +56,9 @@ def save_as_dialog(window: "MainWindow") -> bool:
         start = project
     else:
         assert result is not None  # can_save_as
-        # As for New project: the model's name with ``.mrcast``.
-        start = window.project_output_path(result.source_path.with_suffix(""))
+        # As for New project (``MainWindow.ask_project_target``): the model's suffix replaced
+        # by ``.mrcast``. Not ``with_suffix("")``, which raises for a model named ``..stl``.
+        start = result.source_path.with_suffix(PROJECT_SUFFIX)
     target = window._ask_save_path(
         QCoreApplication.translate("MainWindow", "Save project as"),
         start,
