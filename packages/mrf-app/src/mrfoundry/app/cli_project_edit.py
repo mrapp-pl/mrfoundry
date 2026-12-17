@@ -228,6 +228,15 @@ def _set_alloy(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             registry = load_alloy_registry(public_dir, materials_dir=args.materials)
     except (MaterialLoadError, ProfileLoadError) as exc:
         raise ValueError(str(exc)) from exc  # reported like any other error, see main()
+    except RecursionError as exc:
+        # The TOML parser recurses once per nesting level, so a deeply nested array or table
+        # overflows the stack. The parser does not say which file it was reading.
+        if args.profile is not None:
+            failed, source = "profile does not load", args.profile
+        else:
+            failed, source = "materials do not load", args.materials
+        msg = f"{failed}: a TOML file in {source} or {public_dir} is nested too deeply"
+        raise ValueError(msg) from exc
     for warning in warnings:  # before any error below, so a draft never goes unnoticed
         print(f"warning: {warning}", file=err)
     try:
