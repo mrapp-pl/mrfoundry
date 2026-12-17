@@ -116,13 +116,12 @@ To bump it (for example when the runner image moves to a newer 3.13.x and the bu
   LICENSE comes from `BINDING_PACKAGES` in `tools/notices_ocp.py`.
 
 Not bundled: the public layer `data/materials` and `data/constants`. In a frozen app
-`mrfoundry.app.cli_profile.public_layer` returns `None`. Two things follow in the installed
-app:
+`mrfoundry.app.cli_profile.public_layer` returns `None`. In the installed app, for example:
 
-- `mrf profile check` has no default public layer. Without both `--public-materials` and
-  `--constants-dir` it fails with "error: public layer not bundled: this installation has no
-  data/materials and data/constants; give both with --public-materials and --constants-dir"
-  and exit code 1.
+- `mrf profile check` has no default public layer. Unless both `--public-materials` and
+  `--constants-dir` are given (one alone is not enough), it fails with "error: public layer
+  not bundled: this installation has no data/materials and data/constants; give both with
+  --public-materials and --constants-dir" and exit code 1.
 - The alloy dialog offers no alloy. `alloy_offer` in `mrfoundry.app.alloy_dialog` returns
   `AlloyProblem.NO_PUBLIC_MATERIALS`, and the dialog says that the installation has no public
   materials.
