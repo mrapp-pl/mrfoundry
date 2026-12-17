@@ -62,7 +62,8 @@ and "Parting plane"); the analysis in the next step does not use them.
   model is the mold top. The 3D view turns so that this side is up.
 - **Orientation > Reset view** moves the camera so that the whole model is shown again, after
   you zoomed or panned away from it. The viewing direction is kept, and the mold top does not
-  change. It works whenever the 3D view shows a model, also while the app works
+  change. The same command is also at the bottom of the **View** menu.
+  It works whenever the 3D view shows a model, also while the app works
   ([Orientation menu](../desktop-app.md#orientation-menu)).
 - In the **Parting plane** panel tick "Flat parting plane" and set "Height along the mold top:"
   in millimeters, or press "Mid-height". Choosing another mold top removes the plane, and the

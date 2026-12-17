@@ -96,8 +96,9 @@ def test_the_view_menu_is_translated_and_sits_before_the_language_menu(
 
 def test_the_view_menu_lists_the_toggle_action_of_each_panel(window: "MainWindow") -> None:
     panels = _panels(window)
-    assert window.view_menu.actions() == [panel.toggleViewAction() for panel in panels]
-    assert [action.text() for action in window.view_menu.actions()] == [
+    panel_actions = window.view_menu.actions()[: len(panels)]
+    assert panel_actions == [panel.toggleViewAction() for panel in panels]
+    assert [action.text() for action in panel_actions] == [
         "Project",
         "Parting plane",
         "Workflow steps",
@@ -107,10 +108,22 @@ def test_the_view_menu_lists_the_toggle_action_of_each_panel(window: "MainWindow
     ]
     window.set_language("pl")
     # Each entry is the panel title, in the current language.
-    assert [action.text() for action in window.view_menu.actions()] == [
+    assert [action.text() for action in window.view_menu.actions()[: len(panels)]] == [
         panel.windowTitle() for panel in panels
     ]
     assert window.view_menu.actions()[0].text() != "Project"
+
+
+def test_the_view_menu_ends_with_reset_view_below_a_separator(window: "MainWindow") -> None:
+    actions = window.view_menu.actions()
+    assert len(actions) == len(_panels(window)) + 2
+    assert actions[-2].isSeparator()
+    # The same action as in the Orientation menu, not a copy: one key, one enabled state.
+    assert actions[-1] is window.reset_view_action
+    assert window.reset_view_action in window.orientation_menu.actions()
+    # Opening the menu updates only the panel entries: Reset view stays where it is.
+    _open_view_menu(window)
+    assert window.view_menu.actions() == actions
 
 
 def test_an_empty_panel_cannot_be_shown_from_the_view_menu(window: "MainWindow") -> None:
