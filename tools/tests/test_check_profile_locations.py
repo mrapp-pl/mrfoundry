@@ -132,3 +132,54 @@ def test_running_as_script_exits_with_the_status(monkeypatch: pytest.MonkeyPatch
     with pytest.raises(SystemExit) as excinfo:
         runpy.run_path(str(TOOL), run_name="__main__")
     assert excinfo.value.code == 0
+
+
+def _make_repo_with_bytes_names(tmp_path: Path, tracked: list[bytes]) -> Path:
+    """A repository whose tracked files have raw byte names (some of them not UTF-8)."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    for name in tracked:
+        target = os.path.join(os.fsencode(repo), name)
+        try:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "wb") as handle:
+                handle.write(b"x = 1\n")
+        except (OSError, UnicodeError) as exc:
+            pytest.skip(f"the file system refuses a file name that is not UTF-8 ({exc})")
+    _git(repo, "add", "-A")
+    return repo
+
+
+def _run_bytes(repo: Path) -> tuple[int, str, str]:
+    """Run the tool and decode its output as UTF-8 so U+FFFD survives any locale."""
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    completed = subprocess.run(
+        [sys.executable, str(TOOL), str(repo)], capture_output=True, check=False, env=env
+    )
+    return (
+        completed.returncode,
+        completed.stdout.decode("utf-8", errors="replace"),
+        completed.stderr.decode("utf-8", errors="replace"),
+    )
+
+
+def test_tracked_path_that_is_not_utf8_does_not_stop_the_check(tmp_path: Path) -> None:
+    repo = _make_repo_with_bytes_names(
+        tmp_path, [b"bad\xff.txt", b"tests/fixtures/profiles/x/profile.toml"]
+    )
+    returncode, stdout, stderr = _run_bytes(repo)
+    assert "Traceback" not in stderr
+    assert returncode == 0, stderr
+    assert "OK: 1 profile(s), all under tests/fixtures/profiles/" in stdout
+
+
+def test_profile_under_a_directory_that_is_not_utf8_is_reported(tmp_path: Path) -> None:
+    repo = _make_repo_with_bytes_names(
+        tmp_path, [b"bad\xff/profile.toml", b"other\xfe.txt", b"docs/profile.toml"]
+    )
+    returncode, _, stderr = _run_bytes(repo)
+    assert "Traceback" not in stderr
+    assert returncode == 1
+    assert "check_profile_locations: ERROR: bad\ufffd/profile.toml: a profile.toml" in stderr
+    assert "check_profile_locations: ERROR: docs/profile.toml: a profile.toml" in stderr

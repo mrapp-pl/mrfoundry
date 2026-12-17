@@ -5,7 +5,9 @@ repo may only hold the fictitious fixtures, so any other tracked ``profile.toml`
 
 Only files tracked by git are checked (``git ls-files``); untracked files are ignored. The file
 name is compared case-insensitively. Exit status 0 when every ``profile.toml`` is in an allowed
-place, 1 otherwise (each offending path is listed on stderr).
+place, 1 otherwise (each offending path is listed on stderr). A tracked path whose name is not
+valid UTF-8 is still checked; it is printed with U+FFFD in place of the bytes that cannot be
+decoded.
 
 Usage: uv run python tools/check_profile_locations.py [REPO_DIR]
 """
@@ -40,7 +42,14 @@ def _git_stdout(root: Path, *args: str) -> str:
     except subprocess.CalledProcessError as exc:
         detail = exc.stderr.decode("utf-8", errors="replace").strip()
         raise GitError(f"git {args[0]} failed in {root}: {detail}") from exc
-    return completed.stdout.decode("utf-8")
+    # git prints raw bytes with core.quotepath=off; a file name that is not UTF-8 (possible on
+    # Linux) must not end the check with a traceback, so keep the bytes as surrogates.
+    return completed.stdout.decode("utf-8", errors="surrogateescape")
+
+
+def _printable(path: str) -> str:
+    """``path`` with every byte that is not UTF-8 replaced by U+FFFD, safe to print."""
+    return path.encode("utf-8", errors="surrogateescape").decode("utf-8", errors="replace")
 
 
 def tracked_files(root: Path) -> list[str]:
@@ -79,8 +88,9 @@ def main(argv: list[str] | None = None) -> int:
     if bad:
         for path in bad:
             print(
-                f"check_profile_locations: ERROR: {path}: a profile.toml is only allowed "
-                "under tests/fixtures/profiles/<id>/ (ADR 0017 section 3, AGENTS.md rule 7)",
+                f"check_profile_locations: ERROR: {_printable(path)}: a profile.toml is "
+                "only allowed under tests/fixtures/profiles/<id>/ "
+                "(ADR 0017 section 3, AGENTS.md rule 7)",
                 file=sys.stderr,
             )
         return 1
