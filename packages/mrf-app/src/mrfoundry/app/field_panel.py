@@ -440,8 +440,9 @@ class FieldPanel(QDockWidget):
                     analysis.thinnest_wall_m, uncertainty
                 )
             except ValueError:
-                # Too large for millimeters (the project accepts any finite length): the
-                # value alone below, instead of an exception.
+                # In practice too large for millimeters (the project accepts any finite
+                # length; the uncertainty is positive here): the value alone below,
+                # instead of an exception.
                 pass
             else:
                 return self.tr(

@@ -428,8 +428,9 @@ class ProjectPanel(QDockWidget):
             try:
                 value, plus_minus = format_with_uncertainty_mm(record.thinnest_wall_m, uncertainty)
             except ValueError:
-                # Too large for millimeters (the project accepts any finite length): the
-                # value alone, as for a given wall, instead of an exception.
+                # In practice too large for millimeters (the project accepts any finite
+                # length; the uncertainty is positive here): the value alone, as for a
+                # given wall, instead of an exception.
                 pass
             else:
                 return f"{self.number(value)} {PLUS_MINUS} {self.number(plus_minus)}"
