@@ -261,7 +261,13 @@ def test_save_as_after_open_model_creates_a_project_holding_the_model(
 
 @pytest.mark.parametrize(
     ("model_name", "suggested_name"),
-    [("..stl", "..mrcast"), ("x..stl", "x..mrcast"), ("cube.stl", "cube.mrcast")],
+    [
+        ("..stl", "..mrcast"),
+        ("x..stl", "x..mrcast"),
+        ("cube.stl", "cube.mrcast"),
+        # Only the model's suffix is replaced, as in New project: ``.mrcast`` is not collapsed.
+        ("a.mrcast.stl", "a.mrcast.mrcast"),
+    ],
 )
 def test_save_as_after_open_model_suggests_the_name_new_project_suggests(
     window: "MainWindow",
