@@ -122,6 +122,7 @@ if TYPE_CHECKING:
     # them: they load trimesh and SciPy, which ``mrf --help`` and the commands without a
     # model (``mrf profile``, ``mrf hardware``) do not need.
     from mrfoundry.geometry.model_readers import ReaderRegistry
+    from mrfoundry.project import LoadedProject
     from mrfoundry.workflow import ImportResult
 
 __all__ = [
@@ -567,7 +568,27 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     for number, record in enumerate(project.analyses, start=1):
         print(f"analysis {number}:", file=out)
         _print_analysis(record, out, "  ")
+    _print_workflow_steps(loaded, out)
     return EXIT_OK
+
+
+def _print_workflow_steps(loaded: LoadedProject, out: TextIO) -> None:
+    """Print one line per workflow step, in step order, as ``workflow_status`` gives them.
+
+    The line is ``workflow step <number> <step>: <state>``, followed by `` (<reason>)``
+    when the status has a reason. Step, state and reason are the identifiers of
+    :mod:`mrfoundry.app.workflow_status` (the step name in lower case), not translated
+    words: the CLI is English and its output is meant to be read by scripts too.
+    """
+    from mrfoundry.app.workflow_status import workflow_status
+
+    for status in workflow_status(loaded):
+        reason = f" ({status.reason.value})" if status.reason is not None else ""
+        print(
+            f"workflow step {status.step.value} {status.step.name.lower()}: "
+            f"{status.state.value}{reason}",
+            file=out,
+        )
 
 
 def _report(args: argparse.Namespace, out: TextIO) -> int:
