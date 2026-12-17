@@ -17,7 +17,7 @@ or holds no file, or when the output directory cannot be created.
 
 A file name that is not valid Unicode (bytes that are not UTF-8 on Linux, an unpaired surrogate
 on Windows) is written to both reports with the bad parts as backslash escapes, for example
-``bad\\xff.dll``.
+``bad\\xff.dll``; a literal backslash in a name is written doubled.
 """
 
 from __future__ import annotations
@@ -136,19 +136,31 @@ def compare(root_a: Path, root_b: Path) -> Comparison:
     )
 
 
-def readable(name: str) -> str:
+def readable(name: str, *, windows: bool = os.name == "nt") -> str:
     """``name`` as valid Unicode text: undecodable parts become backslash escapes.
 
-    ``os.walk`` keeps a file name that is not valid UTF-8 as lone surrogates (``\\udcff`` for
-    the byte ``0xff`` on Linux; an unpaired UTF-16 surrogate on Windows), which cannot be
-    written as UTF-8. Bytes that ``surrogateescape`` produced come back as ``\\xff``, other
-    surrogates as ``\\ud800``. Valid names are returned unchanged.
+    ``os.walk`` keeps a file name that is not valid UTF-8 as lone surrogates, which cannot be
+    written as UTF-8: on POSIX ``surrogateescape`` turns the byte ``0xff`` into ``\\udcff``,
+    on Windows a name can hold an unpaired UTF-16 surrogate such as ``\\ud800``. On POSIX the
+    escaped bytes come back as ``\\xff``; any other lone surrogate (and every one on Windows,
+    where no byte was escaped) becomes ``\\udcff``. A literal backslash is doubled so that two
+    different names never give the same text (it cannot occur in a Windows name, where it is
+    the path separator). Every other name is returned unchanged.
     """
-    try:
-        raw = name.encode("utf-8", "surrogateescape")
-    except UnicodeEncodeError:
-        return name.encode("utf-8", "backslashreplace").decode("utf-8")
-    return raw.decode("utf-8", "backslashreplace")
+    if not windows:
+        try:
+            raw = name.encode("utf-8", "surrogateescape")
+        except UnicodeEncodeError:
+            pass  # a surrogate that surrogateescape did not make
+        else:
+            # 0x5c never occurs inside a multi-byte UTF-8 sequence.
+            return raw.replace(b"\\", b"\\\\").decode("utf-8", "backslashreplace")
+    return name.replace("\\", "\\\\").encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def printable(path: Path) -> str:
+    """``path`` for the summary line, with lone surrogates as backslash escapes."""
+    return str(path).encode("utf-8", "backslashreplace").decode("utf-8")
 
 
 def suffix_of(rel: str) -> str:
@@ -269,7 +281,7 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"identical {len(result.identical)}, different {len(result.different)}, "
         f"only in A {len(result.missing)}, only in B {len(result.extra)}; "
-        f"report in {readable(str(args.output))}"
+        f"report in {printable(args.output)}"
     )
     return 1 if args.fail_on_diff and not result.is_identical else 0
 
