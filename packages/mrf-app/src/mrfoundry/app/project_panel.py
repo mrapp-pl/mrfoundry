@@ -409,8 +409,9 @@ class ProjectPanel(QDockWidget):
         """Thinnest wall of a stored analysis for the table, in millimeters (no unit).
 
         An estimate with its uncertainty, ``38 ± 6``; a given wall, an estimate without a
-        stated uncertainty (fewer than four voxels) or one stored before the uncertainty
-        was recorded, as the value alone.
+        stated uncertainty (fewer than four voxels), one stored before the uncertainty
+        was recorded, or one whose value or uncertainty is too large for millimeters, as
+        the value alone.
         """
         if wall_not_determined(
             record.thinnest_wall_m, record.thinnest_wall_source, record.warnings
@@ -419,10 +420,20 @@ class ProjectPanel(QDockWidget):
         if record.thinnest_wall_m is None:
             return self.tr("not found")
         uncertainty = record.thinnest_wall_uncertainty_m
-        if record.thinnest_wall_source != "estimated" or uncertainty is None or uncertainty <= 0:
-            return format_mm(record.thinnest_wall_m, decimal_point=self.decimal_point())
-        value, plus_minus = format_with_uncertainty_mm(record.thinnest_wall_m, uncertainty)
-        return f"{self.number(value)} {PLUS_MINUS} {self.number(plus_minus)}"
+        if (
+            record.thinnest_wall_source == "estimated"
+            and uncertainty is not None
+            and uncertainty > 0
+        ):
+            try:
+                value, plus_minus = format_with_uncertainty_mm(record.thinnest_wall_m, uncertainty)
+            except ValueError:
+                # Too large for millimeters (the project accepts any finite length): the
+                # value alone, as for a given wall, instead of an exception.
+                pass
+            else:
+                return f"{self.number(value)} {PLUS_MINUS} {self.number(plus_minus)}"
+        return format_mm(record.thinnest_wall_m, decimal_point=self.decimal_point())
 
     def modulus_cell_text(self, record: AnalysisRecord) -> str:
         """Solidification modulus of a stored analysis for the table, in millimeters.
