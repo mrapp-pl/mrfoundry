@@ -67,7 +67,15 @@ def _in_app_package(path: Path, rootpath: Path) -> bool:
 
 @pytest.fixture(scope="session")
 def qapp() -> "QApplication":
-    """The session-wide ``QApplication`` shared by all Qt tests."""
+    """The session-wide ``QApplication`` shared by all Qt tests.
+
+    Without a usable Qt platform the test is skipped with the reason of
+    :func:`_gui_skip_reason`, like a test marked ``gui``, so a test that needs a
+    ``QApplication`` but lacks the marker is skipped instead of erroring at setup.
+    """
+    reason = _gui_skip_reason()
+    if reason is not None:
+        pytest.skip(reason)
     from PySide6.QtWidgets import QApplication
 
     app = _qt_application()
