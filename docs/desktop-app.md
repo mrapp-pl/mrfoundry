@@ -327,12 +327,12 @@ The dialog "Alloy of the project" lists the alloys of the foundry profile chosen
 Foundry profile** (the public materials with the profile's materials on top), the same alloys
 `mrf set-alloy --profile` accepts. Its first line is the profile line of the status bar (see
 [Foundry profile](#foundry-profile)); the next line shows the alloy the project has now, or
-"Alloy of the project: not set". When a profile is loaded but the project's alloy is not among
-the alloys it offers, that line reads "Alloy of the project: {alloy} (not in the loaded
-materials)", with the project's alloy id in place of `{alloy}`. Each alloy is one row with the
-columns **Alloy** (its id; the tool tip shows its description), **Family**, **Confidence**,
-**Layers**, **Origins** and **Sources**. The values are shown exactly as the material files
-give them and not translated; only these placeholders are translated:
+"Alloy of the project: not set". When the dialog offers alloys but the project's alloy is not
+among them, that line reads "Alloy of the project: <alloy> (not in the loaded materials)".
+Each alloy is one row with the columns **Alloy** (its id; the tool tip shows its description),
+**Family**, **Confidence**, **Layers**, **Origins** and **Sources**. The values are shown
+exactly as the material files give them and not translated; only these placeholders are
+translated:
 
 | Column | Text | When |
 | --- | --- | --- |
