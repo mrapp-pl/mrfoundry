@@ -46,7 +46,7 @@ its computation stack works there, and how long that takes.
   process is stuck in a graphics driver. The process then exits with code 1 and the log
   holds the Python stack.
 * The log goes to the file given with ``--smoke-test-log`` (needed for the Windows GUI
-  executable, which has no console), otherwise to stderr. When that file cannot be created,
+  executable, which has no console), otherwise to stderr. When that file cannot be written,
   the run fails with one ``error:`` line on stderr (if there is one) instead of a traceback.
 
 Exit codes: 0 success, 1 failure.
