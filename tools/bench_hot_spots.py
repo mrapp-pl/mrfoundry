@@ -656,12 +656,12 @@ def _positive_int(text: str) -> int:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse and check the options before any child starts.
 
-    A bad ``--repeat``, ``--limit-gb`` or ``--poll-s``, or an ``--out`` whose folder is missing,
-    ends with exit code 2 and a usage message, not after every case has run.
+    A bad ``--voxels``, ``--repeat``, ``--limit-gb`` or ``--poll-s``, or an ``--out`` whose
+    folder is missing, ends with exit code 2 and a usage message, not after every case has run.
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--shape", nargs="+", choices=SHAPES, default=list(SHAPES))
-    parser.add_argument("--voxels", nargs="+", type=float, default=list(DEFAULT_VOXELS))
+    parser.add_argument("--voxels", nargs="+", type=_positive_float, default=list(DEFAULT_VOXELS))
     parser.add_argument("--step", choices=STEPS, default="zones")
     parser.add_argument("--repeat", type=_positive_int, default=3)
     parser.add_argument("--limit-gb", type=_positive_float, default=DEFAULT_LIMIT_GB)

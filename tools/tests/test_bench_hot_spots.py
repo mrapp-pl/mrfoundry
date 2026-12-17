@@ -203,6 +203,23 @@ def test_a_bad_option_exits_2_before_any_child(
     assert f"argument {option}" in err
 
 
+@pytest.mark.parametrize("value", ["0", "-5", "nan", "inf", "abc"])
+def test_a_bad_voxels_target_exits_2_before_any_child(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], value: str
+) -> None:
+    monkeypatch.setattr(bench.subprocess, "Popen", _no_child)
+    with pytest.raises(SystemExit) as raised:
+        bench.main(["--shape", "block", "--voxels", "2e4", value, "--repeat", "1"])
+    assert raised.value.code == 2
+    err = capsys.readouterr().err
+    assert err.startswith("usage:")
+    assert "argument --voxels" in err
+
+
+def test_good_voxels_targets_keep_their_values() -> None:
+    assert bench.parse_args(["--voxels", "2e4", "1e6"]).voxels == [2e4, 1e6]
+
+
 def test_good_options_keep_their_values() -> None:
     args = bench.parse_args(["--poll-s", "0.25", "--repeat", "2", "--limit-gb", "1.5"])
     assert (args.poll_s, args.repeat, args.limit_gb) == (0.25, 2, 1.5)
