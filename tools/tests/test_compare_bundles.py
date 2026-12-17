@@ -181,8 +181,8 @@ def test_readable_keeps_different_names_apart(tool: ModuleType) -> None:
 def _put_non_utf8(root: Path, data: bytes = b"") -> None:
     """Create ``bad<0xff>.dll`` in ``root``, or skip where the file system refuses the name."""
     root.mkdir(parents=True, exist_ok=True)
-    path = os.path.join(os.fsencode(root), b"bad\xff.dll")
-    try:
+    try:  # on Windows already os.path.join refuses the bytes
+        path = os.path.join(os.fsencode(root), b"bad\xff.dll")
         with open(path, "wb") as handle:
             handle.write(data)
     except (OSError, UnicodeError) as exc:
