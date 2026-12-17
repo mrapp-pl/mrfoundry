@@ -140,6 +140,20 @@ def check_file(source: Path, code: list[Path], tmp_dir: Path) -> list[str]:
         return [str(error)]
 
 
+def _is_blank(translation: ET.Element) -> bool:
+    """Return whether a translation, or any of its plural forms or length variants, is blank.
+
+    Blank means empty or only whitespace. A plural message (``numerus="yes"``) keeps its texts in
+    ``<numerusform>`` children and a message with length variants in ``<lengthvariant>``
+    children; the ``<translation>`` element's own text is then only the indentation.
+    """
+    forms = translation.findall("numerusform") or [translation]
+    texts = [
+        variant.text for form in forms for variant in (form.findall("lengthvariant") or [form])
+    ]
+    return any(not (text or "").strip() for text in texts)
+
+
 def _check_file(source: Path, code: list[Path], tmp_dir: Path) -> list[str]:
     problems: list[str] = []
     root = _parse(source)
@@ -150,7 +164,7 @@ def _check_file(source: Path, code: list[Path], tmp_dir: Path) -> list[str]:
             problems.append(f"{source}: {context}: {text!r} is no longer in the code ({kind})")
         elif kind is not None:
             problems.append(f"{source}: {context}: {text!r} is not finished ({kind})")
-        elif not (translation.text or "").strip():
+        elif _is_blank(translation):
             problems.append(f"{source}: {context}: {text!r} has an empty translation")
     known = {(context, text): tr.get("type") for context, text, tr in messages}
     if code:
