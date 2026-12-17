@@ -63,7 +63,10 @@ tool changes no default: it reports numbers only. Results are in SI units; the M
 show millimeters.
 
 An ``--out`` whose folder is missing or not a folder, or that is a directory, ends with exit
-code 2 before any case runs.
+code 2 before any case runs, and so does a ``--worst-up-to`` bound below every ``--ratios``
+value (its summary would cover no ratio). A run in which every case is skipped measures no
+row: it prints the skipped cases and a one-line error, writes no ``--out``, and ends with exit
+code 1. Skipping only some cases still ends with exit code 0.
 """
 
 from __future__ import annotations
@@ -653,7 +656,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=float,
         default=[],
         metavar="RATIO",
-        help="also summarize the worst case per case over the ratios up to each RATIO",
+        help=(
+            "also summarize the worst case per case over the ratios up to each RATIO; a RATIO "
+            "below every --ratios value is rejected"
+        ),
     )
     parser.add_argument("--out", type=Path, help="also write the results as JSON")
     parser.add_argument("--markdown", action="store_true", help="print Markdown tables")
@@ -664,9 +670,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     for value in args.spacing_factor:
         if not (math.isfinite(value) and value > 0.0):
             parser.error(f"a spacing factor must be positive and finite, got {value!r}")
+    smallest_ratio = min(args.ratios)
+    for bound in args.worst_up_to:
+        if bound < smallest_ratio:
+            parser.error(
+                f"argument --worst-up-to: {bound} is below every --ratios value "
+                f"(the smallest is {smallest_ratio}), so its summary would cover no ratio"
+            )
     _check_out(parser, args.out)
 
     rows, skipped = run(args.cases, args.ratios, args.spacing_factor)
+    if not rows:
+        for line in skipped:
+            print(f"- {line}", file=sys.stderr)
+        print(
+            "error: no case was measured (every case was skipped); no results written",
+            file=sys.stderr,
+        )
+        return 1
     notes = ratio_notes(rows)
     summaries = [s for bound in args.worst_up_to for s in summarize(rows, bound)]
     meta: dict[str, Any] = {
