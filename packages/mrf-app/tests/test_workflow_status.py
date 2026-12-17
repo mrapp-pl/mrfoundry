@@ -52,6 +52,7 @@ def _loaded(
     cad: bool = False,
     alloy_id: str | None = None,
     model_path: str = "input/part.stl",
+    cad_name: str = "cad/part.step",
 ) -> LoadedProject:
     casting_model = None
     if model:
@@ -70,7 +71,7 @@ def _loaded(
         modified_at=NOW,
         analyses=[_analysis()] if analysis else [],
     )
-    files = {"cad/part.step": b"x"} if cad else {}
+    files = {cad_name: b"x"} if cad else {}
     return LoadedProject(project=project, provenance=Provenance(), files=files)
 
 
@@ -196,6 +197,34 @@ def test_a_step_model_without_a_stored_solid_gives_step_9_a_reason(model_path: s
 def test_a_stored_solid_makes_step_9_done_without_a_reason(model_path: str) -> None:
     status = workflow_status(_loaded(model=True, cad=True, model_path=model_path))[8]
     assert status == StepStatus(WorkflowStep.STEP_EXPORT, StepState.DONE)
+
+
+@pytest.mark.parametrize("cad_name", ["cad/part.STEP", "cad/part.Stp"])
+def test_a_stored_solid_in_upper_case_makes_step_9_done(cad_name: str) -> None:
+    status = workflow_status(_loaded(model=True, cad=True, cad_name=cad_name))[8]
+    assert status == StepStatus(WorkflowStep.STEP_EXPORT, StepState.DONE)
+
+
+@pytest.mark.parametrize(
+    ("model_path", "reason"),
+    [
+        ("input/part.stl", StepReason.MODEL_NOT_STEP),
+        ("input/part.step", StepReason.STEP_SOLID_NOT_STORED),
+    ],
+)
+@pytest.mark.parametrize("cad_name", ["cad/box.brep", "cad/notes.txt", "cad/step"])
+def test_a_non_step_file_under_cad_leaves_step_9_not_set(
+    model_path: str, reason: StepReason, cad_name: str
+) -> None:
+    loaded = _loaded(model=True, cad=True, model_path=model_path, cad_name=cad_name)
+    assert workflow_status(loaded)[8] == StepStatus(
+        WorkflowStep.STEP_EXPORT, StepState.NOT_SET, reason
+    )
+
+
+def test_a_non_step_file_under_cad_without_a_model_has_no_reason() -> None:
+    loaded = _loaded(cad=True, cad_name="cad/box.brep")
+    assert workflow_status(loaded)[8] == StepStatus(WorkflowStep.STEP_EXPORT, StepState.NOT_SET)
 
 
 def test_without_a_model_step_9_has_no_reason() -> None:

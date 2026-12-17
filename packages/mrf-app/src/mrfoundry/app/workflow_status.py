@@ -121,12 +121,13 @@ def workflow_status(loaded: LoadedProject | None) -> list[StepStatus]:
        step is ``NOT_SET`` with the reason ``ALLOY_NOT_SET``. The mold is not stored in
        the project yet, so only the alloy counts.
     5. Modulus analysis: at least one analysis is stored (``Project.analyses``).
-    9. STEP: at least one exported solid is stored under ``cad/``
-       (``LoadedProject.cad_files``). Otherwise, with a casting model, the step is
-       ``NOT_SET`` with a reason why the project has no solid: ``MODEL_NOT_STEP`` when
-       the model is not a STEP file, ``STEP_SOLID_NOT_STORED`` when it is one but its
-       solid was not stored. Both stay so for good: the program stores a solid only
-       when a project is made from a STEP model.
+    9. STEP: a STEP solid is stored under ``cad/``: ``LoadedProject.cad_files`` holds a
+       name whose suffix is in ``STEP_SUFFIXES``, in any letter case. A file of another
+       format there does not count: STEP export cannot use it. Otherwise, with a casting
+       model, the step is ``NOT_SET`` with a reason why the project has no solid:
+       ``MODEL_NOT_STEP`` when the model is not a STEP file, ``STEP_SOLID_NOT_STORED``
+       when it is one but its solid was not stored. Both stay so for good: the program
+       stores a solid only when a project is made from a STEP model.
 
     Steps 6, 7 and 8 are ``NOT_AVAILABLE_YET`` with a reason, whatever the project
     holds: the program lacks the rules for them. Step 10 is ``NOT_TRACKED``: the report
@@ -137,6 +138,9 @@ def workflow_status(loaded: LoadedProject | None) -> list[StepStatus]:
     cad_files = loaded.cad_files if loaded is not None else {}
     alloy_id = loaded.project.alloy_id if loaded is not None else None
     alloy_set = alloy_id is not None and alloy_id.strip() != ""
+    step_solid_stored = any(
+        PurePosixPath(name).suffix.lower() in STEP_SUFFIXES for name in cad_files
+    )
     parting_done = model is not None and model.parting_plane is not None
     return [
         StepStatus(WorkflowStep.IMPORT, _stored(model is not None)),
@@ -161,7 +165,7 @@ def workflow_status(loaded: LoadedProject | None) -> list[StepStatus]:
             StepReason.NEEDS_RISERS_AND_GATING,
         ),
         StepStatus(WorkflowStep.STEP_EXPORT, StepState.DONE)
-        if cad_files
+        if step_solid_stored
         else StepStatus(WorkflowStep.STEP_EXPORT, StepState.NOT_SET, _step_export_reason(model)),
         StepStatus(WorkflowStep.REPORT, StepState.NOT_TRACKED, StepReason.REPORT_NOT_STORED),
     ]
