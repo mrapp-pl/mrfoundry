@@ -7,6 +7,7 @@ surface, gap and thin-section measures of :mod:`mrfoundry.mesh.fill_check`, attr
 triangle each surface sample lies on. The solids are fictitious, built from boxes.
 """
 
+import dataclasses
 from collections.abc import Callable
 
 import numpy as np
@@ -328,3 +329,29 @@ def test_a_mesh_outside_the_grid_is_rejected() -> None:
     moved = _mesh([((0.05, 0.0, 0.0), (0.15, 0.1, 0.1))])
     with pytest.raises(ValueError, match="grid"):
         locate_grid_quality(moved, generated)
+
+
+@pytest.mark.parametrize(
+    ("spacing_m", "thinnest_wall_m"),
+    [
+        pytest.param(0.004, None, id="estimated"),
+        pytest.param(None, 0.03, id="given"),
+    ],
+)
+def test_a_grid_without_a_fill_check_takes_the_threshold_of_the_generator(
+    spacing_m: float | None, thinnest_wall_m: float | None
+) -> None:
+    # A GeneratedVoxelGrid built by hand (fill_check defaults to None): the thin-section
+    # threshold is the one the generator gives its fill check, from the same fields.
+    mesh = _web()
+    generated = generate_voxel_grid(mesh, spacing_m, thinnest_wall_m=thinnest_wall_m)
+    fill = generated.fill_check
+    assert fill is not None
+    without = dataclasses.replace(generated, fill_check=None)
+    located = locate_grid_quality(mesh, without)
+    assert located.thin_section_m == fill.thin_section_m
+    if spacing_m is not None:
+        assert located.thin_section_m == pytest.approx(MIN_VOXELS_ACROSS_WALL * spacing_m)
+    else:
+        assert located.thin_section_m is None
+    _assert_agrees(located, generated)
