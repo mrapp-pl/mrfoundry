@@ -212,7 +212,7 @@ def _union(boxes: Sequence[Box], what: str) -> TopoDS_Solid:
     gap, axis, low, high = _smallest_gap(boxes)
     near_tolerance = (
         f"the smallest distance between box faces is {gap!r} m (at {axis} = {low!r} m and "
-        f"{axis} = {high!r} m), too close to the OCCT confusion tolerance of "
+        f"{axis} = {high!r} m), against an OCCT confusion tolerance of "
         f"{_OCCT_CONFUSION_M!r} m"
     )
     first, *rest = boxes
@@ -289,9 +289,11 @@ def make_t0_solid(solid: T0Solid) -> TopoDS_Solid:
             relative :data:`~mrfoundry.cad.step_io.STEP_VERIFY_RTOL`, the volume of the
             exact union of its boxes. OCCT can weld a step shut or lose parts of the
             union without an error for a length or gap a few times its confusion
-            tolerance (seen up to about ``4e-7`` m, such as ``web_height_m=3e-7`` of a
-            T junction or ``thickness_m=5e-7`` of an X junction); the message names the
-            smallest distance between box faces and the tolerance.
+            tolerance (seen up to about ``7e-7`` m, such as ``web_height_m=3e-7`` of a
+            T junction, ``thickness_m=5e-7`` of an X junction or ``depth_m=6.7e-7`` of
+            an L junction), and its volume integral can miss the tolerance on extremely
+            slender junctions (a leg about ``1e11`` times its thickness); the message
+            names the smallest distance between box faces and the tolerance.
     """
     p = _checked_parameters(solid)
     what = f"T0 {solid.name}"

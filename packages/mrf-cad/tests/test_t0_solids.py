@@ -225,6 +225,8 @@ def test_junction_gap_below_the_occt_tolerance_is_rejected(solid: t0.T0Solid, ax
 NEAR_TOLERANCE = [
     (t0.l_junction(0.01, 0.01 + 1.5e-7, 0.05), "x", r"has 6 faces, expected 8 and has the volume"),
     (t0.l_junction(0.01, 0.01 + 4e-7, 0.05), "x", r"has 6 faces, expected 8 and has the volume"),
+    # The overhang is 1e-7 m nominally; computed, the gap is 1.0000000000027e-07 m, so it
+    # passes the pre-build check (gap <= tolerance) by rounding and reaches the union.
     (
         t0.t_junction(0.01, 0.01 + 2 * 1e-7, 0.05, 0.05),
         "x",
@@ -239,6 +241,12 @@ NEAR_TOLERANCE = [
     (t0.t_junction(0.01, 0.1, 3e-7, 0.05), "y", r"has 0 solids, expected exactly 1"),
     (t0.x_junction(1.5e-7, 0.1, 0.05), "x", r"has 4 solids, expected exactly 1"),
     (t0.x_junction(5e-7, 0.1, 0.05), "x", r"has 4 solids, expected exactly 1"),
+    (t0.l_junction(0.01, 0.05, 6.7e-7), "z", r"has 0 solids, expected exactly 1"),
+    (
+        t0.x_junction(1.69e-5, 8.04, 4.84e-7),
+        "z",
+        r"has 6 faces, expected 14 and has the volume",
+    ),
 ]
 NEAR_TOLERANCE_IDS = [
     "l_junction-gap-1.5e-7",
@@ -249,6 +257,8 @@ NEAR_TOLERANCE_IDS = [
     "t_junction-web-3e-7",
     "x_junction-thickness-1.5e-7",
     "x_junction-thickness-5e-7",
+    "l_junction-depth-6.7e-7",
+    "x_junction-depth-4.84e-7",
 ]
 
 
