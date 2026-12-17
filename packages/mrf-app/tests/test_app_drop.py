@@ -283,6 +283,9 @@ def test_cancelling_the_unit_question_of_a_dropped_stl_changes_nothing(
     assert not (tmp_path / "part.mrcast").exists()
 
 
+_ROOT = Path(Path.cwd().anchor)
+
+
 @pytest.mark.parametrize(
     ("make_urls", "message"),
     [
@@ -300,6 +303,12 @@ def test_cancelling_the_unit_question_of_a_dropped_stl_changes_nothing(
             lambda tmp: (tmp / f"{'x' * 300}.stl",),
             f"{'x' * 300}.stl is not a file.",
             id="name-too-long",
+        ),
+        pytest.param(
+            # The root of the test machine ("/" or a drive such as "C:\\") has no name.
+            lambda tmp: (_ROOT,),
+            f"{_ROOT} is not a file.",
+            id="root",
         ),
         pytest.param(
             lambda tmp: ("https://example.com/part.stl",),
