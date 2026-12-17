@@ -267,3 +267,54 @@ def test_cli_pdf_without_the_qt_libraries_prints_one_error_line(
     assert captured.out == ""
     assert not output.exists()
     assert _temporaries(tmp_path) == []
+
+
+def test_write_report_bytes_syncs_the_temporary_before_the_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    content = b"<html>report</html>"
+    output = tmp_path / "r.html"
+    calls: list[tuple[str, int, int]] = []
+    real_fsync = os.fsync
+    real_replace = os.replace
+
+    def recording_fsync(fd: int) -> None:
+        info = os.fstat(fd)
+        # st_size shows that the buffered bytes were flushed before the sync.
+        calls.append(("fsync", info.st_ino, info.st_size))
+        real_fsync(fd)
+
+    def recording_replace(src: str, dst: Path) -> None:
+        info = os.stat(src)
+        calls.append(("replace", info.st_ino, info.st_size))
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "fsync", recording_fsync)
+    monkeypatch.setattr(os, "replace", recording_replace)
+    report_export.write_report_bytes(output, content)
+
+    assert [name for name, _ino, _size in calls] == ["fsync", "replace"]
+    (_, synced_inode, synced_size), (_, moved_inode, _) = calls
+    assert synced_inode == moved_inode
+    assert synced_size == len(content)
+    assert output.read_bytes() == content
+
+
+def test_failed_fsync_removes_the_temporary_and_keeps_the_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "r.html"
+    output.write_text("old", encoding="utf-8")
+
+    def broken_fsync(_fd: int) -> None:
+        raise OSError("sync failed")
+
+    def forbidden_replace(_src: object, _dst: object) -> NoReturn:
+        raise AssertionError("os.replace must not run after a failed fsync")
+
+    monkeypatch.setattr(os, "fsync", broken_fsync)
+    monkeypatch.setattr(os, "replace", forbidden_replace)
+    with pytest.raises(OSError, match="sync failed"):
+        report_export.write_report_bytes(output, b"new")
+    assert output.read_text(encoding="utf-8") == "old"
+    assert _temporaries(tmp_path) == []
