@@ -426,7 +426,7 @@ def test_a_file_named_just_the_project_suffix_is_a_project_for_a_drop(
     assert dropped_file(_mime(project)) == DroppedFile(project, DropKind.PROJECT)
 
 
-@pytest.mark.parametrize("name", [".mrcast", ".MRCAST", "folder/.mrcast", "C:/x/.MRCAST"])
+@pytest.mark.parametrize("name", [".mrcast", ".MRCAST", "folder/.mrcast", "a/b/.MRCAST"])
 def test_a_file_named_just_the_project_suffix_is_a_project_on_the_command_line(
     name: str,
 ) -> None:
