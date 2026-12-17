@@ -2,7 +2,8 @@
 
 Every workflow file needs one row in the table that names both its file name and its
 top-level ``name:``: the second cell holds the file name and the first the ``name:``, both
-in backticks.
+in backticks. A workflow with a ``merge_group`` trigger says "merge queue" in the third cell
+(When), so a reader can tell which workflows run in the merge queue of ``main``.
 
 The command-line status line (the line that starts with ``> - **Command line (`mrf`):**``)
 names every subcommand of the ``mrf`` argument parser, in backticks.
@@ -33,6 +34,45 @@ def workflow_name(text: str) -> str:
     if value[:1] in {'"', "'"}:
         return value[1 : value.index(value[0], 1)]
     return value.split(" #", 1)[0].rstrip()
+
+
+# Top-level `on:` key (no indentation), quoted or not, with what follows it on the same line.
+_ON = re.compile(r"""^(?:on|"on"|'on'):(?P<rest>.*)$""")
+_COMMENT = re.compile(r"(?:^|[ \t])#.*$")
+_INDENTED_KEY = re.compile(r"^(?P<indent>[ ]+)(?P<key>[\w-]+|'[^']*'|\"[^\"]*\"):")
+
+
+def triggers(text: str) -> set[str]:
+    """Return the event names under the top-level ``on:`` key of a workflow file.
+
+    Handles the three forms GitHub accepts: a mapping (``on:`` with indented keys), a flow
+    list (``on: [push, pull_request]``) and a single event (``on: push``).
+    """
+    lines = text.splitlines()
+    found = next(
+        ((i, m) for i, line in enumerate(lines) if (m := _ON.match(line)) is not None), None
+    )
+    if found is None:
+        raise ValueError("no top-level on: key")
+    index, match = found
+    inline = _COMMENT.sub("", match.group("rest")).strip()
+    if inline:
+        return {item.strip().strip("'\"") for item in inline.strip("[]").split(",") if item.strip()}
+    events: set[str] = set()
+    indent: str | None = None
+    for line in lines[index + 1 :]:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line.startswith(" "):
+            break
+        key = _INDENTED_KEY.match(line)
+        if key is None:
+            continue
+        if indent is None:
+            indent = key.group("indent")
+        if key.group("indent") == indent:
+            events.add(key.group("key").strip("'\""))
+    return events
 
 
 def table_rows(readme: str) -> list[str]:
@@ -98,6 +138,22 @@ def test_readme_table_has_a_row_per_workflow(path: Path, rows: list[str]) -> Non
     )
 
 
+MERGE_QUEUE_FILES = [
+    path for path in WORKFLOW_FILES if "merge_group" in triggers(path.read_text(encoding="utf-8"))
+]
+
+
+@pytest.mark.parametrize("path", MERGE_QUEUE_FILES, ids=lambda p: p.name)
+def test_readme_row_names_the_merge_queue(path: Path, rows: list[str]) -> None:
+    matching = [cells(row) for row in rows if cells(row)[1] == path.name]
+    assert len(matching) == 1, f"README workflow table: expected one row for `{path.name}`"
+    assert len(matching[0]) >= 3, f"README workflow table: the row for `{path.name}` has no When"
+    assert "merge queue" in matching[0][2].lower(), (
+        f"README workflow table: `{path.name}` has a merge_group trigger, but its When cell "
+        "does not mention the merge queue"
+    )
+
+
 def test_readme_table_has_no_stale_rows(rows: list[str]) -> None:
     files = {p.name for p in WORKFLOW_FILES}
     for row in rows:
@@ -117,6 +173,34 @@ def test_readme_table_has_no_stale_rows(rows: list[str]) -> None:
 )
 def test_workflow_name(text: str, expected: str) -> None:
     assert workflow_name(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "name: CI\non:\n  push:\n    branches: [main]\n  pull_request:\n"
+            "  # comment\n  merge_group:\n\npermissions:\n  contents: read\n",
+            {"push", "pull_request", "merge_group"},
+        ),
+        (
+            "on:  # comment\n  workflow_dispatch:\n    inputs:\n      seeded:\n"
+            "        type: boolean\n  schedule:\n    - cron: '0 0 * * 1'\njobs:\n  x:\n",
+            {"workflow_dispatch", "schedule"},
+        ),
+        ("on: [push, 'merge_group']\n", {"push", "merge_group"}),
+        ("on: push  # comment\n", {"push"}),
+        ('"on":\n  pull_request:\n', {"pull_request"}),
+        ("jobs:\n  x:\n    on:\n      merge_group:\non:\n  push:\n", {"push"}),
+    ],
+)
+def test_triggers(text: str, expected: set[str]) -> None:
+    assert triggers(text) == expected
+
+
+def test_triggers_missing() -> None:
+    with pytest.raises(ValueError, match="no top-level on"):
+        triggers("name: x\njobs:\n  x:\n    on:\n      push:\n")
 
 
 def test_workflow_name_missing() -> None:
