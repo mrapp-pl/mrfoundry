@@ -226,9 +226,10 @@ MAX_SURFACE_SAMPLES: Final = 4_000_000
 total area stays exact, only the attribution along region borders gets coarser). It is not
 a hard bound: every subdivision is scaled by one common factor and rounded down, but every
 triangle keeps at least one sample, so the samples are at most this many plus the number of
-triangles kept at one sample. A mesh with more triangles than this always gets one sample
-per triangle, so its samples follow the triangle count. A software limit, not a physical
-constant."""
+triangles kept at one sample. A mesh with more triangles than this gets at least one sample
+per triangle, so its samples grow with the triangle count, up to the number of triangles
+plus this many, because large triangles still keep a coarser subdivision. A software limit,
+not a physical constant."""
 
 MODULUS_VOLUME_DEVIATION_RTOL: Final = 0.08
 """Largest relative deviation of the region's voxel volume from its reference volume
