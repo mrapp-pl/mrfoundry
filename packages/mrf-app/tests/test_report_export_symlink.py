@@ -11,6 +11,7 @@ from mrfoundry.app import report_export
 from mrfoundry.app.report_export import (
     OutputIsProjectFileError,
     check_report_arguments,
+    write_project_report,
     write_report_bytes,
 )
 
@@ -141,3 +142,22 @@ def test_a_link_to_the_project_file_is_still_refused(dirs: tuple[Path, Path]) ->
 
     assert project.read_bytes() == b"project"
     assert link.is_symlink()
+
+
+def test_write_project_report_through_a_link_updates_the_target(
+    dirs: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real, links = dirs
+    monkeypatch.setattr(report_export, "render_project_file", lambda _p, **_kw: "<html>new</html>")
+    project = real / "p.mrcast"
+    project.write_bytes(b"project")
+    target = real / "report.html"
+    target.write_bytes(b"old")
+    link = links / "report.html"
+    _symlink(str(target), link)
+
+    write_project_report(project, link, overwrite=True)
+
+    assert link.is_symlink()
+    assert target.read_bytes() == b"<html>new</html>"
+    assert project.read_bytes() == b"project"
