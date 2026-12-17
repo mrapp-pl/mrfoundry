@@ -134,8 +134,9 @@ voxels around a point are visited one after the other. The label array is used a
 without a copy (a boolean mask as a ``uint8`` view, so :func:`casting_modulus` copies
 nothing); checking it and counting the contact area take a few one-byte arrays of the grid.
 So the memory is about 17 bytes per sample, at most 25 when no sample is attributed or all
-are internal (at most :data:`MAX_SURFACE_SAMPLES` samples: 100 MB), plus 4 bytes per grid
-cell, plus the block of ``_CHUNK`` samples (a few MB), plus the surface mesh rebuilt for the
+are internal (at most :data:`MAX_SURFACE_SAMPLES` samples plus one per triangle, see there:
+100 MB plus 25 bytes per triangle), plus 4 bytes per grid cell, plus the block of
+``_CHUNK`` samples (a few MB), plus the surface mesh rebuilt for the
 internal-surface test, which grows with the triangles, not with the samples (and the
 answers handed on for the tested voxels of a triangle split over several blocks, 9 bytes
 each, and the pairs of triangles of different shells in one plane, 8 bytes each, found and
@@ -221,9 +222,14 @@ SURFACE_SAMPLES_PER_VOXEL_EDGE: Final = 1.0
 parameter, not a physical constant."""
 
 MAX_SURFACE_SAMPLES: Final = 4_000_000
-"""Upper bound on the number of surface sample points; above it the subdivision is made
-coarser (the total area stays exact, only the attribution along region borders gets
-coarser). A software limit, not a physical constant."""
+"""Target number of surface sample points; above it the subdivision is made coarser (the
+total area stays exact, only the attribution along region borders gets coarser). It is not
+a hard bound: every subdivision is scaled by one common factor and rounded down, but every
+triangle keeps at least one sample, so the samples are at most this many plus the number of
+triangles kept at one sample. A mesh with more triangles than this gets at least one sample
+per triangle, so its samples grow with the triangle count, up to the number of triangles
+plus this many, because large triangles still keep a coarser subdivision. A software limit,
+not a physical constant."""
 
 MODULUS_VOLUME_DEVIATION_RTOL: Final = 0.08
 """Largest relative deviation of the region's voxel volume from its reference volume
