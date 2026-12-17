@@ -305,8 +305,10 @@ def test_save_as_rescues_unsaved_changes_when_the_open_file_cannot_be_read(
     elif damage == "unreadable":  # the disk fails while Save as reads the open file
         from mrfoundry.app import background_jobs
 
-        def unreadable(path: Path) -> object:
-            raise OSError(5, "Input/output error", str(path))
+        disk_error = OSError(5, "Input/output error", str(project))
+
+        def unreadable(_path: Path) -> object:
+            raise disk_error
 
         monkeypatch.setattr(background_jobs, "load_project", unreadable)
     else:  # another program replaced the file with a project of another model
@@ -356,7 +358,7 @@ def test_save_as_rescues_unsaved_changes_when_the_open_file_cannot_be_read(
             could_not_read + "A file operation failed (disk, permissions, or the file is in use)."
         )
         error_class = "OSError"
-        detail_part = f"[Errno 5] Input/output error: '{project}'"
+        detail_part = str(disk_error)  # quotes the path with repr, as Windows paths need
     else:  # the file was read: it holds another model, and Save as never writes it
         expected = (
             "The project was saved as rescue.mrcast, but the open file block.mrcast now holds "
