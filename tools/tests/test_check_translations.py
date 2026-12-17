@@ -117,6 +117,67 @@ def test_unfinished_and_empty_translations_are_reported(tmp_path: Path) -> None:
     assert tool.main([str(i18n)]) == 1
 
 
+@pytest.mark.parametrize("blank", ["   ", "\n", "\t \n  "])
+def test_a_whitespace_only_translation_is_reported_as_empty(tmp_path: Path, blank: str) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, [("Open", "Otwórz", ""), ("Close", blank, "")])
+    problems = tool.check_directory(i18n)
+    assert problems == [f"{i18n / 'app_pl.ts'}: Panel: 'Close' has an empty translation"]
+    assert tool.main([str(i18n)]) == 1
+
+
+_PLURAL_CODE = """from PySide6.QtWidgets import QWidget
+
+
+class Panel(QWidget):
+    def texts(self, n: int) -> list[str]:
+        return [self.tr("%n file(s)", "", n)]
+"""
+
+
+def _plural_app(tmp_path: Path, translation: str) -> Path:
+    """Write an app module with one plural ``tr()`` text and a Polish ``.ts`` file for it.
+
+    ``translation`` is the content of the ``<translation>`` element. Return the ``i18n``
+    directory.
+    """
+    app = tmp_path / "app"
+    i18n = app / "i18n"
+    i18n.mkdir(parents=True)
+    (app / "panel.py").write_text(_PLURAL_CODE, encoding="utf-8")
+    (i18n / "app_pl.ts").write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE TS>\n'
+        '<TS version="2.1" language="pl" sourcelanguage="en">\n'
+        "    <context>\n        <name>Panel</name>\n"
+        '        <message numerus="yes">\n'
+        "            <source>%n file(s)</source>\n"
+        f"            <translation>{translation}</translation>\n"
+        "        </message>\n    </context>\n</TS>\n",
+        encoding="utf-8",
+    )
+    return i18n
+
+
+def _numerus(*forms: str) -> str:
+    """Return ``<numerusform>`` lines laid out as pyside6-lupdate writes them."""
+    lines = "".join(f"\n                <numerusform>{form}</numerusform>" for form in forms)
+    return f"{lines}\n            "
+
+
+def test_a_translated_plural_message_passes(tmp_path: Path) -> None:
+    tool = _load_tool()
+    i18n = _plural_app(tmp_path, _numerus("%n plik", "%n pliki", "%n plików"))
+    assert tool.check_directory(i18n) == []
+
+
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_a_blank_plural_form_is_reported_as_empty(tmp_path: Path, blank: str) -> None:
+    tool = _load_tool()
+    i18n = _plural_app(tmp_path, _numerus("%n plik", blank, "%n plików"))
+    problems = tool.check_directory(i18n)
+    assert problems == [f"{i18n / 'app_pl.ts'}: Panel: '%n file(s)' has an empty translation"]
+
+
 def test_a_directory_without_ts_files_is_reported(tmp_path: Path) -> None:
     tool = _load_tool()
     problems = tool.check_directory(tmp_path)

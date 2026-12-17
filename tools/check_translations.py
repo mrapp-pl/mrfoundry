@@ -5,7 +5,8 @@ Only the ``.ts`` files are committed; the compiled ``.qm`` files are built from 
 
 * misses a ``tr()`` source text of the code (``pyside6-lupdate`` would add it),
 * still holds a message whose source text is gone from the code (``vanished``/``obsolete``),
-* has a message that is not translated (``unfinished``, or an empty translation),
+* has a message that is not translated (``unfinished``, or a translation that is empty or
+  holds only whitespace),
 * is not valid XML, or is not valid for ``pyside6-lupdate`` or ``pyside6-lrelease``.
 
 A directory without ``.ts`` files, or without ``*.py`` modules to read the ``tr()`` texts
@@ -139,6 +140,20 @@ def check_file(source: Path, code: list[Path], tmp_dir: Path) -> list[str]:
         return [str(error)]
 
 
+def _is_blank(translation: ET.Element) -> bool:
+    """Return whether a translation, or any of its plural forms or length variants, is blank.
+
+    Blank means empty or only whitespace. A plural message (``numerus="yes"``) keeps its texts in
+    ``<numerusform>`` children and a message with length variants in ``<lengthvariant>``
+    children; the ``<translation>`` element's own text is then only the indentation.
+    """
+    forms = translation.findall("numerusform") or [translation]
+    texts = [
+        variant.text for form in forms for variant in (form.findall("lengthvariant") or [form])
+    ]
+    return any(not (text or "").strip() for text in texts)
+
+
 def _check_file(source: Path, code: list[Path], tmp_dir: Path) -> list[str]:
     problems: list[str] = []
     root = _parse(source)
@@ -149,7 +164,7 @@ def _check_file(source: Path, code: list[Path], tmp_dir: Path) -> list[str]:
             problems.append(f"{source}: {context}: {text!r} is no longer in the code ({kind})")
         elif kind is not None:
             problems.append(f"{source}: {context}: {text!r} is not finished ({kind})")
-        elif not translation.text:
+        elif _is_blank(translation):
             problems.append(f"{source}: {context}: {text!r} has an empty translation")
     known = {(context, text): tr.get("type") for context, text, tr in messages}
     if code:
