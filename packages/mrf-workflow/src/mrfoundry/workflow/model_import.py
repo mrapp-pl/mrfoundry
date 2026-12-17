@@ -247,7 +247,7 @@ def create_project_from_import(
 
     created_at = now if now is not None else datetime.now(UTC)
     # The same visible name arrives in NFC or NFD depending on the file system (macOS
-    # volumes often return NFD), so both derived names start from the NFC form.
+    # HFS+ volumes return NFD), so both derived names start from the NFC form.
     source_name = Path(unicodedata.normalize("NFC", result.source_path.name))
     member = INPUT_DIR + _safe_file_name(source_name.name)
     project = Project(
