@@ -28,6 +28,10 @@ the solid). The folder of ``--out`` is checked before any study runs, as in
 ``tools/convergence_report.py``: a missing folder, a folder that is not a directory, or an
 ``--out`` that is a directory ends with exit code 2 and a usage message.
 
+The ``h [mm]`` and ``h/2 [mm]`` columns show the largest voxel edge of each grid
+(``max_spacing_m``), as ``tools/convergence_report.py`` does: the grid layout can shorten
+the spacing per axis, so one axis alone is not h.
+
 Lengths below one picometer (``LENGTH_ZERO_BELOW_M``) are printed as 0.
 
 The T0 solids and their symmetric grid placement are those of ``tools/convergence_report.py``.
@@ -88,8 +92,8 @@ def format_report(results: Sequence[tuple[str, Any]]) -> str:
         offset_limit = max((m.offset_limit_m for m in cmp.matches), default=None)
         converged = sum(1 for m in cmp.matches if m.position_converged)
         summary.append(
-            f"| {label} | {_mm(study.coarse.grid.spacing_m[0])} "
-            f"| {_mm(study.fine.grid.spacing_m[0])} | {cmp.coarse_count} | {cmp.fine_count} "
+            f"| {label} | {_mm(study.coarse.grid.max_spacing_m)} "
+            f"| {_mm(study.fine.grid.max_spacing_m)} | {cmp.coarse_count} | {cmp.fine_count} "
             f"| {len(cmp.matches)} | {len(cmp.unmatched_coarse)} | {len(cmp.unmatched_fine)} "
             f"| {_mm(cmp.max_shift_m)} | {_mm(max_offset)} | {_mm(offset_limit)} "
             f"| {converged} of {len(cmp.matches)} "
