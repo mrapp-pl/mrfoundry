@@ -58,14 +58,37 @@ unexpected error in the app is written there with its traceback
 Attach this file when you report a problem. For the `mrf` command, `mrf --verbose <command>`
 prints the traceback on the terminal ([cli.md](../cli.md#exit-codes-and-errors)).
 
+### Help > About says that no log file is written
+
+- **You see:** in **Help > About**, instead of "Log file: <path>", the line
+  "No log file is written: cannot write to <folder>: <error>" (in Polish: "Plik dziennika nie
+  jest zapisywany: nie można zapisać w <folder>: <error>"). `<folder>` is the log folder above and
+  `<error>` is the reason the system gave. The installed Windows app has no console, so About is
+  the only place this shows. Run from a terminal outside the installed build (for example from a
+  source install), the app also prints
+  `warning: file logging is off, cannot write to <folder>: <error>` on stderr.
+- **Cause:** the app could not create the log folder or open `mrfoundry.log` in it when it started, for
+  example because the profile is read-only or the disk is full. The app still starts and works,
+  but writes no log file, so unexpected errors are not recorded in a file.
+- **What to do:** fix what `<error>` names (free disk space, or make the folder writable for
+  your user), then start the app again. Until then there is no log file to attach to a problem
+  report.
+- **Code:** `mrf-app/src/mrfoundry/app/main.py` (`setup_logging`, `file_logging_off`),
+  `main_window.py` (the About text).
+
 ## Opening a model
 
 The dialog "Cannot open model" says "The file <name> could not be opened as a casting model:" and
-then a short general sentence, for example "The casting model could not be imported. See the details."
-It does not show the English reason from the table below. That reason is under **Show Details...**
-in the dialog (as `ModelImportError: <reason>`) and in the log file. This holds for every reason
-in the table, including the messages about truncated STL files. The command line prints the reason
-itself after `error:`. The reason is one of:
+then a short general sentence (`mrf-app/src/mrfoundry/app/error_texts.py`, `describe_error`). It
+does not show the English reason from the table below. That reason is under **Show Details...** in
+the dialog (as `<exception type>: <reason>`; `error_texts.py`, `technical_detail`) and in the log
+file. For most reasons in the table, including the messages about truncated STL files, the exception
+type is `ModelImportError` and the sentence is "The casting model could not be imported. See the
+details." Two reasons differ: `no reader for '.xyz' files; ...` is an `UnsupportedFormatError` and
+the dialog says "This file format is not supported."; `casting model file not found: <path>` is a
+`FileNotFoundError` and the dialog says "The file was not found." The folder reason is printed only
+by `mrf import`; the app refuses a dropped folder. The command line prints the reason itself after
+`error:`. The reason is one of:
 
 | Reason (from the code) | Cause and what to do | Code |
 | --- | --- | --- |
@@ -81,7 +104,7 @@ itself after `error:`. The reason is one of:
 | `the STEP reader stopped unexpectedly (exit code N); OCCT cannot read the file: <path>` | OCCT crashed while reading the file, which is usually damaged. The program itself keeps running. Export the file again from CAD. | `mrf-cad/src/mrfoundry/cad/step_io.py` (`StepReadCrashError`) |
 | `cannot tessellate <path>: ...` or `the STEP shape has an empty bounding box` | The STEP geometry cannot be turned into a surface. Check the model in CAD. When the message adds `the model's bounding-box diagonal is ... m when read in '...', outside the plausible range ...`, the model is far too small or too large: check the length unit of the file (for example a part drawn in meters in a file that declares millimeters), or the file holds no faces at all (only points or curves). | `mrf-cad/src/mrfoundry/cad/step_reader.py` |
 | `the STEP geometry of <path> is degenerate (collapsed below the OCCT tolerance or unbounded), so it has no measurable size; ...` | The geometry is so small that OCCT cannot measure it (for example coordinates written with a wrong exponent, or a length unit with a zero factor), or it is unbounded. Check the length unit of the file and the model in CAD. | `mrf-cad/src/mrfoundry/cad/step_reader.py` (`_bounding_box_diagonal_m`) |
-| `casting model file not found: <path>` | The file was moved or deleted. | `model_readers.py`, `mrf-app/src/mrfoundry/app/cli.py` |
+| `casting model file not found: <path>` | The file was moved or deleted. | `model_readers.py`, `mrf-workflow/src/mrfoundry/workflow/model_import.py`, `mrf-app/src/mrfoundry/app/cli.py` |
 | `casting model path is a folder, not a file: <path>` | `mrf import` was given a folder. Give the path of the model file inside it, not the folder. | `mrf-app/src/mrfoundry/app/cli.py` (`_import`) |
 
 ### The model is 1000 times too large or too small
@@ -263,10 +286,15 @@ method. The stored result is not changed until you do.
 
 "Analysis failed" says "The distance field could not be computed:\n<reason>". The reason in the
 dialog is a short translated sentence (`mrf-app/src/mrfoundry/app/error_texts.py`,
-`describe_error`). The English message of the code is under **Show Details...** in the dialog, in
-the log file, and printed by `mrf` after `error:`.
+`describe_error`). The English message of the code is under **Show Details...** in the dialog and
+in the log file. `mrf analyze` and `mrf run` print the same message after `error:`, except for the
+cell-limit messages: they keep the text before the first `;` and replace the hint about
+`max_cells` with `; use a coarser --spacing-mm` when `--spacing-mm` was given, or with
+`; try giving the voxel spacing with --spacing-mm` when it was not
+(`mrf-app/src/mrfoundry/app/cli_analysis.py`, `_cell_limit_text`). For example:
+`error: the grid would have N cells, more than max_cells=100000000; use a coarser --spacing-mm`.
 
-| The dialog shows | English message (details, log, `mrf`) | Cause and what to do | Code |
+| The dialog shows | English message (details, log) | Cause and what to do | Code |
 | --- | --- | --- | --- |
 | "The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first." | `voxelization needs a watertight surface mesh; repair the model in CAD first` | Open surface; see above. | `mrf-mesh/src/mrfoundry/mesh/voxelization.py` (`OpenSurfaceError`) |
 | "The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing." | `the grid would have N cells, more than max_cells=100000000; use a coarser spacing or raise max_cells` | The explicit voxel spacing in "Analysis resolution" is too small for this model. Enter a larger spacing, or untick it for the automatic spacing. The app and `mrf` do not let you raise the limit of 100 million cells. | `mrf-mesh/src/mrfoundry/mesh/generate.py` (`MAX_CELLS`, `CellLimitError`) |
@@ -357,6 +385,13 @@ in the log file; `mrf report` prints it after `error:`.
   `mrf-app/src/mrfoundry/app/report_pdf.py`).
 - `report file already exists: <path> (use --force)`. Only in `mrf report`; the save dialog of
   the app asks before it replaces a file.
+- `the PDF report needs the Qt libraries, and one could not be loaded: <reason>`
+  (`PdfQtMissingError`). Only in `mrf report` with a PDF output (`-o x.pdf` or `--format pdf`):
+  the PDF is drawn with Qt, and a Qt library, or a system library it needs, could not be loaded.
+  `<reason>` is the message of the loader, for example the name of a missing system library such
+  as `libEGL.so.1`, or `No module named 'PySide6'` when PySide6 itself is not installed. The
+  command prints this one line after `error:`, exits with code 1 and writes no file. Install what
+  `<reason>` names, or write the HTML report instead (`-o x.html`), which does not need Qt.
 
 The report shows the project as saved in its file. If it lacks something you just did (the mold
 top, the parting plane), save first.

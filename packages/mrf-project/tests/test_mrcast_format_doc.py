@@ -1,6 +1,7 @@
 """Keep ``docs/mrcast-format.md`` in step with the project models and the code it cites."""
 
 import ast
+import dataclasses
 import inspect
 import re
 from pathlib import Path
@@ -14,6 +15,7 @@ from mrfoundry.project import (
     AnalysisRecord,
     AnalysisWarning,
     CastingModelRef,
+    LoadedProject,
     ModulusRecord,
     MoldOrientation,
     PartingPlane,
@@ -55,6 +57,20 @@ def test_doc_lists_every_model_and_field(model: type[BaseModel], doc_text: str) 
     assert f"`{model.__name__}`" in doc_text
     missing = [name for name in model.model_fields if f"`{name}`" not in doc_text]
     assert not missing, f"{model.__name__} fields missing from {DOC.name}: {missing}"
+
+
+def test_doc_lists_every_loaded_project_field(doc_text: str) -> None:
+    """``LoadedProject`` is a dataclass, not a model, so the test above does not cover it.
+
+    The fields are looked up in the paragraph that describes the result of
+    ``load_project``, so a common name such as ``files`` elsewhere does not count.
+    """
+    paragraphs = [part for part in doc_text.split("\n\n") if "a `LoadedProject` with" in part]
+    assert len(paragraphs) == 1, f"no single LoadedProject paragraph in {DOC.name}"
+    names = [field.name for field in dataclasses.fields(LoadedProject)]
+    assert "stored_schema_version" in names
+    missing = [name for name in names if f"`{name}`" not in paragraphs[0]]
+    assert not missing, f"LoadedProject fields missing from {DOC.name}: {missing}"
 
 
 # A code cite names a module and the symbols in it: "(`mrfoundry.workflow.model_import`:
@@ -158,4 +174,29 @@ def test_error_section_names_every_documented_exception(
     names = _RAISES_ENTRY.findall(raises)
     assert len(names) >= 6, f"found only {names} in the docstring; did its format change?"
     missing = [name for name in names if f"`{name}`" not in error_section]
+    assert not missing, f"section 6 of {DOC.name} does not name {missing}"
+
+
+def test_error_section_names_every_public_function_of_archive(error_section: str) -> None:
+    path = _module_file("mrfoundry.project.archive")
+    assert path is not None
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    functions = [
+        node.name
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and not node.name.startswith("_")
+    ]
+    assert "load_project_bytes" in functions
+    missing = [name for name in functions if f"`{name}`" not in error_section]
+    assert not missing, f"section 6 of {DOC.name} does not name {missing}"
+
+
+def test_error_section_names_the_size_attributes(error_section: str) -> None:
+    """Section 6 names the keyword arguments that ``ArchiveTooLargeError`` keeps."""
+    parameters = inspect.signature(errors.ArchiveTooLargeError).parameters
+    attributes = [
+        name for name, value in parameters.items() if value.kind is inspect.Parameter.KEYWORD_ONLY
+    ]
+    assert attributes == ["size_bytes", "limit_bytes"]
+    missing = [name for name in attributes if f"`{name}`" not in error_section]
     assert not missing, f"section 6 of {DOC.name} does not name {missing}"

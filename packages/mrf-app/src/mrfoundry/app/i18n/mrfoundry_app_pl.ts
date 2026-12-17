@@ -746,6 +746,10 @@
         <translation>&amp;Zakończ</translation>
     </message>
     <message>
+        <source>Quit the application</source>
+        <translation>Zakończ działanie programu</translation>
+    </message>
+    <message>
         <source>&amp;Reset view</source>
         <translation>&amp;Resetuj widok</translation>
     </message>
@@ -782,12 +786,20 @@
         <translation>&amp;Język</translation>
     </message>
     <message>
+        <source>Switch the application to {language}</source>
+        <translation>Przełącz program na język: {language}</translation>
+    </message>
+    <message>
         <source>&amp;Help</source>
         <translation>Pomo&amp;c</translation>
     </message>
     <message>
         <source>&amp;About</source>
         <translation>&amp;O programie</translation>
+    </message>
+    <message>
+        <source>Show the version of the application and its log file</source>
+        <translation>Pokaż wersję programu i jego plik dziennika</translation>
     </message>
     <message>
         <source>Analyzing: generating the voxel grid...</source>
@@ -972,6 +984,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>O &amp;Qt</translation>
     </message>
     <message>
+        <source>Show the licenses of the third-party software used by the application</source>
+        <translation>Pokaż licencje oprogramowania innych firm używanego przez program</translation>
+    </message>
+    <message>
+        <source>Show the version and license of Qt</source>
+        <translation>Pokaż wersję i licencję Qt</translation>
+    </message>
+    <message>
         <source>Analyzing: reading the casting model of the project...</source>
         <translation>Analiza: wczytywanie modelu odlewu z projektu...</translation>
     </message>
@@ -1066,6 +1086,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Log file: {path}</source>
         <translation>Plik dziennika: {path}</translation>
+    </message>
+    <message>
+        <source>No log file is written: cannot write to {folder}: {error}</source>
+        <translation>Plik dziennika nie jest zapisywany: nie można zapisać w {folder}: {error}</translation>
     </message>
     <message>
         <source>User guide</source>

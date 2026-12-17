@@ -225,6 +225,21 @@ def test_browser_units_note_names_millimeters_cm2_and_cm3(tmp_path: Path) -> Non
     )
 
 
+@pytest.mark.parametrize("for_print", [False, True])
+def test_units_note_names_the_values_shown_in_si_unconverted(
+    tmp_path: Path, for_print: bool
+) -> None:
+    # The workflow steps, the warnings and the grid provenance show stored values in SI,
+    # unconverted (#525), while the rest of the report shows millimeters. The note under the
+    # title must say so in both variants, or the same length reads in two units unexplained.
+    path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
+    report = render_html(load_project(path), project_sha256="0" * 64, for_print=for_print)
+    assert (
+        "The parameters of the workflow steps, the warnings (messages and values) and the "
+        "grid provenance are stored values and are shown in SI, unconverted." in report
+    )
+
+
 def test_for_print_prints_si_inline_and_drops_details_and_data_si(tmp_path: Path) -> None:
     path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
     report = render_html(load_project(path), project_sha256="0" * 64, for_print=True)
@@ -326,7 +341,10 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # Re-taken after the browser variant got an ``@media print`` rule that keeps table rows, warning
 # blocks and headings together (#886): a diff of the rendered fixture against main showed that
 # style line as the only change; the print variant of the fixture is byte-identical to main.
-_DEFAULT_REPORT_SHA256 = "0e737016b5ebaded7041ba6672c75d7421f9144d7842fee0872c7d5db9660df8"
+# Re-taken after the units note named the workflow steps, the warnings and the grid provenance
+# as stored SI values shown unconverted (#1287): a diff of the rendered fixture against main
+# showed the note under the title as the only change.
+_DEFAULT_REPORT_SHA256 = "619ce18cab60214b4a357ab9a143f9a98059c7f182fccd61d12a71c7743bed9b"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
@@ -502,3 +520,28 @@ def test_browser_print_keeps_rows_warnings_and_headings_together(tmp_path: Path)
     # The print variant (the source of the PDF through Qt) has no print media rule.
     printed = render_html(load_project(path), project_sha256="0" * 64, for_print=True)
     assert "@media print" not in printed
+
+
+STORED_FIXTURES = Path(__file__).parents[2] / "mrf-project" / "tests" / "data"
+
+
+def _schema_version_cells(report: str) -> list[str]:
+    """The "Schema version" (summary) and "Project schema version" (versions) cells."""
+    return re.findall(r"<th>(?:Project s|S)chema version</th><td>([^<]*)</td>", report)
+
+
+@pytest.mark.parametrize(
+    ("fixture", "stored"), [("v1_cube_import.mrcast", "1"), ("v2_with_analysis.mrcast", "2")]
+)
+def test_schema_version_is_the_one_stored_in_the_file(fixture: str, stored: str) -> None:
+    # An older file is migrated to the current schema on loading; the report must still
+    # name the version the file itself declares (docs/report.md), not the migrated one.
+    report = render_project_file(STORED_FIXTURES / fixture)
+    assert _schema_version_cells(report) == [stored, stored]
+
+
+def test_schema_version_of_a_current_file_is_the_current_one(tmp_path: Path) -> None:
+    path, _ = _save(tmp_path, [])
+    report = render_project_file(path)
+    current = str(Project(name="x", created_at=NOW, modified_at=NOW).schema_version)
+    assert _schema_version_cells(report) == [current, current]

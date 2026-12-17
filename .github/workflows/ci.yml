@@ -101,11 +101,45 @@ jobs:
       # through fake sources. PoCL (a CPU OpenCL runtime, MIT) and the ocl-icd loader
       # (libOpenCL.so.1, BSD-2-Clause) from the Ubuntu archive give the real ctypes code a real
       # device. Installed after pytest, so the tests above run as before. Linux only.
+      # The download (about 70 MB with LLVM) is bounded: a mirror that hangs or crawls once
+      # used up the whole job timeout. apt's own timeout only catches a stalled connection,
+      # not a slow one, so each attempt also runs under `timeout`, with `-k 10` so apt-get is
+      # killed with SIGKILL if it or one of its download children does not exit after SIGTERM.
+      # Exit status 124 (stopped by SIGTERM) and 137 (killed by SIGKILL) both count as a
+      # mirror timeout. A second attempt opens new connections. Only the download is retried;
+      # the install then runs from the local cache, so a killed attempt never leaves dpkg half
+      # done. If both attempts fail, the job fails with an error that tells a mirror timeout
+      # from an apt error, so the detection check below stays meaningful instead of being
+      # skipped.
       - name: Install a CPU OpenCL runtime (PoCL)
         if: runner.os == 'Linux'
+        timeout-minutes: 8
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pocl-opencl-icd ocl-icd-libopencl1
+          apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+          pkgs=(pocl-opencl-icd ocl-icd-libopencl1)
+          rc=0
+          for attempt in 1 2; do
+            rc=0
+            sudo timeout -k 10 60 apt-get "${apt_opts[@]}" update || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              sudo timeout -k 10 120 apt-get "${apt_opts[@]}" install -y --no-install-recommends \
+                --download-only "${pkgs[@]}" || rc=$?
+            fi
+            [ "$rc" -eq 0 ] && break
+            if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+              echo "::warning::PoCL download attempt $attempt timed out (slow or stalled apt mirror)"
+            else
+              echo "::warning::PoCL download attempt $attempt failed with apt-get exit code $rc"
+            fi
+          done
+          if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+            echo "::error::The apt mirror was too slow to download PoCL in 2 attempts. This is an infrastructure failure, not a test failure: re-run the job."
+            exit 1
+          elif [ "$rc" -ne 0 ]; then
+            echo "::error::apt-get could not download PoCL (exit code $rc, see the log above). Check the package names and the runner image before re-running."
+            exit 1
+          fi
+          sudo apt-get "${apt_opts[@]}" install -y --no-install-recommends "${pkgs[@]}"
 
       - name: OpenCL detection finds the PoCL CPU device
         if: runner.os == 'Linux'

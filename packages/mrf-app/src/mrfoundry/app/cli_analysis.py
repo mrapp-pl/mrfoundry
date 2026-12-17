@@ -15,13 +15,13 @@ uses for every analysis of a project. Exit codes as for the other commands: 0 su
 from __future__ import annotations
 
 import argparse
-import math
 import os
 from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
 from mrfoundry.app.cli_args import EXIT_OK, positive_length
+from mrfoundry.app.time_text import format_seconds, total_time_s
 from mrfoundry.core.units import format_significant, m_to_mm, mm_to_m
 from mrfoundry.project import AnalysisRecord, AnalysisWarning
 
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     # trimesh and SciPy, which ``mrf --help`` and the commands without a model do not need.
     from mrfoundry.mesh.errors import CellLimitError
 
-__all__ = ["add_analysis_parsers", "positive_length"]
+__all__ = ["add_analysis_parsers", "analysis_threads", "positive_length"]
 
 
 def add_analysis_parsers(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -59,6 +59,18 @@ def add_analysis_parsers(commands: argparse._SubParsersAction[argparse.ArgumentP
     )
     _add_analysis_options(run)
     run.set_defaults(handler=_run)
+
+
+def analysis_threads() -> int:
+    """Threads for the distance-field analysis: the CPUs this process may run on.
+
+    ``os.process_cpu_count()`` honors ``PYTHON_CPU_COUNT`` everywhere and, where the platform
+    reports it (Linux), the CPU affinity set by ``taskset``, a cpuset or a batch scheduler;
+    on Windows and macOS it equals ``os.cpu_count()``, every logical processor of the machine.
+    A CPU quota (``docker --cpus``) is not an affinity and is not seen. The window's analysis
+    jobs (:mod:`mrfoundry.app.analysis_worker`) use this too.
+    """
+    return os.process_cpu_count() or 1
 
 
 def _add_analysis_options(parser: argparse.ArgumentParser) -> None:
@@ -106,7 +118,7 @@ def _run_analysis_step(args: argparse.Namespace) -> tuple[Path, AnalysisRecord]:
             store_field=not args.no_field,
             registry=build_reader_registry(),
             thinnest_wall_m=None if wall_mm is None else mm_to_m(wall_mm),
-            parallel=os.cpu_count() or 1,
+            parallel=analysis_threads(),
         )
     except CellLimitError as exc:
         raise ValueError(_cell_limit_text(exc, spacing_given=spacing_mm is not None)) from exc
@@ -132,7 +144,7 @@ def _run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"pipeline: {ANALYSIS_STEP_NAME}", file=out)
     print(f"ran {project}", file=out)
     _print_analysis(record, out, "")
-    print(f"total time: {math.fsum(record.timings_s.values()):.3f} s", file=out)
+    print(f"total time: {format_seconds(total_time_s(record.timings_s.values()))} s", file=out)
     _print_analysis_notes(record, err)
     return EXIT_OK
 
@@ -141,9 +153,11 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     project, record = _run_analysis_step(args)
     print(f"analyzed {project}", file=out)
     _print_analysis(record, out, "")
-    timings = ", ".join(f"{stage} {seconds:.3f} s" for stage, seconds in record.timings_s.items())
+    timings = ", ".join(
+        f"{stage} {format_seconds(seconds)} s" for stage, seconds in record.timings_s.items()
+    )
     print(f"timings: {timings}", file=out)
-    print(f"total time: {math.fsum(record.timings_s.values()):.3f} s", file=out)
+    print(f"total time: {format_seconds(total_time_s(record.timings_s.values()))} s", file=out)
     _print_analysis_notes(record, err)
     return EXIT_OK
 

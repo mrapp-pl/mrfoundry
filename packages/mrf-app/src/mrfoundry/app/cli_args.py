@@ -1,4 +1,4 @@
-"""Exit codes and argparse value parsers shared by the ``mrf`` commands.
+"""Exit codes, argparse value parsers and path checks shared by the ``mrf`` commands.
 
 The commands live in :mod:`mrfoundry.app.cli` and its ``cli_*`` modules; ``cli`` imports
 those modules, so they take the shared names from here, not from ``cli``. The desktop app
@@ -14,6 +14,7 @@ import argparse
 import math
 import sys
 import unicodedata
+from pathlib import Path
 from typing import Final
 
 __all__ = [
@@ -24,6 +25,7 @@ __all__ = [
     "finite_length",
     "positive_length",
     "project_name",
+    "require_output_folder",
 ]
 
 EXIT_OK: Final[int] = 0
@@ -95,3 +97,17 @@ def project_name(text: str) -> str:
                 f"must not contain the format character U+{ord(char):04X}"
             )
     return text
+
+
+def require_output_folder(output: Path) -> None:
+    """Raise a clear error for an empty output path, a folder, or a missing folder.
+
+    ``Path("")`` is ``Path(".")``, so an empty ``-o ""`` shows up here as the current folder.
+    """
+    if output == Path("."):
+        raise ValueError("no output file given")
+    if output.is_dir():
+        raise ValueError(f"output path is a folder: {output}")
+    folder = output.parent
+    if not folder.is_dir():
+        raise FileNotFoundError(f"output folder not found: {folder}")

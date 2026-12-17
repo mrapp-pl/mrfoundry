@@ -34,11 +34,7 @@ desktop app shows the same value from the same stored record, formatted by
 (:func:`mrfoundry.app.step_export.store_casting_solid`); an STL import has no solid.
 
 ``mrf export-step`` writes a STEP solid stored in the ``cad/`` folder of the project to a
-STEP file after the OCCT validity check (:mod:`mrfoundry.app.step_export`); a project that
-has no such solid (an STL import, or a STEP import whose solid could not be stored) is an
-error. It takes the STEP file with ``-o/--output``, like ``mrf import`` and ``mrf report``;
-the older second positional argument still works, and giving both or neither is a usage
-error (exit code 2).
+STEP file; :mod:`mrfoundry.app.cli_step` implements it and documents its options.
 
 ``mrf run`` is the entry point of the project's whole pipeline (PLAN layer L4). The only
 pipeline step that exists today is the distance-field analysis, so it calls the same
@@ -103,6 +99,7 @@ from mrfoundry.app.cli_args import (
     finite_length,
     positive_length,
     project_name,
+    require_output_folder,
 )
 from mrfoundry.app.cli_encoding import use_utf8_when_redirected
 from mrfoundry.app.cli_hardware import add_hardware_parser
@@ -113,6 +110,7 @@ from mrfoundry.app.cli_project_edit import (
     _parting_plane_text,
     add_project_edit_parsers,
 )
+from mrfoundry.app.cli_step import add_step_parser
 from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.project_file_name import project_output_path
 from mrfoundry.app.version import app_version
@@ -384,11 +382,6 @@ def _report_command(args: argparse.Namespace, out: TextIO, _err: TextIO) -> int:
     return _report(args, out)
 
 
-def _export_step_command(args: argparse.Namespace, out: TextIO, _err: TextIO) -> int:
-    """Run ``mrf export-step`` as a :data:`CommandHandler` (it writes nothing to stderr)."""
-    return _export_step(args, out)
-
-
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mrf", description="mrFOUNDRY Cast Design")
     parser.add_argument(
@@ -463,49 +456,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     report.set_defaults(handler=_report_command)
 
-    export_step = commands.add_parser(
-        "export-step",
-        help="write a solid stored in a .mrcast project to a STEP file",
-        description=(
-            "Write a solid from the cad/ folder of the project to a STEP file, after the "
-            "OCCT validity check (BRepCheck). The new file is read back and compared with "
-            "the solid (validity, numbers of solids, shells and faces, volume, area, center "
-            "of mass, inertia); on a mismatch nothing is written. A project imported from an STL "
-            "file has no solid, nor has a STEP import whose solid could not be stored "
-            "(mrf import warns then). AP242 is written as AP242DIS, the Draft International "
-            "Standard version of AP242."
-        ),
-    )
-    export_step.add_argument("project", help="the .mrcast project file")
-    export_step.add_argument(
-        "-o",
-        "--output",
-        dest="output_option",
-        metavar="OUTPUT",
-        help="the STEP file to create",
-    )
-    export_step.add_argument(
-        "output",
-        nargs="?",
-        help="the STEP file to create (the older form of -o/--output; give only one of them)",
-    )
-    export_step.add_argument(
-        "--schema",
-        choices=("AP214", "AP242"),
-        default="AP214",
-        help="STEP application protocol (default: AP214)",
-    )
-    export_step.add_argument(
-        "--solid",
-        metavar="NAME",
-        help="the solid in cad/, e.g. casting.step (default: the only solid of the project)",
-    )
-    export_step.add_argument(
-        "--force", action="store_true", help="overwrite the STEP file if it exists"
-    )
-    # Bound here so _export_step reports a usage error as this subcommand, with its usage line.
-    export_step.set_defaults(usage_error=export_step.error, handler=_export_step_command)
-
+    add_step_parser(commands)
     add_profile_parser(commands)
     add_hardware_parser(commands)
     return parser
@@ -525,12 +476,12 @@ def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         raise FileNotFoundError(f"casting model file not found: {model}")
     # The given name is checked before ``.mrcast`` is added (as the desktop app's Save as
     # adds it), so that naming the model file as the output stays an error.
-    _require_output_folder(given)
+    require_output_folder(given)
     output = project_output_path(given)
     for path in (given, output):
         if path.resolve() == model.resolve() or (path.exists() and os.path.samefile(path, model)):
             raise ValueError(f"the project file must differ from the casting model file: {path}")
-    _require_output_folder(output)
+    require_output_folder(output)
     if output.exists() and not args.force:
         raise FileExistsError(f"project file already exists: {output} (use --force)")
     registry = build_registry()
@@ -554,7 +505,7 @@ def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 def _store_solid(project: Path, out: TextIO, err: TextIO) -> None:
     """Store the solid of a STEP import in ``cad/``; a failure is a warning, not an error."""
-    # Imported here: step_export loads OCP (about a second), see _export_step.
+    # Imported here: step_export loads OCP (about a second), see cli_step._export_step.
     from mrfoundry.app.step_export import StepError, store_casting_solid
 
     try:
@@ -582,20 +533,6 @@ def _require_project_file(project: str | Path) -> Path:
     if not path.is_file():
         raise FileNotFoundError(f"project file not found: {path}")
     return path
-
-
-def _require_output_folder(output: Path) -> None:
-    """Raise a clear error for an empty output path, a folder, or a missing folder.
-
-    ``Path("")`` is ``Path(".")``, so an empty ``-o ""`` shows up here as the current folder.
-    """
-    if output == Path("."):
-        raise ValueError("no output file given")
-    if output.is_dir():
-        raise ValueError(f"output path is a folder: {output}")
-    folder = output.parent
-    if not folder.is_dir():
-        raise FileNotFoundError(f"output folder not found: {folder}")
 
 
 def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
@@ -634,54 +571,20 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 
 def _report(args: argparse.Namespace, out: TextIO) -> int:
-    from mrfoundry.app.report_export import PdfFontsMissingError, write_project_report
+    from mrfoundry.app.report_export import (
+        PdfFontsMissingError,
+        PdfQtMissingError,
+        write_project_report,
+    )
 
     project, output = Path(args.project), Path(args.output)
-    _require_output_folder(output)
+    require_output_folder(output)
     try:
         write_project_report(project, output, overwrite=args.force, fmt=args.format)
-    except PdfFontsMissingError as exc:
+    except (PdfFontsMissingError, PdfQtMissingError) as exc:
         raise ValueError(str(exc)) from exc  # reported like any other error, see main()
     print(f"wrote {output}", file=out)
     return EXIT_OK
-
-
-def _export_step(args: argparse.Namespace, out: TextIO) -> int:
-    output = _export_step_output(args)
-    # Imported here: step_export loads OCP (about a second), which the other commands do not need.
-    from mrfoundry.app.step_export import StepError, export_project_solid
-
-    _require_output_folder(output)
-    try:
-        exported = export_project_solid(
-            Path(args.project), output, args.schema, args.solid, overwrite=args.force
-        )
-    except StepError as exc:
-        raise ValueError(str(exc)) from exc  # reported like any other error, see main()
-    print(f"wrote {output}", file=out)
-    print(f"solid: {exported.solid}", file=out)
-    print(f"schema: {exported.schema}", file=out)
-    print("validity check: passed", file=out)
-    print("read-back check: passed", file=out)
-    print(f"volume: {format_significant(exported.volume_m3)} m3", file=out)
-    return EXIT_OK
-
-
-def _export_step_output(args: argparse.Namespace) -> Path:
-    """Return the STEP file of ``mrf export-step``, given with -o/--output or positionally.
-
-    Both forms, or neither, are a usage error: argparse prints the usage and one error line
-    and exits with code 2, as for any other invalid command line.
-    """
-    if args.output is not None and args.output_option is not None:
-        args.usage_error(
-            "give the STEP file either with -o/--output or as the second argument, not both"
-        )
-    output: str | None = args.output_option if args.output_option is not None else args.output
-    if output is None:
-        args.usage_error("the following arguments are required: -o/--output")
-        raise AssertionError("unreachable: ArgumentParser.error exits")  # for mypy
-    return Path(output)
 
 
 def _print_model(result: ImportResult, out: TextIO) -> None:

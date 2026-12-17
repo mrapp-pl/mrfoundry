@@ -1911,3 +1911,40 @@ def test_unexpected_profile_path_message_is_exported() -> None:
     """The shared message helper is public API of the checker (issue #982)."""
     exported = {name: getattr(profile_check, name) for name in profile_check.__all__}
     assert exported.get("unexpected_profile_path_message") is unexpected_profile_path_message
+
+
+GRADED_TOML = """# FICTITIOUS graded table: a made-up grade, every number made up.
+[[graded_tables]]
+id = "fictitious_tolerance"
+unit = "m"
+description = "FICTITIOUS graded table."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fictitious2001", page = "1" }
+rows = [{ grade = "fx1", dimension_min_m = 0.0, dimension_max_m = 0.01, value = 0.0005 }]
+"""
+
+
+def test_graded_tables_are_checked_like_every_entry(tmp_path: Path) -> None:
+    """Issue #711: a graded table in protected/ is checked for its source and id."""
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    (profile / "protected").mkdir()
+    path = profile / "protected" / "fictitious.toml"
+    path.write_text(GRADED_TOML, encoding="utf-8")
+    assert check(profile) == [
+        f"{path}: fictitious_tolerance: bibtex_key 'Fictitious2001' is neither in the public "
+        "refs.bib nor in the profile's refs.bib"
+    ]
+    (profile / "refs.bib").write_text(
+        "@book{Fictitious2001,\n  title = {Fictitious},\n}\n", encoding="utf-8"
+    )
+    assert check(profile) == []
+    path.write_text(
+        GRADED_TOML.replace(
+            'source = { bibtex_key = "Fictitious2001", page = "1" }', 'source = "TODO(source)"'
+        ),
+        encoding="utf-8",
+    )
+    assert check(profile) == [f"{path}: fictitious_tolerance: source is TODO(source)"]
+    (profile / "process" / "graded.toml").write_text(GRADED_TOML, encoding="utf-8")
+    assert any("[[graded_tables]] does not belong in process/" in error for error in check(profile))
