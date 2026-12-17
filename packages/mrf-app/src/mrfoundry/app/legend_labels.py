@@ -86,7 +86,9 @@ def legend_label_format(low: float, high: float, count: int = LEGEND_LABEL_COUNT
 
     It is :data:`LEGEND_LABEL_FORMAT` (one decimal) when that prints every two
     neighboring ticks as different numbers, and otherwise the format with the fewest
-    more decimals that does, so the decimals follow the tick step. The format is always
+    more decimals that does, so the decimals follow the tick step. A tick just below
+    zero and a zero next to it read the same number (:func:`legend_tick_texts` never
+    signs a zero), so they get more decimals too. The format is always
     fixed-point, never an exponent. A range too short even for
     :data:`LEGEND_LABEL_MAX_DECIMALS` decimals gets that many. An empty range
     (``low == high``, every tick the same value) or one with a value that is not finite
