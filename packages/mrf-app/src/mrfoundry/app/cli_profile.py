@@ -159,8 +159,10 @@ def run_profile(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         return _check(args, out, err)
     except BrokenPipeError:
         raise  # a closed stdout is not a profile error; ``cli.main`` exits quietly
-    except (ProfileLoadError, OSError, ValueError) as error:
-        # ValueError covers a file that is not UTF-8 (UnicodeDecodeError), as in ``cli.main``
+    except (ProfileLoadError, OSError, ValueError, RecursionError) as error:
+        # ValueError covers a file that is not UTF-8 (UnicodeDecodeError), as in ``cli.main``;
+        # RecursionError covers a TOML file nested too deeply for the parser, in the profile or
+        # in the public layer, as in ``profile_setting``
         print(f"error: {error}", file=err)
         return EXIT_ERROR
 

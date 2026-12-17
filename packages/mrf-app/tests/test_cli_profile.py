@@ -123,6 +123,59 @@ def test_a_broken_manifest_exits_1_with_one_error_line(tmp_path: Path, action: s
     assert "error:" not in out
 
 
+DEEP_NESTING_LEVELS = 200_000
+"""Opening brackets in a TOML array; the parser recurses once per "[", so this exceeds the
+recursion limit (as in ``test_profile_setting``)."""
+
+
+def _deeply_nested(tmp_path: Path, relative: str) -> Path:
+    profile = tmp_path / "profile"
+    shutil.copytree(PROFILE_A, profile)
+    (profile / relative).write_text("a = " + "[" * DEEP_NESTING_LEVELS, encoding="utf-8")
+    return profile
+
+
+@pytest.mark.parametrize("action", ["show", "check"])
+@pytest.mark.parametrize("relative", ["profile.toml", "process/pouring_temperature.toml"])
+def test_a_deeply_nested_file_exits_1_with_one_error_line(
+    tmp_path: Path, action: str, relative: str
+) -> None:
+    profile = _deeply_nested(tmp_path, relative)
+    code, out, err = _run(action, str(profile))
+    assert code == EXIT_ERROR
+    errors = _lines(err, "error:")
+    assert len(errors) == 1
+    assert "unexpected" not in errors[0]
+    assert "error:" not in out
+
+
+@pytest.mark.parametrize("option", ["--public-materials", "--constants-dir"])
+def test_check_reports_a_deeply_nested_public_file_as_one_error_line(
+    tmp_path: Path, option: str
+) -> None:
+    layer = public_layer()
+    assert layer is not None
+    public = {"--public-materials": layer.materials_dir, "--constants-dir": layer.constants_dir}
+    nested = tmp_path / "public"
+    shutil.copytree(public[option], nested)
+    (nested / "nested.toml").write_text("a = " + "[" * DEEP_NESTING_LEVELS, encoding="utf-8")
+    public[option] = nested
+    code, out, err = _run(
+        "check",
+        str(PROFILE_A),
+        "--public-materials",
+        str(public["--public-materials"]),
+        "--constants-dir",
+        str(public["--constants-dir"]),
+    )
+    assert code == EXIT_ERROR
+    errors = _lines(err, "error:")
+    assert len(errors) == 1
+    assert "unexpected" not in errors[0]
+    assert str(PROFILE_A) not in errors[0]
+    assert "error:" not in out
+
+
 def test_a_missing_directory_exits_1(tmp_path: Path) -> None:
     code, _out, err = _run("show", str(tmp_path / "missing"))
     assert code == EXIT_ERROR
@@ -287,6 +340,18 @@ def test_mrf_profile_errors_exit_1_through_mrf(tmp_path: Path) -> None:
     run = _mrf("profile", "show", str(tmp_path / "missing"))
     assert run.returncode == EXIT_ERROR
     assert len(_lines(run.stderr, "error:")) == 1
+
+
+@pytest.mark.parametrize("action", ["show", "check"])
+def test_mrf_profile_reports_a_deeply_nested_file_as_an_error(tmp_path: Path, action: str) -> None:
+    """Not as the "unexpected" error ``cli.main`` gives an exception it does not know."""
+    profile = _deeply_nested(tmp_path, "profile.toml")
+    run = _mrf("profile", action, str(profile))
+    assert run.returncode == EXIT_ERROR
+    errors = _lines(run.stderr, "error:")
+    assert len(errors) == 1
+    assert "unexpected" not in errors[0]
+    assert "Traceback" not in run.stderr
 
 
 def test_mrf_profile_needs_an_action() -> None:
