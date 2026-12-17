@@ -54,7 +54,7 @@ def positive_length(text: str) -> float:
     if not (math.isfinite(value) and value > 0.0):
         raise argparse.ArgumentTypeError(f"must be positive and finite, got {text!r}")
     if value < sys.float_info.min:
-        # A subnormal number has lost precision, and its conversion to metres can underflow
+        # A subnormal number has lost precision, and its conversion to meters can underflow
         # to zero (5e-324 mm) or overflow the cell count (1e-320 mm).
         raise argparse.ArgumentTypeError(
             f"too small, must be at least {sys.float_info.min:.3g}, got {text!r}"

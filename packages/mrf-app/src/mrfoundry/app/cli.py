@@ -15,6 +15,7 @@ Commands::
     mrf report <project.mrcast> -o <report.html|report.pdf> [--format html|pdf] [--force]
     mrf export-step <project.mrcast> -o <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
     mrf profile show|check <profile-dir> [...]
+    mrf hardware [--json]
 
 The CLI lives in ``mrf-app``, the top layer. Like the desktop app, it reads models through
 ``mrfoundry.workflow.import_casting_model`` with the reader registry built by
