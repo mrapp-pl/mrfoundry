@@ -396,7 +396,7 @@ def test_main_rejects_a_worst_up_to_below_every_ratio(
     assert raised.value.code == 2
     err = capsys.readouterr().err
     assert "argument --worst-up-to: 0.005 is below every --ratios value" in err
-    assert "the smallest is 0.01" in err
+    assert "the smallest is 0.01)" in err
     assert runs == []
     assert not out.exists()
 
@@ -408,5 +408,6 @@ def test_main_accepts_a_worst_up_to_equal_to_the_smallest_ratio(
     tool = _load_tool()
     assert tool.main(["--cases", "cube", "--ratios", "1", "3", "--worst-up-to", "1"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    summaries = [json.loads(line) for line in lines if line.startswith('{"case": "cube", "max')]
+    records = [json.loads(line) for line in lines if line.startswith('{"')]
+    summaries = [r for r in records if "max_ratio" in r]
     assert [(s["max_ratio"], s["rows"]) for s in summaries] == [(1.0, 1)]

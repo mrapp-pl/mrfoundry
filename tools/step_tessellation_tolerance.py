@@ -656,7 +656,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=float,
         default=[],
         metavar="RATIO",
-        help="also summarize the worst case per case over the ratios up to each RATIO",
+        help=(
+            "also summarize the worst case per case over the ratios up to each RATIO; a RATIO "
+            "below every --ratios value is rejected"
+        ),
     )
     parser.add_argument("--out", type=Path, help="also write the results as JSON")
     parser.add_argument("--markdown", action="store_true", help="print Markdown tables")
@@ -671,8 +674,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     for bound in args.worst_up_to:
         if bound < smallest_ratio:
             parser.error(
-                f"argument --worst-up-to: {bound:g} is below every --ratios value "
-                f"(the smallest is {smallest_ratio:g}), so its summary would cover no ratio"
+                f"argument --worst-up-to: {bound} is below every --ratios value "
+                f"(the smallest is {smallest_ratio}), so its summary would cover no ratio"
             )
     _check_out(parser, args.out)
 
