@@ -54,8 +54,8 @@ A model file that cannot be read (for example an empty STL file or an unsupporte
 ends with one ``error:`` line and exit code 1 before any study runs. A study that cannot
 run (for example a model surface that is not watertight, so it cannot be voxelized, or a
 ``--voxel-mm`` so small that a grid would exceed the cell limit) ends with one ``error:``
-line that names the case, and exit code 1, before any table is printed, as in
-``tools/hot_spot_convergence_report.py``.
+line that names the case, and exit code 1, before any table is printed (the same exit
+code as ``tools/hot_spot_convergence_report.py``).
 """
 
 from __future__ import annotations

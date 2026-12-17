@@ -204,7 +204,10 @@ def test_an_open_mesh_after_a_t0_study_prints_no_table(
     with pytest.raises(SystemExit) as excinfo:
         convergence_report.main(["--t0", *T0_ARGS, str(path)])
     _assert_one_error_line(excinfo.value.code, "tri.stl", "watertight")
-    assert capsys.readouterr().out == ""
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    # The T0 study ran first, so a finished study does not print its table either.
+    assert captured.err.index("running T0 cube") < captured.err.index("running tri.stl")
 
 
 def test_a_grid_over_the_cell_limit_gives_one_error_line(
