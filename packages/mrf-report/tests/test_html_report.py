@@ -304,8 +304,24 @@ def test_casting_setup_does_not_print_negative_zero(tmp_path: Path) -> None:
     assert "unit vector (0, 0, 1)" in orientation
     assert "-0" not in orientation
     plane = _row(report, "Parting plane")
-    assert "-0" not in plane
-    assert 'data-si="0.0 m"' in plane
+    assert ">0 mm</span>" in plane
+    assert 'data-si="-0.0 m"' in plane  # the stored value; only the shown text is zeroed
+
+
+@pytest.mark.parametrize(("offset_m", "si"), [(-0.0, "-0.0 m"), (1e-13, "1e-13 m")])
+def test_parting_plane_offset_keeps_the_stored_value_in_data_si(
+    tmp_path: Path, offset_m: float, si: str
+) -> None:
+    path, _ = _save(
+        tmp_path,
+        [],
+        orientation=MoldOrientation.from_axis("+z"),
+        plane=PartingPlane(offset_m=offset_m),
+    )
+    plane = _row(render_project_file(path), "Parting plane")
+    assert plane.startswith(f'flat, <span data-si="{si}" title="{si}">0 mm</span> from')
+    printed = render_project_file(path, for_print=True)
+    assert f"<td>flat, 0 mm ({si}) from the model origin" in printed
 
 
 def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: Path) -> None:
