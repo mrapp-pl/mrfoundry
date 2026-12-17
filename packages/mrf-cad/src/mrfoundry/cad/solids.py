@@ -336,13 +336,13 @@ def make_cylindrical_riser(
     _require_positive("h_m", h_m)
     _require_positive("neck_d_m", neck_d_m)
     _require_zero_or_positive("neck_h_m", neck_h_m)
+    _require_finite_vector("position_m", position_m)
+    _require_finite_vector("axis", axis)
     built = [("d_m", d_m), ("h_m", h_m)]
     if neck_h_m != 0.0:
         built += [("neck_d_m", neck_d_m), ("neck_h_m", neck_h_m)]
     for name, value in built:
         _require_above_occt_tolerance(name, value)
-    _require_finite_vector("position_m", position_m)
-    _require_finite_vector("axis", axis)
     # Scale by the largest absolute component first, so that the length of a finite axis
     # such as (1.5e308, 1.5e308, 1.5e308) does not overflow to inf.
     components = tuple(float(component) for component in axis)
