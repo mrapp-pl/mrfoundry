@@ -1,7 +1,12 @@
 # PyInstaller spec of the desktop app, --onedir mode. See installer/README.md.
 #
-# Build from the repository root:
-#     uv run --group installer pyinstaller installer/mrfoundry.spec --noconfirm
+# Build from the repository root (the bundle commands of the "Build" section of
+# installer/README.md):
+#     uv sync --all-packages --locked --no-dev --group installer
+#     uv run --no-sync python -m mrfoundry.app.translation_build
+#     uv run --no-sync pyinstaller installer/mrfoundry.spec --noconfirm
+# `--no-dev` keeps the dev group out of the environment, so PyInstaller cannot bundle it
+# through an optional import; `--no-sync` stops `uv run` from installing it again.
 # Output: dist/mrfoundry/ (on Windows mrfoundry.exe, the GUI, and mrf.exe, the command-line
 # tool; on Linux mrfoundry and mrf).
 #
