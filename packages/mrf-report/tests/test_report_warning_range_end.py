@@ -97,3 +97,10 @@ def test_both_ends_get_the_same_digits_as_the_value(tmp_path: Path, for_print: b
 def test_a_value_far_from_the_ends_keeps_six_digits(tmp_path: Path, for_print: bool) -> None:
     report = _report(tmp_path, _warning(2.123456789, 4.0, None), for_print=for_print)
     assert "value 2.12346; valid range [4, +inf]" in report
+
+
+@pytest.mark.parametrize("for_print", [False, True])
+def test_the_most_digits_show_the_stored_numbers(tmp_path: Path, for_print: bool) -> None:
+    # 17 digits are needed here; 0.3 is shown as stored, not as 0.29999999999999999.
+    report = _report(tmp_path, _warning(0.30000000000000004, None, 0.3), for_print=for_print)
+    assert "value 0.30000000000000004; valid range [-inf, 0.3]" in report

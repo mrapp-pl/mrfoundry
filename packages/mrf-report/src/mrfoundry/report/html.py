@@ -380,7 +380,18 @@ _ROUND_TRIP_DIGITS = 17
 
 
 def _warning_number(value: float, digits: int) -> str:
-    return format_significant(display_zero(value), digits)
+    """``value`` with ``digits`` significant digits; at the most digits, its shortest exact text.
+
+    The shortest text that reads back as the stored value, so ``0.3`` never reads
+    ``0.29999999999999999``; two different doubles still read differently.
+    """
+    shown = display_zero(value)
+    if digits >= _ROUND_TRIP_DIGITS:
+        for fewer in range(1, _ROUND_TRIP_DIGITS):
+            text = format_significant(shown, fewer)
+            if float(text) == shown:
+                return text
+    return format_significant(shown, digits)
 
 
 def _warning_digits(warning: AnalysisWarning) -> int:
