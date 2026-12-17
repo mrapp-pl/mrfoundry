@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 
 from mrfoundry.geometry import SurfaceMesh, t0
+from mrfoundry.geometry.shells import ShellStructure, find_shells
 from mrfoundry.mesh import (
     MIN_VOXELS_ACROSS_WALL,
     GeneratedVoxelGrid,
@@ -355,3 +356,75 @@ def test_a_grid_without_a_fill_check_takes_the_threshold_of_the_generator(
     else:
         assert located.thin_section_m is None
     _assert_agrees(located, generated)
+
+
+def _assert_same_located(located: LocatedFillCheck, expected: LocatedFillCheck) -> None:
+    """Every field of ``located`` equals (array-equal) that of ``expected``."""
+    for field in dataclasses.fields(LocatedFillCheck):
+        value, reference = getattr(located, field.name), getattr(expected, field.name)
+        if reference is None or isinstance(reference, float):
+            assert value == reference, field.name
+        else:
+            assert value is not None, field.name
+            assert value.dtype == reference.dtype, field.name
+            assert np.array_equal(value, reference), field.name
+
+
+LOCATED_CASES = [
+    *CASES,
+    pytest.param(_web, None, id="automatic-grid"),
+    pytest.param(lambda: _subdivided(_block_with_fin(), 4), 0.025, id="finely-tessellated"),
+]
+
+
+@pytest.mark.parametrize(("solid", "spacing_m"), LOCATED_CASES)
+def test_the_generator_locates_the_fill_check_as_locate_grid_quality_does(
+    solid: Callable[[], SurfaceMesh], spacing_m: float | None
+) -> None:
+    # Issue #1433: the located check from the fill source the generator already built.
+    mesh = solid()
+    generated = generate_voxel_grid(mesh, spacing_m, locate_quality=True)
+    assert generated.located_fill_check is not None
+    _assert_same_located(generated.located_fill_check, locate_grid_quality(mesh, generated))
+    _assert_agrees(generated.located_fill_check, generated)
+
+
+def test_the_generator_locates_no_thin_sections_for_a_given_thickness() -> None:
+    mesh = _web()
+    generated = generate_voxel_grid(mesh, thinnest_wall_m=0.03, locate_quality=True)
+    located = generated.located_fill_check
+    assert located is not None
+    assert located.thin_section_m is None
+    _assert_same_located(located, locate_grid_quality(mesh, generated))
+
+
+@pytest.mark.parametrize(("solid", "spacing_m"), LOCATED_CASES)
+def test_locating_leaves_the_generated_grid_unchanged(
+    solid: Callable[[], SurfaceMesh], spacing_m: float | None
+) -> None:
+    mesh = solid()
+    default = generate_voxel_grid(mesh, spacing_m)
+    located = generate_voxel_grid(mesh, spacing_m, locate_quality=True)
+    assert default.located_fill_check is None
+    assert located.to_provenance() == default.to_provenance()
+    assert np.array_equal(located.grid.mask, default.grid.mask)
+    assert located.warnings == default.warnings
+    assert dataclasses.replace(located, located_fill_check=None) == default
+
+
+def test_the_generator_searches_the_shells_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    # locate_grid_quality builds the fill source again, shell search included; the
+    # generator locates the check on the fill source it already built.
+    calls: list[SurfaceMesh] = []
+
+    def counting(mesh: SurfaceMesh) -> ShellStructure:
+        calls.append(mesh)
+        return find_shells(mesh)
+
+    monkeypatch.setattr("mrfoundry.mesh.generate.find_shells", counting)
+    mesh = _overlapping_bodies()
+    generated = generate_voxel_grid(mesh, 0.005, locate_quality=True)
+    assert generated.located_fill_check is not None
+    assert len(calls) == 1
+    locate_grid_quality(mesh, generated)
+    assert len(calls) == 2

@@ -360,6 +360,10 @@ class GeneratedVoxelGrid:
             ``None`` for a given thickness, without a value, or for an estimate of fewer
             than :data:`~mrfoundry.mesh.resolution.WALL_ESTIMATE_BOUNDED_MIN_VOXELS`
             voxels (not stated).
+        located_fill_check: :attr:`fill_check` located on the triangles of the surface
+            mesh, as :func:`locate_grid_quality` gives it; ``None`` unless
+            :func:`generate_voxel_grid` was asked for it (``locate_quality=True``). Not part
+            of the provenance.
     """
 
     grid: VoxelGrid
@@ -376,6 +380,7 @@ class GeneratedVoxelGrid:
     estimate_stable: bool | None = None
     fill_check: FillCheck | None = None
     thinnest_wall_uncertainty_m: float | None = None
+    located_fill_check: LocatedFillCheck | None = None
 
     @property
     def has_warnings(self) -> bool:
@@ -856,6 +861,7 @@ def generate_voxel_grid(
     padding_voxels: int = 1,
     max_cells: int = MAX_CELLS,
     parallel: int = 1,
+    locate_quality: bool = False,
 ) -> GeneratedVoxelGrid:
     """Generate a voxel grid of a closed surface mesh (see the module docstring).
 
@@ -873,6 +879,12 @@ def generate_voxel_grid(
         max_cells: Software limit on the number of cells.
         parallel: Number of threads of the distance transforms of the thinnest-wall
             estimate.
+        locate_quality: Also locate the fill check on the triangles of the surface mesh
+            (:attr:`GeneratedVoxelGrid.located_fill_check`). The result is that of
+            :func:`locate_grid_quality` for ``surface_mesh`` and the returned grid, but
+            taken from the surface data the generator has already prepared: the shell
+            search and the watertightness check are not repeated (issue #1433). Every
+            other field of the result is the same as without it.
 
     Returns:
         The grid with its generation parameters, thinnest wall and warnings.
@@ -1048,6 +1060,9 @@ def generate_voxel_grid(
     if band_warning is not None:
         warnings.append(band_warning)
 
+    # The threshold of the fill check, as locate_grid_quality takes it.
+    located = fill_source.locate(grid, fill.thin_section_m) if locate_quality else None
+
     return GeneratedVoxelGrid(
         grid=grid,
         spacing_mode=mode,
@@ -1063,6 +1078,7 @@ def generate_voxel_grid(
         estimate_stable=stable,
         fill_check=fill,
         thinnest_wall_uncertainty_m=uncertainty,
+        located_fill_check=located,
     )
 
 
@@ -1088,6 +1104,10 @@ def locate_grid_quality(
     ``generated`` must come from ``surface_mesh``: the located counts mean nothing for the
     grid of another mesh. Only a mesh that does not fit in the grid is caught (every
     generated grid has empty voxel layers around the bounding box of its mesh).
+
+    This function prepares the surface mesh again, shell search included. When the grid is
+    generated for this purpose, ``generate_voxel_grid(..., locate_quality=True)`` gives the
+    same result without that repetition (:attr:`GeneratedVoxelGrid.located_fill_check`).
 
     Args:
         surface_mesh: The surface mesh the grid was generated from.
