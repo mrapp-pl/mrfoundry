@@ -14,11 +14,13 @@ from OCP.BRepBndLib import BRepBndLib
 from OCP.Precision import Precision
 
 from mrfoundry.cad import (
+    STEP_VERIFY_RTOL,
     T0_SOLID_NAMES,
     StepReader,
     area_m2,
     is_valid,
     make_t0_solid,
+    shape_signature,
     volume_m3,
     write_step,
 )
@@ -214,3 +216,84 @@ def test_parameter_at_the_occt_tolerance_is_rejected_by_name(solid: t0.T0Solid, 
 def test_junction_gap_below_the_occt_tolerance_is_rejected(solid: t0.T0Solid, axis: str) -> None:
     with pytest.raises(ValueError, match=f"T0 {solid.name}: the distance .* box faces at {axis} ="):
         make_t0_solid(solid)
+
+
+# Junctions whose lengths or gaps pass the pre-build check (larger than the OCCT tolerance)
+# but are close enough to it that the OCCT union welds a step shut or loses parts without an
+# error (issue #1417). Each row names the axis of the distance between
+# box faces that make_t0_solid reports as the smallest.
+NEAR_TOLERANCE = [
+    (t0.l_junction(0.01, 0.01 + 1.5e-7, 0.05), "x", r"has 6 faces, expected 8 and has the volume"),
+    (t0.l_junction(0.01, 0.01 + 4e-7, 0.05), "x", r"has 6 faces, expected 8 and has the volume"),
+    (
+        t0.t_junction(0.01, 0.01 + 2 * 1e-7, 0.05, 0.05),
+        "x",
+        r"has 8 faces, expected 10 and has the volume",
+    ),
+    (
+        t0.t_junction(0.01, 0.01 + 2 * 3e-7, 0.05, 0.05),
+        "x",
+        r"has 8 faces, expected 10 and has the volume",
+    ),
+    (t0.t_junction(0.01, 0.1, 1.5e-7, 0.05), "y", r"has 0 solids, expected exactly 1"),
+    (t0.t_junction(0.01, 0.1, 3e-7, 0.05), "y", r"has 0 solids, expected exactly 1"),
+    (t0.x_junction(1.5e-7, 0.1, 0.05), "x", r"has 4 solids, expected exactly 1"),
+    (t0.x_junction(5e-7, 0.1, 0.05), "x", r"has 4 solids, expected exactly 1"),
+]
+NEAR_TOLERANCE_IDS = [
+    "l_junction-gap-1.5e-7",
+    "l_junction-gap-4e-7",
+    "t_junction-overhang-1e-7",
+    "t_junction-overhang-3e-7",
+    "t_junction-web-1.5e-7",
+    "t_junction-web-3e-7",
+    "x_junction-thickness-1.5e-7",
+    "x_junction-thickness-5e-7",
+]
+
+
+@pytest.mark.parametrize(("solid", "axis", "problem"), NEAR_TOLERANCE, ids=NEAR_TOLERANCE_IDS)
+def test_junction_union_near_the_occt_tolerance_is_refused(
+    solid: t0.T0Solid, axis: str, problem: str
+) -> None:
+    with pytest.raises(RuntimeError, match=f"^T0 {solid.name} {problem}") as info:
+        make_t0_solid(solid)
+    message = str(info.value)
+    assert "the smallest distance between box faces is " in message
+    assert f"(at {axis} = " in message
+    assert f"OCCT confusion tolerance of {OCCT_CONFUSION_M!r} m" in message
+
+
+# The same junctions a little further from the tolerance, where OCCT builds them correctly
+# (issue #1417): the result check must not refuse them.
+JUST_ABOVE = [
+    t0.l_junction(0.01, 0.01 + 7e-7, 0.05),
+    t0.t_junction(0.01, 0.01 + 2 * 5e-7, 0.05, 0.05),
+    t0.t_junction(0.01, 0.1, 5e-7, 0.05),
+    t0.x_junction(7e-7, 0.1, 0.05),
+]
+# Faces of the L, T and X junctions, counted on the shapes: the L has two L-shaped ends
+# and six sides; the T has two T-shaped ends, the flange bottom, two flange top pieces, two
+# flange ends, two web sides and the web top; the X has two cross-shaped ends and twelve
+# sides.
+JUNCTION_FACES = {"l_junction": 8, "t_junction": 10, "x_junction": 14}
+
+
+@pytest.mark.parametrize(
+    "solid",
+    JUST_ABOVE + [s for s in SOLIDS if s.name in JUNCTION_FACES],
+    ids=[
+        "l_junction-gap-7e-7",
+        "t_junction-overhang-5e-7",
+        "t_junction-web-5e-7",
+        "x_junction-thickness-7e-7",
+        "l_junction",
+        "t_junction",
+        "x_junction",
+    ],
+)
+def test_junction_has_the_faces_and_volume_of_its_box_union(solid: t0.T0Solid) -> None:
+    shape = make_t0_solid(solid)
+    assert is_valid(shape)
+    assert shape_signature(shape).faces == JUNCTION_FACES[solid.name]
+    assert volume_m3(shape) == pytest.approx(solid.volume_m3, rel=STEP_VERIFY_RTOL)

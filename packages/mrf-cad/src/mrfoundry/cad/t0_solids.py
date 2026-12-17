@@ -16,7 +16,7 @@ physical constant.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from itertools import pairwise
+from itertools import pairwise, product
 from typing import Final
 
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakeSphere
@@ -24,7 +24,14 @@ from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
 from OCP.Precision import Precision
 from OCP.TopoDS import TopoDS_Solid
 
-from mrfoundry.cad.solids import _occt_errors, _require_positive, fuse_solids
+from mrfoundry.cad.solids import (
+    _occt_errors,
+    _require_positive,
+    fuse_solids,
+    is_valid,
+    shape_signature,
+)
+from mrfoundry.cad.step_io import STEP_VERIFY_RTOL
 from mrfoundry.geometry.t0 import Box, T0Solid
 
 __all__ = ["T0_SOLID_NAMES", "make_t0_solid"]
@@ -104,11 +111,135 @@ def _box(box: Box, what: str) -> TopoDS_Solid:
         return BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, z0), gp_Pnt(x1, y1, z1)).Solid()
 
 
+def _smallest_gap(boxes: Sequence[Box]) -> tuple[float, str, float, float]:
+    """The smallest distance between two distinct box face planes along any axis.
+
+    Every length of a junction (a thickness, a depth, or a leg minus a thickness) is such
+    a distance, so this names the length that is closest to the OCCT tolerance.
+
+    Returns:
+        The distance, the axis name and the two plane coordinates, all in meters.
+    """
+    gaps = [
+        (high - low, name, low, high)
+        for axis, name in enumerate(_AXES)
+        for low, high in pairwise(sorted({corner[axis] for box in boxes for corner in box}))
+    ]
+    return min(gaps)
+
+
+def _union_cells(boxes: Sequence[Box]) -> tuple[list[list[float]], set[tuple[int, int, int]]]:
+    """Split space by every box face plane and return the planes and the cells inside.
+
+    Along each axis the sorted face planes of all boxes cut space into slabs; a cell is
+    one slab per axis, and it lies inside the union exactly when its center lies inside a
+    box. Cells are keyed by their slab index along x, y and z.
+    """
+    planes = [sorted({corner[axis] for box in boxes for corner in box}) for axis in range(3)]
+    inside: set[tuple[int, int, int]] = set()
+    for cell in product(*(range(len(p) - 1) for p in planes)):
+        center = [(planes[a][cell[a]] + planes[a][cell[a] + 1]) / 2.0 for a in range(3)]
+        if any(all(lo[a] < center[a] < hi[a] for a in range(3)) for lo, hi in boxes):
+            inside.add((cell[0], cell[1], cell[2]))
+    return planes, inside
+
+
+def _union_volume_m3(planes: Sequence[Sequence[float]], inside: set[tuple[int, int, int]]) -> float:
+    """Exact volume of the box union from its cells (see :func:`_union_cells`)."""
+    return sum(
+        (planes[0][i + 1] - planes[0][i])
+        * (planes[1][j + 1] - planes[1][j])
+        * (planes[2][k + 1] - planes[2][k])
+        for i, j, k in inside
+    )
+
+
+def _union_face_count(planes: Sequence[Sequence[float]], inside: set[tuple[int, int, int]]) -> int:
+    """Number of faces of the box union, with coplanar neighboring faces merged.
+
+    A cell side is on the boundary when exactly one of the two cells it separates is
+    inside. A face of the union is a set of boundary sides in the same plane, facing the
+    same way, joined through shared edges: what ``ShapeUpgrade_UnifySameDomain`` merges
+    into one face in :func:`~mrfoundry.cad.fuse_solids`.
+    """
+    sizes = [len(p) - 1 for p in planes]
+    faces = 0
+    for axis in range(3):
+        u, v = (a for a in range(3) if a != axis)
+
+        def cell(index: int, iu: int, iv: int, axis: int = axis, u: int = u, v: int = v) -> bool:
+            key = [0, 0, 0]
+            key[axis], key[u], key[v] = index, iu, iv
+            return (key[0], key[1], key[2]) in inside
+
+        for index in range(sizes[axis] + 1):
+            sides: dict[tuple[int, int], bool] = {}
+            for iu, iv in product(range(sizes[u]), range(sizes[v])):
+                below = index > 0 and cell(index - 1, iu, iv)
+                above = index < sizes[axis] and cell(index, iu, iv)
+                if below != above:
+                    sides[(iu, iv)] = above
+            # Count the edge-connected groups of sides that face the same way.
+            seen: set[tuple[int, int]] = set()
+            for start, facing in sides.items():
+                if start in seen:
+                    continue
+                faces += 1
+                stack = [start]
+                seen.add(start)
+                while stack:
+                    iu, iv = stack.pop()
+                    for nxt in ((iu + 1, iv), (iu - 1, iv), (iu, iv + 1), (iu, iv - 1)):
+                        if nxt not in seen and sides.get(nxt) is facing:
+                            seen.add(nxt)
+                            stack.append(nxt)
+    return faces
+
+
 def _union(boxes: Sequence[Box], what: str) -> TopoDS_Solid:
+    """Fuse the boxes into one solid and check it against the exact union of the boxes.
+
+    A gap between box faces just above OCCT's confusion tolerance can still make the
+    boolean union weld a step shut (fewer faces, wrong volume) or fall apart (no solid or
+    several solids) without an OCCT error, so the result is checked here.
+
+    Raises:
+        RuntimeError: OCCT fails to build a box or the union, the union is not exactly
+            one solid, or the solid is invalid, has another number of faces than the
+            union of the boxes, or a volume that differs from the exact union volume by
+            more than :data:`~mrfoundry.cad.step_io.STEP_VERIFY_RTOL` (relative).
+    """
+    gap, axis, low, high = _smallest_gap(boxes)
+    near_tolerance = (
+        f"the smallest distance between box faces is {gap!r} m (at {axis} = {low!r} m and "
+        f"{axis} = {high!r} m), too close to the OCCT confusion tolerance of "
+        f"{_OCCT_CONFUSION_M!r} m"
+    )
     first, *rest = boxes
     solid = _box(first, what)
     for box in rest:
-        solid = fuse_solids(solid, _box(box, what), what)
+        try:
+            solid = fuse_solids(solid, _box(box, what), what)
+        except ValueError as exc:
+            # The boxes of a junction always overlap, so a union that is not one solid
+            # is OCCT losing or splitting parts.
+            raise RuntimeError(f"{exc}: {near_tolerance}") from exc
+    planes, inside = _union_cells(boxes)
+    expected_volume_m3 = _union_volume_m3(planes, inside)
+    expected_faces = _union_face_count(planes, inside)
+    signature = shape_signature(solid)
+    problems = []
+    if not is_valid(solid):
+        problems.append("is not a valid solid")
+    if signature.faces != expected_faces:
+        problems.append(f"has {signature.faces} faces, expected {expected_faces}")
+    if abs(signature.volume_m3 - expected_volume_m3) > STEP_VERIFY_RTOL * expected_volume_m3:
+        problems.append(
+            f"has the volume {signature.volume_m3!r} m^3, expected {expected_volume_m3!r} m^3 "
+            f"within a relative {STEP_VERIFY_RTOL!r}"
+        )
+    if problems:
+        raise RuntimeError(f"{what} {' and '.join(problems)}: {near_tolerance}")
     return solid
 
 
@@ -153,7 +284,14 @@ def make_t0_solid(solid: T0Solid) -> TopoDS_Solid:
             invalid solid or one with the wrong volume.
         RuntimeError: OCCT fails to build the solid (an OCCT exception is wrapped and
             chained), for example for a box edge of ``1e300``, or the OCCT boolean union
-            of a junction fails.
+            of a junction fails. Also raised after the union of an L, T or X junction
+            when the result is not exactly one valid solid with the faces and, within a
+            relative :data:`~mrfoundry.cad.step_io.STEP_VERIFY_RTOL`, the volume of the
+            exact union of its boxes. OCCT can weld a step shut or lose parts of the
+            union without an error for a length or gap a few times its confusion
+            tolerance (seen up to about ``4e-7`` m, such as ``web_height_m=3e-7`` of a
+            T junction or ``thickness_m=5e-7`` of an X junction); the message names the
+            smallest distance between box faces and the tolerance.
     """
     p = _checked_parameters(solid)
     what = f"T0 {solid.name}"
