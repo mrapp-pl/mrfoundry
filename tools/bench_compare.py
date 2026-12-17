@@ -193,22 +193,28 @@ def _read_hot_spots(
 
 def _read_edt(data: dict[str, Any], failures: dict[str, str] | None = None) -> dict[str, float]:
     times: dict[str, float] = {}
+    seen: set[str] = set()
     for row in data.get("cases", []):
         if not isinstance(row, dict):
             raise TypeError(f"case {row!r} is not an object")
+        key = case_key(row)
+        if key in seen:
+            raise ValueError(f"duplicate benchmark case {key!r} in one file")
+        seen.add(key)
         if "error" in row or "total_s" not in row:
             if failures is not None:
-                failures[case_key(row)] = _flat(str(row.get("error") or "")) or "no total time"
+                failures[key] = _flat(str(row.get("error") or "")) or "no total time"
             continue
-        times[case_key(row)] = seconds(row["total_s"])
+        times[key] = seconds(row["total_s"])
     return times
 
 
 def read_run(path: Path, kind: str = "auto") -> dict[str, float]:
     """Total time (s) per case of one benchmark JSON file; failed cases are skipped.
 
-    A file that cannot be parsed, is not of ``kind`` or has malformed cases stops the tool
-    with a one-line error naming the file.
+    A file that cannot be parsed, is not of ``kind``, has malformed cases or has two cases with
+    one case key (for example two ``bench_edt.py`` meshes with the same file name) stops the
+    tool with a one-line error naming the file.
     """
     return read_run_and_failures(path, kind)[0]
 
