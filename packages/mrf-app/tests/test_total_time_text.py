@@ -41,6 +41,7 @@ CASES = [
     ({"a": -0.0, "b": -0.0}, "0.000"),
     ({"a": HUGE_S, "b": HUGE_S}, "inf"),
     ({"distance_field": VERY_LARGE_S}, "1e+300"),
+    ({"distance_field": 1.5 * VERY_LARGE_S}, "1.5e+300"),
 ]
 
 
@@ -184,6 +185,13 @@ def test_cli_stage_times_of_negative_zero_have_no_minus_sign(
     out = io.StringIO()
     cli_analysis._analyze(argparse.Namespace(), out, io.StringIO())
     assert "timings: grid 0.000 s, edt 0.250 s" in out.getvalue().splitlines()
+
+
+def test_cli_stage_times_of_huge_values_are_short(monkeypatch: pytest.MonkeyPatch) -> None:
+    record = _record({"grid": VERY_LARGE_S, "edt": 0.25})
+    lines = _cli_lines(monkeypatch, "_analyze", record)
+    assert "timings: grid 1e+300 s, edt 0.250 s" in lines
+    assert "total time: 1e+300 s" in lines
 
 
 # -- the Distance panel -----------------------------------------------------------------

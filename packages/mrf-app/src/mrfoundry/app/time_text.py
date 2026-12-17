@@ -11,9 +11,9 @@ here, so they agree on the text:
   decimal separator and no minus sign on zero (a stored ``-0.0`` is shown as ``0.000``). An
   infinite total is shown as ``inf``, the way Python formats it: the text says plainly that
   the stored time is not a usable number, without hiding that something is stored. A finite
-  time of :data:`~mrfoundry.core.units.PLAIN_DECIMAL_MAX` (1e15) seconds or more would need
-  hundreds of digits with three decimals (``1e300`` is a 305-character decimal, most of it
-  float artifacts), so from there it is shown by
+  time whose magnitude is :data:`~mrfoundry.core.units.PLAIN_DECIMAL_MAX` (1e15) seconds or
+  more would need hundreds of digits with three decimals (``1e300`` is a 305-character
+  decimal, most of it float artifacts), so from there it is shown by
   :func:`~mrfoundry.core.units.format_significant` in exponent notation (``1e+300``), as the
   report shows the same stored time.
 
