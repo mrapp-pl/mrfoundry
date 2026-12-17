@@ -291,7 +291,7 @@ def test_save_as_after_open_model_suggests_the_name_new_project_suggests(
     assert list(tmp_path.glob("*.mrcast")) == []
 
 
-@pytest.mark.parametrize("damage", ["garbage", "another model"])
+@pytest.mark.parametrize("damage", ["garbage", "another model", "unreadable"])
 def test_save_as_rescues_unsaved_changes_when_the_open_file_cannot_be_read(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
 ) -> None:
@@ -302,6 +302,13 @@ def test_save_as_rescues_unsaved_changes_when_the_open_file_cannot_be_read(
     orientation = window.mold_orientation
     if damage == "garbage":
         project.write_bytes(b"not a project")
+    elif damage == "unreadable":  # the disk fails while Save as reads the open file
+        from mrfoundry.app import background_jobs
+
+        def unreadable(path: Path) -> object:
+            raise OSError(5, "Input/output error", str(path))
+
+        monkeypatch.setattr(background_jobs, "load_project", unreadable)
     else:  # another program replaced the file with a project of another model
         other = tmp_path / "other"
         other.mkdir()
@@ -336,26 +343,35 @@ def test_save_as_rescues_unsaved_changes_when_the_open_file_cannot_be_read(
     stored = load_project(rescue).project.casting_model
     assert stored is not None
     assert stored.mold_orientation == orientation
+    could_not_read = (
+        "The project was saved as rescue.mrcast, but the open file block.mrcast could not be "
+        "read, so analyses another program may have added to it are not in rescue.mrcast:\n"
+    )
     if damage == "garbage":
-        expected = (
-            "The project was saved as rescue.mrcast, but the open file block.mrcast could not be "
-            "read, so analyses another program may have added to it are not in rescue.mrcast:\n"
-            "The file is damaged or is not a valid mrFOUNDRY project."
-        )
+        expected = could_not_read + "The file is damaged or is not a valid mrFOUNDRY project."
         error_class = "CorruptedProjectError"
+        detail_part = "block.mrcast"
+    elif damage == "unreadable":
+        expected = (
+            could_not_read + "A file operation failed (disk, permissions, or the file is in use)."
+        )
+        error_class = "OSError"
+        detail_part = f"[Errno 5] Input/output error: '{project}'"
     else:  # the file was read: it holds another model, and Save as never writes it
         expected = (
             "The project was saved as rescue.mrcast, but the open file block.mrcast now holds "
             "another casting model, so its analyses are not in rescue.mrcast."
         )
         error_class = "ProjectMismatchError"
+        detail_part = "another casting model"
     assert [(title, text) for title, text, _details in warnings] == [
         ("Analyses not merged", expected)
     ]
     # The technical detail of the error is under "Show Details...", not in the main text.
     details = warnings[0][2]
     assert details.startswith(f"{error_class}: ")
-    assert details.removeprefix(f"{error_class}: ")
+    assert detail_part in details
+    assert details not in expected
 
 
 def test_save_as_after_open_model_drops_the_unstored_analysis(
