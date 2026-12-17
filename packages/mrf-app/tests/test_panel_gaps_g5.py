@@ -355,6 +355,30 @@ def test_outside_warning_uses_the_range_comparison_of_set_mold(
     assert parting_panel.hint_text() == "Undercuts are not checked yet."
 
 
+@pytest.mark.parametrize("low_m", [-3e-9, -1e-6, -4e-6])
+def test_outside_warning_shows_a_model_end_that_rounds_to_zero_without_a_minus_sign(
+    parting_panel: PartingPlanePanel, low_m: float
+) -> None:
+    # Issue #1472: a tessellated model ends a few nanometers to micrometers below the origin.
+    parting_panel.set_ui_language("en")
+    parting_panel.set_state((low_m, 0.11999999731), 0.2, has_orientation=True, editable=True)
+    assert parting_panel.hint_text() == (
+        "The plane lies outside the model along the mold top: 0.00 to 120.00 mm.\n"
+        "Undercuts are not checked yet."
+    )
+
+
+def test_outside_warning_keeps_the_sign_of_a_negative_model_end(
+    parting_panel: PartingPlanePanel,
+) -> None:
+    parting_panel.set_ui_language("en")
+    parting_panel.set_state((-0.005, 0.12), 0.2, has_orientation=True, editable=True)
+    assert parting_panel.hint_text() == (
+        "The plane lies outside the model along the mold top: -5.00 to 120.00 mm.\n"
+        "Undercuts are not checked yet."
+    )
+
+
 def test_outside_warning_goes_away_when_the_plane_moves_inside_or_is_removed(
     parting_panel: PartingPlanePanel,
 ) -> None:
@@ -391,6 +415,12 @@ def test_outside_warning_in_polish_uses_the_decimal_comma(
             "Płaszczyzna leży poza modelem w kierunku góry formy: od -50,00 do 50,00 mm.\n"
             "Podcięcia nie są jeszcze sprawdzane."
         )
+        # Issue #1472: a model end that rounds to zero has no minus sign, a real one keeps it.
+        parting_panel.set_state((-3e-9, 0.11999999731), 0.2, has_orientation=True, editable=True)
+        assert " 0,00 " in parting_panel.hint_text()
+        assert "-0,00" not in parting_panel.hint_text()
+        parting_panel.set_state((-0.005, 0.12), 0.2, has_orientation=True, editable=True)
+        assert " -5,00 " in parting_panel.hint_text()
     finally:
         QCoreApplication.removeTranslator(translator)
 
