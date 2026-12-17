@@ -42,7 +42,7 @@ def test_layer_position_at_a_float_residue_is_zero(
     panel = FieldPanel()
     panel.decimal_point = lambda: point
     monkeypatch.setattr(field_panel_module, "slice_position_m", lambda *_: -6.939e-18)
-    grid = SimpleNamespace(shape=(3, 3, 3))
+    grid = SimpleNamespace(shape=(3, 3, 3), spacing_m=(0.001, 0.001, 0.001))
     panel._result = cast("ShownAnalysis", SimpleNamespace(field=SimpleNamespace(grid=grid)))
     assert panel.position_text() == f"Layer 1 of 3, Y = {text} mm"
 

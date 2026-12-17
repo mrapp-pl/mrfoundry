@@ -65,7 +65,12 @@ from mrfoundry.app.wall_text import (
     voxels_across_wall_text,
     wall_not_determined,
 )
-from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, format_significant
+from mrfoundry.core.units import (
+    LENGTH_ZERO_BELOW_M,
+    display_zero,
+    format_significant,
+    m_to_mm,
+)
 from mrfoundry.mesh.fill_check import (
     THIN_SECTION_QUANTITY,
     UNRESOLVED_GAP_QUANTITY,
@@ -86,6 +91,7 @@ __all__ = [
     "DEFAULT_SLICE_AXIS",
     "FieldPanel",
     "format_mm",
+    "format_position_mm",
     "format_spacing_mm",
     "format_spacing_range_mm",
 ]
@@ -144,6 +150,59 @@ def format_mm(length_m: float, *, decimal_point: str = C_DECIMAL_POINT) -> str:
     """
     shown_m = display_zero(length_m, LENGTH_ZERO_BELOW_M)
     return localize_number(format_length_mm(shown_m), decimal_point)
+
+
+# The position of a layer is rounded to at most half the voxel spacing, so that two neighboring
+# layer centers (one spacing apart) never show the same text, even with a float error at a tie.
+_POSITION_STEPS_PER_SPACING = 2
+# Upper bound of the decimals of a layer position (a spacing of 2 nm), against a loop over
+# a degenerate spacing.
+_POSITION_MAX_DECIMALS = 6
+# Relative tolerance of the spacing comparison, so that a spacing of 0.2 mm (0.0002 m, not
+# exactly representable) still counts as two steps of 0.1 mm.
+_POSITION_SPACING_RTOL = 1e-9
+
+
+def _position_decimals(spacing_m: float) -> int | None:
+    """Decimals of millimeters that round a position to at most half of ``spacing_m``.
+
+    ``None`` for a spacing that is not a positive finite number.
+    """
+    if not (spacing_m > 0 and math.isfinite(spacing_m)):
+        return None
+    step_mm = m_to_mm(spacing_m) / _POSITION_STEPS_PER_SPACING * (1 + _POSITION_SPACING_RTOL)
+    for decimals in range(_POSITION_MAX_DECIMALS + 1):
+        if 10.0**-decimals <= step_mm:
+            return decimals
+    return _POSITION_MAX_DECIMALS
+
+
+def format_position_mm(
+    position_m: float, spacing_m: float, *, decimal_point: str = C_DECIMAL_POINT
+) -> str:
+    """Format the position of a layer center in millimeters (without the unit).
+
+    The text of :func:`format_mm` where its four significant digits are fine enough for the
+    voxel spacing ``spacing_m`` of that axis; otherwise (a model far from the origin, issue
+    #1511) as many decimals as tell two centers one spacing apart, so that neighboring layers
+    never read the same: 1000.26 mm with a 0.5 mm spacing is ``1000.3``, not ``1000``. No
+    exponent, trailing zeros dropped, and a float residue shown as ``0`` as by
+    :func:`format_mm`.
+    """
+    shown_m = display_zero(position_m, LENGTH_ZERO_BELOW_M)
+    text = format_length_mm(shown_m)
+    decimals = _position_decimals(spacing_m)
+    value_mm = m_to_mm(shown_m)
+    if decimals is None or not math.isfinite(value_mm):
+        return localize_number(text, decimal_point)
+    # Keep the four significant digits where they are no further from the position than the
+    # rounding to ``decimals`` would be (always so near the origin with a usual spacing).
+    if abs(float(text) - value_mm) <= 0.5 * 10.0**-decimals:
+        return localize_number(text, decimal_point)
+    text = f"{value_mm:.{decimals}f}"
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return localize_number(text, decimal_point)
 
 
 def format_spacing_mm(spacing_m: Sequence[float], *, decimal_point: str = C_DECIMAL_POINT) -> str:
@@ -313,7 +372,11 @@ class FieldPanel(QDockWidget):
             index=self.index + _FIRST_LAYER_NUMBER,
             count=field.grid.shape[self.axis],
             axis=AXIS_NAMES[self.axis],
-            position=self.mm(slice_position_m(field, self.axis, self.index)),
+            position=format_position_mm(
+                slice_position_m(field, self.axis, self.index),
+                field.grid.spacing_m[self.axis],
+                decimal_point=self.decimal_point(),
+            ),
         )
 
     def info_text(self) -> str:
