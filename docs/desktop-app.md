@@ -327,12 +327,22 @@ The dialog "Alloy of the project" lists the alloys of the foundry profile chosen
 Foundry profile** (the public materials with the profile's materials on top), the same alloys
 `mrf set-alloy --profile` accepts. Its first line is the profile line of the status bar (see
 [Foundry profile](#foundry-profile)); the next line shows the alloy the project has now, or
-"Alloy of the project: not set". Each alloy is one row with the columns **Alloy** (its id; the
-tool tip shows its description), **Family**, **Confidence**, **Layers**, **Origins** and
-**Sources**, exactly as the material files give them and not translated. Sources reads "none
-cited" when no entry cites a source, and ends with `(TODO(source))` when an entry's source is
-still missing. The list is read only: the app never adds, guesses or computes a material. Select
-an alloy and press **OK** (or double-click it); **Cancel** changes nothing.
+"Alloy of the project: not set". When the dialog offers alloys but the project's alloy is not
+among them, that line reads "Alloy of the project: <alloy> (not in the loaded materials)".
+Each alloy is one row with the columns **Alloy** (its id; the tool tip shows its description),
+**Family**, **Confidence**, **Layers**, **Origins** and **Sources**. The values are shown
+exactly as the material files give them and not translated; only these placeholders are
+translated:
+
+| Column | Text | When |
+| --- | --- | --- |
+| **Family** | "not given" | The material gives no family. |
+| **Confidence** | "no entries" | The alloy has no entries. |
+| **Sources** | "none cited" | No entry cites a source. |
+
+Sources ends with `(TODO(source))` when an entry's source is still missing. The list is read
+only: the app never adds, guesses or computes a material. Select an alloy and press **OK** (or
+double-click it); **Cancel** changes nothing.
 
 For a draft profile the dialog says "This foundry profile is a draft: it has not been released.
 Its alloys may still change." When there is nothing to choose, the list is hidden, **OK** stays
