@@ -11,7 +11,9 @@ from OCP.gp import gp_Pnt
 from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape
 
 from mrfoundry.cad import StepSchema, is_closed_solid, is_valid, shape_signature, write_step
+from mrfoundry.cad import risers as risers_module
 from mrfoundry.cad.risers import CylinderRiserGeometry, casting_with_risers, riser_solids
+from mrfoundry.cad.solids import fuse_with_casting
 
 VOLUME_RTOL = 1e-6
 REBUILD_RTOL = 1e-9
@@ -145,3 +147,80 @@ def test_casting_of_two_disjoint_solids_is_rejected() -> None:
 
     with pytest.raises(ValueError, match="the casting must be one valid solid"):
         casting_with_risers(two_boxes, RISERS)
+
+
+# A riser body 2e-7 m tall on a 10 mm neck: OCCT builds it with the wrong volume (#1470).
+_TOO_THIN = replace(RISERS[1], h_m=2e-7, neck_h_m=0.01)
+
+
+def test_riser_solids_names_the_index_of_a_riser_occt_builds_wrong() -> None:
+    with pytest.raises(RuntimeError, match=r"^riser 1: OCCT built riser with a volume") as info:
+        riser_solids((RISERS[0], _TOO_THIN))
+
+    assert isinstance(info.value.__cause__, RuntimeError)
+    assert str(info.value) == f"riser 1: {info.value.__cause__}"
+
+
+def test_casting_with_risers_names_the_index_of_a_riser_occt_builds_wrong() -> None:
+    with pytest.raises(RuntimeError, match=r"^riser 1: OCCT built riser with a volume") as info:
+        casting_with_risers(_box(), (RISERS[0], _TOO_THIN))
+
+    assert isinstance(info.value.__cause__, RuntimeError)
+    assert str(info.value) == f"riser 1: {info.value.__cause__}"
+
+
+def test_occt_failure_in_the_touch_check_names_the_riser_index() -> None:
+    # Without a neck, OCCT builds the 2e-7 m riser, but cannot fuse it with the casting.
+    flat = replace(RISERS[1], h_m=2e-7)
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"^fusing riser 1 with the casting to check that it touches it: OCCT boolean",
+    ) as info:
+        casting_with_risers(_box(), (RISERS[0], flat))
+
+    assert isinstance(info.value.__cause__, RuntimeError)
+
+
+def test_occt_failure_in_the_fuse_loop_names_the_riser_index(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The touch check fuses each riser with the casting alone; the fuse loop fuses riser 1
+    # with the casting and riser 0. Only the second kind fails here.
+    calls: list[None] = []
+
+    def fuse(casting: TopoDS_Shape, riser: TopoDS_Shape) -> TopoDS_Shape:
+        calls.append(None)
+        if len(calls) == len(RISERS) + 2:
+            raise RuntimeError("OCCT boolean union failed for casting with riser")
+        return fuse_with_casting(casting, riser)
+
+    monkeypatch.setattr(risers_module, "fuse_with_casting", fuse)
+
+    with pytest.raises(
+        RuntimeError, match=r"^fusing riser 1 with the casting: OCCT boolean union"
+    ) as info:
+        casting_with_risers(_box(), RISERS)
+
+    assert isinstance(info.value.__cause__, RuntimeError)
+
+
+class _OcctError(Exception):
+    """Like OCP's OCCT exception classes, it derives directly from ``Exception``."""
+
+
+def test_occt_exception_in_the_overlap_check_is_a_runtime_error_naming_both_risers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def common(*_: object) -> object:
+        raise _OcctError("Standard_Failure")
+
+    monkeypatch.setattr(risers_module, "BRepAlgoAPI_Common", common)
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"^OCCT failed to build the boolean intersection of risers 0 and 1: _OcctError",
+    ) as info:
+        riser_solids(RISERS)
+
+    assert isinstance(info.value.__cause__, _OcctError)

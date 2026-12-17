@@ -18,6 +18,7 @@ from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape, TopoDS_Solid
 
 from mrfoundry.cad.solids import (
     Vector3,
+    _occt_errors,
     fuse_with_casting,
     is_valid,
     make_cylindrical_riser,
@@ -65,7 +66,8 @@ def _build_and_check_overlaps(risers: Sequence[CylinderRiserGeometry]) -> list[T
 
     Two risers overlap when the boolean intersection of the whole riser solids contains a
     solid, also when that part lies inside the casting. Risers that only touch (share a
-    face, an edge or a point) do not overlap.
+    face, an edge or a point) do not overlap. A ``ValueError`` or ``RuntimeError`` from
+    building a riser is raised again, chained, with the riser index in front.
     """
     solids: list[TopoDS_Solid] = []
     for index, riser in enumerate(risers):
@@ -73,14 +75,19 @@ def _build_and_check_overlaps(risers: Sequence[CylinderRiserGeometry]) -> list[T
             solids.append(riser.solid())
         except ValueError as error:
             raise ValueError(f"riser {index}: {error}") from error
+        except RuntimeError as error:
+            raise RuntimeError(f"riser {index}: {error}") from error
     for first in range(len(solids)):
         for second in range(first + 1, len(solids)):
-            common = BRepAlgoAPI_Common(solids[first], solids[second])
-            if not common.IsDone():
-                raise RuntimeError(
-                    f"OCCT boolean intersection failed for risers {first} and {second}"
-                )
-            if _has_solid(common.Shape()):
+            pair = f"risers {first} and {second}"
+            with _occt_errors(f"build the boolean intersection of {pair}"):
+                common = BRepAlgoAPI_Common(solids[first], solids[second])
+                done = common.IsDone()
+            if not done:
+                raise RuntimeError(f"OCCT boolean intersection failed for {pair}")
+            with _occt_errors(f"read the boolean intersection of {pair}"):
+                overlap = _has_solid(common.Shape())
+            if overlap:
                 raise ValueError(f"riser {first} and riser {second} overlap")
     return solids
 
@@ -94,7 +101,8 @@ def riser_solids(risers: Sequence[CylinderRiserGeometry]) -> TopoDS_Compound:
     Raises:
         ValueError: a riser has invalid dimensions, or two risers overlap; the message
             names the riser indices.
-        RuntimeError: an OCCT boolean operation fails.
+        RuntimeError: OCCT built a riser invalid or with the wrong volume, or an OCCT
+            boolean operation fails; the message names the riser indices.
     """
     solids = _build_and_check_overlaps(risers)
     compound = TopoDS_Compound()
@@ -120,7 +128,8 @@ def casting_with_risers(
         ValueError: ``casting`` is not one valid solid, ``risers`` is empty, a riser has
             invalid dimensions, two risers overlap, a riser does not touch the casting,
             or a union is not one valid solid; the message names the riser index.
-        RuntimeError: an OCCT boolean operation fails.
+        RuntimeError: OCCT built a riser invalid or with the wrong volume, or an OCCT
+            boolean operation fails; the message names the riser index.
     """
     if not is_valid(casting) or shape_signature(casting).solids != 1:
         raise ValueError("the casting must be one valid solid")
@@ -132,6 +141,10 @@ def casting_with_risers(
             fuse_with_casting(casting, riser)
         except ValueError as error:
             raise ValueError(f"riser {index} does not touch the casting: {error}") from error
+        except RuntimeError as error:
+            raise RuntimeError(
+                f"fusing riser {index} with the casting to check that it touches it: {error}"
+            ) from error
 
     # ``risers`` is not empty, so the loop assigns ``fused`` at least once.
     shape: TopoDS_Shape = casting
@@ -140,6 +153,8 @@ def casting_with_risers(
             fused: TopoDS_Solid = fuse_with_casting(shape, riser)
         except ValueError as error:
             raise ValueError(f"fusing riser {index} with the casting: {error}") from error
+        except RuntimeError as error:
+            raise RuntimeError(f"fusing riser {index} with the casting: {error}") from error
         if not is_valid(fused) or shape_signature(fused).solids != 1:
             raise ValueError(f"fusing riser {index} with the casting gave an invalid solid")
         shape = fused
