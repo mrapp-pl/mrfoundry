@@ -25,6 +25,7 @@ from OCP.Precision import Precision
 from OCP.TopoDS import TopoDS_Solid
 
 from mrfoundry.cad.solids import (
+    _checked_build,
     _occt_errors,
     _require_positive,
     fuse_solids,
@@ -293,7 +294,13 @@ def make_t0_solid(solid: T0Solid) -> TopoDS_Solid:
             T junction, ``thickness_m=5e-7`` of an X junction or ``depth_m=6.7e-7`` of
             an L junction), and its volume integral can miss the tolerance on extremely
             slender junctions (a leg about ``1e11`` times its thickness); the message
-            names the smallest distance between box faces and the tolerance.
+            names the smallest distance between box faces and the tolerance. Also raised
+            after the build of a cylinder or a sphere when the result is invalid or its
+            volume differs from the analytic ``solid.volume_m3`` by more than
+            :data:`~mrfoundry.cad.step_io.STEP_VERIFY_RTOL` relative; OCCT builds both
+            invalid without an error for a radius far outside any casting scale (seen
+            from about ``1e9`` m upward, such as ``t0.cylinder(1e50, 1.0)`` or
+            ``t0.sphere(1e50)``). The message names the solid.
     """
     p = _checked_parameters(solid)
     what = f"T0 {solid.name}"
@@ -301,10 +308,12 @@ def make_t0_solid(solid: T0Solid) -> TopoDS_Solid:
         r, h = p["radius_m"], p["height_m"]
         axis = gp_Ax2(gp_Pnt(0.0, 0.0, -h / 2.0), gp_Dir(0.0, 0.0, 1.0))
         with _occt_errors(f"build the {what}"):
-            return BRepPrimAPI_MakeCylinder(axis, r, h).Solid()
+            built = BRepPrimAPI_MakeCylinder(axis, r, h).Solid()
+        return _checked_build(built, what, solid.volume_m3)
     if solid.name == "sphere":
         with _occt_errors(f"build the {what}"):
-            return BRepPrimAPI_MakeSphere(gp_Pnt(0.0, 0.0, 0.0), p["radius_m"]).Solid()
+            built = BRepPrimAPI_MakeSphere(gp_Pnt(0.0, 0.0, 0.0), p["radius_m"]).Solid()
+        return _checked_build(built, what, solid.volume_m3)
     boxes = _boxes(solid.name, p)
     _check_box_gaps(boxes, what)
     if len(boxes) == 1:

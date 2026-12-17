@@ -5,6 +5,7 @@ All STEP files are generated in ``tmp_path``; no CAD files are committed.
 
 import dataclasses
 import math
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -160,6 +161,19 @@ def test_occt_failure_is_wrapped_as_runtime_error(solid: t0.T0Solid) -> None:
     ) as info:
         make_t0_solid(solid)
     assert info.value.__cause__ is not None
+
+
+@pytest.mark.parametrize(
+    "build",
+    [lambda: t0.cylinder(1e50, 1.0), lambda: t0.sphere(1e50)],
+    ids=["cylinder-huge", "sphere-huge"],
+)
+def test_invalid_occt_primitive_is_refused(build: Callable[[], t0.T0Solid]) -> None:
+    # OCCT builds the cylinder and the sphere of such a radius without an error, but
+    # invalid (issue #1471); make_t0_solid must not return them.
+    solid = build()
+    with pytest.raises(RuntimeError, match=f"OCCT built an invalid solid for T0 {solid.name} "):
+        make_t0_solid(solid)
 
 
 # OCCT's confusion tolerance in meters (``Precision::Confusion``), read from OCCT as
