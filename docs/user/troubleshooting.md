@@ -243,9 +243,10 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   Save also shows "Cannot save project" when the file cannot be read (with the reasons of the
   entries above) or written (for example "Access to the file was denied." or "A file operation
   failed (disk, permissions, or the file is in use)."). **File > Save as...** to a new file still
-  saves, then warns "Analyses not merged" with the same reason, because analyses another program
-  added to the open file cannot be taken over. That warning has no **Show Details...**; the
-  English message is in the log file.
+  saves, then warns "Analyses not merged" with "The project was saved as <new>, but the open file
+  <old> now holds another casting model, so its analyses are not in <new>.", because analyses
+  another program added to the open file cannot be taken over. That warning has no
+  **Show Details...**; the English message is in the log file.
 - **What to do:** do not overwrite the other file. Restore it, and keep your work in a new
   project.
 
@@ -455,7 +456,7 @@ code 1; a wrong option gives the usage text and exit code 2 (`mrf-app/src/mrfoun
   `mrf hot-spots` on that new analysis. A coarse spacing makes the hot spots less accurate; the
   analysis warns when fewer voxels cross the thinnest wall than it needs. If the computer runs
   out of memory, the command ends with `error:` and exit code 1, because the command catches
-  `MemoryError` (`cli.py`, `main`); the text after `error:` is Python's and is not quoted here.
+  `MemoryError` (`cli.py`, `_main`); the text after `error:` is Python's and is not quoted here.
 - **Not measured:** models above 1.0 x 10^7 inside voxels (plain block) or 5.0 x 10^6 (tilted
   shapes), and the time of the whole command including loading the project.
 - **Not changed by the command:** it stores nothing, so the project file is the same after an
