@@ -2446,6 +2446,23 @@ def test_graded_value_is_a_lookup_never_interpolated(tmp_path: Path) -> None:
         ("fx1", math.nan, "m", "dimension_m must be a finite number not below 0, not nan"),
         ("fx1", math.inf, "m", "dimension_m must be a finite number not below 0, not inf"),
         ("fx1", True, "m", "dimension_m must be a finite number not below 0, not True"),
+        # A str is not a number, and an int too large for a float is not a finite one: both
+        # are a ProfileResolutionError, not the TypeError or OverflowError of math.isfinite.
+        ("fx1", "0.005", "m", "dimension_m must be a finite number not below 0, not '0.005'"),
+        pytest.param(
+            "fx1",
+            10**400,
+            "m",
+            f"dimension_m must be a finite number not below 0, not {10**400}",
+            id="int-too-large-for-a-float",
+        ),
+        pytest.param(
+            "fx1",
+            -(10**400),
+            "m",
+            f"dimension_m must be a finite number not below 0, not {-(10**400)}",
+            id="negative-int-too-large-for-a-float",
+        ),
         (
             "fx1",
             0.005,
