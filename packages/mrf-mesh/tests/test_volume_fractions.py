@@ -599,6 +599,31 @@ def test_invalid_layout_messages_match_the_voxel_grid() -> None:
         assert str(from_fractions.value) == str(from_grid.value)
 
 
+@pytest.mark.parametrize("bad", [8.5, 8.0, math.nan])
+def test_non_integer_shape_is_rejected(bad: float) -> None:
+    """A shape entry that is not an integer raises, as in the mask; it is not truncated."""
+    mesh = _mesh(_box([0.001, 0.001, 0.001], [0.009, 0.009, 0.009]))
+    layout = GridLayout((0.0, 0.0, 0.0), (0.001,) * 3, (bad, 8, 8), Alignment(), 1)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="cannot be interpreted as an integer"):
+        np.zeros(layout.shape, dtype=bool)
+    with pytest.raises(TypeError, match="cannot be interpreted as an integer"):
+        cut_cell_fractions(mesh, layout)
+    with pytest.raises(TypeError, match="cannot be interpreted as an integer"):
+        cut_cell_fractions_of_triangles(mesh.triangles_m, layout, find_shells(mesh))
+
+
+def test_numpy_integer_shape_is_accepted() -> None:
+    """A shape of NumPy integers is as valid as one of Python integers."""
+    mesh = _mesh(_box([0.001, 0.001, 0.001], [0.009, 0.009, 0.009]))
+    plain = GridLayout((0.0, 0.0, 0.0), (0.002,) * 3, (8, 8, 8), Alignment(), 1)
+    numpy_shape = (np.int64(8), np.int32(8), np.intp(8))
+    layout = GridLayout((0.0, 0.0, 0.0), (0.002,) * 3, numpy_shape, Alignment(), 1)  # type: ignore[arg-type]
+    result = cut_cell_fractions(mesh, layout)
+    expected = cut_cell_fractions(mesh, plain)
+    assert result.fractions.shape == (8, 8, 8)
+    assert result.volume_m3 == expected.volume_m3
+
+
 def test_empty_layout_gives_no_fractions() -> None:
     """A layout with no cells is valid: no fractions and no volume."""
     mesh = _mesh(_box([0.0, 0.0, 0.0], [0.01, 0.01, 0.01]))
