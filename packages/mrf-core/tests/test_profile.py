@@ -2463,6 +2463,15 @@ def test_graded_value_is_a_lookup_never_interpolated(tmp_path: Path) -> None:
             f"dimension_m must be a finite number not below 0, not {-(10**400)}",
             id="negative-int-too-large-for-a-float",
         ),
+        # An int with more digits than Python turns into a str (4300 by default) is not
+        # written into the message, as its repr would raise a ValueError.
+        pytest.param(
+            "fx1",
+            10**5000,
+            "m",
+            "dimension_m must be a finite number not below 0, not an int too large to show",
+            id="int-too-large-to-show",
+        ),
         (
             "fx1",
             0.005,
