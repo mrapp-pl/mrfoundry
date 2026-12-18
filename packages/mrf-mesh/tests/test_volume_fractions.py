@@ -33,7 +33,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.shells import find_shells, overlapping_shells
-from mrfoundry.mesh import Alignment, GridLayout, layout_voxel_grid
+from mrfoundry.mesh import Alignment, GridLayout, VoxelGrid, layout_voxel_grid
 from mrfoundry.mesh.alignment import coordinate_band_voxels, max_abs_coordinate_m
 from mrfoundry.mesh.errors import OpenSurfaceError
 from mrfoundry.mesh.volume_fractions import (
@@ -554,6 +554,58 @@ def test_non_finite_corners_are_rejected(bad: float) -> None:
     triangles[3, 1, 2] = bad
     with pytest.raises(ValueError, match="finite"):
         cut_cell_fractions_of_triangles(triangles, layout, find_shells(mesh))
+
+
+@pytest.mark.parametrize(
+    ("origin_m", "spacing_m", "shape", "message"),
+    [
+        ((0.0, 0.0, 0.0), (-0.002, -0.002, -0.002), (8, 8, 8), "spacing_m must be positive"),
+        ((0.0, 0.0, 0.0), (0.0, 0.002, 0.002), (8, 8, 8), "spacing_m must be positive"),
+        ((0.0, 0.0, 0.0), (0.002, math.nan, 0.002), (8, 8, 8), "spacing_m must be finite"),
+        ((0.0, 0.0, 0.0), (0.002, 0.002, math.inf), (8, 8, 8), "spacing_m must be finite"),
+        ((math.nan, 0.0, 0.0), (0.002, 0.002, 0.002), (8, 8, 8), "origin_m must be finite"),
+        ((0.0, -math.inf, 0.0), (0.002, 0.002, 0.002), (8, 8, 8), "origin_m must be finite"),
+        ((0.0, 0.0, 0.0), (0.002, 0.002, 0.002), (8, -1, 8), "shape must be non-negative"),
+    ],
+)
+def test_invalid_layout_is_rejected(
+    origin_m: tuple[float, float, float],
+    spacing_m: tuple[float, float, float],
+    shape: tuple[int, int, int],
+    message: str,
+) -> None:
+    """An invalid layout raises as in the mask (issue #1577), not a volume of 0."""
+    mesh = _mesh(_box([0.001, 0.001, 0.001], [0.009, 0.009, 0.009]))
+    layout = GridLayout(origin_m, spacing_m, shape, Alignment(), 1)
+    with pytest.raises(ValueError, match=message):
+        cut_cell_fractions(mesh, layout)
+    with pytest.raises(ValueError, match=message):
+        cut_cell_fractions_of_triangles(mesh.triangles_m, layout, find_shells(mesh))
+
+
+def test_invalid_layout_messages_match_the_voxel_grid() -> None:
+    """The layout errors read as those of :class:`VoxelGrid`, which the mask builds."""
+    mesh = _mesh(_box([0.001, 0.001, 0.001], [0.009, 0.009, 0.009]))
+    for origin_m, spacing_m in [
+        ((0.0, 0.0, 0.0), (-0.002, 0.002, 0.002)),
+        ((0.0, 0.0, 0.0), (0.002, math.nan, 0.002)),
+        ((0.0, math.inf, 0.0), (0.002, 0.002, 0.002)),
+    ]:
+        layout = GridLayout(origin_m, spacing_m, (8, 8, 8), Alignment(), 1)
+        with pytest.raises(ValueError, match="must be") as from_grid:
+            VoxelGrid.from_layout(layout, np.zeros(layout.shape, dtype=bool))
+        with pytest.raises(ValueError, match="must be") as from_fractions:
+            cut_cell_fractions(mesh, layout)
+        assert str(from_fractions.value) == str(from_grid.value)
+
+
+def test_empty_layout_gives_no_fractions() -> None:
+    """A layout with no cells is valid: no fractions and no volume."""
+    mesh = _mesh(_box([0.0, 0.0, 0.0], [0.01, 0.01, 0.01]))
+    layout = GridLayout((0.0, 0.0, 0.0), (0.002,) * 3, (0, 8, 8), Alignment(), 1)
+    result = cut_cell_fractions(mesh, layout)
+    assert result.fractions.shape == (0, 8, 8)
+    assert result.volume_m3 == 0.0
 
 
 @pytest.mark.parametrize("band", [-1e-6, 0.02, math.nan])

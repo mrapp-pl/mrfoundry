@@ -166,7 +166,8 @@ def cut_cell_fractions(surface_mesh: SurfaceMesh, layout: GridLayout) -> CutCell
 
     Raises:
         OpenSurfaceError: If the mesh is not watertight.
-        ValueError: If its triangles are not consistently oriented.
+        ValueError: If its triangles are not consistently oriented, or the layout is not
+            valid (see :func:`cut_cell_fractions_of_triangles`).
     """
     require_watertight(surface_mesh)
     shells = find_shells(surface_mesh)
@@ -197,9 +198,13 @@ def cut_cell_fractions_of_triangles(
             the surface reaches into is cut.
 
     Raises:
-        ValueError: If a corner is not finite, the triangles are not consistently
-            oriented, the shells do not match the triangles, or the band is out of range.
+        ValueError: If the layout's spacing is not finite and positive, its origin is not
+            finite or its shape has a negative entry (with the messages of
+            :class:`~mrfoundry.mesh.voxel_grid.VoxelGrid`, which the mask builds), a corner
+            is not finite, the triangles are not consistently oriented, the shells do not
+            match the triangles, or the band is out of range.
     """
+    origin, spacing, shape = _checked_layout(layout)
     weights = shells.face_weights
     if weights is None:
         raise ValueError(
@@ -213,9 +218,6 @@ def cut_cell_fractions_of_triangles(
         raise ValueError("triangles_m must be finite: a NaN or infinite corner has no volume")
     if weights.shape != (len(triangles),):
         raise ValueError("the shells must have one shell index per triangle")
-    origin = np.asarray(layout.origin_m, dtype=np.float64)
-    spacing = np.asarray(layout.spacing_m, dtype=np.float64)
-    shape = layout.shape
     cell_volume = float(np.prod(spacing))
     # Voxel units: cell (i, j, k) is [i, i + 1] x [j, j + 1] x [k, k + 1].
     corners = (triangles - origin) / spacing
@@ -231,6 +233,33 @@ def cut_cell_fractions_of_triangles(
             cell_volume_m3=cell_volume,
         )
     return _combine_shells(corners, shells, overlapping_set, shape, band, cell_volume)
+
+
+def _checked_layout(
+    layout: GridLayout,
+) -> tuple[NDArray[np.float64], NDArray[np.float64], tuple[int, int, int]]:
+    """The origin, spacing and shape of a layout; a ValueError where they are not valid.
+
+    The checks and messages are those of :class:`~mrfoundry.mesh.voxel_grid.VoxelGrid`, so
+    a layout that the mask rejects is rejected here with the same message (issue #1577:
+    without them, a zero, negative or NaN spacing or a NaN origin gave a volume of 0). A
+    shape with a zero entry is valid: it has no cells.
+    """
+    spacing = _finite_triple(layout.spacing_m, "spacing_m")
+    if np.any(spacing <= 0.0):
+        raise ValueError(f"spacing_m must be positive, got {layout.spacing_m!r}")
+    origin = _finite_triple(layout.origin_m, "origin_m")
+    nx, ny, nz = (int(n) for n in layout.shape)
+    if min(nx, ny, nz) < 0:
+        raise ValueError(f"shape must be non-negative, got {layout.shape!r}")
+    return origin, spacing, (nx, ny, nz)
+
+
+def _finite_triple(values: ArrayLike, name: str) -> NDArray[np.float64]:
+    array = np.broadcast_to(np.asarray(values, dtype=np.float64), (3,))
+    if not np.all(np.isfinite(array)):
+        raise ValueError(f"{name} must be finite, got {values!r}")
+    return array
 
 
 def _band_of(band_voxels: ArrayLike) -> Band:
