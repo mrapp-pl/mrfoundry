@@ -2562,13 +2562,14 @@ class ProfileResolver:
         of the table and, for a draft profile, a ``low_confidence`` warning.
 
         Raises:
-            ProfileResolutionError: if ``dimension_m`` is not a finite number of at least 0
-                (a bool is not one), the table is not in ``unit``, ``grade`` is not in the table,
-                or the dimension is outside every row of that grade.
+            ProfileResolutionError: if ``dimension_m`` is not an int or a float that is finite
+                and at least 0 (a bool, a str and an int too large for a float are not), the
+                table is not in ``unit``, ``grade`` is not in the table, or the dimension is
+                outside every row of that grade.
         """
-        if isinstance(dimension_m, bool) or not (math.isfinite(dimension_m) and dimension_m >= 0.0):
+        if not _is_finite_non_negative(dimension_m):
             raise ProfileResolutionError(
-                f"dimension_m must be a finite number not below 0, not {dimension_m}"
+                f"dimension_m must be a finite number not below 0, not {_shown(dimension_m)}"
             )
         if self._profile is None:
             return None
@@ -2657,3 +2658,34 @@ def _check_mass_basis(entry: Parameter | Preset | ProfileTable, *, accepted: boo
             f"mass_basis is accepted only for a parameter in {SQRT_MASS_COEFFICIENT_UNIT!r} or "
             "an entry with mass_range_kg in applies_to or mass_kg in input_domain"
         )
+
+
+# The helpers of ProfileResolver.graded_value are at the end of the module so that the line
+# numbers docs/foundry-profile.md cites stay put.
+def _is_finite_non_negative(value: object) -> bool:
+    """Whether ``value`` is an int or a float (not a bool) that is finite and at least 0.
+
+    A str, a bool or any other type is not; nor is an int too large for a float, which
+    ``math.isfinite`` would reject with an ``OverflowError`` rather than ``False``.
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return False
+    try:
+        number = float(value)
+    except OverflowError:
+        return False
+    return math.isfinite(number) and number >= 0.0
+
+
+def _shown(value: object) -> str:
+    """``value`` as an error message shows it: its repr, unless that is too long to make.
+
+    The repr of an int with more digits than ``sys.get_int_max_str_digits()`` raises a
+    ``ValueError``; such an int is described instead.
+    """
+    try:
+        return repr(value)
+    except ValueError:
+        if isinstance(value, int):
+            return "an int too large to show"
+        raise
