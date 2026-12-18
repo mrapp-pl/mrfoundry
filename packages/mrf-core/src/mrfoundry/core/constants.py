@@ -220,13 +220,15 @@ def load_constants_file(path: Path) -> tuple[Constant, ...]:
     """
     # A local import leaves the module's import block as it is (another open change edits it).
     # tomlfile imports nothing of mrFOUNDRY, so the import can move to the top later.
-    from mrfoundry.core.tomlfile import read_toml_text
+    from mrfoundry.core.tomlfile import NESTED_TOO_DEEPLY_MESSAGE, read_toml_text
 
     text = read_toml_text(path, ConstantsLoadError)
     try:
         raw: dict[str, Any] = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise ConstantsLoadError(path, f"invalid TOML: {error}") from error
+    except RecursionError as error:
+        raise ConstantsLoadError(path, NESTED_TOO_DEEPLY_MESSAGE) from error
     try:
         parsed = ConstantsFile.model_validate(raw)
     except ValidationError as error:
