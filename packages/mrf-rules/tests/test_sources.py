@@ -1,6 +1,7 @@
 """Tests for mrfoundry.rules.sources. The keys are made up, not real references."""
 
 import math
+import re
 from collections.abc import Callable, Iterable, Iterator
 
 import pytest
@@ -137,3 +138,27 @@ def test_check_finite() -> None:
         check_finite(True, name="x")
     with pytest.raises(TypeError, match="number"):
         check_finite("1.0", name="x")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        (math.nan, "x = nan is not a finite number"),
+        (math.inf, "x = inf is not a finite number"),
+        (-math.inf, "x = -inf is not a finite number"),
+        pytest.param(10**400, f"x = {10**400} is not a finite number", id="int-too-large"),
+        pytest.param(-(10**400), f"x = {-(10**400)} is not a finite number", id="negative-int"),
+    ],
+)
+def test_check_finite_message_shows_the_value(value: float, message: str) -> None:
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        check_finite(value, name="x")
+
+
+@pytest.mark.parametrize("value", [10**5000, -(10**5000)], ids=["positive", "negative"])
+def test_check_finite_describes_an_int_too_large_to_show(value: int) -> None:
+    # An int with more digits than Python turns into a str (4300 by default) is not
+    # written into the message: formatting it would raise a ValueError of its own about
+    # the digit limit instead of check_finite's error.
+    with pytest.raises(ValueError, match=r"^x = an int too large to show is not a finite number$"):
+        check_finite(value, name="x")
