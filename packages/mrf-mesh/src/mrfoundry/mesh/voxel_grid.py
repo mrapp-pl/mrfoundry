@@ -43,6 +43,27 @@ def _triple(values: ArrayLike, name: str) -> tuple[float, float, float]:
     return x, y, z
 
 
+def _checked_spacing(values: ArrayLike) -> tuple[float, float, float]:
+    """The voxel edge lengths of a grid layout; a ValueError where they are not valid.
+
+    The spacing must be finite and positive, and so must the cell volume (the product of
+    the edges): a spacing such as 1e-120 m, whose volume underflows to 0, or 1e120 m,
+    whose volume overflows, would give a silent wrong volume (issue #1586). This is the
+    one check, with one set of messages, for :class:`VoxelGrid` and the cut-cell volume
+    fractions.
+    """
+    spacing = _triple(values, "spacing_m")
+    if any(s <= 0.0 for s in spacing):
+        raise ValueError(f"spacing_m must be positive, got {values!r}")
+    cell_volume_m3 = math.prod(spacing)
+    if not (math.isfinite(cell_volume_m3) and cell_volume_m3 > 0.0):
+        raise ValueError(
+            f"spacing_m must give a finite positive cell volume, got {values!r} "
+            f"(cell volume {cell_volume_m3!r} m^3)"
+        )
+    return spacing
+
+
 @dataclass(frozen=True, eq=False)
 class VoxelGrid:
     """An immutable boolean voxel grid in SI units.
@@ -76,9 +97,7 @@ class VoxelGrid:
         if mask.size == 0:
             raise ValueError("mask must not be empty")
         mask.flags.writeable = False
-        spacing = _triple(self.spacing_m, "spacing_m")
-        if any(s <= 0.0 for s in spacing):
-            raise ValueError(f"spacing_m must be positive, got {self.spacing_m!r}")
+        spacing = _checked_spacing(self.spacing_m)
         if self.padding_voxels < 0:
             raise ValueError("padding_voxels must not be negative")
         object.__setattr__(self, "mask", mask)
