@@ -5,7 +5,7 @@ from itertools import product
 
 import numpy as np
 import pytest
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.mesh import FaceDirection, VoxelBoundarySurface, voxel_boundary_surface
 
@@ -326,9 +326,12 @@ def test_lattice_check_covers_the_whole_grid_for_an_empty_mask() -> None:
         np.array([[[1.0, 0.0, 1.0]]]),
         np.zeros((2, 2, 2)),
         [[[0.0, 1.0]]],
+        # The dtype is checked even when the mask has no voxel at all.
+        np.zeros((0, 2, 2)),
+        [[[]]],
     ],
 )
-def test_float_mask_is_refused(mask: NDArray[np.float64]) -> None:
+def test_float_mask_is_refused(mask: ArrayLike) -> None:
     with pytest.raises(ValueError, match="mask must be boolean or integer"):
         voxel_boundary_surface(mask, ZERO, UNIT)
 
@@ -342,7 +345,7 @@ def test_float_mask_is_refused(mask: NDArray[np.float64]) -> None:
         [[[1, 0, 3]]],
     ],
 )
-def test_integer_mask_with_values_other_than_0_and_1_is_refused(mask: NDArray[np.int64]) -> None:
+def test_integer_mask_with_values_other_than_0_and_1_is_refused(mask: ArrayLike) -> None:
     with pytest.raises(ValueError, match="only 0 and 1"):
         voxel_boundary_surface(mask, ZERO, UNIT)
 
@@ -355,7 +358,7 @@ def test_integer_mask_with_values_other_than_0_and_1_is_refused(mask: NDArray[np
         np.array([[[True, None]]], dtype=object),
     ],
 )
-def test_mask_of_another_dtype_is_refused(mask: NDArray[np.generic]) -> None:
+def test_mask_of_another_dtype_is_refused(mask: ArrayLike) -> None:
     with pytest.raises(ValueError, match="mask must be boolean or integer"):
         voxel_boundary_surface(mask, ZERO, UNIT)
 
@@ -378,3 +381,18 @@ def test_nested_lists_of_bool_and_0_1_are_accepted() -> None:
 def test_empty_integer_mask_gives_an_empty_surface() -> None:
     surface = voxel_boundary_surface(np.zeros((0, 2, 2), dtype=np.int64), ZERO, UNIT)
     assert surface.face_count == 0
+
+
+@pytest.mark.parametrize(
+    ("mask", "message"),
+    [
+        (np.array([[[0, 5, 1]]]), r"1 voxel holds another value, e\.g\. 5$"),
+        (np.array([[[0, -2, 7, 1]]], dtype=np.int8), r"2 voxels hold other values, e\.g\. -2$"),
+    ],
+)
+def test_refused_integer_mask_message_names_the_value_and_the_count(
+    mask: ArrayLike, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message) as error:
+        voxel_boundary_surface(mask, ZERO, UNIT)
+    assert "np." not in str(error.value)

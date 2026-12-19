@@ -183,11 +183,11 @@ def _inside_mask(mask: ArrayLike) -> NDArray[np.bool_]:
             f"mask must be boolean or integer with only 0 and 1, got dtype {array.dtype}"
         )
     invalid = (array != 0) & (array != 1)
-    if np.any(invalid):
-        raise ValueError(
-            f"integer mask must hold only 0 and 1, got {array[invalid].flat[0]!r} "
-            f"({np.count_nonzero(invalid)} voxels with other values)"
-        )
+    count = int(np.count_nonzero(invalid))
+    if count:
+        example = array[invalid].flat[0].item()
+        holds = "voxel holds another value" if count == 1 else "voxels hold other values"
+        raise ValueError(f"integer mask must hold only 0 and 1; {count} {holds}, e.g. {example}")
     return array.astype(bool)
 
 
@@ -209,7 +209,8 @@ def voxel_boundary_surface(
     Args:
         mask: 3-D array, true for the voxels inside the solid: boolean, or integer with
             only the values 0 and 1. An empty mask (no inside voxel, or no voxel at all)
-            gives an empty surface.
+            gives an empty surface; its dtype is checked all the same, so an empty float
+            array is refused.
         origin_m: Minimum corner of voxel ``(0, 0, 0)``; a scalar or three values.
         spacing_m: Voxel edge lengths along x, y and z; a scalar or three positive values.
 
