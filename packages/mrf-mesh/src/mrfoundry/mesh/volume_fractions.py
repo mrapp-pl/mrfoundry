@@ -201,12 +201,12 @@ def cut_cell_fractions_of_triangles(
             the surface reaches into is cut.
 
     Raises:
-        ValueError: If the layout's spacing or cell volume is not finite and positive or
-            its origin is not finite (with the messages of
-            :class:`~mrfoundry.mesh.voxel_grid.VoxelGrid`, which the mask builds), its
-            shape has a negative entry, a corner is not finite, the triangles are not
-            consistently oriented, the shells do not match the triangles, or the band is
-            out of range.
+        ValueError: If the layout's spacing is not finite and positive, its cell volume
+            is not finite, positive and normal, or its origin is not finite (with the
+            messages of :class:`~mrfoundry.mesh.voxel_grid.VoxelGrid`, which the mask
+            builds), its shape has a negative entry, a corner is not finite, the triangles
+            are not consistently oriented, the shells do not match the triangles, or the
+            band is out of range.
         TypeError: If an entry of the layout's shape is not an integer, as when the mask
             is built.
     """
@@ -250,7 +250,8 @@ def _checked_layout(
     :class:`~mrfoundry.mesh.voxel_grid.VoxelGrid` (its helpers are reused), so a layout that
     the mask rejects is rejected here with the same message (issue #1577: without them, a
     zero, negative or NaN spacing or a NaN origin gave a volume of 0; issue #1586: a
-    spacing whose cell volume underflows to 0 or overflows gave a volume of 0 or NaN). A
+    spacing whose cell volume underflows to 0 or overflows gave a volume of 0 or NaN, and
+    one whose cell volume is subnormal gave a volume off by up to tens of percent). A
     shape entry that is not an integer raises the TypeError that building the mask raises,
     instead of being truncated. A shape with a zero entry is valid: it has no cells. The
     padding is not checked, because the fractions do not use it.

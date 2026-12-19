@@ -63,14 +63,16 @@ def test_grid_rejects_invalid_input() -> None:
         )
 
 
-@pytest.mark.parametrize("spacing", [1e-120, 1e120])
+@pytest.mark.parametrize("spacing", [1e-120, 2e-108, 1e-106, 1e120])
 def test_grid_rejects_a_spacing_whose_cell_volume_is_not_finite_and_positive(
     spacing: float,
 ) -> None:
-    """A finite positive spacing whose product underflows to 0 or overflows raises (#1586).
+    """A finite positive spacing whose product underflows or overflows raises (#1586).
 
     Without the check, a spacing of 1e-120 m gave a voxel volume of 0.0 and one of
-    1e120 m an infinite one, a silent wrong result.
+    1e120 m an infinite one, a silent wrong result. A spacing of 2e-108 m or 1e-106 m
+    gives a subnormal volume (below ``sys.float_info.min``), which gradual underflow
+    has already made wrong (by about 24 % for 2e-108 m), so it is rejected as well.
     """
     with pytest.raises(ValueError, match="finite positive cell volume"):
         VoxelGrid(mask=np.ones((2, 2, 2), dtype=bool), origin_m=(0, 0, 0), spacing_m=spacing)  # type: ignore[arg-type]
