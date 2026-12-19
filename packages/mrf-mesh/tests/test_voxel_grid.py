@@ -1,6 +1,7 @@
 """Tests of the VoxelGrid type: immutability, provenance and reproducibility."""
 
 import json
+import math
 
 import numpy as np
 import pytest
@@ -60,6 +61,31 @@ def test_grid_rejects_invalid_input() -> None:
             origin_m=(0, float("inf"), 0),
             spacing_m=(1, 1, 1),
         )
+
+
+@pytest.mark.parametrize("spacing", [1e-120, 1e120])
+def test_grid_rejects_a_spacing_whose_cell_volume_is_not_finite_and_positive(
+    spacing: float,
+) -> None:
+    """A finite positive spacing whose product underflows to 0 or overflows raises (#1586).
+
+    Without the check, a spacing of 1e-120 m gave a voxel volume of 0.0 and one of
+    1e120 m an infinite one, a silent wrong result.
+    """
+    with pytest.raises(ValueError, match="finite positive cell volume"):
+        VoxelGrid(mask=np.ones((2, 2, 2), dtype=bool), origin_m=(0, 0, 0), spacing_m=spacing)  # type: ignore[arg-type]
+
+
+def test_grid_accepts_an_extreme_spacing_whose_cell_volume_is_finite_and_positive() -> None:
+    """The cell volume check rejects only a volume that is 0 or not finite."""
+    small = VoxelGrid(
+        mask=np.ones((1, 1, 1), dtype=bool), origin_m=(0, 0, 0), spacing_m=(1e-100,) * 3
+    )
+    large = VoxelGrid(
+        mask=np.ones((1, 1, 1), dtype=bool), origin_m=(0, 0, 0), spacing_m=(1e100,) * 3
+    )
+    assert small.voxel_volume_m3 > 0.0
+    assert math.isfinite(large.voxel_volume_m3)
 
 
 def test_equality_and_hash() -> None:
