@@ -114,12 +114,12 @@ def check_finite(value: float, *, name: str) -> float:
 def _shown(value: float) -> str:
     """``value`` as the error message of :func:`check_finite` shows it.
 
-    That is ``str(value)``, unless the str is too long to make: the str of an int with more
-    digits than ``sys.get_int_max_str_digits()`` raises a ``ValueError``, so such an int is
-    described instead.
+    That is ``f"{value}"``, unless it is too long to make: formatting an int with more digits
+    than ``sys.get_int_max_str_digits()`` raises a ``ValueError``, so such an int is described
+    instead.
     """
     try:
-        return str(value)
+        return f"{value}"
     except ValueError:
         if isinstance(value, int):
             return "an int too large to show"

@@ -2,7 +2,8 @@
 
 import math
 import re
-from collections.abc import Callable, Iterable, Iterator
+import sys
+from collections.abc import Callable, Generator, Iterable, Iterator
 
 import pytest
 
@@ -155,6 +156,32 @@ def test_check_finite_message_shows_the_value(value: float, message: str) -> Non
         check_finite(value, name="x")
 
 
+def test_check_finite_message_formats_the_value_as_before() -> None:
+    # The message formats the value with f"{value}", as it did before an int too large to
+    # show was described, so a float subclass with its own __format__ keeps its message.
+    class Formatted(float):
+        def __format__(self, format_spec: str) -> str:
+            return "formatted"
+
+    with pytest.raises(ValueError, match=r"^x = formatted is not a finite number$"):
+        check_finite(Formatted(math.nan), name="x")
+
+
+@pytest.fixture
+def default_int_max_str_digits() -> Generator[None]:
+    """Run a test with Python's default int-to-str digit limit and restore the limit after.
+
+    The limit is process-wide, and PYTHONINTMAXSTRDIGITS or another test could change it.
+    """
+    previous = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(sys.int_info.default_max_str_digits)
+    try:
+        yield
+    finally:
+        sys.set_int_max_str_digits(previous)
+
+
+@pytest.mark.usefixtures("default_int_max_str_digits")
 @pytest.mark.parametrize("value", [10**5000, -(10**5000)], ids=["positive", "negative"])
 def test_check_finite_describes_an_int_too_large_to_show(value: int) -> None:
     # An int with more digits than Python turns into a str (4300 by default) is not
