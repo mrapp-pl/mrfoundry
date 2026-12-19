@@ -314,3 +314,67 @@ def test_lattice_check_covers_the_whole_grid_for_an_empty_mask() -> None:
     # on the mask.
     with pytest.raises(ValueError, match="finite"):
         voxel_boundary_surface(np.zeros((3, 1, 1), dtype=bool), ZERO, (1e308, 1.0, 1.0))
+
+
+@pytest.mark.parametrize(
+    "mask",
+    [
+        # A NaN or a fraction is not an inside flag (issue #1579).
+        np.array([[[np.nan, 0.3, 0.0]]]),
+        np.array([[[0.5, 0.0, 1.0]]]),
+        # A float mask is refused even when it holds only 0 and 1.
+        np.array([[[1.0, 0.0, 1.0]]]),
+        np.zeros((2, 2, 2)),
+        [[[0.0, 1.0]]],
+    ],
+)
+def test_float_mask_is_refused(mask: NDArray[np.float64]) -> None:
+    with pytest.raises(ValueError, match="mask must be boolean or integer"):
+        voxel_boundary_surface(mask, ZERO, UNIT)
+
+
+@pytest.mark.parametrize(
+    "mask",
+    [
+        np.array([[[-1, 0, 2]]]),
+        np.array([[[0, 1, 2]]], dtype=np.uint8),
+        np.array([[[0, 1, -1]]], dtype=np.int8),
+        [[[1, 0, 3]]],
+    ],
+)
+def test_integer_mask_with_values_other_than_0_and_1_is_refused(mask: NDArray[np.int64]) -> None:
+    with pytest.raises(ValueError, match="only 0 and 1"):
+        voxel_boundary_surface(mask, ZERO, UNIT)
+
+
+@pytest.mark.parametrize(
+    "mask",
+    [
+        np.array([[["a", "b"]]]),
+        np.array([[[1 + 0j, 0j]]]),
+        np.array([[[True, None]]], dtype=object),
+    ],
+)
+def test_mask_of_another_dtype_is_refused(mask: NDArray[np.generic]) -> None:
+    with pytest.raises(ValueError, match="mask must be boolean or integer"):
+        voxel_boundary_surface(mask, ZERO, UNIT)
+
+
+@pytest.mark.parametrize("dtype", [np.int8, np.uint8, np.int32, np.int64, np.uint64])
+def test_integer_mask_of_0_and_1_matches_the_boolean_mask(dtype: type[np.integer]) -> None:
+    rng = np.random.default_rng(3)
+    mask = rng.random((4, 3, 5)) < 0.5
+    reference = voxel_boundary_surface(mask, ZERO, (0.1, 0.2, 0.3))
+    surface = voxel_boundary_surface(mask.astype(dtype), ZERO, (0.1, 0.2, 0.3))
+    for name in ("vertices_m", "triangles", "triangle_voxels", "triangle_directions"):
+        np.testing.assert_array_equal(getattr(surface, name), getattr(reference, name))
+
+
+def test_nested_lists_of_bool_and_0_1_are_accepted() -> None:
+    assert voxel_boundary_surface([[[True, False, True]]], ZERO, UNIT).face_count == 12
+    assert voxel_boundary_surface([[[1, 0, 1]]], ZERO, UNIT).face_count == 12
+
+
+def test_empty_integer_mask_gives_an_empty_surface() -> None:
+    surface = voxel_boundary_surface(np.zeros((0, 2, 2), dtype=np.int64), ZERO, UNIT)
+    assert surface.face_count == 0
