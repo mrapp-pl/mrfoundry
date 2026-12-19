@@ -99,7 +99,7 @@ from mrfoundry.mesh.alignment import (
     coordinate_band_voxels,
     max_abs_coordinate_m,
 )
-from mrfoundry.mesh.voxel_grid import _triple
+from mrfoundry.mesh.voxel_grid import _checked_spacing, _triple
 from mrfoundry.mesh.voxelization import require_watertight
 
 __all__ = ["CutCellFractions", "cut_cell_fractions", "cut_cell_fractions_of_triangles"]
@@ -201,11 +201,12 @@ def cut_cell_fractions_of_triangles(
             the surface reaches into is cut.
 
     Raises:
-        ValueError: If the layout's spacing is not finite and positive or its origin is
-            not finite (with the messages of :class:`~mrfoundry.mesh.voxel_grid.VoxelGrid`,
-            which the mask builds), its shape has a negative entry, a corner is not finite,
-            the triangles are not consistently oriented, the shells do not match the
-            triangles, or the band is out of range.
+        ValueError: If the layout's spacing is not finite and positive, its cell volume
+            is not finite, positive and normal, or its origin is not finite (with the
+            messages of :class:`~mrfoundry.mesh.voxel_grid.VoxelGrid`, which the mask
+            builds), its shape has a negative entry, a corner is not finite, the triangles
+            are not consistently oriented, the shells do not match the triangles, or the
+            band is out of range.
         TypeError: If an entry of the layout's shape is not an integer, as when the mask
             is built.
     """
@@ -246,16 +247,16 @@ def _checked_layout(
     """The origin, spacing and shape of a layout; a ValueError where they are not valid.
 
     The spacing and origin checks and messages are those of
-    :class:`~mrfoundry.mesh.voxel_grid.VoxelGrid` (its helper is reused), so a layout that
+    :class:`~mrfoundry.mesh.voxel_grid.VoxelGrid` (its helpers are reused), so a layout that
     the mask rejects is rejected here with the same message (issue #1577: without them, a
-    zero, negative or NaN spacing or a NaN origin gave a volume of 0). A shape entry that
-    is not an integer raises the TypeError that building the mask raises, instead of being
-    truncated. A shape with a zero entry is valid: it has no cells. The padding is not
-    checked, because the fractions do not use it.
+    zero, negative or NaN spacing or a NaN origin gave a volume of 0; issue #1586: a
+    spacing whose cell volume underflows to 0 or overflows gave a volume of 0 or NaN, and
+    one whose cell volume is subnormal gave a volume off by up to tens of percent). A
+    shape entry that is not an integer raises the TypeError that building the mask raises,
+    instead of being truncated. A shape with a zero entry is valid: it has no cells. The
+    padding is not checked, because the fractions do not use it.
     """
-    spacing = np.asarray(_triple(layout.spacing_m, "spacing_m"), dtype=np.float64)
-    if np.any(spacing <= 0.0):
-        raise ValueError(f"spacing_m must be positive, got {layout.spacing_m!r}")
+    spacing = np.asarray(_checked_spacing(layout.spacing_m), dtype=np.float64)
     origin = np.asarray(_triple(layout.origin_m, "origin_m"), dtype=np.float64)
     nx, ny, nz = (operator.index(n) for n in layout.shape)
     if min(nx, ny, nz) < 0:

@@ -563,6 +563,9 @@ def test_non_finite_corners_are_rejected(bad: float) -> None:
         ((0.0, 0.0, 0.0), (0.0, 0.002, 0.002), (8, 8, 8), "spacing_m must be positive"),
         ((0.0, 0.0, 0.0), (0.002, math.nan, 0.002), (8, 8, 8), "spacing_m must be finite"),
         ((0.0, 0.0, 0.0), (0.002, 0.002, math.inf), (8, 8, 8), "spacing_m must be finite"),
+        ((0.0, 0.0, 0.0), (1e-120,) * 3, (8, 8, 8), "finite positive cell volume"),
+        ((0.0, 0.0, 0.0), (2e-108,) * 3, (8, 8, 8), "finite positive cell volume"),
+        ((0.0, 0.0, 0.0), (1e120,) * 3, (8, 8, 8), "finite positive cell volume"),
         ((math.nan, 0.0, 0.0), (0.002, 0.002, 0.002), (8, 8, 8), "origin_m must be finite"),
         ((0.0, -math.inf, 0.0), (0.002, 0.002, 0.002), (8, 8, 8), "origin_m must be finite"),
         ((0.0, 0.0, 0.0), (0.002, 0.002, 0.002), (8, -1, 8), "shape must be non-negative"),
@@ -590,13 +593,41 @@ def test_invalid_layout_messages_match_the_voxel_grid() -> None:
         ((0.0, 0.0, 0.0), (-0.002, 0.002, 0.002)),
         ((0.0, 0.0, 0.0), (0.002, math.nan, 0.002)),
         ((0.0, math.inf, 0.0), (0.002, 0.002, 0.002)),
+        ((0.0, 0.0, 0.0), (1e-120, 1e-120, 1e-120)),
+        ((0.0, 0.0, 0.0), (2e-108, 2e-108, 2e-108)),
+        ((0.0, 0.0, 0.0), (1e120, 1e120, 1e120)),
     ]:
         layout = GridLayout(origin_m, spacing_m, (8, 8, 8), Alignment(), 1)
-        with pytest.raises(ValueError, match="must be") as from_grid:
+        with pytest.raises(ValueError, match="_m must ") as from_grid:
             VoxelGrid.from_layout(layout, np.zeros(layout.shape, dtype=bool))
-        with pytest.raises(ValueError, match="must be") as from_fractions:
+        with pytest.raises(ValueError, match="_m must ") as from_fractions:
             cut_cell_fractions(mesh, layout)
         assert str(from_fractions.value) == str(from_grid.value)
+
+
+@pytest.mark.parametrize(
+    ("origin_m", "spacing_m"),
+    [
+        ((0.005, 0.005, 0.005), 1e-120),
+        ((0.005, 0.005, 0.005), 2e-108),
+        ((-1e121, -1e121, -1e121), 1e120),
+    ],
+)
+def test_layout_whose_cell_volume_is_not_finite_and_positive_is_rejected(
+    origin_m: tuple[float, float, float], spacing_m: float
+) -> None:
+    """A finite positive spacing whose product underflows or overflows raises (issue #1586).
+
+    Without the check, a box covering all cells of a 1e-120 m layout had a volume of 0.0,
+    and a 1e120 m layout gave a NaN volume: a silent wrong result. A 2e-108 m layout has a
+    subnormal cell volume, already wrong by about 24 % from gradual underflow.
+    """
+    mesh = _mesh(_box([0.001, 0.001, 0.001], [0.009, 0.009, 0.009]))
+    layout = GridLayout(origin_m, (spacing_m,) * 3, (8, 8, 8), Alignment(), 1)
+    with pytest.raises(ValueError, match="finite positive cell volume"):
+        cut_cell_fractions(mesh, layout)
+    with pytest.raises(ValueError, match="finite positive cell volume"):
+        cut_cell_fractions_of_triangles(mesh.triangles_m, layout, find_shells(mesh))
 
 
 @pytest.mark.parametrize("bad", [8.5, 8.0, math.nan])

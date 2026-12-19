@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import math
+import sys
 from dataclasses import dataclass
 from functools import cached_property
 from typing import Any
@@ -12,6 +13,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from mrfoundry.core.validity import is_normal_positive
 from mrfoundry.mesh.alignment import Alignment, GridLayout
 
 __all__ = ["GENERATOR_NAME", "GENERATOR_VERSION", "VoxelGrid", "package_version"]
@@ -41,6 +43,31 @@ def _triple(values: ArrayLike, name: str) -> tuple[float, float, float]:
         raise ValueError(f"{name} must be finite, got {values!r}")
     x, y, z = (float(v) for v in array)
     return x, y, z
+
+
+def _checked_spacing(values: ArrayLike) -> tuple[float, float, float]:
+    """The voxel edge lengths of a grid layout; a ValueError where they are not valid.
+
+    The spacing must be finite and positive, and the cell volume (the product of the
+    edges) must be finite, positive and normal: a spacing such as 1e-120 m, whose volume
+    underflows to 0, or 1e120 m, whose volume overflows, would give a silent wrong volume
+    (issue #1586). So would a spacing such as 2e-108 m, whose volume is subnormal (below
+    ``sys.float_info.min``) and already off by about 24 % from gradual underflow. The
+    volume is the left-to-right float product of the edges, as :class:`VoxelGrid` and
+    the volume fractions compute it, so a product that overflows or underflows on the
+    way is rejected even when the exact volume would fit. This is the one check, with
+    one set of messages, for :class:`VoxelGrid` and the cut-cell volume fractions.
+    """
+    spacing = _triple(values, "spacing_m")
+    if any(s <= 0.0 for s in spacing):
+        raise ValueError(f"spacing_m must be positive, got {values!r}")
+    cell_volume_m3 = math.prod(spacing)
+    if not is_normal_positive(cell_volume_m3):
+        raise ValueError(
+            f"spacing_m must give a finite positive cell volume of at least "
+            f"{sys.float_info.min!r} m^3, got {values!r} (cell volume {cell_volume_m3!r} m^3)"
+        )
+    return spacing
 
 
 @dataclass(frozen=True, eq=False)
@@ -76,9 +103,7 @@ class VoxelGrid:
         if mask.size == 0:
             raise ValueError("mask must not be empty")
         mask.flags.writeable = False
-        spacing = _triple(self.spacing_m, "spacing_m")
-        if any(s <= 0.0 for s in spacing):
-            raise ValueError(f"spacing_m must be positive, got {self.spacing_m!r}")
+        spacing = _checked_spacing(self.spacing_m)
         if self.padding_voxels < 0:
             raise ValueError("padding_voxels must not be negative")
         object.__setattr__(self, "mask", mask)
