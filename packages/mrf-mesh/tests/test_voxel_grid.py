@@ -90,6 +90,39 @@ def test_grid_accepts_an_extreme_spacing_whose_cell_volume_is_finite_and_positiv
     assert math.isfinite(large.voxel_volume_m3)
 
 
+def test_grid_volume_that_overflows_raises() -> None:
+    """A total volume that overflows to inf raises, though the cell volume is finite (#1595).
+
+    A spacing of 1e102 m gives a finite cell volume of 1e306 m^3, but 512 of them overflow:
+    without the check, ``volume_m3`` was inf, a silent wrong result.
+    """
+    grid = VoxelGrid(
+        mask=np.ones((8, 8, 8), dtype=bool), origin_m=(0.0, 0.0, 0.0), spacing_m=(1e102,) * 3
+    )
+    assert math.isfinite(grid.voxel_volume_m3)
+    with pytest.raises(ValueError, match="volume_m3 must be finite"):
+        _ = grid.volume_m3
+
+
+def test_grid_volume_just_below_the_overflow_is_kept() -> None:
+    """The total volume check rejects only a volume that is not finite."""
+    mask = np.zeros((8, 8, 8), dtype=bool)
+    mask.ravel()[:179] = True  # 179 * 1e306 m^3 = 1.79e308 m^3, below the largest float
+    grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(1e102,) * 3)
+    assert grid.volume_m3 == 179 * grid.voxel_volume_m3
+
+
+@pytest.mark.parametrize(
+    "spacing_m", [(0.1, 0.2, 0.3), (1e-3, 1e-3, 1e-3), (1e-100,) * 3, (1e100,) * 3]
+)
+def test_grid_volume_of_a_valid_layout_is_unchanged(spacing_m: tuple[float, float, float]) -> None:
+    """A valid layout gives the same total volume, bit for bit, as before the check."""
+    mask = np.zeros((4, 3, 2), dtype=bool)
+    mask[1:3, 1, :] = True
+    grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=spacing_m)
+    assert grid.volume_m3 == grid.inside_count * math.prod(spacing_m)
+
+
 def test_equality_and_hash() -> None:
     a, b = _small_grid(), _small_grid()
     assert a == b

@@ -630,6 +630,89 @@ def test_layout_whose_cell_volume_is_not_finite_and_positive_is_rejected(
         cut_cell_fractions_of_triangles(mesh.triangles_m, layout, find_shells(mesh))
 
 
+# trimesh's vertex grouping casts coordinates of about 1e103 m to int64 and warns.
+_HUGE_COORDINATES = pytest.mark.filterwarnings(
+    "ignore:invalid value encountered in cast:RuntimeWarning"
+)
+
+
+def _huge_box_layout(spacing_m: float) -> tuple[SurfaceMesh, GridLayout]:
+    """A box that covers all 512 cells of an 8 x 8 x 8 layout of the given spacing.
+
+    The unit box is scaled after it is built, so that trimesh never squares the huge
+    coordinates (its face normals would overflow and warn).
+    """
+    vertices, faces = _box([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])
+    mesh = _mesh((vertices * (8.0 * spacing_m), faces))
+    return mesh, GridLayout((0.0, 0.0, 0.0), (spacing_m,) * 3, (8, 8, 8), Alignment(), 1)
+
+
+@_HUGE_COORDINATES
+def test_volume_that_overflows_raises() -> None:
+    """A total volume that overflows to inf raises, though the cell volume is finite (#1595).
+
+    A spacing of 3e102 m gives a finite cell volume of 2.7e307 m^3; a box over all 512
+    cells has fractions of exactly 1, and their sum times the cell volume overflows. Without
+    the check, ``volume_m3`` was inf, a silent wrong result.
+    """
+    mesh, layout = _huge_box_layout(3e102)
+    result = cut_cell_fractions(mesh, layout)
+    assert math.isfinite(result.cell_volume_m3)
+    assert float(result.fractions.sum()) == 512.0
+    with pytest.raises(ValueError, match="volume_m3 must be finite"):
+        _ = result.volume_m3
+    with pytest.raises(ValueError, match="volume_m3 must be finite"):
+        _ = result.upper_volume_m3
+
+
+@_HUGE_COORDINATES
+def test_volume_overflow_message_matches_the_voxel_grid() -> None:
+    """The fractions and the voxel grid raise the same message for the same total volume."""
+    mesh, layout = _huge_box_layout(3e102)
+    with pytest.raises(ValueError, match="volume_m3 must be finite") as from_fractions:
+        _ = cut_cell_fractions(mesh, layout).volume_m3
+    grid = VoxelGrid.from_layout(layout, np.ones(layout.shape, dtype=bool))
+    with pytest.raises(ValueError, match="volume_m3 must be finite") as from_grid:
+        _ = grid.volume_m3
+    assert str(from_fractions.value) == str(from_grid.value)
+
+
+def test_upper_volume_that_overflows_raises() -> None:
+    """An upper bound that overflows raises, though the lower bound is finite (#1595)."""
+    result = CutCellFractions(
+        fractions=np.array([[[1.0, 0.0]]]),
+        undetermined_cells=np.array([1], dtype=np.int64),
+        undetermined_upper=np.array([1.0]),
+        cell_volume_m3=1.5e308,
+    )
+    assert result.volume_m3 == 1.5e308
+    with pytest.raises(ValueError, match="volume_m3 must be finite"):
+        _ = result.upper_volume_m3
+
+
+@pytest.mark.parametrize("spacing_m", [0.002, 0.5])
+def test_volume_of_a_valid_layout_is_unchanged(spacing_m: float) -> None:
+    """A valid layout gives the same volume and upper bound, bit for bit, as before the check."""
+    mesh, layout = _huge_box_layout(spacing_m)
+    result = cut_cell_fractions(mesh, layout)
+    assert result.cell_volume_m3 == float(np.prod(np.asarray(layout.spacing_m)))
+    assert result.volume_m3 == float(result.fractions.sum()) * result.cell_volume_m3
+    assert result.upper_volume_m3 == result.volume_m3
+
+
+@pytest.mark.parametrize("cell_volume_m3", [8e-9, 1e-300, 1e300])
+def test_volume_and_upper_bound_of_finite_totals_are_unchanged(cell_volume_m3: float) -> None:
+    """Finite totals, even extreme ones, are the same bit for bit as before the check."""
+    result = CutCellFractions(
+        fractions=np.array([[[1.0, 0.25]]]),
+        undetermined_cells=np.array([1], dtype=np.int64),
+        undetermined_upper=np.array([0.75]),
+        cell_volume_m3=cell_volume_m3,
+    )
+    assert result.volume_m3 == 1.25 * cell_volume_m3
+    assert result.upper_volume_m3 == 1.25 * cell_volume_m3 + 0.5 * cell_volume_m3
+
+
 @pytest.mark.parametrize("bad", [8.5, 8.0, math.nan])
 def test_non_integer_shape_is_rejected(bad: float) -> None:
     """A shape entry that is not an integer raises, as in the mask; it is not truncated."""
