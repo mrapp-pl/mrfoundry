@@ -70,6 +70,24 @@ def _checked_spacing(values: ArrayLike) -> tuple[float, float, float]:
     return spacing
 
 
+def _checked_volume_m3(volume_m3: float, cells: float, cell_volume_m3: float) -> float:
+    """A total volume of ``cells`` cells of ``cell_volume_m3``; a ValueError where not finite.
+
+    :func:`_checked_spacing` keeps the cell volume finite, but the total can still overflow:
+    an 8 x 8 x 8 grid of 1e102 m cells holds 512 * 1e306 m^3 (issue #1595). The caller
+    computes ``volume_m3`` as before, so a finite total is returned unchanged, bit for bit.
+    ``cells`` (an int for :class:`VoxelGrid`, the sum of the fractions for the cut-cell
+    volume fractions) only goes into the message. This is the one check, with one message,
+    for :attr:`VoxelGrid.volume_m3` and the volumes of the cut-cell volume fractions.
+    """
+    if not math.isfinite(volume_m3):
+        raise ValueError(
+            f"volume_m3 must be finite, got {volume_m3!r} m^3 for {float(cells)!r} cells of "
+            f"{cell_volume_m3!r} m^3; the grid layout is too large for float64"
+        )
+    return volume_m3
+
+
 @dataclass(frozen=True, eq=False)
 class VoxelGrid:
     """An immutable boolean voxel grid in SI units.
@@ -150,8 +168,14 @@ class VoxelGrid:
 
     @property
     def volume_m3(self) -> float:
-        """Volume of all voxels inside the solid."""
-        return self.inside_count * self.voxel_volume_m3
+        """Volume of all voxels inside the solid.
+
+        Raises:
+            ValueError: If the volume is not finite (it overflows float64).
+        """
+        inside = self.inside_count
+        voxel_volume_m3 = self.voxel_volume_m3
+        return _checked_volume_m3(inside * voxel_volume_m3, inside, voxel_volume_m3)
 
     @property
     def max_spacing_m(self) -> float:

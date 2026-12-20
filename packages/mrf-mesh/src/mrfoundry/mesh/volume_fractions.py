@@ -99,7 +99,7 @@ from mrfoundry.mesh.alignment import (
     coordinate_band_voxels,
     max_abs_coordinate_m,
 )
-from mrfoundry.mesh.voxel_grid import _checked_spacing, _triple
+from mrfoundry.mesh.voxel_grid import _checked_spacing, _checked_volume_m3, _triple
 from mrfoundry.mesh.voxelization import require_watertight
 
 __all__ = ["CutCellFractions", "cut_cell_fractions", "cut_cell_fractions_of_triangles"]
@@ -145,15 +145,26 @@ class CutCellFractions:
         1 mm voxels and three placements, it was 2.1e-5 to 2.4e-4 below the volume of the
         union, far above the rounding. Callers that need the volume of such a model must not
         take it as exact; :attr:`upper_volume_m3` bounds it from above.
+
+        Raises:
+            ValueError: If the volume is not finite (it overflows float64).
         """
-        return float(self.fractions.sum()) * self.cell_volume_m3
+        cells = float(self.fractions.sum())
+        return _checked_volume_m3(cells * self.cell_volume_m3, cells, self.cell_volume_m3)
 
     @property
     def upper_volume_m3(self) -> float:
-        """The upper bound of the material volume; :attr:`volume_m3` without undetermined cells."""
+        """The upper bound of the material volume; :attr:`volume_m3` without undetermined cells.
+
+        Raises:
+            ValueError: If this bound or :attr:`volume_m3` is not finite (it overflows
+                float64).
+        """
         lower = self.fractions.ravel()[self.undetermined_cells]
         excess = float((self.undetermined_upper - lower).sum())
-        return self.volume_m3 + excess * self.cell_volume_m3
+        upper_m3 = self.volume_m3 + excess * self.cell_volume_m3
+        cells = float(self.fractions.sum()) + excess
+        return _checked_volume_m3(upper_m3, cells, self.cell_volume_m3)
 
 
 def cut_cell_fractions(surface_mesh: SurfaceMesh, layout: GridLayout) -> CutCellFractions:
