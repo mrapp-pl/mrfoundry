@@ -123,6 +123,7 @@ __all__ = [
     "choke_element",
     "load_manifest",
     "load_profile",
+    "pour_time_method_mismatches",
     "profile_content_hash",
     "profile_data_files",
     "profile_source_key",
@@ -786,6 +787,44 @@ class PourTimeMethodRecord(_Record):
         if (self.method == "chart") != (self.table is not None):
             raise ValueError("table is required for, and only for, method 'chart'")
         return self
+
+
+def pour_time_method_mismatches(
+    unit: str, mass_basis: MassBasis | None, record: PourTimeMethodRecord
+) -> tuple[str, ...]:
+    """How a value contradicts the pour time method record its ``pour_time_definition`` names.
+
+    A value in ``s/kg^0.5`` (the coefficient s of tau = s * sqrt(m)) needs a ``sqrt_mass``
+    method with its ``mass_basis``. Any other value (mu, or one with ``mass_basis`` for a mass
+    range) keeps its own basis. The profile checker applies this to a parameter and
+    :class:`ProfileResolver` to a project override.
+
+    Args:
+        unit: the unit of the value.
+        mass_basis: the ``mass_basis`` the value states.
+        record: the record its ``pour_time_definition`` names.
+
+    Returns:
+        One message per mismatch, empty if the value agrees with the record.
+    """
+    if unit != SQRT_MASS_COEFFICIENT_UNIT:
+        return ()
+    mismatches: list[str] = []
+    if record.method != "sqrt_mass":
+        mismatches.append(
+            f"pour_time_definition {record.id!r} has method {record.method!r}; a parameter in "
+            f"{SQRT_MASS_COEFFICIENT_UNIT!r} needs a 'sqrt_mass' method"
+        )
+    if mass_basis != record.mass_basis:
+        stated = (
+            "states no mass_basis"
+            if record.mass_basis is None
+            else f"has mass_basis {record.mass_basis!r}"
+        )
+        mismatches.append(
+            f"mass_basis is {mass_basis!r}, but its pour_time_definition {record.id!r} {stated}"
+        )
+    return tuple(mismatches)
 
 
 class PourRecord(_Record):
@@ -1763,7 +1802,9 @@ class ProjectOverride(_Model):
     profile entry. An override of the pour time coefficient s (a value in ``s/kg^0.5``) or of
     the loss coefficient mu (id ``loss_coefficient``) must state both, or it fails validation.
     The mass of mu is the gross poured mass. With a profile, ``pour_time_definition`` must be a
-    pour time method record of it (checked by :class:`ProfileResolver`).
+    pour time method record of it, and an override of s must name a ``sqrt_mass`` method with
+    its ``mass_basis``, as the profile checker requires of a profile entry (both checked by
+    :class:`ProfileResolver`; see :func:`pour_time_method_mismatches`).
     """
 
     parameter_id: EntryId
@@ -1853,7 +1894,9 @@ class ProfileResolver:
     Raises:
         ProfileResolutionError: if a parameter is overridden more than once, or, with a
             profile, an override names a ``pour_time_definition`` that is not a pour time
-            method record of it (as :meth:`expand` refuses for a query).
+            method record of it (as :meth:`expand` refuses for a query), or an override of s
+            (a value in ``s/kg^0.5``) names one that is not a ``sqrt_mass`` method with its
+            ``mass_basis`` (as the profile checker reports for a profile entry).
     """
 
     def __init__(
@@ -1877,14 +1920,18 @@ class ProfileResolver:
                 )
             by_id[override.parameter_id] = override
             definition = override.pour_time_definition
-            if (
-                profile is not None
-                and definition is not None
-                and not isinstance(profile.record(definition), PourTimeMethodRecord)
-            ):
+            if profile is None or definition is None:
+                continue
+            record = profile.record(definition)
+            if not isinstance(record, PourTimeMethodRecord):
                 raise ProfileResolutionError(
                     f"the project override of {override.parameter_id} has pour_time_definition "
                     f"{definition!r}, which is not a pour time method record of {self._where()}"
+                )
+            mismatches = pour_time_method_mismatches(override.unit, override.mass_basis, record)
+            if mismatches:
+                raise ProfileResolutionError(
+                    f"the project override of {override.parameter_id}: {'; '.join(mismatches)}"
                 )
         self._overrides = by_id
 

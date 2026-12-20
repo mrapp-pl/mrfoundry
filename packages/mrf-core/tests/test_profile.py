@@ -1676,6 +1676,53 @@ def test_an_override_of_s_or_mu_is_checked_like_the_value_it_replaces(
     assert plain.result.warnings == ()
 
 
+def test_an_override_of_s_names_a_sqrt_mass_method_with_its_mass_basis(
+    profile_a: Profile,
+) -> None:
+    # The rules of the profile checker for a parameter in s/kg^0.5 (issue #1581): METHOD_A is a
+    # FICTITIOUS sqrt_mass method in gross poured mass, CHART_A a chart method in casting mass.
+    method_message = (
+        "pour_time_definition 'a_chart_stopper_to_riser' has method 'chart'; a parameter in "
+        "'s/kg^0.5' needs a 'sqrt_mass' method"
+    )
+    other_basis = s_override(mass_basis="casting", pour_time_definition=METHOD_A)
+    with pytest.raises(
+        ProfileResolutionError,
+        match=re.escape(
+            f"the project override of {S_ID}: mass_basis is 'casting', but its "
+            "pour_time_definition 'a_sqrt_mass_stopper_to_riser' has mass_basis 'gross_poured'"
+        ),
+    ):
+        ProfileResolver(profile_a, overrides=[other_basis])
+    chart = s_override(mass_basis="casting", pour_time_definition=CHART_A)
+    with pytest.raises(ProfileResolutionError) as raised:
+        ProfileResolver(profile_a, overrides=[chart])
+    assert str(raised.value) == f"the project override of {S_ID}: {method_message}"
+    both = s_override(mass_basis="gross_poured", pour_time_definition=CHART_A)
+    with pytest.raises(ProfileResolutionError) as raised:
+        ProfileResolver(profile_a, overrides=[both])
+    assert str(raised.value) == (
+        f"the project override of {S_ID}: {method_message}; mass_basis is 'gross_poured', but "
+        "its pour_time_definition 'a_chart_stopper_to_riser' has mass_basis 'casting'"
+    )
+    # A matching override resolves; mu keeps its own basis, as a profile entry of it does.
+    matching = s_override(mass_basis="gross_poured", pour_time_definition=METHOD_A)
+    steel = ProfileQuery(alloy_id=STEEL_A, mass_basis="gross_poured", pour_time_definition=METHOD_A)
+    fine = ProfileResolver(profile_a, overrides=[matching]).parameter(S_ID, steel, unit=S_UNIT)
+    assert fine is not None
+    assert fine.layer is ResolutionLayer.PROJECT_OVERRIDE
+    mu = s_override(
+        parameter_id="loss_coefficient",
+        unit="1",
+        value=0.15,
+        mass_basis="gross_poured",
+        pour_time_definition=CHART_A,
+    )
+    ProfileResolver(profile_a, overrides=[mu])
+    # Without a profile there is no record to check against.
+    ProfileResolver(None, overrides=[other_basis])
+
+
 def test_the_public_value_names_the_input_a_profile_entry_needs(profile_a: Profile) -> None:
     constants = {FICTITIOUS_CONSTANT.id: FICTITIOUS_CONSTANT}
     resolver = ProfileResolver(profile_a, constants=constants)
