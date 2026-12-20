@@ -640,11 +640,12 @@ def _huge_box_layout(spacing_m: float) -> tuple[SurfaceMesh, GridLayout]:
     """A box that covers all 512 cells of an 8 x 8 x 8 layout of the given spacing.
 
     The unit box is scaled after it is built, so that trimesh never squares the huge
-    coordinates (its face normals would overflow and warn).
+    coordinates (its face normals would overflow and warn). The box fills every cell, so the
+    layout has no empty padding layer.
     """
     vertices, faces = _box([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])
     mesh = _mesh((vertices * (8.0 * spacing_m), faces))
-    return mesh, GridLayout((0.0, 0.0, 0.0), (spacing_m,) * 3, (8, 8, 8), Alignment(), 1)
+    return mesh, GridLayout((0.0, 0.0, 0.0), (spacing_m,) * 3, (8, 8, 8), Alignment(), 0)
 
 
 @_HUGE_COORDINATES
@@ -686,8 +687,29 @@ def test_upper_volume_that_overflows_raises() -> None:
         cell_volume_m3=1.5e308,
     )
     assert result.volume_m3 == 1.5e308
-    with pytest.raises(ValueError, match="volume_m3 must be finite"):
+    with pytest.raises(ValueError, match=r"^upper_volume_m3 must be finite"):
         _ = result.upper_volume_m3
+
+
+@pytest.mark.parametrize(
+    ("fraction", "cell_volume_m3"),
+    [(math.nan, 1e-9), (1.0, math.nan), (1.0, -math.inf), (0.0, math.inf)],
+)
+def test_volume_of_non_finite_inputs_names_them_in_the_message(
+    fraction: float, cell_volume_m3: float
+) -> None:
+    """A directly built instance with a non-finite input raises, and the message names it.
+
+    The message does not blame the size of the grid layout alone (#1595).
+    """
+    result = CutCellFractions(
+        fractions=np.array([[[fraction]]]),
+        undetermined_cells=np.array([], dtype=np.int64),
+        undetermined_upper=np.array([]),
+        cell_volume_m3=cell_volume_m3,
+    )
+    with pytest.raises(ValueError, match=r"^volume_m3 must be finite.*or an input is not finite"):
+        _ = result.volume_m3
 
 
 @pytest.mark.parametrize("spacing_m", [0.002, 0.5])

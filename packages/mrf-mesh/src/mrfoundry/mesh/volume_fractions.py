@@ -147,7 +147,8 @@ class CutCellFractions:
         take it as exact; :attr:`upper_volume_m3` bounds it from above.
 
         Raises:
-            ValueError: If the volume is not finite (it overflows float64).
+            ValueError: If the volume is not finite: it overflows float64, or a directly
+                built instance has a fraction or cell volume that is not finite.
         """
         cells = float(self.fractions.sum())
         return _checked_volume_m3(cells * self.cell_volume_m3, cells, self.cell_volume_m3)
@@ -157,14 +158,14 @@ class CutCellFractions:
         """The upper bound of the material volume; :attr:`volume_m3` without undetermined cells.
 
         Raises:
-            ValueError: If this bound or :attr:`volume_m3` is not finite (it overflows
-                float64).
+            ValueError: If this bound or :attr:`volume_m3` is not finite, as in
+                :attr:`volume_m3`.
         """
         lower = self.fractions.ravel()[self.undetermined_cells]
         excess = float((self.undetermined_upper - lower).sum())
         upper_m3 = self.volume_m3 + excess * self.cell_volume_m3
         cells = float(self.fractions.sum()) + excess
-        return _checked_volume_m3(upper_m3, cells, self.cell_volume_m3)
+        return _checked_volume_m3(upper_m3, cells, self.cell_volume_m3, "upper_volume_m3")
 
 
 def cut_cell_fractions(surface_mesh: SurfaceMesh, layout: GridLayout) -> CutCellFractions:
