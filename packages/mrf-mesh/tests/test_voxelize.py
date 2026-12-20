@@ -161,18 +161,36 @@ def test_fill_checks_the_spacing_before_any_computation(spacing_m: float, scale:
         assert str(raised.value) == expected
 
 
+# The inside count and mask hash of the 8 mm box per spacing, as voxelize gave them before
+# the early spacing check of issue #1596, so that a change shared by all three
+# entry points still shows.
+_VALID_FILLS_BEFORE = [
+    (0.002, 64, "5e3a20cfd5f563b721a0cec3c5f6424d772a666723f12d930fae659b1f29c172"),
+    (
+        (0.001, 0.0015, 0.002),
+        160,
+        "f4f35702f6118fbe2cc4e2004301bdf31146e19b2eb689c17b57043a89c11547",
+    ),
+    (0.5, 0, "76c475bf28eea2864d4112b2b87481e1e16478fb148f7dfefd18f899add4731b"),
+]
+
+
 @pytest.mark.filterwarnings("error")
-@pytest.mark.parametrize("spacing_m", [0.002, (0.001, 0.0015, 0.002), 0.5])
-def test_a_valid_spacing_fills_as_before(spacing_m: float | tuple[float, float, float]) -> None:
+@pytest.mark.parametrize(("spacing_m", "inside_count", "mask_sha256"), _VALID_FILLS_BEFORE)
+def test_a_valid_spacing_fills_as_before(
+    spacing_m: float | tuple[float, float, float], inside_count: int, mask_sha256: str
+) -> None:
     """The early spacing check leaves a valid layout's grid unchanged, bit for bit (#1596).
 
-    The grid keeps the layout's spacing and origin exactly, the stacked volume is the
-    float product of the spacing times the cell count, as before the check, and all three
-    entry points give the same mask.
+    The mask and its inside count are the ones pinned from before the check, the grid
+    keeps the layout's spacing and origin exactly, the stacked volume is the float product
+    of the spacing times the cell count, and all three entry points give the same mask.
     """
     mesh = _box_mesh()
     layout = layout_voxel_grid(mesh.bounds_m, spacing_m, NONE)
     grid = voxelize(mesh, layout)
+    assert grid.inside_count == inside_count
+    assert grid.mask_sha256 == mask_sha256
     fill = fill_material(mesh.triangles_m, layout)
     assert grid.spacing_m == layout.spacing_m
     assert grid.origin_m == layout.origin_m
