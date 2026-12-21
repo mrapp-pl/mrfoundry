@@ -161,6 +161,71 @@ def test_fill_checks_the_spacing_before_any_computation(spacing_m: float, scale:
         assert str(raised.value) == expected
 
 
+# Origins that are not finite on one axis: a NaN casts to int64 with a numpy warning in the
+# fill, and an infinity subtracts from itself to NaN, when nothing stops them first.
+_NOT_FINITE_ORIGINS = [
+    (float("nan"), 0.0, 0.0),
+    (0.0, float("inf"), 0.0),
+    (0.0, 0.0, float("-inf")),
+]
+_NOT_FINITE_ORIGIN_IDS = ["nan", "+inf", "-inf"]
+
+
+def _origin_layout(origin_m: tuple[float, float, float]) -> GridLayout:
+    """An 8 x 8 x 8 layout of 2 mm cells with the given origin."""
+    return GridLayout(origin_m, (0.002,) * 3, (8, 8, 8), NONE, 1)
+
+
+def _origin_error(layout: GridLayout) -> str:
+    """The message of the ValueError that the voxel grid raises for the layout's origin."""
+    with pytest.raises(ValueError, match="origin_m must be finite") as raised:
+        VoxelGrid.from_layout(layout, np.zeros(layout.shape, dtype=bool))
+    return str(raised.value)
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("origin_m", _NOT_FINITE_ORIGINS, ids=_NOT_FINITE_ORIGIN_IDS)
+def test_voxelize_checks_the_origin_before_any_computation(
+    origin_m: tuple[float, float, float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A layout whose origin is not finite raises before the fill (issue #1601).
+
+    Before, ``voxelize`` found the shells and ran the fill, which printed numpy "invalid
+    value" warnings, and only then raised from the voxel grid it built. The error is the
+    one of :class:`VoxelGrid`, with no numpy warning, and no shell search or fill runs.
+    """
+
+    def not_reached(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("voxelize computed before it checked the origin")
+
+    mesh = _box_mesh()
+    layout = _origin_layout(origin_m)
+    expected = _origin_error(layout)
+    with pytest.raises(ValueError, match="origin_m must be finite") as raised:
+        voxelize(mesh, layout)
+    assert str(raised.value) == expected
+    monkeypatch.setattr(voxelization, "find_shells", not_reached)
+    monkeypatch.setattr(voxelization, "fill_material", not_reached)
+    with pytest.raises(ValueError, match="origin_m must be finite") as raised:
+        voxelize(mesh, layout)
+    assert str(raised.value) == expected
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("origin_m", _NOT_FINITE_ORIGINS, ids=_NOT_FINITE_ORIGIN_IDS)
+def test_fill_checks_the_origin_before_any_computation(
+    origin_m: tuple[float, float, float],
+) -> None:
+    """The fill of triangles raises the same error with no numpy warning (issue #1601)."""
+    triangles_m = _box_mesh().triangles_m
+    layout = _origin_layout(origin_m)
+    expected = _origin_error(layout)
+    for fill in (voxelize_triangles, fill_material):
+        with pytest.raises(ValueError, match="origin_m must be finite") as raised:
+            fill(triangles_m, layout)
+        assert str(raised.value) == expected
+
+
 # The inside count and mask hash of the 8 mm box per spacing, as voxelize gave them before
 # the early spacing check of issue #1596, so that a change shared by all three
 # entry points still shows.
@@ -182,7 +247,8 @@ def test_a_valid_spacing_fills_as_before(
 ) -> None:
     """The early spacing check leaves a valid layout's grid unchanged, bit for bit (#1596).
 
-    The mask and its inside count are the ones pinned from before the check, the grid
+    So does the early origin check (#1601). The mask and its inside count are the ones
+    pinned from before the checks, the grid
     keeps the layout's spacing and origin exactly, the stacked volume is the float product
     of the spacing times the cell count, and all three entry points give the same mask.
     """
