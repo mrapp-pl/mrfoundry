@@ -3,7 +3,8 @@
 An unterminated override, embedding or isolate in a stored string (project name, analysis
 name, unit, warning, step output, ...) would keep acting on the report text that follows it
 in the same block, in the browser and in the PDF. The report keeps the stored text and closes
-every scope the text leaves open, right after the field.
+every scope the text leaves open, right after the field. A PDF or PDI that closes no scope
+the stored text opened itself is dropped, so it cannot close a scope the report opened.
 """
 
 import hashlib
