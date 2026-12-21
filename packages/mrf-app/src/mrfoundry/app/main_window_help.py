@@ -1,0 +1,135 @@
+"""Help menu of the main window: About, User guide, Keyboard shortcuts, licenses, About Qt.
+
+This block of :mod:`mrfoundry.app.main_window` follows the pattern described in
+:mod:`mrfoundry.app.main_window_report`: module-level functions that take the window as
+their first argument, one-line methods of the same name on ``MainWindow`` that call them,
+and translated texts written as literal ``QCoreApplication.translate("MainWindow", ...)``
+calls so the ``.ts`` files do not change. The Help menu itself is still built in
+``MainWindow.__init__`` and translated in ``MainWindow.retranslate_ui``.
+
+``user_guide_dir``, ``notices_file`` and ``bring_to_front`` are looked up in
+:mod:`mrfoundry.app.main_window` when a function runs, not imported here: tests replace
+the first two there, and ``bring_to_front`` is defined there.
+"""
+
+from types import ModuleType
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import QCoreApplication, QUrl
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import QMessageBox
+
+from mrfoundry.app.help_viewer import USER_GUIDE_INDEX_NAME, HelpViewer
+from mrfoundry.app.logging_setup import current_log_file
+from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS
+from mrfoundry.app.shortcuts_dialog import ShortcutsDialog
+from mrfoundry.app.version import app_version
+
+if TYPE_CHECKING:
+    from mrfoundry.app.main_window import MainWindow
+
+
+def _main_window_module() -> ModuleType:
+    """Return :mod:`mrfoundry.app.main_window` (imported here: it imports this module)."""
+    from mrfoundry.app import main_window
+
+    return main_window
+
+
+def about_title(window: "MainWindow") -> str:
+    """Return the title of the About dialog."""
+    app_name = _main_window_module().APP_NAME
+    return QCoreApplication.translate("MainWindow", "About {app}").format(app=app_name)
+
+
+def about_text(window: "MainWindow") -> str:
+    """Return the text of the About dialog."""
+    app_name = _main_window_module().APP_NAME
+    text = QCoreApplication.translate(
+        "MainWindow",
+        "{app}, version {version}.\n\n"
+        "Design of risers and gating systems for castings, "
+        "with a source for every number.",
+    ).format(app=app_name, version=app_version())
+    log_file = current_log_file()
+    if log_file is not None:
+        text += "\n\n" + QCoreApplication.translate("MainWindow", "Log file: {path}").format(
+            path=log_file
+        )
+    else:
+        # Imported here: mrfoundry.app.main imports the main window.
+        from mrfoundry.app.main import file_logging_off
+
+        failure = file_logging_off()
+        if failure is None:
+            return text
+        folder, error = failure
+        text += "\n\n" + QCoreApplication.translate(
+            "MainWindow", "No log file is written: cannot write to {folder}: {error}"
+        ).format(folder=folder, error=error)
+    return text
+
+
+def show_about(window: "MainWindow") -> None:
+    """Show the About dialog."""
+    QMessageBox.about(window, window.about_title(), window.about_text())
+
+
+def show_user_guide(window: "MainWindow") -> None:
+    """Open the offline user guide at its first page, or say that it is missing."""
+    main_window = _main_window_module()
+    guide_dir = main_window.user_guide_dir()
+    if window.help_viewer is None or window.help_viewer.guide_dir != guide_dir:
+        if not (guide_dir / USER_GUIDE_INDEX_NAME).is_file():
+            QMessageBox.warning(
+                window,
+                QCoreApplication.translate("MainWindow", "User guide"),
+                QCoreApplication.translate(
+                    "MainWindow", "The user guide is missing: {path}"
+                ).format(path=guide_dir),
+            )
+            return
+        if window.help_viewer is not None:  # the guide moved: drop the old window
+            window.help_viewer.close()
+            window.help_viewer.deleteLater()
+        window.help_viewer = HelpViewer(guide_dir, window)
+        window.help_viewer.show_index()
+    main_window.bring_to_front(window.help_viewer)
+
+
+def show_keyboard_shortcuts(window: "MainWindow") -> None:
+    """Show the list of the window's keyboard shortcuts (Help > Keyboard shortcuts)."""
+    if window.shortcuts_dialog is None:
+        actions = {name: getattr(window, name) for name in WINDOW_SHORTCUTS}
+        window.shortcuts_dialog = ShortcutsDialog(actions, window)
+    _main_window_module().bring_to_front(window.shortcuts_dialog)
+
+
+def show_third_party_notices(window: "MainWindow") -> None:
+    """Open the installed third-party notices file, or say that this run has none."""
+    main_window = _main_window_module()
+    path = main_window.notices_file()
+    if path is None:
+        QMessageBox.information(
+            window,
+            QCoreApplication.translate("MainWindow", "Third-party licenses"),
+            QCoreApplication.translate(
+                "MainWindow",
+                "The third-party license notices are installed with the {app} setup "
+                "(the licenses folder next to the program). They are not available "
+                "in this run.",
+            ).format(app=main_window.APP_NAME),
+        )
+    elif not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+        QMessageBox.warning(
+            window,
+            QCoreApplication.translate("MainWindow", "Third-party licenses"),
+            QCoreApplication.translate("MainWindow", "The file could not be opened: {path}").format(
+                path=path
+            ),
+        )
+
+
+def show_about_qt(window: "MainWindow") -> None:
+    """Show the standard "About Qt" dialog."""
+    QMessageBox.aboutQt(window)
