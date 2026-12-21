@@ -476,31 +476,29 @@ def _box_pairs(
     if cell <= 0.0:
         # All boxes are the same single point: any cell size puts them in one cell.
         cell = 1.0
-    if len(a) + len(b) <= _MAX_CELL_ENTRIES:
-        # Doubling the cell size ends: at one cell per axis every box takes one entry.
-        while True:
-            dims = np.floor((hi - lo) / cell).astype(np.int64) + 1
-            cells_a = _cell_ranges(a, lo, cell, dims, tolerance_m)
-            cells_b = _cell_ranges(b, lo, cell, dims, tolerance_m)
-            if int(cells_a[2].sum() + cells_b[2].sum()) <= _MAX_CELL_ENTRIES:
-                break
-            cell *= 2.0
+    # Doubling the cell size cuts the entries of the boxes larger than a cell, but puts more
+    # boxes in every cell: double only while that at least halves the entries. Past that,
+    # and always once the boxes alone exceed the cap (each box takes at least one entry),
+    # pair blocks of boxes instead: a block of b with at most half the cap of entries, and
+    # a block of a with the rest. Each pair comes from the one pair of blocks that holds
+    # its two boxes, so the pairs found do not depend on the blocks.
+    half = _MAX_CELL_ENTRIES // 2
+    dims, cells_a, cells_b = _grid(a, b, lo, hi, cell, tolerance_m)
+    entries = int(cells_a[2].sum() + cells_b[2].sum())
+    while entries > _MAX_CELL_ENTRIES:
+        wider = _grid(a, b, lo, hi, 2.0 * cell, tolerance_m)
+        wider_entries = int(wider[1][2].sum() + wider[2][2].sum())
+        # Every single box must fit in a block.
+        blocks_fit = max(int(cells_a[2].max()), int(cells_b[2].max())) <= half
+        if blocks_fit and 2 * wider_entries > entries:
+            break
+        cell *= 2.0
+        dims, cells_a, cells_b = wider
+        entries = wider_entries
+    if entries <= _MAX_CELL_ENTRIES:
         for pa, pb in _grid_pairs(a, b, cells_a, cells_b, dims, tolerance_m, single_cells):
             yield keep_a[pa], keep_b[pb]
         return
-    # Every box takes at least one cell entry, so the entries of all boxes never fit under
-    # the cap, whatever the cell size. Keep the cell size and pair blocks of boxes instead:
-    # a block of b with at most half the cap of entries, and a block of a with the rest.
-    # Each pair comes from the one pair of blocks that holds its two boxes.
-    half = _MAX_CELL_ENTRIES // 2
-    while True:
-        dims = np.floor((hi - lo) / cell).astype(np.int64) + 1
-        cells_a = _cell_ranges(a, lo, cell, dims, tolerance_m)
-        cells_b = _cell_ranges(b, lo, cell, dims, tolerance_m)
-        # Every single box must fit in a block.
-        if max(int(cells_a[2].max()), int(cells_b[2].max())) <= half:
-            break
-        cell *= 2.0
     for start_b, stop_b in _blocks(cells_b[2], half):
         block_b = _cell_block(cells_b, start_b, stop_b)
         budget_a = _MAX_CELL_ENTRIES - int(block_b[2].sum())
@@ -516,6 +514,23 @@ def _box_pairs(
                 single_cells,
             ):
                 yield keep_a[start_a + pa], keep_b[start_b + pb]
+
+
+def _grid(
+    a: NDArray[np.float64],
+    b: NDArray[np.float64],
+    lo: NDArray[np.float64],
+    hi: NDArray[np.float64],
+    cell: float,
+    tolerance_m: float,
+) -> tuple[NDArray[np.int64], _Cells, _Cells]:
+    """Cells per axis of a uniform grid, and the cell ranges of the boxes on it."""
+    dims = np.floor((hi - lo) / cell).astype(np.int64) + 1
+    return (
+        dims,
+        _cell_ranges(a, lo, cell, dims, tolerance_m),
+        _cell_ranges(b, lo, cell, dims, tolerance_m),
+    )
 
 
 def _cell_block(cells: _Cells, start: int, stop: int) -> _Cells:

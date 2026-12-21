@@ -372,6 +372,7 @@ def _small_cap_with_guard(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 @pytest.mark.parametrize(
     ("count_a", "count_b", "points", "tolerance_m"),
     [
+        (30, 20, False, 0.0),  # fewer boxes than the cap, more cell entries
         (40, 30, False, 0.0),  # a and b together just above the cap
         (60, 50, False, 0.01),
         (80, 70, True, 0.0),  # point boxes, as in a point-in-shell test
@@ -383,7 +384,8 @@ def test_box_pairs_beyond_the_cell_entry_cap_ends_and_finds_every_pair(
     monkeypatch: pytest.MonkeyPatch, count_a: int, count_b: int, points: bool, tolerance_m: float
 ) -> None:
     # Issue #1606: every box takes at least one cell entry, so when the boxes alone exceed
-    # the cap, doubling the cell size never brought the entries under it.
+    # the cap, doubling the cell size never brought the entries under it; just below the
+    # cap it put nearly all boxes in one cell.
     held = _small_cap_with_guard(monkeypatch)
     rng = np.random.default_rng(1606)
     a = _random_boxes(rng, count_a, points=points)
