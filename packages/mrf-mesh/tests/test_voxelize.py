@@ -161,6 +161,54 @@ def test_fill_checks_the_spacing_before_any_computation(spacing_m: float, scale:
         assert str(raised.value) == expected
 
 
+def _huge_box(spacing_m: float) -> tuple[np.ndarray, GridLayout]:
+    """The triangles of a box over all 512 cells of an 8 x 8 x 8 layout of the spacing.
+
+    The unit box is scaled after trimesh has built it, so that trimesh never squares the
+    huge coordinates.
+    """
+    box = trimesh.creation.box(bounds=np.array([[0.0] * 3, [1.0] * 3]))
+    triangles_m = np.asarray(box.vertices)[np.asarray(box.faces)] * (8.0 * spacing_m)
+    return triangles_m, GridLayout((0.0, 0.0, 0.0), (spacing_m,) * 3, (8, 8, 8), NONE, 0)
+
+
+# The material count of every face of the box: 1, the weights of a single body.
+_FACE_WEIGHTS = [None, np.ones(12, dtype=np.int8)]
+_FACE_WEIGHT_IDS = ["parity", "material-count"]
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("face_weights", _FACE_WEIGHTS, ids=_FACE_WEIGHT_IDS)
+def test_stacked_volume_that_overflows_raises(face_weights: np.ndarray | None) -> None:
+    """A stacked volume that overflows to inf raises, though the cell volume is finite (#1600).
+
+    A spacing of 1e102 m gives a finite cell volume of 1e306 m^3; the box fills all 512
+    cells, and 512 of them overflow. Without the check, ``stacked_volume_m3`` was inf, a
+    silent wrong result that the generation pipeline compares with the mesh volume. The
+    message is the one of :attr:`VoxelGrid.volume_m3` for the same cells, with the name of
+    the checked quantity.
+    """
+    triangles_m, layout = _huge_box(1e102)
+    with pytest.raises(ValueError, match=r"^stacked_volume_m3 must be finite") as raised:
+        fill_material(triangles_m, layout, face_weights)
+    grid = VoxelGrid.from_layout(layout, np.ones(layout.shape, dtype=bool))
+    with pytest.raises(ValueError, match=r"^volume_m3 must be finite") as from_grid:
+        _ = grid.volume_m3
+    assert str(raised.value) == "stacked_" + str(from_grid.value)
+
+
+@pytest.mark.parametrize("face_weights", _FACE_WEIGHTS, ids=_FACE_WEIGHT_IDS)
+@pytest.mark.parametrize("spacing_m", [0.002, 0.5, 1e100])
+def test_stacked_volume_of_a_valid_layout_is_unchanged(
+    spacing_m: float, face_weights: np.ndarray | None
+) -> None:
+    """A valid layout gives the same stacked volume, bit for bit, as before the check."""
+    triangles_m, layout = _huge_box(spacing_m)
+    filled = fill_material(triangles_m, layout, face_weights)
+    assert filled.grid.inside_count == 512
+    assert filled.stacked_volume_m3 == 512 * float(np.prod(np.asarray(layout.spacing_m)))
+
+
 # Origins that are not finite on one axis: a NaN casts to int64 with a numpy warning in the
 # fill, and an infinity subtracts from itself to NaN, when nothing stops them first.
 _NOT_FINITE_ORIGINS = [
