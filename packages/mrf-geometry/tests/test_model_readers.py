@@ -265,6 +265,34 @@ def test_garbage_stl_is_rejected(tmp_path: Path) -> None:
         StlReader().read(path, "mm")
 
 
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize(
+    "records",
+    [
+        # Records with every byte zero: each facet collapses to the origin.
+        np.zeros((3, 3, 3)),
+        # Facets with two equal corners, away from the origin.
+        np.array(
+            [
+                [[10.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 5.0, 0.0]],
+                [[0.0, 7.0, 0.0], [0.0, 7.0, 3.0], [0.0, 7.0, 3.0]],
+            ]
+        ),
+    ],
+    ids=["all-zero-records", "facets-with-two-equal-corners"],
+)
+def test_stl_of_only_collapsed_facets_is_rejected(tmp_path: Path, records: np.ndarray) -> None:
+    # Issue #1651: the import warned of a NumPy division and reported an implausible size
+    # and an open surface instead of saying that the file holds no usable triangle.
+    path = tmp_path / "collapsed_only.stl"
+    path.write_bytes(_binary_stl(records))
+
+    with pytest.raises(
+        ModelImportError, match=rf"contains no triangles with an area: all {len(records)} facets"
+    ):
+        StlReader().read(path, "mm")
+
+
 def _two_solid_ascii_mm() -> tuple[str, str]:
     """ASCII text of a 100 mm cube ('casting') and of a separate box ('riser')."""
     casting = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [100.0, 100.0, 100.0]])

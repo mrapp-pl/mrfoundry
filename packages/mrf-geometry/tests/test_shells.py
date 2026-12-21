@@ -445,3 +445,57 @@ def test_box_pairs_below_the_cap_keep_a_fine_grid(monkeypatch: pytest.MonkeyPatc
     assert yielded == _brute_force_pairs(a, b, 0.0)
     candidates = sum(_candidate_pairs(keys_a, keys_b) for keys_a, keys_b in held)
     assert candidates <= len(a) * len(b) // 4
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf], ids=["nan", "inf", "-inf"])
+def test_a_surface_mesh_with_a_non_finite_vertex_is_rejected(bad: float) -> None:
+    # Issue #1651: the shell tests rely on finite vertices; a surface mesh cannot hold others.
+    vertices, faces = _box_100mm()
+    vertices = vertices.copy()
+    vertices[3, 1] = bad
+    with pytest.raises(ValueError, match="finite"):
+        SurfaceMesh.from_arrays(vertices, faces)
+    with pytest.raises(ValueError, match="finite"):
+        SurfaceMesh(vertices.astype(np.float64), faces.astype(np.int64))
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("bad", [np.nan, np.inf], ids=["nan", "inf"])
+@pytest.mark.parametrize("where", ["a", "b", "tolerance"])
+def test_box_pairs_rejects_non_finite_boxes(bad: float, where: str) -> None:
+    # Issue #1651: one NaN box made the grid bounds NaN, and no pair came out for any box.
+    rng = np.random.default_rng(1651)
+    a = _random_boxes(rng, 20)
+    b = _random_boxes(rng, 20)
+    tolerance_m = 0.0
+    if where == "a":
+        a[7, 1, 2] = bad
+    elif where == "b":
+        b[3, 0, 0] = bad
+    else:
+        tolerance_m = bad
+    with pytest.raises(ValueError, match="finite"):
+        list(shells_module._box_pairs(a, b, tolerance_m))
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("bad", [np.nan, np.inf], ids=["nan", "inf"])
+@pytest.mark.parametrize("two_bodies", [True, False], ids=["two-bodies", "one-body"])
+def test_on_material_boundary_rejects_non_finite_points(bad: float, two_bodies: bool) -> None:
+    # Issue #1651: a NaN point fell out of the ray test and was reported on the boundary.
+    parts = (_box_100mm(), _box_100mm(dx_m=0.05)) if two_bodies else (_box_100mm(),)
+    mesh = _mesh(*parts)
+    structure = find_shells(mesh)
+    points = mesh.triangles_m[:2].mean(axis=1)
+    points[1, 0] = bad
+    with pytest.raises(ValueError, match="finite"):
+        on_material_boundary(mesh, structure, points, np.array([0, 1]))
+
+
+def test_coordinates_too_large_for_the_shell_tests_raise() -> None:
+    # Issue #1651: finite vertices this large overflow the diagonal and the test points,
+    # which then dropped out of the ray test and the broad phase without notice.
+    merged = _mesh(_box_100mm(), _box_100mm(dx_m=0.05))
+    mesh = SurfaceMesh(merged.vertices_m * 1e300, merged.faces.copy())
+    with np.errstate(all="ignore"), pytest.raises(ValueError, match="finite"):
+        overlapping_shells(mesh, find_shells(mesh))
