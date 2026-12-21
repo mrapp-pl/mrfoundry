@@ -214,3 +214,24 @@ def test_vertices_of_isolated_collapsed_triangles_are_dropped() -> None:
     assert mesh.source_unit == "mm"
     assert mesh.is_watertight
     assert check_surface_mesh(mesh, source_unit="m") == []
+
+
+def test_unused_vertices_go_only_when_a_triangle_is_removed() -> None:
+    # A vertex no triangle uses stays when nothing is removed (the mesh is returned as it
+    # is) and goes with the rest once a collapsed triangle is removed.
+    vertices, faces = CASTING
+    count = len(vertices)
+    unused_m = np.array([[9.0, 9.0, 9.0]])
+    with_unused = np.vstack([vertices, unused_m])
+    untouched = SurfaceMesh.from_arrays(with_unused, faces, merge_vertices=False)
+    with_collapsed = SurfaceMesh.from_arrays(
+        with_unused, np.vstack([faces, [[0, 0, 1]]]), merge_vertices=False
+    )
+
+    assert drop_collapsed_triangles(untouched)[0] is untouched
+    mesh, removed = drop_collapsed_triangles(with_collapsed)
+
+    assert removed == 1
+    assert len(mesh.vertices_m) == count
+    np.testing.assert_array_equal(mesh.vertices_m, vertices)
+    np.testing.assert_array_equal(mesh.faces, faces)
