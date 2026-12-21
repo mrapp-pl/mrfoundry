@@ -216,16 +216,28 @@ def _readable_ints[J](value: J) -> J:
     return value
 
 
-_MAX_GRID_NESTING: Final = _pydantic_recursion_limit - 2
+_SERIALIZER_NESTING: Final = _pydantic_recursion_limit - 2
+"""Most lists or dicts pydantic's JSON serializer writes a ``JsonValue`` nested in.
+
+Two less than pydantic-core's recursion limit, which depends on how pydantic-core was
+built: with pydantic-core 2.50.5 this is 253, and 97 on Windows. Pydantic's validator
+accepts one level more, so a deeper grid would validate and load but fail to save with
+``PydanticSerializationError``. ``test_mrcast_grid_nesting.py`` checks it against the
+installed pydantic, so an upgrade that changes the serializer depth fails a test instead of
+a save."""
+
+_FORMAT_GRID_NESTING: Final = 97
+"""Most lists or dicts the ``.mrcast`` format allows a grid value to be nested in.
+
+Not a physical quantity: it is :data:`_SERIALIZER_NESTING` on Windows, the lowest of the
+supported platforms. Without this cap a grid nested 98 to 253 levels deep would be saved on
+Linux or macOS and the same file reported as damaged on Windows (#1622)."""
+
+_MAX_GRID_NESTING: Final = min(_SERIALIZER_NESTING, _FORMAT_GRID_NESTING)
 """Most lists or dicts a value of ``AnalysisRecord.grid`` may be nested in, per entry.
 
-Not a physical quantity: it is the depth that pydantic's JSON serializer writes for a
-``JsonValue``, two less than pydantic-core's recursion limit. Pydantic's validator accepts
-one level more, so a deeper grid would validate and load but fail to save with
-``PydanticSerializationError``. The limit depends on how pydantic-core was built: with
-pydantic-core 2.50.5 it is 253, and 97 on Windows. ``test_mrcast_grid_nesting.py`` checks it
-against the installed pydantic, so an upgrade that changes the serializer depth fails a test
-instead of a save."""
+The smaller of the format limit and the depth the installed pydantic can serialize, so a
+saved grid opens on every platform and every accepted grid can be saved."""
 
 
 def _serializable_nesting[J](value: J) -> J:

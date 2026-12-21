@@ -3,8 +3,12 @@
 Pydantic validates a ``JsonValue`` nested one level deeper than its JSON serializer writes.
 Without a check, such a grid validated and loaded, but ``save_project`` failed with
 ``PydanticSerializationError``, which is not a :class:`ProjectFileError`. The models now
-reject a grid nested deeper than ``_MAX_GRID_NESTING``. The last tests check that limit
-against the installed pydantic, so an upgrade that changes the serializer depth fails here.
+reject a grid nested deeper than ``_MAX_GRID_NESTING``. The last tests check the serializer
+depth against the installed pydantic, so an upgrade that changes it fails here.
+
+The limit is the same on every platform (#1622): pydantic-core serializes 253 levels on
+Linux and macOS but only 97 on Windows, so a deeper grid saved on one platform would be
+reported as damaged on another.
 """
 
 import json
@@ -28,7 +32,7 @@ from mrfoundry.project import (
     load_project_bytes,
     save_project,
 )
-from mrfoundry.project.models import _MAX_GRID_NESTING
+from mrfoundry.project.models import _MAX_GRID_NESTING, _SERIALIZER_NESTING
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -115,7 +119,21 @@ def test_a_file_with_a_grid_one_level_deeper_is_damaged(tmp_path: Path) -> None:
         load_project_bytes(buffer.getvalue(), name=path)
 
 
-# --- the limit against the installed pydantic --------------------------------------------
+@pytest.mark.parametrize("nest", NESTINGS.values(), ids=NESTINGS.keys())
+def test_a_grid_nested_98_levels_is_rejected_on_every_platform(
+    nest: Callable[[int], Any],
+) -> None:
+    # 97 levels is what pydantic-core serializes on Windows; a deeper grid saved on Linux
+    # or macOS could not be opened there.
+    with pytest.raises(ValidationError, match="nested too deeply"):
+        _analysis({"x": nest(98)})
+
+
+def test_a_grid_nested_97_levels_is_accepted_on_every_platform() -> None:
+    _analysis({"x": _in_lists(97)})
+
+
+# --- the serializer depth against the installed pydantic --------------------------------------------
 
 
 def _unchecked_project(levels: int) -> Project:
@@ -125,10 +143,15 @@ def _unchecked_project(levels: int) -> Project:
 
 
 def test_pydantic_serializes_the_limit() -> None:
-    _unchecked_project(_MAX_GRID_NESTING).model_dump_json()
+    _unchecked_project(_SERIALIZER_NESTING).model_dump_json()
+
+
+def test_the_limit_is_not_deeper_than_pydantic_serializes() -> None:
+    assert _MAX_GRID_NESTING <= _SERIALIZER_NESTING
 
 
 def test_pydantic_does_not_serialize_one_level_more() -> None:
-    # If this fails, pydantic writes deeper values now: change the offset in _MAX_GRID_NESTING.
+    # If this fails, pydantic writes deeper values now: change the offset in
+    # _SERIALIZER_NESTING.
     with pytest.raises(PydanticSerializationError, match="depth"):
-        _unchecked_project(_MAX_GRID_NESTING + 1).model_dump_json()
+        _unchecked_project(_SERIALIZER_NESTING + 1).model_dump_json()
