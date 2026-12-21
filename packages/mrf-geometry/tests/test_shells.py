@@ -167,11 +167,18 @@ def _fine_sphere(radius_m: float, *, inward: bool = False) -> Part:
     return vertices, faces[:, ::-1] if inward else faces
 
 
-def test_fine_shells_are_tested_beyond_the_first_test_points() -> None:
+def test_fine_shells_are_tested_beyond_the_first_test_points(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     # Only the top cap of the sphere reaches into the box, and no test point of the box lies
-    # in the sphere: the overlap shows in the last test points of the sphere.
+    # in the sphere: the overlap shows in the last test points of the sphere. The crossing
+    # test would find the overlap too, so it is switched off (issue #1611): the overlap must
+    # be found by the test points past the first _FIRST_POINTS.
+    monkeypatch.setattr(shells_module, "_surfaces_cross", lambda *_args: False)
     mesh = _mesh(_fine_sphere(0.05), _box([-0.06, -0.06, 0.045], [0.06, 0.06, 0.1]))
     assert overlapping_shells(mesh, find_shells(mesh)) == (0, 1)
+    # The concentric shells below must not overlap, with the real crossing test too.
+    monkeypatch.undo()
     hollow = _mesh(_fine_sphere(0.05), _fine_sphere(0.04, inward=True))
     structure = find_shells(hollow)
     assert [shell.role for shell in structure.shells] == [ShellRole.BODY, ShellRole.VOID]
