@@ -245,8 +245,8 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   failed (disk, permissions, or the file is in use)."). **File > Save as...** to a new file still
   saves, then warns "Analyses not merged" with "The project was saved as <new>, but the open file
   <old> now holds another casting model, so its analyses are not in <new>.", because analyses
-  another program added to the open file cannot be taken over. That warning has no
-  **Show Details...**; the English message is in the log file.
+  another program added to the open file cannot be taken over. The English message of the
+  **Details** above is under **Show Details...** of that warning and in the log file.
 - **What to do:** do not overwrite the other file. Restore it, and keep your work in a new
   project.
 
