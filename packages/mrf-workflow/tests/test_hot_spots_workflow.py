@@ -400,6 +400,34 @@ def test_a_voxel_volume_that_overflows_raises() -> None:
         analyze_hot_spots(field, mesh)
 
 
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_a_voxel_volume_of_all_zones_that_overflows_raises() -> None:
+    """A sum of finite zone volumes that overflows to inf raises (#1600).
+
+    Two separate blocks of 5 x 5 x 5 cells of 1e102 m give two zones of 125 cells, each of a
+    finite 1.25e308 m^3, so the zones themselves pass. Their sum overflows float64: without
+    the check, the voxel volume of all zones together was inf, with only a warning that the
+    mesh gives no reference volume. The field and the mesh are built as in the test above.
+    Here the hot spots are found, so the volume of the mesh is computed too: trimesh
+    overflows on the powers of its coordinates, with NumPy warnings that are not checked.
+    """
+    spacing_m = 1e102
+    mask = np.zeros((13, 7, 7), dtype=bool)
+    mask[1:6, 1:6, 1:6] = True
+    mask[7:12, 1:6, 1:6] = True
+    unit = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(1.0,) * 3)
+    grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(spacing_m,) * 3)
+    field = DistanceField(grid=grid, values_m=distance_field_m(unit).values_m * spacing_m)
+    blocks = t0.boxes_union_mesh(
+        [((1.0, 1.0, 1.0), (6.0, 6.0, 6.0)), ((7.0, 1.0, 1.0), (12.0, 6.0, 6.0))]
+    )
+    mesh = SurfaceMesh.from_arrays(
+        np.asarray(blocks.vertices) * spacing_m, blocks.faces, merge_vertices=False
+    )
+    with pytest.raises(ValueError, match=r"^voxel_volume_m3 must be finite"):
+        analyze_hot_spots(field, mesh)
+
+
 def test_invalid_input() -> None:
     solid = SHAPE_SOLIDS["sphere"]
     casting = analyze_casting_model(solid.mesh, 0.01)

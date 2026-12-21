@@ -1048,6 +1048,33 @@ def test_zone_moduli_of_a_volume_that_overflows_raise() -> None:
         zone_moduli(analysis, triangles_m)
 
 
+@pytest.mark.filterwarnings("error")
+def test_zone_moduli_of_zones_whose_sum_overflows_raise() -> None:
+    """The voxel volume of all zones together raises where only the sum overflows (#1600).
+
+    Two separate blocks of 5 x 5 x 5 cells of 1e102 m give two zones of 125 cells, each of a
+    finite 1.25e308 m^3; their sum overflows float64. The zones of the same blocks of 1 m
+    cells are put on the field, as above. Without a reference volume, the sum is not
+    formed, and the moduli of the two zones are finite.
+    """
+
+    def blocks_field(spacing_m: float) -> DistanceField:
+        mask = np.zeros((13, 7, 7), dtype=bool)
+        mask[1:6, 1:6, 1:6] = True
+        mask[7:12, 1:6, 1:6] = True
+        grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(spacing_m,) * 3)
+        values = np.asarray(ndimage.distance_transform_edt(mask, sampling=grid.spacing_m))
+        return DistanceField(grid=grid, values_m=values)
+
+    analysis = replace(find_hot_spots(blocks_field(1.0)), field=blocks_field(1e102))
+    assert len(analysis.hot_spots) == 2
+    triangles_m = t0.cube(1.0).mesh.triangles_m
+    with pytest.raises(ValueError, match=r"^voxel_volume_m3 must be finite"):
+        zone_moduli(analysis, triangles_m, reference_volume_m3=1.0)
+    moduli = zone_moduli(analysis, triangles_m)
+    assert [m.volume_m3 for m in moduli] == [125 * analysis.field.grid.voxel_volume_m3] * 2
+
+
 @pytest.mark.parametrize("spacing_m", [1.0, 1e100])
 def test_zone_volumes_of_a_valid_grid_are_unchanged(spacing_m: float) -> None:
     """A valid grid gives the same zone volumes, bit for bit, as before the check."""

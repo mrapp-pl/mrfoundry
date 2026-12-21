@@ -152,6 +152,44 @@ def test_checked_total_volume_of_a_finite_total_is_unchanged(
     assert checked_total_volume_m3(cells, cell_volume_m3) == cells * cell_volume_m3
 
 
+@pytest.mark.parametrize(
+    ("cells", "cell_volume_m3"), [(-3, 2.0), (-0.5, 2.0), (math.nan, 2.0), (3, -2.0)]
+)
+def test_checked_total_volume_rejects_a_negative_input(cells: float, cell_volume_m3: float) -> None:
+    """A negative or NaN cell count or cell volume is an error, not a volume (#1600)."""
+    with pytest.raises(ValueError, match=r"^zone_volume_m3 needs a non-negative"):
+        checked_total_volume_m3(cells, cell_volume_m3, "zone_volume_m3")
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize(
+    ("cells", "cell_volume_m3"),
+    [
+        pytest.param(np.int64(512), 1e306, id="numpy-int"),
+        pytest.param(512, np.float64(1e306), id="numpy-float"),
+        pytest.param(10**400, 1.0, id="huge-int"),
+        pytest.param(math.inf, 1.0, id="inf"),
+    ],
+)
+def test_checked_total_volume_of_any_number_type_raises_the_same_error(
+    cells: float, cell_volume_m3: float
+) -> None:
+    """A NumPy number or a Python int too large for float64 gives the same ValueError (#1600).
+
+    The count and the cell volume are converted to float first, so the overflow raises no
+    NumPy warning, and the message shows plain floats.
+    """
+    with pytest.raises(ValueError, match=r"^volume_m3 must be finite, got inf m\^3 for") as raised:
+        checked_total_volume_m3(cells, cell_volume_m3)
+    assert "np." not in str(raised.value)
+
+
+@pytest.mark.parametrize("cells", [np.int64(179), 2**53 + 1, 3**40])
+def test_checked_total_volume_of_an_int_count_is_unchanged(cells: int) -> None:
+    """An int count, of Python or NumPy, gives the product it gave before, bit for bit."""
+    assert checked_total_volume_m3(cells, 6e-3) == float(cells * 6e-3)
+
+
 def test_equality_and_hash() -> None:
     a, b = _small_grid(), _small_grid()
     assert a == b
