@@ -180,9 +180,9 @@ def voxelize_triangles(
             parity rule.
 
     Raises:
-        ValueError: If the layout spacing or origin is not valid, or if the voxel
-            coordinates of the triangle vertices are not finite (see
-            :func:`fill_material`).
+        ValueError: If the layout spacing or origin is not valid, if a triangle
+            coordinate is not finite, or if the voxel coordinates of the triangle vertices
+            are not finite (see :func:`fill_material`).
     """
     grid, _, _ = _fill(triangles_m, layout, face_weights)
     return grid
@@ -206,7 +206,8 @@ def fill_material(
             coordinates of the triangle vertices, ``(coordinate - origin) / spacing``, are
             not finite: a finite origin far from the triangles (such as 1e308 m) overflows
             them, which would otherwise give a grid built from infinities and NaNs, with
-            numpy warnings and no error (issue #1605).
+            numpy warnings and no error (issue #1605). Also if a triangle coordinate is
+            not finite (``triangles_m must be finite``).
     """
     grid, stacked, cell_volume_m3 = _fill(triangles_m, layout, face_weights)
     stacked_volume_m3 = checked_total_volume_m3(stacked, cell_volume_m3, "stacked_volume_m3")
@@ -227,6 +228,10 @@ def _fill(
     origin = np.asarray(_triple(layout.origin_m, "origin_m"), dtype=np.float64)
     first_center = origin + 0.5 * spacing
     triangles = np.asarray(triangles_m, dtype=np.float64)
+    if not np.isfinite(triangles).all():
+        # Else the band and the voxel coordinates below would turn NaN, and the check of
+        # the voxel coordinates would blame the layout for the triangles.
+        raise ValueError("triangles_m must be finite")
     nx, ny, nz = layout.shape
     weights = None if face_weights is None else np.asarray(face_weights, dtype=np.float64)
     if weights is not None and weights.shape != (len(triangles),):
@@ -405,11 +410,29 @@ def _add_crossings(
 
     t = t[inside]
     z = corners.z
-    z_hit = (wa[inside] * z[t, 0] + wb[inside] * z[t, 1] + wc[inside] * z[t, 2]) / corners.area2[t]
-    del wa, wb, wc
+    wa, wb, wc = wa[inside], wb[inside], wc[inside]
+    area2 = corners.area2[t]
+    # The weighted sum overflows where the corner heights are near the float64 limit in
+    # voxels (an origin far from the triangles in z, issue #1605): to +-inf, or to NaN
+    # where weighted heights of both signs overflow. Those crossings are recomputed below
+    # from the barycentric weights, whose combination of the heights cannot overflow; the
+    # others keep the weighted sum, so every grid that did not overflow stays the same.
+    with np.errstate(over="ignore", invalid="ignore"):
+        z_hit = (wa * z[t, 0] + wb * z[t, 1] + wc * z[t, 2]) / area2
+    overflowed = ~np.isfinite(z_hit)
+    if overflowed.any():
+        o, to = overflowed, t[overflowed]
+        z_hit[o] = (
+            (wa[o] / area2[o]) * z[to, 0]
+            + (wb[o] / area2[o]) * z[to, 1]
+            + (wc[o] / area2[o]) * z[to, 2]
+        )
+    del wa, wb, wc, area2, overflowed
     # Index of the first (shifted) voxel center strictly above the crossing. With the z
     # shift, a crossing at (or within the band of) a center height is below that center.
-    k0 = np.clip(np.floor(z_hit).astype(np.int64) + 1, 0, nz)
+    # Clipped as a float before the cast: a crossing far outside the grid (beyond the
+    # int64 range) would otherwise wrap in the cast, with a numpy warning (issue #1605).
+    k0 = (np.clip(np.floor(z_hit), -1.0, float(nz - 1)) + 1.0).astype(np.int64)
     del z_hit
     flat = (px[inside].astype(np.int64) * ny + py[inside].astype(np.int64)) * (nz + 1) + k0
     del px, py, k0
