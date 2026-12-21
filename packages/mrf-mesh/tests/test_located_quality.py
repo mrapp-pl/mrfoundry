@@ -9,11 +9,14 @@ triangle each surface sample lies on. The solids are fictitious, built from boxe
 
 import dataclasses
 from collections.abc import Callable
+from pathlib import Path
 
 import numpy as np
 import pytest
+import trimesh
 
 from mrfoundry.geometry import SurfaceMesh, t0
+from mrfoundry.geometry.model_readers import StlReader
 from mrfoundry.geometry.shells import ShellStructure, find_shells
 from mrfoundry.mesh import (
     MIN_VOXELS_ACROSS_WALL,
@@ -440,3 +443,27 @@ def test_the_located_check_takes_no_part_in_equality_hash_or_repr() -> None:
     assert first == second == default
     assert hash(first) == hash(second) == hash(default)
     assert repr(first) == repr(default)
+
+
+def _binary_stl(triangles: np.ndarray) -> bytes:
+    """A binary STL of the given triangles, written by hand so a record may be all zero."""
+    records = np.zeros(
+        len(triangles),
+        dtype=np.dtype([("normal", "<f4", 3), ("corners", "<f4", (3, 3)), ("attr", "<u2")]),
+    )
+    records["corners"] = triangles
+    return bytes(80) + len(triangles).to_bytes(4, "little") + records.tobytes()
+
+
+def test_a_cube_read_with_a_zero_stl_record_fits_in_its_grid(tmp_path: Path) -> None:
+    # Issue #1607: the corner of the dropped all-zero record stayed in the mesh, so the
+    # bounds reached the origin and the mesh did not fit in the grid generated from it.
+    cube_mm = trimesh.creation.box(bounds=[[495.0] * 3, [505.0] * 3])
+    path = tmp_path / "cube_with_zero_record.stl"
+    path.write_bytes(_binary_stl(np.concatenate([cube_mm.triangles, np.zeros((1, 3, 3))])))
+    mesh = StlReader().read(path, "mm").mesh
+
+    located = locate_grid_quality(mesh, generate_voxel_grid(mesh, spacing_m=0.001))
+
+    assert len(located.samples) == len(mesh.faces)
+    assert int(located.unresolved_surface_samples.sum()) == 0

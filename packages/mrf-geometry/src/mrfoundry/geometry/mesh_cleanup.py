@@ -8,7 +8,7 @@ module undoes before the import checks run:
 * **Collapsed triangles.** A triangle whose corners coincide once equal vertices are merged
   (OCCT's nodes at the pole of a sphere, an STL facet with two equal corners) encloses no
   area, and its edges would count as unshared, so a closed surface would look open.
-  :func:`drop_collapsed_triangles` removes them.
+  :func:`drop_collapsed_triangles` removes them, and the vertices only they used.
 * **Bodies that touch.** Two separate bodies that share a corner, an edge or a whole face
   (a riser standing on a face of the casting with the same footprint, a plate split into
   two halves, a sleeve around a riser) get the same vertices along the shared edges, so
@@ -55,8 +55,13 @@ def drop_collapsed_triangles(mesh: SurfaceMesh) -> tuple[SurfaceMesh, int]:
     """Remove the triangles whose corners coincide once equal vertices are merged.
 
     Such a triangle encloses no area and its edges would count as unshared (see the module
-    docstring). A mesh made only of collapsed triangles is returned unchanged, so that the
-    caller can report it instead of failing on an empty mesh.
+    docstring). The vertices that only removed triangles used are removed too (issue
+    #1607): a facet collapsed far from the body (an all-zero STL record at the origin)
+    would otherwise stay in the bounding box and its diagonal. The remaining vertices keep
+    their order and the triangles are renumbered to match. A mesh without collapsed
+    triangles, and a mesh made only of collapsed triangles, are returned unchanged (the
+    same object), the latter so that the caller can report it instead of failing on an
+    empty mesh.
 
     Args:
         mesh: A surface mesh whose equal vertices are merged.
@@ -71,8 +76,13 @@ def drop_collapsed_triangles(mesh: SurfaceMesh) -> tuple[SurfaceMesh, int]:
     count = int(np.count_nonzero(collapsed))
     if count == 0 or count == len(faces):
         return mesh, count
+    # Sorted, so the vertices that remain keep their order.
+    used, new_faces = np.unique(faces[~collapsed], return_inverse=True)
     kept = SurfaceMesh.from_arrays(
-        mesh.vertices_m, faces[~collapsed], merge_vertices=False, source_unit=mesh.source_unit
+        mesh.vertices_m[used],
+        new_faces.reshape(-1, 3),
+        merge_vertices=False,
+        source_unit=mesh.source_unit,
     )
     return kept, count
 

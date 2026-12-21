@@ -183,4 +183,34 @@ def test_collapsed_triangles_are_dropped() -> None:
 
 def test_a_mesh_without_collapsed_triangles_is_returned_unchanged() -> None:
     merged = _mesh(CASTING)
-    assert drop_collapsed_triangles(merged) == (merged, 0)
+    mesh, removed = drop_collapsed_triangles(merged)
+    assert removed == 0
+    assert mesh is merged
+    np.testing.assert_array_equal(mesh.vertices_m, merged.vertices_m)
+    np.testing.assert_array_equal(mesh.faces, merged.faces)
+
+
+def test_vertices_of_isolated_collapsed_triangles_are_dropped() -> None:
+    # Issue #1607: the vertices used only by dropped triangles stayed in the mesh, so the
+    # bounds and the diagonal included them.
+    vertices, faces = CASTING
+    count = len(vertices)
+    stray_m = np.array([[20.0, 0.0, 0.0], [-5.0, 0.0, 0.0]])
+    # The stray vertices come first and last, so that the kept ones are renumbered.
+    all_vertices = np.vstack([stray_m[:1], vertices, stray_m[1:]])
+    shifted = faces + 1
+    collapsed = np.array([[0, 0, 0], [count + 1, count + 1, 1], [1, 2, 1]])
+    merged = SurfaceMesh.from_arrays(
+        all_vertices, np.vstack([shifted, collapsed]), merge_vertices=False, source_unit="mm"
+    )
+
+    mesh, removed = drop_collapsed_triangles(merged)
+
+    assert removed == 3
+    # The kept vertices in their original order, the faces renumbered to match.
+    np.testing.assert_array_equal(mesh.vertices_m, vertices)
+    np.testing.assert_array_equal(mesh.faces, faces)
+    np.testing.assert_array_equal(mesh.bounds_m, [[0.0, 0.0, 0.0], [0.1, 0.1, 0.1]])
+    assert mesh.source_unit == "mm"
+    assert mesh.is_watertight
+    assert check_surface_mesh(mesh, source_unit="m") == []
