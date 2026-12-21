@@ -26,6 +26,7 @@ from mrfoundry.project import (
     save_project,
 )
 from mrfoundry.report import render_html
+from mrfoundry.report.html import _isolated, escape_bidi_closed
 
 NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 MODEL_BYTES = b"solid fake\nendsolid fake\n"
@@ -272,3 +273,43 @@ def test_a_right_to_left_value_is_isolated_from_the_next_parameter(
     )
     assert f"x={FSI}&#x27;{value}&#x27;{PDI}, {FSI}\u05e2\u05d5\u05d1\u05d9{PDI}=" in report
     assert "z=&#x27;plain&#x27;" in report  # a Latin value is written as before
+
+
+def test_an_unmatched_pdi_in_a_name_does_not_end_the_isolate_early() -> None:
+    # The stray PDI would match the FSI the report adds and leave "tail" outside it.
+    assert _isolated(f"\u05d0{PDI}tail") == f"{FSI}\u05d0tail{PDI}"
+
+
+@pytest.mark.parametrize(
+    ("stored", "closed"),
+    [
+        (f"a{PDI}b", "ab"),
+        (f"a{PDF}b", "ab"),
+        (f"{PDI}{PDF}", ""),
+        # A PDF inside an isolate cannot close the embedding outside it.
+        (f"{RLE}a{RLI}b{PDF}c{PDI}d{PDF}", f"{RLE}a{RLI}bc{PDI}d{PDF}"),
+        # A PDI after its isolate was closed has nothing left to close.
+        (f"{RLI}a{PDI}b{PDI}", f"{RLI}a{PDI}b"),
+        # A PDI closes the embeddings opened inside its isolate; a later PDF is unmatched.
+        (f"{RLI}a{RLO}b{PDI}c{PDF}", f"{RLI}a{RLO}b{PDI}c"),
+    ],
+)
+def test_unmatched_closers_are_dropped(stored: str, closed: str) -> None:
+    assert escape_bidi_closed(stored) == closed
+
+
+@pytest.mark.parametrize("for_print", [False, True])
+@pytest.mark.parametrize("closer", [PDI, PDF], ids=["PDI", "PDF"])
+def test_an_unmatched_closer_in_a_stored_name_is_dropped(
+    tmp_path: Path, closer: str, for_print: bool
+) -> None:
+    stages = [f"\u05e9\u05dc{closer}\u05d1", "mesh", "end"]
+    parameters = [f"\u05e2\u05d5{closer}\u05d1\u05d9", "count", f"x{closer}y"]
+    report = _report_with_names(tmp_path, stages, parameters, for_print=for_print)
+    assert _shown_names(report) == (
+        [f"{FSI}\u05e9\u05dc\u05d1{PDI}", "mesh", "end"],
+        [f"{FSI}\u05e2\u05d5\u05d1\u05d9{PDI}", "count", "xy"],
+    )
+    report_with_title = _report(tmp_path, closer, for_print=for_print)
+    assert "<title>Bracket - mrFOUNDRY report</title>" in report_with_title
+    assert "<td>distance v2</td>" in report_with_title
