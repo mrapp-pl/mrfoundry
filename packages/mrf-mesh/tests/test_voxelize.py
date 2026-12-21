@@ -407,6 +407,101 @@ def test_triangles_that_are_not_finite_raise(value: float) -> None:
             fill(triangles, layout)
 
 
+_SMALL_LAYOUT = GridLayout((0.0, 0.0, 0.0), (0.002,) * 3, (4, 4, 4), NONE, 1)
+"""A 4 x 4 x 4 layout of 2 mm cells at the origin."""
+
+_NO_WEIGHTS = None
+_UNIT_WEIGHTS = np.ones(1, dtype=np.int8)
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize(
+    "triangles_m",
+    [np.empty((0, 3, 3), dtype=np.float64), np.empty(0, dtype=np.float64)],
+    ids=["(0, 3, 3)", "(0,)"],
+)
+@pytest.mark.parametrize(
+    "face_weights", [_NO_WEIGHTS, np.empty(0, dtype=np.int8)], ids=["parity", "weights"]
+)
+def test_an_empty_triangle_array_raises(
+    triangles_m: np.ndarray, face_weights: np.ndarray | None
+) -> None:
+    """No triangles raise a ValueError that says so (issue #1656).
+
+    Before, the coordinate band reduced the empty array to its largest absolute coordinate
+    and numpy raised "zero-size array to reduction operation maximum which has no
+    identity". A surface mesh always has a triangle, so no caller relies on an empty grid.
+    """
+    for fill in (voxelize_triangles, fill_material):
+        with pytest.raises(ValueError, match=r"^triangles_m must hold at least one triangle$"):
+            fill(triangles_m, _SMALL_LAYOUT, face_weights)
+
+
+def _wide_triangle(half_width_m: float, base_factor: float = -1.0) -> np.ndarray:
+    """A clockwise triangle in the plane z = 0 with its base at ``base_factor`` half widths.
+
+    The base runs along y = ``base_factor * half_width_m`` from x = -h to x = +h, and the
+    apex lies two half widths above it at x = 0. With the default -1 the triangle covers
+    every column of :data:`_SMALL_LAYOUT`; with +1 it lies beside the layout in y.
+    """
+    h, base_m = half_width_m, base_factor * half_width_m
+    return np.array([[[-h, base_m, 0.0], [0.0, base_m + 2 * h, 0.0], [h, base_m, 0.0]]])
+
+
+# Triangles whose edge functions overflow float64 with 2 mm cells. The wide ones have
+# corners at +-1e300 m (5e302 voxels): already their doubled area overflows, whether they
+# cover the layout or lie beside it. The thin one runs from the layout to 2e303 m
+# (1e306 voxels) along the diagonal and is 20 mm (10 voxels) wide at the layout: its
+# doubled area, 2e307, is finite, but the edge functions over the columns it covers
+# multiply two differences of 1e306 voxels each.
+_OVERFLOWING_TRIANGLES_M = {
+    "wide, over the grid": _wide_triangle(1e300),
+    "wide, beside the grid": _wide_triangle(1e300, 1.0),
+    "thin, over the grid": np.array(
+        [[[0.0, 0.0, 0.005], [2e303, 2e303, 0.005], [-0.02, 0.02, 0.005]]]
+    ),
+}
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize(
+    "triangles_m", _OVERFLOWING_TRIANGLES_M.values(), ids=_OVERFLOWING_TRIANGLES_M.keys()
+)
+@pytest.mark.parametrize("face_weights", [_NO_WEIGHTS, _UNIT_WEIGHTS], ids=["parity", "weights"])
+def test_a_triangle_whose_edge_functions_overflow_raises(
+    triangles_m: np.ndarray, face_weights: np.ndarray | None
+) -> None:
+    """A triangle too wide for float64 edge functions raises a ValueError (issue #1656).
+
+    The voxel coordinates of these triangles are finite, but the edge functions of the
+    crossing test, differences of products of two voxel coordinate differences, overflow.
+    Before, the fill printed numpy overflow and invalid-value warnings and returned a grid
+    built from infinities and NaNs, without an error (the thin triangle left its columns
+    empty instead of filling them above its plane).
+    """
+    for fill in (voxelize_triangles, fill_material):
+        with pytest.raises(ValueError, match=r"edge functions of a triangle .* are not finite"):
+            fill(triangles_m, _SMALL_LAYOUT, face_weights)
+
+
+@pytest.mark.filterwarnings("error")
+def test_a_wide_triangle_whose_edge_functions_stay_finite_still_fills() -> None:
+    """The check of issue #1656 is no size limit: finite edge functions fill as before.
+
+    With corners at +-1e150 m and 2 mm cells the edge functions stay near 1e306,
+    and the triangle fills the grid as the one with corners at +-1 m does: one crossing
+    below every voxel center, so all 64 voxels are inside.
+    """
+    reference = voxelize_triangles(_wide_triangle(1.0), _SMALL_LAYOUT)
+    assert reference.inside_count == 64
+    assert np.array_equal(
+        voxelize_triangles(_wide_triangle(1e150), _SMALL_LAYOUT).mask, reference.mask
+    )
+    filled = fill_material(_wide_triangle(1e150), _SMALL_LAYOUT, _UNIT_WEIGHTS)
+    assert np.array_equal(filled.grid.mask, reference.mask)
+    assert filled.stacked_volume_m3 == pytest.approx(64 * 0.002**3, rel=1e-12)
+
+
 # The inside count and mask hash of the 8 mm box per spacing, as voxelize gave them before
 # the early spacing check of issue #1596, so that a change shared by all three
 # entry points still shows.

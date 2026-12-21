@@ -131,8 +131,9 @@ def voxelize(surface_mesh: SurfaceMesh, layout: GridLayout) -> VoxelGrid:
     Raises:
         ValueError: If the layout spacing or origin is not valid (the checks and messages
             of :class:`~mrfoundry.mesh.voxel_grid.VoxelGrid`, made before any
-            computation), if the mesh is not watertight, or if the voxel coordinates of
-            the triangle vertices are not finite (see :func:`fill_material`).
+            computation), if the mesh is not watertight, if the voxel coordinates of the
+            triangle vertices are not finite, or if the edge functions of a triangle are
+            not finite (see :func:`fill_material`).
     """
     # Before any computation: a spacing whose cell volume underflows or overflows, or an
     # origin that is not finite, would otherwise run the fill, with numpy overflow or
@@ -180,9 +181,10 @@ def voxelize_triangles(
             parity rule.
 
     Raises:
-        ValueError: If the layout spacing or origin is not valid, if a triangle
-            coordinate is not finite, or if the voxel coordinates of the triangle vertices
-            are not finite (see :func:`fill_material`).
+        ValueError: If the layout spacing or origin is not valid, if ``triangles_m`` is
+            empty, if a triangle coordinate is not finite, if the voxel coordinates of the
+            triangle vertices are not finite, or if the edge functions of a triangle are
+            not finite (see :func:`fill_material`).
     """
     grid, _, _ = _fill(triangles_m, layout, face_weights)
     return grid
@@ -207,7 +209,12 @@ def fill_material(
             not finite: a finite origin far from the triangles (such as 1e308 m) overflows
             them, which would otherwise give a grid built from infinities and NaNs, with
             numpy warnings and no error (issue #1605). Also if a triangle coordinate is
-            not finite (``triangles_m must be finite``).
+            not finite (``triangles_m must be finite``), or if ``triangles_m`` holds no
+            triangle (issue #1656). Also if the edge functions of the crossing test of a
+            triangle, products of its voxel coordinate differences in x and y, are not
+            finite: a triangle wider than about 1e154 voxels in x and y (such as one with
+            corners at +-1e300 m and 2 mm cells) overflows them, which would otherwise
+            give a wrong grid with numpy warnings and no error (issue #1656).
     """
     grid, stacked, cell_volume_m3 = _fill(triangles_m, layout, face_weights)
     stacked_volume_m3 = checked_total_volume_m3(stacked, cell_volume_m3, "stacked_volume_m3")
@@ -228,6 +235,10 @@ def _fill(
     origin = np.asarray(_triple(layout.origin_m, "origin_m"), dtype=np.float64)
     first_center = origin + 0.5 * spacing
     triangles = np.asarray(triangles_m, dtype=np.float64)
+    if triangles.size == 0:
+        # Else the coordinate band below would reduce an empty array, and numpy would raise
+        # its own error (issue #1656). A surface mesh always has a triangle.
+        raise ValueError("triangles_m must hold at least one triangle")
     if not np.isfinite(triangles).all():
         # Else the band and the voxel coordinates below would turn NaN, and the check of
         # the voxel coordinates would blame the layout for the triangles.
@@ -282,7 +293,14 @@ def _z_crossing_counts(
         _voxel_coordinates(triangles, axis, first_center, spacing, shift) for axis in range(3)
     )
 
-    area2 = (x[:, 1] - x[:, 0]) * (y[:, 2] - y[:, 0]) - (y[:, 1] - y[:, 0]) * (x[:, 2] - x[:, 0])
+    # Twice the signed area in the (x, y) projection: the edge function of each triangle
+    # at its first corner. It overflows for a triangle wider than about 1e154 voxels in x
+    # and y, which is checked here as the edge functions of the columns are checked below.
+    with np.errstate(over="ignore", invalid="ignore"):
+        area2 = (x[:, 1] - x[:, 0]) * (y[:, 2] - y[:, 0]) - (y[:, 1] - y[:, 0]) * (
+            x[:, 2] - x[:, 0]
+        )
+    _check_edge_functions(spacing, area2)
     i0 = np.clip(np.ceil(x.min(axis=1)), 0, nx).astype(np.int64)
     i1 = np.clip(np.floor(x.max(axis=1)), -1, nx - 1).astype(np.int64)
     j0 = np.clip(np.ceil(y.min(axis=1)), 0, ny).astype(np.int64)
@@ -293,7 +311,7 @@ def _z_crossing_counts(
     counts[area2 == 0.0] = 0  # triangles seen edge-on by the rays
     # A triangle counterclockwise in the (x, y) projection faces +z: the ray leaves there.
     signed = None if face_weights is None else -np.sign(area2) * face_weights
-    corners = _Corners(x, y, z, i0, j0, nj, area2, signed)
+    corners = _Corners(x, y, z, i0, j0, nj, area2, signed, spacing)
 
     result = np.zeros((nx, ny, nz + 1), dtype=np.int64)
     flat_result = result.reshape(-1)
@@ -366,6 +384,31 @@ class _Corners:
     nj: NDArray[np.int64]
     area2: NDArray[np.float64]
     signed: NDArray[np.float64] | None
+    spacing: NDArray[np.float64]
+
+
+def _check_edge_functions(
+    spacing: NDArray[np.float64], *edge_functions: NDArray[np.float64]
+) -> None:
+    """Raise unless the edge functions of the crossing test are all finite (issue #1656).
+
+    An edge function is a difference of two products of voxel coordinate differences of
+    one triangle in x and y. For a triangle wider than about 1e154 voxels, such as one with
+    corners at +-1e300 m and 2 mm cells, the products overflow even though its voxel
+    coordinates are finite; the test of the columns would then run on infinities and NaNs,
+    with numpy warnings, and return a wrong grid without an error. The edge functions are
+    computed with those warnings silenced and checked here instead, as
+    :func:`_voxel_coordinates` checks the voxel coordinates. This is no size limit: every
+    triangle whose edge functions stay finite fills as before.
+    """
+    if all(np.isfinite(values).all() for values in edge_functions):
+        return
+    raise ValueError(
+        f"the edge functions of a triangle in voxels of {float(spacing[0])!r} m by "
+        f"{float(spacing[1])!r} m in x and y are not finite: the triangle is too wide in "
+        "voxels to test the voxel columns against it; use a coarser spacing or split the "
+        "triangle"
+    )
 
 
 def _add_crossings(
@@ -400,10 +443,13 @@ def _add_crossings(
     xa, xb, xc = x[t, 0], x[t, 1], x[t, 2]
     ya, yb, yc = y[t, 0], y[t, 1], y[t, 2]
     # Edge functions: twice the signed areas of the sub-triangles opposite each vertex.
-    wa = (xc - xb) * (py - yb) - (yc - yb) * (px - xb)
-    wb = (xa - xc) * (py - yc) - (ya - yc) * (px - xc)
-    wc = (xb - xa) * (py - ya) - (yb - ya) * (px - xa)
+    # They overflow for a triangle wider than about 1e154 voxels in x and y (issue #1656).
+    with np.errstate(over="ignore", invalid="ignore"):
+        wa = (xc - xb) * (py - yb) - (yc - yb) * (px - xb)
+        wb = (xa - xc) * (py - yc) - (ya - yc) * (px - xc)
+        wc = (xb - xa) * (py - ya) - (yb - ya) * (px - xa)
     del xa, xb, xc, ya, yb, yc
+    _check_edge_functions(corners.spacing, wa, wb, wc)
     inside = ((wa > 0) & (wb > 0) & (wc > 0)) | ((wa < 0) & (wb < 0) & (wc < 0))
     if not inside.any():
         return

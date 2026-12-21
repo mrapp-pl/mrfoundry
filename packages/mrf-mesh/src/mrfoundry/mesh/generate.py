@@ -897,7 +897,10 @@ def generate_voxel_grid(
             ``thinnest_wall_m / min_voxels_across_wall`` that underflows to zero or
             overflows, or a ``thinnest_wall_m`` that is not a finite number of voxels of
             the explicit spacing), an alignment that cannot be satisfied, or an explicit
-            spacing that exceeds ``max_cells``.
+            spacing that exceeds ``max_cells``. Also when the thinnest wall is estimated
+            (no ``thinnest_wall_m`` is given) and the grid is outside the float32 range of
+            the distance transform (see
+            :func:`~mrfoundry.mesh.resolution.check_edt_float32_range`).
     """
     require_watertight(surface_mesh)
     if not (math.isfinite(min_voxels_across_wall) and min_voxels_across_wall > 0.0):
