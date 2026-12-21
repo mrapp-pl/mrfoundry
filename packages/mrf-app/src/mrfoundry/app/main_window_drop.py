@@ -250,7 +250,9 @@ def refusal_text(refusal: Refusal, mime_data: QMimeData) -> str:
         )
     if refusal is Refusal.NO_FILE:
         return QCoreApplication.translate("MainWindow", "Only files can be dropped here.")
-    name = Path(mime_data.urls()[0].toLocalFile()).name
+    path = Path(mime_data.urls()[0].toLocalFile())
+    # A root such as "/" or "C:\\" has no name: show the whole path instead.
+    name = path.name or str(path)
     if refusal is Refusal.NOT_A_FILE:
         return QCoreApplication.translate("MainWindow", "{name} is not a file.").format(name=name)
     return QCoreApplication.translate(

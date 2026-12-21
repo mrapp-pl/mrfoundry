@@ -25,9 +25,11 @@ The report is rendered from the project file as saved by a background job
 """
 
 import logging
+import os
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
+from zipfile import BadZipFile
 
 from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QMessageBox
@@ -35,6 +37,7 @@ from PySide6.QtWidgets import QMessageBox
 from mrfoundry.app import background_jobs
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.report_export import report_format, write_report_bytes
+from mrfoundry.project.errors import ProjectFileError
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
@@ -177,13 +180,13 @@ def export_report(window: "MainWindow", output: Path) -> bool:
             JOB_EXPORT_REPORT,
             partial(background_jobs.render_report_pdf_source, path, held, output),
             on_success=partial(_write_report_pdf, window),
-            on_failure=partial(_show_export_error, window, output),
+            on_failure=partial(_show_export_error, window, output, project=path),
         )
     return window._start_job(
         JOB_EXPORT_REPORT,
         partial(background_jobs.export_report, path, held, output),
         on_success=partial(_on_report_written, window),
-        on_failure=partial(_show_export_error, window, output),
+        on_failure=partial(_show_export_error, window, output, project=path),
     )
 
 
@@ -223,13 +226,47 @@ def _on_report_written(window: "MainWindow", output: object) -> None:
     ).format(file=output.name)
 
 
-def _show_export_error(window: "MainWindow", output: Path, error: BaseException) -> None:
-    log_error(_log, f"report {output.name}", error)
-    show_error_dialog(
-        window,
-        QCoreApplication.translate("MainWindow", "Cannot export report"),
-        QCoreApplication.translate(
+def is_project_read_error(project: Path, error: BaseException) -> bool:
+    """Whether ``error`` of an export job came from reading the project file ``project``.
+
+    An export job checks and reads the project file before it writes the output. These
+    errors are about the project, not about the output:
+
+    - a :class:`~mrfoundry.project.errors.ProjectFileError` (or a
+      :class:`zipfile.BadZipFile`) from loading the file;
+    - an :class:`OSError` whose ``filename`` is ``project`` (the file cannot be read);
+    - a :class:`FileNotFoundError` without a ``filename`` while ``project`` is no file:
+      ``check_report_arguments`` and ``check_step_arguments`` raise it for a missing
+      project. A missing output folder gives an error that names the output
+      (``write_report_bytes``), so it stays an output error.
+    """
+    if isinstance(error, (ProjectFileError, BadZipFile)):
+        return True
+    if isinstance(error, OSError) and error.filename is not None:
+        if not isinstance(error.filename, (str, bytes, os.PathLike)):
+            return False
+        return Path(os.fsdecode(error.filename)) == project
+    return isinstance(error, FileNotFoundError) and not project.is_file()
+
+
+def _show_export_error(
+    window: "MainWindow", output: Path, error: BaseException, *, project: Path | None = None
+) -> None:
+    """Show why the report ``output`` was not written.
+
+    ``project`` is the project file the job read. When ``error`` came from reading it
+    (:func:`is_project_read_error`), the text names the project, not the report.
+    """
+    if project is not None and is_project_read_error(project, error):
+        log_error(_log, f"project {project.name}", error)
+        text = QCoreApplication.translate(
+            "MainWindow", "The project {name} could not be opened:\n{reason}"
+        ).format(name=project.name, reason=describe_error(error))
+    else:
+        log_error(_log, f"report {output.name}", error)
+        text = QCoreApplication.translate(
             "MainWindow", "The report {name} could not be written:\n{reason}"
-        ).format(name=output.name, reason=describe_error(error)),
-        error,
+        ).format(name=output.name, reason=describe_error(error))
+    show_error_dialog(
+        window, QCoreApplication.translate("MainWindow", "Cannot export report"), text, error
     )

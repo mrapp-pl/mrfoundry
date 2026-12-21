@@ -129,6 +129,99 @@ def test_export_error_shows_a_message(
     assert not (tmp_path / "r.html").exists()
 
 
+@pytest.mark.parametrize("suffix", [".html", ".pdf"])
+def test_export_error_names_the_project_file_it_cannot_read(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    project = _project(window, tmp_path)
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
+    )
+    output = tmp_path / f"r{suffix}"
+    content = project.read_bytes()
+
+    project.unlink()
+    assert window.export_report(output)
+    _finish_job(window)
+    project.write_bytes(b"not a zip archive")
+    assert window.export_report(output)
+    _finish_job(window)
+    # A write error of the report still names the report.
+    project.write_bytes(content)
+    assert window.export_report(tmp_path / "missing_dir" / f"r{suffix}")
+    _finish_job(window)
+
+    assert shown == [
+        (
+            "Cannot export report",
+            "The project block.mrcast could not be opened:\nThe file was not found.",
+        ),
+        (
+            "Cannot export report",
+            "The project block.mrcast could not be opened:\n"
+            "The file is damaged or is not a valid mrFOUNDRY project.",
+        ),
+        (
+            "Cannot export report",
+            f"The report r{suffix} could not be written:\nThe file was not found.",
+        ),
+    ]
+    assert not output.exists()
+
+
+def test_step_export_error_names_the_project_file_it_cannot_read(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app.main_window_step import _show_step_export_error
+    from mrfoundry.project.errors import CorruptedProjectError
+
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
+    )
+    project = tmp_path / "block.mrcast"
+    output = tmp_path / "block.step"
+
+    # The errors ``background_jobs.export_step`` gets from ``check_step_arguments`` and
+    # ``read_project_once``: a missing project, then a damaged one.
+    _show_step_export_error(
+        window, output, FileNotFoundError(f"project file not found: {project}"), project=project
+    )
+    project.write_bytes(b"not a zip archive")
+    _show_step_export_error(
+        window, output, CorruptedProjectError(f"{project} is damaged"), project=project
+    )
+    # A write error of the STEP file still names the STEP file.
+    missing = tmp_path / "missing_dir" / "block.step"
+    _show_step_export_error(
+        window,
+        missing,
+        FileNotFoundError(2, "No such file or directory", str(missing)),
+        project=project,
+    )
+
+    assert shown == [
+        (
+            "Cannot export STEP",
+            "The project block.mrcast could not be opened:\nThe file was not found.",
+        ),
+        (
+            "Cannot export STEP",
+            "The project block.mrcast could not be opened:\n"
+            "The file is damaged or is not a valid mrFOUNDRY project.",
+        ),
+        (
+            "Cannot export STEP",
+            "The STEP file block.step could not be written:\nThe file was not found.",
+        ),
+    ]
+
+
 def test_polish_texts(window: "MainWindow") -> None:
     from PySide6.QtCore import QTranslator
 

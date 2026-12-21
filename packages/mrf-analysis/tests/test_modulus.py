@@ -329,6 +329,53 @@ def test_an_empty_region_warns() -> None:
     assert [w.quantity for w in result.warnings] == [MODULUS_VOLUME_QUANTITY]
 
 
+def _huge_grid() -> VoxelGrid:
+    """An 8 x 8 x 8 grid of 1e102 m cells, all inside the solid.
+
+    The cell volume of 1e306 m^3 is finite, but 512 of them overflow float64.
+    """
+    return VoxelGrid(
+        mask=np.ones((8, 8, 8), dtype=bool), origin_m=(0.0, 0.0, 0.0), spacing_m=(1e102,) * 3
+    )
+
+
+@pytest.mark.filterwarnings("error")
+def test_a_region_volume_that_overflows_raises() -> None:
+    """A region volume that overflows to inf raises, though the cell volume is finite (#1600).
+
+    Without the check, ``volume_m3`` and the modulus ``V/A`` were inf, with no warning. The
+    surface is a 1 m cube near the first voxel, so its area is finite and attributed to the
+    region. The message is the one of :attr:`VoxelGrid.volume_m3` for the same voxels, for
+    one region, for the whole casting and for several regions of one scan.
+    """
+    grid = _huge_grid()
+    triangles_m = t0.cube(1.0).mesh.triangles_m
+    with pytest.raises(ValueError, match="volume_m3 must be finite") as from_grid:
+        _ = grid.volume_m3
+    for compute in (
+        lambda: region_modulus(grid, grid.mask, 1, triangles_m),
+        lambda: casting_modulus(grid, triangles_m),
+        lambda: modulus._region_moduli(grid, grid.mask, (1,), triangles_m),
+    ):
+        with pytest.raises(ValueError, match=r"^volume_m3 must be finite") as raised:
+            compute()
+        assert str(raised.value) == str(from_grid.value)
+
+
+@pytest.mark.parametrize("spacing_m", [SIZE_M / 10, 1e100])
+def test_a_region_volume_of_a_valid_grid_is_unchanged(spacing_m: float) -> None:
+    """A valid grid gives the same region volume, bit for bit, as before the check."""
+    solid = t0.cube(SIZE_M)
+    grid = generate_voxel_grid(solid.mesh, SIZE_M / 10).grid
+    grid = VoxelGrid(mask=grid.mask, origin_m=grid.origin_m, spacing_m=(spacing_m,) * 3)
+    labels = grid.mask.astype(int)
+    labels[: grid.shape[0] // 2] *= 2
+    for region in (1, 2):
+        result = region_modulus(grid, labels, region, solid.mesh.triangles_m)
+        assert result.voxel_count > 0
+        assert result.volume_m3 == result.voxel_count * grid.voxel_volume_m3
+
+
 def test_a_volume_beyond_the_modulus_tolerance_warns() -> None:
     solid = t0.cube(SIZE_M)
     grid = generate_voxel_grid(solid.mesh, SIZE_M / 10).grid
