@@ -145,7 +145,7 @@ def finest_voxel_mm_under_limit(
     except OverflowError:
         raise ValueError("no voxel size is fine enough to exceed the limit") from None
     for _ in range(100):
-        middle = math.sqrt(low * high)
+        middle = math.sqrt(low) * math.sqrt(high)  # ``low * high`` can underflow
         if fits(middle):
             high = middle
         else:
