@@ -8,9 +8,11 @@ model touch or overlap, some triangles lie against or inside another body: they 
 of the mesh but not of the casting, and the modulus leaves them out of its cooling area
 (``mrfoundry.analysis.modulus``, "Internal surface"). The panel then withholds the area with
 a note, as it withholds the volume after an overlap warning, instead of showing the larger
-mesh area. It does not show the area of the material boundary instead: a triangle that a
-neighboring body covers only in part would have to be split along the contact, which the
-modulus does per voxel, with the voxel grid, and the panel has no grid.
+mesh area. Overlapping bodies are known from the import warning ``OVERLAPPING_SHELLS``;
+touching bodies are found by :func:`has_touching_faces`. The panel does not show the area of
+the material boundary instead: a triangle that a neighboring body covers only in part would
+have to be split along the contact, which the modulus does per voxel, with the voxel grid,
+and the panel has no grid.
 """
 
 from __future__ import annotations
@@ -39,30 +41,32 @@ from mrfoundry.geometry import (
     ImportWarningCode,
     SurfaceMesh,
 )
-from mrfoundry.geometry.shells import find_shells, on_material_boundary
 from mrfoundry.workflow import ImportResult
 
-__all__ = ["ModelPanel", "format_quantity", "has_internal_surface"]
+__all__ = ["ModelPanel", "format_quantity", "has_touching_faces"]
 
 _PANEL_MIN_WIDTH_PX = 260
 _DISPLAY_DIGITS = 4
-# Numerical settings of the internal-surface test (:func:`has_internal_surface`), not
-# physical constants. A triangle is tested only when its bounding box comes within this
-# fraction of the bounding-box diagonal of the bounding box of another shell: far above the
-# offset of the material-boundary test (1e-6 of the diagonal), so no triangle that test
-# could find internal is skipped; a software parameter for speed only.
-_NEAR_OTHER_SHELL_FRACTION = 1e-3
-# Barycentric coordinates of the points tested on every such triangle: its centroid and a
-# point near each corner, so that a triangle covered by another body only near a corner is
-# found too.
-_SAMPLE_BARYCENTRIC = np.array(
-    [
-        [1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0],
-        [2.0 / 3.0, 1.0 / 6.0, 1.0 / 6.0],
-        [1.0 / 6.0, 2.0 / 3.0, 1.0 / 6.0],
-        [1.0 / 6.0, 1.0 / 6.0, 2.0 / 3.0],
-    ]
-)
+# Numerical tolerances of the touching-face test (:func:`has_touching_faces`), not physical
+# constants. Two triangles count as lying in one plane when their unit normals fall in one
+# cell of a grid of _SAME_PLANE_NORMAL per component, and their distances from the center of
+# the bounding box in one cell of a grid of _SAME_PLANE_FRACTION of the diagonal. They touch
+# when their outlines overlap by more than _SAME_PLANE_FRACTION of the diagonal across every
+# edge, so faces that meet only along an edge or at a corner do not count. The distance
+# tolerance is the offset of the material-boundary test of ``mrfoundry.geometry.shells``;
+# both lie far above the rounding of the coordinates (single precision in an STL file, about
+# 1e-7 of the diagonal) and far below any wall of a casting model.
+_SAME_PLANE_NORMAL = 2e-4
+_SAME_PLANE_FRACTION = 1e-6
+# Upper bound on the triangle pairs the touching-face test holds at once: a software limit
+# on memory use.
+_PAIR_CHUNK = 1_000_000
+# Bits of one integer that holds a cell of the plane grid: each normal component in units
+# of _SAME_PLANE_NORMAL (at most 1 / 2e-4 = 5000 from zero, fits 14 bits with its sign
+# offset) and the plane offset from the bounding-box center in units of
+# _SAME_PLANE_FRACTION of the diagonal (at most half a diagonal, 500000, fits 22 bits).
+_NORMAL_BITS = 14
+_OFFSET_BITS = 22
 
 
 def format_quantity(value: float, decimal_point: str = C_DECIMAL_POINT) -> str:
@@ -84,42 +88,108 @@ def format_quantity(value: float, decimal_point: str = C_DECIMAL_POINT) -> str:
     return localize_number(text, decimal_point)
 
 
-def has_internal_surface(mesh: SurfaceMesh) -> bool:
-    """Whether some triangles of ``mesh`` lie against or inside another body of the model.
+def has_touching_faces(mesh: SurfaceMesh) -> bool:
+    """Whether two triangles of ``mesh`` lie in one plane, face opposite ways and overlap.
 
-    Such triangles are not on the boundary of the material
-    (:func:`mrfoundry.geometry.shells.on_material_boundary`), so the mesh area counts surface
-    the metal does not cool through. A surface with one closed shell has none, nor has a
-    body with internal voids: the surface of a void bounds the material. Only triangles
-    whose bounding box comes near the bounding box of another shell are tested, at their
-    centroid and near each corner (:data:`_SAMPLE_BARYCENTRIC`). A surface that is not
-    consistently oriented gives ``False``: the parity rule then decides, and every triangle
-    separates the inside from the outside (``on_material_boundary``).
+    In a consistently oriented, closed surface every normal points away from the material,
+    so two such triangles have material on both sides: two bodies touch there (or a body
+    touches itself, or a core rests on the floor of a void), and neither triangle is surface
+    the metal cools through. The triangles of one body never do this, nor do a body and the
+    surface of a void in it, nor bodies that meet only along an edge or at a corner. The
+    result means nothing for a surface whose normals are not consistently outwards (import
+    warnings ``INCONSISTENT_WINDING`` and ``INVERTED``).
+
+    The triangles are grouped by their plane, the normal and the distance from the center of
+    the bounding box rounded on a grid (twice, the second grid shifted by half a cell, so
+    that two planes that differ by rounding noise near a cell border of one grid share a cell
+    of the other; a plane near a border in one component of each grid can be missed, and the
+    area is then shown as before); only triangles of one group
+    that face opposite ways are compared, by their bounding boxes and then by the separating
+    axis test of their outlines in the plane.
     """
-    structure = find_shells(mesh)
-    shells = structure.shells
-    if len(shells) < 2 or structure.face_weights is None:
-        return False
     corners = mesh.triangles_m
-    reach = _NEAR_OTHER_SHELL_FRACTION * mesh.diagonal_m
-    low = corners.min(axis=1)
-    high = corners.max(axis=1)
-    boxes = np.array(
-        [
-            [low[shell.face_indices].min(axis=0), high[shell.face_indices].max(axis=0)]
-            for shell in shells
-        ]
-    )
-    near = np.zeros(len(corners), dtype=bool)
-    for k, box in enumerate(boxes):
-        meets = np.all((low <= box[1] + reach) & (high >= box[0] - reach), axis=1)
-        near |= meets & (structure.face_shell != k)
-    tested = np.flatnonzero(near)
-    if len(tested) == 0:
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    lengths = np.linalg.norm(normals, axis=1)
+    kept = np.flatnonzero(lengths > 0.0)
+    if len(kept) < 2:
         return False
-    points = np.einsum("sk,tkj->tsj", _SAMPLE_BARYCENTRIC, corners[tested]).reshape(-1, 3)
-    face_index = np.repeat(tested, len(_SAMPLE_BARYCENTRIC))
-    return not bool(on_material_boundary(mesh, structure, points, face_index).all())
+    corners = corners[kept]
+    unit = normals[kept] / lengths[kept, None]
+    center = mesh.bounds_m.mean(axis=0)
+    offset = np.einsum("ij,ij->i", unit, corners.mean(axis=1) - center)
+    tolerance = _SAME_PLANE_FRACTION * mesh.diagonal_m
+    count = len(corners)
+    both_unit = np.concatenate([unit, -unit]) / _SAME_PLANE_NORMAL
+    both_offset = np.concatenate([offset, -offset]) / tolerance
+    for shift in (0.0, 0.5):
+        # Each triangle once as itself and once flipped: a triangle and a flipped one in
+        # the same cell lie in one plane and face opposite ways. A cell is one integer.
+        normal_cells = np.floor(both_unit + shift).astype(np.int64) + (1 << (_NORMAL_BITS - 1))
+        offset_cells = np.floor(both_offset + shift).astype(np.int64) + (1 << (_OFFSET_BITS - 1))
+        cell = offset_cells.astype(np.uint64)
+        for k in range(3):
+            cell |= normal_cells[:, k].astype(np.uint64) << np.uint64(
+                _OFFSET_BITS + k * _NORMAL_BITS
+            )
+        own, flipped = cell[:count], cell[count:]
+        shared = np.intersect1d(own, flipped)
+        if len(shared) == 0:
+            continue
+        own_order = np.argsort(own, kind="stable")
+        flipped_order = np.argsort(flipped, kind="stable")
+        own_start = np.searchsorted(own[own_order], shared)
+        own_end = np.searchsorted(own[own_order], shared, side="right")
+        flipped_start = np.searchsorted(flipped[flipped_order], shared)
+        flipped_end = np.searchsorted(flipped[flipped_order], shared, side="right")
+        for k in range(len(shared)):
+            first = own_order[own_start[k] : own_end[k]]
+            second = flipped_order[flipped_start[k] : flipped_end[k]]
+            if _any_overlap(corners, unit[first[0]], first, second, tolerance):
+                return True
+    return False
+
+
+def _any_overlap(
+    corners: np.ndarray,
+    normal: np.ndarray,
+    first: np.ndarray,
+    second: np.ndarray,
+    tolerance: float,
+) -> bool:
+    """Whether a triangle of ``first`` and one of ``second``, all in the plane with this
+    ``normal``, overlap by more than ``tolerance`` across every edge of both."""
+    # Two axes in the plane.
+    helper = np.eye(3)[int(np.argmin(np.abs(normal)))]
+    axis_u = np.cross(normal, helper)
+    axis_u /= np.linalg.norm(axis_u)
+    axis_v = np.cross(normal, axis_u)
+    flat = np.stack([corners @ axis_u, corners @ axis_v], axis=-1)  # (triangles, 3, 2)
+    low = flat.min(axis=1)
+    high = flat.max(axis=1)
+    rows = max(1, _PAIR_CHUNK // len(second))
+    for begin in range(0, len(first), rows):
+        part = first[begin : begin + rows]
+        meets = np.all(
+            (low[part, None] < high[None, second] - tolerance)
+            & (low[None, second] < high[part, None] - tolerance),
+            axis=2,
+        )
+        a_index, b_index = np.nonzero(meets)
+        if len(a_index) == 0:
+            continue
+        a = flat[part[a_index]]
+        b = flat[second[b_index]]
+        edges = np.concatenate([np.roll(a, -1, axis=1) - a, np.roll(b, -1, axis=1) - b], axis=1)
+        axes = np.stack([-edges[..., 1], edges[..., 0]], axis=-1)
+        axes /= np.maximum(np.linalg.norm(axes, axis=-1, keepdims=True), np.finfo(float).tiny)
+        project_a = np.einsum("pkd,pcd->pkc", axes, a)
+        project_b = np.einsum("pkd,pcd->pkc", axes, b)
+        overlap = np.minimum(project_a.max(axis=2), project_b.max(axis=2)) - np.maximum(
+            project_a.min(axis=2), project_b.min(axis=2)
+        )
+        if np.any(np.all(overlap > tolerance, axis=1)):
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -146,7 +216,14 @@ class _MeshNumbers:
         volume_reliable = is_watertight and not any(
             w.code in VOLUME_UNRELIABLE_CODES for w in result.warnings
         )
-        area_reliable = not (is_watertight and has_internal_surface(mesh))
+        codes = {w.code for w in result.warnings}
+        normals_outward = not codes & {
+            ImportWarningCode.INCONSISTENT_WINDING,
+            ImportWarningCode.INVERTED,
+        }
+        area_reliable = ImportWarningCode.OVERLAPPING_SHELLS not in codes and not (
+            is_watertight and normals_outward and has_touching_faces(mesh)
+        )
         return cls(
             is_watertight=is_watertight,
             area_m2=mesh.area_m2 if area_reliable else None,

@@ -8,6 +8,7 @@ files are generated in ``tmp_path`` (no CAD files are committed).
 
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 import trimesh
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import QApplication
 from mrfoundry.app import model_panel as model_panel_module
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.geometry import ImportWarningCode
 from mrfoundry.workflow import ImportResult, import_casting_model
 
 _BOX_MM = (10.0, 20.0, 30.0)
@@ -102,11 +104,85 @@ def test_the_polish_note_is_translated(panel: ModelPanel, tmp_path: Path) -> Non
         QCoreApplication.processEvents()
 
 
-@pytest.mark.parametrize(
-    ("shift_mm", "internal"),
-    [(10.0, True), (5.0, True), (15.0, False)],
-    ids=["touching", "overlapping", "apart"],
-)
-def test_has_internal_surface(tmp_path: Path, shift_mm: float, internal: bool) -> None:
-    mesh = _two_boxes(tmp_path, shift_mm).mesh
-    assert model_panel_module.has_internal_surface(mesh) is internal
+def _box(extents_mm: tuple[float, float, float], at_mm: tuple[float, float, float]) -> Any:
+    """A box with these extents whose center is at ``at_mm``."""
+    box = trimesh.creation.box(extents=extents_mm)
+    box.apply_translation(at_mm)
+    return box
+
+
+def _model(tmp_path: Path, name: str, *parts: trimesh.Trimesh) -> ImportResult:
+    joined = trimesh.util.concatenate(list(parts))
+    assert isinstance(joined, trimesh.Trimesh)
+    return _import(tmp_path / f"{name}.stl", joined)
+
+
+def _void(extents_mm: tuple[float, float, float], at_mm: tuple[float, float, float]) -> Any:
+    void = _box(extents_mm, at_mm)
+    void.invert()  # the surface of a void faces into it, away from the material
+    return void
+
+
+# Pairs of bodies, each with whether some of their faces touch. The partial contacts are
+# smaller than a face triangle and miss its centroid and corners.
+_TOUCHING_CASES = {
+    "boxes side by side": (
+        (_box(_BOX_MM, (0, 0, 0)), _box(_BOX_MM, (10, 0, 0))),
+        True,
+    ),
+    "boxes apart": ((_box(_BOX_MM, (0, 0, 0)), _box(_BOX_MM, (15, 0, 0))), False),
+    "boxes along an edge": ((_box(_BOX_MM, (0, 0, 0)), _box(_BOX_MM, (10, 20, 0))), False),
+    "boxes on a small patch": (
+        (_box(_BOX_MM, (0, 0, 0)), _box(_BOX_MM, (10, 18, 28))),
+        True,
+    ),
+    "stacked bars across": (
+        (_box((100, 10, 10), (0, 0, 0)), _box((10, 100, 10), (0, 0, 10))),
+        True,
+    ),
+    "plates on a corner": (
+        (_box((100, 100, 10), (0, 0, 0)), _box((100, 100, 10), (90, 90, 10))),
+        True,
+    ),
+    "riser off center on a block": (
+        (_box((100, 100, 20), (0, 0, 0)), _box((20, 20, 10), (25, -30, 15))),
+        True,
+    ),
+    "block with a void": ((_box((100, 100, 20), (0, 0, 0)), _void((40, 40, 10), (0, 0, 0))), False),
+    "core on the floor of a void": (
+        (
+            _box((100, 100, 40), (0, 0, 0)),
+            _void((60, 60, 20), (0, 0, 0)),
+            _box((20, 20, 10), (10, 5, -5)),
+        ),
+        True,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(_TOUCHING_CASES))
+def test_has_touching_faces(tmp_path: Path, case: str) -> None:
+    parts, touching = _TOUCHING_CASES[case]
+    result = _model(tmp_path, case.replace(" ", "_"), *parts)
+    assert result.mesh.is_watertight
+    assert not result.warnings
+    assert model_panel_module.has_touching_faces(result.mesh) is touching
+
+
+def test_bodies_that_touch_on_a_small_patch_withhold_the_area(
+    panel: ModelPanel, tmp_path: Path
+) -> None:
+    parts, _ = _TOUCHING_CASES["stacked bars across"]
+    panel.set_result(_model(tmp_path, "stacked", *parts))
+    assert _WITHHELD in panel.info_text()
+
+
+def test_crossing_bodies_withhold_the_area(panel: ModelPanel, tmp_path: Path) -> None:
+    # The bars cross half way: no face touches another, but the bodies overlap.
+    result = _model(
+        tmp_path, "crossing", _box((100, 10, 10), (0, 0, 0)), _box((10, 100, 10), (0, 0, 5))
+    )
+    assert ImportWarningCode.OVERLAPPING_SHELLS in [w.code for w in result.warnings]
+    assert not model_panel_module.has_touching_faces(result.mesh)
+    panel.set_result(result)
+    assert _WITHHELD in panel.info_text()
