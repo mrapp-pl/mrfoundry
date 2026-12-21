@@ -6,6 +6,7 @@ import json
 import math
 import tracemalloc
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -999,6 +1000,89 @@ def test_every_zone_gets_the_voxel_volume_warning() -> None:
         _analyze(DUMBBELL), DUMBBELL.triangles_m, reference_volume_m3=DUMBBELL.volume_m3
     )
     assert not any(m.warnings for m in fine)
+
+
+def _block_field(spacing_m: float) -> DistanceField:
+    """The float64 distance field of an 8 x 8 x 8 block of cells, padded by one empty layer.
+
+    At 1e102 m the cell volume of 1e306 m^3 is finite, but the 512 cells of the block
+    overflow float64. The edt package computes in float32, which cannot hold distances of
+    that size, so the field is the exact float64 transform of SciPy.
+    """
+    mask = np.zeros((10, 10, 10), dtype=bool)
+    mask[1:9, 1:9, 1:9] = True
+    grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(spacing_m,) * 3)
+    values = np.asarray(ndimage.distance_transform_edt(mask, sampling=grid.spacing_m))
+    return DistanceField(grid=grid, values_m=values)
+
+
+@pytest.mark.filterwarnings("error")
+def test_a_zone_volume_that_overflows_raises() -> None:
+    """A zone volume that overflows to inf raises, though the cell volume is finite (#1600).
+
+    Without the check, ``zone_volume_m3`` was inf, with no warning. The message is the one
+    of :attr:`VoxelGrid.volume_m3` for the same voxels, with the name of the checked value.
+    """
+    field = _block_field(1e102)
+    with pytest.raises(ValueError, match=r"^zone_volume_m3 must be finite") as raised:
+        find_hot_spots(field)
+    with pytest.raises(ValueError, match=r"^volume_m3 must be finite") as from_grid:
+        _ = field.grid.volume_m3
+    assert str(raised.value) == "zone_" + str(from_grid.value)
+
+
+@pytest.mark.filterwarnings("error")
+def test_zone_moduli_of_a_volume_that_overflows_raise() -> None:
+    """The zone moduli raise for a voxel volume that overflows to inf (#1600).
+
+    The zones of a 1 m block are put on the field of the same block of 1e102 m cells.
+    Without the check, the voxel volume of all zones together was inf and gave only a
+    volume deviation warning, and every zone volume and modulus was inf. The surface is a
+    1 m cube near the first voxels, so that its area is finite.
+    """
+    analysis = replace(find_hot_spots(_block_field(1.0)), field=_block_field(1e102))
+    triangles_m = t0.cube(1.0).mesh.triangles_m
+    with pytest.raises(ValueError, match=r"^voxel_volume_m3 must be finite"):
+        zone_moduli(analysis, triangles_m, reference_volume_m3=1.0)
+    with pytest.raises(ValueError, match=r"^volume_m3 must be finite"):
+        zone_moduli(analysis, triangles_m)
+
+
+@pytest.mark.filterwarnings("error")
+def test_zone_moduli_of_zones_whose_sum_overflows_raise() -> None:
+    """The voxel volume of all zones together raises where only the sum overflows (#1600).
+
+    Two separate blocks of 5 x 5 x 5 cells of 1e102 m give two zones of 125 cells, each of a
+    finite 1.25e308 m^3; their sum overflows float64. The zones of the same blocks of 1 m
+    cells are put on the field, as above. Without a reference volume, the sum is not
+    formed, and the moduli of the two zones are finite.
+    """
+
+    def blocks_field(spacing_m: float) -> DistanceField:
+        mask = np.zeros((13, 7, 7), dtype=bool)
+        mask[1:6, 1:6, 1:6] = True
+        mask[7:12, 1:6, 1:6] = True
+        grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(spacing_m,) * 3)
+        values = np.asarray(ndimage.distance_transform_edt(mask, sampling=grid.spacing_m))
+        return DistanceField(grid=grid, values_m=values)
+
+    analysis = replace(find_hot_spots(blocks_field(1.0)), field=blocks_field(1e102))
+    assert len(analysis.hot_spots) == 2
+    triangles_m = t0.cube(1.0).mesh.triangles_m
+    with pytest.raises(ValueError, match=r"^voxel_volume_m3 must be finite"):
+        zone_moduli(analysis, triangles_m, reference_volume_m3=1.0)
+    moduli = zone_moduli(analysis, triangles_m)
+    assert [m.volume_m3 for m in moduli] == [125 * analysis.field.grid.voxel_volume_m3] * 2
+
+
+@pytest.mark.parametrize("spacing_m", [1.0, 1e100])
+def test_zone_volumes_of_a_valid_grid_are_unchanged(spacing_m: float) -> None:
+    """A valid grid gives the same zone volumes, bit for bit, as before the check."""
+    analysis = find_hot_spots(_block_field(spacing_m))
+    voxel_volume_m3 = analysis.field.grid.voxel_volume_m3
+    assert analysis.hot_spots
+    for spot in analysis.hot_spots:
+        assert spot.zone_volume_m3 == float(spot.zone_voxel_count) * voxel_volume_m3
 
 
 def test_provenance_records_the_warnings() -> None:

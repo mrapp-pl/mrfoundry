@@ -294,7 +294,8 @@ shown, together with what is drawn with it (the mold-top arrow, the parting plan
 and the hot-spot markers), as after opening a model; the viewing direction is kept, also after
 the view was turned to a mold top. It is enabled whenever the 3D
 view shows a model (the demo solid included), also while the app works, and disabled when the
-3D view is not available.
+3D view is not available. The same command is also at the end of the **View** menu (see
+[View menu](#view-menu)).
 
 ### Parting plane panel
 
@@ -364,7 +365,7 @@ saved alloy. The model's mass stays a `TODO(source)`: no density with a source e
 ### View menu
 
 Each panel can be closed with the button in its title bar. The **View** menu ("Widok" in
-Polish) brings it back: it lists the panels "Project", "Parting plane", "Workflow steps",
+Polish) brings it back: it first lists the panels "Project", "Parting plane", "Workflow steps",
 "Casting model", "Distance field" and "Feeding zones", each with a check mark while the panel is
 shown. Choosing a panel shows it, or closes it if it is shown.
 
@@ -374,6 +375,10 @@ entries without an open project, Casting model before a model is opened, Distanc
 without a shown analysis, and Feeding zones until Analysis > Find hot spots has run for the
 shown analysis. A shown panel can always be closed from the menu. The same entries are in the
 menu that opens with a right click on a panel title bar or on the tool bar.
+
+Below the panel entries and a separator, the View menu ends with **Reset view**. It is the same
+command as **Orientation > Reset view**, with the same key (Ctrl+0) and the same enabled state.
+The right-click menu does not have it.
 
 ### Casting model
 

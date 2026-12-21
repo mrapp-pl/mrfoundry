@@ -13,6 +13,7 @@ import pytest
 import trimesh
 
 from mrfoundry.app import cli, cli_project_edit
+from mrfoundry.core.tomlfile import NESTED_TOO_DEEPLY_MESSAGE
 from mrfoundry.project import load_project, save_project
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -199,30 +200,28 @@ DEEP_NESTING = 100_000  # far beyond the recursion limit of the TOML parser
 
 
 @pytest.mark.parametrize(
-    ("option", "failed"),
-    [("--profile", "profile does not load"), ("--materials", "materials do not load")],
+    ("option", "file_name"), [("--profile", "profile.toml"), ("--materials", "deep.toml")]
 )
 def test_a_deeply_nested_toml_file_is_an_error_and_leaves_the_project(
-    project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], option: str, failed: str
+    project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], option: str, file_name: str
 ) -> None:
+    """The loader names the file it could not parse (#1580), in one line without a traceback."""
     if option == "--profile":
         source = tmp_path / "profile"
         shutil.copytree(PROFILE_A, source)
-        deep = source / "profile.toml"
+        deep = source / file_name
         deep.write_text("x = " + "[" * DEEP_NESTING + "]" * DEEP_NESTING + "\n", encoding="utf-8")
     else:
         source = tmp_path / "materials"
         source.mkdir()
-        (source / "deep.toml").write_text("x = " + "[" * DEEP_NESTING + "\n", encoding="utf-8")
+        deep = source / file_name
+        deep.write_text("x = " + "[" * DEEP_NESTING + "\n", encoding="utf-8")
     content = project.read_bytes()
     capsys.readouterr()
     code = cli.main(["set-alloy", str(project), "--alloy", ALLOY, option, str(source)])
     err = capsys.readouterr().err
     assert code == cli.EXIT_ERROR
-    assert err.startswith(f"error: {failed}: a TOML file in {source} or ")
-    assert "unexpected" not in err
-    assert err.endswith(" is nested too deeply\n")
-    assert err.count("\n") == 1
+    assert err == f"error: {deep}: {NESTED_TOO_DEEPLY_MESSAGE}\n"
     assert project.read_bytes() == content
 
 

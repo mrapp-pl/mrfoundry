@@ -231,7 +231,8 @@ opens at the bottom of the window. It shows:
   zones touch.";
 - the warnings, as "Warnings:" and a list, or "No warnings.".
 
-Numbers have four significant digits; the Polish interface writes the decimal comma.
+Numbers have four significant digits, except the computing time S in the summary, which always
+has two decimals (0.45 s, 123.45 s). The Polish interface writes the decimal comma in both.
 
 **Convergence check and feeding routes.** Under the zone and neck tables the panel has a note
 "Feeding routes: select the zones that carry a riser in the zone table (Ctrl+click for more
