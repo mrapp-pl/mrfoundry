@@ -14,10 +14,12 @@ from mrfoundry.mesh import (
     ReferencePlane,
     generate_voxel_grid,
     layout_voxel_grid,
+    voxelization,
     voxelize,
 )
-from mrfoundry.mesh.alignment import AXES, MAX_COORDINATE_BAND_VOXELS
+from mrfoundry.mesh.alignment import AXES, MAX_COORDINATE_BAND_VOXELS, GridLayout
 from mrfoundry.mesh.voxel_grid import VoxelGrid
+from mrfoundry.mesh.voxelization import fill_material, voxelize_triangles
 
 PLACEMENTS_PER_AXIS = 3
 """Grid offsets per axis averaged in the convergence tests (3 x 3 x 3 placements)."""
@@ -86,6 +88,234 @@ def test_voxelize_rejects_open_mesh() -> None:
     with pytest.raises(OpenSurfaceError, match="watertight"):
         generate_voxel_grid(open_mesh, 0.1)
     assert issubclass(OpenSurfaceError, ValueError)
+
+
+# Layouts of 8 x 8 x 8 cells whose cell volume underflows to 0 (1e-120 m) or overflows to
+# inf (1e120 m), with a scale for the 1 mm to 9 mm box that the fill runs on: at these
+# scales the fill overflows in its edge functions when nothing stops it first.
+_EXTREME_SPACINGS = [(1e-120, 1.0), (1e120, 1e230)]
+_EXTREME_IDS = ["1e-120 m", "1e120 m"]
+
+
+def _box_mesh(scale: float = 1.0) -> SurfaceMesh:
+    """The box from 1 mm to 9 mm on every axis, its coordinates multiplied by ``scale``."""
+    box = trimesh.creation.box(bounds=np.array([[0.001] * 3, [0.009] * 3]))
+    return SurfaceMesh.from_arrays(np.asarray(box.vertices) * scale, np.asarray(box.faces))
+
+
+def _extreme_layout(spacing_m: float, scale: float) -> GridLayout:
+    """An 8 x 8 x 8 layout of the given spacing around the center of the scaled box."""
+    return GridLayout((0.005 * scale,) * 3, (spacing_m,) * 3, (8, 8, 8), NONE, 1)
+
+
+def _spacing_error(layout: GridLayout) -> str:
+    """The message of the ValueError that the voxel grid raises for the layout."""
+    with pytest.raises(ValueError, match="finite positive cell volume") as raised:
+        VoxelGrid.from_layout(layout, np.zeros(layout.shape, dtype=bool))
+    return str(raised.value)
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("spacing_m", [s for s, _ in _EXTREME_SPACINGS], ids=_EXTREME_IDS)
+def test_voxelize_checks_the_spacing_before_any_computation(
+    spacing_m: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A layout whose cell volume is not normal raises before the fill (issue #1596).
+
+    Before, ``voxelize`` found the shells and ran the fill, which printed numpy overflow
+    and cast warnings for 1e-120 m, and only then raised from the voxel grid it built. The
+    error is the one of :class:`VoxelGrid`, with no numpy warning, and no shell search or
+    fill runs.
+    """
+
+    def not_reached(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("voxelize computed before it checked the spacing")
+
+    mesh = _box_mesh()
+    layout = _extreme_layout(spacing_m, 1.0)
+    expected = _spacing_error(layout)
+    with pytest.raises(ValueError, match="finite positive cell volume") as raised:
+        voxelize(mesh, layout)
+    assert str(raised.value) == expected
+    monkeypatch.setattr(voxelization, "find_shells", not_reached)
+    monkeypatch.setattr(voxelization, "fill_material", not_reached)
+    monkeypatch.setattr(voxelization, "_fill", not_reached)
+    with pytest.raises(ValueError, match="finite positive cell volume") as raised:
+        voxelize(mesh, layout)
+    assert str(raised.value) == expected
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize(("spacing_m", "scale"), _EXTREME_SPACINGS, ids=_EXTREME_IDS)
+def test_fill_checks_the_spacing_before_any_computation(spacing_m: float, scale: float) -> None:
+    """The fill of triangles raises the same error with no numpy warning (issue #1596).
+
+    The triangles are scaled with the spacing, so that without the check the fill
+    overflows in its edge functions and casts NaN to int64 for both spacings.
+    """
+    triangles_m = _box_mesh().triangles_m * scale
+    layout = _extreme_layout(spacing_m, scale)
+    expected = _spacing_error(layout)
+    for fill in (voxelize_triangles, fill_material):
+        with pytest.raises(ValueError, match="finite positive cell volume") as raised:
+            fill(triangles_m, layout)
+        assert str(raised.value) == expected
+
+
+def _huge_box(spacing_m: float) -> tuple[np.ndarray, GridLayout]:
+    """The triangles of a box over all 512 cells of an 8 x 8 x 8 layout of the spacing.
+
+    The unit box is scaled after trimesh has built it, so that trimesh never squares the
+    huge coordinates.
+    """
+    box = trimesh.creation.box(bounds=np.array([[0.0] * 3, [1.0] * 3]))
+    triangles_m = np.asarray(box.vertices)[np.asarray(box.faces)] * (8.0 * spacing_m)
+    return triangles_m, GridLayout((0.0, 0.0, 0.0), (spacing_m,) * 3, (8, 8, 8), NONE, 0)
+
+
+# The material count of every face of the box: 1, the weights of a single body.
+_FACE_WEIGHTS = [None, np.ones(12, dtype=np.int8)]
+_FACE_WEIGHT_IDS = ["parity", "material-count"]
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("face_weights", _FACE_WEIGHTS, ids=_FACE_WEIGHT_IDS)
+def test_stacked_volume_that_overflows_raises(face_weights: np.ndarray | None) -> None:
+    """A stacked volume that overflows to inf raises, though the cell volume is finite (#1600).
+
+    A spacing of 1e102 m gives a finite cell volume of 1e306 m^3; the box fills all 512
+    cells, and 512 of them overflow. Without the check, ``stacked_volume_m3`` was inf, a
+    silent wrong result that the generation pipeline compares with the mesh volume. The
+    message is the one of :attr:`VoxelGrid.volume_m3` for the same cells, with the name of
+    the checked quantity. The grid alone is still filled, as before: its volume raises
+    only where it is read.
+    """
+    triangles_m, layout = _huge_box(1e102)
+    with pytest.raises(ValueError, match=r"^stacked_volume_m3 must be finite") as raised:
+        fill_material(triangles_m, layout, face_weights)
+    grid = voxelize_triangles(triangles_m, layout, face_weights)
+    assert grid.inside_count == 512
+    with pytest.raises(ValueError, match=r"^volume_m3 must be finite") as from_grid:
+        _ = grid.volume_m3
+    assert str(raised.value) == "stacked_" + str(from_grid.value)
+
+
+@pytest.mark.parametrize("face_weights", _FACE_WEIGHTS, ids=_FACE_WEIGHT_IDS)
+@pytest.mark.parametrize("spacing_m", [0.002, 0.5, 1e100])
+def test_stacked_volume_of_a_valid_layout_is_unchanged(
+    spacing_m: float, face_weights: np.ndarray | None
+) -> None:
+    """A valid layout gives the same stacked volume, bit for bit, as before the check."""
+    triangles_m, layout = _huge_box(spacing_m)
+    filled = fill_material(triangles_m, layout, face_weights)
+    assert filled.grid.inside_count == 512
+    assert filled.stacked_volume_m3 == 512 * float(np.prod(np.asarray(layout.spacing_m)))
+
+
+# Origins that are not finite on one axis: a NaN casts to int64 with a numpy warning in the
+# fill, and an infinity subtracts from itself to NaN, when nothing stops them first.
+_NOT_FINITE_ORIGINS = [
+    (float("nan"), 0.0, 0.0),
+    (0.0, float("inf"), 0.0),
+    (0.0, 0.0, float("-inf")),
+]
+_NOT_FINITE_ORIGIN_IDS = ["nan", "+inf", "-inf"]
+
+
+def _origin_layout(origin_m: tuple[float, float, float]) -> GridLayout:
+    """An 8 x 8 x 8 layout of 2 mm cells with the given origin."""
+    return GridLayout(origin_m, (0.002,) * 3, (8, 8, 8), NONE, 1)
+
+
+def _origin_error(layout: GridLayout) -> str:
+    """The message of the ValueError that the voxel grid raises for the layout's origin."""
+    with pytest.raises(ValueError, match="origin_m must be finite") as raised:
+        VoxelGrid.from_layout(layout, np.zeros(layout.shape, dtype=bool))
+    return str(raised.value)
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("origin_m", _NOT_FINITE_ORIGINS, ids=_NOT_FINITE_ORIGIN_IDS)
+def test_voxelize_checks_the_origin_before_any_computation(
+    origin_m: tuple[float, float, float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A layout whose origin is not finite raises before the fill (issue #1601).
+
+    Before, ``voxelize`` found the shells and ran the fill, which printed numpy "invalid
+    value" warnings, and only then raised from the voxel grid it built. The error is the
+    one of :class:`VoxelGrid`, with no numpy warning, and no shell search or fill runs.
+    """
+
+    def not_reached(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("voxelize computed before it checked the origin")
+
+    mesh = _box_mesh()
+    layout = _origin_layout(origin_m)
+    expected = _origin_error(layout)
+    with pytest.raises(ValueError, match="origin_m must be finite") as raised:
+        voxelize(mesh, layout)
+    assert str(raised.value) == expected
+    monkeypatch.setattr(voxelization, "find_shells", not_reached)
+    monkeypatch.setattr(voxelization, "fill_material", not_reached)
+    monkeypatch.setattr(voxelization, "_fill", not_reached)
+    with pytest.raises(ValueError, match="origin_m must be finite") as raised:
+        voxelize(mesh, layout)
+    assert str(raised.value) == expected
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("origin_m", _NOT_FINITE_ORIGINS, ids=_NOT_FINITE_ORIGIN_IDS)
+def test_fill_checks_the_origin_before_any_computation(
+    origin_m: tuple[float, float, float],
+) -> None:
+    """The fill of triangles raises the same error with no numpy warning (issue #1601)."""
+    triangles_m = _box_mesh().triangles_m
+    layout = _origin_layout(origin_m)
+    expected = _origin_error(layout)
+    for fill in (voxelize_triangles, fill_material):
+        with pytest.raises(ValueError, match="origin_m must be finite") as raised:
+            fill(triangles_m, layout)
+        assert str(raised.value) == expected
+
+
+# The inside count and mask hash of the 8 mm box per spacing, as voxelize gave them before
+# the early spacing check of issue #1596, so that a change shared by all three
+# entry points still shows.
+_VALID_FILLS_BEFORE = [
+    (0.002, 64, "5e3a20cfd5f563b721a0cec3c5f6424d772a666723f12d930fae659b1f29c172"),
+    (
+        (0.001, 0.0015, 0.002),
+        160,
+        "f4f35702f6118fbe2cc4e2004301bdf31146e19b2eb689c17b57043a89c11547",
+    ),
+    (0.5, 0, "76c475bf28eea2864d4112b2b87481e1e16478fb148f7dfefd18f899add4731b"),
+]
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize(("spacing_m", "inside_count", "mask_sha256"), _VALID_FILLS_BEFORE)
+def test_a_valid_spacing_fills_as_before(
+    spacing_m: float | tuple[float, float, float], inside_count: int, mask_sha256: str
+) -> None:
+    """The early spacing check leaves a valid layout's grid unchanged, bit for bit (#1596).
+
+    So does the early origin check (#1601). The mask and its inside count are the ones
+    pinned from before the checks, the grid keeps the layout's spacing and origin exactly,
+    the stacked volume is the float product of the spacing times the cell count, and all
+    three entry points give the same mask.
+    """
+    mesh = _box_mesh()
+    layout = layout_voxel_grid(mesh.bounds_m, spacing_m, NONE)
+    grid = voxelize(mesh, layout)
+    assert grid.inside_count == inside_count
+    assert grid.mask_sha256 == mask_sha256
+    fill = fill_material(mesh.triangles_m, layout)
+    assert grid.spacing_m == layout.spacing_m
+    assert grid.origin_m == layout.origin_m
+    assert fill.grid.mask_sha256 == grid.mask_sha256
+    assert voxelize_triangles(mesh.triangles_m, layout).mask_sha256 == grid.mask_sha256
+    cell_volume_m3 = float(np.prod(np.asarray(layout.spacing_m, dtype=np.float64)))
+    assert fill.stacked_volume_m3 == grid.inside_count * cell_volume_m3
 
 
 # Rounding-noise perturbation of a face, in meters (issue #24): far below anything a voxel

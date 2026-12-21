@@ -122,6 +122,75 @@ def test_a_translation_with_the_same_format_fields_passes(source: str, translati
     assert _field_mismatch(source, translation) is None
 
 
+def _accelerator_count(text: str) -> int:
+    """Return how many keyboard accelerators (``&`` before a character) ``text`` has.
+
+    Qt reads the text left to right: ``&&`` is a literal ampersand and is not counted,
+    ``&`` before any other character marks that character as the accelerator, and a
+    trailing ``&`` marks nothing.
+    """
+    return sum(1 for marked in re.findall(r"&(.)", text, flags=re.DOTALL) if marked != "&")
+
+
+def _accelerator_mismatch(source: str, translation: str) -> str | None:
+    """Return why ``translation`` has other accelerators than ``source``, or ``None``."""
+    expected = _accelerator_count(source)
+    actual = _accelerator_count(translation)
+    if actual != expected:
+        return (
+            f"translation {translation!r} has {actual} accelerator(s),"
+            f" source {source!r} has {expected}"
+        )
+    return None
+
+
+@pytest.mark.parametrize("language", TRANSLATED_LANGUAGES)
+def test_translations_keep_the_accelerator_count(language: str) -> None:
+    mismatches = [
+        mismatch
+        for _context, source, translation in _messages(translation_source(language))
+        if (mismatch := _accelerator_mismatch(source, translation.text or "")) is not None
+    ]
+    assert mismatches == []
+
+
+@pytest.mark.parametrize(
+    "translation",
+    [
+        "Podana grubość najcieńszej ścianki (mm):",
+        "Podana &grubość &najcieńszej ścianki (mm):",
+        "Podana grubość &&najcieńszej ścianki (mm):",
+    ],
+    ids=["dropped", "added", "doubled"],
+)
+def test_a_translation_with_another_accelerator_count_is_reported(translation: str) -> None:
+    assert _accelerator_mismatch("Given &thinnest wall thickness (mm):", translation) is not None
+
+
+@pytest.mark.parametrize(
+    ("source", "translation"),
+    [
+        ("Given &thinnest wall thickness (mm):", "Podana grubość &najcieńszej ścianki (mm):"),
+        ("Given &thinnest wall thickness (mm):", "&Podana grubość najcieńszej ścianki (mm):"),
+        ("&Save && close", "&Zapisz && zamknij"),
+        ("Open project", "Otwórz projekt"),
+    ],
+    ids=["same-letter", "other-letter", "literal-ampersand", "none"],
+)
+def test_a_translation_with_the_same_accelerator_count_passes(
+    source: str, translation: str
+) -> None:
+    assert _accelerator_mismatch(source, translation) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "count"),
+    [("", 0), ("&File", 1), ("R&&D", 0), ("&&&File", 1), ("Trailing &", 0), ("&A&B", 2)],
+)
+def test_accelerator_count(text: str, count: int) -> None:
+    assert _accelerator_count(text) == count
+
+
 @pytest.mark.parametrize("language", TRANSLATED_LANGUAGES)
 def test_compiled_file_matches_the_source_file(language: str) -> None:
     translator = QTranslator()

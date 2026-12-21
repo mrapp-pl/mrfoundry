@@ -183,4 +183,55 @@ def test_collapsed_triangles_are_dropped() -> None:
 
 def test_a_mesh_without_collapsed_triangles_is_returned_unchanged() -> None:
     merged = _mesh(CASTING)
-    assert drop_collapsed_triangles(merged) == (merged, 0)
+    mesh, removed = drop_collapsed_triangles(merged)
+    assert removed == 0
+    assert mesh is merged
+    np.testing.assert_array_equal(mesh.vertices_m, merged.vertices_m)
+    np.testing.assert_array_equal(mesh.faces, merged.faces)
+
+
+def test_vertices_of_isolated_collapsed_triangles_are_dropped() -> None:
+    # Issue #1607: the vertices used only by dropped triangles stayed in the mesh, so the
+    # bounds and the diagonal included them.
+    vertices, faces = CASTING
+    count = len(vertices)
+    stray_m = np.array([[20.0, 0.0, 0.0], [-5.0, 0.0, 0.0]])
+    # The stray vertices come first and last, so that the kept ones are renumbered.
+    all_vertices = np.vstack([stray_m[:1], vertices, stray_m[1:]])
+    shifted = faces + 1
+    collapsed = np.array([[0, 0, 0], [count + 1, count + 1, 1], [1, 2, 1]])
+    merged = SurfaceMesh.from_arrays(
+        all_vertices, np.vstack([shifted, collapsed]), merge_vertices=False, source_unit="mm"
+    )
+
+    mesh, removed = drop_collapsed_triangles(merged)
+
+    assert removed == 3
+    # The kept vertices in their original order, the faces renumbered to match.
+    np.testing.assert_array_equal(mesh.vertices_m, vertices)
+    np.testing.assert_array_equal(mesh.faces, faces)
+    np.testing.assert_array_equal(mesh.bounds_m, [[0.0, 0.0, 0.0], [0.1, 0.1, 0.1]])
+    assert mesh.source_unit == "mm"
+    assert mesh.is_watertight
+    assert check_surface_mesh(mesh, source_unit="m") == []
+
+
+def test_unused_vertices_go_only_when_a_triangle_is_removed() -> None:
+    # A vertex no triangle uses stays when nothing is removed (the mesh is returned as it
+    # is) and goes with the rest once a collapsed triangle is removed.
+    vertices, faces = CASTING
+    count = len(vertices)
+    unused_m = np.array([[9.0, 9.0, 9.0]])
+    with_unused = np.vstack([vertices, unused_m])
+    untouched = SurfaceMesh.from_arrays(with_unused, faces, merge_vertices=False)
+    with_collapsed = SurfaceMesh.from_arrays(
+        with_unused, np.vstack([faces, [[0, 0, 1]]]), merge_vertices=False
+    )
+
+    assert drop_collapsed_triangles(untouched)[0] is untouched
+    mesh, removed = drop_collapsed_triangles(with_collapsed)
+
+    assert removed == 1
+    assert len(mesh.vertices_m) == count
+    np.testing.assert_array_equal(mesh.vertices_m, vertices)
+    np.testing.assert_array_equal(mesh.faces, faces)

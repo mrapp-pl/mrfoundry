@@ -71,6 +71,27 @@ def warnings_shown(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
     return shown
 
 
+@pytest.fixture
+def details_shown(
+    monkeypatch: pytest.MonkeyPatch, warnings_shown: list[tuple[str, str]]
+) -> list[str]:
+    """The "Show Details..." texts of the error dialogs, one per dialog run with exec.
+
+    The dialogs still go to ``warnings_shown``. A plain ``QMessageBox.warning`` has no
+    details part, so it adds nothing here.
+    """
+    from PySide6.QtWidgets import QMessageBox
+
+    details: list[str] = []
+
+    def run(box: QMessageBox) -> None:
+        warnings_shown.append((box.windowTitle(), box.text()))
+        details.append(box.detailedText())
+
+    monkeypatch.setattr(QMessageBox, "exec", run)
+    return details
+
+
 def _finish_job(window: "MainWindow") -> None:
     from PySide6.QtWidgets import QApplication
 
@@ -411,6 +432,7 @@ def test_unexpected_error_while_storing_the_solid_keeps_the_project(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     warnings_shown: list[tuple[str, str]],
+    details_shown: list[str],
 ) -> None:
     from mrfoundry.app import step_export
 
@@ -423,6 +445,9 @@ def test_unexpected_error_while_storing_the_solid_keeps_the_project(
 
     assert project.is_file()
     assert [title for title, _text in warnings_shown] == ["Solid not stored"]
+    # The main text names only the generic reason; the cause is under "Show Details...".
+    assert "OCCT failure" not in warnings_shown[0][1]
+    assert details_shown == ["RuntimeError: OCCT failure"]
     assert not window.export_step_action.isEnabled()
 
 
