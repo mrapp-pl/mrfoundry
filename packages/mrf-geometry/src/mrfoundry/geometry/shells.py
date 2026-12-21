@@ -175,6 +175,9 @@ def find_shells(mesh: SurfaceMesh) -> ShellStructure:
 
     Returns:
         The shells, their roles and the shell of every triangle.
+
+    Raises:
+        ValueError: The coordinates are so large that the test points overflow.
     """
     faces = mesh.faces
     labels = _edge_connected_components(faces)
@@ -224,6 +227,9 @@ def overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[in
     Returns:
         The indices into ``structure.shells`` of every shell that overlaps another shell,
         and of the bodies it overlaps; empty when none do.
+
+    Raises:
+        ValueError: The coordinates are so large that the test points overflow.
     """
     shells = structure.shells
     if len(shells) < 2:
@@ -303,8 +309,13 @@ def on_material_boundary(
 
     Returns:
         One flag per point.
+
+    Raises:
+        ValueError: A point is not finite, or the coordinates are so large that the
+            points moved off the triangles overflow.
     """
     points = np.asarray(points_m, dtype=np.float64)
+    _require_finite(points, "points")
     weights = structure.face_weights
     if len(structure.shells) < 2 or weights is None or len(points) == 0:
         return np.ones(len(points), dtype=bool)
@@ -387,6 +398,9 @@ def _inside(
 
     The rays are shifted slightly in x and y so that they miss edges and vertices.
     """
+    # A point that is not finite would fail the bounding-box test below and come out as
+    # outside without notice.
+    _require_finite(points, "points")
     result = np.zeros(len(points), dtype=bool)
     if len(points) == 0 or len(triangles) == 0:
         return result
@@ -456,7 +470,14 @@ def _box_pairs(
         Index arrays into ``boxes_a`` and ``boxes_b`` of the same length. A pair can be
         yielded more than once, unless every box of ``boxes_a`` is a single point and
         ``tolerance_m`` is zero.
+
+    Raises:
+        ValueError: A box coordinate or the tolerance is not finite. A single NaN would
+            make the grid bounds NaN, and no pair would be found for any box.
     """
+    _require_finite(boxes_a, "box coordinates")
+    _require_finite(boxes_b, "box coordinates")
+    _require_finite(np.array([tolerance_m]), "the tolerance")
     lo = np.maximum(boxes_a[:, 0].min(axis=0), boxes_b[:, 0].min(axis=0)) - tolerance_m
     hi = np.minimum(boxes_a[:, 1].max(axis=0), boxes_b[:, 1].max(axis=0)) + tolerance_m
     if np.any(lo > hi):
@@ -517,6 +538,12 @@ def _box_pairs(
                 single_cells,
             ):
                 yield keep_a[start_a + pa], keep_b[start_b + pb]
+
+
+def _require_finite(values: NDArray[np.float64], what: str) -> None:
+    """Raise :class:`ValueError` when any of ``values`` is NaN or infinite."""
+    if not np.all(np.isfinite(values)):
+        raise ValueError(f"{what} must be finite")
 
 
 def _grid(
