@@ -78,7 +78,12 @@ from numpy.typing import NDArray
 
 from mrfoundry.geometry.shells import find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.mesh.alignment import GridLayout, coordinate_band_voxels, max_abs_coordinate_m
+from mrfoundry.mesh.alignment import (
+    AXES,
+    GridLayout,
+    coordinate_band_voxels,
+    max_abs_coordinate_m,
+)
 from mrfoundry.mesh.errors import OpenSurfaceError
 from mrfoundry.mesh.voxel_grid import (
     GENERATOR_NAME,
@@ -126,7 +131,8 @@ def voxelize(surface_mesh: SurfaceMesh, layout: GridLayout) -> VoxelGrid:
     Raises:
         ValueError: If the layout spacing or origin is not valid (the checks and messages
             of :class:`~mrfoundry.mesh.voxel_grid.VoxelGrid`, made before any
-            computation), or if the mesh is not watertight.
+            computation), if the mesh is not watertight, or if the voxel coordinates of
+            the triangle vertices are not finite (see :func:`fill_material`).
     """
     # Before any computation: a spacing whose cell volume underflows or overflows, or an
     # origin that is not finite, would otherwise run the fill, with numpy overflow or
@@ -174,8 +180,9 @@ def voxelize_triangles(
             parity rule.
 
     Raises:
-        ValueError: If the layout spacing or origin is not valid (see
-            :func:`fill_material`).
+        ValueError: If the layout spacing or origin is not valid, if a triangle
+            coordinate is not finite, or if the voxel coordinates of the triangle vertices
+            are not finite (see :func:`fill_material`).
     """
     grid, _, _ = _fill(triangles_m, layout, face_weights)
     return grid
@@ -195,7 +202,12 @@ def fill_material(
             #1596 and #1601). Also if the stacked volume is not finite: a finite cell
             volume times the material counts can still overflow float64 (issue #1600);
             the message is the one of :attr:`VoxelGrid.volume_m3
-            <mrfoundry.mesh.voxel_grid.VoxelGrid.volume_m3>`.
+            <mrfoundry.mesh.voxel_grid.VoxelGrid.volume_m3>`. Also if the voxel
+            coordinates of the triangle vertices, ``(coordinate - origin) / spacing``, are
+            not finite: a finite origin far from the triangles (such as 1e308 m) overflows
+            them, which would otherwise give a grid built from infinities and NaNs, with
+            numpy warnings and no error (issue #1605). Also if a triangle coordinate is
+            not finite (``triangles_m must be finite``).
     """
     grid, stacked, cell_volume_m3 = _fill(triangles_m, layout, face_weights)
     stacked_volume_m3 = checked_total_volume_m3(stacked, cell_volume_m3, "stacked_volume_m3")
@@ -216,6 +228,10 @@ def _fill(
     origin = np.asarray(_triple(layout.origin_m, "origin_m"), dtype=np.float64)
     first_center = origin + 0.5 * spacing
     triangles = np.asarray(triangles_m, dtype=np.float64)
+    if not np.isfinite(triangles).all():
+        # Else the band and the voxel coordinates below would turn NaN, and the check of
+        # the voxel coordinates would blame the layout for the triangles.
+        raise ValueError("triangles_m must be finite")
     nx, ny, nz = layout.shape
     weights = None if face_weights is None else np.asarray(face_weights, dtype=np.float64)
     if weights is not None and weights.shape != (len(triangles),):
@@ -262,11 +278,9 @@ def _z_crossing_counts(
     spans most of the grid) are split over as many chunks as they need.
     """
     nx, ny, nz = shape
-    # Shifting the triangles by -shift is the same as shifting the sampled centers (the
-    # rays in x and y, the heights along each ray in z) by +shift.
-    x = (triangles[:, :, 0] - shift[0] - first_center[0]) / spacing[0]
-    y = (triangles[:, :, 1] - shift[1] - first_center[1]) / spacing[1]
-    z = (triangles[:, :, 2] - shift[2] - first_center[2]) / spacing[2]
+    x, y, z = (
+        _voxel_coordinates(triangles, axis, first_center, spacing, shift) for axis in range(3)
+    )
 
     area2 = (x[:, 1] - x[:, 0]) * (y[:, 2] - y[:, 0]) - (y[:, 1] - y[:, 0]) * (x[:, 2] - x[:, 0])
     i0 = np.clip(np.ceil(x.min(axis=1)), 0, nx).astype(np.int64)
@@ -304,6 +318,40 @@ def _z_crossing_counts(
         end = np.minimum(first + pair_counts[a:b], high) - first
         _add_crossings(flat_result, candidates[a:b], begin, end, corners, (nx, ny, nz))
     return result
+
+
+def _voxel_coordinates(
+    triangles: NDArray[np.float64],
+    axis: int,
+    first_center: NDArray[np.float64],
+    spacing: NDArray[np.float64],
+    shift: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Triangle corners on one axis in voxel units from the first (shifted) voxel center.
+
+    Shifting the triangles by -shift is the same as shifting the sampled centers (the rays
+    in x and y, the heights along each ray in z) by +shift.
+
+    Raises:
+        ValueError: If a voxel coordinate is not finite (issue #1605). A finite origin far
+            from the triangles, such as 1e308 m, or a spacing far below their distance from
+            it overflows the quotient; the fill would then run on infinities and NaNs, with
+            numpy warnings, and return a grid without an error. The quotient is computed
+            with those warnings silenced and checked here instead, as
+            :func:`mrfoundry.mesh.alignment.layout_voxel_grid` checks its voxel counts.
+    """
+    with np.errstate(over="ignore", invalid="ignore"):
+        coordinates: NDArray[np.float64] = (
+            triangles[:, :, axis] - shift[axis] - first_center[axis]
+        ) / spacing[axis]
+    if not np.isfinite(coordinates).all():
+        raise ValueError(
+            f"the voxel coordinates of the triangle vertices on the {AXES[axis]} axis are "
+            f"not finite: they lie too many voxels of {float(spacing[axis])!r} m from the "
+            f"first voxel center at {float(first_center[axis])!r} m to count; use a layout "
+            "around the triangles"
+        )
+    return coordinates
 
 
 @dataclass(frozen=True)
@@ -362,11 +410,29 @@ def _add_crossings(
 
     t = t[inside]
     z = corners.z
-    z_hit = (wa[inside] * z[t, 0] + wb[inside] * z[t, 1] + wc[inside] * z[t, 2]) / corners.area2[t]
-    del wa, wb, wc
+    wa, wb, wc = wa[inside], wb[inside], wc[inside]
+    area2 = corners.area2[t]
+    # The weighted sum overflows where the corner heights are near the float64 limit in
+    # voxels (an origin far from the triangles in z, issue #1605): to +-inf, or to NaN
+    # where weighted heights of both signs overflow. Those crossings are recomputed below
+    # from the barycentric weights, whose combination of the heights cannot overflow; the
+    # others keep the weighted sum, so every grid that did not overflow stays the same.
+    with np.errstate(over="ignore", invalid="ignore"):
+        z_hit = (wa * z[t, 0] + wb * z[t, 1] + wc * z[t, 2]) / area2
+    overflowed = ~np.isfinite(z_hit)
+    if overflowed.any():
+        o, to = overflowed, t[overflowed]
+        z_hit[o] = (
+            (wa[o] / area2[o]) * z[to, 0]
+            + (wb[o] / area2[o]) * z[to, 1]
+            + (wc[o] / area2[o]) * z[to, 2]
+        )
+    del wa, wb, wc, area2, overflowed
     # Index of the first (shifted) voxel center strictly above the crossing. With the z
     # shift, a crossing at (or within the band of) a center height is below that center.
-    k0 = np.clip(np.floor(z_hit).astype(np.int64) + 1, 0, nz)
+    # Clipped as a float before the cast: a crossing far outside the grid (beyond the
+    # int64 range) would otherwise wrap in the cast, with a numpy warning (issue #1605).
+    k0 = (np.clip(np.floor(z_hit), -1.0, float(nz - 1)) + 1.0).astype(np.int64)
     del z_hit
     flat = (px[inside].astype(np.int64) * ny + py[inside].astype(np.int64)) * (nz + 1) + k0
     del px, py, k0
