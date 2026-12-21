@@ -20,6 +20,7 @@ import gc
 import importlib.util
 import os
 import sys
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
@@ -174,14 +175,62 @@ def pdf_fonts(qapp: "QApplication") -> None:
         )
 
 
+_DISPOSE_JOB_WAIT_S = 30.0
+"""How long ``dispose_window`` waits for a window's background job (a test limit)."""
+_DISPOSE_POLL_INTERVAL_S = 0.001
+"""Pause between the event-loop passes while ``dispose_window`` waits (a test limit)."""
+
+
+def _running_job(window: "QWidget") -> str | None:
+    """Return the kind of the background job ``window`` runs, or ``None`` when it runs none.
+
+    Only a ``MainWindow`` runs jobs (``is_busy``); any other widget runs none.
+    """
+    if not getattr(window, "is_busy", False):
+        return None
+    kind = getattr(window, "_worker_kind", None)
+    return str(kind) if kind is not None else "unknown"
+
+
+def _wait_for_job(qapp: "QApplication", window: "QWidget") -> str | None:
+    """Run the event loop until ``window``'s job has finished or the wait limit has passed.
+
+    Return the kind of the job that still runs after the limit, or ``None``. The job's end
+    reaches the window as a queued signal, so the events must be processed while waiting.
+    """
+    deadline = time.monotonic() + _DISPOSE_JOB_WAIT_S
+    while (job := _running_job(window)) is not None:
+        if time.monotonic() > deadline:
+            return job
+        qapp.processEvents()
+        time.sleep(_DISPOSE_POLL_INTERVAL_S)
+    return None
+
+
 def _dispose_window(qapp: "QApplication", window: "QWidget") -> None:
-    """Close ``window``, delete it, and run the pending events and the deferred delete."""
+    """Close ``window``, delete it, and run the pending events and the deferred delete.
+
+    A window whose background job still runs is not deleted: the job's thread would keep
+    running with its signals connected to the deleted window. The job is waited for (at most
+    ``_DISPOSE_JOB_WAIT_S``); if it still runs then, or the window refuses to close because
+    of it, the test fails with a message naming the job and the window is left alive.
+    """
     from PySide6.QtCore import QEvent
     from shiboken6 import isValid
 
     if not isValid(window):
         return
-    window.close()
+    job = _wait_for_job(qapp, window)
+    if job is not None:
+        pytest.fail(
+            f"dispose_window: the window's background job {job!r} still runs after "
+            f"{_DISPOSE_JOB_WAIT_S:g} s; the window is not deleted under a running job"
+        )
+    if not window.close() and (job := _running_job(window)) is not None:
+        pytest.fail(
+            f"dispose_window: the window refused to close while its background job {job!r} "
+            "runs; the window is not deleted under a running job"
+        )
     window.deleteLater()
     qapp.processEvents()
     qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
@@ -199,6 +248,11 @@ def dispose_window() -> Callable[["QApplication", "QWidget"], None]:
     schedules the deletion and delivers the deferred-delete event, which a plain
     ``processEvents`` does not do outside an event loop. A fixture, like ``qapp``, so the test
     modules get it without importing a helper module through ``sys.path``.
+
+    A ``MainWindow`` refuses to close while a background job runs, so ``dispose_window``
+    first waits for the job (at most ``_DISPOSE_JOB_WAIT_S``, running the event loop). If the
+    job still runs then, it fails the test with a message naming the job instead of deleting
+    the window under the job's thread (#1623); the window is then left alive.
     """
     return _dispose_window
 
