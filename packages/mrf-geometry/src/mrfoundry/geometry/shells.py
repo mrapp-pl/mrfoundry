@@ -196,7 +196,8 @@ def find_shells(mesh: SurfaceMesh) -> ShellStructure:
     members = [order[starts[k] : starts[k + 1]] for k in range(count)]
 
     roles = [ShellRole.BODY] * count
-    if oriented:
+    # Only a shell of negative volume can be a void: without one, copy no body.
+    if oriented and bool((volumes < 0.0).any()):
         bodies = [
             _ShellGeometry(mesh.vertices_m, faces[members[k]], triangles[members[k]])
             for k in range(count)

@@ -189,31 +189,92 @@ def _corner_cubes(radius_m: float, *, inward: bool) -> list[Part]:
     return cubes
 
 
-@pytest.mark.parametrize("voids", [False, True], ids=["bodies-in-the-corners", "voids"])
+def _surface_tiles(radius_m: float) -> list[Part]:
+    """Eight thin cubes, one per octant, turned to face the center of a sphere of the
+    radius and clear of it: their bounding boxes reach into the sphere."""
+    side_m, gap_m = 0.2 * radius_m, 0.02 * radius_m
+    half = side_m / 2.0
+    tiles = []
+    for signs in np.array(np.meshgrid([-1.0, 1.0], [-1.0, 1.0], [-1.0, 1.0])).reshape(3, -1).T:
+        direction = signs / np.linalg.norm(signs)
+        rotation, _ = Rotation.align_vectors([direction], [[0.0, 0.0, 1.0]])
+        vertices, faces = _box([-half] * 3, [half] * 3)
+        center = direction * (radius_m + gap_m + half)
+        tiles.append((rotation.apply(vertices) + center, faces))
+    return tiles
+
+
+@pytest.mark.parametrize("small", ["bodies-in-the-corners", "voids", "tiles-on-the-surface"])
 def test_small_shells_pass_only_the_nearby_part_of_a_large_shell_to_the_broad_phase(
-    monkeypatch: pytest.MonkeyPatch, voids: bool
+    monkeypatch: pytest.MonkeyPatch, small: str
 ) -> None:
     # Issue #1609: every test of a small shell against a large one passed all edges and
     # triangles of the large shell to the broad phase, so the tests cost the number of
-    # shells times the size of the largest shell.
+    # shells times the size of the largest shell. The bodies in the corners lie away from
+    # every triangle of the sphere: no broad phase is needed at all. The voids pass the
+    # sphere's triangles above and below them to the ray test, and the tiles also pass the
+    # sphere's edges and triangles under them to the test of crossing surfaces.
     radius_m = 0.05
     sphere = _fine_sphere(radius_m)
-    mesh = _mesh(sphere, *_corner_cubes(radius_m, inward=voids))
-    passed: list[int] = []
+    if small == "tiles-on-the-surface":
+        mesh = _mesh(sphere, *_surface_tiles(radius_m))
+    else:
+        mesh = _mesh(sphere, *_corner_cubes(radius_m, inward=small == "voids"))
+    passed: list[tuple[int, int, float]] = []
     box_pairs = shells_module._box_pairs
 
     def recorded_box_pairs(boxes_a, boxes_b, tolerance_m):  # type: ignore[no-untyped-def]
-        passed.append(len(boxes_a) + len(boxes_b))
+        passed.append((len(boxes_a), len(boxes_b), tolerance_m))
         return box_pairs(boxes_a, boxes_b, tolerance_m)
 
     monkeypatch.setattr(shells_module, "_box_pairs", recorded_box_pairs)
     structure = find_shells(mesh)
-    inner_role = ShellRole.VOID if voids else ShellRole.BODY
+    inner_role = ShellRole.VOID if small == "voids" else ShellRole.BODY
     assert [shell.role for shell in structure.shells] == [ShellRole.BODY] + [inner_role] * 8
     assert overlapping_shells(mesh, structure) == ()
     triangles = len(sphere[1])  # 20,480 triangles, 30,720 edges
-    assert max(passed, default=0) <= triangles // 20
-    assert sum(passed) <= triangles // 4
+    sizes = [a + b for a, b, _ in passed]
+    # Each test sees a small part of the sphere, and all of them together less than half of
+    # it; before, each test got the whole sphere.
+    assert max(sizes, default=0) <= triangles // 20
+    assert sum(sizes) <= triangles // 2
+    if small == "bodies-in-the-corners":
+        assert passed == []
+    else:
+        # The ray test (no tolerance) gets a part of the sphere for each small shell.
+        assert sum(1 for *_, tolerance_m in passed if tolerance_m == 0.0) >= 8
+    if small == "tiles-on-the-surface":
+        # Both orders of the crossing test get a part of the sphere: its edges under a tile
+        # against the tile's 12 triangles, and the tile's 18 edges against its triangles.
+        crossing = [(a, b) for a, b, tolerance_m in passed if tolerance_m > 0.0]
+        assert any(a > 18 and b == 12 for a, b in crossing)
+        assert any(a == 18 and b > 12 for a, b in crossing)
+
+
+def test_find_shells_copies_no_shell_when_none_can_be_a_void(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Only a shell of negative volume is tested against the bodies; with none, find_shells
+    # must not copy the triangles of every body (issue #1609 review: +14 % peak memory on a
+    # 1.3 million triangle sphere).
+    built: list[int] = []
+    geometry = shells_module._ShellGeometry
+
+    def recorded_geometry(*args, **kwargs):  # type: ignore[no-untyped-def]
+        built.append(1)
+        return geometry(*args, **kwargs)
+
+    monkeypatch.setattr(shells_module, "_ShellGeometry", recorded_geometry)
+    mesh = _mesh(_fine_sphere(0.05), *_corner_cubes(0.05, inward=False))
+    structure = find_shells(mesh)
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY] * 9
+    assert built == []
+    hollow = _mesh(_fine_sphere(0.05), _fine_sphere(0.04, inward=True))
+    assert [shell.role for shell in find_shells(hollow).shells] == [
+        ShellRole.BODY,
+        ShellRole.VOID,
+    ]
+    assert built == [1]
 
 
 def test_crossing_bars_are_reported() -> None:
