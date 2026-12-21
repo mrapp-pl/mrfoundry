@@ -7,6 +7,7 @@ import math
 import tracemalloc
 from collections.abc import Callable
 from dataclasses import replace
+from fractions import Fraction
 from typing import Any
 
 import numpy as np
@@ -1136,6 +1137,38 @@ def test_invalid_input() -> None:
     )
     with pytest.raises(ValueError, match="no voxel inside"):
         find_hot_spots(distance_field_m(empty))
+
+
+# Real numbers beyond the float range (issue #1662).
+HUGE_IDS = ["10**400", "-10**400", "Fraction(10**400)"]
+
+
+@pytest.mark.parametrize("flag", [True, False, np.True_])
+def test_a_bool_prominence_threshold_is_rejected(flag: object) -> None:
+    # Issue #1662: True was used as a threshold of 1 m.
+    field = distance_field_m(generate_voxel_grid(T0_SOLIDS["cube"].mesh, 0.01).grid)
+    with pytest.raises(TypeError, match="min_prominence_m must be a real number"):
+        find_hot_spots(field, min_prominence_m=flag)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("huge", [10**400, -(10**400), Fraction(10**400)], ids=HUGE_IDS)
+def test_a_prominence_threshold_beyond_the_float_range_is_rejected(huge: object) -> None:
+    # Issue #1662: an integer too large for a float raised OverflowError.
+    field = distance_field_m(generate_voxel_grid(T0_SOLIDS["cube"].mesh, 0.01).grid)
+    with pytest.raises(ValueError, match="min_prominence_m must be finite and >= 0"):
+        find_hot_spots(field, min_prominence_m=huge)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "threshold", [0, 1, np.float64(0.004), np.float32(0.004), Fraction(1, 250)], ids=repr
+)
+def test_a_prominence_threshold_of_another_real_type_acts_as_its_float(threshold: object) -> None:
+    # Issue #1662: the threshold is used and recorded as the float it converts to.
+    field = distance_field_m(generate_voxel_grid(DUMBBELL, 0.005).grid)
+    analysis = find_hot_spots(field, min_prominence_m=threshold)  # type: ignore[arg-type]
+    expected = find_hot_spots(field, min_prominence_m=float(threshold))  # type: ignore[arg-type]
+    assert type(analysis.min_prominence_m) is float
+    assert json.dumps(analysis.to_provenance()) == json.dumps(expected.to_provenance())
 
 
 def _random_solid(rng: np.random.Generator, kind: str, cells: int = 90) -> DistanceField:
