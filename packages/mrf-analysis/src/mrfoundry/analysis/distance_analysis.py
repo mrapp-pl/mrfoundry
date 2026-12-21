@@ -190,7 +190,8 @@ def analyze_distance_field(
     Raises:
         TypeError: If ``grid`` is neither a voxel grid nor a generated voxel grid.
         ValueError: For an invalid ``min_voxels_across_wall``, ``grid_generation_s`` or
-            ``parallel``.
+            ``parallel``, or if the grid is outside the float32 range of the distance
+            transform (see :func:`mrfoundry.analysis.edt_field.distance_field_m`).
     """
     generated: GeneratedVoxelGrid | None = None
     if isinstance(grid, GeneratedVoxelGrid):

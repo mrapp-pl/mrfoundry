@@ -20,6 +20,7 @@ or the criterion is decided.
 
 import math
 
+import edt
 import numpy as np
 import pytest
 
@@ -38,6 +39,7 @@ from mrfoundry.mesh import (
     ReferencePlane,
     VoxelGrid,
     generate_voxel_grid,
+    resolution,
 )
 from mrfoundry.mesh.alignment import AXES, Axis
 
@@ -191,6 +193,12 @@ def test_limits_come_from_the_float32_type() -> None:
     assert float(finfo.max) == EDT_MAX_SQUARED_EXTENT_M2
 
 
+def test_limits_are_those_of_the_thinnest_wall_estimate() -> None:
+    # One copy of the float32 range in mrfoundry.mesh serves both distance fields (#1643).
+    assert EDT_MIN_SQUARED_SPACING_M2 is resolution.EDT_MIN_SQUARED_SPACING_M2
+    assert EDT_MAX_SQUARED_EXTENT_M2 is resolution.EDT_MAX_SQUARED_EXTENT_M2
+
+
 def _just_inside_the_smallest_spacing() -> float:
     spacing_m = math.sqrt(EDT_MIN_SQUARED_SPACING_M2)
     while spacing_m**2 < EDT_MIN_SQUARED_SPACING_M2:
@@ -224,6 +232,28 @@ def test_anisotropic_spacing_within_the_float32_range_is_computed() -> None:
     # 1e19 m along z is within the range for this section: (1 * 1e19 m)^2 = 1e38 m^2.
     field = distance_field_m(_section((1e-3, 1e-3, 1e19)))
     assert field.values_m[2, 2, 0] == pytest.approx(0.002, rel=field.rounding_rtol(0.002))
+
+
+@pytest.mark.parametrize(
+    "grid",
+    [
+        pytest.param(_block(1e-3), id="block"),
+        pytest.param(_section((1e-3, 2e-3, 5e-3)), id="anisotropic"),
+        pytest.param(_block(_just_inside_the_smallest_spacing()), id="smallest"),
+    ],
+)
+def test_field_equals_the_field_of_edt(grid: VoxelGrid) -> None:
+    # The range check does not change the edt call, so the field is bit-identical to it. The
+    # thinnest-wall estimate in mrfoundry.mesh is pinned to the same call by its own tests.
+    expected = edt.edt(
+        np.array(grid.mask, order="C", copy=True),
+        anisotropy=grid.spacing_m,
+        black_border=True,
+        parallel=1,
+    )
+    np.testing.assert_array_equal(
+        distance_field_m(grid).values_m, np.asarray(expected, dtype=np.float64)
+    )
 
 
 @pytest.mark.parametrize("voxels", [4, 16, 64, 256, 1024, 4096])
