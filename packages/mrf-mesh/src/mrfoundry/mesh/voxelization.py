@@ -80,7 +80,7 @@ from mrfoundry.geometry.shells import find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.alignment import GridLayout, coordinate_band_voxels, max_abs_coordinate_m
 from mrfoundry.mesh.errors import OpenSurfaceError
-from mrfoundry.mesh.voxel_grid import GENERATOR_NAME, VoxelGrid, _checked_spacing
+from mrfoundry.mesh.voxel_grid import GENERATOR_NAME, VoxelGrid, _checked_spacing, _triple
 
 __all__ = ["MaterialFill", "fill_material", "require_watertight", "voxelize", "voxelize_triangles"]
 
@@ -118,14 +118,16 @@ def voxelize(surface_mesh: SurfaceMesh, layout: GridLayout) -> VoxelGrid:
         The voxel grid; its mask is ``True`` where the voxel center is inside the mesh.
 
     Raises:
-        ValueError: If the layout spacing is not valid (the check and message of
-            :class:`~mrfoundry.mesh.voxel_grid.VoxelGrid`, made before any computation),
-            or if the mesh is not watertight.
+        ValueError: If the layout spacing or origin is not valid (the checks and messages
+            of :class:`~mrfoundry.mesh.voxel_grid.VoxelGrid`, made before any
+            computation), or if the mesh is not watertight.
     """
-    # Before any computation: a spacing whose cell volume underflows or overflows would
-    # otherwise run the fill, with numpy overflow warnings, and fail only when the voxel
-    # grid is built (issue #1596).
+    # Before any computation: a spacing whose cell volume underflows or overflows, or an
+    # origin that is not finite, would otherwise run the fill, with numpy overflow or
+    # invalid-value warnings, and fail only when the voxel grid is built (issues #1596
+    # and #1601).
     _checked_spacing(layout.spacing_m)
+    _triple(layout.origin_m, "origin_m")
     require_watertight(surface_mesh)
     face_weights = find_shells(surface_mesh).face_weights
     return voxelize_triangles(surface_mesh.triangles_m, layout, face_weights)
@@ -165,7 +167,8 @@ def voxelize_triangles(
             parity rule.
 
     Raises:
-        ValueError: If the layout spacing is not valid (see :func:`fill_material`).
+        ValueError: If the layout spacing or origin is not valid (see
+            :func:`fill_material`).
     """
     return fill_material(triangles_m, layout, face_weights).grid
 
@@ -178,12 +181,13 @@ def fill_material(
     """Fill a voxel grid as :func:`voxelize_triangles` does and add the stacked volume.
 
     Raises:
-        ValueError: If the layout spacing is not valid; it is checked first, as
-            :class:`~mrfoundry.mesh.voxel_grid.VoxelGrid` checks it, so an invalid spacing
-            does not run the fill (issue #1596).
+        ValueError: If the layout spacing or origin is not valid; they are checked
+            first, as :class:`~mrfoundry.mesh.voxel_grid.VoxelGrid` checks them, so an
+            invalid spacing or an origin that is not finite does not run the fill (issues
+            #1596 and #1601).
     """
     spacing = np.asarray(_checked_spacing(layout.spacing_m), dtype=np.float64)
-    origin = np.asarray(layout.origin_m, dtype=np.float64)
+    origin = np.asarray(_triple(layout.origin_m, "origin_m"), dtype=np.float64)
     first_center = origin + 0.5 * spacing
     triangles = np.asarray(triangles_m, dtype=np.float64)
     nx, ny, nz = layout.shape
