@@ -144,6 +144,15 @@ def test_provenance_carries_the_grid_and_the_analysis() -> None:
     assert bare["grid"] == generated.grid.to_provenance()
 
 
+@pytest.mark.parametrize("name", ["min_voxels_across_wall", "grid_generation_s"])
+@pytest.mark.parametrize("value", [True, False, np.True_, "6", 1.0 + 0.0j])
+def test_a_bool_or_a_non_real_argument_is_rejected(name: str, value: object) -> None:
+    # Issue #1610: True passed as 1 (and "6" as 6.0 voxels across the wall).
+    grid = generate_voxel_grid(PLATE.mesh, PLATE_THICKNESS_M / 4).grid
+    with pytest.raises(TypeError, match=f"{name} must be a real number"):
+        analyze_distance_field(grid, **{name: value})  # type: ignore[arg-type]
+
+
 def test_rejects_invalid_input() -> None:
     grid = generate_voxel_grid(PLATE.mesh, PLATE_THICKNESS_M / 4).grid
     with pytest.raises(TypeError):

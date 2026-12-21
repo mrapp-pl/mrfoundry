@@ -139,6 +139,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal
 
 import numpy as np
 
+from mrfoundry.analysis._checks import check_real_number
 from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.convergence import REFINEMENT_FACTOR, ConvergenceStudy, convergence_study
 from mrfoundry.analysis.hot_spots import (
@@ -846,11 +847,14 @@ def hot_spot_convergence(
         ValueError: For an invalid spacing or threshold, for any error of the grid
             generator, or when the grid at h/2 is not finer than the one at h on any axis (a
             casting smaller than the spacing; module docstring, "Grids").
+        TypeError: If ``min_prominence_m`` is not a real number (a ``bool`` is not one), or
+            for an argument :func:`~mrfoundry.analysis.convergence.convergence_study` refuses
+            by its type.
     """
-    if min_prominence_m is not None and not (
-        math.isfinite(min_prominence_m) and min_prominence_m >= 0.0
-    ):
-        raise ValueError(f"min_prominence_m must be finite and >= 0, got {min_prominence_m}")
+    if min_prominence_m is not None:
+        check_real_number(min_prominence_m, "min_prominence_m")
+        if not (math.isfinite(min_prominence_m) and min_prominence_m >= 0.0):
+            raise ValueError(f"min_prominence_m must be finite and >= 0, got {min_prominence_m}")
     study = convergence_study(
         surface_mesh,
         spacing_m,

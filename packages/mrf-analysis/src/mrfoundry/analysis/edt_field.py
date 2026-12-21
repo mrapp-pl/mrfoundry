@@ -27,6 +27,7 @@ import edt
 import numpy as np
 from numpy.typing import NDArray
 
+from mrfoundry.analysis._checks import thread_count
 from mrfoundry.mesh import VoxelGrid
 from mrfoundry.mesh.resolution import (
     EDT_MAX_SQUARED_EXTENT_M2,
@@ -125,7 +126,8 @@ def distance_field_m(grid: VoxelGrid, *, parallel: int = 1) -> DistanceField:
         The distance field with its grid.
 
     Raises:
-        TypeError: If ``grid`` is not a :class:`~mrfoundry.mesh.VoxelGrid`.
+        TypeError: If ``grid`` is not a :class:`~mrfoundry.mesh.VoxelGrid`, or if
+            ``parallel`` is not an integer (any integer type except ``bool`` is accepted).
         ValueError: If ``parallel`` is below 1, or if the squared distances of the grid
             leave the normal float32 range ``edt`` computes in: the squared smallest voxel
             edge is below :data:`EDT_MIN_SQUARED_SPACING_M2`, or the sum of the squared grid
@@ -134,8 +136,7 @@ def distance_field_m(grid: VoxelGrid, *, parallel: int = 1) -> DistanceField:
     """
     if not isinstance(grid, VoxelGrid):
         raise TypeError(f"distance_field_m takes a VoxelGrid, got {type(grid).__name__}")
-    if parallel < 1:
-        raise ValueError("parallel must be at least 1")
+    threads = thread_count(parallel)
     check_edt_float32_range(grid)
     # The edt package needs a writable buffer; the grid mask is read-only.
     data = np.array(grid.mask, order="C", copy=True)
@@ -143,7 +144,7 @@ def distance_field_m(grid: VoxelGrid, *, parallel: int = 1) -> DistanceField:
         data,
         anisotropy=grid.spacing_m,
         black_border=True,
-        parallel=parallel,
+        parallel=threads,
     )
     values = np.asarray(field, dtype=np.float64)
     values.flags.writeable = False

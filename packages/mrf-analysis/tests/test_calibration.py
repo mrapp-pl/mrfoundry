@@ -80,6 +80,19 @@ def test_the_summary_needs_two_values(values: list[float]) -> None:
         summarize_sample(values, name="mu")
 
 
+@pytest.mark.parametrize("buffer", [bytearray(b"\x05\x06\x07"), memoryview(b"\x05\x06\x07")])
+def test_byte_buffers_are_not_sequences_of_numbers(buffer: bytearray | memoryview) -> None:
+    # Issue #1610: a byte buffer was read as its bytes (a mean of 6.0 for b"\x05\x06\x07").
+    with pytest.raises(TypeError, match="x must be a sequence of numbers"):
+        summarize_sample(buffer, name="x")
+    with pytest.raises(TypeError, match="poured_masses_kg must be a sequence of numbers"):
+        calibrate_loss_coefficient(
+            [0.5, 0.6, 0.7],
+            poured_masses_kg=buffer,
+            effective_heads_m=[0.1, 0.2, 0.3],
+        )
+
+
 @pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf, 0.0, -0.5])
 def test_the_summary_rejects_non_finite_and_non_positive_values(bad: float) -> None:
     with pytest.raises(ValueError, match=r"mu\[1\]"):

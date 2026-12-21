@@ -14,6 +14,7 @@ import math
 import numpy as np
 import pytest
 
+from mrfoundry.analysis import convergence
 from mrfoundry.analysis.convergence import (
     ZERO_ERROR_RTOL,
     ConvergenceQuantity,
@@ -133,6 +134,29 @@ def test_observed_order() -> None:
     assert worse.error_decreased is False
     assert worse.observed_order is None
     assert math.isinf(ConvergenceQuantity("q", "m", 1.0, 0.0, 0.0, "finer", 1.0, 0.5).coarse_error)
+
+
+@pytest.mark.parametrize("name", ["reference_max_distance_m", "reference_volume_m3"])
+@pytest.mark.parametrize("flag", [True, np.True_])
+def test_a_bool_reference_is_rejected(name: str, flag: object) -> None:
+    # Issue #1610: True passed the check as a reference of 1.
+    with pytest.raises(TypeError, match=f"{name} must be a real number"):
+        convergence_study(t0.cube(0.05).mesh, 0.01, **{name: flag})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("parallel", [2.5, True])
+def test_a_thread_count_that_is_not_an_integer_is_rejected_before_any_grid(
+    parallel: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Issue #1610: the thread count was checked only after the coarse grid was generated.
+    def no_grid(*args: object, **kwargs: object) -> None:
+        raise AssertionError("a grid was generated")
+
+    monkeypatch.setattr(convergence, "generate_voxel_grid", no_grid)
+    with pytest.raises(TypeError, match="parallel must be an integer number of threads"):
+        convergence_study(t0.cube(0.05).mesh, 0.01, parallel=parallel)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="parallel must be at least 1"):
+        convergence_study(t0.cube(0.05).mesh, 0.01, parallel=0)
 
 
 def test_rejects_invalid_input() -> None:
