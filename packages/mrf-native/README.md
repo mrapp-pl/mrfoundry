@@ -25,7 +25,8 @@ implementation is a bottleneck.
   build requirements pinned in `pyproject.toml` (CMake and Ninja through
   `[tool.scikit-build]`); nothing else has to be installed.
   - **Linux:** GCC or Clang with C++20 support (`g++` or `clang++` on `PATH`; set `CXX` to
-    choose). Tested with GCC 13.3 and Clang 18.1 (Ubuntu 24.04, as on `ubuntu-latest`).
+    choose). Tested with GCC 13.3 and Clang 18.1 (Ubuntu 24.04);
+    the `ubuntu-latest` CI runners build it with GCC 15.2.
   - **Windows:** MSVC from Visual Studio 2022 or its Build Tools, with the "Desktop
     development with C++" workload. scikit-build-core finds it through CMake's Visual Studio
     generator, so no developer prompt is needed. The `windows-latest` GitHub runners have it.
