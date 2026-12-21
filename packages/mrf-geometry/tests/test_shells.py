@@ -340,17 +340,18 @@ def _brute_force_pairs(a: np.ndarray, b: np.ndarray, tolerance_m: float) -> set[
 _SMALL_CAP = 64
 
 
-def _small_cap_with_guard(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+def _small_cap_with_guard(monkeypatch: pytest.MonkeyPatch) -> list[tuple[np.ndarray, np.ndarray]]:
     """Lower the cell entry cap and stop a cell-size loop that never ends.
 
     Returns:
-        The number of cell entries of every call of ``_cell_entries``, filled as they come.
+        The cell keys of the boxes of ``a`` and of ``b`` that every call of ``_grid_pairs``
+        holds at once, filled as they come.
     """
     monkeypatch.setattr(shells_module, "_MAX_CELL_ENTRIES", _SMALL_CAP)
     cell_ranges = shells_module._cell_ranges
-    cell_entries = shells_module._cell_entries
+    grid_pairs = shells_module._grid_pairs
     calls = 0
-    held: list[int] = []
+    held: list[tuple[np.ndarray, np.ndarray]] = []
 
     def counted_cell_ranges(*args, **kwargs):  # type: ignore[no-untyped-def]
         nonlocal calls
@@ -359,13 +360,14 @@ def _small_cap_with_guard(monkeypatch: pytest.MonkeyPatch) -> list[int]:
             raise RuntimeError("the cell-size loop of _box_pairs does not end")
         return cell_ranges(*args, **kwargs)
 
-    def recorded_cell_entries(*args, **kwargs):  # type: ignore[no-untyped-def]
-        keys, owner = cell_entries(*args, **kwargs)
-        held.append(len(keys))
-        return keys, owner
+    def recorded_grid_pairs(a, b, cells_a, sorted_b, dims, *args):  # type: ignore[no-untyped-def]
+        first, extent, counts = cells_a
+        keys_a, _ = shells_module._cell_entries(first, extent, counts, dims)
+        held.append((keys_a, sorted_b[0]))
+        return grid_pairs(a, b, cells_a, sorted_b, dims, *args)
 
     monkeypatch.setattr(shells_module, "_cell_ranges", counted_cell_ranges)
-    monkeypatch.setattr(shells_module, "_cell_entries", recorded_cell_entries)
+    monkeypatch.setattr(shells_module, "_grid_pairs", recorded_grid_pairs)
     return held
 
 
@@ -400,8 +402,7 @@ def test_box_pairs_beyond_the_cell_entry_cap_ends_and_finds_every_pair(
     assert set(yielded) == expected
     if points and tolerance_m == 0.0:
         assert len(yielded) == len(expected)
-    # The entries of a and b are built one after the other and held together.
-    assert all(sum(held[i : i + 2]) <= _SMALL_CAP for i in range(0, len(held), 2))
+    assert all(len(keys_a) + len(keys_b) <= _SMALL_CAP for keys_a, keys_b in held)
 
 
 def test_box_pairs_beyond_the_cap_with_a_box_over_many_cells(
@@ -418,7 +419,7 @@ def test_box_pairs_beyond_the_cap_with_a_box_over_many_cells(
         for i, j in zip(pa, pb, strict=True)
     }
     assert yielded == _brute_force_pairs(a, b, 0.0)
-    assert all(sum(held[i : i + 2]) <= _SMALL_CAP for i in range(0, len(held), 2))
+    assert all(len(keys_a) + len(keys_b) <= _SMALL_CAP for keys_a, keys_b in held)
 
 
 def _candidate_pairs(keys_a: np.ndarray, keys_b: np.ndarray) -> int:
@@ -432,16 +433,7 @@ def test_box_pairs_below_the_cap_keep_a_fine_grid(monkeypatch: pytest.MonkeyPatc
     # Fewer boxes than the cap, but more cell entries: doubling the cell size until the
     # entries fit put nearly every box in one cell, so the broad phase tested all pairs
     # (issue #1606). Doubling must stop once it no longer halves the entries.
-    _small_cap_with_guard(monkeypatch)
-    cell_entries = shells_module._cell_entries
-    keys: list[np.ndarray] = []
-
-    def recorded_cell_entries(*args, **kwargs):  # type: ignore[no-untyped-def]
-        found, owner = cell_entries(*args, **kwargs)
-        keys.append(found)
-        return found, owner
-
-    monkeypatch.setattr(shells_module, "_cell_entries", recorded_cell_entries)
+    held = _small_cap_with_guard(monkeypatch)
     rng = np.random.default_rng(16061)
     a = _random_boxes(rng, 45, points=True)
     b = _random_boxes(rng, 18)  # 63 boxes: one entry each is just under the cap of 64
@@ -451,5 +443,5 @@ def test_box_pairs_below_the_cap_keep_a_fine_grid(monkeypatch: pytest.MonkeyPatc
         for i, j in zip(pa, pb, strict=True)
     }
     assert yielded == _brute_force_pairs(a, b, 0.0)
-    candidates = sum(_candidate_pairs(keys[i], keys[i + 1]) for i in range(0, len(keys), 2))
+    candidates = sum(_candidate_pairs(keys_a, keys_b) for keys_a, keys_b in held)
     assert candidates <= len(a) * len(b) // 4

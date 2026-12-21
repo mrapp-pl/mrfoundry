@@ -496,19 +496,22 @@ def _box_pairs(
         dims, cells_a, cells_b = wider
         entries = wider_entries
     if entries <= _MAX_CELL_ENTRIES:
-        for pa, pb in _grid_pairs(a, b, cells_a, cells_b, dims, tolerance_m, single_cells):
+        sorted_b = _sorted_entries(cells_b, dims)
+        for pa, pb in _grid_pairs(a, b, cells_a, sorted_b, dims, tolerance_m, single_cells):
             yield keep_a[pa], keep_b[pb]
         return
     for start_b, stop_b in _blocks(cells_b[2], half):
         block_b = _cell_block(cells_b, start_b, stop_b)
-        budget_a = _MAX_CELL_ENTRIES - int(block_b[2].sum())
+        # The entries of the b block, sorted once for all the a blocks.
+        sorted_b = _sorted_entries(block_b, dims)
+        budget_a = _MAX_CELL_ENTRIES - len(sorted_b[0])
         for start_a, stop_a in _blocks(cells_a[2], budget_a):
             block_a = _cell_block(cells_a, start_a, stop_a)
             for pa, pb in _grid_pairs(
                 a[start_a:stop_a],
                 b[start_b:stop_b],
                 block_a,
-                block_b,
+                sorted_b,
                 dims,
                 tolerance_m,
                 single_cells,
@@ -552,20 +555,30 @@ def _blocks(counts: NDArray[np.int64], budget: int) -> Iterator[tuple[int, int]]
         start = stop
 
 
+def _sorted_entries(
+    cells: _Cells, dims: NDArray[np.int64]
+) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+    """Cell key and owning box of every (box, cell) incidence, sorted by cell key."""
+    keys, owner = _cell_entries(*cells, dims)
+    order = np.argsort(keys, kind="stable")
+    return keys[order], owner[order]
+
+
 def _grid_pairs(
     a: NDArray[np.float64],
     b: NDArray[np.float64],
     cells_a: _Cells,
-    cells_b: _Cells,
+    sorted_b: tuple[NDArray[np.int64], NDArray[np.int64]],
     dims: NDArray[np.int64],
     tolerance_m: float,
     single_cells: bool,
 ) -> Iterator[tuple[NDArray[np.int64], NDArray[np.int64]]]:
-    """Pairs of overlapping boxes of ``a`` and ``b`` that share a cell, in chunks."""
+    """Pairs of overlapping boxes of ``a`` and ``b`` that share a cell, in chunks.
+
+    ``sorted_b`` holds the entries of ``b`` from :func:`_sorted_entries`.
+    """
+    keys_b, owner_b = sorted_b
     keys_a, owner_a = _cell_entries(*cells_a, dims)
-    keys_b, owner_b = _cell_entries(*cells_b, dims)
-    order = np.argsort(keys_b, kind="stable")
-    keys_b, owner_b = keys_b[order], owner_b[order]
     left = np.searchsorted(keys_b, keys_a, side="left")
     counts = np.searchsorted(keys_b, keys_a, side="right") - left
     cumulative = np.cumsum(counts)
