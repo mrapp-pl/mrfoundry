@@ -93,6 +93,12 @@ def boxes_union_mesh(boxes: Sequence[Box]) -> trimesh.Trimesh:
     box edge or the gap between two box faces, would collapse and leave the mesh open, so
     it is rejected up front.
 
+    The union must also be a manifold solid along every edge. Where two occupied cells
+    meet only along an edge and the two other cells around that edge are empty (a 2 x 2
+    checkerboard of cells in a plane across the edge), four boundary faces share the edge
+    and the mesh is not watertight; such a union is rejected too. Boxes that meet only at a
+    corner are accepted: the mesh is still watertight there.
+
     Args:
         boxes: Boxes as ``(min_corner_m, max_corner_m)`` pairs.
 
@@ -101,8 +107,11 @@ def boxes_union_mesh(boxes: Sequence[Box]) -> trimesh.Trimesh:
 
     Raises:
         ValueError: No box is given, a corner is not finite, a box has
-            ``max_corner <= min_corner`` on some axis, or two distinct face planes along an
-            axis are no farther apart than the merge tolerance.
+            ``max_corner <= min_corner`` on some axis, two distinct face planes along an
+            axis are no farther apart than the merge tolerance, or the union meets itself
+            only along an edge.
+        RuntimeError: The mesh is not watertight all the same. The checks above cover every
+            known cause, so this is a safeguard and should not happen.
     """
     if not boxes:
         raise ValueError("at least one box is required")
@@ -137,6 +146,7 @@ def boxes_union_mesh(boxes: Sequence[Box]) -> trimesh.Trimesh:
             & (cz > b_lo[2])
             & (cz < b_hi[2])
         )
+    _require_manifold_edges(occupied, planes)
     padded = np.pad(occupied, 1, constant_values=False)
 
     vertices: list[NDArray[np.float64]] = []
@@ -164,9 +174,41 @@ def boxes_union_mesh(boxes: Sequence[Box]) -> trimesh.Trimesh:
                 faces.append([base, base + 2, base + 3])
 
     mesh = trimesh.Trimesh(vertices=np.array(vertices), faces=np.array(faces), process=True)
-    if not mesh.is_watertight:  # pragma: no cover - guarded by the checks above
+    # Every edge of the cell grid carries 0 or 2 boundary faces once the checkerboards are
+    # rejected, and the plane spacing check keeps distinct vertices apart when trimesh
+    # merges them, so the mesh is watertight by construction. The check stays as a
+    # safeguard against a case the checks above miss; no input is known to reach it.
+    if not mesh.is_watertight:  # pragma: no cover - safeguard, see the comment above
         raise RuntimeError("box union mesh is not watertight")
     return mesh
+
+
+def _require_manifold_edges(occupied: NDArray[np.bool_], planes: list[NDArray[np.float64]]) -> None:
+    """Reject a union whose cells meet only along an edge.
+
+    Four cells of the grid share each inner edge. Their boundary faces at the edge number
+    0, 2 or 4; there are 4 only when the cells form a checkerboard: occupied on one
+    diagonal, empty on the other. An edge on the outside of the grid has at most two
+    occupied cells around it and cannot be such an edge.
+    """
+    names = "xyz"
+    for axis in range(3):
+        b_axis, c_axis = (axis + 1) % 3, (axis + 2) % 3
+        # Cells indexed (along the edge, across it on b, across it on c).
+        grid = np.moveaxis(occupied, (axis, b_axis, c_axis), (0, 1, 2))
+        checkerboard = (
+            (grid[:, :-1, :-1] == grid[:, 1:, 1:])
+            & (grid[:, 1:, :-1] == grid[:, :-1, 1:])
+            & (grid[:, :-1, :-1] != grid[:, 1:, :-1])
+        )
+        if checkerboard.any():
+            _, i_b, i_c = np.argwhere(checkerboard)[0]
+            raise ValueError(
+                f"the boxes meet only along an edge parallel to {names[axis]}, at "
+                f"{names[b_axis]} = {planes[b_axis][i_b + 1]:.6g} m and "
+                f"{names[c_axis]} = {planes[c_axis][i_c + 1]:.6g} m, so their union is not a "
+                "closed solid there; make the boxes overlap along that edge or move them apart"
+            )
 
 
 def cube(edge_m: float) -> T0Solid:
@@ -272,9 +314,20 @@ def sphere(radius_m: float, subdivisions: int = 4) -> T0Solid:
     """Sphere: V = 4/3 pi r^3, A = 4 pi r^2, M = r/3, inscribed radius r.
 
     The mesh is an icosphere with vertices on the sphere, so it lies slightly inside the
-    ideal sphere; more ``subdivisions`` bring it closer.
+    ideal sphere; more ``subdivisions`` bring it closer. With 0 subdivisions it is the
+    icosahedron of 20 faces; each subdivision splits every face into four.
+
+    Raises:
+        ValueError: ``radius_m`` is not a positive finite length, or ``subdivisions`` is
+            not a non-negative integer (a ``bool`` is not accepted as one).
     """
     _require_positive(radius_m=radius_m)
+    if (
+        isinstance(subdivisions, bool)
+        or not isinstance(subdivisions, (int, np.integer))
+        or subdivisions < 0
+    ):
+        raise ValueError(f"subdivisions must be a non-negative integer, got {subdivisions!r}")
     r = radius_m
     import trimesh
 
