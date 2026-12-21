@@ -265,7 +265,8 @@ def _positive(value: object, *, name: str) -> float:
 
 
 def _sequence(values: Sequence[float], *, name: str) -> Sequence[float]:
-    if isinstance(values, str | bytes) or not isinstance(values, Sequence):
+    # A byte buffer is a sequence of its bytes, not of numbers (#1610).
+    if isinstance(values, str | bytes | bytearray | memoryview) or not isinstance(values, Sequence):
         raise TypeError(f"{name} must be a sequence of numbers, got {type(values).__name__}")
     return values
 

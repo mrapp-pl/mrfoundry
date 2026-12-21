@@ -612,6 +612,13 @@ def test_thinnest_wall_warning_with_the_stricter_requirement_is_kept() -> None:
     assert _wall_warnings(result.warnings) == [study_coarse, study_fine]
 
 
+@pytest.mark.parametrize("flag", [True, False, np.True_])
+def test_a_bool_prominence_threshold_is_rejected(flag: object) -> None:
+    # Issue #1610: True was used as a threshold of 1 m and recorded as a JSON true.
+    with pytest.raises(TypeError, match="min_prominence_m must be a real number"):
+        hot_spot_convergence(t0.cube(0.05).mesh, 0.01, min_prominence_m=flag)  # type: ignore[arg-type]
+
+
 def test_invalid_input() -> None:
     mesh = t0.cube(0.05).mesh
     with pytest.raises(ValueError, match="spacing_m"):

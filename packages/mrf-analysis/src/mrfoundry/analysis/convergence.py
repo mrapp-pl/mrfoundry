@@ -44,6 +44,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import numpy as np
 from numpy.typing import ArrayLike
 
+from mrfoundry.analysis._checks import check_real_number
 from mrfoundry.analysis.distance_analysis import DistanceAnalysis, analyze_distance_field
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.mesh import DEFAULT_ALIGNMENT, Alignment, generate_voxel_grid
@@ -243,7 +244,10 @@ def _spacing(spacing_m: ArrayLike) -> tuple[float, float, float]:
 
 
 def _check_reference(value: float | None, name: str) -> None:
-    if value is not None and not (math.isfinite(value) and value > 0.0):
+    if value is None:
+        return
+    check_real_number(value, name)
+    if not (math.isfinite(value) and value > 0.0):
         raise ValueError(f"{name} must be positive and finite, got {value!r}")
 
 
@@ -295,6 +299,9 @@ def convergence_study(
     Raises:
         ValueError: For an invalid spacing or reference, or for any error of the grid
             generator (open mesh, impossible alignment, too many cells).
+        TypeError: If a reference is not a real number (a ``bool`` is not one), or for an
+            argument :func:`~mrfoundry.analysis.distance_analysis.analyze_distance_field`
+            refuses by its type.
     """
     coarse_spacing = _spacing(spacing_m)
     fine_spacing = (

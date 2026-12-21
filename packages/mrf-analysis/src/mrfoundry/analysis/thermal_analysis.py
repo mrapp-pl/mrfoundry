@@ -275,6 +275,29 @@ def _check_iso_8601(text: str) -> None:
         raise ValueError(message) from None
 
 
+_REAL_KINDS = frozenset("iuf")
+"""NumPy dtype kinds of real numbers: signed and unsigned integers and floats."""
+
+
+def _real_array(values: object, name: str) -> NDArray[np.float64]:
+    """``values`` as a float64 array; only integer and floating-point values are accepted.
+
+    A bool, complex, string, bytes or object array is refused before the conversion, which
+    would read bools as 1.0 and 0.0, parse strings and drop imaginary parts (#1610). A list
+    that mixes bools with numbers converts to a float array, so its items are checked too.
+    """
+    array = np.asarray(values)
+    message = f"{name} must hold real numbers, got an array of dtype {array.dtype}"
+    if array.dtype.kind not in _REAL_KINDS:
+        raise ValueError(message)
+    if not isinstance(values, np.ndarray):
+        for index, item in np.ndenumerate(np.asarray(values, dtype=object)):
+            if _is_bool(item):
+                where = ", ".join(str(i) for i in index)
+                raise ValueError(f"{name} must hold real numbers, got {item!r} at [{where}]")
+    return np.asarray(array, dtype=np.float64)
+
+
 def _read_only(values: NDArray[np.float64]) -> NDArray[np.float64]:
     copy = np.array(values, dtype=np.float64, copy=True)
     copy.flags.writeable = False
@@ -302,9 +325,10 @@ class CoolingCurve:
     """A cooling curve in SI units: time in s, temperature in K.
 
     Raises:
-        ValueError: on construction, if the arrays are not one-dimensional, differ in length,
-            have fewer than two points, contain non-finite values or temperatures below 0 K, or
-            if the time is not strictly increasing.
+        ValueError: on construction, if the arrays hold anything but integers and floats
+            (bools, complex numbers, strings, objects), are not one-dimensional, differ in
+            length, have fewer than two points, contain non-finite values or temperatures
+            below 0 K, or if the time is not strictly increasing.
     """
 
     time_s: NDArray[np.float64]
@@ -312,8 +336,8 @@ class CoolingCurve:
     metadata: CurveMetadata = field(default_factory=CurveMetadata)
 
     def __post_init__(self) -> None:
-        time_s = np.asarray(self.time_s, dtype=np.float64)
-        temperature_k = np.asarray(self.temperature_k, dtype=np.float64)
+        time_s = _real_array(self.time_s, "time_s")
+        temperature_k = _real_array(self.temperature_k, "temperature_k")
         if time_s.ndim != 1 or temperature_k.ndim != 1:
             raise ValueError("time_s and temperature_k must be one-dimensional")
         if time_s.shape != temperature_k.shape:
@@ -411,11 +435,12 @@ def moving_average(values: NDArray[np.float64], window: SupportsIndex) -> NDArra
     ``window`` may be any integer type (e.g. a NumPy integer) except ``bool``.
 
     Raises:
-        ValueError: if ``values`` is not one-dimensional, if ``window`` is not an odd integer of
-            at least 3 and at most ``len(values)``, if a value is not finite, or if an average
-            is not finite (values so large that the sum of a window overflows).
+        ValueError: if ``values`` holds anything but integers and floats (bools, complex
+            numbers, strings, objects) or is not one-dimensional, if ``window`` is not an odd
+            integer of at least 3 and at most ``len(values)``, if a value is not finite, or if
+            an average is not finite (values so large that the sum of a window overflows).
     """
-    data = np.asarray(values, dtype=np.float64)
+    data = _real_array(values, "values")
     # An overflow gives inf or NaN; it is reported below as an error, not as a warning.
     with np.errstate(over="ignore", invalid="ignore"):
         result = _moving_average(data, window)
@@ -474,18 +499,31 @@ def _moving_average(values: NDArray[np.float64], window: SupportsIndex) -> NDArr
 
 
 def _column_index(header: Sequence[str], column: str | int, role: str) -> int:
-    if isinstance(column, int) and not isinstance(column, bool):
-        if not 0 <= column < len(header):
-            raise CsvFormatError(
-                f"{role} column {column} does not exist (header has {len(header)})"
-            )
-        return column
+    """The zero-based index of a column given by its index or its header name.
+
+    Any integer type except ``bool`` is an index (e.g. a NumPy integer, #1610); anything else
+    is looked up as a name.
+    """
+    index = _integer_or_none(column)
+    if index is not None:
+        if not 0 <= index < len(header):
+            raise CsvFormatError(f"{role} column {index} does not exist (header has {len(header)})")
+        return index
     names = [name.strip() for name in header]
     if column not in names:
         raise CsvFormatError(f"{role} column {column!r} is not in the header {names}")
     if names.count(column) > 1:
         raise CsvFormatError(f"{role} column {column!r} appears more than once in the header")
     return names.index(column)
+
+
+def _integer_or_none(value: object) -> int | None:
+    if _is_bool(value):
+        return None
+    try:
+        return operator.index(value)  # type: ignore[arg-type]
+    except TypeError:
+        return None
 
 
 def _header_unit(

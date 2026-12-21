@@ -135,6 +135,14 @@ def test_observed_order() -> None:
     assert math.isinf(ConvergenceQuantity("q", "m", 1.0, 0.0, 0.0, "finer", 1.0, 0.5).coarse_error)
 
 
+@pytest.mark.parametrize("name", ["reference_max_distance_m", "reference_volume_m3"])
+@pytest.mark.parametrize("flag", [True, np.True_])
+def test_a_bool_reference_is_rejected(name: str, flag: object) -> None:
+    # Issue #1610: True passed the check as a reference of 1.
+    with pytest.raises(TypeError, match=f"{name} must be a real number"):
+        convergence_study(t0.cube(0.05).mesh, 0.01, **{name: flag})  # type: ignore[arg-type]
+
+
 def test_rejects_invalid_input() -> None:
     mesh = t0.cube(0.05).mesh
     with pytest.raises(ValueError, match="spacing_m"):

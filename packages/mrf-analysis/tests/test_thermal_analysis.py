@@ -7,6 +7,7 @@ measurement.
 import hashlib
 import math
 import warnings
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -181,6 +182,65 @@ def test_invalid_curves_are_rejected(
         CoolingCurve(np.array(time_s), np.array(temperature_k))
 
 
+NOT_REAL_ARRAYS = [
+    np.array([True, True, False]),
+    np.array([1500.0 + 1.0j, 1499.0, 1498.0]),
+    np.array(["1500", "1499", "1498"]),
+    np.array([b"1500", b"1499", b"1498"]),
+    np.array([1500.0, 1499.0, 1498.0], dtype=object),
+    [1500.0, True, 1498.0],
+    [1500.0, np.True_, 1498.0],
+]
+
+
+@pytest.mark.parametrize("values", NOT_REAL_ARRAYS)
+def test_curve_arrays_that_are_not_real_numbers_are_rejected(values: object) -> None:
+    # Issue #1610: a bool, complex, string or object array was converted to float64
+    # (bools as 1.0 and 0.0, strings parsed, imaginary parts dropped with a warning).
+    time_s = np.array([0.0, 1.0, 2.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="temperature_k must hold real numbers"):
+            CoolingCurve(time_s, values)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="time_s must hold real numbers"):
+            CoolingCurve(values, np.array([1500.0, 1499.0, 1498.0]))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("values", NOT_REAL_ARRAYS)
+def test_a_moving_average_of_values_that_are_not_real_numbers_is_rejected(
+    values: object,
+) -> None:
+    # Issue #1610.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="values must hold real numbers"):
+            moving_average(values, 3)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "as_input",
+    [
+        lambda values: [int(v) for v in values],
+        lambda values: np.array(values, dtype=np.int32),
+        lambda values: np.array(values, dtype=np.uint16),
+        lambda values: np.array(values, dtype=np.float32),
+        lambda values: (float(values[0]), np.float64(values[1]), np.int64(values[2])),
+    ],
+)
+def test_integer_and_float_arrays_are_still_accepted(
+    as_input: Callable[[list[float]], object],
+) -> None:
+    time_s = [0.0, 1.0, 2.0]
+    temperature_k = [1500.0, 1499.0, 1498.0]
+    curve = CoolingCurve(as_input(time_s), as_input(temperature_k))  # type: ignore[arg-type]
+    np.testing.assert_array_equal(curve.time_s, time_s)
+    np.testing.assert_array_equal(curve.temperature_k, temperature_k)
+    np.testing.assert_array_equal(
+        moving_average(as_input(temperature_k), 3),  # type: ignore[arg-type]
+        moving_average(np.array(temperature_k), 3),
+    )
+
+
 def test_curve_arrays_are_read_only_copies() -> None:
     time_s = np.array([0.0, 1.0, 2.0])
     curve = CoolingCurve(time_s, np.array([3.0, 2.0, 1.0]))
@@ -220,6 +280,31 @@ def test_comma_with_decimal_point_in_kelvin_by_index() -> None:
         temperature_column=1,
     )
     np.testing.assert_allclose(curve.temperature_k, [1723.65, 1722.15, 1720.65])
+
+
+@pytest.mark.parametrize("index", [np.int64, np.int32, np.uint8])
+def test_numpy_integer_column_indices_are_accepted(index: type[np.integer]) -> None:
+    # Issue #1610: a NumPy integer was looked up as a header name ("not in the header").
+    curve = parse_cooling_curve_csv(
+        COMMA_K,
+        separator=",",
+        decimal_mark=".",
+        temperature_unit="K",
+        time_column=index(0),  # type: ignore[arg-type]
+        temperature_column=index(1),  # type: ignore[arg-type]
+    )
+    np.testing.assert_allclose(curve.temperature_k, [1723.65, 1722.15, 1720.65])
+    with pytest.raises(
+        CsvFormatError, match=r"temperature column 2 does not exist \(header has 2\)"
+    ):
+        parse_cooling_curve_csv(
+            COMMA_K,
+            separator=",",
+            decimal_mark=".",
+            temperature_unit="K",
+            time_column=index(0),  # type: ignore[arg-type]
+            temperature_column=index(2),  # type: ignore[arg-type]
+        )
 
 
 def test_time_in_milliseconds_is_converted() -> None:

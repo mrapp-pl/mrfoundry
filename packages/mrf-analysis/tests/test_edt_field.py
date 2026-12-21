@@ -109,6 +109,21 @@ def test_field_is_read_only_and_keeps_its_grid() -> None:
         field.values_m[0, 0, 0] = 1.0
 
 
+@pytest.mark.parametrize("parallel", [2.5, 2.0, np.float64(2.0), True, np.True_, "2"])
+def test_a_thread_count_that_is_not_an_integer_is_rejected(parallel: object) -> None:
+    # Issue #1610: parallel=2.5 was accepted.
+    grid = _grid(np.ones((2, 2, 2), dtype=bool), (1.0, 1.0, 1.0))
+    with pytest.raises(TypeError, match="parallel must be an integer number of threads"):
+        distance_field_m(grid, parallel=parallel)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("parallel", [np.int64(2), np.int32(1), np.uint8(3)])
+def test_a_numpy_integer_thread_count_is_accepted(parallel: np.integer) -> None:
+    grid = _grid(np.ones((3, 3, 3), dtype=bool), (1.0, 1.0, 1.0))
+    expected = distance_field_m(grid).values_m
+    np.testing.assert_array_equal(distance_field_m(grid, parallel=parallel).values_m, expected)  # type: ignore[arg-type]
+
+
 def test_invalid_input_raises() -> None:
     with pytest.raises(TypeError, match="VoxelGrid"):
         distance_field_m(np.ones((2, 2, 2), dtype=bool))  # type: ignore[arg-type]

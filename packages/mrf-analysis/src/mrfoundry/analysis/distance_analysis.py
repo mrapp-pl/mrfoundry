@@ -45,6 +45,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Literal
 
+from mrfoundry.analysis._checks import check_real_number
 from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
@@ -188,7 +189,9 @@ def analyze_distance_field(
         The analysis result.
 
     Raises:
-        TypeError: If ``grid`` is neither a voxel grid nor a generated voxel grid.
+        TypeError: If ``grid`` is neither a voxel grid nor a generated voxel grid, if
+            ``min_voxels_across_wall`` or ``grid_generation_s`` is not a real number (a
+            ``bool`` is not one), or if ``parallel`` is not an integer.
         ValueError: For an invalid ``min_voxels_across_wall``, ``grid_generation_s`` or
             ``parallel``, or if the grid is outside the float32 range of the distance
             transform (see :func:`mrfoundry.analysis.edt_field.distance_field_m`).
@@ -207,12 +210,14 @@ def analyze_distance_field(
     if min_voxels_across_wall is None:
         minimum = generated.min_voxels_across_wall if generated else MIN_VOXELS_ACROSS_WALL
     else:
+        check_real_number(min_voxels_across_wall, "min_voxels_across_wall")
         minimum = float(min_voxels_across_wall)
     if not (math.isfinite(minimum) and minimum > 0.0):
         raise ValueError(f"min_voxels_across_wall must be positive and finite, got {minimum!r}")
 
     timings: dict[str, float] = {}
     if grid_generation_s is not None:
+        check_real_number(grid_generation_s, "grid_generation_s")
         if not (math.isfinite(grid_generation_s) and grid_generation_s >= 0.0):
             raise ValueError(
                 f"grid_generation_s must be finite and not negative, got {grid_generation_s!r}"
