@@ -87,6 +87,9 @@ _MAX_CELL_ENTRIES: Final = 4_000_000
 # overlaps show in them, and the test stops there. A software limit, for speed only.
 _FIRST_POINTS: Final = 4096
 
+# First cell, cells per axis and cell count of every box of a broad phase.
+type _Cells = tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]
+
 
 class ShellRole(StrEnum):
     """What a closed shell bounds (see the module docstring)."""
@@ -473,13 +476,77 @@ def _box_pairs(
     if cell <= 0.0:
         # All boxes are the same single point: any cell size puts them in one cell.
         cell = 1.0
+    if len(a) + len(b) <= _MAX_CELL_ENTRIES:
+        # Doubling the cell size ends: at one cell per axis every box takes one entry.
+        while True:
+            dims = np.floor((hi - lo) / cell).astype(np.int64) + 1
+            cells_a = _cell_ranges(a, lo, cell, dims, tolerance_m)
+            cells_b = _cell_ranges(b, lo, cell, dims, tolerance_m)
+            if int(cells_a[2].sum() + cells_b[2].sum()) <= _MAX_CELL_ENTRIES:
+                break
+            cell *= 2.0
+        for pa, pb in _grid_pairs(a, b, cells_a, cells_b, dims, tolerance_m, single_cells):
+            yield keep_a[pa], keep_b[pb]
+        return
+    # Every box takes at least one cell entry, so the entries of all boxes never fit under
+    # the cap, whatever the cell size. Keep the cell size and pair blocks of boxes instead:
+    # a block of b with at most half the cap of entries, and a block of a with the rest.
+    # Each pair comes from the one pair of blocks that holds its two boxes.
+    half = _MAX_CELL_ENTRIES // 2
     while True:
         dims = np.floor((hi - lo) / cell).astype(np.int64) + 1
         cells_a = _cell_ranges(a, lo, cell, dims, tolerance_m)
         cells_b = _cell_ranges(b, lo, cell, dims, tolerance_m)
-        if int(cells_a[2].sum() + cells_b[2].sum()) <= _MAX_CELL_ENTRIES:
+        # Every single box must fit in a block.
+        if max(int(cells_a[2].max()), int(cells_b[2].max())) <= half:
             break
         cell *= 2.0
+    for start_b, stop_b in _blocks(cells_b[2], half):
+        block_b = _cell_block(cells_b, start_b, stop_b)
+        budget_a = _MAX_CELL_ENTRIES - int(block_b[2].sum())
+        for start_a, stop_a in _blocks(cells_a[2], budget_a):
+            block_a = _cell_block(cells_a, start_a, stop_a)
+            for pa, pb in _grid_pairs(
+                a[start_a:stop_a],
+                b[start_b:stop_b],
+                block_a,
+                block_b,
+                dims,
+                tolerance_m,
+                single_cells,
+            ):
+                yield keep_a[start_a + pa], keep_b[start_b + pb]
+
+
+def _cell_block(cells: _Cells, start: int, stop: int) -> _Cells:
+    first, extent, counts = cells
+    return first[start:stop], extent[start:stop], counts[start:stop]
+
+
+def _blocks(counts: NDArray[np.int64], budget: int) -> Iterator[tuple[int, int]]:
+    """Consecutive ranges of boxes whose cell entries add up to at most ``budget`` each.
+
+    A box with more entries than ``budget`` gets a range of its own.
+    """
+    cumulative = np.cumsum(counts)
+    start = 0
+    while start < len(counts):
+        offset = int(cumulative[start - 1]) if start > 0 else 0
+        stop = max(int(np.searchsorted(cumulative, offset + budget, side="right")), start + 1)
+        yield start, stop
+        start = stop
+
+
+def _grid_pairs(
+    a: NDArray[np.float64],
+    b: NDArray[np.float64],
+    cells_a: _Cells,
+    cells_b: _Cells,
+    dims: NDArray[np.int64],
+    tolerance_m: float,
+    single_cells: bool,
+) -> Iterator[tuple[NDArray[np.int64], NDArray[np.int64]]]:
+    """Pairs of overlapping boxes of ``a`` and ``b`` that share a cell, in chunks."""
     keys_a, owner_a = _cell_entries(*cells_a, dims)
     keys_b, owner_b = _cell_entries(*cells_b, dims)
     order = np.argsort(keys_b, kind="stable")
@@ -503,7 +570,7 @@ def _box_pairs(
             (a[pa, 0] <= b[pb, 1] + tolerance_m) & (b[pb, 0] <= a[pa, 1] + tolerance_m), axis=1
         )
         if meet.any():
-            yield keep_a[pa[meet]], keep_b[pb[meet]]
+            yield pa[meet], pb[meet]
         start = stop
 
 
@@ -521,7 +588,7 @@ def _cell_ranges(
     cell: float,
     dims: NDArray[np.int64],
     tolerance_m: float,
-) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]:
+) -> _Cells:
     """First cell, cells per axis and cell count of every box."""
     first = np.clip(np.floor((boxes[:, 0] - tolerance_m - lo) / cell), 0, dims - 1)
     last = np.clip(np.floor((boxes[:, 1] + tolerance_m - lo) / cell), 0, dims - 1)

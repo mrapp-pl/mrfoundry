@@ -7,6 +7,7 @@ from numpy.typing import ArrayLike
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.geometry import ImportWarningCode, SurfaceMesh, check_surface_mesh, t0
+from mrfoundry.geometry import shells as shells_module
 from mrfoundry.geometry.shells import (
     ShellRole,
     find_shells,
@@ -318,3 +319,101 @@ def test_every_point_is_on_the_boundary_of_a_single_body_or_a_void() -> None:
     points = hollow.triangles_m.mean(axis=1)
     index = np.arange(len(points))
     assert on_material_boundary(hollow, find_shells(hollow), points, index).all()
+
+
+def _random_boxes(rng: np.random.Generator, count: int, *, points: bool = False) -> np.ndarray:
+    """Random axis-aligned boxes in a 1 m cube, shape ``(count, 2, 3)``."""
+    lo = rng.uniform(0.0, 1.0, (count, 3))
+    size = np.zeros((count, 3)) if points else rng.uniform(0.0, 0.2, (count, 3))
+    return np.stack([lo, lo + size], axis=1)
+
+
+def _brute_force_pairs(a: np.ndarray, b: np.ndarray, tolerance_m: float) -> set[tuple[int, int]]:
+    meet = np.all(
+        (a[:, None, 0] <= b[None, :, 1] + tolerance_m)
+        & (b[None, :, 0] <= a[:, None, 1] + tolerance_m),
+        axis=2,
+    )
+    return {(int(i), int(j)) for i, j in zip(*np.nonzero(meet), strict=True)}
+
+
+_SMALL_CAP = 64
+
+
+def _small_cap_with_guard(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Lower the cell entry cap and stop a cell-size loop that never ends.
+
+    Returns:
+        The number of cell entries of every call of ``_cell_entries``, filled as they come.
+    """
+    monkeypatch.setattr(shells_module, "_MAX_CELL_ENTRIES", _SMALL_CAP)
+    cell_ranges = shells_module._cell_ranges
+    cell_entries = shells_module._cell_entries
+    calls = 0
+    held: list[int] = []
+
+    def counted_cell_ranges(*args, **kwargs):  # type: ignore[no-untyped-def]
+        nonlocal calls
+        calls += 1
+        if calls > 1000:
+            raise RuntimeError("the cell-size loop of _box_pairs does not end")
+        return cell_ranges(*args, **kwargs)
+
+    def recorded_cell_entries(*args, **kwargs):  # type: ignore[no-untyped-def]
+        keys, owner = cell_entries(*args, **kwargs)
+        held.append(len(keys))
+        return keys, owner
+
+    monkeypatch.setattr(shells_module, "_cell_ranges", counted_cell_ranges)
+    monkeypatch.setattr(shells_module, "_cell_entries", recorded_cell_entries)
+    return held
+
+
+@pytest.mark.parametrize(
+    ("count_a", "count_b", "points", "tolerance_m"),
+    [
+        (40, 30, False, 0.0),  # a and b together just above the cap
+        (60, 50, False, 0.01),
+        (80, 70, True, 0.0),  # point boxes, as in a point-in-shell test
+        (30, 100, False, 0.0),  # b alone above the cap
+        (100, 100, True, 0.0),  # both above the cap
+    ],
+)
+def test_box_pairs_beyond_the_cell_entry_cap_ends_and_finds_every_pair(
+    monkeypatch: pytest.MonkeyPatch, count_a: int, count_b: int, points: bool, tolerance_m: float
+) -> None:
+    # Issue #1606: every box takes at least one cell entry, so when the boxes alone exceed
+    # the cap, doubling the cell size never brought the entries under it.
+    held = _small_cap_with_guard(monkeypatch)
+    rng = np.random.default_rng(1606)
+    a = _random_boxes(rng, count_a, points=points)
+    b = _random_boxes(rng, count_b)
+    yielded = [
+        (int(i), int(j))
+        for pa, pb in shells_module._box_pairs(a, b, tolerance_m)
+        for i, j in zip(pa, pb, strict=True)
+    ]
+    expected = _brute_force_pairs(a, b, tolerance_m)
+    assert expected
+    assert set(yielded) == expected
+    if points and tolerance_m == 0.0:
+        assert len(yielded) == len(expected)
+    # The entries of a and b are built one after the other and held together.
+    assert all(sum(held[i : i + 2]) <= _SMALL_CAP for i in range(0, len(held), 2))
+
+
+def test_box_pairs_beyond_the_cap_with_a_box_over_many_cells(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    held = _small_cap_with_guard(monkeypatch)
+    rng = np.random.default_rng(16061)
+    a = _random_boxes(rng, 50)
+    a[0] = [[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]]  # spans the whole grid
+    b = _random_boxes(rng, 40, points=True)
+    yielded = {
+        (int(i), int(j))
+        for pa, pb in shells_module._box_pairs(a, b, 0.0)
+        for i, j in zip(pa, pb, strict=True)
+    }
+    assert yielded == _brute_force_pairs(a, b, 0.0)
+    assert all(sum(held[i : i + 2]) <= _SMALL_CAP for i in range(0, len(held), 2))
