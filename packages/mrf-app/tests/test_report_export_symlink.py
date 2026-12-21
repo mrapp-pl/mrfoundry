@@ -161,3 +161,53 @@ def test_write_project_report_through_a_link_updates_the_target(
     assert link.is_symlink()
     assert target.read_bytes() == b"<html>new</html>"
     assert project.read_bytes() == b"project"
+
+
+def _no_temp_file(*args: object, **kwargs: object) -> None:
+    raise AssertionError("write_report_bytes created a temp file for a folder target")
+
+
+def test_a_link_to_a_folder_raises_is_a_directory_naming_the_output(
+    dirs: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real, links = dirs
+    folder = real / "folder"
+    folder.mkdir()
+    link = links / "report.html"
+    _symlink(str(folder), link)
+    monkeypatch.setattr(report_export, "create_temp_file", _no_temp_file)
+
+    with pytest.raises(IsADirectoryError) as caught:
+        write_report_bytes(link, b"new")
+
+    message = str(caught.value)
+    assert caught.value.errno == errno.EISDIR
+    assert caught.value.filename == str(link)
+    assert "link target" in message
+    assert repr(str(folder)) in message
+    assert "is a folder" in message
+    assert ".tmp" not in message
+    assert link.is_symlink()
+    assert sorted(p.name for p in links.iterdir()) == ["report.html"]
+    assert sorted(p.name for p in real.iterdir()) == ["folder"]
+    assert list(folder.iterdir()) == []
+
+
+def test_a_plain_folder_output_raises_is_a_directory_naming_the_output(
+    dirs: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real, _ = dirs
+    folder = real / "report.html"
+    folder.mkdir()
+    monkeypatch.setattr(report_export, "create_temp_file", _no_temp_file)
+
+    with pytest.raises(IsADirectoryError) as caught:
+        write_report_bytes(folder, b"new")
+
+    message = str(caught.value)
+    assert caught.value.errno == errno.EISDIR
+    assert caught.value.filename == str(folder)
+    assert "is a folder" in message
+    assert ".tmp" not in message
+    assert sorted(p.name for p in real.iterdir()) == ["report.html"]
+    assert list(folder.iterdir()) == []

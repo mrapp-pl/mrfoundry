@@ -179,7 +179,8 @@ def write_report_bytes(output: Path, content: bytes) -> None:
 
     The folder of the written file is checked before the temporary file is created, so a
     missing folder or a folder path that is a file gives an error naming ``output`` (its
-    ``filename``) and the folder, not the temporary file, and nothing is left behind.
+    ``filename``) and the folder, not the temporary file, and nothing is left behind. The
+    same holds when ``output``, or the target of its link, is itself a folder.
 
     The temporary file is flushed and ``fsync``-ed before it is moved into place, as
     ``save_project`` does, so a crash right after the rename cannot leave ``output``
@@ -187,6 +188,7 @@ def write_report_bytes(output: Path, content: bytes) -> None:
     rename may be lost and ``output`` may keep its old contents.
 
     Raises:
+        IsADirectoryError: ``output`` (or its link target) is an existing folder.
         FileNotFoundError: the folder of ``output`` (or of its link target) does not exist.
         NotADirectoryError: the folder of ``output`` (or of its link target), or a part of
             its path, is not a directory.
@@ -198,6 +200,7 @@ def write_report_bytes(output: Path, content: bytes) -> None:
     """
     target = _resolve_write_target(output)
     _check_output_folder(target.parent, output, link_target=target != output)
+    _reject_folder_target(target, output, link_target=target != output)
     handle, temporary = create_temp_file(
         target.parent, prefix=_temp_prefix(target.name), suffix=_TEMP_SUFFIX
     )
@@ -233,6 +236,22 @@ def _resolve_write_target(output: Path) -> Path:
         # ``realpath`` stops at a link loop and returns a path that is still a link.
         raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), os.fspath(output))
     return target
+
+
+def _reject_folder_target(target: Path, output: Path, *, link_target: bool = False) -> None:
+    """Raise :class:`IsADirectoryError` naming ``output`` if ``target`` is a folder.
+
+    ``target`` is the file the report replaces: ``output``, or its link target when
+    ``link_target`` is true. Without this check ``os.replace`` fails on the folder with an
+    error that names the temporary file. Checked before the temporary file is created, not
+    atomic with the write.
+    """
+    if not target.is_dir():
+        return
+    what = f"its link target {str(target)!r} is a folder" if link_target else "it is a folder"
+    raise IsADirectoryError(
+        errno.EISDIR, f"cannot write the report: {what}, not a file", os.fspath(output)
+    )
 
 
 def _check_output_folder(folder: Path, output: Path, *, link_target: bool = False) -> None:
