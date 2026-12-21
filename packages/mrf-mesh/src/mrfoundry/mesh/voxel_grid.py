@@ -109,15 +109,31 @@ def checked_total_volume_m3(cells: float, cell_volume_m3: float, name: str = "vo
     product is the one those volumes computed before, so a finite total is unchanged, bit
     for bit.
 
+    Both inputs are converted to ``float`` first, so a NumPy number gives the same plain
+    float and message, and an int too large for float64 counts as an infinite number of
+    cells. For an int count this is the conversion that ``int * float`` makes, so the
+    product is the same, bit for bit.
+
     Args:
-        cells: Number of cells, or a sum of cell counts or fractions.
-        cell_volume_m3: Volume of one cell.
+        cells: Number of cells, or a sum of cell counts or fractions; not negative.
+        cell_volume_m3: Volume of one cell; not negative.
         name: Name of the checked quantity, for the message.
 
     Raises:
-        ValueError: If the total volume is not finite.
+        ValueError: If ``cells`` or ``cell_volume_m3`` is negative or NaN, or the total
+            volume is not finite.
     """
-    return _checked_volume_m3(cells * cell_volume_m3, cells, cell_volume_m3, name)
+    try:
+        count = float(cells)
+    except OverflowError:
+        count = math.inf
+    volume_m3 = float(cell_volume_m3)
+    if not (count >= 0.0 and volume_m3 >= 0.0):
+        raise ValueError(
+            f"{name} needs a non-negative number of cells and cell volume, got {count!r} "
+            f"cells of {volume_m3!r} m^3"
+        )
+    return _checked_volume_m3(count * volume_m3, count, volume_m3, name)
 
 
 @dataclass(frozen=True, eq=False)

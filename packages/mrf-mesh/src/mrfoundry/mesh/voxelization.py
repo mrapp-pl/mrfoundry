@@ -84,8 +84,8 @@ from mrfoundry.mesh.voxel_grid import (
     GENERATOR_NAME,
     VoxelGrid,
     _checked_spacing,
-    _checked_volume_m3,
     _triple,
+    checked_total_volume_m3,
 )
 
 __all__ = ["MaterialFill", "fill_material", "require_watertight", "voxelize", "voxelize_triangles"]
@@ -198,9 +198,7 @@ def fill_material(
             <mrfoundry.mesh.voxel_grid.VoxelGrid.volume_m3>`.
     """
     grid, stacked, cell_volume_m3 = _fill(triangles_m, layout, face_weights)
-    stacked_volume_m3 = _checked_volume_m3(
-        stacked * cell_volume_m3, stacked, cell_volume_m3, "stacked_volume_m3"
-    )
+    stacked_volume_m3 = checked_total_volume_m3(stacked, cell_volume_m3, "stacked_volume_m3")
     return MaterialFill(grid=grid, stacked_volume_m3=stacked_volume_m3)
 
 
