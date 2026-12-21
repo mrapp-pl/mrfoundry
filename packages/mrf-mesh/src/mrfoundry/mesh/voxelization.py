@@ -78,7 +78,12 @@ from numpy.typing import NDArray
 
 from mrfoundry.geometry.shells import find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.mesh.alignment import GridLayout, coordinate_band_voxels, max_abs_coordinate_m
+from mrfoundry.mesh.alignment import (
+    AXES,
+    GridLayout,
+    coordinate_band_voxels,
+    max_abs_coordinate_m,
+)
 from mrfoundry.mesh.errors import OpenSurfaceError
 from mrfoundry.mesh.voxel_grid import (
     GENERATOR_NAME,
@@ -126,7 +131,8 @@ def voxelize(surface_mesh: SurfaceMesh, layout: GridLayout) -> VoxelGrid:
     Raises:
         ValueError: If the layout spacing or origin is not valid (the checks and messages
             of :class:`~mrfoundry.mesh.voxel_grid.VoxelGrid`, made before any
-            computation), or if the mesh is not watertight.
+            computation), if the mesh is not watertight, or if the voxel coordinates of
+            the triangle vertices are not finite (see :func:`fill_material`).
     """
     # Before any computation: a spacing whose cell volume underflows or overflows, or an
     # origin that is not finite, would otherwise run the fill, with numpy overflow or
@@ -174,7 +180,8 @@ def voxelize_triangles(
             parity rule.
 
     Raises:
-        ValueError: If the layout spacing or origin is not valid (see
+        ValueError: If the layout spacing or origin is not valid, or if the voxel
+            coordinates of the triangle vertices are not finite (see
             :func:`fill_material`).
     """
     grid, _, _ = _fill(triangles_m, layout, face_weights)
@@ -195,7 +202,11 @@ def fill_material(
             #1596 and #1601). Also if the stacked volume is not finite: a finite cell
             volume times the material counts can still overflow float64 (issue #1600);
             the message is the one of :attr:`VoxelGrid.volume_m3
-            <mrfoundry.mesh.voxel_grid.VoxelGrid.volume_m3>`.
+            <mrfoundry.mesh.voxel_grid.VoxelGrid.volume_m3>`. Also if the voxel
+            coordinates of the triangle vertices, ``(coordinate - origin) / spacing``, are
+            not finite: a finite origin far from the triangles (such as 1e308 m) overflows
+            them, which would otherwise give a grid built from infinities and NaNs, with
+            numpy warnings and no error (issue #1605).
     """
     grid, stacked, cell_volume_m3 = _fill(triangles_m, layout, face_weights)
     stacked_volume_m3 = checked_total_volume_m3(stacked, cell_volume_m3, "stacked_volume_m3")
@@ -262,11 +273,9 @@ def _z_crossing_counts(
     spans most of the grid) are split over as many chunks as they need.
     """
     nx, ny, nz = shape
-    # Shifting the triangles by -shift is the same as shifting the sampled centers (the
-    # rays in x and y, the heights along each ray in z) by +shift.
-    x = (triangles[:, :, 0] - shift[0] - first_center[0]) / spacing[0]
-    y = (triangles[:, :, 1] - shift[1] - first_center[1]) / spacing[1]
-    z = (triangles[:, :, 2] - shift[2] - first_center[2]) / spacing[2]
+    x, y, z = (
+        _voxel_coordinates(triangles, axis, first_center, spacing, shift) for axis in range(3)
+    )
 
     area2 = (x[:, 1] - x[:, 0]) * (y[:, 2] - y[:, 0]) - (y[:, 1] - y[:, 0]) * (x[:, 2] - x[:, 0])
     i0 = np.clip(np.ceil(x.min(axis=1)), 0, nx).astype(np.int64)
@@ -304,6 +313,40 @@ def _z_crossing_counts(
         end = np.minimum(first + pair_counts[a:b], high) - first
         _add_crossings(flat_result, candidates[a:b], begin, end, corners, (nx, ny, nz))
     return result
+
+
+def _voxel_coordinates(
+    triangles: NDArray[np.float64],
+    axis: int,
+    first_center: NDArray[np.float64],
+    spacing: NDArray[np.float64],
+    shift: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Triangle corners on one axis in voxel units from the first (shifted) voxel center.
+
+    Shifting the triangles by -shift is the same as shifting the sampled centers (the rays
+    in x and y, the heights along each ray in z) by +shift.
+
+    Raises:
+        ValueError: If a voxel coordinate is not finite (issue #1605). A finite origin far
+            from the triangles, such as 1e308 m, or a spacing far below their distance from
+            it overflows the quotient; the fill would then run on infinities and NaNs, with
+            numpy warnings, and return a grid without an error. The quotient is computed
+            with those warnings silenced and checked here instead, as
+            :func:`mrfoundry.mesh.alignment.layout_voxel_grid` checks its voxel counts.
+    """
+    with np.errstate(over="ignore", invalid="ignore"):
+        coordinates: NDArray[np.float64] = (
+            triangles[:, :, axis] - shift[axis] - first_center[axis]
+        ) / spacing[axis]
+    if not np.isfinite(coordinates).all():
+        raise ValueError(
+            f"the voxel coordinates of the triangle vertices on the {AXES[axis]} axis are "
+            f"not finite: they lie too many voxels of {float(spacing[axis])!r} m from the "
+            f"first voxel center at {float(first_center[axis])!r} m to count; use a layout "
+            "around the triangles"
+        )
+    return coordinates
 
 
 @dataclass(frozen=True)

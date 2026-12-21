@@ -278,6 +278,56 @@ def test_fill_checks_the_origin_before_any_computation(
         assert str(raised.value) == expected
 
 
+# Finite origins so far from the box that its voxel coordinates, (coordinate - origin) /
+# spacing with 2 mm cells, overflow to infinity: on every axis, and on one axis only.
+_EXTREME_ORIGINS = [
+    ((1e308, 1e308, 1e308), "x"),
+    ((-1.7e308, -1.7e308, -1.7e308), "x"),
+    ((0.0, 1e308, 0.0), "y"),
+    ((0.0, 0.0, -1.7e308), "z"),
+]
+_EXTREME_ORIGIN_IDS = ["1e308", "-1.7e308", "1e308 in y", "-1.7e308 in z"]
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize(("origin_m", "axis"), _EXTREME_ORIGINS, ids=_EXTREME_ORIGIN_IDS)
+def test_an_origin_whose_voxel_coordinates_overflow_raises(
+    origin_m: tuple[float, float, float], axis: str
+) -> None:
+    """A finite origin whose voxel coordinates overflow raises (issue #1605).
+
+    Before, the fill divided by the spacing with numpy "overflow" and "invalid value"
+    warnings and returned a grid built from non-finite voxel coordinates, without an
+    error. Now all three entry points raise a ValueError that names the first axis on
+    which the voxel coordinates are not finite, with no numpy warning.
+    """
+    mesh = _box_mesh()
+    layout = _origin_layout(origin_m)
+    match = f"voxel coordinates of the triangle vertices on the {axis} axis are not finite"
+    with pytest.raises(ValueError, match=match):
+        voxelize(mesh, layout)
+    for fill in (voxelize_triangles, fill_material):
+        with pytest.raises(ValueError, match=match):
+            fill(mesh.triangles_m, layout)
+
+
+@pytest.mark.filterwarnings("error")
+def test_a_far_origin_with_finite_voxel_coordinates_still_fills() -> None:
+    """The check of issue #1605 is no distance threshold: finite voxel coordinates fill.
+
+    With 1e100 m cells, the box lies about 1.7e208 voxels from an origin at -1.7e308 m: a
+    finite voxel coordinate. The layout does not reach the box, so the grid is empty, as
+    it was before the check, with no numpy warning.
+    """
+    mesh = _box_mesh()
+    layout = GridLayout((-1.7e308,) * 3, (1e100,) * 3, (8, 8, 8), NONE, 1)
+    fill = fill_material(mesh.triangles_m, layout)
+    assert fill.grid.inside_count == 0
+    assert fill.stacked_volume_m3 == 0.0
+    assert voxelize(mesh, layout).inside_count == 0
+    assert voxelize_triangles(mesh.triangles_m, layout).inside_count == 0
+
+
 # The inside count and mask hash of the 8 mm box per spacing, as voxelize gave them before
 # the early spacing check of issue #1596, so that a change shared by all three
 # entry points still shows.
