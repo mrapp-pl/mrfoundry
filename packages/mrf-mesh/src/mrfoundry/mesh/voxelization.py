@@ -80,7 +80,13 @@ from mrfoundry.geometry.shells import find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.alignment import GridLayout, coordinate_band_voxels, max_abs_coordinate_m
 from mrfoundry.mesh.errors import OpenSurfaceError
-from mrfoundry.mesh.voxel_grid import GENERATOR_NAME, VoxelGrid, _checked_spacing, _triple
+from mrfoundry.mesh.voxel_grid import (
+    GENERATOR_NAME,
+    VoxelGrid,
+    _checked_spacing,
+    _triple,
+    checked_total_volume_m3,
+)
 
 __all__ = ["MaterialFill", "fill_material", "require_watertight", "voxelize", "voxelize_triangles"]
 
@@ -144,6 +150,7 @@ class MaterialFill:
             voxel counts once per body that covers it, as the body volumes of the surface
             mesh (:attr:`ShellStructure.material_volume_m3
             <mrfoundry.geometry.shells.ShellStructure.material_volume_m3>`) do.
+            :func:`fill_material` raises where it is not finite (issue #1600).
     """
 
     grid: VoxelGrid
@@ -170,7 +177,8 @@ def voxelize_triangles(
         ValueError: If the layout spacing or origin is not valid (see
             :func:`fill_material`).
     """
-    return fill_material(triangles_m, layout, face_weights).grid
+    grid, _, _ = _fill(triangles_m, layout, face_weights)
+    return grid
 
 
 def fill_material(
@@ -184,7 +192,25 @@ def fill_material(
         ValueError: If the layout spacing or origin is not valid; they are checked
             first, as :class:`~mrfoundry.mesh.voxel_grid.VoxelGrid` checks them, so an
             invalid spacing or an origin that is not finite does not run the fill (issues
-            #1596 and #1601).
+            #1596 and #1601). Also if the stacked volume is not finite: a finite cell
+            volume times the material counts can still overflow float64 (issue #1600);
+            the message is the one of :attr:`VoxelGrid.volume_m3
+            <mrfoundry.mesh.voxel_grid.VoxelGrid.volume_m3>`.
+    """
+    grid, stacked, cell_volume_m3 = _fill(triangles_m, layout, face_weights)
+    stacked_volume_m3 = checked_total_volume_m3(stacked, cell_volume_m3, "stacked_volume_m3")
+    return MaterialFill(grid=grid, stacked_volume_m3=stacked_volume_m3)
+
+
+def _fill(
+    triangles_m: NDArray[np.float64],
+    layout: GridLayout,
+    face_weights: NDArray[np.int8] | None,
+) -> tuple[VoxelGrid, int, float]:
+    """The filled grid, the sum of the material counts and the cell volume.
+
+    The grid alone (:func:`voxelize_triangles`) does not need the stacked volume, so its
+    total volume is checked only where it is read, as :attr:`VoxelGrid.volume_m3` is.
     """
     spacing = np.asarray(_checked_spacing(layout.spacing_m), dtype=np.float64)
     origin = np.asarray(_triple(layout.origin_m, "origin_m"), dtype=np.float64)
@@ -212,7 +238,7 @@ def fill_material(
         stacked = int(np.count_nonzero(mask))
     del crossings, counts
     grid = VoxelGrid.from_layout(layout, mask, generator=GENERATOR_NAME)
-    return MaterialFill(grid=grid, stacked_volume_m3=stacked * float(np.prod(spacing)))
+    return grid, stacked, float(np.prod(spacing))
 
 
 def _z_crossing_counts(

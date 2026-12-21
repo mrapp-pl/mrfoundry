@@ -16,7 +16,13 @@ from numpy.typing import ArrayLike, NDArray
 from mrfoundry.core.validity import is_normal_positive
 from mrfoundry.mesh.alignment import Alignment, GridLayout
 
-__all__ = ["GENERATOR_NAME", "GENERATOR_VERSION", "VoxelGrid", "package_version"]
+__all__ = [
+    "GENERATOR_NAME",
+    "GENERATOR_VERSION",
+    "VoxelGrid",
+    "checked_total_volume_m3",
+    "package_version",
+]
 
 GENERATOR_NAME = "mrfoundry.mesh.voxel_center_material_count"
 """Name of the voxel fill method recorded in the provenance."""
@@ -92,6 +98,42 @@ def _checked_volume_m3(
             "is not finite"
         )
     return volume_m3
+
+
+def checked_total_volume_m3(cells: float, cell_volume_m3: float, name: str = "volume_m3") -> float:
+    """The volume ``cells * cell_volume_m3`` of ``cells`` cells; a ValueError where not finite.
+
+    The public form of the total volume check of :attr:`VoxelGrid.volume_m3`, with its
+    message, for the volumes that count the voxels of a region or a zone themselves (issue
+    #1600): a grid of 1e102 m cells has a finite cell volume, but 512 of them overflow. The
+    product is the one those volumes computed before, so a finite total is unchanged, bit
+    for bit.
+
+    Both inputs are converted to ``float`` first, so a NumPy number gives the same plain
+    float and message, and an int too large for float64 counts as an infinite number of
+    cells. For an int count this is the conversion that ``int * float`` makes, so the
+    product is the same, bit for bit.
+
+    Args:
+        cells: Number of cells, or a sum of cell counts or fractions; not negative.
+        cell_volume_m3: Volume of one cell; not negative.
+        name: Name of the checked quantity, for the message.
+
+    Raises:
+        ValueError: If ``cells`` or ``cell_volume_m3`` is negative or NaN, or the total
+            volume is not finite.
+    """
+    try:
+        count = float(cells)
+    except OverflowError:
+        count = math.inf
+    volume_m3 = float(cell_volume_m3)
+    if not (count >= 0.0 and volume_m3 >= 0.0):
+        raise ValueError(
+            f"{name} needs a non-negative number of cells and cell volume, got {count!r} "
+            f"cells of {volume_m3!r} m^3"
+        )
+    return _checked_volume_m3(count * volume_m3, count, volume_m3, name)
 
 
 @dataclass(frozen=True, eq=False)

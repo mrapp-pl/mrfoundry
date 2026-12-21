@@ -263,6 +263,7 @@ from mrfoundry.analysis.modulus import (
     volume_deviation_warning,
 )
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
+from mrfoundry.mesh import checked_total_volume_m3
 from mrfoundry.mesh.resolution import (
     MIN_VOXELS_ACROSS_WALL,
     VOXELS_ACROSS_WALL_QUANTITY,
@@ -742,8 +743,9 @@ def find_hot_spots(
     Raises:
         TypeError: If ``field`` is not a :class:`~.edt_field.DistanceField`.
         ValueError: If ``min_prominence_m`` is negative or not finite, the grid has no
-            voxel inside the solid, or a field value inside the solid is negative, not
-            finite or larger than the diagonal of the grid.
+            voxel inside the solid, a field value inside the solid is negative, not
+            finite or larger than the diagonal of the grid, or the volume of a zone is not
+            finite (issue #1600).
     """
     if not isinstance(field, DistanceField):
         raise TypeError(f"find_hot_spots takes a DistanceField, got {type(field).__name__}")
@@ -1063,7 +1065,9 @@ def find_hot_spots(
                     float(centroid[z, 2]),
                 ),
                 zone_voxel_count=int(zone_count_voxels[z]),
-                zone_volume_m3=float(zone_count_voxels[z]) * voxel_volume,
+                zone_volume_m3=checked_total_volume_m3(
+                    float(zone_count_voxels[z]), voxel_volume, "zone_volume_m3"
+                ),
                 unresolved_saddle_m=float(cut[z]) if math.isfinite(cut[z]) else None,
                 warnings=tuple(warnings),
             )
@@ -1124,13 +1128,16 @@ def zone_moduli(
         One modulus per zone, in the order of the zone labels.
 
     Raises:
-        ValueError: ``reference_volume_m3`` is not positive and finite, or invalid
-            triangles.
+        ValueError: ``reference_volume_m3`` is not positive and finite, invalid
+            triangles, or the voxel volume of a zone, or of all zones together, is not
+            finite (issue #1600).
     """
     grid = analysis.field.grid
     deviation_warning: RuleWarning | None = None
     if reference_volume_m3 is not None:
-        voxel_volume_m3 = int(np.count_nonzero(analysis.zones)) * grid.voxel_volume_m3
+        voxel_volume_m3 = checked_total_volume_m3(
+            int(np.count_nonzero(analysis.zones)), grid.voxel_volume_m3, "voxel_volume_m3"
+        )
         deviation_warning = volume_deviation_warning(
             voxel_volume_m3,
             reference_volume_m3,
