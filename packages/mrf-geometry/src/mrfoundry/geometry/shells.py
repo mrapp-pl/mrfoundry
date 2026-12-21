@@ -49,6 +49,7 @@ import math
 from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import StrEnum
+from functools import cached_property
 from typing import Final
 
 import numpy as np
@@ -195,16 +196,21 @@ def find_shells(mesh: SurfaceMesh) -> ShellStructure:
     members = [order[starts[k] : starts[k + 1]] for k in range(count)]
 
     roles = [ShellRole.BODY] * count
-    if oriented:
-        bodies = [k for k in range(count) if volumes[k] > 0.0]
+    # Only a shell of negative volume can be a void: without one, copy no body.
+    if oriented and bool((volumes < 0.0).any()):
+        bodies = [
+            _ShellGeometry(mesh.vertices_m, faces[members[k]], triangles[members[k]])
+            for k in range(count)
+            if volumes[k] > 0.0
+        ]
         diagonal = mesh.diagonal_m
         for k in range(count):
             if volumes[k] >= 0.0 or not bodies:
                 continue
             points = _test_points(triangles[members[k]], volumes[k], diagonal)
             inside = np.zeros(len(points), dtype=bool)
-            for j in bodies:
-                inside |= _inside(points, triangles[members[j]], diagonal)
+            for body in bodies:
+                inside |= _inside(points, body, diagonal)
             if 2 * np.count_nonzero(inside) >= len(points):
                 roles[k] = ShellRole.VOID
     shells = tuple(
@@ -237,28 +243,31 @@ def overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[in
     triangles = mesh.triangles_m
     diagonal = mesh.diagonal_m
     tolerance = _PIERCE_TOLERANCE_FRACTION * diagonal
-    shell_faces = [mesh.faces[shell.face_indices] for shell in shells]
-    shell_triangles = [triangles[shell.face_indices] for shell in shells]
-    boxes = np.array([[t.min(axis=(0, 1)), t.max(axis=(0, 1))] for t in shell_triangles])
+    geometry = [
+        _ShellGeometry(
+            mesh.vertices_m, mesh.faces[shell.face_indices], triangles[shell.face_indices]
+        )
+        for shell in shells
+    ]
+    boxes = np.array([shell.bounds for shell in geometry])
     meeting = np.all(
         (boxes[:, None, 0] <= boxes[None, :, 1] + tolerance)
         & (boxes[None, :, 0] <= boxes[:, None, 1] + tolerance),
         axis=2,
     )
-    vertices = mesh.vertices_m
     found: set[int] = set()
     # The test points first: they also catch flush faces and coincident surfaces.
     for k, shell in enumerate(shells):
         others = [j for j in range(len(shells)) if j != k and meeting[k, j]]
         if not others:
             continue
-        all_points = _test_points(shell_triangles[k], shell.volume_m3, diagonal)
+        all_points = _test_points(geometry[k].triangles, shell.volume_m3, diagonal)
         body = shell.role is ShellRole.BODY
         for points in (all_points[:_FIRST_POINTS], all_points[_FIRST_POINTS:]):
             count = np.zeros(len(points), dtype=np.int64)
             inside: dict[int, NDArray[np.bool_]] = {}
             for j in others:
-                inside[j] = _inside(points, shell_triangles[j], diagonal)
+                inside[j] = _inside(points, geometry[j], diagonal)
                 count += shells[j].role_sign * inside[j]
             # A body must not reach into material, a void must stay inside it.
             wrong = count >= 1 if body else count <= 0
@@ -278,8 +287,8 @@ def overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[in
     for i, j in np.argwhere(np.triu(meeting, k=1)).tolist():
         if i in found and j in found:
             continue
-        if _surfaces_cross(vertices, shell_faces[i], shell_faces[j], tolerance) or (
-            _surfaces_cross(vertices, shell_faces[j], shell_faces[i], tolerance)
+        if _surfaces_cross(geometry[i], geometry[j], tolerance) or (
+            _surfaces_cross(geometry[j], geometry[i], tolerance)
         ):
             found.update((i, j))
     return tuple(sorted(found))
@@ -330,7 +339,10 @@ def on_material_boundary(
     off = points + _INSIDE_OFFSET_FRACTION * diagonal * away
     count = np.zeros(len(points), dtype=np.int64)
     for shell in structure.shells:
-        count += shell.role_sign * _inside(off, triangles[shell.face_indices], diagonal)
+        geometry = _ShellGeometry(
+            mesh.vertices_m, mesh.faces[shell.face_indices], triangles[shell.face_indices]
+        )
+        count += shell.role_sign * _inside(off, geometry, diagonal)
     boundary: NDArray[np.bool_] = count <= 0
     return boundary
 
@@ -391,8 +403,79 @@ def _test_points(
     return points
 
 
+class _ShellGeometry:
+    """The triangles of one shell, and the boxes and edges its tests share.
+
+    Every test of a pair of shells reads these, so each is computed once per shell, when
+    first needed, instead of once per pair.
+    """
+
+    def __init__(
+        self,
+        vertices_m: NDArray[np.float64],
+        faces: NDArray[np.int64],
+        triangles_m: NDArray[np.float64],
+    ) -> None:
+        self.vertices = vertices_m
+        self.faces = faces
+        self.triangles = triangles_m
+
+    @cached_property
+    def bounds(self) -> NDArray[np.float64]:
+        """Bounding box of the shell, shape ``(2, 3)``: minimum corner, maximum corner."""
+        corners = self.triangles.reshape(-1, 3)
+        bounds: NDArray[np.float64] = np.stack([corners.min(axis=0), corners.max(axis=0)])
+        return bounds
+
+    @cached_property
+    def triangle_boxes(self) -> NDArray[np.float64]:
+        """Bounding box of every triangle, shape ``(m, 2, 3)``."""
+        boxes: NDArray[np.float64] = np.stack(
+            [self.triangles.min(axis=1), self.triangles.max(axis=1)], axis=1
+        )
+        return boxes
+
+    @cached_property
+    def segments(self) -> NDArray[np.float64]:
+        """Ends of every edge, each edge once, shape ``(e, 2, 3)``."""
+        # Within a closed shell every edge is shared by two triangles: keep each edge once.
+        n = len(self.vertices)
+        keys = np.unique(_edge_keys(self.faces, n))
+        segments: NDArray[np.float64] = self.vertices[np.stack([keys // n, keys % n], axis=1)]
+        return segments
+
+    @cached_property
+    def segment_boxes(self) -> NDArray[np.float64]:
+        """Bounding box of every edge of :attr:`segments`, shape ``(e, 2, 3)``."""
+        segments = self.segments
+        boxes: NDArray[np.float64] = np.stack([segments.min(axis=1), segments.max(axis=1)], axis=1)
+        return boxes
+
+
+def _near_box(
+    boxes: NDArray[np.float64],
+    bounds: NDArray[np.float64],
+    tolerance_m: float,
+    axes: int = 3,
+) -> NDArray[np.int64]:
+    """Indices of the boxes that meet a box ``bounds`` within ``tolerance_m``.
+
+    Only the first ``axes`` axes are compared. The comparisons are those of the broad
+    phase, so every box that meets there a box inside ``bounds`` is kept, rounding
+    included. One axis at a time: the later axes compare only the boxes left.
+    """
+    lo, hi = bounds[0], bounds[1] + tolerance_m
+    found: NDArray[np.int64] = np.flatnonzero(
+        (boxes[:, 0, 0] <= hi[0]) & (lo[0] <= boxes[:, 1, 0] + tolerance_m)
+    )
+    for axis in range(1, axes):
+        near = boxes[found]
+        found = found[(near[:, 0, axis] <= hi[axis]) & (lo[axis] <= near[:, 1, axis] + tolerance_m)]
+    return found
+
+
 def _inside(
-    points: NDArray[np.float64], triangles: NDArray[np.float64], diagonal_m: float
+    points: NDArray[np.float64], shell: _ShellGeometry, diagonal_m: float
 ) -> NDArray[np.bool_]:
     """Whether a closed shell encloses each point (parity of the crossings of +z rays).
 
@@ -402,13 +485,17 @@ def _inside(
     # outside without notice.
     _require_finite(points, "points")
     result = np.zeros(len(points), dtype=bool)
+    triangles = shell.triangles
     if len(points) == 0 or len(triangles) == 0:
         return result
     # A point outside the bounding box of a closed shell is outside it.
-    corners = triangles.reshape(-1, 3)
-    near = np.all((points >= corners.min(axis=0)) & (points <= corners.max(axis=0)), axis=1)
-    if not near.all():
-        result[near] = _inside(points[near], triangles, diagonal_m)
+    lo, hi = shell.bounds
+    near = np.flatnonzero((points[:, 0] >= lo[0]) & (points[:, 0] <= hi[0]))
+    for axis in (1, 2):
+        coordinate = points[near, axis]
+        near = near[(coordinate >= lo[axis]) & (coordinate <= hi[axis])]
+    if len(near) < len(points):
+        result[near] = _inside(points[near], shell, diagonal_m)
         return result
     px = points[:, 0] + _RAY_SHIFT_FRACTION[0] * diagonal_m
     py = points[:, 1] + _RAY_SHIFT_FRACTION[1] * diagonal_m
@@ -416,12 +503,21 @@ def _inside(
     point_boxes = np.zeros((len(points), 2, 3))
     point_boxes[:, :, 0] = px[:, None]
     point_boxes[:, :, 1] = py[:, None]
-    triangle_boxes = np.zeros((len(triangles), 2, 3))
-    triangle_boxes[:, 0, :2] = triangles[:, :, :2].min(axis=1)
-    triangle_boxes[:, 1, :2] = triangles[:, :, :2].max(axis=1)
+    # The broad phase rejects rays that are not finite even when no triangle is near them.
+    _require_finite(point_boxes, "box coordinates")
+    # Only the triangles whose xy boxes meet the xy box of all the rays can be hit: the
+    # broad phase gets those alone, not the whole shell. The comparisons are those of the
+    # broad phase, so no pair it would find is lost.
+    rays = np.array([[px.min(), py.min(), 0.0], [px.max(), py.max(), 0.0]])
+    column = _near_box(shell.triangle_boxes, rays, 0.0, axes=2)
+    if len(column) == 0:
+        return result
+    triangle_boxes = np.zeros((len(column), 2, 3))
+    triangle_boxes[:, :, :2] = shell.triangle_boxes[column, :, :2]
     crossings = np.zeros(len(points), dtype=np.int64)
     # Without a tolerance a point lies in one cell of the broad phase: no pair comes twice.
-    for point_index, triangle_index in _box_pairs(point_boxes, triangle_boxes, 0.0):
+    for point_index, column_index in _box_pairs(point_boxes, triangle_boxes, 0.0):
+        triangle_index = column[column_index]
         qx, qy = px[point_index], py[point_index]
         x, y, z = (triangles[triangle_index, :, k] for k in range(3))
         # Edge functions: twice the signed areas of the sub-triangles opposite each vertex.
@@ -437,21 +533,23 @@ def _inside(
     return inside
 
 
-def _surfaces_cross(
-    vertices_m: NDArray[np.float64],
-    edge_faces: NDArray[np.int64],
-    target_faces: NDArray[np.int64],
-    tolerance_m: float,
-) -> bool:
+def _surfaces_cross(edge_shell: _ShellGeometry, target: _ShellGeometry, tolerance_m: float) -> bool:
     """Whether an edge of the first shell passes through a triangle of the second."""
-    # Within a closed shell every edge is shared by two triangles: test each edge once.
-    keys = np.unique(_edge_keys(edge_faces, len(vertices_m)))
-    segments = vertices_m[np.stack([keys // len(vertices_m), keys % len(vertices_m)], axis=1)]
-    targets = vertices_m[target_faces]
-    segment_box = np.stack([segments.min(axis=1), segments.max(axis=1)], axis=1)
-    target_box = np.stack([targets.min(axis=1), targets.max(axis=1)], axis=1)
-    for segment_index, target_index in _box_pairs(segment_box, target_box, tolerance_m):
-        if _pierces(segments[segment_index], targets[target_index], tolerance_m):
+    # The broad phase rejects a tolerance that is not finite even when nothing is near.
+    _require_finite(np.array([tolerance_m]), "the tolerance")
+    # Only the edges near the target's box can pass through its triangles, and only the
+    # triangles near the edge shell's box can be passed through: the broad phase gets
+    # those alone, not the whole of a large shell.
+    near_segments = _near_box(edge_shell.segment_boxes, target.bounds, tolerance_m)
+    near_targets = _near_box(target.triangle_boxes, edge_shell.bounds, tolerance_m)
+    if len(near_segments) == 0 or len(near_targets) == 0:
+        return False
+    pairs = _box_pairs(
+        edge_shell.segment_boxes[near_segments], target.triangle_boxes[near_targets], tolerance_m
+    )
+    for segment_index, target_index in pairs:
+        segments = edge_shell.segments[near_segments[segment_index]]
+        if _pierces(segments, target.triangles[near_targets[target_index]], tolerance_m):
             return True
     return False
 
