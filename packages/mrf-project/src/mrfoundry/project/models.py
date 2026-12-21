@@ -254,7 +254,7 @@ def _serializable_nesting[J](value: J) -> J:
         item, level = pending.pop()
         if level > _MAX_GRID_NESTING:
             msg = (
-                "a value is nested too deeply to be saved as JSON "
+                "a value is nested too deeply for a .mrcast file "
                 f"(the limit is {_MAX_GRID_NESTING} levels of lists or dicts)"
             )
             raise ValueError(msg)
