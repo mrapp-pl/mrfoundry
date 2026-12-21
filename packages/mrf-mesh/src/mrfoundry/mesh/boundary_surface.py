@@ -169,6 +169,28 @@ def _lattice_coordinates_m(
     return coordinates
 
 
+def _inside_mask(mask: ArrayLike) -> NDArray[np.bool_]:
+    """The mask as booleans, refused unless it is boolean or integer with only 0 and 1.
+
+    A cast would turn any nonzero value, NaN included, into an inside voxel, so a fraction
+    field passed by mistake would be drawn as full voxels without an error.
+    """
+    array = np.asarray(mask)
+    if array.dtype.kind == "b":
+        return array
+    if array.dtype.kind not in "iu":
+        raise ValueError(
+            f"mask must be boolean or integer with only 0 and 1, got dtype {array.dtype}"
+        )
+    invalid = (array != 0) & (array != 1)
+    count = int(np.count_nonzero(invalid))
+    if count:
+        example = array[invalid].flat[0].item()
+        holds = "voxel holds another value" if count == 1 else "voxels hold other values"
+        raise ValueError(f"integer mask must hold only 0 and 1; {count} {holds}, e.g. {example}")
+    return array.astype(bool)
+
+
 def _read_only[T: np.generic](array: NDArray[T]) -> NDArray[T]:
     array.flags.writeable = False
     return array
@@ -185,8 +207,10 @@ def voxel_boundary_surface(
     neighbor across it is outside the solid or outside the grid.
 
     Args:
-        mask: 3-D array, true for the voxels inside the solid. An empty mask (no inside
-            voxel, or no voxel at all) gives an empty surface.
+        mask: 3-D array, true for the voxels inside the solid: boolean, or integer with
+            only the values 0 and 1. An empty mask (no inside voxel, or no voxel at all)
+            gives an empty surface; its dtype is checked all the same, so an empty float
+            array is refused.
         origin_m: Minimum corner of voxel ``(0, 0, 0)``; a scalar or three values.
         spacing_m: Voxel edge lengths along x, y and z; a scalar or three positive values.
 
@@ -194,12 +218,14 @@ def voxel_boundary_surface(
         The surface, ordered as described in :mod:`mrfoundry.mesh.boundary_surface`.
 
     Raises:
-        ValueError: If the mask is not 3-D, or the origin or the spacing is not finite, or
-            a spacing is not positive, or the lattice points of the grid (voxel corners)
-            overflow or are not distinct along an axis. The grid geometry is checked
-            whatever the mask holds.
+        ValueError: If the mask is not boolean or integer (a float mask is refused, NaN
+            included, even when it holds only 0 and 1), or an integer mask holds a value
+            other than 0 and 1, or the mask is not 3-D, or the origin or the spacing is not
+            finite, or a spacing is not positive, or the lattice points of the grid (voxel
+            corners) overflow or are not distinct along an axis. The grid geometry is
+            checked whichever voxels the mask marks inside, none included.
     """
-    inside = np.asarray(mask, dtype=bool)
+    inside = _inside_mask(mask)
     if inside.ndim != _AXES:
         raise ValueError(f"mask must be 3-D, got {inside.ndim} dimensions")
     origin = _finite_triple(origin_m, "origin_m")

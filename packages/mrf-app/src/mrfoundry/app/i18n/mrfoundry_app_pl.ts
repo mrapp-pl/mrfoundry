@@ -1326,6 +1326,10 @@ Pozostaje na liście ostatnich projektów.</translation>
 {reason}</translation>
     </message>
     <message>
+        <source>The finer voxel grid of the check (half the voxel spacing of the shown analysis) would exceed the cell limit. Run the analysis with a coarser resolution first, then check the convergence again.</source>
+        <translation>Drobniejsza siatka wokselowa sprawdzenia (połowa rozmiaru woksela pokazanej analizy) przekroczyłaby limit liczby komórek. Najpierw wykonaj analizę z mniejszą rozdzielczością, a potem ponownie sprawdź zbieżność.</translation>
+    </message>
+    <message>
         <source>Feeding routes failed</source>
         <translation>Szukanie dróg zasilania nie powiodło się</translation>
     </message>

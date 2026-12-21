@@ -450,6 +450,76 @@ def test_close_frame_times_read_differently(qapp: QApplication) -> None:
     assert view.time_label.text() == "Frame 2 of 2, t = 1000.4 s"
 
 
+def test_frame_times_closer_than_six_digits_read_differently(qapp: QApplication) -> None:
+    from mrfoundry.app.time_series_view import InMemoryTimeSeries
+
+    # 0.1 ms steps at t = 123 s: 6 significant digits print 123.456 for both.
+    frames = [np.zeros(_SHAPE), np.ones(_SHAPE), np.full(_SHAPE, 2.0)]
+    times = [0.0001, 123.4561, 123.4562]
+    view, _ = _view(InMemoryTimeSeries("t", "K", _grid(), times, frames))
+    texts = []
+    for index in range(len(times)):
+        view.set_frame(index)
+        texts.append(view.time_label.text())
+    assert texts == [
+        "Frame 1 of 3, t = 0.0001 s",
+        "Frame 2 of 3, t = 123.4561 s",
+        "Frame 3 of 3, t = 123.4562 s",
+    ]
+    view.decimal_point = lambda: ","
+    view.retranslate_ui()
+    assert view.time_label.text() == "Frame 3 of 3, t = 123,4562 s"
+
+
+def test_the_ends_of_a_narrow_color_range_read_differently(qapp: QApplication) -> None:
+    from mrfoundry.app.time_series_view import InMemoryTimeSeries
+
+    # 4 significant digits print 300 for both ends.
+    frames = [np.full(_SHAPE, 300.01), np.full(_SHAPE, 300.02)]
+    view, _ = _view(InMemoryTimeSeries("temperature", "K", _grid(), [0.0, 1.0], frames))
+    assert view.range_label.text() == "Color range over all frames: 300.01\u2013300.02 K"
+    assert view.shown_legend_labels() == ["300.010", "300.012", "300.015", "300.017", "300.020"]
+
+
+def test_a_color_range_of_one_value_keeps_four_digits(qapp: QApplication) -> None:
+    from mrfoundry.app.time_series_view import InMemoryTimeSeries
+
+    frames = [np.full(_SHAPE, 300.0123), np.full(_SHAPE, 300.0123)]
+    view, _ = _view(InMemoryTimeSeries("temperature", "K", _grid(), [0.0, 1.0], frames))
+    assert view.range_label.text() == "Color range over all frames: 300\u2013300 K"
+
+
+@pytest.mark.parametrize(
+    ("values", "min_digits", "expected"),
+    [
+        ([], 6, 6),
+        ([1.0], 6, 6),
+        ([0.0, 0.5, 1.0], 6, 6),
+        ([123.4561, 123.4562], 6, 7),
+        ([123.4562, 0.0001, 123.4561], 6, 7),  # not sorted
+        ([300.01, 300.02], 4, 5),
+        ([2.0, 2.0, 3.0], 4, 4),  # equal values add no digits
+        ([1.0, float("nan"), float("nan"), float("inf")], 4, 4),
+        ([1.0, 1.0 + 2**-52], 4, 17),  # neighboring doubles
+    ],
+)
+def test_distinguishing_digits(values: list[float], min_digits: int, expected: int) -> None:
+    from mrfoundry.app.time_series_view import distinguishing_digits
+    from mrfoundry.core.units import format_significant
+
+    digits = distinguishing_digits(values, min_digits)
+    assert digits == expected
+    finite = {value for value in values if np.isfinite(value)}
+    assert len({format_significant(value, digits) for value in finite}) == len(finite)
+
+
+def test_distinguishing_digits_rejects_no_digits() -> None:
+    from mrfoundry.app.time_series_view import distinguishing_digits
+
+    with pytest.raises(ValueError, match="min_digits"):
+        distinguishing_digits([1.0, 2.0], 0)
+
+
 # -- translation ---------------------------------------------------------------------
 
 
