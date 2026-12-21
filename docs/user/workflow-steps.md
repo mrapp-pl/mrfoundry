@@ -57,9 +57,10 @@ without a project, also for a model opened with **File > Open model...**.
 On the command line, [`mrf info`](../cli.md#mrf-info) prints the same states: its output ends
 with one line per step, such as `workflow step 4 alloy_and_mold: not_set (alloy_not_set)`. It
 reads only the saved project file, so changes not yet saved in an open window do not show there.
-The lines carry fixed identifiers instead of the panel's translated texts: the step name, then
-the state (`done`, `not_set`, `not_available_yet`, `not_tracked`) and, in parentheses, the
-reason when the step has one. [cli.md](../cli.md#mrf-info) lists all of them.
+The lines carry fixed identifiers instead of the panel's translated texts: the step number and
+name, then the state (`done`, `not_set`, `not_available_yet`, `not_tracked`) and, in
+parentheses, the reason when the step has one. The `mrf info` section of cli.md lists all of
+them.
 
 ## Where each row is in the code
 
