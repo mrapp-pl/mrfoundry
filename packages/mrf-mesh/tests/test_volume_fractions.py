@@ -25,6 +25,9 @@ within the band of the cell faces.
 """
 
 import math
+import tracemalloc
+from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 import pytest
@@ -33,7 +36,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.shells import find_shells, overlapping_shells
-from mrfoundry.mesh import Alignment, GridLayout, VoxelGrid, layout_voxel_grid
+from mrfoundry.mesh import Alignment, GridLayout, VoxelGrid, layout_voxel_grid, volume_fractions
 from mrfoundry.mesh.alignment import coordinate_band_voxels, max_abs_coordinate_m
 from mrfoundry.mesh.errors import OpenSurfaceError
 from mrfoundry.mesh.volume_fractions import (
@@ -47,6 +50,13 @@ EPS = float(np.finfo(np.float64).eps)
 ROUNDING_ULPS = 64
 # Smallest share of its grid that a solid of an exact-volume test fills (module docstring).
 MIN_FILL = 0.1
+# Fractions computed from a different list of (triangle, column) pairs, or in different
+# chunks, match to this tolerance: the pieces are the same up to rounding and are summed in
+# a different order (issue #1578).
+SAME_PIECES_TOL = 1e-12
+# Peak memory of the fractions of one shell per cell: two float64 arrays and an int32 array
+# of the grid size (module docstring).
+ONE_SHELL_BYTES_PER_CELL = 8 + 8 + 4
 
 Part = tuple[NDArray[np.float64], NDArray[np.int64]]
 
@@ -786,3 +796,197 @@ def test_material_outside_the_layout_is_ignored() -> None:
     layout = GridLayout((0.005, -0.002, -0.002), (0.002,) * 3, (5, 7, 7), Alignment(), 1)
     result = cut_cell_fractions(_mesh(_box(lo, hi)), layout)
     assert result.volume_m3 == pytest.approx(0.005 * 0.01 * 0.01, rel=_rtol(layout), abs=0.0)
+
+
+# --- Work and memory (issue #1578) -------------------------------------------------------
+
+DIAGONAL_SPACING_M = 0.001
+
+
+def _diagonal_bar() -> SurfaceMesh:
+    """A long, thin square bar along the xy diagonal, slightly inclined.
+
+    Its long faces are split into two long, thin triangles each, whose bounding boxes in
+    ``(x, y)`` span about 60 x 60 columns while the triangles touch a few columns per x
+    strip.
+    """
+    bar = trimesh.creation.box(extents=(0.085, 0.003, 0.0031))
+    bar.apply_transform(_rotation(0.05, (0.0, 1.0, 0.0)))
+    bar.apply_transform(_rotation(math.pi / 4, (0.0, 0.0, 1.0)))
+    bar.apply_translation((0.0123, -0.0045, 0.0067))
+    return _surface(bar)
+
+
+def _diagonal_cylinder() -> SurfaceMesh:
+    """A tessellated cylinder whose axis runs along the xy diagonal, slightly inclined."""
+    cylinder = trimesh.creation.cylinder(radius=0.004, height=0.06, sections=32)
+    cylinder.apply_transform(_rotation(math.pi / 2 - 0.07, (0.0, 1.0, 0.0)))
+    cylinder.apply_transform(_rotation(math.pi / 4, (0.0, 0.0, 1.0)))
+    cylinder.apply_translation(CYLINDER_CENTER_M)
+    return _surface(cylinder)
+
+
+def _bounding_box_pairs(
+    corners: NDArray[np.float64], nx: int, ny: int
+) -> list[tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]]:
+    """Every (triangle, column) pair in the bounding boxes of the triangles' projections.
+
+    The enumeration before issue #1578, as the reference: it holds every column a triangle
+    can touch, and the columns it does not touch give empty pieces.
+    """
+    x, y = corners[:, :, 0], corners[:, :, 1]
+    i0 = np.clip(np.floor(x.min(axis=1)), 0, nx).astype(np.int64)
+    i1 = np.clip(np.ceil(x.max(axis=1)), 0, nx).astype(np.int64)
+    j0 = np.clip(np.floor(y.min(axis=1)), 0, ny).astype(np.int64)
+    j1 = np.clip(np.ceil(y.max(axis=1)), 0, ny).astype(np.int64)
+    tri, ci, cj = [], [], []
+    for t in range(len(corners)):
+        columns_i, columns_j = np.meshgrid(
+            np.arange(i0[t], i1[t]), np.arange(j0[t], j1[t]), indexing="ij"
+        )
+        tri.append(np.full(columns_i.size, t, dtype=np.int64))
+        ci.append(columns_i.ravel())
+        cj.append(columns_j.ravel())
+    return [(np.concatenate(tri), np.concatenate(ci), np.concatenate(cj))]
+
+
+def _bounding_box_pair_count(mesh: SurfaceMesh, layout: GridLayout) -> int:
+    corners = (mesh.triangles_m - np.asarray(layout.origin_m)) / np.asarray(layout.spacing_m)
+    nx, ny, _ = layout.shape
+    return sum(len(tri) for tri, _, _ in _bounding_box_pairs(corners, nx, ny))
+
+
+def _count_pairs(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Count the (triangle, column) pairs that are clipped, from here on."""
+    pairs = [0]
+    add_pieces = volume_fractions._add_pieces
+
+    def counting(*args: Any) -> None:
+        pairs[0] += len(args[2])
+        add_pieces(*args)
+
+    monkeypatch.setattr(volume_fractions, "_add_pieces", counting)
+    return pairs
+
+
+@pytest.mark.parametrize("make_mesh", [_diagonal_bar, _diagonal_cylinder])
+def test_a_diagonal_body_clips_only_the_columns_its_triangles_touch(
+    monkeypatch: pytest.MonkeyPatch, make_mesh: Callable[[], SurfaceMesh]
+) -> None:
+    # Issue #1578: every triangle was clipped against every column of its bounding box. For
+    # a long triangle along the xy diagonal, most of them are empty (98.6% for a 200 mm
+    # cylinder), and the work grew with the square of the length.
+    mesh = make_mesh()
+    layout = _layout(mesh.bounds_m, DIAGONAL_SPACING_M, (0.31, 0.62, 0.17))
+    bounding_box_pairs = _bounding_box_pair_count(mesh, layout)
+    pairs = _count_pairs(monkeypatch)
+    result = cut_cell_fractions(mesh, layout)
+    assert result.volume_m3 > 0.0
+    assert 0 < pairs[0] <= bounding_box_pairs / 8
+
+
+def _equality_cases() -> list[tuple[str, SurfaceMesh]]:
+    rotated = trimesh.creation.box(extents=(0.031, 0.022, 0.017))
+    rotated.apply_transform(_rotations()[0])
+    rotated.apply_translation((0.1234, -0.0567, 0.0089))
+    bars = (
+        _box([0.0, 0.0, 0.0], [0.0301, 0.0093, 0.0087]),
+        _box([0.0103, -0.0101, 0.0021], [0.0189, 0.0207, 0.0113]),
+    )
+    crossing = _mesh(*bars)
+    tilted_crossing = trimesh.Trimesh(crossing.vertices_m, crossing.faces, process=False)
+    tilted_crossing.apply_transform(_rotation(0.6, (0.2, 0.3, 1.0)))
+    hollow = _mesh(
+        _box([0.0, 0.0, 0.0], [0.0301, 0.0293, 0.0287]),
+        _box([0.0103, 0.0097, 0.0089], [0.0199, 0.0211, 0.0187], inward=True),
+    )
+    return [
+        ("rotated box", _surface(rotated)),
+        ("diagonal bar", _diagonal_bar()),
+        ("diagonal cylinder", _diagonal_cylinder()),
+        ("tilted cylinder", _surface(_tilted_cylinder(1.1))),
+        ("crossing bars", crossing),
+        ("tilted crossing bars", _surface(tilted_crossing)),
+        ("void in a box", hollow),
+    ]
+
+
+@pytest.mark.parametrize(("name", "mesh"), _equality_cases())
+@pytest.mark.parametrize("band_voxels", [None, 0.0])
+def test_fractions_are_those_of_the_bounding_box_columns(
+    monkeypatch: pytest.MonkeyPatch, name: str, mesh: SurfaceMesh, band_voxels: float | None
+) -> None:
+    # Issue #1578: the columns a triangle does not touch give empty pieces, so leaving them
+    # out changes the fractions by rounding at most (the order of the pieces in the sums).
+    spacing_m = DIAGONAL_SPACING_M if name.startswith("diagonal") else 0.002
+    layout = _layout(mesh.bounds_m, spacing_m, (0.31, 0.62, 0.17))
+    shells = find_shells(mesh)
+    overlapping = overlapping_shells(mesh, shells)
+
+    def fractions() -> CutCellFractions:
+        return cut_cell_fractions_of_triangles(
+            mesh.triangles_m, layout, shells, overlapping, band_voxels=band_voxels
+        )
+
+    result = fractions()
+    monkeypatch.setattr(volume_fractions, "_column_pairs", _bounding_box_pairs)
+    reference = fractions()
+    assert reference.volume_m3 > 0.0
+    assert result.volume_m3 == pytest.approx(reference.volume_m3, rel=SAME_PIECES_TOL, abs=0)
+    assert result.upper_volume_m3 == pytest.approx(
+        reference.upper_volume_m3, rel=SAME_PIECES_TOL, abs=0
+    )
+    np.testing.assert_allclose(
+        result.fractions, reference.fractions, rtol=0.0, atol=SAME_PIECES_TOL
+    )
+    np.testing.assert_array_equal(result.undetermined_cells, reference.undetermined_cells)
+    np.testing.assert_allclose(
+        result.undetermined_upper, reference.undetermined_upper, rtol=0.0, atol=SAME_PIECES_TOL
+    )
+
+
+@pytest.mark.parametrize("chunk", [1, 7, 97])
+def test_fractions_do_not_depend_on_the_chunk_size(
+    monkeypatch: pytest.MonkeyPatch, chunk: int
+) -> None:
+    # Chunks smaller than the strips of one triangle split its strips and its columns.
+    mesh = _diagonal_bar()
+    layout = _layout(mesh.bounds_m, DIAGONAL_SPACING_M, (0.31, 0.62, 0.17))
+    reference = cut_cell_fractions(mesh, layout)
+    pairs = _count_pairs(monkeypatch)
+    monkeypatch.setattr(volume_fractions, "_PAIR_CHUNK", chunk)
+    result = cut_cell_fractions(mesh, layout)
+    assert pairs[0] > chunk
+    np.testing.assert_allclose(
+        result.fractions, reference.fractions, rtol=0.0, atol=SAME_PIECES_TOL
+    )
+
+
+MEMORY_CHUNK = 1024
+"""(Triangle, column) pairs per step in the memory test: small, so that the working memory
+that does not grow with the grid stays below ``MEMORY_SLACK_BYTES``."""
+
+MEMORY_SLACK_BYTES = 4_000_000
+"""Allowance for the memory that does not grow with the grid in the memory test: a chunk
+of ``MEMORY_CHUNK`` pairs (about 2 kB each, module docstring) and Python objects."""
+
+
+def test_peak_memory_of_one_shell_is_bounded_per_cell(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Issue #1578: the stated 20 bytes per cell were about 40, because the scatter-add
+    # binned every box face over the whole grid and converted the bins to the int32 cut
+    # counts through two more temporaries of that size.
+    monkeypatch.setattr(volume_fractions, "_PAIR_CHUNK", MEMORY_CHUNK)
+    lo = np.array([0.0011, 0.0023, 0.0007])
+    mesh = _mesh(_box(lo, lo + 0.0973))
+    layout = _layout(mesh.bounds_m, 0.001, (0.31, 0.62, 0.17))
+    shells = find_shells(mesh)
+    cells = math.prod(layout.shape)
+    assert cells >= 1_000_000
+    tracemalloc.start()
+    try:
+        result = cut_cell_fractions_of_triangles(mesh.triangles_m, layout, shells)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert result.volume_m3 == pytest.approx(0.0973**3, rel=_rtol(layout), abs=0.0)
+    assert peak <= ONE_SHELL_BYTES_PER_CELL * cells + MEMORY_SLACK_BYTES
