@@ -154,7 +154,9 @@ def test_a_failed_write_wins_over_a_failed_check(
     out = tmp_path / "report.md"
     assert tool.main([*extra, "--out", str(out)]) == 2
     err = capsys.readouterr().err
-    assert err.count(str(out)) == 1
+    # One line that names the file once (on Windows the error shows it in repr form).
+    assert len(err.splitlines()) == 1
+    assert err.count(out.name) == 1
     assert err.startswith("error: ")
     assert "Traceback" not in err
 

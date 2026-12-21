@@ -776,7 +776,9 @@ def _check_out(parser: argparse.ArgumentParser, out: Path | None) -> None:
 def _os_error_message(path: Path, error: OSError) -> str:
     """One line for ``error`` that names ``path`` once."""
     message = " ".join(str(error).split())
-    if str(path) not in message:
+    # An error with a file name already names it (on Windows in repr form, with doubled
+    # backslashes, so a plain substring test would miss it).
+    if error.filename is None and str(path) not in message:
         message = f"{path}: {message}"
     return message
 
