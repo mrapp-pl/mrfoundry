@@ -30,6 +30,8 @@ from numpy.typing import NDArray
 from mrfoundry.mesh import VoxelGrid
 
 __all__ = [
+    "EDT_MAX_SQUARED_EXTENT_M2",
+    "EDT_MIN_SQUARED_SPACING_M2",
     "EDT_ROUNDING_EPS_OFFSET",
     "EDT_ROUNDING_EPS_PER_VOXEL",
     "DistanceField",
@@ -53,6 +55,21 @@ over those values; ``tests/test_edt_field.py`` checks it on lines of up to 4096
 voxels (distances up to 2048 voxels)."""
 
 _FLOAT64 = np.dtype(np.float64)
+
+# The edt package works with squared distances in float32. The two limits below are derived
+# from that type, not from physics, and are not data constants: outside them the squared
+# distances underflow to subnormals or zero, or overflow to inf, and the field is silently
+# wrong (issue #1608).
+_EDT_FINFO = np.finfo(np.float32)
+
+EDT_MIN_SQUARED_SPACING_M2 = float(_EDT_FINFO.tiny)
+"""Smallest squared voxel edge, in square meters, that ``edt`` can compute with: the
+smallest normal float32. Below it, the squared distances lose precision or become 0."""
+
+EDT_MAX_SQUARED_EXTENT_M2 = float(_EDT_FINFO.max)
+"""Largest sum of the squared grid extents along the three axes, in square meters, that
+``edt`` can compute with: the largest finite float32. Above it, the squared distances can
+overflow to inf."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -115,12 +132,16 @@ def distance_field_m(grid: VoxelGrid, *, parallel: int = 1) -> DistanceField:
 
     Raises:
         TypeError: If ``grid`` is not a :class:`~mrfoundry.mesh.VoxelGrid`.
-        ValueError: If ``parallel`` is below 1.
+        ValueError: If ``parallel`` is below 1, or if the squared distances of the grid
+            leave the normal float32 range ``edt`` computes in: the squared smallest voxel
+            edge is below :data:`EDT_MIN_SQUARED_SPACING_M2`, or the sum of the squared grid
+            extents is above :data:`EDT_MAX_SQUARED_EXTENT_M2`.
     """
     if not isinstance(grid, VoxelGrid):
         raise TypeError(f"distance_field_m takes a VoxelGrid, got {type(grid).__name__}")
     if parallel < 1:
         raise ValueError("parallel must be at least 1")
+    _check_float32_range(grid)
     # The edt package needs a writable buffer; the grid mask is read-only.
     data = np.array(grid.mask, order="C", copy=True)
     field = edt.edt(
@@ -132,3 +153,29 @@ def distance_field_m(grid: VoxelGrid, *, parallel: int = 1) -> DistanceField:
     values = np.asarray(field, dtype=np.float64)
     values.flags.writeable = False
     return DistanceField(grid=grid, values_m=values, computed_dtype=np.dtype(field.dtype))
+
+
+def _check_float32_range(grid: VoxelGrid) -> None:
+    """Raise if the squared distances of ``grid`` leave the normal float32 range of ``edt``.
+
+    The check only rejects grids; it does not change how a grid within the range is computed.
+    """
+    spacing_m = np.asarray(grid.spacing_m, dtype=np.float64)
+    # Squares far outside the float32 range may under- or overflow float64 too; 0 and inf
+    # are rejected below all the same.
+    with np.errstate(under="ignore", over="ignore"):
+        min_squared_spacing_m2 = float(spacing_m.min() ** 2)
+        extent_m = np.asarray(grid.shape, dtype=np.float64) * spacing_m
+        squared_extent_m2 = float(np.sum(extent_m**2))
+    if min_squared_spacing_m2 < EDT_MIN_SQUARED_SPACING_M2:
+        raise ValueError(
+            f"spacing_m {grid.spacing_m} is too small for the float32 distance transform: "
+            f"the smallest squared spacing {min_squared_spacing_m2!r} m^2 is below the "
+            f"smallest normal float32 {EDT_MIN_SQUARED_SPACING_M2!r}"
+        )
+    if not squared_extent_m2 <= EDT_MAX_SQUARED_EXTENT_M2:
+        raise ValueError(
+            f"spacing_m {grid.spacing_m} on a grid of shape {grid.shape} is too large for the "
+            f"float32 distance transform: the squared grid extent {squared_extent_m2!r} m^2 "
+            f"is above the largest float32 {EDT_MAX_SQUARED_EXTENT_M2!r}"
+        )
