@@ -245,8 +245,11 @@ class StlReader:
             )
         except ValueError as exc:
             raise ModelImportError(f"{path}: {exc}") from exc
+        facets = len(mesh.faces)
         mesh, collapsed = drop_collapsed_triangles(mesh)
-        if collapsed == len(mesh.faces):
+        # Compared with the count before the cleanup: the cleaned mesh holds only the
+        # facets that were kept.
+        if collapsed == facets:
             # Nothing is left to check (issue #1651): say so instead of reporting the size
             # and the holes of a surface without area.
             raise ModelImportError(

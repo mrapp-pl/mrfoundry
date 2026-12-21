@@ -293,6 +293,25 @@ def test_stl_of_only_collapsed_facets_is_rejected(tmp_path: Path, records: np.nd
         StlReader().read(path, "mm")
 
 
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("zero_records", [11, 12, 13])
+def test_stl_with_as_many_collapsed_facets_as_good_ones_imports(
+    tmp_path: Path, zero_records: int
+) -> None:
+    # Issue #1651 review: the check for a file of only collapsed facets compared the count
+    # removed with the triangles left, so a file whose facets were half collapsed was refused.
+    cube_mm = _cube_triangles_mm()
+    path = tmp_path / "cube_with_zero_records.stl"
+    path.write_bytes(_binary_stl(np.concatenate([cube_mm, np.zeros((zero_records, 3, 3))])))
+
+    result = StlReader().read(path, "mm")
+
+    assert result.parameters["collapsed_triangles_removed"] == zero_records
+    assert len(result.mesh.faces) == len(cube_mm)
+    assert result.warnings == ()
+    assert result.mesh.is_watertight
+
+
 def _two_solid_ascii_mm() -> tuple[str, str]:
     """ASCII text of a 100 mm cube ('casting') and of a separate box ('riser')."""
     casting = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [100.0, 100.0, 100.0]])

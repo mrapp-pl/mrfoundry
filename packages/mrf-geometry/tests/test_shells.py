@@ -492,10 +492,26 @@ def test_on_material_boundary_rejects_non_finite_points(bad: float, two_bodies: 
         on_material_boundary(mesh, structure, points, np.array([0, 1]))
 
 
-def test_coordinates_too_large_for_the_shell_tests_raise() -> None:
+def test_coordinates_too_large_for_the_overlap_test_raise() -> None:
     # Issue #1651: finite vertices this large overflow the diagonal and the test points,
     # which then dropped out of the ray test and the broad phase without notice.
     merged = _mesh(_box_100mm(), _box_100mm(dx_m=0.05))
     mesh = SurfaceMesh(merged.vertices_m * 1e300, merged.faces.copy())
-    with np.errstate(all="ignore"), pytest.raises(ValueError, match="finite"):
-        overlapping_shells(mesh, find_shells(mesh))
+    with np.errstate(all="ignore"):
+        structure = find_shells(mesh)
+        with pytest.raises(ValueError, match="finite"):
+            overlapping_shells(mesh, structure)
+
+
+def test_coordinates_too_large_for_the_void_test_raise() -> None:
+    # Issue #1651: a hollow box stretched so far along x that its diagonal overflows while
+    # its volumes stay finite. The points that test the inner shell for a void are then
+    # not finite and must not drop out of the ray test without notice.
+    hollow = _mesh(_box([0.0] * 3, [0.1] * 3), _box([0.02] * 3, [0.08] * 3, inward=True))
+    vertices = hollow.vertices_m.copy()
+    vertices[:, 0] *= 1e160
+    mesh = SurfaceMesh(vertices, hollow.faces.copy())
+    with np.errstate(all="ignore"):
+        assert not np.isfinite(mesh.diagonal_m)
+        with pytest.raises(ValueError, match="finite"):
+            find_shells(mesh)
