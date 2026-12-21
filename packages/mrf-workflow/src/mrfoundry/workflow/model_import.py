@@ -46,6 +46,7 @@ __all__ = [
     "create_project_from_import",
     "import_casting_model",
     "import_casting_model_from_project",
+    "require_casting_model_file",
     "tool_versions",
 ]
 
@@ -129,8 +130,10 @@ def require_casting_model_file(path: Path) -> None:
     except PermissionError:
         raise
     except OSError:
-        # A link that loops (ELOOP; another error on Windows): it exists but leads nowhere.
-        pass
+        # A link that loops (ELOOP; another error on Windows) leads nowhere. Only the path
+        # itself counts: below a parent folder that loops, the path does not exist.
+        if not os.path.lexists(path):
+            raise FileNotFoundError(f"casting model file not found: {path}") from None
     raise OSError(f"casting model path is not a regular file: {path}")
 
 

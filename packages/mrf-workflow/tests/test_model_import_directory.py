@@ -159,3 +159,12 @@ def test_a_dangling_link_model_is_still_not_found(tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundError, match="not found"):
         import_casting_model(link, "mm", registry=STL_ONLY, now=NOW)
+
+
+def test_a_model_below_a_symbolic_link_loop_is_still_not_found(tmp_path: Path) -> None:
+    # The loop is a parent of the path, so the path itself does not exist.
+    loop = tmp_path / "loop"
+    _symlink(loop, loop)
+
+    with pytest.raises(FileNotFoundError, match="not found"):
+        import_casting_model(loop / "m.stl", "mm", registry=STL_ONLY, now=NOW)
