@@ -323,3 +323,33 @@ def test_a_negative_poll_interval_inside_run_case_stops_the_child(
         bench.run_case(bench.Case("block", 2e4), 1, int(2e9), -1.0)
     assert stopped, "stop_tree was not called"
     assert stopped[0].poll() is not None
+
+
+def test_skip_lines_print_each_voxels_target_exactly(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(bench.subprocess, "Popen", _no_child)
+    # A threshold far above any machine's free memory skips every case before a child starts.
+    code = bench.main(["--shape", "block", "--voxels", "1.5e6", "2.5e6", "--min-free-gb", "1e9"])
+    assert code == 0
+    skips = capsys.readouterr().out.splitlines()
+    assert len(skips) == 2
+    assert skips[0].startswith("skip block 1500000: free ")
+    assert skips[1].startswith("skip block 2500000: free ")
+
+
+def test_result_line_prints_the_voxels_target_exactly(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fake_run_case(case: object, repeat: int, limit_bytes: int, poll_s: float) -> object:
+        assert isinstance(case, bench.Case)
+        return bench.CaseResult(case.shape, case.target_voxels, "failed", detail="fake")
+
+    monkeypatch.setattr(bench, "run_case", fake_run_case)
+    code = bench.main(["--shape", "block", "--voxels", "1.5e6", "2.5e6", "--min-free-gb", "0"])
+    assert code == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.split(":")[0] for line in lines] == [
+        "zones block target 1500000",
+        "zones block target 2500000",
+    ]
