@@ -3,8 +3,10 @@
 The materials loader and the foundry profile loader treat such a file as #637 made the
 constants loader treat it: a load error with a clear message that names the file, not an
 uncaught ``UnicodeDecodeError`` or a misleading "invalid TOML". The shared reader in
-:mod:`mrfoundry.core.tomlfile` is tested directly too. Every material, profile, value and key
-here is fictitious, made up for the tests.
+:mod:`mrfoundry.core.tomlfile` is tested directly too. A file whose arrays or inline tables
+are nested too deeply for the parser is the loader's own error as well, not a raw
+``RecursionError`` (issue #1580). Every material, profile, value and key here is fictitious,
+made up for the tests.
 """
 
 import errno
@@ -18,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from mrfoundry.core.constants import ConstantsLoadError, load_constants_file
+from mrfoundry.core.constants import ConstantsLoadError, load_constants, load_constants_file
 from mrfoundry.core.materials import MaterialLoadError, load_material_file, load_materials
 from mrfoundry.core.profile import (
     ProfileLoadError,
@@ -360,3 +362,115 @@ def test_a_badly_encoded_profile_material_is_a_profile_load_error(
         load_profile(profile, public_materials_dir=PUBLIC_MATERIALS)
     assert info.value.path == path
     assert info.value.message.startswith(("not valid UTF-8", "starts with a UTF-8 byte order"))
+
+
+# ---------------------------------------------------------------------------
+# Nesting too deep for the parser (#1580)
+# ---------------------------------------------------------------------------
+
+NESTING_DEPTH = sys.getrecursionlimit() // 2
+"""Half the recursion limit: about 1 KB of brackets, and still too deep for ``tomllib``, which
+needs more than one Python frame per level of nesting."""
+
+DEEP_FILE = "deep.toml"
+
+NESTED_TOO_DEEPLY_MESSAGE = "invalid TOML: arrays or inline tables are nested too deeply to parse"
+
+
+def deeply_nested(kind: str) -> str:
+    """One key whose value nests ``NESTING_DEPTH`` arrays or inline tables."""
+    if kind == "arrays":
+        return "a = " + "[" * NESTING_DEPTH + "]" * NESTING_DEPTH + "\n"
+    return "a = " + "{ b = " * NESTING_DEPTH + "1" + " }" * NESTING_DEPTH + "\n"
+
+
+@pytest.mark.parametrize("kind", ["arrays", "inline-tables"])
+def test_the_reader_reports_nesting_too_deep_for_the_parser(tmp_path: Path, kind: str) -> None:
+    path = tmp_path / DEEP_FILE
+    path.write_text(deeply_nested(kind), encoding="utf-8")
+    assert len(path.read_bytes()) < 8 * 1024
+    with pytest.raises(FixtureError) as info:
+        load_toml_file(path, FixtureError)
+    assert info.value.path == path
+    assert info.value.message == NESTED_TOO_DEEPLY_MESSAGE
+    assert isinstance(info.value.__cause__, RecursionError)
+
+
+def deep_constants_dir(tmp_path: Path) -> Path:
+    directory = tmp_path / "constants"
+    directory.mkdir()
+    (directory / DEEP_FILE).write_text(deeply_nested("arrays"), encoding="utf-8")
+    return directory
+
+
+def deep_materials_dir(tmp_path: Path) -> Path:
+    directory = tmp_path / "materials"
+    directory.mkdir()
+    write_bytes(directory, ALLOY_FILE, ALLOY.encode("utf-8"))
+    (directory / DEEP_FILE).write_text(deeply_nested("arrays"), encoding="utf-8")
+    return directory
+
+
+def deep_profile(tmp_path: Path) -> Path:
+    profile = copy_profile(tmp_path / "b")
+    (profile / "process" / DEEP_FILE).write_text(deeply_nested("arrays"), encoding="utf-8")
+    return profile
+
+
+PROCESS_DEEP_FILE = Path("process") / DEEP_FILE
+
+
+@pytest.mark.parametrize(
+    ("make", "load", "error_type", "deep_path"),
+    [
+        pytest.param(
+            deep_constants_dir,
+            lambda directory: load_constants_file(directory / DEEP_FILE),
+            ConstantsLoadError,
+            Path(DEEP_FILE),
+            id="constants-file",
+        ),
+        pytest.param(
+            deep_constants_dir, load_constants, ConstantsLoadError, Path(DEEP_FILE), id="constants"
+        ),
+        pytest.param(
+            deep_materials_dir,
+            lambda directory: load_material_file(directory / DEEP_FILE),
+            MaterialLoadError,
+            Path(DEEP_FILE),
+            id="material-file",
+        ),
+        pytest.param(
+            deep_materials_dir, load_materials, MaterialLoadError, Path(DEEP_FILE), id="materials"
+        ),
+        pytest.param(
+            deep_profile,
+            lambda profile: read_profile_file(profile / PROCESS_DEEP_FILE, "process"),
+            ProfileLoadError,
+            PROCESS_DEEP_FILE,
+            id="profile-file",
+        ),
+        pytest.param(
+            deep_profile,
+            lambda profile: load_profile(profile, public_materials_dir=PUBLIC_MATERIALS),
+            ProfileLoadError,
+            PROCESS_DEEP_FILE,
+            id="profile",
+        ),
+    ],
+)
+def test_a_loader_reports_nesting_too_deep_as_its_own_error(
+    tmp_path: Path,
+    make: Callable[[Path], Path],
+    load: Callable[[Path], object],
+    error_type: type[Exception],
+    deep_path: Path,
+) -> None:
+    """Each loader names the deeply nested file, not a ``RecursionError`` from ``tomllib``."""
+    directory = make(tmp_path)
+    with pytest.raises(error_type) as info:
+        load(directory)
+    error: Any = info.value
+    assert error.path == directory / deep_path
+    assert error.message == NESTED_TOO_DEEPLY_MESSAGE
+    assert isinstance(error.__cause__, RecursionError)

@@ -15,7 +15,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-__all__ = ["TomlErrorType", "load_toml_file", "read_toml_text"]
+__all__ = ["NESTED_TOO_DEEPLY_MESSAGE", "TomlErrorType", "load_toml_file", "read_toml_text"]
 
 TomlErrorType = Callable[[Path, str], Exception]
 """Builds the loader's own error from the file and the message, e.g. ``MaterialLoadError``."""
@@ -65,15 +65,27 @@ def read_toml_text(path: Path, error_type: TomlErrorType) -> str:
     return text
 
 
+NESTED_TOO_DEEPLY_MESSAGE = "invalid TOML: arrays or inline tables are nested too deeply to parse"
+"""The load error message for a file ``tomllib`` cannot parse without a ``RecursionError``.
+
+``tomllib`` parses nested arrays and inline tables recursively, so a file that nests them a
+few hundred levels deep (about 1 KB of brackets) exceeds Python's recursion limit.
+"""
+
+
 def load_toml_file(path: Path, error_type: TomlErrorType) -> dict[str, Any]:
     """The parsed content of the TOML file at ``path`` (:func:`read_toml_text`, then parsed).
 
     Raises:
         Exception: ``error_type(path, message)`` for every problem :func:`read_toml_text`
-            reports, and for text that is not valid TOML (``invalid TOML: ...``).
+            reports, for text that is not valid TOML (``invalid TOML: ...``), and for arrays or
+            inline tables nested too deeply for the parser
+            (:data:`NESTED_TOO_DEEPLY_MESSAGE`, chained to the ``RecursionError``).
     """
     text = read_toml_text(path, error_type)
     try:
         return tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise error_type(path, f"invalid TOML: {error}") from error
+    except RecursionError as error:
+        raise error_type(path, NESTED_TOO_DEEPLY_MESSAGE) from error

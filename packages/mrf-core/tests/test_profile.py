@@ -1676,6 +1676,53 @@ def test_an_override_of_s_or_mu_is_checked_like_the_value_it_replaces(
     assert plain.result.warnings == ()
 
 
+def test_an_override_of_s_names_a_sqrt_mass_method_with_its_mass_basis(
+    profile_a: Profile,
+) -> None:
+    # The rules of the profile checker for a parameter in s/kg^0.5 (issue #1581): METHOD_A is a
+    # FICTITIOUS sqrt_mass method in gross poured mass, CHART_A a chart method in casting mass.
+    method_message = (
+        "pour_time_definition 'a_chart_stopper_to_riser' has method 'chart'; a parameter in "
+        "'s/kg^0.5' needs a 'sqrt_mass' method"
+    )
+    other_basis = s_override(mass_basis="casting", pour_time_definition=METHOD_A)
+    with pytest.raises(
+        ProfileResolutionError,
+        match=re.escape(
+            f"the project override of {S_ID}: mass_basis is 'casting', but its "
+            "pour_time_definition 'a_sqrt_mass_stopper_to_riser' has mass_basis 'gross_poured'"
+        ),
+    ):
+        ProfileResolver(profile_a, overrides=[other_basis])
+    chart = s_override(mass_basis="casting", pour_time_definition=CHART_A)
+    with pytest.raises(ProfileResolutionError) as raised:
+        ProfileResolver(profile_a, overrides=[chart])
+    assert str(raised.value) == f"the project override of {S_ID}: {method_message}"
+    both = s_override(mass_basis="gross_poured", pour_time_definition=CHART_A)
+    with pytest.raises(ProfileResolutionError) as raised:
+        ProfileResolver(profile_a, overrides=[both])
+    assert str(raised.value) == (
+        f"the project override of {S_ID}: {method_message}; mass_basis is 'gross_poured', but "
+        "its pour_time_definition 'a_chart_stopper_to_riser' has mass_basis 'casting'"
+    )
+    # A matching override resolves; mu keeps its own basis, as a profile entry of it does.
+    matching = s_override(mass_basis="gross_poured", pour_time_definition=METHOD_A)
+    steel = ProfileQuery(alloy_id=STEEL_A, mass_basis="gross_poured", pour_time_definition=METHOD_A)
+    fine = ProfileResolver(profile_a, overrides=[matching]).parameter(S_ID, steel, unit=S_UNIT)
+    assert fine is not None
+    assert fine.layer is ResolutionLayer.PROJECT_OVERRIDE
+    mu = s_override(
+        parameter_id="loss_coefficient",
+        unit="1",
+        value=0.15,
+        mass_basis="gross_poured",
+        pour_time_definition=CHART_A,
+    )
+    ProfileResolver(profile_a, overrides=[mu])
+    # Without a profile there is no record to check against.
+    ProfileResolver(None, overrides=[other_basis])
+
+
 def test_the_public_value_names_the_input_a_profile_entry_needs(profile_a: Profile) -> None:
     constants = {FICTITIOUS_CONSTANT.id: FICTITIOUS_CONSTANT}
     resolver = ProfileResolver(profile_a, constants=constants)
@@ -2446,6 +2493,32 @@ def test_graded_value_is_a_lookup_never_interpolated(tmp_path: Path) -> None:
         ("fx1", math.nan, "m", "dimension_m must be a finite number not below 0, not nan"),
         ("fx1", math.inf, "m", "dimension_m must be a finite number not below 0, not inf"),
         ("fx1", True, "m", "dimension_m must be a finite number not below 0, not True"),
+        # A str is not a number, and an int too large for a float is not a finite one: both
+        # are a ProfileResolutionError, not the TypeError or OverflowError of math.isfinite.
+        ("fx1", "0.005", "m", "dimension_m must be a finite number not below 0, not '0.005'"),
+        pytest.param(
+            "fx1",
+            10**400,
+            "m",
+            f"dimension_m must be a finite number not below 0, not {10**400}",
+            id="int-too-large-for-a-float",
+        ),
+        pytest.param(
+            "fx1",
+            -(10**400),
+            "m",
+            f"dimension_m must be a finite number not below 0, not {-(10**400)}",
+            id="negative-int-too-large-for-a-float",
+        ),
+        # An int with more digits than Python turns into a str (4300 by default) is not
+        # written into the message, as its repr would raise a ValueError.
+        pytest.param(
+            "fx1",
+            10**5000,
+            "m",
+            "dimension_m must be a finite number not below 0, not an int too large to show",
+            id="int-too-large-to-show",
+        ),
         (
             "fx1",
             0.005,

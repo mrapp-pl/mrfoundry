@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import math
 
+import numpy as np
 import pytest
 
+from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_METHOD,
     HOT_SPOT_METHOD_VERSION,
@@ -23,6 +25,7 @@ from mrfoundry.analysis.modulus import (
 )
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.mesh import VoxelGrid
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.workflow import (
     STAGE_HOT_SPOTS,
@@ -370,6 +373,59 @@ def test_stages_are_reported_and_timed() -> None:
     assert list(result.timings_s) == stages
     assert all(value >= 0.0 for value in result.timings_s.values())
     assert result.total_time_s == pytest.approx(sum(result.timings_s.values()))
+
+
+@pytest.mark.filterwarnings("error")
+def test_a_voxel_volume_that_overflows_raises() -> None:
+    """A zone volume that overflows to inf raises instead of reaching the result (#1600).
+
+    A block of 8 x 8 x 8 cells of 1e102 m has a finite cell volume of 1e306 m^3, but the
+    512 cells overflow float64. Without the check, the voxel volume of the zones and the
+    volume of every zone were inf, with only a warning that the mesh gives no reference
+    volume. The edt package computes in float32, which cannot hold distances of that size,
+    so the field is that of 1 m cells, scaled. The mesh is the block itself, built from
+    integer corners and scaled, so that only its bounds are computed before the error.
+    """
+    spacing_m = 1e102
+    mask = np.zeros((10, 10, 10), dtype=bool)
+    mask[1:9, 1:9, 1:9] = True
+    unit = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(1.0,) * 3)
+    grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(spacing_m,) * 3)
+    field = DistanceField(grid=grid, values_m=distance_field_m(unit).values_m * spacing_m)
+    block = t0.boxes_union_mesh([((1.0, 1.0, 1.0), (9.0, 9.0, 9.0))])
+    mesh = SurfaceMesh.from_arrays(
+        np.asarray(block.vertices) * spacing_m, block.faces, merge_vertices=False
+    )
+    with pytest.raises(ValueError, match=r"^zone_volume_m3 must be finite"):
+        analyze_hot_spots(field, mesh)
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_a_voxel_volume_of_all_zones_that_overflows_raises() -> None:
+    """A sum of finite zone volumes that overflows to inf raises (#1600).
+
+    Two separate blocks of 5 x 5 x 5 cells of 1e102 m give two zones of 125 cells, each of a
+    finite 1.25e308 m^3, so the zones themselves pass. Their sum overflows float64: without
+    the check, the voxel volume of all zones together was inf, with only a warning that the
+    mesh gives no reference volume. The field and the mesh are built as in the test above.
+    Here the hot spots are found, so the volume of the mesh is computed too: trimesh
+    overflows on the powers of its coordinates, with NumPy warnings that are not checked.
+    """
+    spacing_m = 1e102
+    mask = np.zeros((13, 7, 7), dtype=bool)
+    mask[1:6, 1:6, 1:6] = True
+    mask[7:12, 1:6, 1:6] = True
+    unit = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(1.0,) * 3)
+    grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(spacing_m,) * 3)
+    field = DistanceField(grid=grid, values_m=distance_field_m(unit).values_m * spacing_m)
+    blocks = t0.boxes_union_mesh(
+        [((1.0, 1.0, 1.0), (6.0, 6.0, 6.0)), ((7.0, 1.0, 1.0), (12.0, 6.0, 6.0))]
+    )
+    mesh = SurfaceMesh.from_arrays(
+        np.asarray(blocks.vertices) * spacing_m, blocks.faces, merge_vertices=False
+    )
+    with pytest.raises(ValueError, match=r"^voxel_volume_m3 must be finite"):
+        analyze_hot_spots(field, mesh)
 
 
 def test_invalid_input() -> None:

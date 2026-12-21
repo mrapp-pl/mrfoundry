@@ -97,13 +97,30 @@ def check_finite(value: float, *, name: str) -> float:
     Raises:
         TypeError: if ``value`` is a bool or not a real number.
         ValueError: if ``value`` is NaN or infinite, or an integer too large for a float.
+            The message shows the value, except for an int with more digits than
+            ``sys.get_int_max_str_digits()``, which is described instead.
     """
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise TypeError(f"{name} must be a number, got {type(value).__name__}")
     try:
         number = float(value)
     except OverflowError:
-        raise ValueError(f"{name} = {value} is not a finite number") from None
+        raise ValueError(f"{name} = {_shown(value)} is not a finite number") from None
     if not math.isfinite(number):
-        raise ValueError(f"{name} = {value} is not a finite number")
+        raise ValueError(f"{name} = {_shown(value)} is not a finite number")
     return number
+
+
+def _shown(value: float) -> str:
+    """``value`` as the error message of :func:`check_finite` shows it.
+
+    That is ``f"{value}"``, unless it is too long to make: formatting an int with more digits
+    than ``sys.get_int_max_str_digits()`` raises a ``ValueError``, so such an int is described
+    instead.
+    """
+    try:
+        return f"{value}"
+    except ValueError:
+        if isinstance(value, int):
+            return "an int too large to show"
+        raise
