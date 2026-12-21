@@ -28,8 +28,13 @@ implementation is a bottleneck.
   - **Windows:** MSVC from Visual Studio 2022 or its Build Tools, with the "Desktop
     development with C++" workload. scikit-build-core finds it through CMake's Visual Studio
     generator, so no developer prompt is needed. The `windows-latest` GitHub runners have it.
-- The minimum compiler versions are those of CMake's C++20 support and of nanobind; see
-  nanobind's documentation for its own requirements.
+- **Minimum versions.** `src/native.cpp` has a `static_assert` that the compiler reports
+  C++20 (`__cplusplus`, or `_MSVC_LANG` on MSVC, at least `202002L`). As far as we know
+  from the compilers' documentation, that means GCC 11, Clang 10, or MSVC 19.29
+  (Visual Studio 2019 16.11) or newer. GCC 10 reports `201709L` in C++20 mode, so it stops
+  at that assert. We have only tested the versions listed above.
+- The module is installed only by `uv sync --all-packages`, which the repo's README and CI
+  use. A plain `uv sync` leaves it out, because no other package depends on it yet.
 
 ## Rebuilding after a C++ change
 
