@@ -79,19 +79,21 @@ the volume of crossing overlapping bodies is biased low (see
 **Not handled here.** A mesh without consistent orientation has no material count (the
 mask then uses the parity rule) and is rejected.
 
-**Memory** (peak, measured with ``tracemalloc`` on 1 to 11 million cells; issue #1578).
-For one shell, two float64 arrays and an int32 array of the grid size: 20 bytes per cell
-(measured: 20.0). The scatter-adds into them need memory of the size of a chunk, not of
-the range of cells it reaches. With overlapping shells, the per-cell data of the
-combination are nine arrays of the grid size (42 bytes per cell), and while the fractions
-of a shell are computed, its arrays above take 20 bytes per cell of its bounding box. At
-the end, the rule works on fancy-indexed copies of the cells where it applies (those that
-two overlapping bodies, or an overlapping void, reach into): about 105 bytes per such
-cell, besides 9 bytes per cell of the grid. Measured: 53 to 55 bytes per cell for two
-boxes, each in about half of the grid, that overlap in a tenth of it, and 80 to 83 for two
-boxes, each in about 0.86 of the grid, that overlap in seven tenths of it. Besides, the
-(triangle, column) pairs are processed in chunks of at most ``_PAIR_CHUNK`` pairs, as in
-the mask, about 2 kB per pair (about 120 MB for a whole chunk).
+**Memory** (peak, measured with ``tracemalloc`` on 1 to 10 million cells; issue #1578).
+For one shell, two float64 arrays and an int32 array of the grid size: 20 bytes per cell.
+The scatter-adds into them need memory of the size of a chunk, not of the range of cells
+it reaches. With overlapping shells, the per-cell data of the combination are nine arrays
+of the grid size (42 bytes per cell), and while the fractions of a shell are computed, its
+arrays above take 20 bytes per cell of its bounding box. At the end, the rule works on
+fancy-indexed copies of the cells where it applies (those that two overlapping bodies, or
+an overlapping void, reach into): about 105 bytes per such cell, besides 9 bytes per cell
+of the grid. The peak is the larger of the two stages, so it depends on how far the
+bodies overlap. Measured (with chunks of 1024 pairs): 53.5 bytes per cell for two boxes,
+each in about half of the grid, that overlap in a tenth of it (the shell stage), and 95.7
+for two boxes, each in about 0.92 of the grid, that overlap in 0.84 of it (the rule stage,
+9 + 105 * 0.84). Besides, the (triangle, column) pairs are processed in chunks of at most
+``_PAIR_CHUNK`` pairs, as in the mask, about 1.7 kB per pair (about 115 MB for a whole
+chunk, which adds 12 bytes per cell on 10 million cells and more on smaller grids).
 """
 
 from __future__ import annotations
@@ -121,8 +123,15 @@ Band = tuple[float, float, float]
 
 # Upper bound on (triangle, column), (strip, column) and (piece, straddled face) pairs
 # processed at once. It bounds the working memory that does not grow with the grid (about
-# 2 kB per pair, measured; module docstring).
+# 1.7 kB per pair, measured; module docstring).
 _PAIR_CHUNK = 65_536
+
+# A triangle whose bounding box spans at most this many rows of columns (in y) is paired
+# with every column of its bounding box: the y range per x strip can leave out at most one
+# column per strip there, and computing it costs about as much as clipping that column
+# (issue #1578: a thin cylinder along x was about 15% slower with it). An algorithmic
+# choice, not a physical constant.
+_NARROW_ROWS = 2
 
 
 @dataclass(frozen=True)
@@ -445,6 +454,8 @@ def _column_pairs(
     per x strip ``[i, i + 1]`` of its bounding box, the columns from the floor of the
     lowest to the ceiling of the highest y of the projection within the strip
     (:func:`_strip_y_range`). Every other column of its bounding box gives an empty piece.
+    A triangle whose bounding box spans at most ``_NARROW_ROWS`` rows is paired with all
+    of its columns.
     Up to rounding: where the projection reaches a grid line ``y = j`` within rounding, the
     column beyond it may be left out, and its piece there has an area of the order of the
     rounding.
@@ -461,9 +472,13 @@ def _column_pairs(
     for owner, strip in _ranges(strips[candidates], _PAIR_CHUNK):
         tri = candidates[owner]
         ci = i0[tri] + strip
-        low, high = _strip_y_range(corners[tri], ci)
-        first = np.clip(np.floor(low), j0[tri], j1[tri]).astype(np.int64)
-        end = np.clip(np.ceil(high), j0[tri], j1[tri]).astype(np.int64)
+        first, end = j0[tri], j1[tri]
+        wide = np.flatnonzero(end - first > _NARROW_ROWS)
+        if wide.size:
+            low, high = _strip_y_range(corners[tri[wide]], ci[wide])
+            row0, row1 = first[wide], end[wide]
+            first[wide] = np.clip(np.floor(low), row0, row1).astype(np.int64)
+            end[wide] = np.clip(np.ceil(high), row0, row1).astype(np.int64)
         for pair_strip, column in _ranges(np.maximum(end - first, 0), _PAIR_CHUNK):
             yield tri[pair_strip], ci[pair_strip], first[pair_strip] + column
 
@@ -630,11 +645,12 @@ def _scatter_add(
 ) -> None:
     """``target[index] += values`` with repeated indices, in memory of the size of ``index``.
 
-    The values of each index are summed in their order (a stable sort, then
-    ``np.add.reduceat``) and added to the target once, the same sums in the same order as
-    binning them over their range with ``np.bincount`` would give, but without temporaries
-    of the size of that range: the indices of one box face span the whole grid (issue
-    #1578). Integer values are summed as integers.
+    The values of each index are summed (a stable sort, then ``np.add.reduceat``) and
+    added to the target once, without temporaries of the size of the range of the indices,
+    as binning them with ``np.bincount`` over that range would need: the indices of one box
+    face span the whole grid (issue #1578). The float sums equal those of ``np.bincount``
+    or ``np.add.at`` up to rounding only, because ``np.add.reduceat`` may group the
+    additions differently; integer values are summed as integers, exactly.
     """
     if index.size == 0:
         return

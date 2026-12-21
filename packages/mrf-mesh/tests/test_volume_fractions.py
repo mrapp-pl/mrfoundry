@@ -850,6 +850,23 @@ def _bounding_box_pairs(
     return [(np.concatenate(tri), np.concatenate(ci), np.concatenate(cj))]
 
 
+def _bincount_scatter_add(
+    target: NDArray[np.float64] | NDArray[np.int32],
+    index: NDArray[np.int64],
+    values: NDArray[np.float64] | NDArray[np.int32],
+) -> None:
+    """The scatter-add before issue #1578, as the reference: binned over the index range."""
+    if index.size == 0:
+        return
+    low = int(index.min())
+    high = int(index.max()) + 1
+    binned = np.bincount(index - low, weights=values, minlength=high - low)
+    if target.dtype == np.float64:
+        target[low:high] += binned
+    else:
+        target[low:high] += np.rint(binned).astype(target.dtype)
+
+
 def _bounding_box_pair_count(mesh: SurfaceMesh, layout: GridLayout) -> int:
     corners = (mesh.triangles_m - np.asarray(layout.origin_m)) / np.asarray(layout.spacing_m)
     nx, ny, _ = layout.shape
@@ -918,6 +935,8 @@ def test_fractions_are_those_of_the_bounding_box_columns(
 ) -> None:
     # Issue #1578: the columns a triangle does not touch give empty pieces, so leaving them
     # out changes the fractions by rounding at most (the order of the pieces in the sums).
+    # The reference is the computation before the issue: every column of the bounding box,
+    # and the scatter-add binned over the index range.
     spacing_m = DIAGONAL_SPACING_M if name.startswith("diagonal") else 0.002
     layout = _layout(mesh.bounds_m, spacing_m, (0.31, 0.62, 0.17))
     shells = find_shells(mesh)
@@ -930,6 +949,7 @@ def test_fractions_are_those_of_the_bounding_box_columns(
 
     result = fractions()
     monkeypatch.setattr(volume_fractions, "_column_pairs", _bounding_box_pairs)
+    monkeypatch.setattr(volume_fractions, "_scatter_add", _bincount_scatter_add)
     reference = fractions()
     assert reference.volume_m3 > 0.0
     assert result.volume_m3 == pytest.approx(reference.volume_m3, rel=SAME_PIECES_TOL, abs=0)
@@ -943,6 +963,50 @@ def test_fractions_are_those_of_the_bounding_box_columns(
     np.testing.assert_allclose(
         result.undetermined_upper, reference.undetermined_upper, rtol=0.0, atol=SAME_PIECES_TOL
     )
+
+
+def test_a_triangle_across_at_most_two_rows_of_columns_skips_the_strip_ranges(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Issue #1578 review: the y range per x strip cannot leave out a column of a triangle
+    # whose bounding box spans one row of columns, and at most one per strip of one that
+    # spans two; computing it made a thin cylinder along x about 15% slower than the
+    # bounding-box columns.
+    lo = np.array([0.0002, 0.00031, 0.00043])
+    size = np.array([0.0851, 0.0013, 0.0017])
+    mesh = _mesh(_box(lo, lo + size))
+    layout = GridLayout((0.0, 0.0, 0.0), (0.001,) * 3, (88, 3, 4), Alignment(), 1)
+    strips = [0]
+    strip_y_range = volume_fractions._strip_y_range
+
+    def counting(triangles: NDArray[np.float64], strip: NDArray[np.int64]) -> Any:
+        strips[0] += len(strip)
+        return strip_y_range(triangles, strip)
+
+    monkeypatch.setattr(volume_fractions, "_strip_y_range", counting)
+    result = cut_cell_fractions(mesh, layout)
+    assert result.volume_m3 == pytest.approx(float(np.prod(size)), rel=_rtol(layout), abs=0.0)
+    assert strips[0] == 0
+
+
+def test_scatter_add_matches_adding_one_value_at_a_time() -> None:
+    # Issue #1578 review: the per-index sums are those of np.add.at up to rounding (they
+    # are grouped differently), and exact for the int32 cut counts.
+    rng = np.random.default_rng(1578)
+    index = rng.integers(0, 50, size=2000).astype(np.int64)
+    values = rng.normal(size=index.size)
+    target = rng.normal(size=60)
+    expected = target.copy()
+    np.add.at(expected, index, values)
+    volume_fractions._scatter_add(target, index, values)
+    np.testing.assert_allclose(target, expected, rtol=0.0, atol=SAME_PIECES_TOL)
+    counts = rng.integers(-3, 4, size=60).astype(np.int32)
+    signs = rng.choice(np.array([-1, 1], dtype=np.int32), size=index.size)
+    expected_counts = counts.copy()
+    np.add.at(expected_counts, index, signs)
+    volume_fractions._scatter_add(counts, index, signs)
+    assert counts.dtype == np.int32
+    np.testing.assert_array_equal(counts, expected_counts)
 
 
 @pytest.mark.parametrize("chunk", [1, 7, 97])
@@ -962,13 +1026,13 @@ def test_fractions_do_not_depend_on_the_chunk_size(
     )
 
 
-MEMORY_CHUNK = 1024
+MEMORY_CHUNK = 256
 """(Triangle, column) pairs per step in the memory test: small, so that the working memory
 that does not grow with the grid stays below ``MEMORY_SLACK_BYTES``."""
 
 MEMORY_SLACK_BYTES = 4_000_000
 """Allowance for the memory that does not grow with the grid in the memory test: a chunk
-of ``MEMORY_CHUNK`` pairs (about 2 kB each, module docstring) and Python objects."""
+of ``MEMORY_CHUNK`` pairs (about 1.7 kB each, module docstring) and Python objects."""
 
 
 def test_peak_memory_of_one_shell_is_bounded_per_cell(monkeypatch: pytest.MonkeyPatch) -> None:
