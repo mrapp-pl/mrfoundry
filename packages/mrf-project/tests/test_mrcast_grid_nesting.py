@@ -133,7 +133,7 @@ def test_a_grid_nested_97_levels_is_accepted_on_every_platform() -> None:
     _analysis({"x": _in_lists(97)})
 
 
-# --- the serializer depth against the installed pydantic --------------------------------------------
+# --- the serializer depth against the installed pydantic ----------------------------------
 
 
 def _unchecked_project(levels: int) -> Project:
