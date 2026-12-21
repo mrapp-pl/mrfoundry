@@ -419,3 +419,37 @@ def test_box_pairs_beyond_the_cap_with_a_box_over_many_cells(
     }
     assert yielded == _brute_force_pairs(a, b, 0.0)
     assert all(sum(held[i : i + 2]) <= _SMALL_CAP for i in range(0, len(held), 2))
+
+
+def _candidate_pairs(keys_a: np.ndarray, keys_b: np.ndarray) -> int:
+    """Box pairs that share a cell, counted once per shared cell."""
+    cells_b, per_cell_b = np.unique(keys_b, return_counts=True)
+    index = np.minimum(np.searchsorted(cells_b, keys_a), len(cells_b) - 1)
+    return int(np.where(cells_b[index] == keys_a, per_cell_b[index], 0).sum())
+
+
+def test_box_pairs_below_the_cap_keep_a_fine_grid(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Fewer boxes than the cap, but more cell entries: doubling the cell size until the
+    # entries fit put nearly every box in one cell, so the broad phase tested all pairs
+    # (issue #1606). Doubling must stop once it no longer halves the entries.
+    _small_cap_with_guard(monkeypatch)
+    cell_entries = shells_module._cell_entries
+    keys: list[np.ndarray] = []
+
+    def recorded_cell_entries(*args, **kwargs):  # type: ignore[no-untyped-def]
+        found, owner = cell_entries(*args, **kwargs)
+        keys.append(found)
+        return found, owner
+
+    monkeypatch.setattr(shells_module, "_cell_entries", recorded_cell_entries)
+    rng = np.random.default_rng(16061)
+    a = _random_boxes(rng, 45, points=True)
+    b = _random_boxes(rng, 18)  # 63 boxes: one entry each is just under the cap of 64
+    yielded = {
+        (int(i), int(j))
+        for pa, pb in shells_module._box_pairs(a, b, 0.0)
+        for i, j in zip(pa, pb, strict=True)
+    }
+    assert yielded == _brute_force_pairs(a, b, 0.0)
+    candidates = sum(_candidate_pairs(keys[i], keys[i + 1]) for i in range(0, len(keys), 2))
+    assert candidates <= len(a) * len(b) // 4
