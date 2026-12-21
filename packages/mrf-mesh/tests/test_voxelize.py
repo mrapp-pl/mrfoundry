@@ -453,10 +453,13 @@ def _wide_triangle(half_width_m: float, base_factor: float = -1.0) -> np.ndarray
 # cover the layout or lie beside it. The thin one runs from the layout to 2e303 m
 # (1e306 voxels) along the diagonal and is 20 mm (10 voxels) wide at the layout: its
 # doubled area, 2e307, is finite, but the edge functions over the columns it covers
-# multiply two differences of 1e306 voxels each.
+# multiply two differences of 1e306 voxels each. The long one shows that the product of
+# the extents counts, not each extent alone: it is 2e300 voxels long in x but only 1e9
+# voxels (2000 km) in y, and its doubled area, 2e309, overflows.
 _OVERFLOWING_TRIANGLES_M = {
     "wide, over the grid": _wide_triangle(1e300),
     "wide, beside the grid": _wide_triangle(1e300, 1.0),
+    "long, over the grid": np.array([[[-2e297, -1e6, 0.0], [0.0, 1e6, 0.0], [2e297, -1e6, 0.0]]]),
     "thin, over the grid": np.array(
         [[[0.0, 0.0, 0.005], [2e303, 2e303, 0.005], [-0.02, 0.02, 0.005]]]
     ),

@@ -212,9 +212,11 @@ def fill_material(
             not finite (``triangles_m must be finite``), or if ``triangles_m`` holds no
             triangle (issue #1656). Also if the edge functions of the crossing test of a
             triangle, products of its voxel coordinate differences in x and y, are not
-            finite: a triangle wider than about 1e154 voxels in x and y (such as one with
-            corners at +-1e300 m and 2 mm cells) overflows them, which would otherwise
-            give a wrong grid with numpy warnings and no error (issue #1656).
+            finite: a triangle whose x extent times y extent in voxels is past the
+            float64 range (for example, one wider than about 1e154 voxels in both x and
+            y, such as one with corners at +-1e300 m and 2 mm cells) overflows them, which
+            would otherwise give a wrong grid with numpy warnings and no error (issue
+            #1656).
     """
     grid, stacked, cell_volume_m3 = _fill(triangles_m, layout, face_weights)
     stacked_volume_m3 = checked_total_volume_m3(stacked, cell_volume_m3, "stacked_volume_m3")
@@ -294,8 +296,9 @@ def _z_crossing_counts(
     )
 
     # Twice the signed area in the (x, y) projection: the edge function of each triangle
-    # at its first corner. It overflows for a triangle wider than about 1e154 voxels in x
-    # and y, which is checked here as the edge functions of the columns are checked below.
+    # at its first corner. It overflows for a triangle whose x extent times y extent in
+    # voxels is past the float64 range (for example, wider than about 1e154 voxels in both
+    # x and y), which is checked here as the edge functions of the columns are below.
     with np.errstate(over="ignore", invalid="ignore"):
         area2 = (x[:, 1] - x[:, 0]) * (y[:, 2] - y[:, 0]) - (y[:, 1] - y[:, 0]) * (
             x[:, 2] - x[:, 0]
@@ -393,10 +396,11 @@ def _check_edge_functions(
     """Raise unless the edge functions of the crossing test are all finite (issue #1656).
 
     An edge function is a difference of two products of voxel coordinate differences of
-    one triangle in x and y. For a triangle wider than about 1e154 voxels, such as one with
-    corners at +-1e300 m and 2 mm cells, the products overflow even though its voxel
-    coordinates are finite; the test of the columns would then run on infinities and NaNs,
-    with numpy warnings, and return a wrong grid without an error. The edge functions are
+    one triangle in x and y. For a triangle whose x extent times y extent in voxels is past
+    the float64 range (for example, one wider than about 1e154 voxels in both x and y, such
+    as one with corners at +-1e300 m and 2 mm cells), the products overflow even though its
+    voxel coordinates are finite; the test of the columns would then run on infinities and
+    NaNs, with numpy warnings, and return a wrong grid without an error. The edge functions are
     computed with those warnings silenced and checked here instead, as
     :func:`_voxel_coordinates` checks the voxel coordinates. This is no size limit: every
     triangle whose edge functions stay finite fills as before.
@@ -443,7 +447,8 @@ def _add_crossings(
     xa, xb, xc = x[t, 0], x[t, 1], x[t, 2]
     ya, yb, yc = y[t, 0], y[t, 1], y[t, 2]
     # Edge functions: twice the signed areas of the sub-triangles opposite each vertex.
-    # They overflow for a triangle wider than about 1e154 voxels in x and y (issue #1656).
+    # They overflow for a triangle whose x extent times y extent in voxels is past the
+    # float64 range, for example wider than about 1e154 voxels in both x and y (#1656).
     with np.errstate(over="ignore", invalid="ignore"):
         wa = (xc - xb) * (py - yb) - (yc - yb) * (px - xb)
         wb = (xa - xc) * (py - yc) - (ya - yc) * (px - xc)
