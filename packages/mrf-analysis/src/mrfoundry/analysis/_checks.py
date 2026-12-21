@@ -8,10 +8,11 @@ checks refuse such arguments before their range is checked (#1610).
 from __future__ import annotations
 
 import numbers
+import operator
 
 import numpy as np
 
-__all__ = ["check_real_number"]
+__all__ = ["check_real_number", "thread_count"]
 
 
 def check_real_number(value: object, name: str) -> None:
@@ -23,3 +24,22 @@ def check_real_number(value: object, name: str) -> None:
     """
     if isinstance(value, bool | np.bool_) or not isinstance(value, numbers.Real):
         raise TypeError(f"{name} must be a real number, got {value!r}")
+
+
+def thread_count(parallel: object) -> int:
+    """The thread count as an ``int``; any integer type except ``bool`` is accepted.
+
+    Raises:
+        TypeError: If ``parallel`` is not an integer (``2.5``, ``2.0``, ``True``, ``"2"``).
+        ValueError: If ``parallel`` is below 1.
+    """
+    message = f"parallel must be an integer number of threads, got {parallel!r}"
+    if isinstance(parallel, bool | np.bool_):
+        raise TypeError(message)
+    try:
+        threads = operator.index(parallel)  # type: ignore[arg-type]
+    except TypeError:
+        raise TypeError(message) from None
+    if threads < 1:
+        raise ValueError("parallel must be at least 1")
+    return threads

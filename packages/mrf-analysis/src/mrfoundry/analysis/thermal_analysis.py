@@ -34,7 +34,7 @@ import math
 import numbers
 import operator
 import re
-from collections.abc import Sequence
+from collections.abc import Buffer, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -282,20 +282,46 @@ _REAL_KINDS = frozenset("iuf")
 def _real_array(values: object, name: str) -> NDArray[np.float64]:
     """``values`` as a float64 array; only integer and floating-point values are accepted.
 
-    A bool, complex, string, bytes or object array is refused before the conversion, which
-    would read bools as 1.0 and 0.0, parse strings and drop imaginary parts (#1610). A list
-    that mixes bools with numbers converts to a float array, so its items are checked too.
+    A bool, complex, string, bytes, object, timedelta or datetime array is refused before the
+    conversion, which would read bools as 1.0 and 0.0, parse strings, drop imaginary parts and
+    take raw time ticks for seconds (#1610). A sequence that mixes bools with numbers converts
+    to a number array, so its items are checked too (:func:`_bool_position`).
     """
     array = np.asarray(values)
-    message = f"{name} must hold real numbers, got an array of dtype {array.dtype}"
     if array.dtype.kind not in _REAL_KINDS:
-        raise ValueError(message)
-    if not isinstance(values, np.ndarray):
-        for index, item in np.ndenumerate(np.asarray(values, dtype=object)):
-            if _is_bool(item):
-                where = ", ".join(str(i) for i in index)
-                raise ValueError(f"{name} must hold real numbers, got {item!r} at [{where}]")
+        raise ValueError(f"{name} must hold real numbers, got an array of dtype {array.dtype}")
+    position = _bool_position(values)
+    if position is not None:
+        where = ", ".join(str(i) for i in position)
+        raise ValueError(f"{name} must hold real numbers, got a boolean value at [{where}]")
     return np.asarray(array, dtype=np.float64)
+
+
+def _bool_position(values: object) -> tuple[int, ...] | None:
+    """The position of a boolean item in a nested sequence, or ``None`` if there is none.
+
+    NumPy converts a sequence item by item, so a bool, a 0-d bool array or a bool array
+    inside a list of numbers becomes 1 or 0 of a number array. Arrays and other buffers carry
+    their own dtype, which :func:`_real_array` checks, so only sequences are walked. A level
+    that holds number scalars only is passed over by their types, without a loop in Python.
+    """
+    if isinstance(values, str | Buffer) or not isinstance(values, Sequence):
+        return None
+    if all(_is_number_type(kind) for kind in set(map(type, values))):
+        return None
+    for index, item in enumerate(values):
+        dtype = getattr(item, "dtype", None)
+        if _is_bool(item) or (isinstance(dtype, np.dtype) and dtype.kind == "b"):
+            return (index,)
+        inner = _bool_position(item)
+        if inner is not None:
+            return (index, *inner)
+    return None
+
+
+def _is_number_type(kind: type) -> bool:
+    """Whether ``kind`` is a scalar number type other than a boolean one."""
+    return issubclass(kind, numbers.Number) and not issubclass(kind, bool | np.bool_)
 
 
 def _read_only(values: NDArray[np.float64]) -> NDArray[np.float64]:

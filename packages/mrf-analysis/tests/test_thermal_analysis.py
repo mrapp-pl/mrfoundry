@@ -4,6 +4,7 @@ Every curve here is synthetic, built from analytic functions in the test. None o
 measurement.
 """
 
+import collections
 import hashlib
 import math
 import warnings
@@ -190,6 +191,14 @@ NOT_REAL_ARRAYS = [
     np.array([1500.0, 1499.0, 1498.0], dtype=object),
     [1500.0, True, 1498.0],
     [1500.0, np.True_, 1498.0],
+    # NumPy unpacks 0-d arrays and promotes nested bool arrays as it does bools.
+    [1500.0, np.array(True), 1498.0],
+    [[1500.0], np.array([True]), [1498.0]],
+    ((1500.0,), (True,), (1498.0,)),
+    collections.deque([1500.0, True, 1498.0]),
+    # Raw ticks of a time unit are not seconds (rule 1).
+    np.array([0, 1, 2], dtype="m8[ms]"),
+    np.array(["2026-01-01", "2026-01-02", "2026-01-03"], dtype="M8[D]"),
 ]
 
 
@@ -304,6 +313,21 @@ def test_numpy_integer_column_indices_are_accepted(index: type[np.integer]) -> N
             temperature_unit="K",
             time_column=index(0),  # type: ignore[arg-type]
             temperature_column=index(2),  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.parametrize("flag", [True, np.True_])
+def test_a_bool_column_index_is_looked_up_as_a_name(flag: object) -> None:
+    # Issue #1610: a bool is not a column index, so True does not select column 1.
+    not_a_name = r"temperature column (np\.)?True_? is not in the header"
+    with pytest.raises(CsvFormatError, match=not_a_name):
+        parse_cooling_curve_csv(
+            COMMA_K,
+            separator=",",
+            decimal_mark=".",
+            temperature_unit="K",
+            time_column=0,
+            temperature_column=flag,  # type: ignore[arg-type]
         )
 
 

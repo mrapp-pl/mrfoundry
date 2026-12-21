@@ -20,7 +20,6 @@ shape-factor values r/k there use its maximum for comparison only.
 
 from __future__ import annotations
 
-import operator
 from dataclasses import dataclass
 from typing import Any
 
@@ -28,6 +27,7 @@ import edt
 import numpy as np
 from numpy.typing import NDArray
 
+from mrfoundry.analysis._checks import thread_count
 from mrfoundry.mesh import VoxelGrid
 from mrfoundry.mesh.resolution import (
     EDT_MAX_SQUARED_EXTENT_M2,
@@ -136,7 +136,7 @@ def distance_field_m(grid: VoxelGrid, *, parallel: int = 1) -> DistanceField:
     """
     if not isinstance(grid, VoxelGrid):
         raise TypeError(f"distance_field_m takes a VoxelGrid, got {type(grid).__name__}")
-    threads = _thread_count(parallel)
+    threads = thread_count(parallel)
     check_edt_float32_range(grid)
     # The edt package needs a writable buffer; the grid mask is read-only.
     data = np.array(grid.mask, order="C", copy=True)
@@ -149,17 +149,3 @@ def distance_field_m(grid: VoxelGrid, *, parallel: int = 1) -> DistanceField:
     values = np.asarray(field, dtype=np.float64)
     values.flags.writeable = False
     return DistanceField(grid=grid, values_m=values, computed_dtype=np.dtype(field.dtype))
-
-
-def _thread_count(parallel: object) -> int:
-    """The thread count as an ``int``; any integer type except ``bool`` is accepted."""
-    message = f"parallel must be an integer number of threads, got {parallel!r}"
-    if isinstance(parallel, bool | np.bool_):
-        raise TypeError(message)
-    try:
-        threads = operator.index(parallel)  # type: ignore[arg-type]
-    except TypeError:
-        raise TypeError(message) from None
-    if threads < 1:
-        raise ValueError("parallel must be at least 1")
-    return threads
