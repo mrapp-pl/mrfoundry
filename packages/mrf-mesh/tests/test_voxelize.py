@@ -248,9 +248,9 @@ def test_a_valid_spacing_fills_as_before(
     """The early spacing check leaves a valid layout's grid unchanged, bit for bit (#1596).
 
     So does the early origin check (#1601). The mask and its inside count are the ones
-    pinned from before the checks, the grid
-    keeps the layout's spacing and origin exactly, the stacked volume is the float product
-    of the spacing times the cell count, and all three entry points give the same mask.
+    pinned from before the checks, the grid keeps the layout's spacing and origin exactly,
+    the stacked volume is the float product of the spacing times the cell count, and all
+    three entry points give the same mask.
     """
     mesh = _box_mesh()
     layout = layout_voxel_grid(mesh.bounds_m, spacing_m, NONE)
