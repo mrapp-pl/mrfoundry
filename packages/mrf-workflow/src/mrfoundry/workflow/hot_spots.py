@@ -125,6 +125,7 @@ from mrfoundry.analysis.modulus import (
 )
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.mesh import checked_total_volume_m3
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow.distance_analysis import (
     CastingModelAnalysis,
@@ -312,8 +313,9 @@ def analyze_hot_spots(
     Raises:
         TypeError: ``source`` is neither a casting-model analysis nor a distance field.
         ValueError: ``min_prominence_m`` is negative or not finite, the grid has no
-            voxel inside the solid, or a voxel inside the solid lies outside the bounding
-            box of the mesh (the mesh is not the one of the distance field).
+            voxel inside the solid, a voxel inside the solid lies outside the bounding
+            box of the mesh (the mesh is not the one of the distance field), or the voxel
+            volume of a zone, or of all zones together, is not finite (issue #1600).
     """
     if isinstance(source, CastingModelAnalysis):
         field = source.analysis.field
@@ -337,7 +339,9 @@ def analyze_hot_spots(
     moduli = zone_moduli(hot_spots, mesh.triangles_m, reference_volume_m3=reference_volume_m3)
     moduli_s = time.perf_counter() - start
 
-    voxel_volume_m3 = int(np.count_nonzero(hot_spots.zones)) * field.grid.voxel_volume_m3
+    voxel_volume_m3 = checked_total_volume_m3(
+        int(np.count_nonzero(hot_spots.zones)), field.grid.voxel_volume_m3, "voxel_volume_m3"
+    )
     zones = tuple(
         _feeding_zone(spot, modulus, volume_warnings)
         for spot, modulus in zip(hot_spots.hot_spots, moduli, strict=True)

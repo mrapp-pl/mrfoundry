@@ -109,6 +109,7 @@ from mrfoundry.core.profile import (
     applies_to_conflicts,
     canonical_file_hash,
     load_manifest,
+    pour_time_method_mismatches,
     profile_content_hash,
     profile_data_files,
     read_profile_file,
@@ -746,29 +747,17 @@ def _check_pour_time_method(context: _Context, where: str, parameter: Parameter)
     A parameter in ``s/kg^0.5`` (the coefficient s of tau = s * sqrt(m)) needs a ``sqrt_mass``
     method with its ``mass_basis``. Any other parameter (mu, or one with ``mass_basis`` for a
     mass range) keeps its own basis. A name that is not a pour time method record is reported
-    by the reference check.
+    by the reference check. :class:`ProfileResolver` applies the same rules to a project
+    override (:func:`pour_time_method_mismatches`).
     """
     record_id = parameter.pour_time_definition
     record = context.records().get(record_id) if record_id is not None else None
     if not isinstance(record, PourTimeMethodRecord):
         return
-    if parameter.unit != SQRT_MASS_COEFFICIENT_UNIT:
-        return
-    if record.method != "sqrt_mass":
-        context.report.errors.append(
-            f"{where}: pour_time_definition {record_id!r} has method {record.method!r}; a "
-            f"parameter in {SQRT_MASS_COEFFICIENT_UNIT!r} needs a 'sqrt_mass' method"
-        )
-    if parameter.mass_basis != record.mass_basis:
-        stated = (
-            "states no mass_basis"
-            if record.mass_basis is None
-            else f"has mass_basis {record.mass_basis!r}"
-        )
-        context.report.errors.append(
-            f"{where}: mass_basis is {parameter.mass_basis!r}, but its pour_time_definition "
-            f"{record_id!r} {stated}"
-        )
+    context.report.errors.extend(
+        f"{where}: {mismatch}"
+        for mismatch in pour_time_method_mismatches(parameter.unit, parameter.mass_basis, record)
+    )
 
 
 _ALLOY: frozenset[MaterialKind] = frozenset({MaterialKind.ALLOY})

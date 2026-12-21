@@ -173,7 +173,7 @@ from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
 from mrfoundry.geometry.shells import ShellStructure, find_shells, on_material_boundary
-from mrfoundry.mesh import VoxelGrid
+from mrfoundry.mesh import VoxelGrid, checked_total_volume_m3
 from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_TOLERANCE
 
 __all__ = [
@@ -1115,7 +1115,7 @@ def region_modulus(
 
     Raises:
         ValueError: Invalid labels, region (not a positive integer), triangles or reference
-            volume.
+            volume, or a region volume that is not finite (issue #1600).
     """
     region = _region_number(region)
     _check_reference_volume(reference_volume_m3)
@@ -1154,8 +1154,8 @@ def _region_moduli(
     bins alone would not fit in memory, where :func:`region_modulus` still works.
 
     Raises:
-        ValueError: Invalid labels, a region that is not a positive integer, or invalid
-            triangles.
+        ValueError: Invalid labels, a region that is not a positive integer, invalid
+            triangles, or a region volume that is not finite (issue #1600).
     """
     numbers = [_region_number(region) for region in regions]
     label_array = _labels(grid, labels)
@@ -1227,8 +1227,12 @@ def _region_result(
     attribution: SurfaceAttribution,
     reference_volume_m3: float | None,
 ) -> RegionModulus:
-    """The :class:`RegionModulus` of a region of ``count`` voxels, with its warnings."""
-    volume = count * grid.voxel_volume_m3
+    """The :class:`RegionModulus` of a region of ``count`` voxels, with its warnings.
+
+    Raises:
+        ValueError: If the volume of the region is not finite (issue #1600).
+    """
+    volume = checked_total_volume_m3(count, grid.voxel_volume_m3)
     cooling = attribution.area_by_label_m2.get(region, 0.0)
 
     warnings: list[RuleWarning] = []
@@ -1366,6 +1370,9 @@ def casting_modulus(
         grid: The voxel grid of the casting.
         triangles_m: Triangles of its closed surface mesh, shape ``(n, 3, 3)``, in meters.
         reference_volume_m3: The volume enclosed by the surface mesh, for the volume check.
+
+    Raises:
+        ValueError: As :func:`region_modulus`.
     """
     # The mask is the label array itself, without a copy: True is label 1, CASTING_REGION.
     labels = grid.mask

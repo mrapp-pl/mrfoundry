@@ -1,6 +1,7 @@
 """Tests of the VoxelGrid type: immutability, provenance and reproducibility."""
 
 import json
+import math
 
 import numpy as np
 import pytest
@@ -13,6 +14,7 @@ from mrfoundry.mesh import (
     PlanePlacement,
     ReferencePlane,
     VoxelGrid,
+    checked_total_volume_m3,
     generate_voxel_grid,
 )
 
@@ -60,6 +62,132 @@ def test_grid_rejects_invalid_input() -> None:
             origin_m=(0, float("inf"), 0),
             spacing_m=(1, 1, 1),
         )
+
+
+@pytest.mark.parametrize("spacing", [1e-120, 2e-108, 1e-106, 1e120])
+def test_grid_rejects_a_spacing_whose_cell_volume_is_not_finite_and_positive(
+    spacing: float,
+) -> None:
+    """A finite positive spacing whose product underflows or overflows raises (#1586).
+
+    Without the check, a spacing of 1e-120 m gave a voxel volume of 0.0 and one of
+    1e120 m an infinite one, a silent wrong result. A spacing of 2e-108 m or 1e-106 m
+    gives a subnormal volume (below ``sys.float_info.min``), which gradual underflow
+    has already made wrong (by about 24 % for 2e-108 m), so it is rejected as well.
+    """
+    with pytest.raises(ValueError, match="finite positive cell volume"):
+        VoxelGrid(mask=np.ones((2, 2, 2), dtype=bool), origin_m=(0, 0, 0), spacing_m=spacing)  # type: ignore[arg-type]
+
+
+def test_grid_accepts_an_extreme_spacing_whose_cell_volume_is_finite_and_positive() -> None:
+    """The cell volume check rejects only a volume that is 0 or not finite."""
+    small = VoxelGrid(
+        mask=np.ones((1, 1, 1), dtype=bool), origin_m=(0, 0, 0), spacing_m=(1e-100,) * 3
+    )
+    large = VoxelGrid(
+        mask=np.ones((1, 1, 1), dtype=bool), origin_m=(0, 0, 0), spacing_m=(1e100,) * 3
+    )
+    assert small.voxel_volume_m3 > 0.0
+    assert math.isfinite(large.voxel_volume_m3)
+
+
+def test_grid_volume_that_overflows_raises() -> None:
+    """A total volume that overflows to inf raises, though the cell volume is finite (#1595).
+
+    A spacing of 1e102 m gives a finite cell volume of 1e306 m^3, but 512 of them overflow:
+    without the check, ``volume_m3`` was inf, a silent wrong result.
+    """
+    grid = VoxelGrid(
+        mask=np.ones((8, 8, 8), dtype=bool), origin_m=(0.0, 0.0, 0.0), spacing_m=(1e102,) * 3
+    )
+    assert math.isfinite(grid.voxel_volume_m3)
+    with pytest.raises(ValueError, match="volume_m3 must be finite"):
+        _ = grid.volume_m3
+
+
+def test_grid_volume_just_below_the_overflow_is_kept() -> None:
+    """The total volume check rejects only a volume that is not finite."""
+    mask = np.zeros((8, 8, 8), dtype=bool)
+    mask.ravel()[:179] = True  # 179 * 1e306 m^3 = 1.79e308 m^3, below the largest float
+    grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(1e102,) * 3)
+    assert grid.volume_m3 == 179 * grid.voxel_volume_m3
+
+
+@pytest.mark.parametrize(
+    "spacing_m", [(0.1, 0.2, 0.3), (1e-3, 1e-3, 1e-3), (1e-100,) * 3, (1e100,) * 3]
+)
+def test_grid_volume_of_a_valid_layout_is_unchanged(spacing_m: tuple[float, float, float]) -> None:
+    """A valid layout gives the same total volume, bit for bit, as before the check."""
+    mask = np.zeros((4, 3, 2), dtype=bool)
+    mask[1:3, 1, :] = True
+    grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=spacing_m)
+    assert grid.volume_m3 == grid.inside_count * math.prod(spacing_m)
+
+
+def test_checked_total_volume_matches_the_grid_volume() -> None:
+    """The public total volume check raises the message of the grid volume (#1600).
+
+    The analyses that count the voxels of a region themselves use it, so that their volumes
+    fail in the same way as :attr:`VoxelGrid.volume_m3`.
+    """
+    grid = VoxelGrid(
+        mask=np.ones((8, 8, 8), dtype=bool), origin_m=(0.0, 0.0, 0.0), spacing_m=(1e102,) * 3
+    )
+    with pytest.raises(ValueError, match="volume_m3 must be finite") as from_grid:
+        _ = grid.volume_m3
+    with pytest.raises(ValueError, match=r"^volume_m3 must be finite") as checked:
+        checked_total_volume_m3(grid.inside_count, grid.voxel_volume_m3)
+    assert str(checked.value) == str(from_grid.value)
+    with pytest.raises(ValueError, match=r"^zone_volume_m3 must be finite"):
+        checked_total_volume_m3(512.0, grid.voxel_volume_m3, "zone_volume_m3")
+
+
+@pytest.mark.parametrize(
+    ("cells", "cell_volume_m3"), [(0, 1e306), (179, 1e306), (24, 6e-3), (3.0, 1e-300)]
+)
+def test_checked_total_volume_of_a_finite_total_is_unchanged(
+    cells: float, cell_volume_m3: float
+) -> None:
+    """A finite total is the product of the cells and the cell volume, bit for bit."""
+    assert checked_total_volume_m3(cells, cell_volume_m3) == cells * cell_volume_m3
+
+
+@pytest.mark.parametrize(
+    ("cells", "cell_volume_m3"), [(-3, 2.0), (-0.5, 2.0), (math.nan, 2.0), (3, -2.0)]
+)
+def test_checked_total_volume_rejects_a_negative_input(cells: float, cell_volume_m3: float) -> None:
+    """A negative or NaN cell count or cell volume is an error, not a volume (#1600)."""
+    with pytest.raises(ValueError, match=r"^zone_volume_m3 needs a non-negative"):
+        checked_total_volume_m3(cells, cell_volume_m3, "zone_volume_m3")
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize(
+    ("cells", "cell_volume_m3"),
+    [
+        pytest.param(np.int64(512), 1e306, id="numpy-int"),
+        pytest.param(512, np.float64(1e306), id="numpy-float"),
+        pytest.param(10**400, 1.0, id="huge-int"),
+        pytest.param(math.inf, 1.0, id="inf"),
+    ],
+)
+def test_checked_total_volume_of_any_number_type_raises_the_same_error(
+    cells: float, cell_volume_m3: float
+) -> None:
+    """A NumPy number or a Python int too large for float64 gives the same ValueError (#1600).
+
+    The count and the cell volume are converted to float first, so the overflow raises no
+    NumPy warning, and the message shows plain floats.
+    """
+    with pytest.raises(ValueError, match=r"^volume_m3 must be finite, got inf m\^3 for") as raised:
+        checked_total_volume_m3(cells, cell_volume_m3)
+    assert "np." not in str(raised.value)
+
+
+@pytest.mark.parametrize("cells", [np.int64(179), 2**53 + 1, 3**40])
+def test_checked_total_volume_of_an_int_count_is_unchanged(cells: int) -> None:
+    """An int count, of Python or NumPy, gives the product it gave before, bit for bit."""
+    assert checked_total_volume_m3(cells, 6e-3) == float(cells * 6e-3)
 
 
 def test_equality_and_hash() -> None:

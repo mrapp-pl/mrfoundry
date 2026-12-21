@@ -19,10 +19,13 @@ triangle's weight for the material count (:attr:`ShellStructure.face_weights
 the face ``z = k`` of the column, in voxel units, the fraction of cell ``k`` is
 ``F(k + 1) - F(k)``.
 
-Every triangle is clipped to each column of its bounding box (Sutherland-Hodgman, against
-the four side planes of the column). The resulting convex piece adds to ``F`` at the faces
-above it in closed form (its signed projected area and its first moment in z), and it is
-clipped again against ``z <= k`` at every face ``k`` it straddles.
+Every triangle is clipped to each column that its ``(x, y)`` projection touches
+(Sutherland-Hodgman, against the four side planes of the column); the columns are found
+per x strip of its bounding box, so a long triangle across the grid diagonal is not
+clipped against the many columns of its bounding box that it misses (issue #1578). The
+resulting convex piece adds to ``F`` at the faces above it in closed form (its signed
+projected area and its first moment in z), and it is clipped again against ``z <= k`` at
+every face ``k`` it straddles.
 
 **Near-vertical facets** (issue #1070: volume off by up to 6.1e-4 unless they are
 handled). The clipping works on the 3D corners of the pieces: every new corner is
@@ -76,15 +79,27 @@ the volume of crossing overlapping bodies is biased low (see
 **Not handled here.** A mesh without consistent orientation has no material count (the
 mask then uses the parity rule) and is rejected.
 
-**Memory.** Two float64 arrays and an int32 array of the grid size for one shell
-(20 bytes per cell); with overlapping shells, the per-cell data of the combination adds
-about 50 bytes per cell. The (triangle, column) pairs are processed in chunks of at most
-``_PAIR_CHUNK`` pairs, as in the mask.
+**Memory** (peak, measured with ``tracemalloc`` on 1 to 10 million cells; issue #1578).
+For one shell, two float64 arrays and an int32 array of the grid size: 20 bytes per cell.
+The scatter-adds into them need memory of the size of a chunk, not of the range of cells
+it reaches. With overlapping shells, the per-cell data of the combination are nine arrays
+of the grid size (42 bytes per cell), and while the fractions of a shell are computed, its
+arrays above take 20 bytes per cell of its bounding box. At the end, the rule works on
+fancy-indexed copies of the cells where it applies (those that two overlapping bodies, or
+an overlapping void, reach into): about 105 bytes per such cell, besides 9 bytes per cell
+of the grid. The peak is the larger of the two stages, so it depends on how far the
+bodies overlap. Measured (with chunks of 1024 pairs): 53.5 bytes per cell for two boxes,
+each in about half of the grid, that overlap in a tenth of it (the shell stage), and 95.7
+for two boxes, each in about 0.92 of the grid, that overlap in 0.84 of it (the rule stage,
+9 + 105 * 0.84). Besides, the (triangle, column) pairs are processed in chunks of at most
+``_PAIR_CHUNK`` pairs, as in the mask, about 1.7 kB per pair (about 115 MB for a whole
+chunk, which adds 12 bytes per cell on 10 million cells and more on smaller grids).
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import operator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -98,6 +113,7 @@ from mrfoundry.mesh.alignment import (
     coordinate_band_voxels,
     max_abs_coordinate_m,
 )
+from mrfoundry.mesh.voxel_grid import _checked_spacing, _checked_volume_m3, _triple
 from mrfoundry.mesh.voxelization import require_watertight
 
 __all__ = ["CutCellFractions", "cut_cell_fractions", "cut_cell_fractions_of_triangles"]
@@ -105,9 +121,17 @@ __all__ = ["CutCellFractions", "cut_cell_fractions", "cut_cell_fractions_of_tria
 Band = tuple[float, float, float]
 """The coordinate band in voxels along x, y and z."""
 
-# Upper bound on (piece, column) and (piece, straddled face) pairs processed at once. It
-# bounds the working memory that does not grow with the grid (about 1 kB per pair).
+# Upper bound on (triangle, column), (strip, column) and (piece, straddled face) pairs
+# processed at once. It bounds the working memory that does not grow with the grid (about
+# 1.7 kB per pair, measured; module docstring).
 _PAIR_CHUNK = 65_536
+
+# A triangle whose bounding box spans at most this many rows of columns (in y) is paired
+# with every column of its bounding box: the y range per x strip can leave out at most one
+# column per strip there, and computing it costs about as much as clipping that column
+# (issue #1578: a thin cylinder along x was about 15% slower with it). An algorithmic
+# choice, not a physical constant.
+_NARROW_ROWS = 2
 
 
 @dataclass(frozen=True)
@@ -143,15 +167,27 @@ class CutCellFractions:
         1 mm voxels and three placements, it was 2.1e-5 to 2.4e-4 below the volume of the
         union, far above the rounding. Callers that need the volume of such a model must not
         take it as exact; :attr:`upper_volume_m3` bounds it from above.
+
+        Raises:
+            ValueError: If the volume is not finite: it overflows float64, or a directly
+                built instance has a fraction or cell volume that is not finite.
         """
-        return float(self.fractions.sum()) * self.cell_volume_m3
+        cells = float(self.fractions.sum())
+        return _checked_volume_m3(cells * self.cell_volume_m3, cells, self.cell_volume_m3)
 
     @property
     def upper_volume_m3(self) -> float:
-        """The upper bound of the material volume; :attr:`volume_m3` without undetermined cells."""
+        """The upper bound of the material volume; :attr:`volume_m3` without undetermined cells.
+
+        Raises:
+            ValueError: If this bound or :attr:`volume_m3` is not finite, as in
+                :attr:`volume_m3`.
+        """
         lower = self.fractions.ravel()[self.undetermined_cells]
         excess = float((self.undetermined_upper - lower).sum())
-        return self.volume_m3 + excess * self.cell_volume_m3
+        upper_m3 = self.volume_m3 + excess * self.cell_volume_m3
+        cells = float(self.fractions.sum()) + excess
+        return _checked_volume_m3(upper_m3, cells, self.cell_volume_m3, "upper_volume_m3")
 
 
 def cut_cell_fractions(surface_mesh: SurfaceMesh, layout: GridLayout) -> CutCellFractions:
@@ -166,7 +202,9 @@ def cut_cell_fractions(surface_mesh: SurfaceMesh, layout: GridLayout) -> CutCell
 
     Raises:
         OpenSurfaceError: If the mesh is not watertight.
-        ValueError: If its triangles are not consistently oriented.
+        ValueError: If its triangles are not consistently oriented, or the layout is not
+            valid (see :func:`cut_cell_fractions_of_triangles`).
+        TypeError: If an entry of the layout's shape is not an integer.
     """
     require_watertight(surface_mesh)
     shells = find_shells(surface_mesh)
@@ -197,9 +235,16 @@ def cut_cell_fractions_of_triangles(
             the surface reaches into is cut.
 
     Raises:
-        ValueError: If a corner is not finite, the triangles are not consistently
-            oriented, the shells do not match the triangles, or the band is out of range.
+        ValueError: If the layout's spacing is not finite and positive, its cell volume
+            is not finite, positive and normal, or its origin is not finite (with the
+            messages of :class:`~mrfoundry.mesh.voxel_grid.VoxelGrid`, which the mask
+            builds), its shape has a negative entry, a corner is not finite, the triangles
+            are not consistently oriented, the shells do not match the triangles, or the
+            band is out of range.
+        TypeError: If an entry of the layout's shape is not an integer, as when the mask
+            is built.
     """
+    origin, spacing, shape = _checked_layout(layout)
     weights = shells.face_weights
     if weights is None:
         raise ValueError(
@@ -213,9 +258,6 @@ def cut_cell_fractions_of_triangles(
         raise ValueError("triangles_m must be finite: a NaN or infinite corner has no volume")
     if weights.shape != (len(triangles),):
         raise ValueError("the shells must have one shell index per triangle")
-    origin = np.asarray(layout.origin_m, dtype=np.float64)
-    spacing = np.asarray(layout.spacing_m, dtype=np.float64)
-    shape = layout.shape
     cell_volume = float(np.prod(spacing))
     # Voxel units: cell (i, j, k) is [i, i + 1] x [j, j + 1] x [k, k + 1].
     corners = (triangles - origin) / spacing
@@ -231,6 +273,29 @@ def cut_cell_fractions_of_triangles(
             cell_volume_m3=cell_volume,
         )
     return _combine_shells(corners, shells, overlapping_set, shape, band, cell_volume)
+
+
+def _checked_layout(
+    layout: GridLayout,
+) -> tuple[NDArray[np.float64], NDArray[np.float64], tuple[int, int, int]]:
+    """The origin, spacing and shape of a layout; a ValueError where they are not valid.
+
+    The spacing and origin checks and messages are those of
+    :class:`~mrfoundry.mesh.voxel_grid.VoxelGrid` (its helpers are reused), so a layout that
+    the mask rejects is rejected here with the same message (issue #1577: without them, a
+    zero, negative or NaN spacing or a NaN origin gave a volume of 0; issue #1586: a
+    spacing whose cell volume underflows to 0 or overflows gave a volume of 0 or NaN, and
+    one whose cell volume is subnormal gave a volume off by up to tens of percent). A
+    shape entry that is not an integer raises the TypeError that building the mask raises,
+    instead of being truncated. A shape with a zero entry is valid: it has no cells. The
+    padding is not checked, because the fractions do not use it.
+    """
+    spacing = np.asarray(_checked_spacing(layout.spacing_m), dtype=np.float64)
+    origin = np.asarray(_triple(layout.origin_m, "origin_m"), dtype=np.float64)
+    nx, ny, nz = (operator.index(n) for n in layout.shape)
+    if min(nx, ny, nz) < 0:
+        raise ValueError(f"shape must be non-negative, got {layout.shape!r}")
+    return origin, spacing, (nx, ny, nz)
 
 
 def _band_of(band_voxels: ArrayLike) -> Band:
@@ -297,6 +362,8 @@ def _combine_shells(
             void_sum[box] += np.where(partial, fraction, 0.0)
             if index in overlapping:
                 overlapping_voids[box] += fraction > 0.0
+        # Not held while the next shell's fractions are computed.
+        del fraction, full, partial
 
     # Where at most one overlapping body and no overlapping void reaches into a cell, the
     # material count there is 0 or 1 and its integral, the stacked fraction, is exact.
@@ -366,32 +433,7 @@ def _shell_fractions(
     cut = np.zeros((nx, ny, nz + 1), dtype=np.int32)
     if nx == 0 or ny == 0 or nz == 0 or len(corners) == 0:
         return slope
-    x, y = corners[:, :, 0], corners[:, :, 1]
-    i0 = np.clip(np.floor(x.min(axis=1)), 0, nx).astype(np.int64)
-    i1 = np.clip(np.ceil(x.max(axis=1)), 0, nx).astype(np.int64)
-    j0 = np.clip(np.floor(y.min(axis=1)), 0, ny).astype(np.int64)
-    j1 = np.clip(np.ceil(y.max(axis=1)), 0, ny).astype(np.int64)
-    nj = np.maximum(j1 - j0, 0)
-    counts = np.maximum(i1 - i0, 0) * nj
-    candidates = np.flatnonzero(counts)
-    # Neighboring triangles first, so each chunk touches a compact range of the arrays.
-    candidates = candidates[np.argsort(i0[candidates] * ny + j0[candidates], kind="stable")]
-    pair_counts = counts[candidates]
-    first_pair = np.cumsum(pair_counts) - pair_counts
-    total = int(pair_counts.sum())
-    for low in range(0, total, _PAIR_CHUNK):
-        high = min(low + _PAIR_CHUNK, total)
-        a = int(np.searchsorted(first_pair, low, side="right")) - 1
-        b = int(np.searchsorted(first_pair, high, side="left"))
-        first = first_pair[a:b]
-        begin = np.maximum(first, low) - first
-        end = np.minimum(first + pair_counts[a:b], high) - first
-        tri = np.repeat(candidates[a:b], end - begin)
-        local = np.arange(int((end - begin).sum()), dtype=np.int64)
-        local += np.repeat(begin - (np.cumsum(end - begin) - (end - begin)), end - begin)
-        row, col = np.divmod(local, nj[tri])
-        ci = i0[tri] + row
-        cj = j0[tri] + col
+    for tri, ci, cj in _column_pairs(corners, nx, ny):
         _add_pieces(corners[tri], weights[tri], ci, cj, band, (slope, constant, cut))
     np.cumsum(slope, axis=2, out=slope)
     slope += constant
@@ -400,6 +442,98 @@ def _shell_fractions(
     uncut = cut[:, :, :nz] == 0
     np.rint(slope, out=slope, where=uncut)
     return slope
+
+
+def _column_pairs(
+    corners: NDArray[np.float64], nx: int, ny: int
+) -> Iterator[tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]]:
+    """The (triangle, column) pairs to clip, in chunks of at most ``_PAIR_CHUNK`` pairs.
+
+    Yields the triangle indices and the column indices ``(ci, cj)`` of the pairs. Each
+    triangle is paired with the columns of the grid that its ``(x, y)`` projection touches:
+    per x strip ``[i, i + 1]`` of its bounding box, the columns from the floor of the
+    lowest to the ceiling of the highest y of the projection within the strip
+    (:func:`_strip_y_range`). Every other column of its bounding box gives an empty piece.
+    A triangle whose bounding box spans at most ``_NARROW_ROWS`` rows is paired with all
+    of its columns.
+    Up to rounding: where the projection reaches a grid line ``y = j`` within rounding, the
+    column beyond it may be left out, and its piece there has an area of the order of the
+    rounding.
+    """
+    x, y = corners[:, :, 0], corners[:, :, 1]
+    i0 = np.clip(np.floor(x.min(axis=1)), 0, nx).astype(np.int64)
+    i1 = np.clip(np.ceil(x.max(axis=1)), 0, nx).astype(np.int64)
+    j0 = np.clip(np.floor(y.min(axis=1)), 0, ny).astype(np.int64)
+    j1 = np.clip(np.ceil(y.max(axis=1)), 0, ny).astype(np.int64)
+    strips = np.where(j1 > j0, np.maximum(i1 - i0, 0), 0)
+    candidates = np.flatnonzero(strips)
+    # Neighboring triangles first, so each chunk touches a compact range of the arrays.
+    candidates = candidates[np.argsort(i0[candidates] * ny + j0[candidates], kind="stable")]
+    for owner, strip in _ranges(strips[candidates], _PAIR_CHUNK):
+        tri = candidates[owner]
+        ci = i0[tri] + strip
+        first, end = j0[tri], j1[tri]
+        wide = np.flatnonzero(end - first > _NARROW_ROWS)
+        if wide.size:
+            low, high = _strip_y_range(corners[tri[wide]], ci[wide])
+            row0, row1 = first[wide], end[wide]
+            first[wide] = np.clip(np.floor(low), row0, row1).astype(np.int64)
+            end[wide] = np.clip(np.ceil(high), row0, row1).astype(np.int64)
+        for pair_strip, column in _ranges(np.maximum(end - first, 0), _PAIR_CHUNK):
+            yield tri[pair_strip], ci[pair_strip], first[pair_strip] + column
+
+
+def _strip_y_range(
+    triangles: NDArray[np.float64], strip: NDArray[np.int64]
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """The lowest and highest y of each triangle's projection within ``strip <= x <= strip + 1``.
+
+    They are reached at a corner within the strip or where an edge crosses a side of the
+    strip. The crossing is interpolated as in :func:`_clip` and kept within the y range of
+    its edge. A strip that the projection does not reach gives ``(inf, -inf)``.
+    """
+    x, y = triangles[:, :, 0], triangles[:, :, 1]
+    left = strip.astype(np.float64)[:, None]
+    right = left + 1.0
+    inside = (x >= left) & (x <= right)
+    low = np.where(inside, y, np.inf).min(axis=1)
+    high = np.where(inside, y, -np.inf).max(axis=1)
+    x_next = np.roll(x, -1, axis=1)
+    y_next = np.roll(y, -1, axis=1)
+    x_lo, x_hi = np.minimum(x, x_next), np.maximum(x, x_next)
+    y_lo, y_hi = np.minimum(y, y_next), np.maximum(y, y_next)
+    slanted = x != x_next  # an edge along x = const has both ends in the strip or neither
+    run = np.where(slanted, x_next - x, 1.0)
+    for side in (left, right):
+        crosses = slanted & (x_lo <= side) & (side <= x_hi)
+        at = np.clip(y + (side - x) / run * (y_next - y), y_lo, y_hi)
+        low = np.minimum(low, np.where(crosses, at, np.inf).min(axis=1))
+        high = np.maximum(high, np.where(crosses, at, -np.inf).max(axis=1))
+    return low, high
+
+
+def _ranges(
+    counts: NDArray[np.int64], chunk: int
+) -> Iterator[tuple[NDArray[np.int64], NDArray[np.int64]]]:
+    """The items of consecutive ranges ``0 .. counts[q] - 1``, in chunks of at most ``chunk``.
+
+    Yields the range ``q`` of each item and its position in the range; empty ranges give
+    no items.
+    """
+    starts = np.cumsum(counts) - counts
+    total = int(counts.sum())
+    for low in range(0, total, chunk):
+        high = min(low + chunk, total)
+        a = int(np.searchsorted(starts, low, side="right")) - 1
+        b = int(np.searchsorted(starts, high, side="left"))
+        first = starts[a:b]
+        length = np.minimum(first + counts[a:b], high) - np.maximum(first, low)
+        length = np.maximum(length, 0)
+        owner = np.repeat(np.arange(a, b, dtype=np.int64), length)
+        local = np.arange(int(length.sum()), dtype=np.int64)
+        begin = np.maximum(first, low) - first
+        local += np.repeat(begin - (np.cumsum(length) - length), length)
+        yield owner, local
 
 
 def _add_pieces(
@@ -457,7 +591,7 @@ def _add_pieces(
     flat_cut = cut.reshape(-1)
     has_cut = (end_cut > first_cut) & ~in_side_band
     cut_column = column[has_cut] * (nz + 1)
-    ones = np.ones(int(has_cut.sum()))
+    ones = np.ones(int(has_cut.sum()), dtype=np.int32)
     _scatter_add(
         flat_cut,
         np.concatenate([cut_column + first_cut[has_cut], cut_column + end_cut[has_cut]]),
@@ -488,18 +622,8 @@ def _add_pieces(
     owners = np.flatnonzero(straddled)
     if owners.size == 0:
         return
-    per_owner = straddled[owners]
-    starts = np.cumsum(per_owner) - per_owner
-    for low in range(0, int(per_owner.sum()), _PAIR_CHUNK):
-        high = low + _PAIR_CHUNK
-        a = int(np.searchsorted(starts, low, side="right")) - 1
-        b = int(np.searchsorted(starts, high, side="left"))
-        first = starts[a:b]
-        begin = np.maximum(first, low) - first
-        end = np.minimum(first + per_owner[a:b], high) - first
-        owner = np.repeat(owners[a:b], end - begin)
-        local = np.arange(int((end - begin).sum()), dtype=np.int64)
-        local += np.repeat(begin - (np.cumsum(end - begin) - (end - begin)), end - begin)
+    for owner_index, local in _ranges(straddled[owners], _PAIR_CHUNK):
+        owner = owners[owner_index]
         k = first_face[owner] + local
         part, part_n = _clip(pieces[owner], n[owner], 2, k.astype(np.float64), below=True)
         _, value = _area_and_moment(part, part_n, k.astype(np.float64))
@@ -517,18 +641,23 @@ def _add_pieces(
 def _scatter_add(
     target: NDArray[np.float64] | NDArray[np.int32],
     index: NDArray[np.int64],
-    values: NDArray[np.float64],
+    values: NDArray[np.float64] | NDArray[np.int32],
 ) -> None:
-    """``target[index] += values`` with repeated indices, binned over their range only."""
+    """``target[index] += values`` with repeated indices, in memory of the size of ``index``.
+
+    The values of each index are summed (a stable sort, then ``np.add.reduceat``) and
+    added to the target once, without temporaries of the size of the range of the indices,
+    as binning them with ``np.bincount`` over that range would need: the indices of one box
+    face span the whole grid (issue #1578). The float sums equal those of ``np.bincount``
+    or ``np.add.at`` up to rounding only, because ``np.add.reduceat`` may group the
+    additions differently; integer values are summed as integers, exactly.
+    """
     if index.size == 0:
         return
-    low = int(index.min())
-    high = int(index.max()) + 1
-    binned = np.bincount(index - low, weights=values, minlength=high - low)
-    if target.dtype == np.float64:
-        target[low:high] += binned
-    else:  # integer counts: the float sums of +-1 are exact
-        target[low:high] += np.rint(binned).astype(target.dtype)
+    order = np.argsort(index, kind="stable")
+    sorted_index = index[order]
+    first = np.flatnonzero(np.concatenate(([True], sorted_index[1:] != sorted_index[:-1])))
+    target[sorted_index[first]] += np.add.reduceat(values[order], first)
 
 
 def _clip(
