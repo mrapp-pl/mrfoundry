@@ -178,6 +178,44 @@ def test_fine_shells_are_tested_beyond_the_first_test_points() -> None:
     assert overlapping_shells(hollow, structure) == ()
 
 
+def _corner_cubes(radius_m: float, *, inward: bool) -> list[Part]:
+    """Eight small cubes, one per octant: inside a sphere of the radius, or (``inward``
+    false) in the corners of its bounding box, clear of the sphere."""
+    near, far = (0.25, 0.35) if inward else (0.72, 0.82)
+    cubes = []
+    for signs in np.array(np.meshgrid([-1.0, 1.0], [-1.0, 1.0], [-1.0, 1.0])).reshape(3, -1).T:
+        a, b = signs * near * radius_m, signs * far * radius_m
+        cubes.append(_box(np.minimum(a, b), np.maximum(a, b), inward=inward))
+    return cubes
+
+
+@pytest.mark.parametrize("voids", [False, True], ids=["bodies-in-the-corners", "voids"])
+def test_small_shells_pass_only_the_nearby_part_of_a_large_shell_to_the_broad_phase(
+    monkeypatch: pytest.MonkeyPatch, voids: bool
+) -> None:
+    # Issue #1609: every test of a small shell against a large one passed all edges and
+    # triangles of the large shell to the broad phase, so the tests cost the number of
+    # shells times the size of the largest shell.
+    radius_m = 0.05
+    sphere = _fine_sphere(radius_m)
+    mesh = _mesh(sphere, *_corner_cubes(radius_m, inward=voids))
+    passed: list[int] = []
+    box_pairs = shells_module._box_pairs
+
+    def recorded_box_pairs(boxes_a, boxes_b, tolerance_m):  # type: ignore[no-untyped-def]
+        passed.append(len(boxes_a) + len(boxes_b))
+        return box_pairs(boxes_a, boxes_b, tolerance_m)
+
+    monkeypatch.setattr(shells_module, "_box_pairs", recorded_box_pairs)
+    structure = find_shells(mesh)
+    inner_role = ShellRole.VOID if voids else ShellRole.BODY
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY] + [inner_role] * 8
+    assert overlapping_shells(mesh, structure) == ()
+    triangles = len(sphere[1])  # 20,480 triangles, 30,720 edges
+    assert max(passed, default=0) <= triangles // 20
+    assert sum(passed) <= triangles // 4
+
+
 def test_crossing_bars_are_reported() -> None:
     # No corner of either bar lies inside the other: only their surfaces cross.
     mesh = _mesh(
