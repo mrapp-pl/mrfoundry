@@ -776,9 +776,10 @@ def estimate_thinnest_wall(
         The estimate, or ``None`` when the grid has no voxel inside the solid.
 
     Raises:
-        ValueError: If ``distance_m`` does not have the shape of the grid, or if it is
-            ``None`` and the grid is outside the float32 range of the distance transform
-            (see :func:`check_edt_float32_range`).
+        ValueError: If ``distance_m`` does not have the shape of the grid, or if the
+            distance field is computed here (``distance_m`` is ``None`` and the grid has a
+            voxel inside the solid) and the grid is outside the float32 range of the
+            distance transform (see :func:`check_edt_float32_range`).
     """
     if distance_m is not None and np.shape(distance_m) != grid.shape:
         raise ValueError(

@@ -125,10 +125,23 @@ def test_anisotropic_spacing_within_the_float32_range_is_accepted() -> None:
 
 
 def test_a_given_distance_field_is_not_checked() -> None:
-    # The check guards the edt call; a field the caller computed is used as it is.
-    grid = _block(1e-3)
-    field = _distance_field(grid)
-    assert estimate_thinnest_wall(grid, distance_m=field) == estimate_thinnest_wall(grid)
+    # The check guards the edt call; a field the caller computed is used as it is, even on a
+    # grid whose spacing is outside the range.
+    grid = _block(1e-23)
+    with pytest.raises(ValueError, match="smallest squared spacing"):
+        check_edt_float32_range(grid)
+    field = _distance_field(_block(1e-3)) * 1e-20
+    estimate = estimate_thinnest_wall(grid, distance_m=field)
+    assert estimate is not None
+    assert estimate.max_distance_m == float(field.max())
+
+
+def test_a_grid_with_no_solid_voxel_is_not_checked() -> None:
+    # edt does not run when there is no voxel inside the solid, so nothing can go wrong.
+    grid = _grid(np.zeros((5, 5, 5), dtype=bool), (1e-23,) * 3)
+    with pytest.raises(ValueError, match="smallest squared spacing"):
+        check_edt_float32_range(grid)
+    assert estimate_thinnest_wall(grid) is None
 
 
 def _t0_plate() -> VoxelGrid:

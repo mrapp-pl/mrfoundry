@@ -20,6 +20,7 @@ or the criterion is decided.
 
 import math
 
+import edt
 import numpy as np
 import pytest
 
@@ -241,9 +242,18 @@ def test_anisotropic_spacing_within_the_float32_range_is_computed() -> None:
         pytest.param(_block(_just_inside_the_smallest_spacing()), id="smallest"),
     ],
 )
-def test_field_equals_the_field_of_the_thinnest_wall_estimate(grid: VoxelGrid) -> None:
-    # Both paths call edt the same way, so their fields are bit-identical.
-    np.testing.assert_array_equal(distance_field_m(grid).values_m, resolution._distance_field(grid))
+def test_field_equals_the_field_of_edt(grid: VoxelGrid) -> None:
+    # The range check does not change the edt call, so the field is bit-identical to it. The
+    # thinnest-wall estimate in mrfoundry.mesh is pinned to the same call by its own tests.
+    expected = edt.edt(
+        np.array(grid.mask, order="C", copy=True),
+        anisotropy=grid.spacing_m,
+        black_border=True,
+        parallel=1,
+    )
+    np.testing.assert_array_equal(
+        distance_field_m(grid).values_m, np.asarray(expected, dtype=np.float64)
+    )
 
 
 @pytest.mark.parametrize("voxels", [4, 16, 64, 256, 1024, 4096])
