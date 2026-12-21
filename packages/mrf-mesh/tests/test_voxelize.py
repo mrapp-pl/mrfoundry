@@ -139,6 +139,7 @@ def test_voxelize_checks_the_spacing_before_any_computation(
     assert str(raised.value) == expected
     monkeypatch.setattr(voxelization, "find_shells", not_reached)
     monkeypatch.setattr(voxelization, "fill_material", not_reached)
+    monkeypatch.setattr(voxelization, "_fill", not_reached)
     with pytest.raises(ValueError, match="finite positive cell volume") as raised:
         voxelize(mesh, layout)
     assert str(raised.value) == expected
@@ -186,12 +187,14 @@ def test_stacked_volume_that_overflows_raises(face_weights: np.ndarray | None) -
     cells, and 512 of them overflow. Without the check, ``stacked_volume_m3`` was inf, a
     silent wrong result that the generation pipeline compares with the mesh volume. The
     message is the one of :attr:`VoxelGrid.volume_m3` for the same cells, with the name of
-    the checked quantity.
+    the checked quantity. The grid alone is still filled, as before: its volume raises
+    only where it is read.
     """
     triangles_m, layout = _huge_box(1e102)
     with pytest.raises(ValueError, match=r"^stacked_volume_m3 must be finite") as raised:
         fill_material(triangles_m, layout, face_weights)
-    grid = VoxelGrid.from_layout(layout, np.ones(layout.shape, dtype=bool))
+    grid = voxelize_triangles(triangles_m, layout, face_weights)
+    assert grid.inside_count == 512
     with pytest.raises(ValueError, match=r"^volume_m3 must be finite") as from_grid:
         _ = grid.volume_m3
     assert str(raised.value) == "stacked_" + str(from_grid.value)
@@ -254,6 +257,7 @@ def test_voxelize_checks_the_origin_before_any_computation(
     assert str(raised.value) == expected
     monkeypatch.setattr(voxelization, "find_shells", not_reached)
     monkeypatch.setattr(voxelization, "fill_material", not_reached)
+    monkeypatch.setattr(voxelization, "_fill", not_reached)
     with pytest.raises(ValueError, match="origin_m must be finite") as raised:
         voxelize(mesh, layout)
     assert str(raised.value) == expected

@@ -16,7 +16,13 @@ from numpy.typing import ArrayLike, NDArray
 from mrfoundry.core.validity import is_normal_positive
 from mrfoundry.mesh.alignment import Alignment, GridLayout
 
-__all__ = ["GENERATOR_NAME", "GENERATOR_VERSION", "VoxelGrid", "package_version"]
+__all__ = [
+    "GENERATOR_NAME",
+    "GENERATOR_VERSION",
+    "VoxelGrid",
+    "checked_total_volume_m3",
+    "package_version",
+]
 
 GENERATOR_NAME = "mrfoundry.mesh.voxel_center_material_count"
 """Name of the voxel fill method recorded in the provenance."""
@@ -92,6 +98,26 @@ def _checked_volume_m3(
             "is not finite"
         )
     return volume_m3
+
+
+def checked_total_volume_m3(cells: float, cell_volume_m3: float, name: str = "volume_m3") -> float:
+    """The volume ``cells * cell_volume_m3`` of ``cells`` cells; a ValueError where not finite.
+
+    The public form of the total volume check of :attr:`VoxelGrid.volume_m3`, with its
+    message, for the volumes that count the voxels of a region or a zone themselves (issue
+    #1600): a grid of 1e102 m cells has a finite cell volume, but 512 of them overflow. The
+    product is the one those volumes computed before, so a finite total is unchanged, bit
+    for bit.
+
+    Args:
+        cells: Number of cells, or a sum of cell counts or fractions.
+        cell_volume_m3: Volume of one cell.
+        name: Name of the checked quantity, for the message.
+
+    Raises:
+        ValueError: If the total volume is not finite.
+    """
+    return _checked_volume_m3(cells * cell_volume_m3, cells, cell_volume_m3, name)
 
 
 @dataclass(frozen=True, eq=False)
