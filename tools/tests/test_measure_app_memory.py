@@ -1,7 +1,7 @@
 """Tests for ``tools/measure_app_memory.py``: the memory the app and the system need.
 
 The smoke test runs the whole tool on Linux with a small generated STL: the app in its own
-process on Qt's ``offscreen`` platform, the project opened, a 16 MiB dummy job. It takes
+process on Qt's ``offscreen`` platform, the project opened, a 64 MiB dummy job. It takes
 under 10 s on the cloud container, so it is not ``slow``.
 """
 
@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+import time
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -45,6 +46,12 @@ def _result(**rows: int) -> dict[str, Any]:
     }
 
 
+def test_the_units_are_those_of_mrf_import() -> None:
+    from mrfoundry.core.units import LENGTH_UNITS
+
+    assert tool._parser()._option_string_actions["--unit"].choices == LENGTH_UNITS
+
+
 def test_meminfo_fields_are_read_in_bytes() -> None:
     text = "MemTotal:       16000 kB\nCommitted_AS:    2048 kB\nHugePages_Total:       0\n"
     assert tool.parse_meminfo(text) == {"MemTotal": 16000 * 1024, "Committed_AS": 2048 * 1024}
@@ -56,8 +63,9 @@ def test_meminfo_fields_are_read_in_bytes() -> None:
 )
 def test_committed_and_physical_memory_come_from_the_os() -> None:
     committed, physical = tool.system_memory_bytes()
-    assert committed > 0
-    assert physical > 0
+    # Bytes, not pages or kB: any machine that runs the app has more than these.
+    assert committed > 64 * tool.MIB_BYTES
+    assert physical > 256 * tool.MIB_BYTES
 
 
 def test_touched_memory_has_the_requested_size() -> None:
@@ -120,6 +128,8 @@ def test_a_missing_model_and_a_bad_job_size_are_argument_errors(
 ) -> None:
     for argv, text in (
         (["--model", str(tmp_path / "none.stl")], "argument --model: file not found"),
+        (["--model", str(tmp_path / "part.obj")], "is not an STL or STEP file"),
+        (["--unit", "furlong"], "argument --unit: invalid choice"),
         (["--job-mib", "0"], "argument --job-mib: must be at least 1"),
         (["--timeout-s", "nan"], "argument --timeout-s: must be positive"),
     ):
@@ -158,6 +168,22 @@ def test_a_model_that_cannot_be_imported_is_reported_without_a_traceback(
 
 @pytest.mark.gui
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux smoke test")
+def test_a_project_the_app_cannot_open_is_an_error_not_a_hang_or_the_demo_solid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The app reports a failed open in a modal dialog; the worker must not wait for a click,
+    # and the demo solid the window shows at start must not pass for the project.
+    bad = tmp_path / "project.mrcast"
+    bad.write_bytes(b"not a zip archive")
+    monkeypatch.setattr(tool, "_run_prepare", lambda *args, **kwargs: bad)
+    started = time.monotonic()
+    with pytest.raises(tool.MeasurementError, match="the app did not open the project"):
+        tool.measure(job_mib=1, timeout_s=60.0)
+    assert time.monotonic() - started < 60.0
+
+
+@pytest.mark.gui
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux smoke test")
 def test_the_tool_measures_every_row_with_a_small_model(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -166,8 +192,9 @@ def test_the_tool_measures_every_row_with_a_small_model(
     model = tmp_path / "block.stl"
     trimesh.creation.box(extents=[40.0, 30.0, 20.0]).export(model, file_type="stl")
     out = tmp_path / "memory.json"
-    job_mib = 16
-    assert tool.main(["--model", str(model), "--job-mib", str(job_mib), "--out", str(out)]) == 0
+    job_mib = 64
+    argv = ["--model", str(model), "--job-mib", str(job_mib), "--timeout-s", "60"]
+    assert tool.main([*argv, "--out", str(out)]) == 0
 
     printed = capsys.readouterr().out
     result = json.loads(out.read_text(encoding="utf-8"))

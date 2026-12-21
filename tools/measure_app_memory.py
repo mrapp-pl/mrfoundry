@@ -19,9 +19,10 @@ The tool runs three processes besides itself, so each number belongs to one of t
    solids of ``tools/make_t0_models.py`` are smaller), and the size of the part is what sets
    the analysis grid at a given voxel size. ``--model PATH`` uses an STL or STEP file of
    your own instead.
-2. The app child starts the desktop app (``mrfoundry.app.main.create_main_window``, the same
-   window the app shows), shows it, opens the project and shows the model in the 3D view.
-   On Linux without ``DISPLAY`` and ``WAYLAND_DISPLAY`` it uses Qt's ``offscreen``
+2. The app child starts the desktop app's main window the way ``tools/bench_gui.py`` does
+   (``mrfoundry.app.main.create_main_window``, in English, with its own settings file; the
+   app's start-up logging is not set up), shows it, opens the project and shows the model in
+   the 3D view. On Linux without ``DISPLAY`` and ``WAYLAND_DISPLAY`` it uses Qt's ``offscreen``
    platform unless ``QT_QPA_PLATFORM`` is set. The 3D view is built only where OpenGL works
    (``mrfoundry.app.opengl.probe_opengl``), as in ``tools/bench_gui.py``; the table states
    whether it was (``view_3d``). Run the tool under ``xvfb-run -a`` on a Linux machine
@@ -32,7 +33,7 @@ The tool runs three processes besides itself, so each number belongs to one of t
 
 The tool reads, from the operating system:
 
-* ``physical_memory_bytes``: the installed physical memory (``MemTotal`` of
+* ``physical_memory_bytes``: the physical memory the OS can use (``MemTotal`` of
   ``/proc/meminfo`` on Linux, ``PhysicalTotal`` of ``GetPerformanceInfo`` on Windows);
 * ``committed_before_open_bytes``, ``committed_project_open_bytes`` and
   ``committed_during_job_bytes``: the system's committed memory (``Committed_AS`` on Linux,
@@ -45,11 +46,14 @@ The tool reads, from the operating system:
 
 ``job_requested_bytes`` is the size asked with ``--job-mib``, the only number that does not
 come from the operating system. Committed memory is system-wide, so other programs change
-it too: run the tool on an otherwise idle machine.
+it too: run the tool on an otherwise idle machine. In a container, ``/proc/meminfo`` shows
+the machine's values, not the container's memory limit.
 
 The tool prints one Markdown table. ``--out PATH`` also writes it, as Markdown for ``.md``
 and as JSON for ``.json``. Exit codes: 0 when the table was written, 1 when the measurement
-failed (one ``error:`` line), 2 for a bad argument (also checked before anything runs).
+failed (one ``error:`` line, also when ``--out`` cannot be written at the end), 2 for a bad
+argument (checked before anything runs). The app child turns any message box into an error
+instead of waiting for a click.
 Linux and Windows only.
 """
 
@@ -68,10 +72,12 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from types import ModuleType
 from typing import IO, Any
+
+from mrfoundry.core.units import LENGTH_UNITS
 
 _TOOLS_DIR = Path(__file__).resolve().parent
 
@@ -84,6 +90,8 @@ DEFAULT_PART = "t4"
 MIB_BYTES = 1024 * 1024
 OUT_SUFFIXES = (".md", ".json")
 _STEP_SUFFIXES = (".step", ".stp")
+MODEL_SUFFIXES = (".stl", *_STEP_SUFFIXES)
+
 _POLL_INTERVAL_S = 0.01
 
 ROWS = (
@@ -98,7 +106,7 @@ ROWS = (
 """The rows of the table, in order. Every value is in bytes."""
 
 ROW_MEANINGS = {
-    "physical_memory_bytes": "installed physical memory",
+    "physical_memory_bytes": "physical memory the OS can use",
     "app_peak_working_set_bytes": "peak working set of the app process",
     "committed_before_open_bytes": "system committed memory, app started, no project",
     "committed_project_open_bytes": "system committed memory, project open and shown",
@@ -261,8 +269,36 @@ def _stdin_lines() -> queue.Queue[str]:
     return lines
 
 
+def _suppress_dialogs(shown: list[str]) -> None:
+    """Make every message box return at once and record its text in ``shown``.
+
+    A modal dialog would block the event loop, and so the tool, until someone clicks it.
+    The app reports a failed open in such a dialog; the worker turns it into an error.
+    """
+    from PySide6.QtWidgets import QMessageBox
+
+    ok = QMessageBox.StandardButton.Ok
+
+    def exec_box(box: QMessageBox) -> int:
+        shown.append(box.text())
+        return int(ok.value)
+
+    def static_box(*args: Any, **kwargs: Any) -> QMessageBox.StandardButton:
+        texts = [arg for arg in args if isinstance(arg, str)]
+        shown.append(texts[-1] if texts else "")
+        return ok
+
+    QMessageBox.exec = exec_box  # type: ignore[method-assign, assignment]
+    for name in ("warning", "critical", "information", "question"):
+        setattr(QMessageBox, name, staticmethod(static_box))
+
+
 def _app_worker(project: Path, settings_dir: Path, timeout_s: float) -> int:
-    """App child: start the app, open ``project`` when told, report the peak at the end."""
+    """App child: start the app, open ``project`` when told, report the peak at the end.
+
+    It waits for commands without a time limit: when the parent goes away, stdin closes and
+    the worker ends. Only opening the project has the limit ``timeout_s``.
+    """
     if (
         sys.platform.startswith("linux")
         and not os.environ.get("QT_QPA_PLATFORM")
@@ -277,6 +313,8 @@ def _app_worker(project: Path, settings_dir: Path, timeout_s: float) -> int:
     from mrfoundry.app.opengl import probe_opengl
 
     app = QApplication([sys.argv[0]])
+    dialogs: list[str] = []
+    _suppress_dialogs(dialogs)
     view_3d = probe_opengl().available
     settings = QSettings(str(settings_dir / "settings.ini"), QSettings.Format.IniFormat)
     window = create_main_window(app, settings, language="en", view_3d=view_3d)
@@ -284,26 +322,13 @@ def _app_worker(project: Path, settings_dir: Path, timeout_s: float) -> int:
     app.processEvents()
     commands = _stdin_lines()
 
-    def wait_for(condition: Callable[[], bool], what: str) -> None:
-        deadline = time.monotonic() + timeout_s
-        while not condition():
-            if time.monotonic() > deadline:
-                raise TimeoutError(f"the app did not {what} within {timeout_s} s")
-            app.processEvents()
-            time.sleep(_POLL_INTERVAL_S)
-
     def next_command() -> str:
-        found: list[str] = []
-
-        def arrived() -> bool:
+        while True:
             try:
-                found.append(commands.get_nowait())
+                return commands.get_nowait()
             except queue.Empty:
-                return False
-            return True
-
-        wait_for(arrived, "get a command")
-        return found[0]
+                app.processEvents()
+                time.sleep(_POLL_INTERVAL_S)
 
     print(_READY, flush=True)
     if next_command() != _OPEN:
@@ -311,12 +336,20 @@ def _app_worker(project: Path, settings_dir: Path, timeout_s: float) -> int:
     if not window.open_project(project):
         print("error: the app did not start opening the project", file=sys.stderr)
         return 1
-    wait_for(lambda: not window.is_busy, "open the project")
-    surface = window.surface_mesh
-    if surface is None:
-        print("error: the app shows no model after opening the project", file=sys.stderr)
-        return 1
+    deadline = time.monotonic() + timeout_s
+    while window.is_busy:
+        if time.monotonic() > deadline:
+            print(f"error: the app did not open the project within {timeout_s} s", file=sys.stderr)
+            return 1
+        app.processEvents()
+        time.sleep(_POLL_INTERVAL_S)
     app.processEvents()
+    surface = window.surface_mesh
+    opened = window.project_path
+    if dialogs or surface is None or opened is None or opened.resolve() != project.resolve():
+        reason = dialogs[-1].replace("\n", " ") if dialogs else "it is not open after the job"
+        print(f"error: the app did not open the project: {reason}", file=sys.stderr)
+        return 1
     print(_OPENED, flush=True)
     next_command()  # quit, sent after the dummy job was sampled
     result = {
@@ -391,15 +424,19 @@ class _Child:
         lines = [line for line in self._stderr.read().splitlines() if line.strip()]
         return MeasurementError(f"the {self.name} {what}{_last_line(lines)}")
 
-    def expect(self, prefix: str) -> str:
-        """Wait for the next stdout line that starts with ``prefix``; return the rest."""
-        deadline = time.monotonic() + self.timeout_s
+    def expect(self, prefix: str, timeout_s: float | None = None) -> str:
+        """Wait for the next stdout line that starts with ``prefix``; return the rest.
+
+        ``timeout_s`` replaces the child's own time limit for this one wait.
+        """
+        limit_s = self.timeout_s if timeout_s is None else timeout_s
+        deadline = time.monotonic() + limit_s
         while True:
             remaining = deadline - time.monotonic()
             try:
                 line = self._lines.get(timeout=max(remaining, 0.0))
             except queue.Empty:
-                raise self._failure(f"did not answer within {self.timeout_s} s") from None
+                raise self._failure(f"did not answer within {limit_s} s") from None
             if line is None:
                 raise self._failure("stopped early")
             if line.startswith(prefix):
@@ -472,8 +509,17 @@ def measure(
     with tempfile.TemporaryDirectory(prefix="mrf-app-memory-") as tmp:
         directory = Path(tmp)
         project = _run_prepare(model, unit, directory, timeout_s, env)
+        settings_dir = directory / "settings"
+        settings_dir.mkdir()
         app = _Child(
-            ["--app-worker", str(project), "--timeout-s", str(timeout_s)],
+            [
+                "--app-worker",
+                str(project),
+                "--settings-dir",
+                str(settings_dir),
+                "--timeout-s",
+                str(timeout_s),
+            ],
             "app",
             timeout_s,
             env,
@@ -483,7 +529,8 @@ def measure(
             app.expect(_READY)
             committed_before, physical = system_memory_bytes()
             app.send(_OPEN)
-            app.expect(_OPENED)
+            # The app gives up opening after timeout_s and says why; wait a little longer.
+            app.expect(_OPENED, 2 * timeout_s)
             committed_open, _ = system_memory_bytes()
             job = _Child(["--job-worker", str(job_bytes)], "dummy job", timeout_s, env)
             job_result = json.loads(job.expect(_TOUCHED))
@@ -581,7 +628,9 @@ def _parser() -> argparse.ArgumentParser:
         type=Path,
         help="measure this STL or STEP file (default: the generated T4 placeholder)",
     )
-    parser.add_argument("--unit", default="mm", help="unit of an STL model (default mm)")
+    parser.add_argument(
+        "--unit", default="mm", choices=LENGTH_UNITS, help="unit of an STL model (default mm)"
+    )
     parser.add_argument(
         "--job-mib",
         type=_positive_int,
@@ -597,6 +646,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--out", type=Path, help="also write the table (.md or .json)")
     parser.add_argument("--prepare-worker", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--app-worker", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--settings-dir", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--job-worker", type=int, help=argparse.SUPPRESS)
     return parser
 
@@ -623,13 +673,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.prepare_worker is not None:
         return _prepare(args.model, args.unit, args.prepare_worker)
     if args.app_worker is not None:
-        with tempfile.TemporaryDirectory(prefix="mrf-app-memory-settings-") as tmp:
-            return _app_worker(args.app_worker, Path(tmp), args.timeout_s)
+        return _app_worker(args.app_worker, args.settings_dir, args.timeout_s)
     if args.job_worker is not None:
         return _job_worker(args.job_worker)
     _check_out(parser, args.out)
-    if args.model is not None and not args.model.is_file():
-        parser.error(f"argument --model: file not found: '{args.model}'")
+    if args.model is not None:
+        if args.model.suffix.lower() not in MODEL_SUFFIXES:
+            parser.error(f"argument --model: '{args.model}' is not an STL or STEP file")
+        if not args.model.is_file():
+            parser.error(f"argument --model: file not found: '{args.model}'")
     try:
         result = measure(args.model, unit=args.unit, job_mib=args.job_mib, timeout_s=args.timeout_s)
     except MeasurementError as error:

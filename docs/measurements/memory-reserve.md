@@ -18,8 +18,11 @@ The tool starts three processes besides itself, so that each number belongs to o
    analysis grid at a given voxel size. The T0 sphere has more triangles (5120 against 188), but at these counts the
    triangles are not what costs memory. `--model PATH` measures an STL or STEP file of your own instead (`--unit` for
    STL, default mm).
-2. **The app.** A child process starts the desktop app (the main window of `mrfoundry.app.main.create_main_window`),
-   shows it, then opens the project and shows the model in the 3D view. It keeps processing Qt events until the end.
+2. **The app.** A child process starts the desktop app's main window the way `tools/bench_gui.py` does
+   (`mrfoundry.app.main.create_main_window`, in English, with its own settings file; the app's start-up logging is not
+   set up), shows it, then opens the project and shows the model in the 3D view. It keeps processing Qt events until
+   the end. A message box (for example the one that says a project cannot be opened) does not wait for a click: the
+   tool stops with an `error:` line that gives its text.
    - On Linux without `DISPLAY` and `WAYLAND_DISPLAY`, the app uses Qt's `offscreen` platform unless `QT_QPA_PLATFORM`
      is set.
    - The 3D view is built only where OpenGL works (as in `tools/bench_gui.py`). The output says whether it was
@@ -34,7 +37,8 @@ project, when the project is open and shown, and while the dummy job holds its m
 peak working set.
 
 Committed memory is system-wide: every other program changes it too. Close other programs and run the tool on an otherwise
-idle machine, and run it more than once.
+idle machine, and run it more than once. In a container, `/proc/meminfo` shows the values of the machine, not the
+container's memory limit, so measure on the machine itself.
 
 ## Commands
 
@@ -61,8 +65,9 @@ Options: `--model PATH` (STL or STEP), `--unit` (STL unit, default mm), `--job-m
 `--timeout-s S` (time limit of each step, default 300 s), `--out PATH` (`.md` or `.json`).
 
 The tool prints one Markdown table on stdout and writes it to `--out` as Markdown (`.md`) or JSON (`.json`). Exit codes:
-0 when the table was written, 1 when the measurement failed (one `error:` line on stderr), 2 for a bad argument such as an
-`--out` in a folder that does not exist (one `error:` line after the usage, checked before anything runs). The tool runs
+0 when the table was written, 1 when the measurement failed (one `error:` line on stderr; also when `--out` cannot be
+written at the end), 2 for a bad argument such as an `--out` in a folder that does not exist, a `--model` that is not an
+STL or STEP file or an unknown `--unit` (one `error:` line after the usage, checked before anything runs). The tool runs
 on Linux and Windows only.
 
 ## What each column and row means
@@ -77,7 +82,7 @@ which is the size asked with `--job-mib`.
 
 | Row | Linux source | Windows source | Meaning |
 |---|---|---|---|
-| `physical_memory_bytes` | `MemTotal` in `/proc/meminfo` | `PhysicalTotal` x `PageSize` of `GetPerformanceInfo` | Installed physical memory. |
+| `physical_memory_bytes` | `MemTotal` in `/proc/meminfo` | `PhysicalTotal` x `PageSize` of `GetPerformanceInfo` | The physical memory the operating system can use (a little less than the installed RAM). |
 | `app_peak_working_set_bytes` | `VmHWM` in the app process's `/proc/self/status` | `PeakWorkingSetSize` of `GetProcessMemoryInfo` in the app process | The most physical memory the app process used at any time in the run: start, open, 3D view, and the time the job ran. |
 | `committed_before_open_bytes` | `Committed_AS` in `/proc/meminfo` | `CommitTotal` x `PageSize` (the commit charge) | Memory the whole system has committed with the app started and no project open. |
 | `committed_project_open_bytes` | as above | as above | The same with the project open and the model shown. |
