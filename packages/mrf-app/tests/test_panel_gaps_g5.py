@@ -17,6 +17,7 @@ from PySide6.QtCore import QLocale
 from PySide6.QtGui import QValidator
 from PySide6.QtWidgets import QSlider
 
+from mrfoundry.app import model_panel as model_panel_module
 from mrfoundry.app.model_panel import ModelPanel, format_quantity
 from mrfoundry.app.numeric_input import DecimalSpinBox
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel, mid_height_m
@@ -54,6 +55,12 @@ def _import_result(volume_m3: float) -> Any:
         source_unit="mm",
         warnings=[],
     )
+
+
+@pytest.fixture(autouse=True)
+def _fake_meshes_are_one_body(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fake meshes of these tests carry no triangles; they stand for a single body."""
+    monkeypatch.setattr(model_panel_module, "has_internal_surface", lambda mesh: False)
 
 
 @pytest.fixture

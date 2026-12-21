@@ -2,6 +2,15 @@
 
 The model comes from ``mrfoundry.workflow.import_casting_model`` (ADR 0008). Lengths are
 shown in millimeters; they come in meters and are converted here, for display only (rule 1).
+
+The surface area is the area of every triangle of the mesh. Where separate bodies of the
+model touch or overlap, some triangles lie against or inside another body: they are surface
+of the mesh but not of the casting, and the modulus leaves them out of its cooling area
+(``mrfoundry.analysis.modulus``, "Internal surface"). The panel then withholds the area with
+a note, as it withholds the volume after an overlap warning, instead of showing the larger
+mesh area. It does not show the area of the material boundary instead: a triangle that a
+neighboring body covers only in part would have to be split along the contact, which the
+modulus does per voxel, with the voxel grid, and the panel has no grid.
 """
 
 from __future__ import annotations
@@ -10,6 +19,7 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass
 
+import numpy as np
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QDockWidget, QVBoxLayout, QWidget
 
@@ -23,13 +33,36 @@ from mrfoundry.app.side_panel import (
     set_scrollable_body,
 )
 from mrfoundry.core.units import m2_to_cm2, m3_to_cm3
-from mrfoundry.geometry import VOLUME_UNRELIABLE_CODES, ImportWarning, ImportWarningCode
+from mrfoundry.geometry import (
+    VOLUME_UNRELIABLE_CODES,
+    ImportWarning,
+    ImportWarningCode,
+    SurfaceMesh,
+)
+from mrfoundry.geometry.shells import find_shells, on_material_boundary
 from mrfoundry.workflow import ImportResult
 
-__all__ = ["ModelPanel", "format_quantity"]
+__all__ = ["ModelPanel", "format_quantity", "has_internal_surface"]
 
 _PANEL_MIN_WIDTH_PX = 260
 _DISPLAY_DIGITS = 4
+# Numerical settings of the internal-surface test (:func:`has_internal_surface`), not
+# physical constants. A triangle is tested only when its bounding box comes within this
+# fraction of the bounding-box diagonal of the bounding box of another shell: far above the
+# offset of the material-boundary test (1e-6 of the diagonal), so no triangle that test
+# could find internal is skipped; a software parameter for speed only.
+_NEAR_OTHER_SHELL_FRACTION = 1e-3
+# Barycentric coordinates of the points tested on every such triangle: its centroid and a
+# point near each corner, so that a triangle covered by another body only near a corner is
+# found too.
+_SAMPLE_BARYCENTRIC = np.array(
+    [
+        [1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0],
+        [2.0 / 3.0, 1.0 / 6.0, 1.0 / 6.0],
+        [1.0 / 6.0, 2.0 / 3.0, 1.0 / 6.0],
+        [1.0 / 6.0, 1.0 / 6.0, 2.0 / 3.0],
+    ]
+)
 
 
 def format_quantity(value: float, decimal_point: str = C_DECIMAL_POINT) -> str:
@@ -51,6 +84,44 @@ def format_quantity(value: float, decimal_point: str = C_DECIMAL_POINT) -> str:
     return localize_number(text, decimal_point)
 
 
+def has_internal_surface(mesh: SurfaceMesh) -> bool:
+    """Whether some triangles of ``mesh`` lie against or inside another body of the model.
+
+    Such triangles are not on the boundary of the material
+    (:func:`mrfoundry.geometry.shells.on_material_boundary`), so the mesh area counts surface
+    the metal does not cool through. A surface with one closed shell has none, nor has a
+    body with internal voids: the surface of a void bounds the material. Only triangles
+    whose bounding box comes near the bounding box of another shell are tested, at their
+    centroid and near each corner (:data:`_SAMPLE_BARYCENTRIC`). A surface that is not
+    consistently oriented gives ``False``: the parity rule then decides, and every triangle
+    separates the inside from the outside (``on_material_boundary``).
+    """
+    structure = find_shells(mesh)
+    shells = structure.shells
+    if len(shells) < 2 or structure.face_weights is None:
+        return False
+    corners = mesh.triangles_m
+    reach = _NEAR_OTHER_SHELL_FRACTION * mesh.diagonal_m
+    low = corners.min(axis=1)
+    high = corners.max(axis=1)
+    boxes = np.array(
+        [
+            [low[shell.face_indices].min(axis=0), high[shell.face_indices].max(axis=0)]
+            for shell in shells
+        ]
+    )
+    near = np.zeros(len(corners), dtype=bool)
+    for k, box in enumerate(boxes):
+        meets = np.all((low <= box[1] + reach) & (high >= box[0] - reach), axis=1)
+        near |= meets & (structure.face_shell != k)
+    tested = np.flatnonzero(near)
+    if len(tested) == 0:
+        return False
+    points = np.einsum("sk,tkj->tsj", _SAMPLE_BARYCENTRIC, corners[tested]).reshape(-1, 3)
+    face_index = np.repeat(tested, len(_SAMPLE_BARYCENTRIC))
+    return not bool(on_material_boundary(mesh, structure, points, face_index).all())
+
+
 @dataclass(frozen=True)
 class _MeshNumbers:
     """The mesh quantities the panel shows, read once per imported result.
@@ -59,10 +130,12 @@ class _MeshNumbers:
     trimesh; reading them on every text update (every language switch) blocked the GUI.
     ``volume_m3`` is ``None`` when the panel does not show a volume (a surface that is not
     watertight, or an import warning that makes the volume unreliable), so it is not read.
+    ``area_m2`` is ``None`` when separate bodies touch or overlap (module docstring), so the
+    mesh area would count surface inside the material.
     """
 
     is_watertight: bool
-    area_m2: float
+    area_m2: float | None
     volume_m3: float | None
 
     @classmethod
@@ -73,9 +146,10 @@ class _MeshNumbers:
         volume_reliable = is_watertight and not any(
             w.code in VOLUME_UNRELIABLE_CODES for w in result.warnings
         )
+        area_reliable = not (is_watertight and has_internal_surface(mesh))
         return cls(
             is_watertight=is_watertight,
-            area_m2=mesh.area_m2,
+            area_m2=mesh.area_m2 if area_reliable else None,
             volume_m3=mesh.volume_m3 if volume_reliable else None,
         )
 
@@ -172,14 +246,25 @@ class ModelPanel(QDockWidget):
             ),
             self.tr("Triangles: {count}").format(count=len(mesh.faces)),
             self.tr("Watertight: yes") if numbers.is_watertight else self.tr("Watertight: no"),
-            self.tr("Surface area: {area} cm²").format(
-                area=format_quantity(m2_to_cm2(numbers.area_m2), point)
-            ),
+            self.area_line(),
             self.volume_line(),
             # TODO(source): show the mass (volume x density) once the data/ package holds
             # density values for the alloys (partner A); no density source exists yet.
         ]
         return "\n".join(lines)
+
+    def area_line(self) -> str:
+        """Return the surface area in cm², or a note when the bodies of the model touch.
+
+        The area of a model whose separate bodies touch or overlap is withheld: the mesh
+        area counts the faces inside the material (module docstring).
+        """
+        numbers = self._mesh_numbers()
+        if numbers is None or numbers.area_m2 is None:
+            return self.tr("Surface area: not available (separate bodies touch or overlap)")
+        return self.tr("Surface area: {area} cm²").format(
+            area=format_quantity(m2_to_cm2(numbers.area_m2), self.decimal_point())
+        )
 
     def volume_line(self) -> str:
         """Return the enclosed volume in cm³, or a note when the surface encloses none.
