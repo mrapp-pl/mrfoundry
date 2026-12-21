@@ -12,7 +12,6 @@ calls so the ``.ts`` files do not change. The Help menu itself is still built in
 the first two there, and ``bring_to_front`` is defined there.
 """
 
-from types import ModuleType
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QCoreApplication, QUrl
@@ -29,28 +28,23 @@ if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
 
 
-def _main_window_module() -> ModuleType:
-    """Return :mod:`mrfoundry.app.main_window` (imported here: it imports this module)."""
-    from mrfoundry.app import main_window
-
-    return main_window
-
-
 def about_title(window: "MainWindow") -> str:
     """Return the title of the About dialog."""
-    app_name = _main_window_module().APP_NAME
-    return QCoreApplication.translate("MainWindow", "About {app}").format(app=app_name)
+    from mrfoundry.app import main_window  # imported here: it imports this module
+
+    return QCoreApplication.translate("MainWindow", "About {app}").format(app=main_window.APP_NAME)
 
 
 def about_text(window: "MainWindow") -> str:
     """Return the text of the About dialog."""
-    app_name = _main_window_module().APP_NAME
+    from mrfoundry.app import main_window  # imported here: it imports this module
+
     text = QCoreApplication.translate(
         "MainWindow",
         "{app}, version {version}.\n\n"
         "Design of risers and gating systems for castings, "
         "with a source for every number.",
-    ).format(app=app_name, version=app_version())
+    ).format(app=main_window.APP_NAME, version=app_version())
     log_file = current_log_file()
     if log_file is not None:
         text += "\n\n" + QCoreApplication.translate("MainWindow", "Log file: {path}").format(
@@ -77,7 +71,8 @@ def show_about(window: "MainWindow") -> None:
 
 def show_user_guide(window: "MainWindow") -> None:
     """Open the offline user guide at its first page, or say that it is missing."""
-    main_window = _main_window_module()
+    from mrfoundry.app import main_window  # imported here: it imports this module
+
     guide_dir = main_window.user_guide_dir()
     if window.help_viewer is None or window.help_viewer.guide_dir != guide_dir:
         if not (guide_dir / USER_GUIDE_INDEX_NAME).is_file():
@@ -99,15 +94,18 @@ def show_user_guide(window: "MainWindow") -> None:
 
 def show_keyboard_shortcuts(window: "MainWindow") -> None:
     """Show the list of the window's keyboard shortcuts (Help > Keyboard shortcuts)."""
+    from mrfoundry.app import main_window  # imported here: it imports this module
+
     if window.shortcuts_dialog is None:
         actions = {name: getattr(window, name) for name in WINDOW_SHORTCUTS}
         window.shortcuts_dialog = ShortcutsDialog(actions, window)
-    _main_window_module().bring_to_front(window.shortcuts_dialog)
+    main_window.bring_to_front(window.shortcuts_dialog)
 
 
 def show_third_party_notices(window: "MainWindow") -> None:
     """Open the installed third-party notices file, or say that this run has none."""
-    main_window = _main_window_module()
+    from mrfoundry.app import main_window  # imported here: it imports this module
+
     path = main_window.notices_file()
     if path is None:
         QMessageBox.information(
