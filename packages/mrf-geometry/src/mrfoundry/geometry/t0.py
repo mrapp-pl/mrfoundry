@@ -91,7 +91,11 @@ def boxes_union_mesh(boxes: Sequence[Box]) -> trimesh.Trimesh:
     The mesh is built with trimesh's vertex merging, which joins coordinates closer than
     its merge tolerance (``trimesh.tol.merge``, 1e-8 m). A feature that small, such as a
     box edge or the gap between two box faces, would collapse and leave the mesh open, so
-    it is rejected up front.
+    it is rejected up front. trimesh merges by rounding each coordinate, multiplied by the
+    inverse of that tolerance, to a 64-bit integer. Corners too far from the origin for that
+    integer, about 9.2e10 m, are rejected, and so are two face planes more than the
+    tolerance apart that round to the same integer all the same, which float rounding can
+    do far from the origin.
 
     The union must also be a manifold solid along every edge. Where two occupied cells
     meet only along an edge and the two other cells around that edge are empty (a 2 x 2
@@ -108,10 +112,12 @@ def boxes_union_mesh(boxes: Sequence[Box]) -> trimesh.Trimesh:
     Raises:
         ValueError: No box is given, a corner is not finite, a box has
             ``max_corner <= min_corner`` on some axis, two distinct face planes along an
-            axis are no farther apart than the merge tolerance, or the union meets itself
-            only along an edge.
+            axis are no farther apart than the merge tolerance, a corner is too far from
+            the origin for the vertex merge, two face planes round to the same point of
+            the vertex merge grid, or the union meets itself only along an edge.
         RuntimeError: The mesh is not watertight all the same. The checks above cover every
-            known cause, so this is a safeguard and should not happen.
+            cause known for the vertex merge of the trimesh version in use; this is a
+            safeguard against a change in how trimesh merges vertices.
     """
     if not boxes:
         raise ValueError("at least one box is required")
@@ -134,6 +140,7 @@ def boxes_union_mesh(boxes: Sequence[Box]) -> trimesh.Trimesh:
                 f"more than the vertex merge tolerance of {merge_tolerance_m:.3g} m; make "
                 "every box and every gap between box faces larger"
             )
+    _require_distinct_merge_keys(planes, merge_tolerance_m)
     mids = [0.5 * (p[:-1] + p[1:]) for p in planes]
     cx, cy, cz = np.meshgrid(*mids, indexing="ij")
     occupied = np.zeros(cx.shape, dtype=bool)
@@ -175,12 +182,49 @@ def boxes_union_mesh(boxes: Sequence[Box]) -> trimesh.Trimesh:
 
     mesh = trimesh.Trimesh(vertices=np.array(vertices), faces=np.array(faces), process=True)
     # Every edge of the cell grid carries 0 or 2 boundary faces once the checkerboards are
-    # rejected, and the plane spacing check keeps distinct vertices apart when trimesh
-    # merges them, so the mesh is watertight by construction. The check stays as a
-    # safeguard against a case the checks above miss; no input is known to reach it.
+    # rejected, and _require_distinct_merge_keys keeps distinct vertices apart when trimesh
+    # merges them, so no input is known to reach this branch. It mirrors the vertex merge
+    # of the trimesh version in use, though; the check stays in case trimesh changes it.
     if not mesh.is_watertight:  # pragma: no cover - safeguard, see the comment above
         raise RuntimeError("box union mesh is not watertight")
     return mesh
+
+
+def _require_distinct_merge_keys(
+    planes: list[NDArray[np.float64]], merge_tolerance_m: float
+) -> None:
+    """Reject face planes that trimesh's vertex merge would join or cannot represent.
+
+    trimesh (``trimesh.grouping.merge_vertices``) multiplies every coordinate by
+    ``10**digits``, with ``digits`` taken from the merge tolerance, rounds it and casts it
+    to a 64-bit integer; vertices with equal integers are merged. A value past the int64
+    range does not survive the cast, and two distinct planes that round to the same integer
+    are joined; either leaves the mesh open.
+    """
+    import trimesh
+
+    scale = 10.0 ** trimesh.util.decimal_to_digits(merge_tolerance_m)
+    int64_limit = float(np.iinfo(np.int64).max)
+    names = "xyz"
+    for axis, axis_planes in enumerate(planes):
+        scaled = axis_planes * scale
+        farthest = int(np.argmax(np.abs(scaled)))
+        if abs(scaled[farthest]) >= int64_limit:
+            raise ValueError(
+                f"a box face along {names[axis]} lies {abs(axis_planes[farthest]):.3g} m from "
+                f"the origin, beyond the {int64_limit / scale:.3g} m that the vertex merge of "
+                f"trimesh can represent at its tolerance of {merge_tolerance_m:.3g} m; move "
+                "the boxes closer to the origin"
+            )
+        keys = np.round(scaled)
+        same = np.flatnonzero(keys[1:] == keys[:-1])
+        if same.size:
+            i = int(same[0])
+            raise ValueError(
+                f"box faces along {names[axis]} at {axis_planes[i]!r} m and "
+                f"{axis_planes[i + 1]!r} m round to the same point of the vertex merge grid "
+                f"of trimesh ({merge_tolerance_m:.3g} m); move them farther apart"
+            )
 
 
 def _require_manifold_edges(occupied: NDArray[np.bool_], planes: list[NDArray[np.float64]]) -> None:
