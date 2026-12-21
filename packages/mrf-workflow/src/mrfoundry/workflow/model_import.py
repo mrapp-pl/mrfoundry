@@ -101,6 +101,39 @@ class ImportResult:
     sha256: str
 
 
+def require_casting_model_file(path: Path) -> None:
+    """Raise unless ``path`` is a regular file or a symbolic link to one.
+
+    Each error names ``path``. The file is not opened, so a named pipe does not block.
+
+    Raises:
+        IsADirectoryError: ``path`` is a directory, or a symbolic link to one; its
+            ``filename`` is ``path``.
+        FileNotFoundError: ``path`` does not exist, or is a symbolic link whose target does
+            not exist.
+        OSError: ``path`` exists but is neither a regular file nor a directory, for example
+            a named pipe, a device or a symbolic link that loops.
+        PermissionError: ``path`` cannot be checked for lack of permission.
+    """
+    if path.is_dir():
+        raise IsADirectoryError(
+            errno.EISDIR, "casting model path is a directory, not a file", str(path)
+        )
+    if path.is_file():
+        return
+    try:
+        path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        # Missing, a dangling link, or a parent that is a file: the path does not exist.
+        raise FileNotFoundError(f"casting model file not found: {path}") from None
+    except PermissionError:
+        raise
+    except OSError:
+        # A link that loops (ELOOP; another error on Windows): it exists but leads nowhere.
+        pass
+    raise OSError(f"casting model path is not a regular file: {path}")
+
+
 def import_casting_model(
     path: str | os.PathLike[str],
     source_unit: str | None = None,
@@ -123,9 +156,14 @@ def import_casting_model(
         now: Timestamp of the provenance step; the current UTC time when ``None``.
 
     Raises:
-        FileNotFoundError: ``path`` does not exist.
+        FileNotFoundError: ``path`` does not exist, or is a symbolic link whose target does
+            not exist.
         IsADirectoryError: ``path`` is a directory, or a symbolic link to one; its
             ``filename`` is ``path``.
+        OSError: ``path`` exists but is neither a regular file nor a directory, for example
+            a named pipe or a symbolic link that loops; the message says it is not a regular
+            file and names ``path``. A :class:`PermissionError` from checking ``path`` is
+            raised as it is.
         mrfoundry.geometry.model_readers.UnsupportedFormatError: No reader in ``registry``
             handles the suffix; the message names the supported suffixes.
         mrfoundry.geometry.model_readers.ModelImportError: The file cannot be imported,
@@ -136,12 +174,7 @@ def import_casting_model(
     # The reader API takes a path, so the file is hashed before and after the read: the
     # recorded hash is then the hash of the bytes the reader imported, or the import fails.
     registry.reader_for(file_path)  # an unsupported suffix fails before the file is hashed
-    if file_path.is_dir():
-        raise IsADirectoryError(
-            errno.EISDIR, "casting model path is a directory, not a file", str(file_path)
-        )
-    if not file_path.is_file():
-        raise FileNotFoundError(f"casting model file not found: {file_path}")
+    require_casting_model_file(file_path)
     digest = _sha256(file_path)
     read = registry.read(file_path, source_unit)
     if _sha256(file_path) != digest:
