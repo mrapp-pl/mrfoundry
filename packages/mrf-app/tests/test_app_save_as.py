@@ -291,7 +291,7 @@ def test_save_as_after_open_model_suggests_the_name_new_project_suggests(
     assert list(tmp_path.glob("*.mrcast")) == []
 
 
-@pytest.mark.parametrize("damage", ["garbage", "another model"])
+@pytest.mark.parametrize("damage", ["garbage", "another model", "unreadable"])
 def test_save_as_rescues_unsaved_changes_when_the_open_file_cannot_be_read(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
 ) -> None:
@@ -302,6 +302,15 @@ def test_save_as_rescues_unsaved_changes_when_the_open_file_cannot_be_read(
     orientation = window.mold_orientation
     if damage == "garbage":
         project.write_bytes(b"not a project")
+    elif damage == "unreadable":  # the disk fails while Save as reads the open file
+        from mrfoundry.app import background_jobs
+
+        disk_error = OSError(5, "Input/output error", str(project))
+
+        def unreadable(_path: Path) -> object:
+            raise disk_error
+
+        monkeypatch.setattr(background_jobs, "load_project", unreadable)
     else:  # another program replaced the file with a project of another model
         other = tmp_path / "other"
         other.mkdir()
@@ -316,10 +325,15 @@ def test_save_as_rescues_unsaved_changes_when_the_open_file_cannot_be_read(
         result = import_casting_model(other / "block.stl", "mm", registry=build_reader_registry())
         create_project_from_import(result, project, overwrite=True)
     old_bytes = project.read_bytes()
-    warnings: list[tuple[str, str]] = []
+    # (title, text, "Show Details..." text). A plain QMessageBox.warning has no details.
+    warnings: list[tuple[str, str, str]] = []
     monkeypatch.setattr(
         "PySide6.QtWidgets.QMessageBox.warning",
-        lambda _parent, title, text, *_args: warnings.append((title, text)),
+        lambda _parent, title, text, *_args: warnings.append((title, text, "")),
+    )
+    monkeypatch.setattr(
+        "PySide6.QtWidgets.QMessageBox.exec",
+        lambda box: warnings.append((box.windowTitle(), box.text(), box.detailedText())),
     )
     rescue = tmp_path / "rescue.mrcast"
 
@@ -331,18 +345,35 @@ def test_save_as_rescues_unsaved_changes_when_the_open_file_cannot_be_read(
     stored = load_project(rescue).project.casting_model
     assert stored is not None
     assert stored.mold_orientation == orientation
+    could_not_read = (
+        "The project was saved as rescue.mrcast, but the open file block.mrcast could not be "
+        "read, so analyses another program may have added to it are not in rescue.mrcast:\n"
+    )
     if damage == "garbage":
+        expected = could_not_read + "The file is damaged or is not a valid mrFOUNDRY project."
+        error_class = "CorruptedProjectError"
+        detail_part = "block.mrcast"
+    elif damage == "unreadable":
         expected = (
-            "The project was saved as rescue.mrcast, but the open file block.mrcast could not be "
-            "read, so analyses another program may have added to it are not in rescue.mrcast:\n"
-            "The file is damaged or is not a valid mrFOUNDRY project."
+            could_not_read + "A file operation failed (disk, permissions, or the file is in use)."
         )
+        error_class = "OSError"
+        detail_part = str(disk_error)  # quotes the path with repr, as Windows paths need
     else:  # the file was read: it holds another model, and Save as never writes it
         expected = (
             "The project was saved as rescue.mrcast, but the open file block.mrcast now holds "
             "another casting model, so its analyses are not in rescue.mrcast."
         )
-    assert warnings == [("Analyses not merged", expected)]
+        error_class = "ProjectMismatchError"
+        detail_part = "another casting model"
+    assert [(title, text) for title, text, _details in warnings] == [
+        ("Analyses not merged", expected)
+    ]
+    # The technical detail of the error is under "Show Details...", not in the main text.
+    details = warnings[0][2]
+    assert details.startswith(f"{error_class}: ")
+    assert detail_part in details
+    assert details not in expected
 
 
 def test_save_as_after_open_model_drops_the_unstored_analysis(

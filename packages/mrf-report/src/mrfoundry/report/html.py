@@ -1036,11 +1036,16 @@ def _orientation(reference: CastingModelRef) -> str:
 
 
 def _parting_plane(reference: CastingModelRef) -> str:
-    """The stored flat parting plane: offset along the mold-top direction, or "not set"."""
+    """The stored flat parting plane: offset along the mold-top direction, or "not set".
+
+    The shown offset is 0 for a float residue below ``LENGTH_ZERO_BELOW_M``; ``data-si``, the
+    tooltip and the print parentheses keep the stored value.
+    """
     plane = reference.parting_plane
     if plane is None:
         return "not set"
-    offset = _mm(display_zero(plane.offset_m, LENGTH_ZERO_BELOW_M))
+    shown_m = display_zero(plane.offset_m, LENGTH_ZERO_BELOW_M)
+    offset = _scaled(plane.offset_m, m_to_mm(shown_m), "m", "mm")
     return f"flat, {offset} from the model origin along the mold top direction"
 
 

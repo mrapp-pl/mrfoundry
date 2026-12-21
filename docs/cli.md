@@ -153,8 +153,8 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  --spacing-mm X        voxel edge length in mm (default: chosen from the
-                        thinnest wall)
+  --spacing-mm X        largest voxel edge length in mm, fitted to the model
+                        per axis (default: chosen from the thinnest wall)
   --thinnest-wall-mm T  thickness of the thinnest relevant wall in mm, used as
                         given instead of the estimate (for the spacing, unless
                         --spacing-mm is given, and for the check)
@@ -163,6 +163,32 @@ options:
 
 `--spacing-mm` and `--thinnest-wall-mm` must be positive, finite numbers, not smaller than the
 smallest normal float (about 2.2e-308); a smaller value is a usage error.
+
+`--spacing-mm X` is the largest voxel edge, not necessarily the edge used. The faces of the
+model's bounding box lie on voxel faces, so each axis is divided into the smallest whole
+number of equal cells whose edge is not above `X`: each axis gets the largest edge not above
+`X` that fits the bounding box. The edges can therefore differ between the axes and be
+smaller than asked. (An extent that exceeds a whole number of cells only by coordinate
+rounding gets that number of cells, so an edge can exceed `X` by that rounding.) The grid
+also has one empty voxel layer on each side of the bounding box. The `spacing:` line shows
+the edges used; no separate note is printed. The spacing chosen from the thinnest wall is
+fitted the same way. For the 120 x 80 x 40 mm block (the second run also warns that the wall
+gets too few voxels):
+
+```text
+$ mrf analyze block.mrcast --spacing-mm 3.3
+...
+grid: 39 x 27 x 15 voxels
+spacing: 3.243 x 3.2 x 3.077 mm
+...
+$ mrf analyze block.mrcast --spacing-mm 200
+...
+grid: 3 x 3 x 3 voxels
+spacing: 120 x 80 x 40 mm
+...
+```
+
+Without `--spacing-mm` the spacing is chosen from the thinnest wall:
 
 ```text
 $ mrf analyze block.mrcast
@@ -215,8 +241,8 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  --spacing-mm X        voxel edge length in mm (default: chosen from the
-                        thinnest wall)
+  --spacing-mm X        largest voxel edge length in mm, fitted to the model
+                        per axis (default: chosen from the thinnest wall)
   --thinnest-wall-mm T  thickness of the thinnest relevant wall in mm, used as
                         given instead of the estimate (for the spacing, unless
                         --spacing-mm is given, and for the check)
