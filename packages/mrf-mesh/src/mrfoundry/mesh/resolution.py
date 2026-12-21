@@ -118,6 +118,8 @@ from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = [
     "DISTANCE_FIELD_RTOL",
+    "EDT_MAX_SQUARED_EXTENT_M2",
+    "EDT_MIN_SQUARED_SPACING_M2",
     "EXPLICIT_INPUT_ADVICE",
     "GIVEN_WALL_ABOVE_EXTENT_QUANTITY",
     "HIDDEN_RIDGE_MIN_VOXELS",
@@ -130,6 +132,7 @@ __all__ = [
     "WALL_ESTIMATE_BOUNDED_MIN_VOXELS",
     "WALL_ESTIMATE_UNCERTAINTY_VOXELS",
     "WallEstimate",
+    "check_edt_float32_range",
     "estimate_thinnest_wall",
     "given_wall_exceeds_extent",
     "hidden_section_warnings",
@@ -176,6 +179,21 @@ _CANDIDATE_BATCH = 262_144
 """Largest number of ridge candidates whose window half-widths, coordinates and thickness
 estimates are computed at once. It bounds the working memory of the ridge test that does
 not grow with the grid. A numerical parameter, not a physical constant."""
+
+# The edt package works with squared distances in float32. The two limits below are derived
+# from that type, not from physics, and are not data constants: outside them the squared
+# distances underflow to subnormals or zero, or overflow to inf, and the field is silently
+# wrong (issues #1608 and #1643).
+_EDT_FINFO = np.finfo(np.float32)
+
+EDT_MIN_SQUARED_SPACING_M2 = float(_EDT_FINFO.tiny)
+"""Smallest squared voxel edge, in square meters, that ``edt`` can compute with: the
+smallest normal float32. Below it, the squared distances lose precision or become 0."""
+
+EDT_MAX_SQUARED_EXTENT_M2 = float(_EDT_FINFO.max)
+"""Largest sum of the squared grid extents along the three axes, in square meters, that
+``edt`` can compute with: the largest finite float32. Above it, the squared distances can
+overflow to inf."""
 
 DISTANCE_FIELD_RTOL = 1e-6
 """Relative precision of the distance field, which the ``edt`` package computes in single
@@ -507,7 +525,44 @@ class WallEstimate:
         return self.hidden_max_distance_m / self.spacing_m
 
 
+def check_edt_float32_range(grid: VoxelGrid) -> None:
+    """Raise if the squared distances of ``grid`` leave the normal float32 range of ``edt``.
+
+    The ``edt`` package computes squared distances in float32. Call this before it runs on
+    ``grid``: the check only rejects grids, it does not change how a grid within the range
+    is computed.
+
+    Args:
+        grid: The voxel grid.
+
+    Raises:
+        ValueError: If the squared smallest voxel edge is below
+            :data:`EDT_MIN_SQUARED_SPACING_M2`, or the sum of the squared grid extents is
+            above :data:`EDT_MAX_SQUARED_EXTENT_M2`.
+    """
+    spacing_m = np.asarray(grid.spacing_m, dtype=np.float64)
+    # Squares far outside the float32 range may under- or overflow float64 too; 0 and inf
+    # are rejected below all the same.
+    with np.errstate(under="ignore", over="ignore"):
+        min_squared_spacing_m2 = float(spacing_m.min() ** 2)
+        extent_m = np.asarray(grid.shape, dtype=np.float64) * spacing_m
+        squared_extent_m2 = float(np.sum(extent_m**2))
+    if min_squared_spacing_m2 < EDT_MIN_SQUARED_SPACING_M2:
+        raise ValueError(
+            f"spacing_m {grid.spacing_m} is too small for the float32 distance transform: "
+            f"the smallest squared spacing {min_squared_spacing_m2!r} m^2 is below the "
+            f"smallest normal float32 {EDT_MIN_SQUARED_SPACING_M2!r}"
+        )
+    if not squared_extent_m2 <= EDT_MAX_SQUARED_EXTENT_M2:
+        raise ValueError(
+            f"spacing_m {grid.spacing_m} on a grid of shape {grid.shape} is too large for the "
+            f"float32 distance transform: the squared grid extent {squared_extent_m2!r} m^2 "
+            f"is above the largest float32 {EDT_MAX_SQUARED_EXTENT_M2!r}"
+        )
+
+
 def _distance_field(grid: VoxelGrid, parallel: int = 1) -> NDArray[np.float64]:
+    check_edt_float32_range(grid)
     # The edt package needs a writable buffer; the grid mask is read-only.
     field = edt.edt(
         np.array(grid.mask, order="C", copy=True),
@@ -721,7 +776,9 @@ def estimate_thinnest_wall(
         The estimate, or ``None`` when the grid has no voxel inside the solid.
 
     Raises:
-        ValueError: If ``distance_m`` does not have the shape of the grid.
+        ValueError: If ``distance_m`` does not have the shape of the grid, or if it is
+            ``None`` and the grid is outside the float32 range of the distance transform
+            (see :func:`check_edt_float32_range`).
     """
     if distance_m is not None and np.shape(distance_m) != grid.shape:
         raise ValueError(
