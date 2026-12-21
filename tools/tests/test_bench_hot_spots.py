@@ -345,6 +345,7 @@ def test_result_line_prints_the_voxels_target_exactly(
         assert isinstance(case, bench.Case)
         return bench.CaseResult(case.shape, case.target_voxels, "failed", detail="fake")
 
+    monkeypatch.setattr(bench.subprocess, "Popen", _no_child)
     monkeypatch.setattr(bench, "run_case", fake_run_case)
     code = bench.main(["--shape", "block", "--voxels", "1.5e6", "2.5e6", "--min-free-gb", "0"])
     assert code == 0
