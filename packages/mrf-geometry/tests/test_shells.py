@@ -7,6 +7,7 @@ from numpy.typing import ArrayLike
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.geometry import ImportWarningCode, SurfaceMesh, check_surface_mesh, t0
+from mrfoundry.geometry import shells as shells_module
 from mrfoundry.geometry.shells import (
     ShellRole,
     find_shells,
@@ -318,3 +319,129 @@ def test_every_point_is_on_the_boundary_of_a_single_body_or_a_void() -> None:
     points = hollow.triangles_m.mean(axis=1)
     index = np.arange(len(points))
     assert on_material_boundary(hollow, find_shells(hollow), points, index).all()
+
+
+def _random_boxes(rng: np.random.Generator, count: int, *, points: bool = False) -> np.ndarray:
+    """Random axis-aligned boxes in a 1 m cube, shape ``(count, 2, 3)``."""
+    lo = rng.uniform(0.0, 1.0, (count, 3))
+    size = np.zeros((count, 3)) if points else rng.uniform(0.0, 0.2, (count, 3))
+    return np.stack([lo, lo + size], axis=1)
+
+
+def _brute_force_pairs(a: np.ndarray, b: np.ndarray, tolerance_m: float) -> set[tuple[int, int]]:
+    meet = np.all(
+        (a[:, None, 0] <= b[None, :, 1] + tolerance_m)
+        & (b[None, :, 0] <= a[:, None, 1] + tolerance_m),
+        axis=2,
+    )
+    return {(int(i), int(j)) for i, j in zip(*np.nonzero(meet), strict=True)}
+
+
+_SMALL_CAP = 64
+
+
+def _small_cap_with_guard(monkeypatch: pytest.MonkeyPatch) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Lower the cell entry cap and stop a cell-size loop that never ends.
+
+    Returns:
+        The cell keys of the boxes of ``a`` and of ``b`` that every call of ``_grid_pairs``
+        holds at once, filled as they come.
+    """
+    monkeypatch.setattr(shells_module, "_MAX_CELL_ENTRIES", _SMALL_CAP)
+    cell_ranges = shells_module._cell_ranges
+    grid_pairs = shells_module._grid_pairs
+    calls = 0
+    held: list[tuple[np.ndarray, np.ndarray]] = []
+
+    def counted_cell_ranges(*args, **kwargs):  # type: ignore[no-untyped-def]
+        nonlocal calls
+        calls += 1
+        if calls > 1000:
+            raise RuntimeError("the cell-size loop of _box_pairs does not end")
+        return cell_ranges(*args, **kwargs)
+
+    def recorded_grid_pairs(a, b, cells_a, sorted_b, dims, *args):  # type: ignore[no-untyped-def]
+        first, extent, counts = cells_a
+        keys_a, _ = shells_module._cell_entries(first, extent, counts, dims)
+        held.append((keys_a, sorted_b[0]))
+        return grid_pairs(a, b, cells_a, sorted_b, dims, *args)
+
+    monkeypatch.setattr(shells_module, "_cell_ranges", counted_cell_ranges)
+    monkeypatch.setattr(shells_module, "_grid_pairs", recorded_grid_pairs)
+    return held
+
+
+@pytest.mark.parametrize(
+    ("count_a", "count_b", "points", "tolerance_m"),
+    [
+        (30, 20, False, 0.0),  # fewer boxes than the cap, more cell entries
+        (40, 30, False, 0.0),  # a and b together just above the cap
+        (60, 50, False, 0.01),
+        (80, 70, True, 0.0),  # point boxes, as in a point-in-shell test
+        (30, 100, False, 0.0),  # b alone above the cap
+        (100, 100, True, 0.0),  # both above the cap
+    ],
+)
+def test_box_pairs_beyond_the_cell_entry_cap_ends_and_finds_every_pair(
+    monkeypatch: pytest.MonkeyPatch, count_a: int, count_b: int, points: bool, tolerance_m: float
+) -> None:
+    # Issue #1606: every box takes at least one cell entry, so when the boxes alone exceed
+    # the cap, doubling the cell size never brought the entries under it; just below the
+    # cap it put nearly all boxes in one cell.
+    held = _small_cap_with_guard(monkeypatch)
+    rng = np.random.default_rng(1606)
+    a = _random_boxes(rng, count_a, points=points)
+    b = _random_boxes(rng, count_b)
+    yielded = [
+        (int(i), int(j))
+        for pa, pb in shells_module._box_pairs(a, b, tolerance_m)
+        for i, j in zip(pa, pb, strict=True)
+    ]
+    expected = _brute_force_pairs(a, b, tolerance_m)
+    assert expected
+    assert set(yielded) == expected
+    if points and tolerance_m == 0.0:
+        assert len(yielded) == len(expected)
+    assert all(len(keys_a) + len(keys_b) <= _SMALL_CAP for keys_a, keys_b in held)
+
+
+def test_box_pairs_beyond_the_cap_with_a_box_over_many_cells(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    held = _small_cap_with_guard(monkeypatch)
+    rng = np.random.default_rng(16061)
+    a = _random_boxes(rng, 50)
+    a[0] = [[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]]  # spans the whole grid
+    b = _random_boxes(rng, 40, points=True)
+    yielded = {
+        (int(i), int(j))
+        for pa, pb in shells_module._box_pairs(a, b, 0.0)
+        for i, j in zip(pa, pb, strict=True)
+    }
+    assert yielded == _brute_force_pairs(a, b, 0.0)
+    assert all(len(keys_a) + len(keys_b) <= _SMALL_CAP for keys_a, keys_b in held)
+
+
+def _candidate_pairs(keys_a: np.ndarray, keys_b: np.ndarray) -> int:
+    """Box pairs that share a cell, counted once per shared cell."""
+    cells_b, per_cell_b = np.unique(keys_b, return_counts=True)
+    index = np.minimum(np.searchsorted(cells_b, keys_a), len(cells_b) - 1)
+    return int(np.where(cells_b[index] == keys_a, per_cell_b[index], 0).sum())
+
+
+def test_box_pairs_below_the_cap_keep_a_fine_grid(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Fewer boxes than the cap, but more cell entries: doubling the cell size until the
+    # entries fit put nearly every box in one cell, so the broad phase tested all pairs
+    # (issue #1606). Doubling must stop once it no longer halves the entries.
+    held = _small_cap_with_guard(monkeypatch)
+    rng = np.random.default_rng(16061)
+    a = _random_boxes(rng, 45, points=True)
+    b = _random_boxes(rng, 18)  # 63 boxes: one entry each is just under the cap of 64
+    yielded = {
+        (int(i), int(j))
+        for pa, pb in shells_module._box_pairs(a, b, 0.0)
+        for i, j in zip(pa, pb, strict=True)
+    }
+    assert yielded == _brute_force_pairs(a, b, 0.0)
+    candidates = sum(_candidate_pairs(keys_a, keys_b) for keys_a, keys_b in held)
+    assert candidates <= len(a) * len(b) // 4
