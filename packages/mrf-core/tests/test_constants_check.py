@@ -147,6 +147,14 @@ def test_missing_constants_dir_fails(tmp_path: Path) -> None:
     assert main(["--constants-dir", str(tmp_path / "missing")], root=tmp_path) == 1
 
 
+def test_a_constants_dir_that_is_missing_or_a_file_is_named_as_such(tmp_path: Path) -> None:
+    _, bib = make_repo(tmp_path, {})
+    path = tmp_path / "constants"
+    assert check_constants(path, bib).errors == [f"{path}: constants directory does not exist"]
+    path.write_text("", encoding="utf-8")
+    assert check_constants(path, bib).errors == [f"{path}: constants path is not a directory"]
+
+
 def test_missing_bib_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     make_repo(tmp_path, {"a.toml": GOOD})
     assert main(["--bib", str(tmp_path / "missing.bib")], root=tmp_path) == 1

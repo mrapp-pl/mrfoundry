@@ -424,8 +424,7 @@ def test_a_missing_constants_dir_is_one_error(
 def test_a_constants_dir_that_is_a_file_is_an_error(tmp_path: Path) -> None:
     file = tmp_path / "constants.toml"
     file.write_text("", encoding="utf-8")
-    (error,) = check(PROFILE_A, constants_dir=file)
-    assert error.startswith(f"{file}: ")
+    assert check(PROFILE_A, constants_dir=file) == [f"{file}: constants path is not a directory"]
 
 
 def test_a_placeholder_page_is_an_error(tmp_path: Path) -> None:
@@ -566,6 +565,16 @@ def test_the_record_index_is_built_once(tmp_path: Path, monkeypatch: pytest.Monk
     assert report.entry_count > pour_count
     assert len(builds) == 1
     assert builds[0] > pour_count
+
+
+def test_a_file_in_place_of_a_directory_is_named_as_such(tmp_path: Path) -> None:
+    file = tmp_path / "part.mrcast"
+    file.write_bytes(b"a file")
+    assert check(file) == [f"{file}: profile path is not a directory"]
+    report = check_profile(PROFILE_B, PUBLIC_BIB, public_materials_dir=file)
+    assert [error for error in report.errors if str(file) in error] == [
+        f"{file}: materials path is not a directory"
+    ]
 
 
 def test_missing_directory_and_bib(tmp_path: Path) -> None:
