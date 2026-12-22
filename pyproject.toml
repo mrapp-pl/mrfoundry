@@ -184,6 +184,7 @@ root_packages = [
     "mrfoundry.report",
     "mrfoundry.assistant",
     "mrfoundry.app",
+    "mrfoundry.native",
 ]
 include_external_packages = true
 
@@ -215,6 +216,7 @@ forbidden_modules = [
     "mrfoundry.report",
     "mrfoundry.assistant",
     "mrfoundry.app",
+    "mrfoundry.native",
     "numpy",
     "scipy",
     "OCP",
@@ -235,6 +237,7 @@ forbidden_modules = [
     "mrfoundry.report",
     "mrfoundry.assistant",
     "mrfoundry.app",
+    "mrfoundry.native",
     "numpy",
     "scipy",
     "OCP",
