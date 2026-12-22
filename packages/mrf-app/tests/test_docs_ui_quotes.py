@@ -8,8 +8,8 @@ give the Polish UI text next to the English one) must be a ``<translation>`` of
 the same file in the same way. If a quote does not match, the docs are wrong (or
 the text changed in the code): fix the docs, not the ``.ts``.
 
-How quotes are recognized: each paragraph of the Markdown file (blank-line
-separated, code fences and inline code skipped) is joined into one line, and every
+How quotes are recognized: each paragraph, list item and table row of the Markdown
+file (code fences and inline code skipped) is joined into one line, and every
 ``"..."`` inside it is a quote. Normalization, applied to both sides:
 
 - whitespace runs collapse to one space (the docs wrap lines), and a literal
@@ -129,16 +129,28 @@ def _sources() -> list[str]:
     return out
 
 
+# A list item or a table row: a code span or a quote does not run into it from the line before.
+_NEW_BLOCK_RE = re.compile(r"\s*(?:[-*+]|\d+[.)]|\|)\s")
+# A backtick run closed by an equal one; a backslash before the first one makes it plain text.
+_CODE_SPAN_RE = re.compile(r"(?<![\\`])(`+)(?!`).+?(?<!`)\1(?!`)")
+# An HTML tag to GitHub, not an autolink (``<https://...>``). An even number of backslashes
+# before the ``<`` escapes the backslashes, not the ``<``.
+_BARE_TAG_RE = re.compile(r"(?<!\\)(?:\\\\)*(</?(?![A-Za-z][\w+.-]+:[^\s<>]*>)[A-Za-z][^<>]*>)")
+
+
 def _paragraphs(path: Path) -> list[str]:
     paragraphs: list[str] = []
     current: list[str] = []
     fenced = False
     for line in path.read_text(encoding="utf-8").splitlines():
-        if line.lstrip().startswith("```"):
+        if line.lstrip().startswith(("```", "~~~")):
             fenced = not fenced
             continue
         if fenced:
             continue
+        if current and _NEW_BLOCK_RE.match(line):
+            paragraphs.append(" ".join(current))
+            current = []
         if line.strip():
             current.append(line.strip())
         elif current:
@@ -151,7 +163,7 @@ def _paragraphs(path: Path) -> list[str]:
 
 def _prose(path: Path) -> list[str]:
     """The paragraphs without inline code: a span can hold straight quotes or ``<name>``."""
-    return [re.sub(r"`[^`]*`", "", paragraph) for paragraph in _paragraphs(path)]
+    return [_CODE_SPAN_RE.sub("", paragraph) for paragraph in _paragraphs(path)]
 
 
 def _quotes(path: Path) -> list[str]:
@@ -164,9 +176,7 @@ def _quotes(path: Path) -> list[str]:
 
 def _unescaped_placeholders(path: Path) -> list[str]:
     """Each ``<name>`` outside code that GitHub reads as an HTML tag and drops."""
-    # An even number of backslashes before the ``<`` escapes the backslashes, not the ``<``.
-    tag = re.compile(r"(?<!\\)(?:\\\\)*(<[A-Za-z/!?][^<>]*>)")
-    return [m.group(1) for paragraph in _prose(path) for m in tag.finditer(paragraph)]
+    return [m.group(1) for paragraph in _prose(path) for m in _BARE_TAG_RE.finditer(paragraph)]
 
 
 def _to_regex(text: str, placeholder: str, value: str = ".+?") -> str:
@@ -252,6 +262,23 @@ def test_unescaped_placeholders_are_found_only_outside_code(tmp_path: Path) -> N
         encoding="utf-8",
     )
     assert _unescaped_placeholders(page) == ["<area>", "<M>", "<file name>", "<name>"]
+
+
+def test_backticks_do_not_hide_a_placeholder_and_links_are_none(tmp_path: Path) -> None:
+    page = tmp_path / "page.md"
+    page.write_text(
+        "- Press \\` to type.\n"
+        "- One ` alone.\n"
+        "- <first> and `x`, \\`<second>\\`.\n"
+        "\n"
+        "Fine: ``a `b` <code>``, <https://example.com/page>, <!-- a comment -->.\n"
+        "\n"
+        "~~~\n"
+        "<fenced>\n"
+        "~~~\n",
+        encoding="utf-8",
+    )
+    assert _unescaped_placeholders(page) == ["<first>", "<second>"]
 
 
 def test_quotes_with_escaped_placeholders_are_still_compared(tmp_path: Path) -> None:
