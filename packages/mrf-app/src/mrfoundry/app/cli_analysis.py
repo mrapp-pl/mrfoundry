@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     # trimesh and SciPy, which ``mrf --help`` and the commands without a model do not need.
     from mrfoundry.mesh.errors import CellLimitError
 
-__all__ = ["add_analysis_parsers", "analysis_threads", "positive_length"]
+__all__ = ["add_analysis_parsers", "add_grid_options", "analysis_threads", "positive_length"]
 
 
 def add_analysis_parsers(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -76,6 +76,16 @@ def analysis_threads() -> int:
 def _add_analysis_options(parser: argparse.ArgumentParser) -> None:
     """Add the project argument and the options shared by ``analyze`` and ``run``."""
     parser.add_argument("project", help="the .mrcast project file (updated in place)")
+    add_grid_options(parser)
+    parser.add_argument(
+        "--no-field",
+        action="store_true",
+        help="store only the provenance, not the distance field",
+    )
+
+
+def add_grid_options(parser: argparse.ArgumentParser) -> None:
+    """Add the voxel grid options shared by ``analyze``, ``run`` and ``mesh``."""
     parser.add_argument(
         "--spacing-mm",
         type=positive_length,
@@ -93,11 +103,6 @@ def _add_analysis_options(parser: argparse.ArgumentParser) -> None:
             "thickness of the thinnest relevant wall in mm, used as given instead of the "
             "estimate (for the spacing, unless --spacing-mm is given, and for the check)"
         ),
-    )
-    parser.add_argument(
-        "--no-field",
-        action="store_true",
-        help="store only the provenance, not the distance field",
     )
 
 
@@ -132,7 +137,7 @@ def _cell_limit_text(error: CellLimitError, *, spacing_given: bool) -> str:
     """The cell-limit error with a hint for the command line.
 
     The grid generator's text ends in a hint about its ``max_cells`` argument, which
-    ``mrf analyze`` and ``mrf run`` do not have; only the part before it is kept.
+    ``mrf analyze``, ``mrf run`` and ``mrf mesh`` do not have; only the part before it is kept.
     """
     reason = str(error).split(";", 1)[0]
     if spacing_given:
