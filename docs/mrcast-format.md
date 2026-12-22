@@ -23,7 +23,7 @@ The `cad/` folder (`CAD_DIR` in `paths.py`):
 - `mrf-cad` (`project_solids.py`) stores only files with the suffix `.step` or `.stp` (`STEP_SUFFIXES`). `add_cad_solid` writes the shape as STEP in millimeters (AP214 by default, or AP242); the shape is in meters. The format records no hash, so the only check on read is the ZIP CRC-32 (section 6).
 - `casting_model_to_cad` stores the solid of a STEP casting model under `input/` as `cad/<model file name>`. A model that is not a closed solid is refused (`NotClosedSolidError`), so an open shell is not stored.
 - `mrf import` of a STEP file calls `store_casting_solid` (`mrf-app`, `step_export.py`), which saves the project with the solid added. An STL import stores no solid.
-- `mrf info` lists each `cad/` file with its size and SHA-256 (`cli.py`). The desktop report shows one "CAD solid" row per `cad/` file (`mrf-report`).
+- `mrf info` lists each `cad/` file with its size and SHA-256 (`cli.py`). The desktop report shows one row per `cad/` file: "CAD solid" for the suffixes `.step` and `.stp` in any letter case, "CAD file" for any other (`mrf-report`).
 
 ### 1.1 Content of `input/` and `results/` (written outside `mrf-project`)
 

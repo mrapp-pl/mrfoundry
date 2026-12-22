@@ -26,7 +26,7 @@ import unicodedata
 from collections.abc import Iterable, Mapping
 from contextvars import ContextVar
 from importlib import metadata
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Final
 
@@ -59,6 +59,10 @@ __all__ = ["SOURCE_KEYS", "escape_bidi_closed", "render_html", "render_project_f
 # Empty: refs.bib has no entry yet, and a key is never invented. A test checks that every
 # key listed here exists in refs.bib.
 SOURCE_KEYS: dict[tuple[str, str], str] = {}
+
+# Suffixes, in lower case, of the files under ``cad/`` that count as a solid. The same set as
+# ``mrfoundry.cad.STEP_SUFFIXES``, which this package must not import; a test compares them.
+_STEP_SUFFIXES: Final = frozenset({".step", ".stp"})
 
 _CSS = """
 body{font-family:system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;color:#1b1b1b;
@@ -258,7 +262,7 @@ def _import_section(loaded: LoadedProject) -> str:
         ("Mold top direction", _orientation(reference)),
         ("Parting plane", _parting_plane(reference)),
     ]
-    rows.extend(("CAD solid", _cad_file(loaded, name)) for name in loaded.cad_files)
+    rows.extend((_cad_label(name), _cad_file(loaded, name)) for name in loaded.cad_files)
     out = ["<h2>Model import</h2>", _table(rows)]
     if import_codes := _import_warning_codes(loaded):
         items = [_import_warning_item(code) for code in import_codes]
@@ -1164,6 +1168,12 @@ def _results_file(record: AnalysisRecord, loaded: LoadedProject) -> str:
         return "none"
     sha = _sha(loaded, record.results_file)
     return f"<code>{_e(record.results_file)}</code><br>SHA-256 {sha}"
+
+
+def _cad_label(name: str) -> str:
+    """Only a STEP file is a solid: ``mrf-project`` stores any file format under ``cad/``."""
+    is_step = PurePosixPath(name).suffix.lower() in _STEP_SUFFIXES
+    return "CAD solid" if is_step else "CAD file"
 
 
 def _cad_file(loaded: LoadedProject, name: str) -> str:

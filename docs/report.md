@@ -76,9 +76,12 @@ Shown when the project has a casting model; otherwise it reads "No casting model
   mold top direction`. The offset is in millimeters, and the meters are in the `data-si`
   attribute. `not set` when the project has no parting plane. A parting plane is only stored
   together with a mold orientation.
-- **CAD solid**: one row for every file in the `cad/` folder of the project (the solid stored by
-  a STEP import), with its archive path and the SHA-256 of the stored bytes. There is no such row
-  when the project has no solid, for example after an STL import.
+- **CAD solid**: one row for every STEP file (`.step` or `.stp`, in any letter case) in the `cad/`
+  folder of the project (the solid stored by a STEP import), with its archive path and the SHA-256
+  of the stored bytes. There is no such row when the project has no solid, for example after an
+  STL import.
+- **CAD file**: the same for every other file in the `cad/` folder. The program itself stores only
+  STEP files there, so this row appears only when something else added the file.
 - **Import warnings**: a red-framed box "Import warnings (n)" under the table, with one line per
   warning code the stored `import` step recorded (its `warnings` parameter), for example
   `unit_unknown`. A known code, for example `not_watertight`, is followed by the English text of
@@ -235,7 +238,7 @@ The tool versions are those recorded in the project when it was created and anal
 | --- | --- |
 | Project file (.mrcast) SHA-256 | The SHA-256 of the `.mrcast` file **as it is on disk when the report is written**. |
 | Constants hash | The hash of the constants registry the results were computed with. It is **not recorded yet**; the report says "not recorded (no constants registry yet)". |
-| File ... SHA-256 | One row per file stored inside the project (the model under `input/`, the solids under `cad/`, the distance fields under `results/`), computed from the stored bytes. |
+| File ... SHA-256 | One row per file stored inside the project (the model under `input/`, the files under `cad/`, the distance fields under `results/`), computed from the stored bytes. |
 
 A SHA-256 is a 64-character fingerprint of a file's bytes: the same bytes always give the same
 hash, and any change gives a different one.

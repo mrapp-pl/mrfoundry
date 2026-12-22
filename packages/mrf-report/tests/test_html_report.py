@@ -389,10 +389,46 @@ def test_cad_files_are_listed_and_hashed_from_the_stored_bytes(tmp_path: Path) -
     assert report.count(sha) == 2  # the import section and the Hashes section
 
 
+@pytest.mark.parametrize(
+    ("name", "label"),
+    [
+        ("cad/part.step", "CAD solid"),
+        ("cad/part.STEP", "CAD solid"),
+        ("cad/part.stp", "CAD solid"),
+        ("cad/part.Stp", "CAD solid"),
+        ("cad/notes.txt", "CAD file"),
+        ("cad/part.stl", "CAD file"),
+        ("cad/part.step.bak", "CAD file"),
+        ("cad/step", "CAD file"),
+    ],
+)
+def test_only_a_step_file_under_cad_is_labeled_a_solid(
+    tmp_path: Path, name: str, label: str
+) -> None:
+    content = b"some bytes"
+    reference = CastingModelRef(path="input/part.stl", original_units="mm", scale_to_m=0.001)
+    project = Project(name="Cad", casting_model=reference, created_at=NOW, modified_at=NOW)
+    path = tmp_path / "cad.mrcast"
+    save_project(project, path, {"input/part.stl": MODEL_BYTES, name: content})
+    report = render_project_file(path)
+    sha = hashlib.sha256(content).hexdigest()
+    rows = re.findall(r"<tr><th>(CAD [^<]*)</th><td>(.*?)</td></tr>", report)
+    assert rows == [(label, f"<code>{name}</code><br>SHA-256 <code>{sha}</code>")]
+
+
+def test_the_step_suffixes_are_those_of_mrf_cad() -> None:
+    """The report must agree with the Workflow steps panel, which uses the set of mrf-cad."""
+    from mrfoundry.cad import STEP_SUFFIXES
+    from mrfoundry.report.html import _STEP_SUFFIXES
+
+    assert _STEP_SUFFIXES == STEP_SUFFIXES
+
+
 def test_report_without_cad_files_has_no_cad_rows(tmp_path: Path) -> None:
     path, _ = _save(tmp_path, [])
     report = render_project_file(path)
     assert "CAD solid" not in report
+    assert "CAD file" not in report
     assert "cad/" not in report
 
 
