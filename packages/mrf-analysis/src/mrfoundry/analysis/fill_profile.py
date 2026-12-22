@@ -76,7 +76,7 @@ Only the layers below the metal level count, so the error grows as it falls: wit
 the cone with the point down it is 1.6 % at ``H / P = 0.05``. The default is 400 layers.
 
 A flat part just below the metal level is the hard case. The next table shows the largest error
-at the default of 400 layers for a stem that ends in a plate with 4 or 100 times its area and
+at the default of 400 layers for a stem that ends in a plate with 2 to 100 times its area and
 ``C / 2000`` to ``C / 100`` thick, with ``C`` the height of both together and the gate at the
 bottom. Nearly flat means that the underside, or the whole plate, rises by ``1e-9 C`` to
 ``C / 100`` over its width. The last column is what equal layers alone would give:
@@ -84,14 +84,14 @@ bottom. Nearly flat means that the underside, or the whole plate, rises by ``1e-
 ==========  ===============  ===================  ==================
 ``H / P``   flat plate       nearly flat plate    equal layers only
 ==========  ===============  ===================  ==================
-1           rounding         0.8 %                161 %
-1.001       rounding         0.09 %               23 %
-1.01        rounding         0.015 %              2.3 %
-1.02        rounding         0.007 %              1.0 %
-1.1         rounding         0.001 %              0.13 %
+1           rounding         0.9 %                161 %
+1.001       rounding         0.11 %               23 %
+1.01        rounding         0.02 %               2.3 %
+1.02        rounding         0.009 %              1.0 %
+1.1         rounding         0.0011 %             0.13 %
 ==========  ===============  ===================  ==================
 
-The nearly flat plates took up to 131 levels more.
+The nearly flat plates took up to 132 levels more.
 
 Error bound
 -----------
@@ -111,12 +111,15 @@ sum over the layers over the fill time of the profile, the effective head is too
 
 The metal level is not an input of this function, so the bound is the largest over a series of
 them: the levels of the profile in the upper half of the casting above the gate, and as far above
-its top. A metal level below the upper half is not covered, and one between two levels is not
-checked separately; the rule warns about both, because the casting does not fill.
+its top. A metal level inside the casting is not fully covered. One below the upper half is not
+checked, and just above a nearly flat plate the effective head can then be several times too
+high. One between two levels in the upper half is not checked separately, and the error can be a
+little above the limit there. The profile has no warning for these cases. The rule warns that the
+casting does not fill, but not that the head of the filled part can be this wrong.
 
 The limit of 1 % on the bound is a numerical parameter. On the nearly flat plates above, at
-``H / P = 1``, limits of 3 %, 1 % and 0.3 % leave errors of 2.5 %, 0.8 % and 0.3 % and take up
-to 464, 532 and 668 levels. When no more levels fit and the bound is still above the limit, the
+``H / P = 1``, limits of 3 %, 1 % and 0.3 % leave errors of 2.7 %, 0.9 % and 0.3 % and take up
+to 464, 533 and 720 levels. When no more levels fit and the bound is still above the limit, the
 result carries a ``low_confidence`` warning with the bound (rule 11 in AGENTS.md). It is an upper
 bound, so the real error can be much smaller. A lower ``layer_count`` leaves more levels for the
 parts that need them.
@@ -515,6 +518,11 @@ def _resolution_warning(refined: _Refined, *, layer_count: int) -> RuleWarning:
     """Return the warning that the levels do not resolve the shape of the casting."""
     error = format_significant(100.0 * refined.head_error, 2)
     head = format_significant(refined.at_head_m)
+    advice = (
+        f"; fewer equal layers than {layer_count} would leave more levels for these parts"
+        if layer_count > 1
+        else ""
+    )
     return RuleWarning(
         code=WarningCode.LOW_CONFIDENCE,
         quantity=FILL_HEAD_ERROR_QUANTITY,
@@ -524,8 +532,8 @@ def _resolution_warning(refined: _Refined, *, layer_count: int) -> RuleWarning:
             "flat or nearly flat parts of the casting change its cross-section faster than the "
             f"{len(refined.sections.levels_m)} levels of the fill volume profile resolve: an "
             f"effective head from it can be too high by up to {error} %, and the choke too "
-            f"small, with the metal level {head} m above the gate, the worst of those checked; "
-            f"fewer equal layers than {layer_count} would leave more levels for these parts"
+            f"small, with the metal level {head} m above the gate, the worst of those checked"
+            f"{advice}"
         ),
     )
 

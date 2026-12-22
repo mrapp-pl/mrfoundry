@@ -12,7 +12,7 @@ from collections.abc import Callable
 import numpy as np
 import pytest
 from numpy.typing import NDArray
-from scipy.integrate import quad, solve_ivp
+from scipy.integrate import solve_ivp
 from scipy.optimize import brentq
 
 from mrfoundry.analysis.fill_profile import (
@@ -609,32 +609,78 @@ def test_horizontal_faces_are_found_for_a_tilted_up(offset_m: float) -> None:
             assert _head_of(profile, head) == pytest.approx(_slabs_head(slabs, head), rel=1e-5)
 
 
-@pytest.mark.parametrize("rise", [1e-9, 1e-6, 1e-4, 5e-4, 2e-3])
-@pytest.mark.parametrize("layers", [50, DEFAULT_LAYER_COUNT])
-def test_a_nearly_flat_plate_has_the_documented_error(rise: float, layers: int) -> None:
-    # The underside of the plate rises evenly over its width: the area grows evenly there.
-    height, stem, area = 0.2, 1e-4, 1e-2
-    flat = height - 1e-4
-    box = _box((0.0, 0.0, 0.0), (1.0, 0.01, 1.0))
+Ramp = tuple[float, float, float, float]
+"""Bottom and top of a part, and its cross-section at both; it changes evenly between them."""
+
+
+def _ramps_head(ramps: list[Ramp], head: float) -> float:
+    """Effective head of parts below ``head`` with a gate at 0."""
+    volume = time = 0.0
+    for lower, upper, area, area_above in ramps:
+        height = upper - lower
+        volume += height * (area + area_above) / 2.0
+        # With the root of the head r as the variable the integrand is a parabola in r, which
+        # Simpson's rule integrates exactly.
+        start, end = math.sqrt(head - lower), math.sqrt(max(head - upper, 0.0))
+        step = height / (start + end)
+        middle = area + (area_above - area) * step * (start + (start + end) / 2.0) / (2.0 * height)
+        time += 2.0 * step * (area + 4.0 * middle + area_above) / 6.0
+    return (volume / time) ** 2
+
+
+NEARLY_FLAT_BOUNDS = (9e-3, 1.1e-3, 2e-4, 9e-5, 1.1e-5)
+"""Upper bounds of the error at HEAD_RATIOS: the third column of the table of the docstring."""
+
+
+def _nearly_flat_plate(
+    thickness: float, rise: float, area_ratio: float, *, whole: bool
+) -> tuple[SurfaceMesh, list[Ramp]]:
+    """A stem that ends in a plate at 0.2 m; its underside, or all of it, rises evenly."""
+    height, stem = 0.2, 1e-4
+    area = area_ratio * stem
+    low = height - thickness - rise
+    box = _box((0.0, 0.0, 0.0), (area / 0.01, 0.01, 1.0))
     x, y, z = box.vertices_m.T
-    levels = np.where(z > 0.5, height, flat - rise * x)
+    slope = rise * x / x.max()
+    if whole:
+        levels = np.where(z > 0.5, height - rise, low) + slope
+        ramp = min(thickness, rise)
+        full = area * min(1.0, thickness / rise)
+        ramps = [
+            (low, low + ramp, 0.0, full),
+            (low + ramp, height - ramp, full, full),
+            (height - ramp, height, full, 0.0),
+        ]
+    else:
+        levels = np.where(z > 0.5, height, height - thickness - slope)
+        ramps = [(low, low + rise, 0.0, area), (low + rise, height, area, area)]
     plate = SurfaceMesh.from_arrays(
         np.column_stack([x, y, levels]), box.faces, merge_vertices=False
     )
-    mesh = _merge(_box((-0.02, 0.0, 0.0), (-0.01, 0.01, flat)), plate)
-    profile = _profile(mesh, layers=layers)
+    mesh = _merge(_box((-0.02, 0.0, 0.0), (-0.01, 0.01, low)), plate)
+    return mesh, [(0.0, low, stem, stem), *(r for r in ramps if r[1] > r[0])]
 
-    volume = stem * flat + area * (height - flat) + area * rise / 2.0
-    # Upper bounds, the third column of the table of the module docstring.
-    for ratio, bound in zip(HEAD_RATIOS, (8e-3, 1e-3, 2e-4, 1e-4, 1e-5), strict=True):
-        head = ratio * height
-        constant = [(0.0, flat, stem), (flat, height, area)]
-        parts = [
-            2.0 * s * (math.sqrt(head - a) - math.sqrt(max(head - b, 0.0))) for a, b, s in constant
-        ]
-        ramp = quad(lambda t, h=head: t / math.sqrt(h - flat + rise * (1.0 - t)), 0.0, 1.0)[0]
-        exact = (volume / (sum(parts) + area * rise * ramp)) ** 2
-        assert _head_of(profile, head) == pytest.approx(exact, rel=bound), ratio
+
+@pytest.mark.parametrize("rise", [2e-10, 1e-6, 3.56e-6, 1e-4, 5e-4, 2e-3])
+@pytest.mark.parametrize("thickness", [1e-4, 1.6e-3, 2e-3])
+@pytest.mark.parametrize("area_ratio", [4.0, 100.0])
+@pytest.mark.parametrize("whole", [False, True])
+def test_a_nearly_flat_plate_has_the_documented_error(
+    rise: float, thickness: float, area_ratio: float, whole: bool
+) -> None:
+    mesh, ramps = _nearly_flat_plate(thickness, rise, area_ratio, whole=whole)
+    for layers in (50, DEFAULT_LAYER_COUNT):
+        profile = _profile(mesh, layers=layers)
+        for ratio, bound in zip(HEAD_RATIOS, NEARLY_FLAT_BOUNDS, strict=True):
+            exact = _ramps_head(ramps, ratio * 0.2)
+            assert _head_of(profile, ratio * 0.2) == pytest.approx(exact, rel=bound), ratio
+
+
+def test_the_documented_error_of_a_nearly_flat_plate_is_reached() -> None:
+    # Close to the worst case of the scan behind the docstring: the table is not too low.
+    mesh, ramps = _nearly_flat_plate(1.6e-3, 3.56e-6, 4.0, whole=True)
+    error = _head_of(_profile(mesh), 0.2) / _ramps_head(ramps, 0.2) - 1.0
+    assert 8e-3 < abs(error) < 9e-3
 
 
 def test_an_upper_and_a_lower_face_that_cancel_add_no_level() -> None:
@@ -698,14 +744,17 @@ def test_a_plate_that_no_level_is_left_for_gives_a_warning(gate: float) -> None:
     ).warnings
 
 
-def test_too_many_nearly_flat_plates_give_a_warning_with_a_bound() -> None:
-    count, thickness, height = 60, 5e-5, 0.2
+def _nearly_flat_plates(count: int) -> tuple[SurfaceMesh, list[Slab]]:
+    """A stem with ``count`` plates that rounding does not make horizontal.
+
+    Their rise is too small to matter for the pour time, so the parts are given as slabs.
+    """
+    thickness, height = 5e-5, 0.2
     box = _box((0.0, 0.0, 0.0), (1.0, 0.01, 1.0))
     x, y, z = box.vertices_m.T
     bodies = [_box((-0.02, 0.0, 0.0), (-0.01, 0.01, height))]
     slabs = [(0.0, height, 1e-4)]
     for index, lower in enumerate(np.linspace(0.11, 0.19, count)):
-        # A rise that rounding does not explain, and too small to matter for the pour time.
         levels = lower + thickness * z + 1e-9 * x
         bodies.append(
             SurfaceMesh.from_arrays(
@@ -713,13 +762,27 @@ def test_too_many_nearly_flat_plates_give_a_warning_with_a_bound() -> None:
             )
         )
         slabs.append((float(lower), float(lower) + thickness, 1e-2))
-    result = fill_volume_profile(_merge(*bodies), UP_Z, gate_level_m=0.0)
+    return _merge(*bodies), slabs
+
+
+def test_too_many_nearly_flat_plates_give_a_warning_with_a_bound() -> None:
+    mesh, slabs = _nearly_flat_plates(60)
+    result = fill_volume_profile(mesh, UP_Z, gate_level_m=0.0)
     (warning,) = result.warnings
     assert warning.quantity == FILL_HEAD_ERROR_QUANTITY
     assert warning.value is not None
     for _lower, upper, _area in slabs:
         error = _head_of(result.value, upper + 2e-9) / _slabs_head(slabs, upper + 2e-9) - 1.0
         assert error <= warning.value
+
+
+@pytest.mark.parametrize("layers", [1, 2])
+def test_the_warning_advises_fewer_layers_only_when_there_can_be_fewer(layers: int) -> None:
+    mesh, _ = _nearly_flat_plates(120)
+    (warning,) = fill_volume_profile(mesh, UP_Z, gate_level_m=0.0, layer_count=layers).warnings
+    assert warning.quantity == FILL_HEAD_ERROR_QUANTITY
+    assert "the worst of those checked" in warning.message
+    assert ("fewer equal layers" in warning.message) == (layers > 1)
 
 
 def test_a_casting_below_the_gate_needs_no_more_levels() -> None:
