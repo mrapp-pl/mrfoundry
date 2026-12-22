@@ -234,8 +234,9 @@ class FeedingZoneAnalysis:
         voxel_volume_m3: Voxel volume of all zones together.
         reference_volume_m3: Volume enclosed by the surface mesh, or ``None`` when it is
             not positive (a warning says so).
-        requested_min_prominence_m: The prominence threshold the caller gave, or ``None``
-            for the default of :func:`~mrfoundry.analysis.hot_spots.find_hot_spots`.
+        requested_min_prominence_m: The prominence threshold the caller gave, as a
+            ``float``, or ``None`` for the default of
+            :func:`~mrfoundry.analysis.hot_spots.find_hot_spots`.
     """
 
     hot_spots: HotSpotAnalysis
@@ -362,7 +363,8 @@ def analyze_hot_spots(
         necks=hot_spots.connections,
         timings_s={STAGE_HOT_SPOTS: hot_spots_s, STAGE_ZONE_MODULI: moduli_s},
         warnings=tuple(_rule_warning(w) for w in unique),
-        requested_min_prominence_m=min_prominence_m,
+        # find_hot_spots has already refused a threshold that is not a finite real number.
+        requested_min_prominence_m=None if min_prominence_m is None else float(min_prominence_m),
         voxel_volume_m3=voxel_volume_m3,
         reference_volume_m3=reference_volume_m3,
     )

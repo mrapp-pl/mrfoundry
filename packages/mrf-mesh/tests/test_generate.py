@@ -1,5 +1,6 @@
 """Tests of the voxel grid generator: automatic spacing, resolution checks and limits."""
 
+import itertools
 import math
 import warnings
 
@@ -8,6 +9,8 @@ import numpy as np
 import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
+from numpy.typing import NDArray
+from scipy import ndimage
 from scipy.spatial import Delaunay
 
 from mrfoundry.core.validity import WarningCode
@@ -37,6 +40,8 @@ from mrfoundry.mesh.resolution import (
     EXPLICIT_INPUT_ADVICE,
     GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
     HIDDEN_SECTION_QUANTITY,
+    RIDGE_TOLERANCE_VOXELS,
+    RIDGE_WINDOW_MARGIN_VOXELS,
     VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
     VOXELS_ACROSS_WALL_QUANTITY,
     WALL_ESTIMATE_BOUNDED_MIN_VOXELS,
@@ -93,11 +98,19 @@ def test_auto_spacing_gives_at_least_four_voxels_across_the_wall(solid: t0.T0Sol
     assert generated.thinnest_wall_source == "estimated"
 
 
-def _rotated(mesh: SurfaceMesh, angle_rad: float, axis: tuple[float, float, float]) -> SurfaceMesh:
-    """``mesh`` rotated by ``angle_rad`` about ``axis`` through the origin (Rodrigues)."""
+def _rotation_matrix(angle_rad: float, axis: tuple[float, float, float]) -> NDArray[np.float64]:
+    """Rotation by ``angle_rad`` about ``axis`` (Rodrigues)."""
     k = np.asarray(axis, dtype=np.float64) / np.linalg.norm(axis)
     cross = np.array([[0.0, -k[2], k[1]], [k[2], 0.0, -k[0]], [-k[1], k[0], 0.0]])
-    rotation = np.eye(3) + math.sin(angle_rad) * cross + (1.0 - math.cos(angle_rad)) * cross @ cross
+    rotation: NDArray[np.float64] = (
+        np.eye(3) + math.sin(angle_rad) * cross + (1.0 - math.cos(angle_rad)) * cross @ cross
+    )
+    return rotation
+
+
+def _rotated(mesh: SurfaceMesh, angle_rad: float, axis: tuple[float, float, float]) -> SurfaceMesh:
+    """``mesh`` rotated by ``angle_rad`` about ``axis`` through the origin (Rodrigues)."""
+    rotation = _rotation_matrix(angle_rad, axis)
     return SurfaceMesh.from_arrays(mesh.vertices_m @ rotation.T, mesh.faces, merge_vertices=False)
 
 
@@ -519,6 +532,106 @@ def test_thinnest_wall_estimate_reuses_a_precomputed_distance_field() -> None:
     assert estimate_thinnest_wall(grid, distance_m=field) == estimate_thinnest_wall(grid)
     with pytest.raises(ValueError, match="shape"):
         estimate_thinnest_wall(grid, distance_m=field[:-1])
+
+
+def _rotated_plate_grid(
+    voxels_across: float, angle_rad: float, axis: tuple[float, float, float]
+) -> VoxelGrid:
+    """A 100 x 80 mm plate of the T0 wall, rotated, sampled at the voxel centers.
+
+    The mask is built from the rotated box itself (a voxel is inside when its center is),
+    so the grid does not depend on the voxelizer. Two empty voxel layers surround it.
+    """
+    h = PLATE_THICKNESS_M / voxels_across
+    rotation = _rotation_matrix(angle_rad, axis)
+    half_m = np.array([0.1, 0.08, PLATE_THICKNESS_M]) / 2.0
+    corners_m = np.array(list(itertools.product(*[(-v, v) for v in half_m]))) @ rotation.T
+    low_m = corners_m.min(axis=0) - 2.0 * h
+    shape = [math.ceil(e / h) + 4 for e in corners_m.max(axis=0) - corners_m.min(axis=0)]
+    centers_m = [low_m[a] + (np.arange(shape[a]) + 0.5) * h for a in range(3)]
+    points_m = np.stack(np.meshgrid(*centers_m, indexing="ij"), axis=-1)
+    mask = np.all(np.abs(points_m @ rotation) <= half_m, axis=-1)
+    return VoxelGrid(mask=mask, origin_m=tuple(low_m), spacing_m=(h, h, h))
+
+
+def _band_oracle(
+    field_m: NDArray[np.float64], mask: NDArray[np.bool_], h: float
+) -> tuple[float, float, float]:
+    """``D_max``, and the smallest ``D + D_1`` over the ridge points up to ``D_max + h / 2``
+    and over those at ``D_max`` alone, as the resolution module docstring defines them.
+
+    Written out point by point on a grid of cubic voxels, independently of the batched
+    implementation.
+    """
+    shape = field_m.shape
+    padded = np.pad(field_m, 1)
+    neighbors = [
+        padded[1 + i : 1 + i + shape[0], 1 + j : 1 + j + shape[1], 1 + k : 1 + k + shape[2]]
+        for i, j, k in itertools.product((-1, 0, 1), repeat=3)
+        if (i, j, k) != (0, 0, 0)
+    ]
+    local_maxima = mask & (field_m >= np.max(neighbors, axis=0))
+    ridge: list[tuple[float, tuple[int, ...]]] = []
+    for point in map(tuple, np.argwhere(local_maxima)):
+        d = float(field_m[point])
+        # A window reaching D + m h, in whole voxels (a whole number up to rounding).
+        reach = math.ceil(round((d + RIDGE_WINDOW_MARGIN_VOXELS * h) / h, 9))
+        window = tuple(slice(max(c - reach, 0), c + reach + 1) for c in point)
+        if field_m[window].max() <= d + RIDGE_TOLERANCE_VOXELS * h:
+            ridge.append((d, point))
+
+    def across(point: tuple[int, ...]) -> float:
+        # D_1: the higher face neighbor on the axis of the steepest drop (first on a tie).
+        steepest, d_1 = -math.inf, 0.0
+        for axis in range(3):
+            pair = []
+            for step in (-1, 1):
+                q = list(point)
+                q[axis] += step
+                pair.append(float(field_m[tuple(q)]) if 0 <= q[axis] < shape[axis] else 0.0)
+            drop = (field_m[point] - min(pair)) / h
+            if drop > steepest:
+                steepest, d_1 = drop, max(pair)
+        return d_1
+
+    d_max = min(d for d, _ in ridge)
+    in_band = min(d + across(p) for d, p in ridge if d <= d_max + h / 2.0)
+    shallowest = min(d + across(p) for d, p in ridge if d == d_max)
+    return d_max, in_band, shallowest
+
+
+@pytest.mark.parametrize(
+    ("voxels_across", "angle_rad", "axis"),
+    [
+        (6.0, 0.53, (-0.58, 0.78, -0.21)),
+        (6.0, math.radians(30.0), (0.0, 1.0, 0.0)),
+        (4.0, 0.5, (-0.6, 0.8, -0.2)),
+    ],
+    ids=["6_voxels_oblique", "6_voxels_y30", "4_voxels_oblique"],
+)
+def test_the_thinnest_wall_is_searched_up_to_half_a_voxel_above_the_ridge_value(
+    voxels_across: float, angle_rad: float, axis: tuple[float, float, float]
+) -> None:
+    # Issue #1669: on these rotated plates a ridge point deeper than D_max, but not by more
+    # than h / 2, gives a smaller D + D_1 than every point at D_max. The estimate must take
+    # it, as the resolution module docstring says. The test pins that documented algorithm,
+    # not the accuracy: on these plates the band lowers the estimate, here further below the
+    # true wall (still within the stated uncertainty). Changing the band is a decision about
+    # the algorithm and means updating this test.
+    grid = _rotated_plate_grid(voxels_across, angle_rad, axis)
+    h = grid.max_spacing_m
+    # Exact distances (whole squared voxel counts) so that equal values are equal.
+    field_m = ndimage.distance_transform_edt(np.pad(grid.mask, 1))[1:-1, 1:-1, 1:-1] * h
+    d_max, in_band, shallowest = _band_oracle(field_m, grid.mask, h)
+    assert in_band < shallowest - 0.25 * h
+    estimate = estimate_thinnest_wall(grid, distance_m=field_m)
+    assert estimate is not None
+    assert estimate.max_distance_m == d_max
+    assert estimate.thickness_m == pytest.approx(in_band, rel=1e-12)
+    # The single-precision field of the package gives the same estimate.
+    own = estimate_thinnest_wall(grid)
+    assert own is not None
+    assert own.thickness_m == pytest.approx(in_band, rel=EXACT_RTOL)
 
 
 def _block_with_square_boss(boss_height_m: float) -> SurfaceMesh:

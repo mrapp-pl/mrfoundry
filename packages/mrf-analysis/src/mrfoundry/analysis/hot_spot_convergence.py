@@ -139,6 +139,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal
 
 import numpy as np
 
+from mrfoundry.analysis._checks import real_number_as_float
 from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.convergence import REFINEMENT_FACTOR, ConvergenceStudy, convergence_study
 from mrfoundry.analysis.hot_spots import (
@@ -834,7 +835,8 @@ def hot_spot_convergence(
         alignment: Grid placement used for both grids.
         min_prominence_m: Prominence threshold for both grids; ``None`` uses the default of
             each grid (one voxel diagonal of that grid), so a hot spot whose prominence lies
-            between the two defaults is found only on the fine grid.
+            between the two defaults is found only on the fine grid. Any real number is
+            used and recorded as the ``float`` it converts to.
         min_voxels_across_wall: Required voxels across the thinnest wall (see
             :func:`~mrfoundry.analysis.convergence.convergence_study`).
         parallel: Number of threads of the distance transform.
@@ -846,11 +848,16 @@ def hot_spot_convergence(
         ValueError: For an invalid spacing or threshold, for any error of the grid
             generator, or when the grid at h/2 is not finer than the one at h on any axis (a
             casting smaller than the spacing; module docstring, "Grids").
+        TypeError: If ``min_prominence_m`` is not a real number (a ``bool`` is not one), or
+            for an argument :func:`~mrfoundry.analysis.convergence.convergence_study` refuses
+            by its type.
     """
-    if min_prominence_m is not None and not (
-        math.isfinite(min_prominence_m) and min_prominence_m >= 0.0
-    ):
-        raise ValueError(f"min_prominence_m must be finite and >= 0, got {min_prominence_m}")
+    if min_prominence_m is not None:
+        # Issue #1662: the provenance records the float, not an np.float32 or a Fraction.
+        threshold_m = real_number_as_float(min_prominence_m, "min_prominence_m")
+        if not (math.isfinite(threshold_m) and threshold_m >= 0.0):
+            raise ValueError(f"min_prominence_m must be finite and >= 0, got {min_prominence_m}")
+        min_prominence_m = threshold_m
     study = convergence_study(
         surface_mesh,
         spacing_m,

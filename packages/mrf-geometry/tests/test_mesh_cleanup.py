@@ -190,6 +190,16 @@ def test_a_mesh_without_collapsed_triangles_is_returned_unchanged() -> None:
     np.testing.assert_array_equal(mesh.faces, merged.faces)
 
 
+def test_a_mesh_of_only_collapsed_triangles_is_returned_unchanged() -> None:
+    # The reader relies on this to report the file instead of failing on an empty mesh
+    # (issue #1651).
+    merged = SurfaceMesh.from_arrays(np.zeros((6, 3)), np.arange(6).reshape(2, 3))
+    assert len(merged.vertices_m) == 1
+    mesh, removed = drop_collapsed_triangles(merged)
+    assert mesh is merged
+    assert removed == len(merged.faces) == 2
+
+
 def test_vertices_of_isolated_collapsed_triangles_are_dropped() -> None:
     # Issue #1607: the vertices used only by dropped triangles stayed in the mesh, so the
     # bounds and the diagonal included them.
