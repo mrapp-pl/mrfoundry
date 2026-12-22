@@ -17,7 +17,14 @@ import numpy as np
 import pytest
 
 from mrfoundry.app.workflow_status import StepState, WorkflowStep
-from mrfoundry.project import CastingModelRef, LoadedProject, Project, Provenance
+from mrfoundry.project import (
+    AnalysisInputRef,
+    AnalysisRecord,
+    CastingModelRef,
+    LoadedProject,
+    Project,
+    Provenance,
+)
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
@@ -390,4 +397,37 @@ def test_polish_texts_of_the_step_3_and_step_9_reasons(
     assert panel.row_texts(WorkflowStep.STEP_EXPORT)[1:] == [
         "Nie ustawiono",
         "Bryła modelu STEP nie została zapisana przy tworzeniu projektu.",
+    ]
+
+
+def test_a_stale_analysis_shows_why_step_5_is_not_set(window: "MainWindow") -> None:
+    now = datetime(2026, 12, 22, tzinfo=UTC)
+    analysis = AnalysisRecord(
+        name="mrfoundry.analysis.distance_field",
+        version="1",
+        created_at=now,
+        input_model=AnalysisInputRef(
+            path="input/old.stl", sha256="0" * 64, source_unit="mm", scale_to_m=1.0e-3
+        ),
+        grid={},
+        spacing_m=(0.001, 0.001, 0.001),
+        max_distance_m=0.005,
+        min_voxels_across_wall=4.0,
+    )
+    model = CastingModelRef(path="input/new.stl", original_units="mm", scale_to_m=1.0e-3)
+    project = Project(
+        name="p", casting_model=model, created_at=now, modified_at=now, analyses=[analysis]
+    )
+    panel = window.workflow_steps_panel
+    panel.set_project(LoadedProject(project=project, provenance=Provenance()))
+
+    assert panel.row_texts(WorkflowStep.MODULUS_ANALYSIS)[1:] == [
+        "Not set",
+        "No stored analysis fits the current model and modulus method; run the analysis again.",
+    ]
+    window.set_language("pl")
+    assert panel.row_texts(WorkflowStep.MODULUS_ANALYSIS)[1:] == [
+        "Nie ustawiono",
+        "Żadna zapisana analiza nie pasuje do obecnego modelu i metody modułu; "
+        "uruchom analizę ponownie.",
     ]

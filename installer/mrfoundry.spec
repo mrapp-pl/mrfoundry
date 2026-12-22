@@ -147,6 +147,12 @@ excludes = [
 # delvewheel/auditwheel directory) by binary analysis.
 hiddenimports = ["mrfoundry.cad"]
 
+# The Python modules of PySide6 and shiboken6 (LGPL) stay out of the PYZ archives: "py" makes
+# PyInstaller copy the source files into _internal/, so they are separate files like the Qt
+# libraries (installer/README.md; "module_collection_mode" in the PyInstaller manual). The
+# setting covers the submodules too. tools/check_bundle_loose_modules.py checks the bundle.
+module_collection_mode = {"PySide6": "py", "shiboken6": "py"}
+
 
 # The list of Qt modules available only under the GPL, and the rule that maps a bundled file
 # to one of them, live in tools/check_qt_gpl_only.py (the CI check of the finished bundle).
@@ -328,6 +334,7 @@ a = Analysis(
     runtime_hooks=[],
     excludes=excludes,
     noarchive=False,
+    module_collection_mode=module_collection_mode,
 )
 a.binaries = without_gpl_only_qt(a.binaries)
 a.datas = without_gpl_only_qt(a.datas)
@@ -373,6 +380,7 @@ cli_a = Analysis(
     runtime_hooks=[],
     excludes=excludes,
     noarchive=False,
+    module_collection_mode=module_collection_mode,
 )
 cli_a.binaries = without_gpl_only_qt(cli_a.binaries)
 cli_a.datas = without_gpl_only_qt(cli_a.datas)

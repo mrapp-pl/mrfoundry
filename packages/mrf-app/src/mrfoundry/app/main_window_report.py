@@ -10,7 +10,8 @@ sets the pattern for the next ones:
 - ``MainWindow`` keeps its public methods (``report_file_filters``, ``report_output_path``,
   ``export_report_dialog``, ``export_report``) as one-line methods that call the functions
   here, so tests, tools and menu actions are unchanged. Private helpers of the block live
-  only here and are called directly (``partial(_show_export_error, window, output)``).
+  only here and are called directly
+  (``partial(_show_export_error, window, output, project=path)``).
 - Inside the functions the window's own methods are still called through the window
   (``window.export_report(...)``, ``window._start_job(...)``), so a call reaches the same
   method as before the move.
