@@ -34,7 +34,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Any, ClassVar, Final, Literal, Self
+from typing import Annotated, Any, ClassVar, Final, Literal, Self, cast, get_args
 
 from pydantic import (
     AfterValidator,
@@ -97,6 +97,7 @@ __all__ = [
     "ChillRecord",
     "Conflict",
     "DatasetRef",
+    "EffectiveHeadMethod",
     "FilterRecord",
     "GradedRow",
     "GradedTable",
@@ -153,6 +154,11 @@ FilterUse = Literal["required", "none"]
 
 MassBasis = Literal["casting", "gross_poured"]
 """Which mass s (ADR 0016), a ``mass_range_kg`` or a mass ``input_domain`` refers to."""
+
+EffectiveHeadMethod = Literal["two_heights", "fill_profile", "other"]
+"""How an effective head H_eff was obtained: ``two_heights`` is H - P^2/(2*C), ``fill_profile``
+the head from the real shape of the casting (``mrfoundry.rules.fill_profile``), ``other`` any other
+method, which it does not name: two values with ``other`` need not share one method."""
 
 ProfileStatus = Literal["draft", "released"]
 """Released: the content hash must match. Draft: each value resolved with the profile warns."""
@@ -413,6 +419,10 @@ class ProfileQuery(_Model):
     or override that states either (s, mu, a calibrated value, an entry with ``mass_range_kg``
     or a mass ``input_domain``) and a mass-time chart are checked against them: a mismatch is
     an error, a missing one an ``out_of_range`` warning.
+
+    ``effective_head_method`` says how the effective head the calculation uses with the loss
+    coefficient mu was obtained. A mu that states another method, or none, gives an
+    ``out_of_range`` warning, never an error.
     """
 
     alloy_id: EntryId | None = None
@@ -424,6 +434,7 @@ class ProfileQuery(_Model):
     inputs: dict[str, PositiveNumber] = Field(default_factory=dict)
     mass_basis: MassBasis | None = None
     pour_time_definition: EntryId | None = None
+    effective_head_method: EffectiveHeadMethod | None = None
 
     @field_validator("inputs")
     @classmethod
@@ -563,6 +574,12 @@ _MU_MASS_BASIS: Final = (
 )
 
 
+_HEAD_METHOD_OF_MU_ONLY: Final = (
+    "effective_head_method is accepted only for the loss coefficient mu "
+    f"({_LOSS_COEFFICIENT_ID}), which is calibrated with an effective head"
+)
+
+
 def _input_domain(value: object) -> object:
     if not isinstance(value, Mapping):
         return value
@@ -598,6 +615,10 @@ class Parameter(_Entry):
     the loss coefficient mu (id ``loss_coefficient``) is the gross poured mass: a mu with a mass
     key and no ``mass_basis`` is checked as one that states ``gross_poured``
     (:attr:`checked_mass_basis`).
+
+    ``effective_head_method`` (accepted only for mu) states how the effective heads mu was
+    calibrated with were obtained: mu = m/(rho*A*t*sqrt(2*g*H_eff)) holds for that method only.
+    It is optional, and a mu without it gives an ``out_of_range`` warning when it is resolved.
     """
 
     _allows_calibration: ClassVar[bool] = True
@@ -614,6 +635,7 @@ class Parameter(_Entry):
     spread: Spread | None = None
     pour_time_definition: EntryId | None = None
     mass_basis: MassBasis | None = None
+    effective_head_method: EffectiveHeadMethod | None = None
 
     @model_validator(mode="after")
     def _check_parameter(self) -> Self:
@@ -638,6 +660,8 @@ class Parameter(_Entry):
         _check_mass_basis(self, accepted=is_s)
         if self.id == _LOSS_COEFFICIENT_ID and self.mass_basis not in (None, _MU_BASIS):
             raise ValueError(_MU_MASS_BASIS)
+        if self.id != _LOSS_COEFFICIENT_ID and self.effective_head_method is not None:
+            raise ValueError(_HEAD_METHOD_OF_MU_ONLY)
         return self
 
     @property
@@ -837,7 +861,8 @@ class PourRecord(_Record):
     """One measured pour (``measurements/``, ADR 0017 section 6). Always a foundry measurement.
 
     The head is given either as ``sprue_height_m`` (H), ``height_above_ingate_m`` (P) and
-    ``casting_height_m`` (C), or as ``h_eff_m`` with ``h_eff_method`` (how it was obtained).
+    ``casting_height_m`` (C), or as ``h_eff_m`` with ``h_eff_method`` (how it was obtained: free
+    text, or a method of :data:`EffectiveHeadMethod`; see :attr:`effective_head_method`).
     The metal level must reach the top of the casting: H must not be below P.
     ``pour_time_definition`` names the pour time method record whose definition the time uses;
     ``ladle``, ``basin``, ``mold_type`` and ``filter`` name records of this profile (no
@@ -919,6 +944,17 @@ class PourRecord(_Record):
         if sprue is None or above is None or casting is None:
             return None
         return sprue - above**2 / (2.0 * casting)
+
+    @property
+    def effective_head_method(self) -> EffectiveHeadMethod:
+        """The method of :attr:`effective_head_m`: ``two_heights`` for H, P and C; for
+        ``h_eff_m`` the method that ``h_eff_method`` names, and ``other`` for any other text."""
+        if self.h_eff_m is None:
+            return "two_heights"
+        for method in get_args(EffectiveHeadMethod):
+            if self.h_eff_method == method:
+                return cast(EffectiveHeadMethod, method)
+        return "other"
 
 
 class SleeveRecord(_Record):
@@ -1812,6 +1848,9 @@ class ProjectOverride(_Model):
     pour time method record of it, and an override of s must name a ``sqrt_mass`` method with
     its ``mass_basis``, as the profile checker requires of a profile entry (both checked by
     :class:`ProfileResolver`; see :func:`pour_time_method_mismatches`).
+
+    An override of mu may state ``effective_head_method``, checked against the query like that
+    of a profile entry: a mismatch, or an override without it, is an ``out_of_range`` warning.
     """
 
     parameter_id: EntryId
@@ -1824,12 +1863,15 @@ class ProjectOverride(_Model):
     source: SourceRef | None = None
     mass_basis: MassBasis | None = None
     pour_time_definition: EntryId | None = None
+    effective_head_method: EffectiveHeadMethod | None = None
 
     @model_validator(mode="after")
     def _check_override(self) -> Self:
         is_mu = self.parameter_id == _LOSS_COEFFICIENT_ID
         if is_mu and self.mass_basis not in (None, _MU_BASIS):
             raise ValueError(_MU_MASS_BASIS)
+        if not is_mu and self.effective_head_method is not None:
+            raise ValueError(_HEAD_METHOD_OF_MU_ONLY)
         if not self.needs_pour_time_basis:
             return self
         missing = [
@@ -2138,6 +2180,7 @@ class ProfileResolver:
                 )
         layer, entry = candidates[0]
         result, confidence = self._parameter_result(parameter_id, entry, expanded)
+        result = result.with_warnings(*self._head_method_warnings(parameter_id, entry, expanded))
         if isinstance(entry, ProjectOverride) and len(candidates) > 1:
             result = result.with_warnings(
                 *self._override_range_warnings(parameter_id, entry, candidates[1])
@@ -2312,6 +2355,49 @@ class ProfileResolver:
                 )
             ),
         )
+
+    @classmethod
+    def _head_method_warnings(
+        cls, parameter_id: str, entry: Parameter | Constant | ProjectOverride, query: ProfileQuery
+    ) -> tuple[RuleWarning, ...]:
+        """``out_of_range`` unless the loss coefficient mu states the effective-head method of
+        the query: mu = m/(rho*A*t*sqrt(2*g*H_eff)) belongs to the method of its H_eff.
+
+        Another method, no method (always so for a public constant) and ``other``, which does
+        not say which method it is, are warnings, never errors.
+        """
+        if parameter_id != _LOSS_COEFFICIENT_ID:
+            return ()
+        if isinstance(entry, Constant):
+            stated, key = None, "public constant"
+        elif isinstance(entry, ProjectOverride):
+            stated, key = entry.effective_head_method, "project override"
+        else:
+            stated, key = entry.effective_head_method, entry.entry_key
+        given = query.effective_head_method
+        what = f"{parameter_id} ({key})"
+        if stated is None:
+            message = (
+                f"{what} states no effective_head_method, so it was not checked that the "
+                "effective head of the query comes from the method mu was calibrated with"
+            )
+        elif stated == "other":
+            message = (
+                f"{what} is valid only with effective_head_method 'other', which does not say "
+                "which method it is, so it was not checked against the effective head of the query"
+            )
+        elif given is None:
+            return cls._basis_warnings(
+                parameter_id, key, (("effective_head_method", (stated,), None),)
+            )
+        elif given != stated:
+            message = (
+                f"{what} is valid only with effective_head_method {stated!r}, but the query has "
+                f"{given!r}: the difference between the two methods goes into the choke area"
+            )
+        else:
+            return ()
+        return (RuleWarning(code=WarningCode.OUT_OF_RANGE, quantity=parameter_id, message=message),)
 
     def _missing_input_warnings(
         self, parameter_id: str, entries: Sequence[Parameter], query: ProfileQuery
