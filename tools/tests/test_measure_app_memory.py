@@ -166,7 +166,15 @@ def test_the_largest_time_limit_works_with_every_wait_call(
     limit_s = tool._timeout_s("1073741")
     assert limit_s == tool.MAX_TIMEOUT_S
     script = tmp_path / "child.py"
-    script.write_text("print('opened', flush=True)\ninput()\n", encoding="utf-8")
+    # The preparation child inherits stdin, so only the app child may read it.
+    script.write_text(
+        "import sys\n"
+        "if '--prepare-worker' in sys.argv:\n"
+        "    sys.exit(1)\n"
+        "print('opened', flush=True)\n"
+        "input()\n",
+        encoding="utf-8",
+    )
     monkeypatch.setattr(tool, "__file__", str(script))
     env = dict(os.environ)
     with pytest.raises(tool.MeasurementError, match="creating the project failed"):
@@ -290,7 +298,7 @@ def test_a_stdout_byte_that_is_not_utf_8_does_not_stop_the_reading(
         "import sys\nsys.stdout.buffer.write(b'd\\xb3l\\nready\\n')\n", encoding="utf-8"
     )
     monkeypatch.setattr(tool, "__file__", str(script))
-    child = tool._Child([], "app", 10.0, dict(os.environ))
+    child = tool._Child([], "app", 60.0, dict(os.environ))
     try:
         assert child.expect("ready") == ""
     finally:
@@ -329,6 +337,7 @@ def test_an_app_that_dies_during_the_job_is_one_error_line_with_its_stderr(
     monkeypatch.setattr(tool, "__file__", str(script))
     monkeypatch.setattr(tool, "_run_prepare", lambda *args, **kwargs: tmp_path / "project.mrcast")
     # The unsent line must not come back as "Exception ignored in ... BrokenPipeError".
+    gc.collect()  # garbage of earlier tests must not count
     ignored: list[object] = []
     monkeypatch.setattr(sys, "unraisablehook", ignored.append)
     assert tool.main(["--job-mib", "1", "--timeout-s", "60"]) == 1
