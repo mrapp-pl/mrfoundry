@@ -400,10 +400,12 @@ Describes the imported file, one item per line:
   "Surface area: not available (separate bodies touch or overlap)" when the import warnings say
   that separate bodies overlap, or when flat faces of separate bodies are found to touch: the
   area would then count surface that lies inside the metal.
-  It reads the same when the search for touching faces becomes too long and stops before it
-  has checked the whole model. No contact was found then, and the bodies may well be apart, but
-  the area is withheld because it could be too large. This takes an unusual model, with a great
-  many long, thin triangles crowded together in one plane.
+  It reads the same when the search for touching faces would take too much work for this model
+  and stops before it has checked everything. No contact was found then, and the bodies may
+  well be apart, but the area is withheld because it could be too large; the panel does not
+  tell this case from a real contact. It can happen when very many triangles that face opposite
+  ways lie close together in the same planes, for example between many neighboring bodies with
+  small gaps, and more easily when the triangles are long and thin.
 - "Volume: \<volume> cm³": the enclosed volume, in cubic centimeters. It reads "Volume: not
   available (the surface is not watertight)" for an open surface, and "Volume: not available
   (see the import warnings)" when the volume would be wrong, for example after an inconsistent
