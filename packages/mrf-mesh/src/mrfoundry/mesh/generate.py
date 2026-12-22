@@ -880,10 +880,10 @@ def generate_voxel_grid(
         thinnest_wall_m: Known thickness of the thinnest relevant wall. When given it is
             used as given, both for choosing and for checking the spacing, and no estimate
             is made.
-        padding_voxels: Empty voxel layers on each side; at least 1.
-        max_cells: Software limit on the number of cells.
+        padding_voxels: Empty voxel layers on each side; an integer, at least 1.
+        max_cells: Software limit on the number of cells; an integer.
         parallel: Number of threads of the distance transforms of the thinnest-wall
-            estimate.
+            estimate; an integer.
         locate_quality: Also locate the fill check on the triangles of the surface mesh
             (:attr:`GeneratedVoxelGrid.located_fill_check`). The result is that of
             :func:`locate_grid_quality` for ``surface_mesh`` and the returned grid, but
