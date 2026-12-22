@@ -161,6 +161,39 @@ def test_stream_errors_are_kept_or_made_safe() -> None:
     assert (escaping.encoding, escaping.errors) == ("utf-8", "surrogateescape")
 
 
+class _Console(io.TextIOWrapper):
+    """A text stream that says it is a console, so the test also runs without a terminal."""
+
+    def isatty(self) -> bool:
+        return True
+
+
+@pytest.mark.parametrize(
+    ("encoding", "text", "expected"),
+    [
+        ("ascii", "\u0141\u00f3d\u017a", b"\\u0141\\xf3d\\u017a"),
+        # What the encoding can write is not escaped.
+        ("cp1250", "\u0141 \u2264", b"\xa3 \\u2264"),
+        # The bytes of a file name are kept, also right next to an escaped character.
+        ("ascii", "\u0141\udcff\udcfe\u0142.mrcast", b"\\u0141\xff\xfe\\u0142.mrcast"),
+        ("cp1250", "\u2264\udcff\u2264", b"\\u2264\xff\\u2264"),
+        ("utf-8", "\u0141\udcff", b"\xc5\x81\xff"),
+        # A lone surrogate that does not stand for a byte.
+        ("utf-8", "\ud800\udcff", b"\\ud800\xff"),
+    ],
+)
+def test_console_with_surrogateescape_escapes_what_it_cannot_write(
+    encoding: str, text: str, expected: bytes
+) -> None:
+    raw = io.BytesIO()
+    console = _Console(raw, encoding=encoding, errors="surrogateescape")
+    use_utf8_when_redirected(console)
+    console.write(text)
+    console.flush()
+    assert console.encoding == encoding
+    assert raw.getvalue() == expected
+
+
 @_posix_only
 def test_redirected_stderr_keeps_backslashreplace(tmp_path: Path) -> None:
     # Python gives stderr ``backslashreplace``; an ``error:`` line naming the path must survive.
