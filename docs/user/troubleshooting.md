@@ -128,7 +128,8 @@ by `mrf import`; the app refuses a dropped folder. The command line prints the r
 ### The surface is not watertight
 
 - **You see:** "The surface is not watertight, so it does not enclose a volume; repair the model
-  in CAD before the analysis." The volume then reads "Volume: not available (the surface is not
+  in CAD before the analysis. If the model has several separate bodies, overlaps between them
+  were not checked." The volume then reads "Volume: not available (the surface is not
   watertight)". The command line also gives the number of open edges.
 - **Cause:** holes, or edges that are not shared by exactly two triangles.
 - **What to do:** repair the model in CAD. The analysis cannot run on an open surface; the
@@ -136,6 +137,13 @@ by `mrf import`; the app refuses a dropped folder. The command line prints the r
   analyzed. Repair it in CAD first." The English message "voxelization needs a watertight surface
   mesh; repair the model in CAD first" is under **Show Details...**, in the log file, and printed
   by `mrf` after `error:` (`mrf-mesh/src/mrfoundry/mesh/voxelization.py`, `require_watertight`).
+- **Overlaps not checked:** the import looks for overlapping bodies only in a watertight,
+  consistently oriented surface. So a missing "Separate bodies of the model overlap; ..." warning
+  does not mean here that the bodies do not overlap. Import the repaired model again: its overlaps
+  are then checked. The sentence is the same for every model and does not matter for a single
+  body. When the surface has more than one separate shell, the tooltip of the warnings and the
+  command line (`warning: ...`) give their number:
+  `overlapping bodies were not checked: the surface has N separate shells, ...`.
 
 Separate bodies that only touch (a riser standing on a face of the casting, a sleeve around a
 riser) are checked for watertightness one by one, so they do not cause this warning; an inverted
@@ -149,8 +157,10 @@ The import still succeeds. These are warnings, not errors (`surface_mesh.py`,
 `ImportWarningCode`; panel texts in `mrf-app/src/mrfoundry/app/i18n/mrfoundry_app_pl.ts`, source
 column):
 
-- "Neighboring triangles have opposite orientation; the volume is unreliable." Fix the triangle
-  orientation in CAD.
+- "Neighboring triangles have opposite orientation; the volume is unreliable. If the model has
+  several separate bodies, overlaps between them were not checked." Fix the triangle orientation
+  in CAD and import the model again. The second sentence means the same as for a surface that
+  [is not watertight](#the-surface-is-not-watertight).
 - "The surface, or one of the separate bodies of the model, is closed but its normals point
   inwards, so the volume of the surface is wrong. Fix the orientation in CAD." Flip the normals
   in CAD.

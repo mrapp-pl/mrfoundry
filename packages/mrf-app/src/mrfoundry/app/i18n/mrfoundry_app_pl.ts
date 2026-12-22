@@ -1583,12 +1583,12 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Wymiary modelu są nieprawdopodobne dla odlewu; sprawdź jednostkę długości.</translation>
     </message>
     <message>
-        <source>The surface is not watertight, so it does not enclose a volume; repair the model in CAD before the analysis.</source>
-        <translation>Siatka powierzchniowa nie jest szczelna, więc nie zamyka objętości; napraw model w programie CAD przed analizą.</translation>
+        <source>The surface is not watertight, so it does not enclose a volume; repair the model in CAD before the analysis. If the model has several separate bodies, overlaps between them were not checked.</source>
+        <translation>Siatka powierzchniowa nie jest szczelna, więc nie zamyka objętości; napraw model w programie CAD przed analizą. Jeśli model ma kilka oddzielnych brył, nie sprawdzono, czy nachodzą na siebie.</translation>
     </message>
     <message>
-        <source>Neighboring triangles have opposite orientation; the volume is unreliable.</source>
-        <translation>Sąsiednie trójkąty mają przeciwną orientację; objętość jest niepewna.</translation>
+        <source>Neighboring triangles have opposite orientation; the volume is unreliable. If the model has several separate bodies, overlaps between them were not checked.</source>
+        <translation>Sąsiednie trójkąty mają przeciwną orientację; objętość jest niepewna. Jeśli model ma kilka oddzielnych brył, nie sprawdzono, czy nachodzą na siebie.</translation>
     </message>
     <message>
         <source>The surface, or one of the separate bodies of the model, is closed but its normals point inwards, so the volume of the surface is wrong. Fix the orientation in CAD.</source>
