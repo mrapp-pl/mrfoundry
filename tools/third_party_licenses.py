@@ -2742,7 +2742,7 @@ def lgpl_libraries() -> tuple[LgplLibrary, ...]:
             files=(f"_internal/{ocp.LIBS_DIRNAME}/TK*.dll",),
             sources=occt_sources if wheel == ocp.WHEEL_VERSION else (LGPL_SOURCE_NOT_CHECKED,),
             remark=(
-                "The second address is the patch that the build of these files applies to OCCT,",
+                "The second address is a patch that the build of these files applies to OCCT,",
                 "the third the build scripts.",
             ),
         ),
