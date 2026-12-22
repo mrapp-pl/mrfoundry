@@ -9,7 +9,8 @@ of the mesh but not of the casting, and the modulus leaves them out of its cooli
 (``mrfoundry.analysis.modulus``, "Internal surface"). The panel then withholds the area with
 a note, as it withholds the volume after an overlap warning, instead of showing the larger
 mesh area. Overlapping bodies are known from the import warning ``OVERLAPPING_SHELLS``;
-touching bodies are found by :func:`has_touching_faces`. The panel does not show the area of
+bodies that touch on flat faces are found by :func:`has_touching_faces`
+(its docstring states what it misses). The panel does not show the area of
 the material boundary instead: a triangle that a neighboring body covers only in part would
 have to be split along the contact, which the modulus does per voxel, with the voxel grid,
 and the panel has no grid.
@@ -60,13 +61,15 @@ _SAME_PLANE_NORMAL = 2e-4
 _SAME_PLANE_FRACTION = 1e-6
 # Limits on the work of the touching-face test (software limits, not physical constants). A
 # region of a plane is halved until comparing all its pairs costs at most _PAIRS_PER_TRIANGLE
-# per triangle in it. _PAIR_CHUNK pairs at most are held at once, a limit on memory use. The
-# whole search handles at most _WORK_PER_TRIANGLE triangles and pairs per triangle that
-# shares a plane with an opposite one, or _MIN_WORK_LIMIT if that is more; then it gives up.
+# per triangle in it. Pairs are compared in chunks of about _PAIR_CHUNK (more only when one
+# triangle alone has more partners), a limit on memory use. The whole search handles at most
+# _BASE_WORK_LIMIT triangles and pairs, plus _WORK_PER_TRIANGLE for each triangle that shares
+# a plane with an opposite one; then it gives up. The base is above the 1.5 million that a
+# disc and a ring of 8000 sections in one plane need.
 _PAIRS_PER_TRIANGLE = 16
 _PAIR_CHUNK = 250_000
-_WORK_PER_TRIANGLE = 200
-_MIN_WORK_LIMIT = 1_000_000
+_BASE_WORK_LIMIT = 2_000_000
+_WORK_PER_TRIANGLE = 10
 # Bits of one integer that holds a cell of the plane grid: each normal component in units
 # of _SAME_PLANE_NORMAL (at most 1 / 2e-4 = 5000 from zero, fits 14 bits with its sign
 # offset) and the plane offset from the bounding-box center in units of
@@ -112,8 +115,12 @@ def has_touching_faces(mesh: SurfaceMesh) -> bool:
     area is then shown as before); only triangles of one group that face opposite ways are
     compared (:func:`_any_overlap`). The work is limited, because the test runs on the GUI
     thread: if the limit is reached, the answer is ``True``, so that the panel withholds an
-    area it could not check instead of showing one that may be too large. That takes very many
-    long, thin triangles interleaved at a small distance, or very many meeting at one point.
+    area it could not check instead of showing one that may be too large. That takes
+    hundreds of long, thin triangles of both kinds that meet at one point or lie interleaved
+    at a small distance.
+
+    Curved faces that touch are found only where their triangles lie in one plane. A pin in a
+    bore whose surface is divided into other facets is missed, and the area is then shown.
     """
     corners = mesh.triangles_m
     normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
@@ -259,7 +266,7 @@ def _any_overlap(
     (:func:`has_touching_faces`).
     """
     outlines = _Outlines.of(corners, group_normals[group])
-    work_left = max(_MIN_WORK_LIMIT, _WORK_PER_TRIANGLE * len(corners))
+    work_left = _BASE_WORK_LIMIT + _WORK_PER_TRIANGLE * len(corners)
     # One entry per triangle and region it meets; regions are numbered from zero.
     rows, region = np.arange(len(corners)), group
     region_low = np.full((len(group_normals), 2), -np.inf)
@@ -318,6 +325,10 @@ def _any_overlap(
             )
         size = region_high - region_low
         along_v = (costs[1] < costs[0]) | ((costs[1] == costs[0]) & (size[:, 1] > size[:, 0]))
+        # Never cut a side below the tolerance: where many triangles meet at one point, that
+        # side can look cheaper at every step while the other one stays long.
+        along_v = np.where(size[:, 0] <= tolerance, True, along_v)
+        along_v = np.where(size[:, 1] <= tolerance, False, along_v)
         in_lower = np.where(along_v[region], halves[1][0], halves[0][0])
         in_upper = np.where(along_v[region], halves[1][1], halves[0][1])
         lower_high = np.where(along_v[:, None], halves[1][2], halves[0][2])

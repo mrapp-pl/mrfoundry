@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 import trimesh
 from PySide6.QtCore import QCoreApplication, QEvent
@@ -232,7 +233,7 @@ def test_the_touching_test_does_not_compare_every_pair(
     turn = trimesh.transformations.rotation_matrix(angle_rad, (0, 0, 1))  # type: ignore[no-untyped-call]
     joined.apply_transform(turn)
     mesh = SurfaceMesh(vertices_m=joined.vertices * 1e-3, faces=joined.faces)
-    assert len(mesh.faces) ** 2 / 100 > model_panel_module._MIN_WORK_LIMIT
+    assert len(mesh.faces) ** 2 / 100 > model_panel_module._BASE_WORK_LIMIT
     found: list[bool] = []
     compare = model_panel_module._Outlines.any_pair_overlaps
 
@@ -250,7 +251,31 @@ def test_the_area_is_withheld_when_the_work_limit_is_reached(
 ) -> None:
     result = _model(tmp_path, "limit", _box((50, 50, 10), (0, 0, 0)), _box((9, 9, 10), (60, 0, 10)))
     assert not model_panel_module.has_touching_faces(result.mesh)
-    monkeypatch.setattr(model_panel_module, "_MIN_WORK_LIMIT", 0)
+    monkeypatch.setattr(model_panel_module, "_BASE_WORK_LIMIT", 0)
     monkeypatch.setattr(model_panel_module, "_WORK_PER_TRIANGLE", 0)
     panel.set_result(result)
     assert _WITHHELD in panel.info_text()
+
+
+def test_triangles_that_meet_at_one_point_do_not_touch() -> None:
+    """100 thin spikes around one point, every other one upside down, with gaps between.
+
+    Halving through the common point leaves one side long and the other one ever smaller; the
+    search must not go on cutting the small side until the work limit.
+    """
+    count = 100
+    step = 2 * np.pi / count
+    vertices = []
+    for k in range(count):
+        start, end = k * step, (k + 0.6) * step
+        middle, up = (start + end) / 2, 1 if k % 2 else -1
+        vertices += [
+            (0.0, 0.0, 0.0),
+            (0.1 * np.cos(start), 0.1 * np.sin(start), 0.0),
+            (0.1 * np.cos(end), 0.1 * np.sin(end), 0.0),
+            (0.06 * np.cos(middle), 0.06 * np.sin(middle), up * 0.005),
+        ]
+    outward = np.array([[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]])
+    faces = np.concatenate([4 * k + (outward if k % 2 else outward[:, ::-1]) for k in range(count)])
+    mesh = SurfaceMesh(vertices_m=np.array(vertices), faces=faces)
+    assert not model_panel_module.has_touching_faces(mesh)
