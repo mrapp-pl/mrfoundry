@@ -580,10 +580,12 @@ class ModelPanel(QDockWidget):
             ),
             ImportWarningCode.NOT_WATERTIGHT: self.tr(
                 "The surface is not watertight, so it does not enclose a volume; repair the "
-                "model in CAD before the analysis."
+                "model in CAD before the analysis. If the model has several separate bodies, "
+                "overlaps between them were not checked."
             ),
             ImportWarningCode.INCONSISTENT_WINDING: self.tr(
-                "Neighboring triangles have opposite orientation; the volume is unreliable."
+                "Neighboring triangles have opposite orientation; the volume is unreliable. If "
+                "the model has several separate bodies, overlaps between them were not checked."
             ),
             ImportWarningCode.INVERTED: self.tr(
                 "The surface, or one of the separate bodies of the model, is closed but its "

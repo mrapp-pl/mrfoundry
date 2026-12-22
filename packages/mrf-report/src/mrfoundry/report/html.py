@@ -475,10 +475,12 @@ _IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
         "implausible_size": "The model size is implausible for a casting; check the length unit.",
         "not_watertight": (
             "The surface is not watertight, so it does not enclose a volume; repair the "
-            "model in CAD before the analysis."
+            "model in CAD before the analysis. If the model has several separate bodies, "
+            "overlaps between them were not checked."
         ),
         "inconsistent_winding": (
-            "Neighboring triangles have opposite orientation; the volume is unreliable."
+            "Neighboring triangles have opposite orientation; the volume is unreliable. If "
+            "the model has several separate bodies, overlaps between them were not checked."
         ),
         "inverted": (
             "The surface, or one of the separate bodies of the model, is closed but its "

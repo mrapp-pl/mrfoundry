@@ -170,13 +170,23 @@ def test_a_known_import_warning_code_has_its_sentence_and_an_unknown_one_stays_b
     assert "Import warnings (3)" in report
     assert (
         "<li><strong>not_watertight</strong>: The surface is not watertight, so it does not "
-        "enclose a volume; repair the model in CAD before the analysis.</li>"
+        "enclose a volume; repair the model in CAD before the analysis. If the model has "
+        "several separate bodies, overlaps between them were not checked.</li>"
     ) in report
     assert (
         "<li><strong>unit_unknown</strong>: The file declares no length unit or inconsistent "
         "units; an assumption was made.</li>"
     ) in report
     assert "<li><strong>degenerate</strong></li>" in report
+
+
+def test_inconsistent_winding_says_that_overlaps_were_not_checked(tmp_path: Path) -> None:
+    report = _report(tmp_path, [], import_parameters={"warnings": "inconsistent_winding"})
+    assert (
+        "<li><strong>inconsistent_winding</strong>: Neighboring triangles have opposite "
+        "orientation; the volume is unreliable. If the model has several separate bodies, "
+        "overlaps between them were not checked.</li>"
+    ) in report
 
 
 def test_an_unknown_import_warning_code_is_escaped(tmp_path: Path) -> None:
