@@ -161,8 +161,9 @@ def run_profile(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         raise  # a closed stdout is not a profile error; ``cli.main`` exits quietly
     except (ProfileLoadError, OSError, ValueError, RecursionError) as error:
         # ValueError covers a file that is not UTF-8 (UnicodeDecodeError), as in ``cli.main``;
-        # RecursionError covers a TOML file nested too deeply for the parser, in the profile or
-        # in the public layer, as in ``profile_setting``
+        # RecursionError is only a safety net for a recursion elsewhere, as in
+        # ``profile_setting``: ``mrf-core`` reports a TOML file nested too deeply, in the profile
+        # or in the public layer, as its own load error naming the file
         print(f"error: {error}", file=err)
         return EXIT_ERROR
 

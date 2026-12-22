@@ -165,6 +165,10 @@ class WorkflowStepsPanel(QDockWidget):
                 "The parting plane needs the mold top of step 2 first."
             ),
             StepReason.ALLOY_NOT_SET: self.tr("No alloy is set in the project."),
+            StepReason.ANALYSIS_NEEDS_RERUN: self.tr(
+                "No stored analysis fits the current model and modulus method; "
+                "run the analysis again."
+            ),
             StepReason.NEEDS_RISER_RULES: self.tr("The program does not size risers yet."),
             StepReason.NEEDS_GATING_RULES: self.tr(
                 "The program does not design the gating system yet."
