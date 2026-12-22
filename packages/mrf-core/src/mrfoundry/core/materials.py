@@ -25,7 +25,12 @@ from typing import Any, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from mrfoundry.core.constants import TODO_SOURCE, Confidence, SourceRef
+from mrfoundry.core.constants import (
+    TODO_SOURCE,
+    Confidence,
+    SourceRef,
+    missing_directory_message,
+)
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.tomlfile import load_toml_file
 from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
@@ -1065,7 +1070,7 @@ def unloaded_layer_paths(directory: Path) -> tuple[Path, ...]:
 
 def _load_layer(directory: Path) -> dict[str, tuple[Material, Path]]:
     if not directory.is_dir():
-        raise MaterialLoadError(directory, "materials directory does not exist")
+        raise MaterialLoadError(directory, missing_directory_message(directory, "materials"))
     for path in unloaded_layer_paths(directory):
         raise MaterialLoadError(path, UNLOADED_PATH_MESSAGE)
     found: dict[str, tuple[Material, Path]] = {}
@@ -1305,9 +1310,9 @@ def load_materials(public_dir: Path, user_dir: Path | None = None) -> MaterialRe
     ``sub/steel.toml``) is an error, never skipped silently.
 
     Raises:
-        MaterialLoadError: if a directory does not exist or holds such a file, a file fails to
-            load, a file is not named after its material id, the layers are inconsistent, or an
-            interface names an alloy or mold that is not loaded.
+        MaterialLoadError: if a directory does not exist, is not a directory or holds such a
+            file, a file fails to load, a file is not named after its material id, the layers
+            are inconsistent, or an interface names an alloy or mold that is not loaded.
     """
     public = _load_layer(public_dir)
     user = _load_layer(user_dir) if user_dir is not None else {}

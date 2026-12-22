@@ -532,6 +532,17 @@ def test_missing_directory_is_an_error(tmp_path: Path) -> None:
         load_materials(tmp_path / "missing")
 
 
+def test_a_file_in_place_of_a_layer_directory_is_an_error(tmp_path: Path) -> None:
+    file = write(tmp_path, ALLOY_FILE, ALLOY)
+    expected = f"{file}: materials path is not a directory"
+    with pytest.raises(MaterialLoadError) as public_error:
+        load_materials(file)
+    assert str(public_error.value) == expected
+    with pytest.raises(MaterialLoadError) as user_error:
+        load_materials(tmp_path, file)
+    assert str(user_error.value) == expected
+
+
 def test_invalid_toml_is_an_error(tmp_path: Path) -> None:
     with pytest.raises(MaterialLoadError, match="invalid TOML"):
         load_material_file(write(tmp_path, "a.toml", "id = "))

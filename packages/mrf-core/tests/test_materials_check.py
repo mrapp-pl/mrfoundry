@@ -12,7 +12,12 @@ from pathlib import Path
 import pytest
 
 from mrfoundry.core.materials import Origin
-from mrfoundry.core.materials_check import PUBLIC_LAYER_ORIGINS, check_materials, main
+from mrfoundry.core.materials_check import (
+    PUBLIC_LAYER_ORIGINS,
+    check_materials,
+    check_materials_with_keys,
+    main,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -192,6 +197,21 @@ def test_allow_todo_downgrades_to_warning(
 def test_missing_directory_fails(tmp_path: Path) -> None:
     report = check_materials(tmp_path / "missing", tmp_path / "refs.bib")
     assert not report.ok
+
+
+def test_a_directory_that_is_missing_or_a_file_is_named_as_such(tmp_path: Path) -> None:
+    _, bib = make_repo(tmp_path, {})
+    path = tmp_path / "materials"
+
+    def errors() -> list[list[str]]:
+        return [
+            check_materials(path, bib).errors,
+            check_materials_with_keys(path, bib, frozenset()).errors,
+        ]
+
+    assert errors() == [[f"{path}: materials directory does not exist"]] * 2
+    path.write_text("", encoding="utf-8")
+    assert errors() == [[f"{path}: materials path is not a directory"]] * 2
 
 
 def test_missing_bib_fails(tmp_path: Path) -> None:

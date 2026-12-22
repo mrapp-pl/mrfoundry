@@ -45,7 +45,7 @@ from mrfoundry.core.bibtex import (
     bibtex_read_error,
     load_bibtex,
 )
-from mrfoundry.core.constants import TODO_SOURCE
+from mrfoundry.core.constants import TODO_SOURCE, missing_directory_message
 from mrfoundry.core.materials import (
     UNLOADED_PATH_MESSAGE,
     Layer,
@@ -241,7 +241,8 @@ def _origin_kind(origin: Origin) -> str:
 
 
 def _missing_directory_report(materials_dir: Path) -> CheckReport:
-    return CheckReport(errors=[f"{materials_dir}: materials directory does not exist"])
+    message = missing_directory_message(materials_dir, "materials")
+    return CheckReport(errors=[f"{materials_dir}: {message}"])
 
 
 def _check_layering(

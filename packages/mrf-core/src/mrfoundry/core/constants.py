@@ -40,6 +40,7 @@ __all__ = [
     "SourceRef",
     "load_constants",
     "load_constants_file",
+    "missing_directory_message",
 ]
 
 TODO_SOURCE: Final = "TODO(source)"
@@ -268,15 +269,27 @@ class ConstantsRegistry(Mapping[str, Constant]):
         return tuple(constant for constant in self._constants.values() if constant.needs_source)
 
 
+def missing_directory_message(path: Path, kind: str) -> str:
+    """Say why ``path``, which is not a directory, cannot be used as the ``kind`` directory.
+
+    ``kind`` names the data the directory should hold (``"constants"``, ``"materials"`` or
+    ``"profile"``). A path that exists, for example a regular file, is told apart from a
+    missing one (also a dangling symbolic link).
+    """
+    if path.exists():
+        return f"{kind} path is not a directory"
+    return f"{kind} directory does not exist"
+
+
 def load_constants(directory: Path) -> ConstantsRegistry:
     """Load every ``*.toml`` file in ``directory`` (not recursive), in file name order.
 
     Raises:
-        ConstantsLoadError: if the directory does not exist, any file fails to load, or a
-            constant id appears in more than one file.
+        ConstantsLoadError: if the directory does not exist or is not a directory, any file
+            fails to load, or a constant id appears in more than one file.
     """
     if not directory.is_dir():
-        raise ConstantsLoadError(directory, "constants directory does not exist")
+        raise ConstantsLoadError(directory, missing_directory_message(directory, "constants"))
     constants: dict[str, Constant] = {}
     origins: dict[str, Path] = {}
     for path in sorted(directory.glob("*.toml")):
