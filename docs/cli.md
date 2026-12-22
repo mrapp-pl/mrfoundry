@@ -986,6 +986,18 @@ When stdout or stderr is redirected to a file or a pipe (not a console), `mrf` w
 so characters such as `±` are not written in the Windows console code page. An interactive
 console keeps its own encoding.
 
+On a console, a character that its encoding cannot write (for example `Ł` on an ASCII console)
+is shown as a backslash escape such as `\u0141`, and the command does not fail.
+
+A file name that is not valid UTF-8 is written to stdout with its original bytes when Python's
+error handler for stdout is `surrogateescape` (for example on Linux in the `C` and `C.UTF-8`
+locales). With the handler `strict`, which `mrf` replaces with `backslashreplace`, and always on
+stderr, its invalid bytes are shown as escapes such as `\udcff`.
+
+Any other error handler of stdout is kept. One exception to the escapes above: when stdout is a
+console with the handler `surrogateescape` and an encoding other than UTF-8 (for example with
+`PYTHONIOENCODING=ascii:surrogateescape`), a character such as `Ł` still fails the command.
+
 ## Exit codes and errors
 
 | Code | Meaning |
