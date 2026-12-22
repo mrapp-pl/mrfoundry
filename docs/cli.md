@@ -346,6 +346,11 @@ surface: plate_voxels.stl (5580 triangles, vertices in mm)
   with `--force` (else exit code 1), and the project file never. An unknown suffix, or a path
   that cannot be written, is one `error:` line with exit code 2. A grid with no inside voxel
   has no surface: the figures are printed, then an `error:` line, with exit code 1.
+  An STL file stores its coordinates as float32. When the model lies so far from the origin,
+  compared with the voxel spacing, that this rounding would merge neighboring voxel planes of
+  the surface, no STL file is written and an existing one stays unchanged: the figures are
+  printed, then an `error:` line that suggests `.vtk`, with exit code 1. The VTK file keeps
+  every plane.
 
 ### `mrf info`
 
