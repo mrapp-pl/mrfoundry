@@ -248,9 +248,11 @@ def dispose_window() -> Callable[["QApplication", "QWidget"], None]:
     modules get it without importing a helper module through ``sys.path``.
 
     A ``MainWindow`` refuses to close while a background job runs, so ``dispose_window``
-    first waits for the job (at most ``_DISPOSE_JOB_WAIT_S``, running the event loop). If the
-    job still runs then, it fails the test with a message naming the job instead of deleting
-    the window under the job's thread (#1623); the window is then left alive.
+    first waits for the job (at most ``_DISPOSE_JOB_WAIT_S``, running the event loop). A job
+    that closing the window starts (the save of unsaved changes) is waited for in the same
+    way, with a limit of its own. If a job still runs after its limit, the test fails with a
+    message naming the job instead of deleting the window under the job's thread (#1623); the
+    window is then left alive.
     """
     return _dispose_window
 
