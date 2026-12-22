@@ -725,3 +725,128 @@ def test_main_hot_spots_warns_about_a_case_aborted_in_every_run(
     report = md.read_text(encoding="utf-8")
     assert f"tilted_plate/1000000vox (2 of 2 runs: aborted: {detail})" in report
     assert "tilted_plate" not in json.loads((tmp_path / "s.json").read_text("utf-8"))["cases"]
+
+
+CPU_A = "AMD EPYC 7763 64-Core Processor"
+CPU_B = "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"
+MAY = "may come from the runner"
+
+
+def _compare_on(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    current: str | None,
+    baseline: dict[str, Any],
+    total_s: float = 1.5,
+) -> tuple[dict[str, Any], str, str]:
+    """Summary, Markdown report and warning lines of a run on ``current`` against ``baseline``."""
+    tool = _load_tool()
+    monkeypatch.setattr(tool, "read_cpu_model", lambda: current)
+    base = tmp_path / "base.json"
+    base.write_text(json.dumps(baseline), encoding="utf-8")
+    run = _write_run(tmp_path / "1.json", [_row("cube", total_s)])
+    out, md = tmp_path / "s.json", tmp_path / "r.md"
+    args = [str(run), "--out", str(out), "--markdown", str(md), "--baseline", str(base)]
+    assert tool.main(args) == 0
+    log = capsys.readouterr().out
+    report = md.read_text(encoding="utf-8")
+    assert report in log
+    warnings = "\n".join(line for line in log.splitlines() if line.startswith("::warning"))
+    return json.loads(out.read_text(encoding="utf-8")), report, warnings
+
+
+def test_read_cpu_model(tmp_path: Path) -> None:
+    tool = _load_tool()
+    info = tmp_path / "cpuinfo"
+    info.write_text(
+        f"processor\t: 0\nmodel\t\t: 1\nmodel name\t: {CPU_A}\n\nmodel name\t: other\n",
+        encoding="utf-8",
+    )
+    assert tool.read_cpu_model(info) == CPU_A
+    info.write_text("processor\t: 0\nmodel name\t:\n", encoding="utf-8")
+    assert tool.read_cpu_model(info) is None
+    info.write_text("model name\t: unknown\n", encoding="utf-8")
+    assert tool.read_cpu_model(info) is None
+    assert tool.read_cpu_model(tmp_path / "nope") is None
+
+
+@pytest.mark.parametrize("cpu", [CPU_A, None])
+def test_main_names_the_cpu_without_a_baseline(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    cpu: str | None,
+) -> None:
+    tool = _load_tool()
+    monkeypatch.setattr(tool, "read_cpu_model", lambda: cpu)
+    run = _write_run(tmp_path / "1.json", [_row("cube", 1.0)])
+    out, md = tmp_path / "s.json", tmp_path / "r.md"
+    assert tool.main([str(run), "--out", str(out), "--markdown", str(md)]) == 0
+    assert json.loads(out.read_text(encoding="utf-8"))["cpu_model"] == cpu
+    expected = f"CPU of this run: {cpu or 'unknown'}."
+    assert expected in md.read_text(encoding="utf-8")
+    assert expected in capsys.readouterr().out
+
+
+def test_regression_on_the_same_cpu_does_not_blame_the_runner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = _load_tool().summarize([{"cube/fixed/2mm": 1.0}], CPU_A)
+    summary, report, warnings = _compare_on(tmp_path, monkeypatch, capsys, CPU_A, base)
+    assert summary["cpu_model"] == CPU_A
+    assert f"CPU of the previous nightly: {CPU_A}; of this run: {CPU_A} (same model)." in report
+    assert "| REGRESSION |" in report
+    assert "benchmark regression::cube/fixed/2mm" in warnings
+    assert f"CPU {CPU_A} against {CPU_A}, same model" in warnings
+    assert MAY not in report + warnings
+
+
+def test_regression_on_different_cpus_may_come_from_the_runner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = _load_tool().summarize([{"cube/fixed/2mm": 1.0}], CPU_A)
+    _, report, warnings = _compare_on(tmp_path, monkeypatch, capsys, CPU_B, base)
+    assert f"CPU of the previous nightly: {CPU_A}; of this run: {CPU_B} (the CPUs differ" in report
+    assert f"| +50.0 % | REGRESSION ({MAY}) |" in report
+    assert "benchmark regression::cube/fixed/2mm" in warnings
+    assert f"CPU {CPU_B} against {CPU_A}: the CPUs differ, so a growth {MAY}" in warnings
+
+
+@pytest.mark.parametrize("old", ["absent", None, "", "unknown", 7])
+def test_baseline_without_a_cpu_is_read_and_unknown(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    old: Any,
+) -> None:
+    base = _load_tool().summarize([{"cube/fixed/2mm": 1.0}])
+    if old == "absent":
+        del base["cpu_model"]
+    else:
+        base["cpu_model"] = old
+    _, report, warnings = _compare_on(tmp_path, monkeypatch, capsys, CPU_A, base)
+    assert f"CPU of the previous nightly: unknown; of this run: {CPU_A} (" in report
+    assert f"REGRESSION ({MAY})" in report
+    assert f"CPU {CPU_A} against unknown: " in warnings
+    assert MAY in warnings
+    assert "unreadable" not in warnings
+
+
+def test_unknown_cpu_in_both_runs_is_not_the_same_cpu(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = _load_tool().summarize([{"cube/fixed/2mm": 1.0}])
+    _, report, warnings = _compare_on(tmp_path, monkeypatch, capsys, None, base)
+    assert "CPU of the previous nightly: unknown; of this run: unknown (" in report
+    assert "same model" not in report + warnings
+    assert MAY in warnings
+
+
+def test_different_cpus_without_growth_give_no_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = _load_tool().summarize([{"cube/fixed/2mm": 1.0}], CPU_A)
+    _, report, warnings = _compare_on(tmp_path, monkeypatch, capsys, CPU_B, base, total_s=1.0)
+    assert warnings == ""
+    assert "REGRESSION" not in report

@@ -19,6 +19,9 @@ on:
       # modules from all over the app package, and `uv sync` runs the package's build hook
       # (hatch_build.py), so the whole package is listed.
       - "packages/mrf-app/**"
+      # `uv sync` also compiles mrf-native, here with FreeCAD's own Python on PATH, which the
+      # required `checks` jobs do not have.
+      - "packages/mrf-native/**"
       - "packages/mrf-workflow/**"
       - "packages/mrf-analysis/**"
       - "packages/mrf-project/**"
