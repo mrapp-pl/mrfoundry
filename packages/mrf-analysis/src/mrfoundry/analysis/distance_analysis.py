@@ -45,7 +45,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Literal
 
-from mrfoundry.analysis._checks import check_real_number
+from mrfoundry.analysis._checks import real_number_as_float
 from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
@@ -180,9 +180,11 @@ def analyze_distance_field(
             generation parameters and warnings are kept) or a bare voxel grid.
         min_voxels_across_wall: Required voxels across the thinnest wall. Defaults to the
             generator's value for a generated grid, otherwise to
-            :data:`mrfoundry.mesh.MIN_VOXELS_ACROSS_WALL`.
+            :data:`mrfoundry.mesh.MIN_VOXELS_ACROSS_WALL`. Any real number is used and
+            recorded as the ``float`` it converts to.
         grid_generation_s: Wall-clock time the caller spent generating the grid, recorded
-            under :data:`STAGE_GRID_GENERATION` when given.
+            under :data:`STAGE_GRID_GENERATION` when given. Converted as
+            ``min_voxels_across_wall``.
         parallel: Number of threads of the distance transform.
 
     Returns:
@@ -210,19 +212,19 @@ def analyze_distance_field(
     if min_voxels_across_wall is None:
         minimum = generated.min_voxels_across_wall if generated else MIN_VOXELS_ACROSS_WALL
     else:
-        check_real_number(min_voxels_across_wall, "min_voxels_across_wall")
-        minimum = float(min_voxels_across_wall)
+        # Issue #1664: 10**400 is refused by the range check below, not an OverflowError.
+        minimum = real_number_as_float(min_voxels_across_wall, "min_voxels_across_wall")
     if not (math.isfinite(minimum) and minimum > 0.0):
         raise ValueError(f"min_voxels_across_wall must be positive and finite, got {minimum!r}")
 
     timings: dict[str, float] = {}
     if grid_generation_s is not None:
-        check_real_number(grid_generation_s, "grid_generation_s")
-        if not (math.isfinite(grid_generation_s) and grid_generation_s >= 0.0):
+        generation_s = real_number_as_float(grid_generation_s, "grid_generation_s")
+        if not (math.isfinite(generation_s) and generation_s >= 0.0):
             raise ValueError(
                 f"grid_generation_s must be finite and not negative, got {grid_generation_s!r}"
             )
-        timings[STAGE_GRID_GENERATION] = float(grid_generation_s)
+        timings[STAGE_GRID_GENERATION] = generation_s
 
     start = time.perf_counter()
     field = distance_field_m(voxel_grid, parallel=parallel)
