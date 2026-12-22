@@ -154,6 +154,22 @@ def test_summary_is_printed_when_the_disk_is_full() -> None:
     _assert_summary_then_write_error(result, out)
 
 
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full (Linux)")
+def test_json_is_written_when_the_summary_cannot_be_printed(tmp_path: Path) -> None:
+    out = tmp_path / "result.json"
+    args = ["--cells", "1000", "--repeat", "1", "--backends", "numpy", "--json", str(out)]
+    with Path("/dev/full").open("w") as full:
+        result = subprocess.run(
+            [sys.executable, str(TOOL), *args],
+            stdout=full,
+            stderr=subprocess.PIPE,
+            check=False,
+            timeout=300,
+        )
+    assert result.returncode != 0
+    assert json.loads(out.read_text(encoding="utf-8"))["tool"] == "bench_opencl_stencil"
+
+
 def test_edge_for_cells_rounds_to_a_cube() -> None:
     tool = _load_tool()
     assert tool.edge_for_cells(1e6) == 100

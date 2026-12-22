@@ -44,8 +44,8 @@ and the run goes on. Without any OpenCL device (or without ``pyopencl``) the too
 NumPy cases, says that no OpenCL device was found, and exits with 0.
 
 Output: a short summary on stdout and, with ``--json PATH``, all results as JSON. Exit codes:
-0 when the run finished, 1 when the JSON file could not be written (the summary is printed
-first, so the results are not lost), 2 for bad arguments (including a ``--json`` folder that
+0 when the run finished, 1 when the JSON file could not be written (the summary is still
+printed, so the results are not lost), 2 for bad arguments (including a ``--json`` folder that
 does not exist).
 
 Numbers in this file: AGENTS.md rule 2 covers numbers that results depend on, not benchmark
@@ -815,14 +815,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         tdr_s=args.tdr_s,
         verify_edge=args.verify_edge,
     )
-    # Summary first and flushed: a failed write must not lose the results of a long run.
-    print("\n".join(summary_lines(report)), flush=True)
+    # A failed write is reported after the summary, and the file is written before the summary is
+    # printed: whichever output fails, the other one still has the results of a long run.
+    write_error: OSError | None = None
     if args.json is not None:
         try:
             args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         except OSError as error:
-            print(f"error: cannot write {args.json}: {error.strerror or error}", file=sys.stderr)
-            return 1
+            write_error = error
+    print("\n".join(summary_lines(report)), flush=True)
+    if write_error is not None:
+        reason = write_error.strerror or write_error
+        print(f"error: cannot write {args.json}: {reason}", file=sys.stderr)
+        return 1
     return 0
 
 
