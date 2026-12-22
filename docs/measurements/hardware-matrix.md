@@ -76,12 +76,14 @@ Checked against `.github/workflows/` on 2026-12-22 (commit `a12748f`):
 - Every job runs on GitHub-hosted runners (`ubuntu-latest` or `windows-latest`). No workflow uses
   a self-hosted runner or a GPU runner, so no CI job has a GPU or a vendor GPU driver.
 - `build-windows.yml` builds the bundle and the setup on `windows-latest` and runs the smoke test
-  four ways: with the runner's own OpenGL (no GPU driver), with `QT_OPENGL=software` (software
-  OpenGL only when the bundle has `opengl32sw.dll`), with Mesa's llvmpipe software OpenGL (test
-  only, not shipped; skipped when the Mesa download fails, which does not fail the job), and
-  after a silent install of the setup. `release.yml` calls it for a release. So CI checks that
-  the app starts and falls back without a usable OpenGL, and usually that it passes on software
-  OpenGL; it never renders on a GPU.
+  four ways: without `QT_OPENGL`, with `QT_OPENGL=software`, with a downloaded current Mesa
+  llvmpipe (test only, not shipped; skipped when the Mesa download fails, which does not fail the
+  job), and after a silent install of the setup. `release.yml` calls it for a release. The runner
+  has no GPU driver, so without `QT_OPENGL` Qt falls back to the bundled `opengl32sw.dll` (an old
+  Mesa llvmpipe with OpenGL 3.0, below the 3.2 that the 3D view needs). The first two runs and the
+  run of the installed app therefore use the same renderer and skip the 3D view; only the run with
+  the downloaded Mesa renders it. So CI checks that the app starts and falls back without a usable
+  OpenGL, and usually that the 3D view renders on software OpenGL; it never renders on a GPU.
 - The test workflows (`ci.yml` and `geometry.yml` on `ubuntu-latest` and `windows-latest`, the
   others on `ubuntu-latest`) run without a GPU as well.
 - On Linux, `ci.yml` installs PoCL (a CPU OpenCL runtime) after the tests and fails unless
