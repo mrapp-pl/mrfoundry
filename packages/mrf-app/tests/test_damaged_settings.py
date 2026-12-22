@@ -93,6 +93,18 @@ def test_the_profile_directory_is_read_next_to_a_damaged_entry(tmp_path: Path) -
     assert load_profile_dir(settings) == directory
 
 
+def test_a_value_that_never_reads_counts_as_missing(tmp_path: Path) -> None:
+    """An INI file raises only once; this covers a backend that raises at every read."""
+
+    class UnreadableSettings(QSettings):
+        def value(self, *_args: object, **_kwargs: object) -> object:
+            raise RuntimeError("unreadable")
+
+    settings = UnreadableSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    assert load_recent_projects(settings) == []
+    assert load_profile_dir(settings) is None
+
+
 @pytest.mark.gui
 @BOTH_KEYS
 def test_the_main_window_starts_with_a_damaged_entry(
