@@ -1502,6 +1502,34 @@ def test_the_effective_head_method_of_mu_against_its_pours_is_a_warning(
         assert found == [head_method_warning(profile, stated, pours, agreeing)]
 
 
+def test_a_fill_profile_calibration_uses_a_new_file_with_the_heads_of_its_pours(
+    tmp_path: Path,
+) -> None:
+    # The route in docs/foundry-profile.md: a pour with H, P and C is 'two_heights', so pours
+    # used again with the fill-profile head are new records in a new file; the old file stays.
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    heights = "sprue_height_m = 0.25\nheight_above_ingate_m = 0.05\ncasting_height_m = 0.1\n"
+    text = (profile / POURS).read_text(encoding="utf-8")
+    assert heights in text
+    text = text.replace(heights, 'h_eff_m = 0.222\nh_eff_method = "fill_profile"\n')
+    text = text.replace("FICTITIOUS: read from the drawing", "fill_profile")
+    text = text.replace('id = "a_pour_', 'id = "a_fill_profile_pour_')
+    new_pours = profile / "measurements" / "a_pours_fill_profile_fictitious.toml"
+    new_pours.write_text(text, encoding="utf-8")
+    loss = profile / LOSS
+    old_hash = canonical_file_hash(profile / POURS)
+    edit(loss, POURS.as_posix(), new_pours.relative_to(profile).as_posix())
+    edit(loss, old_hash, canonical_file_hash(new_pours))
+    edit(
+        loss,
+        f'entry_id = "{CALIBRATED}"\n',
+        f'entry_id = "{CALIBRATED}"\neffective_head_method = "fill_profile"\n',
+    )
+    report = check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    assert report.errors == []
+    assert not [warning for warning in report.warnings if "effective_head_method is" in warning]
+
+
 def test_enough_pours_of_the_stated_effective_head_method_give_no_warning(tmp_path: Path) -> None:
     # The calibration of mu may leave a pour out (mu_i outside (0, 1]), so a third pour of
     # another method need not be in the fit.
