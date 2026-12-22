@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
+import os
+import sys
 from collections.abc import Iterator
 
 import numpy as np
@@ -116,6 +118,22 @@ def test_one_voxel_has_its_six_faces_and_twelve_edges() -> None:
     assert view.edges.n_lines == 12
 
 
+@pytest.mark.parametrize(
+    ("neighbor", "edge_count"),
+    [((1, 1, 0), 23), ((1, 1, 1), 24)],
+    ids=["along-an-edge", "at-a-corner"],
+)
+def test_voxels_that_only_touch_share_what_they_touch_along(
+    neighbor: tuple[int, int, int], edge_count: int
+) -> None:
+    mask = np.zeros((2, 2, 2), dtype=bool)
+    mask[0, 0, 0] = mask[neighbor] = True
+    view = voxel_surface_view(voxel_boundary_surface(mask, 0.0, SPACING_M), with_edges=True)
+    assert view.face_count == 12
+    assert view.edges is not None
+    assert view.edges.n_lines == edge_count
+
+
 def test_an_empty_surface_gives_empty_meshes() -> None:
     boundary = voxel_boundary_surface(np.zeros((2, 2, 2), dtype=bool), 0.0, SPACING_M)
     view = voxel_surface_view(boundary, with_edges=True)
@@ -128,10 +146,12 @@ def test_an_empty_surface_gives_empty_meshes() -> None:
 def test_the_meshes_do_not_share_the_read_only_arrays() -> None:
     boundary = _boundary(t0.cube(0.1))
     before = boundary.vertices_m.copy()
-    view = voxel_surface_view(boundary)
-    np.asarray(view.surface.points)[...] = 0.0
-    assert not view.surface.points.any()
-    assert np.array_equal(boundary.vertices_m, before)
+    view = voxel_surface_view(boundary, with_edges=True)
+    assert view.edges is not None
+    for mesh in (view.surface, view.edges):
+        np.asarray(mesh.points)[...] = 0.0
+        assert not mesh.points.any()
+        assert np.array_equal(boundary.vertices_m, before)
 
 
 # --- Located grid quality ---------------------------------------------------------------
@@ -233,6 +253,10 @@ def test_the_colors_differ_and_the_neutral_one_is_that_of_the_model() -> None:
     assert pv.Color(DEMO_COLOR).int_rgb == MODEL_COLOR_RGB
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32" and "CI" in os.environ,
+    reason="Windows CI runners have no OpenGL 3.2 driver for an off-screen render",
+)
 def test_the_colors_are_cell_colors_of_the_drawn_model(
     casting: SurfaceMesh, located: LocatedFillCheck
 ) -> None:

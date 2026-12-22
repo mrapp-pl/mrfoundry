@@ -88,7 +88,8 @@ class VoxelSurfaceView:
         edges: The edges of the voxel faces as lines, each edge once and without the
             diagonals that split the faces into triangles; ``None`` when not asked for.
         face_count: Number of voxel faces. A caller can compare it with its face limit
-            before it draws the meshes.
+            before it draws the meshes (``VoxelBoundarySurface.face_count`` is the same
+            number, known before they are built).
     """
 
     surface: pv.PolyData
@@ -128,10 +129,13 @@ def _face_edges(surface: VoxelBoundarySurface) -> NDArray[np.int64]:
     # the first corner: (0, 1, 2) and (0, 2, 3).
     corners = np.column_stack([surface.triangles[0::2], surface.triangles[1::2, 2]])
     ends = np.stack([corners, np.roll(corners, -1, axis=1)], axis=-1).reshape(-1, 2)
-    # One integer per undirected edge: far faster to make unique than rows of two.
-    keys = np.unique(ends.min(axis=1) * surface.vertex_count + ends.max(axis=1))
-    # max(..., 1): an empty surface has no vertex to divide by (and no edge either).
-    return np.column_stack(np.divmod(keys, max(surface.vertex_count, 1)))
+    # One integer per undirected edge, sorted, without the repeats. np.unique gives the same
+    # and was the slowest step of this function.
+    keys = ends.min(axis=1) * surface.vertex_count + ends.max(axis=1)
+    keys.sort()
+    first = np.ones(len(keys), dtype=np.bool_)
+    first[1:] = keys[1:] != keys[:-1]
+    return np.column_stack(np.divmod(keys[first], surface.vertex_count))
 
 
 def _flags(located: LocatedFillCheck, category: GridQualityCategory) -> NDArray[np.bool_] | None:
