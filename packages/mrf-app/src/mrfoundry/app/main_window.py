@@ -29,9 +29,17 @@ Material > Alloy sets the alloy of the project (workflow step 4) from the alloys
 foundry profile (:mod:`mrfoundry.app.alloy_dialog`). Like the mold top it is kept in the open
 project until File > Save.
 
-The analysis, the model import, opening, creating and saving a project, and the report
-export run as background jobs (:mod:`mrfoundry.app.background_jobs`), one at a time, so
-the window stays responsive; the actions that would conflict are disabled meanwhile.
+The long operations run as background jobs (:mod:`mrfoundry.app.background_jobs`), one at a
+time, so the window stays responsive; the actions that would conflict are disabled
+meanwhile. Each kind of job has a ``JOB_*`` constant in the module that starts it:
+
+- this module: the model import, and creating, opening and saving a project;
+- :mod:`mrfoundry.app.main_window_save_as`: Save as;
+- :mod:`mrfoundry.app.main_window_analysis`: the analysis;
+- :mod:`mrfoundry.app.main_window_zones`: Find hot spots, the convergence check of the hot
+  spots, and the feeding routes;
+- :mod:`mrfoundry.app.main_window_report`: the report export;
+- :mod:`mrfoundry.app.main_window_step`: the STEP export.
 """
 
 import logging
