@@ -1321,6 +1321,7 @@ def _percent_above_text(fraction: float, limit: float, *, sign: Literal["", "+"]
     of 8.04 % above a limit of 8 % reads ``+8.04%``, not ``+8.0%`` (issue #965). ``sign`` is
     ``"+"`` to write the sign of a positive fraction too.
     """
+    fraction = float(fraction)  # Decimal rejects a NumPy float32, e.g. of a float32 volume
     text = f"{fraction:{sign}.1%}"
     decimals = 1
     # In decimals, not floats: scaling by 100 in floats can round the fraction to the limit.

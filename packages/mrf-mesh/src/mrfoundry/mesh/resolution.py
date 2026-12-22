@@ -260,18 +260,20 @@ def _voxel_count(thickness_m: float, largest_m: float) -> float:
 def _too_few_texts(count: float, min_voxels: float) -> tuple[str, str]:
     """A count below ``min_voxels`` and that minimum, as written in a warning message.
 
-    The count has two decimals, or more where two would round it up to the minimum: 3.996
-    of 4 voxels reads ``3.996``, not ``4.00`` (issue #965). The minimum has six significant
-    digits, or all of them where six would change it.
+    Two decimals and six significant digits, as long as the count then reads below the
+    minimum. Otherwise the count gets more decimals: 3.996 of 4 voxels reads ``3.996``, not
+    ``4.00`` (issue #965). The minimum gets all its digits only where six would write it at
+    or below the count.
     """
-    limit = f"{min_voxels:g}"
-    if float(limit) != min_voxels:
+    text, limit = f"{count:.2f}", f"{min_voxels:g}"
+    if Decimal(text) >= Decimal(limit) and count >= float(limit):
         limit = repr(float(min_voxels))
     decimals = 2
     # Compared as decimals, not floats: every float has a finite decimal expansion, so the
     # loop ends for any count below the minimum.
-    while Decimal(text := f"{count:.{decimals}f}") >= Decimal(limit):
+    while Decimal(text) >= Decimal(limit):
         decimals += 1
+        text = f"{count:.{decimals}f}"
     return text, limit
 
 

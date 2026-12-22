@@ -58,6 +58,26 @@ def test_a_count_that_two_decimals_tell_from_the_minimum_keeps_two(
     assert {_count_and_minimum(message) for message in messages} == {(count, "4")}
 
 
+@pytest.mark.parametrize(
+    ("thickness_m", "min_voxels", "texts"),
+    [
+        # The usual texts already tell these counts from the minimum, so they stay.
+        (0.0033, 10 / 3, ("3.30", "3.33333")),
+        (1.0, 1234567, ("1000.00", "1.23457e+06")),
+        # More decimals of the count are enough: the minimum stays short.
+        (0.003996, 4.0000049, ("3.996", "4")),
+        # Six digits write this minimum below the count of 4.0000001.
+        (0.0040000001, 4.0000049, ("4.00", "4.0000049")),
+    ],
+)
+def test_a_minimum_has_all_digits_only_where_six_put_it_at_or_below_the_count(
+    thickness_m: float, min_voxels: float, texts: tuple[str, str]
+) -> None:
+    messages = _messages(thickness_m, min_voxels)
+    assert len(messages) == 3
+    assert {_count_and_minimum(message) for message in messages} == {texts}
+
+
 @given(
     min_voxels=st.floats(min_value=0.5, max_value=100.0),
     shortfall=st.floats(min_value=1.1e-6, max_value=0.9),
