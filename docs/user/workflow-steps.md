@@ -25,9 +25,11 @@ With a project open, the desktop app shows the same ten steps in the "Workflow s
 file (read only)." Each row has the columns "Step", "State" and "Reason". The state is one of:
 
 - "Done": the project holds the result of the step: a casting model is stored (1), a mold top
-  is chosen (2), a parting plane is set (3), an alloy is stored (4), at least one analysis is
-  stored (5), a STEP solid is stored (9). The app stores a STEP solid only in a project made
-  from a STEP model whose solid could be stored.
+  is chosen (2), a parting plane is set (3), an alloy is stored (4), at least one stored
+  analysis is current (5), a STEP solid is stored (9). An analysis is current when it ran on the
+  casting model the project holds now and its modulus was not computed with an older method
+  version; an old analysis stored without a modulus also counts as current. The app stores a
+  STEP solid only in a project made from a STEP model whose solid could be stored.
 - "Not set": the project does not hold the result of the step yet, so steps 1, 2, 3, 4, 5 and 9
   show it until they are done. Some of them also give a reason:
   - Step 3 has the reason "The parting plane needs the mold top of step 2 first." while no mold
@@ -36,6 +38,9 @@ file (read only)." Each row has the columns "Step", "State" and "Reason". The st
     reason until a parting plane is set.
   - Step 4 has the reason "No alloy is set in the project." until an alloy is chosen (row 4
     above).
+  - Step 5 has the reason "No stored analysis fits the current model and modulus method; run the
+    analysis again." when the project holds analyses but none of them is current. Without any
+    stored analysis it is "Not set" with no reason.
   - Step 9 stays "Not set" for good when the project has no STEP solid, and the reason says why
     (row 9 above): "The model is not a STEP file, so the project has no solid to export." in a
     project made from an STL file, and "The solid of the STEP model was not stored when the

@@ -1,10 +1,12 @@
 """Workflow step states (PLAN.md section 8) read from what the project stores."""
 
+import hashlib
 from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
+from mrfoundry.app.modulus_text import current_modulus_version
 from mrfoundry.app.workflow_status import (
     StepReason,
     StepState,
@@ -17,6 +19,7 @@ from mrfoundry.project import (
     AnalysisRecord,
     CastingModelRef,
     LoadedProject,
+    ModulusRecord,
     MoldOrientation,
     PartingPlane,
     Project,
@@ -24,22 +27,35 @@ from mrfoundry.project import (
 )
 
 NOW = datetime(2026, 12, 7, tzinfo=UTC)
-SHA256 = "0" * 64
+MODEL_PATH = "input/part.stl"
+MODEL_BYTES = b"solid part"
+SHA256 = hashlib.sha256(MODEL_BYTES).hexdigest()
 NOT_AVAILABLE = {6, 7, 8}
 
 
-def _analysis() -> AnalysisRecord:
+def _modulus(version: str) -> ModulusRecord:
+    return ModulusRecord(
+        method="mrfoundry.analysis.modulus",
+        version=version,
+        modulus_m=0.01,
+        volume_m3=1.0e-3,
+        cooling_area_m2=0.1,
+    )
+
+
+def _analysis(
+    *, path: str = MODEL_PATH, sha256: str = SHA256, modulus_version: str | None = None
+) -> AnalysisRecord:
     return AnalysisRecord(
         name="mrfoundry.analysis.distance_field",
         version="1",
         created_at=NOW,
-        input_model=AnalysisInputRef(
-            path="input/part.stl", sha256=SHA256, source_unit="mm", scale_to_m=1.0e-3
-        ),
+        input_model=AnalysisInputRef(path=path, sha256=sha256, source_unit="mm", scale_to_m=1.0e-3),
         grid={},
         spacing_m=(0.001, 0.001, 0.001),
         max_distance_m=0.005,
         min_voxels_across_wall=4.0,
+        modulus=_modulus(modulus_version or current_modulus_version()),
     )
 
 
@@ -230,6 +246,72 @@ def test_a_non_step_file_under_cad_without_a_model_has_no_reason() -> None:
 def test_without_a_model_step_9_has_no_reason() -> None:
     for loaded in (None, _loaded()):
         assert workflow_status(loaded)[8] == StepStatus(WorkflowStep.STEP_EXPORT, StepState.NOT_SET)
+
+
+OLD_VERSION = str(int(current_modulus_version()) - 1)
+OTHER_SHA256 = hashlib.sha256(b"solid other").hexdigest()
+STEP_5_DONE = StepStatus(WorkflowStep.MODULUS_ANALYSIS, StepState.DONE)
+STEP_5_RERUN = StepStatus(
+    WorkflowStep.MODULUS_ANALYSIS, StepState.NOT_SET, StepReason.ANALYSIS_NEEDS_RERUN
+)
+
+
+def _step_5(
+    *analyses: AnalysisRecord, model: bool = True, files: dict[str, bytes] | None = None
+) -> StepStatus:
+    """Step 5 of a project with ``analyses``; by default the model file is stored."""
+    base = _loaded(model=model)
+    loaded = LoadedProject(
+        project=base.project.model_copy(update={"analyses": list(analyses)}),
+        provenance=base.provenance,
+        files={MODEL_PATH: MODEL_BYTES} if files is None else files,
+    )
+    return workflow_status(loaded)[4]
+
+
+@pytest.mark.parametrize("files", [None, {}], ids=["model file stored", "model file absent"])
+def test_a_current_analysis_makes_step_5_done(files: dict[str, bytes] | None) -> None:
+    assert _step_5(_analysis(), files=files) == STEP_5_DONE
+
+
+def test_an_analysis_without_a_modulus_is_not_outdated() -> None:
+    assert _step_5(_analysis().model_copy(update={"modulus": None})) == STEP_5_DONE
+
+
+@pytest.mark.parametrize("files", [None, {}], ids=["model file stored", "model file absent"])
+@pytest.mark.parametrize(
+    "analysis",
+    [
+        pytest.param(_analysis(modulus_version=OLD_VERSION), id="outdated modulus"),
+        pytest.param(_analysis(path="input/old.stl"), id="other model path"),
+    ],
+)
+def test_a_stale_analysis_leaves_step_5_not_set_with_a_reason(
+    analysis: AnalysisRecord, files: dict[str, bytes] | None
+) -> None:
+    assert _step_5(analysis, files=files) == STEP_5_RERUN
+
+
+def test_an_analysis_of_other_content_at_the_model_path_must_be_run_again() -> None:
+    assert _step_5(_analysis(sha256=OTHER_SHA256)) == STEP_5_RERUN
+
+
+def test_an_analysis_without_a_casting_model_must_be_run_again() -> None:
+    assert _step_5(_analysis(), model=False) == STEP_5_RERUN
+
+
+def test_one_current_analysis_among_stale_ones_is_enough() -> None:
+    old = _analysis(modulus_version=OLD_VERSION)
+    other = _analysis(sha256=OTHER_SHA256)
+    assert _step_5(old, _analysis(), other) == STEP_5_DONE
+    # The right model in one analysis and the current method in another are not enough.
+    assert _step_5(old, other) == STEP_5_RERUN
+
+
+def test_without_analyses_step_5_has_no_reason() -> None:
+    not_set = StepStatus(WorkflowStep.MODULUS_ANALYSIS, StepState.NOT_SET)
+    assert _step_5() == not_set
+    assert workflow_status(None)[4] == not_set
 
 
 def test_status_is_a_value() -> None:

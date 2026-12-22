@@ -112,6 +112,28 @@ def test_info_of_a_project_with_model_mold_top_and_alloy(
     assert lines[-2] == "workflow step 9 step_export: not_set (model_not_step)"
 
 
+def test_info_of_a_project_whose_analysis_ran_on_another_model(
+    set_up_project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["analyze", str(set_up_project)]) == cli.EXIT_OK
+    assert "workflow step 5 modulus_analysis: done" in _info(set_up_project, capsys)
+
+    loaded = load_project(set_up_project)
+    record = loaded.project.analyses[0]
+    other_model = record.input_model.model_copy(update={"sha256": "0" * 64})
+    stale = record.model_copy(update={"input_model": other_model})
+    save_project(
+        loaded.project.model_copy(update={"analyses": [stale]}),
+        set_up_project,
+        loaded.files,
+        provenance=loaded.provenance,
+    )
+
+    lines = _info(set_up_project, capsys)
+    _check_step_lines(lines, load_project(set_up_project))
+    assert "workflow step 5 modulus_analysis: not_set (analysis_needs_rerun)" in lines
+
+
 def test_the_existing_info_output_is_unchanged(
     set_up_project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

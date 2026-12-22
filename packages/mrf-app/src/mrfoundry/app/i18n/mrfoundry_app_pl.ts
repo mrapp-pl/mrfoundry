@@ -1920,6 +1920,10 @@ wall [mm]</source>
         <translation>W projekcie nie ustawiono stopu.</translation>
     </message>
     <message>
+        <source>No stored analysis fits the current model and modulus method; run the analysis again.</source>
+        <translation>Żadna zapisana analiza nie pasuje do obecnego modelu i metody modułu; uruchom analizę ponownie.</translation>
+    </message>
+    <message>
         <source>The program does not size risers yet.</source>
         <translation>Program nie wyznacza jeszcze wymiarów nadlewów.</translation>
     </message>
