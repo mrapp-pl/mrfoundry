@@ -766,6 +766,8 @@ def test_read_cpu_model(tmp_path: Path) -> None:
     assert tool.read_cpu_model(info) == CPU_A
     info.write_text("processor\t: 0\nmodel name\t:\n", encoding="utf-8")
     assert tool.read_cpu_model(info) is None
+    info.write_text("model name\t: unknown\n", encoding="utf-8")
+    assert tool.read_cpu_model(info) is None
     assert tool.read_cpu_model(tmp_path / "nope") is None
 
 
@@ -808,10 +810,10 @@ def test_regression_on_different_cpus_may_come_from_the_runner(
     assert f"CPU of the previous nightly: {CPU_A}; of this run: {CPU_B} (the CPUs differ" in report
     assert f"| +50.0 % | REGRESSION ({MAY}) |" in report
     assert "benchmark regression::cube/fixed/2mm" in warnings
-    assert f"CPU {CPU_B} against {CPU_A}: the CPUs differ, so the growth {MAY}" in warnings
+    assert f"CPU {CPU_B} against {CPU_A}: the CPUs differ, so a growth {MAY}" in warnings
 
 
-@pytest.mark.parametrize("old", ["absent", None, "", 7])
+@pytest.mark.parametrize("old", ["absent", None, "", "unknown", 7])
 def test_baseline_without_a_cpu_is_read_and_unknown(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

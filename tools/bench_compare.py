@@ -69,9 +69,9 @@ workflows, row "nightly": "benchmark (alert on regression over 20 %)"; docs/PLAN
 of the internal plan repository)."""
 
 SUMMARY_VERSION = 1
-"""The summary layout is the same for every kind (``{version, runs, cases}``), so the version
-did not change when the ``hot-spots`` kind was added. The optional ``cpu_model`` did not change it
-either: a summary without it is still read, and its CPU is unknown."""
+"""The summary layout is the same for every kind (``{version, runs, cpu_model, cases}``), so the
+version did not change when the ``hot-spots`` kind was added. The optional ``cpu_model`` did not
+change it either: a summary without it is still read, and its CPU is unknown."""
 
 CPUINFO = Path("/proc/cpuinfo")
 """Where Linux names the CPU model (the nightly runs on Linux)."""
@@ -148,22 +148,34 @@ def read_cpu_model(cpuinfo: Path = CPUINFO) -> str | None:
     for line in text.splitlines():
         name, _, value = line.partition(":")
         if name.strip() == "model name" and value.strip():
-            return _flat(value)
+            return _known_cpu(value)
     return None
 
 
+def _known_cpu(value: Any) -> str | None:
+    """``value`` as a CPU model on one line; ``None`` if not a text, empty or ``unknown``.
+
+    ``unknown`` is not a model: two runs that both say it need not share a CPU.
+    """
+    text = _flat(value) if isinstance(value, str) else ""
+    return text if text and text.casefold() != "unknown" else None
+
+
 def summary_cpu_model(summary: dict[str, Any]) -> str | None:
-    """CPU model recorded in ``summary``; ``None`` if absent, empty or not a text."""
-    value = summary.get("cpu_model")
-    return (_flat(value) or None) if isinstance(value, str) else None
+    """CPU model recorded in ``summary``; ``None`` if it is absent or unknown."""
+    return _known_cpu(summary.get("cpu_model"))
 
 
 def runner_note(current_cpu: str | None, baseline_cpu: str | None) -> str:
-    """Why a growth may come from the runner, or ``""`` when both runs name the same CPU."""
+    """Why a growth may come from the runner, or ``""`` when both runs name the same CPU.
+
+    The same model does not rule the runner out (two machines with it can differ in load or
+    clock speed); there is only no sign of a difference to report.
+    """
     if current_cpu is None or baseline_cpu is None:
-        return "the CPU of at least one run is unknown, so the growth may come from the runner"
+        return "the CPU of at least one run is unknown, so a growth may come from the runner"
     if current_cpu != baseline_cpu:
-        return "the CPUs differ, so the growth may come from the runner"
+        return "the CPUs differ, so a growth may come from the runner"
     return ""
 
 
