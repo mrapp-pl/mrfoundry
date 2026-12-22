@@ -56,6 +56,7 @@ def _stub_checks(monkeypatch: pytest.MonkeyPatch, *, fail_in: str | None = None)
         "_check_analysis",
         "_check_hot_spots",
         "_check_step",
+        "_check_native",
         "_check_report",
     ):
         monkeypatch.setattr(smoke_test, name, make(name))
@@ -80,6 +81,7 @@ def test_success_exits_zero_and_writes_the_log_file(
         "_check_analysis",
         "_check_hot_spots",
         "_check_step",
+        "_check_native",
         "_check_report",
     ]
     text = log_path.read_text(encoding="utf-8")
@@ -323,6 +325,7 @@ def _tools_distributions() -> tuple[str, ...]:
     return names
 
 
+@pytest.mark.gui  # renders the PDF, which needs a QApplication
 def test_report_check_logs_the_recorded_tool_versions() -> None:
     stream = io.StringIO()
     smoke_test._check_report(_Log(stream))
@@ -368,6 +371,7 @@ def test_report_check_fails_when_a_tool_version_is_missing(
         smoke_test._check_report(_Log(io.StringIO()))
 
 
+@pytest.mark.gui  # renders the PDF, which needs a QApplication
 def test_report_check_logs_the_recorded_build_identity() -> None:
     from mrfoundry.project.build_identity import build_versions
 

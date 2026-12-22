@@ -18,6 +18,10 @@ its computation stack works there, and how long that takes.
   statically inside the check; the contract "Only mrfoundry.cad imports OCP" names this
   module as an allowed exception (``ignore_imports`` in ``pyproject.toml``, ADR 0008).
   The STEP reader is required: the run fails when ``mrfoundry.cad`` cannot be loaded.
+* Native module: ``mrfoundry.native`` (mrf-native, C++) is imported and called. Nothing in the
+  app uses it yet, so without this check a bundle that lacks the compiled module would go
+  unnoticed. The log line starts with ``native module:``. Only a run from source without
+  mrf-native installed skips it (``uv sync`` without ``--all-packages``), and the log says so.
 * User guide: ``docs/user/README.md`` must be in the bundle, load as Markdown, and every
   link of it to another page of the guide must lead to a bundled page
   (:mod:`mrfoundry.app.help_viewer`). A missing guide fails the run. The log line starts
@@ -46,12 +50,15 @@ its computation stack works there, and how long that takes.
   process is stuck in a graphics driver. The process then exits with code 1 and the log
   holds the Python stack.
 * The log goes to the file given with ``--smoke-test-log`` (needed for the Windows GUI
-  executable, which has no console), otherwise to stderr.
+  executable, which has no console), otherwise to stderr. When that file cannot be written,
+  the run fails with one ``error:`` line on stderr (if there is one) instead of a traceback.
 
 Exit codes: 0 success, 1 failure.
 """
 
 import faulthandler
+import importlib
+import importlib.util
 import os
 import platform
 import sys
@@ -125,8 +132,17 @@ class _Log:
 def run_smoke_test(qt_argv: list[str], log_path: Path | None = None) -> int:
     """Run the smoke test and return the process exit code (0 success, 1 failure)."""
     if log_path is not None:
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        with log_path.open("w", encoding="utf-8") as stream:
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            stream = log_path.open("w", encoding="utf-8")
+        except OSError as error:
+            if sys.stderr is not None:  # the GUI executable has no stderr
+                print(
+                    f"error: cannot write the smoke test log to {log_path}: {error}",
+                    file=sys.stderr,
+                )
+            return 1
+        with stream:
             return _run_logged(qt_argv, _Log(stream))
     if sys.stderr is None:  # GUI executable without a console and without a log file
         return 1
@@ -143,6 +159,7 @@ def _run_logged(qt_argv: list[str], log: _Log) -> int:
         demo = _check_analysis(log)
         _check_hot_spots(demo, log)
         _check_step(log)
+        _check_native(log)
         _check_refs_bib(log)
         _check_user_guide(log)
         _check_report(log)
@@ -392,6 +409,25 @@ def _check_step(log: _Log) -> None:
         f"{triangles} triangles, {len(imported.warnings)} warning(s), "
         f"{time.perf_counter() - start_s:.3f} s"
     )
+
+
+def _check_native(log: _Log) -> None:
+    """Import the compiled module of mrf-native and call it; raise on failure.
+
+    Imported by name, not with an ``import`` statement: mrf-app does not depend on mrf-native
+    (no app code uses it), and a declared dependency would make every install of the app
+    compile C++. The bundle must have it; ``installer/mrfoundry.spec`` adds it.
+    """
+    frozen = bool(getattr(sys, "frozen", False))
+    if not frozen and importlib.util.find_spec("mrfoundry.native") is None:
+        log("native module SKIPPED: mrf-native is not installed (run from source)")
+        return
+    native = importlib.import_module("mrfoundry.native")
+    compiled = importlib.import_module("mrfoundry.native._native")
+    total = native.add(2, 3)
+    if total != 5:
+        raise RuntimeError(f"mrfoundry.native.add(2, 3) returned {total}")
+    log(f"native module: {Path(str(compiled.__file__)).name}, C++ {native.cpp_standard}")
 
 
 def _qt_platform_name() -> str:

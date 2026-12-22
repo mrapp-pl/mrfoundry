@@ -44,7 +44,11 @@ def qapp() -> "QApplication":
 
 
 @pytest.fixture
-def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "MainWindow"]]:
+def make_window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator[Callable[[], "MainWindow"]]:
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.main import create_main_window
@@ -62,10 +66,16 @@ def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "
         return window
 
     yield make
+    # Deleting a window whose background job still runs aborts the process (a test that
+    # failed mid-job): let the job end first.
+    deadline = time.monotonic() + _WAIT_TIMEOUT_S
     for window in windows:
+        while window.is_busy:
+            assert time.monotonic() < deadline, "the background job did not finish"
+            qapp.processEvents()
+            time.sleep(_POLL_INTERVAL_S)
         window.set_language("en")
-        window.close()
-    qapp.processEvents()
+        dispose_window(qapp, window)
 
 
 @pytest.fixture
@@ -387,6 +397,7 @@ def test_missing_translation_file_at_startup_falls_back_to_english(
     tmp_path: Path,
     missing_qm: Path,
     caplog: pytest.LogCaptureFixture,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
 ) -> None:
     from PySide6.QtCore import QSettings
 
@@ -403,7 +414,7 @@ def test_missing_translation_file_at_startup_falls_back_to_english(
         assert any(str(missing_qm) in record.getMessage() for record in caplog.records)
         assert settings.value(LANGUAGE_SETTINGS_KEY) == "pl"  # the choice is not overwritten
     finally:
-        window.close()
+        dispose_window(qapp, window)
 
 
 def test_missing_translation_file_on_language_change_keeps_the_language(
@@ -411,14 +422,28 @@ def test_missing_translation_file_on_language_change_keeps_the_language(
     settings_path_of: Callable[[], Path],
     missing_qm: Path,
     caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QMessageBox
 
     from mrfoundry.app.languages import LANGUAGE_SETTINGS_KEY
 
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        staticmethod(lambda _parent, title, text: shown.append((title, text))),
+    )
     with caplog.at_level(logging.WARNING):
         window.language_actions["pl"].trigger()  # as a click on the menu entry
 
+    # The user is told, in the current language, which file could not be loaded.
+    assert len(shown) == 1
+    title, text = shown[0]
+    assert title == "Language"
+    assert text.startswith("The language Polski could not be loaded: ")
+    assert str(missing_qm) in text
     assert window.file_menu.title() == "&File"
     assert window.language_actions["en"].isChecked()
     assert not window.language_actions["pl"].isChecked()

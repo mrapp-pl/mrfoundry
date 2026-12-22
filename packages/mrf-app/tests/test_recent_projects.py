@@ -5,6 +5,8 @@ INI file; the menu on a ``MainWindow`` with such a file. The STL models are gene
 ``tmp_path``; no CAD files are committed. The file dialogs and questions are monkeypatched.
 """
 
+import errno
+import shutil
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -147,6 +149,62 @@ def test_remove_and_clear(tmp_path: Path) -> None:
     assert load_recent_projects(settings) == []
 
 
+def test_a_missing_project_whose_folder_became_a_symlink_can_be_removed(tmp_path: Path) -> None:
+    from mrfoundry.app.recent_projects import (
+        add_recent_project,
+        load_recent_projects,
+        remove_recent_project,
+    )
+
+    path = tmp_path / "settings.ini"
+    settings = _settings(path)
+    root = tmp_path.resolve()
+    project = _project_file(root / "old" / "p.mrcast")
+    other = _project_file(root / "other.mrcast")
+    add_recent_project(settings, other)
+    add_recent_project(settings, project)
+
+    # The folder was moved and a link keeps the old name; the project itself is gone.
+    shutil.rmtree(root / "old")
+    (root / "new").mkdir()
+    try:
+        (root / "old").symlink_to(root / "new", target_is_directory=True)
+    except OSError as error:  # Windows without the right to create symlinks
+        pytest.skip(f"cannot create a symlink: {error}")
+
+    entry = load_recent_projects(settings)[0]
+    assert entry == project
+    assert not entry.exists()
+    assert entry.resolve() != entry
+    assert remove_recent_project(settings, entry) == [other]
+    assert load_recent_projects(_settings(path)) == [other]
+
+
+def test_a_stored_entry_with_dot_dot_can_be_removed(tmp_path: Path) -> None:
+    from mrfoundry.app.recent_projects import (
+        RECENT_PROJECTS_SETTINGS_KEY,
+        load_recent_projects,
+        remove_recent_project,
+    )
+
+    # A hand-edited (or older) entry is not resolved when the list is read.
+    root = tmp_path.resolve()
+    (root / "sub").mkdir()
+    gone = root / "sub" / ".." / "gone.mrcast"
+    other = _project_file(root / "other.mrcast")
+    path = tmp_path / "settings.ini"
+    settings = _settings(path)
+    settings.setValue(RECENT_PROJECTS_SETTINGS_KEY, [str(gone), str(other)])
+    settings.sync()
+
+    settings = _settings(path)
+    entry = load_recent_projects(settings)[0]
+    assert entry == gone
+    assert not entry.exists()
+    assert remove_recent_project(settings, entry) == [other]
+    assert load_recent_projects(_settings(path)) == [other]
+
+
 def test_the_list_persists_in_the_settings_file(tmp_path: Path) -> None:
     from mrfoundry.app.recent_projects import add_recent_project, load_recent_projects
 
@@ -230,6 +288,117 @@ def test_an_entry_with_a_nul_character_can_be_loaded_added_and_removed(tmp_path:
     assert add_recent_project(settings, project) == [project, nul_entry]
     assert remove_recent_project(settings, nul_entry) == [project]
     assert load_recent_projects(_settings(path)) == [project]
+
+
+def _settings_that_cannot_be_written(folder: Path, project: Path) -> "QSettings":
+    """Settings that hold ``project`` in their file, which then cannot be written.
+
+    The file is written and read, then its folder is replaced by a regular file. This fails
+    for every user, root included, unlike a read-only folder.
+    """
+    from mrfoundry.app.recent_projects import add_recent_project
+
+    path = folder / "settings.ini"
+    if folder.is_file():
+        folder.unlink()
+    folder.mkdir()
+    add_recent_project(_settings(path), project)
+    settings = _settings(path)
+    assert settings.allKeys()  # read the file before its folder goes away
+    shutil.rmtree(folder)
+    folder.write_bytes(b"")
+    return settings
+
+
+def test_a_settings_file_that_cannot_be_written_logs_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from mrfoundry.app.recent_projects import (
+        RECENT_PROJECTS_SETTINGS_KEY,
+        add_recent_project,
+        clear_recent_projects,
+        load_recent_projects,
+        remove_recent_project,
+    )
+
+    folder = tmp_path / "config"
+    path = folder / "settings.ini"
+    project = _project_file(tmp_path / "a.mrcast")
+    other = _project_file(tmp_path / "b.mrcast")
+
+    # Fresh settings per change: their status keeps the first error, so reusing one object
+    # would let a later call log because of an earlier failure.
+    changes: list[Callable[[QSettings], object]] = [
+        lambda settings: add_recent_project(settings, other),
+        lambda settings: remove_recent_project(settings, project),
+        clear_recent_projects,
+    ]
+    for change in changes:
+        settings = _settings_that_cannot_be_written(folder, project)
+        caplog.clear()
+        with caplog.at_level("WARNING", logger="mrfoundry.app.recent_projects"):
+            change(settings)  # returns normally, so the window keeps working
+        [record] = caplog.records
+        assert record.levelname == "WARNING"
+        assert path.as_posix() in record.getMessage()  # Qt names files with "/"
+        assert RECENT_PROJECTS_SETTINGS_KEY in record.getMessage()
+        assert not path.exists()
+    assert load_recent_projects(_settings(path)) == []
+
+
+def test_a_write_after_a_temporary_failure_logs_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """One ``QSettings`` for the session, as in the window: it keeps reporting the failure."""
+    from mrfoundry.app.recent_projects import (
+        add_recent_project,
+        clear_recent_projects,
+        remove_recent_project,
+    )
+
+    folder = tmp_path / "config"
+    path = folder / "settings.ini"
+    project = _project_file(tmp_path / "a.mrcast")
+    other = _project_file(tmp_path / "b.mrcast")
+    settings = _settings_that_cannot_be_written(folder, project)
+    with caplog.at_level("WARNING", logger="mrfoundry.app.recent_projects"):
+        add_recent_project(settings, other)
+    assert len(caplog.records) == 1
+
+    folder.unlink()  # the folder can be written again, e.g. a full disk was freed
+    folder.mkdir()
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="mrfoundry.app.recent_projects"):
+        # Fresh settings share the unsaved changes of ``settings``, so read the file itself
+        # (by file name: an INI file writes a Windows path with its backslashes doubled).
+        remove_recent_project(settings, project)
+        assert project.name not in path.read_text()
+        assert other.name in path.read_text()
+        add_recent_project(settings, project)
+        assert project.name in path.read_text()
+        clear_recent_projects(settings)
+        assert other.name not in path.read_text()
+    assert caplog.records == []
+
+    shutil.rmtree(folder)  # it fails again
+    folder.write_bytes(b"")
+    with caplog.at_level("WARNING", logger="mrfoundry.app.recent_projects"):
+        add_recent_project(settings, other)
+    [record] = caplog.records
+    assert path.as_posix() in record.getMessage()
+    assert "AccessError" in record.getMessage()
+
+
+def test_a_settings_file_that_can_be_written_logs_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from mrfoundry.app.recent_projects import add_recent_project, clear_recent_projects
+
+    settings = _settings(tmp_path / "settings.ini")
+    with caplog.at_level("WARNING", logger="mrfoundry.app.recent_projects"):
+        add_recent_project(settings, _project_file(tmp_path / "a.mrcast"))
+        clear_recent_projects(settings)
+    assert caplog.records == []
 
 
 # -- the menu ----------------------------------------------------------------------------
@@ -420,6 +589,63 @@ def test_a_missing_project_gives_a_message_and_is_removed(
     ]
     assert window.recent_projects == [second]
     assert _entry_texts(window) == ["&1 second.mrcast"]
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (PermissionError(errno.EACCES, "Permission denied"), "Access to the file was denied."),
+        (
+            OSError(errno.ENAMETOOLONG, "File name too long"),
+            "A file operation failed (disk, permissions, or the file is in use).",
+        ),
+    ],
+)
+def test_a_project_whose_path_cannot_be_checked_gives_a_message_and_is_kept(
+    window: "MainWindow",
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: OSError,
+    reason: str,
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    first = _create_project(window, tmp_path / "first.mrcast")
+    second = _create_project(window, tmp_path / "second.mrcast")
+    shown: list[tuple[str, str, str]] = []
+    # Error dialogs are QMessageBox instances shown with exec (show_error_dialog).
+    monkeypatch.setattr(
+        QMessageBox,
+        "exec",
+        lambda box: shown.append((box.windowTitle(), box.text(), box.detailedText())),
+    )
+    uncaught: list[BaseException] = []
+    monkeypatch.setattr(sys, "excepthook", lambda _type, value, _tb: uncaught.append(value))
+    original_exists = Path.exists
+
+    def exists(path: Path, *, follow_symlinks: bool = True) -> bool:
+        if path == first:
+            raise error
+        return original_exists(path, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "exists", exists)
+
+    window.recent_project_actions[1].trigger()
+    assert not window.open_recent_project(first)
+
+    assert uncaught == []
+    assert not window.is_busy
+    assert window.project_path == tmp_path / "second.mrcast"
+    message = (
+        "Cannot open project",
+        f"The project first.mrcast at {first} cannot be reached:\n{reason}\n"
+        "It stays in the list of recent projects.",
+        f"{type(error).__name__}: {error}",
+    )
+    assert shown == [message, message]
+    assert window.recent_projects == [second, first]
+    assert _entry_texts(window) == ["&1 second.mrcast", "&2 first.mrcast"]
 
 
 @pytest.mark.gui

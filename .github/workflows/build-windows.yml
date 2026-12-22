@@ -10,18 +10,26 @@ on:
     branches: [main]
     paths:
       - "installer/**"
+      - "LICENSE"
+      - "docs/theory/refs.bib"
+      - "docs/user/**"
       - "packages/*/src/**"
       - "packages/*/pyproject.toml"
+      - "packages/mrf-native/CMakeLists.txt"
       - "pyproject.toml"
       - "uv.lock"
       - "tools/build_app_icon.py"
       - "tools/bundle_metadata.py"
+      - "tools/check_bundle_loose_modules.py"
       - "tools/check_bundle_notices.py"
       - "tools/check_bundle_packages.py"
       - "tools/check_bundle_tool_versions.py"
+      - "tools/tests/test_check_bundle_loose_modules.py"
       - "tools/tests/test_check_bundle_notices.py"
       - "tools/tests/test_check_bundle_packages.py"
+      - "tools/tests/test_check_bundle_packages_gaps_i2.py"
       - "tools/tests/test_check_bundle_tool_versions.py"
+      - "tools/tests/test_exe_version_info.py"
       - "tools/check_qt_gpl_only.py"
       - "tools/exe_version_info.py"
       - "tools/native_binaries_inventory.py"
@@ -228,7 +236,10 @@ jobs:
           # uninstaller last. Third-party DLLs are left as the vendors shipped them. /fd and /td
           # are required by current signtool builds; /sha1 selects the imported certificate
           # (https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool).
-          foreach ($name in 'mrfoundry.exe', 'mrf.exe') {
+          # The compiled module of mrf-native is ours too.
+          $native = @(Get-ChildItem dist\mrfoundry\_internal\mrfoundry\native -Filter '_native.*.pyd')
+          if ($native.Count -ne 1) { throw "expected one _native.*.pyd in the bundle, found $($native.Count)" }
+          foreach ($name in 'mrfoundry.exe', 'mrf.exe', "_internal\mrfoundry\native\$($native[0].Name)") {
             & $env:SIGNTOOL sign /fd SHA256 /tr $env:TIMESTAMP_URL /td SHA256 /sha1 $env:SIGN_THUMBPRINT "dist\mrfoundry\$name"
             if ($LASTEXITCODE -ne 0) { throw "signtool sign failed for $name (exit $LASTEXITCODE)" }
           }
@@ -273,8 +284,11 @@ jobs:
           if ((Get-FileHash $notices).Hash -ne (Get-FileHash "$env:RUNNER_TEMP\licenses\THIRD-PARTY-NOTICES.txt").Hash) {
             throw "bundled notices differ from the regenerated ones"
           }
+          if ((Get-FileHash "$bundled\LICENSE.txt").Hash -ne (Get-FileHash LICENSE).Hash) {
+            throw "licenses\LICENSE.txt is missing from the bundle or differs from LICENSE"
+          }
           $text = Get-Content $notices -Raw
-          foreach ($name in 'PySide6', 'shiboken6', 'edt', 'cadquery-ocp-novtk', 'vtk', 'numpy', 'scipy') {
+          foreach ($name in 'PySide6', 'shiboken6', 'edt', 'cadquery-ocp-novtk', 'vtk', 'numpy', 'scipy', 'nanobind', 'robin-map') {
             if ($text -notmatch "(?m)^$([regex]::Escape($name)) \d") { throw "$name is not in the notices" }
           }
           if (-not (Get-ChildItem "$bundled\packages" -Recurse -File)) { throw "no license files copied" }
@@ -304,6 +318,9 @@ jobs:
           if (-not $analysis) { throw "$Name smoke test: no analysis line in the log" }
           $step = Select-String -Path $Log -Pattern 'STEP round trip: .*, ([0-9.]+) s$'
           if (-not $step) { throw "$Name smoke test: no STEP round trip line in the log" }
+          # The compiled module of mrf-native must be in the bundle and run (#1713).
+          $native = Select-String -Path $Log -Pattern 'native module: _native\.\S+\.pyd, C\+\+ [0-9]+$'
+          if (-not $native) { throw "$Name smoke test: no native module line in the log" }
           $report = Select-String -Path $Log -Pattern 'report: HTML [0-9]+ bytes, PDF [0-9]+ bytes \(starts with %PDF-\), [0-9.]+ s$'
           if (-not $report) { throw "$Name smoke test: no report line in the log" }
           # The provenance must record the commit stamped by the build (installer/mrfoundry.spec):
@@ -417,6 +434,10 @@ jobs:
           # Facts only: file, size, SHA-256 and the owning distribution (from RECORD files).
           uv run --no-sync python tools/native_binaries_inventory.py dist\mrfoundry "$env:RUNNER_TEMP\native-binaries"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The DLLs our own module links to (pefile comes with PyInstaller on Windows). For the log.
+          $native = (Get-Item dist\mrfoundry\_internal\mrfoundry\native\_native.*.pyd).FullName
+          uv run --no-sync python -c "import pefile, sys; print('mrf-native imports:', *[e.dll.decode() for e in pefile.PE(sys.argv[1]).DIRECTORY_ENTRY_IMPORT])" $native
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $md = Get-Content "$env:RUNNER_TEMP\native-binaries\native-binaries.md" -TotalCount 40
           $md | Add-Content $env:GITHUB_STEP_SUMMARY
 
@@ -485,6 +506,13 @@ jobs:
           uv run --no-sync python tools/check_bundle_packages.py dist\mrfoundry
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Check that the PySide6 and shiboken6 modules are loose files (#245)
+        run: |
+          # LGPL: installer/README.md says they are separate files. Fails when one of them is in
+          # the PYZ of mrfoundry.exe or mrf.exe again (module_collection_mode in the spec).
+          uv run --no-sync python tools/check_bundle_loose_modules.py dist\mrfoundry
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Check that every distribution in the bundle has a third-party notice
         run: |
           # Backlog M16 / #245 (coverage gaps, point 1). The step that greps the notices file
@@ -505,13 +533,34 @@ jobs:
           uv run --no-sync python tools/check_bundle_tool_versions.py dist\mrfoundry
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Test the bundle package check against real PyInstaller archives
+      - name: Run the tool tests that need PyInstaller
         run: |
-          # The tests that write a real CArchive/PYZ need PyInstaller, which only this job has
-          # (the checks job in ci.yml syncs without the installer group and skips them). The
-          # build environment has no dev group, so pytest is added for this one run only
-          # (--with, nothing is installed into the project environment).
-          uv run --no-sync --with "pytest>=8.3" pytest tools/tests/test_check_bundle_packages.py -rs
+          # The tool tests that need PyInstaller (they write a real CArchive/PYZ, or load the
+          # version file the spec passes to EXE(version=...)) run only here: this job is the
+          # only one with PyInstaller, and test_exe_version_info.py also needs pefile, which
+          # PyInstaller installs on Windows only. The checks job in ci.yml syncs without the
+          # installer group and skips them. Here MRF_REQUIRE_PYINSTALLER=1 turns their
+          # importorskip into an import error, so a PyInstaller that cannot be imported (or
+          # moves PyInstaller.archive.writers or PyInstaller.utils.win32.versioninfo) fails
+          # this step instead of skipping those tests and passing. A new test file that needs
+          # PyInstaller goes into the list below (and into the push paths at the top).
+          # The build environment has no dev group, so pytest is added for this one run only
+          # (--with, nothing is installed into the project environment). Its version is the one
+          # in uv.lock (the dev group's pytest, the same as every other test run and under the
+          # Dependabot cooldown), read from the lock file so that it cannot drift. Only pytest is
+          # pinned: its own dependencies (pluggy, iniconfig, pygments, colorama) still resolve
+          # from the index for this run.
+          $pytest = uv run --no-sync python -c "import tomllib; print(*[p['version'] for p in tomllib.load(open('uv.lock', 'rb'))['package'] if p['name'] == 'pytest'])"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($pytest -notmatch '^\d+(\.\d+)+$') {
+            throw "expected one pytest version in uv.lock, got '$pytest'"
+          }
+          $env:MRF_REQUIRE_PYINSTALLER = "1"
+          uv run --no-sync --with "pytest==$pytest" pytest -rs `
+            tools/tests/test_check_bundle_packages.py `
+            tools/tests/test_check_bundle_notices.py `
+            tools/tests/test_check_bundle_packages_gaps_i2.py `
+            tools/tests/test_exe_version_info.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload the native binaries inventory
@@ -616,7 +665,8 @@ jobs:
         run: |
           # Facts only: Get-AuthenticodeSignature of every PE file (.exe, .dll, .pyd) of the bundle,
           # the setup and the installed uninstaller. "ours" are the files this project builds:
-          # mrfoundry.exe, mrf.exe, the setup and unins*.exe. Everything else is third party.
+          # mrfoundry.exe, mrf.exe, the compiled module of mrf-native, the setup and unins*.exe.
+          # Everything else is third party.
           $installed = "$env:RUNNER_TEMP\installed"
           $files = @(Get-ChildItem dist\mrfoundry -Recurse -File | Where-Object { '.exe', '.dll', '.pyd' -contains $_.Extension.ToLower() })
           $files += Get-Item $env:SETUP_EXE
@@ -626,7 +676,7 @@ jobs:
             $sig = Get-AuthenticodeSignature -LiteralPath $f.FullName
             $subject = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '' }
             $cn = if ($subject -match 'CN=("[^"]+"|[^,]+)') { $Matches[1].Trim('"') } else { '' }
-            $ours = ($ourNames -contains $f.Name) -or ($f.Name -like 'unins*.exe')
+            $ours = ($ourNames -contains $f.Name) -or ($f.Name -like 'unins*.exe') -or ($f.FullName -like '*\_internal\mrfoundry\native\_native.*.pyd')
             [pscustomobject]@{
               Owner = $(if ($ours) { 'ours' } else { 'third party' })
               Status = $sig.Status.ToString()

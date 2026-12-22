@@ -7,14 +7,24 @@ The functions here are plain logic over a ``QSettings``; the menu is built by
 
 Paths are stored resolved, and two entries name the same project when their paths are
 equal (on Windows also ignoring the letter case, as the file system does), so a project is
-listed once. Only a newly added or removed path is resolved: reading the list does not touch
-the file system, so a stored project on an unreachable network drive cannot stall the window.
+listed once. A removed path also matches an entry equal to it as given, as a stored entry
+need not equal its own resolution (see :func:`remove_recent_project`). Only a newly added or
+removed path is resolved: reading the list does not touch the file system, so a stored
+project on an unreachable network drive cannot stall the window.
 
 A stored value that is not a list of paths (for example written by hand or by another
 version) is ignored: the list then reads as empty or keeps only its valid entries, and never
 raises.
+
+When a change cannot be written to the settings file (for example a read-only configuration
+folder or a full disk), a warning names the file and the key. The functions still return
+normally: ``QSettings`` keeps the change in memory for the rest of the session, but it is lost
+at the next start. A change written after an earlier failure logs nothing, although the
+``QSettings`` object keeps reporting that failure (see :func:`_sync`). A file that cannot be
+parsed is not a failure of the write: Qt writes over it, dropping the lines it cannot read.
 """
 
+import logging
 import os
 from pathlib import Path
 from typing import Final
@@ -26,6 +36,8 @@ RECENT_PROJECTS_SETTINGS_KEY: Final = "files/recent_projects"
 
 MAX_RECENT_PROJECTS: Final = 8
 """How many projects File > Open recent lists (a user interface choice)."""
+
+_log = logging.getLogger(__name__)
 
 
 def load_recent_projects(settings: QSettings) -> list[Path]:
@@ -56,9 +68,16 @@ def add_recent_project(settings: QSettings, path: Path) -> list[Path]:
 
 
 def remove_recent_project(settings: QSettings, path: Path) -> list[Path]:
-    """Remove ``path`` from the recent projects in ``settings``; return the new list."""
-    key = _key(_resolved(path))
-    paths = [entry for entry in load_recent_projects(settings) if _key(entry) != key]
+    """Remove ``path`` from the recent projects in ``settings``; return the new list.
+
+    An entry is removed when it names ``path`` as given (made absolute) or resolved. A stored
+    entry need not equal its own resolution: its folder can have become a symlink since it
+    was added, or a hand-edited entry can hold ``..``. File > Open recent removes a missing
+    project with the entry as listed, so that entry must match even when it no longer
+    resolves to itself.
+    """
+    keys = {_key(path.absolute()), _key(_resolved(path))}
+    paths = [entry for entry in load_recent_projects(settings) if _key(entry) not in keys]
     _store(settings, paths)
     return paths
 
@@ -66,7 +85,7 @@ def remove_recent_project(settings: QSettings, path: Path) -> list[Path]:
 def clear_recent_projects(settings: QSettings) -> None:
     """Empty the list of recent projects in ``settings``."""
     settings.remove(RECENT_PROJECTS_SETTINGS_KEY)
-    settings.sync()
+    _sync(settings, [])
 
 
 def _store(settings: QSettings, paths: list[Path]) -> None:
@@ -74,7 +93,38 @@ def _store(settings: QSettings, paths: list[Path]) -> None:
         settings.setValue(RECENT_PROJECTS_SETTINGS_KEY, [str(path) for path in paths])
     else:
         settings.remove(RECENT_PROJECTS_SETTINGS_KEY)
+    _sync(settings, paths)
+
+
+def _sync(settings: QSettings, paths: list[Path]) -> None:
+    """Write ``settings`` to its file; log a warning when ``paths`` did not reach it.
+
+    The status of a ``QSettings`` object keeps its first error for the life of the object, so
+    after a temporary failure (for example a full disk that is freed later) it reports the
+    error for every later write too. When it is not ``NoError``, fresh settings on the same
+    file decide. For an INI file Qt shares the unsaved changes between all ``QSettings``
+    objects on one file, and the fresh object tries to write the ones still pending again
+    when it is created, so its status tells whether this write reached the file; reading the
+    list back cannot tell, as it gives the shared unsaved value. Where nothing is shared (the
+    Windows registry writes each value at once), the read-back does: the warning is logged
+    when the fresh settings report an error or a different list.
+    """
     settings.sync()
+    if settings.status() == QSettings.Status.NoError:
+        return
+    check = QSettings(settings.fileName(), settings.format())
+    status = check.status()
+    if status == QSettings.Status.NoError and load_recent_projects(check) == paths:
+        return
+    if status == QSettings.Status.NoError:
+        status = settings.status()
+    _log.warning(
+        "the settings file %s reports %s after saving the recent projects (%s); "
+        "the change may be lost at the next start",
+        settings.fileName(),
+        status.name,
+        RECENT_PROJECTS_SETTINGS_KEY,
+    )
 
 
 def _unique(paths: list[Path]) -> list[Path]:

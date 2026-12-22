@@ -130,8 +130,8 @@
         <translation>Ten format pliku nie jest obsługiwany.</translation>
     </message>
     <message>
-        <source>The file is damaged or is not a valid casting model.</source>
-        <translation>Plik jest uszkodzony lub nie jest poprawnym modelem odlewu.</translation>
+        <source>The casting model could not be imported. See the details.</source>
+        <translation>Nie udało się zaimportować modelu odlewu. Zobacz szczegóły.</translation>
     </message>
     <message>
         <source>The file on disk now holds another casting model, so it was not overwritten.</source>
@@ -178,6 +178,10 @@
         <translation>Odmowa dostępu do pliku.</translation>
     </message>
     <message>
+        <source>The path is a folder, not a file.</source>
+        <translation>Ścieżka wskazuje folder, a nie plik.</translation>
+    </message>
+    <message>
         <source>A file operation failed (disk, permissions, or the file is in use).</source>
         <translation>Operacja na pliku nie powiodła się (dysk, uprawnienia lub plik jest używany).</translation>
     </message>
@@ -219,6 +223,10 @@
     <message>
         <source>Feeding zones</source>
         <translation>Strefy zasilania</translation>
+    </message>
+    <message>
+        <source>Necks between touching zones</source>
+        <translation>Przewężenia między stykającymi się strefami</translation>
     </message>
     <message>
         <source>Show mar&amp;kers in the 3D view</source>
@@ -314,7 +322,7 @@
     </message>
     <message>
         <source>The solid has {count} voxels.</source>
-        <translation>Bryła ma {count} wokseli.</translation>
+        <translation>Liczba wokseli bryły: {count}.</translation>
     </message>
     <message>
         <source>Finding hot spots took about {low} to {high} s on the measurement computer for grids of this size.</source>
@@ -326,7 +334,7 @@
     </message>
     <message>
         <source>At h/2 the solid has about {count} voxels: {coarse} at h times {factor}, the cube of the refinement factor of the check.</source>
-        <translation>Przy h/2 bryła ma około {count} wokseli: {coarse} przy h razy {factor}, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
+        <translation>Przy h/2 liczba wokseli bryły wynosi około {count}: {coarse} przy h razy {factor}, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
     </message>
     <message>
         <source>The whole check took about {low} to {high} s on the measurement computer for 1 million voxels at h and more; fewer voxels took less.</source>
@@ -496,6 +504,10 @@
         <translation>Przesuń przekrój przez siatkę wokselową</translation>
     </message>
     <message>
+        <source>Slice layer</source>
+        <translation>Warstwa przekroju</translation>
+    </message>
+    <message>
         <source>Layer {index} of {count}, {axis} = {position} mm</source>
         <translation>Warstwa {index} z {count}, {axis} = {position} mm</translation>
     </message>
@@ -525,7 +537,7 @@
     </message>
     <message>
         <source>Voxels across the thinnest wall: {count} (at least {minimum})</source>
-        <translation>Wokseli na grubości najcieńszej ścianki: {count} (co najmniej {minimum})</translation>
+        <translation>Liczba wokseli na grubości najcieńszej ścianki: {count} (co najmniej {minimum})</translation>
     </message>
     <message>
         <source>&amp;Slice axis:</source>
@@ -589,11 +601,11 @@
     </message>
     <message>
         <source>Only {count} voxels across the thinnest wall (at least {minimum} are needed); the distance field may be inaccurate.</source>
-        <translation>Tylko {count} wokseli na grubości najcieńszej ścianki (potrzeba co najmniej {minimum}); pole odległości może być niedokładne.</translation>
+        <translation>Tylko {count} woksela na grubości najcieńszej ścianki (potrzeba co najmniej {minimum}); pole odległości może być niedokładne.</translation>
     </message>
     <message>
         <source>Only {count} voxels across the smallest dimension of the model (at least {minimum} are needed); the distance field is unreliable. Give a thinnest wall no thicker than the model, or a finer voxel spacing.</source>
-        <translation>Tylko {count} wokseli w najmniejszym wymiarze modelu (potrzeba co najmniej {minimum}); pole odległości jest niepewne. Podaj najcieńszą ściankę nie grubszą niż model albo mniejszy rozmiar woksela.</translation>
+        <translation>Tylko {count} woksela w najmniejszym wymiarze modelu (potrzeba co najmniej {minimum}); pole odległości jest niepewne. Podaj najcieńszą ściankę nie grubszą niż model albo mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>The given thinnest wall of {wall} mm is thicker than the model ({extent} mm at its smallest dimension), so it cannot be its thinnest wall. Give the thinnest wall of the model itself.</source>
@@ -637,7 +649,7 @@
     </message>
     <message>
         <source>The moduli of the feeding zones cannot be checked: the surface mesh is open or inverted, so it gives no reference volume for the voxel volume of the zones. Repair the model.</source>
-        <translation>Nie można sprawdzić modułów stref zasilania: siatka powierzchni jest otwarta albo odwrócona, więc nie daje objętości odniesienia dla objętości wokselowej stref. Napraw model.</translation>
+        <translation>Nie można sprawdzić modułów stref zasilania: siatka powierzchniowa jest otwarta albo odwrócona, więc nie daje objętości odniesienia dla objętości wokselowej stref. Napraw model.</translation>
     </message>
     <message>
         <source>The solidification modulus may be too large: {share} % of the casting surface has no voxel of the casting nearby, so its cooling area is not counted. Give a finer voxel spacing.</source>
@@ -653,7 +665,7 @@
     </message>
     <message>
         <source>A hot spot has an inscribed diameter of only {count} voxels (at least {minimum} are needed); its position and its existence depend on the grid. Give a finer voxel spacing.</source>
-        <translation>Gorący węzeł ma średnicę kuli wpisanej równą tylko {count} wokseli (potrzeba co najmniej {minimum}); jego położenie i samo istnienie zależą od siatki. Podaj mniejszy rozmiar woksela.</translation>
+        <translation>Gorący węzeł ma średnicę kuli wpisanej równą tylko {count} woksela (potrzeba co najmniej {minimum}); jego położenie i samo istnienie zależą od siatki. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>A feeding zone holds a local maximum {prominence} mm high that is below the hot spot threshold; it may be a separate hot spot that the grid does not resolve. Repeat the analysis with a finer voxel spacing.</source>
@@ -690,6 +702,10 @@
     <message>
         <source>The reference gate level lies outside the casting: the casting height above it is {value} mm, outside 0 to {height} mm (the casting height), so it was clamped to that range. Check the gate level.</source>
         <translation>Poziom odniesienia wlewów doprowadzających leży poza odlewem: wysokość odlewu nad nim wynosi {value} mm, poza zakresem od 0 do {height} mm (wysokość odlewu), więc ograniczono ją do tego zakresu. Sprawdź ten poziom.</translation>
+    </message>
+    <message>
+        <source>Bodies or voids of the model overlap, so the volumes of the fill profile, and an effective head computed from them, are not those of the casting. Merge the bodies in CAD if they form one casting.</source>
+        <translation>Bryły lub pustki modelu nachodzą na siebie, więc objętości w profilu objętości wypełniania i obliczona z nich efektywna wysokość ciśnienia metalostatycznego nie są wartościami dla odlewu. Połącz bryły w programie CAD, jeśli tworzą jeden odlew.</translation>
     </message>
 </context>
 <context>
@@ -734,6 +750,10 @@
         <translation>&amp;Zakończ</translation>
     </message>
     <message>
+        <source>Quit the application</source>
+        <translation>Zakończ działanie programu</translation>
+    </message>
+    <message>
         <source>&amp;Reset view</source>
         <translation>&amp;Resetuj widok</translation>
     </message>
@@ -758,6 +778,10 @@
         <translation>Pasek narzędzi</translation>
     </message>
     <message>
+        <source>Job progress</source>
+        <translation>Postęp zadania</translation>
+    </message>
+    <message>
         <source>&amp;View</source>
         <translation>Wido&amp;k</translation>
     </message>
@@ -766,12 +790,20 @@
         <translation>&amp;Język</translation>
     </message>
     <message>
+        <source>Switch the application to {language}</source>
+        <translation>Przełącz program na język: {language}</translation>
+    </message>
+    <message>
         <source>&amp;Help</source>
         <translation>Pomo&amp;c</translation>
     </message>
     <message>
         <source>&amp;About</source>
         <translation>&amp;O programie</translation>
+    </message>
+    <message>
+        <source>Show the version of the application and its log file</source>
+        <translation>Pokaż wersję programu i jego plik dziennika</translation>
     </message>
     <message>
         <source>Analyzing: generating the voxel grid...</source>
@@ -808,6 +840,10 @@ Design of risers and gating systems for castings, with a source for every number
         <translation>{app}, wersja {version}.
 
 Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej liczby.</translation>
+    </message>
+    <message>
+        <source>Source-available under the {license}. Commercial use needs a separate license: {contact}</source>
+        <translation>Kod źródłowy udostępniony na licencji {license}. Użytek komercyjny wymaga osobnej licencji: {contact}</translation>
     </message>
     <message>
         <source>Open model</source>
@@ -956,6 +992,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>O &amp;Qt</translation>
     </message>
     <message>
+        <source>Show the licenses of the third-party software used by the application</source>
+        <translation>Pokaż licencje oprogramowania innych firm używanego przez program</translation>
+    </message>
+    <message>
+        <source>Show the version and license of Qt</source>
+        <translation>Pokaż wersję i licencję Qt</translation>
+    </message>
+    <message>
         <source>Analyzing: reading the casting model of the project...</source>
         <translation>Analiza: wczytywanie modelu odlewu z projektu...</translation>
     </message>
@@ -1052,12 +1096,24 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Plik dziennika: {path}</translation>
     </message>
     <message>
+        <source>No log file is written: cannot write to {folder}: {error}</source>
+        <translation>Plik dziennika nie jest zapisywany: nie można zapisać w {folder}: {error}</translation>
+    </message>
+    <message>
         <source>User guide</source>
         <translation>Podręcznik użytkownika</translation>
     </message>
     <message>
         <source>The user guide is missing: {path}</source>
         <translation>Brak podręcznika użytkownika: {path}</translation>
+    </message>
+    <message>
+        <source>Language</source>
+        <translation>Język</translation>
+    </message>
+    <message>
+        <source>The language {language} could not be loaded: {error}</source>
+        <translation>Nie można wczytać języka {language}: {error}</translation>
     </message>
     <message>
         <source>Third-party licenses</source>
@@ -1094,6 +1150,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>The project {name} no longer exists at {path}. It was removed from the list of recent projects.</source>
         <translation>Projekt {name} już nie istnieje w {path}. Usunięto go z listy ostatnich projektów.</translation>
+    </message>
+    <message>
+        <source>The project {name} at {path} cannot be reached:
+{reason}
+It stays in the list of recent projects.</source>
+        <translation>Projekt {name} w {path} jest niedostępny:
+{reason}
+Pozostaje na liście ostatnich projektów.</translation>
     </message>
     <message>
         <source>Please wait until the current operation has finished, then drop the file.</source>
@@ -1206,6 +1270,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
     </message>
     <message>
+        <source>Folder exists</source>
+        <translation>Folder istnieje</translation>
+    </message>
+    <message>
+        <source>A folder named {name} already exists. Choose another name.</source>
+        <translation>Folder {name} już istnieje. Wybierz inną nazwę.</translation>
+    </message>
+    <message>
         <source>STEP AP214 (*.step *.STEP *.stp *.STP)</source>
         <translation>Pliki STEP AP214 (*.step *.STEP *.stp *.STP)</translation>
     </message>
@@ -1260,6 +1332,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
 {reason}</source>
         <translation>Nie udało się sprawdzić zbieżności gorących węzłów:
 {reason}</translation>
+    </message>
+    <message>
+        <source>The finer voxel grid of the check (half the voxel spacing of the shown analysis) would exceed the cell limit. Run the analysis with a coarser resolution first, then check the convergence again.</source>
+        <translation>Drobniejsza siatka wokselowa sprawdzenia (połowa rozmiaru woksela pokazanej analizy) przekroczyłaby limit liczby komórek. Najpierw wykonaj analizę z mniejszą rozdzielczością, a potem ponownie sprawdź zbieżność.</translation>
     </message>
     <message>
         <source>Feeding routes failed</source>
@@ -1362,6 +1438,10 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
 {reason}</source>
         <translation>Projekt zapisano jako {new}, ale nie udało się odczytać otwartego pliku {old}, więc analiz, które mógł do niego dodać inny program, nie ma w {new}:
 {reason}</translation>
+    </message>
+    <message>
+        <source>The project was saved as {new}, but the open file {old} now holds another casting model, so its analyses are not in {new}.</source>
+        <translation>Projekt zapisano jako {new}, ale otwarty plik {old} zawiera teraz inny model odlewu, więc jego analiz nie ma w {new}.</translation>
     </message>
     <message>
         <source>Foundry pro&amp;file</source>
@@ -1471,6 +1551,10 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Pole powierzchni: {area} cm²</translation>
     </message>
     <message>
+        <source>Surface area: not available (separate bodies touch or overlap)</source>
+        <translation>Pole powierzchni: niedostępne (oddzielne bryły stykają się lub nachodzą na siebie)</translation>
+    </message>
+    <message>
         <source>Volume: {volume} cm³</source>
         <translation>Objętość: {volume} cm³</translation>
     </message>
@@ -1526,8 +1610,8 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Płaszczyzna podziału</translation>
     </message>
     <message>
-        <source>Flat parting plane</source>
-        <translation>Płaska płaszczyzna podziału</translation>
+        <source>Flat &amp;parting plane</source>
+        <translation>Płaska płaszczyzna podz&amp;iału</translation>
     </message>
     <message>
         <source>A flat parting plane perpendicular to the mold-top direction</source>
@@ -1560,6 +1644,10 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
     <message>
         <source>Undercuts are not checked yet.</source>
         <translation>Podcięcia nie są jeszcze sprawdzane.</translation>
+    </message>
+    <message>
+        <source>The plane lies outside the model along the mold top: {low} to {high} mm.</source>
+        <translation>Płaszczyzna leży poza modelem w kierunku góry formy: od {low} do {high} mm.</translation>
     </message>
 </context>
 <context>
@@ -1691,6 +1779,80 @@ wall [mm]</source>
     </message>
 </context>
 <context>
+    <name>TimeSeriesView</name>
+    <message>
+        <source>{quantity} [{unit}]</source>
+        <translation>{quantity} [{unit}]</translation>
+    </message>
+    <message>
+        <source>Move through the frames of the time series</source>
+        <translation>Przesuń po klatkach serii czasowej</translation>
+    </message>
+    <message>
+        <source>Frame</source>
+        <translation>Klatka</translation>
+    </message>
+    <message>
+        <source>&amp;Speed:</source>
+        <translation>&amp;Szybkość:</translation>
+    </message>
+    <message>
+        <source>Frames shown per second of playback</source>
+        <translation>Liczba klatek pokazywanych na sekundę odtwarzania</translation>
+    </message>
+    <message>
+        <source>{count} frames/s</source>
+        <translation>{count} kl./s</translation>
+    </message>
+    <message>
+        <source>&amp;Pause</source>
+        <translation>&amp;Wstrzymaj</translation>
+    </message>
+    <message>
+        <source>Stop playing at the shown frame</source>
+        <translation>Zatrzymaj odtwarzanie na pokazanej klatce</translation>
+    </message>
+    <message>
+        <source>&amp;Play</source>
+        <translation>&amp;Odtwórz</translation>
+    </message>
+    <message>
+        <source>Play the frames up to the last one</source>
+        <translation>Odtwórz klatki do ostatniej</translation>
+    </message>
+    <message>
+        <source>No frames to play.</source>
+        <translation>Brak klatek do odtworzenia.</translation>
+    </message>
+    <message>
+        <source>Frame {index} of {count}, t = {time} s</source>
+        <translation>Klatka {index} z {count}, t = {time} s</translation>
+    </message>
+    <message>
+        <source>No values to show.</source>
+        <translation>Brak wartości do pokazania.</translation>
+    </message>
+    <message>
+        <source>Color range over all frames: {low}{dash}{high} {unit}</source>
+        <translation>Zakres kolorów dla wszystkich klatek: {low}{dash}{high} {unit}</translation>
+    </message>
+</context>
+<context>
+    <name>VoxelSurfaceView</name>
+    <message>
+        <source>Surface with no voxel inside the solid nearby</source>
+        <translation>Powierzchnia bez woksela wewnątrz bryły w pobliżu</translation>
+    </message>
+    <message>
+        <source>Surface with no voxel outside the solid nearby</source>
+        <translation>Powierzchnia bez woksela na zewnątrz bryły w pobliżu</translation>
+    </message>
+    <message>
+        <source>Section with fewer voxels across than required</source>
+        <translation>Przekrój, w poprzek którego jest mniej wokseli niż wymagane</translation>
+    </message>
+</context>
+<context>
     <name>WorkflowStepsPanel</name>
     <message>
         <source>Workflow steps</source>
@@ -1775,6 +1937,10 @@ wall [mm]</source>
     <message>
         <source>No alloy is set in the project.</source>
         <translation>W projekcie nie ustawiono stopu.</translation>
+    </message>
+    <message>
+        <source>No stored analysis fits the current model and modulus method; run the analysis again.</source>
+        <translation>Żadna zapisana analiza nie pasuje do obecnego modelu i metody modułu; uruchom analizę ponownie.</translation>
     </message>
     <message>
         <source>The program does not size risers yet.</source>

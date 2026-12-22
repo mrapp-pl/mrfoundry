@@ -3,7 +3,7 @@
 import logging
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -30,7 +30,11 @@ def qapp() -> "QApplication":
 
 
 @pytest.fixture
-def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
+def window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.main import create_main_window
@@ -42,10 +46,12 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
         main_window.show()
     qapp.processEvents()
     yield main_window
+    # Deleting a window whose background job still runs aborts the process (a test that
+    # failed mid-job): let the job end first.
+    _finish_job(main_window, qapp)
     # Translators are installed application-wide: leave the next test in English.
     main_window.set_language("en")
-    main_window.close()
-    qapp.processEvents()
+    dispose_window(qapp, main_window)
 
 
 @pytest.mark.parametrize(
@@ -215,7 +221,7 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
         ),
         (
             ModelImportError("English detail"),
-            "Plik jest uszkodzony lub nie jest poprawnym modelem odlewu.",
+            "Nie udało się zaimportować modelu odlewu. Zobacz szczegóły.",
         ),
         (KeyError("English detail"), "Zapisane dane są niekompletne."),
         (ValueError("English detail"), "Dane są nieprawidłowe dla tej operacji."),
@@ -288,5 +294,5 @@ def test_unreadable_project_and_model_show_polish_text(
         "Nie udało się otworzyć projektu broken.mrcast:\n"
         "Plik jest uszkodzony lub nie jest poprawnym projektem mrFOUNDRY.",
         "Nie udało się otworzyć pliku corrupt.stl jako modelu odlewu:\n"
-        "Plik jest uszkodzony lub nie jest poprawnym modelem odlewu.",
+        "Nie udało się zaimportować modelu odlewu. Zobacz szczegóły.",
     ]

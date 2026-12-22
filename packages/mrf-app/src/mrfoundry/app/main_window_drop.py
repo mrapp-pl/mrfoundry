@@ -8,7 +8,11 @@ context as literal ``QCoreApplication.translate("MainWindow", "...")`` calls.
 
 The window accepts a drag of exactly one local file:
 
-- a project (``.mrcast``) is opened as File > Open project opens a chosen file;
+- a project (``.mrcast``) is opened as File > Open project opens a chosen file; a file is a
+  project by the rule that names a new project file
+  (:func:`mrfoundry.app.project_file_name.project_output_path`, see :func:`is_project_path`),
+  so a file named just ``.mrcast`` (in any case) is a project too, although
+  :attr:`pathlib.PurePath.suffix` of such a dot-file name is empty;
 - a casting model whose suffix the reader registry knows (STL, STEP, see
   :func:`mrfoundry.app.model_readers.model_format_for`) starts File > New project from model
   with that file.
@@ -41,6 +45,7 @@ from PySide6.QtGui import QDragMoveEvent, QDropEvent
 from PySide6.QtWidgets import QDockWidget
 
 from mrfoundry.app.model_readers import model_format_for
+from mrfoundry.app.project_file_name import project_output_path
 from mrfoundry.geometry.model_readers import UnsupportedFormatError
 
 if TYPE_CHECKING:
@@ -66,7 +71,8 @@ class Refusal(Enum):
     NOT_LOCAL = "not_local"
     """The URL is not a local file (for example a web address)."""
     NOT_A_FILE = "not_a_file"
-    """The local path is a folder or does not exist."""
+    """The local path is a folder, does not exist, or cannot be checked (an ``OSError``, for
+    example a file name that is too long)."""
     UNKNOWN_SUFFIX = "unknown_suffix"
     """The file is neither a project nor a casting model the registry reads."""
 
@@ -79,14 +85,37 @@ class DroppedFile:
     kind: DropKind
 
 
+def is_existing_file(path: Path) -> bool:
+    """Return whether ``path`` is an existing file; a path that cannot be checked is not.
+
+    ``Path.is_file`` raises ``OSError`` for some paths it cannot check (for example
+    ``ENAMETOOLONG`` for a file name that is too long); such a path is read as no file.
+    """
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
+def is_project_path(path: Path) -> bool:
+    """Return whether ``path`` names a project file.
+
+    The rule is that of :func:`mrfoundry.app.project_file_name.project_output_path`: a path
+    names a project when that function keeps it unchanged, so ``Part.MRCAST`` and a name that
+    is just the suffix (``.mrcast``, in any case, also in a folder) are projects, and
+    ``project.zip`` is not. A path without a name (``""``, ``"."``, ``"/"``) is not a project.
+    The drop path and the command line (:mod:`mrfoundry.app.main`) both use this check.
+    """
+    return bool(path.name) and project_output_path(path) == path
+
+
 def dropped_file(mime_data: QMimeData) -> DroppedFile | Refusal:
     """Return the file a drag carries and how to open it, or why the drag is refused.
 
-    Only the URLs of ``mime_data`` count. The suffixes are those of the window: the project
-    suffix of ``MainWindow`` and the reader registry's (case-insensitive, as both use them).
+    Only the URLs of ``mime_data`` count. A project is recognized by :func:`is_project_path`
+    (so a file named just ``.mrcast`` is one), a casting model by the reader registry's
+    suffixes (case-insensitive).
     """
-    from mrfoundry.app.main_window import PROJECT_SUFFIX
-
     urls = mime_data.urls() if mime_data.hasUrls() else []
     if not urls:
         return Refusal.NO_FILE
@@ -96,9 +125,9 @@ def dropped_file(mime_data: QMimeData) -> DroppedFile | Refusal:
     if not url.isLocalFile():
         return Refusal.NOT_LOCAL
     path = Path(url.toLocalFile())
-    if not path.is_file():
+    if not is_existing_file(path):
         return Refusal.NOT_A_FILE
-    if path.suffix.lower() == PROJECT_SUFFIX:
+    if is_project_path(path):
         return DroppedFile(path, DropKind.PROJECT)
     try:
         model_format_for(path)
@@ -221,7 +250,9 @@ def refusal_text(refusal: Refusal, mime_data: QMimeData) -> str:
         )
     if refusal is Refusal.NO_FILE:
         return QCoreApplication.translate("MainWindow", "Only files can be dropped here.")
-    name = Path(mime_data.urls()[0].toLocalFile()).name
+    path = Path(mime_data.urls()[0].toLocalFile())
+    # A root such as "/" or "C:\\" has no name: show the whole path instead.
+    name = path.name or str(path)
     if refusal is Refusal.NOT_A_FILE:
         return QCoreApplication.translate("MainWindow", "{name} is not a file.").format(name=name)
     return QCoreApplication.translate(

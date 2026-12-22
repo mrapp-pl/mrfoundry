@@ -12,7 +12,7 @@ with the same options as ``mrf analyze``:
   same meaning as ``--spacing-mm`` with ``--thinnest-wall-mm``).
 
 The dialog proposes no value and sets no limit beyond the CLI's: a length must be a
-positive, finite number (:func:`mrfoundry.app.cli.positive_length`). It converts the
+positive, finite number (:func:`mrfoundry.app.cli_args.positive_length`). It converts the
 millimeters to meters for the workflow call; it computes no spacing itself.
 
 The dialog starts with the last choice of the project, read from the provenance step that
@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import math
 from dataclasses import dataclass
 from typing import Final
 
@@ -39,7 +40,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mrfoundry.app.cli import positive_length
+from mrfoundry.app.cli_args import positive_length
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.numeric_input import parse_decimal
 from mrfoundry.app.shortcuts import without_mnemonic
@@ -122,10 +123,20 @@ def last_resolution(provenance: Provenance) -> AnalysisResolution:
 
 
 def _mm_or_none(length_m: object) -> float | None:
-    """The stored length in mm without float noise of the unit conversion, or ``None``."""
-    if isinstance(length_m, bool) or not isinstance(length_m, int | float) or length_m <= 0.0:
+    """The stored length in mm without float noise of the unit conversion, or ``None``.
+
+    ``None`` for anything but a positive, finite length in mm, including an integer too
+    large for a float (any JSON integer may be stored), so reading never raises.
+    """
+    if isinstance(length_m, bool) or not isinstance(length_m, int | float):
         return None
-    return float(f"{m_to_mm(length_m):.12g}")
+    try:
+        length_mm = m_to_mm(float(length_m))
+    except OverflowError:
+        return None
+    if not math.isfinite(length_mm) or length_mm <= 0.0:
+        return None
+    return float(f"{length_mm:.12g}")
 
 
 def _focus_if_checked(edit: QLineEdit, checked: bool) -> None:

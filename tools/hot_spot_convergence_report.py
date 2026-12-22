@@ -24,7 +24,13 @@ measured"); until then the exit status is 0 whenever the study ran.
 
 The tool exits with a one-line error and prints no table when the study cannot run, for
 example when the grid at h/2 is not finer than the one at h (a voxel spacing larger than
-the solid).
+the solid). The folder of ``--out`` is checked before any study runs, as in
+``tools/convergence_report.py``: a missing folder, a folder that is not a directory, or an
+``--out`` that is a directory ends with exit code 2 and a usage message.
+
+The ``h [mm]`` and ``h/2 [mm]`` columns show the largest voxel edge of each grid
+(``max_spacing_m``), as ``tools/convergence_report.py`` does: the grid layout can shorten
+the spacing per axis, so one axis alone is not h.
 
 Lengths below one picometer (``LENGTH_ZERO_BELOW_M``) are printed as 0.
 
@@ -36,7 +42,6 @@ from __future__ import annotations
 
 import argparse
 import importlib
-import json
 import math
 import sys
 from collections.abc import Sequence
@@ -54,6 +59,8 @@ DEFAULT_T0_WALL_MM: float = _CONVERGENCE_REPORT.DEFAULT_T0_WALL_MM
 DEFAULT_VOXEL_MM: float = _CONVERGENCE_REPORT.DEFAULT_VOXEL_MM
 T0_SOLIDS: tuple[str, ...] = _CONVERGENCE_REPORT.T0_SOLIDS
 t0_cases = _CONVERGENCE_REPORT.t0_cases
+out_path_error = _CONVERGENCE_REPORT.out_path_error
+write_out = _CONVERGENCE_REPORT.write_out
 
 
 def _mm(value: float | None) -> str:
@@ -85,8 +92,8 @@ def format_report(results: Sequence[tuple[str, Any]]) -> str:
         offset_limit = max((m.offset_limit_m for m in cmp.matches), default=None)
         converged = sum(1 for m in cmp.matches if m.position_converged)
         summary.append(
-            f"| {label} | {_mm(study.coarse.grid.spacing_m[0])} "
-            f"| {_mm(study.fine.grid.spacing_m[0])} | {cmp.coarse_count} | {cmp.fine_count} "
+            f"| {label} | {_mm(study.coarse.grid.max_spacing_m)} "
+            f"| {_mm(study.fine.grid.max_spacing_m)} | {cmp.coarse_count} | {cmp.fine_count} "
             f"| {len(cmp.matches)} | {len(cmp.unmatched_coarse)} | {len(cmp.unmatched_fine)} "
             f"| {_mm(cmp.max_shift_m)} | {_mm(max_offset)} | {_mm(offset_limit)} "
             f"| {converged} of {len(cmp.matches)} "
@@ -125,7 +132,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
 
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.out is not None and (out_error := out_path_error(args.out)) is not None:
+        parser.error(f"argument --out: {out_error}")
     if args.threads < 1:
         raise SystemExit("--threads must be at least 1")
     try:
@@ -156,7 +166,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         record: list[dict[str, Any]] = [
             {"case": label, "convergence": result.to_provenance()} for label, result in results
         ]
-        args.out.write_text(json.dumps(record, indent=2), encoding="utf-8")
+        write_out(args.out, record)
     return 0
 
 

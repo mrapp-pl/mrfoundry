@@ -213,6 +213,33 @@ def test_default_html_is_the_screen_variant_not_the_print_one(tmp_path: Path) ->
     assert "printed in parentheses" not in report
 
 
+def test_browser_units_note_names_millimeters_cm2_and_cm3(tmp_path: Path) -> None:
+    # The browser report shows areas in cm2 and volumes in cm3 too (#865), so its note must
+    # name them and the SI units of the data-si values, as the print note does.
+    path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
+    report = render_html(load_project(path), project_sha256="0" * 64)
+    assert (
+        "Lengths are shown in millimeters, areas in cm2 and volumes in cm3; the exact SI "
+        "value (m, m2 or m3) is in the <code>data-si</code> attribute and the tooltip of "
+        "each value." in report
+    )
+
+
+@pytest.mark.parametrize("for_print", [False, True])
+def test_units_note_names_the_values_shown_in_si_unconverted(
+    tmp_path: Path, for_print: bool
+) -> None:
+    # The workflow steps, the warnings and the grid provenance show stored values in SI,
+    # unconverted (#525), while the rest of the report shows millimeters. The note under the
+    # title must say so in both variants, or the same length reads in two units unexplained.
+    path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
+    report = render_html(load_project(path), project_sha256="0" * 64, for_print=for_print)
+    assert (
+        "The parameters of the workflow steps, the warnings (messages and values) and the "
+        "grid provenance are stored values and are shown in SI, unconverted." in report
+    )
+
+
 def test_for_print_prints_si_inline_and_drops_details_and_data_si(tmp_path: Path) -> None:
     path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
     report = render_html(load_project(path), project_sha256="0" * 64, for_print=True)
@@ -277,8 +304,24 @@ def test_casting_setup_does_not_print_negative_zero(tmp_path: Path) -> None:
     assert "unit vector (0, 0, 1)" in orientation
     assert "-0" not in orientation
     plane = _row(report, "Parting plane")
-    assert "-0" not in plane
-    assert 'data-si="0.0 m"' in plane
+    assert ">0 mm</span>" in plane
+    assert 'data-si="-0.0 m"' in plane  # the stored value; only the shown text is zeroed
+
+
+@pytest.mark.parametrize(("offset_m", "si"), [(-0.0, "-0.0 m"), (1e-13, "1e-13 m")])
+def test_parting_plane_offset_keeps_the_stored_value_in_data_si(
+    tmp_path: Path, offset_m: float, si: str
+) -> None:
+    path, _ = _save(
+        tmp_path,
+        [],
+        orientation=MoldOrientation.from_axis("+z"),
+        plane=PartingPlane(offset_m=offset_m),
+    )
+    plane = _row(render_project_file(path), "Parting plane")
+    assert plane.startswith(f'flat, <span data-si="{si}" title="{si}">0 mm</span> from')
+    printed = render_project_file(path, for_print=True)
+    assert f"<td>flat, 0 mm ({si}) from the model origin" in printed
 
 
 def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: Path) -> None:
@@ -309,7 +352,15 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # Re-taken after the body style got ``overflow-wrap:anywhere`` and narrow screens a label
 # column of automatic width (#608): a diff of the rendered fixture against main showed those
 # two style lines as the only change.
-_DEFAULT_REPORT_SHA256 = "cab02efe8ee1565ba639c9eddf91cd671744c18e915b8b6ffa46df6f7ca90aaf"
+# Re-taken after the browser units note named cm2 and cm3 (#865): a diff of the rendered
+# fixture against main showed the note under the title as the only change.
+# Re-taken after the browser variant got an ``@media print`` rule that keeps table rows, warning
+# blocks and headings together (#886): a diff of the rendered fixture against main showed that
+# style line as the only change; the print variant of the fixture is byte-identical to main.
+# Re-taken after the units note named the workflow steps, the warnings and the grid provenance
+# as stored SI values shown unconverted (#1287): a diff of the rendered fixture against main
+# showed the note under the title as the only change.
+_DEFAULT_REPORT_SHA256 = "619ce18cab60214b4a357ab9a143f9a98059c7f182fccd61d12a71c7743bed9b"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
@@ -338,10 +389,50 @@ def test_cad_files_are_listed_and_hashed_from_the_stored_bytes(tmp_path: Path) -
     assert report.count(sha) == 2  # the import section and the Hashes section
 
 
+@pytest.mark.parametrize(
+    ("name", "label"),
+    [
+        ("cad/part.step", "CAD solid"),
+        ("cad/part.STEP", "CAD solid"),
+        ("cad/part.stp", "CAD solid"),
+        ("cad/part.Stp", "CAD solid"),
+        ("cad/notes.txt", "CAD file"),
+        ("cad/part.stl", "CAD file"),
+        ("cad/part.step.bak", "CAD file"),
+        ("cad/step", "CAD file"),
+    ],
+)
+def test_only_a_step_file_under_cad_is_labeled_a_solid(
+    tmp_path: Path, name: str, label: str
+) -> None:
+    content = b"some bytes"
+    reference = CastingModelRef(path="input/part.stl", original_units="mm", scale_to_m=0.001)
+    project = Project(name="Cad", casting_model=reference, created_at=NOW, modified_at=NOW)
+    path = tmp_path / "cad.mrcast"
+    save_project(project, path, {"input/part.stl": MODEL_BYTES, name: content})
+    report = render_project_file(path)
+    sha = hashlib.sha256(content).hexdigest()
+    rows = re.findall(r"<tr><th>(CAD [^<]*)</th><td>(.*?)</td></tr>", report)
+    assert rows == [(label, f"<code>{name}</code><br>SHA-256 <code>{sha}</code>")]
+
+
+def test_the_step_suffixes_are_those_of_mrf_cad() -> None:
+    """The report calls a solid what mrf-cad stores as one and what its STEP reader reads.
+
+    The Workflow steps panel has its own set, which a test of mrf-app compares with the reader.
+    """
+    from mrfoundry.cad import STEP_SUFFIXES, StepReader
+    from mrfoundry.report.html import _STEP_SUFFIXES
+
+    assert _STEP_SUFFIXES == STEP_SUFFIXES
+    assert StepReader.suffixes == _STEP_SUFFIXES
+
+
 def test_report_without_cad_files_has_no_cad_rows(tmp_path: Path) -> None:
     path, _ = _save(tmp_path, [])
     report = render_project_file(path)
     assert "CAD solid" not in report
+    assert "CAD file" not in report
     assert "cad/" not in report
 
 
@@ -460,3 +551,53 @@ def test_long_unbroken_text_may_wrap_anywhere_in_the_browser(tmp_path: Path) -> 
     printed = render_html(load_project(path), project_sha256="0" * 64, for_print=True)
     assert "overflow-wrap:anywhere" in printed
     assert narrow_rule not in printed
+
+
+def test_browser_print_keeps_rows_warnings_and_headings_together(tmp_path: Path) -> None:
+    # A browser's own "Print" of the HTML report must not split a table row or a red warning
+    # block across pages, and must not leave a heading alone at the bottom of a page (#886).
+    warning = AnalysisWarning(code="resolution", message="only 2.5 voxels across the wall")
+    path, _ = _save(tmp_path, [_record(warnings=(warning,))])
+    report = render_html(load_project(path), project_sha256="0" * 64)
+    style = re.search(r"<style>(.*?)</style>", report, flags=re.S)
+    assert style is not None
+    media = re.search(r"@media print\{(.*)\}", style.group(1))
+    assert media is not None
+    rules = {
+        selector.strip(): {d.strip() for d in body.split(";") if d.strip()}
+        for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", media.group(1))
+    }
+    avoid_inside = {"break-inside:avoid", "page-break-inside:avoid"}
+    avoid_after = {"break-after:avoid", "page-break-after:avoid"}
+    assert avoid_inside <= rules["tr,.warnings"]
+    assert avoid_after <= rules["h1,h2,h3"]
+    # The warning blocks are tables with the class "warnings", so the rule above reaches them.
+    assert '<table class="warnings"' in report
+    # The print variant (the source of the PDF through Qt) has no print media rule.
+    printed = render_html(load_project(path), project_sha256="0" * 64, for_print=True)
+    assert "@media print" not in printed
+
+
+STORED_FIXTURES = Path(__file__).parents[2] / "mrf-project" / "tests" / "data"
+
+
+def _schema_version_cells(report: str) -> list[str]:
+    """The "Schema version" (summary) and "Project schema version" (versions) cells."""
+    return re.findall(r"<th>(?:Project s|S)chema version</th><td>([^<]*)</td>", report)
+
+
+@pytest.mark.parametrize(
+    ("fixture", "stored"), [("v1_cube_import.mrcast", "1"), ("v2_with_analysis.mrcast", "2")]
+)
+def test_schema_version_is_the_one_stored_in_the_file(fixture: str, stored: str) -> None:
+    # An older file is migrated to the current schema on loading; the report must still
+    # name the version the file itself declares (docs/report.md), not the migrated one.
+    report = render_project_file(STORED_FIXTURES / fixture)
+    assert _schema_version_cells(report) == [stored, stored]
+
+
+def test_schema_version_of_a_current_file_is_the_current_one(tmp_path: Path) -> None:
+    path, _ = _save(tmp_path, [])
+    report = render_project_file(path)
+    current = str(Project(name="x", created_at=NOW, modified_at=NOW).schema_version)
+    assert _schema_version_cells(report) == [current, current]

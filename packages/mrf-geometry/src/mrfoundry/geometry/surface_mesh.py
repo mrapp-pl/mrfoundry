@@ -9,23 +9,27 @@ solids, imported STL and STEP models and the meshes handed to ``mrfoundry.mesh``
 
 This module also holds the one check run on every imported surface mesh: plausibility of the
 overall size (a common sign of a wrong length unit), watertightness, orientation (of the
-whole surface and of each separate body) and overlapping bodies.
+whole surface and of each separate body) and overlapping bodies. The overlap check needs a
+watertight, consistently oriented surface; when it is skipped and the surface has several
+shells, the warning about the surface says so.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from enum import StrEnum
+from functools import cached_property
 from typing import TYPE_CHECKING, Final
 
 import numpy as np
-import trimesh
 from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.core.validity import ValidityRange
 from mrfoundry.project import ProvenanceStep
 
 if TYPE_CHECKING:
+    import trimesh
+
     from mrfoundry.geometry.shells import ShellStructure
 
 __all__ = [
@@ -143,6 +147,8 @@ class SurfaceMesh:
         triangles = np.array(faces, dtype=np.int64, copy=True)
         _validate_arrays(vertices, triangles)  # before trimesh sees the arrays
         if merge_vertices:
+            import trimesh  # heavy: keep it off the import path of the CLI
+
             merged = trimesh.Trimesh(vertices=vertices, faces=triangles, process=False)
             merged.merge_vertices()
             vertices = np.array(merged.vertices, dtype=np.float64, copy=True)
@@ -158,6 +164,8 @@ class SurfaceMesh:
 
     def to_trimesh(self) -> trimesh.Trimesh:
         """Return a trimesh copy of this surface (in meters)."""
+        import trimesh
+
         return trimesh.Trimesh(
             vertices=np.array(self.vertices_m), faces=np.array(self.faces), process=False
         )
@@ -188,27 +196,53 @@ class SurfaceMesh:
         """Length of the bounding-box diagonal."""
         return float(np.linalg.norm(self.extent_m))
 
-    @property
+    @cached_property
     def is_watertight(self) -> bool:
-        """Whether every edge is shared by exactly two triangles."""
+        """Whether every edge is shared by exactly two triangles.
+
+        Computed once (the surface is immutable); :meth:`precompute_properties` fills it
+        ahead of time, for example on a worker thread.
+        """
         return bool(self.to_trimesh().is_watertight)
 
-    @property
+    @cached_property
     def area_m2(self) -> float:
-        """Total surface area."""
+        """Total surface area (computed once, like :attr:`is_watertight`)."""
         return float(self.to_trimesh().area)
 
-    @property
+    @cached_property
     def volume_m3(self) -> float:
         """Enclosed volume, signed: negative for an inverted closed surface.
 
-        Only meaningful when :attr:`is_watertight` is true.
+        Only meaningful when :attr:`is_watertight` is true. Computed once, like
+        :attr:`is_watertight`.
         """
         return float(self.to_trimesh().volume)
+
+    def precompute_properties(self) -> None:
+        """Compute and keep :attr:`is_watertight`, :attr:`area_m2` and :attr:`volume_m3`.
+
+        The values are the ones the properties return anyway; this only moves their cost
+        (seconds for a few hundred thousand triangles) to the caller's thread, so that a GUI
+        thread that later reads them only reads numbers. The volume is computed only for a
+        watertight surface (it is meaningless otherwise and stays lazy). One trimesh copy
+        serves all three values.
+        """
+        tri = self.to_trimesh()
+        cache = self.__dict__
+        cache["is_watertight"] = watertight = bool(tri.is_watertight)
+        cache["area_m2"] = float(tri.area)
+        if watertight:
+            cache["volume_m3"] = float(tri.volume)
 
 
 def check_surface_mesh(mesh: SurfaceMesh, *, source_unit: str) -> list[ImportWarning]:
     """Run the plausibility and integrity checks on an imported surface mesh.
+
+    Overlapping bodies are looked for only in a watertight, consistently oriented surface:
+    on any other the test is not reliable (:func:`~mrfoundry.geometry.shells.overlapping_shells`).
+    The message of the ``NOT_WATERTIGHT`` or ``INCONSISTENT_WINDING`` warning then says that
+    overlaps were not checked, if the surface has more than one shell.
 
     Args:
         mesh: The imported surface, in meters.
@@ -237,14 +271,15 @@ def check_surface_mesh(mesh: SurfaceMesh, *, source_unit: str) -> list[ImportWar
                 ImportWarningCode.NOT_WATERTIGHT,
                 f"the surface is not watertight ({open_edges} edges are not shared by "
                 "exactly two triangles), so it does not enclose a volume; repair the model "
-                "in CAD before analysis",
+                f"in CAD before analysis{_overlap_not_checked_note(mesh)}",
             )
         )
     elif not tri.is_winding_consistent:
         found.append(
             ImportWarning(
                 ImportWarningCode.INCONSISTENT_WINDING,
-                "neighboring triangles have opposite orientation; the volume is unreliable",
+                "neighboring triangles have opposite orientation; the volume is unreliable"
+                f"{_overlap_not_checked_note(mesh)}",
             )
         )
     else:
@@ -292,6 +327,24 @@ def _inverted_body_warning(mesh: SurfaceMesh, structure: ShellStructure) -> Impo
         "pointing inwards (volume is not positive); the volume enclosed by the surface "
         f"({mesh.volume_m3:.6g} m3) subtracts them instead of adding them, the bodies "
         f"enclose {structure.material_volume_m3:.6g} m3; fix the orientation in CAD",
+    )
+
+
+def _overlap_not_checked_note(mesh: SurfaceMesh) -> str:
+    """End of a warning message for a surface whose shells were not checked for overlaps.
+
+    Empty for a single shell. Only the shells are counted: their roles and the tests between
+    them mean nothing here, and take long for a broken file with a shell per triangle.
+    """
+    # Imported here: the shells module builds on SurfaceMesh.
+    from mrfoundry.geometry.shells import count_shells
+
+    count = count_shells(mesh)
+    if count < 2:
+        return ""
+    return (
+        f"; overlapping bodies were not checked: the surface has {count} separate shells, and "
+        "the check needs closed, consistently oriented ones"
     )
 
 

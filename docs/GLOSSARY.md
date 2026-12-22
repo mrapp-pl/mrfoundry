@@ -13,7 +13,7 @@ Add new terms here in the same PR that first uses them.
 | odlew | casting | `casting` | |
 | odlewnia | foundry | `foundry` | |
 | model odlewu | casting model | `casting_model` | Input geometry (STL/STEP). |
-| siatka powierzchniowa | surface mesh | `surface_mesh` | Triangulated surface of a casting model (STL, tessellated STEP). Not a computational mesh. |
+| siatka powierzchniowa | surface mesh | `surface_mesh` | Triangulated surface of a casting model (STL, tessellated STEP), owned by `mrf-geometry`. Not a computational mesh. |
 | szczelna (siatka) | watertight | `watertight` | Every edge is shared by exactly two triangles, so the surface encloses a volume. |
 | bryła | solid | `solid` | CAD solid, e.g. exported STEP body. |
 | technolog (odlewnik) | casting engineer | — | The user of Cast Design. |
@@ -76,7 +76,8 @@ Add new terms here in the same PR that first uses them.
 | szyjka nadlewu | riser neck | `riser_neck` | The connection between a riser and the casting. Not the neck between two feeding zones (see "neck" below). |
 | wysokość maksimum | prominence | `prominence_m` | Of a local maximum of the distance field: how far the field must descend from it before a higher maximum can be reached, `d_peak - d_saddle`. `None` for the highest maximum of a connected body. |
 | próg gorącego węzła | hot spot threshold (prominence threshold) | `min_prominence_m` | The prominence a maximum needs to count as a hot spot. Default: one voxel diagonal (`DEFAULT_MIN_PROMINENCE_DIAGONALS`), a numerical tolerance, not a physical constant; recorded in the provenance. |
-| jądro gorącego węzła | hot spot core | `core_voxel_count`, `core_centroid_m` | The voxels of a hot spot's zone, connected to the peak, whose distance is within the hot spot threshold of the peak: those that cannot be told from the peak on this grid. The reported position is not the core centroid but is taken at the peak (`HotSpot.position_m`, `mrfoundry.analysis.hot_spots`, "Core and position"). |
+| jądro gorącego węzła | hot spot core | `core_voxel_count`, `core_centroid_m` | The voxels of a hot spot's zone whose distance is within the hot spot threshold of the peak and, when the zone holds an unresolved maximum, strictly above the highest saddle of the unresolved maxima of the zone (`HotSpot.unresolved_saddle_m`), connected to the peak through such voxels within the zone: those that cannot be told from the peak on this grid. The voxels are selected first and connectivity is checked through those that remain, so the core does not cross the saddle to the unresolved maximum, even though that maximum's top voxels are also above the saddle; the cut changes the core only when that saddle lies within the hot spot threshold of the peak. The reported position is not the core centroid but is taken at the peak (`HotSpot.position_m`, `mrfoundry.analysis.hot_spots`, "Core and position"). |
+| TODO(term) | unresolved maximum | `UNRESOLVED_PROMINENCE_FRACTION`, `HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY`, `unresolved_saddle_m` | A local maximum of the distance field whose prominence is larger than half the hot spot threshold (`UNRESOLVED_PROMINENCE_FRACTION`) but not larger than the threshold. It is not a hot spot: its basin belongs to the feeding zone of a hot spot. With the default threshold its prominence is above the largest spurious prominence measured, so it may be a real hot spot that the grid does not resolve, e.g. a thick section joined to an equally thick one by a neck only slightly thinner. The hot spot whose zone holds it carries a warning (`hot_spot_unresolved_prominence`, the largest such prominence in meters): its zone, and the zone modulus, may cover two hot spots. Its saddle is `d_saddle` of its prominence, the highest pass on the way to a higher maximum; `HotSpot.unresolved_saddle_m` is the highest such saddle in the zone (`None` when the zone holds no unresolved maximum), and the hot spot core and the position region stop at it. A finer grid (grid convergence) may resolve it. |
 | kula wpisana | inscribed sphere | `inscribed_radius_m` | Largest sphere inside the casting around a point; its radius is the distance field there. |
 | przewężenie | neck | `neck_radius_m` | Narrowest passage between two touching feeding zones: the highest pass of the distance field between them. Not the riser neck. |
 | strefa z nadlewem | riser zone | `riser_zone` | The feeding zone a riser is assumed to sit in (at its hot spot); the zone a `FeedingRoute` ends at. Column "Riser zone" in the routes table. |
@@ -105,7 +106,7 @@ The check that finds the hot spots again on a grid with half the voxel spacing (
 | współczynnik zagęszczenia siatki | refinement factor | `REFINEMENT_FACTOR` | Ratio of the two voxel spacings, 2 (h to h/2). The voxel count grows with its cube. |
 | dopasowana para | matched pair | `HotSpotMatch` | A hot spot at h and one at h/2 that can be the same hot spot, as far as the two grids can tell. |
 | przesunięcie | shift | `shift_m` | Distance between the positions of a matched pair on the two grids. Not what decides convergence: where the geometry does not fix one position (the mid-plane of a plate) it can be several voxels. |
-| obszar położenia | position region | `POSITION_REGION_DEPTH_DIAGONALS` | Of a hot spot: the connected set of voxels of its feeding zone, containing the peak, whose distance is at least the peak distance minus one voxel diagonal. |
+| obszar położenia | position region | `POSITION_REGION_DEPTH_DIAGONALS` | Of a hot spot: the connected set of voxels of its feeding zone, containing the peak, whose distance is at least the peak distance minus one voxel diagonal and, like the hot spot core, above the highest saddle of an unresolved maximum of the zone (`HotSpot.unresolved_saddle_m`). Without that cut the region would reach past the saddle into the other maximum, which may be a separate hot spot the grid does not resolve. |
 | odsunięcie | offset | `offset_m` | Distance from the position at h to the nearest voxel center of the position region at h/2. |
 | granica (odsunięcia) | offset limit | `offset_limit_m` | Half the sum of the two voxel diagonals. The position counts as converged when the offset is within it. Not the cell limit of the voxel grid ("limit liczby komórek"). |
 
@@ -124,6 +125,10 @@ The check that finds the hot spots again on a grid with half the voxel spacing (
 | układ naturalnie ciśnieniowy | naturally pressurized system | `naturally_pressurized` | Runs full without a downstream restriction; the sprue bottom is the choke. |
 | wysokość ciśnienia metalostatycznego | metal head | `head_m` | Metal level above the reference gate level, H. |
 | efektywna wysokość ciśnienia metalostatycznego | effective head | `effective_head_m` | H_eff = H − P²/(2·C) (ADR 0016). |
+| profil objętości wypełniania | fill volume profile | `fill_volume_profile` | Volume of the casting below a series of levels along the mold's up direction (`mrfoundry.analysis.fill_profile`). |
+| efektywna wysokość ciśnienia z rzeczywistego kształtu | effective head from the real shape | `effective_head_from_fill_profile` | Constant head that fills the casting in the same time as the falling head, from the fill volume profile (`mrfoundry.rules.fill_profile`). Uses the same choke formula as `effective_head_m`, which knows only P and C; the two values differ, so a μ calibrated with one belongs to that one. |
+| udział wypełnionej objętości | filled volume fraction | `filled_volume_fraction` | Share of the casting volume below the metal level; under 1 the casting cannot fill. |
+| stosunek przepływu największego do średniego | peak-to-mean flow ratio | `peak_to_mean_flow_ratio` | Largest volume flow during the pour over the mean flow, at least 1. |
 | współczynnik wydatku (strat) | loss coefficient | `loss_coefficient` | μ in the choke formula, in (0, 1]. |
 | zbieżność wlewu głównego | sprue taper | `sprue_top_area_m2` | Sprue shaped like the falling stream. |
 | prędkość w wlewie doprowadzającym | ingate velocity | `ingate_velocity_m_per_s` | Mean velocity Q_i/A_i at one ingate. |
@@ -144,4 +149,3 @@ The check that finds the hot spots again on a grid with half the voxel spacing (
 | rozmiar woksela | voxel spacing | `spacing_m` | Edge length of a voxel along each axis. |
 | pole odległości | distance field | `DistanceField`, `distance_m` | Distance from each voxel inside the solid to the nearest voxel outside it. Not the modulus. |
 | najcieńsza ścianka | thinnest wall | `thinnest_wall_m` | Thickness of the thinnest relevant wall, given or estimated on the voxel grid. |
-| siatka powierzchniowa | surface mesh | `surface_mesh` | A triangulated surface (STL, OBJ, ...), owned by `mrf-geometry`; not a computational mesh. |

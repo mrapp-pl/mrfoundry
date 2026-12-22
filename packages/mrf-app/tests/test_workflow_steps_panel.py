@@ -17,7 +17,14 @@ import numpy as np
 import pytest
 
 from mrfoundry.app.workflow_status import StepState, WorkflowStep
-from mrfoundry.project import CastingModelRef, LoadedProject, Project, Provenance
+from mrfoundry.project import (
+    AnalysisInputRef,
+    AnalysisRecord,
+    CastingModelRef,
+    LoadedProject,
+    Project,
+    Provenance,
+)
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
@@ -28,6 +35,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.gui
 
 _REASON_COLUMN = 2
+_TAB_PRESSES = 6
 _WAIT_TIMEOUT_S = 120.0
 _POLL_INTERVAL_S = 0.001
 _BLOCK_M = np.array([0.12, 0.08, 0.04])
@@ -57,7 +65,11 @@ _NAMES = [
 
 
 @pytest.fixture
-def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "MainWindow"]]:
+def make_window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator[Callable[[], "MainWindow"]]:
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QMessageBox
 
@@ -81,8 +93,7 @@ def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "
         patch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
         for window in windows:
             window.set_language("en")
-            window.close()
-        qapp.processEvents()
+            dispose_window(qapp, window)
 
 
 @pytest.fixture
@@ -275,6 +286,76 @@ def test_polish_texts_after_switching(window: "MainWindow", tmp_path: Path) -> N
     assert panel.row_texts(WorkflowStep.ORIENTATION) == ["2. Orientation", "Done", ""]
 
 
+def test_the_steps_list_is_in_the_tab_chain_and_the_arrow_keys_move_between_steps(
+    window: "MainWindow", qapp: "QApplication"
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    steps = window.workflow_steps_panel.steps_list
+    policy = steps.focusPolicy()
+    assert policy & Qt.FocusPolicy.TabFocus == Qt.FocusPolicy.TabFocus
+
+    first = steps.topLevelItem(0)
+    second = steps.topLevelItem(1)
+    assert first is not None
+    assert second is not None
+    steps.setCurrentItem(first)
+    QTest.keyClick(steps, Qt.Key.Key_Down)
+    qapp.processEvents()
+    assert steps.currentItem() is second
+    QTest.keyClick(steps, Qt.Key.Key_Up)
+    assert steps.currentItem() is first
+    # Moving between steps selects nothing.
+    assert steps.selectedItems() == []
+
+
+def test_the_tab_key_reaches_the_steps_list(qapp: "QApplication") -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QLineEdit, QMainWindow
+
+    from mrfoundry.app.workflow_steps_panel import WorkflowStepsPanel
+
+    host = QMainWindow()
+    try:
+        field = QLineEdit(host)
+        host.setCentralWidget(field)
+        panel = WorkflowStepsPanel(host)
+        host.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, panel)
+        host.show()
+        host.activateWindow()
+        field.setFocus()
+        qapp.processEvents()
+        reached = []
+        for _press in range(_TAB_PRESSES):
+            widget = qapp.focusWidget()
+            assert widget is not None
+            QTest.keyClick(widget, Qt.Key.Key_Tab)
+            qapp.processEvents()
+            reached.append(qapp.focusWidget())
+        assert panel.steps_list in reached
+    finally:
+        host.close()
+        host.deleteLater()
+
+
+def test_the_steps_list_is_named_after_the_panel_in_both_languages(
+    window: "MainWindow", qapp: "QApplication"
+) -> None:
+    panel = window.workflow_steps_panel
+    assert panel.steps_list.accessibleName() == "Workflow steps"
+    assert panel.steps_list.accessibleName() == panel.windowTitle()
+
+    window.set_language("pl")
+    qapp.processEvents()
+    assert panel.steps_list.accessibleName() == "Kroki pracy"
+    assert panel.steps_list.accessibleName() == panel.windowTitle()
+
+    window.set_language("en")
+    assert panel.steps_list.accessibleName() == "Workflow steps"
+
+
 def _step_model_without_solid() -> LoadedProject:
     """A project made from a STEP model whose solid was not stored under ``cad/``."""
     model = CastingModelRef(path="input/part.step", original_units="mm", scale_to_m=1.0e-3)
@@ -316,4 +397,37 @@ def test_polish_texts_of_the_step_3_and_step_9_reasons(
     assert panel.row_texts(WorkflowStep.STEP_EXPORT)[1:] == [
         "Nie ustawiono",
         "Bryła modelu STEP nie została zapisana przy tworzeniu projektu.",
+    ]
+
+
+def test_a_stale_analysis_shows_why_step_5_is_not_set(window: "MainWindow") -> None:
+    now = datetime(2026, 12, 22, tzinfo=UTC)
+    analysis = AnalysisRecord(
+        name="mrfoundry.analysis.distance_field",
+        version="1",
+        created_at=now,
+        input_model=AnalysisInputRef(
+            path="input/old.stl", sha256="0" * 64, source_unit="mm", scale_to_m=1.0e-3
+        ),
+        grid={},
+        spacing_m=(0.001, 0.001, 0.001),
+        max_distance_m=0.005,
+        min_voxels_across_wall=4.0,
+    )
+    model = CastingModelRef(path="input/new.stl", original_units="mm", scale_to_m=1.0e-3)
+    project = Project(
+        name="p", casting_model=model, created_at=now, modified_at=now, analyses=[analysis]
+    )
+    panel = window.workflow_steps_panel
+    panel.set_project(LoadedProject(project=project, provenance=Provenance()))
+
+    assert panel.row_texts(WorkflowStep.MODULUS_ANALYSIS)[1:] == [
+        "Not set",
+        "No stored analysis fits the current model and modulus method; run the analysis again.",
+    ]
+    window.set_language("pl")
+    assert panel.row_texts(WorkflowStep.MODULUS_ANALYSIS)[1:] == [
+        "Nie ustawiono",
+        "Żadna zapisana analiza nie pasuje do obecnego modelu i metody modułu; "
+        "uruchom analizę ponownie.",
     ]

@@ -10,20 +10,18 @@ so a project can never pick up another foundry's data by accident::
                               ladles, basins, mold types and pour time methods
       measurements/*.toml     measured pours (records)
       catalogs/sleeves/*.toml, catalogs/filters/*.toml, catalogs/chills/*.toml   catalog records
-      protected/*.toml        tables from purchased standards (they stay with the licensee)
+      protected/*.toml        graded and linear tables from purchased standards (licensee only)
       materials/*.toml        the ADR 0010 user/foundry layer, loaded by mrfoundry.core.materials
 
-Each data file holds one or more of four entry kinds: ``[[parameters]]`` (a scalar with unit,
-validity range and ``applies_to``), ``[[presets]]`` (a gating ratio preset in the schema of
-ADR 0016), ``[[records]]`` (a typed record per ``kind``, with closed, unit-suffixed fields) and
-``[[tables]]`` (a piecewise-linear table, never extrapolated). Every entry records its origin
-with the metadata that origin requires and a confidence within the origin's ceiling (ADR 0010
-section 3, extended by ADR 0017 section 2).
+Data files hold five entry kinds: ``[[parameters]]`` (a scalar with unit, validity range and
+``applies_to``), ``[[presets]]`` (gating ratio presets, ADR 0016), ``[[records]]`` (typed per
+``kind``, unit-suffixed fields), ``[[tables]]`` (piecewise-linear, never extrapolated) and, only in
+``protected/``, ``[[graded_tables]]`` (grade and half-open dimension range, never interpolated).
+Each has an origin, its metadata and a confidence in its ceiling (ADR 0010 sec. 3, ADR 0017 sec. 2).
 
 :class:`ProfileResolver` resolves a parameter for a query in the order of ADR 0017 section 4:
 project override, then this profile, then the public layer (``data/constants``), then nothing.
 A profile value reaches a rule with the source key ``profile:<id>@r<revision>#<entry id>``.
-
 This module uses pydantic and the standard library only. Every value is SI (rule 1).
 """
 
@@ -54,10 +52,16 @@ from mrfoundry.core.bibtex import (
     BIBTEX_READ_ERRORS,
     bibtex_problem_message,
     bibtex_read_message,
+    bibtex_without_comments,
     parse_bibtex,
-    parse_bibtex_keys,
 )
-from mrfoundry.core.constants import TODO_SOURCE, Confidence, Constant, SourceRef
+from mrfoundry.core.constants import (
+    TODO_SOURCE,
+    Confidence,
+    Constant,
+    SourceRef,
+    missing_directory_message,
+)
 from mrfoundry.core.materials import (
     CONFIDENCE_CEILINGS,
     AlloyFamily,
@@ -94,6 +98,8 @@ __all__ = [
     "Conflict",
     "DatasetRef",
     "FilterRecord",
+    "GradedRow",
+    "GradedTable",
     "LadleRecord",
     "Manifest",
     "MassRange",
@@ -123,6 +129,7 @@ __all__ = [
     "choke_element",
     "load_manifest",
     "load_profile",
+    "pour_time_method_mismatches",
     "profile_content_hash",
     "profile_data_files",
     "profile_source_key",
@@ -145,7 +152,7 @@ FilterUse = Literal["required", "none"]
 """Whether a filter is used. In ``applies_to``, ``"any"`` is the same as leaving the key out."""
 
 MassBasis = Literal["casting", "gross_poured"]
-"""Which mass a pour time coefficient s refers to (ADR 0016)."""
+"""Which mass s (ADR 0016), a ``mass_range_kg`` or a mass ``input_domain`` refers to."""
 
 ProfileStatus = Literal["draft", "released"]
 """Released: the content hash must match. Draft: each value resolved with the profile warns."""
@@ -189,8 +196,8 @@ INPUT_QUANTITIES: Final[Mapping[str, str]] = {
 """Query inputs an ``input_domain`` or a table may refer to, with their SI units.
 
 ``mass_kg`` is also what ``mass_range_kg`` in ``applies_to`` is matched against. The mass basis
-(casting or gross poured) is stated by the entry, e.g. ``mass_basis`` of a pour time
-coefficient. New quantities are added by PR.
+(casting or gross poured) is stated by the entry in ``mass_basis`` and checked against the
+query's. New quantities are added by PR.
 """
 
 PROFILE_ORIGINS: Final = frozenset(
@@ -402,10 +409,10 @@ class ProfileQuery(_Model):
     select a ``mass_range_kg`` and are the abscissa of a table. Every input is above 0.
 
     ``mass_basis`` says which mass ``mass_kg`` is (casting or gross poured) and
-    ``pour_time_definition`` names the pour time method record the calculation uses. A
-    parameter that states either (the pour time coefficient s, a calibrated value) and a
-    mass-time chart (a table named by pour time method records) are checked against them: a
-    mismatch is an error, a missing one an ``out_of_range`` warning.
+    ``pour_time_definition`` names the pour time method record the calculation uses. An entry
+    or override that states either (s, mu, a calibrated value, an entry with ``mass_range_kg``
+    or a mass ``input_domain``) and a mass-time chart are checked against them: a mismatch is
+    an error, a missing one an ``out_of_range`` warning.
     """
 
     alloy_id: EntryId | None = None
@@ -543,6 +550,19 @@ class _Entry(_Model):
 # ---------------------------------------------------------------------------
 
 
+_LOSS_COEFFICIENT_ID: Final = "loss_coefficient"
+"""The parameter id of the loss coefficient mu of the choke formula (``process/loss_coefficient``,
+ADR 0017 section 1). Its mass is the gross poured mass (ADR 0017 section 6)."""
+
+_MU_BASIS: Final[MassBasis] = "gross_poured"
+"""The mass basis of the loss coefficient mu (ADR 0017 section 6)."""
+
+_MU_MASS_BASIS: Final = (
+    f"the mass of the loss coefficient mu ({_LOSS_COEFFICIENT_ID}) is the gross poured mass, so "
+    "its mass_basis is 'gross_poured' (ADR 0017 section 6)"
+)
+
+
 def _input_domain(value: object) -> object:
     if not isinstance(value, Mapping):
         return value
@@ -570,6 +590,14 @@ class Parameter(_Entry):
     ``input_domain`` and ``pour_time_definition`` (the id of the pour time method record whose
     definition the pours used). ``dataset``, ``sample_count`` and ``spread`` are accepted only for
     that origin. A parameter in ``s/kg^0.5`` (the pour time coefficient s) needs ``mass_basis``.
+
+    A parameter with ``mass_range_kg`` in ``applies_to`` or ``mass_kg`` in ``input_domain``
+    states in ``mass_basis`` which mass that is (casting or gross poured). One without it,
+    written before this was required (the fixture profiles at revision 2), still loads, and
+    every value resolved from it carries an ``out_of_range`` warning that names it. The mass of
+    the loss coefficient mu (id ``loss_coefficient``) is the gross poured mass: a mu with a mass
+    key and no ``mass_basis`` is checked as one that states ``gross_poured``
+    (:attr:`checked_mass_basis`).
     """
 
     _allows_calibration: ClassVar[bool] = True
@@ -607,11 +635,18 @@ class Parameter(_Entry):
         is_s = self.unit == SQRT_MASS_COEFFICIENT_UNIT
         if is_s and self.mass_basis is None:
             raise ValueError(f"a parameter in {SQRT_MASS_COEFFICIENT_UNIT!r} needs mass_basis")
-        if not is_s and self.mass_basis is not None:
-            raise ValueError(
-                f"mass_basis is accepted only for a parameter in {SQRT_MASS_COEFFICIENT_UNIT!r}"
-            )
+        _check_mass_basis(self, accepted=is_s)
+        if self.id == _LOSS_COEFFICIENT_ID and self.mass_basis not in (None, _MU_BASIS):
+            raise ValueError(_MU_MASS_BASIS)
         return self
+
+    @property
+    def checked_mass_basis(self) -> MassBasis | None:
+        """The mass basis a query is checked against: ``mass_basis``, or for a loss coefficient
+        mu with a mass key that states none, the gross poured mass."""
+        if self.mass_basis is None and self.id == _LOSS_COEFFICIENT_ID and _mass_keys(self):
+            return _MU_BASIS
+        return self.mass_basis
 
     @property
     def entry_key(self) -> str:
@@ -648,21 +683,26 @@ _SYSTEM_CHOKE: Final[Mapping[str, ChokeElement]] = {
 class Preset(_Entry):
     """A gating ratio preset in the schema of ADR 0016: ``ratio = [sprue_bottom, runner, ingate]``.
 
+    An unpressurized preset also needs runner and ingate numbers both strictly larger than
+    the sprue bottom, so ``[1, 1, 1]`` can only be naturally pressurized.
+
     The choke of the ratio must agree with ``system_type``: the sprue bottom for unpressurized
     and naturally pressurized systems, the ingates for pressurized ones; otherwise the preset
     fails validation. ``applies_to`` takes no ``system`` key: a query's ``system`` is matched
-    against ``system_type``.
+    against ``system_type``. With ``mass_range_kg`` it states ``mass_basis``, as a parameter does.
     """
 
     id: EntryId
     ratio: tuple[PositiveNumber, PositiveNumber, PositiveNumber]
     system_type: SystemType
     applies_to: AppliesTo = AppliesTo()
+    mass_basis: MassBasis | None = None
 
     @model_validator(mode="after")
     def _check_preset(self) -> Self:
         if self.applies_to.system is not None:
             raise ValueError("a preset states its system in system_type, not in applies_to")
+        _check_mass_basis(self)
         choke = choke_element(self.ratio)
         expected = _SYSTEM_CHOKE[self.system_type]
         if choke != expected:
@@ -670,6 +710,15 @@ class Preset(_Entry):
                 f"the choke of ratio {list(self.ratio)} is the {choke.replace('_', ' ')}, but a "
                 f"{self.system_type.replace('_', ' ')} system needs it at the "
                 f"{expected.replace('_', ' ')} (ADR 0016)"
+            )
+        sprue_bottom, runner, ingate = self.ratio
+        if self.system_type == "unpressurized" and not (
+            runner > sprue_bottom and ingate > sprue_bottom
+        ):
+            raise ValueError(
+                f"ratio {list(self.ratio)} does not grow downstream of the sprue bottom, but an "
+                "unpressurized system needs a runner and an ingate both larger than the sprue "
+                "bottom"
             )
         return self
 
@@ -746,11 +795,50 @@ class PourTimeMethodRecord(_Record):
         return self
 
 
+def pour_time_method_mismatches(
+    unit: str, mass_basis: MassBasis | None, record: PourTimeMethodRecord
+) -> tuple[str, ...]:
+    """How a value contradicts the pour time method record its ``pour_time_definition`` names.
+
+    A value in ``s/kg^0.5`` (the coefficient s of tau = s * sqrt(m)) needs a ``sqrt_mass``
+    method with its ``mass_basis``. Any other value (mu, or one with ``mass_basis`` for a mass
+    range) keeps its own basis. The profile checker applies this to a parameter and
+    :class:`ProfileResolver` to a project override.
+
+    Args:
+        unit: the unit of the value.
+        mass_basis: the ``mass_basis`` the value states.
+        record: the record its ``pour_time_definition`` names.
+
+    Returns:
+        One message per mismatch, empty if the value agrees with the record.
+    """
+    if unit != SQRT_MASS_COEFFICIENT_UNIT:
+        return ()
+    mismatches: list[str] = []
+    if record.method != "sqrt_mass":
+        mismatches.append(
+            f"pour_time_definition {record.id!r} has method {record.method!r}; a parameter in "
+            f"{SQRT_MASS_COEFFICIENT_UNIT!r} needs a 'sqrt_mass' method"
+        )
+    if mass_basis != record.mass_basis:
+        stated = (
+            "states no mass_basis"
+            if record.mass_basis is None
+            else f"has mass_basis {record.mass_basis!r}"
+        )
+        mismatches.append(
+            f"mass_basis is {mass_basis!r}, but its pour_time_definition {record.id!r} {stated}"
+        )
+    return tuple(mismatches)
+
+
 class PourRecord(_Record):
     """One measured pour (``measurements/``, ADR 0017 section 6). Always a foundry measurement.
 
     The head is given either as ``sprue_height_m`` (H), ``height_above_ingate_m`` (P) and
     ``casting_height_m`` (C), or as ``h_eff_m`` with ``h_eff_method`` (how it was obtained).
+    The metal level must reach the top of the casting: H must not be below P.
     ``pour_time_definition`` names the pour time method record whose definition the time uses;
     ``ladle``, ``basin``, ``mold_type`` and ``filter`` name records of this profile (no
     ``filter`` means no filter was used). ``casting_reference`` is pseudonymous.
@@ -801,11 +889,18 @@ class PourRecord(_Record):
             and self.height_above_ingate_m > self.casting_height_m
         ):
             raise ValueError("height_above_ingate_m must not exceed casting_height_m")
-        if self.effective_head_m is not None and not self.effective_head_m > 0.0:
+        if (
+            self.sprue_height_m is not None
+            and self.height_above_ingate_m is not None
+            and self.sprue_height_m < self.height_above_ingate_m
+        ):
             raise ValueError(
-                "the effective head H - P^2/(2*C) of sprue_height_m, height_above_ingate_m and "
-                f"casting_height_m is {self.effective_head_m} m; it must be above 0 (ADR 0016)"
+                f"sprue_height_m (H = {self.sprue_height_m} m) is below height_above_ingate_m "
+                f"(P = {self.height_above_ingate_m} m): the metal level is below the top of the "
+                "casting, so it cannot fill"
             )
+        # No separate check that H - P^2/(2*C) is above 0: with P <= C and P <= H it is at
+        # least H / 2, and h_eff_m is a positive number.
         return self
 
     @property
@@ -931,7 +1026,8 @@ class ProfileTable(_Entry):
     ``x_quantity`` names the query input it is evaluated at (one of :data:`INPUT_QUANTITIES`),
     which also fixes the unit of ``x``. Between points the value is interpolated linearly;
     outside the span nothing is extrapolated and the result has an ``out_of_range`` warning.
-    Like parameters, several tables may share an ``id`` with different ``applies_to``.
+    Like parameters, several tables may share an ``id`` with different ``applies_to``; with
+    ``mass_range_kg`` a table states ``mass_basis``, as a parameter does.
     """
 
     id: EntryId
@@ -941,6 +1037,7 @@ class ProfileTable(_Entry):
     y: tuple[Number, ...] = Field(min_length=2)
     y_unit: SiUnit
     applies_to: AppliesTo = AppliesTo()
+    mass_basis: MassBasis | None = None
 
     @field_validator("x_quantity")
     @classmethod
@@ -952,6 +1049,7 @@ class ProfileTable(_Entry):
     @model_validator(mode="after")
     def _check_table(self) -> Self:
         self.table()
+        _check_mass_basis(self)
         return self
 
     @property
@@ -969,6 +1067,80 @@ class ProfileTable(_Entry):
             raise ValueError(_format_validation_error(error)) from None
 
 
+class GradedRow(_Model):
+    """One row of a graded table: the value of one grade for dimensions in
+    ``[dimension_min_m, dimension_max_m)`` (``dimension_max_m`` may be ``inf``)."""
+
+    grade: Text
+    dimension_min_m: NonNegativeNumber
+    dimension_max_m: Annotated[float, BeforeValidator(_strict_number)]
+    value: Number
+
+    @model_validator(mode="after")
+    def _ordered(self) -> Self:
+        if math.isnan(self.dimension_max_m) or not self.dimension_max_m > self.dimension_min_m:
+            raise ValueError(
+                f"dimension_max_m {self.dimension_max_m} m must be above dimension_min_m "
+                f"{self.dimension_min_m} m"
+            )
+        return self
+
+    def contains(self, dimension_m: float) -> bool:
+        """Whether ``dimension_m`` lies in ``[dimension_min_m, dimension_max_m)``."""
+        return self.dimension_min_m <= dimension_m < self.dimension_max_m
+
+    def describe(self) -> str:
+        """The dimension range as ``[min, max) m``, for messages."""
+        return f"[{self.dimension_min_m}, {self.dimension_max_m}) m"
+
+
+class GradedTable(_Entry):
+    """A graded lookup table (``[[graded_tables]]``, only in ``protected/``), e.g. a tolerance
+    table of a purchased standard (ADR 0017 section 2).
+
+    A value is looked up by grade and dimension (in m): the row of that grade whose half-open
+    range ``[dimension_min_m, dimension_max_m)`` holds the dimension. It is never interpolated
+    or extrapolated: an unknown grade or a dimension outside every row of its grade is an
+    error (:meth:`ProfileResolver.graded_value`). Rows of one grade must not overlap; a gap
+    between them is allowed and is outside every row. The id is unique in the profile.
+    """
+
+    id: EntryId
+    unit: SiUnit
+    rows: tuple[GradedRow, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _rows_do_not_overlap(self) -> Self:
+        for grade in self.grades:
+            rows = sorted(self.rows_of(grade), key=lambda row: row.dimension_min_m)
+            for index in range(1, len(rows)):
+                first, second = rows[index - 1], rows[index]
+                if second.dimension_min_m < first.dimension_max_m:
+                    raise ValueError(
+                        f"rows of grade {grade!r} overlap: {first.describe()} and "
+                        f"{second.describe()}"
+                    )
+        return self
+
+    @property
+    def entry_key(self) -> str:
+        """The ``id``."""
+        return self.id
+
+    @property
+    def grades(self) -> tuple[str, ...]:
+        """The grades of the table, in the order of their first row."""
+        return tuple(dict.fromkeys(row.grade for row in self.rows))
+
+    def rows_of(self, grade: str) -> tuple[GradedRow, ...]:
+        """The rows of one grade, in file order."""
+        return tuple(row for row in self.rows if row.grade == grade)
+
+    def row(self, grade: str, dimension_m: float) -> GradedRow | None:
+        """The row of ``grade`` whose range holds ``dimension_m``, or ``None``."""
+        return next((row for row in self.rows_of(grade) if row.contains(dimension_m)), None)
+
+
 # ---------------------------------------------------------------------------
 # Files and the manifest
 # ---------------------------------------------------------------------------
@@ -981,6 +1153,7 @@ class ProfileFile(_Model):
     presets: tuple[Preset, ...] = ()
     records: tuple[Record, ...] = ()
     tables: tuple[ProfileTable, ...] = ()
+    graded_tables: tuple[GradedTable, ...] = ()
 
     @model_validator(mode="after")
     def _not_empty(self) -> Self:
@@ -989,9 +1162,9 @@ class ProfileFile(_Model):
         return self
 
     @property
-    def entries(self) -> tuple[Parameter | Preset | Record | ProfileTable, ...]:
+    def entries(self) -> tuple[Parameter | Preset | Record | ProfileTable | GradedTable, ...]:
         """Every entry of the file."""
-        return (*self.parameters, *self.presets, *self.records, *self.tables)
+        return (*self.parameters, *self.presets, *self.records, *self.tables, *self.graded_tables)
 
 
 class ChangelogEntry(_Model):
@@ -1076,11 +1249,12 @@ SECTIONS: Final[Mapping[str, Section]] = {
     "catalogs/sleeves": Section(frozenset({"records"}), frozenset({"sleeve"})),
     "catalogs/filters": Section(frozenset({"records"}), frozenset({"filter"})),
     "catalogs/chills": Section(frozenset({"records"}), frozenset({"chill"})),
-    "protected": Section(frozenset({"tables"})),
+    "protected": Section(frozenset({"tables", "graded_tables"})),
 }
 """Profile subdirectories with data files (``*.toml`` directly in them), by relative path."""
 
 _HASH_EXCLUDED_MANIFEST_FIELDS: Final = ("content_hash", "status", "changelog")
+_ARRAYS: Final = ("parameters", "presets", "records", "tables", "graded_tables")
 
 
 class ProfileLoadError(Exception):
@@ -1108,11 +1282,12 @@ def load_manifest(directory: Path) -> Manifest:
     (:mod:`mrfoundry.core.tomlfile`).
 
     Raises:
-        ProfileLoadError: if the directory or manifest is missing, or the manifest is not valid
-            UTF-8, starts with a UTF-8 byte order mark, is not valid TOML or fails the schema.
+        ProfileLoadError: if the directory or manifest is missing, ``directory`` is not a
+            directory, or the manifest is not valid UTF-8, starts with a UTF-8 byte order mark,
+            is not valid TOML or fails the schema.
     """
     if not directory.is_dir():
-        raise ProfileLoadError(directory, "profile directory does not exist")
+        raise ProfileLoadError(directory, missing_directory_message(directory, "profile"))
     path = directory / MANIFEST_FILE
     raw = load_toml_file(path, ProfileLoadError)
     try:
@@ -1132,7 +1307,7 @@ def read_profile_file(path: Path, section: str) -> ProfileFile:
     raw = load_toml_file(path, ProfileLoadError)
     rules = SECTIONS[section]
     for name in raw:
-        if name in ("parameters", "presets", "records", "tables") and name not in rules.arrays:
+        if name in _ARRAYS and name not in rules.arrays:
             raise ProfileLoadError(path, f"[[{name}]] does not belong in {section}/")
     try:
         parsed = ProfileFile.model_validate(raw)
@@ -1147,7 +1322,13 @@ def read_profile_file(path: Path, section: str) -> ProfileFile:
 
 
 def profile_data_files(directory: Path) -> tuple[tuple[str, Path], ...]:
-    """The data files of a profile as ``(section, path)``, sorted by path."""
+    """The data files of a profile as ``(section, path)``, sorted by path.
+
+    These are the entries of a section directory whose name ends in ``.toml`` (lowercase)
+    after a non-empty stem. An entry that is not a regular file (a named pipe, ...) is listed
+    too, so that loading it reports it (``not a regular file``) without opening it
+    (:func:`mrfoundry.core.tomlfile.read_toml_text`).
+    """
     found: list[tuple[str, Path]] = []
     for section in SECTIONS:
         folder = directory / section
@@ -1163,13 +1344,16 @@ def profile_data_files(directory: Path) -> tuple[tuple[str, Path], ...]:
 def unexpected_profile_paths(directory: Path) -> tuple[Path, ...]:
     """Paths that look like profile data but would not be loaded (rule 11: never skipped).
 
-    These are ``*.toml`` files (in any letter case) outside ``profile.toml``, the section
-    directories and ``materials/``, and section files whose suffix is not lowercase. The
+    These are entries other than directories whose name ends in ``.toml`` in any letter case
+    (also a file named just ``.toml``): outside ``profile.toml``, the section directories and
+    ``materials/``, and in a section directory when :func:`profile_data_files` does not list
+    them (a suffix that is not lowercase, or the name ``.toml``). A named pipe or another
+    entry that is not a regular file is listed too; it is never opened here. The
     ``materials/`` directory is checked by the materials loader.
     """
     unexpected: list[Path] = []
     for path in sorted(directory.rglob("*")):
-        if not path.is_file() or path.suffix.lower() != ".toml":
+        if path.is_dir() or not path.name.lower().endswith(".toml"):
             continue
         relative = path.relative_to(directory)
         parent = relative.parent.as_posix()
@@ -1219,20 +1403,21 @@ def _sha256(text: str) -> str:
 def canonical_bibtex(text: str) -> str:
     """The canonical form of a ``refs.bib`` for the content hash.
 
-    Comment lines (first non-blank character ``%``, as in :mod:`mrfoundry.core.bibtex`) are
-    left out and every run of whitespace becomes one blank, as BibTeX itself reads it, so
-    re-indenting or re-wrapping does not change the hash. The order and text of the entries do.
+    The ``%`` comments outside entries are left out
+    (:func:`mrfoundry.core.bibtex.bibtex_without_comments`) and every run of whitespace becomes
+    one blank, as BibTeX itself reads it, so re-indenting, re-wrapping or editing such a comment
+    does not change the hash. The order and text of the entries do, including a line inside an
+    entry that starts with ``%``: there it is plain text that the parser reads.
     """
-    lines = (line for line in text.splitlines() if not line.lstrip().startswith("%"))
-    return " ".join(" ".join(lines).split())
+    return " ".join(bibtex_without_comments(text).split())
 
 
 def canonical_file_hash(path: Path) -> str:
     """SHA-256 of one TOML file in canonical JSON form (the ``hash`` of a ``dataset``).
 
     Raises:
-        ProfileLoadError: if the file cannot be read, is not valid UTF-8, starts with a UTF-8
-            byte order mark, or is not valid TOML.
+        ProfileLoadError: if the file cannot be read or is not a regular file (never opened),
+            is not valid UTF-8, starts with a UTF-8 byte order mark, or is not valid TOML.
     """
     return _sha256(canonical_json(load_toml_file(path, ProfileLoadError)))
 
@@ -1315,7 +1500,7 @@ def _content_hash(directory: Path, refs_text: str | None) -> str:
 # The loaded profile
 # ---------------------------------------------------------------------------
 
-Entry = Parameter | Preset | Record | ProfileTable
+Entry = Parameter | Preset | Record | ProfileTable | GradedTable
 
 
 def profile_source_key(profile_id: str, revision: int, entry_key: str) -> str:
@@ -1346,6 +1531,8 @@ class Profile:
     content_hash: str
     paths: Mapping[str, Path] = field(default_factory=dict)
     """The file each entry was loaded from, by entry key."""
+    graded_tables: tuple[GradedTable, ...] = ()
+    """The graded tables of ``protected/``."""
 
     @property
     def id(self) -> str:
@@ -1365,7 +1552,7 @@ class Profile:
     @property
     def entries(self) -> tuple[Entry, ...]:
         """Every entry of the profile."""
-        return (*self.parameters, *self.presets, *self.records, *self.tables)
+        return (*self.parameters, *self.presets, *self.records, *self.tables, *self.graded_tables)
 
     def source_key(self, entry_key: str) -> str:
         """The source key of an entry of this profile."""
@@ -1416,7 +1603,7 @@ def load_profile(directory: Path, *, public_materials_dir: Path) -> Profile:
     """
     manifest = load_manifest(directory)
     for path in unexpected_profile_paths(directory):
-        raise ProfileLoadError(path, "looks like profile data but is not in a profile section")
+        raise ProfileLoadError(path, unexpected_profile_path_message(directory, path))
     files = [
         (path, read_profile_file(path, section)) for section, path in profile_data_files(directory)
     ]
@@ -1438,7 +1625,7 @@ def load_profile(directory: Path, *, public_materials_dir: Path) -> Profile:
             f"content_hash (content changed after release: increase the revision, set status "
             f'= "draft", then release again)',
         )
-    bibtex_keys = frozenset() if refs_text is None else parse_bibtex_keys(refs_text)
+    bibtex_keys = frozenset() if refs_text is None else parse_bibtex(refs_text).keys
     materials_dir = directory / MATERIALS_DIR
     try:
         materials = (
@@ -1459,6 +1646,7 @@ def load_profile(directory: Path, *, public_materials_dir: Path) -> Profile:
         bibtex_keys=bibtex_keys,
         content_hash=content_hash,
         paths=paths,
+        graded_tables=tuple(e for _, p in files for e in p.graded_tables),
     )
 
 
@@ -1616,6 +1804,14 @@ class ProjectOverride(_Model):
     ``valid_range`` of the profile entry or public constant it overrides carries
     ``out_of_range`` (rule 11). ``confidence`` is the engineer's own statement: ADR 0017 sets no
     origin and so no confidence ceiling for overrides (an open question for a human).
+
+    ``mass_basis`` and ``pour_time_definition`` are checked against the query like those of a
+    profile entry. An override of the pour time coefficient s (a value in ``s/kg^0.5``) or of
+    the loss coefficient mu (id ``loss_coefficient``) must state both, or it fails validation.
+    The mass of mu is the gross poured mass. With a profile, ``pour_time_definition`` must be a
+    pour time method record of it, and an override of s must name a ``sqrt_mass`` method with
+    its ``mass_basis``, as the profile checker requires of a profile entry (both checked by
+    :class:`ProfileResolver`; see :func:`pour_time_method_mismatches`).
     """
 
     parameter_id: EntryId
@@ -1626,9 +1822,44 @@ class ProjectOverride(_Model):
     date: IsoDate
     confidence: Confidence
     source: SourceRef | None = None
+    mass_basis: MassBasis | None = None
+    pour_time_definition: EntryId | None = None
+
+    @model_validator(mode="after")
+    def _check_override(self) -> Self:
+        is_mu = self.parameter_id == _LOSS_COEFFICIENT_ID
+        if is_mu and self.mass_basis not in (None, _MU_BASIS):
+            raise ValueError(_MU_MASS_BASIS)
+        if not self.needs_pour_time_basis:
+            return self
+        missing = [
+            name
+            for name, stated in (
+                ("mass_basis", self.mass_basis),
+                ("pour_time_definition", self.pour_time_definition),
+            )
+            if stated is None
+        ]
+        if missing:
+            what = (
+                f"the loss coefficient mu ({_LOSS_COEFFICIENT_ID})"
+                if is_mu
+                else f"the pour time coefficient s (a value in {SQRT_MASS_COEFFICIENT_UNIT!r})"
+            )
+            verb = "is" if len(missing) == 1 else "are"
+            raise ValueError(
+                f"a project override of {what} states mass_basis and pour_time_definition; "
+                f"{' and '.join(missing)} {verb} missing"
+            )
+        return self
+
+    @property
+    def needs_pour_time_basis(self) -> bool:
+        """Whether it overrides s or mu, so needs ``mass_basis`` and ``pour_time_definition``."""
+        return self.unit == SQRT_MASS_COEFFICIENT_UNIT or self.parameter_id == _LOSS_COEFFICIENT_ID
 
 
-Candidate = Parameter | Constant | ProjectOverride | Preset | ProfileTable
+Candidate = Parameter | Constant | ProjectOverride | Preset | ProfileTable | GradedTable
 """Anything the resolver can return or report as overridden."""
 
 
@@ -1666,6 +1897,13 @@ class ProfileResolver:
         public_presets: the public gating ratio presets (ADR 0016 ``data/rulesets``).
         public_materials: the public material registry, used when ``profile`` is ``None``.
         overrides: the project's overrides.
+
+    Raises:
+        ProfileResolutionError: if a parameter is overridden more than once, or, with a
+            profile, an override names a ``pour_time_definition`` that is not a pour time
+            method record of it (as :meth:`expand` refuses for a query), or an override of s
+            (a value in ``s/kg^0.5``) names one that is not a ``sqrt_mass`` method with its
+            ``mass_basis`` (as the profile checker reports for a profile entry).
     """
 
     def __init__(
@@ -1688,6 +1926,20 @@ class ProfileResolver:
                     f"parameter {override.parameter_id!r} is overridden more than once"
                 )
             by_id[override.parameter_id] = override
+            definition = override.pour_time_definition
+            if profile is None or definition is None:
+                continue
+            record = profile.record(definition)
+            if not isinstance(record, PourTimeMethodRecord):
+                raise ProfileResolutionError(
+                    f"the project override of {override.parameter_id} has pour_time_definition "
+                    f"{definition!r}, which is not a pour time method record of {self._where()}"
+                )
+            mismatches = pour_time_method_mismatches(override.unit, override.mass_basis, record)
+            if mismatches:
+                raise ProfileResolutionError(
+                    f"the project override of {override.parameter_id}: {'; '.join(mismatches)}"
+                )
         self._overrides = by_id
 
     @property
@@ -1867,12 +2119,10 @@ class ProfileResolver:
         override = self._overrides.get(parameter_id)
         if override is not None:
             candidates.append((ResolutionLayer.PROJECT_OVERRIDE, override))
+        of_id: list[Parameter] = []
         if self._profile is not None:
-            matched = [
-                entry
-                for entry in self._profile.parameters
-                if entry.id == parameter_id and self._matches(entry.applies_to, expanded)
-            ]
+            of_id = [entry for entry in self._profile.parameters if entry.id == parameter_id]
+            matched = [entry for entry in of_id if self._matches(entry.applies_to, expanded)]
             if matched:
                 chosen, rest = self._most_specific(matched)
                 candidates.extend((ResolutionLayer.PROFILE, entry) for entry in (chosen, *rest))
@@ -1891,6 +2141,10 @@ class ProfileResolver:
         if isinstance(entry, ProjectOverride) and len(candidates) > 1:
             result = result.with_warnings(
                 *self._override_range_warnings(parameter_id, entry, candidates[1])
+            )
+        if layer is ResolutionLayer.PUBLIC:
+            result = result.with_warnings(
+                *self._missing_input_warnings(parameter_id, of_id, expanded)
             )
         result = result.with_warnings(*self._draft_warnings(parameter_id))
         return Resolved(
@@ -1973,12 +2227,13 @@ class ProfileResolver:
     def _parameter_basis_warnings(
         cls, parameter_id: str, entry: Parameter, query: ProfileQuery
     ) -> tuple[RuleWarning, ...]:
-        """Check the parameter's ``mass_basis`` and ``pour_time_definition`` against the query.
+        """Check the parameter's ``mass_basis`` (:attr:`Parameter.checked_mass_basis`) and
+        ``pour_time_definition`` against the query.
 
         Raises:
             ProfileResolutionError: if the query states another basis or definition.
         """
-        basis, definition = entry.mass_basis, entry.pour_time_definition
+        basis, definition = entry.checked_mass_basis, entry.pour_time_definition
         return cls._basis_warnings(
             parameter_id,
             entry.entry_key,
@@ -1991,6 +2246,114 @@ class ProfileResolver:
                 ),
             ),
         )
+
+    @staticmethod
+    def _missing_basis_warnings(
+        quantity: str, entry: Parameter | Preset | ProfileTable
+    ) -> tuple[RuleWarning, ...]:
+        """``out_of_range`` for an entry with a mass key but no ``mass_basis`` (written before
+        it was required, e.g. the fixture profiles at revision 2): the basis is not checked."""
+        keys = _mass_keys(entry)
+        basis = entry.checked_mass_basis if isinstance(entry, Parameter) else entry.mass_basis
+        if not keys or basis is not None:
+            return ()
+        return (
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=quantity,
+                message=(
+                    f"{quantity} ({entry.entry_key}) has {' and '.join(keys)} but states no "
+                    "mass_basis (casting or gross_poured), so the query's mass basis was not "
+                    "checked against it"
+                ),
+            ),
+        )
+
+    @classmethod
+    def _entry_basis_warnings(
+        cls, quantity: str, entry: Preset | ProfileTable, query: ProfileQuery
+    ) -> tuple[RuleWarning, ...]:
+        """Check the ``mass_basis`` of a preset or table with ``mass_range_kg`` against the query.
+
+        Raises:
+            ProfileResolutionError: if the query states another basis.
+        """
+        basis = entry.mass_basis
+        stated = () if basis is None else (basis,)
+        return (
+            *cls._missing_basis_warnings(quantity, entry),
+            *cls._basis_warnings(
+                quantity, entry.entry_key, (("mass_basis", stated, query.mass_basis),)
+            ),
+        )
+
+    @classmethod
+    def _override_basis_warnings(
+        cls, parameter_id: str, override: ProjectOverride, query: ProfileQuery
+    ) -> tuple[RuleWarning, ...]:
+        """Check an override's ``mass_basis`` and ``pour_time_definition`` against the query
+        (an override of s or mu states both, :class:`ProjectOverride`).
+
+        Raises:
+            ProfileResolutionError: if the query states another basis or definition.
+        """
+        return cls._basis_warnings(
+            parameter_id,
+            "project override",
+            (
+                (name, () if stated is None else (stated,), given)
+                for name, stated, given in (
+                    ("mass_basis", override.mass_basis, query.mass_basis),
+                    (
+                        "pour_time_definition",
+                        override.pour_time_definition,
+                        query.pour_time_definition,
+                    ),
+                )
+            ),
+        )
+
+    def _missing_input_warnings(
+        self, parameter_id: str, entries: Sequence[Parameter], query: ProfileQuery
+    ) -> tuple[RuleWarning, ...]:
+        """``out_of_range`` for a public value used because profile entries of the id need an
+        input the query does not give (e.g. ``mass_kg`` for ``mass_range_kg``).
+
+        An entry counts when every key the query gives agrees with it (after implications):
+        it could then apply with the missing input given.
+        """
+        needing: list[str] = []
+        inputs: list[str] = []
+        for entry in entries:
+            missing = self._missing_inputs(entry.applies_to, query)
+            if missing:
+                needing.append(entry.entry_key)
+                inputs.extend(name for name in missing if name not in inputs)
+        if not needing:
+            return ()
+        verb = "was" if len(inputs) == 1 else "were"
+        return (
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=parameter_id,
+                message=(
+                    f"{parameter_id}: {self._where()} has values for it ({', '.join(needing)}) "
+                    f"that need {', '.join(inputs)}, which {verb} not given; the public value "
+                    "is used"
+                ),
+            ),
+        )
+
+    def _missing_inputs(self, applies_to: AppliesTo, query: ProfileQuery) -> tuple[str, ...]:
+        """The query inputs ``applies_to`` needs and the query lacks, or ``()`` when the query
+        contradicts a key of it (it then does not apply whatever the inputs)."""
+        if applies_to.mass_range_kg is None or "mass_kg" in query.inputs:
+            return ()
+        for key, value in _implied_values(applies_to, self.implications).items():
+            given = getattr(query, key)
+            if value is not None and given is not None and given != value:
+                return ()
+        return ("mass_kg",)
 
     def _chart_basis_warnings(
         self, table_id: str, chosen: ProfileTable, query: ProfileQuery
@@ -2071,6 +2434,7 @@ class ProfileResolver:
                         message=f"{parameter_id} is a project override of low confidence",
                     )
                 )
+            warnings.extend(self._override_basis_warnings(parameter_id, entry, query))
             keys = (entry.source.bibtex_key,) if entry.source is not None else ()
             result = Result[float](
                 value=entry.value, unit=entry.unit, warnings=tuple(warnings), source_keys=keys
@@ -2085,6 +2449,7 @@ class ProfileResolver:
             *entry.provenance_warnings(parameter_id),
             *self._domain_warnings(entry.input_domain, query, parameter_id),
             *self._parameter_basis_warnings(parameter_id, entry, query),
+            *self._missing_basis_warnings(parameter_id, entry),
         ]
         result = Result[float](
             value=entry.value,
@@ -2098,6 +2463,8 @@ class ProfileResolver:
 
     def _preset_applies(self, preset: Preset, query: ProfileQuery) -> bool:
         if query.system is not None and query.system != preset.system_type:
+            return False
+        if preset.mass_basis is not None and query.mass_basis not in (None, preset.mass_basis):
             return False
         return self._matches(preset.applies_to, query)
 
@@ -2120,7 +2487,10 @@ class ProfileResolver:
         if not candidates:
             return None
         layer, chosen = candidates[0]
-        warnings = list(chosen.provenance_warnings(preset_id))
+        warnings = [
+            *chosen.provenance_warnings(preset_id),
+            *self._entry_basis_warnings(preset_id, chosen, expanded),
+        ]
         if not self._preset_applies(chosen, expanded):
             warnings.append(
                 RuleWarning(
@@ -2153,7 +2523,13 @@ class ProfileResolver:
 
     def presets(self, query: ProfileQuery) -> tuple[Preset, ...]:
         """The presets that apply to a query: the profile's, then public ones it does not
-        override by id."""
+        override by id.
+
+        A preset whose ``mass_basis`` differs from the query's is left out. The list carries no
+        warnings: one with ``mass_range_kg`` and no ``mass_basis``, or one with ``mass_basis``
+        listed for a query without one, is not flagged here. Resolve the chosen preset with
+        :meth:`preset` to get its warnings (rule 11).
+        """
         expanded = self.expand(query)
         own = self._profile.presets if self._profile is not None else ()
         own_ids = {preset.id for preset in own}
@@ -2216,6 +2592,7 @@ class ProfileResolver:
             result = chosen.table().evaluate_result(at, quantity=table_id)
         result = result.with_warnings(
             *self._chart_basis_warnings(table_id, chosen, expanded),
+            *self._entry_basis_warnings(table_id, chosen, expanded),
             *chosen.provenance_warnings(table_id),
             *self._draft_warnings(table_id),
         ).with_source_keys(self._profile.source_key(chosen.entry_key), *chosen.source_keys)
@@ -2226,6 +2603,64 @@ class ProfileResolver:
             confidence=chosen.confidence,
             entry=chosen,
             overridden=tuple((ResolutionLayer.PROFILE, table) for table in rest),
+        )
+
+    def graded_value(
+        self, table_id: str, *, grade: str, dimension_m: float, unit: str
+    ) -> Resolved[float] | None:
+        """Look up the value of ``grade`` at ``dimension_m`` in the graded table ``table_id``.
+
+        Returns ``None`` when there is no profile or it has no graded table of that id. The
+        value is that of the row whose half-open range holds the dimension; it is never
+        interpolated or extrapolated (ADR 0017 section 2). It carries the provenance warnings
+        of the table and, for a draft profile, a ``low_confidence`` warning.
+
+        Raises:
+            ProfileResolutionError: if ``dimension_m`` is not an int or a float that is finite
+                and at least 0 (a bool, a str and an int too large for a float are not), the
+                table is not in ``unit``, ``grade`` is not in the table, or the dimension is
+                outside every row of that grade.
+        """
+        if not _is_finite_non_negative(dimension_m):
+            raise ProfileResolutionError(
+                f"dimension_m must be a finite number not below 0, not {_shown(dimension_m)}"
+            )
+        if self._profile is None:
+            return None
+        table = next((table for table in self._profile.graded_tables if table.id == table_id), None)
+        if table is None:
+            return None
+        if table.unit != unit:
+            raise ProfileResolutionError(
+                f"{table_id} ({table.entry_key}) is given in {table.unit!r}, but {unit!r} was "
+                "asked for"
+            )
+        rows = table.rows_of(grade)
+        if not rows:
+            raise ProfileResolutionError(
+                f"{table_id}: grade {grade!r} is not in the table; its grades are "
+                f"{', '.join(table.grades)}"
+            )
+        row = table.row(grade, dimension_m)
+        if row is None:
+            ranges = ", ".join(
+                item.describe() for item in sorted(rows, key=lambda item: item.dimension_min_m)
+            )
+            raise ProfileResolutionError(
+                f"{table_id}: dimension {dimension_m} m of grade {grade!r} is outside every row "
+                f"({ranges}); a graded table is never extrapolated"
+            )
+        result = (
+            Result[float](value=row.value, unit=table.unit)
+            .with_warnings(*table.provenance_warnings(table_id), *self._draft_warnings(table_id))
+            .with_source_keys(self._profile.source_key(table.entry_key), *table.source_keys)
+        )
+        return Resolved(
+            id=table_id,
+            result=result,
+            layer=ResolutionLayer.PROFILE,
+            confidence=table.confidence,
+            entry=table,
         )
 
     # -- records and materials --------------------------------------------------------------
@@ -2242,3 +2677,69 @@ class ProfileResolver:
     def materials(self) -> MaterialRegistry | None:
         """The material registry: the profile's layered on the public one, or the public one."""
         return self._profile.materials if self._profile is not None else self._public_materials
+
+
+# A helper of the loader and the checker, not in this module's __all__ (profile_check exports it).
+# It is at the end of the module so that the line numbers docs/foundry-profile.md cites stay put.
+def unexpected_profile_path_message(directory: Path, path: Path) -> str:
+    """Why ``path``, one of :func:`unexpected_profile_paths`, is not loaded (without the path)."""
+    if path.parent.relative_to(directory).as_posix() in SECTIONS:
+        return (
+            "is in a profile section but is not loaded "
+            "(a data file there is named <name>.toml, with the suffix in lowercase)"
+        )
+    return "looks like profile data but is not in a profile section"
+
+
+def _mass_keys(entry: Parameter | Preset | ProfileTable) -> tuple[str, ...]:
+    """The keys of an entry that refer to a mass, so need its ``mass_basis``."""
+    keys: list[str] = []
+    if entry.applies_to.mass_range_kg is not None:
+        keys.append("mass_range_kg")
+    if isinstance(entry, Parameter) and "mass_kg" in (entry.input_domain or {}):
+        keys.append("input_domain mass_kg")
+    return tuple(keys)
+
+
+def _check_mass_basis(entry: Parameter | Preset | ProfileTable, *, accepted: bool = False) -> None:
+    """Accept ``mass_basis`` only on an entry with a mass key (or when ``accepted``, for s).
+
+    Raises:
+        ValueError: if the entry states ``mass_basis`` it has no use for.
+    """
+    if entry.mass_basis is not None and not accepted and not _mass_keys(entry):
+        raise ValueError(
+            f"mass_basis is accepted only for a parameter in {SQRT_MASS_COEFFICIENT_UNIT!r} or "
+            "an entry with mass_range_kg in applies_to or mass_kg in input_domain"
+        )
+
+
+# The helpers of ProfileResolver.graded_value are at the end of the module so that the line
+# numbers docs/foundry-profile.md cites stay put.
+def _is_finite_non_negative(value: object) -> bool:
+    """Whether ``value`` is an int or a float (not a bool) that is finite and at least 0.
+
+    A str, a bool or any other type is not; nor is an int too large for a float, which
+    ``math.isfinite`` would reject with an ``OverflowError`` rather than ``False``.
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return False
+    try:
+        number = float(value)
+    except OverflowError:
+        return False
+    return math.isfinite(number) and number >= 0.0
+
+
+def _shown(value: object) -> str:
+    """``value`` as an error message shows it: its repr, unless that is too long to make.
+
+    The repr of an int with more digits than ``sys.get_int_max_str_digits()`` raises a
+    ``ValueError``; such an int is described instead.
+    """
+    try:
+        return repr(value)
+    except ValueError:
+        if isinstance(value, int):
+            return "an int too large to show"
+        raise

@@ -1,8 +1,11 @@
 """Error-path tests for ``.mrcast`` archives: damaged entries and failed saves."""
 
+import errno
 import io
 import json
 import os
+import re
+import sys
 import zipfile
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -19,6 +22,7 @@ from mrfoundry.project import (
     UnsafeArchiveError,
     archive,
     load_project,
+    load_project_bytes,
     save_project,
 )
 from mrfoundry.project.archive import _read_entry
@@ -245,6 +249,71 @@ def test_save_to_an_unusable_folder_names_the_target_and_leaves_no_temp_file(
     assert sorted(p.name for p in tmp_path.iterdir()) == before
 
 
+@pytest.mark.parametrize(
+    ("code", "error_type"),
+    [(errno.EACCES, PermissionError), (errno.EROFS, OSError), (None, FileExistsError)],
+    ids=["no-permission", "read-only-file-system", "no-free-name"],
+)
+def test_save_that_cannot_create_its_temp_file_names_the_target(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    code: int | None,
+    error_type: type[OSError],
+) -> None:
+    project, files = _small_project()
+    target = tmp_path / "bracket.mrcast"
+
+    def refused(directory: Path, prefix: str, suffix: str) -> NoReturn:
+        if code is None:  # as ``create_temp_file`` raises it: a message without an errno
+            raise FileExistsError("no free name")
+        raise OSError(code, os.strerror(code), str(directory / f"{prefix}0123456789abcdef{suffix}"))
+
+    monkeypatch.setattr(archive, "create_temp_file", refused)
+    with pytest.raises(error_type) as excinfo:
+        save_project(project, target, files)
+
+    assert type(excinfo.value) is error_type
+    assert excinfo.value.errno == code
+    assert excinfo.value.filename == str(target)
+    message = str(excinfo.value)
+    assert repr(str(target)) in message  # OSError shows the repr of filename
+    assert repr(str(tmp_path)) in message
+    assert ("no free name" if code is None else os.strerror(code)) in message
+    assert ".tmp" not in message
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX folder permissions only")
+@pytest.mark.parametrize("through_link", [False, True], ids=["plain", "symlink"])
+def test_save_to_a_folder_without_write_permission_names_the_target(
+    tmp_path: Path, through_link: bool
+) -> None:
+    if sys.platform == "win32":  # skipped there anyway; tells mypy that os.geteuid exists
+        return
+    if os.geteuid() == 0:
+        pytest.skip("root may write to any folder")
+    project, files = _small_project()
+    folder = tmp_path / "read_only"
+    folder.mkdir()
+    path = folder / "bracket.mrcast"
+    if through_link:
+        path = tmp_path / "link.mrcast"
+        path.symlink_to(folder / "bracket.mrcast")
+    folder.chmod(0o555)
+    try:
+        with pytest.raises(PermissionError) as excinfo:
+            save_project(project, path, files)
+        assert list(folder.iterdir()) == []
+    finally:
+        folder.chmod(0o755)
+
+    assert excinfo.value.errno == errno.EACCES
+    assert excinfo.value.filename == str(path)
+    assert repr(str(path)) in str(excinfo.value)  # OSError shows the repr of filename
+    assert repr(str(folder)) in str(excinfo.value)
+    assert ".tmp" not in str(excinfo.value)
+
+
 def test_read_entry_stops_when_the_actual_size_exceeds_the_budget(tmp_path: Path) -> None:
     # Defense against a ZIP bomb whose declared sizes are understated: the bytes actually
     # read are counted, not the declared size.
@@ -344,3 +413,89 @@ def test_load_accepts_an_empty_directory_entry(tmp_path: Path) -> None:
     loaded = load_project(path)
 
     assert loaded.files == {}
+
+
+# One case per entry name check in ``_read_entries``: the extra entries appended to a
+# valid saved project and the part of the message that names them.
+_UNSAFE_ENTRY_CASES = {
+    "unsafe name": (
+        ("input/../evil",),
+        "archive entry 'input/../evil' contains an empty, '.' or '..' path component",
+    ),
+    "letter case": (
+        ("input/b.stl", "input/B.stl"),
+        "archive entries 'input/b.stl' and 'input/B.stl' differ only in letter case",
+    ),
+    "normalization": (
+        ("input/\u00e9.stl", "input/e\u0301.stl"),
+        "archive entries 'input/\u00e9.stl' and 'input/e\u0301.stl' differ only in Unicode",
+    ),
+    "file and folder": (
+        ("input/b.stl", "input/b.stl/c.stl"),
+        "archive entry 'input/b.stl' is a file, but archive entry 'input/b.stl/c.stl'",
+    ),
+}
+
+
+def _saved_project_with_extra_entries(path: Path, extra: tuple[str, ...]) -> bytes:
+    project, files = _small_project()
+    save_project(project, path, files)
+    with zipfile.ZipFile(path, "a") as archive:
+        for name in extra:
+            archive.writestr(name, b"x")
+    return path.read_bytes()
+
+
+@pytest.mark.parametrize("case", sorted(_UNSAFE_ENTRY_CASES))
+def test_load_names_the_file_in_an_unsafe_entry_error(tmp_path: Path, case: str) -> None:
+    extra, entry_message = _UNSAFE_ENTRY_CASES[case]
+    path = tmp_path / "u.mrcast"
+    _saved_project_with_extra_entries(path, extra)
+
+    with pytest.raises(UnsafeArchiveError) as raised:
+        load_project(path)
+
+    assert type(raised.value) is UnsafeArchiveError
+    assert str(raised.value).startswith(f"{path}: {entry_message}")
+    assert isinstance(raised.value.__cause__, UnsafeArchiveError)
+
+
+@pytest.mark.parametrize("case", sorted(_UNSAFE_ENTRY_CASES))
+def test_load_bytes_names_the_file_in_an_unsafe_entry_error(tmp_path: Path, case: str) -> None:
+    extra, entry_message = _UNSAFE_ENTRY_CASES[case]
+    content = _saved_project_with_extra_entries(tmp_path / "saved.mrcast", extra)
+
+    with pytest.raises(UnsafeArchiveError) as raised:
+        load_project_bytes(content, name="u.mrcast")
+
+    assert type(raised.value) is UnsafeArchiveError
+    assert str(raised.value).startswith(f"u.mrcast: {entry_message}")
+    assert isinstance(raised.value.__cause__, UnsafeArchiveError)
+
+
+@pytest.mark.parametrize(
+    ("files", "entry_message"),
+    [
+        ({"input/../evil": b"x"}, _UNSAFE_ENTRY_CASES["unsafe name"][1]),
+        ({"input/b.stl": b"x", "input/B.stl": b"x"}, _UNSAFE_ENTRY_CASES["letter case"][1]),
+        (
+            {"input/b.stl": b"x", "input/b.stl/c.stl": b"x"},
+            _UNSAFE_ENTRY_CASES["file and folder"][1],
+        ),
+    ],
+)
+def test_save_keeps_the_unsafe_entry_message_without_a_file(
+    tmp_path: Path, files: dict[str, bytes], entry_message: str
+) -> None:
+    project, model_files = _small_project()
+    target = tmp_path / "bracket.mrcast"
+
+    with pytest.raises(UnsafeArchiveError, match="^" + re.escape(entry_message)):
+        save_project(project, target, {**model_files, **files})
+
+
+def test_validate_member_name_keeps_its_message_without_a_file() -> None:
+    message = _UNSAFE_ENTRY_CASES["unsafe name"][1]
+
+    with pytest.raises(UnsafeArchiveError, match="^" + re.escape(message) + "$"):
+        validate_member_name("input/../evil")

@@ -11,7 +11,13 @@ from pathlib import Path
 
 import pytest
 
-from mrfoundry.core.materials_check import check_materials, main
+from mrfoundry.core.materials import Origin
+from mrfoundry.core.materials_check import (
+    PUBLIC_LAYER_ORIGINS,
+    check_materials,
+    check_materials_with_keys,
+    main,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -54,6 +60,7 @@ LICENSED = (
 TODO = GOOD.replace("example_fictitious_alloy", "example_fictitious_todo").replace(
     'source = { bibtex_key = "Fixture2000", page = "1" }', 'source = "TODO(source)"'
 )
+TODO_PAGE = GOOD.replace('page = "1"', 'page = "TODO(source)"')
 UNKNOWN_KEY = GOOD.replace("example_fictitious_alloy", "example_fictitious_other").replace(
     "Fixture2000", "Unknown1999"
 )
@@ -146,6 +153,7 @@ def test_empty_directory_passes(tmp_path: Path) -> None:
         (NO_SOURCE, "public layer needs a source"),
         (LICENSED, "data license 'ODbL-1.0' is not accepted"),
         (TODO, "source is TODO(source)"),
+        (TODO_PAGE, "instead of a placeholder page"),
         (NO_SOURCE, "origin 'foundry_measurement' is a measurement"),
         (LAB_WITH_SOURCE, "origin 'lab_measurement' is a measurement"),
     ],
@@ -189,6 +197,21 @@ def test_allow_todo_downgrades_to_warning(
 def test_missing_directory_fails(tmp_path: Path) -> None:
     report = check_materials(tmp_path / "missing", tmp_path / "refs.bib")
     assert not report.ok
+
+
+def test_a_directory_that_is_missing_or_a_file_is_named_as_such(tmp_path: Path) -> None:
+    _, bib = make_repo(tmp_path, {})
+    path = tmp_path / "materials"
+
+    def errors() -> list[list[str]]:
+        return [
+            check_materials(path, bib).errors,
+            check_materials_with_keys(path, bib, frozenset()).errors,
+        ]
+
+    assert errors() == [[f"{path}: materials directory does not exist"]] * 2
+    path.write_text("", encoding="utf-8")
+    assert errors() == [[f"{path}: materials path is not a directory"]] * 2
 
 
 def test_missing_bib_fails(tmp_path: Path) -> None:
@@ -410,3 +433,64 @@ def test_main_prints_a_badly_encoded_file_without_a_traceback(
     assert f"error: {materials / 'example_fictitious_alloy.toml'}: not valid UTF-8" in err
     assert "Unknown1999" in err
     assert "2 error(s)" in err
+
+
+# Issue #720, decision 6: CALPHAD data stays in user layers until the license question is
+# settled, whatever license the database declares.
+CALPHAD_PERMISSIVE = LICENSED.replace('license = "ODbL-1.0"', 'license = "CC-BY-4.0"').replace(
+    "composition_reference",
+    'source = { bibtex_key = "Fixture2000", page = "1" }\ncomposition_reference',
+)
+
+
+def test_calphad_is_not_a_public_layer_origin(tmp_path: Path) -> None:
+    assert Origin.CALPHAD not in PUBLIC_LAYER_ORIGINS
+    materials, bib = make_repo(tmp_path, named(CALPHAD_PERMISSIVE))
+    report = check_materials(materials, bib)
+    assert not report.ok
+    assert any("origin 'calphad'" in error for error in report.errors), report.errors
+    assert any("user layer" in error for error in report.errors), report.errors
+    # It stays allowed in a user layer.
+    assert check_materials(materials, bib, public_layer=False).ok
+
+
+# Issue #720, decision 5: a composition whose mass fractions sum above 1 is a warning, never an
+# error.
+COMPOSITION = """
+[[properties]]
+property = "composition"
+element = "{element}"
+value = {value}
+unit = "1"
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = {{ bibtex_key = "Fixture2000", page = "2" }}
+valid_range = {{ min = 0.0, max = 1.0, unit = "1" }}
+"""
+
+
+def test_composition_sum_above_one_is_a_warning(tmp_path: Path) -> None:
+    text = GOOD + COMPOSITION.format(element="Fe", value=0.9)
+    text += COMPOSITION.format(element="C", value=0.9)
+    materials, bib = make_repo(tmp_path, named(text))
+    report = check_materials(materials, bib)
+    assert report.ok, report.errors
+    assert len(report.warnings) == 1, report.warnings
+    assert "example_fictitious_alloy" in report.warnings[0]
+    assert "1.8" in report.warnings[0]
+
+
+def test_user_layer_composition_sum_is_checked_merged(tmp_path: Path) -> None:
+    public = GOOD + COMPOSITION.format(element="Fe", value=0.97)
+    materials, bib = make_repo(tmp_path, named(public))
+    user = tmp_path / "user"
+    user.mkdir()
+    header = GOOD[: GOOD.index("[[properties]]")]
+    (user / "example_fictitious_alloy.toml").write_text(
+        header + COMPOSITION.format(element="C", value=0.3), encoding="utf-8"
+    )
+    report = check_materials(user, bib, public_layer=False, public_dir=materials)
+    assert report.ok, report.errors
+    assert len(report.warnings) == 1, report.warnings
+    assert "1.27" in report.warnings[0]

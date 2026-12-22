@@ -20,6 +20,8 @@ from typing import Final
 from OCP.Bnd import Bnd_Box
 from OCP.BRepBndLib import BRepBndLib
 from OCP.Precision import Precision
+from OCP.TopAbs import TopAbs_FACE
+from OCP.TopExp import TopExp_Explorer
 
 from mrfoundry.cad.step_io import StepError, read_step_with_unit
 from mrfoundry.cad.tessellation import TessellationError, tessellate
@@ -103,7 +105,12 @@ class StepReader:
             # ``bool`` is an ``int`` subclass, so ``True`` would pass as ``1``.
             if isinstance(value, bool):
                 raise ValueError(f"{label} must be a number, not a bool, got {value!r}")
-            if not (math.isfinite(value) and value > 0.0):
+            try:
+                finite = math.isfinite(value)
+            except OverflowError:
+                # An ``int`` beyond the ``float`` range cannot be converted to test it.
+                finite = False
+            if not (finite and value > 0.0):
                 raise ValueError(f"{label} must be positive and finite, got {value!r}")
         self.relative_linear_deflection = relative_linear_deflection
         self.angular_deflection_rad = angular_deflection_rad
@@ -119,11 +126,18 @@ class StepReader:
 
         Raises:
             ModelImportError: The file cannot be read or tessellated, or it declares no
-                length unit and ``source_unit`` is not a known length unit.
+                length unit and ``source_unit`` is not a known length unit, or every
+                triangle of its tessellation collapses to a line or a point. A file that is
+                missing, is a directory or is not a regular file, or that the user may not
+                read, is reported this way too; the :class:`OSError` or :class:`StepError`
+                is its ``__cause__``.
         """
         try:
             shape, unit = read_step_with_unit(path, assumed_unit=source_unit)
-        except (StepError, FileNotFoundError, IsADirectoryError, ValueError) as exc:
+        except (StepError, OSError, ValueError) as exc:
+            # ``OSError`` covers a missing file, a directory, a file the user may not read
+            # (``PermissionError``, #1556) and any other operating system error of the read,
+            # for example from starting the reader process: the file cannot be read.
             raise ModelImportError(str(exc)) from exc
 
         found: list[ImportWarning] = []
@@ -170,7 +184,7 @@ class StepReader:
                 )
             )
 
-        diagonal_m = _bounding_box_diagonal_m(shape)
+        diagonal_m = _bounding_box_diagonal_m(shape, path)
         # Checked before tessellating: OCCT rejects a deflection below its tolerance.
         linear_deflection_m = max(
             self.relative_linear_deflection * diagonal_m, _MIN_LINEAR_DEFLECTION_M
@@ -180,8 +194,20 @@ class StepReader:
             mesh = SurfaceMesh.from_arrays(
                 triangles.vertices_m, triangles.faces, source_unit=unit.name
             )
+            facets = len(mesh.faces)
             mesh, collapsed = drop_collapsed_triangles(mesh)
+            # Compared with the count before the cleanup: the cleaned mesh holds only the
+            # triangles that were kept.
+            if collapsed == facets:
+                # The same message as for STL (issue #1657): nothing is left to check.
+                raise ModelImportError(
+                    f"{path} contains no triangles with an area: all {collapsed} facets "
+                    "collapse to a line or a point (two or three equal corners); export the "
+                    "model again"
+                )
             mesh, separated = separate_touching_bodies(mesh)
+        except ModelImportError:
+            raise  # already names the file and the cause
         except (TessellationError, ValueError) as exc:
             raise ModelImportError(
                 f"cannot tessellate {path}: {exc}{_size_hint(diagonal_m, unit.name)}"
@@ -232,10 +258,37 @@ def _size_hint(diagonal_m: float, unit_name: str) -> str:
     )
 
 
-def _bounding_box_diagonal_m(shape: object) -> float:
+def _bounding_box_diagonal_m(shape: object, path: Path) -> float:
+    """The diagonal of the bounding box of the faces of ``shape`` in meters.
+
+    Only the faces are tessellated, so only they are measured: an infinite construction
+    line next to a solid does not change the size. A shape without faces is measured
+    whole, so that the tessellation error names its size.
+
+    Raises:
+        ModelImportError: The box is empty, or it is open or its diagonal is not finite.
+            OCCT opens a box (and puts its corners at its own "infinite" value) when the
+            geometry collapses below its tolerance, for example coordinates written with the
+            wrong exponent or a unit with a zero factor (#1200), or when the geometry is
+            unbounded. Such a box has no real size, so the message gives none.
+    """
     box = Bnd_Box()
-    BRepBndLib.Add_s(shape, box)
+    faces = TopExp_Explorer(shape, TopAbs_FACE)
+    while faces.More():
+        BRepBndLib.Add_s(faces.Current(), box)
+        faces.Next()
+    if box.IsVoid():
+        BRepBndLib.Add_s(shape, box)
     if box.IsVoid():
         raise ModelImportError("the STEP shape has an empty bounding box")
-    low, high = box.CornerMin(), box.CornerMax()
-    return math.dist(low.Coord(), high.Coord())
+    diagonal_m = math.inf
+    if not box.IsOpen():
+        low, high = box.CornerMin(), box.CornerMax()
+        diagonal_m = math.dist(low.Coord(), high.Coord())
+    if not math.isfinite(diagonal_m):
+        raise ModelImportError(
+            f"the STEP geometry of {path} is degenerate (collapsed below the OCCT tolerance "
+            "or unbounded), so it has no measurable size; check the length unit of the file "
+            "and the model in CAD"
+        )
+    return diagonal_m

@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from mrfoundry.app.background_jobs import (
+    PROGRESS_BAR_STEPS,
     JobWorker,
     ProgressJob,
     ProgressReporter,
@@ -36,6 +37,10 @@ _QT_INT_MAX = 2**31 - 1
 _STAGE = "test_stage"
 _EXTRA_EVENT_ROUNDS = 10
 """Event loop rounds after the last expected change (a test limit, not a physical value)."""
+_EVERY_UNIT_TOTAL = 200_000
+"""Units of a job that reports each one (a test size, far above ``PROGRESS_BAR_STEPS``)."""
+_UNITS_PER_STEP = 100
+"""Units in one step of the bar in the coalescing test (a test size, above 2)."""
 
 
 # -- the fraction check and the worker ---------------------------------------------------
@@ -81,6 +86,59 @@ def test_the_worker_emits_fractions_and_drops_other_reports() -> None:
         ("progress", 1, 4),
         ("progress", 4, 4),
         ("succeeded", "done"),
+    ]
+
+
+def test_a_job_reporting_every_unit_emits_at_most_one_report_per_bar_step() -> None:
+    def job(_report_stage: StageReporter, report_progress: ProgressReporter) -> object:
+        for done in range(_EVERY_UNIT_TOTAL + 1):
+            report_progress(done, _EVERY_UNIT_TOTAL)
+        return "done"
+
+    events = _run(job)
+    assert events[-1] == ("succeeded", "done")
+    emitted = [event for event in events[:-1] if isinstance(event, tuple)]
+    assert all(event[0] == "progress" for event in emitted)
+    assert 0 < len(emitted) <= PROGRESS_BAR_STEPS + 1
+    assert emitted[0] == ("progress", 0, _EVERY_UNIT_TOTAL)
+    assert emitted[-1] == ("progress", _EVERY_UNIT_TOTAL, _EVERY_UNIT_TOTAL)
+    steps = [done * PROGRESS_BAR_STEPS // total for _, done, total in emitted]
+    assert steps == sorted(set(steps))
+
+
+def test_reports_within_one_bar_step_are_coalesced_but_not_a_new_total() -> None:
+    total = _UNITS_PER_STEP * PROGRESS_BAR_STEPS
+
+    def job(_report_stage: StageReporter, report_progress: ProgressReporter) -> object:
+        report_progress(1, total)
+        report_progress(2, total)  # the same step: dropped
+        report_progress(2, 2 * total)  # the same step, another total: emitted
+        report_progress(total, total)  # final: emitted
+        report_progress(total, total)  # final again: emitted
+        return None
+
+    assert _run(job) == [
+        ("progress", 1, total),
+        ("progress", 2, 2 * total),
+        ("progress", total, total),
+        ("progress", total, total),
+        ("succeeded", None),
+    ]
+
+
+def test_a_new_stage_lets_the_next_report_through() -> None:
+    def job(report_stage: StageReporter, report_progress: ProgressReporter) -> object:
+        report_progress(3, 10)
+        report_stage("two")
+        report_progress(3, 10)
+        report_progress(3, 10)
+        return None
+
+    assert _run(job) == [
+        ("progress", 3, 10),
+        ("stage", "two"),
+        ("progress", 3, 10),
+        ("succeeded", None),
     ]
 
 

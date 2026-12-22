@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from mrfoundry.app import cli
-from mrfoundry.app.cli_hot_spots import _print_convergence_cost, run_hot_spots
+from mrfoundry.app.cli_hot_spots import _print_convergence_cost, _spacing, run_hot_spots
 from mrfoundry.app.feeding_zone_rows import MISSING_ASCII, zone_rows
 from mrfoundry.app.hot_spot_cost import convergence_check_cost
 from mrfoundry.app.model_readers import build_reader_registry
@@ -139,6 +139,27 @@ def test_missing_project_is_an_error(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert "not found" in capsys.readouterr().err
 
 
+# spacings as stored by `mrf analyze` for a 50 x 40 x 30 mm block (float32-rounded per
+# axis, so the edges of a cubic voxel differ in the last bits): --spacing-mm 2 and 1.7
+_STORED_CUBIC_2MM_M = (0.0020000000298023225, 0.0019999999552965165, 0.0019999999552965165)
+_STORED_CUBIC_1_667MM_M = (0.0016666666915019354, 0.0016666666294137638, 0.0016666666294137638)
+
+
+@pytest.mark.parametrize(
+    ("spacing_m", "expected"),
+    [(_STORED_CUBIC_2MM_M, "2"), (_STORED_CUBIC_1_667MM_M, "1.667")],
+)
+def test_spacing_of_a_stored_cubic_voxel_is_one_length(
+    spacing_m: tuple[float, float, float], expected: str
+) -> None:
+    assert len(set(spacing_m)) > 1  # the edges are not equal floats
+    assert _spacing(spacing_m) == expected
+
+
+def test_spacing_of_an_anisotropic_voxel_prints_three_edges() -> None:
+    assert _spacing((0.002, 0.0025, 0.0016666666294137638)) == "2 x 2.5 x 1.667"
+
+
 @pytest.mark.parametrize("bad", [["--min-prominence-mm", "-1"], ["--analysis", "0"]])
 def test_invalid_options_exit_with_2(dumbbell: Path, bad: list[str]) -> None:
     with pytest.raises(SystemExit) as exc:
@@ -187,7 +208,7 @@ def test_convergence_cost_note_only_from_the_size_the_window_asks() -> None:
     _print_convergence_cost(convergence_check_cost(700_000), large)  # 700 000 x 977 B = 0.64 GiB
     assert large.getvalue() == (
         "note: the convergence check at h/2 runs on about 5 600 000 inside voxels "
-        "(700 000 at h times 8); the whole check took about 4.4 to 20.4 s on the measurement "
+        "(700 000 at h times 8); the whole check took about 6.1 to 22.6 s on the measurement "
         "computer for 1 million voxels at h and more; fewer voxels took less; memory "
         "estimate about 0.6 GiB (the highest measured use per voxel); the figures come from "
         "one computer only and are a rough guide\n"

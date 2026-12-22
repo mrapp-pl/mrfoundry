@@ -25,7 +25,12 @@ from typing import Any, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from mrfoundry.core.constants import TODO_SOURCE, Confidence, SourceRef
+from mrfoundry.core.constants import (
+    TODO_SOURCE,
+    Confidence,
+    SourceRef,
+    missing_directory_message,
+)
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.tomlfile import load_toml_file
 from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
@@ -35,6 +40,7 @@ __all__ = [
     "MATERIAL_FILE_SUFFIX",
     "MATERIAL_ORIGINS",
     "PROPERTY_CATALOG",
+    "PROPERTY_CONFIDENCE_CEILINGS",
     "REQUIRED_METADATA",
     "UNLOADED_PATH_MESSAGE",
     "AlloyFamily",
@@ -52,6 +58,7 @@ __all__ = [
     "TableProperty",
     "ThermalModel",
     "ValueDomain",
+    "composition_sum_warning",
     "confidence_exceeds",
     "load_material_file",
     "load_materials",
@@ -136,11 +143,13 @@ class ValueDomain(StrEnum):
     """
 
     ANY = "any"
-    """Any finite number, e.g. an enthalpy below its reference or a negative shrinkage."""
+    """Any finite number, e.g. an enthalpy below its reference."""
     POSITIVE = "positive"
     """Strictly above zero: absolute temperatures, densities, heat capacities, conductivities."""
     FRACTION = "fraction"
     """A fraction from 0 to 1, both included: mass fractions, solid fraction."""
+    FRACTION_BELOW_ONE = "fraction_below_one"
+    """From 0 (included) to 1 (excluded): the solidification shrinkage (issue #720)."""
 
     def contains(self, value: float) -> bool:
         """Whether ``value`` lies in this domain."""
@@ -148,6 +157,8 @@ class ValueDomain(StrEnum):
             return value > 0.0
         if self is ValueDomain.FRACTION:
             return 0.0 <= value <= 1.0
+        if self is ValueDomain.FRACTION_BELOW_ONE:
+            return 0.0 <= value < 1.0
         return True
 
     def describe(self) -> str:
@@ -156,6 +167,8 @@ class ValueDomain(StrEnum):
             return "above 0"
         if self is ValueDomain.FRACTION:
             return "from 0 to 1"
+        if self is ValueDomain.FRACTION_BELOW_ONE:
+            return "from 0 (included) to 1 (excluded)"
         return "any finite number"
 
 
@@ -189,6 +202,7 @@ carbon equivalent cannot be entered, because a value without its definition is a
 
 _POSITIVE: Final = ValueDomain.POSITIVE
 _FRACTION: Final = ValueDomain.FRACTION
+_FRACTION_BELOW_ONE: Final = ValueDomain.FRACTION_BELOW_ONE
 
 PROPERTY_CATALOG: Final[Mapping[str, PropertySpec]] = {
     "composition": PropertySpec("1", PropertyForm.SCALAR, _ALLOY, {"element": None}, _FRACTION),
@@ -203,12 +217,14 @@ PROPERTY_CATALOG: Final[Mapping[str, PropertySpec]] = {
     "density_liquid_kg_per_m3": PropertySpec(
         "kg/m3", PropertyForm.SCALAR, _ALLOY, {"at_temperature_k": None}, _POSITIVE
     ),
-    # Shrinkage may be negative: graphitic irons can expand on solidification.
+    # beta = (rho_s - rho_l)/rho_l or (rho_s - rho_l)/rho_s, positive for contraction; see the
+    # catalog docstring. Expansion (beta < 0) is rejected until it is decided (issue #720).
     "solidification_shrinkage": PropertySpec(
         "1",
         PropertyForm.SCALAR,
         _ALLOY,
         {"definition": frozenset({"relative_to_liquid_density", "relative_to_solid_density"})},
+        _FRACTION_BELOW_ONE,
     ),
     "pattern_allowance": PropertySpec("1", PropertyForm.SCALAR, _ALLOY, {}),
     "density_kg_per_m3": PropertySpec("kg/m3", PropertyForm.TABLE, _ALLOY_MOLD, {}, _POSITIVE),
@@ -243,7 +259,24 @@ PROPERTY_CATALOG: Final[Mapping[str, PropertySpec]] = {
         "W/(m2*K)", PropertyForm.EITHER, _INTERFACE, {}, _POSITIVE
     ),
 }
-"""Every property the format accepts (ADR 0010, section 1). New properties are added by PR."""
+"""Every property the format accepts (ADR 0010, section 1). New properties are added by PR.
+
+``solidification_shrinkage`` is the relative volume change on solidification, written with the
+solid density rho_s and the liquid density rho_l, positive for contraction (issue #720):
+
+- ``definition = "relative_to_liquid_density"``: beta_liquid = (rho_s - rho_l) / rho_l;
+- ``definition = "relative_to_solid_density"``: beta_solid = (rho_s - rho_l) / rho_s.
+
+A volume shrinkage given in a source as (V_l - V_s) / V_l equals (rho_s - rho_l) / rho_s, so it
+is ``relative_to_solid_density``. Both are checked to lie from 0 (included) to 1 (excluded), so
+a value typed in percent (3.0 for 3 %) is rejected. A negative shrinkage (expansion, as in some
+graphitic irons) is rejected by that range too, until it is decided separately.
+
+``heat_transfer_coefficient_w_per_m2_k`` (the IHTC) is a calibrated parameter: from literature
+its confidence is capped at low (:data:`PROPERTY_CONFIDENCE_CEILINGS`) until the foundry
+calibrates it. TODO(source): which temperature the axis of an IHTC table refers to (the casting
+surface, the mold surface or the interface) is not settled yet and needs a source (issue #720).
+"""
 
 _THERMAL_CP_LATENT: Final = frozenset(
     {"specific_heat_j_per_kg_k", "latent_heat_j_per_kg", "solid_fraction"}
@@ -307,12 +340,23 @@ CONFIDENCE_CEILINGS: Final[Mapping[Origin, Confidence]] = {
     Origin.CALPHAD: Confidence.MEDIUM,
     Origin.LITERATURE: Confidence.HIGH,
     Origin.DEFAULT: Confidence.LOW,
-    Origin.FOUNDRY_CALIBRATION: Confidence.HIGH,
+    Origin.FOUNDRY_CALIBRATION: Confidence.MEDIUM,
     Origin.VENDOR_DOCUMENT: Confidence.MEDIUM,
     Origin.FOUNDRY_PRACTICE: Confidence.MEDIUM,
 }
 """Highest confidence an origin allows (ADR 0010 section 3, ADR 0017 section 2). A reviewer
-judges within it."""
+judges within it. ``foundry_calibration`` stays at medium, like ``foundry_practice``, until a
+criterion on sample count and spread is set (issue #1056)."""
+
+
+PROPERTY_CONFIDENCE_CEILINGS: Final[Mapping[tuple[str, Origin], Confidence]] = {
+    ("heat_transfer_coefficient_w_per_m2_k", Origin.LITERATURE): Confidence.LOW,
+}
+"""Lower ceilings for one property from one origin, on top of :data:`CONFIDENCE_CEILINGS`.
+
+The IHTC is a calibrated parameter (ADR 0010 section 1): a literature value is low confidence
+until the foundry calibrates it, so every result that uses it carries a ``low_confidence``
+warning (issue #720)."""
 
 
 def confidence_exceeds(confidence: Confidence, ceiling: Confidence) -> bool:
@@ -502,6 +546,13 @@ class _Entry(BaseModel):
             raise ValueError(
                 f"confidence {self.confidence.value!r} is above the ceiling {ceiling.value!r} "
                 f"for origin {self.origin.value!r}"
+            )
+        property_ceiling = PROPERTY_CONFIDENCE_CEILINGS.get((self.prop, self.origin))
+        if property_ceiling is not None and confidence_exceeds(self.confidence, property_ceiling):
+            raise ValueError(
+                f"confidence {self.confidence.value!r} is above the ceiling "
+                f"{property_ceiling.value!r} for {self.prop} with origin {self.origin.value!r}: "
+                "a calibrated parameter stays low confidence until the foundry calibrates it"
             )
         return self
 
@@ -752,6 +803,36 @@ class Material(BaseModel):
         return (*self.properties, *self.tables)
 
 
+_COMPOSITION: Final = "composition"
+
+
+def composition_sum_warning(material: Material) -> RuleWarning | None:
+    """An ``out_of_range`` warning when the mass fractions of ``material`` sum above 1.
+
+    Mass fractions cannot sum above 1, but a rounded analysis may, so this is a warning with the
+    sum, never an error, and no tolerance is applied (issue #720). A sum well above 1 often means
+    a value entered in wt% instead of as a mass fraction (rule 1). Returns ``None`` when the sum
+    is at most 1 or the material has no composition.
+    """
+    fractions = [entry.value for entry in material.properties if entry.prop == _COMPOSITION]
+    if not fractions:
+        return None
+    total = math.fsum(fractions)
+    if total <= 1.0:
+        return None
+    quantity = f"{material.id}.{_COMPOSITION}"
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=quantity,
+        value=total,
+        valid_range=ValidityRange(min=0.0, max=1.0, unit="1"),
+        message=(
+            f"the mass fractions of {quantity} sum to {total:.12g}, above 1; check for a value "
+            "entered in wt% instead of as a mass fraction"
+        ),
+    )
+
+
 def _check_enthalpy_table(table: TableProperty, reference_temperature_k: float) -> None:
     """The enthalpy table must rise with temperature and be zero at its reference temperature.
 
@@ -860,16 +941,24 @@ class ResolvedMaterial:
     def scalar(self, prop: str, **qualifiers: str | float) -> Result[float]:
         """Return a scalar property as a :class:`Result`, with its warnings and sources.
 
+        A ``composition`` result also carries the warning of :func:`composition_sum_warning`
+        when the material's mass fractions sum above 1.
+
         Raises:
             KeyError: if the material has no such property, or it is a table.
         """
         entry = self._require(prop, qualifiers).entry
         if not isinstance(entry, ScalarProperty):
             raise KeyError(f"{prop} of {self.id!r} is a table; use at_temperature()")
+        warnings = entry.warnings(material_id=self.id)
+        if prop == _COMPOSITION:
+            composition_sum = composition_sum_warning(self.material)
+            if composition_sum is not None:
+                warnings = (*warnings, composition_sum)
         return Result[float](
             value=entry.value,
             unit=entry.unit,
-            warnings=entry.warnings(material_id=self.id),
+            warnings=warnings,
             source_keys=entry.source_keys,
         )
 
@@ -981,7 +1070,7 @@ def unloaded_layer_paths(directory: Path) -> tuple[Path, ...]:
 
 def _load_layer(directory: Path) -> dict[str, tuple[Material, Path]]:
     if not directory.is_dir():
-        raise MaterialLoadError(directory, "materials directory does not exist")
+        raise MaterialLoadError(directory, missing_directory_message(directory, "materials"))
     for path in unloaded_layer_paths(directory):
         raise MaterialLoadError(path, UNLOADED_PATH_MESSAGE)
     found: dict[str, tuple[Material, Path]] = {}
@@ -1018,6 +1107,85 @@ _DESCRIPTIVE_FIELDS: Final = ("description", "designation", "standard")
 """Free-text fields the user layer may replace; a field it leaves out keeps the public value."""
 
 _ENTHALPY_KEY: Final = ("enthalpy_j_per_kg",)
+
+_FIXED_QUALIFIERS: Final[Mapping[str, frozenset[str]]] = {
+    "density_solid_kg_per_m3": frozenset({"at_temperature_k"}),
+    "density_liquid_kg_per_m3": frozenset({"at_temperature_k"}),
+    "solidification_shrinkage": frozenset({"definition"}),
+}
+"""Qualifiers an override must repeat unchanged (issue #720).
+
+They state how a value was measured or defined, not which value it is: a user value at another
+``at_temperature_k`` or with another shrinkage ``definition`` would leave the public value in use
+for every rule that asks for the public qualifier. Such an override is an error; the user layer
+must use the public qualifier or a new material id. The other qualifiers (``element``,
+``basis``, ``refers_to``, ``feeding_mode`` and the carbon equivalent ``definition``) identify an
+entry, so a user entry with another value is a new entry, not an override.
+"""
+
+_MOLD_TABLE_FRACTIONS: Final = frozenset({"moisture_mass_fraction", "binder_mass_fraction"})
+"""Mold properties the mold's tables depend on (ADR 0010 section 1); never changed by override.
+
+A mold with another moisture or binder fraction is another material with its own id and its own
+(or explicitly copied) tables (issue #720).
+"""
+
+
+def _override_key(entry: ScalarProperty | TableProperty) -> tuple[str, ...]:
+    """The entry's key without the qualifiers an override must repeat unchanged."""
+    fixed = _FIXED_QUALIFIERS.get(entry.prop, frozenset())
+    qualifiers = sorted(set(PROPERTY_CATALOG[entry.prop].qualifiers) - fixed)
+    return (entry.prop, *(f"{name}={getattr(entry, name)}" for name in qualifiers))
+
+
+def _check_fixed_qualifiers(
+    entry: ScalarProperty | TableProperty,
+    public: tuple[Material, Path],
+    user_path: Path,
+) -> None:
+    """Reject a user entry that overrides a public one with another fixed qualifier."""
+    key = _override_key(entry)
+    matches = [item for item in public[0].entries if _override_key(item) == key]
+    if not matches:
+        return
+    # The full keys differ while the override keys match, so a fixed qualifier differs.
+    names = sorted(_FIXED_QUALIFIERS[entry.prop])
+    given = ", ".join(f"{name} = {_shown(getattr(entry, name))}" for name in names)
+    public_values = "; ".join(
+        sorted(
+            {
+                ", ".join(f"{name} = {_shown(getattr(item, name))}" for name in names)
+                for item in matches
+            }
+        )
+    )
+    raise MaterialLoadError(
+        user_path,
+        f"{entry.prop} with {given} differs from the public layer ({public_values}, "
+        f"{public[1]}); an override must use the same {' and '.join(names)}, or the material "
+        "needs a new material id",
+    )
+
+
+def _check_mold_fraction(
+    entry: ScalarProperty | TableProperty,
+    overridden: ScalarProperty | TableProperty,
+    public_path: Path,
+    user_path: Path,
+) -> None:
+    """Reject a user value that changes a public moisture or binder fraction."""
+    if entry.prop not in _MOLD_TABLE_FRACTIONS:
+        return
+    if not isinstance(entry, ScalarProperty) or not isinstance(overridden, ScalarProperty):
+        return  # pragma: no cover - both are scalar-only properties
+    if entry.value != overridden.value:
+        raise MaterialLoadError(
+            user_path,
+            f"{entry.prop} = {entry.value!r} differs from the public layer "
+            f"({overridden.value!r}, {public_path}); the mold's tables depend on it, so a mold "
+            "with another moisture or binder fraction needs its own id, with its own (or "
+            "explicitly copied) tables",
+        )
 
 
 def _merged_fields(
@@ -1078,6 +1246,10 @@ def _merge(
         for entry in user[0].entries:
             previous = entries.get(entry.key)
             overridden = previous.entry if previous is not None else None
+            if public is not None and overridden is None:
+                _check_fixed_qualifiers(entry, public, user[1])
+            if public is not None and overridden is not None:
+                _check_mold_fraction(entry, overridden, public[1], user[1])
             if overridden is not None and type(overridden) is not type(entry):
                 form = "table" if isinstance(overridden, TableProperty) else "scalar"
                 raise MaterialLoadError(
@@ -1124,7 +1296,10 @@ def load_materials(public_dir: Path, user_dir: Path | None = None) -> MaterialRe
     """Load the public layer and, if given, the user/foundry layer on top of it.
 
     The user layer may add materials and override public ones per property (matched by the
-    property and its qualifiers). It may not change a material's kind, family or interface pair.
+    property and its qualifiers). An override must repeat a density's ``at_temperature_k`` and
+    the shrinkage ``definition`` of the public entry, and may not change a mold's
+    ``moisture_mass_fraction`` or ``binder_mass_fraction``: those need a new material id. It may
+    not change a material's kind, family or interface pair.
     It may leave out or add, but not change, an alloy's thermal model and a mold's binder, and
     the merged material must still pass every check (for example, a user enthalpy table cannot
     be added to a public ``cp_latent`` alloy). Its ``description``, ``designation`` and
@@ -1135,9 +1310,9 @@ def load_materials(public_dir: Path, user_dir: Path | None = None) -> MaterialRe
     ``sub/steel.toml``) is an error, never skipped silently.
 
     Raises:
-        MaterialLoadError: if a directory does not exist or holds such a file, a file fails to
-            load, a file is not named after its material id, the layers are inconsistent, or an
-            interface names an alloy or mold that is not loaded.
+        MaterialLoadError: if a directory does not exist, is not a directory or holds such a
+            file, a file fails to load, a file is not named after its material id, the layers
+            are inconsistent, or an interface names an alloy or mold that is not loaded.
     """
     public = _load_layer(public_dir)
     user = _load_layer(user_dir) if user_dir is not None else {}

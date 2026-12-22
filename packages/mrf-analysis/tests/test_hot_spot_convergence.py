@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -18,6 +20,7 @@ from mrfoundry.analysis.hot_spot_convergence import (
     HOT_SPOT_POSITION_OFFSET_QUANTITY,
     HOT_SPOT_UNMATCHED_QUANTITY,
     HotSpotComparison,
+    HotSpotConvergence,
     compare_hot_spots,
     hot_spot_convergence,
     position_reach_m,
@@ -27,10 +30,11 @@ from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     find_hot_spots,
 )
-from mrfoundry.core.validity import WarningCode
+from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import Alignment, VoxelGrid, generate_voxel_grid
+from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 
 H = 0.005
 """Coarse spacing h of the tests, in meters; the fine grid has h/2."""
@@ -523,6 +527,131 @@ def test_provenance_is_json() -> None:
         HOT_SPOT_COUNT_CHANGE_QUANTITY,
         HOT_SPOT_UNMATCHED_QUANTITY,
     ]
+
+
+# A 12 mm plate: 2 voxels across at h = 6 mm, 4 at h/2. The grid generation and the hot spot
+# analysis of the coarse grid both find the thin wall.
+THIN_PLATE_SPACING_M = 0.006
+THIN_PLATE = t0.plate(0.012, 0.12, 0.12).mesh
+
+
+@pytest.fixture(scope="module")
+def thin_plate() -> HotSpotConvergence:
+    return hot_spot_convergence(THIN_PLATE, THIN_PLATE_SPACING_M)
+
+
+def _wall_warnings(warnings: tuple[RuleWarning, ...]) -> list[RuleWarning]:
+    return [w for w in warnings if w.quantity == VOXELS_ACROSS_WALL_QUANTITY]
+
+
+def test_thinnest_wall_warning_is_listed_once_per_grid(thin_plate: HotSpotConvergence) -> None:
+    result = thin_plate
+
+    # Both parts of the coarse grid carry the warning; the fine grid resolves the wall.
+    (study_warning,) = _wall_warnings(result.study.coarse.warnings)
+    (hot_spot_warning,) = _wall_warnings(result.coarse.warnings)
+    assert study_warning.value == pytest.approx(2.0)
+    assert hot_spot_warning.value == study_warning.value
+    assert hot_spot_warning.valid_range == study_warning.valid_range
+    assert not _wall_warnings(result.study.fine.warnings)
+    assert not _wall_warnings(result.fine.warnings)
+    # The whole list names the wall once, with the hot spot analysis's advice (a finer
+    # spacing): the convergence check takes no wall thickness.
+    assert _wall_warnings(result.warnings) == [hot_spot_warning]
+    assert all(w is not study_warning for w in result.warnings)
+    others = [w for w in result.study.warnings if w is not study_warning]
+    assert list(result.warnings[: len(others)]) == others
+    assert all(w in result.warnings for w in result.coarse.warnings)
+    # The parts keep their own warnings.
+    assert study_warning in result.study.warnings
+
+
+def test_thinnest_wall_warning_with_another_count_is_kept(
+    thin_plate: HotSpotConvergence,
+) -> None:
+    result = thin_plate
+    (hot_spot_warning,) = _wall_warnings(result.coarse.warnings)
+    assert hot_spot_warning.value is not None
+    other = hot_spot_warning.model_copy(update={"value": hot_spot_warning.value + 0.5})
+    coarse = dataclasses.replace(
+        result.coarse,
+        warnings=tuple(other if w is hot_spot_warning else w for w in result.coarse.warnings),
+    )
+    changed = dataclasses.replace(
+        result, comparison=dataclasses.replace(result.comparison, coarse=coarse)
+    )
+
+    (study_warning,) = _wall_warnings(result.study.coarse.warnings)
+    assert _wall_warnings(changed.warnings) == [study_warning, other]
+
+
+def test_thinnest_wall_warning_of_the_hot_spots_alone_is_kept() -> None:
+    # With one voxel required the grid generation does not warn, the hot spot analysis
+    # (which always requires MIN_VOXELS_ACROSS_WALL) still does.
+    result = hot_spot_convergence(THIN_PLATE, THIN_PLATE_SPACING_M, min_voxels_across_wall=1.0)
+
+    assert not _wall_warnings(result.study.warnings)
+    hot_spot_warnings = _wall_warnings(result.coarse.warnings)
+    assert len(hot_spot_warnings) == 1
+    assert _wall_warnings(result.warnings) == hot_spot_warnings
+
+
+def test_thinnest_wall_warning_with_the_stricter_requirement_is_kept() -> None:
+    # Five voxels required: on the coarse grid both warn with the same count, and the grid
+    # generation's copy, which asks for more voxels, stays; on the fine grid (4 voxels) only
+    # the grid generation warns.
+    result = hot_spot_convergence(THIN_PLATE, THIN_PLATE_SPACING_M, min_voxels_across_wall=5.0)
+
+    (study_coarse,) = _wall_warnings(result.study.coarse.warnings)
+    (hot_spot_coarse,) = _wall_warnings(result.coarse.warnings)
+    (study_fine,) = _wall_warnings(result.study.fine.warnings)
+    assert not _wall_warnings(result.fine.warnings)
+    assert hot_spot_coarse.value == study_coarse.value
+    assert study_coarse.valid_range is not None
+    assert hot_spot_coarse.valid_range is not None
+    assert study_coarse.valid_range.min > hot_spot_coarse.valid_range.min
+    assert _wall_warnings(result.warnings) == [study_coarse, study_fine]
+
+
+@pytest.mark.parametrize("flag", [True, False, np.True_])
+def test_a_bool_prominence_threshold_is_rejected(flag: object) -> None:
+    # Issue #1610: True was used as a threshold of 1 m and recorded as a JSON true.
+    with pytest.raises(TypeError, match="min_prominence_m must be a real number"):
+        hot_spot_convergence(t0.cube(0.05).mesh, 0.01, min_prominence_m=flag)  # type: ignore[arg-type]
+
+
+# Real numbers beyond the float range (issue #1662).
+HUGE_IDS = ["10**400", "-10**400", "Fraction(10**400)"]
+
+
+@pytest.mark.parametrize("huge", [10**400, -(10**400), Fraction(10**400)], ids=HUGE_IDS)
+def test_a_prominence_threshold_beyond_the_float_range_is_rejected(huge: object) -> None:
+    # Issue #1662: an integer too large for a float raised OverflowError.
+    with pytest.raises(ValueError, match="min_prominence_m must be finite and >= 0"):
+        hot_spot_convergence(t0.cube(0.05).mesh, 0.01, min_prominence_m=huge)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("huge", [10**400, -(10**400), Fraction(10**400)], ids=HUGE_IDS)
+def test_a_required_voxel_count_beyond_the_float_range_is_rejected(huge: object) -> None:
+    # Issue #1664: the argument reaches analyze_distance_field, which raised OverflowError.
+    with pytest.raises(ValueError, match="min_voxels_across_wall must be positive and finite"):
+        hot_spot_convergence(t0.cube(0.05).mesh, 0.01, min_voxels_across_wall=huge)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "threshold", [0, np.float64(0.004), np.float32(0.004), Fraction(1, 250)], ids=repr
+)
+def test_a_prominence_threshold_of_another_real_type_is_recorded_as_its_float(
+    threshold: object,
+) -> None:
+    # Issue #1662: an np.float32 or Fraction threshold was stored as given, and the
+    # provenance was not JSON.
+    result = hot_spot_convergence(t0.cube(0.05).mesh, 0.01, min_prominence_m=threshold)  # type: ignore[arg-type]
+    as_float = float(threshold)  # type: ignore[arg-type]
+    record = json.loads(json.dumps(result.to_provenance()))
+    assert type(result.min_prominence_m) is float
+    assert record["min_prominence_m"] == as_float
+    assert result.coarse.min_prominence_m == result.fine.min_prominence_m == as_float
 
 
 def test_invalid_input() -> None:

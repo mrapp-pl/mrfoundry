@@ -12,13 +12,20 @@ from mrfoundry.mesh.alignment import (
     ReferencePlane,
     layout_voxel_grid,
 )
+from mrfoundry.mesh.boundary_surface import (
+    FaceDirection,
+    VoxelBoundarySurface,
+    voxel_boundary_surface,
+)
 from mrfoundry.mesh.errors import CellLimitError, OpenSurfaceError
+from mrfoundry.mesh.fill_check import LocatedFillCheck
 from mrfoundry.mesh.generate import (
     DEFAULT_ALIGNMENT,
     MAX_CELLS,
     EstimatePass,
     GeneratedVoxelGrid,
     generate_voxel_grid,
+    locate_grid_quality,
 )
 from mrfoundry.mesh.resolution import (
     MIN_VOXELS_ACROSS_WALL,
@@ -26,7 +33,13 @@ from mrfoundry.mesh.resolution import (
     estimate_thinnest_wall,
     voxels_across_wall,
 )
-from mrfoundry.mesh.voxel_grid import GENERATOR_NAME, GENERATOR_VERSION, VoxelGrid
+from mrfoundry.mesh.volume_fractions import CutCellFractions, cut_cell_fractions
+from mrfoundry.mesh.voxel_grid import (
+    GENERATOR_NAME,
+    GENERATOR_VERSION,
+    VoxelGrid,
+    checked_total_volume_m3,
+)
 from mrfoundry.mesh.voxelization import voxelize
 
 __all__ = [
@@ -37,17 +50,25 @@ __all__ = [
     "MIN_VOXELS_ACROSS_WALL",
     "Alignment",
     "CellLimitError",
+    "CutCellFractions",
     "EstimatePass",
+    "FaceDirection",
     "GeneratedVoxelGrid",
     "GridLayout",
+    "LocatedFillCheck",
     "OpenSurfaceError",
     "PlanePlacement",
     "ReferencePlane",
+    "VoxelBoundarySurface",
     "VoxelGrid",
     "WallEstimate",
+    "checked_total_volume_m3",
+    "cut_cell_fractions",
     "estimate_thinnest_wall",
     "generate_voxel_grid",
     "layout_voxel_grid",
+    "locate_grid_quality",
+    "voxel_boundary_surface",
     "voxelize",
     "voxels_across_wall",
 ]

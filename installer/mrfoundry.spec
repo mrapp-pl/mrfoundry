@@ -1,7 +1,12 @@
 # PyInstaller spec of the desktop app, --onedir mode. See installer/README.md.
 #
-# Build from the repository root:
-#     uv run --group installer pyinstaller installer/mrfoundry.spec --noconfirm
+# Build from the repository root (the bundle commands of the "Build" section of
+# installer/README.md):
+#     uv sync --all-packages --locked --no-dev --group installer
+#     uv run --no-sync python -m mrfoundry.app.translation_build
+#     uv run --no-sync pyinstaller installer/mrfoundry.spec --noconfirm
+# `--no-dev` keeps the dev group out of the environment, so PyInstaller cannot bundle it
+# through an optional import; `--no-sync` stops `uv run` from installing it again.
 # Output: dist/mrfoundry/ (on Windows mrfoundry.exe, the GUI, and mrf.exe, the command-line
 # tool; on Linux mrfoundry and mrf).
 #
@@ -9,6 +14,7 @@
 # ruff: noqa: F821
 
 import importlib.util
+import shutil
 import sys
 from importlib.metadata import version as _dist_version
 from pathlib import Path
@@ -133,12 +139,34 @@ excludes = [
     "vtkmodules.vtkAcceleratorsVTKmFilters",
 ]
 
-# mrfoundry.app.model_readers loads mrfoundry.cad by name (ADR 0008), which PyInstaller's
-# import analysis does not follow. OCP (cadquery-ocp-novtk) itself needs no hook: its single
+# mrfoundry.app.model_readers imports mrfoundry.cad statically, inside build_reader_registry
+# (ADR 0008). The spec lists it here anyway, as a guard, so the bundle keeps the STEP reader
+# even if that import moves. OCP (cadquery-ocp-novtk) itself needs no hook: its single
 # extension module is found through the imports of mrfoundry.cad, and PyInstaller collects
 # the OpenCASCADE libraries it links against (cadquery_ocp_novtk.libs, a
 # delvewheel/auditwheel directory) by binary analysis.
-hiddenimports = ["mrfoundry.cad"]
+#
+# mrfoundry.native (mrf-native, C++) has no static import in the app yet, so it is listed here.
+hiddenimports = ["mrfoundry.cad", "mrfoundry.native"]
+# Its compiled module needs its own entry: in the editable install that `uv sync` makes, the
+# Python files are in packages/mrf-native/src and the compiled module is in site-packages.
+# PyInstaller looks in the first folder only and reports the module as missing in its warnings
+# file, without an error, so the bundle would hold a package that cannot be imported. The
+# find_spec call imports mrfoundry.native, so the build stops here when the module is broken.
+try:
+    _native_spec = importlib.util.find_spec("mrfoundry.native._native")
+except ImportError as error:
+    raise SystemExit(
+        f"cannot import mrfoundry.native ({error}); run: "
+        "uv sync --all-packages --locked --no-dev --group installer"
+    ) from error
+binaries = [(_native_spec.origin, "mrfoundry/native")]
+
+# The Python modules of PySide6 and shiboken6 (LGPL) stay out of the PYZ archives: "py" makes
+# PyInstaller copy the source files into _internal/, so they are separate files like the Qt
+# libraries (installer/README.md; "module_collection_mode" in the PyInstaller manual). The
+# setting covers the submodules too. tools/check_bundle_loose_modules.py checks the bundle.
+module_collection_mode = {"PySide6": "py", "shiboken6": "py"}
 
 
 # The list of Qt modules available only under the GPL, and the rule that maps a bundled file
@@ -313,7 +341,7 @@ def without_ucrt(toc):
 a = Analysis(
     [str(Path(SPECPATH) / "mrfoundry_app.py")],
     pathex=[],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
@@ -321,6 +349,7 @@ a = Analysis(
     runtime_hooks=[],
     excludes=excludes,
     noarchive=False,
+    module_collection_mode=module_collection_mode,
 )
 a.binaries = without_gpl_only_qt(a.binaries)
 a.datas = without_gpl_only_qt(a.datas)
@@ -351,14 +380,14 @@ exe = EXE(
     version=str(GUI_VERSION_FILE),
 )
 
-# Second executable in the same folder: the command-line tool `mrf` (mrfoundry.app.cli.main).
+# Second executable in the same folder: the command-line tool `mrf` (mrfoundry.app.cli_entry.main).
 # It is a console program, so `mrf --help` prints to the terminal. Both executables go into
 # one COLLECT ("Multipackaging with One-Folder Apps" in the PyInstaller manual, Spec Files:
 # "use a shared COLLECT statement"), so they share one _internal folder.
 cli_a = Analysis(
     [str(Path(SPECPATH) / "mrf_cli.py")],
     pathex=[],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
@@ -366,6 +395,7 @@ cli_a = Analysis(
     runtime_hooks=[],
     excludes=excludes,
     noarchive=False,
+    module_collection_mode=module_collection_mode,
 )
 cli_a.binaries = without_gpl_only_qt(cli_a.binaries)
 cli_a.datas = without_gpl_only_qt(cli_a.datas)
@@ -420,6 +450,8 @@ _notices, _problems = _licenses_tool.collect_notices()
 if _problems:
     raise SystemExit("third-party licenses: " + "; ".join(_problems))
 _licenses_tool.write_output(_notices, Path(DISTPATH) / "mrfoundry" / "licenses")
+# The license of mrFOUNDRY itself, next to the third-party notices.
+shutil.copyfile(REPO_ROOT / "LICENSE", Path(DISTPATH) / "mrfoundry" / "licenses" / "LICENSE.txt")
 
 # The finished bundle must hold no uv_cache.json (it could still arrive as a binary or by a hook).
 _left = _meta_tool.find_uv_cache(Path(DISTPATH) / "mrfoundry")

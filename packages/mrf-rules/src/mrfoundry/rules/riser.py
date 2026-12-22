@@ -28,6 +28,13 @@ values: a subnormal input, or inputs at the edges of the floating-point range (a
 overflow to infinity, underflow to zero or become subnormal, raise :class:`ValueError`
 instead of returning it silently. A "positive finite number" in the Raises sections below
 is also a normal float: a subnormal one is rejected.
+
+A number is any real number but a bool, as in mrf-core: an int, a float or a NumPy scalar
+such as ``numpy.float32`` (:func:`~mrfoundry.rules.sources.check_finite`). It is turned
+into a Python float before it is used, so every result holds Python floats; anything else,
+such as the string ``"1.2"``, raises :class:`TypeError`. A nonzero number too small for a
+float (a fraction or a ``numpy.longdouble``), which would round to zero, raises
+:class:`ValueError`.
 """
 
 import math
@@ -44,6 +51,7 @@ from mrfoundry.core.validity import (
 )
 from mrfoundry.rules.sources import (
     SourceKeys,
+    _shown,
     check_finite,
     check_source_keys,
     missing_source_warning,
@@ -101,7 +109,9 @@ the riser can give to the volume the fed zone and the riser need."""
 
 FEED_VOLUME_RATIO_RANGE: Final = ValidityRange(min=1.0, max=math.inf, unit="1")
 """Ratios of available to needed feed volume for which the riser is large enough. This is
-the balance of :func:`riser_feed_volume_check`, not a literature value."""
+the balance of :func:`riser_feed_volume_check`, not a literature value. One exception: for
+``eta <= beta`` no riser is large enough, but the ratio can be exactly 1 after rounding, see
+:class:`FeedVolumeCheck`."""
 
 
 # ---------------------------------------------------------------------------
@@ -122,14 +132,14 @@ def _not_subnormal(number: float, *, name: str) -> float:
 def _positive(value: float, *, name: str) -> float:
     number = check_finite(value, name=name)
     if number <= 0.0:
-        raise ValueError(f"{name} = {value} must be positive")
+        raise ValueError(f"{name} = {_shown(value)} must be positive")
     return _not_subnormal(number, name=name)
 
 
 def _non_negative(value: float, *, name: str) -> float:
     number = check_finite(value, name=name)
     if number < 0.0:
-        raise ValueError(f"{name} = {value} must not be negative")
+        raise ValueError(f"{name} = {_shown(value)} must not be negative")
     if number == 0.0:
         return number
     return _not_subnormal(number, name=name)
@@ -258,7 +268,8 @@ def cylinder_modulus_m(
         ValueError: if a dimension is not a positive finite number, or the dimensions are
             so large or small that the modulus or the partial product ``D H`` overflows or
             underflows.
-        TypeError: if ``top_cools`` or ``bottom_cools`` is not a bool.
+        TypeError: if ``diameter_m`` or ``height_m`` is not a number, or ``top_cools`` or
+            ``bottom_cools`` is not a bool.
     """
     diameter = _positive(diameter_m, name="diameter_m")
     height = _positive(height_m, name="height_m")
@@ -304,7 +315,9 @@ def required_riser_modulus_m(
         source_keys: BibTeX keys of the source of ``margin``; ``()`` when it has none.
         chvorinov_exponent: Exponent ``n`` of Chvorinov's rule, dimensionless. Required
             on the ``"time"`` basis; must be left out (``None``) on the ``"modulus"``
-            basis, which does not use it.
+            basis, which does not use it. The value is not checked beyond being positive
+            and has no validity range, because no source for one is known yet
+            (TODO(source)): a mistyped ``n`` gives a wrong ``M_R`` without a warning.
         chvorinov_exponent_source_keys: BibTeX keys of the source of
             ``chvorinov_exponent``; ``()`` when it has none. Only on the ``"time"`` basis.
 
@@ -324,7 +337,8 @@ def required_riser_modulus_m(
             positive finite number, ``basis`` is unknown, the exponent is missing on the
             ``"time"`` basis or given on the ``"modulus"`` basis, a source key is invalid,
             or the result overflows or underflows.
-        TypeError: if source keys are a string.
+        TypeError: if ``zone_modulus_m``, ``margin`` or ``chvorinov_exponent`` is not a
+            number, or source keys are a string.
     """
     zone_modulus = _positive(zone_modulus_m, name="zone_modulus_m")
     margin_value = _positive(margin, name="margin")
@@ -460,8 +474,9 @@ def size_cylindrical_riser(
         ValueError: if ``required_modulus_m`` or ``height_to_diameter`` is not a positive
             finite number, a source key is invalid, or a dimension, the volume or a
             partial product (``D H``, ``pi D^2``) overflows or underflows.
-        TypeError: if the source keys are a string, or ``top_cools`` or ``bottom_cools``
-            is not a bool.
+        TypeError: if ``required_modulus_m`` or ``height_to_diameter`` is not a number,
+            the source keys are a string, or ``top_cools`` or ``bottom_cools`` is not a
+            bool.
     """
     modulus = _positive(required_modulus_m, name="required_modulus_m")
     ratio = _positive(height_to_diameter, name="height_to_diameter")
@@ -504,8 +519,10 @@ class FeedVolumeCheck(BaseModel):
             ``V_R >= minimum_riser_volume_m3`` (the balance solved exactly) or
             ``available_m3 >= required_m3``, so a riser of exactly the minimum volume
             passes even when rounding leaves ``available_m3`` a last digit below
-            ``required_m3``. When it is false, ``available_m3 < required_m3``. Always
-            false for ``eta <= beta``.
+            ``required_m3``; when it is false, ``available_m3 < required_m3``. Always
+            false for ``eta <= beta``; then ``available_m3 <= required_m3``, and the two
+            can be equal after rounding when ``V_C`` is too small next to ``V_R`` to
+            change the floating-point result.
         minimum_riser_volume_m3: Smallest riser volume that satisfies the balance,
             ``beta V_C / (eta - beta)``; ``None`` when ``eta <= beta`` (then no riser of
             this efficiency is large enough).
@@ -567,7 +584,10 @@ def riser_feed_volume_check(
         these warnings:
 
         * ``out_of_range`` on :data:`FEED_VOLUME_RATIO_QUANTITY` when the riser is too
-          small; its value is the ratio of available to required volume;
+          small; its value is the ratio of available to required volume. The ratio is
+          below 1, or exactly 1 (inside the ``valid_range`` of the warning) when the two
+          volumes of a riser rejected for ``eta <= beta`` are equal after rounding, see
+          :class:`FeedVolumeCheck`;
         * ``missing_source`` on :data:`FEED_EFFICIENCY_QUANTITY` or
           :data:`SHRINKAGE_QUANTITY` for a parameter without source keys.
 
@@ -576,7 +596,8 @@ def riser_feed_volume_check(
             ``(0, 1]``, ``shrinkage`` is not in ``[0, 1)``, a source key is invalid, or a
             computed volume overflows or underflows. A negative ``shrinkage`` (net
             expansion) is outside this balance.
-        TypeError: if source keys are a string.
+        TypeError: if a volume, ``feed_efficiency`` or ``shrinkage`` is not a number, or
+            source keys are a string.
     """
     riser_volume = _positive(riser_volume_m3, name="riser_volume_m3")
     fed_volume = _positive(fed_volume_m3, name="fed_volume_m3")

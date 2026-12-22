@@ -40,38 +40,22 @@ from __future__ import annotations
 import argparse
 import math
 from pathlib import Path
-from typing import Final, TextIO
+from typing import TYPE_CHECKING, Final, TextIO
 
-from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute
-from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
-from mrfoundry.app.feeding_zone_rows import (
-    MISSING_ASCII,
-    ZoneRow,
-    length_mm_text,
-    neck_rows,
-    zone_rows,
-)
-from mrfoundry.app.hot_spot_cost import (
-    BYTES_PER_GIB,
-    REFINEMENT_VOXEL_FACTOR,
-    HotSpotCost,
-    convergence_check_cost,
-)
-from mrfoundry.app.model_readers import build_reader_registry
-from mrfoundry.core.units import format_significant, m_to_mm, mm_to_m
+from mrfoundry.app.cli_args import EXIT_OK, EXIT_USAGE
+from mrfoundry.core.units import mm_to_m
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.project import AnalysisRecord, load_project
-from mrfoundry.workflow import (
-    analyze_hot_spots,
-    import_casting_model_from_project,
-    load_distance_field,
-)
+
+if TYPE_CHECKING:
+    # Imported in the functions that run the command: they load trimesh and SciPy, which
+    # ``mrf --help`` and the commands without a model do not need.
+    from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute
+    from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
+    from mrfoundry.app.feeding_zone_rows import ZoneRow
+    from mrfoundry.app.hot_spot_cost import HotSpotCost
 
 __all__ = ["add_hot_spots_parser", "run_hot_spots"]
-
-EXIT_OK: Final = 0
-EXIT_USAGE: Final = 2
-"""Exit codes of ``cli.main`` (not imported from it: ``cli`` imports this module)."""
 
 _POSITION_SEPARATOR: Final = ", "
 """Joins the three coordinates in the line of a zone (the table cell uses ``"; "``)."""
@@ -123,6 +107,7 @@ def add_hot_spots_parser(commands: argparse._SubParsersAction[argparse.ArgumentP
             "numbered in the zone list; repeat for several risers (no default)"
         ),
     )
+    parser.set_defaults(handler=run_hot_spots)
 
 
 def _non_negative_length(text: str) -> float:
@@ -159,6 +144,15 @@ def _no_stage(_stage: str) -> None:
 
 def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     """Run ``mrf hot-spots``; errors are raised as the exceptions ``cli.main`` reports."""
+    from mrfoundry.app.feeding_zone_rows import MISSING_ASCII, neck_rows, zone_rows
+    from mrfoundry.app.hot_spot_cost import convergence_check_cost
+    from mrfoundry.app.model_readers import build_reader_registry
+    from mrfoundry.workflow import (
+        analyze_hot_spots,
+        import_casting_model_from_project,
+        load_distance_field,
+    )
+
     path = Path(args.project)
     if not path.is_file():
         raise FileNotFoundError(f"project file not found: {path}")
@@ -219,6 +213,8 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 def _print_convergence_cost(cost: HotSpotCost, err: TextIO) -> None:
     """The note before a slow check: what the window asks from the same size on."""
+    from mrfoundry.app.hot_spot_cost import BYTES_PER_GIB, REFINEMENT_VOXEL_FACTOR
+
     if not cost.warn:
         return
     factor = REFINEMENT_VOXEL_FACTOR
@@ -348,10 +344,16 @@ def _position(position_m: tuple[float, float, float]) -> str:
 
 
 def _spacing(spacing_m: tuple[float, float, float]) -> str:
-    """One number for a cubic voxel, otherwise the three edges joined by " x " (``mrf analyze``)."""
-    if len(set(spacing_m)) == 1:
-        return _mm(spacing_m[0])
-    return " x ".join(format_significant(m_to_mm(edge)) for edge in spacing_m)
+    """One number when the three edges print the same, otherwise the three joined by " x ".
+
+    The decision is made on the printed texts, as ``format_spacing_mm`` of the field panel
+    does: the stored spacing is rounded to float32 per axis, so the edges of a cubic voxel
+    can differ in the last bits.
+    """
+    texts = [_mm(edge) for edge in spacing_m]
+    if len(set(texts)) == 1:
+        return texts[0]
+    return " x ".join(texts)
 
 
 def _select_analysis(
@@ -391,8 +393,12 @@ def _zone_line(row: ZoneRow) -> str:
 
 
 def _with_unit(text: str, unit: str) -> str:
+    from mrfoundry.app.feeding_zone_rows import MISSING_ASCII
+
     return text if text == MISSING_ASCII else f"{text} {unit}"
 
 
 def _mm(length_m: float | None) -> str:
+    from mrfoundry.app.feeding_zone_rows import MISSING_ASCII, length_mm_text
+
     return length_mm_text(length_m, missing=MISSING_ASCII)

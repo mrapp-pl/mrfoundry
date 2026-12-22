@@ -360,7 +360,7 @@ Process peak MiB is the whole child process, dominated by the untimed input buil
 ### Result: `--step routes` and `--step zones` on `bulbs_row` (several zones)
 
 The single-zone shapes above give no route. The shape `bulbs_row` (added to the tool) is a row along x of five boxes:
-cubes of 100, 70 and 50 mm joined by 20 mm x 20 mm bars (100 mm, 70 mm and 50 mm long; 390 mm in total), built with
+cubes of 100, 70 and 50 mm joined by two 20 mm x 20 mm bars (100 mm and 70 mm long; 390 mm in total), built with
 `mrfoundry.geometry.t0.boxes_union_mesh`. The geometry is fixed in millimeters; the target voxel count sets the voxel
 edge, so the zones grow in voxels with the target. `analyze_hot_spots` returned 3 zones in every case. The riser zone is
 `zones[0]`, the largest zone, the end bulb at x = 0 (the tool's method); the other two zones are then fed through the

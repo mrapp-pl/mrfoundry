@@ -10,6 +10,8 @@ import ast
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
+
 import mrfoundry.analysis
 import mrfoundry.mesh
 import mrfoundry.workflow
@@ -141,12 +143,9 @@ def test_the_scanned_packages_do_not_build_warnings_in_core() -> None:
 
 
 def _panel() -> "FieldPanel":
-    from PySide6.QtWidgets import QApplication
-
+    """A ``FieldPanel``; its tests are marked ``gui`` and use the shared ``qapp``."""
     from mrfoundry.app.field_panel import FieldPanel
 
-    app = QApplication.instance() or QApplication([])
-    assert isinstance(app, QApplication)
     return FieldPanel()
 
 
@@ -159,6 +158,8 @@ def test_the_scan_reads_every_warning_quantity() -> None:
     assert {"spacing_m", "inside_cells", "voxels_across_thinnest_wall"} <= names
 
 
+@pytest.mark.gui
+@pytest.mark.usefixtures("qapp")
 def test_every_emitted_quantity_has_a_panel_message() -> None:
     panel = _panel()
     names, _unresolved = _emitted_quantities()
@@ -177,6 +178,8 @@ def _warning(quantity: str) -> AnalysisWarning:
     )
 
 
+@pytest.mark.gui
+@pytest.mark.usefixtures("qapp")
 def test_every_emitted_quantity_has_a_polish_translation() -> None:
     """A message that exists but has no entry in the Polish catalog stays English."""
     from PySide6.QtCore import QCoreApplication, QTranslator
@@ -197,6 +200,8 @@ def test_every_emitted_quantity_has_a_polish_translation() -> None:
     assert not untranslated, f"no Polish translation for the warning of {untranslated}"
 
 
+@pytest.mark.gui
+@pytest.mark.usefixtures("qapp")
 def test_a_coordinate_band_of_123_voxels_has_no_exponent() -> None:
     warning = AnalysisWarning(
         code="out_of_range",
@@ -214,6 +219,8 @@ def test_a_coordinate_band_of_123_voxels_has_no_exponent() -> None:
     assert "123 voxel" not in message
 
 
+@pytest.mark.gui
+@pytest.mark.usefixtures("qapp")
 def test_a_coordinate_band_just_above_the_limit_differs_from_the_limit() -> None:
     warning = AnalysisWarning(
         code="out_of_range",
@@ -226,6 +233,8 @@ def test_a_coordinate_band_just_above_the_limit_differs_from_the_limit() -> None
     assert "is 0.0101 (more than 0.01)" in _panel().warning_message(warning)
 
 
+@pytest.mark.gui
+@pytest.mark.usefixtures("qapp")
 def test_a_coordinate_band_barely_above_the_limit_is_not_shown_as_the_limit() -> None:
     from PySide6.QtCore import QCoreApplication, QTranslator
 
@@ -253,12 +262,16 @@ def test_a_coordinate_band_barely_above_the_limit_is_not_shown_as_the_limit() ->
     assert "0,0100 " not in polish
 
 
+@pytest.mark.gui
+@pytest.mark.usefixtures("qapp")
 def test_an_unknown_quantity_keeps_the_english_message() -> None:
     warning = AnalysisWarning(code="x", message=_SENTINEL, quantity="not_a_quantity", value=1.0)
 
     assert _panel().warning_message(warning) == _SENTINEL
 
 
+@pytest.mark.gui
+@pytest.mark.usefixtures("qapp")
 def test_the_model_extent_warnings_show_the_wall_the_extent_and_the_count() -> None:
     # Issue #327: a 400 mm wall given for a 40 mm thick block.
     panel = _panel()

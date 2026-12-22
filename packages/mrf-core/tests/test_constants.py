@@ -123,6 +123,14 @@ def test_todo_source_loads_but_is_flagged(tmp_path: Path) -> None:
         ({"source": 'source = { bibtex_key = "Fixture2000", page = "  " }'}, "page"),
         ({"source": 'source = { page = "12" }'}, "bibtex_key"),
         ({"source": 'source = { bibtex_key = "TODO(source)", page = "12" }'}, "bibtex_key"),
+        (
+            {"source": 'source = { bibtex_key = "Fixture2000", page = "TODO(source)" }'},
+            "instead of a placeholder page",
+        ),
+        (
+            {"source": 'source = { bibtex_key = "Fixture2000", page = "p. TODO(source)" }'},
+            "instead of a placeholder page",
+        ),
         ({"source": 'source = "unknown"'}, "source"),
         ({"unit": 'unit = "mm"'}, "not an SI unit"),
         ({"unit": 'unit = "s"'}, "differs from unit"),
@@ -200,6 +208,13 @@ def test_duplicate_id_across_files_is_rejected(tmp_path: Path) -> None:
 def test_missing_directory_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(ConstantsLoadError, match="does not exist"):
         load_constants(tmp_path / "missing")
+
+
+def test_a_file_in_place_of_the_directory_is_rejected(tmp_path: Path) -> None:
+    file = write(tmp_path, "a.toml", GOOD_ENTRY)
+    with pytest.raises(ConstantsLoadError) as caught:
+        load_constants(file)
+    assert str(caught.value) == f"{file}: constants path is not a directory"
 
 
 def test_empty_directory_loads_nothing(tmp_path: Path) -> None:

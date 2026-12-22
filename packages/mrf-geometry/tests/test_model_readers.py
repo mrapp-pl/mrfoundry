@@ -171,6 +171,63 @@ def test_stl_with_collapsed_facets_is_watertight(
     assert result.mesh.volume_m3 == pytest.approx(float(np.prod(EXTENT_M)), rel=1e-5)
 
 
+# A 10 mm cube centered at (500, 500, 500) mm, written in millimeters (issue #1607).
+_CUBE_CENTER_MM = 500.0
+_CUBE_EDGE_MM = 10.0
+
+
+def _cube_triangles_mm() -> np.ndarray:
+    """The 12 triangles of the cube, shape ``(12, 3, 3)``, in millimeters."""
+    half = _CUBE_EDGE_MM / 2
+    cube = trimesh.creation.box(bounds=[[_CUBE_CENTER_MM - half] * 3, [_CUBE_CENTER_MM + half] * 3])
+    return np.asarray(cube.triangles)
+
+
+def _binary_stl(triangles: np.ndarray) -> bytes:
+    """A binary STL of the given triangles: header, count and one 50-byte record each.
+
+    Written by hand, so that a record may hold any corners, all zero included.
+    """
+    records = np.zeros(
+        len(triangles),
+        dtype=np.dtype([("normal", "<f4", 3), ("corners", "<f4", (3, 3)), ("attr", "<u2")]),
+    )
+    records["corners"] = triangles
+    return bytes(80) + len(triangles).to_bytes(4, "little") + records.tobytes()
+
+
+@pytest.mark.parametrize(
+    "stray",
+    [
+        # An all-zero record: a facet collapsed to the origin.
+        np.zeros((1, 3, 3)),
+        # A facet with two equal corners, 20 m away from the cube.
+        np.array([[[20_000.0, 0.0, 0.0], [20_000.0, 0.0, 0.0], [20_000.0, 1.0, 0.0]]]),
+    ],
+    ids=["zero-record-at-the-origin", "collapsed-facet-20-m-away"],
+)
+def test_isolated_collapsed_facet_leaves_no_stray_vertex(tmp_path: Path, stray: np.ndarray) -> None:
+    # Issue #1607: the corners of a dropped facet stayed in the mesh and widened its bounds.
+    cube_mm = _cube_triangles_mm()
+    path = tmp_path / "cube_with_stray_facet.stl"
+    path.write_bytes(_binary_stl(np.concatenate([cube_mm, stray])))
+    clean = tmp_path / "cube.stl"
+    clean.write_bytes(_binary_stl(cube_mm))
+
+    result = StlReader().read(path, "mm")
+    reference = StlReader().read(clean, "mm")
+
+    assert result.parameters["collapsed_triangles_removed"] == 1
+    assert ImportWarningCode.IMPLAUSIBLE_SIZE not in _codes(result)
+    assert result.warnings == ()
+    assert len(result.mesh.vertices_m) == 8
+    np.testing.assert_array_equal(result.mesh.bounds_m, reference.mesh.bounds_m)
+    np.testing.assert_array_equal(result.mesh.vertices_m, reference.mesh.vertices_m)
+    np.testing.assert_array_equal(result.mesh.faces, reference.mesh.faces)
+    assert result.mesh.diagonal_m == reference.mesh.diagonal_m
+    assert result.mesh.is_watertight
+
+
 def test_stl_with_a_separate_inverted_body_warns(tmp_path: Path) -> None:
     # Issue #242, finding 2: a 100 mm cube and a separate 80 mm cube with inward normals.
     # The signed volume of the surface is 1e-3 - 0.512e-3 m3; the bodies hold 1.512e-3 m3.
@@ -206,6 +263,53 @@ def test_garbage_stl_is_rejected(tmp_path: Path) -> None:
     path.write_bytes(b"solid nothing\nendsolid nothing\n")
     with pytest.raises(ModelImportError):
         StlReader().read(path, "mm")
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize(
+    "records",
+    [
+        # Records with every byte zero: each facet collapses to the origin.
+        np.zeros((3, 3, 3)),
+        # Facets with two equal corners, away from the origin.
+        np.array(
+            [
+                [[10.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 5.0, 0.0]],
+                [[0.0, 7.0, 0.0], [0.0, 7.0, 3.0], [0.0, 7.0, 3.0]],
+            ]
+        ),
+    ],
+    ids=["all-zero-records", "facets-with-two-equal-corners"],
+)
+def test_stl_of_only_collapsed_facets_is_rejected(tmp_path: Path, records: np.ndarray) -> None:
+    # Issue #1651: the import warned of a NumPy division and reported an implausible size
+    # and an open surface instead of saying that the file holds no usable triangle.
+    path = tmp_path / "collapsed_only.stl"
+    path.write_bytes(_binary_stl(records))
+
+    with pytest.raises(
+        ModelImportError, match=rf"contains no triangles with an area: all {len(records)} facets"
+    ):
+        StlReader().read(path, "mm")
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("zero_records", [11, 12, 13])
+def test_stl_with_as_many_collapsed_facets_as_good_ones_imports(
+    tmp_path: Path, zero_records: int
+) -> None:
+    # Issue #1651 review: the check for a file of only collapsed facets compared the count
+    # removed with the triangles left, so a file whose facets were half collapsed was refused.
+    cube_mm = _cube_triangles_mm()
+    path = tmp_path / "cube_with_zero_records.stl"
+    path.write_bytes(_binary_stl(np.concatenate([cube_mm, np.zeros((zero_records, 3, 3))])))
+
+    result = StlReader().read(path, "mm")
+
+    assert result.parameters["collapsed_triangles_removed"] == zero_records
+    assert len(result.mesh.faces) == len(cube_mm)
+    assert result.warnings == ()
+    assert result.mesh.is_watertight
 
 
 def _two_solid_ascii_mm() -> tuple[str, str]:

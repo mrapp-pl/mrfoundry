@@ -1,18 +1,23 @@
 """Background thread that runs one job of the main window off the GUI thread.
 
-The window runs its long operations, the distance-field analysis
-(:mod:`mrfoundry.app.analysis_worker`) and the model import, project open, project save
-and report export jobs below, through :class:`JobWorker`, one job at a time, so its event
-loop keeps running. A job is a plain function without Qt: it gets its inputs as arguments
-(bound with :func:`functools.partial`) plus a stage reporter, and returns its result. The
-worker's signals are delivered to the GUI thread through queued connections, so a job must
-not touch widgets; the window updates itself when the result or the error arrives.
+The window runs its long operations through :class:`JobWorker`, one job at a time, so its
+event loop keeps running: the distance-field analysis
+(:mod:`mrfoundry.app.analysis_worker`), the model import, project create, open, save and
+save as, report export and STEP export jobs below, and the Find hot spots
+(:mod:`mrfoundry.app.feeding_zone_job`), Check convergence (h/2) and Feeding routes
+(:mod:`mrfoundry.app.feeding_zone_extras_job`) jobs, which
+:mod:`mrfoundry.app.main_window_zones` starts. A job is a plain function
+without Qt: it gets its inputs as arguments (bound with :func:`functools.partial`) plus a
+stage reporter, and returns its result. The worker's signals are delivered to the GUI thread
+through queued connections, so a job must not touch widgets; the window updates itself when
+the result or the error arrives.
 
 The jobs that read a casting model get a :data:`RegistrySource` instead of the reader registry
 and call it in the background thread: building the registry loads OCP, which takes about a
 second (see :mod:`mrfoundry.app.model_readers`).
 
-Cancelling a running job is not supported: the window waits for it when it closes.
+Cancelling a running job is not supported. The window does not wait for a running job when
+it closes: it refuses to close while any job runs (see ``MainWindow.closeEvent``).
 """
 
 from __future__ import annotations
@@ -48,6 +53,7 @@ from mrfoundry.workflow import (
 )
 
 __all__ = [
+    "PROGRESS_BAR_STEPS",
     "STAGE_PROJECT_FILE",
     "Job",
     "JobWorker",
@@ -80,6 +86,16 @@ ProgressReporter = Callable[[int, int], None]
 
 _QT_INT_MAX = 2**31 - 1
 """The largest ``int`` a Qt signal and ``QProgressBar`` carry (a C++ ``int``, 32 bits)."""
+
+PROGRESS_BAR_STEPS = 1000
+"""How many steps of a fraction the progress bar tells apart (a UI resolution, not physics).
+
+:class:`JobWorker` forwards a report only when ``done * PROGRESS_BAR_STEPS // total`` changes
+(and always the final one and a change of ``total``), so a job may report every unit of its
+work without queuing one signal per unit to the GUI thread. The window sets the bar's range
+to ``total`` (``MainWindow._on_job_progress``); a step of 0.1 % is finer than the narrow
+status bar widget shows.
+"""
 
 
 @dataclass(frozen=True)
@@ -146,12 +162,22 @@ class OpenedProject:
     solid_not_stored: SolidNotStored | None = None
 
 
+def _with_mesh_properties(result: ImportResult) -> ImportResult:
+    """Compute the mesh properties the model panel shows, here on the worker thread.
+
+    Watertightness, area and volume cost seconds for hundreds of thousands of triangles;
+    the surface keeps them, so the GUI thread that shows the result only reads numbers.
+    """
+    result.mesh.precompute_properties()
+    return result
+
+
 def import_model(
     path: Path, source_unit: str | None, registry: RegistrySource, report_stage: StageReporter
 ) -> ImportResult:
     """Import a casting model through ``mrfoundry.workflow.import_casting_model``."""
     report_stage(STAGE_MODEL_IMPORT)
-    return import_casting_model(path, source_unit, registry=registry())
+    return _with_mesh_properties(import_casting_model(path, source_unit, registry=registry()))
 
 
 def create_project(
@@ -176,7 +202,7 @@ def create_project(
     is still created and the reason is returned in :attr:`OpenedProject.solid_not_stored`.
     """
     report_stage(STAGE_MODEL_IMPORT)
-    result = import_casting_model(model, source_unit, registry=registry())
+    result = _with_mesh_properties(import_casting_model(model, source_unit, registry=registry()))
     report_stage(STAGE_PROJECT_FILE)
     create_project_from_import(result, project, overwrite=overwrite)
     not_stored = _store_solid(project) if result.reader == "step" else None
@@ -207,7 +233,9 @@ def open_project(
     report_stage(STAGE_PROJECT_FILE)
     loaded = load_project(path)
     return OpenedProject(
-        path=path, loaded=loaded, result=import_casting_model_from_project(loaded, registry())
+        path=path,
+        loaded=loaded,
+        result=_with_mesh_properties(import_casting_model_from_project(loaded, registry())),
     )
 
 
@@ -368,6 +396,9 @@ class JobWorker(QThread):
     """A :class:`ProgressJob` finished ``done`` of ``total`` units (arguments ``done``, ``total``).
 
     Emitted only for a fraction (:func:`is_progress_fraction`); other reports are dropped.
+    Reports are coalesced: one is emitted only when its step of :data:`PROGRESS_BAR_STEPS`
+    or its ``total`` differs from the last emitted one, or when it is the final one
+    (``done == total``). A new stage resets this, so the first report after it is emitted.
     """
     succeeded = Signal(object)
     """The job finished; the argument is its result."""
@@ -380,18 +411,31 @@ class JobWorker(QThread):
     def __init__(self, job: Job | ProgressJob) -> None:
         super().__init__()
         self._job = job
+        self._last_progress: tuple[int, int] | None = None
+        """``(step, total)`` of the last emitted report; ``None`` before one and after a stage."""
+
+    def _report_stage(self, stage: str) -> None:
+        # The window shows the busy indicator again on a new stage, so the next fraction must
+        # reach it even if its step equals the last emitted one.
+        self._last_progress = None
+        self.stage_changed.emit(stage)
 
     def _report_progress(self, done: int, total: int) -> None:
-        if is_progress_fraction(done, total):
-            self.progress_changed.emit(done, total)
+        if not is_progress_fraction(done, total):
+            return
+        shown = (done * PROGRESS_BAR_STEPS // total, total)
+        if shown == self._last_progress and done != total:
+            return
+        self._last_progress = shown
+        self.progress_changed.emit(done, total)
 
     def run(self) -> None:
         job = self._job
         try:
             if isinstance(job, ProgressJob):
-                result = job.run(self.stage_changed.emit, self._report_progress)
+                result = job.run(self._report_stage, self._report_progress)
             else:
-                result = job(self.stage_changed.emit)
+                result = job(self._report_stage)
         except (
             OSError,
             ValueError,

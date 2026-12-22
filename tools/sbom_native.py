@@ -9,17 +9,20 @@ repository already holds:
 * the native binaries inventory (``native-binaries.json`` of ``tools/native_binaries_inventory.py``,
   the ``native-binaries-inventory`` artifact of the Windows build): path, size and SHA-256 of
   every native file in the bundle;
-* the notices modules (``tools/notices_vtk.py``, ``tools/notices_ocp.py``): library name,
-  version and the license text the upstream file states, with the source of each version.
+* the notices modules (``tools/notices_vtk.py``, ``tools/notices_ocp.py``,
+  ``tools/notices_qt.py``, ``tools/notices_native.py``): library name, version and the license
+  text the upstream file states, with the source of each version.
 
 Rules:
 
 * A ``version`` is written only where a notices module gives one. A library whose notices
   version is ``TODO(source)``, and any library whose wheel in the inventory is not the version
   the notices were checked for, gets no ``version`` field. CPython and the MSVC runtime get none
-  either: the inventory holds no version resource.
+  either: the inventory holds no version resource. The one other source is the inventory's owner
+  label, for our own extension module (``mrf-native <version>``).
 * A license is written only as ``license.name``, the text "as stated" by the notices module (which
-  repeats what the upstream license file states). No SPDX id is derived and no conclusion drawn.
+  repeats what the upstream license file states), or by the ``pyproject.toml`` of ``mrf-native``
+  for our own module. No SPDX id is derived and no conclusion drawn.
 * The SHA-256 of each DLL comes from the inventory; the tool never reads the bundle itself.
 
 Usage (standard library only)::
@@ -43,6 +46,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 # Loaded by name (tools/ is not a package); typed Any on purpose.
+notices_native: Any = importlib.import_module("notices_native")
 notices_ocp: Any = importlib.import_module("notices_ocp")
 notices_qt: Any = importlib.import_module("notices_qt")
 notices_vtk: Any = importlib.import_module("notices_vtk")
@@ -55,14 +59,57 @@ MSVC_RE = re.compile(
 CPYTHON_RE = re.compile(r"^python3\d*\.dll$", re.I)
 # delvewheel renames the DLLs it vendors to "<stem>-<32 hex>.dll" (content hash).
 DELVEWHEEL_HASH = r"-[0-9a-f]{32}"
+# Our own extension module: its distribution and the license its pyproject.toml declares (a test
+# compares the two; this tool runs without the package installed).
+OWN_NATIVE = "mrf-native"
+OWN_LICENSE = "PolyForm-Noncommercial-1.0.0"
 UNOWNED = ("(none)", "(ambiguous)")
 Entry = dict[str, Any]  # one file of the inventory: path, size, sha256, owner
 
 
+class InventoryError(ValueError):
+    """``native-binaries.json`` cannot be read or does not have the expected shape."""
+
+
+def _check_inventory(data: object) -> list[dict[str, Any]]:
+    """The groups of a parsed inventory; raises ``InventoryError`` naming the first bad part."""
+    if not isinstance(data, dict) or not isinstance(data.get("groups"), list):
+        raise InventoryError('not a JSON object with a "groups" list')
+    groups: list[dict[str, Any]] = data["groups"]
+    for i, group in enumerate(groups):
+        if not isinstance(group, dict) or not isinstance(group.get("owner"), str):
+            raise InventoryError(f'groups[{i}] is not an object with an "owner" string')
+        if not isinstance(group.get("files"), list):
+            raise InventoryError(f'groups[{i}] has no "files" list')
+        for j, f in enumerate(group["files"]):
+            ok = (
+                isinstance(f, dict)
+                and isinstance(f.get("path"), str)
+                and isinstance(f.get("sha256"), str)
+                and isinstance(f.get("size"), int)
+                and not isinstance(f.get("size"), bool)
+            )
+            if not ok:
+                raise InventoryError(
+                    f'groups[{i}].files[{j}] is not an object with "path", "size" and "sha256"'
+                )
+    return groups
+
+
 def load_inventory(path: Path) -> list[Entry]:
-    """Flatten ``native-binaries.json`` to one dict per file, with the owner label added."""
-    data = json.loads(path.read_text(encoding="utf-8"))
-    return [{**f, "owner": group["owner"]} for group in data["groups"] for f in group["files"]]
+    """Flatten ``native-binaries.json`` to one dict per file, with the owner label added.
+
+    Raises ``InventoryError`` (with the reason, not the path) for a file that cannot be read,
+    is not UTF-8 JSON, or does not have the shape ``tools/native_binaries_inventory.py`` writes.
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise InventoryError(error.strerror or str(error)) from error
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise InventoryError(f"not UTF-8 JSON: {error}") from error
+    groups = _check_inventory(data)
+    return [{**f, "owner": group["owner"]} for group in groups for f in group["files"]]
 
 
 def _owner_version(files: Iterable[Entry], dist: str) -> str | None:
@@ -333,12 +380,54 @@ def qt_components(files: list[Entry], missing: list[str]) -> list[dict[str, Any]
     return result
 
 
+def native_components(files: list[Entry], missing: list[str]) -> list[dict[str, Any]]:
+    """Our own extension module and the libraries of ``notices_native`` compiled into it."""
+    found = [f for f in files if notices_native.MODULE_PATH.fullmatch(f["path"])]
+    if not found:
+        missing.append(f"{OWN_NATIVE}: {notices_native.MODULE_LABEL}{CARRIER_SUFFIX}")
+    result = [
+        _library(
+            f"native:own:{OWN_NATIVE}",
+            OWN_NATIVE,
+            _owner_version(found, OWN_NATIVE),
+            OWN_LICENSE,
+            found,
+            [
+                ("source", "native binaries inventory"),
+                ("own", "true"),
+                ("license-source", "packages/mrf-native/pyproject.toml"),
+            ],
+            "Extension module of mrFOUNDRY itself, not a third-party component.",
+        )
+    ]
+    for comp in notices_native.COMPONENTS:
+        props = [
+            ("source", "tools/notices_native.py"),
+            ("compiled-into", notices_native.MODULE_LABEL),
+            ("license-source", comp.license_url),
+            ("remark", comp.remark),
+        ]
+        props += [("compiled-into-file", f["path"]) for f in found]
+        result.append(
+            _library(
+                f"native:own:{OWN_NATIVE}:{comp.name}",
+                comp.name,
+                comp.version,
+                comp.license_expression,
+                [],
+                props,
+            )
+        )
+    return result
+
+
 # One line per notices module: add its function here, with the same (files, missing)
 # signature as the others.
 SOURCES: tuple[Callable[[list[Entry], list[str]], list[dict[str, Any]]], ...] = (
     vtk_components,
     ocp_components,
     qt_components,
+    native_components,
 )
 
 
@@ -429,10 +518,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("output", type=Path, help="CycloneDX JSON file to write")
     args = parser.parse_args(argv)
     if not args.inventory.is_file():
-        print(f"error: {args.inventory} is not a file", file=sys.stderr)
+        print(f"error: {args.inventory}: not a file", file=sys.stderr)
         return 1
-    bom, missing = build_bom(load_inventory(args.inventory))
-    args.output.write_text(json.dumps(bom, indent=2) + "\n", encoding="utf-8")
+    try:
+        inventory = load_inventory(args.inventory)
+    except InventoryError as error:
+        print(f"error: {args.inventory}: {error}", file=sys.stderr)
+        return 1
+    bom, missing = build_bom(inventory)
+    try:
+        args.output.write_text(json.dumps(bom, indent=2) + "\n", encoding="utf-8")
+    except OSError as error:
+        print(f"error: {args.output}: {error.strerror or error}", file=sys.stderr)
+        return 1
     libs = [c for c in bom["components"] if c["type"] == "library"]
     files = [c for c in bom["components"] if c["type"] == "file"]
     nested = sum(len(c.get("components", [])) for c in libs)

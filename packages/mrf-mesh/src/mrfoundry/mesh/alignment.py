@@ -41,6 +41,8 @@ field: an extent of 15.0000002 voxels gets 15 cells, not 16.
 from __future__ import annotations
 
 import math
+import numbers
+import operator
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Literal
@@ -94,6 +96,55 @@ enough to bias the voxel volume. A model whose band is wider (coordinates more t
 change the mask (rule 11)."""
 
 
+def _real_as_float(value: object, name: str) -> float:
+    """``value`` as a ``float``; a TypeError unless it is a real number other than a bool.
+
+    ``math.isfinite``, comparisons and NumPy read ``True`` as 1, NumPy parses ``"0.01"`` as
+    a number, and a NumPy scalar kept as given does not serialize to JSON (issue #1667).
+    Any ``numbers.Real`` except ``bool`` and ``numpy.bool_`` is accepted, as by the argument
+    checks of the analyses, and converted exactly as ``float(value)``. A real number beyond
+    the float range (``10**400``) becomes an infinity of its sign, so that the caller's
+    check of a finite range refuses it with its ``ValueError``.
+    """
+    if isinstance(value, bool | np.bool_) or not isinstance(value, numbers.Real):
+        raise TypeError(f"{name} must be a real number, got {value!r}")
+    try:
+        return float(value)
+    except OverflowError:
+        return -math.inf if value < 0 else math.inf
+
+
+def _real_triple(values: ArrayLike, name: str) -> tuple[float, float, float]:
+    """One value or three as three floats, each checked by :func:`_real_as_float`.
+
+    Each value is checked before it is converted: a float64 array would read ``True`` as 1
+    and parse ``"0.01"``. A value given as a 0-d array (``(np.array(0.01),) * 3``) is
+    checked as the NumPy scalar it holds. The range is left to the caller.
+    """
+    items = np.broadcast_to(np.asarray(values, dtype=object), (3,))
+    x, y, z = (
+        _real_as_float(item[()] if isinstance(item, np.ndarray) and item.ndim == 0 else item, name)
+        for item in items
+    )
+    return x, y, z
+
+
+def _integer(value: object, name: str) -> int:
+    """``value`` as an ``int``; a TypeError unless it is an integer other than a bool.
+
+    Any type that ``operator.index`` accepts (``int`` and the NumPy integers) is accepted,
+    except ``bool`` and ``numpy.bool_``; a float such as ``2.0``, ``1e8`` or NaN is not an
+    integer (issue #1667). The range is left to the caller.
+    """
+    message = f"{name} must be an integer, got {value!r}"
+    if isinstance(value, bool | np.bool_):
+        raise TypeError(message)
+    try:
+        return operator.index(value)  # type: ignore[arg-type]
+    except TypeError:
+        raise TypeError(message) from None
+
+
 def max_abs_coordinate_m(points_m: ArrayLike) -> float:
     """Largest absolute coordinate of a set of points (or a bounding box), in meters."""
     return float(np.max(np.abs(np.asarray(points_m, dtype=np.float64))))
@@ -145,7 +196,8 @@ class ReferencePlane:
     Attributes:
         name: Name of the plane, e.g. ``"parting_plane"`` or ``"symmetry_x"``.
         axis: Normal axis of the plane: ``"x"``, ``"y"`` or ``"z"``.
-        coordinate_m: Position of the plane along ``axis``.
+        coordinate_m: Position of the plane along ``axis``; a real number other than a
+            bool, kept as ``float``.
         placement: Whether the plane lies on voxel faces or through voxel centers.
     """
 
@@ -159,9 +211,12 @@ class ReferencePlane:
             raise ValueError("a reference plane needs a name")
         if self.axis not in AXES:
             raise ValueError(f"axis must be one of {AXES}, got {self.axis!r}")
-        if not math.isfinite(self.coordinate_m):
+        # A bool, a string or a Decimal is refused, and the coordinate is kept as the float
+        # it converts to (issue #1667); one beyond the float range is a ValueError.
+        coordinate_m = _real_as_float(self.coordinate_m, "coordinate_m")
+        if not math.isfinite(coordinate_m):
             raise ValueError(f"coordinate_m must be finite, got {self.coordinate_m!r}")
-        object.__setattr__(self, "coordinate_m", float(self.coordinate_m))
+        object.__setattr__(self, "coordinate_m", coordinate_m)
         object.__setattr__(self, "placement", PlanePlacement(self.placement))
 
     @property
@@ -270,11 +325,10 @@ class GridLayout:
 
 
 def _spacing_vector(spacing_m: ArrayLike) -> tuple[float, float, float]:
-    spacing = np.broadcast_to(np.asarray(spacing_m, dtype=np.float64), (3,))
-    if not np.all(np.isfinite(spacing)) or np.any(spacing <= 0.0):
+    spacing = _real_triple(spacing_m, "spacing_m")
+    if not all(math.isfinite(s) and s > 0.0 for s in spacing):
         raise ValueError(f"voxel spacing must be positive and finite, got {spacing_m!r}")
-    x, y, z = (float(v) for v in spacing)
-    return x, y, z
+    return spacing
 
 
 def _in_voxels(length_m: float, spacing_m: float, what: str) -> float:
@@ -363,12 +417,14 @@ def layout_voxel_grid(
         spacing_m: Requested voxel edge length, one value or one per axis. The bounding-box
             alignment may reduce it per axis (see the module docstring).
         alignment: Requested grid placement.
-        padding_voxels: Empty voxel layers on each side; at least 1.
+        padding_voxels: Empty voxel layers on each side; an integer, at least 1.
 
     Returns:
         The grid layout.
 
     Raises:
+        TypeError: If a spacing value is not a real number or is a bool, or
+            ``padding_voxels`` is not an integer or is a bool.
         ValueError: For an invalid bounding box, spacing or padding, a spacing so much
             finer than the bounding box (or than the distance to a reference plane) that
             the number of voxels overflows a float, or an alignment that cannot be
@@ -379,6 +435,7 @@ def layout_voxel_grid(
         raise ValueError(f"bounds_m must be a finite 2 x 3 array, got {bounds_m!r}")
     if np.any(bounds[1] <= bounds[0]):
         raise ValueError(f"the bounding box must have a positive extent on every axis: {bounds}")
+    padding_voxels = _integer(padding_voxels, "padding_voxels")
     if padding_voxels < 1:
         raise ValueError("padding_voxels must be at least 1 (an empty layer around the solid)")
     spacing = _spacing_vector(spacing_m)

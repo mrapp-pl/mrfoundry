@@ -27,9 +27,17 @@ import edt
 import numpy as np
 from numpy.typing import NDArray
 
+from mrfoundry.analysis._checks import thread_count
 from mrfoundry.mesh import VoxelGrid
+from mrfoundry.mesh.resolution import (
+    EDT_MAX_SQUARED_EXTENT_M2,
+    EDT_MIN_SQUARED_SPACING_M2,
+    check_edt_float32_range,
+)
 
 __all__ = [
+    "EDT_MAX_SQUARED_EXTENT_M2",
+    "EDT_MIN_SQUARED_SPACING_M2",
     "EDT_ROUNDING_EPS_OFFSET",
     "EDT_ROUNDING_EPS_PER_VOXEL",
     "DistanceField",
@@ -53,6 +61,10 @@ over those values; ``tests/test_edt_field.py`` checks it on lines of up to 4096
 voxels (distances up to 2048 voxels)."""
 
 _FLOAT64 = np.dtype(np.float64)
+
+# The float32 range limits of edt and their check live in mrfoundry.mesh, which also
+# computes a distance field for the thinnest-wall estimate (#1643); they are re-exported
+# here unchanged.
 
 
 @dataclass(frozen=True, eq=False)
@@ -114,20 +126,25 @@ def distance_field_m(grid: VoxelGrid, *, parallel: int = 1) -> DistanceField:
         The distance field with its grid.
 
     Raises:
-        TypeError: If ``grid`` is not a :class:`~mrfoundry.mesh.VoxelGrid`.
-        ValueError: If ``parallel`` is below 1.
+        TypeError: If ``grid`` is not a :class:`~mrfoundry.mesh.VoxelGrid`, or if
+            ``parallel`` is not an integer (any integer type except ``bool`` is accepted).
+        ValueError: If ``parallel`` is below 1, or if the squared distances of the grid
+            leave the normal float32 range ``edt`` computes in: the squared smallest voxel
+            edge is below :data:`EDT_MIN_SQUARED_SPACING_M2`, or the sum of the squared grid
+            extents is above :data:`EDT_MAX_SQUARED_EXTENT_M2` (see
+            :func:`mrfoundry.mesh.resolution.check_edt_float32_range`).
     """
     if not isinstance(grid, VoxelGrid):
         raise TypeError(f"distance_field_m takes a VoxelGrid, got {type(grid).__name__}")
-    if parallel < 1:
-        raise ValueError("parallel must be at least 1")
+    threads = thread_count(parallel)
+    check_edt_float32_range(grid)
     # The edt package needs a writable buffer; the grid mask is read-only.
     data = np.array(grid.mask, order="C", copy=True)
     field = edt.edt(
         data,
         anisotropy=grid.spacing_m,
         black_border=True,
-        parallel=parallel,
+        parallel=threads,
     )
     values = np.asarray(field, dtype=np.float64)
     values.flags.writeable = False

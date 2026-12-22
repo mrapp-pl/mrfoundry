@@ -36,7 +36,6 @@ from PySide6.QtWidgets import (
     QDockWidget,
     QHBoxLayout,
     QHeaderView,
-    QLabel,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -58,7 +57,12 @@ from mrfoundry.app.field_panel import format_spacing_mm
 from mrfoundry.app.hot_spot_cost import BYTES_PER_GIB, REFINEMENT_VOXEL_FACTOR, HotSpotCost
 from mrfoundry.app.hot_spot_markers import zone_color_rgb
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
-from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
+from mrfoundry.app.shortcuts import without_mnemonic
+from mrfoundry.app.side_panel import (
+    SelectableLabel,
+    fit_width_to_body,
+    set_scrollable_body,
+)
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow import FeedingZoneAnalysis
@@ -198,10 +202,9 @@ class FeedingZonePanel(QDockWidget):
         self.retranslate_ui()
 
     @staticmethod
-    def _label(parent: QWidget) -> QLabel:
-        label = QLabel(parent)
+    def _label(parent: QWidget) -> SelectableLabel:
+        label = SelectableLabel(parent)
         label.setWordWrap(True)
-        label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         return label
 
     @staticmethod
@@ -339,7 +342,13 @@ class FeedingZonePanel(QDockWidget):
 
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
-        self.setWindowTitle(self.tr("Feeding zones"))
+        title = self.tr("Feeding zones")
+        self.setWindowTitle(title)
+        # Screen readers name each table after the wording the panel shows near it: the
+        # panel title for the zones, the opening words of the neck heading, and the text of
+        # the routes button for the routes (named once that text is set, below).
+        self.zone_table.setAccessibleName(title)
+        self.neck_table.setAccessibleName(self.tr("Necks between touching zones"))
         self.method_label.setText(self.method_text())
         self.stored_label.setText(self.stored_text())
         self.markers_check.setText(self.tr("Show mar&kers in the 3D view"))
@@ -357,6 +366,7 @@ class FeedingZonePanel(QDockWidget):
             )
         )
         self.routes_button.setText(self.tr("Feeding &routes"))
+        self.route_table.setAccessibleName(without_mnemonic(self.routes_button.text()))
         self.routes_button.setToolTip(
             self.tr("Feeding routes and the Heuvers check for the selected riser zones")
         )

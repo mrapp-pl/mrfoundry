@@ -6,6 +6,7 @@ block generated in ``tmp_path`` and check the printed text, the exit codes and t
 that format a stored analysis.
 """
 
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -14,7 +15,7 @@ import numpy as np
 import pytest
 import trimesh
 
-from mrfoundry.app import cli
+from mrfoundry.app import cli, cli_analysis
 from mrfoundry.mesh.resolution import (
     GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
     VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
@@ -110,6 +111,61 @@ def test_import_of_a_missing_file_is_one_error_line(
     assert code == cli.EXIT_ERROR
     assert err.startswith("error: casting model file not found")
     assert len(err.strip().splitlines()) == 1
+
+
+def test_import_of_a_folder_says_it_is_a_folder(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    model = tmp_path / "model.stl"
+    model.mkdir()
+    output = tmp_path / "o.mrcast"
+    code = cli.main(["import", str(model), "-o", str(output), "--unit", "mm"])
+    err = capsys.readouterr().err
+    assert code == cli.EXIT_ERROR
+    assert err == f"error: casting model path is a folder, not a file: {model}\n"
+    assert not output.exists()
+
+
+def _not_a_regular_file(tmp_path: Path, kind: str) -> Path:
+    model = tmp_path / "model.stl"
+    try:
+        if kind == "named pipe":
+            if not hasattr(os, "mkfifo"):
+                pytest.skip("os.mkfifo is not available on this platform")
+            os.mkfifo(model)
+        else:
+            os.symlink(model, model)  # a link to itself: following it loops
+    except OSError as error:  # for example Windows without the symlink privilege
+        pytest.skip(f"cannot create the {kind}: {error}")
+    return model
+
+
+@pytest.mark.parametrize("kind", ["named pipe", "symbolic link loop"])
+def test_import_of_a_path_that_is_not_a_regular_file_says_so(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], kind: str
+) -> None:
+    # Issue #1559: these paths exist, so "not found" was wrong.
+    model = _not_a_regular_file(tmp_path, kind)
+    output = tmp_path / "o.mrcast"
+    code = cli.main(["import", str(model), "-o", str(output), "--unit", "mm"])
+    err = capsys.readouterr().err
+    assert code == cli.EXIT_ERROR
+    assert err == f"error: casting model path is not a regular file: {model}\n"
+    assert not output.exists()
+
+
+def test_import_of_a_dangling_link_is_still_not_found(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    model = tmp_path / "model.stl"
+    try:
+        os.symlink(tmp_path / "deleted.stl", model)
+    except OSError as error:  # for example Windows without the symlink privilege
+        pytest.skip(f"cannot create a symbolic link: {error}")
+    code = cli.main(["import", str(model), "-o", str(tmp_path / "o.mrcast"), "--unit", "mm"])
+    err = capsys.readouterr().err
+    assert code == cli.EXIT_ERROR
+    assert err == f"error: casting model file not found: {model}\n"
 
 
 def test_import_of_an_unsupported_suffix_is_an_error_not_a_traceback(
@@ -289,7 +345,7 @@ def _record(project: Path) -> AnalysisRecord:
 
 def test_wall_text_shows_an_uncertainty_only_for_an_estimate(analyzed_project: Path) -> None:
     given = _record(analyzed_project)
-    assert cli._wall_text(given) == "40 mm"
+    assert cli_analysis._wall_text(given) == "40 mm"
     estimated = given.model_copy(
         update={
             "thinnest_wall_m": 0.038,
@@ -297,17 +353,60 @@ def test_wall_text_shows_an_uncertainty_only_for_an_estimate(analyzed_project: P
             "thinnest_wall_uncertainty_m": 0.006,
         }
     )
-    assert cli._wall_text(estimated) == "38 mm ± 6 mm"
+    assert cli_analysis._wall_text(estimated) == "38 mm ± 6 mm"
     no_uncertainty = estimated.model_copy(update={"thinnest_wall_uncertainty_m": None})
-    assert cli._wall_text(no_uncertainty) == "38 mm"
+    assert cli_analysis._wall_text(no_uncertainty) == "38 mm"
+
+
+@pytest.mark.parametrize(
+    ("wall_m", "uncertainty_m", "wall_line"),
+    [
+        (1e306, 0.006, "thinnest wall: inf mm (estimated"),
+        (0.0384655, 1e306, "thinnest wall: 38.47 mm (estimated"),
+    ],
+    ids=["huge value", "huge uncertainty"],
+)
+def test_info_shows_an_estimate_too_large_for_millimeters_without_its_uncertainty(
+    analyzed_project: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    wall_m: float,
+    uncertainty_m: float,
+    wall_line: str,
+) -> None:
+    # Issue #1370: format_with_uncertainty_mm raised ValueError and `mrf info` stopped.
+    from mrfoundry.project import save_project
+
+    loaded = load_project(analyzed_project)
+    record = loaded.project.analyses[0].model_copy(
+        update={
+            "thinnest_wall_m": wall_m,
+            "thinnest_wall_source": "estimated",
+            "thinnest_wall_uncertainty_m": uncertainty_m,
+        }
+    )
+    path = tmp_path / "huge.mrcast"
+    save_project(
+        loaded.project.model_copy(update={"analyses": [record]}),
+        path,
+        loaded.files,
+        provenance=loaded.provenance,
+    )
+    capsys.readouterr()
+    assert cli.main(["info", str(path)]) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert wall_line in captured.out
+    assert "shape-factor comparison" in captured.out  # the output after the wall line
 
 
 def test_modulus_text_when_the_analysis_predates_the_modulus(analyzed_project: Path) -> None:
     record = _record(analyzed_project).model_copy(update={"modulus": None})
     assert (
-        cli._modulus_text(record) == "not computed (analysis stored before the modulus was added)"
+        cli_analysis._modulus_text(record)
+        == "not computed (analysis stored before the modulus was added)"
     )
-    assert cli._deviation_text(record) is None
+    assert cli_analysis._deviation_text(record) is None
 
 
 def test_grid_shape_and_settled_text_tolerate_a_missing_or_odd_grid(
@@ -318,19 +417,19 @@ def test_grid_shape_and_settled_text_tolerate_a_missing_or_odd_grid(
     def with_grid(grid: dict[str, Any]) -> AnalysisRecord:
         return record.model_copy(update={"grid": grid})
 
-    assert cli._grid_shape(with_grid({"shape": [3, 4, 5]})) == "3 x 4 x 5"
-    assert cli._grid_shape(with_grid({"shape": "3x4x5"})) == "unknown"
-    assert cli._grid_shape(with_grid({"shape": [3, 4.5, 5]})) == "unknown"
-    assert cli._grid_shape(with_grid({})) == "unknown"
+    assert cli_analysis._grid_shape(with_grid({"shape": [3, 4, 5]})) == "3 x 4 x 5"
+    assert cli_analysis._grid_shape(with_grid({"shape": "3x4x5"})) == "unknown"
+    assert cli_analysis._grid_shape(with_grid({"shape": [3, 4.5, 5]})) == "unknown"
+    assert cli_analysis._grid_shape(with_grid({})) == "unknown"
 
-    assert cli._settled_text(with_grid({})) == ""
-    assert cli._settled_text(with_grid({"generation": {}})) == ""
+    assert cli_analysis._settled_text(with_grid({})) == ""
+    assert cli_analysis._settled_text(with_grid({"generation": {}})) == ""
     settled = {"generation": {"estimate_stable": True, "estimate_passes": [1, 2, 3]}}
-    assert cli._settled_text(with_grid(settled)) == ", settled after 3 grid passes"
+    assert cli_analysis._settled_text(with_grid(settled)) == ", settled after 3 grid passes"
     unsettled = {"generation": {"estimate_stable": False, "estimate_passes": [1, 2]}}
-    assert cli._settled_text(with_grid(unsettled)) == ", NOT settled after 2 grid passes"
+    assert cli_analysis._settled_text(with_grid(unsettled)) == ", NOT settled after 2 grid passes"
     assert (
-        cli._settled_text(with_grid({"generation": {"estimate_stable": False}}))
+        cli_analysis._settled_text(with_grid({"generation": {"estimate_stable": False}}))
         == ", NOT settled after 0 grid passes"
     )
 
@@ -351,3 +450,18 @@ def test_import_prints_a_small_volume_without_an_exponent(
     assert "volume: 0.00004 m3\n" in out
     assert "size: 0.04 x 0.04 x 0.025 m\n" in out
     assert "e-0" not in out
+
+
+def test_deviation_text_never_shows_a_deviation_beyond_the_tolerance_as_it(
+    analyzed_project: Path,
+) -> None:
+    # Issue #963: "+8.0 % ... tolerance 8 %" for a voxel volume 8.04 % above the model.
+    record = _record(analyzed_project)
+    assert record.modulus is not None
+    reference = record.modulus.reference_volume_m3
+    assert reference is not None
+    for fraction, shown in ((0.0804, "+8.04"), (-0.0801, "-8.01"), (0.07996, "+7.996")):
+        modulus = record.modulus.model_copy(update={"volume_m3": reference * (1.0 + fraction)})
+        assert cli_analysis._deviation_text(record.model_copy(update={"modulus": modulus})) == (
+            f"{shown} % from the model volume (the modulus carries this error; tolerance 8 %)"
+        )

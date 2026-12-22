@@ -176,6 +176,176 @@ def test_a_missing_page_of_the_guide_is_reported(viewer: "HelpViewer") -> None:
     assert viewer.link_notice.text() == "This page of the user guide is missing: no-such-page.md"
 
 
+def test_a_link_with_a_nul_is_a_missing_page(viewer: "HelpViewer") -> None:
+    _click(viewer, "a%00b.md")
+    assert viewer.current_page() == _REPO_GUIDE / "README.md"
+    assert viewer.link_notice.text() == "This page of the user guide is missing: a%00b.md"
+
+
+def test_a_path_that_cannot_be_checked_is_classified_missing(tmp_path: Path) -> None:
+    from PySide6.QtCore import QUrl
+
+    from mrfoundry.app.help_viewer import LinkKind, classify_link
+
+    readme = QUrl.fromLocalFile(str(tmp_path / USER_GUIDE_INDEX_NAME))
+    kind, resolved = classify_link(readme, QUrl("a%00b.md"), tmp_path)
+    assert kind is LinkKind.MISSING
+    assert resolved == readme.resolved(QUrl("a%00b.md"))
+
+
+def test_a_page_that_is_not_utf8_is_not_shown_and_raises_nothing(
+    qapp: "QApplication", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QTextDocument
+
+    from mrfoundry.app.help_viewer import HelpViewer
+
+    reported: list[object] = []
+    monkeypatch.setattr(sys, "excepthook", lambda *args: reported.append(args))
+    page = tmp_path / USER_GUIDE_INDEX_NAME
+    page.write_bytes(b"# T\xff\xfe [x](a.md)\n")
+    help_viewer = HelpViewer(tmp_path)
+    resource = help_viewer.browser.loadResource(
+        QTextDocument.ResourceType.MarkdownResource.value, QUrl.fromLocalFile(str(page))
+    )
+    help_viewer.show_index()
+    qapp.processEvents()
+    help_viewer.deleteLater()
+    qapp.processEvents()
+    assert resource is None
+    assert reported == []
+
+
+@pytest.fixture
+def copied_viewer(qapp: "QApplication", tmp_path: Path) -> Iterator["HelpViewer"]:
+    """A viewer of a copy of the guide, whose page files a test may remove."""
+    import shutil
+
+    from mrfoundry.app.help_viewer import HelpViewer
+
+    guide = tmp_path / "guide"
+    shutil.copytree(_REPO_GUIDE, guide)
+    help_viewer = HelpViewer(guide)
+    help_viewer.show_index()
+    help_viewer.show()
+    qapp.processEvents()
+    yield help_viewer
+    help_viewer.close()
+    help_viewer.deleteLater()
+    qapp.processEvents()
+
+
+def _missing_notice(page: Path) -> str:
+    from PySide6.QtCore import QUrl
+
+    address = QUrl.fromLocalFile(str(page)).toString()
+    return f"This page of the user guide is missing: {address}"
+
+
+def test_contents_to_a_removed_index_keeps_the_page_and_says_so(
+    copied_viewer: "HelpViewer",
+) -> None:
+    guide = copied_viewer.guide_dir
+    _click(copied_viewer, "troubleshooting.md")
+    (guide / USER_GUIDE_INDEX_NAME).unlink()
+
+    copied_viewer.home_button.click()
+
+    assert copied_viewer.current_page() == guide / "troubleshooting.md"
+    assert _first_line(copied_viewer) == "Troubleshooting"
+    assert copied_viewer.link_notice.text() == _missing_notice(guide / USER_GUIDE_INDEX_NAME)
+
+
+def test_back_to_a_removed_page_keeps_the_page_and_says_so(copied_viewer: "HelpViewer") -> None:
+    guide = copied_viewer.guide_dir
+    _click(copied_viewer, "troubleshooting.md")
+    (guide / USER_GUIDE_INDEX_NAME).unlink()
+
+    copied_viewer.back_button.click()
+
+    assert copied_viewer.current_page() == guide / "troubleshooting.md"
+    assert _first_line(copied_viewer) == "Troubleshooting"
+    assert copied_viewer.link_notice.text() == _missing_notice(guide / USER_GUIDE_INDEX_NAME)
+    assert copied_viewer.back_button.isEnabled()  # the history is kept as it was
+    assert not copied_viewer.forward_button.isEnabled()
+
+
+def test_forward_to_a_removed_page_keeps_the_page_and_says_so(
+    copied_viewer: "HelpViewer",
+) -> None:
+    guide = copied_viewer.guide_dir
+    _click(copied_viewer, "troubleshooting.md")
+    copied_viewer.back_button.click()
+    (guide / "troubleshooting.md").unlink()
+
+    copied_viewer.forward_button.click()
+
+    assert copied_viewer.current_page() == guide / USER_GUIDE_INDEX_NAME
+    assert _first_line(copied_viewer) == "User guide"
+    assert copied_viewer.link_notice.text() == _missing_notice(guide / "troubleshooting.md")
+
+
+def test_the_browser_keys_to_a_removed_page_keep_the_page_and_say_so(
+    copied_viewer: "HelpViewer",
+) -> None:
+    """Alt+Up (the browser's own Home key) and Alt+Left check the page file as well."""
+    from PySide6.QtCore import Qt
+
+    guide = copied_viewer.guide_dir
+    _click(copied_viewer, "troubleshooting.md")
+    (guide / USER_GUIDE_INDEX_NAME).unlink()
+
+    for key in (Qt.Key.Key_Up, Qt.Key.Key_Left):
+        copied_viewer.link_notice.clear()
+        _press(copied_viewer, copied_viewer.browser, key, alt=True)
+        assert copied_viewer.current_page() == guide / "troubleshooting.md"
+        assert copied_viewer.link_notice.text() == _missing_notice(guide / USER_GUIDE_INDEX_NAME)
+
+
+def test_contents_before_any_page_says_the_index_is_missing(
+    qapp: "QApplication", tmp_path: Path
+) -> None:
+    from mrfoundry.app.help_viewer import HelpViewer
+
+    help_viewer = HelpViewer(tmp_path)
+    help_viewer.show_index()
+    qapp.processEvents()
+    try:
+        assert help_viewer.current_page() is None
+        assert help_viewer.browser.toPlainText() == ""
+        assert help_viewer.link_notice.text() == _missing_notice(tmp_path / USER_GUIDE_INDEX_NAME)
+    finally:
+        help_viewer.deleteLater()
+        qapp.processEvents()
+
+
+def test_the_missing_page_notice_follows_a_language_switch(
+    qapp: "QApplication", copied_viewer: "HelpViewer"
+) -> None:
+    from PySide6.QtCore import QUrl
+
+    from mrfoundry.app.languages import LanguageSwitcher
+
+    guide = copied_viewer.guide_dir
+    _click(copied_viewer, "troubleshooting.md")
+    (guide / USER_GUIDE_INDEX_NAME).unlink()
+    copied_viewer.home_button.click()
+    english = copied_viewer.link_notice.text()
+    switcher = LanguageSwitcher(qapp)
+    switcher.set_language("pl")
+    qapp.processEvents()  # Qt delivers LanguageChange as an event
+    try:
+        polish = copied_viewer.link_notice.text()
+        assert polish != english
+        address = QUrl.fromLocalFile(str(guide / USER_GUIDE_INDEX_NAME)).toString()
+        assert polish.endswith(" " + address)
+    finally:
+        switcher.set_language("en")
+        qapp.processEvents()
+    assert copied_viewer.link_notice.text() == english
+
+
 def test_the_notice_clears_on_the_next_page(viewer: "HelpViewer") -> None:
     _click(viewer, "../cli.md")
     assert viewer.link_notice.text()
@@ -238,6 +408,36 @@ def test_placeholders_are_escaped_outside_code_only() -> None:
         "```\n"
         "After \\<y>.\n"
     )
+
+
+def _rendered(markdown: str) -> str:
+    from PySide6.QtGui import QTextDocument
+
+    from mrfoundry.app.help_viewer import escape_angle_brackets
+
+    document = QTextDocument()
+    document.setMarkdown(escape_angle_brackets(markdown))
+    return document.toPlainText()
+
+
+def test_an_escaped_placeholder_is_not_escaped_again(qapp: "QApplication") -> None:
+    from mrfoundry.app.help_viewer import escape_angle_brackets
+
+    assert escape_angle_brackets("\\<x>\n") == "\\<x>\n"
+    assert _rendered("\\<x>\n") == "<x>"
+    # An escaped backslash does not escape the ``<`` after it: that one still needs a backslash.
+    assert escape_angle_brackets("\\\\<x> tail\n") == "\\\\\\<x> tail\n"
+    assert _rendered("\\\\<x> tail\n") == "\\<x> tail"
+
+
+def test_a_fence_closes_only_at_a_bare_fence_line(qapp: "QApplication") -> None:
+    from mrfoundry.app.help_viewer import escape_angle_brackets
+
+    markdown = "```\n<x>\n```python\n<y>\n```\n<z>\n"
+    assert escape_angle_brackets(markdown) == "```\n<x>\n```python\n<y>\n```\n\\<z>\n"
+    assert _rendered(markdown).split("\n") == ["<x>", "```python", "<y>", "<z>"]
+    # Trailing whitespace after the fence characters still closes the fence.
+    assert escape_angle_brackets("~~~~\n<a>\n~~~~ \t\n<b>\n") == "~~~~\n<a>\n~~~~ \t\n\\<b>\n"
 
 
 @pytest.mark.parametrize("page", sorted(path.name for path in _REPO_GUIDE.glob("*.md")))

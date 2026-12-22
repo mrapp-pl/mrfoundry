@@ -106,19 +106,26 @@ from __future__ import annotations
 import math
 from collections.abc import Iterator
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Literal
 
 import edt
 import numpy as np
 from numpy.typing import NDArray
-from scipy import ndimage
 
 from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
-from mrfoundry.mesh.alignment import COUNT_RTOL, coordinate_band_voxels, max_abs_coordinate_m
+from mrfoundry.mesh.alignment import (
+    COUNT_RTOL,
+    _integer,
+    coordinate_band_voxels,
+    max_abs_coordinate_m,
+)
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = [
     "DISTANCE_FIELD_RTOL",
+    "EDT_MAX_SQUARED_EXTENT_M2",
+    "EDT_MIN_SQUARED_SPACING_M2",
     "EXPLICIT_INPUT_ADVICE",
     "GIVEN_WALL_ABOVE_EXTENT_QUANTITY",
     "HIDDEN_RIDGE_MIN_VOXELS",
@@ -131,6 +138,7 @@ __all__ = [
     "WALL_ESTIMATE_BOUNDED_MIN_VOXELS",
     "WALL_ESTIMATE_UNCERTAINTY_VOXELS",
     "WallEstimate",
+    "check_edt_float32_range",
     "estimate_thinnest_wall",
     "given_wall_exceeds_extent",
     "hidden_section_warnings",
@@ -177,6 +185,21 @@ _CANDIDATE_BATCH = 262_144
 """Largest number of ridge candidates whose window half-widths, coordinates and thickness
 estimates are computed at once. It bounds the working memory of the ridge test that does
 not grow with the grid. A numerical parameter, not a physical constant."""
+
+# The edt package works with squared distances in float32. The two limits below are derived
+# from that type, not from physics, and are not data constants: outside them the squared
+# distances underflow to subnormals or zero, or overflow to inf, and the field is silently
+# wrong (issues #1608 and #1643).
+_EDT_FINFO = np.finfo(np.float32)
+
+EDT_MIN_SQUARED_SPACING_M2 = float(_EDT_FINFO.tiny)
+"""Smallest squared voxel edge, in square meters, that ``edt`` can compute with: the
+smallest normal float32. Below it, the squared distances lose precision or become 0."""
+
+EDT_MAX_SQUARED_EXTENT_M2 = float(_EDT_FINFO.max)
+"""Largest sum of the squared grid extents along the three axes, in square meters, that
+``edt`` can compute with: the largest finite float32. Above it, the squared distances can
+overflow to inf."""
 
 DISTANCE_FIELD_RTOL = 1e-6
 """Relative precision of the distance field, which the ``edt`` package computes in single
@@ -232,6 +255,26 @@ def _voxel_count(thickness_m: float, largest_m: float) -> float:
             "number of voxels"
         )
     return count
+
+
+def _too_few_texts(count: float, min_voxels: float) -> tuple[str, str]:
+    """A count below ``min_voxels`` and that minimum, as written in a warning message.
+
+    Two decimals and six significant digits, as long as the count then reads below the
+    minimum. Otherwise the count gets more decimals: 3.996 of 4 voxels reads ``3.996``, not
+    ``4.00`` (issue #965). The minimum gets all its digits only where six would write it at
+    or below the count.
+    """
+    text, limit = f"{count:.2f}", f"{min_voxels:g}"
+    if Decimal(text) >= Decimal(limit) and count >= float(limit):
+        limit = repr(float(min_voxels))
+    decimals = 2
+    # Compared as decimals, not floats: every float has a finite decimal expansion, so the
+    # loop ends for any count below the minimum.
+    while Decimal(text) >= Decimal(limit):
+        decimals += 1
+        text = f"{count:.{decimals}f}"
+    return text, limit
 
 
 def wall_count_band_voxels(grid: VoxelGrid) -> float:
@@ -305,14 +348,15 @@ def voxels_across_wall(
     count = _voxel_count(thickness_m, largest)
     if count >= min_voxels * (1.0 - COUNT_RTOL) - band_voxels:
         return Result[float](value=count, unit="1")
+    count_text, min_text = _too_few_texts(count, min_voxels)
     warning = RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=VOXELS_ACROSS_WALL_QUANTITY,
         value=count,
         valid_range=voxels_across_wall_range(min_voxels),
         message=(
-            f"only {count:.2f} voxels across a {thickness_m:.6g} m wall "
-            f"(voxel {largest:.6g} m); at least {min_voxels:g} are needed "
+            f"only {count_text} voxels across a {thickness_m:.6g} m wall "
+            f"(voxel {largest:.6g} m); at least {min_text} are needed "
             "for a reliable distance field"
         ),
     )
@@ -405,9 +449,12 @@ def model_extent_warnings(
     )
     if not (too_few or wall_above):
         return []
+    count_text, min_text = f"{count:.2f}", f"{min_voxels:g}"
+    if too_few:
+        count_text, min_text = _too_few_texts(count, min_voxels)
     only = "only " if too_few else ""
     details = [
-        f"{only}{count:.2f} voxels across the model, whose smallest bounding-box extent is "
+        f"{only}{count_text} voxels across the model, whose smallest bounding-box extent is "
         f"{min_extent_m:.6g} m (voxel {largest:.6g} m)"
     ]
     if wall_above:
@@ -419,7 +466,7 @@ def model_extent_warnings(
         details.append(f"the given thinnest wall is {given_wall_m:.6g} m")
     if too_few:
         details.append(
-            f"at least {min_voxels:g} voxels are needed across the model, so the distance "
+            f"at least {min_text} voxels are needed across the model, so the distance "
             "field is unreliable"
         )
     remedies = []
@@ -508,7 +555,44 @@ class WallEstimate:
         return self.hidden_max_distance_m / self.spacing_m
 
 
+def check_edt_float32_range(grid: VoxelGrid) -> None:
+    """Raise if the squared distances of ``grid`` leave the normal float32 range of ``edt``.
+
+    The ``edt`` package computes squared distances in float32. Call this before it runs on
+    ``grid``: the check only rejects grids, it does not change how a grid within the range
+    is computed.
+
+    Args:
+        grid: The voxel grid.
+
+    Raises:
+        ValueError: If the squared smallest voxel edge is below
+            :data:`EDT_MIN_SQUARED_SPACING_M2`, or the sum of the squared grid extents is
+            above :data:`EDT_MAX_SQUARED_EXTENT_M2`.
+    """
+    spacing_m = np.asarray(grid.spacing_m, dtype=np.float64)
+    # Squares far outside the float32 range may under- or overflow float64 too; 0 and inf
+    # are rejected below all the same.
+    with np.errstate(under="ignore", over="ignore"):
+        min_squared_spacing_m2 = float(spacing_m.min() ** 2)
+        extent_m = np.asarray(grid.shape, dtype=np.float64) * spacing_m
+        squared_extent_m2 = float(np.sum(extent_m**2))
+    if min_squared_spacing_m2 < EDT_MIN_SQUARED_SPACING_M2:
+        raise ValueError(
+            f"spacing_m {grid.spacing_m} is too small for the float32 distance transform: "
+            f"the smallest squared spacing {min_squared_spacing_m2!r} m^2 is below the "
+            f"smallest normal float32 {EDT_MIN_SQUARED_SPACING_M2!r}"
+        )
+    if not squared_extent_m2 <= EDT_MAX_SQUARED_EXTENT_M2:
+        raise ValueError(
+            f"spacing_m {grid.spacing_m} on a grid of shape {grid.shape} is too large for the "
+            f"float32 distance transform: the squared grid extent {squared_extent_m2!r} m^2 "
+            f"is above the largest float32 {EDT_MAX_SQUARED_EXTENT_M2!r}"
+        )
+
+
 def _distance_field(grid: VoxelGrid, parallel: int = 1) -> NDArray[np.float64]:
+    check_edt_float32_range(grid)
     # The edt package needs a writable buffer; the grid mask is read-only.
     field = edt.edt(
         np.array(grid.mask, order="C", copy=True),
@@ -581,6 +665,8 @@ def _sorted_candidates(
     field: NDArray[np.float64], mask: NDArray[np.bool_]
 ) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
     """Flat indices and values of the inside local maxima, in increasing order of value."""
+    from scipy import ndimage  # heavy: keep it off the import path of the CLI
+
     is_candidate = np.less_equal(ndimage.maximum_filter(field, size=3, mode="constant"), field)
     is_candidate &= mask
     flat = np.flatnonzero(is_candidate)
@@ -637,6 +723,8 @@ def _ridges(field: NDArray[np.float64], grid: VoxelGrid) -> _Ridges:
         The smallest ridge value, the thinnest-wall estimate, and the value and thickness
         estimate of the shallowest hidden ridge (``None`` when there is none).
     """
+    from scipy import ndimage
+
     field = np.ascontiguousarray(field, dtype=np.float64)
     shape = field.shape
     flat, values = _sorted_candidates(field, grid.mask)
@@ -702,6 +790,31 @@ def _ridges(field: NDArray[np.float64], grid: VoxelGrid) -> _Ridges:
     return _Ridges(ridge, thickness, hidden_m, hidden_thickness)
 
 
+def _check_given_field(field: NDArray[np.float64], grid: VoxelGrid) -> None:
+    """Raise if ``field`` cannot be a distance field of ``grid`` (issue #1668).
+
+    The ridge search relies on the three properties checked here; on another field it fails
+    with an unrelated error or gives a wrong estimate. The minimum and the maximum of an
+    array that holds a NaN are NaN, so the two of them show every value that is not finite.
+    """
+    smallest, largest = float(field.min()), float(field.max())
+    if not (math.isfinite(smallest) and math.isfinite(largest)):
+        raise ValueError(
+            f"distance_m must be finite on the whole grid, got a minimum of {smallest!r} "
+            f"and a maximum of {largest!r}"
+        )
+    if smallest < 0.0:
+        raise ValueError(
+            f"distance_m must not be negative on any voxel of the grid, got {smallest!r}"
+        )
+    not_positive = int(np.count_nonzero(grid.mask & (field <= 0.0)))
+    if not_positive:
+        raise ValueError(
+            "distance_m must be positive on every voxel inside the solid, got 0 on "
+            f"{not_positive} of {grid.inside_count} voxels"
+        )
+
+
 def estimate_thinnest_wall(
     grid: VoxelGrid, *, distance_m: NDArray[np.float64] | None = None, parallel: int = 1
 ) -> WallEstimate | None:
@@ -711,26 +824,36 @@ def estimate_thinnest_wall(
         grid: The voxel grid.
         distance_m: The Euclidean distance field of ``grid`` (distance from each inside
             voxel center to the nearest outside voxel center, grid border outside), when the
-            caller has already computed it; ``None`` computes it here.
-        parallel: Number of threads of the distance transform computed here.
+            caller has already computed it; ``None`` computes it here. It must be finite
+            and not negative on the whole grid, and positive inside the solid.
+        parallel: Number of threads of the distance transform computed here. Its type is
+            checked for a given ``distance_m`` too.
 
     Returns:
         The estimate, or ``None`` when the grid has no voxel inside the solid.
 
     Raises:
-        ValueError: If ``distance_m`` does not have the shape of the grid.
+        TypeError: If ``parallel`` is not an integer (any integer type except ``bool`` is
+            accepted).
+        ValueError: If ``distance_m`` does not have the shape of the grid, is not finite or
+            is negative on some voxel of the grid, or is not positive on some voxel inside
+            the solid. Also if the distance field is computed here (``distance_m`` is
+            ``None`` and the grid has a voxel inside the solid) and the grid is outside the
+            float32 range of the distance transform (see :func:`check_edt_float32_range`).
     """
-    if distance_m is not None and np.shape(distance_m) != grid.shape:
-        raise ValueError(
-            f"distance field shape {np.shape(distance_m)} does not match grid shape {grid.shape}"
-        )
+    parallel = _integer(parallel, "parallel")
+    given: NDArray[np.float64] | None = None
+    if distance_m is not None:
+        if np.shape(distance_m) != grid.shape:
+            raise ValueError(
+                f"distance field shape {np.shape(distance_m)} does not match grid shape "
+                f"{grid.shape}"
+            )
+        given = np.asarray(distance_m, np.float64)
+        _check_given_field(given, grid)
     if not grid.mask.any():
         return None
-    field = (
-        _distance_field(grid, parallel)
-        if distance_m is None
-        else np.asarray(distance_m, np.float64)
-    )
+    field = _distance_field(grid, parallel) if given is None else given
     ridges = _ridges(field, grid)
     return WallEstimate(
         max_distance_m=ridges.ridge_m,
@@ -794,14 +917,15 @@ def wall_resolution_check(
     count = _voxel_count(max(thickness_m, 0.0), largest)
     if count >= min_voxels * (1.0 - DISTANCE_FIELD_RTOL):
         return Result[float](value=count, unit="1")
+    count_text, min_text = _too_few_texts(count, min_voxels)
     warning = RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=VOXELS_ACROSS_WALL_QUANTITY,
         value=count,
         valid_range=voxels_across_wall_range(min_voxels),
         message=(
-            f"only about {count:.2f} voxels across the thinnest wall (estimated "
-            f"{thickness_m:.6g} m, voxel {largest:.6g} m); at least {min_voxels:g} are "
+            f"only about {count_text} voxels across the thinnest wall (estimated "
+            f"{thickness_m:.6g} m, voxel {largest:.6g} m); at least {min_text} are "
             "needed, so the distance field and the thinnest-wall estimate are unreliable; "
             f"{EXPLICIT_INPUT_ADVICE}"
         ),

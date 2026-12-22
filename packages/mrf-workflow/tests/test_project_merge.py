@@ -222,3 +222,31 @@ def _stored_under(loaded: LoadedProject, old_name: str, new_name: str) -> Loaded
         provenance=loaded.provenance.model_copy(update={"steps": steps}),
         files=files,
     )
+
+
+def _with_versions(loaded: LoadedProject, versions: dict[str, str]) -> LoadedProject:
+    """Return ``loaded`` with its provenance ``tool_versions`` replaced by ``versions``."""
+    provenance = loaded.provenance.model_copy(update={"tool_versions": versions})
+    return LoadedProject(project=loaded.project, provenance=provenance, files=loaded.files)
+
+
+def test_the_held_tool_versions_win_and_versions_on_one_side_are_kept(
+    plate_project: Path,
+) -> None:
+    # The program re-analyzed the project with newer tools while the file on disk still
+    # records older versions. The merged project must record the versions of the tools that
+    # computed the held results, like recording a step does (newest versions win).
+    _analyze(plate_project, COARSE_SPACING_M, NOW)
+    loaded = load_project(plate_project)
+    on_disk = _with_versions(loaded, {"mrf-analysis": "0.1.0", "only-on-disk": "1.0"})
+    held = _with_versions(loaded, {"mrf-analysis": "0.2.0", "only-held": "2.0"})
+
+    merged = merge_stored_analyses(on_disk, held)
+
+    assert merged.provenance.tool_versions == {
+        "mrf-analysis": "0.2.0",
+        "only-on-disk": "1.0",
+        "only-held": "2.0",
+    }
+    # Merging the same held project again changes nothing more.
+    assert merge_stored_analyses(merged, held).provenance == merged.provenance

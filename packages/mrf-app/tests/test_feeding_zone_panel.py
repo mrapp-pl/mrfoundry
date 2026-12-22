@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -50,7 +50,11 @@ def _wait_idle(window: MainWindow) -> None:
 
 
 @pytest.fixture
-def window(qapp: QApplication, tmp_path: Path) -> Iterator[MainWindow]:
+def window(
+    qapp: QApplication,
+    tmp_path: Path,
+    dispose_window: Callable[[QApplication, MainWindow], None],
+) -> Iterator[MainWindow]:
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.main import create_main_window
@@ -61,9 +65,11 @@ def window(qapp: QApplication, tmp_path: Path) -> Iterator[MainWindow]:
         main_window.show()
     qapp.processEvents()
     yield main_window
+    # Deleting a window whose background job still runs aborts the process (a test that
+    # failed mid-job): let the job end first.
+    _wait_idle(main_window)
     main_window.set_language("en")
-    main_window.close()
-    qapp.processEvents()
+    dispose_window(qapp, main_window)
 
 
 @pytest.fixture
@@ -490,7 +496,7 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     assert title == "Check convergence (h/2)"
     assert "At h/2 the solid has about 8,000,000 voxels: 1,000,000 at h times 8" in text
     assert (
-        "The whole check took about 4.4 to 20.4 s on the measurement computer "
+        "The whole check took about 6.1 to 22.6 s on the measurement computer "
         "for 1 million voxels at h and more; fewer voxels took less."
     ) in text
     assert "about 0.9 GiB" in text  # 1e6 voxels x 977 B (measured at about 1e6: 584 to 941 MiB)
@@ -528,6 +534,78 @@ def test_a_failed_routes_job_shows_the_error_dialog(
     _wait_for_job(analyzed, analyzed.find_feeding_routes())
     assert shown == ["Feeding routes failed"]
     assert _panel(analyzed).routes is None
+
+
+def _failed_convergence_dialogs(
+    analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> list[tuple[str, str, str]]:
+    """Title, text and detailed text of the dialogs shown when the convergence job fails."""
+    from PySide6.QtWidgets import QMessageBox
+
+    def fail(*_args: object) -> None:
+        raise error
+
+    monkeypatch.setattr("mrfoundry.app.main_window_zones.run_hot_spot_convergence", fail)
+    shown: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "exec",
+        lambda box: shown.append((box.windowTitle(), box.text(), box.detailedText())),
+    )
+    _find(analyzed)
+    _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
+    assert _panel(analyzed).convergence is None
+    return shown
+
+
+def test_a_cell_limit_in_the_convergence_check_names_the_finer_grid_of_the_check(
+    analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.mesh import CellLimitError
+
+    detail = "the grid would have 126506008 cells, more than max_cells=100000000"
+    shown = _failed_convergence_dialogs(analyzed, monkeypatch, CellLimitError(detail))
+    assert [title for title, _text, _detail in shown] == ["Convergence check failed"]
+    text = shown[0][1]
+    assert text == (
+        "The convergence of the hot spots could not be checked:\n"
+        "The finer voxel grid of the check (half the voxel spacing of the shown analysis) "
+        "would exceed the cell limit. Run the analysis with a coarser resolution first, "
+        "then check the convergence again."
+    )
+    assert "Enter a coarser voxel spacing" not in text  # the check has no spacing to enter
+    assert detail not in text  # English detail only under "Show Details..."
+    assert detail in shown[0][2]
+
+
+def test_other_convergence_errors_keep_the_general_error_text(
+    analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app.error_texts import describe_error
+
+    error = ValueError("the mesh is not the mesh of the field")
+    shown = _failed_convergence_dialogs(analyzed, monkeypatch, error)
+    assert [(title, text) for title, text, _detail in shown] == [
+        (
+            "Convergence check failed",
+            "The convergence of the hot spots could not be checked:\n" + describe_error(error),
+        )
+    ]
+
+
+def test_the_cell_limit_text_of_the_convergence_check_is_translated(
+    analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.mesh import CellLimitError
+
+    analyzed.set_language("pl")
+    shown = _failed_convergence_dialogs(analyzed, monkeypatch, CellLimitError("too many cells"))
+    assert [title for title, _text, _detail in shown] == ["Sprawdzenie zbieżności nie powiodło się"]
+    assert shown[0][1].endswith(
+        "Drobniejsza siatka wokselowa sprawdzenia (połowa rozmiaru woksela pokazanej analizy) "
+        "przekroczyłaby limit liczby komórek. Najpierw wykonaj analizę z mniejszą "
+        "rozdzielczością, a potem ponownie sprawdź zbieżność."
+    )
 
 
 def test_extra_texts_follow_the_language(analyzed: MainWindow) -> None:
@@ -595,7 +673,7 @@ def test_the_highlighted_zone_is_the_row_last_clicked_not_the_smallest_label(
 def test_tab_leaves_the_read_only_tables(analyzed: MainWindow) -> None:
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QWidget
 
     _find(analyzed)
     panel = _panel(analyzed)
@@ -620,6 +698,45 @@ def test_tab_leaves_the_read_only_tables(analyzed: MainWindow) -> None:
     QTest.keyClick(panel.zone_table, Qt.Key.Key_Tab)
     QApplication.processEvents()
 
-    # Focus moves on to the neck table instead of to the next cell of the zone table.
-    assert QApplication.focusWidget() is panel.neck_table
+    # Focus leaves the zone table instead of moving to its next cell. It reaches the text of
+    # the necks label first (Tab reaches the panel labels, #1246), then the neck table.
+    assert QApplication.focusWidget() is panel.necks_label
     assert (panel.zone_table.currentRow(), panel.zone_table.currentColumn()) == (0, 0)
+    QTest.keyClick(panel.necks_label, Qt.Key.Key_Tab)
+    QApplication.processEvents()
+    assert QApplication.focusWidget() is panel.neck_table
+
+    # Further Tabs still reach the enabled buttons below the tables.
+    reached = []
+    for _ in range(len(panel.findChildren(QWidget))):
+        focused = QApplication.focusWidget()
+        assert focused is not None
+        QTest.keyClick(focused, Qt.Key.Key_Tab)
+        QApplication.processEvents()
+        reached.append(QApplication.focusWidget())
+    buttons = [b for b in (panel.convergence_button, panel.routes_button) if b.isEnabled()]
+    assert buttons
+    assert all(button in reached for button in buttons)
+
+
+def test_the_tables_carry_accessible_names_in_both_languages(analyzed: MainWindow) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    _find(analyzed)
+    panel = _panel(analyzed)
+    tables = (panel.zone_table, panel.neck_table, panel.route_table)
+    assert [table.accessibleName() for table in tables] == [
+        "Feeding zones",
+        "Necks between touching zones",
+        "Feeding routes",
+    ]
+    analyzed.set_language("pl")
+    QApplication.processEvents()
+    assert [table.accessibleName() for table in tables] == [
+        "Strefy zasilania",
+        "Przewężenia między stykającymi się strefami",
+        "Drogi zasilania",
+    ]
+    analyzed.set_language("en")
+    QApplication.processEvents()
+    assert panel.neck_table.accessibleName() == "Necks between touching zones"

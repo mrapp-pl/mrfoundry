@@ -28,7 +28,11 @@ from hypothesis import strategies as st
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
 from mrfoundry.project import LoadedProject, load_project
-from mrfoundry.project.paths import INPUT_DIR, validate_data_file_name
+from mrfoundry.project.paths import (
+    INPUT_DIR,
+    MAX_PATH_COMPONENT_BYTES,
+    validate_data_file_name,
+)
 from mrfoundry.workflow import (
     ANALYSIS_STEP_NAME,
     create_project_from_import,
@@ -82,6 +86,43 @@ def test_a_safe_file_name_passes_the_archive_name_check(name: str) -> None:
 )
 def test_known_tricky_names_pass_the_archive_name_check(name: str) -> None:
     validate_data_file_name(INPUT_DIR + _safe_file_name(name))
+
+
+@pytest.mark.parametrize(
+    ("name", "suffix"),
+    [
+        ("a" * 251 + ".stl", ".stl"),
+        ("a" * 300 + ".stl", ".stl"),
+        ("CON." + "a" * 247 + ".stl", ".stl"),
+        ("é" * 200 + ".step", ".step"),
+        ("a." + "b" * 300, None),
+        ("_." + "a" * 300, None),
+        ("_." + "a" * 250, "." + "a" * 250),
+    ],
+)
+def test_a_long_name_is_shortened_to_one_path_component(name: str, suffix: str | None) -> None:
+    safe = _safe_file_name(name)
+
+    validate_data_file_name(INPUT_DIR + safe)
+    assert len(safe.encode("utf-8")) <= MAX_PATH_COMPONENT_BYTES
+    if suffix is not None:
+        assert safe.endswith(suffix)
+
+
+@_SETTINGS
+@given(
+    stem=st.text(alphabet="._/\\:<>|?*\x00 ", max_size=8),
+    # Safe characters, so the sanitized suffix keeps its length (a run of unsafe ones
+    # collapses to one underscore).
+    suffix=st.text(alphabet="abcXYZ0189_-", min_size=240, max_size=400),
+)
+def test_a_name_with_no_usable_stem_and_a_long_suffix_fits_one_path_component(
+    stem: str, suffix: str
+) -> None:
+    safe = _safe_file_name(stem + "." + suffix)
+
+    validate_data_file_name(INPUT_DIR + safe)
+    assert len(safe.encode("utf-8")) <= MAX_PATH_COMPONENT_BYTES
 
 
 @_SETTINGS

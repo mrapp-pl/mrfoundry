@@ -3,6 +3,8 @@ name = "mrfoundry-workspace"
 version = "0.0.0"
 description = "uv workspace root for mrFOUNDRY Cast Design."
 requires-python = ">=3.13"
+license = "PolyForm-Noncommercial-1.0.0"
+license-files = ["LICENSE"]
 dependencies = [
     "mrf-core",
     "mrf-project",
@@ -25,6 +27,7 @@ dev = [
     "hypothesis>=6.120",
     "import-linter>=2.1",
     "jsonschema>=4.23",
+    "pyopencl>=2026.1",
 ]
 # Windows installer build (see installer/README.md); not installed by a plain `uv sync`.
 installer = [
@@ -40,8 +43,8 @@ package = false
 
 [tool.uv.workspace]
 members = ["packages/*"]
-# C++ placeholders without a Python package yet.
-exclude = ["packages/mrf-native", "packages/mrf-solid"]
+# C++ placeholder without a Python package yet.
+exclude = ["packages/mrf-solid"]
 
 [tool.uv.sources]
 mrf-core = { workspace = true }
@@ -100,6 +103,7 @@ mypy_path = [
     "packages/mrf-report/src",
     "packages/mrf-assistant/src",
     "packages/mrf-app/src",
+    "packages/mrf-native/src",
     "packages/mrf-core/tests",
     "packages/mrf-project/tests",
     "packages/mrf-geometry/tests",
@@ -111,6 +115,7 @@ mypy_path = [
     "packages/mrf-report/tests",
     "packages/mrf-assistant/tests",
     "packages/mrf-app/tests",
+    "packages/mrf-native/tests",
 ]
 namespace_packages = true
 explicit_package_bases = true
@@ -179,6 +184,7 @@ root_packages = [
     "mrfoundry.report",
     "mrfoundry.assistant",
     "mrfoundry.app",
+    "mrfoundry.native",
 ]
 include_external_packages = true
 
@@ -210,6 +216,7 @@ forbidden_modules = [
     "mrfoundry.report",
     "mrfoundry.assistant",
     "mrfoundry.app",
+    "mrfoundry.native",
     "numpy",
     "scipy",
     "OCP",
@@ -230,6 +237,7 @@ forbidden_modules = [
     "mrfoundry.report",
     "mrfoundry.assistant",
     "mrfoundry.app",
+    "mrfoundry.native",
     "numpy",
     "scipy",
     "OCP",

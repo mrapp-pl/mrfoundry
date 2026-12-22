@@ -254,6 +254,8 @@ def test_runtime_notices_add_msvc_only_on_windows(tool: ModuleType, tmp_path: Pa
                 tool.PackageNotice, tool.LicenseFile
             )
         ],
+        "nanobind",
+        "robin-map",
     ]
     assert [n.name for n in elsewhere] == ["CPython"]
     msvc = on_windows[1]

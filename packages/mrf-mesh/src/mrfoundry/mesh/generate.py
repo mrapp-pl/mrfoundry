@@ -22,12 +22,13 @@
    looks for surface with no inside, or no outside, voxel near it);
    when part of the surface lies on a section with fewer voxels across it than required
    that the estimate does not see (a short web between thicker sections; unless the
-   thinnest wall is given, or the estimate already has too few voxels); when the surface
-   shows a section thinner than the estimate allows that has no ridge for the estimate to
-   take (a web shorter than it is thick; reported like a hidden ridge); or when the model
-   lies so far from the origin, measured in voxels, that float32 rounding of its
-   coordinates (an STL file) may change the mask (the coordinate band of
-   :mod:`mrfoundry.mesh.alignment` exceeds its cap).
+   thinnest wall is given, or the estimate already has too few voxels), with a proposal of
+   a denser grid, for which the measure is taken again; when the surface shows a section
+   thinner than the estimate allows that has no ridge for the estimate to take (a web
+   shorter than it is thick; reported like a hidden ridge); or when the model lies so far
+   from the origin, measured in voxels, that float32 rounding of its coordinates (an STL
+   file) may change the mask (the coordinate band of :mod:`mrfoundry.mesh.alignment`
+   exceeds its cap).
 
 The thinnest wall is decided here, once: :attr:`GeneratedVoxelGrid.thinnest_wall_m` is the
 given thickness, or the estimate taken on the very grid that is returned, with its stated
@@ -152,8 +153,9 @@ cube, 24 for a plate 8 voxels thick (grid 802 x 802 x 10) and 32 for a plate one
 thick (1002 x 1002 x 3). A grid kept from an earlier pass of the automatic spacing adds a
 byte per cell of its own. The rest does not grow with the grid: the (triangle, column)
 pairs of the fill and the ridge candidates handled at once (a few tens of MB each), and
-the surface samples of the fill check, at most 2e6 (324 MB measured at that cap). This
-fits a 16 GB workstation with room for the rest of the application.
+the surface samples of the fill check, at most 2e6 (293 MB measured at that cap,
+with and without thin sections). This fits a 16 GB workstation with room for the rest of
+the application.
 Before issue #239 (finding 4) a large face triangle of a plate was filled in one piece and
 every ridge candidate held its own index arrays: 76 to 198 bytes per cell on plate-like
 grids, three to five times the 25 bytes per cell then documented.
@@ -177,6 +179,9 @@ from mrfoundry.mesh.alignment import (
     MAX_COORDINATE_BAND_VOXELS,
     Alignment,
     GridLayout,
+    _integer,
+    _real_as_float,
+    _real_triple,
     coordinate_band_voxels,
     layout_voxel_grid,
     max_abs_coordinate_m,
@@ -185,8 +190,11 @@ from mrfoundry.mesh.errors import CellLimitError
 from mrfoundry.mesh.fill_check import (
     BoundaryTest,
     FillCheck,
+    LocatedFillCheck,
+    _rounded_down,
     check_fill,
     fill_check_warnings,
+    locate_fill_check,
     sections_thinner_than,
     thin_section_warnings,
 )
@@ -224,6 +232,7 @@ __all__ = [
     "EstimatePass",
     "GeneratedVoxelGrid",
     "generate_voxel_grid",
+    "locate_grid_quality",
 ]
 
 MAX_CELLS = 100_000_000
@@ -357,6 +366,11 @@ class GeneratedVoxelGrid:
             ``None`` for a given thickness, without a value, or for an estimate of fewer
             than :data:`~mrfoundry.mesh.resolution.WALL_ESTIMATE_BOUNDED_MIN_VOXELS`
             voxels (not stated).
+        located_fill_check: :attr:`fill_check` located on the triangles of the surface
+            mesh, as :func:`locate_grid_quality` gives it; ``None`` unless
+            :func:`generate_voxel_grid` was asked for it (``locate_quality=True``). Not part
+            of the provenance, and left out of equality, hash and ``repr``: a result
+            compares as its grid and parameters alone.
     """
 
     grid: VoxelGrid
@@ -373,6 +387,9 @@ class GeneratedVoxelGrid:
     estimate_stable: bool | None = None
     fill_check: FillCheck | None = None
     thinnest_wall_uncertainty_m: float | None = None
+    located_fill_check: LocatedFillCheck | None = dataclasses.field(
+        default=None, compare=False, repr=False
+    )
 
     @property
     def has_warnings(self) -> bool:
@@ -412,11 +429,10 @@ def _isotropic(value: float) -> tuple[float, float, float]:
 
 
 def _requested_spacing(spacing_m: ArrayLike) -> tuple[float, float, float]:
-    spacing = np.broadcast_to(np.asarray(spacing_m, dtype=np.float64), (3,))
-    if not np.all(np.isfinite(spacing)) or np.any(spacing <= 0.0):
+    spacing = _real_triple(spacing_m, "spacing_m")
+    if not all(math.isfinite(s) and s > 0.0 for s in spacing):
         raise ValueError(f"voxel spacing must be positive and finite, got {spacing_m!r}")
-    x, y, z = (float(v) for v in spacing)
-    return x, y, z
+    return spacing
 
 
 def _fit_cell_limit(
@@ -595,6 +611,16 @@ class _FillSource:
             thin_section_m=thin_section_m,
         )
 
+    def locate(self, grid: VoxelGrid, thin_section_m: float | None) -> LocatedFillCheck:
+        """The fill check located on the triangles; arguments as in :meth:`check`."""
+        return locate_fill_check(
+            grid,
+            self.triangles_m,
+            inward_normals=self.inward_normals,
+            on_boundary=self.on_boundary,
+            thin_section_m=thin_section_m,
+        )
+
     def thinner_section(
         self, grid: VoxelGrid, estimate: WallEstimate, min_voxels: float
     ) -> float | None:
@@ -640,6 +666,49 @@ class _FillSource:
             on_boundary=self.on_boundary,
         )
         return None if share.within_tolerance else share.section_m
+
+
+def _denser_spacing(
+    fill_source: _FillSource,
+    bounds: NDArray[np.float64],
+    alignment: Alignment,
+    fill: FillCheck,
+    min_voxels: float,
+) -> tuple[float, bool]:
+    """The voxel edge to propose where the grid does not resolve the thin sections.
+
+    The edge that puts ``min_voxels`` voxels across the section measured at the tolerated
+    share. Next to a sharp edge that section is measured too thick on a coarse grid
+    (:attr:`~mrfoundry.mesh.fill_check.FillCheck.thin_section_target_m`), so the
+    thin-section measure is taken for the grid of the proposed edge, as the fill check of
+    that grid would take it, and the edge follows from the section measured there until the
+    share is within the tolerance. This needs the surface and the layout only, not the
+    grid. It is bounded like the passes of the automatic spacing.
+
+    Returns:
+        The edge, rounded down, and whether the measure passes on its grid.
+    """
+    section_m = fill.thin_section_target_m
+    assert section_m is not None  # the share exceeds the tolerance
+    assert fill_source.inward_normals is not None  # the share was measured
+    for _ in range(MAX_ESTIMATE_PASSES):
+        spacing = _rounded_down(section_m / min_voxels)
+        try:
+            spacings = layout_voxel_grid(bounds, spacing, alignment).spacing_m
+        except ValueError:  # no grid of this edge takes the alignment
+            return spacing, False
+        share = sections_thinner_than(
+            fill_source.triangles_m,
+            fill_source.inward_normals,
+            min_voxels * max(spacings),
+            spacings,
+            on_boundary=fill_source.on_boundary,
+        )
+        if share.within_tolerance:
+            return spacing, True
+        assert share.section_m is not None  # set whenever the share exceeds the tolerance
+        section_m = share.section_m
+    return _rounded_down(section_m / min_voxels), False
 
 
 def _pass_resolved(fill: FillCheck) -> bool:
@@ -843,6 +912,7 @@ def generate_voxel_grid(
     padding_voxels: int = 1,
     max_cells: int = MAX_CELLS,
     parallel: int = 1,
+    locate_quality: bool = False,
 ) -> GeneratedVoxelGrid:
     """Generate a voxel grid of a closed surface mesh (see the module docstring).
 
@@ -856,34 +926,57 @@ def generate_voxel_grid(
         thinnest_wall_m: Known thickness of the thinnest relevant wall. When given it is
             used as given, both for choosing and for checking the spacing, and no estimate
             is made.
-        padding_voxels: Empty voxel layers on each side; at least 1.
-        max_cells: Software limit on the number of cells.
+        padding_voxels: Empty voxel layers on each side; an integer, at least 1.
+        max_cells: Software limit on the number of cells; an integer.
         parallel: Number of threads of the distance transforms of the thinnest-wall
-            estimate.
+            estimate; an integer.
+        locate_quality: Also locate the fill check on the triangles of the surface mesh
+            (:attr:`GeneratedVoxelGrid.located_fill_check`). The result is that of
+            :func:`locate_grid_quality` for ``surface_mesh`` and the returned grid, but
+            taken from the surface data the generator has already prepared: the shell
+            search and the watertightness check are not repeated (issue #1433). Every
+            other field of the result is the same as without it.
 
     Returns:
         The grid with its generation parameters, thinnest wall and warnings.
 
     Raises:
+        TypeError: If a spacing value, ``min_voxels_across_wall`` or ``thinnest_wall_m`` is
+            not a real number or is a bool, or ``padding_voxels``, ``max_cells`` or
+            ``parallel`` is not an integer or is a bool (a float such as ``1e8`` or NaN
+            included). The result records the reals as ``float`` and the integers as ``int``.
         ValueError: For an open mesh, invalid parameters (including a
             ``thinnest_wall_m / min_voxels_across_wall`` that underflows to zero or
             overflows, or a ``thinnest_wall_m`` that is not a finite number of voxels of
             the explicit spacing), an alignment that cannot be satisfied, or an explicit
-            spacing that exceeds ``max_cells``.
+            spacing that exceeds ``max_cells``. Also when the thinnest wall is estimated
+            (no ``thinnest_wall_m`` is given) and the grid is outside the float32 range of
+            the distance transform (see
+            :func:`~mrfoundry.mesh.resolution.check_edt_float32_range`).
     """
     require_watertight(surface_mesh)
-    if not (math.isfinite(min_voxels_across_wall) and min_voxels_across_wall > 0.0):
+    # The arguments are used and recorded as the float or int they convert to, so the
+    # provenance is plain JSON; a bool, a string or a float count is refused (issue #1667).
+    min_voxels = _real_as_float(min_voxels_across_wall, "min_voxels_across_wall")
+    if not (math.isfinite(min_voxels) and min_voxels > 0.0):
         raise ValueError(
             f"min_voxels_across_wall must be positive and finite, got {min_voxels_across_wall!r}"
         )
-    if thinnest_wall_m is not None and not (
-        math.isfinite(thinnest_wall_m) and thinnest_wall_m > 0.0
-    ):
-        raise ValueError(f"thinnest_wall_m must be positive and finite, got {thinnest_wall_m!r}")
+    given_wall_m: float | None = None
+    if thinnest_wall_m is not None:
+        given_wall_m = _real_as_float(thinnest_wall_m, "thinnest_wall_m")
+        if not (math.isfinite(given_wall_m) and given_wall_m > 0.0):
+            raise ValueError(
+                f"thinnest_wall_m must be positive and finite, got {thinnest_wall_m!r}"
+            )
+    min_voxels_across_wall, thinnest_wall_m = min_voxels, given_wall_m
+    padding_voxels = _integer(padding_voxels, "padding_voxels")
     if padding_voxels < 1:
         raise ValueError("padding_voxels must be at least 1 (an empty layer around the solid)")
+    max_cells = _integer(max_cells, "max_cells")
     if max_cells < (1 + 2 * padding_voxels) ** 3:
         raise ValueError(f"max_cells={max_cells} is too small for any grid")
+    parallel = _integer(parallel, "parallel")
     if parallel < 1:
         raise ValueError("parallel must be at least 1")
     fill_source = _FillSource.of(surface_mesh)
@@ -1018,8 +1111,17 @@ def generate_voxel_grid(
         warnings.extend(fill_check_warnings(fill))
         # A section thinner than the required voxels that the estimate did not see; when
         # the estimate itself has too few voxels, its own warning already says so.
-        if fill.resolved and not any(w.quantity == VOXELS_ACROSS_WALL_QUANTITY for w in warnings):
-            warnings.extend(thin_section_warnings(fill))
+        if (
+            fill.resolved
+            and not fill.sections_resolved
+            and not any(w.quantity == VOXELS_ACROSS_WALL_QUANTITY for w in warnings)
+        ):
+            denser, confirmed = _denser_spacing(
+                fill_source, bounds, alignment, fill, min_voxels_across_wall
+            )
+            warnings.extend(
+                thin_section_warnings(fill, denser_spacing_m=denser, confirmed=confirmed)
+            )
     else:
         warnings.append(
             RuleWarning(
@@ -1034,6 +1136,9 @@ def generate_voxel_grid(
     band_warning = _coordinate_band_warning(bounds, grid.spacing_m)
     if band_warning is not None:
         warnings.append(band_warning)
+
+    # The threshold of the fill check, as locate_grid_quality takes it.
+    located = fill_source.locate(grid, fill.thin_section_m) if locate_quality else None
 
     return GeneratedVoxelGrid(
         grid=grid,
@@ -1050,4 +1155,63 @@ def generate_voxel_grid(
         estimate_stable=stable,
         fill_check=fill,
         thinnest_wall_uncertainty_m=uncertainty,
+        located_fill_check=located,
     )
+
+
+def locate_grid_quality(
+    surface_mesh: SurfaceMesh, generated: GeneratedVoxelGrid
+) -> LocatedFillCheck:
+    """Where on the model the generated grid is too coarse (issue #1147).
+
+    The fill check of :attr:`GeneratedVoxelGrid.fill_check` located on the triangles of the
+    surface mesh (:func:`~mrfoundry.mesh.fill_check.locate_fill_check`): surface with no
+    inside voxel nearby (a thin wall lost), surface with no outside voxel nearby (a gap
+    closed), and surface on sections with fewer voxels across than required (the
+    thin-section measure, with the threshold of the fill check: ``min_voxels_across_wall``
+    times the largest voxel edge, left out for a given thinnest wall). The same sample
+    points, definitions and constants as that fill check, so the located counts sum to its
+    shares.
+
+    The thin-section measure is not taken for a given thinnest wall, nor when the material
+    side of the triangles is not known (as in the fill check): its flags are then ``None``.
+    The flags are ``False`` on triangles without a sample (see
+    :class:`~mrfoundry.mesh.fill_check.LocatedFillCheck`).
+
+    ``generated`` must come from ``surface_mesh``: the located counts mean nothing for the
+    grid of another mesh. Only a mesh that does not fit in the grid is caught (every
+    generated grid has empty voxel layers around the bounding box of its mesh).
+
+    This function prepares the surface mesh again, shell search included. When the grid is
+    generated for this purpose, ``generate_voxel_grid(..., locate_quality=True)`` gives the
+    same result without that repetition (:attr:`GeneratedVoxelGrid.located_fill_check`).
+
+    Args:
+        surface_mesh: The surface mesh the grid was generated from.
+        generated: The result of :func:`generate_voxel_grid` for ``surface_mesh``.
+
+    Returns:
+        The sample counts and flags of each triangle of ``surface_mesh``.
+
+    Raises:
+        ValueError: For an open mesh, or a mesh that does not fit in the grid.
+    """
+    require_watertight(surface_mesh)
+    grid = generated.grid
+    low = np.asarray(grid.origin_m)
+    high = low + np.asarray(grid.shape) * np.asarray(grid.spacing_m)
+    bounds = surface_mesh.bounds_m
+    if np.any(bounds[0] < low) or np.any(bounds[1] > high):
+        raise ValueError(
+            "the surface mesh does not fit in the voxel grid: the grid was not generated "
+            f"from it (mesh bounds {bounds.tolist()}, grid from {low.tolist()} to "
+            f"{high.tolist()} m)"
+        )
+    fill = generated.fill_check
+    if fill is not None:
+        thin_section_m = fill.thin_section_m
+    elif generated.thinnest_wall_source == "given":
+        thin_section_m = None
+    else:
+        thin_section_m = generated.min_voxels_across_wall * generated.grid.max_spacing_m
+    return _FillSource.of(surface_mesh).locate(grid, thin_section_m)

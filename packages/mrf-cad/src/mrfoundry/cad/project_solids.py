@@ -22,6 +22,8 @@ import tempfile
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 
+from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID
+from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS_Shape
 
 from mrfoundry.cad.solids import is_closed_solid
@@ -51,7 +53,23 @@ disk, so a long or unusual archive member name cannot fail as a file name.
 
 
 class NotClosedSolidError(StepError):
-    """The shape contains no SOLID with only closed shells (an open shell or a surface)."""
+    """The shape is not a closed solid.
+
+    Either it contains no SOLID with only closed shells (an open shell or a surface), or
+    it has faces or shells outside its solids, which would otherwise be stored with it.
+    """
+
+
+def _has_faces_outside_solids(shape: TopoDS_Shape) -> bool:
+    """Return ``True`` when ``shape`` has a shell or face that is not part of a SOLID.
+
+    ``TopExp_Explorer`` with ``TopAbs_SOLID`` as the shape to avoid skips everything under a
+    solid, so it finds only loose shells and faces, e.g. a free face in a compound next to
+    a closed box.
+    """
+    return any(
+        TopExp_Explorer(shape, kind, TopAbs_SOLID).More() for kind in (TopAbs_SHELL, TopAbs_FACE)
+    )
 
 
 def shape_to_step_bytes(
@@ -194,7 +212,8 @@ def casting_model_to_cad(
             ``name`` is invalid or already taken (see :func:`add_cad_solid`).
         UnsafeArchiveError: ``name`` is unsafe (absolute, ``..`` and so on).
         NotClosedSolidError: the model contains no closed solid, e.g. it is an open shell
-            (BRepCheck accepts those, so only a closed solid is stored).
+            (BRepCheck accepts those, so only a closed solid is stored), or it has faces or
+            shells outside its closed solid. Nothing is written and nothing is dropped.
         StepError: the model cannot be read or the solid cannot be written.
     """
     model = loaded.project.casting_model
@@ -215,4 +234,8 @@ def casting_model_to_cad(
     shape = shape_from_step_bytes(loaded.files[model.path], assumed_unit=assumed, source=model.path)
     if not is_closed_solid(shape):
         raise NotClosedSolidError("the STEP model is not a closed solid")
+    if _has_faces_outside_solids(shape):
+        raise NotClosedSolidError(
+            "the STEP model is not a closed solid: faces or shells lie outside a closed solid"
+        )
     return target, add_cad_solid(loaded.files, target, shape, schema)

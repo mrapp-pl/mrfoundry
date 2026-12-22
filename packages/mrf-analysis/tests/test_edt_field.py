@@ -20,10 +20,13 @@ or the criterion is decided.
 
 import math
 
+import edt
 import numpy as np
 import pytest
 
 from mrfoundry.analysis.edt_field import (
+    EDT_MAX_SQUARED_EXTENT_M2,
+    EDT_MIN_SQUARED_SPACING_M2,
     EDT_ROUNDING_EPS_OFFSET,
     EDT_ROUNDING_EPS_PER_VOXEL,
     DistanceField,
@@ -36,6 +39,7 @@ from mrfoundry.mesh import (
     ReferencePlane,
     VoxelGrid,
     generate_voxel_grid,
+    resolution,
 )
 from mrfoundry.mesh.alignment import AXES, Axis
 
@@ -105,6 +109,21 @@ def test_field_is_read_only_and_keeps_its_grid() -> None:
         field.values_m[0, 0, 0] = 1.0
 
 
+@pytest.mark.parametrize("parallel", [2.5, 2.0, np.float64(2.0), True, np.True_, "2"])
+def test_a_thread_count_that_is_not_an_integer_is_rejected(parallel: object) -> None:
+    # Issue #1610: parallel=2.5 was accepted.
+    grid = _grid(np.ones((2, 2, 2), dtype=bool), (1.0, 1.0, 1.0))
+    with pytest.raises(TypeError, match="parallel must be an integer number of threads"):
+        distance_field_m(grid, parallel=parallel)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("parallel", [np.int64(2), np.int32(1), np.uint8(3)])
+def test_a_numpy_integer_thread_count_is_accepted(parallel: np.integer) -> None:
+    grid = _grid(np.ones((3, 3, 3), dtype=bool), (1.0, 1.0, 1.0))
+    expected = distance_field_m(grid).values_m
+    np.testing.assert_array_equal(distance_field_m(grid, parallel=parallel).values_m, expected)  # type: ignore[arg-type]
+
+
 def test_invalid_input_raises() -> None:
     with pytest.raises(TypeError, match="VoxelGrid"):
         distance_field_m(np.ones((2, 2, 2), dtype=bool))  # type: ignore[arg-type]
@@ -137,6 +156,118 @@ def test_field_records_the_precision_it_was_computed_in() -> None:
     )
     assert (
         DistanceField(grid, np.zeros(grid.shape), np.dtype(np.float32)).computed_dtype == np.float32
+    )
+
+
+def _block(spacing_m: float) -> VoxelGrid:
+    """A full 5 x 5 x 5 block of cubic voxels; the exact center distance is 3 voxels."""
+    return _grid(np.ones((5, 5, 5), dtype=bool), (spacing_m,) * 3)
+
+
+def _section(spacing_m: tuple[float, float, float]) -> VoxelGrid:
+    """A 3 x 3 section in a 5 x 5 x 1 grid; the center is 2 voxels of x or y from outside."""
+    mask = np.zeros((5, 5, 1), dtype=bool)
+    mask[1:4, 1:4, :] = True
+    return _grid(mask, spacing_m)
+
+
+@pytest.mark.parametrize(
+    ("grid", "limit"),
+    [
+        # 0.0 everywhere on main: a thinnest wall and a hot spot radius of 0 (#1608).
+        pytest.param(_block(1e-23), "smallest squared spacing", id="1e-23"),
+        # 2.97 voxels instead of 3, with no warning.
+        pytest.param(_block(1e-22), "smallest squared spacing", id="1e-22"),
+        # A relative error of 2.7e-6, above the rounding bound of 2.1e-7.
+        pytest.param(_block(1e-20), "smallest squared spacing", id="1e-20"),
+        # inf everywhere on main: analyze_distance_field crashed in the ridge search.
+        pytest.param(_block(1e19), "squared grid extent", id="1e19"),
+        # The center was 0.003 m instead of 0.002 m, silently.
+        pytest.param(_section((1e-3, 1e-3, 1e40)), "squared grid extent", id="1e-3,1e-3,1e40"),
+    ],
+)
+def test_spacing_outside_the_float32_range_raises(grid: VoxelGrid, limit: str) -> None:
+    """Squared distances that leave the normal float32 range raise before edt runs (#1608)."""
+    with pytest.raises(ValueError, match=limit):
+        distance_field_m(grid)
+
+
+@pytest.mark.filterwarnings("error")
+def test_spacing_whose_squares_leave_the_float64_range_raises_without_numpy_warnings() -> None:
+    # Valid grids with normal cell volumes, whose squared spacings underflow or overflow
+    # float64: (1e-200 m)^2 underflows to 0 and (1e200 m)^2 overflows to inf.
+    with pytest.raises(ValueError, match="smallest squared spacing"):
+        distance_field_m(_section((1e-200, 1e-100, 1e300)))
+    with pytest.raises(ValueError, match="squared grid extent"):
+        distance_field_m(_section((1e-18, 1e-18, 1e200)))
+
+
+def test_limits_come_from_the_float32_type() -> None:
+    finfo = np.finfo(np.float32)
+    assert float(finfo.tiny) == EDT_MIN_SQUARED_SPACING_M2
+    assert float(finfo.max) == EDT_MAX_SQUARED_EXTENT_M2
+
+
+def test_limits_are_those_of_the_thinnest_wall_estimate() -> None:
+    # One copy of the float32 range in mrfoundry.mesh serves both distance fields (#1643).
+    assert EDT_MIN_SQUARED_SPACING_M2 is resolution.EDT_MIN_SQUARED_SPACING_M2
+    assert EDT_MAX_SQUARED_EXTENT_M2 is resolution.EDT_MAX_SQUARED_EXTENT_M2
+
+
+def _just_inside_the_smallest_spacing() -> float:
+    spacing_m = math.sqrt(EDT_MIN_SQUARED_SPACING_M2)
+    while spacing_m**2 < EDT_MIN_SQUARED_SPACING_M2:
+        spacing_m = math.nextafter(spacing_m, math.inf)
+    return spacing_m
+
+
+def _just_inside_the_largest_spacing() -> float:
+    # The block extends 5 voxels along each of the 3 axes.
+    spacing_m = math.sqrt(EDT_MAX_SQUARED_EXTENT_M2 / 75.0)
+    while sum((5 * spacing_m) ** 2 for _ in range(3)) > EDT_MAX_SQUARED_EXTENT_M2:
+        spacing_m = math.nextafter(spacing_m, 0.0)
+    return spacing_m
+
+
+@pytest.mark.parametrize(
+    "spacing_m",
+    [
+        pytest.param(_just_inside_the_smallest_spacing(), id="smallest"),
+        pytest.param(_just_inside_the_largest_spacing(), id="largest"),
+    ],
+)
+def test_spacing_at_the_float32_limits_is_within_the_rounding_bound(spacing_m: float) -> None:
+    field = distance_field_m(_block(spacing_m))
+    exact = 3.0 * spacing_m
+    relative = abs(field.values_m[2, 2, 2] - exact) / exact
+    assert relative <= field.rounding_rtol(exact)
+
+
+def test_anisotropic_spacing_within_the_float32_range_is_computed() -> None:
+    # 1e19 m along z is within the range for this section: (1 * 1e19 m)^2 = 1e38 m^2.
+    field = distance_field_m(_section((1e-3, 1e-3, 1e19)))
+    assert field.values_m[2, 2, 0] == pytest.approx(0.002, rel=field.rounding_rtol(0.002))
+
+
+@pytest.mark.parametrize(
+    "grid",
+    [
+        pytest.param(_block(1e-3), id="block"),
+        pytest.param(_section((1e-3, 2e-3, 5e-3)), id="anisotropic"),
+        pytest.param(_block(_just_inside_the_smallest_spacing()), id="smallest"),
+    ],
+)
+def test_field_equals_the_field_of_edt(grid: VoxelGrid) -> None:
+    # The range check does not change the edt call, so the field is bit-identical to it. The
+    # thinnest-wall estimate in mrfoundry.mesh is pinned to the same call by its own tests.
+    expected = edt.edt(
+        np.array(grid.mask, order="C", copy=True),
+        anisotropy=grid.spacing_m,
+        black_border=True,
+        parallel=1,
+    )
+    np.testing.assert_array_equal(
+        distance_field_m(grid).values_m, np.asarray(expected, dtype=np.float64)
     )
 
 

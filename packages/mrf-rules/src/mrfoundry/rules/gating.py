@@ -4,7 +4,8 @@ Pure rules on scalars and small enums (rule 5 in AGENTS.md), all in SI units. Ev
 returns a :class:`~mrfoundry.core.validity.Result` with its warnings and the source keys of
 the parameters it used. The equations, by ID:
 
-* ``G1`` effective head, :func:`effective_head_m`: ``H_eff = H - P^2 / (2 C)``.
+* ``G1`` effective head, :func:`effective_head_m`: ``H_eff = H - P^2 / (2 C)``; for a
+  metal level below the casting top, the same formula for the part that fills.
 * ``G2`` pour time, :func:`pour_time_sqrt_mass_s`: ``tau = s sqrt(m)``, ``s`` in s/kg^0.5;
   also a foundry's mass-time chart (:func:`pour_time_chart_s`) and a pour time entered by
   the engineer (:func:`pour_time_manual_s`).
@@ -38,11 +39,22 @@ range, and so are the computed values: a subnormal input, or inputs at the edges
 floating-point range that make a result (or a partial product inside one formula) overflow,
 underflow to zero or become subnormal, raise :class:`ValueError` instead of returning it
 silently. A "positive finite number" in the Raises sections below is also a normal float:
-a subnormal one is rejected.
+a subnormal one is rejected. The ``ingate_count`` and ``filter_count`` arguments, and the
+number of ``ingate_areas_m2``, are at most :data:`MAX_COUNT`, a software resource limit, not
+a physical value.
+
+A number is any real number but a bool, as in mrf-core: an int, a float or a NumPy scalar
+such as ``numpy.float32`` (:func:`~mrfoundry.rules.sources.check_finite`), and a count is
+any integer but a bool, such as ``numpy.int64``. They are turned into a Python float or
+int before they are used, so every result holds Python numbers. A nonzero number too small
+for a float (a fraction or a ``numpy.longdouble``), which would round to zero, raises
+:class:`ValueError`.
 """
 
+import itertools
 import math
-from collections.abc import Sequence
+import operator
+from collections.abc import Sequence, Sized
 from enum import StrEnum
 from typing import Final, NamedTuple
 
@@ -57,7 +69,9 @@ from mrfoundry.core.validity import (
     is_normal_positive,
 )
 from mrfoundry.rules.sources import (
+    _BINARY_TYPES,
     SourceKeys,
+    _shown,
     check_finite,
     check_source_keys,
     missing_source_warning,
@@ -71,13 +85,18 @@ __all__ = [
     "FILTER_TO_CHOKE_RATIO_QUANTITY",
     "GATING_RATIO_QUANTITY",
     "GRAVITY_QUANTITY",
+    "HEAD_QUANTITY",
+    "HEAD_RATIO_QUANTITY",
     "INGATE_VELOCITY_QUANTITY",
     "LOSS_COEFFICIENT_LIMITS",
     "LOSS_COEFFICIENT_QUANTITY",
+    "MAX_COUNT",
+    "MIN_HEAD_RATIO",
     "MOLD_CLASS_QUANTITY",
     "POUR_TIME_CHART_MASS_QUANTITY",
     "POUR_TIME_CHART_QUANTITY",
     "POUR_TIME_COEFFICIENT_QUANTITY",
+    "RISER_TOP_QUANTITY",
     "RUNNER_TYPE_QUANTITY",
     "SPLIT_SUM_TOLERANCE",
     "VELOCITY_LIMIT_QUANTITY",
@@ -125,12 +144,15 @@ class SystemType(StrEnum):
     """Pressure type of a gating system, as stated by a gating ratio preset."""
 
     UNPRESSURIZED = "unpressurized"
-    """The area grows downstream of the sprue; the choke is the sprue bottom."""
+    """The area grows downstream of the sprue: the runner and the total ingate area are both
+    strictly larger than the sprue bottom, which is the choke. A ratio with a runner or an
+    ingate number equal to the sprue bottom, such as ``1:1:1``, is not unpressurized."""
     PRESSURIZED = "pressurized"
     """The area shrinks towards the ingates; the choke is the total ingate area."""
     NATURALLY_PRESSURIZED = "naturally_pressurized"
     """The system runs full without a downstream restriction; the choke is the sprue
-    bottom (on a tie of the ratio the sprue bottom is the choke)."""
+    bottom (on a tie of the ratio the sprue bottom is the choke), so a ``1:1:1`` ratio is
+    naturally pressurized."""
 
 
 class GatingElement(StrEnum):
@@ -197,7 +219,35 @@ class GatingRatio(NamedTuple):
 # ---------------------------------------------------------------------------
 
 CASTING_HEIGHT_ABOVE_GATE_QUANTITY: Final = "casting_height_above_gate_m"
-"""Quantity of the warning that ``P`` was clamped to ``[0, C]`` (``G1``)."""
+"""Quantity of the warning that ``P`` is outside ``[0, C]`` (``G1``)."""
+
+HEAD_QUANTITY: Final = "head_m"
+"""Quantity of the warning that the metal level is below the top of the casting, so the
+casting cannot fill (``G1``)."""
+
+HEAD_RATIO_QUANTITY: Final = "head_to_casting_height_above_gate_ratio"
+"""Quantity of the warning that ``H / P`` is below :data:`MIN_HEAD_RATIO` (``G1``)."""
+
+RISER_TOP_QUANTITY: Final = "riser_top_height_above_gate_m"
+"""Quantity of the warning that the highest riser top is not below the metal level (``G1``)."""
+
+MIN_HEAD_RATIO: Final = 1.5
+"""Smallest ``H / P`` without a warning that ``G1`` makes the choke too small.
+
+An accuracy limit derived from the formula itself, not a literature value. ``G1`` averages
+the head over the casting height, but the fill time depends on the mean of ``1 / sqrt(h)``.
+For a casting with a constant cross-section, a constant metal level and a constant ``mu``,
+the quasi-steady flow ``sqrt(2 g h)`` through the choke gives the head ``H_exact`` that
+fills in the requested time::
+
+    C / sqrt(H_exact) = (C - P) / sqrt(H) + 2 (sqrt(H) - sqrt(H - P))
+
+``G1`` makes the choke smaller than this integral by the factor
+``sqrt(H_exact / H_eff)``: with a bottom gate (``P = C``) it is 3.4 % too small at
+``H / P = 1.5``, 11.9 % at 1.1 and 29.3 % at 1. The integral and these numbers hold for a
+gate inside the casting or at its bottom, ``0 < P <= C``. With the gate below the casting
+(``P > C``), where ``G1`` uses ``P`` clamped to ``C``, or with a casting of another shape, the
+choke can deviate much more, also above this limit."""
 
 POUR_TIME_COEFFICIENT_QUANTITY: Final = "pour_time_coefficient_s_per_sqrt_kg"
 """Quantity of the ``missing_source`` warning about ``s`` (``G2``)."""
@@ -214,7 +264,8 @@ LOSS_COEFFICIENT_QUANTITY: Final = "loss_coefficient"
 LOSS_COEFFICIENT_LIMITS: Final = ValidityRange(min=0.0, max=1.0, unit="1")
 """Physical bounds of ``mu``: a discharge through the choke cannot be faster than the free
 fall from the effective head, so ``mu <= 1``; ``mu = 0`` means no flow. The rules accept
-``(0, 1]``; this follows from the definition of ``mu``, not from a literature value."""
+``(0, 1]``; this follows from the definition of ``mu``, not from a literature value. The
+bound is strict, with no rounding tolerance (see :func:`loss_coefficient_from_pour`)."""
 
 GRAVITY_QUANTITY: Final = "gravity_m_per_s2"
 """Quantity of the ``missing_source`` warning about ``g``."""
@@ -251,7 +302,20 @@ RUNNER_TYPE_QUANTITY: Final = "runner_type"
 
 SPLIT_SUM_TOLERANCE: Final = 1e-9
 """Absolute tolerance on the sum of a split (fractions that must add up to 1). It only
-absorbs the rounding of floating-point addition; it is not a physical value."""
+absorbs the rounding of floating-point addition; it is not a physical value. An accepted
+split is scaled by its sum, so the parts add up to the whole to rounding."""
+
+MAX_COUNT: Final = 1_000
+"""Largest number of ingates or filters the rules accept (``ingate_count``, ``filter_count``,
+and the number of ``ingate_areas_m2`` of :func:`ingate_velocities`). A software resource
+limit, not a physical value: it is not an engineering threshold, gives no warning and has
+no entry in ``data/constants/``. :func:`gating_areas` builds one area per ingate and
+:func:`ingate_velocities` one flow per area, so their time and memory grow with the count,
+and one input (for example in an assistant tool call) must not be able to exhaust them. An
+earlier probe of :func:`gating_areas` on a 4-CPU machine measured a few ms and 0.7 MB peak
+at ten times this limit (about 3 ms with an even split, 6 ms with an explicit one). The
+limit is meant to be generous next to the number of ingates of a real gating system: it
+only stops counts that would cost time or memory."""
 
 
 # ---------------------------------------------------------------------------
@@ -272,7 +336,7 @@ def _not_subnormal(number: float, *, name: str) -> float:
 def _positive(value: float, *, name: str) -> float:
     number = check_finite(value, name=name)
     if number <= 0.0:
-        raise ValueError(f"{name} = {value} must be positive")
+        raise ValueError(f"{name} = {_shown(value)} must be positive")
     return _not_subnormal(number, name=name)
 
 
@@ -320,11 +384,37 @@ def _denominator(*factors: tuple[str, float], name: str) -> float:
 
 
 def _count(value: int, *, name: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int):
+    """Return the number of ingates or filters ``value`` as a Python int.
+
+    An integer is anything ``operator.index`` accepts, such as an int or a NumPy integer
+    (``numpy.int64``), except a bool, as :func:`check_finite` takes any number and as the
+    counts of mrf-analysis are read. That includes a 0-d integer array (``numpy.array(3)``),
+    which :func:`check_finite` does not take as a number (it is not a
+    :class:`numbers.Real`); any other array is not an integer. A float is not an integer,
+    even with an integral value. NumPy's bool has no ``__index__``, so only Python's bool,
+    which is an int, is excluded by name.
+    """
+    if isinstance(value, bool):
         raise TypeError(f"{name} must be an integer, got {type(value).__name__}")
-    if value < 1:
-        raise ValueError(f"{name} = {value} must be at least 1")
-    return value
+    try:
+        count = operator.index(value)
+    except TypeError:
+        raise TypeError(f"{name} must be an integer, got {type(value).__name__}") from None
+    if count < 1:
+        raise ValueError(f"{name} = {_shown(count)} must be at least 1")
+    # As check_finite: an integer beyond the float range raises OverflowError when a rule
+    # turns it into a float; report it as the ValueError of the Raises sections. The value
+    # is not printed, since a very long integer cannot even be turned into a string.
+    try:
+        float(count)
+    except OverflowError:
+        raise ValueError(f"{name} is too large for a float") from None
+    if count > MAX_COUNT:
+        raise ValueError(
+            f"{name} = {count} is above {MAX_COUNT}, the software limit of the rules on the "
+            "number of ingates or filters (MAX_COUNT)"
+        )
+    return count
 
 
 def _enum[E: StrEnum](kind: type[E], value: E | str, *, name: str) -> E:
@@ -335,23 +425,50 @@ def _enum[E: StrEnum](kind: type[E], value: E | str, *, name: str) -> E:
         raise ValueError(f"{name} must be one of {allowed}, got {value!r}") from None
 
 
+# A binary sequence (one of _BINARY_TYPES, shared with mrfoundry.rules.sources) iterates
+# as integers (b"ab" as 97 and 98), so it is rejected as a sequence input like a string is,
+# and not read as numbers nobody meant.
+def _reject_text(value: object, *, name: str, items: str) -> None:
+    """Raise TypeError if a sequence input is a string or a binary sequence."""
+    if isinstance(value, str):
+        raise TypeError(f"{name} must be a sequence of {items}, not a string")
+    if isinstance(value, _BINARY_TYPES):
+        raise TypeError(f"{name} must be a sequence of {items}, not {type(value).__name__}")
+
+
 def _merge(*groups: SourceKeys) -> SourceKeys:
     return tuple(dict.fromkeys(key for group in groups for key in group))
 
 
 def _split(split: Sequence[float] | None, *, count: int, name: str) -> tuple[float, ...]:
-    """Return the fractions of a split into ``count`` parts: even, or the given ones."""
+    """Return the fractions of a split into ``count`` parts: even, or the given ones.
+
+    Given fractions whose sum is within :data:`SPLIT_SUM_TOLERANCE` of 1 are divided by
+    that sum, so they add up to 1 to rounding and the parts they give add up to the whole.
+    """
     if split is None:
         return tuple(1.0 / count for _ in range(count))
-    if isinstance(split, str):
-        raise TypeError(f"{name} must be a sequence of fractions, not a string")
-    fractions = tuple(_positive(part, name=f"{name}[{index}]") for index, part in enumerate(split))
-    if len(fractions) != count:
-        raise ValueError(f"{name} has {len(fractions)} fractions for {count} ingates")
+    _reject_text(split, name=name, items="fractions")
+    # The length is checked before any fraction is read or copied, so the count (at most
+    # MAX_COUNT) bounds that work: a sized split by its length, any other iterable by
+    # reading one fraction past the count.
+    if isinstance(split, Sized) and len(split) != count:
+        raise ValueError(f"{name} has {len(split)} fractions for {count} ingates")
+    parts = tuple(itertools.islice(split, count + 1))
+    if len(parts) > count:
+        raise ValueError(f"{name} has more than {count} fractions for {count} ingates")
+    if len(parts) < count:
+        raise ValueError(f"{name} has {len(parts)} fractions for {count} ingates")
+    fractions = tuple(_positive(part, name=f"{name}[{index}]") for index, part in enumerate(parts))
     total = _sum(fractions, name=f"the sum of {name}")
     if abs(total - 1.0) > SPLIT_SUM_TOLERANCE:
         raise ValueError(f"the fractions of {name} add up to {total}, not 1")
-    return fractions
+    # A total above 1 can make a fraction near the smallest normal float subnormal; that
+    # fraction would pass its lost precision on to an area or a flow that is normal again.
+    return tuple(
+        _computed(fraction / total, name=f"{name}[{index}] scaled by the sum of {name}")
+        for index, fraction in enumerate(fractions)
+    )
 
 
 def _torricelli_speed_m_per_s(gravity_m_per_s2: float, head_m: float) -> float:
@@ -367,7 +484,11 @@ def _torricelli_speed_m_per_s(gravity_m_per_s2: float, head_m: float) -> float:
 
 
 def effective_head_m(
-    head_m: float, *, casting_height_above_gate_m: float, casting_height_m: float
+    head_m: float,
+    *,
+    casting_height_above_gate_m: float,
+    casting_height_m: float,
+    riser_top_height_above_gate_m: float | None = None,
 ) -> Result[float]:
     """Return the effective metal head ``H_eff = H - P^2 / (2 C)`` (``G1``), in meters.
 
@@ -377,22 +498,53 @@ def effective_head_m(
     gives ``H_eff = H`` and ``P = C`` (bottom gate) gives ``H_eff = H - C / 2`` (Erbul et al.
     2017; Brůna et al. 2021).
 
+    A low metal level gives a warning and still a result:
+
+    * **Below the top of the casting**, ``H < P`` (with the given ``P``, before any clamp):
+      the casting cannot fill. Only its lowest ``C' = C - (P - H)`` fills, with its top at
+      the metal level, so ``H_eff = H - P'^2 / (2 C')`` with ``P' = min(H, C')``. When
+      ``C'`` is not positive (``H <= P - C``, a gate below the casting), no metal reaches
+      the casting and there is nothing to calculate: that is an error.
+    * **Close to the top of the casting**, ``0 < P`` and ``H / P`` below
+      :data:`MIN_HEAD_RATIO`: the formula makes the choke of a casting with a constant
+      cross-section too small, so the real pour takes longer than the requested pour time.
+      ``H / P`` uses the given ``P`` too, and is compared without a rounding tolerance.
+      The accuracy at this limit is stated for ``0 < P <= C`` only. With the gate below the
+      casting the formula can overestimate the head much more, without this warning.
+    * **Not above the highest riser top**, when that height is given: the risers cannot
+      fill. ``H_eff`` does not change.
+
+    ``H_eff`` is never below ``H / 2`` (to rounding): the formula is only used with ``P``
+    at most ``H`` and ``C``, and with ``P'`` at most ``H`` and ``C'``.
+
     Args:
         head_m: Metal head ``H``: the metal level above the reference gate level.
-        casting_height_above_gate_m: ``P``. A value outside ``[0, C]`` is clamped to it
-            with a warning, as the geometry may place the gate level outside the casting.
-            ``0`` is allowed; any other value must be a normal float.
+        casting_height_above_gate_m: ``P``, the casting top above the reference gate level.
+            Pass it unclamped, because the metal level is compared with it. In the formula a
+            value outside ``[0, C]`` is clamped to it with a warning, as the geometry may
+            place the gate level outside the casting. ``0`` is allowed; any other value must
+            be a normal float.
         casting_height_m: Total casting height ``C`` along the mold's up direction.
+        riser_top_height_above_gate_m: Height of the highest riser top above the reference
+            gate level, or ``None`` (the default) to check ``H`` against the casting alone.
+            It does not change ``H_eff``.
 
     Returns:
-        ``H_eff`` in ``"m"``, with an ``out_of_range`` warning on
-        :data:`CASTING_HEIGHT_ABOVE_GATE_QUANTITY` when ``P`` was clamped. Pure geometry:
-        no source keys.
+        ``H_eff`` in ``"m"``, with an ``out_of_range`` warning on each of these quantities
+        that applies. Pure geometry: no source keys.
+
+        * :data:`CASTING_HEIGHT_ABOVE_GATE_QUANTITY` when ``P`` is outside ``[0, C]``;
+        * :data:`HEAD_QUANTITY` when ``H < P``; the message says up to which height the
+          casting fills;
+        * :data:`HEAD_RATIO_QUANTITY` when ``P > 0`` and ``H / P`` is below
+          :data:`MIN_HEAD_RATIO`, which includes every ``H < P``;
+        * :data:`RISER_TOP_QUANTITY` when ``H`` does not exceed a given riser top height.
 
     Raises:
-        ValueError: if ``H`` or ``C`` is not a positive finite number, ``P`` is not finite
-            or is a nonzero subnormal float, ``H_eff <= 0`` (the metal level is too low to
-            fill the casting), or ``H_eff`` is a subnormal float (positive but below the
+        ValueError: if ``H``, ``C`` or a given riser top height is not a positive finite
+            number, ``P`` is not finite or is a nonzero subnormal float, ``H <= P - C`` (the
+            metal level is not above the bottom of the casting, so no metal reaches it), or
+            ``H_eff`` or the height that fills is a subnormal float (positive but below the
             smallest normal float).
         TypeError: if an input is not a number.
     """
@@ -401,36 +553,108 @@ def effective_head_m(
     above = check_finite(casting_height_above_gate_m, name="casting_height_above_gate_m")
     if above != 0.0:
         _not_subnormal(above, name="casting_height_above_gate_m")
+    riser_top = (
+        None
+        if riser_top_height_above_gate_m is None
+        else _positive(riser_top_height_above_gate_m, name="riser_top_height_above_gate_m")
+    )
 
-    warnings: tuple[RuleWarning, ...] = ()
-    clamped = min(max(above, 0.0), height)
-    if clamped != above:
-        valid = ValidityRange(min=0.0, max=height, unit="m")
-        warnings = (
+    # The part of the casting that fills: all of it, or up to the metal level when that is
+    # below the top. top_above_gate_m is the top of that part above the gate, clamped to its
+    # height.
+    fills = head >= above
+    if fills:
+        filled_height_m = height
+        top_above_gate_m = min(max(above, 0.0), height)
+    else:
+        # fsum rounds the exact sum once, so its sign is exact: it is positive only when the
+        # metal level is above the bottom of the casting. It is at least H when P <= C.
+        filled_height_m = math.fsum((height, -above, head))
+        if filled_height_m <= 0.0:
+            raise ValueError(
+                f"the metal head H = {head} m does not reach the bottom of the casting: its "
+                f"top is P = {above} m above the gate level and its height is C = {height} m, "
+                "so no metal reaches the casting"
+            )
+        _computed(filled_height_m, name="the casting height that fills")
+        top_above_gate_m = min(head, filled_height_m)
+
+    warnings: list[RuleWarning] = []
+    if not 0.0 <= above <= height:
+        warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
                 quantity=CASTING_HEIGHT_ABOVE_GATE_QUANTITY,
                 value=above,
-                valid_range=valid,
+                valid_range=ValidityRange(min=0.0, max=height, unit="m"),
                 message=(
                     f"the casting height above the gate level, {above} m, is outside "
-                    f"[0, {height}] m (the casting height) and was clamped to {clamped} m"
+                    f"[0, {height}] m (the casting height) and was clamped to "
+                    f"{top_above_gate_m} m"
+                    + ("" if fills else ", the height of the part that fills")
                 ),
-            ),
+            )
         )
+    if not fills:
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=HEAD_QUANTITY,
+                value=head,
+                valid_range=ValidityRange(min=above, max=math.inf, unit="m"),
+                message=(
+                    f"the metal head H = {head} m is below the casting height above the gate "
+                    f"level P = {above} m: the metal level is below the top of the casting, so "
+                    f"it cannot fill. It fills up to {filled_height_m} m of its height of "
+                    f"{height} m, and the effective head is that of this part"
+                ),
+            )
+        )
+    if above > 0.0 and head / above < MIN_HEAD_RATIO:
+        ratio = head / above
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=HEAD_RATIO_QUANTITY,
+                value=ratio,
+                valid_range=ValidityRange(min=MIN_HEAD_RATIO, max=math.inf, unit="1"),
+                message=(
+                    f"the metal head over the casting height above the gate level, H / P = "
+                    f"{ratio}, is below {MIN_HEAD_RATIO}: with a metal level this low the "
+                    "effective head formula makes the choke of a casting with a constant "
+                    "cross-section too small, so the pour takes longer than the requested "
+                    "pour time"
+                ),
+            )
+        )
+    if riser_top is not None and not head > riser_top:
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=RISER_TOP_QUANTITY,
+                value=riser_top,
+                # The metal level must exceed the riser top, so the largest height in range
+                # is the float below H.
+                valid_range=ValidityRange(min=0.0, max=math.nextafter(head, 0.0), unit="m"),
+                message=(
+                    f"the metal head H = {head} m does not exceed the highest riser top, "
+                    f"{riser_top} m above the gate level: the metal level is too low to fill "
+                    "the risers"
+                ),
+            )
+        )
+    # Below, P and C are the top and the height of the part that fills.
     # P (P / C) / 2 instead of P^2 / (2 C): P <= C, so this cannot overflow. P / C and the
     # term may underflow to a subnormal float or to zero without a check: C is at most the
     # largest float, so a subnormal P / C needs P < 4, and the absolute error of the term
     # is then at most one step of the smallest normal float, no more than one step of the
-    # normal H it is subtracted from. H_eff itself is checked below.
-    effective = head - clamped * (clamped / height) / 2.0
-    if not effective > 0.0:
-        raise ValueError(
-            f"the effective head H - P^2/(2 C) = {effective} m is not positive "
-            f"(H = {head} m, P = {clamped} m, C = {height} m): the metal level is too low"
-        )
-    effective = _computed(effective, name="effective_head_m")
-    return Result[float](value=effective, unit="m", warnings=warnings)
+    # normal H it is subtracted from. With P <= H the term is at most H / 2, so H_eff is
+    # positive; it may still be subnormal, which _computed rejects.
+    effective = _computed(
+        head - top_above_gate_m * (top_above_gate_m / filled_height_m) / 2.0,
+        name="effective_head_m",
+    )
+    return Result[float](value=effective, unit="m", warnings=tuple(warnings))
 
 
 # ---------------------------------------------------------------------------
@@ -526,7 +750,9 @@ def pour_time_chart_s(
     Raises:
         ValueError: if ``m`` is not a positive finite number, the chart has other units or
             a time that is not positive or is subnormal, a mass basis is unknown, the two
-            mass bases differ, or a source key is invalid.
+            mass bases differ, a source key is invalid, or the interpolated time overflows
+            (chart points so far apart that the linear interpolation leaves the float
+            range).
         TypeError: if ``m`` is not a number or the source keys are a string.
     """
     mass = _positive(mass_kg, name="mass_kg")
@@ -542,6 +768,10 @@ def pour_time_chart_s(
     _check_mass_basis(mass_basis, chart_mass_basis)
     keys = check_source_keys(chart_source_keys, parameter="chart")
     result = chart.evaluate_result(mass, quantity=POUR_TIME_CHART_MASS_QUANTITY)
+    if result.value is not None:
+        # Between positive chart times the exact time is positive and finite, but the
+        # table's interpolation can overflow in a partial product; never return that.
+        _computed(result.value, name="pour_time_s")
     if not keys:
         result = result.with_warnings(
             RuleWarning(
@@ -696,7 +926,7 @@ _EXPECTED_CHOKE: Final = {
 
 
 def _ratio(ratio: GatingRatio | tuple[float, float, float]) -> GatingRatio:
-    if isinstance(ratio, str) or len(ratio) != 3:
+    if isinstance(ratio, (str, *_BINARY_TYPES)) or len(ratio) != 3:
         raise ValueError("a gating ratio has three numbers: sprue_bottom, runner, ingate")
     names = GatingRatio._fields
     return GatingRatio(
@@ -729,7 +959,10 @@ def choke_location(
     are the choke of the pressurized system such a ratio describes. The preset's system
     type must agree (ADR 0016 section 3): unpressurized and naturally pressurized systems
     choke at the sprue bottom, pressurized systems at the total ingate area. A ratio whose
-    choke is the runner agrees with no system type.
+    choke is the runner agrees with no system type. An unpressurized ratio must also grow
+    downstream of the sprue: its runner and ingate numbers are both strictly larger than
+    the sprue bottom, so ``1:1:1`` or ``1:1:2`` is not unpressurized (``1:1:1`` is naturally
+    pressurized).
 
     Args:
         ratio: ``sprue_bottom : runner : ingate``, positive numbers.
@@ -740,17 +973,28 @@ def choke_location(
 
     Raises:
         ValueError: if the ratio does not have three positive finite numbers, the system
-            type is unknown, or the choke does not agree with the system type.
+            type is unknown, the choke does not agree with the system type, or an
+            unpressurized ratio has a runner or ingate number that is not larger than the
+            sprue bottom.
         TypeError: if a ratio number is not a number.
     """
     parts = _ratio(ratio)
     system = _enum(SystemType, system_type, name="system_type")
     choke = _choke_of(parts)
     expected = _EXPECTED_CHOKE[system]
+    label = f"{parts.sprue_bottom}:{parts.runner}:{parts.ingate}"
     if choke is not expected:
         raise ValueError(
-            f"the gating ratio {parts.sprue_bottom}:{parts.runner}:{parts.ingate} chokes at "
-            f"the {choke.value}, but a {system.value} system chokes at the {expected.value}"
+            f"the gating ratio {label} chokes at the {choke.value}, but a {system.value} "
+            f"system chokes at the {expected.value}"
+        )
+    if system is SystemType.UNPRESSURIZED and not (
+        parts.runner > parts.sprue_bottom and parts.ingate > parts.sprue_bottom
+    ):
+        raise ValueError(
+            f"the gating ratio {label} does not grow downstream of the sprue bottom, but an "
+            "unpressurized system has a runner and an ingate area both larger than the sprue "
+            "bottom"
         )
     return Result[GatingElement](value=choke, unit="1")
 
@@ -795,7 +1039,7 @@ def gating_areas(
         ratio: ``sprue_bottom : runner : ingate``.
         system_type: The preset's system type.
         ratio_source_keys: Source keys of the ratio (preset); ``()`` for a custom ratio.
-        ingate_count: Number of ingates, at least 1.
+        ingate_count: Number of ingates, from 1 to :data:`MAX_COUNT`.
         ingate_split: Fraction of the total ingate area per ingate, positive and adding up
             to 1 (within :data:`SPLIT_SUM_TOLERANCE`); ``None`` for an even split.
 
@@ -805,9 +1049,10 @@ def gating_areas(
 
     Raises:
         ValueError: as :func:`choke_location`; also if ``A_ch`` is not a positive finite
-            number, ``ingate_count`` is below 1, the split does not match the count or
-            does not add up to 1, a source key is invalid, or an area or the scale
-            ``A_ch / r_choke`` overflows or underflows.
+            number, ``ingate_count`` is below 1 or above :data:`MAX_COUNT`, the split
+            does not match the count or does not add up to 1, a source key is invalid, or
+            an area, the scale ``A_ch / r_choke`` or a split fraction scaled by the sum of
+            the split overflows or underflows.
         TypeError: if an input has the wrong type or the source keys are a string.
     """
     choke_area = _positive(choke_area_m2, name="choke_area_m2")
@@ -978,7 +1223,7 @@ def ingate_velocities(
 
     Args:
         flow_m3_per_s: Total flow ``Q``, from :func:`pour_flow_m3_per_s`.
-        ingate_areas_m2: Area of each ingate, at least one.
+        ingate_areas_m2: Area of each ingate, from 1 to :data:`MAX_COUNT` of them.
         velocity_limit_m_per_s: The ingate velocity limit.
         velocity_limit_source_keys: Source keys of the limit; ``()`` when it has none.
         velocity_limit_verified: Whether the limit has a verified source for this alloy
@@ -998,21 +1243,30 @@ def ingate_velocities(
 
     Raises:
         ValueError: if ``Q``, an area or the limit is not a positive finite number, there
-            are no areas, the split does not match them or does not add up to 1, a source
-            key is invalid, the limit is stated verified without source keys, or a flow, a
-            velocity, an area-proportional fraction or the total area overflows or
-            underflows.
+            are no areas or more than :data:`MAX_COUNT` of them, the split does not match
+            them or does not add up to 1, a source key is invalid, the limit is stated
+            verified without source keys, or a flow, a velocity, an area-proportional
+            fraction, a split fraction scaled by the sum of the split or the total area
+            overflows or underflows.
         TypeError: if an input has the wrong type or the source keys are a string.
     """
     flow = _positive(flow_m3_per_s, name="flow_m3_per_s")
-    if isinstance(ingate_areas_m2, str):
-        raise TypeError("ingate_areas_m2 must be a sequence of areas, not a string")
-    areas = tuple(
-        _positive(area, name=f"ingate_areas_m2[{index}]")
-        for index, area in enumerate(ingate_areas_m2)
-    )
-    if not areas:
+    _reject_text(ingate_areas_m2, name="ingate_areas_m2", items="areas")
+    # The count is checked before any area is read or copied, so the limit bounds that
+    # work: a sized input by its length, any other iterable by reading one area past it.
+    if isinstance(ingate_areas_m2, Sized) and len(ingate_areas_m2) > MAX_COUNT:
+        _count(len(ingate_areas_m2), name="len(ingate_areas_m2)")
+    raw_areas = tuple(itertools.islice(ingate_areas_m2, MAX_COUNT + 1))
+    if not raw_areas:
         raise ValueError("ingate_areas_m2 needs at least one ingate")
+    if len(raw_areas) > MAX_COUNT:
+        raise ValueError(
+            f"len(ingate_areas_m2) is above {MAX_COUNT}, the software limit of the rules on "
+            "the number of ingates or filters (MAX_COUNT)"
+        )
+    areas = tuple(
+        _positive(area, name=f"ingate_areas_m2[{index}]") for index, area in enumerate(raw_areas)
+    )
     limit = _positive(velocity_limit_m_per_s, name="velocity_limit_m_per_s")
     if not isinstance(velocity_limit_verified, bool):
         raise TypeError("velocity_limit_verified must be a bool")
@@ -1212,7 +1466,8 @@ def check_series_runner_split(*, runner_type: RunnerType | str, ingate_count: in
         ``"1"``.
 
     Raises:
-        ValueError: if the runner type is unknown or ``ingate_count`` is below 1.
+        ValueError: if the runner type is unknown, or ``ingate_count`` is below 1 or
+            above :data:`MAX_COUNT`.
         TypeError: if ``ingate_count`` is not an integer.
     """
     runner = _enum(RunnerType, runner_type, name="runner_type")
@@ -1291,7 +1546,7 @@ def filter_areas(
 
     Args:
         poured_mass_kg: Gross poured mass ``m`` through the filters.
-        filter_count: Number of filters ``n``, at least 1.
+        filter_count: Number of filters ``n``, from 1 to :data:`MAX_COUNT`.
         choke_area_m2: ``A_ch``, from :func:`choke_area_m2`.
         capacity_kg_per_m2: ``f_c``; ``None`` to skip this criterion.
         capacity_source_keys: Source keys of ``f_c``; ``()`` when it has none.
@@ -1307,7 +1562,8 @@ def filter_areas(
     Raises:
         ValueError: if neither criterion is given, source keys are given for a criterion
             that is not, an input is not a positive finite number, ``filter_count`` is
-            below 1, a source key is invalid, or an area overflows or underflows.
+            below 1 or above :data:`MAX_COUNT`, a source key is invalid, or an area
+            overflows or underflows.
         TypeError: if an input has the wrong type or source keys are a string.
     """
     mass = _positive(poured_mass_kg, name="poured_mass_kg")
@@ -1383,6 +1639,11 @@ def loss_coefficient_from_pour(
     ``G3`` solved for ``mu``: ``mu_i = m / (rho_l A_ch t sqrt(2 g H_eff))``. Calibration
     (ADR 0017 section 6) excludes a pour whose ``mu_i`` is outside ``(0, 1]`` and lists it,
     so such a value is returned with a warning, not rejected.
+
+    The bound ``mu_i <= 1`` is strict: there is no tolerance for floating-point rounding. A
+    pour exactly at ``mu = 1`` can therefore be flagged, because the division can round to
+    the next float above 1 (1.0000000000000002), and :func:`choke_area_m2` rejects that
+    value.
 
     Args:
         poured_mass_kg: Gross poured mass ``m`` of the pour.

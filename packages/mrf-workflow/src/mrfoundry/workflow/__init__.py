@@ -33,6 +33,7 @@ from mrfoundry.workflow.model_import import (
     create_project_from_import,
     import_casting_model,
     import_casting_model_from_project,
+    require_casting_model_file,
 )
 from mrfoundry.workflow.project_merge import (
     MODEL_IDENTITY_FIELDS,
@@ -73,5 +74,6 @@ __all__ = [
     "merge_stored_analyses",
     "modulus_record",
     "read_distance_field",
+    "require_casting_model_file",
     "run_distance_analysis",
 ]

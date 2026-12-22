@@ -160,9 +160,25 @@ def profile_tool_tip(window: "MainWindow") -> str:
                 "MainWindow", "This profile is a draft: it has not been released."
             )
         )
-    elif check is not None and check.message:
+    elif check is not None and check.message and not _repeats_status_text(check):
         lines.append(check.message)
     return "\n".join(lines)
+
+
+def _repeats_status_text(check: ProfileSettingCheck) -> bool:
+    """Tell whether the check's message only repeats the translated first line of the tool tip.
+
+    A missing directory and a file given as the directory get a fixed English message from
+    :func:`~mrfoundry.app.profile_setting.check_profile_setting`, which would stay untranslated.
+    The error of a path that cannot be checked (``OSError``) and a load error say more and stay.
+    """
+    return (
+        check.problem is ProfileProblem.MISSING_DIRECTORY
+        and check.message == f"{check.directory}: profile directory does not exist"
+    ) or (
+        check.problem is ProfileProblem.NOT_A_DIRECTORY
+        and check.message == f"{check.directory}: not a directory"
+    )
 
 
 def _first_line(text: str) -> str:

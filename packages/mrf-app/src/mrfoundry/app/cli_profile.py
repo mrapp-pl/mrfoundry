@@ -10,17 +10,19 @@ Usage::
 as :func:`mrfoundry.core.profile.profile_content_hash` computes it now, and the number of entries
 in every section (``materials/`` counts files: one material per file). A draft profile gets a
 warning on stderr, and so does a released profile whose content no longer matches the stored
-``content_hash``. ``show`` validates the manifest and the section files only; the materials are
-only read for the hash, and every other check is left to ``check``.
+``content_hash`` (``check`` reports that as an error). ``show`` validates the manifest and the
+section files only; the materials are only parsed for the hash, so a ``materials/*.toml`` that is
+not valid UTF-8 or not valid TOML is an error, but their content is not validated. Every other
+check is left to ``check``.
 
 ``check`` runs :func:`mrfoundry.core.profile_check.check_profile`, the logic behind
 ``tools/check_profile.py``, with the public layer (``data/materials`` and ``data/constants``)
 passed explicitly. Run from a source checkout, the public layer of that checkout is the default;
 a checkout is recognized by its ``packages/mrf-app/pyproject.toml``. A directory given with
-``--public-materials`` or ``--constants-dir`` must exist. The Windows bundle does not include
-``data/`` (``installer/mrfoundry.spec``), so there both directories must be given with
-``--public-materials`` and ``--constants-dir``; without them the command reports that the public
-layer is not bundled and fails. No other path is tried. The public bibliography is
+``--public-materials`` or ``--constants-dir`` must be an existing directory. The Windows bundle
+does not include ``data/`` (``installer/mrfoundry.spec``), so there both directories must be
+given with ``--public-materials`` and ``--constants-dir``; without them the command reports that
+the public layer is not bundled and fails. No other path is tried. The public bibliography is
 ``docs/theory/refs.bib``, which the bundle does include
 (:func:`mrfoundry.app.source_keys.refs_bib_path`).
 
@@ -38,6 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, TextIO
 
+from mrfoundry.app.cli_args import EXIT_ERROR, EXIT_OK
 from mrfoundry.app.source_keys import refs_bib_path
 from mrfoundry.core.constants import TODO_SOURCE
 from mrfoundry.core.materials import material_files
@@ -60,10 +63,6 @@ from mrfoundry.core.profile_check import (
 
 __all__ = ["NOT_BUNDLED_MESSAGE", "PublicLayer", "public_layer", "register", "run_profile"]
 
-EXIT_OK: Final = 0
-EXIT_ERROR: Final = 1
-"""Exit codes of ``cli.main``."""
-
 _REPO_ROOT_PARENT_INDEX: Final = 5
 """This module is in ``packages/mrf-app/src/mrfoundry/app``; its fifth parent is the root."""
 
@@ -83,6 +82,7 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         help="show or check a foundry profile directory",
         description="Show or check a foundry profile directory (ADR 0017).",
     )
+    parser.set_defaults(handler=run_profile)
     actions = parser.add_subparsers(dest="profile_command", required=True, metavar="ACTION")
     show = actions.add_parser(
         "show",
@@ -161,8 +161,11 @@ def run_profile(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         return _check(args, out, err)
     except BrokenPipeError:
         raise  # a closed stdout is not a profile error; ``cli.main`` exits quietly
-    except (ProfileLoadError, OSError, ValueError) as error:
-        # ValueError covers a file that is not UTF-8 (UnicodeDecodeError), as in ``cli.main``
+    except (ProfileLoadError, OSError, ValueError, RecursionError) as error:
+        # ValueError covers a file that is not UTF-8 (UnicodeDecodeError), as in ``cli.main``;
+        # RecursionError is only a safety net for a recursion elsewhere, as in
+        # ``profile_setting``: ``mrf-core`` reports a TOML file nested too deeply, in the profile
+        # or in the public layer, as its own load error naming the file
         print(f"error: {error}", file=err)
         return EXIT_ERROR
 
@@ -237,8 +240,11 @@ def _check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         ("--public-materials", materials_dir),
         ("--constants-dir", constants_dir),
     ):
-        if not directory.is_dir():
+        if not directory.exists():
             print(f"error: {option}: {directory}: directory does not exist", file=err)
+            return EXIT_ERROR
+        if not directory.is_dir():
+            print(f"error: {option}: {directory}: not a directory", file=err)
             return EXIT_ERROR
     bib: Path = refs_bib_path() if args.bib is None else args.bib
     report = check_profile(

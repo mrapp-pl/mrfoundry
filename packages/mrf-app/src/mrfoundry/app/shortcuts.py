@@ -67,9 +67,18 @@ WINDOW_SHORTCUTS: Final[Mapping[str, Shortcut]] = MappingProxyType(
         # Qt defines no standard Save As key on Windows, so there the common Ctrl+Shift+S
         # is used.
         "save_project_as_action": Shortcut("SaveAs", fallback="Ctrl+Shift+S", all_bindings=True),
+        # Custom keys (issue #1349): Qt has no standard key for these actions. Export report
+        # has none: Ctrl+E, asked for in the issue, is the standard MoveToEndOfLine key of
+        # Qt's X11 key scheme (Linux desktops).
+        "export_step_action": Shortcut(fallback="Ctrl+Shift+E"),
+        "open_model_action": Shortcut(fallback="Ctrl+Shift+O"),
         # Qt defines no standard Quit key on Windows, so there the common Ctrl+Q is used.
         "quit_action": Shortcut("Quit", fallback="Ctrl+Q", all_bindings=True),
+        # Analyze has no key: F5, asked for in issue #1349, is Qt's standard Refresh key.
+        "find_hot_spots_action": Shortcut(fallback="Shift+F5"),
+        "reset_view_action": Shortcut(fallback="Ctrl+0"),
         "user_guide_action": Shortcut("HelpContents"),
+        "keyboard_shortcuts_action": Shortcut(fallback="Ctrl+F1"),
     }
 )
 """Window action attribute name -> its keys, in the order of the window's menus."""

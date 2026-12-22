@@ -23,6 +23,9 @@ Inputs:
   analytic inscribed radius and volume. The grids are placed with the flat faces on voxel
   faces and the symmetry planes through the center of the inscribed sphere on voxel
   centers, the controlled placement under which the error is expected to decrease.
+  ``--t0-solids``, ``--t0-size-mm`` and ``--t0-wall-mm`` imply ``--t0`` only when no mesh
+  file is given. Given together with a mesh file but without ``--t0`` they are a usage
+  error (exit code 2), so they never go unused without notice.
 * Casting model files (STL or STEP) given as **local paths**. Customer castings are never
   committed to this repository (it is public); keep them outside it. They are read through
   ``mrfoundry.workflow.import_casting_model`` with the reader registry of the app (ADR
@@ -43,7 +46,16 @@ that is exact on both grids (for example an even number of voxels across a flat 
 only the float32 rounding of the distance transform remains) passes. Lengths are shown in
 millimeters and volumes in cubic centimeters; the conversion happens only here, on output
 (rule 1). ``--out`` writes the full provenance of every study (grid parameters, warnings,
-timings) as JSON in SI units.
+timings) as JSON in SI units. Its folder is checked before any study runs: a missing folder,
+a folder that is not a directory, or an ``--out`` that is a directory ends with exit code 2
+and a usage message, as in ``tools/bench_hot_spots.py``.
+
+A model file that cannot be read (for example an empty STL file or an unsupported suffix)
+ends with one ``error:`` line and exit code 1 before any study runs. A study that cannot
+run (for example a model surface that is not watertight, so it cannot be voxelized, or a
+``--voxel-mm`` so small that a grid would exceed the cell limit) ends with one ``error:``
+line that names the case, and exit code 1, before any table is printed (the same exit
+code as ``tools/hot_spot_convergence_report.py``).
 """
 
 from __future__ import annotations
@@ -150,6 +162,38 @@ def mesh_case(path: Path, unit: str) -> Case:
         reference_volume_m3=volume,
         reference_label="surface mesh" if volume is not None else "h/2",
     )
+
+
+def out_path_error(path: Path) -> str | None:
+    """Why ``--out`` cannot be written, or ``None``; checked before any study runs.
+
+    The checks of ``tools/bench_hot_spots.py``: the folder exists and is a directory, and
+    ``path`` itself is not a directory.
+    """
+    folder = path.parent
+    if not folder.exists():
+        return f"folder '{folder}' does not exist"
+    if not folder.is_dir():
+        return f"'{folder}' is not a directory"
+    if path.is_dir():
+        return f"'{path}' is a directory, not a file"
+    return None
+
+
+def error_line(subject: Path | str, error: BaseException) -> str:
+    """A one-line ``error:`` message that names ``subject`` once."""
+    message = " ".join(str(error).split())
+    if str(subject) not in message:
+        message = f"{subject}: {message}"
+    return f"error: {message}"
+
+
+def write_out(path: Path, record: Any) -> None:
+    """Write ``record`` as JSON; a failure ends with one ``error:`` line and exit code 1."""
+    try:
+        path.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    except OSError as error:
+        raise SystemExit(error_line(path, error)) from error
 
 
 def refinement_error(
@@ -268,11 +312,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("meshes", nargs="*", type=Path, help="local model files (STL/STEP)")
     parser.add_argument("--t0", action="store_true", help="run on the generated T0 solids")
+    # The T0 options default to None so that main() can tell whether they were given.
+    needs_t0 = "needs --t0 when mesh files are given"
     parser.add_argument(
-        "--t0-solids", nargs="+", choices=T0_SOLIDS, default=list(T0_SOLIDS), metavar="NAME"
+        "--t0-solids",
+        nargs="+",
+        choices=T0_SOLIDS,
+        metavar="NAME",
+        help=f"T0 solids to run (default: all); {needs_t0}",
     )
-    parser.add_argument("--t0-size-mm", type=_positive, default=DEFAULT_T0_SIZE_MM)
-    parser.add_argument("--t0-wall-mm", type=_positive, default=DEFAULT_T0_WALL_MM)
+    parser.add_argument(
+        "--t0-size-mm",
+        type=_positive,
+        help=f"T0 characteristic size (default: {DEFAULT_T0_SIZE_MM:g}); {needs_t0}",
+    )
+    parser.add_argument(
+        "--t0-wall-mm",
+        type=_positive,
+        help=f"T0 wall (default: {DEFAULT_T0_WALL_MM:g}); {needs_t0}",
+    )
     parser.add_argument("--voxel-mm", type=_positive, default=DEFAULT_VOXEL_MM, help="spacing h")
     parser.add_argument(
         "--mesh-unit", choices=LENGTH_UNITS, default="mm", help="length unit of STL files"
@@ -289,8 +347,27 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     from mrfoundry.analysis.convergence import convergence_study
+    from mrfoundry.geometry.model_readers import ModelImportError
 
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.out is not None and (out_error := out_path_error(args.out)) is not None:
+        parser.error(f"argument --out: {out_error}")
+    t0_options = {
+        "--t0-solids": args.t0_solids,
+        "--t0-size-mm": args.t0_size_mm,
+        "--t0-wall-mm": args.t0_wall_mm,
+    }
+    given = [flag for flag, value in t0_options.items() if value is not None]
+    if args.meshes and not args.t0 and given:
+        verb = "needs" if len(given) == 1 else "need"
+        parser.error(f"{', '.join(given)} {verb} --t0 when a mesh file is given")
+    if args.t0_solids is None:
+        args.t0_solids = list(T0_SOLIDS)
+    if args.t0_size_mm is None:
+        args.t0_size_mm = DEFAULT_T0_SIZE_MM
+    if args.t0_wall_mm is None:
+        args.t0_wall_mm = DEFAULT_T0_WALL_MM
     if args.threads < 1:
         raise SystemExit("--threads must be at least 1")
     missing = [str(p) for p in args.meshes if not p.is_file()]
@@ -305,19 +382,28 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         except ValueError as error:
             raise SystemExit(str(error)) from error
-    cases.extend(mesh_case(path, args.mesh_unit) for path in args.meshes)
+    for path in args.meshes:
+        try:
+            cases.append(mesh_case(path, args.mesh_unit))
+        except (OSError, ModelImportError) as error:
+            raise SystemExit(error_line(path, error)) from error
 
     results = []
     for case in cases:
         print(f"running {case.label} at {args.voxel_mm:g} mm ...", file=sys.stderr)
-        study = convergence_study(
-            case.mesh,
-            mm_to_m(args.voxel_mm),
-            alignment=case.alignment,
-            reference_max_distance_m=case.reference_max_distance_m,
-            reference_volume_m3=case.reference_volume_m3,
-            parallel=args.threads,
-        )
+        try:
+            study = convergence_study(
+                case.mesh,
+                mm_to_m(args.voxel_mm),
+                alignment=case.alignment,
+                reference_max_distance_m=case.reference_max_distance_m,
+                reference_volume_m3=case.reference_volume_m3,
+                parallel=args.threads,
+            )
+        except ValueError as error:
+            # Raised before any table is printed, e.g. for a surface that is not watertight
+            # (OpenSurfaceError) or a grid over the cell limit (CellLimitError).
+            raise SystemExit(error_line(case.label, error)) from error
         not_finer = refinement_error(
             case.label, study.coarse.grid.spacing_m, study.fine.grid.spacing_m
         )
@@ -332,7 +418,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         record: list[dict[str, Any]] = [
             {"case": case.label, "study": study.to_provenance()} for case, study in results
         ]
-        args.out.write_text(json.dumps(record, indent=2), encoding="utf-8")
+        write_out(args.out, record)
 
     if args.check:
         failed = [

@@ -12,7 +12,8 @@ import numpy as np
 import pytest
 import trimesh
 
-from mrfoundry.app import cli
+from mrfoundry.app import cli, cli_project_edit
+from mrfoundry.core.tomlfile import NESTED_TOO_DEEPLY_MESSAGE
 from mrfoundry.project import load_project, save_project
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -195,10 +196,70 @@ def test_a_profile_that_does_not_load_is_an_error(
     assert load_project(project).project.alloy_id is None
 
 
+DEEP_NESTING = 100_000  # far beyond the recursion limit of the TOML parser
+
+
+@pytest.mark.parametrize(
+    ("option", "file_name"), [("--profile", "profile.toml"), ("--materials", "deep.toml")]
+)
+def test_a_deeply_nested_toml_file_is_an_error_and_leaves_the_project(
+    project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], option: str, file_name: str
+) -> None:
+    """The loader names the file it could not parse (#1580), in one line without a traceback."""
+    if option == "--profile":
+        source = tmp_path / "profile"
+        shutil.copytree(PROFILE_A, source)
+        deep = source / file_name
+        deep.write_text("x = " + "[" * DEEP_NESTING + "]" * DEEP_NESTING + "\n", encoding="utf-8")
+    else:
+        source = tmp_path / "materials"
+        source.mkdir()
+        deep = source / file_name
+        deep.write_text("x = " + "[" * DEEP_NESTING + "\n", encoding="utf-8")
+    content = project.read_bytes()
+    capsys.readouterr()
+    code = cli.main(["set-alloy", str(project), "--alloy", ALLOY, option, str(source)])
+    err = capsys.readouterr().err
+    assert code == cli.EXIT_ERROR
+    assert err == f"error: {deep}: {NESTED_TOO_DEEPLY_MESSAGE}\n"
+    assert project.read_bytes() == content
+
+
+@pytest.mark.parametrize(
+    ("option", "loader", "failed"),
+    [
+        ("--profile", "load_profile", "profile does not load"),
+        ("--materials", "load_alloy_registry", "materials do not load"),
+    ],
+)
+def test_a_recursion_outside_the_toml_parser_is_an_error_without_a_guessed_cause(
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    option: str,
+    loader: str,
+    failed: str,
+) -> None:
+    """The safety net for a bare ``RecursionError`` does not blame a nested TOML file (#1627)."""
+
+    def recurse(*_args: object, **_kwargs: object) -> None:
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(cli_project_edit, loader, recurse)
+    argv = ["set-alloy", str(project), "--alloy", ALLOY, option, str(PROFILE_A)]
+    capsys.readouterr()
+    code = cli.main([*argv, "--public-materials", str(PUBLIC_MATERIALS)])
+    assert code == cli.EXIT_ERROR
+    assert capsys.readouterr().err == (
+        f"error: {failed}: recursion limit exceeded while loading {PROFILE_A} "
+        f"or {PUBLIC_MATERIALS}\n"
+    )
+
+
 def test_the_public_layer_is_required_outside_a_checkout(
     project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(cli, "public_layer", lambda: None)
+    monkeypatch.setattr(cli_project_edit, "public_layer", lambda: None)
     capsys.readouterr()
     code = cli.main(["set-alloy", str(project), "--alloy", ALLOY, "--profile", str(PROFILE_A)])
     assert code == cli.EXIT_ERROR

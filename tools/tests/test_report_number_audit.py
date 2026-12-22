@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -343,6 +344,113 @@ def test_main_fails_on_a_missing_or_invalid_input(
     assert "cannot read" in capsys.readouterr().err
 
 
+def _refuse_to_read(path: Path) -> str:
+    raise AssertionError(f"the report {path} was read before the outputs were checked")
+
+
+@pytest.mark.parametrize("option", ["--json", "--markdown"])
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ("missing_folder", "does not exist"),
+        ("parent_is_a_file", "is not a directory"),
+        ("output_is_a_directory", "is a directory, not a file"),
+    ],
+)
+def test_main_refuses_an_unwritable_output_before_reading_the_report(
+    option: str,
+    case: str,
+    message: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    a_file = tmp_path / "a_file.txt"
+    a_file.write_text("x", encoding="utf-8")
+    out = {
+        "missing_folder": tmp_path / "nodir" / "out",
+        "parent_is_a_file": a_file / "out",
+        "output_is_a_directory": tmp_path,
+    }[case]
+    good = tmp_path / "good.out"
+    other = "--markdown" if option == "--json" else "--json"
+    monkeypatch.setattr(tool, "read_report", _refuse_to_read)
+    with pytest.raises(SystemExit) as exit_info:
+        tool.main([str(tmp_path / "plate.mrcast"), option, str(out), other, str(good)])
+    assert exit_info.value.code == 2
+    err = capsys.readouterr().err
+    assert f"argument {option}:" in err
+    assert message in err
+    assert "Traceback" not in err
+    assert not good.exists()
+
+
+TINY_REPORT = "<html><body><p>12</p></body></html>"
+"""A report with one number: enough to reach the writing of the outputs."""
+
+
+def _no_space_left(*args: object, **kwargs: object) -> None:
+    raise OSError(28, "No space left on device")
+
+
+@pytest.mark.parametrize("option", ["--json", "--markdown"])
+def test_main_reports_an_output_it_cannot_write_in_one_line(
+    option: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    report = tmp_path / "report.html"
+    report.write_text(TINY_REPORT, encoding="utf-8")
+    out = tmp_path / "out.txt"
+    monkeypatch.setattr(Path, "write_text", _no_space_left)
+    assert tool.main([str(report), option, str(out)]) == 1
+    captured = capsys.readouterr()
+    assert captured.err == (f"report_number_audit: cannot write {out}: No space left on device\n")
+    assert captured.out == ""
+
+
+def test_main_reports_a_standard_output_it_cannot_write_in_one_line(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    report = tmp_path / "report.html"
+    report.write_text(TINY_REPORT, encoding="utf-8")
+
+    class FullStdout:
+        def write(self, text: str) -> int:
+            raise OSError(28, "No space left on device")
+
+        def flush(self) -> None:
+            pass
+
+    monkeypatch.setattr(sys, "stdout", FullStdout())
+    assert tool.main([str(report)]) == 1
+    assert capsys.readouterr().err == (
+        "report_number_audit: cannot write <stdout>: No space left on device\n"
+    )
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+@pytest.mark.parametrize("to_stdout", [False, True])
+def test_a_full_device_ends_without_a_traceback(tmp_path: Path, to_stdout: bool) -> None:
+    report = tmp_path / "report.html"
+    report.write_text(TINY_REPORT, encoding="utf-8")
+    command = [sys.executable, str(TOOL), str(report)]
+    if to_stdout:
+        with Path("/dev/full").open("w", encoding="utf-8") as full:
+            result = subprocess.run(
+                command, stdout=full, stderr=subprocess.PIPE, text=True, timeout=120
+            )
+    else:
+        command += ["--markdown", "/dev/full"]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    target = "<stdout>" if to_stdout else "/dev/full"
+    assert result.returncode == 1
+    assert result.stderr == f"report_number_audit: cannot write {target}: No space left on device\n"
+
+
 def test_names_file_names_and_json_versions_are_identifiers() -> None:
     html = (
         "<title>Part 2024 (3)</title><h1>Part 2024 (3)</h1>"
@@ -410,3 +518,36 @@ def test_the_build_identity_of_a_real_import_is_not_unclassified(block_project: 
     build = [n for n in numbers if n.context in ("Build commit", "App version (mrf-app)")]
     assert [n.context for n in build if n.context == "App version (mrf-app)"]
     assert all(n.number_class == "c" for n in build)
+
+
+# --- the mold top direction -------------------------------------------------------------
+
+
+def test_the_mold_top_unit_vector_is_an_identifier(block_project: Path) -> None:
+    numbers = _by_context(_audit(block_project), "Model import", "Mold top direction")
+    assert [(n.text, n.number_class) for n in numbers] == [("0", "c"), ("0", "c"), ("1", "c")]
+    assert all("direction in model coordinates" in n.detail for n in numbers)
+
+
+def test_only_the_unit_vector_of_the_mold_top_row_is_an_identifier() -> None:
+    html = (
+        "<h2>Model import</h2><table>"
+        "<tr><th>Mold top direction</th>"
+        "<td>+z axis, unit vector (0, 0, 1) in model coordinates, 7 more</td></tr>"
+        "<tr><th>Mold top direction</th><td>tilted 5, unit vector (0.6, 0, 0.8)</td></tr>"
+        "<tr><th>Parting plane</th><td>unit vector (0, 0, 1)</td></tr>"
+        "</table>"
+    )
+    assert _texts(html) == [
+        ("0", "c"),
+        ("0", "c"),
+        ("1", "c"),
+        ("7", "d"),
+        ("5", "d"),
+        ("0.6", "c"),
+        ("0", "c"),
+        ("0.8", "c"),
+        ("0", "d"),
+        ("0", "d"),
+        ("1", "d"),
+    ]

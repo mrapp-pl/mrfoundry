@@ -65,7 +65,9 @@ class WorkflowStepsPanel(QDockWidget):
         self.steps_list.setRootIsDecorated(False)
         self.steps_list.setUniformRowHeights(True)
         self.steps_list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        self.steps_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        # In the Tab chain, so keyboard and screen reader users reach the steps; the arrow
+        # keys move between them without selecting anything (the list stays read only).
+        self.steps_list.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         for _status in self._statuses:
             self.steps_list.addTopLevelItem(QTreeWidgetItem())
         layout.addWidget(self.steps_list, 1)
@@ -100,7 +102,9 @@ class WorkflowStepsPanel(QDockWidget):
 
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
-        self.setWindowTitle(self.tr("Workflow steps"))
+        title = self.tr("Workflow steps")
+        self.setWindowTitle(title)
+        self.steps_list.setAccessibleName(title)
         self.note_label.setText(
             self.tr("The state of each step as stored in the project file (read only).")
         )
@@ -161,6 +165,10 @@ class WorkflowStepsPanel(QDockWidget):
                 "The parting plane needs the mold top of step 2 first."
             ),
             StepReason.ALLOY_NOT_SET: self.tr("No alloy is set in the project."),
+            StepReason.ANALYSIS_NEEDS_RERUN: self.tr(
+                "No stored analysis fits the current model and modulus method; "
+                "run the analysis again."
+            ),
             StepReason.NEEDS_RISER_RULES: self.tr("The program does not size risers yet."),
             StepReason.NEEDS_GATING_RULES: self.tr(
                 "The program does not design the gating system yet."

@@ -75,16 +75,41 @@ To bump it (for example when the runner image moves to a newer 3.13.x and the bu
   `uv run python tools/build_app_icon.py`. The smoke test fails when the bundle has no icon
   images.
 - The `mrf-app` package metadata (the About dialog shows its version).
+- `docs/theory/refs.bib`: the public bibliography. `mrfoundry.app.source_keys.refs_bib_path`
+  finds it under the bundle's resource root. The app checks the source keys a user enters
+  against it, and it is the default `--bib` of `mrf profile check`.
+- `docs/user/*.md`, and `docs/user/images` when that folder exists: the offline user guide of
+  Help > User guide, found by `mrfoundry.app.help_viewer.user_guide_dir`. The spec stops when
+  `docs/user` has no page.
+- `mrfoundry/project/build_stamp.json`: the build stamp, written at build time by
+  `write_build_stamp` with the commit the bundle is built from. The bundle has no `.git`, so
+  `mrfoundry.project.build_identity` reads the build commit of a project's provenance from
+  this file. When the commit is not known at build time, the stamp holds none and the
+  provenance records it as "unknown".
+- The package metadata of `TRACKED_DISTRIBUTIONS` in `tools/check_bundle_tool_versions.py`
+  (workspace packages such as `mrf-core`, `mrf-geometry` and `mrf-mesh`, and libraries such as
+  `numpy` and `scipy`). The provenance of a project records their versions in `tool_versions`
+  through `importlib.metadata.version`, which needs a `*.dist-info` folder for each. That tool
+  checks the built bundle for those folders.
 - OCP (`cadquery-ocp-novtk`, OpenCASCADE) and `mrfoundry.cad`, for reading and writing STEP.
   The app opens STEP files with the reader of `mrfoundry.cad` (ADR 0008);
-  `mrfoundry.app.model_readers` loads that package by name, so the spec lists it in
-  `hiddenimports`, and the smoke test fails when the STEP reader is missing from the bundle.
+  `mrfoundry.app.model_readers` imports that package statically, inside
+  `build_reader_registry`. The spec lists it in `hiddenimports` anyway, as a guard, so the
+  bundle keeps the STEP reader even if that import moves; the smoke test fails when the STEP
+  reader is missing from the bundle.
   The OCP wheel has one extension module and the OpenCASCADE libraries in
   `cadquery_ocp_novtk.libs/`; PyInstaller finds both without a hook and keeps that directory
   name, which the wheel's own loader code expects. No OpenCASCADE data files are needed.
 - SciPy: `mrfoundry.mesh` (ADR 0007) needs it.
+- `mrfoundry.native` (`mrf-native`), our own C++ extension:
+  `_internal\mrfoundry\native\_native.*.pyd`. No app code imports it yet, so the spec lists it in
+  `hiddenimports`, and it adds the compiled module to `binaries`, because PyInstaller does not
+  find that file in the editable install. The smoke test imports the module and fails when it is
+  missing. The libraries compiled into it (nanobind, robin-map) have entries in the third-party
+  notices, with the texts in `tools/notices_native.py`.
 - `licenses/` next to the executable (installed to `{app}\licenses\`): `THIRD-PARTY-NOTICES.txt`
-  and the license files of the bundled Python packages. The spec generates them with
+  and the license files of the bundled Python packages, and `LICENSE.txt`, a copy of the
+  license of mrFOUNDRY. The spec generates the third-party files with
   `tools/third_party_licenses.py` from the metadata of the installed dependencies of `mrf-app`
   (name, version, declared license, home page, and the license files inside each
   package's `.dist-info`); nothing is typed by hand. A package that ships no license file is
@@ -97,11 +122,32 @@ To bump it (for example when the runner image moves to a newer 3.13.x and the bu
   (`cadquery-ocp-novtk`, `cadquery-ocp-proxy`) ship no license file; their upstream Apache-2.0
   LICENSE comes from `BINDING_PACKAGES` in `tools/notices_ocp.py`.
 
-Some of the bundled libraries are LGPL-licensed: Qt through PySide6 and shiboken6, and `edt`.
-In the install folder they are separate files (Qt's DLLs and the Python extension modules
-under `_internal\`), not linked into `mrfoundry.exe`, so they can be replaced by files of
-the same name. This is a statement of how the bundle is laid out, not a statement of license
-terms; the project's own license decision is still open (ADR 0002).
+Not bundled: the public layer `data/materials` and `data/constants`. In a frozen app
+`mrfoundry.app.cli_profile.public_layer` returns `None`. In the installed app, for example:
+
+- `mrf profile check` has no default public layer. Unless both `--public-materials` and
+  `--constants-dir` are given (one alone is not enough), it fails with "error: public layer
+  not bundled: this installation has no data/materials and data/constants; give both with
+  --public-materials and --constants-dir" and exit code 1.
+- The alloy dialog offers no alloy. `alloy_offer` in `mrfoundry.app.alloy_dialog` returns
+  `AlloyProblem.NO_PUBLIC_MATERIALS`, and the dialog says that the installation has no public
+  materials.
+
+Some of the bundled libraries are LGPL-licensed: Qt through PySide6 and shiboken6, `edt`, and
+Open CASCADE Technology (OCCT, LGPL 2.1 with OCCT's own exception), which the STEP reader and
+writer use. In the install folder they are separate files under `_internal\`, not packed into
+`mrfoundry.exe` or `mrf.exe`, so they can be replaced by files of the same name: Qt's DLLs, the
+Python extension modules, the Python modules of PySide6 and shiboken6 (`.py` files in
+`_internal\PySide6\` and `_internal\shiboken6\`) and OCCT's `TK*.dll` libraries
+(`_internal\cadquery_ocp_novtk.libs\`). The OCCT bindings (the `OCP` extension module) also hold
+code compiled from OCCT header files. The shiboken6 library (`libshiboken6`) also has some
+Python source of its own built in, which is replaced together with that library. The Build
+Windows workflow runs `tools/check_bundle_loose_modules.py`, which fails when a PySide6 or
+shiboken6 module is in a PYZ archive or one of the `.py` files listed in the tool is missing.
+This is a statement of how the bundle is laid out, not a statement of license
+terms. mrFOUNDRY itself is under the [PolyForm Noncommercial License 1.0.0](../LICENSE)
+(ADR 0002): the setup shows it for acceptance, and the spec copies it to
+`licenses\LICENSE.txt`.
 
 Left out on purpose (see `excludes` in the spec): test and type-checking tools (mypy must
 stay out: pyvista loads its mypy plugin when it finds mypy), Tk, other Qt bindings and
@@ -168,8 +214,8 @@ The app (and Qt) write three per-user things at run time (code references are in
 
 | What | Path (Windows, per-user) | Where it comes from |
 | --- | --- | --- |
-| Log file `mrfoundry.log` plus rotated copies `mrfoundry.log.1` to `.3` | `%LOCALAPPDATA%\mrapp\mrFOUNDRY Cast Design\` (`C:\Users\<USER>\AppData\Local\mrapp\mrFOUNDRY Cast Design`) | Folder: `QStandardPaths.AppLocalDataLocation` (`main.py:40-43`, used at `main.py:127`), with organization `mrapp` (`main.py:27`, `main.py:35`) and application name `mrFOUNDRY Cast Design` (`main_window.py:119`, `main.py:36`). File name: `logging_setup.py:40`; rotation: `logging_setup.py:45,48,74-76` |
-| Settings (UI language, key `ui/language`; recent projects, key `files/recent_projects`) | registry key `HKEY_CURRENT_USER\Software\mrapp\mrFOUNDRY Cast Design` (the key `ui/language` is the value `language` under the subkey `ui`; the key `files/recent_projects` is the value `recent_projects` under the subkey `files`) | `QSettings()` with no arguments (`main.py:83`), passed on to the main window: user scope, native format, names as above. Keys: `LANGUAGE_SETTINGS_KEY` in `languages.py` and `RECENT_PROJECTS_SETTINGS_KEY` in `recent_projects.py` |
+| Log file `mrfoundry.log` plus rotated copies `mrfoundry.log.1` to `.3` | `%LOCALAPPDATA%\mrapp\mrFOUNDRY Cast Design\` (`C:\Users\<USER>\AppData\Local\mrapp\mrFOUNDRY Cast Design`) | Folder: `QStandardPaths.AppLocalDataLocation` (`default_log_folder()` in `main.py`, passed to `setup_logging()` by `main()`), with organization `mrapp` (`ORGANIZATION_NAME` in `main.py`) and application name `mrFOUNDRY Cast Design` (`APP_NAME` in `main_window.py`), both set by `configure_application()` in `main.py`. File name: `LOG_FILE_NAME` in `logging_setup.py`; rotation: `_MAX_LOG_BYTES` and `_BACKUP_COUNT`, used by `configure_file_logging()` in `logging_setup.py` |
+| Settings (UI language, key `ui/language`; recent projects, key `files/recent_projects`; foundry profile folder, key `profile/directory`; window size, position and maximized state, key `window/geometry`; dock layout, key `window/state`) | registry key `HKEY_CURRENT_USER\Software\mrapp\mrFOUNDRY Cast Design` (the key `ui/language` is the value `language` under the subkey `ui`; the key `files/recent_projects` is the value `recent_projects` under the subkey `files`; the key `profile/directory` is the value `directory` under the subkey `profile`; the key `window/geometry` is the value `geometry` under the subkey `window`; the key `window/state` is the value `state` under the subkey `window`) | `QSettings()` with no arguments (in `create_main_window()` in `main.py`), passed on to the main window: user scope, native format, names as above. Keys: `LANGUAGE_SETTINGS_KEY` in `languages.py`, `RECENT_PROJECTS_SETTINGS_KEY` in `recent_projects.py`, `PROFILE_DIR_SETTINGS_KEY` in `profile_setting.py`, and `WINDOW_GEOMETRY_SETTINGS_KEY` and `WINDOW_STATE_SETTINGS_KEY` in `window_geometry.py` |
 | Qt shader cache, folder `cache\qtshadercache-*` (seen: `cache\qtshadercache-x86_64-little_endian-llp64`) | inside the same folder: `%LOCALAPPDATA%\mrapp\mrFOUNDRY Cast Design\cache\` | Written by Qt itself (OpenGL program-binary cache), not by our code; it uses the same organization and application name. Seen on a development machine, not derived from Qt documentation |
 
 The folder and key names were also checked by running the code on Windows
@@ -195,8 +241,10 @@ The app version, the About dialog and the installer all use one number: the `ver
 `packages/mrf-app/pyproject.toml`. `build-windows.yml` reads it with
 `importlib.metadata.version('mrf-app')`, passes it to Inno Setup as `/DAppVersion`
 (installer name `mrfoundry-cast-design-<version>-setup.exe`) and bundles the metadata for
-the About dialog (`copy_metadata("mrf-app")` in the spec). The other workspace packages are
-not read by the build.
+the About dialog (`copy_metadata("mrf-app")` in the spec). Only the `mrf-app` version is used
+as the release version. The spec also bundles the metadata of the other workspace packages in
+`TRACKED_DISTRIBUTIONS` (`mrf-core`, `mrf-geometry` and others), but only for the provenance of
+a project (see "What the bundle contains"), not for the release version.
 
 `mrfoundry.exe` and `mrf.exe` also carry this number in their Windows version resource
 (file Properties, Details): `FileVersion` and `ProductVersion` are the version, `ProductName`
@@ -282,7 +330,8 @@ pass.
    <https://pyinstaller.org/en/stable/usage.html>) and says nothing about signing Windows
    executables, so the Windows procedure below is ours, not PyInstaller's. The spec builds with
    `upx=False`, so no packer touches the files afterwards.
-2. **`signtool sign`** signs our two executables, `mrfoundry.exe` and `mrf.exe`, in place
+2. **`signtool sign`** signs our two executables, `mrfoundry.exe` and `mrf.exe`, and the
+   compiled module of `mrf-native` (`_internal\mrfoundry\native\_native.*.pyd`), in place
    (`/fd SHA256`, an RFC 3161 timestamp with `/tr` and `/td SHA256`; current SignTool builds
    require `/fd` and `/td`; `/sha1 <thumbprint>` picks the certificate in the current user's
    store: <https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool>). The PFX is
@@ -378,7 +427,8 @@ The `Build Windows` workflow runs `tools/native_binaries_inventory.py` on the bu
 and `native-binaries.md`. Every native file (`.dll`, `.pyd`, `.so`, `.dylib`) and every Qt message catalog (`.qm` under
 `PySide6/translations/`) is listed with
 its path, size, SHA-256 and the Python distribution that ships it (from the `RECORD` files),
-or as unowned when none matches (CPython, the MSVC runtime, and similar). The first lines of
+or as unowned when none matches (CPython, the MSVC runtime, and similar). The files of our own
+packages (`mrf-*`) are marked as own. The first lines of
 the Markdown report go to the job summary. The workflow also runs on pushes to `main`
 that change the bundle inputs, so `main` always has an inventory artifact to compare a pull request
 against. The inventory states facts only; it draws no
@@ -387,3 +437,5 @@ license conclusion (issue #30).
 ## Measurements
 
 Sizes and start-up times from CI: [docs/measurements/sprint0-installer.md](../docs/measurements/sprint0-installer.md).
+
+Release checks on real GPUs (CI has none): [docs/measurements/hardware-matrix.md](../docs/measurements/hardware-matrix.md).

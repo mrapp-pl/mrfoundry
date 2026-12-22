@@ -1,9 +1,14 @@
 """Further tests for model import: units, errors, overwrite semantics and provenance."""
 
+import errno
 import hashlib
+import inspect
 import json
 import shutil
 import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
@@ -13,8 +18,13 @@ import pytest
 import trimesh
 
 from mrfoundry.core.units import length_unit_scale_to_m
-from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry, StlReader
-from mrfoundry.project import Project, build_identity, load_project, save_project
+from mrfoundry.geometry.model_readers import (
+    ModelImportError,
+    ReaderRegistry,
+    StlReader,
+    SurfaceMeshReadResult,
+)
+from mrfoundry.project import CastingModelRef, Project, build_identity, load_project, save_project
 from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY, UNKNOWN
 from mrfoundry.workflow import (
     IMPORT_STEP_NAME,
@@ -22,6 +32,7 @@ from mrfoundry.workflow import (
     create_project_from_import,
     import_casting_model,
     import_casting_model_from_project,
+    model_import,
 )
 from mrfoundry.workflow.model_import import tool_versions
 
@@ -215,6 +226,92 @@ def test_project_name_defaults_to_the_file_stem(
     assert load_project(tmp_path / "p.mrcast").project.name == expected_name
 
 
+# Windows refuses the C0 control characters in a file name, so those cases run only where the
+# file system can hold them; ``test_name_from_stem_is_one_non_blank_line`` covers them on
+# every platform without a file.
+_POSIX_FILE_NAME = pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows file names cannot hold C0 control characters"
+)
+_STEM_NAMES = [
+    ("line1\nline2", "line1 line2"),
+    ("a\rb", "a b"),
+    ("a\r\nb", "a b"),
+    ("tab\there", "tab here"),
+    ("x\x01", "x"),
+    ("a\x7f\x85\u2028b", "a b"),
+    ("\nlead and trail\t", "lead and trail"),
+    (" ", "casting"),
+    ("\n\t", "casting"),
+    ("", "casting"),
+    ("zero\u200bwidth", "zerowidth"),
+    ("\ufeffbom", "bom"),
+    ("part\u202egnp", "partgnp"),
+    ("\u2066iso\u2069 \u200d", "iso"),
+    ("a\u200b\nb", "a b"),
+    ("a\n\u200b\nb", "a b"),
+    ("\u200b\ufeff\u202e", "casting"),
+    (" \u200b ", "casting"),
+]
+
+
+@pytest.mark.parametrize(("stem", "expected_name"), _STEM_NAMES)
+def test_name_from_stem_is_one_non_blank_line(stem: str, expected_name: str) -> None:
+    name = model_import._name_from_stem(stem)
+    assert name == expected_name
+    assert name.splitlines() == [name]
+
+
+@pytest.mark.parametrize(
+    ("file_name", "expected_name"),
+    [
+        pytest.param("line1\nline2.stl", "line1 line2", marks=_POSIX_FILE_NAME),
+        pytest.param("a\rb.stl", "a b", marks=_POSIX_FILE_NAME),
+        pytest.param("tab\there.stl", "tab here", marks=_POSIX_FILE_NAME),
+        pytest.param("x\x01.stl", "x", marks=_POSIX_FILE_NAME),
+        ("a\x7f\x85\u2028b.stl", "a b"),
+        (" .stl", "casting"),
+    ],
+)
+def test_project_name_from_the_file_stem_is_one_non_blank_line(
+    tmp_path: Path, file_name: str, expected_name: str
+) -> None:
+    result = _import(tmp_path, "mm", file_name)
+    project = create_project_from_import(result, tmp_path / "p.mrcast", now=NOW)
+    assert project.name == expected_name
+    assert load_project(tmp_path / "p.mrcast").project.name == expected_name
+
+
+# Format characters are valid in file names on Windows too, but the issue asks for no such
+# files there; ``test_name_from_stem_is_one_non_blank_line`` covers them on every platform.
+_NOT_ON_WINDOWS = pytest.mark.skipif(
+    sys.platform == "win32", reason="no files with format characters on Windows"
+)
+
+
+@pytest.mark.parametrize(
+    ("file_name", "expected_name"),
+    [
+        pytest.param("zero\u200bwidth.stl", "zerowidth", marks=_NOT_ON_WINDOWS),
+        pytest.param("\ufeffbom.stl", "bom", marks=_NOT_ON_WINDOWS),
+        pytest.param("part\u202egnp.step.stl", "partgnp.step", marks=_NOT_ON_WINDOWS),
+        pytest.param("\u200b\ufeff\u202e.stl", "casting", marks=_NOT_ON_WINDOWS),
+    ],
+)
+def test_project_name_from_the_file_stem_drops_format_characters(
+    tmp_path: Path, file_name: str, expected_name: str
+) -> None:
+    result = _import(tmp_path, "mm", file_name)
+    project = create_project_from_import(result, tmp_path / "p.mrcast", now=NOW)
+    assert project.name == expected_name
+    assert load_project(tmp_path / "p.mrcast").project.name == expected_name
+
+
+def test_explicit_project_name_is_not_cleaned(tmp_path: Path) -> None:
+    result = _import(tmp_path, "mm", " .stl")
+    project = create_project_from_import(result, tmp_path / "p.mrcast", name=" x\ty ", now=NOW)
+    assert project.name == " x\ty "
+
+
 def test_explicit_project_name_wins(tmp_path: Path) -> None:
     result = _import(tmp_path)
     project = create_project_from_import(result, tmp_path / "p.mrcast", name="Custom", now=NOW)
@@ -287,17 +384,34 @@ def test_changed_source_does_not_clobber_an_existing_project(tmp_path: Path) -> 
     create_project_from_import(result, project_path, now=NOW)
     before = project_path.read_bytes()
     _write_block_stl(source, "cm")
-    with pytest.raises(ValueError, match="changed after it was imported"):
+    with pytest.raises(ModelImportError, match="changed after it was imported") as caught:
         create_project_from_import(result, project_path, now=NOW, overwrite=True)
+    assert str(source) in str(caught.value)
     assert project_path.read_bytes() == before
 
 
-def test_deleted_source_is_file_not_found(tmp_path: Path) -> None:
+def test_deleted_source_is_a_model_import_error(tmp_path: Path) -> None:
+    # Issue #1223: a bare FileNotFoundError read as if the project file was missing.
     source = _write_block_stl(tmp_path / "a.stl", "mm")
     result = import_casting_model(source, "mm", registry=STL_ONLY, now=NOW)
     source.unlink()
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(ModelImportError, match="cannot be read after it was imported") as caught:
         create_project_from_import(result, tmp_path / "p.mrcast", now=NOW)
+    assert str(source) in str(caught.value)
+    assert isinstance(caught.value.__cause__, FileNotFoundError)
+    assert not (tmp_path / "p.mrcast").exists()
+
+
+def test_unreadable_source_is_a_model_import_error(tmp_path: Path) -> None:
+    # The model path now names a folder: reading it fails with an OSError on every system.
+    source = _write_block_stl(tmp_path / "a.stl", "mm")
+    result = import_casting_model(source, "mm", registry=STL_ONLY, now=NOW)
+    source.unlink()
+    source.mkdir()
+    with pytest.raises(ModelImportError, match="cannot be read after it was imported") as caught:
+        create_project_from_import(result, tmp_path / "p.mrcast", now=NOW)
+    assert str(source) in str(caught.value)
+    assert isinstance(caught.value.__cause__, OSError)
     assert not (tmp_path / "p.mrcast").exists()
 
 
@@ -332,3 +446,87 @@ def test_reimport_from_project_with_empty_registry_fails_clearly(tmp_path: Path)
     loaded = load_project(tmp_path / "p.mrcast")
     with pytest.raises(ModelImportError, match="no reader"):
         import_casting_model_from_project(loaded, ReaderRegistry())
+
+
+TEMP_DIR_PREFIX = "mrfoundry-model-"
+
+
+def _project_with_model(tmp_path: Path, member: str, content: bytes) -> Path:
+    """A project whose casting model ``member`` holds ``content`` as given (in mm)."""
+    project = Project(
+        name="damaged",
+        casting_model=CastingModelRef(
+            path=member, original_units="mm", scale_to_m=length_unit_scale_to_m("mm")
+        ),
+        created_at=NOW,
+        modified_at=NOW,
+    )
+    path = tmp_path / "damaged.mrcast"
+    save_project(project, path, {member: content})
+    return path
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"solid x\nfacet normal 0 0 1\n" + b"\x00" * 90,  # ASCII without endsolid
+        b"\x00" * 80 + (5).to_bytes(4, "little") + b"\x00" * 20,  # binary, too short
+    ],
+)
+def test_damaged_stl_in_a_project_names_the_archive_member(tmp_path: Path, content: bytes) -> None:
+    loaded = load_project(_project_with_model(tmp_path, "input/a.stl", content))
+    with pytest.raises(ModelImportError, match="truncated") as raised:
+        import_casting_model_from_project(loaded, STL_ONLY)
+    message = str(raised.value)
+    assert "input/a.stl" in message
+    assert TEMP_DIR_PREFIX not in message
+    assert tempfile.gettempdir() not in message
+
+
+class _BadMeshError(ModelImportError):
+    """A reader's own subclass of ModelImportError."""
+
+
+@dataclass
+class _PathCarryingReader:
+    """A reader that fails with messages naming the path it was given, as OSError does."""
+
+    name: str = "fake"
+    suffixes: frozenset[str] = frozenset({".fake"})
+    declares_units: bool = False
+    seen: list[Path] = field(default_factory=list)
+
+    def read(self, path: Path, source_unit: str | None) -> SurfaceMeshReadResult:
+        self.seen.append(path)
+        error = OSError(errno.EIO, "I/O error", str(path))
+        raise _BadMeshError(f"cannot read {path}: {error}")
+
+
+def test_reader_error_with_a_path_names_the_archive_member(tmp_path: Path) -> None:
+    loaded = load_project(_project_with_model(tmp_path, "input/part.fake", b"anything"))
+    reader = _PathCarryingReader()
+    with pytest.raises(_BadMeshError) as raised:
+        import_casting_model_from_project(loaded, ReaderRegistry([reader]))
+    temp_path = reader.seen[0]
+    assert TEMP_DIR_PREFIX in str(temp_path)
+    assert (
+        str(raised.value) == "cannot read input/part.fake: [Errno 5] I/O error: 'input/part.fake'"
+    )
+    assert str(temp_path.parent) not in str(raised.value)
+    # The original error, with the temporary path, stays available for debugging.
+    assert isinstance(raised.value.__cause__, _BadMeshError)
+    assert str(temp_path) in str(raised.value.__cause__)
+
+
+def test_every_public_function_and_class_of_the_module_is_in_all() -> None:
+    # Other modules (distance_analysis) and tools/check_bundle_tool_versions.py use these
+    # names as API, so a public name defined here must not be left out of __all__.
+    defined = {
+        name
+        for name, obj in vars(model_import).items()
+        if not name.startswith("_")
+        and (inspect.isfunction(obj) or inspect.isclass(obj))
+        and obj.__module__ == model_import.__name__
+    }
+    assert "tool_versions" in defined
+    assert defined <= set(model_import.__all__)

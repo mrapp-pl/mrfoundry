@@ -3,6 +3,8 @@ name = "mrf-app"
 version = "0.0.0"
 description = "Desktop application (PySide6)."
 requires-python = ">=3.13"
+license = "PolyForm-Noncommercial-1.0.0"
+license-files = ["LICENSE"]
 dependencies = [
     "PySide6>=6.8",
     "pyvista>=0.44",
@@ -22,7 +24,7 @@ dependencies = [
 ]
 
 [project.scripts]
-mrf = "mrfoundry.app.cli:main"
+mrf = "mrfoundry.app.cli_entry:main"
 mrf-app = "mrfoundry.app.main:main"
 
 [build-system]

@@ -2,7 +2,8 @@
 
 A file given on the command line is opened at start-up the same way as dropping that file on
 the window (:mod:`mrfoundry.app.main_window_drop`): a ``.mrcast`` project is opened (this is how
-the Windows file association starts the app), and a casting model whose suffix the reader
+the Windows file association starts the app; a file named just ``.mrcast``, in any case, is a
+project too, by the rule that names new project files), and a casting model whose suffix the reader
 registry knows (STL, STEP) starts File > New project from model with that file. Only the first
 such file is used. Options (other arguments go to Qt):
 
@@ -23,11 +24,13 @@ from PySide6.QtWidgets import QApplication
 from mrfoundry.app.app_icon import app_icon
 from mrfoundry.app.languages import LanguageSwitcher, load_language
 from mrfoundry.app.logging_setup import configure_file_logging, install_excepthooks
-from mrfoundry.app.main_window import APP_NAME, PROJECT_SUFFIX, MainWindow
+from mrfoundry.app.main_window import APP_NAME, MainWindow
 from mrfoundry.app.main_window_drop import (
     DropKind,
     DroppedFile,
     Refusal,
+    is_existing_file,
+    is_project_path,
     open_dropped_file,
     refusal_text,
 )
@@ -56,19 +59,42 @@ def default_log_folder() -> Path:
     return Path(location)
 
 
+_file_logging_off: tuple[Path, str] | None = None
+"""Folder and error of the last failed :func:`setup_logging`; ``None`` after a successful one."""
+
+
+def file_logging_off() -> tuple[Path, str] | None:
+    """Return the folder and the error of a failed :func:`setup_logging`, or ``None``.
+
+    Help > About shows it: the windowed installer build has no stderr, so the About text is
+    the only place that says no log file is written.
+    """
+    return _file_logging_off
+
+
 def setup_logging(folder: Path) -> Path | None:
     """Log to a file in ``folder`` and log uncaught exceptions; return the log file path.
 
     A folder that cannot be written (read-only profile, no space) must not stop the app from
-    starting: the app then runs without file logging and ``None`` is returned. The
-    exception hooks are installed either way.
+    starting: the app then runs without file logging and ``None`` is returned. The failure
+    is printed to stderr (a console start) and recorded for Help > About, which is the only
+    place it shows in the windowed build: that build has no stderr. The exception hooks are
+    installed either way.
     """
+    global _file_logging_off
     log_file: Path | None
     try:
         log_file = configure_file_logging(folder)
     except OSError as error:
         log_file = None
-        print(f"warning: file logging is off, cannot write to {folder}: {error}", file=sys.stderr)
+        _file_logging_off = (folder, str(error))
+        if sys.stderr is not None:
+            print(
+                f"warning: file logging is off, cannot write to {folder}: {error}",
+                file=sys.stderr,
+            )
+    else:
+        _file_logging_off = None
     install_excepthooks()
     return log_file
 
@@ -108,12 +134,14 @@ def create_main_window(
 def _file_kind(arg: str) -> DropKind | None:
     """Return how a drop would open a file named ``arg``, or ``None`` when it would not.
 
-    The suffixes are those of the drop path: the project suffix of ``MainWindow`` and the
-    reader registry's (case-insensitive, as both use them). Options (``-style``) never count.
+    The rules are those of the drop path: a project by
+    :func:`mrfoundry.app.main_window_drop.is_project_path` (so ``.mrcast`` alone is one), a
+    casting model by the reader registry's suffixes (case-insensitive). Options (``-style``)
+    never count.
     """
     if arg.startswith("-"):
         return None
-    if Path(arg).suffix.lower() == PROJECT_SUFFIX:
+    if is_project_path(Path(arg)):
         return DropKind.PROJECT
     try:
         model_format_for(arg)
@@ -144,16 +172,26 @@ def open_file_argument(window: MainWindow, file: DroppedFile) -> None:
     (:func:`mrfoundry.app.main_window_drop.open_dropped_file`). A model path that is not a
     file (missing, or a folder) is refused as a drop refuses it: the status bar says why and
     nothing is asked. The path is made absolute first, against the folder the app was
-    started in.
+    started in. A model path that cannot be checked (an ``OSError`` from ``is_file``, for
+    example a file name that is too long) is refused in the same way. A path that cannot be
+    made absolute (an ``OSError`` from ``resolve``) is refused too, a project as well as a
+    model; any other project path goes to :meth:`MainWindow.open_project`, which reports a
+    project it cannot read.
     """
-    path = file.path.resolve()
-    if file.kind is DropKind.PROJECT:
-        window.open_project(path)
-    elif not path.is_file():
+    try:
+        path = file.path.resolve()
+    except OSError:
+        path = file.path
+        is_file = False
+    else:
+        is_file = file.kind is DropKind.PROJECT or is_existing_file(path)
+    if not is_file:
         mime_data = QMimeData()
         mime_data.setUrls([QUrl.fromLocalFile(str(path))])
-        _log.warning("the model given on the command line is not a file: %s", path)
+        _log.warning("the file given on the command line is not a file: %s", path)
         window.statusBar().showMessage(refusal_text(Refusal.NOT_A_FILE, mime_data))
+    elif file.kind is DropKind.PROJECT:
+        window.open_project(path)
     else:
         open_dropped_file(window, DroppedFile(path, DropKind.MODEL))
 

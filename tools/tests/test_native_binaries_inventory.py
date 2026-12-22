@@ -85,6 +85,50 @@ def test_lists_the_qt_catalogs_with_their_owner(tool: ModuleType, tmp_path: Path
     assert (binary.owner, binary.match) == ("PySide6_Essentials 6.12", "path")
 
 
+def test_lists_versioned_linux_shared_libraries(tool: ModuleType, tmp_path: Path) -> None:
+    bundle = tmp_path / "b"
+    h_core = _put(bundle, "_internal/PySide6/Qt/lib/libQt6Core.so.6", b"core")
+    _put(bundle, "_internal/scipy.libs/libgfortran-040039e1.so.5.0.0", b"gfortran")
+    _put(bundle, "_internal/PySide6/QtCore.abi3.so", b"abi3")
+    _put(bundle, "_internal/notes/foo.so.txt", b"text, not a library")
+    _put(bundle, "_internal/notes/foo.so.6a", b"not a version")
+    dists = [
+        tool.DistFiles(
+            "PySide6_Essentials",
+            "6.12",
+            {"pyside6/qt/lib/libqt6core.so.6": h_core, "pyside6/readme.so.txt": None},
+        )
+    ]
+    found = {b.path: b for b in tool.build_inventory(bundle, dists)}
+    assert set(found) == {
+        "_internal/PySide6/Qt/lib/libQt6Core.so.6",
+        "_internal/scipy.libs/libgfortran-040039e1.so.5.0.0",
+        "_internal/PySide6/QtCore.abi3.so",
+    }
+    core = found["_internal/PySide6/Qt/lib/libQt6Core.so.6"]
+    assert (core.owner, core.match) == ("PySide6_Essentials 6.12", "path")
+
+
+@pytest.mark.parametrize(
+    ("rel", "listed"),
+    [
+        ("a/libQt6Core.so.6", True),
+        ("a/libfoo.so.5.0.0", True),
+        ("a/ext.so", True),
+        ("a/x.dll", True),
+        ("a/x.pyd", True),
+        ("a/x.dylib", True),
+        ("a/foo.so.txt", False),
+        ("a/foo.so.", False),
+        ("a/foo.so.6a", False),
+        ("a/foo.so\n", False),
+        ("a/foo.sox", False),
+    ],
+)
+def test_is_listed_native_suffixes(tool: ModuleType, rel: str, listed: bool) -> None:
+    assert tool.is_listed(rel) is listed
+
+
 def test_name_fallback_when_unique(tool: ModuleType, tmp_path: Path) -> None:
     bundle = tmp_path / "b"
     _put(bundle, "_internal/flat.dll", b"x")
@@ -117,3 +161,38 @@ def test_missing_bundle_is_an_error(tool: ModuleType, tmp_path: Path) -> None:
 def test_installed_distributions_lists_numpy(tool: ModuleType) -> None:
     names = {d.name.lower() for d in tool.installed_distributions()}
     assert "numpy" in names
+
+
+def test_our_own_extension_module_is_marked_as_own(tool: ModuleType, tmp_path: Path) -> None:
+    bundle = tmp_path / "mrfoundry"
+    rel = "mrfoundry/native/_native.cp313-win_amd64.pyd"
+    digest = _put(bundle, f"_internal/{rel}", b"native")
+    _put(bundle, "_internal/numpy/x.pyd", b"numpy")
+    dists = [
+        tool.DistFiles("mrf-native", "0.0.0", {rel: digest}),
+        tool.DistFiles("numpy", "2", {"numpy/x.pyd": None}),
+    ]
+    binaries = tool.build_inventory(bundle, dists)
+    groups = {g["owner"]: g for g in json.loads(tool.render_json(binaries))["groups"]}
+    assert groups["mrf-native 0.0.0"]["own"] is True
+    (entry,) = groups["mrf-native 0.0.0"]["files"]
+    assert (entry["path"], entry["sha256"], entry["match"]) == (f"_internal/{rel}", digest, "path")
+    assert groups["numpy 2"]["own"] is False
+    markdown = tool.render_markdown(binaries)
+    assert "| mrf-native 0.0.0 (own) | 1 | 6 |" in markdown
+    assert "## mrf-native 0.0.0 (own)" in markdown
+    assert "numpy 2 (own)" not in markdown
+
+
+@pytest.mark.parametrize(
+    ("owner", "own"),
+    [("mrf_native 0.0.0", True), ("mrfx 1", False), ("(none)", False), ("(ambiguous)", False)],
+)
+def test_is_own(tool: ModuleType, owner: str, own: bool) -> None:
+    assert tool.is_own(owner) is own
+
+
+def test_the_installed_mrf_native_lists_its_compiled_module(tool: ModuleType) -> None:
+    """The RECORD of the editable install names the file, so the bundle's copy gets its owner."""
+    (dist,) = [d for d in tool.installed_distributions() if d.name == "mrf-native"]
+    assert [f for f in dist.files if f.startswith("mrfoundry/native/_native.")]
