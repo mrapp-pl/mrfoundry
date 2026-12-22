@@ -85,7 +85,8 @@ Isometric shows the right, back and top sides. It is the view that choosing a mo
 
 With another mold top the views turn with it. Top always looks at the mold top from above, and the
 mold top is up in every view except Top and Bottom. The table gives the axis the camera looks along;
-the axis in parentheses is up in the picture.
+the axis in parentheses is up in the picture. Isometric has the mold top up and shows the right, back
+and top sides for every mold top.
 
 | Mold top | Front | Back | Left | Right | Top | Bottom |
 |---|---|---|---|---|---|---|

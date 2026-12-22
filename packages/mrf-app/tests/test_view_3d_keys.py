@@ -253,3 +253,27 @@ def test_a_standard_view_key_works_without_the_focus_in_the_3d_view(
     assert view_up == pytest.approx((0.0, 1.0, 0.0))
     assert position[:2] == pytest.approx(focal_point[:2])
     assert position[2] > focal_point[2]
+
+
+def test_one_key_press_is_one_step_and_a_disabled_action_ignores_its_key(
+    qapp: "QApplication", window: "MainWindow"
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    plotter = window.plotter
+    assert plotter is not None
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window), "the window must be active for its shortcuts"
+    plotter.setFocus()
+    before_m = plotter.camera.GetDistance()
+    QTest.keyClick(plotter, Qt.Key.Key_Plus)
+    assert before_m / plotter.camera.GetDistance() == pytest.approx(1.21)
+
+    for action in window.camera_actions.values():
+        action.setEnabled(False)
+    before = _camera(window)
+    for key_name, modifier, _action in _CAMERA_KEYS:
+        QTest.keyClick(plotter, getattr(Qt.Key, key_name), getattr(Qt.KeyboardModifier, modifier))
+        qapp.processEvents()
+        assert _camera(window) == before, key_name
