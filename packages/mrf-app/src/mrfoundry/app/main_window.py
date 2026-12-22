@@ -75,6 +75,7 @@ from mrfoundry.app import (
     main_window_help,
     main_window_mold,
     main_window_profile,
+    main_window_recent,
     main_window_report,
     main_window_save_as,
     main_window_step,
@@ -143,12 +144,6 @@ from mrfoundry.app.project_panel import (
     MOLD_TOP_LABELS,
     ProjectPanel,
     format_analysis_time,
-)
-from mrfoundry.app.recent_projects import (
-    add_recent_project,
-    clear_recent_projects,
-    load_recent_projects,
-    remove_recent_project,
 )
 from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS, key_sequences
 from mrfoundry.app.shortcuts_dialog import ShortcutsDialog
@@ -996,81 +991,26 @@ class MainWindow(QMainWindow):
     @property
     def recent_projects(self) -> list[Path]:
         """The projects listed in File > Open recent, newest first."""
-        return load_recent_projects(self._settings)
+        return main_window_recent.recent_projects(self)
 
     def open_recent_project(self, path: Path) -> bool:
-        """Open the recent project ``path`` as File > Open project opens a chosen file.
-
-        Unsaved changes of the open project are offered for saving first. When ``path`` no
-        longer exists, a message says so and it is removed from the list instead. When the
-        check itself fails (for example permission denied on a parent folder, a name that is
-        too long, or a network share that cannot be reached), a message names the path and
-        the reason, and the entry stays in the list: the folder may be reachable again
-        later. Returns whether the opening goes on (as :meth:`maybe_save_changes`); ``False``
-        also while another job runs.
-        """
-        if self.is_busy:
-            return False
-        try:
-            exists = path.exists()
-        except OSError as error:
-            log_error(_log, f"checking recent project {path}", error)
-            show_error_dialog(
-                self,
-                self.tr("Cannot open project"),
-                self.tr(
-                    "The project {name} at {path} cannot be reached:\n{reason}\nIt stays in "
-                    "the list of recent projects."
-                ).format(name=path.name, path=path, reason=describe_error(error)),
-                error,
-            )
-            return False
-        if not exists:
-            remove_recent_project(self._settings, path)
-            self._update_recent_menu()
-            QMessageBox.warning(
-                self,
-                self.tr("Project not found"),
-                self.tr(
-                    "The project {name} no longer exists at {path}. It was removed from the "
-                    "list of recent projects."
-                ).format(name=path.name, path=path),
-            )
-            return False
-        return self.maybe_save_changes(partial(self.open_project, path))
+        """Open the recent project ``path`` as File > Open project opens a chosen file."""
+        return main_window_recent.open_recent_project(self, path)
 
     def clear_recent_projects(self) -> None:
         """Empty the list of File > Open recent."""
-        clear_recent_projects(self._settings)
-        self._update_recent_menu()
+        main_window_recent.clear_recent_projects(self)
 
     def _remember_project(self, path: Path) -> None:
         """Put ``path`` at the top of File > Open recent (it was opened or saved)."""
-        add_recent_project(self._settings, path)
-        self._update_recent_menu()
+        main_window_recent.remember_project(self, path)
 
     def _update_recent_menu(self) -> None:
         """Fill File > Open recent from the stored list and enable it when it fits."""
-        self.recent_menu.clear()  # the entry actions are owned by the window: delete them
-        for action in self.recent_project_actions:
-            action.deleteLater()
-        self.recent_project_actions = []
-        paths = self.recent_projects
-        for number, path in enumerate(paths, start=1):
-            # The number is the keyboard mnemonic; a "&" in the name is shown as it is.
-            label = path.name.replace("&", "&&")
-            action = QAction(f"&{number} {label}" if number < 10 else label, self)
-            action.setStatusTip(str(path))
-            action.setToolTip(str(path))
-            action.triggered.connect(partial(self._open_recent_entry, path))
-            self.recent_menu.addAction(action)
-            self.recent_project_actions.append(action)
-        self.recent_menu.addSeparator()
-        self.recent_menu.addAction(self.clear_recent_action)
-        self.recent_menu.menuAction().setEnabled(not self.is_busy and bool(paths))
+        main_window_recent.update_recent_menu(self)
 
     def _open_recent_entry(self, path: Path, _checked: bool = False) -> None:
-        self.open_recent_project(path)
+        main_window_recent.open_recent_entry(self, path, _checked)
 
     def model_file_filters(self) -> list[str]:
         """Return the file dialog filters: all casting models first, then each format."""
