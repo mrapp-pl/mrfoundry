@@ -1,9 +1,10 @@
 """``docs/report.md`` names every section, block and row title the report renders.
 
 A sample report is rendered with every optional block switched on (import warnings, a
-model hash that differs, analysis warnings, a modulus, a CAD solid, workflow steps). Every
-heading, collapsed section and key/value row label it contains must appear in the user
-documentation, so a new section or row cannot be added to ``html.py`` without describing it.
+model hash that differs, analysis warnings, a modulus, a CAD solid, another CAD file,
+workflow steps). Every heading, collapsed section and key/value row label it contains must
+appear in the user documentation, so a new section or row cannot be added to ``html.py``
+without describing it.
 The example of the print variant in "PDF (draft)" must be the text that variant prints.
 """
 
@@ -33,6 +34,7 @@ NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 MODEL_PATH = "input/part.step"
 MODEL_BYTES = b"ISO-10303-21; fake model"
 CAD_PATH = "cad/part.step"
+OTHER_CAD_PATH = "cad/part.txt"
 RESULTS_PATH = "results/distance_field_001.npz"
 
 # Headings (h1 is the project name), the collapsed grid provenance, and the first cell of
@@ -99,7 +101,12 @@ def _sample_report(tmp_path: Path, *, modulus_m: float = 0.007, for_print: bool 
             )
         ],
     )
-    files = {MODEL_PATH: MODEL_BYTES, CAD_PATH: b"fake solid", RESULTS_PATH: b"fake field"}
+    files = {
+        MODEL_PATH: MODEL_BYTES,
+        CAD_PATH: b"fake solid",
+        OTHER_CAD_PATH: b"notes",
+        RESULTS_PATH: b"fake field",
+    }
     path = tmp_path / "sample.mrcast"
     save_project(project, path, files, provenance=provenance)
     # A newer modulus version than the stored one, so the "Modulus note" row is rendered.
@@ -136,6 +143,7 @@ def test_the_sample_report_renders_every_optional_block(tmp_path: Path) -> None:
         "Warnings",
         "Workflow steps",
         "CAD solid",
+        "CAD file",
         "Modulus note",
         "Grid provenance (stored, SI)",
     ):
@@ -208,7 +216,8 @@ _BOLD = re.compile(r"\*\*(.*?)\*\*")
 def test_the_model_import_bullets_follow_the_row_order_of_the_report(tmp_path: Path) -> None:
     """The bullets of "Model import" explain its table rows in the order the report shows them.
 
-    The page promises that order; the "CAD solid" rows come after "Parting plane" (#1288).
+    The page promises that order; the "CAD solid" and "CAD file" rows come after "Parting
+    plane" (#1288).
     """
     table = _IMPORT_TABLE.search(_sample_report(tmp_path))
     section = _DOC_IMPORT.search(REPORT_DOC.read_text(encoding="utf-8"))
