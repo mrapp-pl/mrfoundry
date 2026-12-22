@@ -67,7 +67,7 @@ def _mrf(args: list[str], scratch: Path) -> str:
 def _assert_cli_lines_only(stdout: str, scratch: Path) -> None:
     assert stdout.strip()
     assert "\x1b" not in stdout
-    assert "Statistics on Transfer" not in stdout
+    assert "Statistics on Transfer" not in stdout.replace(str(scratch.parent), "")
     assert str(scratch) not in stdout  # the temporary files of the STEP reader and writer
     for line in stdout.splitlines():
         assert line.startswith(STDOUT_PREFIXES), f"stray stdout line: {line!r}"

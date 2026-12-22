@@ -300,22 +300,27 @@ executable has no console, so the log goes to the file.
 
 The 3D view is a `QOpenGLWidget` in which VTK renders; it needs desktop OpenGL 3.2 with the
 core profile, and the app checks for it with a Qt context of that format before creating the
-view (`mrfoundry.app.opengl`). Without it (a PC or CI runner without a GPU driver offers only the
-Windows built-in OpenGL 1.1) the app starts without the 3D view and says why in its place; the
-smoke test then logs `3D view SKIPPED` with the reason and still passes. The same happens on
-request with the environment variable `MRF_APP_DISABLE_3D_VIEW=1` (a workaround for a broken
-graphics driver).
+view (`mrfoundry.app.opengl`). Without it (for example on a PC or CI runner without a GPU driver)
+the app starts without the 3D view and says why in its place; the smoke test then logs
+`3D view SKIPPED` with the reason and still passes. The same happens on request with the
+environment variable `MRF_APP_DISABLE_3D_VIEW=1` (a workaround for a broken graphics driver).
 
 The smoke test also renders the HTML and PDF report. A Qt platform without native windows
 (`QT_QPA_PLATFORM=offscreen` or `minimal`) may have no fonts; there the PDF is skipped and the
 log says `report: HTML N bytes, PDF skipped (no fonts on the <platform> platform)` while the
 HTML report is still checked. On a native platform missing fonts fail the run.
 
-CI runs the smoke test on the bundle four ways: with the runner's own OpenGL (no GPU
-driver), with `QT_OPENGL=software` (Qt's `opengl32sw.dll`, when the bundle has it), with
-Mesa's llvmpipe software OpenGL (`opengl32.dll` from
-[mesa-dist-win](https://github.com/pal1000/mesa-dist-win) copied next to the exe for that
-step only; it is not shipped), and after a silent install of the setup `.exe`.
+CI runs the smoke test four ways: on the bundle without `QT_OPENGL` (two starts), on the bundle
+with `QT_OPENGL=software`, on the bundle with a current Mesa llvmpipe (`opengl32.dll` from
+[mesa-dist-win](https://github.com/pal1000/mesa-dist-win) copied next to the exe for that step
+only; it is not shipped), and on the app after a silent install of the setup `.exe`.
+
+Only the run with the downloaded Mesa renders the 3D view. The runner has no GPU driver, so
+without `QT_OPENGL` Qt falls back on its own to the bundled `opengl32sw.dll`, an old Mesa
+llvmpipe that gives only OpenGL 3.0, below the required 3.2. The runs without `QT_OPENGL` (bundle
+and installed app) and the `QT_OPENGL=software` run therefore use the same renderer, and all of
+them skip the 3D view (see the findings in
+[sprint0-installer.md](../docs/measurements/sprint0-installer.md#findings)).
 
 ## Signing
 

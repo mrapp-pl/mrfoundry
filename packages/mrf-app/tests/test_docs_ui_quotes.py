@@ -21,6 +21,14 @@ file (code fences and inline code skipped) is joined into one line, and every
   as an unknown HTML tag, and the backslash is removed before the comparison;
 - a ``{name}`` covers one whole ``<name>`` of a quote or text without one, never both:
   the piece ``{area} cm²`` must not accept any words before ``<area> cm²``;
+- a ``{name}`` covers text without a ``<name>`` only in a piece with fixed words of
+  its own: a word has at least ``MIN_FIXED_WORD_LETTERS`` letters, so a unit or a sign
+  (``{area} cm²``, ``{name} (r{revision})``) is none. A piece that starts with a
+  ``{name}`` accepts any words there, so it needs two fixed words, and a counted noun
+  (``{count} frames/s``) is not enough. Quote such a text with its label, or write the
+  value as ``\\<name>``. A ``{name}`` at an edge where the piece was cut out of a source
+  covers one word, so it cannot hide a wrong label: "Zones with a riser: N. Unfed zones: L"
+  does not match the piece ``{count}. Unfed zones: {unfed}``;
 - a quote may also be a fragment of a source, cut at its structure: the label
   before ``: ``, the value after it, a parenthesised part (with or without the
   parentheses) or the text before `` (`` (for example "Size" for
@@ -31,7 +39,8 @@ file (code fences and inline code skipped) is joined into one line, and every
   ``Spacing\\n[mm]`` or ``{app}, version {version}.`` do not count);
 - a trailing ``.``, ``:``, ``,`` is ignored (the docs quote a sentence inside a
   sentence) and a trailing ``...`` marks a deliberate cut: the quote must then
-  be a prefix of a source.
+  be a prefix of a source (of whole words and with two fixed words, if a
+  ``{name}`` covers text in it).
 """
 
 from __future__ import annotations
@@ -46,6 +55,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[3]
 TS_FILE = REPO / "packages/mrf-app/src/mrfoundry/app/i18n/mrfoundry_app_pl.ts"
 MIN_PARAGRAPH_WORDS = 4  # a line of a source counts on its own only if it is a sentence
+MIN_FIXED_WORD_LETTERS = 4  # shorter ones are units and signs (mm, GiB, min) or say little (at)
 DOCS = (
     "docs/desktop-app.md",
     "docs/user/getting-started.md",
@@ -206,6 +216,37 @@ def _fragments(source: str) -> set[str]:
     return pieces
 
 
+def _has_fixed_words(piece: str, minimum: int) -> bool:
+    """Whether the text of a piece outside its ``{name}`` placeholders says which text it is."""
+    letters = rf"[^\W\d_]{{{MIN_FIXED_WORD_LETTERS},}}"
+    words = re.findall(letters, re.sub(r"\{[^{}]+\}", " ", piece))
+    starts_with_placeholder = re.match(r"[\W\d_]*\{", piece) is not None
+    return len(words) >= (max(minimum, 2) if starts_with_placeholder else minimum)
+
+
+def _word_prefixes(piece: str) -> list[str]:
+    """The piece cut after each of its words; a ``{name}`` is never cut."""
+    ends = [m.end() for m in re.finditer(r"(?:\{[^{}]+\}|[^\s{])+", piece)]
+    return [_strip_end(piece[:end]) for end in ends]
+
+
+def _fills_template(piece: str, source: str, body: str, *, min_words: int = 1) -> bool:
+    """Whether the quote is the piece with a value for each ``{name}``.
+
+    A ``{name}`` at an edge where the piece was cut out of the source takes one word: it
+    must not take the place of the fixed words on the other side of the cut.
+    """
+    if not _has_fixed_words(piece, min_words):
+        return False
+    any_value, one_word = r"(?:<[^<>]+>|[^<>]+?)", r"(?:<[^<>]+>|[^\s<>]+)"
+    piece_re = _to_regex(piece, r"\{[^{}]+\}", any_value)
+    if piece.startswith("{") and not source.startswith(piece):
+        piece_re = one_word + piece_re.removeprefix(any_value)
+    if piece.endswith("}") and not source.endswith(piece):
+        piece_re = piece_re.removesuffix(any_value) + one_word
+    return re.fullmatch(piece_re, body) is not None
+
+
 def _matches(quote: str, sources: list[str]) -> bool:
     cut = quote.endswith(("...", "…"))
     body = _norm_quote(quote.rstrip(".…"))
@@ -213,8 +254,12 @@ def _matches(quote: str, sources: list[str]) -> bool:
     for source in sources:
         for piece in _fragments(source):
             if "{" in piece:
-                piece_re = _to_regex(piece, r"\{[^{}]+\}", r"(?:<[^<>]+>|[^<>]+?)")
-                if re.fullmatch(piece_re, body) or (cut and re.match(piece_re, body)):
+                if _fills_template(piece, source, body):
+                    return True
+                if cut and any(
+                    _fills_template(prefix, source, body, min_words=2)
+                    for prefix in _word_prefixes(piece)
+                ):
                     return True
             if re.fullmatch(quote_re, piece) or (cut and re.match(quote_re, piece)):
                 return True
@@ -330,6 +375,57 @@ def test_matcher_rejects_an_invented_quote() -> None:
     assert not _matches("Foo, version 3", sources)
     assert not _matches("The project <name> could not be read:\\n<reason>", sources)
     assert not _matches("Invented dialog. It does not exist.", sources)
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "nonsense cm²",
+        "wrong words cm²",
+        "nonsense mm",
+        "anything (r1)",
+        "nonsense %",
+        "nonsense frames/s",
+        "2 \N{MULTIPLICATION SIGN} 3 \N{MULTIPLICATION SIGN} nonsense cells",
+        "nonsense (at least 4",
+        "nonsense mm ...",
+        "nonsense mm and more words ...",
+        "Zones with a riser: N. Unfed zones: L.",
+        "Hot spots: N. Minimum prominence of a hot spot: T mm. Computed in S s.",
+        "All is well resolved by the voxel grid: N % of its surface has no voxel outside ...",
+        "Computed with an older modulus method (v2, current v3); run the report twice.",
+        "Only nonsense ...",
+        "The project nonsense ...",
+    ],
+)
+def test_matcher_rejects_wrong_words_next_to_a_piece(quote: str) -> None:
+    assert not _matches(quote, _sources())
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "Surface area: 5 cm²",
+        "Surface area: <area> cm²",
+        "<area> cm²",
+        "Mold top: +X",
+        "at least 4",
+        "Project: bracket",
+    ],
+)
+def test_matcher_accepts_a_value_next_to_fixed_words(quote: str) -> None:
+    assert _matches(quote, _sources())
+
+
+def test_a_cut_quote_with_a_value_is_a_prefix_of_a_source() -> None:
+    sources = ["A section of about {thickness} mm next to a thicker one is not counted"]
+    assert _matches("A section of about T mm next to a thicker ...", sources)
+    assert _matches("A section of about 5 ...", sources)
+    assert not _matches("A section of about T mm next to a thicker", sources)
+    assert not _matches("A section of about T mm next to a thinner ...", sources)
+    assert not _matches(
+        "A section of about T mm next to a thicker one is not counted twice ...", sources
+    )
 
 
 def test_matcher_checks_polish_quotes_against_the_translations() -> None:

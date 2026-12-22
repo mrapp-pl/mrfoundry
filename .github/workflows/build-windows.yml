@@ -340,7 +340,8 @@ jobs:
           exit 0
           '@ | Set-Content "$env:RUNNER_TEMP\smoke.ps1"
 
-      - name: Smoke test of the bundle (runner OpenGL, no GPU driver)
+      # The runner has no GPU driver: without QT_OPENGL, Qt falls back to the bundled opengl32sw.dll.
+      - name: Smoke test of the bundle (QT_OPENGL not set, no GPU driver)
         run: |
           & "$env:RUNNER_TEMP\smoke.ps1" -Exe dist\mrfoundry\mrfoundry.exe `
             -Log "$env:RUNNER_TEMP\smoke-runner-gl.log" -Name RUNNER_GL
@@ -354,7 +355,8 @@ jobs:
         env:
           QT_OPENGL: software
         run: |
-          # Qt's software OpenGL is opengl32sw.dll (Mesa llvmpipe) when the bundle has it.
+          # Qt's software OpenGL is opengl32sw.dll (Mesa llvmpipe) when the bundle has it: the same
+          # renderer as in the two steps above, where Qt falls back to it on its own.
           $sw = Get-ChildItem dist\mrfoundry -Recurse -Filter opengl32sw.dll | Select-Object -First 1
           Write-Host "opengl32sw.dll in the bundle: $(if ($sw) { $sw.FullName } else { 'no' })"
           & "$env:RUNNER_TEMP\smoke.ps1" -Exe dist\mrfoundry\mrfoundry.exe `
@@ -1013,8 +1015,8 @@ jobs:
           | --- | --- |
           | Onedir bundle size | $(Show $env:ONEDIR_MB) MB ($(Show $env:ONEDIR_FILES) files) |
           | Setup .exe size | $(Show $env:SETUP_MB) MB ($(Show $env:SETUP_NAME)) |
-          | Smoke test, first start, runner OpenGL | $(Show $env:SMOKE_RUNNER_GL_S) s (exit $(Show $env:SMOKE_RUNNER_GL_EXIT)) |
-          | Smoke test, second start, runner OpenGL | $(Show $env:SMOKE_RUNNER_GL_WARM_S) s (exit $(Show $env:SMOKE_RUNNER_GL_WARM_EXIT)) |
+          | Smoke test, first start, QT_OPENGL not set | $(Show $env:SMOKE_RUNNER_GL_S) s (exit $(Show $env:SMOKE_RUNNER_GL_EXIT)) |
+          | Smoke test, second start, QT_OPENGL not set | $(Show $env:SMOKE_RUNNER_GL_WARM_S) s (exit $(Show $env:SMOKE_RUNNER_GL_WARM_EXIT)) |
           | Smoke test, QT_OPENGL=software | $(Show $env:SMOKE_QT_SOFTWARE_S) s (exit $(Show $env:SMOKE_QT_SOFTWARE_EXIT)) |
           | Smoke test, Mesa llvmpipe | $(Show $env:SMOKE_MESA_S) s (exit $(Show $env:SMOKE_MESA_EXIT)), $(Show $env:MESA_ARCHIVE) |
           | Smoke test, installed app | $(Show $env:SMOKE_INSTALLED_S) s (exit $(Show $env:SMOKE_INSTALLED_EXIT)) |

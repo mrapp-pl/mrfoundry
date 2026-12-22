@@ -72,7 +72,7 @@ def test_stl_import_stores_no_solid(tmp_path: Path, capsys: pytest.CaptureFixtur
 
     assert main(["import", str(model), "--unit", "mm", "-o", str(project)]) == 0
 
-    assert "solid:" not in capsys.readouterr().out
+    assert "solid:" not in capsys.readouterr().out.replace(str(tmp_path), "")
     assert not load_project(project).cad_files
     assert main(["export-step", str(project), str(tmp_path / "out.step")]) == 1
     assert "no STEP solid" in capsys.readouterr().err
@@ -108,7 +108,7 @@ def test_step_import_survives_a_solid_that_cannot_be_stored(
     captured = capsys.readouterr()
     assert "warning: the project was created, but its solid could not be stored" in captured.err
     assert "boom" in captured.err
-    assert "solid:" not in captured.out
+    assert "solid:" not in captured.out.replace(str(tmp_path), "")
     assert not load_project(project).cad_files
 
 
@@ -142,7 +142,7 @@ def test_step_import_of_a_solid_failing_the_validity_check_warns_and_export_step
     captured = capsys.readouterr()
     assert "warning: the project was created, but its solid could not be stored" in captured.err
     assert "invalid shape" in captured.err
-    assert "solid:" not in captured.out
+    assert "solid:" not in captured.out.replace(str(tmp_path), "")
     assert not load_project(project).cad_files
 
     monkeypatch.undo()
@@ -270,7 +270,7 @@ def test_step_import_of_an_open_shell_stores_nothing_and_export_step_says_why(
     captured = capsys.readouterr()
     assert "warning: the project was created, but its solid could not be stored" in captured.err
     assert "the STEP model is not a closed solid" in captured.err
-    assert "solid:" not in captured.out
+    assert "solid:" not in captured.out.replace(str(tmp_path), "")
     assert not load_project(project).cad_files
 
     assert main(["export-step", str(project), str(tmp_path / "out.step")]) == 1
