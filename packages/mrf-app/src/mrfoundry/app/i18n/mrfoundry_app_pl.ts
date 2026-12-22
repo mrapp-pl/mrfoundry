@@ -838,6 +838,10 @@ Design of risers and gating systems for castings, with a source for every number
 Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej liczby.</translation>
     </message>
     <message>
+        <source>Source-available under the {license}. Commercial use needs a separate license: {contact}</source>
+        <translation>Kod źródłowy udostępniony na licencji {license}. Użytek komercyjny wymaga osobnej licencji: {contact}</translation>
+    </message>
+    <message>
         <source>Open model</source>
         <translation>Otwórz model</translation>
     </message>

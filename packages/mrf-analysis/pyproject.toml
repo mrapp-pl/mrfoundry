@@ -3,6 +3,8 @@ name = "mrf-analysis"
 version = "0.0.0"
 description = "Geometric analysis of castings, such as the modulus field and hot spots."
 requires-python = ">=3.13"
+license = "PolyForm-Noncommercial-1.0.0"
+license-files = ["LICENSE"]
 dependencies = [
     "numpy>=2.2",
     "scipy>=1.14",

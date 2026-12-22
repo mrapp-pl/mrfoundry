@@ -73,7 +73,7 @@ MATERIALS_DIR_RELATIVE = Path("data") / "materials"
 BIBTEX_FILE_RELATIVE = Path("docs") / "theory" / "refs.bib"
 
 PUBLIC_LAYER_LICENSES: frozenset[str] = frozenset()
-"""Data licenses accepted in the public layer: none until the lawyer decides (ADR 0002)."""
+"""Data licenses accepted in the public layer: none (ADR 0010, issue #720)."""
 
 PUBLIC_LAYER_ORIGINS: frozenset[Origin] = frozenset({Origin.LITERATURE, Origin.DEFAULT})
 """Origins accepted in the public layer: measurements and vendor documents belong to a foundry's
