@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import sys
 from typing import TextIO
 
@@ -10,9 +11,27 @@ from typing import TextIO
 # is written as an escape such as ``\udcff`` instead of failing the whole line.
 _FALLBACK_ERRORS = "backslashreplace"
 
+# Name under which ``_surrogateescape_or_escape`` is registered as an error handler.
+_CONSOLE_SURROGATEESCAPE = "mrfoundry.surrogateescape_or_backslashreplace"
+
+
+def _surrogateescape_or_escape(error: UnicodeError) -> tuple[str | bytes, int]:
+    """Error handler: ``surrogateescape``, and ``backslashreplace`` for what it refuses."""
+    if isinstance(error, UnicodeEncodeError):
+        # One character at a time: ``surrogateescape`` refuses the whole range when one
+        # character in it is not an escaped byte. The codec calls again for the rest.
+        error.end = error.start + 1
+    try:
+        return codecs.lookup_error("surrogateescape")(error)
+    except UnicodeEncodeError as refused:
+        return codecs.lookup_error(_FALLBACK_ERRORS)(refused)
+
+
+codecs.register_error(_CONSOLE_SURROGATEESCAPE, _surrogateescape_or_escape)
+
 
 def use_utf8_when_redirected(*streams: TextIO) -> None:
-    """Make redirected standard streams write UTF-8, and no stream fail on a character.
+    """Make redirected streams write UTF-8, and escape what a stream cannot write.
 
     The name predates the error handler part: console streams are reconfigured too.
 
@@ -21,10 +40,13 @@ def use_utf8_when_redirected(*streams: TextIO) -> None:
     An interactive console keeps its own encoding. Streams that cannot be
     reconfigured (for example ``io.StringIO`` in tests) are left alone.
 
-    Every reconfigured stream keeps its own error handler, for example
-    ``surrogateescape``, which writes a non-UTF-8 file name back as its original
-    bytes; a ``strict`` handler is replaced with ``backslashreplace``. Otherwise
-    a line that names such a file would raise ``UnicodeEncodeError``.
+    A ``strict`` error handler is replaced with ``backslashreplace``. Otherwise a line
+    that names a file whose name is not valid UTF-8 would raise ``UnicodeEncodeError``.
+    ``surrogateescape`` writes such a name back as its original bytes, so it stays in
+    effect, but it refuses every other character that the encoding cannot write. On a
+    console those characters are written as escapes too. On a redirected stream, where
+    UTF-8 can write everything else, it still refuses a lone surrogate that does not
+    stand for a byte (outside U+DC80 to U+DCFF). Any other error handler is kept.
     """
     for stream in streams or (sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)
@@ -34,6 +56,8 @@ def use_utf8_when_redirected(*streams: TextIO) -> None:
         if errors is None or errors == "strict":
             errors = _FALLBACK_ERRORS
         if stream.isatty():
+            if errors == "surrogateescape":
+                errors = _CONSOLE_SURROGATEESCAPE
             reconfigure(errors=errors)
         else:
             # ``reconfigure`` with a new encoding and no ``errors`` resets the handler to strict.
