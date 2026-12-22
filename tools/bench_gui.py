@@ -55,7 +55,8 @@ Exit codes: 0 when every interaction stayed within ``--threshold-s``, 1 when one
 when an interaction failed (one ``error:`` line on stderr and no result), 2 for a bad argument
 (checked before anything runs). The app reports a failed interaction in a modal message box,
 which would hold the event loop, and so the tool, until someone closes it. During the
-measurement no message box opens: its text becomes the ``error:`` line.
+measurement such a box returns at once, and its text and technical detail become the
+``error:`` line. A job that exceeds the time limit (600 s) still ends in a ``TimeoutError``.
 """
 
 from __future__ import annotations
@@ -296,7 +297,7 @@ def _recorded_dialogs() -> Iterator[list[str]]:
     ok = QMessageBox.StandardButton.Ok
 
     def exec_box(box: QMessageBox) -> int:
-        shown.append(box.text())
+        shown.append(f"{box.text()} {box.detailedText()}")
         return int(ok.value)
 
     def static_box(*args: Any, **kwargs: Any) -> QMessageBox.StandardButton:
@@ -304,8 +305,12 @@ def _recorded_dialogs() -> Iterator[list[str]]:
         shown.append(texts[-1] if texts else "")
         return ok
 
-    replacements: dict[str, Any] = {"exec": exec_box}
-    for name in ("warning", "critical", "information", "question"):
+    def question_box(*args: Any, **kwargs: Any) -> QMessageBox.StandardButton:
+        static_box(*args, **kwargs)
+        return QMessageBox.StandardButton.Discard  # lets a window with changes close
+
+    replacements: dict[str, Any] = {"exec": exec_box, "question": staticmethod(question_box)}
+    for name in ("warning", "critical", "information"):
         replacements[name] = staticmethod(static_box)
     with mock.patch.multiple(QMessageBox, **replacements):
         yield shown
@@ -327,8 +332,8 @@ def _dialog_is_failure(name: str, dialogs: list[str]) -> Iterator[None]:
 def _logged_failures_hidden() -> Iterator[None]:
     """Keep the app's logged tracebacks off stderr; its other log lines still go there.
 
-    The app logs a failure with its traceback and shows it in a dialog. The dialog's text is
-    the ``error:`` line already.
+    The app logs a failure with its traceback and shows it in a dialog. The ``error:`` line
+    has the dialog's text and the error's type and message.
     """
     handler = logging.StreamHandler()
     handler.setLevel(logging.WARNING)

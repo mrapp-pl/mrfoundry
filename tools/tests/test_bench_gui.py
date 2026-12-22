@@ -247,16 +247,29 @@ def test_generate_accepts_both_ends_of_its_range(
 
 
 @pytest.mark.gui
-def test_a_failed_analysis_ends_the_tool_with_one_error_line(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("arguments", "start", "cause"),
+    [
+        # Valid, but far more cells than the grid generator allows, so it fails at once.
+        (
+            ["--spacing-mm", "0.001"],
+            "error: start_analysis: The distance field could not be computed: ",
+            "CellLimitError: ",
+        ),
+        (["--unit", "foo"], "error: set-up project: ", "unknown length unit 'foo'"),
+    ],
+)
+def test_a_failed_interaction_ends_the_tool_with_one_error_line(
+    tmp_path: Path, arguments: list[str], start: str, cause: str
+) -> None:
     """The app reports the failure in a modal dialog, which nobody closes here.
 
     A child process, because the old code hung in the dialog and could only be killed.
     """
     out = tmp_path / "r.json"
-    # Valid, but far more cells than the grid generator allows, so it fails at once.
-    argv = ["--generate", "0", "--repeat", "1", "--no-3d", "--spacing-mm", "0.001"]
+    argv = ["--generate", "0", "--repeat", "1", "--no-3d", *arguments, "--out", str(out)]
     child = subprocess.run(
-        [sys.executable, str(TOOL), *argv, "--out", str(out)],
+        [sys.executable, str(TOOL), *argv],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -268,7 +281,8 @@ def test_a_failed_analysis_ends_the_tool_with_one_error_line(tmp_path: Path) -> 
     assert not out.exists()
     errors = [line for line in child.stderr.splitlines() if line.startswith("error:")]
     assert len(errors) == 1, child.stderr
-    assert errors[0].startswith("error: start_analysis: The distance field could not be computed: ")
+    assert errors[0].startswith(start)
+    assert cause in errors[0]
     assert "Traceback" not in child.stderr
 
 
@@ -280,9 +294,13 @@ def test_message_boxes_are_recorded_and_then_restored(qapp: object) -> None:
     names = ("exec", "warning", "critical", "information", "question")
     before = {name: getattr(QMessageBox, name) for name in names}
     with tool._recorded_dialogs() as shown:
-        QMessageBox(QMessageBox.Icon.Warning, "title", "from a box").exec()
+        box = QMessageBox(QMessageBox.Icon.Warning, "title", "from a box")
+        box.setDetailedText("with its detail")
+        box.exec()
         QMessageBox.warning(None, "title", "from a static call")
-    assert shown == ["from a box", "from a static call"]
+        answer = QMessageBox.question(None, "title", "from a question")
+    assert answer == QMessageBox.StandardButton.Discard
+    assert shown == ["from a box with its detail", "from a static call", "from a question"]
     assert {name: getattr(QMessageBox, name) for name in names} == before
 
 
