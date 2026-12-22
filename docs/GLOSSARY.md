@@ -123,6 +123,8 @@ The check that finds the hot spots again on a grid with half the voxel spacing (
 | przełożenie układu | gating ratio | `gating_ratio` | |
 | układ ciśnieniowy / bezciśnieniowy | pressurized / unpressurized system | `SystemType` | Values `pressurized`, `unpressurized`, `naturally_pressurized` (`mrfoundry.rules.gating`). |
 | układ naturalnie ciśnieniowy | naturally pressurized system | `naturally_pressurized` | Runs full without a downstream restriction; the sprue bottom is the choke. |
+| poziom odniesienia wlewów doprowadzających | reference gate level | `gate_level_m` | Level along the mold's up direction from which the metal head is measured, e.g. the parting plane. |
+| poziom metalu | metal level | `metal_level_m` | Level of the metal in the pouring basin along the mold's up direction. |
 | wysokość ciśnienia metalostatycznego | metal head | `head_m` | Metal level above the reference gate level, H. |
 | efektywna wysokość ciśnienia metalostatycznego | effective head | `effective_head_m` | H_eff = H − P²/(2·C) (ADR 0016). |
 | profil objętości wypełniania | fill volume profile | `fill_volume_profile` | Volume of the casting below a series of levels along the mold's up direction (`mrfoundry.analysis.fill_profile`). |

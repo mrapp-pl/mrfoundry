@@ -1,0 +1,771 @@
+"""Tests of the gating calculation from the casting model to the ingate velocities (ADR 0016).
+
+Every input is fictitious: round numbers that make the arithmetic easy to follow, not values of
+a real alloy, foundry or filter, and source keys that name no real source. The tests check that
+the steps are put together correctly, not the physics of the model.
+"""
+
+import dataclasses
+import math
+from typing import Any
+
+import numpy as np
+import pytest
+
+from mrfoundry.analysis.fill_profile import FILL_VOLUME_QUANTITY, fill_volume_profile
+from mrfoundry.analysis.gating_inputs import (
+    CASTING_HEIGHT_ABOVE_GATE_QUANTITY,
+    casting_heights,
+    mass_balance,
+    snap_ingates,
+)
+from mrfoundry.core.tables import PiecewiseLinearTable
+from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.geometry.t0 import boxes_union_mesh
+from mrfoundry.rules import gating as rules
+from mrfoundry.rules.fill_profile import effective_head_from_fill_profile
+from mrfoundry.workflow import (
+    DENSITY_LIQUID_QUANTITY,
+    DENSITY_SOLID_QUANTITY,
+    ENTERED_INGATE_AREA_QUANTITY,
+    INGATE_ABOVE_METAL_QUANTITY,
+    INGATE_LEVEL_QUANTITY,
+    POURED_MASS_QUANTITY,
+    RISER_VOLUME_QUANTITY,
+    ChartPourTime,
+    FilterInput,
+    GatingCalculation,
+    GatingInputs,
+    GatingRatioInput,
+    GatingSizing,
+    IngateInput,
+    LossCoefficientInput,
+    ManualPourTime,
+    PourTimeInput,
+    PourTimeMethod,
+    SourcedValue,
+    SqrtMassPourTime,
+    VelocityLimitInput,
+    calculate_gating,
+)
+
+UP_Z = (0.0, 0.0, 1.0)
+Point = tuple[float, float, float]
+
+
+def _boxes(*boxes: tuple[Point, Point]) -> SurfaceMesh:
+    mesh = boxes_union_mesh(list(boxes))
+    return SurfaceMesh.from_arrays(mesh.vertices, mesh.faces)
+
+
+def _box(lower: Point, upper: Point) -> SurfaceMesh:
+    return _boxes((lower, upper))
+
+
+def _pyramid(height: float, half_width: float, *, point_up: bool) -> SurfaceMesh:
+    """Square pyramid with its lowest level at z = 0."""
+    base, tip = (0.0, height) if point_up else (height, 0.0)
+    a = half_width
+    vertices = [(-a, -a, base), (a, -a, base), (a, a, base), (-a, a, base), (0.0, 0.0, tip)]
+    faces = np.array([(0, 2, 1), (0, 3, 2), (0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)])
+    return SurfaceMesh.from_arrays(np.array(vertices), faces if point_up else faces[:, ::-1])
+
+
+BOX = _box((0.0, 0.0, 0.0), (0.2, 0.1, 0.1))
+"""Fictitious casting of 2 liters: a box 0.1 m high."""
+
+INGATES = (IngateInput((0.0, 0.05, 0.0)), IngateInput((0.2, 0.05, 0.0)))
+
+
+def _inputs(**changes: Any) -> GatingInputs:
+    """Fictitious inputs for :data:`BOX`, with a bottom gate."""
+    inputs = GatingInputs(
+        gate_level_m=0.0,
+        metal_level_m=0.2,
+        density_liquid_kg_per_m3=SourcedValue(7000.0, ("FakeLiquid2000",)),
+        density_solid_kg_per_m3=SourcedValue(8000.0, ("FakeSolid2000",)),
+        gating_mass_kg=5.0,
+        loss_coefficient=LossCoefficientInput(value=0.5, source_keys=("FakeMu2000",)),
+        gravity_m_per_s2=SourcedValue(10.0, ("FakeGravity2000",)),
+        mold_class="sand",
+        pour_time=SqrtMassPourTime(
+            coefficient_s_per_sqrt_kg=SourcedValue(1.6, ("FakeS2000",)),
+            mass_basis="gross_poured",
+        ),
+        gating_ratio=GatingRatioInput(
+            ratio=(1.0, 2.0, 2.0), system_type="unpressurized", source_keys=("FakeRatio2000",)
+        ),
+        velocity_limit=VelocityLimitInput(
+            velocity_limit_m_per_s=SourcedValue(0.5, ("FakeLimit2000",)), verified=True
+        ),
+        ingates=INGATES,
+        riser_volumes_m3=(0.0005,),
+        filters=FilterInput(
+            count=1,
+            capacity_kg_per_m2=SourcedValue(10_000.0, ("FakeFilter2000",)),
+            filter_to_choke_ratio=SourcedValue(4.0, ("FakeFilter2001",)),
+        ),
+    )
+    return dataclasses.replace(inputs, **changes)
+
+
+def _sizing(result: Result[GatingCalculation]) -> GatingSizing:
+    assert result.value.sizing is not None
+    return result.value.sizing
+
+
+def _found(result: Result[GatingCalculation]) -> list[tuple[WarningCode, str]]:
+    return [(warning.code, warning.quantity) for warning in result.warnings]
+
+
+def _warning(result: Result[GatingCalculation], quantity: str) -> RuleWarning:
+    (warning,) = [w for w in result.warnings if w.quantity == quantity]
+    return warning
+
+
+# ---------------------------------------------------------------------------
+# By hand
+# ---------------------------------------------------------------------------
+
+
+def test_a_box_by_hand_from_end_to_end() -> None:
+    result = calculate_gating(BOX, UP_Z, _inputs())
+    value = result.value
+
+    # H = 0.2 m, and P = C = 0.1 m with the gate at the bottom.
+    assert value.heights.casting_height_m == pytest.approx(0.1)
+    assert value.heights.casting_height_above_gate_m == pytest.approx(0.1)
+    assert value.metal_level_m == 0.2
+    assert value.head_m == pytest.approx(0.2)
+    # For a box with a bottom gate the integral of dz / sqrt(H - z) gives
+    # sqrt(H_eff) = (sqrt(H) + sqrt(H - C)) / 2; the literature gives H - C / 2.
+    head = ((math.sqrt(0.2) + math.sqrt(0.1)) / 2.0) ** 2
+    assert head == pytest.approx(0.1457107, rel=1e-6)
+    assert value.fill_head.effective_head_m == pytest.approx(head)
+    assert value.fill_head.filled_volume_fraction == 1.0
+    assert value.literature_effective_head_m == pytest.approx(0.15)
+
+    # 2 liters at 8000 kg/m3, half a liter of riser and 5 kg of gating.
+    assert value.volume_profile.cumulative_volumes_m3[-1] == pytest.approx(0.002)
+    assert value.masses.casting_mass_kg == pytest.approx(16.0)
+    assert value.masses.riser_masses_kg == pytest.approx((4.0,))
+    assert value.masses.gross_poured_mass_kg == pytest.approx(25.0)
+    assert value.masses.yield_fraction == pytest.approx(0.64)
+
+    sizing = _sizing(result)
+    # tau = 1.6 sqrt(25) = 8 s; Q = 25 / (7000 * 8) m3/s.
+    assert value.pour_time_method is PourTimeMethod.SQRT_MASS
+    assert sizing.pour_time_s == pytest.approx(8.0)
+    assert sizing.flow_m3_per_s == pytest.approx(4.4642857e-4)
+    # sqrt(2 g H_eff) = (2 + sqrt(2)) / 2 = 1.7071 m/s and sqrt(3) m/s; mu = 0.5.
+    choke = 25.0 / (7000.0 * 0.5 * 8.0 * (2.0 + math.sqrt(2.0)) / 2.0)
+    assert choke == pytest.approx(5.2302360e-4, rel=1e-6)
+    assert sizing.choke_area_m2 == pytest.approx(choke)
+    literature_choke = 25.0 / (7000.0 * 0.5 * 8.0 * math.sqrt(3.0))
+    assert literature_choke == pytest.approx(5.1549131e-4, rel=1e-6)
+    assert sizing.literature_choke_area_m2 == pytest.approx(literature_choke)
+    assert sizing.choke_to_literature_choke_ratio == pytest.approx(1.0146119, rel=1e-6)
+
+    # Ratio 1 : 2 : 2, the choke at the sprue bottom, two ingates.
+    assert sizing.areas.choke is rules.GatingElement.SPRUE_BOTTOM
+    assert sizing.areas.sprue_bottom_m2 == sizing.choke_area_m2
+    assert sizing.areas.runner_m2 == pytest.approx(2.0 * choke)
+    assert sizing.areas.ingate_areas_m2 == pytest.approx((choke, choke))
+    # Twice the choke area: half of mu sqrt(2 g H_eff) = 0.85355 m/s.
+    assert [i.velocity_m_per_s for i in sizing.velocities.ingates] == pytest.approx(
+        [0.4267767] * 2, rel=1e-6
+    )
+
+    # 25 kg / 10000 kg/m2 against 4 times the choke.
+    assert sizing.filters is not None
+    assert sizing.filters.from_capacity_m2 == pytest.approx(2.5e-3)
+    assert sizing.filters.from_choke_m2 == pytest.approx(4.0 * choke)
+    assert sizing.filters.governing is rules.FilterCriterion.CAPACITY
+
+    assert result.unit == "m2"
+    assert _found(result) == [(WarningCode.LOW_CONFIDENCE, RISER_VOLUME_QUANTITY)]
+    assert "casting alone" in result.warnings[0].message
+    assert result.source_keys == (
+        "FakeSolid2000",
+        "FakeS2000",
+        "FakeMu2000",
+        "FakeGravity2000",
+        "FakeLiquid2000",
+        "FakeRatio2000",
+        "FakeLimit2000",
+        "FakeFilter2000",
+        "FakeFilter2001",
+    )
+
+
+def test_the_result_cannot_be_changed_and_reads_back_from_json() -> None:
+    result = calculate_gating(BOX, UP_Z, _inputs())
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        result.value.head_m = 1.0  # type: ignore[misc]
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        _sizing(result).choke_area_m2 = 1.0  # type: ignore[misc]
+    read = Result[GatingCalculation].model_validate_json(result.model_dump_json())
+    assert read == result
+
+
+# ---------------------------------------------------------------------------
+# Against the rules called one by one
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "mesh",
+    [
+        _pyramid(0.3, 0.1, point_up=True),
+        _pyramid(0.3, 0.1, point_up=False),
+        _boxes(((0.0, 0.0, 0.0), (0.1, 0.1, 0.2)), ((0.0, 0.0, 0.2), (0.4, 0.1, 0.3))),
+    ],
+    ids=["point_up", "point_down", "stem_and_plate"],
+)
+def test_the_steps_are_the_rules_called_one_by_one(mesh: SurfaceMesh) -> None:
+    gate, level = 0.1, 0.45
+    inputs = _inputs(gate_level_m=gate, metal_level_m=level)
+    result = calculate_gating(mesh, UP_Z, inputs, layer_count=100)
+    value, sizing = result.value, _sizing(result)
+
+    heights = casting_heights(mesh, UP_Z, gate_level_m=gate).value
+    profile = fill_volume_profile(mesh, UP_Z, gate_level_m=gate, layer_count=100).value
+    fill_head = effective_head_from_fill_profile(
+        level - gate,
+        levels_above_gate_m=profile.levels_above_gate_m,
+        cumulative_volumes_m3=profile.cumulative_volumes_m3,
+    ).value
+    literature_head = rules.effective_head_m(
+        level - gate,
+        casting_height_above_gate_m=heights.casting_height_above_gate_m,
+        casting_height_m=heights.casting_height_m,
+    ).value
+    masses = mass_balance(
+        mesh, density_solid_kg_per_m3=8000.0, riser_volumes_m3=(0.0005,), gating_mass_kg=5.0
+    ).value
+    mass = masses.gross_poured_mass_kg
+    time = 1.6 * math.sqrt(mass)
+
+    def choke(head: float) -> float:
+        return rules.choke_area_m2(
+            mass,
+            liquid_density_kg_per_m3=7000.0,
+            pour_time_s=time,
+            effective_head_m=head,
+            loss_coefficient=0.5,
+            loss_coefficient_source_keys=("FakeMu2000",),
+            gravity_m_per_s2=10.0,
+            gravity_source_keys=("FakeGravity2000",),
+            mold_class="sand",
+        ).value
+
+    assert value.heights == heights
+    assert value.volume_profile == profile
+    assert value.fill_head == fill_head
+    assert value.literature_effective_head_m == literature_head
+    assert value.masses == masses
+    snapped = snap_ingates(mesh, [ingate.point_m for ingate in INGATES]).value
+    assert tuple(ingate.snapped for ingate in value.ingates) == snapped
+    assert sizing.choke_area_m2 == choke(fill_head.effective_head_m)
+    assert sizing.literature_choke_area_m2 == choke(literature_head)
+    areas = rules.gating_areas(
+        sizing.choke_area_m2,
+        ratio=(1.0, 2.0, 2.0),
+        system_type="unpressurized",
+        ratio_source_keys=("FakeRatio2000",),
+        ingate_count=2,
+    ).value
+    assert sizing.areas == areas
+    flow = rules.pour_flow_m3_per_s(mass, liquid_density_kg_per_m3=7000.0, pour_time_s=time).value
+    assert sizing.flow_m3_per_s == flow
+    assert (
+        sizing.velocities
+        == rules.ingate_velocities(
+            flow,
+            ingate_areas_m2=areas.ingate_areas_m2,
+            velocity_limit_m_per_s=0.5,
+            velocity_limit_source_keys=("FakeLimit2000",),
+            velocity_limit_verified=True,
+        ).value
+    )
+    assert (
+        sizing.filters
+        == rules.filter_areas(
+            mass,
+            filter_count=1,
+            choke_area_m2=sizing.choke_area_m2,
+            capacity_kg_per_m2=10_000.0,
+            capacity_source_keys=("FakeFilter2000",),
+            filter_to_choke_ratio=4.0,
+            filter_to_choke_ratio_source_keys=("FakeFilter2001",),
+        ).value
+    )
+
+
+def test_the_literature_head_can_err_in_either_direction() -> None:
+    def ratio(mesh: SurfaceMesh) -> float:
+        return _sizing(
+            calculate_gating(mesh, UP_Z, _inputs(metal_level_m=0.45))
+        ).choke_to_literature_choke_ratio
+
+    assert ratio(_pyramid(0.3, 0.1, point_up=False)) > 1.0
+    assert ratio(_pyramid(0.3, 0.1, point_up=True)) < 1.0
+
+
+# ---------------------------------------------------------------------------
+# Pour time
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("pour_time", "method", "expected_s", "keys"),
+    [
+        (ManualPourTime(pour_time_s=12.0), PourTimeMethod.MANUAL, 12.0, ()),
+        (
+            SqrtMassPourTime(
+                coefficient_s_per_sqrt_kg=SourcedValue(1.6, ("FakeS2000",)), mass_basis="casting"
+            ),
+            PourTimeMethod.SQRT_MASS,
+            1.6 * 4.0,
+            ("FakeS2000",),
+        ),
+        (
+            ChartPourTime(
+                chart=PiecewiseLinearTable(x=(0.0, 50.0), y=(5.0, 15.0), x_unit="kg", y_unit="s"),
+                mass_basis="gross_poured",
+                source_keys=("FakeChart2000",),
+            ),
+            PourTimeMethod.CHART,
+            10.0,
+            ("FakeChart2000",),
+        ),
+        (
+            ChartPourTime(
+                chart=PiecewiseLinearTable(x=(0.0, 50.0), y=(5.0, 15.0), x_unit="kg", y_unit="s"),
+                mass_basis="casting",
+                source_keys=("FakeChart2000",),
+            ),
+            PourTimeMethod.CHART,
+            8.2,
+            ("FakeChart2000",),
+        ),
+    ],
+)
+def test_the_pour_time_methods_take_the_mass_they_are_stated_for(
+    pour_time: PourTimeInput, method: PourTimeMethod, expected_s: float, keys: tuple[str, ...]
+) -> None:
+    # The casting has 16 kg, the pour 25 kg.
+    result = calculate_gating(BOX, UP_Z, _inputs(pour_time=pour_time, riser_volumes_m3=(0.0005,)))
+    assert result.value.pour_time_method is method
+    assert _sizing(result).pour_time_s == pytest.approx(expected_s)
+    assert set(keys) <= set(result.source_keys)
+    assert ("FakeS2000" in result.source_keys) == ("FakeS2000" in keys)
+
+
+def test_a_mass_outside_the_chart_gives_everything_but_the_sizing() -> None:
+    chart = PiecewiseLinearTable(x=(1.0, 20.0), y=(5.0, 15.0), x_unit="kg", y_unit="s")
+    pour_time = ChartPourTime(chart=chart, mass_basis="gross_poured", source_keys=("Fake2000",))
+    result = calculate_gating(BOX, UP_Z, _inputs(pour_time=pour_time))
+
+    assert result.value.sizing is None
+    assert result.value.masses.gross_poured_mass_kg == pytest.approx(25.0)
+    assert result.value.fill_head.effective_head_m > 0.0
+    warning = _warning(result, rules.POUR_TIME_CHART_MASS_QUANTITY)
+    assert warning.code is WarningCode.OUT_OF_RANGE
+
+
+def test_an_unknown_pour_time_input_is_an_error() -> None:
+    with pytest.raises(TypeError, match="pour_time must be"):
+        calculate_gating(BOX, UP_Z, _inputs(pour_time=8.0))
+
+
+# ---------------------------------------------------------------------------
+# Warnings
+# ---------------------------------------------------------------------------
+
+
+def test_a_low_metal_level_gives_warnings_and_a_result() -> None:
+    result = calculate_gating(BOX, UP_Z, _inputs(metal_level_m=0.05, riser_volumes_m3=()))
+    value = result.value
+
+    assert value.fill_head.filled_volume_fraction == pytest.approx(0.5)
+    assert value.fill_head.level_reached_above_gate_m == pytest.approx(0.05)
+    # sqrt(H_eff) = sqrt(H) / 2 where the flow stops at the metal level.
+    assert value.fill_head.effective_head_m == pytest.approx(0.05 / 4.0)
+    assert _sizing(result).choke_area_m2 > 0.0
+    # The profile head and G1 both report the low level: it is in the result once.
+    assert _found(result) == [
+        (WarningCode.OUT_OF_RANGE, rules.HEAD_QUANTITY),
+        (WarningCode.OUT_OF_RANGE, rules.HEAD_RATIO_QUANTITY),
+        (WarningCode.LOW_CONFIDENCE, POURED_MASS_QUANTITY),
+    ]
+    assert "share of its volume" in _warning(result, rules.HEAD_QUANTITY).message
+    # The accuracy limit of the literature formula does not concern the choke.
+    ratio = _warning(result, rules.HEAD_RATIO_QUANTITY)
+    assert ratio.message.startswith("literature effective head (G1), given for comparison only")
+    assert "is 0.5, but the gross poured mass, 21 kg," in (
+        _warning(result, POURED_MASS_QUANTITY).message
+    )
+
+
+def test_a_gate_level_outside_the_casting_is_reported_once() -> None:
+    result = calculate_gating(BOX, UP_Z, _inputs(gate_level_m=-0.05, riser_volumes_m3=()))
+    assert _found(result) == [
+        (WarningCode.OUT_OF_RANGE, CASTING_HEIGHT_ABOVE_GATE_QUANTITY),
+        # The ingates are at the bottom of the casting, not at the gate level.
+        (WarningCode.LOW_CONFIDENCE, INGATE_LEVEL_QUANTITY),
+    ]
+    assert "comparison" not in result.warnings[0].message
+
+
+def test_missing_sources_are_named_once_each_and_do_not_stop_the_calculation() -> None:
+    sourced = calculate_gating(BOX, UP_Z, _inputs())
+    result = calculate_gating(
+        BOX,
+        UP_Z,
+        _inputs(
+            density_liquid_kg_per_m3=SourcedValue(7000.0, ()),
+            density_solid_kg_per_m3=SourcedValue(8000.0, ()),
+            loss_coefficient=LossCoefficientInput(value=0.5, source_keys=()),
+            gravity_m_per_s2=SourcedValue(10.0, ()),
+            pour_time=SqrtMassPourTime(
+                coefficient_s_per_sqrt_kg=SourcedValue(1.6, ()), mass_basis="gross_poured"
+            ),
+            gating_ratio=GatingRatioInput(
+                ratio=(1.0, 2.0, 2.0), system_type="unpressurized", source_keys=()
+            ),
+            velocity_limit=VelocityLimitInput(
+                velocity_limit_m_per_s=SourcedValue(0.5, ()), verified=False
+            ),
+            filters=FilterInput(
+                count=1,
+                capacity_kg_per_m2=SourcedValue(10_000.0, ()),
+                filter_to_choke_ratio=SourcedValue(4.0, ()),
+            ),
+        ),
+    )
+    # The filter areas hold their source keys; every other value is the same.
+    values, expected = _sizing(result), _sizing(sourced)
+    assert values.filters is not None
+    assert expected.filters is not None
+    assert values.filters.required_m2 == expected.filters.required_m2
+    assert dataclasses.replace(values, filters=None) == dataclasses.replace(expected, filters=None)
+    assert result.value.masses == sourced.value.masses
+    assert result.value.fill_head == sourced.value.fill_head
+    assert result.source_keys == ()
+    missing = [w.quantity for w in result.warnings if w.code is WarningCode.MISSING_SOURCE]
+    assert sorted(missing) == sorted(
+        [
+            DENSITY_LIQUID_QUANTITY,
+            DENSITY_SOLID_QUANTITY,
+            rules.LOSS_COEFFICIENT_QUANTITY,
+            rules.GRAVITY_QUANTITY,
+            rules.POUR_TIME_COEFFICIENT_QUANTITY,
+            rules.GATING_RATIO_QUANTITY,
+            rules.VELOCITY_LIMIT_QUANTITY,
+            rules.FILTER_CAPACITY_QUANTITY,
+            rules.FILTER_TO_CHOKE_RATIO_QUANTITY,
+        ]
+    )
+    assert (WarningCode.UNVERIFIED_THRESHOLD, rules.VELOCITY_LIMIT_QUANTITY) in _found(result)
+
+
+def test_the_warnings_of_the_choke_are_not_repeated_for_the_literature_choke() -> None:
+    mu = LossCoefficientInput(
+        value=0.5, source_keys=("Fake2000",), valid_range=ValidityRange(min=0.6, max=0.9, unit="1")
+    )
+    result = calculate_gating(
+        BOX, UP_Z, _inputs(loss_coefficient=mu, mold_class="permanent", riser_volumes_m3=())
+    )
+    assert _found(result) == [
+        (WarningCode.OUT_OF_RANGE, rules.LOSS_COEFFICIENT_QUANTITY),
+        (WarningCode.OUT_OF_RANGE, rules.MOLD_CLASS_QUANTITY),
+        (WarningCode.LOW_CONFIDENCE, rules.MOLD_CLASS_QUANTITY),
+    ]
+
+
+def test_every_ingate_above_the_limit_has_its_own_warning() -> None:
+    limit = VelocityLimitInput(
+        velocity_limit_m_per_s=SourcedValue(0.1, ("FakeLimit2000",)), verified=True
+    )
+    result = calculate_gating(BOX, UP_Z, _inputs(velocity_limit=limit))
+    messages = [
+        w.message for w in result.warnings if w.code is WarningCode.INGATE_VELOCITY_EXCEEDED
+    ]
+    # Both ingates have the same velocity, but they are two findings.
+    assert [message[: message.index(":")] for message in messages] == [
+        "ingate 1 of 2",
+        "ingate 2 of 2",
+    ]
+
+
+def test_a_filter_with_the_choke_at_the_ingates_gives_a_warning() -> None:
+    ratio = GatingRatioInput(
+        ratio=(2.0, 1.5, 1.0), system_type="pressurized", source_keys=("FakeRatio2000",)
+    )
+    expected = (WarningCode.FILTER_REQUIRES_SPRUE_CHOKE, rules.CHOKE_QUANTITY)
+    with_filter = calculate_gating(BOX, UP_Z, _inputs(gating_ratio=ratio))
+    assert expected in _found(with_filter)
+    without = calculate_gating(BOX, UP_Z, _inputs(gating_ratio=ratio, filters=None))
+    assert expected not in _found(without)
+    assert _sizing(without).filters is None
+
+
+# ---------------------------------------------------------------------------
+# Ingates
+# ---------------------------------------------------------------------------
+
+
+def test_the_ingates_are_moved_to_the_surface_and_their_levels_are_checked() -> None:
+    ingates = (IngateInput((-0.01, 0.05, 0.02)), IngateInput((0.21, 0.05, 0.05)))
+    result = calculate_gating(BOX, UP_Z, _inputs(gate_level_m=0.02, ingates=ingates))
+    first, second = result.value.ingates
+
+    assert first.snapped.snapped_point_m == pytest.approx((0.0, 0.05, 0.02))
+    assert first.snapped.snap_distance_m == pytest.approx(0.01)
+    assert first.level_above_gate_m == pytest.approx(0.0, abs=1e-12)
+    assert second.level_above_gate_m == pytest.approx(0.03)
+    warning = _warning(result, INGATE_LEVEL_QUANTITY)
+    assert warning.code is WarningCode.LOW_CONFIDENCE
+    assert warning.value == pytest.approx(0.03)
+    assert "from 0 m to 0.03 m" in warning.message
+
+
+@pytest.mark.parametrize(("gate", "offset"), [(0.0, 0.1), (0.1, -0.1)], ids=["above", "below"])
+def test_ingates_that_share_a_level_off_the_gate_level_give_a_warning(
+    gate: float, offset: float
+) -> None:
+    level = gate + offset
+    ingates = (IngateInput((0.0, 0.05, level)), IngateInput((0.2, 0.05, level)))
+    result = calculate_gating(BOX, UP_Z, _inputs(gate_level_m=gate, ingates=ingates))
+    warning = _warning(result, INGATE_LEVEL_QUANTITY)
+    assert warning.code is WarningCode.LOW_CONFIDENCE
+    assert warning.value == pytest.approx(offset)
+    assert f"the ingates lie at {offset:g} m relative to the reference gate level" in (
+        warning.message
+    )
+    assert INGATE_ABOVE_METAL_QUANTITY not in {w.quantity for w in result.warnings}
+
+
+@pytest.mark.parametrize("level", [0.05, 0.1], ids=["at the metal level", "above it"])
+def test_an_ingate_that_the_metal_does_not_reach_gives_a_warning(level: float) -> None:
+    ingates = (IngateInput((0.0, 0.05, 0.0)), IngateInput((0.2, 0.05, level)))
+    result = calculate_gating(BOX, UP_Z, _inputs(metal_level_m=0.05, ingates=ingates))
+    # Only the second ingate, and the calculation goes on.
+    warning = _warning(result, INGATE_ABOVE_METAL_QUANTITY)
+    assert warning.code is WarningCode.OUT_OF_RANGE
+    assert warning.value == pytest.approx(level - 0.05, abs=1e-12)
+    assert warning.valid_range is not None
+    assert warning.value is not None
+    assert not warning.valid_range.contains(warning.value)
+    assert warning.message.startswith("ingate 2 of 2")
+    assert _sizing(result).choke_area_m2 > 0.0
+
+
+def test_a_single_ingate_above_the_metal_gives_a_warning() -> None:
+    result = calculate_gating(
+        BOX, UP_Z, _inputs(metal_level_m=0.05, ingates=(IngateInput((0.0, 0.05, 0.1)),))
+    )
+    assert (WarningCode.OUT_OF_RANGE, INGATE_ABOVE_METAL_QUANTITY) in _found(result)
+    assert (WarningCode.LOW_CONFIDENCE, INGATE_LEVEL_QUANTITY) in _found(result)
+
+
+@pytest.mark.parametrize("height", [0.0, 10.0], ids=["at the origin", "10 m above it"])
+def test_the_rounding_of_single_precision_coordinates_is_not_another_level(height: float) -> None:
+    # The rounding grows with the distance from the origin, not with the size of the casting.
+    gate = height + 0.03
+    mesh = _box((0.0, 0.0, height), (0.2, 0.1, height + 0.1))
+    ingates = (
+        IngateInput((0.0, 0.05, gate)),
+        IngateInput((0.2, 0.05, float(np.float32(gate)))),
+    )
+    result = calculate_gating(
+        mesh, UP_Z, _inputs(gate_level_m=gate, metal_level_m=height + 0.2, ingates=ingates)
+    )
+    levels = [ingate.level_above_gate_m for ingate in result.value.ingates]
+    assert levels[0] != levels[1]
+    assert INGATE_LEVEL_QUANTITY not in {w.quantity for w in result.warnings}
+
+
+def _entered(first_m2: float, second_m2: float) -> tuple[IngateInput, ...]:
+    return tuple(
+        IngateInput(ingate.point_m, area)
+        for ingate, area in zip(INGATES, (first_m2, second_m2), strict=True)
+    )
+
+
+def test_entered_ingate_areas_and_the_flow_split_set_the_velocities() -> None:
+    result = calculate_gating(BOX, UP_Z, _inputs(ingates=_entered(6e-4, 3e-4)))
+    sizing = _sizing(result)
+    velocity = sizing.flow_m3_per_s / 9e-4
+    assert [i.area_m2 for i in sizing.velocities.ingates] == [6e-4, 3e-4]
+    assert [i.velocity_m_per_s for i in sizing.velocities.ingates] == pytest.approx([velocity] * 2)
+    # The areas from the ratio stay next to them.
+    assert sizing.areas.ingate_total_m2 == pytest.approx(2.0 * sizing.choke_area_m2)
+    assert ENTERED_INGATE_AREA_QUANTITY not in {w.quantity for w in result.warnings}
+
+    split = calculate_gating(BOX, UP_Z, _inputs(flow_split=(0.25, 0.75)))
+    flows = [i.flow_m3_per_s for i in _sizing(split).velocities.ingates]
+    assert flows == pytest.approx([0.25 * sizing.flow_m3_per_s, 0.75 * sizing.flow_m3_per_s])
+
+
+@pytest.mark.parametrize(
+    ("ratio", "system_type", "total_share", "choke"),
+    [
+        ((1.0, 2.0, 2.0), "unpressurized", 0.9, rules.GatingElement.INGATE),
+        ((1.0, 2.0, 2.0), "unpressurized", 1.1, None),
+        ((1.0, 1.0, 1.0), "naturally_pressurized", 1.0, None),
+        ((2.0, 1.5, 1.0), "pressurized", 1.0, rules.GatingElement.INGATE),
+        ((2.0, 1.5, 1.0), "pressurized", 1.6, rules.GatingElement.RUNNER),
+        ((1.5, 2.0, 1.0), "pressurized", 1.6, None),
+    ],
+)
+def test_the_filter_check_takes_the_smallest_element_of_the_entered_areas(
+    ratio: tuple[float, float, float],
+    system_type: str,
+    total_share: float,
+    choke: rules.GatingElement | None,
+) -> None:
+    gating_ratio = GatingRatioInput(ratio=ratio, system_type=system_type, source_keys=("F2000",))
+    calculated = calculate_gating(BOX, UP_Z, _inputs(gating_ratio=gating_ratio))
+    area = total_share * _sizing(calculated).choke_area_m2 / 2.0
+    result = calculate_gating(
+        BOX, UP_Z, _inputs(gating_ratio=gating_ratio, ingates=_entered(area, area))
+    )
+    found = [w for w in result.warnings if w.code is WarningCode.FILTER_REQUIRES_SPRUE_CHOKE]
+    if choke is None:
+        assert not found
+        return
+    (warning,) = found
+    assert f"chokes at the {choke.value};" in warning.message
+
+
+@pytest.mark.parametrize(
+    ("ratio", "system_type", "total_share", "side"),
+    [
+        ((1.0, 2.0, 2.0), "unpressurized", 0.9, "narrower"),
+        ((1.0, 2.0, 2.0), "unpressurized", 1.1, None),
+        ((2.0, 1.5, 1.0), "pressurized", 0.9, "narrower"),
+        ((2.0, 1.5, 1.0), "pressurized", 1.0, None),
+        ((2.0, 1.5, 1.0), "pressurized", 1.2, "wider"),
+    ],
+)
+def test_entered_ingate_areas_that_change_the_choke_give_a_warning(
+    ratio: tuple[float, float, float], system_type: str, total_share: float, side: str | None
+) -> None:
+    gating_ratio = GatingRatioInput(ratio=ratio, system_type=system_type, source_keys=("F2000",))
+    choke = _sizing(calculate_gating(BOX, UP_Z, _inputs(gating_ratio=gating_ratio))).choke_area_m2
+    area = total_share * choke / 2.0
+    result = calculate_gating(
+        BOX, UP_Z, _inputs(gating_ratio=gating_ratio, ingates=_entered(area, area))
+    )
+    if side is None:
+        assert ENTERED_INGATE_AREA_QUANTITY not in {w.quantity for w in result.warnings}
+        return
+    warning = _warning(result, ENTERED_INGATE_AREA_QUANTITY)
+    assert warning.value == pytest.approx(total_share * choke)
+    assert warning.valid_range is not None
+    assert not warning.valid_range.contains(total_share * choke)
+    assert f"is {side} than the calculated choke" in warning.message
+    time = "more" if side == "narrower" else "less"
+    assert f"the pour takes {time} time than the requested pour time" in warning.message
+
+
+# ---------------------------------------------------------------------------
+# Size of the casting
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("scale", [0.02, 20.0], ids=["2 mm high", "2 m high"])
+def test_castings_from_millimeters_to_meters(scale: float) -> None:
+    """With every length scaled by k and the time by sqrt(k), areas scale by k^2 and
+    velocities by sqrt(k)."""
+
+    def run(k: float) -> Result[GatingCalculation]:
+        mesh = SurfaceMesh.from_arrays(BOX.vertices_m * k, BOX.faces)
+        ingates = tuple(
+            IngateInput((x * k, y * k, z * k)) for x, y, z in (i.point_m for i in INGATES)
+        )
+        return calculate_gating(
+            mesh,
+            UP_Z,
+            _inputs(
+                metal_level_m=0.2 * k,
+                gating_mass_kg=5.0 * k**3,
+                riser_volumes_m3=(0.0005 * k**3,),
+                pour_time=ManualPourTime(pour_time_s=8.0 * math.sqrt(k)),
+                ingates=ingates,
+                filters=None,
+            ),
+        )
+
+    base, scaled = run(1.0), run(scale)
+    assert _sizing(scaled).choke_area_m2 == pytest.approx(
+        _sizing(base).choke_area_m2 * scale**2, rel=1e-9
+    )
+    assert _sizing(scaled).choke_to_literature_choke_ratio == pytest.approx(
+        _sizing(base).choke_to_literature_choke_ratio, rel=1e-9
+    )
+    assert _sizing(scaled).velocities.ingates[0].velocity_m_per_s == pytest.approx(
+        _sizing(base).velocities.ingates[0].velocity_m_per_s * math.sqrt(scale), rel=1e-9
+    )
+    assert scaled.value.masses.yield_fraction == pytest.approx(0.64)
+    assert INGATE_LEVEL_QUANTITY not in {w.quantity for w in scaled.warnings}
+
+
+def test_another_up_direction_gives_the_same_result() -> None:
+    lying = SurfaceMesh.from_arrays(BOX.vertices_m[:, [2, 0, 1]], BOX.faces)
+    ingates = tuple(IngateInput((i.point_m[2], i.point_m[0], i.point_m[1])) for i in INGATES)
+    result = calculate_gating(lying, (1.0, 0.0, 0.0), _inputs(ingates=ingates))
+    expected = _sizing(calculate_gating(BOX, UP_Z, _inputs()))
+    assert _sizing(result).choke_area_m2 == pytest.approx(expected.choke_area_m2)
+
+
+# ---------------------------------------------------------------------------
+# Nothing to calculate
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"metal_level_m": 0.0}, "must be above the reference gate level"),
+        ({"gate_level_m": -0.2, "metal_level_m": -0.1}, "no metal reaches the casting"),
+        ({"metal_level_m": math.nan}, "not a finite number"),
+        ({"ingates": ()}, "number of ingates, 0,"),
+        ({"ingates": INGATES[:1] * (rules.MAX_COUNT + 1)}, "number of ingates, 1001,"),
+        (
+            {"ingates": (INGATES[0], IngateInput((0.2, 0.05, 0.0), 1e-4))},
+            "an area for every ingate",
+        ),
+        (
+            {
+                "gating_ratio": GatingRatioInput(
+                    ratio=(1.0, 1.0, 1.0), system_type="unpressurized", source_keys=()
+                )
+            },
+            "does not grow downstream",
+        ),
+        ({"gating_mass_kg": -1.0}, "must not be negative"),
+    ],
+)
+def test_input_that_gives_nothing_to_calculate_is_an_error(
+    changes: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        calculate_gating(BOX, UP_Z, _inputs(**changes))
+
+
+def test_overlapping_bodies_have_no_mass_so_they_are_an_error() -> None:
+    other = _box((0.1, 0.0, 0.0), (0.3, 0.1, 0.1))
+    mesh = SurfaceMesh.from_arrays(
+        np.vstack([BOX.vertices_m, other.vertices_m]),
+        np.vstack([BOX.faces, other.faces + len(BOX.vertices_m)]),
+        merge_vertices=False,
+    )
+    # The profile alone would only warn.
+    profile = fill_volume_profile(mesh, UP_Z, gate_level_m=0.0)
+    assert [w.quantity for w in profile.warnings] == [FILL_VOLUME_QUANTITY]
+    with pytest.raises(ValueError, match="does not enclose the casting volume"):
+        calculate_gating(mesh, UP_Z, _inputs())
