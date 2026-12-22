@@ -10,8 +10,10 @@ Usage::
 as :func:`mrfoundry.core.profile.profile_content_hash` computes it now, and the number of entries
 in every section (``materials/`` counts files: one material per file). A draft profile gets a
 warning on stderr, and so does a released profile whose content no longer matches the stored
-``content_hash``. ``show`` validates the manifest and the section files only; the materials are
-only read for the hash, and every other check is left to ``check``.
+``content_hash`` (``check`` reports that as an error). ``show`` validates the manifest and the
+section files only; the materials are only parsed for the hash, so a ``materials/*.toml`` that is
+not valid UTF-8 or not valid TOML is an error, but their content is not validated. Every other
+check is left to ``check``.
 
 ``check`` runs :func:`mrfoundry.core.profile_check.check_profile`, the logic behind
 ``tools/check_profile.py``, with the public layer (``data/materials`` and ``data/constants``)

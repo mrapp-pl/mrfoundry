@@ -811,9 +811,10 @@ error. The error says which case applies.
 Shows or checks a foundry profile directory (ADR 0017). `mrf profile show` prints the identity
 of the profile (`id`, `revision`, `status`), its content hash as computed now, and the number of
 entries per section (`materials/` counts files: one material per file). It only checks that the
-manifest and the section files load and that `refs.bib`, if there is one, can be read (a
-directory or a file that is not valid UTF-8 in its place is an error, with the same message as
-`mrf profile check`). `mrf profile check` runs the full check of
+manifest and the section files load, that every `materials/*.toml` is valid UTF-8 and valid TOML
+(it parses them for the content hash but does not check what they contain), and that `refs.bib`,
+if there is one, can be read (a directory or a file that is not valid UTF-8 in its place is an
+error, with the same message as `mrf profile check`). `mrf profile check` runs the full check of
 `tools/check_profile.py`: schema, units, origins, sources, references, `applies_to` conflicts and
 the content hash, against the public materials and constants. Releasing a profile
 (`tools/check_profile.py --release`) writes into the profile and stays in the tool. Besides
@@ -865,9 +866,10 @@ The Windows bundle does not include `data/`, so there both directories must be g
 layer is not bundled and exits with status 1. A directory given with either option must exist.
 The bibliography defaults to `docs/theory/refs.bib`, which the bundle includes.
 
-Results go to stdout, warnings and errors to stderr, one `warning:` or `error:` line each. A
-draft profile, or a released profile whose content no longer matches its stored
-`content_hash`, gets a warning; `check` fails (exit 1) when it finds an error.
+Results go to stdout, warnings and errors to stderr, one `warning:` or `error:` line each. Both
+commands warn about a draft profile. For a released profile whose content no longer matches its
+stored `content_hash`, `show` prints a warning (exit 0), while `check` reports an error. Either
+command exits with status 1 on an error.
 
 The examples run on the fictitious profiles in `tests/fixtures/profiles` (test fixtures, not
 real foundry data):
