@@ -1,6 +1,7 @@
 """Tests of the parametric T0 solids and their analytic properties."""
 
 import math
+import re
 from collections.abc import Callable
 
 import numpy as np
@@ -187,6 +188,30 @@ def test_boxes_union_rejects_corners_beyond_the_reach_of_the_vertex_merge(far_m:
     ]
     with pytest.raises(ValueError, match="from the origin"):
         t0.boxes_union_mesh(boxes)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: t0.cube(1e12),
+        lambda: t0.cube(1e300),
+        lambda: t0.plate(0.02, 1e12, 0.1),
+        lambda: t0.l_junction(0.02, 1e12, 0.1),
+        lambda: t0.t_junction(0.02, 0.1, 1e12, 0.1),
+        lambda: t0.x_junction(0.02, 1e12, 0.1),
+    ],
+    ids=["cube-1e12", "cube-1e300", "plate", "l-junction", "t-junction", "x-junction"],
+)
+def test_box_solids_reject_sizes_beyond_the_reach_of_the_vertex_merge(
+    make: Callable[[], object],
+) -> None:
+    # Issue #1121: before the range check, the cubes, the plate and the X junction ended in
+    # RuntimeError("box union mesh is not watertight"), while the L and T junctions were built
+    # despite an overflow in the vertex merge. The message names the limit, which follows from
+    # the merge tolerance of trimesh and the int64 range.
+    limit_m = np.iinfo(np.int64).max * trimesh.tol.merge
+    with pytest.raises(ValueError, match=re.escape(f"beyond the {limit_m:.3g} m")):
+        make()
 
 
 def test_boxes_union_accepts_corners_within_the_reach_of_the_vertex_merge() -> None:
