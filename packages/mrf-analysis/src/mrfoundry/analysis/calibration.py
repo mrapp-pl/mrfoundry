@@ -53,9 +53,12 @@ Inputs
 
 The sequences are lists or tuples of Python ``int`` or ``float`` values, one per pour, in the
 same order. A positive input must be a normal float: a subnormal one is rejected like a
-non-positive one. Other number types (NumPy arrays and scalars other than ``float64``,
-``Decimal``, ``Fraction``) raise ``TypeError``, as the rules' input checks do; convert them
-with ``list(map(float, values))`` first.
+non-positive one. A bool raises ``TypeError``, and so do a NumPy array and a value of
+another number type (a NumPy scalar other than ``np.float64``, a ``Decimal``, a
+``Fraction``); convert the numbers with ``list(map(float, values))`` first. The rules' input
+check (``mrfoundry.rules.sources.check_finite``) accepts more: any real number
+(:class:`numbers.Real`) except a bool, so also an ``np.float32``, an ``np.int64`` or a
+``Fraction``.
 
 Nothing here is a physical constant or a number from the literature: the bounds of ``mu``
 follow from its definition, the minimum sample count from the definition of the sample
