@@ -11,7 +11,8 @@ cannot be loaded: the result names the problem instead, so the window can show i
 profile loads; :attr:`ProfileSettingCheck.is_draft` tells the caller to show a warning.
 
 A stored value that is not a non-empty string (for example written by hand or by another
-version) reads as nothing stored. The module imports neither VTK nor any widget.
+version) reads as nothing stored, and so does a damaged entry that PySide cannot read (see
+:func:`mrfoundry.app.recent_projects.read_setting`). The module imports neither VTK nor any widget.
 
 When a change cannot be written to the settings file (for example a read-only configuration
 folder or a full disk), a warning names the file and the key. The functions still return
@@ -31,6 +32,7 @@ from typing import Final
 
 from PySide6.QtCore import QSettings
 
+from mrfoundry.app.recent_projects import read_setting
 from mrfoundry.core.profile import Profile, ProfileLoadError, load_profile
 
 __all__ = [
@@ -95,7 +97,7 @@ def load_profile_dir(settings: QSettings) -> Path | None:
     :mod:`mrfoundry.app.recent_projects`. Whether the directory still exists is not checked
     here, so reading the setting never touches the file system.
     """
-    value = settings.value(PROFILE_DIR_SETTINGS_KEY)
+    value = read_setting(settings, PROFILE_DIR_SETTINGS_KEY)
     if not isinstance(value, str) or not value.strip():
         return None
     return Path(value).absolute()

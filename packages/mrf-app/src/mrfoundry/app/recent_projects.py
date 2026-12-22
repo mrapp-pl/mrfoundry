@@ -14,7 +14,7 @@ project on an unreachable network drive cannot stall the window.
 
 A stored value that is not a list of paths (for example written by hand or by another
 version) is ignored: the list then reads as empty or keeps only its valid entries, and never
-raises.
+raises, not even for a damaged entry that PySide cannot read (see :func:`read_setting`).
 
 When a change cannot be written to the settings file (for example a read-only configuration
 folder or a full disk), a warning names the file and the key. The functions still return
@@ -40,6 +40,23 @@ MAX_RECENT_PROJECTS: Final = 8
 _log = logging.getLogger(__name__)
 
 
+def read_setting(settings: QSettings, key: str) -> object:
+    """Return the value stored under ``key``, or ``None`` when it is missing or unreadable.
+
+    PySide raises ``RuntimeError`` for a damaged entry that holds a Python object. Qt reads
+    the entries of a section together, so the error of one key can come up at the first read
+    of another one, and only there: a second read gives the value of ``key`` itself. The same
+    rule as ``compute_settings._read``.
+    """
+    try:
+        return settings.value(key)
+    except RuntimeError:
+        try:
+            return settings.value(key)
+        except RuntimeError:
+            return None
+
+
 def load_recent_projects(settings: QSettings) -> list[Path]:
     """Return the recent projects stored in ``settings``, newest first.
 
@@ -47,7 +64,7 @@ def load_recent_projects(settings: QSettings) -> list[Path]:
     and the list is cut to :data:`MAX_RECENT_PROJECTS`. Whether the files still exist is not
     checked here.
     """
-    value = settings.value(RECENT_PROJECTS_SETTINGS_KEY)
+    value = read_setting(settings, RECENT_PROJECTS_SETTINGS_KEY)
     # An INI file reads a list of one string back as that string.
     items = [value] if isinstance(value, str) else value
     if not isinstance(items, list):
