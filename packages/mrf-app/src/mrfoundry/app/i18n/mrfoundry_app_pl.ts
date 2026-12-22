@@ -1547,6 +1547,10 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Pole powierzchni: {area} cm²</translation>
     </message>
     <message>
+        <source>Surface area: not available (separate bodies touch or overlap)</source>
+        <translation>Pole powierzchni: niedostępne (oddzielne bryły stykają się lub nachodzą na siebie)</translation>
+    </message>
+    <message>
         <source>Volume: {volume} cm³</source>
         <translation>Objętość: {volume} cm³</translation>
     </message>
