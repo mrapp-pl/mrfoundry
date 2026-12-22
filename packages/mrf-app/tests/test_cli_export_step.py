@@ -139,7 +139,7 @@ def test_export_step_errors_on_a_missing_or_damaged_project(
     assert main(["export-step", str(damaged), str(output)]) == 1
     err = capsys.readouterr().err
     assert err.startswith("error: ")
-    assert "unexpected" not in err
+    assert "unexpected" not in err.replace(str(tmp_path), "")
     assert not output.exists()
 
 

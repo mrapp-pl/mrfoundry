@@ -399,7 +399,7 @@ def test_a_closed_gap_is_not_determined_and_hints_only_at_the_spacing(tmp_path: 
 
     assert analyzed.returncode == 0, analyzed.stderr
     assert "thinnest wall: not determined" in analyzed.stdout
-    assert "thinnest wall: not found" not in analyzed.stdout
+    assert "thinnest wall: not found" not in analyzed.stdout.replace(str(tmp_path), "")
     assert "warning: part of the solid is not resolved by the voxel grid" in analyzed.stderr
     assert "gaps narrower than a voxel" in analyzed.stderr
     assert "hint: a gap narrower than a voxel is closed" in analyzed.stderr
@@ -442,7 +442,7 @@ def test_no_thinnest_wall_is_printed_when_part_of_the_solid_is_lost(tmp_path: Pa
     assert analyzed.returncode == 0, analyzed.stderr
     not_determined = "thinnest wall: not determined (part of the solid is not resolved)"
     assert _line(analyzed.stdout, "thinnest wall: ") == not_determined
-    assert "voxels across" not in analyzed.stdout
+    assert "voxels across" not in analyzed.stdout.replace(str(tmp_path), "")
     # The warnings are kept, with the hint at a finer spacing. The modulus of the whole
     # casting is computed on the same grid, so it warns too (rule 11): its voxel volume is
     # far below the model's and much of the casting surface has no voxel near it.
