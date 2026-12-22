@@ -162,7 +162,11 @@ def run_profile(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     except BrokenPipeError:
         raise  # a closed stdout is not a profile error; ``cli.main`` exits quietly
     except (ProfileLoadError, OSError, ValueError, RecursionError) as error:
-        # ValueError covers a file that is not UTF-8 (UnicodeDecodeError), as in ``cli.main``;
+        # ValueError covers what ``mrf-core`` lets through without naming the file: a TOML integer
+        # with more digits than Python converts (``sys.set_int_max_str_digits``), in the profile
+        # or in the public layer, and a profile data file whose name is not valid UTF-8
+        # (UnicodeEncodeError from the content hash). A TOML file or a ``refs.bib`` whose content
+        # is not UTF-8 does not get here as a ValueError: ``mrf-core`` reports it naming the file.
         # RecursionError is only a safety net for a recursion elsewhere, as in
         # ``profile_setting``: ``mrf-core`` reports a TOML file nested too deeply, in the profile
         # or in the public layer, as its own load error naming the file
