@@ -5,6 +5,7 @@ dialogs and questions are monkeypatched.
 """
 
 import io
+import os
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -384,17 +385,18 @@ def test_save_as_rescues_unsaved_changes_when_the_open_file_cannot_be_checked(
     project = _stl_project(window, tmp_path)
     window.mold_top_actions["+y"].trigger()
     orientation = window.mold_orientation
-    # Path.exists() raises for a file in a folder without access (issue #1813). Raised here
-    # by a patch: the superuser and Windows do not follow chmod.
+    # The system refuses the status of a file in a folder without access (issue #1813). Raised
+    # here by a patch: the superuser and Windows do not follow chmod. Path.stat is patched, not
+    # Path.exists: on Python 3.14 the latter returns False instead of raising (issue #1826).
     denied = PermissionError(13, "Permission denied", str(project))
-    path_exists = Path.exists
+    path_stat = Path.stat
 
-    def exists(path: Path, *, follow_symlinks: bool = True) -> bool:
+    def stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
         if path == project:
             raise denied
-        return path_exists(path, follow_symlinks=follow_symlinks)
+        return path_stat(path, follow_symlinks=follow_symlinks)
 
-    monkeypatch.setattr(Path, "exists", exists)
+    monkeypatch.setattr(Path, "stat", stat)
     shown = _no_error_dialog(monkeypatch)
     rescue = tmp_path / "rescue.mrcast"
 
