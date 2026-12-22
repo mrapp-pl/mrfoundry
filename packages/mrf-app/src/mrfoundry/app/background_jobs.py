@@ -278,14 +278,14 @@ def save_project_as(
     """
     report_stage(STAGE_PROJECT_FILE)
     loaded, not_merged = held, None
-    if source.exists():
-        try:
+    try:
+        # exists() is inside the try: it raises OSError when the file cannot be checked
+        # (no access to its folder, a network share that cannot be reached).
+        if source.exists():
             loaded = merge_stored_analyses(load_project(source), held)
-        except (ProjectFileError, ProjectMismatchError, OSError) as error:
-            _log.warning(
-                "Analyses of %s not merged: %s: %s", source.name, type(error).__name__, error
-            )
-            loaded, not_merged = held, error
+    except (ProjectFileError, ProjectMismatchError, OSError) as error:
+        _log.warning("Analyses of %s not merged: %s: %s", source.name, type(error).__name__, error)
+        not_merged = error
     write_project(loaded.project, target, loaded.files, provenance=loaded.provenance)
     return SavedAs(loaded=loaded, not_merged=not_merged)
 
