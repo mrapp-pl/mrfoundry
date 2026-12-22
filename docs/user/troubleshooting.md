@@ -420,7 +420,9 @@ in the log file; `mrf report` prints it after `error:`.
   found: <path>`). The report is made from the saved file; save the project first. After "The report
   \<name> could not be written:" the same reason means that the folder of the report does not exist.
 - "The file is damaged or is not a valid mrFOUNDRY project." after "The project \<name> could not be
-  opened:". See [The project file is damaged](#the-project-file-is-damaged).
+  opened:". The window still holds the project: use **File > Save as...** to write it to a new file
+  (see [Save as](../desktop-app.md#save-as)), then export again. See also [The project file is
+  damaged](#the-project-file-is-damaged).
 - "The project file was replaced by another program. Reopen it, then export again." The file
   now holds another casting model than the window (`ProjectReplacedError`, app only; its details
   carry the message of [Save says the file holds another casting model](#save-says-the-file-holds-another-casting-model)).
