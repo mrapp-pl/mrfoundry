@@ -32,8 +32,8 @@ Usage (from the repository root, in the build environment)::
     uv run --no-sync python tools/check_bundle_packages.py dist/mrfoundry
 
 Exit code 1 when a forbidden package or GPU vendor runtime library is found, when an executable
-has no PYZ archive or an empty one, or when ``mrfoundry`` is not in a PYZ (a sign that the check
-read the wrong thing).
+cannot be read, has no PYZ archive or an empty one, or when ``mrfoundry`` is not in a PYZ (a sign
+that the check read the wrong thing).
 """
 
 from __future__ import annotations
@@ -166,20 +166,38 @@ def group_by_top_level(modules: Iterable[str]) -> str:
     )
 
 
+class UnreadableExecutableError(Exception):
+    """PyInstaller's reader cannot read an executable; the message names the file."""
+
+
 def pyz_modules(executable: Path) -> dict[str, list[str]]:
     """Return the module names of every PYZ archive embedded in ``executable``.
 
     Keys are the names of the PYZ entries in the executable's CArchive (``PYZ.pyz`` with
     PyInstaller 6), values the module names in that archive.
+
+    Raises :class:`UnreadableExecutableError` when the reader fails on the file (truncated, empty
+    or not built by PyInstaller), so a caller can report it with the other problems.
     """
     # Imported here: PyInstaller is in the build environment only (installer group).
     from PyInstaller.archive.readers import CArchiveReader
 
-    package = CArchiveReader(str(executable))
     archives: dict[str, list[str]] = {}
-    for name, entry in package.toc.items():
-        if entry[-1] == PKG_ITEM_PYZ:
-            archives[name] = list(package.open_embedded_archive(name).toc.keys())
+    try:
+        package = CArchiveReader(str(executable))
+        for name, entry in package.toc.items():
+            if entry[-1] == PKG_ITEM_PYZ:
+                modules = list(package.open_embedded_archive(name).toc.keys())
+                if not all(isinstance(module, str) for module in modules):
+                    raise TypeError(f"a module name in {name} is not a string")
+                archives[name] = modules
+    except Exception as error:
+        # Every type on purpose: the reader raises its own ArchiveReadError only when a magic
+        # pattern is missing. Other damage surfaces as struct.error, EOFError, OSError, ...
+        raise UnreadableExecutableError(
+            f"{executable.name}: PyInstaller's reader cannot read the executable "
+            f"({type(error).__name__}: {error})"
+        ) from error
     return archives
 
 
@@ -223,7 +241,11 @@ def check_bundle(bundle: Path) -> list[str]:
     problems.extend(missing)
     for exe in executables:
         exe_name = exe.name
-        archives = pyz_modules(exe)
+        try:
+            archives = pyz_modules(exe)
+        except UnreadableExecutableError as error:
+            problems.append(str(error))
+            continue
         if not archives:
             problems.append(f"{exe_name}: no PYZ archive found")
             continue
