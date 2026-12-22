@@ -1834,6 +1834,21 @@ wall [mm]</source>
     </message>
 </context>
 <context>
+    <name>VoxelSurfaceView</name>
+    <message>
+        <source>Surface with no voxel inside the solid nearby</source>
+        <translation>Powierzchnia bez woksela wewnątrz bryły w pobliżu</translation>
+    </message>
+    <message>
+        <source>Surface with no voxel outside the solid nearby</source>
+        <translation>Powierzchnia bez woksela na zewnątrz bryły w pobliżu</translation>
+    </message>
+    <message>
+        <source>Section with fewer voxels across than required</source>
+        <translation>Przekrój, w poprzek którego jest mniej wokseli niż wymagane</translation>
+    </message>
+</context>
+<context>
     <name>WorkflowStepsPanel</name>
     <message>
         <source>Workflow steps</source>
