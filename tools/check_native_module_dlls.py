@@ -8,7 +8,8 @@ The bundle has no Visual C++ runtime installer, so ``_native.*.pyd`` may import 
 
 A copy inside the folder of another package does not count: it is found only when that package
 happens to be loaded first. The check also follows the imports of the bundled DLLs it finds,
-except those of the Python DLL, which is loaded before any extension module.
+except those of the Python DLL, which is loaded before any extension module. It compares names
+only: it does not see a bundled DLL that is too old or built for another processor.
 
 The import tables are read with ``pefile``, which PyInstaller installs on Windows only, so this
 needs the build environment (``installer`` group) on Windows.
@@ -114,8 +115,9 @@ def check_bundle(bundle: Path, imports_of: Callable[[Path], list[str]] = read_im
             found = find_dll(name, folders)
             if found is None:
                 problems.append(
-                    f"{file.name} imports {name}, which is neither a known Windows DLL nor in "
-                    "a folder of the bundle where Windows looks for it"
+                    f"{file.name} imports {name}, which is neither a known Windows DLL "
+                    "(WINDOWS_DLLS in tools/check_native_module_dlls.py) nor in a folder of the "
+                    "bundle where Windows looks for it"
                 )
                 continue
             print(f"  {name}: {found.relative_to(bundle).as_posix()}")
