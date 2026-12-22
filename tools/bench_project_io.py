@@ -54,7 +54,7 @@ Sizes and counts are checked before any run: ``--edge-voxels``, ``--repeat`` and
 ``--blob-mib`` must be at least 1, the ``--estimate-*`` values and ``--timeout-s`` positive
 and finite, and the directory of ``--out`` must exist while ``--out`` itself is not a
 directory. The estimates of the ``--edge-voxels`` mode are computed before the first size runs
-too: a bounding box that is too small or too large for them is a usage error.
+too: a bounding box or a voxel size for which they cannot be computed is a usage error.
 
 A size of ``--edge-voxels`` whose child process times out (``--timeout-s``) or fails does not
 end the run: the tool prints one line ``[<edge>] failed: <reason>`` on stderr and goes on with
@@ -572,19 +572,21 @@ def _estimates_text(bbox_mm: Sequence[float], voxel_mms: Sequence[float], limit_
     """The estimates printed after the measurements: the table and the finest voxel size.
 
     Raises:
-        ValueError: The bounding box is too small or too large for one of them.
+        ValueError: One of them cannot be computed; the message starts with the options to change.
     """
     try:
         table = format_estimates(bbox_mm, voxel_mms, limit_bytes)
     except OverflowError:
         raise ValueError(
-            f"the grid of {list(bbox_mm)} mm at the voxel sizes {list(voxel_mms)} mm "
-            "is too large to compute"
+            f"--estimate-bbox-mm, --estimate-voxel-mm: the grid of {list(bbox_mm)} mm at the "
+            f"voxel sizes {list(voxel_mms)} mm is too large to compute"
         ) from None
     try:
         finest = finest_voxel_mm_under_limit(bbox_mm, limit_bytes)
     except ValueError:
-        raise ValueError(f"no finest voxel size can be found for {list(bbox_mm)} mm") from None
+        raise ValueError(
+            f"--estimate-bbox-mm: no finest voxel size can be found for {list(bbox_mm)} mm"
+        ) from None
     return (
         f"{table}\n\nFinest voxel size whose raw float32 field fits {limit_bytes} "
         f"bytes at {bbox_mm} mm: {finest:.4g} mm"
@@ -740,13 +742,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     from mrfoundry.project import DEFAULT_MAX_UNCOMPRESSED_BYTES
 
-    # Before any run, so measured sizes are not lost to a bounding box without an estimate.
+    # Before any run, so measured sizes are not lost to a bad estimate option.
     try:
         estimates = _estimates_text(
             args.estimate_bbox_mm, args.estimate_voxel_mm, DEFAULT_MAX_UNCOMPRESSED_BYTES
         )
     except ValueError as exc:
-        parser.error(f"--estimate-bbox-mm: {exc}")
+        parser.error(str(exc))
 
     results: list[SizeResult] = []
     records: list[SizeResult | SizeFailure] = []  # every size that ran, for --out

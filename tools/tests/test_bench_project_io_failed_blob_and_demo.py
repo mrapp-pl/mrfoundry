@@ -102,19 +102,32 @@ def test_a_limit_demo_whose_child_fails_prints_one_line(
 
 
 @pytest.mark.parametrize(
-    ("bbox_mm", "message"),
+    ("options", "message"),
     [
-        (["5e-324"] * 3, "no finest voxel size can be found for [5e-324, 5e-324, 5e-324] mm"),
+        (
+            ["--estimate-bbox-mm", "5e-324", "5e-324", "5e-324"],
+            "error: --estimate-bbox-mm: no finest voxel size can be found for [5e-324, ",
+        ),
         # The table still works for this one, but not the search for the finest voxel size.
-        (["1e307", "1e-5", "1e-5"], "no finest voxel size can be found for [1e+307, "),
-        (["1e200"] * 3, "is too large to compute"),
+        (
+            ["--estimate-bbox-mm", "1e307", "1e-5", "1e-5"],
+            "error: --estimate-bbox-mm: no finest voxel size can be found for [1e+307, ",
+        ),
+        (
+            ["--estimate-bbox-mm", "1e200", "1e200", "1e200"],
+            "error: --estimate-bbox-mm, --estimate-voxel-mm: the grid of [1e+200, ",
+        ),
+        (
+            ["--estimate-voxel-mm", "5e-324"],
+            "error: --estimate-bbox-mm, --estimate-voxel-mm: the grid of [1000.0, ",
+        ),
     ],
 )
-def test_a_box_without_an_estimate_is_a_usage_error_before_any_run(
+def test_an_estimate_that_cannot_be_computed_is_a_usage_error_before_any_run(
     tool: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    bbox_mm: list[str],
+    options: list[str],
     message: str,
 ) -> None:
     ran: list[int] = []
@@ -125,12 +138,10 @@ def test_a_box_without_an_estimate_is_a_usage_error_before_any_run(
 
     monkeypatch.setattr(tool, "bench_size", bench_size)
     with pytest.raises(SystemExit) as stopped:
-        tool.main(["--edge-voxels", "8", "--estimate-bbox-mm", *bbox_mm])
+        tool.main(["--edge-voxels", "8", *options])
     assert stopped.value.code == 2
     assert ran == []
-    last_line = capsys.readouterr().err.splitlines()[-1]
-    assert "error: --estimate-bbox-mm: " in last_line
-    assert message in last_line
+    assert message in capsys.readouterr().err.splitlines()[-1]
 
 
 def test_the_estimates_are_not_needed_in_the_other_modes(
