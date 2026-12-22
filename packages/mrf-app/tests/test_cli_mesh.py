@@ -8,7 +8,9 @@ import io
 import subprocess
 import sys
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -18,8 +20,9 @@ import trimesh
 from mrfoundry.app import cli, cli_mesh
 from mrfoundry.core.units import mm_to_m
 from mrfoundry.geometry import t0
-from mrfoundry.mesh import generate_voxel_grid, voxel_boundary_surface
+from mrfoundry.mesh import GeneratedVoxelGrid, generate_voxel_grid, voxel_boundary_surface
 from mrfoundry.mesh.generate import PEAK_BYTES_PER_CELL
+from mrfoundry.project import Project, save_project
 
 _SIZE_M = mm_to_m(100.0)
 _WALL_M = mm_to_m(20.0)
@@ -67,7 +70,7 @@ def test_rows_of_a_given_wall(project: Path) -> None:
     assert rows["grid"] == "22 x 22 x 6 voxels"
     assert rows["cells"] == "2904"
     assert rows["inside voxels"] == "1600"
-    assert rows["working memory that grows with the grid"] == (
+    assert rows["working memory per pass that grows with the grid"] == (
         f"at most 0.119 MB (PEAK_BYTES_PER_CELL = {PEAK_BYTES_PER_CELL} bytes per cell)"
     )
     assert rows["thinnest wall"] == "20 mm (given)"
@@ -156,7 +159,7 @@ def test_an_existing_surface_file_needs_force(project: Path) -> None:
     output = project.parent / "old.stl"
     output.write_bytes(b"keep me")
     code, out, err = _run("mesh", project, "--surface-out", output)
-    assert (code, out) == (2, "")
+    assert (code, out) == (1, "")
     assert err == f"error: surface file already exists: {output} (use --force)\n"
     assert output.read_bytes() == b"keep me"
     code, _, err = _run("mesh", project, "--surface-out", output, "--force")
@@ -168,7 +171,7 @@ def test_the_project_file_is_never_the_surface_file(tmp_path: Path) -> None:
     project = _import(tmp_path, _plate()).rename(tmp_path / "project.stl")
     before = project.read_bytes()
     code, _, err = _run("mesh", project, "--surface-out", project, "--force")
-    assert code == 2
+    assert code == 1
     assert err.startswith("error: the surface file must differ from the project file")
     assert project.read_bytes() == before
 
@@ -188,12 +191,13 @@ def test_a_failed_surface_write_is_one_error_line_and_exit_2(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def refuse(*_args: object) -> None:
-        raise PermissionError("permission denied")
+        raise PermissionError(13, "Permission denied", "s.stl.tmp")
 
     monkeypatch.setattr(cli_mesh, "_write_surface", refuse)
     code, _, err = _run("mesh", project, "--surface-out", project.parent / "s.stl")
     assert code == 2
-    assert err == "error: cannot write the surface: permission denied\n"
+    output = project.parent / "s.stl"
+    assert err == f"error: cannot write the surface to {output}: Permission denied\n"
 
 
 def test_no_inside_voxel_writes_no_surface(tmp_path: Path) -> None:
@@ -249,3 +253,50 @@ def test_help_loads_no_model_libraries() -> None:
         [sys.executable, "-c", probe], capture_output=True, text=True, check=True, timeout=120
     )
     assert result.stdout.strip() == ""
+
+
+def test_the_warning_count_includes_the_import_warnings(tmp_path: Path) -> None:
+    mesh = _plate()
+    mesh.invert()
+    project = _import(tmp_path, mesh, "inverted")
+    code, out, err = _run("mesh", project, "--thinnest-wall-mm", "20")
+    assert code == 0, err
+    printed = [line for line in err.splitlines() if line.startswith("warning: ")]
+    assert printed
+    assert _rows(out)["warnings"] == str(len(printed))
+
+
+def test_a_grid_without_inside_voxels_has_no_wall_figures(tmp_path: Path) -> None:
+    solid = t0.l_junction(_WALL_M, _SIZE_M, _SIZE_M).mesh
+    mesh = trimesh.Trimesh(solid.vertices_m * 1000.0, solid.faces, process=False)
+    project = _import(tmp_path, mesh, "l_junction")
+    code, out, _ = _run("mesh", project, "--spacing-mm", "500")
+    assert code == 0
+    rows = _rows(out)
+    assert rows["thinnest wall"].startswith(("not determined", "not found"))
+    assert rows["voxels across the thinnest wall"] == "not determined (at least 4 needed)"
+
+
+def test_the_grid_gets_the_analysis_thread_count(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[object] = []
+
+    def spy(*args: Any, **kwargs: Any) -> GeneratedVoxelGrid:
+        seen.append(kwargs["parallel"])
+        return generate_voxel_grid(*args, **kwargs)
+
+    monkeypatch.setattr("mrfoundry.mesh.generate_voxel_grid", spy)
+    monkeypatch.setattr(cli_mesh, "analysis_threads", lambda: 3)
+    code, _, err = _run("mesh", project)
+    assert code == 0, err
+    assert seen == [3]
+
+
+def test_a_project_without_a_model_is_one_error_line(tmp_path: Path) -> None:
+    project = tmp_path / "empty.mrcast"
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    save_project(Project(name="empty", created_at=now, modified_at=now), project)
+    code, out, err = _run("mesh", project)
+    assert (code, out) == (1, "")
+    assert err == "error: project 'empty' has no casting model to mesh\n"

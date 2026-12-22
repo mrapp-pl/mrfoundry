@@ -15,8 +15,9 @@ Nothing is stored in the project.
 by the file suffix, with the vertices in millimeters (the unit ``mrf import`` assumes for an
 STL file). An existing file is replaced only with ``--force``, and never the project file.
 
-Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line, including an
-unknown surface suffix or a surface path that cannot be written. ``cli.py`` registers the
+Exit codes: 0 success (warnings allowed), 1 error (as in the other commands, also an existing
+surface file without ``--force``), 2 invalid command line, including an unknown surface
+suffix or a surface path that cannot be written. ``cli.py`` registers the
 command with :func:`add_mesh_parser`. This module does not import Qt.
 """
 
@@ -91,10 +92,12 @@ def _mesh(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     if surface_out is not None:
         # Checked before the grid is generated, which can take long.
         try:
-            _check_surface_path(surface_out, project, overwrite=args.force)
+            _check_surface_path(surface_out)
         except (OSError, ValueError) as exc:
             print(f"error: {exc}", file=err)
             return EXIT_USAGE
+        # Refused as by the other commands (exit code 1, through cli.main()).
+        _require_replaceable(surface_out, project, overwrite=args.force)
 
     loaded = load_project(project)
     if loaded.project.casting_model is None:
@@ -115,7 +118,7 @@ def _mesh(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     except CellLimitError as exc:
         raise ValueError(_cell_limit_text(exc, spacing_given=spacing_mm is not None)) from exc
 
-    for row in mesh_rows(generated):
+    for row in mesh_rows(generated, import_warnings=len(imported.warnings)):
         print(row, file=out)
     for warning in generated.warnings:
         print(f"warning: {warning.message}", file=err)
@@ -130,17 +133,20 @@ def _mesh(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     try:
         _write_surface(surface, surface_out)
     except OSError as exc:
-        print(f"error: cannot write the surface: {exc}", file=err)
+        # strerror, not the whole exception: that one names the temporary file.
+        print(f"error: cannot write the surface to {surface_out}: {exc.strerror or exc}", file=err)
         return EXIT_USAGE
     print(f"surface: {surface_out} ({surface.triangle_count} triangles, vertices in mm)", file=out)
     return EXIT_OK
 
 
-def mesh_rows(generated: GeneratedVoxelGrid) -> list[str]:
+def mesh_rows(generated: GeneratedVoxelGrid, *, import_warnings: int) -> list[str]:
     """The figures of a generated grid, one line each (warnings are only counted).
 
     ``generated`` must carry the fill check and the located fill check, as
     :func:`~mrfoundry.mesh.generate_voxel_grid` gives them with ``locate_quality=True``.
+    ``import_warnings`` is the number of warnings of the model import, counted with those of
+    the grid, as ``mrf analyze`` counts both.
     """
     from mrfoundry.app.modulus_text import deviation_percent
     from mrfoundry.app.wall_text import PLUS_MINUS, format_length_mm, format_with_uncertainty_mm
@@ -168,7 +174,7 @@ def mesh_rows(generated: GeneratedVoxelGrid) -> list[str]:
         f"grid: {' x '.join(str(n) for n in grid.shape)} voxels",
         f"cells: {grid.cell_count}",
         f"inside voxels: {grid.inside_count}",
-        f"working memory that grows with the grid: at most {memory_mb} MB "
+        f"working memory per pass that grows with the grid: at most {memory_mb} MB "
         f"(PEAK_BYTES_PER_CELL = {PEAK_BYTES_PER_CELL} bytes per cell)",
     ]
 
@@ -246,15 +252,19 @@ def mesh_rows(generated: GeneratedVoxelGrid) -> list[str]:
     else:
         given = "spacing" if given_spacing else "thinnest wall"
         rows.append(f"automatic-spacing passes: none (the {given} was given)")
-    rows.append(f"warnings: {len(generated.warnings)}")
+    rows.append(f"warnings: {import_warnings + len(generated.warnings)}")
     return rows
 
 
-def _check_surface_path(output: Path, project: Path, *, overwrite: bool) -> None:
-    """Raise ``ValueError`` or ``OSError`` when the surface must not or cannot be written."""
+def _check_surface_path(output: Path) -> None:
+    """Raise ``ValueError`` or ``OSError`` for a path that cannot name a surface file."""
+    require_output_folder(output)
     if output.suffix.lower() not in _SURFACE_SUFFIXES:
         raise ValueError(f"unknown surface file suffix (use .stl or .vtk): {output}")
-    require_output_folder(output)
+
+
+def _require_replaceable(output: Path, project: Path, *, overwrite: bool) -> None:
+    """Refuse the project file, and an existing file without ``overwrite``."""
     if output.exists():
         if output.samefile(project):
             raise ValueError(f"the surface file must differ from the project file: {output}")

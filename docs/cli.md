@@ -314,7 +314,7 @@ requested spacing: 3.284 mm (chosen from the thinnest wall)
 grid: 33 x 33 x 9 voxels
 cells: 9801
 inside voxels: 6727
-working memory that grows with the grid: at most 0.402 MB (PEAK_BYTES_PER_CELL = 41 bytes per cell)
+working memory per pass that grows with the grid: at most 0.402 MB (PEAK_BYTES_PER_CELL = 41 bytes per cell)
 thinnest wall: 20 mm ± 6 mm (estimated)
 voxels across the thinnest wall: 6.2 (at least 4 needed)
 voxel volume: 200 cm3
@@ -339,12 +339,13 @@ surface: plate_voxels.stl (5580 triangles, vertices in mm)
   the overlap once per body. The three surface shares are shares of surface sample points; the
   `located` lines give the sample counts and the number of triangles of the model that hold
   one of them.
-* Warnings of the import and of the grid are printed on stderr as `warning: ...` and do not
-  change the exit code.
+* Warnings of the import and of the grid are printed on stderr as `warning: ...`, counted on
+  the `warnings:` line, and do not change the exit code.
 * `--surface-out` writes the faces between inside and outside voxels, as a binary STL or a
   legacy ASCII VTK file, with the vertices in millimeters. An existing file is replaced only
-  with `--force`, and the project file never. An unknown suffix, or a path that cannot be
-  written, is one `error:` line with exit code 2.
+  with `--force` (else exit code 1), and the project file never. An unknown suffix, or a path
+  that cannot be written, is one `error:` line with exit code 2. A grid with no inside voxel
+  has no surface: the figures are printed, then an `error:` line, with exit code 1.
 
 ### `mrf info`
 
@@ -987,7 +988,7 @@ console keeps its own encoding.
 | --- | --- |
 | 0 | Success (warnings allowed) |
 | 1 | Error |
-| 2 | Invalid command line (printed by the argument parser), or a `--surface-out` path of `mrf mesh` that cannot be used |
+| 2 | Invalid command line (printed by the argument parser), or a `--surface-out` path of `mrf mesh` with an unknown suffix or that cannot be written |
 | 130 | Interrupted with Ctrl-C (prints `error: interrupted`) |
 
 When the reader of stdout goes away before `mrf` has written everything (for example
