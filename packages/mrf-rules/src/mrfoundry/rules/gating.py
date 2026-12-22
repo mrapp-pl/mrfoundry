@@ -45,7 +45,9 @@ a physical value.
 A number is any real number but a bool, as in mrf-core: an int, a float or a NumPy scalar
 such as ``numpy.float32`` (:func:`~mrfoundry.rules.sources.check_finite`), and a count is
 any integer but a bool, such as ``numpy.int64``. They are turned into a Python float or
-int before they are used, so every result holds Python numbers.
+int before they are used, so every result holds Python numbers. A nonzero number too small
+for a float (a fraction or a ``numpy.longdouble``), which would round to zero, raises
+:class:`ValueError`.
 """
 
 import itertools
@@ -68,6 +70,7 @@ from mrfoundry.core.validity import (
 from mrfoundry.rules.sources import (
     _BINARY_TYPES,
     SourceKeys,
+    _shown,
     check_finite,
     check_source_keys,
     missing_source_warning,
@@ -299,7 +302,7 @@ def _not_subnormal(number: float, *, name: str) -> float:
 def _positive(value: float, *, name: str) -> float:
     number = check_finite(value, name=name)
     if number <= 0.0:
-        raise ValueError(f"{name} = {value} must be positive")
+        raise ValueError(f"{name} = {_shown(value)} must be positive")
     return _not_subnormal(number, name=name)
 
 
@@ -361,7 +364,7 @@ def _count(value: int, *, name: str) -> int:
     except TypeError:
         raise TypeError(f"{name} must be an integer, got {type(value).__name__}") from None
     if count < 1:
-        raise ValueError(f"{name} = {count} must be at least 1")
+        raise ValueError(f"{name} = {_shown(count)} must be at least 1")
     # As check_finite: an integer beyond the float range raises OverflowError when a rule
     # turns it into a float; report it as the ValueError of the Raises sections. The value
     # is not printed, since a very long integer cannot even be turned into a string.

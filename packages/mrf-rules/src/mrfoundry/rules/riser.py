@@ -32,7 +32,9 @@ is also a normal float: a subnormal one is rejected.
 A number is any real number but a bool, as in mrf-core: an int, a float or a NumPy scalar
 such as ``numpy.float32`` (:func:`~mrfoundry.rules.sources.check_finite`). It is turned
 into a Python float before it is used, so every result holds Python floats; anything else,
-such as the string ``"1.2"``, raises :class:`TypeError`.
+such as the string ``"1.2"``, raises :class:`TypeError`. A nonzero number too small for a
+float (a fraction or a ``numpy.longdouble``), which would round to zero, raises
+:class:`ValueError`.
 """
 
 import math
@@ -49,6 +51,7 @@ from mrfoundry.core.validity import (
 )
 from mrfoundry.rules.sources import (
     SourceKeys,
+    _shown,
     check_finite,
     check_source_keys,
     missing_source_warning,
@@ -127,14 +130,14 @@ def _not_subnormal(number: float, *, name: str) -> float:
 def _positive(value: float, *, name: str) -> float:
     number = check_finite(value, name=name)
     if number <= 0.0:
-        raise ValueError(f"{name} = {value} must be positive")
+        raise ValueError(f"{name} = {_shown(value)} must be positive")
     return _not_subnormal(number, name=name)
 
 
 def _non_negative(value: float, *, name: str) -> float:
     number = check_finite(value, name=name)
     if number < 0.0:
-        raise ValueError(f"{name} = {value} must not be negative")
+        raise ValueError(f"{name} = {_shown(value)} must not be negative")
     if number == 0.0:
         return number
     return _not_subnormal(number, name=name)

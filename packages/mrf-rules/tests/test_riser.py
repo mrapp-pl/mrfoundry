@@ -8,8 +8,9 @@ import math
 import random
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from decimal import Decimal
+from fractions import Fraction
 
 import pytest
 from hypothesis import given
@@ -1046,3 +1047,39 @@ def test_an_input_that_is_not_a_number_is_a_type_error(
 ) -> None:
     with pytest.raises(TypeError, match=rf"^{name} must be a number, got {type(value).__name__}$"):
         call(value)  # type: ignore[arg-type]
+
+
+@pytest.fixture
+def default_int_max_str_digits() -> Generator[None]:
+    """Run a test with Python's default int-to-str digit limit and restore the limit after."""
+    previous = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(sys.int_info.default_max_str_digits)
+    try:
+        yield
+    finally:
+        sys.set_int_max_str_digits(previous)
+
+
+# About -10, but written with more digits than Python turns into a str by default: the sign
+# check describes it instead of failing on the digit limit while it formats its message.
+LONG_NEGATIVE_FRACTION = Fraction(-(10**5000) - 1, 10**4999)
+
+
+@pytest.mark.usefixtures("default_int_max_str_digits")
+@pytest.mark.parametrize(("name", "call"), _input_calls())
+def test_a_negative_fraction_too_large_to_show_is_described(
+    name: str, call: Callable[[float], object]
+) -> None:
+    with pytest.raises(
+        ValueError, match=rf"^{name} = a Fraction too large to show must (be positive|not be)"
+    ):
+        call(LONG_NEGATIVE_FRACTION)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(("name", "call"), _input_calls())
+def test_a_nonzero_input_that_rounds_to_zero_is_rejected(
+    name: str, call: Callable[[float], object]
+) -> None:
+    # Not taken as a zero, not even for shrinkage, which may be zero.
+    with pytest.raises(ValueError, match=rf"^{name} = .* is too small for a float: it rounds"):
+        call(Fraction(1, 10**400))  # type: ignore[arg-type]

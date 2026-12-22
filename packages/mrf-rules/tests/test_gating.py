@@ -8,7 +8,8 @@ not literature or foundry values. The source keys are made up and are not real r
 import math
 import re
 import sys
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterator, Sequence
+from fractions import Fraction
 from typing import Any
 
 import pytest
@@ -894,6 +895,51 @@ def test_a_count_that_is_not_an_integer_is_a_type_error(rule: Callable[[int], ob
     for count in (True, np.True_, 2.0, np.float32(2.0), "2"):
         with pytest.raises(TypeError, match=rf" must be an integer, got {type(count).__name__}$"):
             rule(count)  # type: ignore[arg-type]
+
+
+@pytest.fixture
+def default_int_max_str_digits() -> Generator[None]:
+    """Run a test with Python's default int-to-str digit limit and restore the limit after."""
+    previous = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(sys.int_info.default_max_str_digits)
+    try:
+        yield
+    finally:
+        sys.set_int_max_str_digits(previous)
+
+
+@pytest.mark.usefixtures("default_int_max_str_digits")
+@pytest.mark.parametrize("rule", list(COUNT_RULES.values()), ids=list(COUNT_RULES))
+def test_a_negative_count_too_large_to_show_is_described(rule: Callable[[int], object]) -> None:
+    # Formatting it would fail on Python's digit limit instead of giving the rule's message.
+    with pytest.raises(ValueError, match=r"= an int too large to show must be at least 1$"):
+        rule(-(10**5000))
+
+
+@pytest.mark.usefixtures("default_int_max_str_digits")
+def test_a_negative_fraction_too_large_to_show_is_described() -> None:
+    # About -10, with more digits than Python turns into a str by default.
+    mass = Fraction(-(10**5000) - 1, 10**4999)
+    with pytest.raises(
+        ValueError, match=r"^poured_mass_kg = a Fraction too large to show must be positive$"
+    ):
+        choke(mass)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("above_m", [Fraction(1, 10**400), Fraction(-1, 10**400)])
+def test_a_casting_height_above_the_gate_that_rounds_to_zero_is_rejected(
+    above_m: Fraction,
+) -> None:
+    # Zero is a valid height above the gate, but a nonzero one is not silently made zero.
+    with pytest.raises(
+        ValueError,
+        match=r"^casting_height_above_gate_m = .* is too small for a float: it rounds to zero$",
+    ):
+        effective_head_m(
+            0.3,
+            casting_height_above_gate_m=above_m,  # type: ignore[arg-type]
+            casting_height_m=0.2,
+        )
 
 
 def test_the_count_limit_is_a_positive_integer() -> None:

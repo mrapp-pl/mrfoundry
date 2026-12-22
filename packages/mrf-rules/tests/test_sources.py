@@ -265,3 +265,51 @@ def test_check_finite_rejects_what_is_not_a_real_number(value: object) -> None:
     # Decimal and complex are not numbers.Real; mrf-core rejects them too.
     with pytest.raises(TypeError, match=rf"^x must be a number, got {type(value).__name__}$"):
         check_finite(value, name="x")  # type: ignore[arg-type]
+
+
+# A fraction or a NumPy long double can be nonzero yet below the smallest subnormal float:
+# float() rounds it to zero. That is the silent underflow the rules never return, so it is a
+# ValueError, not a zero input (issue #1672 review).
+@pytest.mark.parametrize(
+    "value", [Fraction(1, 10**400), Fraction(-1, 10**400)], ids=["positive", "negative"]
+)
+def test_check_finite_rejects_a_nonzero_number_that_rounds_to_zero(value: Fraction) -> None:
+    message = f"x = {value} is too small for a float: it rounds to zero"
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        check_finite(value, name="x")  # type: ignore[arg-type]
+
+
+def test_check_finite_rejects_a_numpy_long_double_that_rounds_to_zero() -> None:
+    np = pytest.importorskip("numpy")
+    value = np.longdouble("1e-4000")
+    if value == 0:
+        pytest.skip("this platform's long double has the range of a float")
+    with pytest.raises(ValueError, match=r"^x = .* is too small for a float: it rounds to zero$"):
+        check_finite(value, name="x")
+
+
+@pytest.mark.usefixtures("default_int_max_str_digits")
+def test_check_finite_describes_a_tiny_fraction_too_large_to_show() -> None:
+    with pytest.raises(
+        ValueError,
+        match=r"^x = a Fraction too large to show is too small for a float: it rounds to zero$",
+    ):
+        check_finite(Fraction(1, 10**5000), name="x")  # type: ignore[arg-type]
+
+
+def test_check_finite_keeps_a_zero_of_any_number_type() -> None:
+    # Only a nonzero number that rounds to zero is rejected; a zero stays a zero, sign included.
+    np = pytest.importorskip("numpy")
+    for zero in (0, Fraction(0), np.int64(0), np.float32(0.0), np.longdouble(0.0)):
+        number = check_finite(zero, name="x")  # type: ignore[arg-type]
+        assert type(number) is float
+        assert number.hex() == "0x0.0p+0"
+    assert check_finite(np.float32(-0.0), name="x").hex() == "-0x0.0p+0"
+
+
+def test_check_finite_rejects_a_numpy_timedelta_as_not_a_number() -> None:
+    # numpy.timedelta64 registers as a numbers.Real, but float() refuses one with a unit: the
+    # error is the TypeError of any other non-number, not float()'s own message.
+    np = pytest.importorskip("numpy")
+    with pytest.raises(TypeError, match=r"^x must be a number, got timedelta64$"):
+        check_finite(np.timedelta64(1, "s"), name="x")
