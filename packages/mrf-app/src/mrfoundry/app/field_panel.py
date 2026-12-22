@@ -26,6 +26,7 @@ from mrfoundry.analysis.feeding import (
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
     FEEDING_UNFED_ZONE_QUANTITY,
 )
+from mrfoundry.analysis.fill_profile import FILL_VOLUME_QUANTITY
 from mrfoundry.analysis.gating_inputs import CASTING_HEIGHT_ABOVE_GATE_QUANTITY
 from mrfoundry.analysis.hot_spot_convergence import (
     HOT_SPOT_COUNT_CHANGE_QUANTITY,
@@ -755,5 +756,11 @@ class FieldPanel(QDockWidget):
             ).format(
                 value=self.mm(warning.value),
                 height=self.mm(height) if height is not None else "?",
+            )
+        if warning.quantity == FILL_VOLUME_QUANTITY:
+            return self.tr(
+                "Bodies or voids of the model overlap, so the volumes of the fill profile, and an "
+                "effective head computed from them, are not those of the casting. Merge the "
+                "bodies in CAD if they form one casting."
             )
         return warning.message
