@@ -47,7 +47,7 @@ import shutil
 import sys
 from dataclasses import dataclass, field
 from importlib.metadata import Distribution, PackageNotFoundError, distribution
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import ModuleType
 from typing import Any
 
@@ -1040,8 +1040,9 @@ If the Library as you received it specifies that a proxy can decide whether futu
 # (canonical distribution name, exact version) -> license files used ONLY when the installed
 # distribution ships none itself. A different version of the package gets no override: the
 # text has to be checked against that version's tag first.
+EDT_CHECKED_VERSION = "3.1.2"  # the tag of the texts above and of the source address below
 PACKAGE_LICENSE_OVERRIDES: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
-    ("edt", "3.1.2"): (
+    ("edt", EDT_CHECKED_VERSION): (
         ("COPYING", EDT_COPYING_TEXT),
         ("COPYING.LESSER", EDT_COPYING_LESSER_TEXT),
     ),
@@ -2631,13 +2632,174 @@ def render_credits() -> list[str]:
     return out
 
 
+# --- The LGPL libraries: replacement and source (issue #1708, #245 point 6) ---------------
+#
+# Each sentence of the section rests on a license text that these notices include:
+# "covered by this License", the notice and the copies of the texts: LGPL-3.0 section 4 a) and
+# b), LGPL-2.1 section 6 (second paragraph). Replacement by an interface-compatible version
+# through a shared library mechanism: LGPL-3.0 section 4 d) 1), LGPL-2.1 section 6 b).
+# Modification of the combined work and reverse engineering to debug the changes: the first
+# paragraph of LGPL-3.0 section 4 and of LGPL-2.1 section 6. Headers of OCCT in the OCP module:
+# OCCT_LGPL_EXCEPTION.txt (its acknowledgement is in DOCUMENTATION_CREDITS).
+# The section holds no written offer and names no copy of the sources hosted by the project.
+#
+# The source addresses were opened on 2026-12-22 for the versions that lgpl_libraries() treats
+# as checked; another version gets LGPL_SOURCE_NOT_CHECKED instead of a guessed address. The
+# repositories at github.com/qt and github.com/pyside are the GitHub mirrors of code.qt.io
+# (tools/notices_qt.py cites the former too).
+LGPL_HEADING = "LGPL LIBRARIES: REPLACING THEM AND GETTING THEIR SOURCE"
+LGPL_SOURCE_NOT_CHECKED = "TODO(source): no source address was checked for this version"
+LGPL_QT_SOURCE_REPOSITORIES = ("qtbase", "qtsvg", "qttranslations")
+
+
+@dataclass(frozen=True)
+class LgplLibrary:
+    """One entry of the LGPL section.
+
+    ``files`` are paths relative to the install folder, with ``/`` and ``*``; every pattern must
+    match a file of the bundle (``lgpl_bundle_file_problems``).
+    """
+
+    title: str
+    version: str
+    license: str
+    files: tuple[str, ...]
+    sources: tuple[str, ...]
+    remark: tuple[str, ...] = ()
+
+
+def _declared_license(name: str) -> str:
+    try:
+        meta = distribution(name).metadata
+    except PackageNotFoundError:
+        return "TODO(source): the package is not installed"
+    declared = meta.get("License-Expression") or meta.get("License")
+    return declared or "TODO(source): not declared in package metadata"
+
+
+def lgpl_libraries() -> tuple[LgplLibrary, ...]:
+    """The entries of the LGPL section, with the versions of this environment."""
+    qt = _sibling_module("notices_qt")
+    ocp = _sibling_module("notices_ocp")
+    missing = "TODO(source): not installed"
+
+    pyside = installed_version("PySide6") or missing
+    shiboken = installed_version("shiboken6") or missing
+    qt_checked = pyside == shiboken == qt.PYSIDE6_VERSION
+    qt_sources = (
+        *(
+            f"https://github.com/qt/{repo}/tree/v{qt.QT_VERSION}"
+            for repo in LGPL_QT_SOURCE_REPOSITORIES
+        ),
+        f"https://github.com/pyside/pyside-setup/tree/v{pyside}",
+    )
+
+    occt = next(c for c in ocp.COMPONENTS if c.name == "Open CASCADE Technology")
+    wheel = installed_version(ocp.WHEEL)
+    occt_sources = (
+        f"https://github.com/Open-Cascade-SAS/OCCT/tree/V{occt.version.replace('.', '_')}",
+        f"https://github.com/CadQuery/ocp-build-system/blob/v{ocp.WHEEL_VERSION}/patches/"
+        f"occt-{occt.version}/switch-vtk-freetype-cmake-order.patch",
+    )
+
+    edt = installed_version("edt") or missing
+
+    return (
+        LgplLibrary(
+            title="Qt, PySide6 and shiboken6",
+            version=f"Qt {qt.QT_VERSION}, PySide6 {pyside}, shiboken6 {shiboken}",
+            license=_declared_license("PySide6"),
+            files=(
+                "_internal/PySide6/Qt6*.dll",
+                "_internal/PySide6/Qt*.pyd",
+                "_internal/PySide6/pyside6.abi3.dll",
+                "_internal/PySide6/plugins/*/*.dll",
+                "_internal/PySide6/translations/*.qm",
+                "_internal/shiboken6/shiboken6.abi3.dll",
+                "_internal/shiboken6/Shiboken.pyd",
+            ),
+            sources=qt_sources if qt_checked else (LGPL_SOURCE_NOT_CHECKED,),
+            remark=(
+                "Some Python modules of PySide6 and shiboken6 are stored inside mrfoundry.exe",
+                "and mrf.exe; they are not among the files listed here. Other files in these",
+                "two folders have their own entries in this file.",
+            ),
+        ),
+        LgplLibrary(
+            title="Open CASCADE Technology (OCCT)",
+            version=ocp.version_label(occt, wheel),
+            license=occt.license_expression,
+            files=(f"_internal/{ocp.LIBS_DIRNAME}/TK*.dll",),
+            sources=occt_sources if wheel == ocp.WHEEL_VERSION else (LGPL_SOURCE_NOT_CHECKED,),
+            remark=(
+                "The second address is the patch that the build of these files applies to OCCT.",
+            ),
+        ),
+        LgplLibrary(
+            title="edt",
+            version=edt,
+            license=_declared_license("edt"),
+            files=("_internal/edt.*.pyd",),
+            sources=(
+                (f"https://github.com/seung-lab/euclidean-distance-transform-3d/tree/{edt}",)
+                if edt == EDT_CHECKED_VERSION
+                else (LGPL_SOURCE_NOT_CHECKED,)
+            ),
+        ),
+    )
+
+
+def render_lgpl_section() -> list[str]:
+    """The section of the notices file about the LGPL libraries."""
+    out = [
+        LGPL_HEADING,
+        "",
+        "The application uses the libraries listed below. The libraries and their use are",
+        "covered by the GNU Lesser General Public License (LGPL), in the version named for",
+        "each. The license texts are further down in this file and in the",
+        f"{PACKAGES_DIRNAME}/ folder next to it. Other entries of this file may name the LGPL",
+        "among the licenses they offer.",
+        "",
+        "You may replace these libraries with modified versions that are interface-compatible",
+        "with the ones shipped: put your file in the place of the shipped one, under the same",
+        "name. You may also modify the combined work (mrFOUNDRY together with these libraries)",
+        "for your own use, and reverse engineer it, to debug your changes to these libraries.",
+        "",
+    ]
+    for lib in lgpl_libraries():
+        out += [lib.title, f"  Version: {lib.version}", f"  License: {lib.license}"]
+        out.append("  Files in the install folder (Windows):")
+        out += [f"    {pattern.replace('/', chr(92))}" for pattern in lib.files]
+        out.append("  Source of this version:")
+        out += [f"    {address}" for address in lib.sources]
+        out += [f"  {line}" for line in lib.remark]
+        out.append("")
+    return out
+
+
+def lgpl_bundle_file_problems(inventory: dict[str, Any]) -> list[str]:
+    """Every file pattern of the LGPL section must match a file of the bundle inventory."""
+    paths = [
+        PurePosixPath(str(entry["path"]).lower())
+        for group in inventory.get("groups", [])
+        for entry in group.get("files", [])
+    ]
+    return [
+        f"{pattern}: named in the LGPL section but not in the bundle inventory"
+        for lib in lgpl_libraries()
+        for pattern in lib.files
+        if not any(path.match(pattern.lower()) for path in paths)
+    ]
+
+
 def render_notices(notices: list[PackageNotice]) -> str:
-    """Render the notices file: acknowledgements, an index, then every package's texts."""
+    """Render the notices file: acknowledgements, the LGPL libraries, an index, the texts."""
     rule = "=" * 78
     out: list[str] = [
         "THIRD-PARTY NOTICES",
         "",
         *render_credits(),
+        *render_lgpl_section(),
         "ABOUT THIS FILE",
         "",
         "This file lists the third-party Python distributions that the application depends",
@@ -2772,7 +2934,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--native-inventory",
         type=Path,
-        help="native-binaries.json: also compare the CPython files of the bundle with the notices",
+        help="native-binaries.json: also compare the bundle's files with the notices",
     )
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     inventory: dict[str, Any] | None = None
@@ -2801,6 +2963,7 @@ def main(argv: list[str] | None = None) -> int:
         problems += check_output(notices, args.output_dir)
     if inventory is not None:
         problems += cpython_bundle_file_problems(inventory)
+        problems += lgpl_bundle_file_problems(inventory)
     for problem in problems:
         print(f"error: {problem}", file=sys.stderr)
     without = [n for n in notices if not n.license_files and not n.note]

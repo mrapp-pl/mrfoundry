@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import re
 import sys
+from importlib.metadata import version
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -1199,3 +1200,96 @@ def test_cpython_bundle_notice_for_a_file_not_shipped_is_reported(tool: ModuleTy
 def test_cpython_bundle_ownerless_file_outside_internal_is_reported(tool: ModuleType) -> None:
     sub = {"groups": [{"owner": "(none)", "files": [{"path": "_internal/sub/x.dll"}]}]}
     assert any("outside _internal" in p for p in tool.cpython_bundle_file_problems(sub))
+
+
+def _lgpl_section(tool: ModuleType) -> str:
+    """The LGPL section as it stands in the rendered notices file."""
+    text: str = tool.render_notices([])
+    start = text.index(tool.LGPL_HEADING)
+    assert start < text.index("ABOUT THIS FILE") < text.index("INDEX")
+    return text[start : text.index("ABOUT THIS FILE")]
+
+
+def _lgpl_entry(section: str, title: str) -> str:
+    return section.split(f"\n{title}\n", 1)[1].split("\n\n", 1)[0].rstrip() + "\n"
+
+
+def test_lgpl_section_lists_each_library_with_the_installed_or_pinned_version(
+    tool: ModuleType,
+) -> None:
+    qt = tool._sibling_module("notices_qt")
+    ocp = tool._sibling_module("notices_ocp")
+    section = _lgpl_section(tool)
+    assert "TODO" not in section
+
+    entry = _lgpl_entry(section, "Qt, PySide6 and shiboken6")
+    qt_runtime = importlib.import_module("PySide6.QtCore").qVersion()
+    assert qt_runtime == qt.QT_VERSION
+    assert (
+        f"Version: Qt {qt_runtime}, PySide6 {version('PySide6')}, "
+        f"shiboken6 {version('shiboken6')}\n"
+    ) in entry
+    assert "License: LGPL-3.0-only OR" in entry
+    for repo in ("qtbase", "qtsvg", "qttranslations"):
+        assert f"https://github.com/qt/{repo}/tree/v{qt_runtime}\n" in entry
+    assert f"https://github.com/pyside/pyside-setup/tree/v{version('PySide6')}\n" in entry
+    assert "inside mrfoundry.exe" in entry
+
+    occt = next(c for c in ocp.COMPONENTS if c.name == "Open CASCADE Technology")
+    assert version(ocp.WHEEL).startswith(f"{occt.version}.")
+    entry = _lgpl_entry(section, "Open CASCADE Technology (OCCT)")
+    assert f"Version: {occt.version}\n" in entry
+    assert "License: LGPL-2.1-only WITH OCCT-exception-1.0\n" in entry
+    assert f"/OCCT/tree/V{occt.version.replace('.', '_')}\n" in entry
+    assert f"/blob/v{version(ocp.WHEEL)}/patches/occt-{occt.version}/" in entry
+    assert "_internal\\cadquery_ocp_novtk.libs\\TK*.dll\n" in entry
+
+    entry = _lgpl_entry(section, "edt")
+    assert f"Version: {version('edt')}\n" in entry
+    assert "License: LGPL-3.0-or-later\n" in entry
+    assert f"/euclidean-distance-transform-3d/tree/{version('edt')}\n" in entry
+
+
+@pytest.mark.parametrize(
+    ("distribution_name", "title"),
+    [
+        ("PySide6", "Qt, PySide6 and shiboken6"),
+        ("shiboken6", "Qt, PySide6 and shiboken6"),
+        ("cadquery-ocp-novtk", "Open CASCADE Technology (OCCT)"),
+        ("edt", "edt"),
+    ],
+)
+def test_lgpl_section_gives_no_address_for_a_version_that_was_not_checked(
+    tool: ModuleType, monkeypatch: pytest.MonkeyPatch, distribution_name: str, title: str
+) -> None:
+    real = tool.installed_version
+    monkeypatch.setattr(
+        tool,
+        "installed_version",
+        lambda name: "99.0" if name == distribution_name else real(name),
+    )
+    entry = _lgpl_entry(_lgpl_section(tool), title)
+    assert tool.LGPL_SOURCE_NOT_CHECKED in entry
+    assert "https://" not in entry
+
+
+def _lgpl_bundle_names(tool: ModuleType) -> list[str]:
+    """One file name per pattern of the LGPL section, as in the Windows bundle."""
+    return [
+        pattern.replace("*", "x").removeprefix("_internal/")
+        for lib in tool.lgpl_libraries()
+        for pattern in lib.files
+    ]
+
+
+def test_lgpl_files_are_found_in_a_bundle_that_has_them(tool: ModuleType) -> None:
+    assert tool.lgpl_bundle_file_problems(_inventory(_lgpl_bundle_names(tool))) == []
+
+
+def test_lgpl_file_missing_from_the_bundle_is_reported(tool: ModuleType) -> None:
+    names = [n for n in _lgpl_bundle_names(tool) if not n.startswith("edt.")]
+    # A file of the same name in another folder does not count.
+    problems = tool.lgpl_bundle_file_problems(_inventory([*names, "sub/edt.x.pyd"]))
+    assert problems == [
+        "_internal/edt.*.pyd: named in the LGPL section but not in the bundle inventory"
+    ]
