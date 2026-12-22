@@ -14,7 +14,7 @@ from fractions import Fraction
 
 import numpy as np
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from mrfoundry.core.validity import WarningCode
@@ -750,6 +750,39 @@ def test_efficiency_not_above_shrinkage_can_never_feed() -> None:
     assert result.source_keys == KEY
 
 
+@pytest.mark.parametrize(
+    ("riser_volume_m3", "fed_volume_m3", "efficiency", "shrinkage"),
+    [
+        # The example of issue #1673.
+        (1.0, 1e-20, 0.5, 0.5),
+        # V_C / V_R just below 2**-53, half the last digit of V_R.
+        (1.0, math.nextafter(2.0**-53, 0.0), 0.5, 0.5),
+        # eta one float below beta: eta V_R and beta V_R round to the same float.
+        (0.005, 1e-20, math.nextafter(0.2, 0.0), 0.2),
+    ],
+)
+def test_efficiency_not_above_shrinkage_is_rejected_when_the_volumes_round_equal(
+    riser_volume_m3: float, fed_volume_m3: float, efficiency: float, shrinkage: float
+) -> None:
+    # V_C is lost in the rounding of V_C + V_R, so the reported volumes show no shortfall.
+    # The riser is still rejected, with a warning that says why.
+    result = riser_feed_volume_check(
+        riser_volume_m3,
+        fed_volume_m3,
+        feed_efficiency=efficiency,
+        feed_efficiency_source_keys=KEY,
+        shrinkage=shrinkage,
+        shrinkage_source_keys=KEY,
+    )
+    assert result.value.available_m3 == result.value.required_m3
+    assert not result.value.sufficient
+    assert result.value.minimum_riser_volume_m3 is None
+    assert codes(result) == {(WarningCode.OUT_OF_RANGE, FEED_VOLUME_RATIO_QUANTITY)}
+    (warning,) = result.warnings
+    assert warning.value == 1.0
+    assert "no riser volume is enough" in warning.message
+
+
 def test_zero_shrinkage_needs_no_feed() -> None:
     result = riser_feed_volume_check(
         1e-4,
@@ -792,6 +825,8 @@ def test_feed_volume_without_sources_warns() -> None:
     # volume underflow to zero (test_feed_volume_refuses_an_underflowing_required_volume).
     shrinkage=st.one_of(st.just(0.0), st.floats(min_value=1e-6, max_value=0.2)),
 )
+# Far outside the strategies: V_C is below the last digit of V_R (issue #1673).
+@example(riser_volume_m3=1.0, fed_volume_m3=1e-20, efficiency=0.5, shrinkage=0.5)
 def test_feed_volume_balance_agrees_with_minimum(
     riser_volume_m3: float, fed_volume_m3: float, efficiency: float, shrinkage: float
 ) -> None:
@@ -804,12 +839,15 @@ def test_feed_volume_balance_agrees_with_minimum(
         shrinkage_source_keys=KEY,
     ).value
     minimum = check.minimum_riser_volume_m3
-    if not check.sufficient:
-        # A rejected riser always shows the shortfall in the volumes it reports.
-        assert check.available_m3 < check.required_m3
     if minimum is None:
+        # The two volumes can be equal after rounding
+        # (test_efficiency_not_above_shrinkage_is_rejected_when_the_volumes_round_equal).
         assert not check.sufficient
+        assert check.available_m3 <= check.required_m3
     else:
+        if not check.sufficient:
+            # The volumes it reports show the shortfall.
+            assert check.available_m3 < check.required_m3
         assert check.sufficient == (
             riser_volume_m3 >= minimum or check.available_m3 >= check.required_m3
         )

@@ -109,7 +109,9 @@ the riser can give to the volume the fed zone and the riser need."""
 
 FEED_VOLUME_RATIO_RANGE: Final = ValidityRange(min=1.0, max=math.inf, unit="1")
 """Ratios of available to needed feed volume for which the riser is large enough. This is
-the balance of :func:`riser_feed_volume_check`, not a literature value."""
+the balance of :func:`riser_feed_volume_check`, not a literature value. One exception: for
+``eta <= beta`` no riser is large enough, but the ratio can be exactly 1 after rounding, see
+:class:`FeedVolumeCheck`."""
 
 
 # ---------------------------------------------------------------------------
@@ -515,8 +517,10 @@ class FeedVolumeCheck(BaseModel):
             ``V_R >= minimum_riser_volume_m3`` (the balance solved exactly) or
             ``available_m3 >= required_m3``, so a riser of exactly the minimum volume
             passes even when rounding leaves ``available_m3`` a last digit below
-            ``required_m3``. When it is false, ``available_m3 < required_m3``. Always
-            false for ``eta <= beta``.
+            ``required_m3``; when it is false, ``available_m3 < required_m3``. Always
+            false for ``eta <= beta``; then ``available_m3 <= required_m3``, and the two
+            can be equal after rounding when ``V_C`` is too small next to ``V_R`` to
+            change the floating-point result.
         minimum_riser_volume_m3: Smallest riser volume that satisfies the balance,
             ``beta V_C / (eta - beta)``; ``None`` when ``eta <= beta`` (then no riser of
             this efficiency is large enough).
@@ -578,7 +582,10 @@ def riser_feed_volume_check(
         these warnings:
 
         * ``out_of_range`` on :data:`FEED_VOLUME_RATIO_QUANTITY` when the riser is too
-          small; its value is the ratio of available to required volume;
+          small; its value is the ratio of available to required volume. The ratio is
+          below 1, or exactly 1 (inside the ``valid_range`` of the warning) when the two
+          volumes of a riser rejected for ``eta <= beta`` are equal after rounding, see
+          :class:`FeedVolumeCheck`;
         * ``missing_source`` on :data:`FEED_EFFICIENCY_QUANTITY` or
           :data:`SHRINKAGE_QUANTITY` for a parameter without source keys.
 
