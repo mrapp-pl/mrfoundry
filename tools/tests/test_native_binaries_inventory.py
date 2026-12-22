@@ -174,7 +174,7 @@ def test_a_bundle_without_a_native_file_is_an_error(
     out = tmp_path / "out"
     assert tool.main([str(bundle), str(out)]) == 1
     captured = capsys.readouterr()
-    assert captured.err.splitlines() == [f"error: {bundle} holds no native file"]
+    assert captured.err.splitlines() == [f"error: {bundle} holds no native binary"]
     assert captured.out == ""
     assert not out.exists()
 

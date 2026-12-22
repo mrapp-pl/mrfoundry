@@ -255,7 +255,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {args.bundle} is not a directory", file=sys.stderr)
         return 1
     if not has_native_binary(args.bundle):
-        print(f"error: {args.bundle} holds no native file", file=sys.stderr)
+        print(f"error: {args.bundle} holds no native binary", file=sys.stderr)
         return 1
     try:  # before the hashing, which takes long on a real bundle
         args.output.mkdir(parents=True, exist_ok=True)
