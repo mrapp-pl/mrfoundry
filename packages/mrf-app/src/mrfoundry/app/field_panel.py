@@ -86,6 +86,12 @@ from mrfoundry.mesh.resolution import (
     VOXELS_ACROSS_WALL_QUANTITY,
 )
 from mrfoundry.project import AnalysisWarning
+from mrfoundry.workflow.gating import (
+    ENTERED_INGATE_AREA_QUANTITY,
+    INGATE_LEVEL_SPREAD_QUANTITY,
+    POURED_MASS_QUANTITY,
+    RISER_VOLUME_QUANTITY,
+)
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
 __all__ = [
@@ -762,5 +768,26 @@ class FieldPanel(QDockWidget):
                 "Bodies or voids of the model overlap, so the volumes of the fill profile, and an "
                 "effective head computed from them, are not those of the casting. Merge the "
                 "bodies in CAD if they form one casting."
+            )
+        if warning.quantity == RISER_VOLUME_QUANTITY:
+            return self.tr(
+                "The effective head leaves out the risers: only their volume is known, not their "
+                "shape. Their mass is in the poured mass."
+            )
+        if warning.quantity == POURED_MASS_QUANTITY:
+            return self.tr(
+                "The metal level is too low to fill the casting, but the poured mass is that of "
+                "the whole casting. The choke, the flow and the ingate velocities are larger than "
+                "needed to fill the part that fills in the pour time."
+            )
+        if warning.quantity == INGATE_LEVEL_SPREAD_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The ingates lie at several levels, up to {spread} mm apart. The effective head "
+                "and the choke are those of the reference gate level alone."
+            ).format(spread=self.mm(warning.value))
+        if warning.quantity == ENTERED_INGATE_AREA_QUANTITY:
+            return self.tr(
+                "With the entered ingate areas the smallest element of the gating system is not "
+                "the calculated choke, so the pour does not take the requested pour time."
             )
         return warning.message
