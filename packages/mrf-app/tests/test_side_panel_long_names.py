@@ -17,6 +17,7 @@ from PySide6.QtGui import QFontMetrics, QGuiApplication, QKeySequence, QTextDocu
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
+from mrfoundry.app import model_panel as model_panel_module
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.project_panel import ProjectPanel
 from mrfoundry.app.side_panel import BREAK_OPPORTUNITY, WrapAnywhereLabel, break_long_words
@@ -51,6 +52,12 @@ def _tool_tip_text(tool_tip: str) -> str:
     document = QTextDocument()
     document.setHtml(tool_tip)
     return document.toPlainText()
+
+
+@pytest.fixture(autouse=True)
+def _fake_meshes_are_one_body(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fake meshes of these tests carry no triangles; they stand for a single body."""
+    monkeypatch.setattr(model_panel_module, "has_touching_faces", lambda mesh: False)
 
 
 @pytest.fixture

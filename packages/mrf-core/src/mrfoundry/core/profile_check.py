@@ -20,7 +20,7 @@ The check fails (exit code 1) when:
   preset ratio against its system type, ...) or holds an entry kind that does not belong in
   its section (one error per data file of a section, however many checks read it; a
   dataset outside the sections is reported by each parameter that points to it),
-- the public constants directory is given but does not exist, or does not load,
+- the public constants directory is given but does not exist, is not a directory or does not load,
 - an entry id repeats, one parameter id is given in two units (or in another unit than the
   public constant of that id), or tables of one id differ in ``x_quantity`` or ``y_unit``,
 - the ADR 0010 materials checker fails on ``materials/`` (layered on the public materials),
@@ -77,7 +77,12 @@ from mrfoundry.core.bibtex import (
     load_bibtex,
     parse_bibtex_keys,
 )
-from mrfoundry.core.constants import TODO_SOURCE, ConstantsLoadError, load_constants
+from mrfoundry.core.constants import (
+    TODO_SOURCE,
+    ConstantsLoadError,
+    load_constants,
+    missing_directory_message,
+)
 from mrfoundry.core.materials import (
     AlloyFamily,
     MaterialKind,
@@ -211,13 +216,13 @@ def check_profile(
         profile_dir: the profile directory.
         bibtex_path: the public ``docs/theory/refs.bib``.
         public_materials_dir: the public ``data/materials`` the profile's materials go on.
-        constants_dir: the public ``data/constants`` (a missing directory is an error); a
+        constants_dir: the public ``data/constants`` (a missing path or a file is an error); a
             parameter with the id of a public constant must use its unit. ``None``: no check.
         allow_todo: report ``TODO(source)`` as a warning instead of an error.
     """
     report = CheckReport()
     if not profile_dir.is_dir():
-        report.errors.append(f"{profile_dir}: profile directory does not exist")
+        report.errors.append(f"{profile_dir}: {missing_directory_message(profile_dir, 'profile')}")
         return report
     try:
         report.manifest = load_manifest(profile_dir)

@@ -43,6 +43,7 @@ from mrfoundry.core.constants import (
     Constant,
     ConstantsLoadError,
     load_constants_file,
+    missing_directory_message,
 )
 from mrfoundry.core.units import SI_SYMBOL_ID_SUFFIXES, si_unit_id_suffix
 
@@ -144,7 +145,8 @@ def check_constants(
     """
     report = CheckReport()
     if not constants_dir.is_dir():
-        report.errors.append(f"{constants_dir}: constants directory does not exist")
+        message = missing_directory_message(constants_dir, "constants")
+        report.errors.append(f"{constants_dir}: {message}")
         return report
     bibtex_keys: frozenset[str] | None = None
     try:

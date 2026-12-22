@@ -55,6 +55,17 @@ Sizes and counts are checked before any run: ``--edge-voxels``, ``--repeat`` and
 and finite, and the directory of ``--out`` must exist while ``--out`` itself is not a
 directory.
 
+A size of ``--edge-voxels`` whose child process times out (``--timeout-s``) or fails does not
+end the run: the tool prints one line ``[<edge>] failed: <reason>`` on stderr and goes on with
+the next size. The tables hold the measured sizes only. ``--out`` holds every size that ran, in
+the order they ran; a failed one has only ``edge_voxels``, ``voxel_mm`` and ``error`` (the
+reason).
+
+Exit code 0 when no size failed, 1 when at least one size of ``--edge-voxels`` failed (the
+tables and ``--out`` are still written), 2 for bad arguments. A child process that times out or
+fails in ``--blob-mib`` or ``--limit-demo`` still ends the run with a traceback (also exit
+code 1) and without ``--out``.
+
 The large sizes are a measurement of the machine they run on, not part of CI. Keep the peak
 below the free memory of the machine: check it before each large size.
 """
@@ -272,7 +283,8 @@ def _worker(phase: str, project: Path, scratch: Path, spacing_mm: float | None) 
         )
         result["exit_code"] = code
         result["stderr"] = err.strip()[-300:]
-        result["html_bytes"] = (scratch / "r.html").stat().st_size
+        if code == 0:  # a failed report may leave no file
+            result["html_bytes"] = (scratch / "r.html").stat().st_size
     elif phase == "info":
         code, _out, err = _run_cli(["info", str(project)])
         result["exit_code"] = code
@@ -395,6 +407,28 @@ class SizeResult:
     phases: dict[str, dict[str, Any]]
 
 
+@dataclass
+class SizeFailure:
+    """A field size that could not be measured, with a one-line reason."""
+
+    edge_voxels: int
+    voxel_mm: float
+    error: str
+
+
+def _one_line(exc: Exception) -> str:
+    """The message of ``exc`` on one line: the first and the last line of a longer one.
+
+    The type is named too, except for ``RuntimeError``, which this tool raises itself with a
+    message that is clear on its own.
+    """
+    lines = [line.strip() for line in str(exc).splitlines() if line.strip()]
+    if not lines:
+        return type(exc).__name__
+    text = lines[0] if len(lines) == 1 else f"{lines[0]} ... {lines[-1]}"
+    return text if type(exc) is RuntimeError else f"{type(exc).__name__}: {text}"
+
+
 def _results_file_bytes(project: Path) -> tuple[int, int]:
     """Sizes of the stored results ``.npz`` and of the whole ``.mrcast`` file."""
     with zipfile.ZipFile(project) as archive:
@@ -404,6 +438,14 @@ def _results_file_bytes(project: Path) -> tuple[int, int]:
 
 def _median(values: Sequence[float]) -> float:
     return statistics.median(values)
+
+
+def _spawn_phase(phase: str, base: Sequence[str], timeout_s: float) -> dict[str, Any]:
+    """Run one phase in a child process; a timeout names the phase."""
+    try:
+        return _spawn(["--worker", phase, *base], timeout_s)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"{phase} timed out after {timeout_s:g} s") from exc
 
 
 def bench_size(
@@ -435,11 +477,11 @@ def bench_size(
         phases: dict[str, dict[str, Any]] = {}
         # The first analyze stores the field; later repeats would add more fields, so only
         # the first run is measured, on a copy of the freshly imported project.
-        phases["analyze"] = _spawn(["--worker", "analyze", *base], timeout_s)
+        phases["analyze"] = _spawn_phase("analyze", base, timeout_s)
         if phases["analyze"]["exit_code"] != 0:
             raise RuntimeError(f"mrf analyze failed: {phases['analyze']['stderr']}")
         for phase in PHASES[1:]:
-            runs = [_spawn(["--worker", phase, *base], timeout_s) for _ in range(repeat)]
+            runs = [_spawn_phase(phase, base, timeout_s) for _ in range(repeat)]
             merged = dict(runs[-1])
             merged["seconds"] = _median([r["seconds"] for r in runs])
             merged["peak_bytes"] = _max_or_none([r["peak_bytes"] for r in runs])
@@ -515,23 +557,24 @@ def format_estimates(bbox_mm: Sequence[float], voxel_mms: Sequence[float], limit
 
 
 def _free_memory_gb() -> float | None:
+    """Free memory on Windows; ``None`` elsewhere and when it cannot be read."""
     if sys.platform != "win32":
         return None
-    completed = subprocess.run(
-        [
-            "powershell",
-            "-NoProfile",
-            "-Command",
-            "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1MB",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
-    )
     try:
+        completed = subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1MB",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
         return float(completed.stdout.strip().replace(",", "."))
-    except ValueError:
+    except (ValueError, OSError, subprocess.TimeoutExpired):
         return None
 
 
@@ -608,10 +651,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.out.is_dir():
             parser.error(f"--out: {str(args.out)!r} is a directory, not a file")
     if args.worker is not None:
-        result = _worker(
+        measured = _worker(
             args.worker, args.worker_project, args.worker_scratch, args.worker_spacing_mm
         )
-        print(json.dumps(result))
+        print(json.dumps(measured))
         return 0
     if args.worker_blob is not None:
         with tempfile.TemporaryDirectory(prefix="mrf_bench_io_") as tmp:
@@ -640,12 +683,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     from mrfoundry.project import DEFAULT_MAX_UNCOMPRESSED_BYTES
 
     results: list[SizeResult] = []
+    records: list[SizeResult | SizeFailure] = []  # every size that ran, for --out
     for edge in args.edge_voxels:
         free = _free_memory_gb()
         if free is not None and free < args.min_free_gb:
             print(f"skipping {edge}: only {free:.2f} GB free", file=sys.stderr)
             continue
-        results.append(bench_size(edge, args.solid, args.repeat, args.timeout_s, _free_memory_gb))
+        try:
+            result = bench_size(edge, args.solid, args.repeat, args.timeout_s, _free_memory_gb)
+        except Exception as exc:  # whatever went wrong, the other sizes are kept
+            failure = SizeFailure(edge, BOX_MM / edge, _one_line(exc))
+            records.append(failure)
+            print(f"[{edge}] failed: {failure.error}", file=sys.stderr)
+            continue
+        results.append(result)
+        records.append(result)
         print(format_table(results[-1:]), file=sys.stderr)
     print(format_table(results))
     print()
@@ -659,8 +711,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"\nFinest voxel size whose raw float32 field fits {DEFAULT_MAX_UNCOMPRESSED_BYTES} "
         f"bytes at {args.estimate_bbox_mm} mm: {finest:.4g} mm"
     )
-    _write_json(args.out, [r.__dict__ for r in results])
-    return 0
+    _write_json(args.out, [r.__dict__ for r in records])
+    return 1 if len(records) > len(results) else 0
 
 
 if __name__ == "__main__":

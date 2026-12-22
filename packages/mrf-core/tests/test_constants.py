@@ -210,6 +210,13 @@ def test_missing_directory_is_rejected(tmp_path: Path) -> None:
         load_constants(tmp_path / "missing")
 
 
+def test_a_file_in_place_of_the_directory_is_rejected(tmp_path: Path) -> None:
+    file = write(tmp_path, "a.toml", GOOD_ENTRY)
+    with pytest.raises(ConstantsLoadError) as caught:
+        load_constants(file)
+    assert str(caught.value) == f"{file}: constants path is not a directory"
+
+
 def test_empty_directory_loads_nothing(tmp_path: Path) -> None:
     assert len(load_constants(tmp_path)) == 0
 
