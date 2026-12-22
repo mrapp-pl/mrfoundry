@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
+from numpy.typing import NDArray
 from scipy import ndimage
 from scipy.spatial import Delaunay
 
@@ -97,11 +98,11 @@ def test_auto_spacing_gives_at_least_four_voxels_across_the_wall(solid: t0.T0Sol
     assert generated.thinnest_wall_source == "estimated"
 
 
-def _rotation_matrix(angle_rad: float, axis: tuple[float, float, float]) -> np.ndarray:
+def _rotation_matrix(angle_rad: float, axis: tuple[float, float, float]) -> NDArray[np.float64]:
     """Rotation by ``angle_rad`` about ``axis`` (Rodrigues)."""
     k = np.asarray(axis, dtype=np.float64) / np.linalg.norm(axis)
     cross = np.array([[0.0, -k[2], k[1]], [k[2], 0.0, -k[0]], [-k[1], k[0], 0.0]])
-    rotation: np.ndarray = (
+    rotation: NDArray[np.float64] = (
         np.eye(3) + math.sin(angle_rad) * cross + (1.0 - math.cos(angle_rad)) * cross @ cross
     )
     return rotation
@@ -553,7 +554,9 @@ def _rotated_plate_grid(
     return VoxelGrid(mask=mask, origin_m=tuple(low_m), spacing_m=(h, h, h))
 
 
-def _band_oracle(field_m: np.ndarray, mask: np.ndarray, h: float) -> tuple[float, float, float]:
+def _band_oracle(
+    field_m: NDArray[np.float64], mask: NDArray[np.bool_], h: float
+) -> tuple[float, float, float]:
     """``D_max``, and the smallest ``D + D_1`` over the ridge points up to ``D_max + h / 2``
     and over those at ``D_max`` alone, as the resolution module docstring defines them.
 
@@ -611,7 +614,10 @@ def test_the_thinnest_wall_is_searched_up_to_half_a_voxel_above_the_ridge_value(
 ) -> None:
     # Issue #1669: on these rotated plates a ridge point deeper than D_max, but not by more
     # than h / 2, gives a smaller D + D_1 than every point at D_max. The estimate must take
-    # it, as the resolution module docstring says.
+    # it, as the resolution module docstring says. The test pins that documented algorithm,
+    # not the accuracy: on these plates the band lowers the estimate, here further below the
+    # true wall (still within the stated uncertainty). Changing the band is a decision about
+    # the algorithm and means updating this test.
     grid = _rotated_plate_grid(voxels_across, angle_rad, axis)
     h = grid.max_spacing_m
     # Exact distances (whole squared voxel counts) so that equal values are equal.
