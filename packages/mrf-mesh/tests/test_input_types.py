@@ -18,6 +18,7 @@ from mrfoundry.geometry import t0
 from mrfoundry.mesh import (
     Alignment,
     GeneratedVoxelGrid,
+    ReferencePlane,
     VoxelGrid,
     generate_voxel_grid,
     layout_voxel_grid,
@@ -276,3 +277,32 @@ def test_a_voxel_count_beyond_the_float_range_is_a_value_error() -> None:
 def test_a_spacing_beyond_the_float_range_is_a_value_error() -> None:
     with pytest.raises(ValueError, match="spacing must be positive and finite"):
         generate_voxel_grid(PLATE, 10**400)
+
+
+# --- ReferencePlane.coordinate_m ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("coordinate_m", BOOLS + NOT_REAL_SCALARS, ids=repr)
+def test_a_plane_coordinate_that_is_not_real_is_refused(coordinate_m: object) -> None:
+    # On main True was a plane at 1 m and a Decimal was accepted.
+    with pytest.raises(TypeError, match="coordinate_m must be a real number"):
+        ReferencePlane("parting_plane", "z", coordinate_m)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("coordinate_m", [10**400, -(10**400), Fraction(10**400)], ids=repr)
+def test_a_plane_coordinate_beyond_the_float_range_is_a_value_error(coordinate_m: object) -> None:
+    # On main this was an OverflowError of math.isfinite.
+    with pytest.raises(ValueError, match="coordinate_m must be finite"):
+        ReferencePlane("parting_plane", "z", coordinate_m)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "coordinate_m", [np.float32(0.25), np.float64(0.25), np.int64(0), 0, Fraction(1, 4)], ids=repr
+)
+def test_a_plane_coordinate_of_another_real_type_is_recorded_as_its_float(
+    coordinate_m: object,
+) -> None:
+    plane = ReferencePlane("parting_plane", "z", coordinate_m)  # type: ignore[arg-type]
+    assert type(plane.coordinate_m) is float
+    assert plane == ReferencePlane("parting_plane", "z", float(coordinate_m))  # type: ignore[arg-type]
+    json.dumps(plane.to_provenance(), allow_nan=False)
