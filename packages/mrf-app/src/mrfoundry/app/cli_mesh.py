@@ -37,6 +37,7 @@ from mrfoundry.app.cli_analysis import (
     analysis_threads,
 )
 from mrfoundry.app.cli_args import EXIT_ERROR, EXIT_OK, EXIT_USAGE, require_output_folder
+from mrfoundry.app.path_checks import path_exists, path_is_file
 from mrfoundry.core.units import format_significant, m3_to_cm3, m_to_mm, mm_to_m
 from mrfoundry.project import AnalysisWarning, load_project
 
@@ -89,7 +90,7 @@ def _mesh(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     # The check and its text are the ones of cli._require_project_file (``cli`` imports this
     # module, so it cannot be imported from there).
     project = Path(args.project)
-    if not project.is_file():
+    if not path_is_file(project):
         raise FileNotFoundError(f"project file not found: {project}")
     surface_out = None if args.surface_out is None else Path(args.surface_out)
     if surface_out is not None:
@@ -268,7 +269,7 @@ def _check_surface_path(output: Path) -> None:
 
 def _require_replaceable(output: Path, project: Path, *, overwrite: bool) -> None:
     """Refuse the project file, and an existing file without ``overwrite``."""
-    if output.exists():
+    if path_exists(output):
         if output.samefile(project):
             raise ValueError(f"the surface file must differ from the project file: {output}")
         if not overwrite:
