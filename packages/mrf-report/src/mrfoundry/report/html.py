@@ -1067,6 +1067,32 @@ def _wall_not_determined(record: AnalysisRecord) -> bool:
     )
 
 
+# Mirrors mrfoundry.mesh.resolution.VOXELS_ACROSS_WALL_QUANTITY (the report does not depend on
+# mrf-mesh); a test compares them.
+_VOXELS_ACROSS_WALL_QUANTITY: Final = "voxels_across_thinnest_wall"
+_VOXEL_COUNT_DIGITS: Final = 3
+
+
+def _voxel_count(voxels: float, record: AnalysisRecord) -> str:
+    """The voxels across the thinnest wall, with three significant digits or more.
+
+    As in the app and the CLI (mrfoundry.app.wall_text.voxels_across_wall_text): a count that
+    the analysis flags as too few never reads as the required minimum, so it gets more digits
+    until the shown number is below it (``3.996`` against 4, not ``4``). A count without that
+    warning passed the check and is only rounded, also a hair below the minimum (``3.9999999``
+    reads ``4``).
+    """
+    minimum = record.min_voxels_across_wall
+    flagged = any(w.quantity == _VOXELS_ACROSS_WALL_QUANTITY for w in record.warnings)
+    if flagged and voxels < minimum:
+        for digits in range(_VOXEL_COUNT_DIGITS, _ROUND_TRIP_DIGITS):
+            text = format_significant(voxels, digits)
+            if float(text) < minimum:
+                return text
+        return format_significant(voxels, _ROUND_TRIP_DIGITS)
+    return format_significant(voxels, _VOXEL_COUNT_DIGITS)
+
+
 def _wall(record: AnalysisRecord) -> str:
     # Only without such a warning is a missing wall "not found".
     if _wall_not_determined(record):
@@ -1077,7 +1103,7 @@ def _wall(record: AnalysisRecord) -> str:
     across = (
         ""
         if voxels is None
-        else f", {_exact(voxels, shown=format_significant(voxels, 3))} voxels across"
+        else f", {_exact(voxels, shown=_voxel_count(voxels, record))} voxels across"
     )
     value = _mm(record.thinnest_wall_m)
     uncertainty = record.thinnest_wall_uncertainty_m
