@@ -1,0 +1,213 @@
+"""Tests for ``tools/measure_app_memory.py``: the memory the app and the system need.
+
+The smoke test runs the whole tool on Linux with a small generated STL: the app in its own
+process on Qt's ``offscreen`` platform, the project opened, a 64 MiB dummy job. It takes
+under 10 s on the cloud container, so it is not ``slow``.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+import time
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+TOOL = Path(__file__).resolve().parents[1] / "measure_app_memory.py"
+
+
+def _load_tool() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("measure_app_memory", TOOL)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault(spec.name, module)
+    spec.loader.exec_module(module)
+    return sys.modules[spec.name]
+
+
+tool = _load_tool()
+
+
+def _result(**rows: int) -> dict[str, Any]:
+    values = {name: index + 1 for index, name in enumerate(tool.ROWS)}
+    values.update(rows)
+    return {
+        "platform": "linux",
+        "qt_platform": "offscreen",
+        "view_3d": False,
+        "model": "block.stl",
+        "model_triangle_count": 12,
+        "rows": values,
+    }
+
+
+def test_the_units_are_those_of_mrf_import() -> None:
+    from mrfoundry.core.units import LENGTH_UNITS
+
+    assert tool._parser()._option_string_actions["--unit"].choices == LENGTH_UNITS
+
+
+def test_meminfo_fields_are_read_in_bytes() -> None:
+    text = "MemTotal:       16000 kB\nCommitted_AS:    2048 kB\nHugePages_Total:       0\n"
+    assert tool.parse_meminfo(text) == {"MemTotal": 16000 * 1024, "Committed_AS": 2048 * 1024}
+
+
+@pytest.mark.skipif(
+    not (sys.platform.startswith("linux") or sys.platform == "win32"),
+    reason="the committed memory is read on Linux and Windows only",
+)
+def test_committed_and_physical_memory_come_from_the_os() -> None:
+    committed, physical = tool.system_memory_bytes()
+    # Bytes, not pages or kB: any machine that runs the app has more than these.
+    assert committed > 64 * tool.MIB_BYTES
+    assert physical > 256 * tool.MIB_BYTES
+
+
+def test_touched_memory_has_the_requested_size() -> None:
+    block = tool.touch_memory(3 * 4096 + 5)
+    assert len(block) == 3 * 4096 + 5
+    assert block[0] == 1
+
+
+def test_markdown_table_has_every_row_in_order_with_bytes_and_mib() -> None:
+    text = tool.format_markdown(_result(app_peak_working_set_bytes=3 * tool.MIB_BYTES))
+    table = [line for line in text.splitlines() if line.startswith("| ")]
+    assert table[0] == "| quantity | bytes | MiB | meaning |"
+    assert [line.split(" | ")[0].removeprefix("| ") for line in table[1:]] == list(tool.ROWS)
+    assert f"| app_peak_working_set_bytes | {3 * tool.MIB_BYTES} | 3.0 |" in text
+    assert "- view_3d: no" in text
+    assert "- model_triangle_count: 12" in text
+
+
+def test_json_output_holds_the_same_rows() -> None:
+    result = _result()
+    assert json.loads(tool.format_result(result, ".JSON")) == result
+    assert tool.format_result(result, ".md") == tool.format_markdown(result)
+
+
+def _bad_out_paths(tmp_path: Path) -> list[tuple[Path, str]]:
+    a_file = tmp_path / "a_file"
+    a_file.write_text("", encoding="utf-8")
+    a_folder = tmp_path / "a_folder.md"
+    a_folder.mkdir()
+    return [
+        (tmp_path / "nodir" / "memory.md", "does not exist"),
+        (a_file / "memory.md", "is not a directory"),
+        (a_folder, "is a directory, not a file"),
+        (tmp_path / "memory.txt", "must end in .md or .json"),
+    ]
+
+
+def test_a_bad_out_is_one_error_line_before_anything_runs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_run(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the measurement ran before the --out error")
+
+    monkeypatch.setattr(tool, "measure", no_run)
+    for out, reason in _bad_out_paths(tmp_path):
+        with pytest.raises(SystemExit) as excinfo:
+            tool.main(["--out", str(out)])
+        assert excinfo.value.code == 2, out
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        errors = [line for line in captured.err.splitlines() if "error:" in line]
+        assert len(errors) == 1, captured.err
+        assert "error: argument --out:" in errors[0]
+        assert reason in errors[0]
+        assert "Traceback" not in captured.err
+
+
+def test_a_missing_model_and_a_bad_job_size_are_argument_errors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for argv, text in (
+        (["--model", str(tmp_path / "none.stl")], "argument --model: file not found"),
+        (["--model", str(tmp_path / "part.obj")], "is not an STL or STEP file"),
+        (["--unit", "furlong"], "argument --unit: invalid choice"),
+        (["--job-mib", "0"], "argument --job-mib: must be at least 1"),
+        (["--timeout-s", "nan"], "argument --timeout-s: must be positive"),
+    ):
+        with pytest.raises(SystemExit) as excinfo:
+            tool.main(argv)
+        assert excinfo.value.code == 2
+        assert text in capsys.readouterr().err
+
+
+def test_a_failed_measurement_is_one_error_line_and_exit_code_1(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*args: object, **kwargs: object) -> None:
+        raise tool.MeasurementError("the app stopped early: no display")
+
+    monkeypatch.setattr(tool, "measure", fail)
+    assert tool.main([]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "error: the app stopped early: no display\n"
+
+
+def test_a_model_that_cannot_be_imported_is_reported_without_a_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad = tmp_path / "bad.stl"
+    bad.write_text("garbage", encoding="utf-8")
+    assert tool.main(["--model", str(bad), "--job-mib", "1"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    lines = captured.err.splitlines()
+    assert len(lines) == 1, captured.err
+    assert lines[0].startswith("error: creating the project failed: ")
+    assert "error: error:" not in lines[0]
+
+
+@pytest.mark.gui
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux smoke test")
+def test_a_project_the_app_cannot_open_is_an_error_not_a_hang_or_the_demo_solid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The app reports a failed open in a modal dialog; the worker must not wait for a click,
+    # and the demo solid the window shows at start must not pass for the project.
+    bad = tmp_path / "project.mrcast"
+    bad.write_bytes(b"not a zip archive")
+    monkeypatch.setattr(tool, "_run_prepare", lambda *args, **kwargs: bad)
+    started = time.monotonic()
+    with pytest.raises(tool.MeasurementError, match="the app did not open the project"):
+        tool.measure(job_mib=1, timeout_s=60.0)
+    assert time.monotonic() - started < 60.0
+
+
+@pytest.mark.gui
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux smoke test")
+def test_the_tool_measures_every_row_with_a_small_model(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import trimesh
+
+    model = tmp_path / "block.stl"
+    trimesh.creation.box(extents=[40.0, 30.0, 20.0]).export(model, file_type="stl")
+    out = tmp_path / "memory.json"
+    job_mib = 64
+    argv = ["--model", str(model), "--job-mib", str(job_mib), "--timeout-s", "60"]
+    assert tool.main([*argv, "--out", str(out)]) == 0
+
+    printed = capsys.readouterr().out
+    result = json.loads(out.read_text(encoding="utf-8"))
+    assert printed == tool.format_markdown(result)
+    rows = result["rows"]
+    assert list(rows) == list(tool.ROWS)
+    for name, value in rows.items():
+        assert isinstance(value, int), name
+        assert value > 0, name
+    assert rows["job_requested_bytes"] == job_mib * tool.MIB_BYTES
+    # The job touched every page, so its peak covers the requested memory.
+    assert rows["job_peak_working_set_bytes"] >= rows["job_requested_bytes"]
+    assert rows["app_peak_working_set_bytes"] < rows["physical_memory_bytes"]
+    assert result["model"] == "block.stl"
+    assert result["model_triangle_count"] == 12
+    assert isinstance(result["view_3d"], bool)

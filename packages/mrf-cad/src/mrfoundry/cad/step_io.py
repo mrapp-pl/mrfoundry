@@ -27,6 +27,7 @@ import os
 import pickle
 import re
 import signal
+import stat
 import sys
 import threading
 import time
@@ -374,14 +375,21 @@ def read_step(path: str | Path, *, timeout_s: float = STEP_READ_TIMEOUT_S) -> To
         FileNotFoundError: the file does not exist.
         IsADirectoryError: ``path`` is a directory, or a symbolic link to one; its
             ``filename`` is ``path``.
-        StepError: the file cannot be parsed, has syntax errors in an entity, has geometry
-            OCCT cannot read (for example a reference cycle), or contains no transferable
-            shape, or its length unit has a conversion factor that is zero, negative or not
-            finite. Also when a ``MAPPED_ITEM`` places a shape with a
-            ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` that scales or whose axes form a
-            left-handed frame (a mirror): OCCT would build the shape with the wrong size or
-            orientation (#1335). :class:`StepReadTimeoutError` when OCCT did not finish within
-            ``timeout_s``, :class:`StepReadCrashError` when it crashed.
+        PermissionError: the file cannot be opened for reading, or a folder on the way to
+            it may not be searched; its ``filename`` is ``path``. Checked before OCCT reads
+            the file.
+        OSError: any other error of the operating system when checking or opening the
+            file (for example a file name that is too long), unchanged.
+        StepError: ``path`` exists but is not a regular file (a device, a named pipe or a
+            socket); checked before OCCT reads the file. Also when the file cannot be parsed,
+            has syntax errors in an entity, has geometry OCCT cannot read (for example a
+            reference cycle), or contains no transferable shape, or its length unit has a
+            conversion factor that is zero, negative or not finite. Also when a
+            ``MAPPED_ITEM`` places a shape with a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D``
+            that scales or whose axes form a left-handed frame (a mirror): OCCT would build
+            the shape with the wrong size or orientation (#1335). :class:`StepReadTimeoutError`
+            when OCCT did not finish within ``timeout_s``, :class:`StepReadCrashError` when it
+            crashed.
         ValueError: ``timeout_s`` is not a positive finite number (an ``int`` too large to
             convert to ``float`` included). Any positive finite limit is honored: a limit
             longer than one wait of the platform allows is waited for in several waits.
@@ -423,15 +431,21 @@ def read_step_with_unit(
         FileNotFoundError: the file does not exist.
         IsADirectoryError: ``path`` is a directory, or a symbolic link to one; its
             ``filename`` is ``path``.
-        StepError: the file cannot be parsed, has syntax errors in an entity, has geometry
-            OCCT cannot read (for example a reference cycle), or contains no transferable
-            shape, or its length unit has a conversion factor that is zero, negative or not
-            finite, or a ``MAPPED_ITEM`` places a shape with a
-            ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` that scales or whose axes form a
-            left-handed frame (a mirror), which OCCT would build with the wrong size or
-            orientation (#1335). :class:`StepReadTimeoutError` when OCCT did not finish within
-            ``timeout_s``, :class:`StepReadCrashError` when the reader process crashed.
-            Each names the file.
+        PermissionError: the file cannot be opened for reading, or a folder on the way to
+            it may not be searched; its ``filename`` is ``path``. Checked before OCCT reads
+            the file.
+        OSError: any other error of the operating system when checking or opening the
+            file (for example a file name that is too long), unchanged.
+        StepError: ``path`` exists but is not a regular file (a device, a named pipe or a
+            socket); checked before OCCT reads the file. Also when the file cannot be parsed,
+            has syntax errors in an entity, has geometry OCCT cannot read (for example a
+            reference cycle), or contains no transferable shape, or its length unit has a
+            conversion factor that is zero, negative or not finite, or a ``MAPPED_ITEM``
+            places a shape with a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` that scales or
+            whose axes form a left-handed frame (a mirror), which OCCT would build with the
+            wrong size or orientation (#1335). :class:`StepReadTimeoutError` when OCCT did
+            not finish within ``timeout_s``, :class:`StepReadCrashError` when the reader
+            process crashed. Each names the file.
         ValueError: the file declares no length unit and ``assumed_unit`` is not a known
             length unit, or ``timeout_s`` is not a positive finite number (an ``int`` too
             large to convert to ``float`` included). Any positive finite limit is honored: a
@@ -476,16 +490,68 @@ def _checked_timeout_s(timeout_s: float) -> float:
     return limit_s
 
 
+# ``stat`` errors that mean "there is no file at this path", as in ``pathlib``'s own
+# ``is_file``: a missing file or folder, a path through a regular file, a symbolic link loop.
+# The Windows codes are ERROR_NOT_READY, ERROR_INVALID_NAME and ERROR_CANT_RESOLVE_FILENAME.
+_STAT_NOT_FOUND_ERRNOS = frozenset({errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP})
+_STAT_NOT_FOUND_WINERRORS = frozenset({21, 123, 1921})
+
+
 def _existing_step_file(path: str | Path) -> Path:
-    """``path`` as a :class:`Path`; raise the errors of :func:`read_step` if it is no file."""
+    """``path`` as a :class:`Path`; raise the errors of :func:`read_step` if it is no file.
+
+    Checked here, before the reader process starts, so that a file the user may not read
+    is reported as such and not as a file OCCT cannot parse (#1556).
+
+    Raises:
+        FileNotFoundError: nothing exists at ``path``.
+        IsADirectoryError: ``path`` is a directory, or a symbolic link to one.
+        PermissionError: ``path`` cannot be checked (no search permission on a folder on
+            the way) or the file cannot be opened for reading; its ``filename`` is ``path``.
+        StepError: ``path`` exists but is not a regular file (a device, a named pipe or a
+            socket).
+        OSError: any other error of the operating system when checking or opening ``path``.
+    """
     file_path = Path(path)
-    if file_path.is_dir():
+    try:
+        mode = file_path.stat().st_mode
+    except PermissionError as error:
+        raise _permission_error(error, file_path) from None
+    except OSError as error:
+        if (
+            error.errno in _STAT_NOT_FOUND_ERRNOS
+            or getattr(error, "winerror", None) in _STAT_NOT_FOUND_WINERRORS
+        ):
+            raise FileNotFoundError(f"STEP file not found: {file_path}") from None
+        raise
+    except ValueError:
+        # A path the platform cannot encode, for example one with a NUL character.
+        raise FileNotFoundError(f"STEP file not found: {file_path}") from None
+    if stat.S_ISDIR(mode):
         raise IsADirectoryError(
             errno.EISDIR, "cannot read a STEP file: the path is a directory", str(file_path)
         )
-    if not file_path.is_file():
-        raise FileNotFoundError(f"STEP file not found: {file_path}")
+    if not stat.S_ISREG(mode):
+        # Checked before opening: opening a named pipe blocks until something writes to it.
+        raise StepError(
+            "cannot read a STEP file: the path is not a regular file (it is a device, a "
+            f"named pipe or a socket): {file_path}"
+        )
+    try:
+        with file_path.open("rb"):
+            pass
+    except PermissionError as error:
+        raise _permission_error(error, file_path) from None
     return file_path
+
+
+def _permission_error(error: PermissionError, file_path: Path) -> PermissionError:
+    """A :class:`PermissionError` like ``error`` that says the STEP file cannot be read."""
+    return PermissionError(
+        error.errno,
+        f"cannot read the STEP file: {error.strerror or 'permission denied'}",
+        str(file_path),
+    )
 
 
 def _read_step_in_process(
@@ -1411,6 +1477,9 @@ def verify_step_file(shape: TopoDS_Shape, path: str | Path) -> ShapeSignature:
         FileNotFoundError: ``path`` does not exist (not wrapped, unlike other read errors).
         IsADirectoryError: ``path`` is a directory, or a symbolic link to one (not wrapped
             either).
+        PermissionError: ``path`` cannot be opened for reading (not wrapped either); other
+            :class:`OSError` subclasses from checking or opening ``path`` are not wrapped
+            either.
         StepVerificationError: the file cannot be read back, the shape read back has no
             geometry (the message names the file), or the file differs from ``shape`` (the
             message lists every difference).

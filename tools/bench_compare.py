@@ -37,6 +37,13 @@ with. A baseline that cannot be read (corrupt or truncated download, not a summa
 reported as a ``::warning::`` and treated as no baseline. A run file that cannot be read, or
 that is not of the kind given by ``--kind``, stops the tool with a one-line error instead of a
 traceback. No baseline value is stored in the repository.
+
+The output paths and the baseline are checked before any run file is read: an ``--out`` or
+``--markdown`` whose folder is missing or is not a folder, or that is itself a directory, and a
+``--baseline`` that does not exist, stop the tool with exit code 2 and a one-line message, as in
+the other benchmark tools. A mistyped ``--baseline`` is therefore not mistaken for a first run;
+the nightly passes ``--baseline`` only when the previous summary was downloaded. A baseline
+that exists but cannot be read stays a warning, as described above.
 """
 
 from __future__ import annotations
@@ -434,6 +441,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--baseline", type=Path, help="summary JSON of a previous nightly")
     parser.add_argument("--markdown", type=Path, help="write the Markdown report here")
     args = parser.parse_args(argv)
+    for option, path in (("--out", args.out), ("--markdown", args.markdown)):
+        if path is None:
+            continue
+        folder = path.parent
+        if not folder.exists():
+            parser.error(f"argument {option}: folder '{folder}' does not exist")
+        if not folder.is_dir():
+            parser.error(f"argument {option}: '{folder}' is not a directory")
+        if path.is_dir():
+            parser.error(f"argument {option}: '{path}' is a directory, not a file")
+    if args.baseline is not None and not args.baseline.exists():
+        parser.error(f"argument --baseline: '{args.baseline}' does not exist")
 
     missing = [str(p) for p in args.runs if not p.is_file()]
     if missing:
@@ -471,7 +490,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     absent: list[str] = []
     baseline: dict[str, Any] | None = None
     baseline_unreadable = False
-    if args.baseline is not None and args.baseline.is_file():
+    if args.baseline is not None:
         baseline, reason = load_baseline(args.baseline)
         if baseline is None:
             baseline_unreadable = True

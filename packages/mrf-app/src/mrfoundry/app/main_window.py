@@ -180,6 +180,12 @@ _log = logging.getLogger(__name__)
 APP_NAME = "mrFOUNDRY Cast Design"
 """Product name; not translated."""
 
+LICENSE_NAME = "PolyForm Noncommercial License 1.0.0"
+"""License of mrFOUNDRY (LICENSE, ADR 0002), shown in the About dialog; not translated."""
+
+LICENSE_CONTACT = "kontakt@mrapp.pl"
+"""Contact for a commercial license (README.md), shown in the About dialog."""
+
 STL_UNITS: tuple[str, ...] = LENGTH_UNITS
 """Length units offered for STL files, in the order of :meth:`MainWindow.stl_unit_names`.
 The same units as the command line (:data:`mrfoundry.core.units.LENGTH_UNITS`). STL files
@@ -876,6 +882,10 @@ class MainWindow(QMainWindow):
             "Design of risers and gating systems for castings, "
             "with a source for every number."
         ).format(app=APP_NAME, version=app_version())
+        text += "\n\n" + self.tr(
+            "Source-available under the {license}. "
+            "Commercial use needs a separate license: {contact}"
+        ).format(license=LICENSE_NAME, contact=LICENSE_CONTACT)
         log_file = current_log_file()
         if log_file is not None:
             text += "\n\n" + self.tr("Log file: {path}").format(path=log_file)

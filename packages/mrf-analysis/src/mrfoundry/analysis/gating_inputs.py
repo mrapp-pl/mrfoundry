@@ -90,13 +90,15 @@ Inputs
 ------
 
 A scalar input (a level, the density, a riser volume, the gating mass) is a Python
-``int`` or ``float`` (``np.float64`` is a ``float``), as in the rules' input checks
-(``mrfoundry.rules.sources.check_finite``) and in :mod:`mrfoundry.analysis.calibration`:
-a bool, another NumPy scalar, a ``Fraction`` or a ``Decimal`` raises ``TypeError``;
-convert it with ``float()`` first. The riser volumes may also be a one-dimensional NumPy
-array, whose items become Python numbers. The ``up`` vector and the ingate points are
-arrays (or nested sequences) of ints or floats: a bool, string or other object component
-raises ``TypeError`` instead of being converted to a number.
+``int`` or ``float`` (``np.float64`` is a ``float``), as in
+:mod:`mrfoundry.analysis.calibration`: a bool, another NumPy scalar, a ``Fraction`` or a
+``Decimal`` raises ``TypeError``; convert it with ``float()`` first. The rules' input check
+(``mrfoundry.rules.sources.check_finite``) accepts more: any real number
+(:class:`numbers.Real`) except a bool, so also an ``np.float32``, an ``np.int64`` or a
+``Fraction``. The riser volumes may also be a one-dimensional NumPy array, whose items
+become Python numbers. The ``up`` vector and the ingate points are arrays (or nested
+sequences) of ints or floats: a bool, string or other object component raises ``TypeError``
+instead of being converted to a number.
 
 Everything here is a pure function of its arguments: no I/O, no clock, no randomness. All
 lengths are in meters, volumes in m3, masses in kg (rule 1).
@@ -248,8 +250,9 @@ class MassBalance(BaseModel):
 
 
 def _finite(value: object, *, name: str) -> float:
-    # The input check of the rules (mrfoundry.rules.sources.check_finite) and of the
-    # calibration statistics: an int or a float (np.float64 is a float), never a bool.
+    # The input check of the calibration statistics: an int or a float (np.float64 is a
+    # float), never a bool. The rules' check (mrfoundry.rules.sources.check_finite) is
+    # wider: it takes any numbers.Real except a bool.
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise TypeError(f"{name} must be a number, got {type(value).__name__}")
     try:
