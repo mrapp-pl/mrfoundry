@@ -768,3 +768,91 @@ def test_coordinates_too_large_for_the_void_test_raise() -> None:
         assert not np.isfinite(mesh.diagonal_m)
         with pytest.raises(ValueError, match="finite"):
             find_shells(mesh)
+
+
+# --- overlap check skipped (issue #1694) ---
+
+_NOT_CHECKED = "overlapping bodies were not checked"
+
+
+def _without_faces(part: Part, removed: int) -> Part:
+    """The part without its first ``removed`` triangles: an open shell."""
+    vertices, faces = part
+    return vertices, faces[removed:]
+
+
+def test_open_shell_alone_says_nothing_about_overlaps() -> None:
+    mesh = _mesh(_without_faces(_box_100mm(), 1))
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.NOT_WATERTIGHT
+    assert _NOT_CHECKED not in warning.message
+
+
+@pytest.mark.parametrize("dx_m", [0.05, 0.2], ids=["overlapping", "apart"])
+@pytest.mark.parametrize("open_first", [True, False])
+def test_open_shell_with_a_second_body_says_that_overlaps_were_not_checked(
+    dx_m: float, open_first: bool
+) -> None:
+    # The import cannot tell the two cases apart, so both get the note.
+    parts = [_without_faces(_box_100mm(), 1), _box_100mm(dx_m=dx_m)]
+    mesh = _mesh(*(parts if open_first else parts[::-1]))
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.NOT_WATERTIGHT
+    assert "3 edges are not shared by exactly two triangles" in warning.message
+    assert f"{_NOT_CHECKED}: the surface has 2 separate shells" in warning.message
+
+
+def test_body_next_to_an_open_sphere_is_not_reported_as_overlapping() -> None:
+    # The small box lies outside the sphere, in a lower corner of its bounding box. The rays
+    # of the point test leave the sphere through the hole above the box, so the test takes
+    # the box for overlapping when it is run on this open shell. The import must not run it.
+    vertices, faces = _fine_sphere(0.05)
+    centroids = vertices[faces].mean(axis=1)
+    hole = (centroids[:, 2] > 0.0) & np.all(np.abs(centroids[:, :2] - 0.03) < 0.005, axis=1)
+    mesh = _mesh((vertices, faces[~hole]), _box([0.029, 0.029, -0.049], [0.031, 0.031, -0.045]))
+    assert overlapping_shells(mesh, find_shells(mesh)) == (0, 1)
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.NOT_WATERTIGHT
+    assert _NOT_CHECKED in warning.message
+
+
+def test_inconsistent_winding_of_several_bodies_says_that_overlaps_were_not_checked() -> None:
+    vertices, faces = _box_100mm()
+    flipped = faces.copy()
+    flipped[0] = flipped[0, ::-1]
+    (alone,) = check_surface_mesh(_mesh((vertices, flipped)), source_unit="m")
+    assert alone.code is ImportWarningCode.INCONSISTENT_WINDING
+    assert _NOT_CHECKED not in alone.message
+    mesh = _mesh((vertices, flipped), _box_100mm(dx_m=0.05))
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.INCONSISTENT_WINDING
+    assert f"{_NOT_CHECKED}: the surface has 2 separate shells" in warning.message
+
+
+def test_watertight_pair_is_checked_for_overlaps() -> None:
+    assert check_surface_mesh(_mesh(_box_100mm(), _box_100mm(dx_m=0.2)), source_unit="m") == []
+    (warning,) = check_surface_mesh(_mesh(_box_100mm(), _box_100mm(dx_m=0.05)), source_unit="m")
+    assert warning.code is ImportWarningCode.OVERLAPPING_SHELLS
+    assert _NOT_CHECKED not in warning.message
+
+
+def test_broken_mesh_of_many_shells_is_counted_without_the_shell_tests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A file whose triangles share no vertex has one shell per triangle, and a triangle with
+    # equal corners must not break the count. The roles and overlap tests compare pairs of
+    # shells and must not run on such a mesh.
+    def refuse(*_args: object) -> None:
+        raise AssertionError("the shell tests must not run on an open mesh")
+
+    monkeypatch.setattr(shells_module, "find_shells", refuse)
+    monkeypatch.setattr(shells_module, "overlapping_shells", refuse)
+    count = 5000
+    corner = np.array([[0.0, 0.0, 0.0], [1e-3, 0.0, 0.0], [0.0, 1e-3, 0.0]])
+    offsets = 2e-3 * np.arange(count)[:, None, None] * np.array([1.0, 0.0, 0.0])
+    faces = np.arange(3 * count).reshape(-1, 3)
+    faces[-1] = faces[-1, 0]
+    mesh = SurfaceMesh.from_arrays((corner + offsets).reshape(-1, 3), faces)
+    warning = check_surface_mesh(mesh, source_unit="m")[-1]
+    assert warning.code is ImportWarningCode.NOT_WATERTIGHT
+    assert f"the surface has {count} separate shells" in warning.message
