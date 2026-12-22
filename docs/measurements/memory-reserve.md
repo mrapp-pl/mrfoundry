@@ -12,7 +12,7 @@ separate issues; the constant goes to `data/constants/` in a `numeric-review` PR
 The tool starts three processes besides itself, so that each number belongs to one of them:
 
 1. **Preparation.** It writes the demo model and creates a `.mrcast` project from it with `mrf import`. The default model
-   is the T4 placeholder of `tools/make_placeholder_models.py` (the ribbed plate, 0.6 x 0.4 x 0.07 m and 0.009 m3 by
+   is the T4 placeholder of `tools/make_placeholder_models.py` (the ribbed plate, 0.6 x 0.4 x 0.07 m and 0.009 m³ by
    `mrf info`). Of the demo models the repository can generate (the T1 and T4 placeholders and the T0 solids of
    `tools/make_t0_models.py`), it has the largest bounding box and volume, and the size of the part is what sets the
    analysis grid at a given voxel size. The T0 sphere has more triangles (5120 against 188), but at these counts the
@@ -66,9 +66,10 @@ Options: `--model PATH` (STL or STEP), `--unit` (STL unit, default mm), `--job-m
 
 The tool prints one Markdown table on stdout and writes it to `--out` as Markdown (`.md`) or JSON (`.json`). Exit codes:
 0 when the table was written, 1 when the measurement failed (one `error:` line on stderr; also when `--out` cannot be
-written at the end), 2 for a bad argument such as an `--out` in a folder that does not exist, a `--model` that is not an
-STL or STEP file or an unknown `--unit` (one `error:` line after the usage, checked before anything runs). The tool runs
-on Linux and Windows only.
+written at the end; when a child process fails without an `error:` line of its own, for example because Qt cannot load
+its platform plugin, the last lines of its stderr follow, indented), 2 for a bad argument such as an `--out` in a folder
+that does not exist, a `--model` that is not an STL or STEP file or an unknown `--unit` (one `error:` line after the
+usage, checked before anything runs). The tool runs on Linux and Windows only.
 
 ## What each column and row means
 

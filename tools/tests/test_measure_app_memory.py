@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -164,6 +166,79 @@ def test_a_model_that_cannot_be_imported_is_reported_without_a_traceback(
     assert len(lines) == 1, captured.err
     assert lines[0].startswith("error: creating the project failed: ")
     assert "error: error:" not in lines[0]
+
+
+def _fail_as_app(_tmp_path: Path) -> str:
+    """The error of an app child that ends before it is ready."""
+    child = tool._Child([], "app", 60.0, dict(os.environ))
+    try:
+        with pytest.raises(tool.MeasurementError) as excinfo:
+            child.expect("ready")
+    finally:
+        child.close()
+    return str(excinfo.value)
+
+
+def _fail_as_preparation(tmp_path: Path) -> str:
+    """The error of a preparation child that fails."""
+    with pytest.raises(tool.MeasurementError) as excinfo:
+        tool._run_prepare(None, "mm", tmp_path, 60.0, dict(os.environ))
+    return str(excinfo.value)
+
+
+CHILD_FAILURES = pytest.mark.parametrize(
+    ("fail", "what"),
+    [
+        (_fail_as_app, "the app stopped early"),
+        (_fail_as_preparation, "creating the project failed"),
+    ],
+)
+
+
+def _use_failing_child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stderr: str) -> None:
+    """Make the tool start a script that writes ``stderr`` and exits with 1 as its child."""
+    script = tmp_path / "child.py"
+    script.write_text(f"import sys\nsys.stderr.write({stderr!r})\nsys.exit(1)\n", encoding="utf-8")
+    monkeypatch.setattr(tool, "__file__", str(script))
+
+
+@CHILD_FAILURES
+def test_a_failed_child_shows_the_cause_above_its_last_stderr_line(
+    fail: Callable[[Path], str], what: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The shape of Qt's message when QT_QPA_PLATFORM names a plugin it cannot find.
+    _use_failing_child(
+        tmp_path,
+        monkeypatch,
+        'qt.qpa.plugin: Could not find the Qt platform plugin "nosuch" in ""\n'
+        "This application failed to start.\n\n"
+        "Available platform plugins are: offscreen, xcb.\n\n",
+    )
+    assert fail(tmp_path) == (
+        f"{what}:\n"
+        '  qt.qpa.plugin: Could not find the Qt platform plugin "nosuch" in ""\n'
+        "  This application failed to start.\n"
+        "  Available platform plugins are: offscreen, xcb."
+    )
+
+
+@CHILD_FAILURES
+def test_a_failed_child_with_its_own_error_line_is_one_message(
+    fail: Callable[[Path], str], what: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _use_failing_child(tmp_path, monkeypatch, "a warning\nerror: the file is empty\n")
+    assert fail(tmp_path) == f"{what}: the file is empty"
+
+
+def test_the_stderr_of_a_failed_child_is_limited_and_never_doubles_error() -> None:
+    limit = tool.STDERR_TAIL_LINES
+    lines = [f"line {number}" for number in range(limit + 3)]
+    assert tool._stderr_cause("\n".join(lines)) == ":" + "".join(
+        f"\n  {line}" for line in lines[-limit:]
+    )
+    assert tool._stderr_cause("error: no memory\nQt noise\n") == ":\n  no memory\n  Qt noise"
+    assert tool._stderr_cause("only line\n") == ": only line"
+    assert tool._stderr_cause("\n \n") == ""
 
 
 @pytest.mark.gui

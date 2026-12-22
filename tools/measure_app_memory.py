@@ -51,9 +51,10 @@ the machine's values, not the container's memory limit.
 
 The tool prints one Markdown table. ``--out PATH`` also writes it, as Markdown for ``.md``
 and as JSON for ``.json``. Exit codes: 0 when the table was written, 1 when the measurement
-failed (one ``error:`` line, also when ``--out`` cannot be written at the end), 2 for a bad
-argument (checked before anything runs). The app child turns any message box into an error
-instead of waiting for a click.
+failed (one ``error:`` line, also when ``--out`` cannot be written at the end; when a child
+process fails without an ``error:`` line of its own, the last lines of its stderr follow,
+indented), 2 for a bad argument (checked before anything runs). The app child turns any
+message box into an error instead of waiting for a click.
 Linux and Windows only.
 """
 
@@ -87,6 +88,8 @@ DEFAULT_TIMEOUT_S = 300.0
 """How long the tool waits for each step of a child process, s."""
 DEFAULT_PART = "t4"
 """The placeholder part of ``tools/make_placeholder_models.py`` measured by default."""
+STDERR_TAIL_LINES = 8
+"""How many of the last non-empty stderr lines of a failed child its error shows at most."""
 MIB_BYTES = 1024 * 1024
 OUT_SUFFIXES = (".md", ".json")
 _STEP_SUFFIXES = (".step", ".stp")
@@ -126,7 +129,7 @@ _QUIT = "quit"
 
 
 class MeasurementError(RuntimeError):
-    """The measurement could not be made; the message is the ``error:`` line."""
+    """The measurement could not be made; the message follows ``error:``."""
 
 
 # ---------------------------------------------------------------------------
@@ -382,11 +385,25 @@ def _job_worker(size_bytes: int) -> int:
     return 0
 
 
-def _last_line(lines: list[str]) -> str:
-    """``": <last line>"`` of a child's stderr without its own ``error:``, or ``""``."""
+def _stderr_cause(stderr: str) -> str:
+    """What a failed child's ``stderr`` says, to append to the error message, or ``""``.
+
+    A last line that starts with ``error:`` is the child's own message and is shown alone.
+    Otherwise (a Qt or interpreter failure) the cause can be above the last line, so up to
+    ``STDERR_TAIL_LINES`` non-empty lines are shown, each indented on its own line. The
+    child's ``error:`` is left out: the tool prints its own.
+    """
+    lines = [line.rstrip() for line in stderr.splitlines() if line.strip()]
     if not lines:
         return ""
-    return ": " + lines[-1].strip().removeprefix("error:").strip()
+    count = 1 if lines[-1].startswith("error:") else STDERR_TAIL_LINES
+    tail = [
+        line.removeprefix("error:").strip() if line.startswith("error:") else line
+        for line in lines[-count:]
+    ]
+    if len(tail) == 1:
+        return ": " + tail[0].strip()
+    return ":" + "".join(f"\n  {line}" for line in tail)
 
 
 class _Child:
@@ -421,8 +438,7 @@ class _Child:
         self.process.kill()
         self.process.wait()
         self._stderr.seek(0)
-        lines = [line for line in self._stderr.read().splitlines() if line.strip()]
-        return MeasurementError(f"the {self.name} {what}{_last_line(lines)}")
+        return MeasurementError(f"the {self.name} {what}{_stderr_cause(self._stderr.read())}")
 
     def expect(self, prefix: str, timeout_s: float | None = None) -> str:
         """Wait for the next stdout line that starts with ``prefix``; return the rest.
@@ -486,8 +502,7 @@ def _run_prepare(
         raise MeasurementError(f"creating the project took over {timeout_s} s") from None
     project = directory / "project.mrcast"
     if completed.returncode != 0 or not project.is_file():
-        lines = [line for line in completed.stderr.splitlines() if line.strip()]
-        raise MeasurementError(f"creating the project failed{_last_line(lines)}")
+        raise MeasurementError(f"creating the project failed{_stderr_cause(completed.stderr)}")
     return project
 
 
