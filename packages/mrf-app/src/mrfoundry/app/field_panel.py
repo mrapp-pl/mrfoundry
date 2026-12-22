@@ -26,7 +26,7 @@ from mrfoundry.analysis.feeding import (
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
     FEEDING_UNFED_ZONE_QUANTITY,
 )
-from mrfoundry.analysis.fill_profile import FILL_VOLUME_QUANTITY
+from mrfoundry.analysis.fill_profile import FILL_HEAD_ERROR_QUANTITY, FILL_VOLUME_QUANTITY
 from mrfoundry.analysis.gating_inputs import CASTING_HEIGHT_ABOVE_GATE_QUANTITY
 from mrfoundry.analysis.hot_spot_convergence import (
     HOT_SPOT_COUNT_CHANGE_QUANTITY,
@@ -763,4 +763,10 @@ class FieldPanel(QDockWidget):
                 "effective head computed from them, are not those of the casting. Merge the "
                 "bodies in CAD if they form one casting."
             )
+        if warning.quantity == FILL_HEAD_ERROR_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The fill profile does not resolve all the flat or nearly flat parts of the "
+                "casting, so an effective head computed from it can be too high by up to "
+                "{percent} %, and the choke too small."
+            ).format(percent=self.number(format_significant(100.0 * warning.value, 2)))
         return warning.message

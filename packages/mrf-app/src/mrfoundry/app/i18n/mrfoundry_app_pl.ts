@@ -707,6 +707,10 @@
         <source>Bodies or voids of the model overlap, so the volumes of the fill profile, and an effective head computed from them, are not those of the casting. Merge the bodies in CAD if they form one casting.</source>
         <translation>Bryły lub pustki modelu nachodzą na siebie, więc objętości w profilu objętości wypełniania i obliczona z nich efektywna wysokość ciśnienia metalostatycznego nie są wartościami dla odlewu. Połącz bryły w programie CAD, jeśli tworzą jeden odlew.</translation>
     </message>
+    <message>
+        <source>The fill profile does not resolve all the flat or nearly flat parts of the casting, so an effective head computed from it can be too high by up to {percent} %, and the choke too small.</source>
+        <translation>Profil objętości wypełniania nie odwzorowuje wszystkich płaskich lub prawie płaskich części odlewu, więc obliczona z niego efektywna wysokość ciśnienia metalostatycznego może być zawyżona nawet o {percent} %, a przekrój zwężki za mały.</translation>
+    </message>
 </context>
 <context>
     <name>HelpViewer</name>

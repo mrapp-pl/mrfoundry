@@ -12,11 +12,12 @@ from collections.abc import Callable
 import numpy as np
 import pytest
 from numpy.typing import NDArray
-from scipy.integrate import solve_ivp
+from scipy.integrate import quad, solve_ivp
 from scipy.optimize import brentq
 
 from mrfoundry.analysis.fill_profile import (
     DEFAULT_LAYER_COUNT,
+    FILL_HEAD_ERROR_QUANTITY,
     FILL_VOLUME_QUANTITY,
     MAX_LAYER_COUNT,
     FillVolumeProfile,
@@ -127,9 +128,10 @@ def test_the_levels_follow_the_conventions_of_the_casting_heights() -> None:
 
 
 def test_up_pointing_down_turns_the_profile_over() -> None:
+    # Enough layers that neither profile needs more: which layers do depends on the gate.
     mesh = _pyramid(0.3, 0.1, 7, point_up=True)
-    upright = fill_volume_profile(mesh, UP_Z, gate_level_m=0.0, layer_count=10).value
-    turned = fill_volume_profile(mesh, (0.0, 0.0, -1.0), gate_level_m=0.0, layer_count=10).value
+    upright = fill_volume_profile(mesh, UP_Z, gate_level_m=0.0, layer_count=100).value
+    turned = fill_volume_profile(mesh, (0.0, 0.0, -1.0), gate_level_m=0.0, layer_count=100).value
 
     volume = mesh.volume_m3
     assert turned.levels_above_gate_m == pytest.approx(
@@ -519,39 +521,213 @@ def test_the_default_number_of_layers_is_converged() -> None:
             assert heads[0] == pytest.approx(heads[1], rel=tolerance), (shape, head_ratio)
 
 
-@pytest.mark.parametrize(
-    ("layers_thick", "bounds"),
-    [
-        # Upper bounds of the relative error at H / P = 1, 1.001, 1.01, 1.02 and 1.1.
-        (0.4, (1.0, 0.23, 0.024, 0.011, 0.0014)),
-        (1.4, (0.027, 0.028, 0.0095, 0.0055, 0.001)),
-        (2.45, (0.0095, 0.0105, 0.0055, 0.0035, 0.0007)),
-    ],
-)
-def test_a_thin_plate_at_the_top_has_the_documented_error(
-    layers_thick: float, bounds: tuple[float, ...]
-) -> None:
-    # The second table of the module docstring: a stem with a plate of 100 times its area.
+# ---------------------------------------------------------------------------
+# Flat and nearly flat parts (issue #1744)
+# ---------------------------------------------------------------------------
+
+HEAD_RATIOS = (1.0, 1.001, 1.01, 1.02, 1.1)
+Slab = tuple[float, float, float]
+"""Bottom, top and cross-section of a part with vertical walls."""
+
+
+def _head_of(profile: FillVolumeProfile, head: float) -> float:
     rules = pytest.importorskip("mrfoundry.rules.fill_profile")
-    height, stem, plate = 0.2, 1e-4, 1e-2
-    thickness = layers_thick * height / DEFAULT_LAYER_COUNT
-    underside = height - thickness
-    mesh = boxes_union_mesh(
-        [((0.0, 0.0, 0.0), (0.01, 0.01, height)), ((0.0, 0.0, underside), (0.1, 0.1, height))]
+    result = rules.effective_head_from_fill_profile(
+        head,
+        levels_above_gate_m=profile.levels_above_gate_m,
+        cumulative_volumes_m3=profile.cumulative_volumes_m3,
     )
-    profile = _profile(SurfaceMesh.from_arrays(mesh.vertices, mesh.faces))
-    for head_ratio, bound in zip((1.0, 1.001, 1.01, 1.02, 1.1), bounds, strict=True):
-        head = head_ratio * height
-        # The cross-section is constant in each of two layers: exact in closed form.
-        slow = plate * 2.0 * (math.sqrt(head - underside) - math.sqrt(max(head - height, 0.0)))
-        time = stem * 2.0 * (math.sqrt(head) - math.sqrt(head - underside)) + slow
-        exact = ((stem * underside + plate * thickness) / time) ** 2
-        value = rules.effective_head_from_fill_profile(
-            head,
-            levels_above_gate_m=profile.levels_above_gate_m,
-            cumulative_volumes_m3=profile.cumulative_volumes_m3,
-        ).value.effective_head_m
-        assert value == pytest.approx(exact, rel=bound), head_ratio
+    return float(result.value.effective_head_m)
+
+
+def _slabs_head(slabs: list[Slab], head: float) -> float:
+    """Effective head of parts with vertical walls and a gate at 0, in closed form."""
+    volume = time = 0.0
+    for lower, upper, area in slabs:
+        if lower < head:
+            reached = min(upper, head)
+            volume += area * (reached - lower)
+            time += area * 2.0 * (math.sqrt(head - lower) - math.sqrt(head - reached))
+    return (volume / time) ** 2
+
+
+def _slabs_mesh(slabs: list[Slab]) -> SurfaceMesh:
+    """The parts side by side, 0.01 m deep, as separate bodies."""
+    boxes, x = [], 0.0
+    for lower, upper, area in slabs:
+        width = area / 0.01
+        boxes.append(_box((x, 0.0, lower), (x + width, 0.01, upper)))
+        x += width + 0.01
+    return _merge(*boxes)
+
+
+@pytest.mark.parametrize("layers_thick", [0.2, 0.4, 1.0, 1.4, 2.45])
+@pytest.mark.parametrize("area_ratio", [4.0, 100.0])
+def test_a_flat_plate_at_the_top_is_exact(layers_thick: float, area_ratio: float) -> None:
+    # The second table of the module docstring: equal layers alone are up to 161 % too high.
+    height, stem = 0.2, 1e-4
+    underside = height - layers_thick * height / DEFAULT_LAYER_COUNT
+    slabs = [(0.0, underside, stem), (underside, height, area_ratio * stem)]
+    profile = _profile(_slabs_mesh(slabs))
+    assert len(profile.levels_above_gate_m) <= DEFAULT_LAYER_COUNT + 2
+    assert min(abs(z - underside) for z in profile.levels_above_gate_m) < 1e-15
+    for ratio in HEAD_RATIOS:
+        head = ratio * height
+        assert _head_of(profile, head) == pytest.approx(_slabs_head(slabs, head), rel=1e-9), ratio
+
+
+def test_a_flat_plate_at_a_metal_level_inside_the_casting_is_exact() -> None:
+    # The metal stops at the top of the plate, inside it and just above it.
+    height, stem = 0.2, 1e-4
+    lower, upper = 0.15013, 0.15023
+    slabs = [(0.0, height, stem), (lower, upper, 1e-2)]
+    profile = _profile(_slabs_mesh(slabs))
+    for head in (upper, (lower + upper) / 2.0, upper + 1e-5, height):
+        assert _head_of(profile, head) == pytest.approx(_slabs_head(slabs, head), rel=1e-9), head
+
+
+@pytest.mark.parametrize("offset_m", [0.0, 1.0])
+def test_horizontal_faces_are_found_for_a_tilted_up(offset_m: float) -> None:
+    height = 0.2
+    slabs = [(0.0, height - 1e-4, 1e-4), (height - 1e-4, height, 1e-2)]
+    mesh = _slabs_mesh(slabs)
+    rng = np.random.default_rng(5)
+    for _ in range(5):
+        rotation = np.linalg.qr(rng.normal(size=(3, 3)))[0]
+        rotation *= np.sign(np.linalg.det(rotation))
+        up = rotation[:, 2]
+        turned = SurfaceMesh.from_arrays(
+            mesh.vertices_m @ rotation.T + offset_m, mesh.faces, merge_vertices=False
+        )
+        gate = float(offset_m * up.sum())
+        profile = fill_volume_profile(turned, up, gate_level_m=gate).value
+        # One level for the underside, not one for every corner that rounding moved.
+        assert len(profile.levels_above_gate_m) <= DEFAULT_LAYER_COUNT + 3
+        for ratio in HEAD_RATIOS:
+            head = ratio * height
+            # Rounding moves the levels by 1e-15 m, and the error goes with its root.
+            assert _head_of(profile, head) == pytest.approx(_slabs_head(slabs, head), rel=1e-5)
+
+
+@pytest.mark.parametrize("rise", [1e-9, 1e-6, 1e-4, 5e-4, 2e-3])
+@pytest.mark.parametrize("layers", [50, DEFAULT_LAYER_COUNT])
+def test_a_nearly_flat_plate_has_the_documented_error(rise: float, layers: int) -> None:
+    # The underside of the plate rises evenly over its width: the area grows evenly there.
+    height, stem, area = 0.2, 1e-4, 1e-2
+    flat = height - 1e-4
+    box = _box((0.0, 0.0, 0.0), (1.0, 0.01, 1.0))
+    x, y, z = box.vertices_m.T
+    levels = np.where(z > 0.5, height, flat - rise * x)
+    plate = SurfaceMesh.from_arrays(
+        np.column_stack([x, y, levels]), box.faces, merge_vertices=False
+    )
+    mesh = _merge(_box((-0.02, 0.0, 0.0), (-0.01, 0.01, flat)), plate)
+    profile = _profile(mesh, layers=layers)
+
+    volume = stem * flat + area * (height - flat) + area * rise / 2.0
+    # Upper bounds, the third column of the table of the module docstring.
+    for ratio, bound in zip(HEAD_RATIOS, (8e-3, 1e-3, 2e-4, 1e-4, 1e-5), strict=True):
+        head = ratio * height
+        constant = [(0.0, flat, stem), (flat, height, area)]
+        parts = [
+            2.0 * s * (math.sqrt(head - a) - math.sqrt(max(head - b, 0.0))) for a, b, s in constant
+        ]
+        ramp = quad(lambda t, h=head: t / math.sqrt(h - flat + rise * (1.0 - t)), 0.0, 1.0)[0]
+        exact = (volume / (sum(parts) + area * rise * ramp)) ** 2
+        assert _head_of(profile, head) == pytest.approx(exact, rel=bound), ratio
+
+
+def test_an_upper_and_a_lower_face_that_cancel_add_no_level() -> None:
+    # The cross-section goes on unchanged from one body to the other.
+    slabs = [(0.0, 0.1003, 1e-3), (0.1003, 0.2, 1e-3)]
+    profile = _profile(_slabs_mesh(slabs), layers=100)
+    assert len(profile.levels_above_gate_m) == 101
+
+
+def test_many_small_horizontal_faces_keep_the_number_of_levels_bounded() -> None:
+    gating = pytest.importorskip("mrfoundry.rules.gating")
+    # 2000 steps, far more than there can be levels, and one plate that matters.
+    height, steps = 0.2, 2000
+    tops = height * np.arange(1, steps + 1) / steps
+    slabs = [(0.0, float(top), 1e-6) for top in tops]
+    slabs.append((height - 1.3e-4, height - 0.3e-4, 2e-2))
+    profile = _profile(_slabs_mesh(slabs))
+    assert len(profile.levels_above_gate_m) == gating.MAX_COUNT
+    for ratio in HEAD_RATIOS:
+        head = ratio * height
+        assert _head_of(profile, head) == pytest.approx(_slabs_head(slabs, head), rel=0.01), ratio
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("gate", [0.0, 0.0731])
+def test_smooth_shapes_keep_their_equal_layers(shape: str, gate: float) -> None:
+    profile = _profile(SHAPES[shape][0](), gate=gate)
+    levels = np.linspace(0.0, 0.2, DEFAULT_LAYER_COUNT + 1) - gate
+    if gate > 0.0:
+        levels = np.sort(np.append(levels, 0.0))
+    assert profile.levels_above_gate_m == pytest.approx(levels, rel=1e-12, abs=1e-15)
+
+
+@pytest.mark.parametrize("gate", [0.0, 0.0333])
+def test_a_plate_that_no_level_is_left_for_gives_a_warning(gate: float) -> None:
+    height, underside = 0.2, 0.2 - 1e-4
+    slabs = [(0.0, underside, 1e-4), (underside, height, 1e-2)]
+    result = fill_volume_profile(
+        _slabs_mesh(slabs), UP_Z, gate_level_m=gate, layer_count=MAX_LAYER_COUNT
+    )
+    if gate == 0.0:
+        # One level is left, and it goes to the plate.
+        assert not result.warnings
+        return
+    (warning,) = result.warnings
+    assert warning.code is WarningCode.LOW_CONFIDENCE
+    assert warning.quantity == FILL_HEAD_ERROR_QUANTITY
+    assert warning.value is not None
+    assert "fewer equal layers than 998" in warning.message
+    # Every part, moved down to the gate level: what lies below it fills at the full head.
+    head = height - gate
+    volume = 1e-4 * underside + 1e-2 * 1e-4
+    time = 1e-4 * gate / math.sqrt(head)
+    time += 2e-4 * (math.sqrt(head) - math.sqrt(1e-4)) + 2e-2 * math.sqrt(1e-4)
+    error = _head_of(result.value, head) / (volume / time) ** 2 - 1.0
+    # The warning holds an upper bound, and not an idle one.
+    assert 0.2 < error < warning.value < 10.0 * error
+    # Fewer equal layers leave the level that is needed.
+    assert not fill_volume_profile(
+        _slabs_mesh(slabs), UP_Z, gate_level_m=gate, layer_count=MAX_LAYER_COUNT - 1
+    ).warnings
+
+
+def test_too_many_nearly_flat_plates_give_a_warning_with_a_bound() -> None:
+    count, thickness, height = 60, 5e-5, 0.2
+    box = _box((0.0, 0.0, 0.0), (1.0, 0.01, 1.0))
+    x, y, z = box.vertices_m.T
+    bodies = [_box((-0.02, 0.0, 0.0), (-0.01, 0.01, height))]
+    slabs = [(0.0, height, 1e-4)]
+    for index, lower in enumerate(np.linspace(0.11, 0.19, count)):
+        # A rise that rounding does not explain, and too small to matter for the pour time.
+        levels = lower + thickness * z + 1e-9 * x
+        bodies.append(
+            SurfaceMesh.from_arrays(
+                np.column_stack([x + 2.0 * index, y, levels]), box.faces, merge_vertices=False
+            )
+        )
+        slabs.append((float(lower), float(lower) + thickness, 1e-2))
+    result = fill_volume_profile(_merge(*bodies), UP_Z, gate_level_m=0.0)
+    (warning,) = result.warnings
+    assert warning.quantity == FILL_HEAD_ERROR_QUANTITY
+    assert warning.value is not None
+    for _lower, upper, _area in slabs:
+        error = _head_of(result.value, upper + 2e-9) / _slabs_head(slabs, upper + 2e-9) - 1.0
+        assert error <= warning.value
+
+
+def test_a_casting_below_the_gate_needs_no_more_levels() -> None:
+    # It fills at the full head, whatever its shape.
+    slabs = [(0.0, 0.1999, 1e-4), (0.1999, 0.2, 1e-2)]
+    profile = _profile(_slabs_mesh(slabs), gate=0.2, layers=1)
+    assert len(profile.levels_above_gate_m) == 2
+    assert _head_of(profile, 0.1) == pytest.approx(0.1, rel=1e-12)
 
 
 def test_a_metal_level_close_to_the_bottom_has_the_documented_error() -> None:
