@@ -19,9 +19,12 @@ name: Nightly
 #
 # The hot-spot step benchmark (tools/bench_hot_spots.py, step zones) is run and compared the same
 # way, with the same threshold and the same noise rule (the growth must also exceed the spread
-# of the repetitions); a baseline case that is not ok now is a warning, and runs with no ok
-# case fail the step, as for EDT. Sizes: block, tilted_plate and tilted_cylinder at 1e6 and 3e6 inside
-# voxels. docs/measurements/hot-spots.md measured them at 0.9 to 8.6 s and under 0.7 GiB per
+# of the repetitions). A case that is aborted (memory limit), failed (child exit code) or has no
+# total time in any run is a warning annotation with its reason, a case that is ok in only some
+# of the runs is a warning too (it is compared from fewer samples), and so is a baseline case
+# that is missing or not ok now. Runs with no ok case fail the step, as for EDT.
+# Sizes: block, tilted_plate and tilted_cylinder at 1e6 and 3e6 inside voxels.
+# docs/measurements/hot-spots.md measured them at 0.9 to 8.6 s and under 0.7 GiB per
 # case on a loaded laptop, so three runs of three repetitions of the six cases take a few
 # minutes and stay far below the memory of the ubuntu runner; 5e6 and 1e7 were left out (up
 # to 12.5 s per repetition for one case, and the upstream grid alone passed 2 GB on tilted
