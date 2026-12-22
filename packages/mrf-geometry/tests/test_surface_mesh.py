@@ -50,3 +50,21 @@ def test_from_arrays_without_merging_keeps_the_given_order() -> None:
     np.testing.assert_array_equal(mesh.vertices_m, box.vertices)
     np.testing.assert_array_equal(mesh.faces, box.faces)
     np.testing.assert_allclose(mesh.extent_m, [1.0, 2.0, 3.0])
+
+
+def test_precompute_properties_keeps_the_values_the_properties_return() -> None:
+    mesh = _cube_m()
+    fresh = _cube_m()
+    mesh.precompute_properties()
+    assert {"is_watertight", "area_m2", "volume_m3"} <= set(mesh.__dict__)
+    assert mesh.is_watertight == fresh.is_watertight
+    assert mesh.area_m2 == fresh.area_m2
+    assert mesh.volume_m3 == fresh.volume_m3
+
+
+def test_precompute_properties_leaves_the_volume_lazy_for_an_open_surface() -> None:
+    box = trimesh.creation.box(extents=(0.1, 0.1, 0.1))
+    mesh = SurfaceMesh.from_arrays(box.vertices, box.faces[2:])  # two triangles missing
+    mesh.precompute_properties()
+    assert mesh.is_watertight is False
+    assert "volume_m3" not in mesh.__dict__

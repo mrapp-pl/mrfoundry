@@ -54,6 +54,7 @@ from mrfoundry.core.profile import (
     canonical_file_hash,
     canonical_json,
     choke_element,
+    load_manifest,
     load_profile,
     profile_content_hash,
     profile_data_files,
@@ -433,6 +434,18 @@ def test_missing_profile_or_manifest(tmp_path: Path) -> None:
         load(tmp_path / "missing")
     with pytest.raises(ProfileLoadError, match="cannot read file"):
         load(tmp_path)
+
+
+def test_a_file_in_place_of_the_profile_directory(tmp_path: Path) -> None:
+    file = tmp_path / "part.mrcast"
+    file.write_bytes(b"a file")
+    expected = f"{file}: profile path is not a directory"
+    with pytest.raises(ProfileLoadError) as manifest_error:
+        load_manifest(file)
+    assert str(manifest_error.value) == expected
+    with pytest.raises(ProfileLoadError) as profile_error:
+        load(file)
+    assert str(profile_error.value) == expected
 
 
 # Not valid UTF-8: a UTF-16 byte order mark in front of an entry.

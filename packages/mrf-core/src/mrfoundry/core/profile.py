@@ -55,7 +55,13 @@ from mrfoundry.core.bibtex import (
     bibtex_without_comments,
     parse_bibtex,
 )
-from mrfoundry.core.constants import TODO_SOURCE, Confidence, Constant, SourceRef
+from mrfoundry.core.constants import (
+    TODO_SOURCE,
+    Confidence,
+    Constant,
+    SourceRef,
+    missing_directory_message,
+)
 from mrfoundry.core.materials import (
     CONFIDENCE_CEILINGS,
     AlloyFamily,
@@ -1276,11 +1282,12 @@ def load_manifest(directory: Path) -> Manifest:
     (:mod:`mrfoundry.core.tomlfile`).
 
     Raises:
-        ProfileLoadError: if the directory or manifest is missing, or the manifest is not valid
-            UTF-8, starts with a UTF-8 byte order mark, is not valid TOML or fails the schema.
+        ProfileLoadError: if the directory or manifest is missing, ``directory`` is not a
+            directory, or the manifest is not valid UTF-8, starts with a UTF-8 byte order mark,
+            is not valid TOML or fails the schema.
     """
     if not directory.is_dir():
-        raise ProfileLoadError(directory, "profile directory does not exist")
+        raise ProfileLoadError(directory, missing_directory_message(directory, "profile"))
     path = directory / MANIFEST_FILE
     raw = load_toml_file(path, ProfileLoadError)
     try:
