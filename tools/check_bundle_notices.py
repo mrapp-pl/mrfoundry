@@ -38,8 +38,9 @@ Usage (from the repository root, in the build environment)::
     uv run --no-sync python tools/check_bundle_notices.py dist/mrfoundry
 
 Exit code 1 when a distribution has no notice line, when the notices file is missing, or when
-the same sanity checks as in ``check_bundle_packages.py`` fail (no ``_internal``, missing
-executable, no PYZ, no ``mrfoundry`` module in a PYZ).
+the same sanity checks as in ``check_bundle_packages.py`` fail (no ``_internal``, missing or
+unreadable executable, no PYZ, no ``mrfoundry`` module in a PYZ). The modules of an unreadable
+executable are not known, so the coverage line then says that it is incomplete.
 """
 
 from __future__ import annotations
@@ -202,9 +203,15 @@ def check_bundle(bundle: Path) -> list[str]:
     imports, dist_names = internal_top_levels(p.name for p in internal.iterdir())
     executables, missing = packages_tool.find_executables(bundle)
     problems.extend(missing)
+    unreadable: list[str] = []
     for exe in executables:
         exe_name = exe.name
-        archives = packages_tool.pyz_modules(exe)
+        try:
+            archives = packages_tool.pyz_modules(exe)
+        except packages_tool.UnreadableExecutableError as error:
+            problems.append(str(error))
+            unreadable.append(exe_name)
+            continue
         if not archives:
             problems.append(f"{exe_name}: no PYZ archive found")
         for archive, modules in archives.items():
@@ -215,7 +222,8 @@ def check_bundle(bundle: Path) -> list[str]:
     result = check_coverage(
         imports, dist_names, installed_distributions(), notices.read_text(encoding="utf-8")
     )
-    print(f"notices coverage: {result.summary()}")
+    note = f" (incomplete, modules not known: {', '.join(unreadable)})" if unreadable else ""
+    print(f"notices coverage{note}: {result.summary()}")
     for name, version in result.missing:
         problems.append(f"{name} {version} is in the bundle but has no line in {NOTICES_RELATIVE}")
     return problems
