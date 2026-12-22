@@ -226,6 +226,13 @@ def test_a_reference_beyond_the_float_range_is_rejected(
         convergence_study(t0.cube(0.05).mesh, 0.01, **{name: huge})  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize("huge", [10**400, -(10**400), Fraction(10**400)], ids=HUGE_IDS)
+def test_a_required_voxel_count_beyond_the_float_range_is_rejected(huge: object) -> None:
+    # Issue #1664: the argument reaches analyze_distance_field, which raised OverflowError.
+    with pytest.raises(ValueError, match="min_voxels_across_wall must be positive and finite"):
+        convergence_study(t0.cube(0.05).mesh, 0.01, min_voxels_across_wall=huge)  # type: ignore[arg-type]
+
+
 @pytest.mark.parametrize(
     "value", [1, np.float64(0.025), np.float32(0.025), Fraction(1, 40)], ids=repr
 )
