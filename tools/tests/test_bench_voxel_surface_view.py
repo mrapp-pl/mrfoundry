@@ -5,14 +5,17 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import statistics
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
 import numpy as np
 import pytest
+import pyvista as pv
 
 from mrfoundry.mesh.boundary_surface import voxel_boundary_surface
 
@@ -116,39 +119,108 @@ def test_a_size_that_does_not_fit_is_skipped_and_the_others_run(
     assert str(large["faces"]) not in captured.out
 
 
-@pytest.mark.parametrize("failure", ["exit", "timeout"])
+VTK_WARNING = "\x1b[0m\x1b[33mvtkXOpenGLRenderWindow WARN| bad X server connection\x1b[0m\n"
+
+
+@pytest.mark.parametrize(
+    ("child", "reason"),
+    [
+        (
+            "sys.stderr.write('Traceback\\nMemoryError: no room\\n'); sys.exit(1)",
+            "child process ended with 1: MemoryError: no room",
+        ),
+        # Results do not count when the child ends badly after it printed them.
+        ("print('{}'); sys.exit(3)", "child process ended with 3: no message"),
+        ("pass", "child process ended with 0: no message"),
+        ("time.sleep(60)", "timed out after 5 s"),
+    ],
+    ids=["error", "error-after-the-results", "no-results", "timeout"],
+)
 def test_a_failed_size_does_not_end_the_run(
     tool: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
-    failure: str,
+    child: str,
+    reason: str,
 ) -> None:
     bad_edge = tool.edge_for_faces(2000)
+    real_popen = subprocess.Popen
+    commands: list[list[str]] = []
 
-    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        if command[command.index("--worker") + 1] != str(bad_edge):
-            return subprocess.CompletedProcess(command, 0, json.dumps(_run()) + "\n", "")
-        if failure == "timeout":
-            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
-        return subprocess.CompletedProcess(command, 1, "", "Traceback\nMemoryError: no room\n")
+    def popen(command: list[str], **kwargs: Any) -> subprocess.Popen[str]:
+        """Start a small real child in place of the benchmark."""
+        commands.append(command)
+        bad = command[command.index("--worker") + 1] == str(bad_edge)
+        code = child if bad else f"print({json.dumps(_run())!r})"
+        process: subprocess.Popen[str] = real_popen(
+            [sys.executable, "-c", f"import sys, time; {code}"], **kwargs
+        )
+        return process
 
-    monkeypatch.setattr(tool.subprocess, "run", run)
+    monkeypatch.setattr(tool.subprocess, "Popen", popen)
     monkeypatch.setattr(tool, "_free_bytes", lambda: None)
     out = tmp_path / "results.json"
-    argv = ["--faces", "1000", "2000", "3000", "--edges", "without", "--timeout-s", "5"]
-    assert tool.main([*argv, "--out", str(out)]) == 1
+    argv = ["--faces", "1000", "2000", "3000", "--edges", "both", "--timeout-s", "5"]
+    argv += ["--frames", "7", "--repeat", "2", "--out", str(out)]
+    if reason.startswith("timed out"):  # one waiting child is enough
+        argv[argv.index("both")] = "with"
+    began = time.monotonic()
+    assert tool.main(argv) == 1
+    assert time.monotonic() - began < 50  # the waiting child was stopped
     sizes = json.loads(out.read_text(encoding="utf-8"))["sizes"]
-    assert ["error" in size for size in sizes] == [False, True, False]
-    expected = {
-        "exit": "child process ended with code 1: MemoryError: no room",
-        "timeout": "timed out after 5 s",
-    }[failure]
-    assert sizes[1]["error"] == expected
-    name = f"[{tool.finned_block_faces(bad_edge)} faces, without edges]"
+    failed = [size for size in sizes if "error" in size]
+    assert {size["edge_voxels"] for size in failed} == {bad_edge}
+    assert {size["error"] for size in failed} == {reason}
     captured = capsys.readouterr()
-    assert f"{name} failed: {expected}" in captured.err.splitlines()
-    assert len(captured.out.split("\n\n")[0].splitlines()) == 2 + 2
+    name = f"[{tool.finned_block_faces(bad_edge)} faces, with edges]"
+    assert f"{name} failed: {reason}" in captured.err.splitlines()
+    measured = [size for size in sizes if "runs" in size]
+    assert len(measured) == len(sizes) - len(failed)
+    assert all(len(size["runs"]) == 2 for size in measured)
+    assert len(captured.out.split("\n\n")[0].splitlines()) == 2 + len(measured)
+    # Every child got the options; a failed size is not run again.
+    expected = [
+        ["--worker", str(size["edge_voxels"]), "--edges", size["edges"], "--frames", "7"]
+        for size in sizes
+        for _ in range(1 if "error" in size else 2)
+    ]
+    assert [command[2:] for command in commands] == expected
+
+
+def test_the_reason_of_a_crash_is_not_the_warning_of_vtk(tool: ModuleType) -> None:
+    assert tool._failure_reason(-11, VTK_WARNING) == (
+        "child process was killed by signal 11: no message"
+    )
+    assert tool._failure_reason(1, f"\x1b[31mno driver\x1b[0m\n{VTK_WARNING}") == (
+        "child process ended with 1: no driver"
+    )
+
+
+def test_the_finished_runs_of_a_size_that_then_fails_are_kept(
+    tool: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    free = iter([None, None, 0])
+    monkeypatch.setattr(tool, "_free_bytes", lambda: next(free))
+    monkeypatch.setattr(tool, "_spawn", lambda *_: _run())
+    out = tmp_path / "results.json"
+    assert tool.main(["--faces", "1000", "--edges", "with", "--out", str(out)]) == 0
+    [size] = json.loads(out.read_text(encoding="utf-8"))["sizes"]
+    assert "0.0 GiB is free" in size["skipped"]
+    assert size["finished_runs"] == [_run(), _run()]
+
+
+@pytest.mark.skipif(sys.platform not in ("linux", "win32"), reason="no memory reading here")
+def test_the_memory_readings(tool: ModuleType) -> None:
+    assert tool._free_bytes() > 0
+    before = tool._peak_bytes()
+    block = np.ones(200 * 1024**2, dtype=np.uint8)
+    high = tool._peak_bytes()
+    del block
+    # A peak does not go down when the memory is given back. The system counts it only roughly.
+    assert before > 0
+    assert high > 100 * 1024**2
+    assert tool._peak_bytes() > high - 100 * 1024**2
 
 
 def test_the_runs_of_a_size_give_the_median_time_and_the_largest_peak(tool: ModuleType) -> None:
@@ -214,10 +286,43 @@ def test_bad_arguments_end_before_any_run(
 # --- A real run --------------------------------------------------------------------------
 
 
-@pytest.mark.skipif(
+needs_opengl = pytest.mark.skipif(
     sys.platform == "win32" and "CI" in os.environ,
     reason="Windows CI runners have no OpenGL 3.2 driver for an off-screen render",
 )
+
+
+@needs_opengl
+@pytest.mark.parametrize("with_edges", [False, True])
+def test_the_run_draws_what_was_asked_and_turns_the_camera(
+    tool: ModuleType, monkeypatch: pytest.MonkeyPatch, with_edges: bool
+) -> None:
+    drawn: list[pv.PolyData] = []
+    turns: list[float] = []
+    add_mesh, azimuth = pv.Plotter.add_mesh, pv.Camera.Azimuth
+
+    def spy_add_mesh(self: pv.Plotter, mesh: pv.PolyData, **kwargs: Any) -> Any:
+        drawn.append(mesh)
+        return add_mesh(self, mesh, **kwargs)
+
+    def spy_azimuth(self: pv.Camera, angle: float) -> None:
+        turns.append(angle)
+        azimuth(self, angle)
+
+    monkeypatch.setattr(pv.Plotter, "add_mesh", spy_add_mesh)
+    monkeypatch.setattr(pv.Camera, "Azimuth", spy_azimuth, raising=False)
+    result = tool._worker(16, with_edges, 3)
+    faces = tool.finned_block_faces(16)
+    # Closed surface of quads, two faces at each edge: two edges per face.
+    lines = [2 * faces] if with_edges else []
+    assert [mesh.n_cells for mesh in drawn] == [2 * faces, *lines]
+    assert result["edge_lines"] == sum(lines)
+    assert turns == [tool.TURN_DEG] * 3
+    assert len(result["frames_s"]) == 3
+    assert result["frame_s"] == statistics.median(result["frames_s"])
+
+
+@needs_opengl
 def test_a_small_surface_end_to_end(tool: ModuleType, tmp_path: Path) -> None:
     out = tmp_path / "results.json"
     argv = ["--faces", "1000", "--frames", "2", "--repeat", "1", "--out", str(out)]
@@ -236,6 +341,7 @@ def test_a_small_surface_end_to_end(tool: ModuleType, tmp_path: Path) -> None:
         assert size["faces"] == size["runs"][0]["faces"] >= 1000
         assert all(size[name] > 0 for name in tool.TIMES)
         assert len(size["runs"][0]["frames_s"]) == 2
+        assert (size["runs"][0]["edge_lines"] > 0) == (size["edges"] == "with")
         assert size["renderer"] != "unknown"
         if sys.platform in ("linux", "win32"):
             peaks = [size[name] for name in tool.PEAKS]

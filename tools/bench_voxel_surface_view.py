@@ -11,7 +11,8 @@ edges, the tool measures:
 
 * ``build_s``: the time of ``voxel_surface_view`` (the boundary surface is ready before);
 * ``first_render_s``: the time from an empty off-screen plotter to the finished first frame:
-  adding the meshes, creating the OpenGL context, copying the meshes to OpenGL, drawing;
+  adding the meshes, creating the OpenGL context, copying the meshes to OpenGL, drawing
+  (creating the plotter object itself is not included);
 * ``frame_s``: the time of one frame while the camera turns around the solid, the median of
   ``--frames`` frames after the first one;
 * the peak memory of the process, read at four points: after the imports
@@ -34,12 +35,14 @@ times are not the speed of a graphics card.
 
 Before each child process the tool compares the free memory with an estimate for that size
 (``PROCESS_BYTES`` plus ``--bytes-per-face`` for each face). A size that would not fit is
-skipped with a message on stderr. Where the free memory cannot be read, the size runs.
+skipped with a message on stderr. Where the free memory cannot be read, the size runs. The
+memory of a graphics card is not checked.
 
 A size whose child process fails or times out (``--timeout-s``) does not end the run: the tool
 prints one line ``[<faces> faces, <edges>] failed: <reason>`` on stderr and goes on. The table
 holds the measured sizes only. ``--out`` holds every size, a failed one with ``error`` and a
-skipped one with ``skipped`` (the reason) in place of the measurements.
+skipped one with ``skipped`` (the reason) in place of the medians, and the runs that finished
+before in ``finished_runs``.
 
 Exit code 0 when nothing failed (a skipped size is not a failure), 1 when at least one size
 failed (the table and ``--out`` are still written), 2 for bad arguments. The directory of
@@ -55,6 +58,7 @@ import importlib.util
 import json
 import math
 import platform
+import re
 import statistics
 import subprocess
 import sys
@@ -99,6 +103,8 @@ EDGE_CHOICES = {"without": (False,), "with": (True,), "both": (False, True)}
 
 TIMES = ("build_s", "first_render_s", "frame_s")
 PEAKS = ("baseline_peak_bytes", "surface_peak_bytes", "build_peak_bytes", "peak_bytes")
+
+_TERMINAL_COLOR = re.compile(r"\x1b\[[0-9;]*m")
 
 _TOOLS_DIR = Path(__file__).resolve().parent
 
@@ -220,6 +226,7 @@ def _worker(edge_voxels: int, with_edges: bool, frames: int) -> dict[str, Any]:
     result["build_s"] = time.perf_counter() - start
     result["build_peak_bytes"] = _peak_bytes()
     result["faces"] = view.face_count
+    result["edge_lines"] = 0 if view.edges is None else view.edges.n_lines
 
     plotter = pv.Plotter(off_screen=True, window_size=list(WINDOW_PX))
     try:
@@ -292,25 +299,46 @@ def _spawn(edge_voxels: int, with_edges: bool, frames: int, timeout_s: float) ->
     """
     command = [sys.executable, str(Path(__file__).resolve()), "--worker", str(edge_voxels)]
     command += ["--edges", "with" if with_edges else "without", "--frames", str(frames)]
-    try:
-        completed = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-            timeout=timeout_s,
-        )
-    except subprocess.TimeoutExpired:
-        raise RuntimeError(f"timed out after {timeout_s:g} s") from None
-    lines = [line for line in completed.stdout.splitlines() if line.startswith("{")]
-    if completed.returncode != 0 or not lines:
-        errors = [line.strip() for line in completed.stderr.splitlines() if line.strip()]
-        reason = errors[-1] if errors else "no message"
-        raise RuntimeError(f"child process ended with code {completed.returncode}: {reason}")
+    with subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    ) as process:
+        try:
+            out, err = process.communicate(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            _stop(process)
+            raise RuntimeError(f"timed out after {timeout_s:g} s") from None
+        except BaseException:  # Ctrl+C included: leave no child behind
+            _stop(process)
+            raise
+    lines = [line for line in out.splitlines() if line.startswith("{")]
+    if process.returncode != 0 or not lines:
+        raise RuntimeError(_failure_reason(process.returncode, err))
     measured: dict[str, Any] = json.loads(lines[-1])
     return measured
+
+
+def _stop(process: subprocess.Popen[str]) -> None:
+    """Kill the child, on Windows with its own children (the venv launcher starts Python)."""
+    if sys.platform == "win32":
+        _bench_hot_spots().stop_tree(process)
+    process.kill()
+
+
+def _failure_reason(returncode: int, stderr: str) -> str:
+    """One line on why the child failed: how it ended and the last line it wrote.
+
+    VTK warnings are left out. On Linux without a display it always writes one about the X
+    server, which would hide the reason of a crash.
+    """
+    ended = f"was killed by signal {-returncode}" if returncode < 0 else f"ended with {returncode}"
+    lines = [_TERMINAL_COLOR.sub("", line).strip() for line in stderr.splitlines()]
+    errors = [line for line in lines if line and "WARN|" not in line]
+    return f"child process {ended}: {errors[-1] if errors else 'no message'}"
 
 
 def merge_runs(runs: Sequence[dict[str, Any]]) -> dict[str, Any]:
@@ -364,12 +392,12 @@ def _measure(args: argparse.Namespace, edge_voxels: int, with_edges: bool) -> di
         reason = skip_reason(record["faces"], args.bytes_per_face, _free_bytes())
         if reason is not None:
             print(f"{name} skipped: {reason}", file=sys.stderr)
-            return record | {"skipped": reason}
+            return record | {"skipped": reason, "finished_runs": runs}
         try:
             runs.append(_spawn(edge_voxels, with_edges, args.frames, args.timeout_s))
         except Exception as exc:  # whatever went wrong, the other sizes are kept
             print(f"{name} failed: {exc}", file=sys.stderr)
-            return record | {"error": str(exc)}
+            return record | {"error": str(exc), "finished_runs": runs}
     print(f"{name} measured", file=sys.stderr)
     return record | merge_runs(runs)
 

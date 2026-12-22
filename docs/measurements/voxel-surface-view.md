@@ -20,7 +20,7 @@ Tool: `tools/bench_voxel_surface_view.py` (its docstring has the details).
 - **Build:** the time of `voxel_surface_view`, with the boundary surface ready before. Two triangles per voxel face;
   "with edges" also builds the voxel edges as lines.
 - **First render:** from an empty off-screen plotter (1280 x 960 pixels) to the finished first frame. It includes adding
-  the meshes, creating the OpenGL context and copying the meshes to OpenGL.
+  the meshes, creating the OpenGL context and copying the meshes to OpenGL, but not creating the plotter object.
 - **Frame:** the camera turns by 7 degrees and the scene is drawn again. Each run gives the median of 5 frames.
 - Every time ends when OpenGL reports that the frame is finished. The tool also checks that the last frame is not empty.
 - **Peak memory:** the peak resident memory of the whole process (`VmHWM`) after the imports, after the boundary
@@ -32,7 +32,8 @@ Tool: `tools/bench_voxel_surface_view.py` (its docstring has the details).
 
 ## Machine and command
 
-- 2026-12-22, commit `b666540` (the tool on top of `main` at `5c50782`).
+- 2026-12-22, commit `b666540` (the tool on top of `main` at `5c50782`). Later commits of the same pull request changed
+  how the tool reports a failed run, not what it measures. They added `edge_lines`, which the raw output does not have.
 - Linux cloud container, Ubuntu 24.04.5 LTS, Intel Xeon Processor @ 2.10GHz (4 processors), 16 087 MiB of memory, 15 532
   MiB available before the run, no swap: [`machine.txt`](data/voxel-surface-view-2026-12-22/machine.txt). This session
   ran no other benchmark or test at the same time (one small `git` commit and push fell into the run).
