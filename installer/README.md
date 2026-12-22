@@ -127,10 +127,16 @@ Not bundled: the public layer `data/materials` and `data/constants`. In a frozen
   `AlloyProblem.NO_PUBLIC_MATERIALS`, and the dialog says that the installation has no public
   materials.
 
-Some of the bundled libraries are LGPL-licensed: Qt through PySide6 and shiboken6, and `edt`.
-In the install folder they are separate files (Qt's DLLs and the Python extension modules
-under `_internal\`), not linked into `mrfoundry.exe`, so they can be replaced by files of
-the same name. This is a statement of how the bundle is laid out, not a statement of license
+Some of the bundled libraries are LGPL-licensed: Qt through PySide6 and shiboken6, `edt`, and
+Open CASCADE Technology (OCCT, LGPL 2.1 with OCCT's own exception), which the STEP reader and
+writer use. In the install folder they are separate files under `_internal\`, not packed into
+`mrfoundry.exe` or `mrf.exe`, so they can be replaced by files of the same name: Qt's DLLs, the
+Python extension modules, the Python modules of PySide6 and shiboken6 (`.py` files in
+`_internal\PySide6\` and `_internal\shiboken6\`) and OCCT's `TK*.dll` libraries
+(`_internal\cadquery_ocp_novtk.libs\`). The OCCT bindings (the `OCP` extension module) also hold
+code compiled from OCCT header files. `tools/check_bundle_loose_modules.py` fails the build when
+a PySide6 or shiboken6 module is in a PYZ archive or its file is missing.
+This is a statement of how the bundle is laid out, not a statement of license
 terms. mrFOUNDRY itself is under the [PolyForm Noncommercial License 1.0.0](../LICENSE)
 (ADR 0002): the setup shows it for acceptance, and the spec copies it to
 `licenses\LICENSE.txt`.
