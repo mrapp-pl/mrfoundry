@@ -25,6 +25,9 @@ The parting plane panel places a flat parting plane perpendicular to the mold to
 and it is drawn as a semi-transparent plane in the 3D view. Choosing another mold top
 removes the parting plane, because its position is measured along the mold top.
 
+View > Standard views and View > Move the view move the camera of the 3D view, also with keys
+(:mod:`mrfoundry.app.main_window_camera`).
+
 Material > Alloy sets the alloy of the project (workflow step 4) from the alloys of the
 foundry profile (:mod:`mrfoundry.app.alloy_dialog`). Like the mold top it is kept in the open
 project until File > Save.
@@ -79,6 +82,7 @@ from mrfoundry.app import (
     alloy_dialog,
     background_jobs,
     main_window_analysis,
+    main_window_camera,
     main_window_drop,
     main_window_help,
     main_window_mold,
@@ -177,7 +181,6 @@ The same units as the command line (:data:`mrfoundry.core.units.LENGTH_UNITS`). 
 carry no unit, so the user states it when opening one; the first, millimeters, is
 preselected."""
 
-"""Analysis > Analyze: the distance-field analysis."""
 JOB_IMPORT: Final = "import"
 """File > Open model: import a casting model without a project."""
 JOB_CREATE_PROJECT: Final = "create_project"
@@ -237,7 +240,8 @@ class View3D(QtInteractor):
     ``r`` reset camera, ``j``/``t`` joystick or trackball). With the view focused they
     changed the rendering silently, without a menu entry or undo (#766). Here the view
     ignores key presses and releases, so Qt hands them to the parent widgets and the app's
-    own shortcuts (:mod:`mrfoundry.app.shortcuts`) are the only keys; pyvista's key table is
+    own shortcuts (:mod:`mrfoundry.app.shortcuts`) are the only keys, among them the camera
+    keys that act only here (:mod:`mrfoundry.app.main_window_camera`); pyvista's key table is
     emptied as well. Mouse rotate, pan and zoom are unchanged.
     """
 
@@ -512,9 +516,14 @@ class MainWindow(QMainWindow):
             # A panel is emptied just before it hides itself, by code that does not always
             # call _update_actions: its entry is updated when its visibility changes.
             dock.visibilityChanged.connect(self._on_panel_visibility_changed)
-        # The camera command is also where users look for it: the same action as in the
-        # Orientation menu, so it keeps one key, one enabled state and one text.
+        # The camera commands. Reset view is also here, where users look for it: the same
+        # action as in the Orientation menu, so it keeps one key, one enabled state and one text.
         self.view_menu.addSeparator()
+        self.standard_views_menu = QMenu(self)
+        self.view_menu.addMenu(self.standard_views_menu)
+        self.move_view_menu = QMenu(self)
+        self.view_menu.addMenu(self.move_view_menu)
+        self.camera_actions = main_window_camera.add_camera_actions(self)
         self.view_menu.addAction(self.reset_view_action)
         self.view_menu.aboutToShow.connect(self._update_view_actions)
 
@@ -608,6 +617,7 @@ class MainWindow(QMainWindow):
         for name, shortcut in WINDOW_SHORTCUTS.items():
             action: QAction = getattr(self, name)
             action.setShortcuts(key_sequences(shortcut))
+        main_window_camera.limit_keys_to_view(self)
 
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
@@ -697,6 +707,7 @@ class MainWindow(QMainWindow):
             self.tr("Choose the alloy of the open project from the alloys of the foundry profile")
         )
         self.view_menu.setTitle(self.tr("&View"))
+        main_window_camera.retranslate_camera_actions(self)
         for dock in self.panel_view_actions:
             side_panel.retranslate_title_bar_buttons(dock)
         self.language_menu.setTitle(self.tr("&Language"))
@@ -1765,8 +1776,9 @@ class MainWindow(QMainWindow):
         self.export_step_action.setEnabled(idle and self.has_step_solid)
         self.recent_menu.menuAction().setEnabled(idle and bool(self.recent_project_actions))
         self.profile_menu.menuAction().setEnabled(idle)
-        # Only the camera moves, so the view can be reset while a job runs.
-        self.reset_view_action.setEnabled(self.has_shown_model)
+        # Only the camera moves, so these actions stay available while a job runs.
+        for action in (self.reset_view_action, *self.camera_actions.values()):
+            action.setEnabled(self.has_shown_model)
         self.project_panel.analyses_list.setEnabled(idle)
         has_model = self._loaded_project is not None and (
             self._loaded_project.project.casting_model is not None

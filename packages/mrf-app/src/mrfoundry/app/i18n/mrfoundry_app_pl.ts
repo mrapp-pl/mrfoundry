@@ -786,6 +786,98 @@
         <translation>Pokaż cały model w widoku 3D</translation>
     </message>
     <message>
+        <source>&amp;Standard views</source>
+        <translation>Widoki &amp;standardowe</translation>
+    </message>
+    <message>
+        <source>&amp;Move the view</source>
+        <translation>&amp;Poruszanie widokiem</translation>
+    </message>
+    <message>
+        <source>Turn the 3D view to this standard view and show the whole model</source>
+        <translation>Obróć widok 3D do tego widoku standardowego i pokaż cały model</translation>
+    </message>
+    <message>
+        <source>Rotate the 3D view around its center; the model itself does not move</source>
+        <translation>Obróć widok 3D wokół jego środka; sam model się nie porusza</translation>
+    </message>
+    <message>
+        <source>Pan the 3D view; the model itself does not move</source>
+        <translation>Przesuń widok 3D; sam model się nie porusza</translation>
+    </message>
+    <message>
+        <source>Zoom the 3D view around its center</source>
+        <translation>Przybliż lub oddal widok 3D względem jego środka</translation>
+    </message>
+    <message>
+        <source>&amp;Front view</source>
+        <translation>Widok z &amp;przodu</translation>
+    </message>
+    <message>
+        <source>&amp;Back view</source>
+        <translation>Widok z &amp;tyłu</translation>
+    </message>
+    <message>
+        <source>&amp;Left view</source>
+        <translation>Widok z &amp;lewej</translation>
+    </message>
+    <message>
+        <source>&amp;Right view</source>
+        <translation>Widok z p&amp;rawej</translation>
+    </message>
+    <message>
+        <source>&amp;Top view</source>
+        <translation>Widok z &amp;góry</translation>
+    </message>
+    <message>
+        <source>B&amp;ottom view</source>
+        <translation>Widok z &amp;dołu</translation>
+    </message>
+    <message>
+        <source>&amp;Isometric view</source>
+        <translation>Widok &amp;izometryczny</translation>
+    </message>
+    <message>
+        <source>Pan left</source>
+        <translation>Przesuń w lewo</translation>
+    </message>
+    <message>
+        <source>Pan right</source>
+        <translation>Przesuń w prawo</translation>
+    </message>
+    <message>
+        <source>Pan up</source>
+        <translation>Przesuń w górę</translation>
+    </message>
+    <message>
+        <source>Pan down</source>
+        <translation>Przesuń w dół</translation>
+    </message>
+    <message>
+        <source>Zoom &amp;in</source>
+        <translation>&amp;Przybliż</translation>
+    </message>
+    <message>
+        <source>Zoom &amp;out</source>
+        <translation>&amp;Oddal</translation>
+    </message>
+    <message>
+        <source>Rotate &amp;left by {angle}°</source>
+        <translation>Obróć w &amp;lewo o {angle}°</translation>
+    </message>
+    <message>
+        <source>Rotate &amp;right by {angle}°</source>
+        <translation>Obróć w p&amp;rawo o {angle}°</translation>
+    </message>
+    <message>
+        <source>Rotate &amp;up by {angle}°</source>
+        <translation>Obróć w &amp;górę o {angle}°</translation>
+    </message>
+    <message>
+        <source>Rotate &amp;down by {angle}°</source>
+        <translation>Obróć w &amp;dół o {angle}°</translation>
+    </message>
+    <message>
         <source>A&amp;nalysis</source>
         <translation>A&amp;naliza</translation>
     </message>
