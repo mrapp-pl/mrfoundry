@@ -17,7 +17,10 @@ separated, code fences and inline code skipped) is joined into one line, and eve
 - ``&`` keyboard mnemonics are removed from the ``<source>`` and the
   ``<translation>`` (``&amp;`` in XML);
 - a ``{name}`` placeholder in a source and a ``<name>`` placeholder in a quote
-  match any text;
+  match any text; the docs write it ``\\<name>``, because GitHub drops a bare ``<name>``
+  as an unknown HTML tag, and the backslash is removed before the comparison;
+- a ``{name}`` covers one whole ``<name>`` of a quote or text without one, never both:
+  the piece ``{area} cm²`` must not accept any words before ``<area> cm²``;
 - a quote may also be a fragment of a source, cut at its structure: the label
   before ``: ``, the value after it, a parenthesised part (with or without the
   parentheses) or the text before `` (`` (for example "Size" for
@@ -146,18 +149,29 @@ def _paragraphs(path: Path) -> list[str]:
     return paragraphs
 
 
+def _prose(path: Path) -> list[str]:
+    """The paragraphs without inline code: a span can hold straight quotes or ``<name>``."""
+    return [re.sub(r"`[^`]*`", "", paragraph) for paragraph in _paragraphs(path)]
+
+
 def _quotes(path: Path) -> list[str]:
     found: list[str] = []
-    for paragraph in _paragraphs(path):
-        # Inline code spans can hold straight quotes (shell, file names): drop them.
-        paragraph = re.sub(r"`[^`]*`", "", paragraph)
-        found.extend(m.group(1) for m in re.finditer(r'"([^"]+)"', paragraph))
+    for paragraph in _prose(path):
+        shown = paragraph.replace("\\<", "<")  # what the reader sees for an escaped placeholder
+        found.extend(m.group(1) for m in re.finditer(r'"([^"]+)"', shown))
     return found
 
 
-def _to_regex(text: str, placeholder: str) -> str:
+def _unescaped_placeholders(path: Path) -> list[str]:
+    """Each ``<name>`` outside code that GitHub reads as an HTML tag and drops."""
+    # An even number of backslashes before the ``<`` escapes the backslashes, not the ``<``.
+    tag = re.compile(r"(?<!\\)(?:\\\\)*(<[A-Za-z/!?][^<>]*>)")
+    return [m.group(1) for paragraph in _prose(path) for m in tag.finditer(paragraph)]
+
+
+def _to_regex(text: str, placeholder: str, value: str = ".+?") -> str:
     parts = re.split(placeholder, text)
-    return ".+?".join(re.escape(p) for p in parts)
+    return value.join(re.escape(p) for p in parts)
 
 
 def _norm_quote(quote: str) -> str:
@@ -189,7 +203,7 @@ def _matches(quote: str, sources: list[str]) -> bool:
     for source in sources:
         for piece in _fragments(source):
             if "{" in piece:
-                piece_re = _to_regex(piece, r"\{[^{}]+\}")
+                piece_re = _to_regex(piece, r"\{[^{}]+\}", r"(?:<[^<>]+>|[^<>]+?)")
                 if re.fullmatch(piece_re, body) or (cut and re.match(piece_re, body)):
                     return True
             if re.fullmatch(quote_re, piece) or (cut and re.match(quote_re, piece)):
@@ -214,6 +228,46 @@ def test_quoted_ui_texts_exist_in_the_app(doc: str) -> None:
         "Fix the docs (copy the text from the code); add to ALLOWED only a quote "
         "that is deliberately not an app string, with a reason."
     )
+
+
+@pytest.mark.parametrize("doc", DOCS)
+def test_placeholders_outside_code_are_escaped(doc: str) -> None:
+    unescaped = _unescaped_placeholders(REPO / doc)
+    assert not unescaped, (
+        f"{doc} has placeholders outside code that GitHub drops as HTML tags: {unescaped}. "
+        "Write \\<name> instead of <name>."
+    )
+
+
+def test_unescaped_placeholders_are_found_only_outside_code(tmp_path: Path) -> None:
+    page = tmp_path / "page.md"
+    page.write_text(
+        'Says "Area: <area> cm²" and "<M> mm", or "The file <file\nname> is open".\n'
+        "\n"
+        "Fine: \\<escaped>, `<code>`, `wrapped\n<code>`, 1 < 2 and 3 > 2. Not: \\\\<name>.\n"
+        "\n"
+        "```text\n"
+        "<fenced>\n"
+        "```\n",
+        encoding="utf-8",
+    )
+    assert _unescaped_placeholders(page) == ["<area>", "<M>", "<file name>", "<name>"]
+
+
+def test_quotes_with_escaped_placeholders_are_still_compared(tmp_path: Path) -> None:
+    page = tmp_path / "page.md"
+    page.write_text(
+        'Says "Surface area: \\<area> cm²", not "Surface aria: \\<area> cm²".\n'
+        "\n"
+        'Says "The project \\<name> could not be opened:\\n\\<reason>".\n',
+        encoding="utf-8",
+    )
+    sources = _sources()
+    good, wrong, two_lines = _quotes(page)
+    assert good == "Surface area: <area> cm²"
+    assert _matches(good, sources)
+    assert not _matches(wrong, sources)
+    assert _matches(two_lines, sources)
 
 
 def test_allow_list_entries_are_still_used() -> None:

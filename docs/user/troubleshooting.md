@@ -50,7 +50,7 @@ memory and time a step takes: [model-size-and-memory.md](model-size-and-memory.m
 
 The app writes `mrfoundry.log` (plus rotated copies `mrfoundry.log.1` to `.3`) to
 `%LOCALAPPDATA%\mrapp\mrFOUNDRY Cast Design\`. **Help > About** shows the full path as "Log file:
-<path>" when the app could create the file. The uninstaller removes this folder (and the app's
+\<path>" when the app could create the file. The uninstaller removes this folder (and the app's
 settings in the registry) for the user who runs it, but never your projects (`.mrcast` files); see
 [What uninstall removes and what stays](../../installer/README.md#what-uninstall-removes-and-what-stays). An
 unexpected error in the app is written there with its traceback
@@ -60,9 +60,9 @@ prints the traceback on the terminal ([cli.md](../cli.md#exit-codes-and-errors))
 
 ### Help > About says that no log file is written
 
-- **You see:** in **Help > About**, instead of "Log file: <path>", the line
-  "No log file is written: cannot write to <folder>: <error>" (in Polish: "Plik dziennika nie
-  jest zapisywany: nie można zapisać w <folder>: <error>"). `<folder>` is the log folder above and
+- **You see:** in **Help > About**, instead of "Log file: \<path>", the line
+  "No log file is written: cannot write to \<folder>: \<error>" (in Polish: "Plik dziennika nie
+  jest zapisywany: nie można zapisać w \<folder>: \<error>"). `<folder>` is the log folder above and
   `<error>` is the reason the system gave. The installed Windows app has no console, so About is
   the only place this shows. Run from a terminal outside the installed build (for example from a
   source install), the app also prints
@@ -78,7 +78,7 @@ prints the traceback on the terminal ([cli.md](../cli.md#exit-codes-and-errors))
 
 ## Opening a model
 
-The dialog "Cannot open model" says "The file <name> could not be opened as a casting model:" and
+The dialog "Cannot open model" says "The file \<name> could not be opened as a casting model:" and
 then a short general sentence (`mrf-app/src/mrfoundry/app/error_texts.py`, `describe_error`). It
 does not show the English reason from the table below. That reason is under **Show Details...** in
 the dialog (as `<exception type>: <reason>`; `error_texts.py`, `technical_detail`) and in the log
@@ -173,8 +173,8 @@ column):
 
 ## Opening and saving a project
 
-"Cannot open project" says "The project <name> could not be opened:\n<reason>", and "Cannot save
-project" says "The project <name> could not be saved:\n<reason>". As with a model, the reason in
+"Cannot open project" says "The project \<name> could not be opened:\n\<reason>", and "Cannot save
+project" says "The project \<name> could not be saved:\n\<reason>". As with a model, the reason in
 the dialog is a short translated sentence, given under **The dialog shows** in each entry below.
 The English message quoted under **Details** is under **Show Details...** in the dialog (as
 `<ExceptionType>: <message>`), in the log file, and printed by `mrf` after `error:`. These
@@ -248,8 +248,8 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   Save also shows "Cannot save project" when the file cannot be read (with the reasons of the
   entries above) or written (for example "Access to the file was denied." or "A file operation
   failed (disk, permissions, or the file is in use)."). **File > Save as...** to a new file still
-  saves, then warns "Analyses not merged" with "The project was saved as <new>, but the open file
-  <old> now holds another casting model, so its analyses are not in <new>.", because analyses
+  saves, then warns "Analyses not merged" with "The project was saved as \<new>, but the open file
+  \<old> now holds another casting model, so its analyses are not in \<new>.", because analyses
   another program added to the open file cannot be taken over. The English **Details** message
   above is under **Show Details...** of that warning and in the log file.
 - **What to do:** do not overwrite the other file. Restore it, and keep your work in a new
@@ -290,7 +290,7 @@ method. The stored result is not changed until you do.
 
 ## Analysis
 
-"Analysis failed" says "The distance field could not be computed:\n<reason>". The reason in the
+"Analysis failed" says "The distance field could not be computed:\n\<reason>". The reason in the
 dialog is a short translated sentence (`mrf-app/src/mrfoundry/app/error_texts.py`,
 `describe_error`). The English message of the code is under **Show Details...** in the dialog and
 in the log file. `mrf analyze` and `mrf run` print the same message after `error:`, except for the
@@ -375,7 +375,7 @@ reason means the results file in the project is damaged (see above).
 
 ## Report
 
-"Cannot export report" says "The report <name> could not be written:\n<reason>". The reason in
+"Cannot export report" says "The report \<name> could not be written:\n\<reason>". The reason in
 the dialog is a short translated sentence (`error_texts.py`, `describe_error`). The English
 message (from `mrf-app/src/mrfoundry/app/report_export.py`, given here in parentheses after the
 dialog text where the command has the same case) is under **Show Details...** in the dialog and
@@ -475,8 +475,8 @@ code 2; success (warnings allowed) is 0 ([cli.md](../cli.md#exit-codes-and-error
 reads `error: unexpected <ExceptionType>: ...`; run `mrf --verbose <command>` for the traceback.
 The desktop app exports the same solid with **File > Export STEP...**; from a terminal use `mrf export-step`
 ([cli.md](../cli.md#mrf-export-step)). The messages below are those of the command. The app does
-not show them in the dialog: "Cannot export STEP" says "The STEP file <name> could not be
-written:\n<reason>", and the reason is a short translated sentence (`error_texts.py`,
+not show them in the dialog: "Cannot export STEP" says "The STEP file \<name> could not be
+written:\n\<reason>", and the reason is a short translated sentence (`error_texts.py`,
 `describe_error`), for example "The solid fails the geometry validity check." for an invalid
 solid, "The exported STEP file failed the read-back check, so it was discarded and an existing
 file was kept." for the read-back check, "The model is not a closed solid (an open shell or a
