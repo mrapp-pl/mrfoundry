@@ -78,7 +78,7 @@ from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS_Shape
 
-from mrfoundry.cad.solids import ShapeSignature, is_valid, shape_signature, volume_m3
+from mrfoundry.cad.solids import ShapeSignature, area_m2, is_valid, shape_signature, volume_m3
 from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.core.units import (
     LENGTH_UNITS,
@@ -261,7 +261,13 @@ there: at most 5e-14 relative). A numerical tolerance, not a physical constant.
 The same value is used for position and orientation, scaled to the size of the shape: the
 center of mass may differ by ``STEP_VERIFY_RTOL`` times the diagonal of the bounding box, and
 each entry of the inertia matrix (about the origin) by ``STEP_VERIFY_RTOL`` times volume times
-diagonal squared. The repository has no separate bound for these quantities."""
+diagonal squared. The repository has no separate bound for these quantities.
+
+A shape without solids whose volume is at most ``STEP_VERIFY_RTOL`` times area times diagonal
+(for example a flat open shell) counts as a shape without volume: its volume in OCCT is zero or
+rounding noise. Its center of mass and inertia matrix are those of its surface, the inertia
+tolerance uses the area instead of the volume, and the volume read back must be within that same
+bound of the volume written."""
 
 
 # Guards the detached printers of the default OCCT messenger, which is process-wide. The
@@ -1230,7 +1236,9 @@ def write_step(
             with ``shape`` with :func:`verify_step_file`: valid, same number of solids, shells and
             faces, volume and area within :data:`STEP_VERIFY_RTOL`, and the center of
             mass and inertia matrix (position and orientation) within the tolerances described at
-            :data:`STEP_VERIFY_RTOL`. On a mismatch, or when the file cannot be read back,
+            :data:`STEP_VERIFY_RTOL` (for a shape without volume, those of its surface; the
+            position of edges and vertices outside any face is not checked). On a
+            mismatch, or when the file cannot be read back,
             :class:`StepVerificationError` is raised and the target is left untouched. A
             shape with a face outside any shell is rejected with :class:`ValueError` before
             anything is written, because the read-back wraps that face in a shell.
@@ -1419,26 +1427,57 @@ def _has_geometry(shape: TopoDS_Shape) -> bool:
     return not box.IsVoid()
 
 
-def _mass_properties(shape: TopoDS_Shape) -> tuple[tuple[float, float, float], list[float], float]:
-    """Center of mass, inertia matrix about the origin (row-major) and bounding-box diagonal."""
+def _mass_properties(
+    shape: TopoDS_Shape, *, of_surface: bool = False
+) -> tuple[tuple[float, float, float], list[float], float]:
+    """Center of mass, inertia matrix (row-major) and bounding-box diagonal.
+
+    The first two are those of the volume of ``shape``, or of its faces with ``of_surface``.
+    """
     properties = GProp_GProps()
-    BRepGProp.VolumeProperties_s(shape, properties)
+    if of_surface:
+        BRepGProp.SurfaceProperties_s(shape, properties)
+    else:
+        BRepGProp.VolumeProperties_s(shape, properties)
     center = properties.CentreOfMass()
     inertia = properties.MatrixOfInertia()
-    box = Bnd_Box()
-    BRepBndLib.Add_s(shape, box)
-    low, high = box.CornerMin(), box.CornerMax()
     return (
         (center.X(), center.Y(), center.Z()),
         [inertia.Value(row, column) for row in (1, 2, 3) for column in (1, 2, 3)],
-        low.Distance(high),
+        _bounding_box_diagonal_m(shape),
     )
 
 
-def _placement_problems(shape: TopoDS_Shape, restored: TopoDS_Shape) -> list[str]:
-    """Differences in position and orientation: center of mass and inertia matrix."""
-    want_center, want_inertia, diagonal = _mass_properties(shape)
-    got_center, got_inertia, _ = _mass_properties(restored)
+def _bounding_box_diagonal_m(shape: TopoDS_Shape) -> float:
+    box = Bnd_Box()
+    BRepBndLib.Add_s(shape, box)
+    return float(box.CornerMin().Distance(box.CornerMax()))
+
+
+def _no_volume_bound_m3(shape: TopoDS_Shape, signature: ShapeSignature) -> float | None:
+    """Volume bound of a shape without volume, or ``None`` when ``shape`` has a volume.
+
+    OCCT gives a flat open shell a volume of zero, or of rounding noise when it is not
+    parallel to a coordinate plane, so the volume is compared with area times diagonal and
+    not with zero. A shape with a solid always counts as having a volume, however thin it is.
+    """
+    if signature.solids:
+        return None
+    bound_m3 = STEP_VERIFY_RTOL * signature.area_m2 * _bounding_box_diagonal_m(shape)
+    return bound_m3 if abs(signature.volume_m3) <= bound_m3 else None
+
+
+def _placement_problems(
+    shape: TopoDS_Shape, restored: TopoDS_Shape, *, of_surface: bool
+) -> list[str]:
+    """Differences in position and orientation: center of mass and inertia matrix.
+
+    With ``of_surface`` they are those of the faces, for a shape without volume: OCCT returns
+    a center of mass at the origin and a zero inertia matrix for a volume of zero, wherever
+    the shape is.
+    """
+    want_center, want_inertia, diagonal = _mass_properties(shape, of_surface=of_surface)
+    got_center, got_inertia, _ = _mass_properties(restored, of_surface=of_surface)
     problems: list[str] = []
     center_tolerance = STEP_VERIFY_RTOL * diagonal
     shift = math.dist(got_center, want_center)
@@ -1447,7 +1486,8 @@ def _placement_problems(shape: TopoDS_Shape, restored: TopoDS_Shape) -> list[str
             f"center of mass moved by {format_significant(shift, 3)} m "
             f"(tolerance {format_significant(center_tolerance, 3)} m)"
         )
-    inertia_tolerance = STEP_VERIFY_RTOL * abs(volume_m3(shape)) * diagonal**2
+    mass = area_m2(shape) if of_surface else abs(volume_m3(shape))
+    inertia_tolerance = STEP_VERIFY_RTOL * mass * diagonal**2
     if any(
         abs(got - want) > inertia_tolerance
         for got, want in zip(got_inertia, want_inertia, strict=True)
@@ -1463,8 +1503,10 @@ def verify_step_file(shape: TopoDS_Shape, path: str | Path) -> ShapeSignature:
     number of solids, shells and faces as ``shape``, and agree in volume and area within
     :data:`STEP_VERIFY_RTOL`. Position and orientation are checked through the center of
     mass and the inertia matrix about the origin, within the tolerances described at
-    :data:`STEP_VERIFY_RTOL`, so a moved, mirrored or shell-only result fails. Not checked:
-    the numbers of edges and vertices, the surface types, and the geometry between these
+    :data:`STEP_VERIFY_RTOL`, so a moved, mirrored or shell-only result fails. For a shape
+    without volume, such as a flat open shell, they are those of its surface. Not checked: the
+    position of edges and vertices outside any face (a shape with no faces passes wherever it
+    is), the numbers of edges and vertices, the surface types, and the geometry between these
     integral quantities (a mirror through a plane that leaves the center of mass and all
     second moments unchanged is not seen); ``passed`` does not mean the geometry is identical.
 
@@ -1510,18 +1552,19 @@ def verify_step_file(shape: TopoDS_Shape, path: str | Path) -> ShapeSignature:
     ):
         if got_count != want_count:
             problems.append(f"{label} {got_count}, expected {want_count}")
-    for label, got, want, unit in (
-        ("volume", actual.volume_m3, expected.volume_m3, "m3"),
-        ("area", actual.area_m2, expected.area_m2, "m2"),
+    no_volume_bound_m3 = _no_volume_bound_m3(shape, expected)
+    for label, got, want, unit, abs_tol in (
+        ("volume", actual.volume_m3, expected.volume_m3, "m3", no_volume_bound_m3 or 0.0),
+        ("area", actual.area_m2, expected.area_m2, "m2", 0.0),
     ):
-        if not math.isclose(got, want, rel_tol=STEP_VERIFY_RTOL):
+        if not math.isclose(got, want, rel_tol=STEP_VERIFY_RTOL, abs_tol=abs_tol):
             relative = abs(got - want) / abs(want) if want else math.inf
             problems.append(
                 f"{label} {format_significant(got, 9)} {unit}, "
                 f"expected {format_significant(want, 9)} {unit} "
                 f"(relative difference {format_significant(relative, 3)})"
             )
-    problems.extend(_placement_problems(shape, restored))
+    problems.extend(_placement_problems(shape, restored, of_surface=no_volume_bound_m3 is not None))
     if problems:
         raise StepVerificationError(
             "the STEP file written does not match the solid: "
