@@ -9,7 +9,9 @@ solids, imported STL and STEP models and the meshes handed to ``mrfoundry.mesh``
 
 This module also holds the one check run on every imported surface mesh: plausibility of the
 overall size (a common sign of a wrong length unit), watertightness, orientation (of the
-whole surface and of each separate body) and overlapping bodies.
+whole surface and of each separate body) and overlapping bodies. The overlap check needs a
+watertight, consistently oriented surface; when it is skipped and the surface has several
+shells, the warning about the surface says so.
 """
 
 from __future__ import annotations
@@ -237,6 +239,11 @@ class SurfaceMesh:
 def check_surface_mesh(mesh: SurfaceMesh, *, source_unit: str) -> list[ImportWarning]:
     """Run the plausibility and integrity checks on an imported surface mesh.
 
+    Overlapping bodies are looked for only in a watertight, consistently oriented surface:
+    on any other the test is not reliable (:func:`~mrfoundry.geometry.shells.overlapping_shells`).
+    The message of the ``NOT_WATERTIGHT`` or ``INCONSISTENT_WINDING`` warning then says that
+    overlaps were not checked, if the surface has more than one shell.
+
     Args:
         mesh: The imported surface, in meters.
         source_unit: The length unit the file was read in, used in the messages.
@@ -264,14 +271,15 @@ def check_surface_mesh(mesh: SurfaceMesh, *, source_unit: str) -> list[ImportWar
                 ImportWarningCode.NOT_WATERTIGHT,
                 f"the surface is not watertight ({open_edges} edges are not shared by "
                 "exactly two triangles), so it does not enclose a volume; repair the model "
-                "in CAD before analysis",
+                f"in CAD before analysis{_overlap_not_checked_note(mesh)}",
             )
         )
     elif not tri.is_winding_consistent:
         found.append(
             ImportWarning(
                 ImportWarningCode.INCONSISTENT_WINDING,
-                "neighboring triangles have opposite orientation; the volume is unreliable",
+                "neighboring triangles have opposite orientation; the volume is unreliable"
+                f"{_overlap_not_checked_note(mesh)}",
             )
         )
     else:
@@ -319,6 +327,24 @@ def _inverted_body_warning(mesh: SurfaceMesh, structure: ShellStructure) -> Impo
         "pointing inwards (volume is not positive); the volume enclosed by the surface "
         f"({mesh.volume_m3:.6g} m3) subtracts them instead of adding them, the bodies "
         f"enclose {structure.material_volume_m3:.6g} m3; fix the orientation in CAD",
+    )
+
+
+def _overlap_not_checked_note(mesh: SurfaceMesh) -> str:
+    """End of a warning message for a surface whose shells were not checked for overlaps.
+
+    Empty for a single shell. Only the shells are counted: their roles and the tests between
+    them mean nothing here, and take long for a broken file with a shell per triangle.
+    """
+    # Imported here: the shells module builds on SurfaceMesh.
+    from mrfoundry.geometry.shells import count_shells
+
+    count = count_shells(mesh)
+    if count < 2:
+        return ""
+    return (
+        f"; overlapping bodies were not checked: the surface has {count} separate shells, and "
+        "the check needs closed, consistently oriented ones"
     )
 
 
