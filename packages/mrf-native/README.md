@@ -35,8 +35,8 @@ implementation is a bottleneck.
   C++20 (`__cplusplus`, or `_MSVC_LANG` on MSVC, at least `202002L`). As far as we know
   from the compilers' documentation, that means GCC 11, Clang 10, or MSVC 19.29
   (Visual Studio 2019 16.11) or newer. GCC 10 reports `201709L` in C++20 mode, so it stops
-  at that assert. Of all these compilers, we have only tested the ones that the Linux and
-  Windows entries above name with a version.
+  at that assert. We have only tested the versions that the Linux and Windows entries
+  above name.
 - The module is installed only by `uv sync --all-packages`, which the repo's README and CI
   use. A plain `uv sync` leaves it out, because no other package depends on it yet.
 
