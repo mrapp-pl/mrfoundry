@@ -7,15 +7,17 @@ name: Nightly
 # The hot-spot convergence h vs h/2 of the T0 solids is reported the same way (no threshold).
 #
 # It also runs the EDT benchmark (tools/bench_edt.py, T0 solids) several times and keeps the
-# summary with the spread across repetitions as an artifact, so that the noise of the runner
-# is known before a threshold is trusted. When a previous successful nightly on the default
-# branch left such an artifact, a median time more than 20 % above it (PLAN section 5, see
-# REGRESSION_THRESHOLD in tools/bench_compare.py) is reported as a warning annotation; it
-# never fails the job, and no baseline number is stored in the repository. A case that failed
-# (crashed, out of memory) or a baseline case that is missing now is a warning too. A set of
-# runs in which no case ended ok fails the step (tools/bench_compare.py exits with 1), so that
-# the broken run is not taken as the next night's baseline (only successful runs are). The
-# report is still appended to the job summary before the step fails.
+# summary with the spread across repetitions as an artifact. All repetitions of a run use one
+# runner, so the spread covers the noise of that runner only, not the difference between two
+# runners. The summary and the report therefore name the CPU model, and a comparison between
+# different or unknown CPUs says that a growth may come from the runner. When a previous
+# successful nightly on the default branch left such an artifact, a median time more than 20 %
+# above it (PLAN section 5, see REGRESSION_THRESHOLD in tools/bench_compare.py) is reported as
+# a warning annotation; it never fails the job, and no baseline number is stored in the
+# repository. A case that failed (crashed, out of memory) or a baseline case that is missing now
+# is a warning too. A set of runs in which no case ended ok fails the step (tools/bench_compare.py
+# exits with 1), so that the broken run is not taken as the next night's baseline (only successful
+# runs are). The report is still appended to the job summary before the step fails.
 #
 # The hot-spot step benchmark (tools/bench_hot_spots.py, step zones) is run and compared the same
 # way, with the same threshold and the same noise rule (the growth must also exceed the spread
@@ -70,7 +72,8 @@ env:
   # Repetitions for the PLACEHOLDER T1/T4 cases (larger grids at 1 mm, so fewer repetitions).
   EDT_PLACEHOLDER_REPETITIONS: "3"
   # Runs of the hot-spot benchmark (each one a fresh process with HOT_SPOTS_BENCH_REPEAT steps
-  # per case); the spread across the runs is the runner noise used by tools/bench_compare.py.
+  # per case); the spread across the runs is the noise within one runner used by
+  # tools/bench_compare.py.
   HOT_SPOTS_BENCH_RUNS: "3"
   HOT_SPOTS_BENCH_REPEAT: "3"
 
