@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -16,6 +17,8 @@ from types import ModuleType, SimpleNamespace
 import pytest
 
 TOOL = Path(__file__).resolve().parents[1] / "bench_gui.py"
+CHILD_TIMEOUT_S = 120.0
+"""Limit for a child process that ends within seconds unless it hangs."""
 
 
 def _load_tool() -> ModuleType:
@@ -198,6 +201,14 @@ def test_main_passes_the_threshold_to_measure(monkeypatch: pytest.MonkeyPatch) -
         ("--generate", "-1"),
         ("--generate", "10"),
         ("--generate", "abc"),
+        ("--spacing-mm", "0"),
+        ("--spacing-mm", "-1"),
+        ("--spacing-mm", "nan"),
+        ("--spacing-mm", "inf"),
+        ("--spacing-mm", "abc"),
+        ("--profile-top", "0"),
+        ("--profile-top", "-3"),
+        ("--profile-top", "1.5"),
     ],
 )
 def test_an_option_out_of_range_is_a_usage_error(
@@ -233,3 +244,61 @@ def test_generate_accepts_both_ends_of_its_range(
     monkeypatch.setattr(tool, "measure", lambda *args, **kwargs: {"interactions": {}})
     assert tool.main(["--repeat", "1", "--generate", str(subdivisions)]) == 0
     assert written == [subdivisions]
+
+
+@pytest.mark.gui
+def test_a_failed_analysis_ends_the_tool_with_one_error_line(tmp_path: Path) -> None:
+    """The app reports the failure in a modal dialog, which nobody closes here.
+
+    A child process, because the old code hung in the dialog and could only be killed.
+    """
+    out = tmp_path / "r.json"
+    # Valid, but far more cells than the grid generator allows, so it fails at once.
+    argv = ["--generate", "0", "--repeat", "1", "--no-3d", "--spacing-mm", "0.001"]
+    child = subprocess.run(
+        [sys.executable, str(TOOL), *argv, "--out", str(out)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=CHILD_TIMEOUT_S,
+        check=False,
+    )
+    assert child.returncode == 1, child.stderr
+    assert child.stdout == ""
+    assert not out.exists()
+    errors = [line for line in child.stderr.splitlines() if line.startswith("error:")]
+    assert len(errors) == 1, child.stderr
+    assert errors[0].startswith("error: start_analysis: The distance field could not be computed: ")
+    assert "Traceback" not in child.stderr
+
+
+@pytest.mark.gui
+def test_message_boxes_are_recorded_and_then_restored(qapp: object) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    tool = _load_tool()
+    names = ("exec", "warning", "critical", "information", "question")
+    before = {name: getattr(QMessageBox, name) for name in names}
+    with tool._recorded_dialogs() as shown:
+        QMessageBox(QMessageBox.Icon.Warning, "title", "from a box").exec()
+        QMessageBox.warning(None, "title", "from a static call")
+    assert shown == ["from a box", "from a static call"]
+    assert {name: getattr(QMessageBox, name) for name in names} == before
+
+
+def test_a_dialog_makes_the_interaction_fail_with_its_text() -> None:
+    tool = _load_tool()
+    dialogs: list[str] = []
+    with tool._dialog_is_failure("save", dialogs):
+        pass
+    with (
+        pytest.raises(tool.InteractionError, match="did not run"),
+        tool._dialog_is_failure("save", dialogs),
+    ):
+        raise tool.InteractionError("save: the interaction did not run")
+    dialogs.append("Not saved:\ndisk full")
+    with (
+        pytest.raises(tool.InteractionError, match=r"^save: Not saved: disk full$"),
+        tool._dialog_is_failure("save", dialogs),
+    ):
+        raise tool.InteractionError("save: the interaction did not run")
