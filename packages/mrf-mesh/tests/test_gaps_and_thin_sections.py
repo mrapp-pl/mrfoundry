@@ -9,10 +9,12 @@ issue #239, built as one watertight body with ``t0.boxes_union_mesh``.
 
 import math
 import re
+from collections.abc import Iterator
 
 import edt
 import numpy as np
 import pytest
+from numpy.typing import NDArray
 
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.geometry.shells import find_shells, on_material_boundary
@@ -587,6 +589,86 @@ def test_the_thin_section_measure_is_its_definition(
     # Never larger than the smallest ball that counts the point, so a grid with the required
     # voxels across it does not count it.
     assert np.all(thickness <= np.array(largest) * (1.0 + 1e-9))
+
+
+def _pairs_searched(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Record the number of (asked point, point in its ball) pairs of every chunk."""
+    pairs: list[int] = []
+    chunks = fill_check._pair_chunks
+
+    def counted(
+        queries: NDArray[np.int64], counts: NDArray[np.int64]
+    ) -> Iterator[NDArray[np.int64]]:
+        pairs.append(int(counts.sum()))
+        return chunks(queries, counts)
+
+    monkeypatch.setattr(fill_check, "_pair_chunks", counted)
+    return pairs
+
+
+@pytest.mark.parametrize(
+    "solid",
+    [
+        t0.l_junction(0.02, 0.1, 0.2),
+        t0.t_junction(0.02, 0.12, 0.08, 0.2),
+        t0.x_junction(0.02, 0.12, 0.2),
+    ],
+    ids=lambda s: s.name,
+)
+def test_a_threshold_far_above_the_wall_searches_few_points(
+    monkeypatch: pytest.MonkeyPatch, solid: t0.T0Solid
+) -> None:
+    # Voxels far longer along the extrusion than across the 20 mm wall: the threshold is
+    # four times the wall, and the samples follow the small voxel face, so the ball of the
+    # threshold holds tens of thousands of points. Searching all of them took minutes on
+    # the finer grid of the mrf-analysis test of the junction radii.
+    pairs = _pairs_searched(monkeypatch)
+    share = sections_thinner_than(
+        solid.mesh.triangles_m, _inward_normals(solid.mesh), 0.08, (0.001, 0.001, 0.02)
+    )
+    assert share.fraction > 0.5
+    assert share.section_m == pytest.approx(0.02, rel=1e-6)
+    assert 0 < sum(pairs) < 500 * fill_check._MAX_THIN_SECTION_QUERIES
+
+
+def test_the_faces_next_to_a_box_edge_are_not_searched(monkeypatch: pytest.MonkeyPatch) -> None:
+    # No face of the cube faces another one within half its edge, and the neighbors at 90
+    # degrees never can.
+    pairs = _pairs_searched(monkeypatch)
+    cube = t0.cube(0.1).mesh
+    share = sections_thinner_than(cube.triangles_m, _inward_normals(cube), 0.05, (0.001,) * 3)
+    assert share.fraction == 0.0
+    assert sum(pairs) == 0
+
+
+@pytest.mark.parametrize("solid", [t0.l_junction(0.02, 0.1, 0.2), t0.sphere(0.01)], ids=["l", "s"])
+def test_the_search_on_a_solid_is_the_definition(solid: t0.T0Solid) -> None:
+    # Unlike random normals, those of a solid come in a few directions or close to each
+    # other, and points lie in front of each other across the section.
+    triangles = solid.mesh.triangles_m
+    points, index = fill_check._surface_samples(triangles, 3_000)
+    normals = _inward_normals(solid.mesh)[index]
+    everything = np.arange(len(points))
+    asked = everything[::10]
+    d = 0.08
+    thin, thickness = fill_check._section_thicknesses(points, normals, everything, asked, d)
+
+    expected_thin, expected = [], []
+    for i in asked:
+        offset = points - points[i]
+        in_ball = np.linalg.norm(offset - 0.5 * d * normals[i], axis=1) < 0.5 * d * (1.0 - 1e-9)
+        faces = -(normals @ normals[i]) >= math.cos(OPPOSITE_FACE_ANGLE_RAD)
+        found = np.flatnonzero(in_ball & faces)
+        expected_thin.append(len(found) > 0)
+        if len(found):
+            along = offset[found] @ normals[i]
+            first = np.argmin((offset[found] ** 2).sum(axis=1) / along)
+            m_q = normals[found[first]]
+            tangent = -2.0 * (offset[found[first]] @ m_q) / (1.0 - m_q @ normals[i])
+            expected.append(max(along[first], tangent))
+    assert sum(expected_thin) > len(asked) // 2
+    assert thin.tolist() == expected_thin
+    np.testing.assert_allclose(thickness, expected, rtol=1e-9)
 
 
 @pytest.mark.parametrize("coarse", [2.0, 5.0, 20.0])

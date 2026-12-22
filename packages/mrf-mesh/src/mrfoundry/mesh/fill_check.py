@@ -180,11 +180,17 @@ _MAX_THIN_SECTION_QUERIES = 5_000
 # once, unless a single query has more: it bounds the memory, not the result. A software
 # limit.
 _SECTION_PAIR_CHUNK = 250_000
-# Ball diameters the thin-section measure tries in turn, as shares of the threshold. The
-# balls at a point lie inside each other, so a point found on a thin section with a smaller
-# one needs no larger one, which can hold far more points: this saves time, the result is
-# that of the last one alone. A software parameter.
-_BALL_SHARES = (1.0 / 16.0, 1.0 / 4.0, 1.0)
+# The thin-section measure searches every ``stride``-th facing point for these strides in
+# turn. A facing point found with a large stride bounds the ball that holds the first one
+# among the points of the next stride, so the search over all of them needs only a small
+# ball even where the threshold is far above the section. This saves time, the result is
+# that of the last stride alone. Software parameters.
+_SEARCH_STRIDES = (256, 16, 1)
+# Cells per axis of the grid that groups the unit normals of the facing points; odd, so that
+# the normals of faces along the axes lie in the middle of a cell. A software parameter.
+_NORMAL_CELLS = 5
+# Margin for rounding on the angles that rule a group of normals out. A numerical parameter.
+_ANGLE_MARGIN_RAD = 1e-6
 # Generator of the R2 sequence: the plastic number, the real root of x**3 = x + 1 (a
 # mathematical constant).
 _PLASTIC_NUMBER = 1.324717957244746
@@ -463,45 +469,91 @@ def _section_thicknesses(
     """Which asked points lie on a section thinner than the threshold, with the given
     points as the facing surface (see :func:`_thin_sections`), and the section thickness
     at each of those."""
-    thin = np.zeros(len(asked), dtype=bool)
     thickness = np.zeros(len(asked))
     if len(facing) == 0 or len(asked) == 0:
-        return thin, thickness[thin]
+        return np.zeros(len(asked), dtype=bool), thickness[:0]
     from scipy.spatial import cKDTree  # heavy: keep it off the import path of the CLI
 
     min_cosine = math.cos(OPPOSITE_FACE_ANGLE_RAD) * (1.0 - _THIN_SECTION_RTOL)
-    tree = cKDTree(points[facing])
-    for share in _BALL_SHARES:
-        ball_radius_m = 0.5 * share * thin_section_m
-        radius = ball_radius_m * (1.0 - _THIN_SECTION_RTOL)
-        left = np.flatnonzero(~thin)
-        centers = points[asked[left]] + ball_radius_m * inward[asked[left]]
-        # The ball touches the face of its own point from inside, so on a part without thin
-        # sections most balls are empty.
+    ball_radius_m = 0.5 * thin_section_m
+    at, normals = points[asked], inward[asked]
+    # The facing point each asked point meets first so far, and the diameter of the ball
+    # through it.
+    met = np.full(len(asked), -1, dtype=np.int64)
+    met_diameter = np.full(len(asked), np.inf)
+    groups = _facing_groups(inward, facing, normals, math.acos(min_cosine))
+    for stride, (members, queries) in itertools.product(_SEARCH_STRIDES, groups):
+        candidates = members[::stride]
+        tree = cKDTree(points[candidates])
+        # The balls at a point lie inside each other: no point outside the ball through the
+        # facing point found so far is met before it. The margin keeps that point itself in.
+        radii = np.minimum(0.5 * met_diameter[queries] * (1.0 + _THIN_SECTION_RTOL), ball_radius_m)
+        centers = at[queries] + radii[:, None] * normals[queries]
+        radii *= 1.0 + _THIN_SECTION_RTOL
         counts = np.asarray(
-            tree.query_ball_point(centers, radius, return_length=True), dtype=np.int64
+            tree.query_ball_point(centers, radii, return_length=True), dtype=np.int64
         )
         occupied = np.flatnonzero(counts)
         for chunk in _pair_chunks(occupied, counts[occupied]):
-            near = tree.query_ball_point(centers[chunk], radius)
+            near = tree.query_ball_point(centers[chunk], radii[chunk])
             pairs = int(counts[chunk].sum())
-            found = facing[np.fromiter(itertools.chain.from_iterable(near), np.int64, pairs)]
-            query = np.repeat(left[chunk], counts[chunk])
-            normal = inward[asked[query]]
-            cosine = -np.einsum("ij,ij->i", inward[found], normal)
-            faces = cosine >= min_cosine
-            found, query, normal, cosine = found[faces], query[faces], normal[faces], cosine[faces]
-            offset = points[found] - points[asked[query]]
-            along = np.einsum("ij,ij->i", offset, normal)
+            found = candidates[np.fromiter(itertools.chain.from_iterable(near), np.int64, pairs)]
+            query = np.repeat(queries[chunk], counts[chunk])
+            cosine = -np.einsum("ij,ij->i", inward[found], normals[query])
+            offset = points[found] - at[query]
+            from_center = offset - ball_radius_m * normals[query]
+            counted = (cosine >= min_cosine) & (
+                np.einsum("ij,ij->i", from_center, from_center)
+                <= (ball_radius_m * (1.0 - _THIN_SECTION_RTOL)) ** 2
+            )
+            found, query, cosine = found[counted], query[counted], cosine[counted]
+            offset = offset[counted]
+            along = np.einsum("ij,ij->i", offset, normals[query])
             # Positive inside the ball; the diameter of the ball through each facing point.
             diameter = np.einsum("ij,ij->i", offset, offset) / along
             order = np.lexsort((found, diameter, query))
             first, start = np.unique(query[order], return_index=True)
-            met = order[start]
-            height = -np.einsum("ij,ij->i", offset[met], inward[found[met]])
-            thin[first] = True
-            thickness[first] = np.maximum(along[met], 2.0 * height / (1.0 + cosine[met]))
+            pair = order[start]
+            # Of two points at the same diameter the one with the lower index counts, so the
+            # result does not depend on the order of the groups.
+            sooner = (diameter[pair] < met_diameter[first]) | (
+                (diameter[pair] == met_diameter[first]) & (found[pair] < met[first])
+            )
+            first, pair = first[sooner], pair[sooner]
+            met[first], met_diameter[first] = found[pair], diameter[pair]
+            height = -np.einsum("ij,ij->i", offset[pair], inward[found[pair]])
+            thickness[first] = np.maximum(along[pair], 2.0 * height / (1.0 + cosine[pair]))
+    thin: NDArray[np.bool_] = met >= 0
     return thin, thickness[thin]
+
+
+def _facing_groups(
+    inward: NDArray[np.float64],
+    facing: NDArray[np.int64],
+    normals: NDArray[np.float64],
+    max_angle_rad: float,
+) -> list[tuple[NDArray[np.int64], NDArray[np.int64]]]:
+    """The facing points grouped by their inward normal, each group with the asked points
+    (positions in ``normals``) that it can face; groups that face none are left out.
+
+    A point next to a box edge has the other face of the edge in its ball, often with far
+    more samples than the facing one. Those never face it, and in a group of their own they
+    are not searched at all.
+    """
+    cells = np.floor(0.5 * (inward[facing] + 1.0) * _NORMAL_CELLS).astype(np.int64)
+    cells = np.clip(cells, 0, _NORMAL_CELLS - 1)
+    key = np.ravel_multi_index(tuple(cells.T), (_NORMAL_CELLS,) * 3)
+    groups = []
+    for value in np.unique(key):
+        members = facing[key == value]
+        axis = inward[members].mean(axis=0)
+        axis /= np.linalg.norm(axis)
+        spread = math.acos(min(1.0, float((inward[members] @ axis).min())))
+        angle = np.arccos(np.clip(-(normals @ axis), -1.0, 1.0))
+        queries = np.flatnonzero(angle <= max_angle_rad + spread + _ANGLE_MARGIN_RAD)
+        if len(queries):
+            groups.append((members, queries))
+    return groups
 
 
 def _pair_chunks(
