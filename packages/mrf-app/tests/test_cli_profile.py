@@ -22,6 +22,7 @@ from mrfoundry.app.cli_profile import (
 )
 from mrfoundry.core.bibtex import BIBTEX_READ_ERRORS, bibtex_read_error, load_bibtex_keys
 from mrfoundry.core.profile import canonical_file_hash, profile_content_hash
+from mrfoundry.core.profile_check import CheckReport
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "profiles"
@@ -148,6 +149,17 @@ def test_check_prints_the_left_out_pours_as_a_note(tmp_path: Path) -> None:
     # The result line counts the notes, so stdout alone shows that pours were left out.
     warnings = len(_lines(err, "warning:"))
     assert out.endswith(f", 0 error(s), {warnings} warning(s), 1 note(s)\n"), out
+
+
+def test_check_prints_every_note_also_when_the_check_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    report = CheckReport(errors=["broken"], notes=["first", "second"])
+    monkeypatch.setattr(cli_profile, "check_profile", lambda *_args, **_kwargs: report)
+    code, out, err = _run("check", str(PROFILE_A))
+    assert code == EXIT_ERROR
+    assert err.splitlines() == ["note: first", "note: second", "error: broken"]
+    assert out.endswith(", 1 error(s), 0 warning(s), 2 note(s)\n"), out
 
 
 def test_check_without_notes_does_not_mention_them() -> None:
