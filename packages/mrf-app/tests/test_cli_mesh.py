@@ -296,7 +296,7 @@ def test_the_grid_gets_the_analysis_thread_count(
 def test_a_project_without_a_model_is_one_error_line(tmp_path: Path) -> None:
     project = tmp_path / "empty.mrcast"
     now = datetime(2026, 12, 1, tzinfo=UTC)
-    save_project(Project(name="empty", created_at=now, modified_at=now), project)
+    save_project(Project(name="empty", created_at=now, modified_at=now), project, {})
     code, out, err = _run("mesh", project)
     assert (code, out) == (1, "")
     assert err == "error: project 'empty' has no casting model to mesh\n"
