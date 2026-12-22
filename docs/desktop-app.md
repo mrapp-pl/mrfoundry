@@ -81,7 +81,7 @@ window is not modal, so it can stay open next to the main window, and it follows
 language. The same table is described in [Keyboard shortcuts](user/keyboard-shortcuts.md).
 The entry has the key Ctrl+F1, and it stays available while an analysis or another job runs.
 
-**Help > About** shows the version and, when the app could write one, the path of its log file.
+**Help > About** shows the version, the license and, when the app could write one, the path of its log file.
 **Help > Third-party licenses** opens the license notices installed with the app.
 **Help > About Qt** shows the standard About Qt dialog of Qt, the GUI toolkit of the app, with
 the Qt version the app runs on.

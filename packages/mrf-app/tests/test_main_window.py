@@ -70,6 +70,9 @@ _ABOUT_TEXT = (
     "{app}, version {version}.\n\n"
     "Design of risers and gating systems for castings, with a source for every number."
 )
+_ABOUT_LICENSE = (
+    "Source-available under the {license}. Commercial use needs a separate license: {contact}"
+)
 
 
 def _plotter(window: "MainWindow") -> "QtInteractor":
@@ -200,12 +203,24 @@ def test_about_dialog_text_in_both_languages(window: "MainWindow", translated: T
 
     assert window.about_title() == "About mrFOUNDRY Cast Design"
     assert "Design of risers and gating systems for castings" in window.about_text()
-    assert window.about_text() == _ABOUT_TEXT.format(app=APP_NAME, version=app_version())
+    license_values = {
+        "license": "PolyForm Noncommercial License 1.0.0",
+        "contact": "kontakt@mrapp.pl",
+    }
+    assert window.about_text() == "\n\n".join(
+        [
+            _ABOUT_TEXT.format(app=APP_NAME, version=app_version()),
+            _ABOUT_LICENSE.format(**license_values),
+        ]
+    )
 
     window.set_language("pl")
     assert window.about_title() == translated("pl", _ABOUT_TITLE).format(app=APP_NAME)
-    assert window.about_text() == translated("pl", _ABOUT_TEXT).format(
-        app=APP_NAME, version=app_version()
+    assert window.about_text() == "\n\n".join(
+        [
+            translated("pl", _ABOUT_TEXT).format(app=APP_NAME, version=app_version()),
+            translated("pl", _ABOUT_LICENSE).format(**license_values),
+        ]
     )
 
 

@@ -130,7 +130,9 @@ Some of the bundled libraries are LGPL-licensed: Qt through PySide6 and shiboken
 In the install folder they are separate files (Qt's DLLs and the Python extension modules
 under `_internal\`), not linked into `mrfoundry.exe`, so they can be replaced by files of
 the same name. This is a statement of how the bundle is laid out, not a statement of license
-terms; the project's own license decision is still open (ADR 0002).
+terms. mrFOUNDRY itself is under the [PolyForm Noncommercial License 1.0.0](../LICENSE)
+(ADR 0002): the setup shows it for acceptance, and the spec copies it to
+`licenses\LICENSE.txt`.
 
 Left out on purpose (see `excludes` in the spec): test and type-checking tools (mypy must
 stay out: pyvista loads its mypy plugin when it finds mypy), Tk, other Qt bindings and

@@ -10,6 +10,7 @@ on:
     branches: [main]
     paths:
       - "installer/**"
+      - "LICENSE"
       - "docs/theory/refs.bib"
       - "docs/user/**"
       - "packages/*/src/**"
@@ -276,6 +277,9 @@ jobs:
           if (-not (Test-Path $notices)) { throw "$notices is missing from the bundle" }
           if ((Get-FileHash $notices).Hash -ne (Get-FileHash "$env:RUNNER_TEMP\licenses\THIRD-PARTY-NOTICES.txt").Hash) {
             throw "bundled notices differ from the regenerated ones"
+          }
+          if ((Get-FileHash "$bundled\LICENSE.txt").Hash -ne (Get-FileHash LICENSE).Hash) {
+            throw "licenses\LICENSE.txt is missing from the bundle or differs from LICENSE"
           }
           $text = Get-Content $notices -Raw
           foreach ($name in 'PySide6', 'shiboken6', 'edt', 'cadquery-ocp-novtk', 'vtk', 'numpy', 'scipy') {
