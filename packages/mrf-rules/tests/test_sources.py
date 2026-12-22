@@ -9,6 +9,7 @@ import pytest
 
 from mrfoundry.core.profile import profile_source_key
 from mrfoundry.core.validity import WarningCode
+from mrfoundry.rules.gating import RunnerType, check_series_runner_split
 from mrfoundry.rules.sources import check_finite, check_source_keys, missing_source_warning
 
 
@@ -189,3 +190,32 @@ def test_check_finite_describes_an_int_too_large_to_show(value: int) -> None:
     # the digit limit instead of check_finite's error.
     with pytest.raises(ValueError, match=r"^x = an int too large to show is not a finite number$"):
         check_finite(value, name="x")
+
+
+def test_numpy_scalars_are_accepted() -> None:
+    # A NumPy scalar is a numbers.Real, as in mrfoundry.core: check_finite and the count
+    # of the gating rules accept it and return a plain float or int, with the same value.
+    np = pytest.importorskip("numpy")
+    for value in (np.float16(0.5), np.float32(0.1), np.float64(2.5)):
+        number = check_finite(value, name="x")
+        assert type(number) is float
+        assert number == float(value)
+    assert check_finite(np.int64(2), name="x") == 2.0
+    assert type(check_finite(np.int64(2), name="x")) is float
+    # The count of ingates: a NumPy integer is an index, a float is not, and a bool is
+    # rejected by name even though it is an int.
+    result = check_series_runner_split(
+        runner_type=RunnerType.SERIES_ONE_SIDE, ingate_count=np.int64(2)
+    )
+    assert result.value is True
+    with pytest.raises(TypeError, match="must be an integer"):
+        check_series_runner_split(
+            runner_type=RunnerType.SERIES_ONE_SIDE,
+            ingate_count=np.float32(2.0),
+        )
+    with pytest.raises(TypeError, match="must be an integer"):
+        check_series_runner_split(runner_type=RunnerType.SERIES_ONE_SIDE, ingate_count=True)
+    with pytest.raises(TypeError, match="number"):
+        check_finite(True, name="x")
+    with pytest.raises(TypeError, match="number"):
+        check_finite(np.bool_(True), name="x")

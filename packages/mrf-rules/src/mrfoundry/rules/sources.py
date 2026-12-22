@@ -15,6 +15,7 @@ for ``data/constants/``. Here a key only has to look like a BibTeX key.
 import math
 import re
 from collections.abc import Iterable
+from numbers import Real
 from typing import Final
 
 from mrfoundry.core.constants import BIBTEX_KEY_PATTERN, TODO_SOURCE
@@ -94,13 +95,16 @@ def missing_source_warning(*, quantity: str, value: float) -> RuleWarning:
 def check_finite(value: float, *, name: str) -> float:
     """Return ``value`` as a float, or raise when it is not a finite number.
 
+    A real number is an int, a float or a NumPy scalar (``numbers.Real``), as in
+    mrfoundry.core. A bool is an int, so it is rejected by name.
+
     Raises:
         TypeError: if ``value`` is a bool or not a real number.
         ValueError: if ``value`` is NaN or infinite, or an integer too large for a float.
             The message shows the value, except for an int with more digits than
             ``sys.get_int_max_str_digits()``, which is described instead.
     """
-    if isinstance(value, bool) or not isinstance(value, int | float):
+    if isinstance(value, bool) or not isinstance(value, Real):
         raise TypeError(f"{name} must be a number, got {type(value).__name__}")
     try:
         number = float(value)

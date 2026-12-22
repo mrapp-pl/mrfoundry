@@ -45,6 +45,7 @@ a physical value.
 
 import itertools
 import math
+import operator
 from collections.abc import Sequence, Sized
 from enum import StrEnum
 from typing import Final, NamedTuple
@@ -341,23 +342,29 @@ def _denominator(*factors: tuple[str, float], name: str) -> float:
 
 
 def _count(value: int, *, name: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int):
+    # An index-able integer (an int or a NumPy integer) is a count; a bool is an int, so it is
+    # rejected by name, and a float is not index-able, so it is rejected too.
+    if isinstance(value, bool):
         raise TypeError(f"{name} must be an integer, got {type(value).__name__}")
-    if value < 1:
-        raise ValueError(f"{name} = {value} must be at least 1")
+    try:
+        count = operator.index(value)
+    except TypeError:
+        raise TypeError(f"{name} must be an integer, got {type(value).__name__}") from None
+    if count < 1:
+        raise ValueError(f"{name} = {count} must be at least 1")
     # As check_finite: an integer beyond the float range raises OverflowError when a rule
     # turns it into a float; report it as the ValueError of the Raises sections. The value
     # is not printed, since a very long integer cannot even be turned into a string.
     try:
-        float(value)
+        float(count)
     except OverflowError:
         raise ValueError(f"{name} is too large for a float") from None
-    if value > MAX_COUNT:
+    if count > MAX_COUNT:
         raise ValueError(
-            f"{name} = {value} is above {MAX_COUNT}, the software limit of the rules on the "
+            f"{name} = {count} is above {MAX_COUNT}, the software limit of the rules on the "
             "number of ingates or filters (MAX_COUNT)"
         )
-    return value
+    return int(count)
 
 
 def _enum[E: StrEnum](kind: type[E], value: E | str, *, name: str) -> E:

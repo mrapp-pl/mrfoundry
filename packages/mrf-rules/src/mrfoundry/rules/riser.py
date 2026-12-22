@@ -258,7 +258,8 @@ def cylinder_modulus_m(
         ValueError: if a dimension is not a positive finite number, or the dimensions are
             so large or small that the modulus or the partial product ``D H`` overflows or
             underflows.
-        TypeError: if ``top_cools`` or ``bottom_cools`` is not a bool.
+        TypeError: if a dimension is not a number, or ``top_cools`` or ``bottom_cools``
+            is not a bool.
     """
     diameter = _positive(diameter_m, name="diameter_m")
     height = _positive(height_m, name="height_m")
@@ -324,7 +325,8 @@ def required_riser_modulus_m(
             positive finite number, ``basis`` is unknown, the exponent is missing on the
             ``"time"`` basis or given on the ``"modulus"`` basis, a source key is invalid,
             or the result overflows or underflows.
-        TypeError: if source keys are a string.
+        TypeError: if ``zone_modulus_m``, ``margin`` or ``chvorinov_exponent`` is not a
+            number, or source keys are a string.
     """
     zone_modulus = _positive(zone_modulus_m, name="zone_modulus_m")
     margin_value = _positive(margin, name="margin")
@@ -460,8 +462,8 @@ def size_cylindrical_riser(
         ValueError: if ``required_modulus_m`` or ``height_to_diameter`` is not a positive
             finite number, a source key is invalid, or a dimension, the volume or a
             partial product (``D H``, ``pi D^2``) overflows or underflows.
-        TypeError: if the source keys are a string, or ``top_cools`` or ``bottom_cools``
-            is not a bool.
+        TypeError: if ``required_modulus_m`` or ``height_to_diameter`` is not a number, the
+            source keys are a string, or ``top_cools`` or ``bottom_cools`` is not a bool.
     """
     modulus = _positive(required_modulus_m, name="required_modulus_m")
     ratio = _positive(height_to_diameter, name="height_to_diameter")
@@ -576,7 +578,8 @@ def riser_feed_volume_check(
             ``(0, 1]``, ``shrinkage`` is not in ``[0, 1)``, a source key is invalid, or a
             computed volume overflows or underflows. A negative ``shrinkage`` (net
             expansion) is outside this balance.
-        TypeError: if source keys are a string.
+        TypeError: if a volume, ``feed_efficiency`` or ``shrinkage`` is not a number, or
+            source keys are a string.
     """
     riser_volume = _positive(riser_volume_m3, name="riser_volume_m3")
     fed_volume = _positive(fed_volume_m3, name="fed_volume_m3")
