@@ -344,7 +344,9 @@ reason. The words are fixed identifiers, not translated:
   program cannot do the step yet) or `not_tracked` (the project file does not store the
   step, so its state is unknown).
 - `<reason>`: `mold_top_not_set` (step 3: the parting plane is measured along the mold top,
-  which is not set), `alloy_not_set` (step 4), `needs_riser_rules`, `needs_gating_rules`,
+  which is not set), `alloy_not_set` (step 4), `analysis_needs_rerun` (step 5: analyses are
+  stored, but each ran on another model than the project's or has a modulus of an older method
+  version), `needs_riser_rules`, `needs_gating_rules`,
   `needs_risers_and_gating` (steps 6, 7 and 8), `model_not_step` (step 9: the casting model
   is not a STEP file, so the project holds no solid to export), `step_solid_not_stored`
   (step 9: a STEP model whose solid was not stored under `cad/`) and `report_not_stored`
