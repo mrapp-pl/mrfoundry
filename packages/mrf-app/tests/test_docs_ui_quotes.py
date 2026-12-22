@@ -26,7 +26,9 @@ file (code fences and inline code skipped) is joined into one line, and every
   (``{area} cm²``, ``{name} (r{revision})``) is none. A piece that starts with a
   ``{name}`` accepts any words there, so it needs two fixed words, and a counted noun
   (``{count} frames/s``) is not enough. Quote such a text with its label, or write the
-  value as ``\\<name>``;
+  value as ``\\<name>``. A ``{name}`` at an edge where the piece was cut out of a source
+  covers one word, so it cannot hide a wrong label: "Zones with a riser: N. Unfed zones: L"
+  does not match the piece ``{count}. Unfed zones: {unfed}``;
 - a quote may also be a fragment of a source, cut at its structure: the label
   before ``: ``, the value after it, a parenthesised part (with or without the
   parentheses) or the text before `` (`` (for example "Size" for
@@ -37,8 +39,8 @@ file (code fences and inline code skipped) is joined into one line, and every
   ``Spacing\\n[mm]`` or ``{app}, version {version}.`` do not count);
 - a trailing ``.``, ``:``, ``,`` is ignored (the docs quote a sentence inside a
   sentence) and a trailing ``...`` marks a deliberate cut: the quote must then
-  be a prefix of a source (of whole words, if a ``{name}`` covers text in it;
-  a ``{name}`` at the cut then covers one word).
+  be a prefix of a source (of whole words and with two fixed words, if a
+  ``{name}`` covers text in it).
 """
 
 from __future__ import annotations
@@ -214,12 +216,12 @@ def _fragments(source: str) -> set[str]:
     return pieces
 
 
-def _has_fixed_words(piece: str) -> bool:
+def _has_fixed_words(piece: str, minimum: int) -> bool:
     """Whether the text of a piece outside its ``{name}`` placeholders says which text it is."""
     letters = rf"[^\W\d_]{{{MIN_FIXED_WORD_LETTERS},}}"
     words = re.findall(letters, re.sub(r"\{[^{}]+\}", " ", piece))
     starts_with_placeholder = re.match(r"[\W\d_]*\{", piece) is not None
-    return len(words) >= (2 if starts_with_placeholder else 1)
+    return len(words) >= (max(minimum, 2) if starts_with_placeholder else minimum)
 
 
 def _word_prefixes(piece: str) -> list[str]:
@@ -228,17 +230,20 @@ def _word_prefixes(piece: str) -> list[str]:
     return [_strip_end(piece[:end]) for end in ends]
 
 
-def _fills_template(piece: str, body: str, *, cut: bool = False) -> bool:
+def _fills_template(piece: str, source: str, body: str, *, min_words: int = 1) -> bool:
     """Whether the quote is the piece with a value for each ``{name}``.
 
-    In a cut piece a ``{name}`` at the end takes one word: it must not take the place of
-    the fixed words that follow it in the source.
+    A ``{name}`` at an edge where the piece was cut out of the source takes one word: it
+    must not take the place of the fixed words on the other side of the cut.
     """
-    if not _has_fixed_words(piece):
+    if not _has_fixed_words(piece, min_words):
         return False
-    piece_re = _to_regex(piece, r"\{[^{}]+\}", r"(?:<[^<>]+>|[^<>]+?)")
-    if cut and piece.endswith("}"):
-        piece_re = piece_re.removesuffix("[^<>]+?)") + r"[^\s<>]+)"
+    any_value, one_word = r"(?:<[^<>]+>|[^<>]+?)", r"(?:<[^<>]+>|[^\s<>]+)"
+    piece_re = _to_regex(piece, r"\{[^{}]+\}", any_value)
+    if piece.startswith("{") and not source.startswith(piece):
+        piece_re = one_word + piece_re.removeprefix(any_value)
+    if piece.endswith("}") and not source.endswith(piece):
+        piece_re = piece_re.removesuffix(any_value) + one_word
     return re.fullmatch(piece_re, body) is not None
 
 
@@ -249,9 +254,12 @@ def _matches(quote: str, sources: list[str]) -> bool:
     for source in sources:
         for piece in _fragments(source):
             if "{" in piece:
-                if _fills_template(piece, body):
+                if _fills_template(piece, source, body):
                     return True
-                if cut and any(_fills_template(p, body, cut=True) for p in _word_prefixes(piece)):
+                if cut and any(
+                    _fills_template(prefix, source, body, min_words=2)
+                    for prefix in _word_prefixes(piece)
+                ):
                     return True
             if re.fullmatch(quote_re, piece) or (cut and re.match(quote_re, piece)):
                 return True
@@ -382,9 +390,15 @@ def test_matcher_rejects_an_invented_quote() -> None:
         "nonsense (at least 4",
         "nonsense mm ...",
         "nonsense mm and more words ...",
+        "Zones with a riser: N. Unfed zones: L.",
+        "Hot spots: N. Minimum prominence of a hot spot: T mm. Computed in S s.",
+        "All is well resolved by the voxel grid: N % of its surface has no voxel outside ...",
+        "Computed with an older modulus method (v2, current v3); run the report twice.",
+        "Only nonsense ...",
+        "The project nonsense ...",
     ],
 )
-def test_matcher_rejects_wrong_words_before_a_short_piece(quote: str) -> None:
+def test_matcher_rejects_wrong_words_next_to_a_piece(quote: str) -> None:
     assert not _matches(quote, _sources())
 
 
