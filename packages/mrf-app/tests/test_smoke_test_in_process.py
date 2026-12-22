@@ -323,6 +323,7 @@ def _tools_distributions() -> tuple[str, ...]:
     return names
 
 
+@pytest.mark.gui  # renders the PDF, which needs a QApplication
 def test_report_check_logs_the_recorded_tool_versions() -> None:
     stream = io.StringIO()
     smoke_test._check_report(_Log(stream))
@@ -334,13 +335,23 @@ def test_report_check_logs_the_recorded_tool_versions() -> None:
 
 def test_expected_distributions_equal_the_tracked_list_of_the_bundle_check() -> None:
     """The bundle has no tools/ folder, so the smoke test reads the names from the code."""
-    assert set(smoke_test._expected_distributions("stl")) == set(_tools_distributions())
+    assert set(smoke_test._expected_distributions("step")) == set(_tools_distributions())
 
 
-def test_step_only_names_count_only_for_a_step_import(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(smoke_test, "_STEP_ONLY_DISTRIBUTIONS", ("mrf-cad",))
-    assert "mrf-cad" in smoke_test._expected_distributions("step")
-    assert "mrf-cad" not in smoke_test._expected_distributions("stl")
+def test_step_only_names_are_the_step_names_of_the_model_import() -> None:
+    from mrfoundry.workflow import model_import
+
+    assert smoke_test._STEP_ONLY_DISTRIBUTIONS == ("mrf-cad", "cadquery-ocp-novtk")
+    assert smoke_test._STEP_ONLY_DISTRIBUTIONS == model_import._STEP_DISTRIBUTIONS
+
+
+def test_step_only_names_count_only_for_a_step_import() -> None:
+    step = smoke_test._expected_distributions("step")
+    stl = smoke_test._expected_distributions("stl")
+    for name in ("mrf-cad", "cadquery-ocp-novtk"):
+        assert name in step
+        assert name not in stl
+    assert set(step) - set(stl) == {"mrf-cad", "cadquery-ocp-novtk"}
 
 
 def test_report_check_fails_when_a_tool_version_is_missing(
@@ -358,6 +369,7 @@ def test_report_check_fails_when_a_tool_version_is_missing(
         smoke_test._check_report(_Log(io.StringIO()))
 
 
+@pytest.mark.gui  # renders the PDF, which needs a QApplication
 def test_report_check_logs_the_recorded_build_identity() -> None:
     from mrfoundry.project.build_identity import build_versions
 

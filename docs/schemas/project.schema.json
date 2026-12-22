@@ -126,6 +126,7 @@
         "thinnest_wall_m": {
           "anyOf": [
             {
+              "exclusiveMinimum": 0.0,
               "type": "number"
             },
             {
@@ -185,6 +186,7 @@
         "voxels_across_thinnest_wall": {
           "anyOf": [
             {
+              "exclusiveMinimum": 0.0,
               "type": "number"
             },
             {

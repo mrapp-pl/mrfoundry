@@ -15,8 +15,15 @@ was when the window shows it.
 
 A stored value that is missing, not a byte array (for example written by hand or by another
 version) or rejected by Qt leaves the window's default size and layout, and never raises.
+
+When the layout cannot be written to the settings file (for example a read-only configuration
+folder or a full disk), a warning names the file and the keys. Saving still returns normally,
+so the window closes; the layout is lost at the next start. A save written after an earlier
+failure logs nothing, although the ``QSettings`` object keeps reporting that failure (see
+:func:`_sync`), as for the recent projects in :mod:`mrfoundry.app.recent_projects`.
 """
 
+import logging
 from typing import Final
 
 from PySide6.QtCore import QByteArray, QSettings
@@ -34,12 +41,50 @@ WINDOW_STATE_VERSION: Final = 1
 Raise it when the docks change so much that an older stored layout should be ignored; Qt
 then rejects the stored layout and the window keeps its default one."""
 
+_log = logging.getLogger(__name__)
+
 
 def save_window_layout(settings: QSettings, window: QMainWindow) -> None:
-    """Store the geometry and the dock layout of ``window`` in ``settings``."""
-    settings.setValue(WINDOW_GEOMETRY_SETTINGS_KEY, window.saveGeometry())
-    settings.setValue(WINDOW_STATE_SETTINGS_KEY, window.saveState(WINDOW_STATE_VERSION))
+    """Store the geometry and the dock layout of ``window`` in ``settings``.
+
+    A failed write to the settings file logs a warning and returns normally.
+    """
+    values = {
+        WINDOW_GEOMETRY_SETTINGS_KEY: window.saveGeometry(),
+        WINDOW_STATE_SETTINGS_KEY: window.saveState(WINDOW_STATE_VERSION),
+    }
+    for key, value in values.items():
+        settings.setValue(key, value)
+    _sync(settings, values)
+
+
+def _sync(settings: QSettings, values: dict[str, QByteArray]) -> None:
+    """Write ``settings`` to its file; log a warning when ``values`` did not reach it.
+
+    The same rule as ``recent_projects._sync``: the status of a ``QSettings`` object keeps its
+    first error for the life of the object, so when it is not ``NoError``, fresh settings on the
+    same file decide. For an INI file they try to write the changes still pending again when
+    they are created, so their status tells whether this write reached the file; where nothing
+    is shared (the Windows registry), reading the values back does.
+    """
     settings.sync()
+    if settings.status() == QSettings.Status.NoError:
+        return
+    check = QSettings(settings.fileName(), settings.format())
+    status = check.status()
+    if status == QSettings.Status.NoError and all(
+        _byte_array(check.value(key)) == value for key, value in values.items()
+    ):
+        return
+    if status == QSettings.Status.NoError:
+        status = settings.status()
+    _log.warning(
+        "the settings file %s reports %s after saving the window layout (%s); "
+        "the change may be lost at the next start",
+        settings.fileName(),
+        status.name,
+        ", ".join(values),
+    )
 
 
 def restore_window_layout(settings: QSettings, window: QMainWindow) -> tuple[bool, bool]:

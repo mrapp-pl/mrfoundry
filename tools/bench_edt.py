@@ -18,7 +18,8 @@ For every input the tool benchmarks two grid paths, each reported in its own row
 ``--paths`` selects the paths (default: both). For every case the tool reports the grid
 shape, the number of voxels, the grid time, the EDT time and the peak memory, and checks
 them against the decision thresholds for bringing in native code. Results are printed as a
-Markdown table and can be written to a JSON file with ``--out``.
+Markdown table and can be written to a JSON file with ``--out``. An ``--out`` whose folder is
+missing or not a folder, or that is a directory, ends with exit code 2 before any case runs.
 
 Inputs:
 
@@ -128,7 +129,7 @@ PATHS = ("fixed", "auto")
 def estimated_bytes_per_voxel() -> int:
     """Approximate peak bytes per voxel of the current voxelization + EDT pipeline.
 
-    Derived from the array data types of ``mrfoundry.mesh.voxelize.voxelize``,
+    Derived from the array data types of ``mrfoundry.mesh.voxelization.voxelize``,
     ``mrfoundry.analysis.edt_field.distance_field_m`` and the thinnest-wall estimate of
     ``mrfoundry.mesh.generate_voxel_grid`` (see "Memory" in ``mrfoundry.mesh.generate``):
 
@@ -587,6 +588,19 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _check_out(parser: argparse.ArgumentParser, out: Path | None) -> None:
+    """Refuse an ``--out`` that cannot be written, before any case runs (exit code 2)."""
+    if out is None:
+        return
+    folder = out.parent
+    if not folder.exists():
+        parser.error(f"argument --out: folder '{folder}' does not exist")
+    if not folder.is_dir():
+        parser.error(f"argument --out: '{folder}' is not a directory")
+    if out.is_dir():
+        parser.error(f"argument --out: '{out}' is a directory, not a file")
+
+
 def _inputs(args: argparse.Namespace) -> list[dict[str, Any]]:
     """The benchmark inputs: the selected T0 solids, then the mesh files."""
     inputs: list[dict[str, Any]] = []
@@ -621,7 +635,9 @@ def build_specs(args: argparse.Namespace) -> list[CaseSpec]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    _check_out(parser, args.out)
     if args.threads < 1:
         raise SystemExit("--threads must be at least 1")
     missing = [str(p) for p in args.meshes if not p.is_file()]

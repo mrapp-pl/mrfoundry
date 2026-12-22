@@ -46,7 +46,8 @@ its computation stack works there, and how long that takes.
   process is stuck in a graphics driver. The process then exits with code 1 and the log
   holds the Python stack.
 * The log goes to the file given with ``--smoke-test-log`` (needed for the Windows GUI
-  executable, which has no console), otherwise to stderr.
+  executable, which has no console), otherwise to stderr. When that file cannot be written,
+  the run fails with one ``error:`` line on stderr (if there is one) instead of a traceback.
 
 Exit codes: 0 success, 1 failure.
 """
@@ -94,11 +95,12 @@ _STEP_VOLUME_REL_TOL = 1e-6
 _STEP_READER_NAME = "step"
 """Name of the STEP reader in ``ImportResult.reader``."""
 
-_STEP_ONLY_DISTRIBUTIONS: tuple[str, ...] = ()
-"""Distributions recorded only when the model was imported from a STEP file (none yet).
+_STEP_ONLY_DISTRIBUTIONS: tuple[str, ...] = ("mrf-cad", "cadquery-ocp-novtk")
+"""Distributions recorded only when the model was imported from a STEP file.
 
-:func:`_expected_distributions` adds them when the reader was :data:`_STEP_READER_NAME`; the
-STEP reader change (PR #365) extends this tuple (``mrf-cad``, ``cadquery-ocp-novtk``).
+:func:`_expected_distributions` adds them when the reader was :data:`_STEP_READER_NAME`. They
+are ``_STEP_DISTRIBUTIONS`` of :mod:`mrfoundry.workflow.model_import`, which records them in
+``tool_versions`` for a STEP import (a test checks the two tuples are equal).
 """
 
 
@@ -124,8 +126,17 @@ class _Log:
 def run_smoke_test(qt_argv: list[str], log_path: Path | None = None) -> int:
     """Run the smoke test and return the process exit code (0 success, 1 failure)."""
     if log_path is not None:
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        with log_path.open("w", encoding="utf-8") as stream:
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            stream = log_path.open("w", encoding="utf-8")
+        except OSError as error:
+            if sys.stderr is not None:  # the GUI executable has no stderr
+                print(
+                    f"error: cannot write the smoke test log to {log_path}: {error}",
+                    file=sys.stderr,
+                )
+            return 1
+        with stream:
             return _run_logged(qt_argv, _Log(stream))
     if sys.stderr is None:  # GUI executable without a console and without a log file
         return 1

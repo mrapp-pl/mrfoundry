@@ -26,8 +26,10 @@ Usage (workspace synced; FreeCAD installed, ``freecadcmd`` on PATH)::
     uv run python tools/step_interop_freecad.py run WORK_DIR [--freecadcmd freecadcmd]
 
 Writes ``WORK_DIR/report.json`` and ``WORK_DIR/report.md`` (also appended to
-``$GITHUB_STEP_SUMMARY`` when set). Exit code 1 when any check fails. The comparison functions
-at the top of this file need no FreeCAD and no OCP (unit tested).
+``$GITHUB_STEP_SUMMARY`` when set). Exit code 1 when any check fails. When the FreeCAD console
+executable cannot be found (a name not on PATH, or a path that is not an executable file), the
+tool prints one ``error:`` line and exits with code 2 before it builds any model. The
+comparison functions at the top of this file need no FreeCAD and no OCP (unit tested).
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ import argparse
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
@@ -250,7 +253,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     runner.add_argument("work", type=Path, help="work directory (created)")
     runner.add_argument("--freecadcmd", default="freecadcmd", help="FreeCAD console executable")
     args = parser.parse_args(argv)
-    return run(args.work, args.freecadcmd)
+    # Resolve FreeCAD first: building and exporting the models takes a while, and a missing
+    # executable found only afterwards would end in a traceback.
+    freecadcmd = shutil.which(args.freecadcmd)
+    if freecadcmd is None:
+        print(f"error: FreeCAD console executable not found: {args.freecadcmd}", file=sys.stderr)
+        return 2
+    return run(args.work, freecadcmd)
 
 
 if __name__ == "__main__":

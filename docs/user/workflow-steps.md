@@ -28,10 +28,20 @@ file (read only)." Each row has the columns "Step", "State" and "Reason". The st
   is chosen (2), a parting plane is set (3), an alloy is stored (4), at least one analysis is
   stored (5), a STEP solid is stored (9). The app stores a STEP solid only in a project made
   from a STEP model whose solid could be stored.
-- "Not set": the project does not hold the result of the step yet, so steps 1, 2, 3, 5 and 9
-  show it until they are done. Step 4 is "Not set" with the reason "No alloy is set in the
-  project." until an alloy is chosen (row 4 above). Step 9 stays "Not set" for
-  good in a project made from an STL file, or when the STEP solid could not be stored (row 9).
+- "Not set": the project does not hold the result of the step yet, so steps 1, 2, 3, 4, 5 and 9
+  show it until they are done. Some of them also give a reason:
+  - Step 3 has the reason "The parting plane needs the mold top of step 2 first." while no mold
+    top is chosen: the parting plane is measured along the mold top, so the app and `mrf set-mold`
+    refuse a parting plane without one. Once a mold top is chosen, step 3 is "Not set" with no
+    reason until a parting plane is set.
+  - Step 4 has the reason "No alloy is set in the project." until an alloy is chosen (row 4
+    above).
+  - Step 9 stays "Not set" for good when the project has no STEP solid, and the reason says why
+    (row 9 above): "The model is not a STEP file, so the project has no solid to export." in a
+    project made from an STL file, and "The solid of the STEP model was not stored when the
+    project was made." in a project made from a STEP model whose solid could not be stored (or
+    made by an app version that did not store one yet). The program stores the solid only when
+    it makes the project, so neither reason goes away later.
 - "Not available yet": steps 6, 7 and 8, whatever the project holds, with the reasons "The
   program does not size risers yet.", "The program does not design the gating system yet." and
   "The yield needs the risers and the gating system."
@@ -43,6 +53,14 @@ you have just chosen shows as "Done" at once, before you save it, and removing t
 step 3 back to "Not set". An analysis that `mrf analyze` stores in the file while the project
 is open shows after **File > Save**, which merges it into the open project. The panel is hidden
 without a project, also for a model opened with **File > Open model...**.
+
+On the command line, [`mrf info`](../cli.md#mrf-info) prints the same states: its output ends
+with one line per step, such as `workflow step 4 alloy_and_mold: not_set (alloy_not_set)`. It
+reads only the saved project file, so changes not yet saved in an open window do not show there.
+The lines carry fixed identifiers instead of the panel's translated texts: the step number and
+name, then the state (`done`, `not_set`, `not_available_yet`, `not_tracked`) and, in
+parentheses, the reason when the step has one. The `mrf info` section of cli.md lists all of
+them.
 
 ## Where each row is in the code
 
@@ -58,37 +76,40 @@ right when the code around them moves.
    `app/cli.py::_import`.
 2. **Orientation:** menu `app/main_window.py::MainWindow.retranslate_ui`; no proposals, see the
    `TODO(orientation-proposal)` in `app/main_window.py::MainWindow.__init__`; `mrf set-mold --top`
-   `app/cli.py::_parser` and `app/cli.py::_set_mold`.
+   `app/cli_project_edit.py::add_project_edit_parsers` and
+   `app/cli_project_edit.py::_set_mold`.
 3. **Parting:** panel `app/parting_plane_panel.py::PartingPlanePanel.retranslate_ui`; undercut
    note `app/parting_plane_panel.py::PartingPlanePanel.hint_text`;
-   `mrf set-mold --parting-height` `app/cli.py::_parser` and `app/cli.py::_set_mold`.
+   `mrf set-mold --parting-height` `app/cli_project_edit.py::add_project_edit_parsers` and
+   `app/cli_project_edit.py::_set_mold`.
 4. **Alloy and mold:** the field
    `packages/mrf-project/src/mrfoundry/project/models.py::Project.alloy_id`; the report row in
    `packages/mrf-report/src/mrfoundry/report/html.py::_summary_section`; menu
    `app/main_window.py::MainWindow.retranslate_ui`; dialog
    `app/alloy_dialog.py::AlloyDialog.retranslate_ui`, set in the project by
    `app/alloy_dialog.py::set_alloy`; the alloys `app/alloy_choice.py::available_alloys`;
-   `mrf set-alloy` `app/cli.py::_set_alloy`. No mold material is stored.
+   `mrf set-alloy` `app/cli_project_edit.py::_set_alloy`. No mold material is stored.
 5. **Modulus analysis:** menu `app/main_window.py::MainWindow.retranslate_ui`; dialog
    `app/analysis_resolution.py::AnalysisResolutionDialog.retranslate_ui`; modulus stage
    `packages/mrf-workflow/src/mrfoundry/workflow/distance_analysis.py::analyze_casting_model`;
-   `mrf analyze` and `mrf run` `app/cli.py::_analyze` and `app/cli.py::_run`; `mrf hot-spots`
-   `app/cli_hot_spots.py::run_hot_spots`, with `--convergence` and `--riser-zone` in
-   `app/cli_hot_spots.py::add_hot_spots_parser`; not stored: the module docstring of
-   `app/cli_hot_spots.py` and `app/feeding_zone_panel.py::FeedingZonePanel.stored_text`.
+   `mrf analyze` and `mrf run` `app/cli_analysis.py::_analyze` and
+   `app/cli_analysis.py::_run`; `mrf hot-spots` `app/cli_hot_spots.py::run_hot_spots`, with
+   `--convergence` and `--riser-zone` in `app/cli_hot_spots.py::add_hot_spots_parser`; not
+   stored: the module docstring of `app/cli_hot_spots.py` and
+   `app/feeding_zone_panel.py::FeedingZonePanel.stored_text`.
 6. **Risers:** feeding routes note `app/feeding_zone_panel.py::FeedingZonePanel.routes_text`;
    riser sizing rules `packages/mrf-rules/src/mrfoundry/rules/riser.py::size_cylindrical_riser`
-   and `packages/mrf-rules/src/mrfoundry/rules/riser.py::riser_feed_volume_check`. No package
-   outside `packages/mrf-rules/` imports `mrfoundry.rules`.
+   and `packages/mrf-rules/src/mrfoundry/rules/riser.py::riser_feed_volume_check`. No source code
+   outside `packages/mrf-rules/` imports `mrfoundry.rules`; only some tests of `mrf-analysis` do.
 7. **Gating system:** gating rules G1 to G9, listed in the module docstring of
    `packages/mrf-rules/src/mrfoundry/rules/gating.py`, for example
    `packages/mrf-rules/src/mrfoundry/rules/gating.py::choke_area_m2` and
-   `packages/mrf-rules/src/mrfoundry/rules/gating.py::filter_areas`. No package outside
-   `packages/mrf-rules/` imports `mrfoundry.rules`.
+   `packages/mrf-rules/src/mrfoundry/rules/gating.py::filter_areas`. No source code outside
+   `packages/mrf-rules/` imports `mrfoundry.rules`; only some tests of `mrf-analysis` do.
 8. **Yield:** no code in `packages/` computes the yield.
 9. **STEP:** menu `app/main_window.py::MainWindow.retranslate_ui`; export
    `app/main_window_step.py::export_step`; validity check and read-back check
-   `app/step_export.py::export_loaded_solid`; `mrf export-step` `app/cli.py::_export_step`.
+   `app/step_export.py::export_loaded_solid`; `mrf export-step` `app/cli_step.py::_export_step`.
 10. **Report:** menu `app/main_window.py::MainWindow.retranslate_ui`; export
     `app/main_window_report.py::export_report`; draft PDF `app/report_pdf.py::html_to_pdf_bytes`;
     `mrf report` `app/cli.py::_report`; report sections
@@ -98,4 +119,5 @@ right when the code around them moves.
 The workflow steps panel: texts `app/workflow_steps_panel.py::WorkflowStepsPanel.retranslate_ui`
 and `app/workflow_steps_panel.py::WorkflowStepsPanel.reason_text`; the state of each step
 `app/workflow_status.py::workflow_status`; shown with a project
-`app/main_window.py::MainWindow._set_project`.
+`app/main_window.py::MainWindow._set_project`. The `workflow step` lines of `mrf info`:
+`app/cli.py::_print_workflow_steps`, called by `app/cli.py::_info`.

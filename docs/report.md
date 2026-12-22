@@ -28,16 +28,33 @@ was run but not saved yet is not in it.
 
 ### Title and note
 
-The title (browser tab and heading) is the project name. A note under it repeats that all numbers
-are read from the stored records and are not recomputed, that lengths are in millimeters, and
-where the exact SI value is.
+The browser tab shows `<project name> - mrFOUNDRY report`, and the heading shows the project
+name. A note under it repeats that all numbers are read from the stored records and are not
+recomputed, that lengths are in millimeters, areas in cm2 and volumes in cm3, and where the exact
+SI value is. It also names the three places that show stored values in SI, unconverted: the
+parameters of the workflow steps, the warnings (their messages and values) and the grid
+provenance. So a value can appear twice in different units, for example a given thinnest wall as
+`20 mm` in the analysis table and as `given_thinnest_wall_m=0.02 m` in the `analysis` workflow
+step.
 
 ### Project
 
-A table with: project name, schema version of the `.mrcast` file, internal units (`SI`), the
-created and modified time (ISO 8601 with UTC offset), the alloy (`not set` when the project has
-none), the number of stored analyses, and the **total number of warnings in all analyses**. A
-non-zero total is the quick signal to read the warning boxes below.
+A table, row by row:
+
+| Row | Meaning |
+| --- | --- |
+| Project name | The name of the project. |
+| Schema version | The schema version of the `.mrcast` file. |
+| Internal units | `SI`. |
+| Created, Modified | The created and modified time (ISO 8601 with UTC offset). |
+| Alloy | The alloy of the project, or `not set` when the project has none. |
+| Stored analyses | The number of stored analyses. |
+| Warnings in all analyses | The **total number of warnings in all analyses**. A non-zero total is the quick signal to read the warning boxes below. |
+| Import warnings | The number of warning codes the stored `import` step recorded. Shown only when there is at least one; the codes are in the "Import warnings" block of "Model import" (when the project has a casting model). |
+| Analyses with a different model hash | The number of analyses whose input model has the same path as the stored model but a different SHA-256. Shown only when there is at least one; each such analysis has a "Model hash differs" block. |
+
+A project without import warnings and without a different model hash has neither of the last
+two rows.
 
 ### Model import
 
@@ -46,9 +63,6 @@ Shown when the project has a casting model; otherwise it reads "No casting model
 - **Model file**: the path inside the project archive, for example `input/block.stl`. The model
   is stored inside the project.
 - **Model file SHA-256**: the hash of those stored bytes.
-- **CAD solid**: one row for every file in the `cad/` folder of the project (the solid stored by
-  a STEP import), with its archive path and the SHA-256 of the stored bytes. There is no such row
-  when the project has no solid, for example after an STL import.
 - **Original length unit** and **Scale to meters**: the unit the file was read in (`mm`, `cm`,
   `m` or `in`) and the factor to meters, for example `0.001 m per original unit`. An STL file
   has no unit; `mrf import` assumes millimeters unless `--unit` is given, so check this row when
@@ -62,14 +76,28 @@ Shown when the project has a casting model; otherwise it reads "No casting model
   mold top direction`. The offset is in millimeters, and the meters are in the `data-si`
   attribute. `not set` when the project has no parting plane. A parting plane is only stored
   together with a mold orientation.
+- **CAD solid**: one row for every file in the `cad/` folder of the project (the solid stored by
+  a STEP import), with its archive path and the SHA-256 of the stored bytes. There is no such row
+  when the project has no solid, for example after an STL import.
+- **Import warnings**: a red-framed box "Import warnings (n)" under the table, with one line per
+  warning code the stored `import` step recorded (its `warnings` parameter), for example
+  `unit_unknown`. A known code, for example `not_watertight`, is followed by the English text of
+  the message the app shows for it after an import; a code the report does not know is shown
+  alone, as stored. The box is absent when the import step recorded no warning, and when the
+  project has no stored import step. The "Assumptions" section explains what `unit_unknown` and
+  `unit_ignored` mean for the length unit.
 - **Workflow steps**: one row per recorded step (`import`, `analysis`, ...) with its time and its
   scalar parameters (for the import step: the source file name and its SHA-256, the reader, the
   requested and source unit, ...) and, when there are any, the archive paths the step produced.
+  The parameters are shown **as stored, in SI units and not converted** (for example
+  `extent_x_m=0.12 m`, not `120 mm`), as the note under the title says; in the browser report
+  each number still has its exact value in the `data-si` attribute.
 
 ### Analysis N: name
 
 One block per stored analysis, numbered in storage order. With no analysis the report shows
-"Analyses - No analysis is stored in this project." Each block has three parts.
+"Analyses - No analysis is stored in this project." Each block has three parts, and a fourth when
+the model hash differs.
 
 **Warnings.** Either a green "No warnings." or a red-framed box "Warnings (n)". Every warning
 shows its machine-readable code (for example `out_of_range`), its message and, in small print,
@@ -86,6 +114,15 @@ A warning does not stop the analysis and the results are still stored; it tells 
 result lies outside the range where it can be trusted. Read every warning before you use the
 numbers of that analysis.
 
+**Model hash differs.** Under the warnings, a red-framed box "Model hash differs (1)" appears
+when the analysis names the same model file as "Model import" but its stored input model
+SHA-256 is not the SHA-256 of the model stored in the project now. It shows the code
+`model_hash_mismatch`, the text "the analysis was run on a model file with a different SHA-256
+than the model stored in this project now", and both hashes: "Analysis input model SHA-256"
+and "Stored model SHA-256". The results of such an analysis belong to another version of the
+model. The box is absent when the hashes agree, when the analysis names another model file,
+and when the project has no casting model. The "Project" table counts these analyses.
+
 **The analysis table**, row by row:
 
 | Row | Meaning |
@@ -100,7 +137,7 @@ numbers of that analysis.
 | Largest distance | The largest distance value of the stored distance field, in mm. This is **not** the modulus. |
 | Solidification modulus | The modulus of the whole casting (V divided by A, see below), in mm. `undefined` when the region has no voxel or no cooling surface. For an analysis stored before the modulus existed the row reads "not computed (analysis stored before the modulus)" and the modulus rows below are absent. |
 | Modulus method | Method name and version, and the region (today always `whole_casting`). |
-| Modulus note | Shown only when the stored modulus was computed with an older modulus method version than the current one: "computed with an older modulus method (v1, current v2); run the analysis again". Absent for a current modulus and when the analysis has no modulus. The desktop app and `mrf report` pass the current version to the report renderer; without it no note is shown. |
+| Modulus note | Shown only when the stored modulus was computed with an older modulus method version than the current one: "computed with an older modulus method (v2, current v3); run the analysis again". Absent for a current modulus and when the analysis has no modulus. The desktop app and `mrf report` pass the current version to the report renderer; without it no note is shown. |
 | Modulus volume V | The volume used for the modulus, in cm3. |
 | Modulus cooling area A | The cooling surface used, in cm2. |
 | Modulus contact area | Surface in contact with neighboring regions, not counted as cooling, in cm2 (0 for a single region). |
@@ -145,7 +182,9 @@ older project does not have reads `not recorded`.
   for an unknown reader, the line reads `not recorded`.
 - For every analysis: **Thinnest wall: given or estimated** (`thinnest_wall_source`, with
   `thinnest_wall_uncertainty_m` for an estimate; `no thinnest wall determined` when none was
-  found), **Voxel spacing source** (`grid.generation.spacing_mode`: `explicit (given)` or
+  found; `estimated, not determined`, without an uncertainty, when the analysis table reads
+  `not determined` because the grid does not resolve the whole solid),
+  **Voxel spacing source** (`grid.generation.spacing_mode`: `explicit (given)` or
   `automatic`; `not recorded` for analyses stored without the grid generation record) and
   **Voxels required across the wall** (`min_voxels_across_wall`).
 
@@ -166,7 +205,8 @@ two separate notions:
 The thinnest-wall estimate and its stated uncertainty are not literature: they are our own
 numerical method. Their literature column says so (it is not `TODO(source)`) and points to the
 `mrfoundry.mesh.resolution` module docstring, where the method and its stated uncertainty are
-documented. A thinnest wall given by the user is an input, so it has no row. Source keys are
+documented. A thinnest wall given by the user is an input, so it has no row; neither has one the
+analysis table reads as `not determined`. Source keys are
 looked up by quantity and a stable method identifier (name and version), not by the displayed
 label.
 
@@ -178,11 +218,16 @@ across the wall.
 
 ### Software and schema versions
 
-The project schema version, the version of the report generator (`mrf-report`; `unknown` when it
-cannot be read), one `Tool: ...` row for each tool version recorded in the project (sorted by
-name; for example `numpy`, `scipy`, `trimesh`, `edt` and the mrFOUNDRY packages), and the name
-and version of every analysis. The tool versions are those recorded in the project when it was
-created and analyzed.
+| Row | Meaning |
+| --- | --- |
+| Project schema version | The schema version of the `.mrcast` file. |
+| Report generator (mrf-report) | The version of the report generator; `unknown` when it cannot be read. |
+| Build commit | The git commit of the build recorded in the project (with `(modified)` when tracked files had changes, `(modified state unknown)` when that could not be read; `unknown` when the commit could not be determined); `not recorded` for a project made before it was recorded. |
+| App version (mrf-app) | The app version recorded in the project (`unknown` when it could not be determined); `not recorded` for a project made before it was recorded. |
+| Tool: ... | One row for each tool version recorded in the project, sorted by name, for example `numpy`, `scipy`, `trimesh`, `edt` and the mrFOUNDRY packages. |
+| Analysis N version | The name and version of analysis N. |
+
+The tool versions are those recorded in the project when it was created and analyzed.
 
 ### Hashes
 
@@ -238,9 +283,10 @@ HTML report; the look is plainer. Known limitations:
 
 - The PDF is rendered from a print variant of the report (`render_html(..., for_print=True)`),
   not from the HTML file: the intro note says so, the exact stored SI value of every converted
-  number is printed inline after it (for example "10.9091 mm (0.0109091 m)"), the grid
-  provenance has a normal heading instead of `<details>`, and the tables use cell padding and
-  a label column width that `QTextDocument` honors, so labels do not touch their values.
+  number is printed inline after it in full (for example the modulus of the example block,
+  "10.9091 mm (0.010909090909089954 m)"), the grid provenance has a normal heading instead of
+  `<details>`, and the tables use cell padding and a label column width that `QTextDocument`
+  honors, so labels do not touch their values.
 - `max-width`, `word-break` and the report font are ignored; the default system font is used.
   Very long hashes and file names wrap at fixed points, not at a chosen one.
 - The page background and the tooltips (`title`, `data-si`) of the HTML do not exist in a PDF;

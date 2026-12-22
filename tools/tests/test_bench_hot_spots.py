@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -164,3 +165,192 @@ def test_bulbs_row_has_several_zones_and_routes_on_a_tiny_grid(tmp_path: Path) -
     assert entry["result"]["status"] == "ok"
     assert entry["result"]["zones"] >= 2
     assert entry["result"]["extra"]["routes"] >= 1
+
+
+# ---------------------------------------------------------------------------
+# Options are checked before any child starts; the child never outlives run_case (#800)
+# ---------------------------------------------------------------------------
+
+
+def _no_child(*args: object, **kwargs: object) -> None:
+    raise AssertionError("a child process was started")
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [
+        ("--poll-s", "-1"),
+        ("--poll-s", "0"),
+        ("--poll-s", "nan"),
+        ("--poll-s", "inf"),
+        ("--repeat", "0"),
+        ("--repeat", "-2"),
+        ("--repeat", "1.5"),
+        ("--limit-gb", "0"),
+        ("--limit-gb", "-0.5"),
+        ("--limit-gb", "abc"),
+    ],
+)
+def test_a_bad_option_exits_2_before_any_child(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], option: str, value: str
+) -> None:
+    monkeypatch.setattr(bench.subprocess, "Popen", _no_child)
+    with pytest.raises(SystemExit) as raised:
+        bench.main(["--shape", "block", "--voxels", "2e4", option, value])
+    assert raised.value.code == 2
+    err = capsys.readouterr().err
+    assert err.startswith("usage:")
+    assert f"argument {option}" in err
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "nan", "inf", "abc"])
+def test_a_bad_voxels_target_exits_2_before_any_child(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], value: str
+) -> None:
+    monkeypatch.setattr(bench.subprocess, "Popen", _no_child)
+    with pytest.raises(SystemExit) as raised:
+        bench.main(["--shape", "block", "--voxels", "2e4", value, "--repeat", "1"])
+    assert raised.value.code == 2
+    err = capsys.readouterr().err
+    assert err.startswith("usage:")
+    assert "argument --voxels" in err
+
+
+def test_good_voxels_targets_keep_their_values() -> None:
+    assert bench.parse_args(["--voxels", "2e4", "1e6"]).voxels == [2e4, 1e6]
+
+
+def test_good_options_keep_their_values() -> None:
+    args = bench.parse_args(["--poll-s", "0.25", "--repeat", "2", "--limit-gb", "1.5"])
+    assert (args.poll_s, args.repeat, args.limit_gb) == (0.25, 2, 1.5)
+
+
+def test_out_in_a_missing_folder_exits_2_before_any_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(bench.subprocess, "Popen", _no_child)
+    out = tmp_path / "missing" / "result.json"
+    with pytest.raises(SystemExit) as raised:
+        bench.main(["--shape", "block", "--voxels", "2e4", "--out", str(out)])
+    assert raised.value.code == 2
+    err = capsys.readouterr().err
+    assert err.startswith("usage:")
+    assert "argument --out" in err
+    assert str(tmp_path / "missing") in err
+    assert "does not exist" in err
+
+
+def test_out_under_a_file_exits_2_before_any_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(bench.subprocess, "Popen", _no_child)
+    a_file = tmp_path / "plain.txt"
+    a_file.write_text("x", encoding="utf-8")
+    with pytest.raises(SystemExit) as raised:
+        bench.main(["--shape", "block", "--out", str(a_file / "result.json")])
+    assert raised.value.code == 2
+    err = capsys.readouterr().err
+    assert str(a_file) in err
+    assert "is not a directory" in err
+
+
+def test_out_that_is_a_folder_exits_2_before_any_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(bench.subprocess, "Popen", _no_child)
+    with pytest.raises(SystemExit) as raised:
+        bench.main(["--shape", "block", "--out", str(tmp_path)])
+    assert raised.value.code == 2
+    assert "is a directory, not a file" in capsys.readouterr().err
+
+
+def _record_stops(monkeypatch: pytest.MonkeyPatch) -> list[subprocess.Popen[str]]:
+    """Make ``stop_tree`` record each child it stops (and still stop it)."""
+    stopped: list[subprocess.Popen[str]] = []
+    real_stop_tree = bench.stop_tree
+
+    def recording_stop_tree(proc: subprocess.Popen[str]) -> None:
+        stopped.append(proc)
+        real_stop_tree(proc)
+
+    monkeypatch.setattr(bench, "stop_tree", recording_stop_tree)
+    return stopped
+
+
+def test_an_error_in_opening_the_reader_stops_the_child(monkeypatch: pytest.MonkeyPatch) -> None:
+    stopped = _record_stops(monkeypatch)
+
+    def broken_reader(pid: int) -> object:
+        raise OSError(f"cannot read process {pid}")
+
+    monkeypatch.setattr(bench, "open_reader", broken_reader)
+    with pytest.raises(OSError, match="cannot read process"):
+        bench.run_case(bench.Case("block", 2e4), 1, int(2e9), 0.01)
+    assert stopped, "stop_tree was not called"
+    assert stopped[0].poll() is not None  # the child is no longer running
+
+
+def test_an_error_in_reading_memory_stops_the_child_and_closes_the_reader(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stopped = _record_stops(monkeypatch)
+    closed: list[int] = []
+
+    class BrokenReader:
+        def __init__(self, pid: int) -> None:
+            self.pid = pid
+
+        def current_bytes(self) -> int | None:
+            raise RuntimeError("memory reading failed")
+
+        def close(self) -> None:
+            closed.append(self.pid)
+
+    monkeypatch.setattr(bench, "open_reader", BrokenReader)
+    with pytest.raises(RuntimeError, match="memory reading failed"):
+        bench.run_case(bench.Case("block", 2e4), 1, int(2e9), 0.01)
+    assert stopped, "stop_tree was not called"
+    assert stopped[0].poll() is not None
+    assert len(closed) == 1
+
+
+def test_a_negative_poll_interval_inside_run_case_stops_the_child(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The bug of #800: ``time.sleep(-1)`` raises after the child has started.
+    stopped = _record_stops(monkeypatch)
+    with pytest.raises(ValueError, match="non-negative"):
+        bench.run_case(bench.Case("block", 2e4), 1, int(2e9), -1.0)
+    assert stopped, "stop_tree was not called"
+    assert stopped[0].poll() is not None
+
+
+def test_skip_lines_print_each_voxels_target_exactly(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(bench.subprocess, "Popen", _no_child)
+    # A threshold far above any machine's free memory skips every case before a child starts.
+    code = bench.main(["--shape", "block", "--voxels", "1.5e6", "2.5e6", "--min-free-gb", "1e9"])
+    assert code == 0
+    skips = capsys.readouterr().out.splitlines()
+    assert len(skips) == 2
+    assert skips[0].startswith("skip block 1500000: free ")
+    assert skips[1].startswith("skip block 2500000: free ")
+
+
+def test_result_line_prints_the_voxels_target_exactly(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fake_run_case(case: object, repeat: int, limit_bytes: int, poll_s: float) -> object:
+        assert isinstance(case, bench.Case)
+        return bench.CaseResult(case.shape, case.target_voxels, "failed", detail="fake")
+
+    monkeypatch.setattr(bench.subprocess, "Popen", _no_child)
+    monkeypatch.setattr(bench, "run_case", fake_run_case)
+    code = bench.main(["--shape", "block", "--voxels", "1.5e6", "2.5e6", "--min-free-gb", "0"])
+    assert code == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.split(":")[0] for line in lines] == [
+        "zones block target 1500000",
+        "zones block target 2500000",
+    ]

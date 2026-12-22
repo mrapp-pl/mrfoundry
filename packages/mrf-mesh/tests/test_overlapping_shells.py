@@ -16,7 +16,7 @@ from mrfoundry.geometry.shells import find_shells
 from mrfoundry.mesh import Alignment, generate_voxel_grid, layout_voxel_grid, voxelize
 from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIATION_QUANTITY
 from mrfoundry.mesh.voxel_grid import VoxelGrid
-from mrfoundry.mesh.voxelize import fill_material, voxelize_triangles
+from mrfoundry.mesh.voxelization import fill_material, voxelize_triangles
 
 Part = tuple[np.ndarray, np.ndarray]
 

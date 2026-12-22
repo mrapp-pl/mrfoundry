@@ -22,10 +22,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from PySide6.QtCore import QCoreApplication
-from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app import background_jobs
-from mrfoundry.app.error_texts import describe_error
+from mrfoundry.app.error_texts import describe_error, show_error_dialog
+from mrfoundry.app.project_file_name import PROJECT_SUFFIX
+from mrfoundry.workflow import ProjectMismatchError
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
@@ -55,8 +56,9 @@ def save_as_dialog(window: "MainWindow") -> bool:
         start = project
     else:
         assert result is not None  # can_save_as
-        # As for New project: the model's name with ``.mrcast``.
-        start = window.project_output_path(result.source_path.with_suffix(""))
+        # As for New project (``MainWindow.ask_project_target``): the model's suffix replaced
+        # by ``.mrcast``. Not ``with_suffix("")``, which raises for a model named ``..stl``.
+        start = result.source_path.with_suffix(PROJECT_SUFFIX)
     target = window._ask_save_path(
         QCoreApplication.translate("MainWindow", "Save project as"),
         start,
@@ -114,15 +116,34 @@ def _on_project_saved_as(window: "MainWindow", source: Path, target: Path, saved
     window._remember_project(target)
     window._job_done_message = _saved_message(target)
     if saved.not_merged is not None:
-        QMessageBox.warning(
+        # The technical detail of the error goes under "Show Details...", as in the other
+        # error dialogs (``error_texts``).
+        show_error_dialog(
             window,
             QCoreApplication.translate("MainWindow", "Analyses not merged"),
-            QCoreApplication.translate(
-                "MainWindow",
-                "The project was saved as {new}, but the open file {old} could not be read, "
-                "so analyses another program may have added to it are not in {new}:\n{reason}",
-            ).format(new=target.name, old=source.name, reason=describe_error(saved.not_merged)),
+            _not_merged_text(source, target, saved.not_merged),
+            saved.not_merged,
         )
+
+
+def _not_merged_text(source: Path, target: Path, error: BaseException) -> str:
+    """The text of "Analyses not merged" after Save as wrote ``target`` without merging.
+
+    A replaced open file was read: it holds another casting model. Its reason text from
+    :func:`describe_error` is written for File > Save ("...so it was not overwritten."), which
+    does not fit here, where the new file was written and the open file is never written.
+    """
+    if isinstance(error, ProjectMismatchError):
+        return QCoreApplication.translate(
+            "MainWindow",
+            "The project was saved as {new}, but the open file {old} now holds another casting "
+            "model, so its analyses are not in {new}.",
+        ).format(new=target.name, old=source.name)
+    return QCoreApplication.translate(
+        "MainWindow",
+        "The project was saved as {new}, but the open file {old} could not be read, "
+        "so analyses another program may have added to it are not in {new}:\n{reason}",
+    ).format(new=target.name, old=source.name, reason=describe_error(error))
 
 
 def _on_model_saved_as_project(window: "MainWindow", opened: object) -> None:

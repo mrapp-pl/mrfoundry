@@ -10,6 +10,9 @@ on:
     branches: [main]
     paths:
       - "installer/**"
+      - "LICENSE"
+      - "docs/theory/refs.bib"
+      - "docs/user/**"
       - "packages/*/src/**"
       - "packages/*/pyproject.toml"
       - "pyproject.toml"
@@ -21,13 +24,16 @@ on:
       - "tools/check_bundle_tool_versions.py"
       - "tools/tests/test_check_bundle_notices.py"
       - "tools/tests/test_check_bundle_packages.py"
+      - "tools/tests/test_check_bundle_packages_gaps_i2.py"
       - "tools/tests/test_check_bundle_tool_versions.py"
+      - "tools/tests/test_exe_version_info.py"
       - "tools/check_qt_gpl_only.py"
       - "tools/exe_version_info.py"
       - "tools/native_binaries_inventory.py"
       - "tools/notices_*.py"
       - "tools/third_party_licenses.py"
       - ".github/workflows/build-windows.yml"
+      - ".github/actions/setup-uv-qt/**"
   pull_request:
   workflow_dispatch:
   # Reused by release.yml. The artifacts below are what the caller downloads.
@@ -148,13 +154,11 @@ jobs:
           Write-Host "Code signing is configured: executables and the setup will be signed."
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        uses: ./.github/actions/setup-uv-qt
         with:
-          version: "0.13.13"
           # No uv cache in a release build (signed run or tag): a poisoned cache entry must not
           # reach the shipped bundle.
           enable-cache: ${{ inputs.sign != true && !startsWith(github.ref, 'refs/tags/') }}
-          cache-dependency-glob: uv.lock
 
       # Runtime dependencies and the installer group only. uv adds the default group `dev` to
       # every `uv sync` and `uv run` unless told otherwise
@@ -273,6 +277,9 @@ jobs:
           if (-not (Test-Path $notices)) { throw "$notices is missing from the bundle" }
           if ((Get-FileHash $notices).Hash -ne (Get-FileHash "$env:RUNNER_TEMP\licenses\THIRD-PARTY-NOTICES.txt").Hash) {
             throw "bundled notices differ from the regenerated ones"
+          }
+          if ((Get-FileHash "$bundled\LICENSE.txt").Hash -ne (Get-FileHash LICENSE).Hash) {
+            throw "licenses\LICENSE.txt is missing from the bundle or differs from LICENSE"
           }
           $text = Get-Content $notices -Raw
           foreach ($name in 'PySide6', 'shiboken6', 'edt', 'cadquery-ocp-novtk', 'vtk', 'numpy', 'scipy') {
@@ -506,13 +513,34 @@ jobs:
           uv run --no-sync python tools/check_bundle_tool_versions.py dist\mrfoundry
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Test the bundle package check against real PyInstaller archives
+      - name: Run the tool tests that need PyInstaller
         run: |
-          # The tests that write a real CArchive/PYZ need PyInstaller, which only this job has
-          # (the checks job in ci.yml syncs without the installer group and skips them). The
-          # build environment has no dev group, so pytest is added for this one run only
-          # (--with, nothing is installed into the project environment).
-          uv run --no-sync --with "pytest>=8.3" pytest tools/tests/test_check_bundle_packages.py -rs
+          # The tool tests that need PyInstaller (they write a real CArchive/PYZ, or load the
+          # version file the spec passes to EXE(version=...)) run only here: this job is the
+          # only one with PyInstaller, and test_exe_version_info.py also needs pefile, which
+          # PyInstaller installs on Windows only. The checks job in ci.yml syncs without the
+          # installer group and skips them. Here MRF_REQUIRE_PYINSTALLER=1 turns their
+          # importorskip into an import error, so a PyInstaller that cannot be imported (or
+          # moves PyInstaller.archive.writers or PyInstaller.utils.win32.versioninfo) fails
+          # this step instead of skipping those tests and passing. A new test file that needs
+          # PyInstaller goes into the list below (and into the push paths at the top).
+          # The build environment has no dev group, so pytest is added for this one run only
+          # (--with, nothing is installed into the project environment). Its version is the one
+          # in uv.lock (the dev group's pytest, the same as every other test run and under the
+          # Dependabot cooldown), read from the lock file so that it cannot drift. Only pytest is
+          # pinned: its own dependencies (pluggy, iniconfig, pygments, colorama) still resolve
+          # from the index for this run.
+          $pytest = uv run --no-sync python -c "import tomllib; print(*[p['version'] for p in tomllib.load(open('uv.lock', 'rb'))['package'] if p['name'] == 'pytest'])"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($pytest -notmatch '^\d+(\.\d+)+$') {
+            throw "expected one pytest version in uv.lock, got '$pytest'"
+          }
+          $env:MRF_REQUIRE_PYINSTALLER = "1"
+          uv run --no-sync --with "pytest==$pytest" pytest -rs `
+            tools/tests/test_check_bundle_packages.py `
+            tools/tests/test_check_bundle_notices.py `
+            tools/tests/test_check_bundle_packages_gaps_i2.py `
+            tools/tests/test_exe_version_info.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload the native binaries inventory

@@ -25,7 +25,6 @@ from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 import numpy as np
-import trimesh
 
 from mrfoundry.core.units import LENGTH_UNITS, length_unit_scale_to_m
 from mrfoundry.geometry.mesh_cleanup import drop_collapsed_triangles, separate_touching_bodies
@@ -193,9 +192,10 @@ class StlReader:
 
         Raises:
             ModelImportError: ``source_unit`` is missing or unknown, or the file holds no
-                triangles, cannot be parsed, or is truncated (a binary file shorter than
-                its triangle count needs, an ASCII file whose ``solid`` and ``endsolid``
-                lines do not pair up or whose facets were not all read).
+                triangles (or only facets that collapse to a line or a point, such as
+                all-zero binary records), cannot be parsed, or is truncated (a binary file
+                shorter than its triangle count needs, an ASCII file whose ``solid`` and
+                ``endsolid`` lines do not pair up or whose facets were not all read).
         """
         if source_unit is None:
             raise ModelImportError(
@@ -218,6 +218,8 @@ class StlReader:
             data = text.removeprefix(codecs.BOM_UTF8)
         else:
             data, trailing_bytes = _binary_stl_records(path, data)
+        import trimesh  # heavy: keep it off the import path of the CLI
+
         try:
             loaded = trimesh.load(
                 file_obj=io.BytesIO(data), file_type="stl", force="mesh", process=False
@@ -243,7 +245,17 @@ class StlReader:
             )
         except ValueError as exc:
             raise ModelImportError(f"{path}: {exc}") from exc
+        facets = len(mesh.faces)
         mesh, collapsed = drop_collapsed_triangles(mesh)
+        # Compared with the count before the cleanup: the cleaned mesh holds only the
+        # facets that were kept.
+        if collapsed == facets:
+            # Nothing is left to check (issue #1651): say so instead of reporting the size
+            # and the holes of a surface without area.
+            raise ModelImportError(
+                f"{path} contains no triangles with an area: all {collapsed} facets collapse "
+                "to a line or a point (two or three equal corners); export the model again"
+            )
         mesh, separated = separate_touching_bodies(mesh)
         return SurfaceMeshReadResult(
             mesh=mesh,

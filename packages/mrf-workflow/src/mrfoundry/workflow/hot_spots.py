@@ -26,7 +26,7 @@ carry the voxel-volume error of the grid (:mod:`mrfoundry.analysis.modulus`, "Ac
 A zone has no reference volume of its own, so the step checks the whole casting:
 
 * Every voxel inside the solid has its center inside the mesh (the voxel fill of
-  :mod:`mrfoundry.mesh.voxelize`), so the inside voxel centers lie within the bounding box
+  :mod:`mrfoundry.mesh.voxelization`), so the inside voxel centers lie within the bounding box
   of the mesh. A center more than half a voxel edge outside it (far beyond the sampling
   shift of the fill, a few hundredths of a voxel at most:
   :data:`mrfoundry.mesh.alignment.MAX_COORDINATE_BAND_VOXELS`) means that the mesh is
@@ -125,6 +125,7 @@ from mrfoundry.analysis.modulus import (
 )
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.mesh import checked_total_volume_m3
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow.distance_analysis import (
     CastingModelAnalysis,
@@ -173,9 +174,12 @@ class FeedingZone:
             surface; counted from voxel faces).
         shape_factor: ``inscribed_radius_m / modulus_m``, the shape-factor descriptor
             ``k`` (module docstring); ``None`` without a modulus. A number for comparison
-            only, not a classification. On the grid it can be biased low by up to half a
-            voxel diagonal over the inscribed radius, besides the voxel-volume error of
-            the modulus (module docstring, "Accuracy of k").
+            only, not a classification. On the grid its error has either sign: the
+            inscribed radius is high by up to about one voxel diagonal where the field
+            overestimates the distance to the surface (about one voxel edge where a face
+            lies just beyond the outer voxel centers) and low by up to half a diagonal where
+            the peak voxel center misses the center of the inscribed sphere, besides the
+            voxel-volume error of the modulus (module docstring, "Accuracy of k").
         warnings: Warnings of the hot spot, of the zone modulus and of the voxel volume of
             the casting (rule 11).
     """
@@ -220,16 +224,19 @@ class FeedingZoneAnalysis:
         necks: Necks between touching zones, sorted by their zone labels.
         timings_s: Wall-clock time of each stage in seconds (:data:`STAGE_HOT_SPOTS`,
             :data:`STAGE_ZONE_MODULI`).
-        warnings: All warnings of the hot spots, of the zone moduli and of the voxel
-            volume of the casting (module docstring), each once, in the form a project
-            stores them (rule 11). The warnings of the grid and of the distance field stay
-            with the :class:`~mrfoundry.workflow.CastingModelAnalysis`; its warning on the
-            voxel volume comes again here, as the zone moduli carry the same error.
+        warnings: All warnings of the hot spot analysis, of the zone moduli and of the
+            voxel volume of the casting (module docstring), each once, in the form a
+            project stores them (rule 11). The warnings of the grid and of the distance
+            field stay with the :class:`~mrfoundry.workflow.CastingModelAnalysis`; its
+            warning on the voxel volume comes again here, as the zone moduli carry the same
+            error, and so can its warning on too few voxels across the thinnest wall, which
+            the hot spot analysis checks on the field itself (issue #983).
         voxel_volume_m3: Voxel volume of all zones together.
         reference_volume_m3: Volume enclosed by the surface mesh, or ``None`` when it is
             not positive (a warning says so).
-        requested_min_prominence_m: The prominence threshold the caller gave, or ``None``
-            for the default of :func:`~mrfoundry.analysis.hot_spots.find_hot_spots`.
+        requested_min_prominence_m: The prominence threshold the caller gave, as a
+            ``float``, or ``None`` for the default of
+            :func:`~mrfoundry.analysis.hot_spots.find_hot_spots`.
     """
 
     hot_spots: HotSpotAnalysis
@@ -307,8 +314,9 @@ def analyze_hot_spots(
     Raises:
         TypeError: ``source`` is neither a casting-model analysis nor a distance field.
         ValueError: ``min_prominence_m`` is negative or not finite, the grid has no
-            voxel inside the solid, or a voxel inside the solid lies outside the bounding
-            box of the mesh (the mesh is not the one of the distance field).
+            voxel inside the solid, a voxel inside the solid lies outside the bounding
+            box of the mesh (the mesh is not the one of the distance field), or the voxel
+            volume of a zone, or of all zones together, is not finite (issue #1600).
     """
     if isinstance(source, CastingModelAnalysis):
         field = source.analysis.field
@@ -332,7 +340,9 @@ def analyze_hot_spots(
     moduli = zone_moduli(hot_spots, mesh.triangles_m, reference_volume_m3=reference_volume_m3)
     moduli_s = time.perf_counter() - start
 
-    voxel_volume_m3 = int(np.count_nonzero(hot_spots.zones)) * field.grid.voxel_volume_m3
+    voxel_volume_m3 = checked_total_volume_m3(
+        int(np.count_nonzero(hot_spots.zones)), field.grid.voxel_volume_m3, "voxel_volume_m3"
+    )
     zones = tuple(
         _feeding_zone(spot, modulus, volume_warnings)
         for spot, modulus in zip(hot_spots.hot_spots, moduli, strict=True)
@@ -353,7 +363,8 @@ def analyze_hot_spots(
         necks=hot_spots.connections,
         timings_s={STAGE_HOT_SPOTS: hot_spots_s, STAGE_ZONE_MODULI: moduli_s},
         warnings=tuple(_rule_warning(w) for w in unique),
-        requested_min_prominence_m=min_prominence_m,
+        # find_hot_spots has already refused a threshold that is not a finite real number.
+        requested_min_prominence_m=None if min_prominence_m is None else float(min_prominence_m),
         voxel_volume_m3=voxel_volume_m3,
         reference_volume_m3=reference_volume_m3,
     )

@@ -45,6 +45,8 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Literal
 
+from mrfoundry.analysis._checks import real_number_as_float
+from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import (
@@ -85,15 +87,6 @@ STAGE_DISTANCE_FIELD = "distance_field"
 
 STAGE_THINNEST_WALL = "thinnest_wall"
 """Timing key of the thinnest-wall estimate of a bare grid (a generated grid carries it)."""
-
-
-def _warning_to_dict(warning: RuleWarning) -> dict[str, Any]:
-    return {
-        "code": warning.code.value,
-        "quantity": warning.quantity,
-        "value": warning.value,
-        "message": warning.message,
-    }
 
 
 @dataclass(frozen=True, eq=False)
@@ -168,7 +161,7 @@ class DistanceAnalysis:
                 "voxels_across_thinnest_wall": self.voxels_across_thinnest_wall,
                 "min_voxels_across_wall": self.min_voxels_across_wall,
                 "timings_s": dict(self.timings_s),
-                "warnings": [_warning_to_dict(w) for w in self.warnings],
+                "warnings": [warning_provenance(w) for w in self.warnings],
             },
         }
 
@@ -187,18 +180,23 @@ def analyze_distance_field(
             generation parameters and warnings are kept) or a bare voxel grid.
         min_voxels_across_wall: Required voxels across the thinnest wall. Defaults to the
             generator's value for a generated grid, otherwise to
-            :data:`mrfoundry.mesh.MIN_VOXELS_ACROSS_WALL`.
+            :data:`mrfoundry.mesh.MIN_VOXELS_ACROSS_WALL`. Any real number is used and
+            recorded as the ``float`` it converts to.
         grid_generation_s: Wall-clock time the caller spent generating the grid, recorded
-            under :data:`STAGE_GRID_GENERATION` when given.
+            under :data:`STAGE_GRID_GENERATION` when given. Converted as
+            ``min_voxels_across_wall``.
         parallel: Number of threads of the distance transform.
 
     Returns:
         The analysis result.
 
     Raises:
-        TypeError: If ``grid`` is neither a voxel grid nor a generated voxel grid.
+        TypeError: If ``grid`` is neither a voxel grid nor a generated voxel grid, if
+            ``min_voxels_across_wall`` or ``grid_generation_s`` is not a real number (a
+            ``bool`` is not one), or if ``parallel`` is not an integer.
         ValueError: For an invalid ``min_voxels_across_wall``, ``grid_generation_s`` or
-            ``parallel``.
+            ``parallel``, or if the grid is outside the float32 range of the distance
+            transform (see :func:`mrfoundry.analysis.edt_field.distance_field_m`).
     """
     generated: GeneratedVoxelGrid | None = None
     if isinstance(grid, GeneratedVoxelGrid):
@@ -214,17 +212,19 @@ def analyze_distance_field(
     if min_voxels_across_wall is None:
         minimum = generated.min_voxels_across_wall if generated else MIN_VOXELS_ACROSS_WALL
     else:
-        minimum = float(min_voxels_across_wall)
+        # Issue #1664: 10**400 is refused by the range check below, not an OverflowError.
+        minimum = real_number_as_float(min_voxels_across_wall, "min_voxels_across_wall")
     if not (math.isfinite(minimum) and minimum > 0.0):
         raise ValueError(f"min_voxels_across_wall must be positive and finite, got {minimum!r}")
 
     timings: dict[str, float] = {}
     if grid_generation_s is not None:
-        if not (math.isfinite(grid_generation_s) and grid_generation_s >= 0.0):
+        generation_s = real_number_as_float(grid_generation_s, "grid_generation_s")
+        if not (math.isfinite(generation_s) and generation_s >= 0.0):
             raise ValueError(
-                f"grid_generation_s must be finite and not negative, got {grid_generation_s!r}"
+                f"grid_generation_s must be finite and not negative, got {generation_s!r}"
             )
-        timings[STAGE_GRID_GENERATION] = float(grid_generation_s)
+        timings[STAGE_GRID_GENERATION] = generation_s
 
     start = time.perf_counter()
     field = distance_field_m(voxel_grid, parallel=parallel)

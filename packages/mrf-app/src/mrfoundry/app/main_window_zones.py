@@ -43,6 +43,7 @@ from mrfoundry.app.feeding_zone_view import ZoneMarkerView
 from mrfoundry.app.field_analysis import ShownAnalysis
 from mrfoundry.app.hot_spot_cost import convergence_check_cost, hot_spot_step_cost
 from mrfoundry.app.hot_spot_markers import hot_spot_markers
+from mrfoundry.mesh import CellLimitError
 from mrfoundry.workflow import STAGE_HOT_SPOTS, FeedingZoneAnalysis
 
 if TYPE_CHECKING:
@@ -184,9 +185,26 @@ def _on_convergence_failed(window: "MainWindow", error: BaseException) -> None:
         QCoreApplication.translate("MainWindow", "Convergence check failed"),
         QCoreApplication.translate(
             "MainWindow", "The convergence of the hot spots could not be checked:\n{reason}"
-        ).format(reason=describe_error(error)),
+        ).format(reason=_convergence_failure_reason(error)),
         error,
     )
+
+
+def _convergence_failure_reason(error: BaseException) -> str:
+    """The translated reason why the convergence check failed.
+
+    The analysis at h is already shown, so a :class:`CellLimitError` comes from the check's own
+    finer grid at h/2. The general text of :func:`describe_error` would ask for a coarser voxel
+    spacing, which the check has no field for, so this case gets its own text.
+    """
+    if isinstance(error, CellLimitError):
+        return QCoreApplication.translate(
+            "MainWindow",
+            "The finer voxel grid of the check (half the voxel spacing of the shown analysis) "
+            "would exceed the cell limit. Run the analysis with a coarser resolution first, "
+            "then check the convergence again.",
+        )
+    return describe_error(error)
 
 
 def find_feeding_routes(window: "MainWindow") -> bool:

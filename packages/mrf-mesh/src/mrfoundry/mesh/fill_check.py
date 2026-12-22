@@ -59,6 +59,12 @@ point and made the fill check 2.5 to 4 times slower than the rest of the pass (r
 #306: the default path on a hollow sphere of 100 mm with a 6 mm wall took 0.74 s on main,
 3.62 s with the test on every point and 1.16 s now).
 
+The surface, the gap and the thin-section measure can also be located on the model
+(:func:`locate_fill_check`, issue #1147): each sample point is attributed to the triangle it
+lies on, so every triangle gets its own counts and a flag per measure. The points, the
+definitions and the constants are those of :func:`check_fill`, and the counts summed give
+its shares exactly.
+
 A grid does not resolve the whole solid when the volume, the surface or the gap measure
 exceeds its tolerance; it does not resolve the thinner sections when the thin-section
 measure exceeds its tolerance (the grid then keeps them, with too few voxels across).
@@ -87,7 +93,6 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.spatial import cKDTree
 
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh.voxel_grid import VoxelGrid
@@ -103,9 +108,11 @@ __all__ = [
     "VOLUME_DEVIATION_QUANTITY",
     "VOLUME_DEVIATION_RTOL",
     "FillCheck",
+    "LocatedFillCheck",
     "SectionShare",
     "check_fill",
     "fill_check_warnings",
+    "locate_fill_check",
     "sections_thinner_than",
     "thin_section_warnings",
 ]
@@ -316,10 +323,27 @@ class _NeighborhoodShares:
     without_outside: float
 
 
-def _neighborhood_shares(
+@dataclass(frozen=True)
+class _NeighborhoodFlags:
+    """Which surface samples have no inside, or no outside, voxel nearby."""
+
+    without_inside: NDArray[np.bool_]
+    without_outside: NDArray[np.bool_]
+    """Only the samples on the boundary of the material (see the module docstring)."""
+
+    def shares(self) -> _NeighborhoodShares:
+        """The surface and the gap measure of the module docstring."""
+        count = len(self.without_inside)
+        return _NeighborhoodShares(
+            without_inside=float(1.0 - (~self.without_inside).mean()),
+            without_outside=int(np.count_nonzero(self.without_outside)) / count,
+        )
+
+
+def _neighborhood_flags(
     grid: VoxelGrid, points: NDArray[np.float64], boundary: _Boundary
-) -> _NeighborhoodShares:
-    """The surface and the gap measure of the module docstring."""
+) -> _NeighborhoodFlags:
+    """The samples counted by the surface and the gap measure of the module docstring."""
     spacing = np.asarray(grid.spacing_m)
     shape = np.asarray(grid.shape)
     voxel = np.floor((points - np.asarray(grid.origin_m)) / spacing).astype(np.int64)
@@ -337,19 +361,22 @@ def _neighborhood_shares(
     # Only the points without an outside voxel nearby can lie in a closed gap: the boundary
     # test, which is costly where there are several shells, is taken on those alone.
     candidates = np.flatnonzero(~outside[inverse])
-    closed = int(np.count_nonzero(boundary.of(candidates)))
-    return _NeighborhoodShares(
-        without_inside=float(1.0 - inside[inverse].mean()),
-        without_outside=closed / len(points),
-    )
+    closed = np.zeros(len(points), dtype=bool)
+    closed[candidates[boundary.of(candidates)]] = True
+    return _NeighborhoodFlags(without_inside=~inside[inverse], without_outside=closed)
 
 
 @dataclass(frozen=True)
 class _ThinSections:
-    """The thin-section share and the section thickness at the tolerated share."""
+    """The thin-section share and the section thickness at the tolerated share.
+
+    The share is that of the ``queried`` samples (indices) flagged in ``thin``.
+    """
 
     share: float
     target_m: float | None
+    queried: NDArray[np.int64]
+    thin: NDArray[np.bool_]
 
 
 def _thin_sections(
@@ -385,14 +412,18 @@ def _thin_sections(
     # Leaving the points off the boundary out only removes facing points and queries, so
     # when no queried point lies on a thin section with them in, none does without them:
     # the boundary test is needed only when some does.
-    depth = _section_depths(points, inward, used, queried, thin_section_m)
+    thin, depth = _section_depths(points, inward, used, queried, thin_section_m)
     if len(depth):
         on = used[boundary.of(used)]
-        asked = queried[boundary.of(queried)]
-        depth = _section_depths(points, inward, on, asked, thin_section_m)
+        on_boundary = boundary.of(queried)
+        asked_thin, depth = _section_depths(
+            points, inward, on, queried[on_boundary], thin_section_m
+        )
+        thin = np.zeros(len(queried), dtype=bool)
+        thin[np.flatnonzero(on_boundary)[asked_thin]] = True
     allowed = math.floor(UNRESOLVED_SURFACE_TOLERANCE * len(queried))
     target = float(np.sort(depth)[allowed]) if len(depth) > allowed else None
-    return _ThinSections(len(depth) / len(queried), target)
+    return _ThinSections(len(depth) / len(queried), target, queried, thin)
 
 
 def _section_depths(
@@ -401,23 +432,26 @@ def _section_depths(
     facing: NDArray[np.int64],
     asked: NDArray[np.int64],
     thin_section_m: float,
-) -> NDArray[np.float64]:
-    """Section thickness at each asked point that lies on a section thinner than the
-    threshold, with the given points as the facing surface (see :func:`_thin_sections`)."""
+) -> tuple[NDArray[np.bool_], NDArray[np.float64]]:
+    """Which asked points lie on a section thinner than the threshold, with the given
+    points as the facing surface (see :func:`_thin_sections`), and the section thickness
+    at each of those."""
     if len(facing) < 2 or len(asked) == 0:
-        return np.zeros(0)
+        return np.zeros(len(asked), dtype=bool), np.zeros(0)
     radius = 0.5 * thin_section_m * (1.0 - _THIN_SECTION_RTOL)
     b_max = 2.0 * math.sin(0.5 * OPPOSITE_FACE_ANGLE_RAD)
     scale = 0.5 * thin_section_m / b_max
+    from scipy.spatial import cKDTree  # heavy: keep it off the import path of the CLI
+
     tree = cKDTree(np.hstack([points[facing], scale * inward[facing]]))
     p, m = points[asked], inward[asked]
     centers = np.hstack([p + 0.5 * thin_section_m * m, -scale * m])
     distance, found = tree.query(centers, k=1, distance_upper_bound=radius)
-    thin = distance <= radius
+    thin: NDArray[np.bool_] = distance <= radius
     depth: NDArray[np.float64] = np.einsum(
         "ij,ij->i", points[facing[found[thin]]] - p[thin], m[thin]
     )
-    return depth
+    return thin, depth
 
 
 @dataclass(frozen=True)
@@ -482,7 +516,7 @@ def check_fill(
         raise ValueError(f"thin_section_m must be positive and finite, got {thin_section_m!r}")
     samples = _Samples.of(triangles_m, grid.spacing_m)
     boundary = _Boundary(samples.points, samples.index, on_boundary)
-    shares = _neighborhood_shares(grid, samples.points, boundary)
+    shares = _neighborhood_flags(grid, samples.points, boundary).shares()
     thin: _ThinSections | None = None
     if thin_section_m is not None and inward_normals is not None:
         thin = _thin_sections(
@@ -500,6 +534,165 @@ def check_fill(
         thin_section_m=None if thin is None else thin_section_m,
         thin_section_fraction=None if thin is None else thin.share,
         thin_section_target_m=None if thin is None else thin.target_m,
+    )
+
+
+@dataclass(frozen=True, eq=False)
+class LocatedFillCheck:
+    """The surface, gap and thin-section measures located on the surface triangles.
+
+    The measures of :func:`check_fill` are shares of surface sample points (see the module
+    docstring). Here each sample point is attributed to the triangle it lies on: the same
+    points, the same definitions and the same constants, counted per triangle instead of
+    summed. The counts summed over all triangles give the shares of :func:`check_fill` on
+    the same grid exactly. Every array has one entry per triangle of the surface mesh, in
+    its order.
+
+    The sample density is that of :func:`check_fill`: it follows the surface area and the
+    voxel face, not the number of triangles, and the thin-section measure queries a
+    thinner subset of the samples. A triangle with no sample point has no count and no
+    flag: the measure says nothing about it, as in :func:`check_fill`. Its flag is then
+    ``False`` for want of evidence, not because the place was checked and found resolved;
+    :attr:`sampled` and :attr:`thin_section_sampled` tell the two apart. On a finely
+    tessellated model most triangles can be without a sample.
+
+    A flag is set by a single sample: it marks a place the measure counts, also when the
+    share over the whole surface stays within its tolerance and :func:`check_fill` gives no
+    warning (sharp edges, for example).
+
+    Instances compare by identity: their fields are NumPy arrays.
+
+    Attributes:
+        samples: Sample points of the surface and the gap measure on each triangle.
+        unresolved_surface_samples: Of them, those with no inside voxel in the
+            3 x 3 x 3 neighborhood of their voxel (a thin wall lost).
+        unresolved_gap_samples: Of them, those on the boundary of the material with no
+            outside voxel in that neighborhood (a gap closed).
+        thin_section_m: Thickness below which a section has fewer voxels across it than
+            required, or ``None`` when the thin-section measure was not taken.
+        thin_section_samples: Sample points queried by the thin-section measure on each
+            triangle, or ``None`` when the measure was not taken.
+        thin_section_hits: Of them, those on a section thinner than ``thin_section_m``, or
+            ``None`` when the measure was not taken.
+    """
+
+    samples: NDArray[np.int64]
+    unresolved_surface_samples: NDArray[np.int64]
+    unresolved_gap_samples: NDArray[np.int64]
+    thin_section_m: float | None = None
+    thin_section_samples: NDArray[np.int64] | None = None
+    thin_section_hits: NDArray[np.int64] | None = None
+
+    @property
+    def sampled(self) -> NDArray[np.bool_]:
+        """Per triangle: whether the surface and the gap measure have a sample on it (the
+        flags :attr:`unresolved_surface` and :attr:`unresolved_gap` say something)."""
+        flags: NDArray[np.bool_] = self.samples > 0
+        return flags
+
+    @property
+    def thin_section_sampled(self) -> NDArray[np.bool_] | None:
+        """Per triangle: whether the thin-section measure queried a sample on it (the flag
+        :attr:`thin_section` says something); ``None`` when the measure was not taken."""
+        if self.thin_section_samples is None:
+            return None
+        flags: NDArray[np.bool_] = self.thin_section_samples > 0
+        return flags
+
+    @property
+    def unresolved_surface(self) -> NDArray[np.bool_]:
+        """Per triangle: whether a sample on it has no inside voxel nearby."""
+        flags: NDArray[np.bool_] = self.unresolved_surface_samples > 0
+        return flags
+
+    @property
+    def unresolved_gap(self) -> NDArray[np.bool_]:
+        """Per triangle: whether a sample on it has no outside voxel nearby."""
+        flags: NDArray[np.bool_] = self.unresolved_gap_samples > 0
+        return flags
+
+    @property
+    def thin_section(self) -> NDArray[np.bool_] | None:
+        """Per triangle: whether a queried sample on it lies on a section thinner than
+        ``thin_section_m``; ``None`` when the measure was not taken."""
+        if self.thin_section_hits is None:
+            return None
+        flags: NDArray[np.bool_] = self.thin_section_hits > 0
+        return flags
+
+    @property
+    def unresolved_surface_fraction(self) -> float:
+        """The summed share, :attr:`FillCheck.unresolved_surface_fraction`."""
+        count = int(self.samples.sum())
+        resolved = count - int(self.unresolved_surface_samples.sum())
+        return float(1.0 - resolved / count)
+
+    @property
+    def unresolved_gap_fraction(self) -> float:
+        """The summed share, :attr:`FillCheck.unresolved_gap_fraction`."""
+        return int(self.unresolved_gap_samples.sum()) / int(self.samples.sum())
+
+    @property
+    def thin_section_fraction(self) -> float | None:
+        """The summed share, :attr:`FillCheck.thin_section_fraction`."""
+        if self.thin_section_samples is None or self.thin_section_hits is None:
+            return None
+        return int(self.thin_section_hits.sum()) / int(self.thin_section_samples.sum())
+
+
+def _per_triangle(index: NDArray[np.int64], triangles: int) -> NDArray[np.int64]:
+    """Number of the given samples (by the index of their triangle) on each triangle."""
+    counts: NDArray[np.int64] = np.bincount(index, minlength=triangles).astype(np.int64)
+    return counts
+
+
+def locate_fill_check(
+    grid: VoxelGrid,
+    triangles_m: NDArray[np.float64],
+    *,
+    inward_normals: NDArray[np.float64] | None = None,
+    on_boundary: BoundaryTest | None = None,
+    thin_section_m: float | None = None,
+) -> LocatedFillCheck:
+    """The surface, gap and thin-section measures of :func:`check_fill`, per triangle.
+
+    Args:
+        grid: The filled voxel grid.
+        triangles_m: The triangles of the surface mesh, shape ``(n, 3, 3)``, in meters.
+        inward_normals: As in :func:`check_fill`.
+        on_boundary: As in :func:`check_fill`.
+        thin_section_m: As in :func:`check_fill`.
+
+    Returns:
+        The sample counts and flags of each triangle; summed, the shares :func:`check_fill`
+        gives with the same arguments.
+    """
+    if thin_section_m is not None and not (math.isfinite(thin_section_m) and thin_section_m > 0.0):
+        raise ValueError(f"thin_section_m must be positive and finite, got {thin_section_m!r}")
+    triangles = len(triangles_m)
+    samples = _Samples.of(triangles_m, grid.spacing_m)
+    boundary = _Boundary(samples.points, samples.index, on_boundary)
+    flags = _neighborhood_flags(grid, samples.points, boundary)
+    index = samples.index
+    queried: NDArray[np.int64] | None = None
+    hits: NDArray[np.int64] | None = None
+    if thin_section_m is not None and inward_normals is not None:
+        thin = _thin_sections(
+            samples.points,
+            inward_normals[index],
+            boundary,
+            thin_section_m,
+            samples.stride,
+        )
+        queried = _per_triangle(index[thin.queried], triangles)
+        hits = _per_triangle(index[thin.queried[thin.thin]], triangles)
+    return LocatedFillCheck(
+        samples=_per_triangle(index, triangles),
+        unresolved_surface_samples=_per_triangle(index[flags.without_inside], triangles),
+        unresolved_gap_samples=_per_triangle(index[flags.without_outside], triangles),
+        thin_section_m=None if queried is None else thin_section_m,
+        thin_section_samples=queried,
+        thin_section_hits=hits,
     )
 
 

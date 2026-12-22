@@ -65,7 +65,9 @@ class WorkflowStepsPanel(QDockWidget):
         self.steps_list.setRootIsDecorated(False)
         self.steps_list.setUniformRowHeights(True)
         self.steps_list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        self.steps_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        # In the Tab chain, so keyboard and screen reader users reach the steps; the arrow
+        # keys move between them without selecting anything (the list stays read only).
+        self.steps_list.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         for _status in self._statuses:
             self.steps_list.addTopLevelItem(QTreeWidgetItem())
         layout.addWidget(self.steps_list, 1)
@@ -100,7 +102,9 @@ class WorkflowStepsPanel(QDockWidget):
 
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
-        self.setWindowTitle(self.tr("Workflow steps"))
+        title = self.tr("Workflow steps")
+        self.setWindowTitle(title)
+        self.steps_list.setAccessibleName(title)
         self.note_label.setText(
             self.tr("The state of each step as stored in the project file (read only).")
         )
@@ -157,6 +161,9 @@ class WorkflowStepsPanel(QDockWidget):
     def reason_text(self, reason: StepReason) -> str:
         """Return the translated reason why a step is not done."""
         texts = {
+            StepReason.MOLD_TOP_NOT_SET: self.tr(
+                "The parting plane needs the mold top of step 2 first."
+            ),
             StepReason.ALLOY_NOT_SET: self.tr("No alloy is set in the project."),
             StepReason.NEEDS_RISER_RULES: self.tr("The program does not size risers yet."),
             StepReason.NEEDS_GATING_RULES: self.tr(
@@ -164,6 +171,12 @@ class WorkflowStepsPanel(QDockWidget):
             ),
             StepReason.NEEDS_RISERS_AND_GATING: self.tr(
                 "The yield needs the risers and the gating system."
+            ),
+            StepReason.MODEL_NOT_STEP: self.tr(
+                "The model is not a STEP file, so the project has no solid to export."
+            ),
+            StepReason.STEP_SOLID_NOT_STORED: self.tr(
+                "The solid of the STEP model was not stored when the project was made."
             ),
             StepReason.REPORT_NOT_STORED: self.tr(
                 "A report is not saved in the project file, so its state is unknown."

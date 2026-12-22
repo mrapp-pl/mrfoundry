@@ -18,6 +18,7 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
+from mrfoundry.analysis import modulus
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.modulus import (
     CASTING_REGION,
@@ -252,6 +253,73 @@ def test_a_region_without_casting_surface_has_no_modulus() -> None:
     assert not shell.warnings
 
 
+@pytest.mark.parametrize("slab_cells", [1, 37, 10**9])
+@pytest.mark.parametrize("dtype", [np.int64, np.int32, np.uint8, np.uint64])
+def test_region_moduli_of_one_scan_match_region_modulus(
+    monkeypatch: pytest.MonkeyPatch, slab_cells: int, dtype: type[np.integer]
+) -> None:
+    # zone_moduli counts the voxels and the contact faces of all regions in one pass over
+    # the label array, slab by slab (review finding: one pass per region before). Every
+    # result must equal that of region_modulus, whatever the slabs, the label type, labels
+    # that are not asked for (above and below the largest region asked for) and a region
+    # with no voxel.
+    monkeypatch.setattr(modulus, "_SLAB_CELLS", slab_cells)
+    solid = t0.cube(SIZE_M)
+    grid = generate_voxel_grid(solid.mesh, SIZE_M / 8).grid
+    rng = np.random.default_rng(1216)
+    labels = np.where(grid.mask, rng.integers(0, 6, size=grid.shape), 0)
+    labels[labels == 5] = 200  # above every region asked for
+    labels = labels.astype(dtype)
+    attribution = attribute_surface(grid, labels, solid.mesh.triangles_m)
+    regions = (1, 2, 4, 7, 3)  # 7 has no voxel; 200 is not asked for
+
+    results = modulus._region_moduli(grid, labels, regions, solid.mesh.triangles_m)
+
+    expected = tuple(
+        region_modulus(grid, labels, r, solid.mesh.triangles_m, attribution=attribution)
+        for r in regions
+    )
+    assert results == expected
+    assert results[3].voxel_count == 0
+    assert all(r.contact_area_m2 > 0.0 for r in results if r.voxel_count)
+
+
+@pytest.mark.parametrize(("dtype", "largest"), [(np.uint8, 255), (np.int8, 127)])
+def test_region_moduli_of_labels_at_the_type_maximum(dtype: type[np.integer], largest: int) -> None:
+    # A region at the largest value of the label type leaves no room for the extra bin of
+    # the labels above it, so the labels are counted without clipping; the results must
+    # still equal those of region_modulus.
+    solid = t0.cube(SIZE_M)
+    grid = generate_voxel_grid(solid.mesh, SIZE_M / 8).grid
+    rng = np.random.default_rng(1216)
+    values = np.array([0, 1, 2, largest - 1, largest])
+    labels = np.where(grid.mask, values[rng.integers(0, len(values), size=grid.shape)], 0)
+    labels = labels.astype(dtype)
+    attribution = attribute_surface(grid, labels, solid.mesh.triangles_m)
+    regions = (largest, 1, largest - 1)  # 2 is not asked for
+
+    results = modulus._region_moduli(grid, labels, regions, solid.mesh.triangles_m)
+
+    expected = tuple(
+        region_modulus(grid, labels, r, solid.mesh.triangles_m, attribution=attribution)
+        for r in regions
+    )
+    assert results == expected
+    assert all(r.voxel_count and r.contact_area_m2 > 0.0 for r in results)
+
+
+def test_region_moduli_of_a_mask_and_of_no_region() -> None:
+    solid = t0.cube(SIZE_M)
+    grid = generate_voxel_grid(solid.mesh, SIZE_M / 8).grid
+    (whole,) = modulus._region_moduli(grid, grid.mask, [CASTING_REGION], solid.mesh.triangles_m)
+    assert whole == region_modulus(grid, grid.mask, CASTING_REGION, solid.mesh.triangles_m)
+    assert whole.contact_area_m2 == 0.0
+    assert modulus._region_moduli(grid, grid.mask, [], solid.mesh.triangles_m) == ()
+    for bad in (0, -1, True, 1.0):
+        with pytest.raises(ValueError, match="region labels"):
+            modulus._region_moduli(grid, grid.mask, [bad], solid.mesh.triangles_m)  # type: ignore[list-item]
+
+
 def test_an_empty_region_warns() -> None:
     solid = t0.cube(SIZE_M)
     grid = generate_voxel_grid(solid.mesh, SIZE_M / 10).grid
@@ -259,6 +327,53 @@ def test_an_empty_region_warns() -> None:
     assert result.modulus_m is None
     assert result.voxel_count == 0
     assert [w.quantity for w in result.warnings] == [MODULUS_VOLUME_QUANTITY]
+
+
+def _huge_grid() -> VoxelGrid:
+    """An 8 x 8 x 8 grid of 1e102 m cells, all inside the solid.
+
+    The cell volume of 1e306 m^3 is finite, but 512 of them overflow float64.
+    """
+    return VoxelGrid(
+        mask=np.ones((8, 8, 8), dtype=bool), origin_m=(0.0, 0.0, 0.0), spacing_m=(1e102,) * 3
+    )
+
+
+@pytest.mark.filterwarnings("error")
+def test_a_region_volume_that_overflows_raises() -> None:
+    """A region volume that overflows to inf raises, though the cell volume is finite (#1600).
+
+    Without the check, ``volume_m3`` and the modulus ``V/A`` were inf, with no warning. The
+    surface is a 1 m cube near the first voxel, so its area is finite and attributed to the
+    region. The message is the one of :attr:`VoxelGrid.volume_m3` for the same voxels, for
+    one region, for the whole casting and for several regions of one scan.
+    """
+    grid = _huge_grid()
+    triangles_m = t0.cube(1.0).mesh.triangles_m
+    with pytest.raises(ValueError, match="volume_m3 must be finite") as from_grid:
+        _ = grid.volume_m3
+    for compute in (
+        lambda: region_modulus(grid, grid.mask, 1, triangles_m),
+        lambda: casting_modulus(grid, triangles_m),
+        lambda: modulus._region_moduli(grid, grid.mask, (1,), triangles_m),
+    ):
+        with pytest.raises(ValueError, match=r"^volume_m3 must be finite") as raised:
+            compute()
+        assert str(raised.value) == str(from_grid.value)
+
+
+@pytest.mark.parametrize("spacing_m", [SIZE_M / 10, 1e100])
+def test_a_region_volume_of_a_valid_grid_is_unchanged(spacing_m: float) -> None:
+    """A valid grid gives the same region volume, bit for bit, as before the check."""
+    solid = t0.cube(SIZE_M)
+    grid = generate_voxel_grid(solid.mesh, SIZE_M / 10).grid
+    grid = VoxelGrid(mask=grid.mask, origin_m=grid.origin_m, spacing_m=(spacing_m,) * 3)
+    labels = grid.mask.astype(int)
+    labels[: grid.shape[0] // 2] *= 2
+    for region in (1, 2):
+        result = region_modulus(grid, labels, region, solid.mesh.triangles_m)
+        assert result.voxel_count > 0
+        assert result.volume_m3 == result.voxel_count * grid.voxel_volume_m3
 
 
 def test_a_volume_beyond_the_modulus_tolerance_warns() -> None:

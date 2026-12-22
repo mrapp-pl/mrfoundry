@@ -9,10 +9,13 @@ reader of ``mrfoundry.geometry`` and the STEP reader of ``mrfoundry.cad``.
 
 from __future__ import annotations
 
+import errno
 import hashlib
+import math
 import os
 import re
 import tempfile
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -20,7 +23,7 @@ from importlib import metadata
 from pathlib import Path
 
 from mrfoundry.core.units import LENGTH_UNITS
-from mrfoundry.geometry.model_readers import ReaderRegistry
+from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.geometry.surface_mesh import ImportWarning, SurfaceMesh
 from mrfoundry.project import (
     CastingModelRef,
@@ -31,7 +34,11 @@ from mrfoundry.project import (
     save_project,
 )
 from mrfoundry.project.build_identity import build_versions
-from mrfoundry.project.paths import INPUT_DIR, is_reserved_device_name
+from mrfoundry.project.paths import (
+    INPUT_DIR,
+    MAX_PATH_COMPONENT_BYTES,
+    is_reserved_device_name,
+)
 
 __all__ = [
     "IMPORT_STEP_NAME",
@@ -39,6 +46,8 @@ __all__ = [
     "create_project_from_import",
     "import_casting_model",
     "import_casting_model_from_project",
+    "require_casting_model_file",
+    "tool_versions",
 ]
 
 IMPORT_STEP_NAME = "import"
@@ -46,8 +55,25 @@ IMPORT_STEP_NAME = "import"
 
 _HASH_CHUNK_BYTES = 1024**2
 _UNSAFE_FILE_NAME_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
+# Code points that UTF-8 cannot encode: the surrogates. A file name with bytes that are not
+# valid UTF-8 holds them after ``os.fsdecode`` ("surrogateescape").
+_SURROGATES = re.compile(r"[\ud800-\udfff]")
+# Runs of control characters (C0, DEL and C1) and the Unicode line and paragraph separators:
+# every character that ``str.splitlines`` breaks at is among them. A project name derived
+# from a file name gets one space for each run, so it stays on one line.
+_NAME_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
+# Unicode general category of the format characters: most do not show, and some (U+202E
+# RIGHT-TO-LEFT OVERRIDE, U+2066..U+2069 isolates) reorder the text around them on screen.
+# A project name derived from a file name drops them.
+_FORMAT_CATEGORY = "Cf"
+# Project name when the model's file name gives no usable one.
+_DEFAULT_PROJECT_NAME = "casting"
 # Distributions whose versions are recorded in the provenance of an import.
 _TRACKED_DISTRIBUTIONS = ("mrf-core", "mrf-geometry", "mrf-project", "mrf-workflow", "trimesh")
+# Added when the reader is STEP: its geometry comes from OCCT through mrf-cad (not for STL).
+_STEP_READER_NAME = "step"
+_STEP_DISTRIBUTIONS = ("mrf-cad", "cadquery-ocp-novtk")
+_SCALE_RTOL = 1e-9
 
 
 @dataclass(frozen=True)
@@ -76,6 +102,41 @@ class ImportResult:
     sha256: str
 
 
+def require_casting_model_file(path: Path) -> None:
+    """Raise unless ``path`` is a regular file or a symbolic link to one.
+
+    Each error names ``path``. The file is not opened, so a named pipe does not block.
+
+    Raises:
+        IsADirectoryError: ``path`` is a directory, or a symbolic link to one; its
+            ``filename`` is ``path``.
+        FileNotFoundError: ``path`` does not exist, or is a symbolic link whose target does
+            not exist.
+        OSError: ``path`` exists but is neither a regular file nor a directory, for example
+            a named pipe, a device or a symbolic link that loops.
+        PermissionError: ``path`` cannot be checked for lack of permission.
+    """
+    if path.is_dir():
+        raise IsADirectoryError(
+            errno.EISDIR, "casting model path is a directory, not a file", str(path)
+        )
+    if path.is_file():
+        return
+    try:
+        path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        # Missing, a dangling link, or a parent that is a file: the path does not exist.
+        raise FileNotFoundError(f"casting model file not found: {path}") from None
+    except PermissionError:
+        raise
+    except OSError:
+        # A link that loops (ELOOP; another error on Windows) leads nowhere. Only the path
+        # itself counts: below a parent folder that loops, the path does not exist.
+        if not os.path.lexists(path):
+            raise FileNotFoundError(f"casting model file not found: {path}") from None
+    raise OSError(f"casting model path is not a regular file: {path}")
+
+
 def import_casting_model(
     path: str | os.PathLike[str],
     source_unit: str | None = None,
@@ -84,6 +145,10 @@ def import_casting_model(
     now: datetime | None = None,
 ) -> ImportResult:
     """Read a casting model file and convert it to a surface mesh in meters.
+
+    A file name that is not valid UTF-8 (possible on Linux and macOS) is recorded as
+    ``source_file`` with each undecodable character replaced by U+FFFD; ``source_path``
+    of the result keeps the real path.
 
     Args:
         path: The model file; its suffix selects the reader.
@@ -94,19 +159,35 @@ def import_casting_model(
         now: Timestamp of the provenance step; the current UTC time when ``None``.
 
     Raises:
-        FileNotFoundError: ``path`` is not a file.
+        FileNotFoundError: ``path`` does not exist, or is a symbolic link whose target does
+            not exist.
+        IsADirectoryError: ``path`` is a directory, or a symbolic link to one; its
+            ``filename`` is ``path``.
+        OSError: ``path`` exists but is neither a regular file nor a directory, for example
+            a named pipe or a symbolic link that loops; the message says it is not a regular
+            file and names ``path``. A :class:`PermissionError` from checking ``path`` is
+            raised as it is.
         mrfoundry.geometry.model_readers.UnsupportedFormatError: No reader in ``registry``
             handles the suffix; the message names the supported suffixes.
         mrfoundry.geometry.model_readers.ModelImportError: The file cannot be imported,
-            for example an STL file without ``source_unit``.
+            for example an STL file without ``source_unit``, or a file whose content
+            changed while it was read.
     """
     file_path = Path(path)
-    read = registry.read(file_path, source_unit)
+    # The reader API takes a path, so the file is hashed before and after the read: the
+    # recorded hash is then the hash of the bytes the reader imported, or the import fails.
+    registry.reader_for(file_path)  # an unsupported suffix fails before the file is hashed
+    require_casting_model_file(file_path)
     digest = _sha256(file_path)
+    read = registry.read(file_path, source_unit)
+    if _sha256(file_path) != digest:
+        raise ModelImportError(
+            f"{file_path} changed while it was imported; save it completely and import it again"
+        )
     mesh = read.mesh
     extent_m = mesh.extent_m
     parameters: dict[str, str | int | float | bool | None] = {
-        "source_file": file_path.name,
+        "source_file": _valid_utf8(file_path.name),
         "source_sha256": digest,
         "reader": read.reader,
         "requested_unit": source_unit,
@@ -154,7 +235,13 @@ def create_project_from_import(
     Args:
         result: The import to store.
         project_path: The ``.mrcast`` file to write.
-        name: Project name; the model's file name without suffix when ``None``.
+        name: Project name, used as given. When ``None``, the model's file name without
+            suffix, normalized to Unicode NFC, with each character of the file name that is
+            not valid UTF-8 replaced by U+FFFD, each Unicode format character (category
+            ``Cf``: zero-width space, byte order mark, bidirectional overrides, ...) dropped,
+            each run of control characters (line breaks, tabs, ...) replaced by one space,
+            and leading and trailing white space stripped; ``"casting"`` when nothing is
+            left.
         now: Creation time of the project; the current UTC time when ``None``.
         overwrite: Replace an existing file at ``project_path``.
 
@@ -162,20 +249,45 @@ def create_project_from_import(
         The saved project.
 
     Raises:
+        IsADirectoryError: ``project_path`` is a directory, or a symbolic link to one,
+            whether or not ``overwrite`` is true; its ``filename`` is ``project_path``.
         FileExistsError: ``project_path`` exists and ``overwrite`` is false.
-        ValueError: The model file changed since it was imported.
+        ValueError: ``project_path`` is the model file itself, also through a symbolic
+            link, whether or not ``overwrite`` is true (saving would replace the model with
+            the project archive). No file is written.
+        mrfoundry.geometry.model_readers.ModelImportError: The model file changed since it
+            was imported, or it is gone or cannot be read (the ``OSError`` is its
+            ``__cause__``). The message names the model file. It is a ``ValueError``. No
+            file is written.
     """
     target = Path(project_path)
+    if target.is_dir():
+        raise IsADirectoryError(
+            errno.EISDIR, "project path is a directory, not a file", str(target)
+        )
+    if _same_file(target, result.source_path):
+        raise ValueError(f"the project file must differ from the casting model file: {target}")
     if target.exists() and not overwrite:
         raise FileExistsError(f"project file already exists: {target}")
-    content = result.source_path.read_bytes()
+    try:
+        content = result.source_path.read_bytes()
+    except OSError as error:
+        reason = error.strerror or str(error)
+        raise ModelImportError(
+            f"{result.source_path} cannot be read after it was imported ({reason}); import it again"
+        ) from error
     if hashlib.sha256(content).hexdigest() != result.sha256:
-        raise ValueError(f"{result.source_path} changed after it was imported; import it again")
+        raise ModelImportError(
+            f"{result.source_path} changed after it was imported; import it again"
+        )
 
     created_at = now if now is not None else datetime.now(UTC)
-    member = INPUT_DIR + _safe_file_name(result.source_path.name)
+    # The same visible name arrives in NFC or NFD depending on the file system (macOS
+    # HFS+ volumes return NFD), so both derived names start from the NFC form.
+    source_name = Path(unicodedata.normalize("NFC", result.source_path.name))
+    member = INPUT_DIR + _safe_file_name(source_name.name)
     project = Project(
-        name=name if name is not None else result.source_path.stem or "casting",
+        name=name if name is not None else _name_from_stem(source_name.stem),
         casting_model=CastingModelRef(
             path=member, original_units=result.source_unit, scale_to_m=result.scale_to_m
         ),
@@ -184,10 +296,20 @@ def create_project_from_import(
     )
     import_step = result.provenance.model_copy(update={"outputs": [member]})
     provenance = Provenance(
-        tool_versions=tool_versions(_TRACKED_DISTRIBUTIONS), steps=[import_step]
+        tool_versions=tool_versions(_import_distributions(result.reader)), steps=[import_step]
     )
     save_project(project, target, {member: content}, provenance=provenance)
     return project
+
+
+def _same_file(first: Path, second: Path) -> bool:
+    """Whether both paths name one existing file, following symbolic links."""
+    try:
+        return os.path.samefile(first, second)
+    except OSError:
+        # One of them does not exist (or cannot be checked), so writing ``first`` cannot
+        # replace ``second``; the caller reports a missing model when it reads it.
+        return False
 
 
 def import_casting_model_from_project(
@@ -208,10 +330,17 @@ def import_casting_model_from_project(
         registry: Readers to choose from, as for :func:`import_casting_model`.
         now: Timestamp of the provenance step; the current UTC time when ``None``.
 
+    Returns:
+        The import. Its ``source_path`` is the temporary file the model was read from,
+        which is deleted when this function returns; only its ``name`` is meaningful.
+
     Raises:
         ValueError: The project has no casting model.
         mrfoundry.geometry.model_readers.ModelImportError: The stored model cannot be
-            imported (for STEP, the registry needs the STEP reader).
+            imported (for STEP, the registry needs the STEP reader), or the unit or scale
+            the import gives differs from the ``original_units`` and ``scale_to_m`` stored
+            in the project. The message names the archive member, e.g. ``input/part.step``,
+            not the temporary file the model is read from.
     """
     reference = loaded.project.casting_model
     if reference is None:
@@ -223,7 +352,45 @@ def import_casting_model_from_project(
     with tempfile.TemporaryDirectory(prefix="mrfoundry-model-") as directory:
         model_path = Path(directory) / file_name
         model_path.write_bytes(loaded.files[reference.path])
-        return import_casting_model(model_path, unit, registry=registry, now=now)
+        try:
+            result = import_casting_model(model_path, unit, registry=registry, now=now)
+        except ModelImportError as error:
+            # Same exception type, but naming the archive member instead of the temporary
+            # file, which no longer exists when the caller shows the message.
+            raise type(error)(_name_member(str(error), model_path, reference.path)) from error
+    _check_stored_scale(reference, result)
+    return result
+
+
+def _name_member(message: str, model_path: Path, member: str) -> str:
+    """Return ``message`` with the temporary ``model_path`` replaced by the archive ``member``.
+
+    The path is replaced as written and as it appears inside a quoted ``repr`` (an
+    ``OSError`` message), where a Windows path has doubled backslashes.
+    """
+    for written in dict.fromkeys((str(model_path), repr(str(model_path))[1:-1])):
+        message = message.replace(written, member)
+    return message
+
+
+def _check_stored_scale(reference: CastingModelRef, result: ImportResult) -> None:
+    """Refuse a re-import whose unit or scale differs from what the project stored."""
+    if result.source_unit == reference.original_units and math.isclose(
+        result.scale_to_m, reference.scale_to_m, rel_tol=_SCALE_RTOL
+    ):
+        return
+    raise ModelImportError(
+        f"the project stores the casting model as {reference.original_units!r} "
+        f"(scale to meters {reference.scale_to_m!r}), but importing it again gives "
+        f"{result.source_unit!r} (scale to meters {result.scale_to_m!r}); the project file "
+        "is inconsistent or the model was changed, so it is not used in a different scale"
+    )
+
+
+def _import_distributions(reader: str) -> tuple[str, ...]:
+    if reader == _STEP_READER_NAME:
+        return _TRACKED_DISTRIBUTIONS + _STEP_DISTRIBUTIONS
+    return _TRACKED_DISTRIBUTIONS
 
 
 def _sha256(path: Path) -> str:
@@ -234,17 +401,40 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _valid_utf8(text: str) -> str:
+    """Return ``text`` with each surrogate replaced by U+FFFD, so it encodes as UTF-8."""
+    return _SURROGATES.sub("\ufffd", text)
+
+
+def _name_from_stem(stem: str) -> str:
+    """Return a non-blank, single-line project name without format characters from ``stem``."""
+    visible = "".join(
+        char for char in _valid_utf8(stem) if unicodedata.category(char) != _FORMAT_CATEGORY
+    )
+    name = _NAME_CONTROL_CHARS.sub(" ", visible).strip()
+    return name or _DEFAULT_PROJECT_NAME
+
+
 def _safe_file_name(name: str) -> str:
     """Reduce ``name`` to characters that are safe in an archive entry on every system.
 
     A name that Windows reserves for a device (``CON.stl``, ``com1.stl``) gets an underscore
-    appended to its first dot-separated part (``CON_.stl``, ``CON_.tar.gz``),
-    so the result is never rejected on save.
+    appended to its first dot-separated part (``CON_.stl``, ``CON_.tar.gz``). A long name
+    is shortened to fit ``MAX_PATH_COMPONENT_BYTES``: the stem is cut first, the suffix only
+    when it alone is too long. So the result is never rejected on save.
     """
     original = Path(name)
-    stem = _UNSAFE_FILE_NAME_CHARS.sub("_", original.stem).strip("._") or "casting_model"
+    # The result is ASCII, so its length in characters is its length in UTF-8 bytes. One
+    # byte is kept free for the underscore that a reserved device name gets.
+    max_length = MAX_PATH_COMPONENT_BYTES - 1
     # The suffix selects the reader on re-import, so it must survive sanitizing.
-    safe = stem + _UNSAFE_FILE_NAME_CHARS.sub("_", original.suffix)
+    suffix = _UNSAFE_FILE_NAME_CHARS.sub("_", original.suffix)[: max_length - 1].rstrip(".")
+    # The fallback comes before the cut, so the length budget also holds for the fallback.
+    stem = _UNSAFE_FILE_NAME_CHARS.sub("_", original.stem).strip("._") or "casting_model"
+    # The stem starts with a character other than "." or "_" and keeps at least one
+    # character, so it is never empty after the cut.
+    stem = stem[: max_length - len(suffix)].rstrip("._")
+    safe = stem + suffix
     if is_reserved_device_name(safe):
         head, dot, rest = safe.partition(".")
         safe = f"{head}_{dot}{rest}"

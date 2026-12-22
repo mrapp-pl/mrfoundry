@@ -45,10 +45,17 @@ def merge_stored_analyses(on_disk: LoadedProject, held: LoadedProject) -> Loaded
 
     Every analysis of ``on_disk`` is kept. An analysis of ``held`` that ``on_disk`` lacks is
     added with its results file (renamed when ``on_disk`` already uses the name for other
-    content) and with the provenance steps that only ``held`` has. Analyses and steps stay
+    content) and with the provenance steps that only ``held`` has. An analysis of ``held``
+    that ``on_disk`` already stores under another results file name with the same bytes
+    (because an earlier merge renamed it) is not added again, so merging the same ``held``
+    twice gives the same project as merging it once. Analyses and steps stay
     ordered by time, oldest first. All other project fields, including the casting model
     reference with any settings the user changed, come from ``held``; files only ``held``
-    has are added, and files of ``on_disk`` are kept.
+    has are added, except a results file the merge stores under another name, and files of
+    ``on_disk`` are kept.
+    The provenance ``tool_versions`` of both are kept; for a tool that both record, the
+    version of ``held`` wins, as when a step is recorded: the program that holds ``held``
+    computed its results and asks to save it.
 
     Raises:
         ProjectMismatchError: The casting model of the two differs (another project was
@@ -65,20 +72,29 @@ def merge_stored_analyses(on_disk: LoadedProject, held: LoadedProject) -> Loaded
         name = record.results_file
         if name is not None:
             content = held.files[name]
+            stored_name = _stored_results_file(record, content, on_disk)
+            if stored_name is not None:
+                renamed[name] = stored_name
+                continue
             if name in files and files[name] != content:
                 renamed[name] = next_results_file(files)
                 record = record.model_copy(update={"results_file": renamed[name]})
             files[record.results_file or name] = content
         added.append(record)
     for name, content in held.files.items():
+        if name in renamed:
+            # ``files`` holds this content under ``renamed[name]``; keeping it under its old
+            # name too would leave a results file no analysis refers to.
+            continue
         files.setdefault(name, content)
 
     analyses = sorted([*disk_analyses, *added], key=lambda record: record.created_at)
     steps = list(on_disk.provenance.steps)
     for step in held.provenance.steps:
+        outputs = [renamed.get(output, output) for output in step.outputs]
+        step = step.model_copy(update={"outputs": outputs})
         if step not in steps:
-            outputs = [renamed.get(output, output) for output in step.outputs]
-            steps.append(step.model_copy(update={"outputs": outputs}))
+            steps.append(step)
     steps.sort(key=_step_time)
     project = held.project.model_copy(
         update={
@@ -86,9 +102,29 @@ def merge_stored_analyses(on_disk: LoadedProject, held: LoadedProject) -> Loaded
             "modified_at": max(on_disk.project.modified_at, held.project.modified_at),
         }
     )
-    versions = {**held.provenance.tool_versions, **on_disk.provenance.tool_versions}
+    # The held side wins for a tool both record, as when a step is recorded.
+    versions = {**on_disk.provenance.tool_versions, **held.provenance.tool_versions}
     provenance = on_disk.provenance.model_copy(update={"steps": steps, "tool_versions": versions})
     return LoadedProject(project=project, provenance=provenance, files=files)
+
+
+def _stored_results_file(
+    record: AnalysisRecord, content: bytes, on_disk: LoadedProject
+) -> str | None:
+    """Return the results file under which ``on_disk`` already stores ``record``, if any.
+
+    The stored analysis must equal ``record`` except for the results file name, and its
+    results file must hold the same bytes as ``content``.
+    """
+    for stored in on_disk.project.analyses:
+        stored_name = stored.results_file
+        if (
+            stored_name is not None
+            and stored.model_copy(update={"results_file": record.results_file}) == record
+            and on_disk.files.get(stored_name) == content
+        ):
+            return stored_name
+    return None
 
 
 def _step_time(step: ProvenanceStep) -> datetime:

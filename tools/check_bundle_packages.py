@@ -1,4 +1,4 @@
-"""Check that no dev or build-only Python package is in the Windows bundle.
+"""Check that no dev or build-only package or GPU vendor runtime is in the app bundle.
 
 The build environment has no ``dev`` group (``uv sync --no-dev`` in build-windows.yml) and the
 spec excludes setuptools, but a package can still reach the bundle by an optional import.
@@ -7,9 +7,13 @@ Run 47730625657 had jsonschema, jsonschema_specifications, rpds and setuptools f
 archives of ``mrfoundry.exe`` and ``mrf.exe`` (see the ``excludes`` comment in
 ``installer/mrfoundry.spec``).
 
-Two places are checked:
+Three places are checked:
 
 - ``_internal``: top-level folders and ``*.dist-info`` folders, by name;
+- every file under the bundle folder, for a GPU vendor runtime library
+  (:data:`FORBIDDEN_NATIVE_LIBRARIES`, matched case-insensitively on the file name): the
+  installer must not ship one (``OpenCL.dll`` comes with the GPU driver on the user's computer,
+  and the CUDA, HIP and oneAPI/SYCL runtimes are never bundled);
 - the PYZ archive embedded in each executable (pure-Python modules go there, not to
   ``_internal``). The executables are read with ``PyInstaller.archive.readers``, the reader of
   PyInstaller's own archive viewer (``pyi-archive_viewer``), so this tool needs the build
@@ -19,17 +23,24 @@ A module counts when its top-level name is in :data:`FORBIDDEN` (``setuptools`` 
 ``setuptools._distutils`` both count for ``setuptools``). Names are compared case-insensitively,
 with ``-`` read as ``_`` (distribution names in ``*.dist-info``).
 
+The executables are ``mrfoundry.exe`` and ``mrf.exe`` in a Windows bundle and ``mrfoundry`` and
+``mrf`` in a Linux one (``installer/README.md``: the same spec also builds on Linux); for each
+of the two, the Windows name is taken if that file exists, else the Linux name.
+
 Usage (from the repository root, in the build environment)::
 
     uv run --no-sync python tools/check_bundle_packages.py dist/mrfoundry
 
-Exit code 1 when a forbidden package is found, when an executable has no PYZ archive or an
-empty one, or when ``mrfoundry`` is not in a PYZ (a sign that the check read the wrong thing).
+Exit code 1 when a forbidden package or GPU vendor runtime library is found, when an executable
+has no PYZ archive or an empty one, or when ``mrfoundry`` is not in a PYZ (a sign that the check
+read the wrong thing).
 """
 
 from __future__ import annotations
 
 import argparse
+import fnmatch
+import os
 import re
 import sys
 from collections.abc import Iterable
@@ -56,8 +67,27 @@ FORBIDDEN: tuple[str, ...] = (
     "PyInstaller",
 )
 
-# The executables of the bundle (installer/mrfoundry.spec: EXE name="mrfoundry" and "mrf").
+# File name patterns (fnmatch, compared case-insensitively) of GPU vendor runtime libraries that
+# must not be anywhere in the bundle: the installer never ships a GPU vendor runtime. OpenCL.dll
+# comes with the GPU driver on the user's computer, and the CUDA, HIP and oneAPI/SYCL runtimes
+# are never bundled. Windows names first, then the Linux names of the same libraries
+# (the same spec also builds on Linux, installer/README.md).
+FORBIDDEN_NATIVE_LIBRARIES: tuple[str, ...] = (
+    "OpenCL.dll",  # OpenCL ICD loader: installed with the GPU driver
+    "cudart*.dll",  # NVIDIA CUDA runtime (cudart64_12.dll): never bundled
+    "nvcuda.dll",  # NVIDIA CUDA driver API: part of the NVIDIA driver
+    "amdhip*.dll",  # AMD HIP runtime (amdhip64_6.dll): never bundled
+    "sycl*.dll",  # Intel oneAPI/SYCL runtime (sycl8.dll): never bundled
+    "libOpenCL.so*",  # OpenCL ICD loader on Linux
+    "libcudart.so*",  # NVIDIA CUDA runtime on Linux
+    "libamdhip64.so*",  # AMD HIP runtime on Linux
+    "libsycl.so*",  # Intel oneAPI/SYCL runtime on Linux
+)
+
+# The executables of the bundle (installer/mrfoundry.spec: EXE name="mrfoundry" and "mrf"), with
+# their Windows names. A Linux bundle has the same names without ".exe" (see find_executables).
 EXECUTABLES: tuple[str, ...] = ("mrfoundry.exe", "mrf.exe")
+WINDOWS_SUFFIX = ".exe"
 
 # A module every PYZ of the app must have: if it is missing, the archive read is not the app's.
 EXPECTED_TOP_LEVEL = "mrfoundry"
@@ -97,6 +127,34 @@ def forbidden_internal_entries(names: Iterable[str]) -> list[str]:
     return sorted(found)
 
 
+def forbidden_native_libraries(bundle: Path) -> list[tuple[str, str]]:
+    """Return ``(path, pattern)`` for every GPU vendor runtime library under ``bundle``.
+
+    ``path`` is relative to ``bundle``, with ``/`` as separator; ``pattern`` is the entry of
+    :data:`FORBIDDEN_NATIVE_LIBRARIES` it matches. Any entry that is not a directory counts (a
+    symbolic link too); symbolic links to folders are not followed. Sorted by path.
+
+    A folder that cannot be read raises :class:`OSError` instead of being skipped, so the check
+    never passes on a bundle it could not read in full.
+    """
+    found: list[tuple[str, str]] = []
+    for folder, _dirs, files in os.walk(bundle, onerror=_raise):
+        for file_name in files:
+            name = file_name.lower()
+            pattern = next(
+                (p for p in FORBIDDEN_NATIVE_LIBRARIES if fnmatch.fnmatchcase(name, p.lower())),
+                None,
+            )
+            if pattern is not None:
+                path = Path(folder, file_name)
+                found.append((path.relative_to(bundle).as_posix(), pattern))
+    return sorted(found)
+
+
+def _raise(error: OSError) -> None:
+    raise error
+
+
 def group_by_top_level(modules: Iterable[str]) -> str:
     """Summarize module names by top-level package, e.g. ``setuptools: 131 modules``."""
     counts: dict[str, int] = {}
@@ -125,6 +183,25 @@ def pyz_modules(executable: Path) -> dict[str, list[str]]:
     return archives
 
 
+def find_executables(bundle: Path) -> tuple[list[Path], list[str]]:
+    """Return the executables found in ``bundle`` and a problem for each one that is missing.
+
+    For each name of :data:`EXECUTABLES` the Windows file (``mrf.exe``) is taken if it exists,
+    else the Linux file without the suffix (``mrf``). Only regular files count.
+    """
+    found: list[Path] = []
+    problems: list[str] = []
+    for windows_name in EXECUTABLES:
+        windows = bundle / windows_name
+        linux = bundle / windows_name.removesuffix(WINDOWS_SUFFIX)
+        exe = next((path for path in (windows, linux) if path.is_file()), None)
+        if exe is None:
+            problems.append(f"{windows} does not exist, nor does {linux}")
+        else:
+            found.append(exe)
+    return found, problems
+
+
 def check_bundle(bundle: Path) -> list[str]:
     """Check ``bundle`` (``dist/mrfoundry``); print what was checked, return the problems."""
     problems: list[str] = []
@@ -137,11 +214,15 @@ def check_bundle(bundle: Path) -> list[str]:
     if found:
         problems.append(f"dev or build-only packages in _internal: {', '.join(found)}")
 
-    for exe_name in EXECUTABLES:
-        exe = bundle / exe_name
-        if not exe.is_file():
-            problems.append(f"{exe} does not exist")
-            continue
+    libraries = forbidden_native_libraries(bundle)
+    print(f"GPU vendor runtime libraries in the bundle: {len(libraries)}")
+    for path, pattern in libraries:
+        problems.append(f"GPU vendor runtime library in the bundle: {path} (matches {pattern})")
+
+    executables, missing = find_executables(bundle)
+    problems.extend(missing)
+    for exe in executables:
+        exe_name = exe.name
         archives = pyz_modules(exe)
         if not archives:
             problems.append(f"{exe_name}: no PYZ archive found")
@@ -170,6 +251,7 @@ def main(argv: list[str] | None = None) -> int:
         for problem in problems:
             print(f"error: {problem}", file=sys.stderr)
         return 1
+    print(f"OK: none of {', '.join(FORBIDDEN_NATIVE_LIBRARIES)} is in {args.bundle}")
     print(f"OK: none of {', '.join(FORBIDDEN)} is in {args.bundle}")
     return 0
 

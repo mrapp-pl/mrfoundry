@@ -68,6 +68,24 @@ def test_another_top_removes_the_plane_with_a_note(
     assert reference.parting_plane is None
 
 
+def test_another_top_with_no_parting_plane_removes_the_plane_without_a_note(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cli.main(["set-mold", str(project), "--top", "+z", "--parting-height", "20"])
+    capsys.readouterr()
+    args = ["set-mold", str(project), "--top", "+x", "--no-parting-plane"]
+    assert cli.main(args) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert "note:" not in captured.err
+    assert "mold top: +x" in captured.out
+    assert "parting plane: not set" in captured.out
+    reference = load_project(project).project.casting_model
+    assert reference is not None
+    assert reference.mold_orientation is not None
+    assert reference.mold_orientation.axis == "+x"
+    assert reference.parting_plane is None
+
+
 def test_another_top_with_a_height_places_the_plane_again_without_a_note(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -168,7 +186,6 @@ def test_no_parting_plane_removes_it(project: Path) -> None:
     ("args", "message"),
     [
         (["--parting-height", "20"], "needs a mold top"),
-        ([], "nothing to set"),
         (["--top", "+z", "--parting-height", "41"], "outside the model along the mold top"),
         (["--top", "+z", "--parting-height", "-1"], "0 to 40 mm"),
     ],
@@ -195,6 +212,28 @@ def test_bad_command_line_is_a_usage_error(project: Path, args: list[str]) -> No
     with pytest.raises(SystemExit) as raised:
         cli.main(["set-mold", str(project), *args])
     assert raised.value.code == cli.EXIT_USAGE
+
+
+@pytest.mark.parametrize("exists", [True, False])
+def test_no_option_is_a_usage_error_and_changes_nothing(
+    project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], exists: bool
+) -> None:
+    path = project if exists else tmp_path / "no.mrcast"
+    content = project.read_bytes()
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as raised:
+        cli.main(["set-mold", str(path)])
+    assert raised.value.code == cli.EXIT_USAGE
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    lines = captured.err.splitlines()
+    assert lines[0].startswith("usage: mrf set-mold")
+    assert [line for line in lines if "error:" in line] == [lines[-1]]
+    assert lines[-1] == (
+        "mrf set-mold: error: nothing to set: give --top, --parting-height or --no-parting-plane"
+    )
+    assert project.read_bytes() == content
+    assert not (tmp_path / "no.mrcast").exists()
 
 
 def test_missing_project_is_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

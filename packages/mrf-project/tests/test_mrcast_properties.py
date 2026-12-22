@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+from pydantic import ValidationError
 
 from mrfoundry.project import (
     AnalysisInputRef,
@@ -58,16 +59,26 @@ _text = st.text(min_size=1, max_size=20)
 _finite = st.floats(allow_nan=False, allow_infinity=False, min_value=-1e12, max_value=1e12)
 _positive = st.floats(min_value=1e-9, max_value=1e9, allow_nan=False, allow_infinity=False)
 _non_negative = st.floats(min_value=0.0, max_value=1e9, allow_nan=False, allow_infinity=False)
+# A component that ends in a dot is not a valid name: Windows strips the dot (#623).
 _file_part = st.text(alphabet="abcdefghij0123456789_-.", min_size=1, max_size=8).filter(
-    lambda s: s not in (".", "..")
+    lambda s: not s.endswith(".")
 )
 _utc_times = st.datetimes(
     min_value=datetime(2000, 1, 1), max_value=datetime(2100, 1, 1), timezones=st.just(UTC)
 )
-_any_tz_times = st.datetimes(
+_minute_tz_times = st.datetimes(
     min_value=datetime(2000, 1, 1),
     max_value=datetime(2100, 1, 1),
     timezones=st.integers(-12 * 60, 14 * 60).map(lambda m: timezone(timedelta(minutes=m))),
+)
+# Whole-second offsets, about half of them not a whole number of minutes: the models must
+# reject those (JSON drops the seconds of an offset) and round-trip the rest exactly.
+_any_tz_times = st.datetimes(
+    min_value=datetime(2000, 1, 1),
+    max_value=datetime(2100, 1, 1),
+    timezones=(
+        st.integers(-12 * 60, 14 * 60).map(lambda m: m * 60) | st.integers(-12 * 3600, 14 * 3600)
+    ).map(lambda s: timezone(timedelta(seconds=s))),
 )
 
 
@@ -83,6 +94,23 @@ def _file_sets(draw: st.DrawFn) -> dict[str, bytes]:
     # A name must not be both a file and a directory prefix of another name.
     names = [n for n in names if not any(o.startswith(n + "/") for o in names)]
     return {n: draw(st.binary(max_size=200)) for n in names}
+
+
+@st.composite
+def _warning(draw: st.DrawFn) -> AnalysisWarning:
+    valid_min, valid_max = draw(st.none() | _finite), draw(st.none() | _finite)
+    if valid_min is not None and valid_max is not None and valid_min > valid_max:
+        # A range with both ends set is ordered (AnalysisWarning rejects swapped ends).
+        valid_min, valid_max = valid_max, valid_min
+    return AnalysisWarning(
+        code=draw(_text),
+        message=draw(_text),
+        quantity=draw(st.none() | _text),
+        value=draw(st.none() | _finite),
+        valid_min=valid_min,
+        valid_max=valid_max,
+        unit=draw(st.none() | _text),
+    )
 
 
 @st.composite
@@ -125,16 +153,7 @@ def _analysis(draw: st.DrawFn, files: dict[str, bytes]) -> AnalysisRecord:
         timings_s=draw(st.dictionaries(_text, _non_negative, max_size=3)),
         warnings=draw(
             st.lists(
-                st.builds(
-                    AnalysisWarning,
-                    code=_text,
-                    message=_text,
-                    quantity=st.none() | _text,
-                    value=st.none() | _finite,
-                    valid_min=st.none() | _finite,
-                    valid_max=st.none() | _finite,
-                    unit=st.none() | _text,
-                ),
+                _warning(),
                 max_size=2,
             )
         ),
@@ -159,8 +178,8 @@ def _valid_projects(draw: st.DrawFn) -> tuple[Project, Provenance, dict[str, byt
         name=draw(_text),
         casting_model=casting_model,
         alloy_id=draw(st.none() | _text),
-        created_at=draw(_any_tz_times),
-        modified_at=draw(_any_tz_times),
+        created_at=draw(_minute_tz_times),
+        modified_at=draw(_minute_tz_times),
         analyses=draw(st.lists(_analysis(files), max_size=2)),
     )
     provenance = Provenance(
@@ -171,13 +190,16 @@ def _valid_projects(draw: st.DrawFn) -> tuple[Project, Provenance, dict[str, byt
                 st.builds(
                     ProvenanceStep,
                     name=_text,
-                    timestamp=_any_tz_times,
+                    timestamp=_minute_tz_times,
                     parameters=st.dictionaries(
                         _text,
                         st.none() | st.booleans() | st.integers() | _finite | _text,
                         max_size=3,
                     ),
-                    outputs=st.lists(_text, max_size=3),
+                    outputs=st.lists(
+                        st.sampled_from(("input/", "cad/", "results/")).flatmap(_data_path),
+                        max_size=3,
+                    ),
                 ),
                 max_size=3,
             )
@@ -338,7 +360,7 @@ def test_valid_json_with_wrong_content(field: str, value: Any, record: str) -> N
 
 
 @_SETTINGS
-@given(limit=st.integers(0, 2 * len(_VALID_ARCHIVE)))
+@given(limit=st.integers(1, 2 * len(_VALID_ARCHIVE)))
 def test_small_size_limit_raises_only_project_errors(limit: int) -> None:
     _assert_only_documented_errors(_VALID_ARCHIVE, max_uncompressed_bytes=limit)
 
@@ -362,6 +384,33 @@ def test_save_load_save_is_byte_identical(
         assert dict(loaded.files) == files
         save_project(loaded.project, second, loaded.files, provenance=loaded.provenance)
         assert first.read_bytes() == second.read_bytes()
+
+
+@_SETTINGS
+@given(stamp=_any_tz_times)
+def test_timestamps_are_rejected_or_round_trip_exactly(stamp: datetime) -> None:
+    offset = stamp.utcoffset()
+    assert offset is not None
+    whole_minutes = offset % timedelta(minutes=1) == timedelta(0)
+    try:
+        project = Project(name="p", created_at=stamp, modified_at=stamp)
+    except ValidationError:
+        assert not whole_minutes
+    else:
+        assert whole_minutes
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "p.mrcast"
+            save_project(project, path, {})
+            loaded = load_project(path).project
+        assert loaded.created_at == stamp
+        assert loaded.created_at.utcoffset() == offset
+    try:
+        step = ProvenanceStep(name="s", timestamp=stamp)
+    except ValidationError:
+        assert not whole_minutes
+    else:
+        assert whole_minutes
+        assert ProvenanceStep.model_validate_json(step.model_dump_json()) == step
 
 
 # --- regressions found by the properties above ---------------------------------------------
@@ -388,9 +437,13 @@ def test_regression_unknown_zip_version_is_a_corrupted_project_error() -> None:
 
 def test_regression_flipped_header_offset_is_a_corrupted_project_error() -> None:
     # Found by hypothesis: flipped byte 1033 of the archive made the stdlib seek to an
-    # invalid position and raise OSError(EINVAL) from load_project.
+    # invalid position and raise OSError(EINVAL) from load_project. The match leaves out
+    # the error text in parentheses, which comes from the OS and may differ by platform.
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "p.mrcast"
         path.write_bytes(_flipped(1033, 2))
-        with contextlib.suppress(CorruptedProjectError):
+        with pytest.raises(
+            CorruptedProjectError,
+            match=r"is damaged: cannot read archive entry 'project\.json' \(",
+        ):
             load_project(path)

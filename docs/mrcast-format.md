@@ -1,6 +1,6 @@
 # The `.mrcast` project file format
 
-Reference for the `.mrcast` project file as implemented in `packages/mrf-project` (import name `mrfoundry.project`), **schema version 3** (`CURRENT_SCHEMA_VERSION` in `models.py`). Every statement below is taken from that package: `models.py`, `archive.py`, `migrations.py`, `paths.py`, `errors.py` and the tests in `packages/mrf-project/tests`. Where the code does not say, this document says so. If code and document disagree, the code wins; `test_mrcast_format_doc.py` fails when a model name, a field name or the current schema version is missing here. Terms are in [GLOSSARY.md](GLOSSARY.md). Machine-readable JSON Schemas for `project.json` and `provenance.json` are in [schemas/](schemas/), generated from the models by `tools/export_project_schema.py`.
+Reference for the `.mrcast` project file as implemented in `packages/mrf-project` (import name `mrfoundry.project`), **schema version 3** (`CURRENT_SCHEMA_VERSION` in `models.py`). Every statement below is taken from that package: `models.py`, `archive.py`, `migrations.py`, `paths.py`, `errors.py` and the tests in `packages/mrf-project/tests`. Where the code does not say, this document says so. If code and document disagree, the code wins; `test_mrcast_format_doc.py` fails when a model name, a field name, a `LoadedProject` field or the current schema version is missing here, when the page cites code by line number, or when a cited module does not define a cited symbol. Terms are in [GLOSSARY.md](GLOSSARY.md). Machine-readable JSON Schemas for `project.json` and `provenance.json` are in [schemas/](schemas/), generated from the models by `tools/export_project_schema.py`.
 
 ## 1. Container
 
@@ -29,28 +29,29 @@ The `cad/` folder (`CAD_DIR` in `paths.py`):
 
 **`input/`**: `mrf-workflow` writes one member, the imported casting model, stored unchanged (the original bytes of the file, not converted).
 
-- Member name: `input/` plus the source file name, in which every run of characters outside `A-Za-z0-9._-` is replaced by `_` in stem and suffix, and leading/trailing `.` and `_` are stripped from the stem; an empty stem becomes `casting_model` (`mrf-workflow`, `model_import.py`: `_UNSAFE_FILE_NAME_CHARS` line 46, `_safe_file_name` line 231, use at line 174). It is the same path as `casting_model.path` and as `outputs` of the `import` provenance step (`model_import.py:174-187`).
-- Source formats: `build_reader_registry` (used by the desktop app and `mrf`, `cli.py:68`) registers two readers: STL (`.stl`, `StlReader`, `mrf-geometry` `model_readers.py:171`) and STEP (`.step`, `.stp`, `StepReader`, `mrf-cad` `step_reader.py:68`), see `mrf-app` `model_readers.py:46-47`. The suffix of the stored name selects the reader on re-import (`model_import.py:214-217`, comment at line 235). The reader registry itself accepts other formats if a reader is registered (`model_readers.py:106-130`); `mrf-project` does not check the format.
+- Member name: `input/` plus the source file name, normalized to Unicode NFC (so a name that arrives in NFD, as HFS+ volumes on macOS return it, gives the same member as its NFC form), in which every run of characters outside `A-Za-z0-9._-` is replaced by `_` in stem and suffix, and leading/trailing `.` and `_` are stripped from the stem; an empty stem becomes `casting_model`; then the stem (and, only if the suffix alone is too long, the suffix) is cut so that the name with a possible reserved-device underscore fits `MAX_PATH_COMPONENT_BYTES` (`mrfoundry.workflow.model_import`: `_UNSAFE_FILE_NAME_CHARS`, `_safe_file_name`, used by `create_project_from_import`). It is the same path as `casting_model.path` and as `outputs` of the `import` provenance step (`mrfoundry.workflow.model_import`: `create_project_from_import`).
+- Source formats: `build_reader_registry` (`mrfoundry.app.model_readers`: `build_reader_registry`; used by the desktop app and by `mrf`, `mrfoundry.app.cli`: `build_registry`) registers two readers: STL (`.stl`; `mrfoundry.geometry.model_readers`: `StlReader`) and STEP (`.step`, `.stp`; `mrfoundry.cad.step_reader`: `StepReader`). The suffix of the stored name selects the reader on re-import (`mrfoundry.workflow.model_import`: `import_casting_model_from_project`; a comment in `_safe_file_name` says so too). The reader registry itself accepts other formats if a reader is registered (`mrfoundry.geometry.model_readers`: `ReaderRegistry.register`); `mrf-project` does not check the format.
 
-**`results/`**: one file per stored analysis that was run with `store_field` (`distance_analysis.py:333-336`); an analysis without it has `results_file` null.
+**`results/`**: one file per stored analysis that was run with `store_field` (`mrfoundry.workflow.distance_analysis`: `run_distance_analysis`); an analysis without it has `results_file` null.
 
-- Member name: `results/distance_field_NNN.npz`, `NNN` a three-digit counter starting at 001, the first name not yet in the archive (`next_results_file`, `distance_analysis.py:442-447`).
-- Format: a NumPy `.npz` (a ZIP of `.npy` arrays, deflate-compressed, every entry dated 1980-01-01 and mode `0o644`, so the same input gives the same bytes; `_distance_field_npz`, `distance_analysis.py:450-466`). It is read with `numpy.load(..., allow_pickle=False)` (`read_distance_field`, `distance_analysis.py:391-400`). The arrays (`DISTANCE_FIELD_ARRAYS`, line 124; written at lines 453-458):
+- Member name: `results/distance_field_NNN.npz`, `NNN` a three-digit counter starting at 001, the first name not yet in the archive (`mrfoundry.workflow.distance_analysis`: `next_results_file`).
+- Format: a NumPy `.npz` (a ZIP of `.npy` arrays, deflate-compressed, every entry dated 1980-01-01 and mode `0o644`, so the same input gives the same bytes; `mrfoundry.workflow.distance_analysis`: `_distance_field_npz`). It is read with `numpy.load(..., allow_pickle=False)` (`mrfoundry.workflow.distance_analysis`: `read_distance_field`). The arrays (`mrfoundry.workflow.distance_analysis`: `DISTANCE_FIELD_ARRAYS`, written by `_distance_field_npz`):
 
 | Array | dtype | Unit | Shape | Content |
 |---|---|---|---|---|
-| `distance_m` | float32 | m | `(nx, ny, nz)`, the shape of the voxel grid, equal to `grid["shape"]` of the `AnalysisRecord` | Distance from each voxel inside the solid to the nearest voxel outside, 0 outside (`edt_field.py`, `DistanceField.values_m`). |
-| `origin_m` | float64 | m | `(3,)` | Minimum corner of voxel `(0, 0, 0)`, in the model coordinates in meters (`voxel_grid.py:50-56`). |
+| `distance_m` | float32 | m | `(nx, ny, nz)`, the shape of the voxel grid, equal to `grid["shape"]` of the `AnalysisRecord` | Distance from each voxel inside the solid to the nearest voxel outside, 0 outside (`mrfoundry.analysis.edt_field`: `DistanceField.values_m`). |
+| `origin_m` | float64 | m | `(3,)` | Minimum corner of voxel `(0, 0, 0)`, in the model coordinates in meters (`mrfoundry.mesh.voxel_grid`: `VoxelGrid.origin_m`). |
 | `spacing_m` | float64 | m | `(3,)` | Voxel edge lengths along x, y and z. |
 
-- The material mask is not stored. `load_distance_field` (`distance_analysis.py:403-434`) rebuilds it as `distance_m > 0`, and refuses a file whose arrays are missing or whose `distance_m` is not 3-dimensional or does not match the recorded `grid["shape"]`.
+- The material mask is not stored. `load_distance_field` (`mrfoundry.workflow.distance_analysis`: `load_distance_field`) rebuilds it as `distance_m > 0`, and refuses a file whose arrays are missing or whose `distance_m` is not 3-dimensional or does not match the recorded `grid["shape"]`.
 - Which arrays other versions of an analysis may add is not defined; a loader reads only the three names above.
 
 Properties of `save_project` (`archive.py`):
 
 - Entries are written in a fixed order: `project.json`, `provenance.json`, then the data files sorted by path.
 - Every entry has the timestamp 1980-01-01 00:00:00 and permission bits `0o644`, so the output is byte-for-byte reproducible for the same input.
-- **Atomic save:** the archive is written to a temporary file `.<name>.*.tmp` in the target directory and then moved with `os.replace`. An existing project is not left half-written; on any error the temporary file is removed.
+- **Atomic save:** the archive is written to a temporary file `.<name>.*.tmp` in the target directory and then moved with `os.replace`. An existing project is not left half-written; on any error the temporary file is removed. When the path is a symbolic link, the save follows it: the file the link points to is replaced (or created, for a dangling link whose target directory exists), the temporary file goes in that file's directory, and the link stays in place. A path that is itself a link loop raises `OSError` (`ELOOP`) naming the path.
+- **File mode and owner:** on POSIX a new file gets `0o666` masked by the umask and the owner and group of the process. A save over an existing regular file (through a symbolic link, the link target) keeps that file's permission bits (`0o777` of its mode; set-user-ID, set-group-ID and sticky bits are not copied), so a `0o600` or `0o660` project keeps its mode. Its owner and group are kept as far as the process may set them (a non-root process keeps the group if it is a member; root keeps both); keeping them never stops a save: any error from setting the owner or group (for example `EPERM`, `ENOSYS` from a FUSE file system without owners, or `EIO`) is skipped and the save still succeeds. A mode the process or the file system refuses (`EPERM`, `EACCES`, `ENOTSUP`, `EOPNOTSUPP`) is skipped too; any other error from setting the mode stops the save. Inside a Linux user namespace (for example a Flatpak or rootless-container sandbox) an owner or group without a mapping shows as the overflow ID (`/proc/sys/kernel/overflowuid`, usually 65534); it is not copied, and an `EINVAL` for an ID the namespace cannot map is skipped like any other owner error. So a process that may not keep the owner (non-root, or in a namespace without a mapping for it) and saves over another user's `0o600` project, or a `0o640` project whose group it cannot keep, leaves the file owned by itself with the copied mode, and the original owner loses access to it. A read-only (`0o444`) project is replaced and stays `0o444`; the save does not fail. On Windows no mode or owner is copied, and a save over a read-only project raises `PermissionError` and removes the temporary file.
 - Data files may be present in `files` without being referenced from `project.json`; the code does not reject them.
 
 ## 2. Conventions
@@ -58,19 +59,29 @@ Properties of `save_project` (`archive.py`):
 - All quantities are SI (`models.py` docstring). Unit-bearing field names carry the suffix `_m` (meters) or `_s` (seconds).
 - Models forbid unknown fields (`extra="forbid"`) and are frozen. A file with an extra field fails validation on load and is reported as damaged (section 6).
 - All models also reject `NaN` and infinity, so they round-trip through JSON. On load, the `NaN`, `Infinity` and `-Infinity` literals and numbers too large for a float (such as `1e999`) make the document invalid JSON (section 6).
+- Every float field must be given as an int or a float: a JSON boolean or a numeric string makes the model invalid instead of being read as a number (lax pydantic would read `true` as `1.0`). This holds for the scalar fields, the components of `MoldOrientation.up` and `AnalysisRecord.spacing_m`, and the values of `AnalysisRecord.timings_s`.
+- Every string in the models must be encodable as UTF-8: a lone surrogate (what Python gives for a file name that is not valid UTF-8 on Linux or macOS) makes the model invalid. This holds for plain string fields, dict keys and the strings inside dicts and lists at any depth, such as the keys and values of `Provenance.tool_versions` and `ProvenanceStep.parameters` and the keys and nested strings of `AnalysisRecord.grid` and the keys of `AnalysisRecord.timings_s` (`_FiniteFrozenModel` in `models.py`). Without the check, `save_project` would fail on such a value or write such a key as U+FFFD. On load, a lone surrogate written as a JSON escape (`"\udc80"`) makes `load_project` report the file as damaged, because it does not match the models (section 6).
 - Timestamps are timezone-aware datetimes (`AwareDatetime`). They are always supplied by the caller; the package never reads the clock.
+- `Project.created_at`, `Project.modified_at`, `ProvenanceStep.timestamp` and `AnalysisRecord.created_at` are stored as ISO 8601 date-time strings with a UTC offset. A JSON number or a string that holds only a number (Unix time) makes the file damaged instead of loading as a date such as 1970-01-01.
+- JSON stores a UTC offset as `+HH:MM`, so `Project.created_at`, `Project.modified_at` and `ProvenanceStep.timestamp` reject an offset that is not a whole number of minutes (for example `+00:19:32`, a historical local mean time). Such an offset would lose its seconds on save and move the stored instant. `AnalysisRecord.created_at` must be in UTC.
+- `AnalysisRecord.grid` (at any depth) and `ProvenanceStep.parameters` reject an integer with more digits than Python reads back from JSON with Python's default limit (`sys.int_info.default_max_str_digits`, 4300), whatever limit the writing process has set. Loading refuses such a number (section 6), so a file holding it could not be opened.
+- `AnalysisRecord.grid` rejects an entry that nests a value in more than `_MAX_GRID_NESTING` lists or dicts (`models.py`): the entry itself is at level 0, each list or dict adds a level to its items, and an empty list or dict adds none. The limit is 97 on Linux, macOS and Windows, so a file saved on one of them opens on the others. It is the smaller of the format limit `_FORMAT_GRID_NESTING` (97) and the depth pydantic's JSON serializer writes, `_SERIALIZER_NESTING`, two less than pydantic-core's recursion limit: with pydantic-core 2.50.5 that depth is 253, and 97 on Windows, where pydantic-core uses a lower recursion limit. Pydantic's validator accepts one level more than its serializer writes, so without the check a grid could load but `save_project` would fail with an undocumented pydantic error. A test checks the serializer depth against the installed pydantic. On load, such a grid makes `load_project` report the file as damaged (section 6).
 - Archive entry names (`paths.py`). `validate_member_name` rejects a name that:
   - is empty;
   - cannot be encoded as UTF-8 (a lone surrogate);
   - is longer than `MAX_MEMBER_NAME_BYTES` (65 535) bytes in UTF-8, because the ZIP header stores the name length in 16 bits;
+  - has a `/`-separated path component longer than `MAX_PATH_COMPONENT_BYTES` (255) bytes in UTF-8, because common file systems refuse a longer file or folder name (ext4 allows 255 bytes per component, NTFS 255 UTF-16 code units, which a component of at most 255 UTF-8 bytes never exceeds), so the entry could not be extracted under its own name; the check applies on load and on save;
   - uses a backslash `\` as path separator (`/` is the only separator);
   - is absolute: starts with `/` or with a drive letter such as `C:`;
   - contains a NUL character;
   - contains a colon anywhere, so a drive-relative path such as `input/D:evil.stl` and an NTFS alternate data stream such as `cad/a.step:stream` are rejected;
   - contains an ASCII control character (below `0x20`);
+  - contains a character that Windows forbids in file names: `<`, `>`, `"`, `|`, `?` or `*` (the other forbidden characters, `/`, `\`, `:` and the control characters, have the rules above);
   - has an empty, `.` or `..` path component (a single trailing `/` of a directory entry is allowed);
-  - has a component whose stem, the part before the first dot with trailing spaces removed, is a Windows reserved device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9` and the superscript forms `COM¹`-`COM³`, `LPT¹`-`LPT³`), in any letter case and with or without an extension, e.g. `input/nul.stl` (`is_reserved_device_name`).
-- `validate_member_names_distinct_case` rejects two different names in one archive that are equal after case folding (`str.casefold`), such as `input/A.stl` and `input/a.stl`: on a case-insensitive file system (Windows, the default macOS volume) they are the same file. Case folding is deliberately stricter than these file systems: it also folds `ß` to `ss`, so `input/Straße.stl` and `input/STRASSE.stl` are rejected too. Names that differ only in Unicode normalization (NFC or NFD) are not compared. Names that are exactly equal are reported as a duplicate entry instead (section 6).
+  - has a component whose stem, the part before the first dot with trailing spaces removed, is a Windows reserved device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9` and the superscript forms `COM¹`-`COM³`, `LPT¹`-`LPT³`), in any letter case and with or without an extension, e.g. `input/nul.stl` (`is_reserved_device_name`);
+  - has a component that ends in a dot or a space, such as `input/a.stl.` or `input /a.stl`: Windows strips these characters, so the entry would name another file.
+- `validate_member_names_distinct_case` rejects two different names in one archive that are equal after case folding (`str.casefold`), such as `input/A.stl` and `input/a.stl`: on a case-insensitive file system (Windows, the default macOS volume) they are the same file. Case folding is deliberately stricter than these file systems: it also folds `ß` to `ss`, so `input/Straße.stl` and `input/STRASSE.stl` are rejected too. Windows also strips trailing dots and spaces from each path component, so names that are equal after case folding and after removing trailing dots and spaces from each component, such as `input/a.stl` and `input/a.stl.`, are rejected as well. `validate_member_name` already rejects such a trailing dot or space; the collision check does not depend on it. The default macOS volume (APFS, and HFS+ before it) also treats the NFC and NFD forms of a name as the same file, for example `é` as U+00E9 and as `e` followed by U+0301, so names are compared after Unicode normalization as well (`unicodedata.normalize`: decomposed before case folding, as in Unicode canonical caseless matching, then composed to NFC): `cad/é.step` in NFC and in NFD are rejected as a pair, while a single name in either form is accepted. Names that are exactly equal are reported as a duplicate entry instead (section 6).
+- `validate_member_names_file_or_folder` rejects a file entry name that is also a folder of another entry name, such as `input/a.stl` next to `input/a.stl/b.stl`, or a file entry next to a directory entry of the same name (`input/a.stl` and `input/a.stl/`): no file system can extract both, because the path would have to be a file and a folder at once. Names are compared as in `validate_member_names_distinct_case` (Unicode normalization to NFC, case folding, trailing dots and spaces removed from each component), so `cad/a` next to `cad/A/x.step` is rejected as well. The error message names both entries.
 - A data file name (`validate_data_file_name`) must in addition name a file (no trailing `/`) under `input/`, `cad/` or `results/`; a CAD file name (`validate_cad_file_name`) a file under `cad/` (section 1).
 
 ## 3. `project.json`: `Project`
@@ -135,10 +146,10 @@ Provenance of one analysis run. Records hold plain JSON values only; array resul
 | `grid` | object (str to JSON value) | n/a | Provenance of the voxel grid (`mrfoundry.mesh` `to_provenance()`). Its inner structure is defined outside `mrf-project`. |
 | `spacing_m` | 3 floats, each > 0 | m | Voxel edge lengths along x, y and z. |
 | `max_distance_m` | float, >= 0 | m | Largest value of the distance field. |
-| `thinnest_wall_m` | float or null | m | Thinnest-wall thickness used for the resolution check. |
+| `thinnest_wall_m` | float, > 0, or null | m | Thinnest-wall thickness used for the resolution check. |
 | `thinnest_wall_source` | `"given"`, `"estimated"` or null | n/a | Whether the thinnest wall was given or estimated. |
 | `thinnest_wall_uncertainty_m` | float >= 0 or null | m | Stated uncertainty (plus or minus) of an estimated thinnest wall; null for a given wall, for an estimate of fewer than four voxels (no uncertainty is stated), and in analyses stored before it was recorded. |
-| `voxels_across_thinnest_wall` | float or null | voxels | Thinnest wall over the largest voxel edge. |
+| `voxels_across_thinnest_wall` | float, > 0, or null | voxels | Thinnest wall over the largest voxel edge. |
 | `min_voxels_across_wall` | float, > 0 | voxels | Voxels required across the thinnest wall. |
 | `timings_s` | object (str to float >= 0) | s | Wall-clock time of each stage. Default empty. |
 | `warnings` | list of `AnalysisWarning` | n/a | Warnings of the analysis (AGENTS.md rule 11). Default empty. |
@@ -190,6 +201,8 @@ A warning of an analysis, with the values it refers to. An open end of the valid
 | `valid_max` | float or null | SI, see `unit` | Upper end of the valid range. |
 | `unit` | str or null | n/a | SI unit of the value and the range. |
 
+When both `valid_min` and `valid_max` are set, `valid_min` must not be greater than `valid_max`; either end alone may be null.
+
 ## 4. `provenance.json`: `Provenance`
 
 | Field | Type | Default | Meaning |
@@ -198,6 +211,23 @@ A warning of an analysis, with the values it refers to. An open end of the valid
 | `constants_hash` | str or null | null | Hash of the constants registry (placeholder until the registry exists, per the field description). |
 | `steps` | list of `ProvenanceStep` | `[]` | Workflow steps, in the order they ran. |
 
+When a program merges the project it holds in memory into the file on disk, `tool_versions` keeps the tools of both, and for a tool that both record the version held in memory wins.
+
+Besides distribution names, `tool_versions` may hold two keys for the build identity of the program that wrote the project (`mrfoundry.project.build_identity`: `BUILD_COMMIT_KEY`, `APP_VERSION_KEY`, `build_versions`). Both keys contain a space, so they cannot collide with a distribution name (the module docstring says so).
+
+| Key | Value |
+|---|---|
+| `build commit` | The full hex object name of the git commit the program was built from (40 or 64 lowercase hex digits). It is followed by ` (modified)` when tracked files differed from that commit, and by ` (modified state unknown)` when that could not be read. It is `unknown` when the commit could not be determined (`mrfoundry.project.build_identity`: `BuildIdentity.label`, `UNKNOWN`). |
+| `app version` | The installed version of the `mrf-app` distribution, or `unknown` when it is not installed (`mrfoundry.project.build_identity`: `app_version`, `APP_DISTRIBUTION`). |
+
+The commit comes from one source, chosen in this order (`mrfoundry.project.build_identity`: `build_identity`):
+
+1. The build stamp `build_stamp.json` that `installer/mrfoundry.spec` writes at build time and puts into the bundle next to `mrfoundry.project.build_identity`, where the running code looks for it (`mrfoundry.project.build_identity`: `BUILD_STAMP_FILE_NAME`, `BUILD_STAMP_PATH`, `write_build_stamp`, `read_build_stamp`). When the stamp exists it is the only source; a stamp that cannot be read, is not a JSON object, or holds no valid commit (an unknown commit is stamped as `null`) gives `unknown`, and a stamp whose `modified` is not a boolean gives ` (modified state unknown)`.
+2. Git, in a dev checkout without a stamp: `git rev-parse HEAD` for the commit, and `git status --porcelain --untracked-files=no` for the modified flag, so untracked files do not count (`mrfoundry.project.build_identity`: `read_git_identity`). A frozen bundle without a stamp never reads git.
+3. Otherwise the commit is `unknown`. It is never guessed.
+
+Both keys are written whenever the tool versions are recorded: when a project is created from an import (`mrfoundry.workflow.model_import`: `create_project_from_import`, `tool_versions`) and when an analysis step is recorded, where the values of the running program replace the ones already in the file (`mrfoundry.workflow.distance_analysis`: `_with_step`). A project whose tool versions were last recorded (by an import or an analysis step) by code from before the keys existed has neither key: saving, merging or exporting keeps `tool_versions` as it is and does not add them. A project saved without provenance has an empty `tool_versions` and so has neither key either (`mrfoundry.project.archive`: `save_project`). The report then shows `not recorded` (see [report.md](report.md)). The code does not check the keys or their values on load: to `mrf-project` they are ordinary entries of `tool_versions`. A merge does not treat them apart from the other entries either, so the merge sentence above applies: the values held in memory win when both sides record the keys, and the keys on disk are kept when only the disk side records them (`mrfoundry.workflow.project_merge`: `merge_stored_analyses`).
+
 ### 4.1 `ProvenanceStep`
 
 | Field | Type | Default | Meaning |
@@ -205,9 +235,9 @@ A warning of an analysis, with the values it refers to. An open end of the valid
 | `name` | str, non-empty | required | Step name, e.g. `import`. |
 | `timestamp` | datetime with timezone | required | When the step ran. |
 | `parameters` | object (str to str, int, float, bool or null) | `{}` | Scalar parameters the step was called with. |
-| `outputs` | list of str | `[]` | Archive paths the step produced. |
+| `outputs` | list of str | `[]` | Archive paths the step produced. Each must be a valid archive entry name (section 2). |
 
-The code does not validate that `outputs` are existing archive paths.
+Every entry of `outputs` is checked with `validate_member_name`, so the archive entry name rules of section 2 apply to it (`models.py`: `_ArchivePath`). A name that breaks one of them makes the model invalid: `ProvenanceStep(..., outputs=["../evil"])` raises `ValidationError`, and loading a file whose step has such an output, for example `input/nul.stl`, is refused as damaged with `CorruptedProjectError`, not `UnsafeArchiveError`, because the name is part of the `provenance.json` document and not an entry name (section 6). Beyond that name check, `outputs` is not compared with the archive: an entry need not exist in the archive or lie under a data directory, may end in `/`, and the rules that compare names with each other (`validate_member_names_distinct_case`, `validate_member_names_file_or_folder`) are not applied to it.
 
 ## 5. Schema versions and migrations
 
@@ -234,26 +264,35 @@ The agreement is recorded in [this comment on PR #80](https://github.com/mrapp-p
 
 ## 6. Reading: how problems are reported
 
-All errors derive from `ProjectFileError` (`errors.py`). `load_project` (`archive.py`) reports:
+The project file errors of `errors.py` all derive from `ProjectFileError`; `NewerSchemaVersionError` is a subclass of `UnsupportedSchemaVersionError`. `load_project` (`archive.py`) reports the errors below. `load_project_bytes` (`archive.py`) reads an archive that is already in memory and reports the same errors except the two `path` rows (`FileNotFoundError`, `IsADirectoryError`), because it does not touch the file system; its `name` argument stands for the file in the messages:
 
 | Situation | Exception |
 |---|---|
+| `max_uncompressed_bytes` is zero or negative, checked before the file is opened | `ValueError` |
 | `path` does not exist | `FileNotFoundError` |
-| Not a ZIP archive, or an entry cannot be read (CRC or decompression error) | `CorruptedProjectError` |
-| Encrypted entry; duplicate entry name; entry outside `project.json`, `provenance.json`, `input/`, `cad/`, `results/`, checked only when the schema version is one this release understands (a newer version is reported first, see the row below) | `CorruptedProjectError` |
-| `project.json` or `provenance.json` missing, not UTF-8, not valid JSON (including the `NaN`, `Infinity` and `-Infinity` literals and numbers too large for a float, even in a file of a newer schema version), or not a JSON object | `CorruptedProjectError` |
+| `path` is a directory, checked before the file is opened; the error's `filename` is `path` | `IsADirectoryError` |
+| Not a ZIP archive, or an entry name that is not valid UTF-8 although its UTF-8 flag is set (the stdlib cannot decode it) | `CorruptedProjectError` |
+| The end-of-central-directory record declares a different number of entries than could be read from the central directory (a damaged length field makes the stdlib drop the later entries) | `CorruptedProjectError` |
+| An entry cannot be read (CRC or decompression error), its content length differs from the size in its header, or a directory entry (name ending in `/`) holds data. For `project.json` this is checked before the schema version; for any other entry only when the schema version is not newer (a newer version is reported first) | `CorruptedProjectError` |
+| Encrypted entry or duplicate entry name, checked before the schema version | `CorruptedProjectError` |
+| Entry outside `project.json`, `provenance.json`, `input/`, `cad/`, `results/`, checked only when the schema version is not newer (a newer version is reported first, see the row below) and before an older version is migrated | `CorruptedProjectError` |
+| `project.json` or `provenance.json` missing, not UTF-8, not valid JSON (including the `NaN`, `Infinity` and `-Infinity` literals, numbers too large for a float and integers with more digits than `sys.get_int_max_str_digits()`), or not a JSON object. For `project.json` this holds even in a file of a newer schema version. `provenance.json` is checked only when the schema version is not newer: with a newer `schema_version` in `project.json`, a missing or invalid `provenance.json` gives `NewerSchemaVersionError` | `CorruptedProjectError` |
 | `schema_version` missing, not an integer (booleans included) or negative | `CorruptedProjectError` |
-| **Newer** `schema_version` than `CURRENT_SCHEMA_VERSION`; the message asks to update mrFOUNDRY | `UnsupportedSchemaVersionError` |
+| **Newer** `schema_version` than `CURRENT_SCHEMA_VERSION`; the message asks to update mrFOUNDRY. Checked after the entry names, duplicate and encrypted entries, the entry count and the declared size limit, but before unknown entries, the content of any other entry and `provenance.json` | `NewerSchemaVersionError` (a subclass of `UnsupportedSchemaVersionError`) |
 | **Older** version: migrated in memory (section 5); a version with no registered migration step cannot be opened | `UnsupportedSchemaVersionError` (only when a step is missing) |
+| **Older** version whose `project.json` or `provenance.json` is nested too deeply to copy for the migration (the message names the document) | `CorruptedProjectError` |
 | JSON does not match the models (wrong type, unknown field, failed validation, e.g. a parting plane without orientation) | `CorruptedProjectError` with the pydantic message |
 | `casting_model.path`, or a `results_file` of a stored analysis, is not in the archive | `CorruptedProjectError` |
-| Entry name that could escape the project or is unsafe to extract: any name rule of section 2 (empty name, not UTF-8, over 65 535 bytes, backslash, absolute, NUL, colon, control character, empty, `.` or `..` component, Windows reserved device name) | `UnsafeArchiveError` |
-| Two entry names that differ only in letter case (equal after `str.casefold`), checked before the size limit and before any entry is read | `UnsafeArchiveError` |
+| Entry name that could escape the project or is unsafe to extract: any name rule of section 2 (empty name, over 65 535 bytes, a path component over 255 bytes, backslash, absolute, NUL, colon, control character, character Windows forbids, component ending in a dot or a space, empty, `.` or `..` component, Windows reserved device name) | `UnsafeArchiveError` |
+| Two entry names that differ only in letter case (equal after `str.casefold`), in Unicode normalization (equal after NFC normalization) or in trailing dots or spaces of a component, checked before the size limit and before any entry is read | `UnsafeArchiveError` |
+| A file entry name that is also a folder of another entry name (`input/a.stl` and `input/a.stl/b.stl`), compared the same way, checked before the size limit and before any entry is read | `UnsafeArchiveError` |
 | Total uncompressed size over `max_uncompressed_bytes` (default `DEFAULT_MAX_UNCOMPRESSED_BYTES`, 2 GiB, a software safety limit against ZIP bombs), checked on declared sizes and again while reading | `ArchiveTooLargeError` |
 
-The archive is read fully into memory and never extracted to disk by this module. The result is a `LoadedProject` with `project`, `provenance` and `files` (a mapping from archive path to bytes, for entries under `input/`, `cad/` and `results/`).
+`ArchiveTooLargeError` carries the size that went over the limit in `size_bytes` and the limit in `limit_bytes`, both in bytes. For a load, `size_bytes` is the total size declared in the central directory, or, when the limit is passed while reading, the bytes counted until then (a lower bound of the real size, at most one read chunk over the limit); each attribute is `None` only when the error is raised without it (`mrfoundry.project.errors`: `ArchiveTooLargeError`).
 
-`save_project` raises `ValueError` for a non-current `schema_version`, a file path outside the data directories, or a missing casting model or results file; `UnsafeArchiveError` for unsafe names (section 2) and for two file paths in `files` that differ only in letter case, both checked before the temporary file is created; `ArchiveTooLargeError` for content over the limit.
+The archive is read fully into memory and never extracted to disk by this module. The result is a `LoadedProject` with `project`, `provenance`, `files` (a mapping from archive path to bytes, for entries under `input/`, `cad/` and `results/`) and `stored_schema_version`. `stored_schema_version` is the `schema_version` read from the file's `project.json` before any migration: for a migrated file it is the older version (1 or 2), for a current file it is `CURRENT_SCHEMA_VERSION` (3). `project.schema_version` is always `CURRENT_SCHEMA_VERSION` after loading (section 5). A `LoadedProject` built in memory without the field has `CURRENT_SCHEMA_VERSION`.
+
+`save_project` raises `ValueError` for a zero or negative `max_uncompressed_bytes`, a non-current `schema_version`, a file path outside the data directories, or a missing casting model or results file; `UnsafeArchiveError` for unsafe names (section 2) and for two file paths in `files` that differ only in letter case, in Unicode normalization or in trailing dots or spaces, and for a file path that is also a folder of another file path (section 2), all checked before the temporary file is created; `ArchiveTooLargeError` for content over the limit. For the target `path` it raises, before the temporary file is created and with `path` as the error's `filename`: `IsADirectoryError` when `path` is a directory or a symbolic link to one; `FileNotFoundError` when the folder of `path` (or of its link target) does not exist; `NotADirectoryError` when that folder, or a part of its path, is not a directory; and `OSError` (`errno.ELOOP`) when `path` or that folder is a symbolic link that loops. A failed write or move of the temporary file also raises `OSError`; the temporary file is removed.
 
 ## 7. Unclear or unspecified in the code
 

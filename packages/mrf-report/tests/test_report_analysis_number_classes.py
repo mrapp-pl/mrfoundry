@@ -288,3 +288,117 @@ def test_the_assumptions_row_of_the_required_voxels_has_its_exact_value(tmp_path
     assert row in _report(tmp_path).split("<h2>Assumptions</h2>")[1]
     printed = _report(tmp_path, for_print=True).split("<h2>Assumptions</h2>")[1]
     assert "<td>Voxels required across the wall</td><td>4 (4.0)</td>" in printed
+
+
+# The empty key as its row label shows it: "" (HTML-escaped).
+EMPTY = "&quot;&quot;"
+
+
+def _grid_rows(report: str) -> list[str]:
+    block = report.split("<summary>Grid provenance (stored, SI)</summary>")[1]
+    return re.findall(r"<tr>(.*?)</tr>", block.split("</details>")[0])
+
+
+def test_an_empty_object_under_an_empty_key_has_a_row(tmp_path: Path) -> None:
+    # #1177: the empty key was taken for the top level, so its empty object had no row.
+    assert _grid_rows(_report(tmp_path, grid={"": {}})) == [f"<th>{EMPTY}</th><td>{{}}</td>"]
+    one = '<span data-si="1" title="1">1</span>'
+    assert _grid_rows(_report(tmp_path, grid={"": {}, "shape": [1]})) == [
+        f"<th>{EMPTY}</th><td>{{}}</td>",
+        f"<th>shape</th><td>[{one}]</td>",
+    ]
+
+
+def test_a_value_under_an_empty_key_is_not_labeled_as_a_top_level_value(tmp_path: Path) -> None:
+    # #1177: {"": {"shape": ...}} was labeled "shape", the same as the top-level shape.
+    report = _report(tmp_path, grid={"shape": [30], "": {"shape": [1], "": 2.5}, "a": {"": 3}})
+    one = '<span data-si="1" title="1">1</span>'
+    thirty = '<span data-si="30" title="30">30</span>'
+    assert _grid_rows(report) == [
+        f"<th>{EMPTY}.{EMPTY}</th><td>2.5</td>",
+        f"<th>{EMPTY}.shape</th><td>[{one}]</td>",
+        f"<th>a.{EMPTY}</th><td>3</td>",
+        f"<th>shape</th><td>[{thirty}]</td>",
+    ]
+
+
+def test_a_key_with_a_quote_cannot_read_as_the_empty_key(tmp_path: Path) -> None:
+    grid = {'""': 1.5, '"".x': 2.5, "": {"x": 3.5}, 'a.""': 4.5, "a": {"": 5.5}}
+    report = _report(tmp_path, grid=grid)
+    labels = [re.findall(r"<th>(.*?)</th>", row)[0] for row in _grid_rows(report)]
+    assert len(labels) == len(set(labels)) == 5
+    assert f"<th>a.{EMPTY}</th><td>5.5</td>" in _grid_rows(report)
+    assert f"<th>{EMPTY}.x</th><td>3.5</td>" in _grid_rows(report)
+
+
+def _grid_labels(report: str) -> list[str]:
+    return [re.findall(r"<th>(.*?)</th>", row)[0] for row in _grid_rows(report)]
+
+
+# A row label in the report quotes a key that holds a quote, a dot or a bracket (HTML-escaped).
+NOTE = "A key in double quotes is one stored key, written as a JSON string"
+
+
+def test_a_key_with_a_dot_cannot_read_as_a_nested_key(tmp_path: Path) -> None:
+    # #1260: {"a.b": 1, "a": {"b": 2}} gave two rows labeled a.b.
+    report = _report(tmp_path, grid={"a.b": 1.5, "a": {"b": 2.5}})
+    assert _grid_rows(report) == [
+        "<th>a.b</th><td>2.5</td>",
+        "<th>&quot;a.b&quot;</th><td>1.5</td>",
+    ]
+    assert NOTE in report
+
+
+def test_a_key_with_brackets_cannot_read_as_a_list_index(tmp_path: Path) -> None:
+    # #1260: the key "a[0]" with an object in it read like the first item of the list a.
+    grid = {"a[0]": {"b": 1.5}, "a": [{"b": 2.5}], "c]": {"[d": 3.5}}
+    report = _report(tmp_path, grid=grid)
+    assert _grid_rows(report) == [
+        "<th>a[0].b</th><td>2.5</td>",
+        "<th>&quot;a[0]&quot;.b</th><td>1.5</td>",
+        "<th>&quot;c]&quot;.&quot;[d&quot;</th><td>3.5</td>",
+    ]
+    labels = _grid_labels(report)
+    assert len(labels) == len(set(labels))
+
+
+def test_dotted_paths_and_quoted_keys_give_distinct_labels(tmp_path: Path) -> None:
+    grid = {
+        "a.b.c": 1.5,
+        "a.b": {"c": 2.5},
+        "a": {"b.c": 3.5, "b": {"c": 4.5}},
+        '"a.b"': 5.5,
+    }
+    labels = _grid_labels(_report(tmp_path, grid=grid))
+    assert len(labels) == len(set(labels)) == 5
+
+
+def test_ordinary_keys_are_not_quoted_and_get_no_note(tmp_path: Path) -> None:
+    grid = {"shape": [30], "a": {"b_m": 0.5, "c": [{"d": 1.5}]}}
+    report = _report(tmp_path, grid=grid)
+    assert _grid_labels(report) == ["a.b_m", "a.c[0].d", "shape"]
+    assert "&quot;" not in "".join(_grid_rows(report))
+    assert NOTE not in report
+
+
+def test_the_note_explains_the_empty_key_too(tmp_path: Path) -> None:
+    assert NOTE in _report(tmp_path, grid={"": {}})
+
+
+def test_keys_with_bidi_controls_keep_distinct_labels(tmp_path: Path) -> None:
+    # Closing the scope of "x<RLO>" gave the label of the stored key "x<RLO><PDF>".
+    rlo, pdf, rli, pdi = "\u202e", "\u202c", "\u2067", "\u2069"
+    grid = {f"x{rlo}": 1.5, f"x{rlo}{pdf}": 2.5, f"x{rli}": 3.5, f"x{rli}{pdi}": 4.5}
+    labels = _grid_labels(_report(tmp_path, grid=grid))
+    assert labels == [
+        "&quot;x\\u202e&quot;",
+        "&quot;x\\u202e\\u202c&quot;",
+        "&quot;x\\u2067&quot;",
+        "&quot;x\\u2067\\u2069&quot;",
+    ]
+
+
+def test_an_escape_written_in_a_key_differs_from_an_escaped_control(tmp_path: Path) -> None:
+    grid = {"x\u202e": 1.5, "x\\u202e": 2.5}
+    labels = _grid_labels(_report(tmp_path, grid=grid))
+    assert len(labels) == len(set(labels)) == 2

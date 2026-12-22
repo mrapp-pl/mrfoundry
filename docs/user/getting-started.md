@@ -15,7 +15,7 @@ system; **Language** switches it ([Language](../desktop-app.md#language)).
 ## 1. Install and start
 
 1. Run the installer, `mrfoundry-cast-design-<version>-setup.exe`
-   ([installer/README.md](../../installer/README.md)).
+   ([installer/README.md](../../installer/README.md)), and accept the license.
 2. Start **mrFOUNDRY Cast Design** from the Start menu. The window opens with a demo solid and
    the status bar says "Ready. Showing a demo solid." See
    [Starting the app](../desktop-app.md#starting-the-app).
@@ -62,7 +62,8 @@ and "Parting plane"); the analysis in the next step does not use them.
   model is the mold top. The 3D view turns so that this side is up.
 - **Orientation > Reset view** moves the camera so that the whole model is shown again, after
   you zoomed or panned away from it. The viewing direction is kept, and the mold top does not
-  change. It works whenever the 3D view shows a model, also while the app works
+  change. The same command is also at the bottom of the **View** menu. It works whenever the
+  3D view shows a model, also while the app works
   ([Orientation menu](../desktop-app.md#orientation-menu)).
 - In the **Parting plane** panel tick "Flat parting plane" and set "Height along the mold top:"
   in millimeters, or press "Mid-height". Choosing another mold top removes the plane, and the

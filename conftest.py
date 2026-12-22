@@ -1,8 +1,16 @@
 """Workspace-wide pytest configuration.
 
-Tests marked ``gui`` are skipped automatically when no usable Qt platform is available,
-for example on a headless Linux machine without ``DISPLAY``, ``WAYLAND_DISPLAY`` or
-``QT_QPA_PLATFORM`` (set ``QT_QPA_PLATFORM=offscreen`` to run them headless).
+Tests that need Qt are skipped when the machine cannot run them. There are three skip paths:
+
+- Tests marked ``gui`` are skipped at collection when no usable Qt platform is available:
+  PySide6 is not installed, or a Linux machine has none of ``DISPLAY``, ``WAYLAND_DISPLAY``
+  and ``QT_QPA_PLATFORM`` set to a non-empty value (set ``QT_QPA_PLATFORM=offscreen`` to
+  run them headless). The reason comes from ``_gui_skip_reason``.
+- The ``qapp`` fixture skips any test that requests it in the same case, with the same
+  reason, whether or not the test is marked ``gui``.
+- The ``pdf_fonts`` fixture skips a test that renders a PDF when the Qt platform has no
+  fonts (``QT_QPA_PLATFORM=offscreen`` on Windows); it requests ``qapp``, so it also skips
+  without a usable Qt platform.
 
 It also holds the fixtures shared by the test packages, such as ``qapp``, ``pdf_fonts`` and
 ``dispose_window``.
@@ -67,7 +75,15 @@ def _in_app_package(path: Path, rootpath: Path) -> bool:
 
 @pytest.fixture(scope="session")
 def qapp() -> "QApplication":
-    """The session-wide ``QApplication`` shared by all Qt tests."""
+    """The session-wide ``QApplication`` shared by all Qt tests.
+
+    Without a usable Qt platform the test is skipped with the reason of
+    :func:`_gui_skip_reason`, like a test marked ``gui``, so a test that needs a
+    ``QApplication`` but lacks the marker is skipped instead of erroring at setup.
+    """
+    reason = _gui_skip_reason()
+    if reason is not None:
+        pytest.skip(reason)
     from PySide6.QtWidgets import QApplication
 
     app = _qt_application()

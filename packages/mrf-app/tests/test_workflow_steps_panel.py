@@ -9,6 +9,7 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import redirect_stdout
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -16,6 +17,7 @@ import numpy as np
 import pytest
 
 from mrfoundry.app.workflow_status import StepState, WorkflowStep
+from mrfoundry.project import CastingModelRef, LoadedProject, Project, Provenance
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
@@ -25,10 +27,15 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.gui
 
+_REASON_COLUMN = 2
+_TAB_PRESSES = 6
 _WAIT_TIMEOUT_S = 120.0
 _POLL_INTERVAL_S = 0.001
 _BLOCK_M = np.array([0.12, 0.08, 0.04])
 
+_MOLD_TOP_NOT_SET = "The parting plane needs the mold top of step 2 first."
+_MODEL_NOT_STEP = "The model is not a STEP file, so the project has no solid to export."
+_STEP_SOLID_NOT_STORED = "The solid of the STEP model was not stored when the project was made."
 _REASONS = {
     WorkflowStep.ALLOY_AND_MOLD: "No alloy is set in the project.",
     WorkflowStep.RISERS: "The program does not size risers yet.",
@@ -51,7 +58,11 @@ _NAMES = [
 
 
 @pytest.fixture
-def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "MainWindow"]]:
+def make_window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator[Callable[[], "MainWindow"]]:
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QMessageBox
 
@@ -75,8 +86,7 @@ def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "
         patch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
         for window in windows:
             window.set_language("en")
-            window.close()
-        qapp.processEvents()
+            dispose_window(qapp, window)
 
 
 @pytest.fixture
@@ -151,8 +161,8 @@ def test_stored_model_orientation_and_analysis_are_done(
     ]
     for step in (WorkflowStep.RISERS, WorkflowStep.GATING, WorkflowStep.YIELD):
         assert panel.row_texts(step)[1:] == ["Not available yet", _REASONS[step]]
-    # An STL project holds no STEP solid.
-    assert panel.row_texts(WorkflowStep.STEP_EXPORT)[1:] == ["Not set", ""]
+    # An STL project holds no STEP solid, and never will.
+    assert panel.row_texts(WorkflowStep.STEP_EXPORT)[1:] == ["Not set", _MODEL_NOT_STEP]
     assert panel.row_texts(WorkflowStep.REPORT)[1:] == [
         "Not tracked",
         _REASONS[WorkflowStep.REPORT],
@@ -166,11 +176,14 @@ def test_panel_follows_changes_without_reopening(window: "MainWindow", tmp_path:
     project = _block_project(tmp_path)
     panel = _open(window, project)
     assert _done(panel) == {1}
+    assert panel.row_texts(WorkflowStep.PARTING)[1:] == ["Not set", _MOLD_TOP_NOT_SET]
 
     window.mold_top_actions["+z"].trigger()
     assert window.is_modified
     assert _done(panel) == {1, 2}
     assert panel.row_texts(WorkflowStep.ORIENTATION)[1] == "Done"
+    # With a mold top, the parting plane can be set: no reason any more.
+    assert panel.row_texts(WorkflowStep.PARTING)[1:] == ["Not set", ""]
 
     assert window.set_parting_plane(0.02)
     assert _done(panel) == {1, 2, 3}
@@ -264,3 +277,117 @@ def test_polish_texts_after_switching(window: "MainWindow", tmp_path: Path) -> N
 
     window.set_language("en")
     assert panel.row_texts(WorkflowStep.ORIENTATION) == ["2. Orientation", "Done", ""]
+
+
+def test_the_steps_list_is_in_the_tab_chain_and_the_arrow_keys_move_between_steps(
+    window: "MainWindow", qapp: "QApplication"
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    steps = window.workflow_steps_panel.steps_list
+    policy = steps.focusPolicy()
+    assert policy & Qt.FocusPolicy.TabFocus == Qt.FocusPolicy.TabFocus
+
+    first = steps.topLevelItem(0)
+    second = steps.topLevelItem(1)
+    assert first is not None
+    assert second is not None
+    steps.setCurrentItem(first)
+    QTest.keyClick(steps, Qt.Key.Key_Down)
+    qapp.processEvents()
+    assert steps.currentItem() is second
+    QTest.keyClick(steps, Qt.Key.Key_Up)
+    assert steps.currentItem() is first
+    # Moving between steps selects nothing.
+    assert steps.selectedItems() == []
+
+
+def test_the_tab_key_reaches_the_steps_list(qapp: "QApplication") -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QLineEdit, QMainWindow
+
+    from mrfoundry.app.workflow_steps_panel import WorkflowStepsPanel
+
+    host = QMainWindow()
+    try:
+        field = QLineEdit(host)
+        host.setCentralWidget(field)
+        panel = WorkflowStepsPanel(host)
+        host.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, panel)
+        host.show()
+        host.activateWindow()
+        field.setFocus()
+        qapp.processEvents()
+        reached = []
+        for _press in range(_TAB_PRESSES):
+            widget = qapp.focusWidget()
+            assert widget is not None
+            QTest.keyClick(widget, Qt.Key.Key_Tab)
+            qapp.processEvents()
+            reached.append(qapp.focusWidget())
+        assert panel.steps_list in reached
+    finally:
+        host.close()
+        host.deleteLater()
+
+
+def test_the_steps_list_is_named_after_the_panel_in_both_languages(
+    window: "MainWindow", qapp: "QApplication"
+) -> None:
+    panel = window.workflow_steps_panel
+    assert panel.steps_list.accessibleName() == "Workflow steps"
+    assert panel.steps_list.accessibleName() == panel.windowTitle()
+
+    window.set_language("pl")
+    qapp.processEvents()
+    assert panel.steps_list.accessibleName() == "Kroki pracy"
+    assert panel.steps_list.accessibleName() == panel.windowTitle()
+
+    window.set_language("en")
+    assert panel.steps_list.accessibleName() == "Workflow steps"
+
+
+def _step_model_without_solid() -> LoadedProject:
+    """A project made from a STEP model whose solid was not stored under ``cad/``."""
+    model = CastingModelRef(path="input/part.step", original_units="mm", scale_to_m=1.0e-3)
+    now = datetime(2026, 12, 11, tzinfo=UTC)
+    project = Project(name="p", casting_model=model, created_at=now, modified_at=now)
+    return LoadedProject(project=project, provenance=Provenance())
+
+
+def test_a_step_model_without_a_solid_shows_why_step_9_is_not_set(
+    window: "MainWindow",
+) -> None:
+    panel = window.workflow_steps_panel
+    panel.set_project(_step_model_without_solid())
+
+    assert panel.row_texts(WorkflowStep.STEP_EXPORT)[1:] == ["Not set", _STEP_SOLID_NOT_STORED]
+    assert panel.row_texts(WorkflowStep.PARTING)[1:] == ["Not set", _MOLD_TOP_NOT_SET]
+    item = panel.steps_list.topLevelItem(int(WorkflowStep.STEP_EXPORT) - 1)
+    assert item is not None
+    assert item.toolTip(_REASON_COLUMN) == _STEP_SOLID_NOT_STORED
+
+
+def test_polish_texts_of_the_step_3_and_step_9_reasons(
+    window: "MainWindow", tmp_path: Path
+) -> None:
+    panel = _open(window, _block_project(tmp_path))
+    window.set_language("pl")
+
+    assert panel.row_texts(WorkflowStep.PARTING) == [
+        "3. Podział formy",
+        "Nie ustawiono",
+        "Płaszczyzna podziału wymaga najpierw góry formy z kroku 2.",
+    ]
+    assert panel.row_texts(WorkflowStep.STEP_EXPORT)[1:] == [
+        "Nie ustawiono",
+        "Model nie jest plikiem STEP, więc projekt nie ma bryły do eksportu.",
+    ]
+
+    panel.set_project(_step_model_without_solid())
+    assert panel.row_texts(WorkflowStep.STEP_EXPORT)[1:] == [
+        "Nie ustawiono",
+        "Bryła modelu STEP nie została zapisana przy tworzeniu projektu.",
+    ]

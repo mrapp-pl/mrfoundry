@@ -8,13 +8,20 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtWidgets import QDockWidget, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDockWidget, QVBoxLayout, QWidget
 
 from mrfoundry.app.field_panel import format_mm
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
-from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
+from mrfoundry.app.side_panel import (
+    SelectableLabel,
+    WrapAnywhereLabel,
+    fit_width_to_body,
+    plain_tool_tip,
+    set_scrollable_body,
+)
 from mrfoundry.core.units import m2_to_cm2, m3_to_cm3
 from mrfoundry.geometry import VOLUME_UNRELIABLE_CODES, ImportWarning, ImportWarningCode
 from mrfoundry.workflow import ImportResult
@@ -44,6 +51,35 @@ def format_quantity(value: float, decimal_point: str = C_DECIMAL_POINT) -> str:
     return localize_number(text, decimal_point)
 
 
+@dataclass(frozen=True)
+class _MeshNumbers:
+    """The mesh quantities the panel shows, read once per imported result.
+
+    Each of ``SurfaceMesh.is_watertight``, ``area_m2`` and ``volume_m3`` builds a new
+    trimesh; reading them on every text update (every language switch) blocked the GUI.
+    ``volume_m3`` is ``None`` when the panel does not show a volume (a surface that is not
+    watertight, or an import warning that makes the volume unreliable), so it is not read.
+    """
+
+    is_watertight: bool
+    area_m2: float
+    volume_m3: float | None
+
+    @classmethod
+    def of(cls, result: ImportResult) -> _MeshNumbers:
+        """Read the quantities of ``result.mesh`` once each."""
+        mesh = result.mesh
+        is_watertight = mesh.is_watertight
+        volume_reliable = is_watertight and not any(
+            w.code in VOLUME_UNRELIABLE_CODES for w in result.warnings
+        )
+        return cls(
+            is_watertight=is_watertight,
+            area_m2=mesh.area_m2,
+            volume_m3=mesh.volume_m3 if volume_reliable else None,
+        )
+
+
 class ModelPanel(QDockWidget):
     """Dock widget that describes the imported casting model and lists its import warnings.
 
@@ -57,19 +93,24 @@ class ModelPanel(QDockWidget):
             Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
         )
         self._result: ImportResult | None = None
+        self._numbers: tuple[ImportResult, _MeshNumbers] | None = None
+        """The quantities of ``_numbers[0].mesh``; see :meth:`_mesh_numbers`."""
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
         """Decimal separator of the UI language (set by the window); a dot by default."""
 
         body = QWidget(self)
         body.setMinimumWidth(_PANEL_MIN_WIDTH_PX)
         layout = QVBoxLayout(body)
-        self.info_label = QLabel(body)
-        self.info_label.setWordWrap(True)
-        self.info_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        # A file name may contain "<" or "&": the label never reads it as rich text, and
+        # a file name without spaces wraps at any character instead of widening the panel.
+        self.info_label = WrapAnywhereLabel(body)
+        margins = layout.contentsMargins()
+        self.info_label.wrap_width_px = _PANEL_MIN_WIDTH_PX - margins.left() - margins.right()
         layout.addWidget(self.info_label)
-        self.warnings_label = QLabel(body)
+        self.warnings_label = SelectableLabel(body)
+        # An untranslated warning falls back to its own text, which may name the file.
+        self.warnings_label.setTextFormat(Qt.TextFormat.PlainText)
         self.warnings_label.setWordWrap(True)
-        self.warnings_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.warnings_label)
         layout.addStretch(1)
         self.scroll_area = set_scrollable_body(self, body)
@@ -78,7 +119,17 @@ class ModelPanel(QDockWidget):
     def set_result(self, result: ImportResult | None) -> None:
         """Describe ``result`` (or nothing) and list its import warnings."""
         self._result = result
+        self._numbers = None  # read again for the new result; do not keep the old mesh
         self.retranslate_ui()
+
+    def _mesh_numbers(self) -> _MeshNumbers | None:
+        """Return the quantities of the current result, read once per result object."""
+        result = self._result
+        if result is None:
+            return None
+        if self._numbers is None or self._numbers[0] is not result:
+            self._numbers = (result, _MeshNumbers.of(result))
+        return self._numbers[1]
 
     # -- texts -------------------------------------------------------------------------
 
@@ -90,7 +141,7 @@ class ModelPanel(QDockWidget):
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
         self.setWindowTitle(self.tr("Casting model"))
-        self.info_label.setText(self.info_text())
+        self.info_label.set_full_text(self.info_text())
         self.warnings_label.setText(self.warnings_text())
         # The technical (English) details of every warning, for a support request.
         details = (
@@ -98,13 +149,14 @@ class ModelPanel(QDockWidget):
             if self._result is not None
             else ""
         )
-        self.warnings_label.setToolTip(details)
+        self.warnings_label.setToolTip(plain_tool_tip(details))
         fit_width_to_body(self.scroll_area)
 
     def info_text(self) -> str:
         """Return the file, its length unit and the model size, one item per line."""
         result = self._result
-        if result is None:
+        numbers = self._mesh_numbers()
+        if result is None or numbers is None:
             return self.tr("No casting model imported. Use File > Open model.")
         mesh = result.mesh
         extent_m = mesh.extent_m
@@ -119,9 +171,9 @@ class ModelPanel(QDockWidget):
                 z=format_mm(float(extent_m[2]), decimal_point=point),
             ),
             self.tr("Triangles: {count}").format(count=len(mesh.faces)),
-            self.tr("Watertight: yes") if mesh.is_watertight else self.tr("Watertight: no"),
+            self.tr("Watertight: yes") if numbers.is_watertight else self.tr("Watertight: no"),
             self.tr("Surface area: {area} cm²").format(
-                area=format_quantity(m2_to_cm2(mesh.area_m2), point)
+                area=format_quantity(m2_to_cm2(numbers.area_m2), point)
             ),
             self.volume_line(),
             # TODO(source): show the mass (volume x density) once the data/ package holds
@@ -136,16 +188,14 @@ class ModelPanel(QDockWidget):
         consistently oriented, outward normals and no overlapping bodies. The import checks
         (``check_surface_mesh``) report the other cases as warnings, which are used here:
         the volume is withheld after an inconsistent orientation, inverted normals or
-        overlapping bodies, because the signed mesh volume is then wrong.
+        overlapping bodies, because the signed mesh volume is then wrong. The quantities are
+        read once per result (:meth:`_mesh_numbers`).
         """
-        result = self._result
-        mesh = result.mesh if result is not None else None
-        if result is None or mesh is None or not mesh.is_watertight:
+        numbers = self._mesh_numbers()
+        if numbers is None or not numbers.is_watertight:
             return self.tr("Volume: not available (the surface is not watertight)")
-        if any(w.code in VOLUME_UNRELIABLE_CODES for w in result.warnings):
-            return self.tr("Volume: not available (see the import warnings)")
-        volume_m3 = mesh.volume_m3
-        if volume_m3 <= 0.0:
+        volume_m3 = numbers.volume_m3
+        if volume_m3 is None or volume_m3 <= 0.0:
             return self.tr("Volume: not available (see the import warnings)")
         return self.tr("Volume: {volume} cm³").format(
             volume=format_quantity(m3_to_cm3(volume_m3), self.decimal_point())

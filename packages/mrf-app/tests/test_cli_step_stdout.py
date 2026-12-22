@@ -18,8 +18,8 @@ from mrfoundry.cad import write_step
 
 # The lines ``cli.py`` prints to stdout: ``_import`` ("created", "project:", "solid:"),
 # ``_print_model`` ("reader:", "source unit:", "size:", "triangles:", "watertight:", "volume:")
-# and ``_export_step`` ("wrote", "solid:", "schema:", "validity check:", "read-back check:",
-# "volume:").
+# and ``cli_step._export_step`` ("wrote", "solid:", "schema:", "validity check:",
+# "read-back check:", "volume:").
 STDOUT_PREFIXES = (
     "created ",
     "project: ",

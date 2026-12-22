@@ -70,13 +70,18 @@ the voxel diagonal ``|spacing|`` of the grid, ``c`` the center of the voxel that
    the solid, where the nearest surface is a face and not an edge or a corner.
 4. The **position region** of the hot spot is the connected set of voxels of its feeding
    zone, containing the peak, whose distance is at least ``D_peak - g``
-   (:data:`POSITION_REGION_DEPTH_DIAGONALS` = 1 diagonal). This depth is a measured
-   tolerance, not the bound of step 3: on 400 spheres and rotated cubes (radius 1.2 to 5
-   voxels, spacing anisotropic up to 1:3) and 60 T0-type solids the voxel holding the true
-   center always lay in the position region, and the largest distance from the true center
-   to the reported position was 0.42 of the reach. ``test_reach_covers_the_true_hot_spot``
-   checks it on the T0 solids. With the default prominence threshold (one diagonal) the
-   position region is the core of the hot spot.
+   (:data:`POSITION_REGION_DEPTH_DIAGONALS` = 1 diagonal) and, like the core
+   (:mod:`.hot_spots`, "Core and position"), above the highest saddle of an unresolved
+   maximum of the zone (:attr:`~mrfoundry.analysis.hot_spots.HotSpot.unresolved_saddle_m`).
+   Beyond that saddle lies the other maximum, which may be a separate hot spot that the
+   grid does not resolve (:mod:`.hot_spots`, "Warnings"); without the cut the region would
+   reach over the neck into it. This depth is a measured tolerance, not the bound of
+   step 3: on 400 spheres and rotated cubes (radius 1.2 to 5 voxels, spacing anisotropic up
+   to 1:3) and 60 T0-type solids the voxel holding the true center always lay in the
+   position region, and the largest distance from the true center to the reported position
+   was 0.42 of the reach. ``test_reach_covers_the_true_hot_spot`` checks it on the T0
+   solids. With the default prominence threshold (one diagonal) the position region is the
+   core of the hot spot, also when the zone holds an unresolved maximum.
 
 Hence ``|p - x*| <= |p - c| + |c - x*| <= max over the region of |p - v| + g / 2``: the
 reach is the largest distance from the reported position to a voxel center of the
@@ -85,7 +90,8 @@ spot (2.5 diagonals for a cube whose faces lie on voxel faces) and spans the mid
 plate or the axis of a bar, where the position of the hot spot is not determined by the
 geometry either. The bound rests on the measured depth of step 4 and assumes that the
 voxel ``c`` lies in the feeding zone of the hot spot and is connected to its peak above
-``D_peak - g``. It is a numerical
+``D_peak - g`` and above the highest saddle of an unresolved maximum of the zone: a true
+maximum beyond that saddle is taken to be a separate hot spot. It is a numerical
 tolerance derived from the grids, not a physical constant.
 
 Position convergence
@@ -110,8 +116,14 @@ voxel center of the fine position region. The distance from the coarse position 
 nearest such center is the **offset** of the pair. A larger offset means that the coarse
 grid puts the hot spot where the fine grid shows it is not, and the pair carries a
 warning. The test does not ask a plate's hot spot to sit at one point of the mid-plane,
-which the geometry does not determine, but it does catch a coarse position in the middle
-of a bar whose fine hot spot sits in the block at its end.
+which the geometry does not determine. It does catch a coarse position in the middle of a
+bar whose fine hot spot sits in the block at its end, as long as the fine position region
+does not reach into the bar: when the distance along the bar lies more than the depth of
+step 4 below the fine peak, or when the block at the other end is an unresolved maximum of
+the fine zone, at whose saddle the region stops (step 4). A bar whose distance lies within
+one fine diagonal of the block's peak, without such a saddle, is part of the fine position
+region: the fine grid does not tell it from the block either, and a coarse position in it
+counts as converged.
 
 The inscribed radius of a pair is reported as a change, not checked against a bound: the
 convergence of the maximum of the distance field is the M0 study.
@@ -126,9 +138,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 import numpy as np
-from scipy import ndimage
-from scipy.optimize import linear_sum_assignment
 
+from mrfoundry.analysis._checks import real_number_as_float
+from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.convergence import REFINEMENT_FACTOR, ConvergenceStudy, convergence_study
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_METHOD,
@@ -139,6 +151,7 @@ from mrfoundry.analysis.hot_spots import (
 )
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import DEFAULT_ALIGNMENT, Alignment
+from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 
 if TYPE_CHECKING:
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
@@ -164,7 +177,7 @@ __all__ = [
 HOT_SPOT_CONVERGENCE_NAME: Final = "mrfoundry.analysis.hot_spot_convergence"
 """Name of this comparison in the provenance."""
 
-HOT_SPOT_CONVERGENCE_VERSION: Final = "1"
+HOT_SPOT_CONVERGENCE_VERSION: Final = "2"
 """Version of the comparison. Bump it whenever the same two analyses would give different
 matches or warnings."""
 
@@ -205,12 +218,17 @@ def _position_regions_m(
 ) -> list[np.ndarray[Any, np.dtype[np.float64]]]:
     """Voxel centers of the position region of every hot spot (module docstring, "Match
     tolerance", step 4), one ``(n, 3)`` array per hot spot, in the order of the zone labels.
+
+    Like the core, the region keeps only the voxels above the highest saddle of an
+    unresolved maximum of the zone, so it does not reach over the neck to that maximum.
     """
     grid = analysis.field.grid
     values = analysis.field.values_m
     spacing = np.asarray(grid.spacing_m, dtype=np.float64)
     origin = np.asarray(grid.origin_m, dtype=np.float64)
     depth = POSITION_REGION_DEPTH_DIAGONALS * _voxel_diagonal_m(analysis)
+    from scipy import ndimage  # heavy: keep it off the import path of the CLI
+
     boxes = ndimage.find_objects(analysis.zones)
     regions: list[np.ndarray[Any, np.dtype[np.float64]]] = []
     for spot in analysis.hot_spots:
@@ -220,6 +238,9 @@ def _position_regions_m(
         candidate = (analysis.zones[box] == spot.zone) & (
             values[box] >= spot.inscribed_radius_m - depth
         )
+        if spot.unresolved_saddle_m is not None:
+            # The peak lies above the saddle (its prominence is positive), so it stays in.
+            candidate &= values[box] > spot.unresolved_saddle_m
         labels, _ = ndimage.label(candidate, structure=_STRUCTURE_26)
         peak = tuple(int(i) for i in np.asarray(spot.peak_index, dtype=np.int64) - start)
         region = np.argwhere(labels == labels[peak]) + start
@@ -367,15 +388,6 @@ class UnmatchedHotSpot:
         }
 
 
-def _warning_to_dict(warning: RuleWarning) -> dict[str, Any]:
-    return {
-        "code": warning.code.value,
-        "quantity": warning.quantity,
-        "value": warning.value,
-        "message": warning.message,
-    }
-
-
 @dataclass(frozen=True, eq=False)
 class HotSpotComparison:
     """Result of :func:`compare_hot_spots`.
@@ -452,7 +464,7 @@ class HotSpotComparison:
                 "fine": [u.to_provenance() for u in self.unmatched_fine],
             },
             "agrees": self.agrees,
-            "warnings": [_warning_to_dict(w) for w in self.warnings],
+            "warnings": [warning_provenance(w) for w in self.warnings],
         }
 
 
@@ -573,6 +585,8 @@ def _match(
     # length would do.
     excluded = math.fsum(distance[admissible].tolist()) + 1.0
     cost = np.where(admissible, distance, excluded)
+    from scipy.optimize import linear_sum_assignment
+
     rows, cols = linear_sum_assignment(cost)
     return sorted((int(i), int(j)) for i, j in zip(rows, cols, strict=True) if admissible[i, j])
 
@@ -697,6 +711,41 @@ def compare_hot_spots(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> HotSpot
     )
 
 
+def _required_voxels(warning: RuleWarning) -> float:
+    """The required count of a thinnest-wall warning: the lower end of its range."""
+    return warning.valid_range.min if warning.valid_range is not None else -math.inf
+
+
+def _repeated_wall_warnings(
+    grid_warnings: tuple[RuleWarning, ...], hot_spot_warnings: tuple[RuleWarning, ...]
+) -> list[RuleWarning]:
+    """The copies of the thinnest-wall warning that :attr:`HotSpotConvergence.warnings`
+    leaves out for one grid.
+
+    A wall warning of the grid's analysis in the study and one of the hot spot analysis of
+    the same grid with the same count report the same wall, so one of the two is left out.
+    The copy with the larger required count stays; for the same required count, the hot
+    spot analysis's, whose advice (a finer voxel spacing) fits this check, which takes no
+    wall thickness.
+
+    Args:
+        grid_warnings: Warnings of the grid's analysis in the study.
+        hot_spot_warnings: Warnings of the hot spot analysis of the same grid.
+    """
+    grid_walls = [w for w in grid_warnings if w.quantity == VOXELS_ACROSS_WALL_QUANTITY]
+    hot_spot_walls = [w for w in hot_spot_warnings if w.quantity == VOXELS_ACROSS_WALL_QUANTITY]
+    repeated: list[RuleWarning] = []
+    for grid_wall in grid_walls:
+        for hot_spot_wall in hot_spot_walls:
+            if grid_wall.value != hot_spot_wall.value:
+                continue
+            if _required_voxels(hot_spot_wall) >= _required_voxels(grid_wall):
+                repeated.append(grid_wall)
+            else:
+                repeated.append(hot_spot_wall)
+    return repeated
+
+
 @dataclass(frozen=True, eq=False)
 class HotSpotConvergence:
     """Result of :func:`hot_spot_convergence`.
@@ -725,11 +774,26 @@ class HotSpotConvergence:
     @property
     def warnings(self) -> tuple[RuleWarning, ...]:
         """All warnings (rule 11): the study's, the hot spots' (coarse first), then the
-        comparison's."""
+        comparison's.
+
+        The grid generation and the hot spot analysis of one grid both check the thinnest
+        wall on the same field (:mod:`.hot_spots`, "Warnings"). When the study's analysis
+        and the hot spot analysis of the same grid both carry the warning
+        :data:`~mrfoundry.mesh.resolution.VOXELS_ACROSS_WALL_QUANTITY` with the same count,
+        it is listed once for that grid. Their required counts may differ: the study's
+        follows ``min_voxels_across_wall`` of :func:`hot_spot_convergence`, the hot spot
+        analysis always requires :data:`~mrfoundry.mesh.resolution.MIN_VOXELS_ACROSS_WALL`.
+        The copy with the larger required count stays, and for the same required count the
+        hot spot analysis's, whose advice (a finer voxel spacing) fits this check. A wall
+        warning with another count, or one that only one of the two carries, stays.
+        :attr:`study`, :attr:`coarse` and :attr:`fine` keep their own warnings unchanged.
+        """
+        repeated = _repeated_wall_warnings(
+            self.study.coarse.warnings, self.coarse.warnings
+        ) + _repeated_wall_warnings(self.study.fine.warnings, self.fine.warnings)
+        listed = self.study.warnings + self.coarse.warnings + self.fine.warnings
         return (
-            self.study.warnings
-            + self.coarse.warnings
-            + self.fine.warnings
+            tuple(w for w in listed if not any(w is left_out for left_out in repeated))
             + self.comparison.warnings
         )
 
@@ -771,7 +835,8 @@ def hot_spot_convergence(
         alignment: Grid placement used for both grids.
         min_prominence_m: Prominence threshold for both grids; ``None`` uses the default of
             each grid (one voxel diagonal of that grid), so a hot spot whose prominence lies
-            between the two defaults is found only on the fine grid.
+            between the two defaults is found only on the fine grid. Any real number is
+            used and recorded as the ``float`` it converts to.
         min_voxels_across_wall: Required voxels across the thinnest wall (see
             :func:`~mrfoundry.analysis.convergence.convergence_study`).
         parallel: Number of threads of the distance transform.
@@ -783,11 +848,16 @@ def hot_spot_convergence(
         ValueError: For an invalid spacing or threshold, for any error of the grid
             generator, or when the grid at h/2 is not finer than the one at h on any axis (a
             casting smaller than the spacing; module docstring, "Grids").
+        TypeError: If ``min_prominence_m`` is not a real number (a ``bool`` is not one), or
+            for an argument :func:`~mrfoundry.analysis.convergence.convergence_study` refuses
+            by its type.
     """
-    if min_prominence_m is not None and not (
-        math.isfinite(min_prominence_m) and min_prominence_m >= 0.0
-    ):
-        raise ValueError(f"min_prominence_m must be finite and >= 0, got {min_prominence_m}")
+    if min_prominence_m is not None:
+        # Issue #1662: the provenance records the float, not an np.float32 or a Fraction.
+        threshold_m = real_number_as_float(min_prominence_m, "min_prominence_m")
+        if not (math.isfinite(threshold_m) and threshold_m >= 0.0):
+            raise ValueError(f"min_prominence_m must be finite and >= 0, got {min_prominence_m}")
+        min_prominence_m = threshold_m
     study = convergence_study(
         surface_mesh,
         spacing_m,

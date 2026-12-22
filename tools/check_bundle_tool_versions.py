@@ -10,26 +10,32 @@ the installed app lost ``mrf-core``, ``mrf-geometry``, ``mrf-project``, ``mrf-wo
 
 :data:`TRACKED_DISTRIBUTIONS` lists the names; ``installer/mrfoundry.spec`` collects their
 metadata from it (``copy_metadata``). This tool checks the built bundle for one
-``*.dist-info`` per name. The pure-Python check needs no PyInstaller.
+``*.dist-info`` folder per name that holds a ``METADATA`` file with a ``Version`` field: an empty
+folder, a plain file with that name, or a ``METADATA`` without a version gives
+``importlib.metadata.version`` no version, so it does not count. The pure-Python check needs
+no PyInstaller.
 
 Usage (from the repository root)::
 
     uv run --no-sync python tools/check_bundle_tool_versions.py dist/mrfoundry
 
-Exit code 1 when a tracked distribution has no ``*.dist-info`` in ``_internal``.
+Exit code 1 when a tracked distribution has no ``*.dist-info/METADATA`` in ``_internal``.
 """
 
 from __future__ import annotations
 
 import argparse
+import email.parser
 import re
 import sys
 from collections.abc import Iterable
 from pathlib import Path
 
-# The union of _TRACKED_DISTRIBUTIONS in mrfoundry.workflow.model_import and
-# mrfoundry.workflow.distance_analysis (tools/tests/test_check_bundle_tool_versions.py checks
-# that no name of those two is missing here).
+# The union of _TRACKED_DISTRIBUTIONS and _STEP_DISTRIBUTIONS in mrfoundry.workflow.model_import
+# and _TRACKED_DISTRIBUTIONS in mrfoundry.workflow.distance_analysis
+# (tools/tests/test_check_bundle_tool_versions.py checks that no name of those is missing here).
+# The STEP names are recorded only for a model read by the STEP reader, but the bundle has
+# that reader, so it needs their metadata too.
 TRACKED_DISTRIBUTIONS: tuple[str, ...] = (
     "mrf-core",
     "mrf-geometry",
@@ -41,6 +47,8 @@ TRACKED_DISTRIBUTIONS: tuple[str, ...] = (
     "edt",
     "numpy",
     "scipy",
+    "mrf-cad",
+    "cadquery-ocp-novtk",
 )
 
 _DIST_INFO = re.compile(r"^(.+?)-[^-]+\.dist-info$", re.IGNORECASE)
@@ -50,12 +58,29 @@ def _normalize(name: str) -> str:
     return re.sub(r"[-_.]+", "_", name).lower()
 
 
-def missing_distributions(names: Iterable[str]) -> list[str]:
-    """Return the tracked distributions with no ``*.dist-info`` among ``names``, sorted."""
+def _has_version(dist_info: Path) -> bool:
+    """Whether ``dist_info/METADATA`` is a readable file with a non-empty ``Version`` field."""
+    metadata = dist_info / "METADATA"
+    if not metadata.is_file():
+        return False
+    try:
+        text = metadata.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    version = email.parser.HeaderParser().parsestr(text).get("Version")
+    return bool(version and version.strip())
+
+
+def missing_distributions(paths: Iterable[Path]) -> list[str]:
+    """Return the tracked distributions with no ``*.dist-info/METADATA`` among ``paths``, sorted.
+
+    A ``*.dist-info`` counts only if its ``METADATA`` is a file with a ``Version`` field:
+    otherwise ``importlib.metadata.version`` returns ``None`` and the provenance has no version.
+    """
     present = set()
-    for name in names:
-        match = _DIST_INFO.match(name)
-        if match:
+    for path in paths:
+        match = _DIST_INFO.match(path.name)
+        if match and _has_version(path):
             present.add(_normalize(match.group(1)))
     return sorted(d for d in TRACKED_DISTRIBUTIONS if _normalize(d) not in present)
 
@@ -65,14 +90,14 @@ def check_bundle(bundle: Path) -> list[str]:
     internal = bundle / "_internal"
     if not internal.is_dir():
         return [f"{internal} does not exist"]
-    missing = missing_distributions(p.name for p in internal.iterdir())
+    missing = missing_distributions(internal.iterdir())
     have = len(TRACKED_DISTRIBUTIONS) - len(missing)
     print(
         f"_internal: {have} of {len(TRACKED_DISTRIBUTIONS)} tracked distributions have a "
-        f"dist-info, missing: {', '.join(missing) or 'none'}"
+        f"dist-info with METADATA, missing: {', '.join(missing) or 'none'}"
     )
     if missing:
-        return [f"no *.dist-info in _internal for: {', '.join(missing)}"]
+        return [f"no *.dist-info/METADATA in _internal for: {', '.join(missing)}"]
     return []
 
 

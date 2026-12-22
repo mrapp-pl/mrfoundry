@@ -1,7 +1,12 @@
 # PyInstaller spec of the desktop app, --onedir mode. See installer/README.md.
 #
-# Build from the repository root:
-#     uv run --group installer pyinstaller installer/mrfoundry.spec --noconfirm
+# Build from the repository root (the bundle commands of the "Build" section of
+# installer/README.md):
+#     uv sync --all-packages --locked --no-dev --group installer
+#     uv run --no-sync python -m mrfoundry.app.translation_build
+#     uv run --no-sync pyinstaller installer/mrfoundry.spec --noconfirm
+# `--no-dev` keeps the dev group out of the environment, so PyInstaller cannot bundle it
+# through an optional import; `--no-sync` stops `uv run` from installing it again.
 # Output: dist/mrfoundry/ (on Windows mrfoundry.exe, the GUI, and mrf.exe, the command-line
 # tool; on Linux mrfoundry and mrf).
 #
@@ -9,6 +14,7 @@
 # ruff: noqa: F821
 
 import importlib.util
+import shutil
 import sys
 from importlib.metadata import version as _dist_version
 from pathlib import Path
@@ -133,8 +139,9 @@ excludes = [
     "vtkmodules.vtkAcceleratorsVTKmFilters",
 ]
 
-# mrfoundry.app.model_readers loads mrfoundry.cad by name (ADR 0008), which PyInstaller's
-# import analysis does not follow. OCP (cadquery-ocp-novtk) itself needs no hook: its single
+# mrfoundry.app.model_readers imports mrfoundry.cad statically, inside build_reader_registry
+# (ADR 0008). The spec lists it here anyway, as a guard, so the bundle keeps the STEP reader
+# even if that import moves. OCP (cadquery-ocp-novtk) itself needs no hook: its single
 # extension module is found through the imports of mrfoundry.cad, and PyInstaller collects
 # the OpenCASCADE libraries it links against (cadquery_ocp_novtk.libs, a
 # delvewheel/auditwheel directory) by binary analysis.
@@ -351,7 +358,7 @@ exe = EXE(
     version=str(GUI_VERSION_FILE),
 )
 
-# Second executable in the same folder: the command-line tool `mrf` (mrfoundry.app.cli.main).
+# Second executable in the same folder: the command-line tool `mrf` (mrfoundry.app.cli_entry.main).
 # It is a console program, so `mrf --help` prints to the terminal. Both executables go into
 # one COLLECT ("Multipackaging with One-Folder Apps" in the PyInstaller manual, Spec Files:
 # "use a shared COLLECT statement"), so they share one _internal folder.
@@ -420,6 +427,8 @@ _notices, _problems = _licenses_tool.collect_notices()
 if _problems:
     raise SystemExit("third-party licenses: " + "; ".join(_problems))
 _licenses_tool.write_output(_notices, Path(DISTPATH) / "mrfoundry" / "licenses")
+# The license of mrFOUNDRY itself, next to the third-party notices.
+shutil.copyfile(REPO_ROOT / "LICENSE", Path(DISTPATH) / "mrfoundry" / "licenses" / "LICENSE.txt")
 
 # The finished bundle must hold no uv_cache.json (it could still arrive as a binary or by a hook).
 _left = _meta_tool.find_uv_cache(Path(DISTPATH) / "mrfoundry")

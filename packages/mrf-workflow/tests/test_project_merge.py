@@ -10,6 +10,7 @@ import pytest
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
 from mrfoundry.project import LoadedProject, load_project, save_project
+from mrfoundry.project.paths import RESULTS_DIR
 from mrfoundry.workflow import (
     ANALYSIS_STEP_NAME,
     MODEL_IDENTITY_FIELDS,
@@ -21,6 +22,7 @@ from mrfoundry.workflow import (
     merge_stored_analyses,
     run_distance_analysis,
 )
+from mrfoundry.workflow.distance_analysis import next_results_file
 
 STL_ONLY = ReaderRegistry([StlReader()])
 NOW = datetime(2026, 12, 5, 9, 0, tzinfo=UTC)
@@ -152,3 +154,99 @@ def test_check_same_model_accepts_the_same_model_and_rejects_another(
     other = _project(tmp_path, "cube", t0.cube(0.02))
     with pytest.raises(ProjectMismatchError, match="another casting model"):
         check_same_model(load_project(other), held)
+
+
+def test_merging_the_same_held_project_twice_changes_nothing_more(
+    plate_project: Path, tmp_path: Path
+) -> None:
+    # The first merge renames the held results file, because the file already uses its
+    # name for other content. Merging the same held project again must not add it twice.
+    copy = tmp_path / "copy.mrcast"
+    shutil.copyfile(plate_project, copy)
+    _analyze(plate_project, COARSE_SPACING_M, NOW)
+    _analyze(copy, FINER_SPACING_M, LATER)
+    held, on_disk = load_project(plate_project), load_project(copy)
+    first_merge = merge_stored_analyses(on_disk, held)
+    assert len(first_merge.project.analyses) == 2
+
+    second_merge = merge_stored_analyses(first_merge, held)
+
+    assert second_merge.project.analyses == first_merge.project.analyses
+    assert second_merge.files == first_merge.files
+    assert second_merge.provenance == first_merge.provenance
+
+
+def test_a_results_file_stored_under_another_name_is_not_kept_under_its_old_name(
+    plate_project: Path,
+) -> None:
+    # The file stores the held analysis under another results file name than the held
+    # project, and no longer holds the old name (no flow of the programs writes such a file
+    # today; another tool or a manual edit can). The merge must not add the held bytes again
+    # under the old name, where no analysis refers to them.
+    _analyze(plate_project, COARSE_SPACING_M, NOW)
+    held = load_project(plate_project)
+    (held_record,) = held.project.analyses
+    old_name = held_record.results_file
+    assert old_name is not None
+    new_name = next_results_file(held.files)
+    on_disk = _stored_under(held, old_name, new_name)
+
+    merged = merge_stored_analyses(on_disk, held)
+
+    assert merged.project.analyses == on_disk.project.analyses
+    assert merged.files == on_disk.files
+    assert old_name not in merged.files
+    referenced = {record.results_file for record in merged.project.analyses}
+    assert {name for name in merged.files if name.startswith(RESULTS_DIR)} == referenced
+    # Merging the same held project into the merged one changes nothing more.
+    assert merge_stored_analyses(merged, held).files == merged.files
+
+
+def _stored_under(loaded: LoadedProject, old_name: str, new_name: str) -> LoadedProject:
+    """Return ``loaded`` with the results file ``old_name`` stored as ``new_name``."""
+    files = {(new_name if name == old_name else name): data for name, data in loaded.files.items()}
+    analyses = [
+        record.model_copy(update={"results_file": new_name})
+        if record.results_file == old_name
+        else record
+        for record in loaded.project.analyses
+    ]
+    steps = [
+        step.model_copy(
+            update={"outputs": [new_name if o == old_name else o for o in step.outputs]}
+        )
+        for step in loaded.provenance.steps
+    ]
+    return LoadedProject(
+        project=loaded.project.model_copy(update={"analyses": analyses}),
+        provenance=loaded.provenance.model_copy(update={"steps": steps}),
+        files=files,
+    )
+
+
+def _with_versions(loaded: LoadedProject, versions: dict[str, str]) -> LoadedProject:
+    """Return ``loaded`` with its provenance ``tool_versions`` replaced by ``versions``."""
+    provenance = loaded.provenance.model_copy(update={"tool_versions": versions})
+    return LoadedProject(project=loaded.project, provenance=provenance, files=loaded.files)
+
+
+def test_the_held_tool_versions_win_and_versions_on_one_side_are_kept(
+    plate_project: Path,
+) -> None:
+    # The program re-analyzed the project with newer tools while the file on disk still
+    # records older versions. The merged project must record the versions of the tools that
+    # computed the held results, like recording a step does (newest versions win).
+    _analyze(plate_project, COARSE_SPACING_M, NOW)
+    loaded = load_project(plate_project)
+    on_disk = _with_versions(loaded, {"mrf-analysis": "0.1.0", "only-on-disk": "1.0"})
+    held = _with_versions(loaded, {"mrf-analysis": "0.2.0", "only-held": "2.0"})
+
+    merged = merge_stored_analyses(on_disk, held)
+
+    assert merged.provenance.tool_versions == {
+        "mrf-analysis": "0.2.0",
+        "only-on-disk": "1.0",
+        "only-held": "2.0",
+    }
+    # Merging the same held project again changes nothing more.
+    assert merge_stored_analyses(merged, held).provenance == merged.provenance

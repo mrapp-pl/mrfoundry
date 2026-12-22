@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -108,3 +109,117 @@ def test_main_writes_reports_and_exit_codes(
     assert tool.main([a, b, str(out), "--fail-on-diff"]) == 1
     assert tool.main([a, a, str(out), "--fail-on-diff"]) == 0
     assert tool.main([a, str(tmp_path / "nope"), str(out)]) == 2
+
+
+def test_main_refuses_an_empty_bundle(
+    tool: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    a, b = tmp_path / "a", tmp_path / "b"
+    _put(a, "f.dll", b"x")
+    (b / "_internal" / "empty").mkdir(parents=True)  # folders, but no file
+    out = tmp_path / "out"
+    for args in ([a, b], [b, a], [b, b]):
+        assert tool.main([str(args[0]), str(args[1]), str(out), "--fail-on-diff"]) == 2
+        assert f"error: {b} holds no file" in capsys.readouterr().err
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("output", ["file", "file/sub"])
+def test_main_refuses_an_output_path_at_or_under_a_file(
+    tool: ModuleType,
+    bundles: tuple[Path, Path],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    output: str,
+) -> None:
+    (tmp_path / "file").write_text("not a folder", encoding="utf-8")
+
+    def no_compare(*_args: object) -> None:
+        raise AssertionError("compare must not run")
+
+    monkeypatch.setattr(tool, "compare", no_compare)
+    a, b = (str(p) for p in bundles)
+    assert tool.main([a, b, str(tmp_path / output)]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith(f"error: cannot create {tmp_path / output}: ")
+    assert "Traceback" not in err
+    assert (tmp_path / "file").read_text(encoding="utf-8") == "not a folder"
+
+
+@pytest.mark.parametrize(
+    ("name", "windows", "expected"),
+    [
+        ("plain.dll", False, "plain.dll"),
+        ("plain.dll", True, "plain.dll"),
+        ("zażółć.txt", False, "zażółć.txt"),
+        ("zażółć.txt", True, "zażółć.txt"),
+        ("bad\udcff.dll", False, "bad\\xff.dll"),  # the byte 0xff kept by surrogateescape
+        ("bad\udcff.dll", True, "bad\\udcff.dll"),  # Windows escapes no byte
+        ("\udcc3\udca9.dll", True, "\\udcc3\\udca9.dll"),  # not the valid name "é.dll"
+        ("lone\ud800.dll", False, "lone\\ud800.dll"),
+        ("lone\ud800.dll", True, "lone\\ud800.dll"),
+        ("bad\\xff.dll", False, "bad\\\\xff.dll"),  # a literal backslash is doubled
+    ],
+)
+def test_readable_escapes_names_that_are_not_valid_unicode(
+    tool: ModuleType, name: str, windows: bool, expected: str
+) -> None:
+    assert tool.readable(name, windows=windows) == expected
+
+
+def test_readable_keeps_different_names_apart(tool: ModuleType) -> None:
+    names = ["bad\udcff.dll", "bad\\xff.dll", "bad\\udcff.dll", "é.dll"]
+    # On POSIX os.walk never yields "\udcc3\udca9": the bytes c3 a9 decode to "é".
+    for windows, extra in ((False, []), (True, ["\udcc3\udca9.dll"])):
+        texts = [tool.readable(name, windows=windows) for name in names + extra]
+        assert len(set(texts)) == len(texts)
+        for text in texts:
+            text.encode("utf-8")  # valid Unicode, no lone surrogate
+
+
+def _put_non_utf8(root: Path, data: bytes = b"") -> None:
+    """Create ``bad<0xff>.dll`` in ``root``, or skip where the file system refuses the name."""
+    root.mkdir(parents=True, exist_ok=True)
+    try:  # on Windows already os.path.join refuses the bytes
+        path = os.path.join(os.fsencode(root), b"bad\xff.dll")
+        with open(path, "wb") as handle:
+            handle.write(data)
+    except (OSError, UnicodeError) as exc:
+        pytest.skip(f"the file system refuses a file name that is not UTF-8: {exc}")
+
+
+@pytest.mark.parametrize(("fail_on_diff", "code"), [(False, 0), (True, 1)])
+def test_main_writes_both_reports_for_a_file_name_that_is_not_utf8(
+    tool: ModuleType, tmp_path: Path, fail_on_diff: bool, code: int
+) -> None:
+    a, b = tmp_path / "a", tmp_path / "b"
+    for root in (a, b):
+        _put(root, "ok", b"")
+    _put_non_utf8(a)
+    out = tmp_path / "out"
+    args = [str(a), str(b), str(out)] + (["--fail-on-diff"] if fail_on_diff else [])
+    assert tool.main(args) == code
+    data = json.loads((out / tool.JSON_NAME).read_text(encoding="utf-8"))
+    assert list(data["missing"]) == ["bad\\xff.dll"]
+    assert data["missing_by_extension"] == {".dll": 1}
+    md = (out / tool.MARKDOWN_NAME).read_text(encoding="utf-8")
+    assert "| `bad\\xff.dll` | 0 |" in md
+
+
+def test_reports_escape_non_utf8_names_in_every_list(tool: ModuleType, tmp_path: Path) -> None:
+    a, b = tmp_path / "a", tmp_path / "b"
+    _put_non_utf8(a, b"x")
+    _put_non_utf8(b, b"y")  # different, same size
+    _put(a, "bad\\xff.dll" if os.name != "nt" else "plain_a.dll", b"a")  # only in A
+    _put_non_utf8(b / "sub")  # only in B
+    out = tmp_path / "out"
+    assert tool.main([str(a), str(b), str(out)]) == 0
+    data = json.loads((out / tool.JSON_NAME).read_text(encoding="utf-8"))
+    assert [d["path"] for d in data["different"]] == ["bad\\xff.dll"]
+    assert data["different_by_extension"] == {".dll": 1}
+    assert list(data["extra"]) == ["sub/bad\\xff.dll"]
+    assert len(data["missing"]) == data["counts"]["missing"] == 1
+    md = (out / tool.MARKDOWN_NAME).read_text(encoding="utf-8")
+    assert "| `bad\\xff.dll` | 1 | 1 | 1 | 0 |" in md
+    assert "| `sub/bad\\xff.dll` | 0 |" in md

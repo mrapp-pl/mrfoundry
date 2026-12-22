@@ -80,3 +80,73 @@ def test_markdown_marks_failures(tool: ModuleType) -> None:
     assert "FreeCAD 0.21.2" in text
     assert "| pass |" in text
     assert "FAIL: solids: got 2, expected 1" in text
+
+
+# --- main(): the FreeCAD console executable is resolved before any model is built -------
+
+
+def _forbid_run(tool: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail_run(work: Path, freecadcmd: str) -> int:
+        raise AssertionError("run() must not start when freecadcmd is missing")
+
+    monkeypatch.setattr(tool, "run", fail_run)
+
+
+def test_main_reports_a_missing_freecadcmd_path_in_one_error_line(
+    tool: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _forbid_run(tool, monkeypatch)
+    missing = tmp_path / "nonexistent" / "freecadcmd"
+    work = tmp_path / "work"
+
+    assert tool.main(["run", str(work), "--freecadcmd", str(missing)]) == 2
+
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.splitlines() == [f"error: FreeCAD console executable not found: {missing}"]
+    assert not work.exists()
+
+
+def test_main_reports_a_freecadcmd_name_not_on_path(
+    tool: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _forbid_run(tool, monkeypatch)
+    empty = tmp_path / "empty-path"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    monkeypatch.chdir(empty)
+
+    assert tool.main(["run", str(tmp_path / "work"), "--freecadcmd", "no-such-freecadcmd"]) == 2
+
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.splitlines() == ["error: FreeCAD console executable not found: no-such-freecadcmd"]
+
+
+def test_main_passes_the_resolved_freecadcmd_to_run(
+    tool: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    resolved = str(tmp_path / "bin" / "freecadcmd")
+    lookups: list[str] = []
+    received: list[str] = []
+
+    def fake_which(name: str) -> str:
+        lookups.append(name)
+        return resolved
+
+    def fake_run(work: Path, freecadcmd: str) -> int:
+        received.append(freecadcmd)
+        return 0
+
+    monkeypatch.setattr(tool.shutil, "which", fake_which)
+    monkeypatch.setattr(tool, "run", fake_run)
+
+    assert tool.main(["run", str(tmp_path / "work")]) == 0
+    assert lookups == ["freecadcmd"]
+    assert received == [resolved]

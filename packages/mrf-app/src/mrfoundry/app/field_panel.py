@@ -47,11 +47,17 @@ from mrfoundry.app.modulus_text import (
     DEVIATION_LIMIT_PERCENT,
     comparison_mm,
     current_modulus_version,
+    deviation_percent,
     modulus_texts,
     outdated_modulus_version,
 )
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
-from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
+from mrfoundry.app.side_panel import (
+    SelectableLabel,
+    fit_width_to_body,
+    set_scrollable_body,
+)
+from mrfoundry.app.time_text import format_seconds
 from mrfoundry.app.wall_text import (
     format_length_mm,
     format_with_uncertainty_mm,
@@ -59,7 +65,12 @@ from mrfoundry.app.wall_text import (
     voxels_across_wall_text,
     wall_not_determined,
 )
-from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, format_significant
+from mrfoundry.core.units import (
+    LENGTH_ZERO_BELOW_M,
+    display_zero,
+    format_significant,
+    m_to_mm,
+)
 from mrfoundry.mesh.fill_check import (
     THIN_SECTION_QUANTITY,
     UNRESOLVED_GAP_QUANTITY,
@@ -80,6 +91,7 @@ __all__ = [
     "DEFAULT_SLICE_AXIS",
     "FieldPanel",
     "format_mm",
+    "format_position_mm",
     "format_spacing_mm",
     "format_spacing_range_mm",
 ]
@@ -88,6 +100,10 @@ DEFAULT_SLICE_AXIS = 1
 """Axis of the first slice shown after an analysis: Y, a vertical section through the middle."""
 
 _PANEL_MIN_WIDTH_PX = 260
+
+_FIRST_LAYER_NUMBER = 1
+"""Number of the first voxel layer on the slice slider and in the line below it (counted from 1)."""
+
 # Quantity names that mrf-mesh uses in its warnings, with the matching translated message.
 _SPACING_QUANTITY = "spacing_m"
 _INSIDE_CELLS_QUANTITY = "inside_cells"
@@ -95,6 +111,12 @@ _COORDINATE_BAND_QUANTITY = "coordinate_band_voxels"
 # Quantity of the import warnings that a stored analysis carries (mrfoundry.workflow).
 _IMPORT_QUANTITY = "import"
 _TIMES = " \u00d7 "
+# Significant digits of a length shown by format_length_mm (wall_text._SIGNIFICANT_DIGITS), the
+# start of a longer wall text in the warning on a given wall thicker than the model.
+_WALL_SIGNIFICANT_DIGITS = 4
+# Upper bound of those digits, against a loop over float noise: ten reach the relative
+# tolerance (1e-9) of the mesh check on a given wall.
+_WALL_MAX_SIGNIFICANT_DIGITS = 12
 _EN_DASH = "\u2013"
 
 
@@ -124,6 +146,35 @@ def _fixed_significant_above(value: float, limit: float, digits: int = 3) -> str
     return text
 
 
+def _strip_zeros(text: str) -> str:
+    """Return a fixed-point number without trailing zeros after the decimal point."""
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+def _wall_above_extent_mm(wall_m: float, extent_m: float) -> tuple[str, str]:
+    """Return a given wall and the smallest extent in millimeters (dot separator).
+
+    Both lengths are shown with :func:`format_length_mm` (4 significant digits), so a wall just
+    above the smallest extent of the model (100.01 mm against 100 mm, or 99.997 mm against
+    99.996 mm, which both read as 100) would read the same as the extent and the warning would
+    contradict itself. Digits are then added to the wall, and to the extent while its shown text
+    is above its true value, until the wall reads larger; never with an exponent. Any other
+    pair keeps its usual text.
+    """
+    wall_text = format_length_mm(wall_m)
+    extent_text = format_length_mm(extent_m)
+    if not wall_m > extent_m or float(wall_text) > float(extent_text):
+        return wall_text, extent_text
+    wall_mm, extent_mm = m_to_mm(wall_m), m_to_mm(extent_m)
+    for digits in range(_WALL_SIGNIFICANT_DIGITS + 1, _WALL_MAX_SIGNIFICANT_DIGITS + 1):
+        if float(extent_text) > extent_mm:
+            extent_text = _strip_zeros(_fixed_significant(extent_mm, digits))
+        wall_text = _strip_zeros(_fixed_significant(wall_mm, digits))
+        if float(wall_text) > float(extent_text):
+            break
+    return wall_text, extent_text
+
+
 def format_mm(length_m: float, *, decimal_point: str = C_DECIMAL_POINT) -> str:
     """Format a length given in meters as a number of millimeters (without the unit).
 
@@ -134,6 +185,60 @@ def format_mm(length_m: float, *, decimal_point: str = C_DECIMAL_POINT) -> str:
     """
     shown_m = display_zero(length_m, LENGTH_ZERO_BELOW_M)
     return localize_number(format_length_mm(shown_m), decimal_point)
+
+
+# The position of a layer is rounded to at most half the voxel spacing, so that two neighboring
+# layer centers (one spacing apart) never show the same text, even with a float error at a tie.
+_POSITION_STEPS_PER_SPACING = 2
+# Upper bound of the decimals of a layer position (a spacing of 2 nm), against a loop over
+# a degenerate spacing. A finer spacing is far below any voxel grid the app builds, so the
+# cap only bounds the text; neighboring layers of such a grid could read the same.
+_POSITION_MAX_DECIMALS = 6
+# Relative tolerance of the spacing comparison, so that a spacing of 0.2 mm (0.0002 m, not
+# exactly representable) still counts as two steps of 0.1 mm.
+_POSITION_SPACING_RTOL = 1e-9
+
+
+def _position_decimals(spacing_m: float) -> int | None:
+    """Decimals of millimeters that round a position to at most half of ``spacing_m``.
+
+    ``None`` for a spacing that is not a positive finite number.
+    """
+    if not (spacing_m > 0 and math.isfinite(spacing_m)):
+        return None
+    step_mm = m_to_mm(spacing_m) / _POSITION_STEPS_PER_SPACING * (1 + _POSITION_SPACING_RTOL)
+    for decimals in range(_POSITION_MAX_DECIMALS + 1):
+        if 10.0**-decimals <= step_mm:
+            return decimals
+    return _POSITION_MAX_DECIMALS
+
+
+def format_position_mm(
+    position_m: float, spacing_m: float, *, decimal_point: str = C_DECIMAL_POINT
+) -> str:
+    """Format the position of a layer center in millimeters (without the unit).
+
+    The text of :func:`format_mm` where its four significant digits are fine enough for the
+    voxel spacing ``spacing_m`` of that axis; otherwise (a model far from the origin, issue
+    #1511) as many decimals as tell two centers one spacing apart, so that neighboring layers
+    never read the same: 1000.26 mm with a 0.5 mm spacing is ``1000.3``, not ``1000``. No
+    exponent, trailing zeros dropped, and a float residue shown as ``0`` as by
+    :func:`format_mm`.
+    """
+    shown_m = display_zero(position_m, LENGTH_ZERO_BELOW_M)
+    text = format_length_mm(shown_m)
+    decimals = _position_decimals(spacing_m)
+    value_mm = m_to_mm(shown_m)
+    if decimals is None or not math.isfinite(value_mm):
+        return localize_number(text, decimal_point)
+    # Keep the four significant digits where they are no further from the position than the
+    # rounding to ``decimals`` would be (always so near the origin with a usual spacing).
+    if abs(float(text) - value_mm) <= 0.5 * 10.0**-decimals:
+        return localize_number(text, decimal_point)
+    text = f"{value_mm:.{decimals}f}"
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return localize_number(text, decimal_point)
 
 
 def format_spacing_mm(spacing_m: Sequence[float], *, decimal_point: str = C_DECIMAL_POINT) -> str:
@@ -197,21 +302,21 @@ class FieldPanel(QDockWidget):
         form.addRow(self.axis_label, self.axis_combo)
         layout.addLayout(form)
 
+        # The slider counts layers from 1, as the line below it does, so that a screen reader
+        # announces the layer the panel shows; :attr:`index` stays 0-based.
         self.slider = QSlider(Qt.Orientation.Horizontal, body)
-        self.slider.setRange(0, 0)
+        self.slider.setRange(_FIRST_LAYER_NUMBER, _FIRST_LAYER_NUMBER)
         self.slider.setTracking(True)
         layout.addWidget(self.slider)
         self.position_label = QLabel(body)
         layout.addWidget(self.position_label)
 
-        self.info_label = QLabel(body)
+        self.info_label = SelectableLabel(body)
         self.info_label.setWordWrap(True)
-        self.info_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.info_label)
 
-        self.warnings_label = QLabel(body)
+        self.warnings_label = SelectableLabel(body)
         self.warnings_label.setWordWrap(True)
-        self.warnings_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.warnings_label)
         layout.addStretch(1)
         self.scroll_area = set_scrollable_body(self, body)
@@ -229,8 +334,8 @@ class FieldPanel(QDockWidget):
 
     @property
     def index(self) -> int:
-        """The voxel layer shown along :attr:`axis`."""
-        return self.slider.value()
+        """The voxel layer shown along :attr:`axis`, counted from 0."""
+        return self.slider.value() - _FIRST_LAYER_NUMBER
 
     @property
     def result(self) -> ShownAnalysis | None:
@@ -251,8 +356,8 @@ class FieldPanel(QDockWidget):
     def _reset_slider(self) -> None:
         count = self._result.field.grid.shape[self.axis] if self._result is not None else 1
         self.slider.blockSignals(True)
-        self.slider.setRange(0, count - 1)
-        self.slider.setValue(count // 2)
+        self.slider.setRange(_FIRST_LAYER_NUMBER, count - 1 + _FIRST_LAYER_NUMBER)
+        self.slider.setValue(count // 2 + _FIRST_LAYER_NUMBER)
         self.slider.blockSignals(False)
 
     def _on_axis_changed(self, _index: int) -> None:
@@ -284,6 +389,8 @@ class FieldPanel(QDockWidget):
         self.setWindowTitle(self.tr("Distance field"))
         self.axis_label.setText(self.tr("&Slice axis:"))
         self.slider.setToolTip(self.tr("Move the slice through the voxel grid"))
+        # No label names the slider (the line below it shows the layer), so it gets its own.
+        self.slider.setAccessibleName(self.tr("Slice layer"))
         self._update_position()
         self.info_label.setText(self.info_text())
         self.warnings_label.setText(self.warnings_text())
@@ -298,10 +405,14 @@ class FieldPanel(QDockWidget):
             return ""
         field = self._result.field
         return self.tr("Layer {index} of {count}, {axis} = {position} mm").format(
-            index=self.index + 1,
+            index=self.index + _FIRST_LAYER_NUMBER,
             count=field.grid.shape[self.axis],
             axis=AXIS_NAMES[self.axis],
-            position=self.mm(slice_position_m(field, self.axis, self.index)),
+            position=format_position_mm(
+                slice_position_m(field, self.axis, self.index),
+                field.grid.spacing_m[self.axis],
+                decimal_point=self.decimal_point(),
+            ),
         )
 
     def info_text(self) -> str:
@@ -335,7 +446,9 @@ class FieldPanel(QDockWidget):
                 self.tr("Voxels across the thinnest wall: {count} (at least {minimum})").format(
                     count=self.number(
                         voxels_across_wall_text(
-                            analysis.voxels_across_thinnest_wall, analysis.min_voxels_across_wall
+                            analysis.voxels_across_thinnest_wall,
+                            analysis.min_voxels_across_wall,
+                            analysis.warnings,
                         )
                     ),
                     minimum=self.number(format_significant(analysis.min_voxels_across_wall)),
@@ -361,7 +474,7 @@ class FieldPanel(QDockWidget):
         lines.append(self.comparison_text(analysis))
         lines.append(
             self.tr("Computed in {seconds} s").format(
-                seconds=self.number(f"{analysis.elapsed_s:.2f}")
+                seconds=self.number(format_seconds(analysis.elapsed_s))
             )
         )
         if analysis.record is None:
@@ -420,15 +533,24 @@ class FieldPanel(QDockWidget):
                 thickness=self.mm(analysis.thinnest_wall_m)
             )
         uncertainty = analysis.thinnest_wall_uncertainty_m
-        if uncertainty is None or uncertainty <= 0.0:
-            # No stated uncertainty (fewer than four voxels, with a warning), or stored
-            # before the uncertainty was recorded: the value alone.
-            return self.tr("Thinnest wall (estimate): {thickness} mm").format(
-                thickness=self.mm(analysis.thinnest_wall_m)
-            )
-        value, plus_minus = format_with_uncertainty_mm(analysis.thinnest_wall_m, uncertainty)
-        return self.tr("Thinnest wall (estimate): {thickness} mm ± {uncertainty} mm").format(
-            thickness=self.number(value), uncertainty=self.number(plus_minus)
+        if uncertainty is not None and uncertainty > 0.0:
+            try:
+                value, plus_minus = format_with_uncertainty_mm(
+                    analysis.thinnest_wall_m, uncertainty
+                )
+            except ValueError:
+                # In practice too large for millimeters (the project accepts any finite
+                # length; the uncertainty is positive here): the value alone below,
+                # instead of an exception.
+                pass
+            else:
+                return self.tr(
+                    "Thinnest wall (estimate): {thickness} mm ± {uncertainty} mm"
+                ).format(thickness=self.number(value), uncertainty=self.number(plus_minus))
+        # No stated uncertainty (fewer than four voxels, with a warning), stored before the
+        # uncertainty was recorded, or too large for millimeters: the value alone.
+        return self.tr("Thinnest wall (estimate): {thickness} mm").format(
+            thickness=self.mm(analysis.thinnest_wall_m)
         )
 
     def warnings_text(self) -> str:
@@ -467,14 +589,17 @@ class FieldPanel(QDockWidget):
             )
         if warning.quantity == GIVEN_WALL_ABOVE_EXTENT_QUANTITY and warning.value is not None:
             extent = warning.valid_max
+            if extent is None:
+                wall_text, extent_text = self.mm(warning.value), "?"
+            else:
+                wall_text, extent_text = (
+                    self.number(text) for text in _wall_above_extent_mm(warning.value, extent)
+                )
             return self.tr(
                 "The given thinnest wall of {wall} mm is thicker than the model ({extent} mm "
                 "at its smallest dimension), so it cannot be its thinnest wall. Give the "
                 "thinnest wall of the model itself."
-            ).format(
-                wall=self.mm(warning.value),
-                extent=self.mm(extent) if extent is not None else "?",
-            )
+            ).format(wall=wall_text, extent=extent_text)
         if warning.quantity == _SPACING_QUANTITY and warning.value is not None:
             return self.tr("The cell limit forces a coarser voxel spacing of {spacing} mm.").format(
                 spacing=self.mm(warning.value)
@@ -525,7 +650,7 @@ class FieldPanel(QDockWidget):
                 "volume of the model by {deviation} % (at most {limit} % allowed), and the "
                 "modulus carries this error. Give a finer voxel spacing."
             ).format(
-                deviation=self.number(f"{100.0 * warning.value:+.1f}"),
+                deviation=self.number(deviation_percent(warning.value, limit)),
                 limit=self.number(format_significant(100.0 * limit)) if limit is not None else "?",
             )
         if warning.quantity == ZONE_REFERENCE_VOLUME_QUANTITY:

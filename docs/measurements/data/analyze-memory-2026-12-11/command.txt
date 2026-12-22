@@ -1,0 +1,2 @@
+uv run python tools/bench_project_io.py --edge-voxels 128 192 256 320 384 --repeat 3 --out docs/measurements/data/analyze-memory-2026-12-11/bench_project_io.json 2>&1 | grep -v UV_NATIVE_TLS | tee docs/measurements/data/analyze-memory-2026-12-11/bench_project_io.log
+bash docs/measurements/data/analyze-memory-2026-12-11/measure_analyze_maxrss.sh 3 128 192 256 320 384 > docs/measurements/data/analyze-memory-2026-12-11/analyze_maxrss.jsonl

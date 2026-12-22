@@ -13,15 +13,20 @@ module. Entry names are still checked against zip slip, so a caller that writes
 the files out later cannot be tricked into writing outside its directory.
 """
 
+import contextlib
+import errno
+import functools
 import io
 import json
 import lzma
 import math
 import os
+import stat
 import struct
+import sys
 import zipfile
 import zlib
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NoReturn
@@ -33,6 +38,8 @@ from mrfoundry.project.errors import (
     ArchiveTooLargeError,
     CorruptedProjectError,
     NewerSchemaVersionError,
+    UnsafeArchiveError,
+    UnsupportedSchemaVersionError,
 )
 from mrfoundry.project.migrations import DEFAULT_MIGRATIONS, MigrationRegistry, RawDocuments
 from mrfoundry.project.models import CURRENT_SCHEMA_VERSION, Project, Provenance
@@ -44,6 +51,7 @@ from mrfoundry.project.paths import (
     validate_data_file_name,
     validate_member_name,
     validate_member_names_distinct_case,
+    validate_member_names_file_or_folder,
 )
 
 DEFAULT_MAX_UNCOMPRESSED_BYTES = 2 * 1024**3
@@ -65,6 +73,37 @@ the saved bytes differ between operating systems. It is fixed to 3 (Unix) becaus
 those bits as a mode when the creator system is Unix.
 """
 
+# Most file systems limit one name to 255 bytes (ext4, APFS, XFS) or 255 UTF-16 units (NTFS);
+# a name never has fewer UTF-8 bytes than UTF-16 units, so 255 UTF-8 bytes fits both.
+_MAX_NAME_BYTES = 255
+_TEMP_RANDOM_BYTES = 16  # ``create_temp_file`` puts 16 hex digits between prefix and suffix
+_TEMP_SUFFIX = ".tmp"
+_PERMISSION_BITS = 0o777
+"""Mode bits copied from an existing project file: read, write and execute for all three
+classes. Set-user-ID, set-group-ID and sticky bits are not copied."""
+_MODE_REFUSED_ERRNOS = frozenset({errno.EPERM, errno.EACCES, errno.ENOTSUP, errno.EOPNOTSUPP})
+"""Errors of ``os.fchmod`` after which a save goes on without the change: the process may
+not make it, or the file system cannot store it. Any ``os.fchown`` error is skipped (see
+:func:`_keep_owner_and_mode`)."""
+_IDENTITY_ID_MAP = ("0", "0", "4294967295")
+"""Content of ``/proc/self/uid_map`` (and ``gid_map``) outside a user namespace: all 2**32
+IDs mapped to themselves, as described in the Linux ``user_namespaces(7)`` manual page."""
+
+
+def _temp_prefix(target_name: str) -> str:
+    """Return the prefix of the temporary file for ``target_name``, cut to fit one name.
+
+    The temporary name is ``"." + name + "." + 16 hex digits + ".tmp"``, 22 bytes longer
+    than ``target_name``, so a target name near the limit would make it too long (#893).
+    The copied name is cut at whole characters until the full temporary name is at most
+    255 bytes in the file-system encoding; the random part and the suffix stay.
+    """
+    budget = _MAX_NAME_BYTES - _TEMP_RANDOM_BYTES - len(_TEMP_SUFFIX) - len("..")
+    name = target_name
+    while len(os.fsencode(name)) > budget:
+        name = name[:-1]
+    return f".{name}."
+
 
 @dataclass(frozen=True)
 class LoadedProject:
@@ -74,6 +113,13 @@ class LoadedProject:
     provenance: Provenance
     files: Mapping[str, bytes] = field(default_factory=dict)
     """Data files by archive path, e.g. ``{"input/part.stl": b"..."}``."""
+    stored_schema_version: int = CURRENT_SCHEMA_VERSION
+    """The schema version read from the file, before any migration.
+
+    ``project.schema_version`` is always the current version after loading, because an
+    older file is migrated; this keeps the version the file itself declares. A project
+    built in memory has the current version.
+    """
 
     @property
     def cad_files(self) -> dict[str, bytes]:
@@ -93,20 +139,58 @@ def save_project(
 
     ``files`` maps archive paths under ``input/``, ``cad/`` or ``results/`` to their
     content.
-    The file is written to a temporary file next to ``path`` and then moved into
-    place, so an existing project is never left half-written. The output is
-    byte-for-byte reproducible for the same input.
+    The file is written to a temporary file next to ``path`` (next to the file it
+    points to, if ``path`` is a symbolic link) and then moved into place, so an
+    existing project is never left half-written. The output is byte-for-byte
+    reproducible for the same input.
+
+    File mode on POSIX: a new file gets ``0o666`` masked by the umask and the owner and
+    group of the process. Saving over an existing regular file (for a symbolic link, the
+    file it points to) keeps that file's permission bits, ``0o777`` of its mode, so a
+    private (``0o600``) or group-shared (``0o660``) project stays so; set-user-ID,
+    set-group-ID and sticky bits are not copied. Its owner and group are kept as far as
+    the process may set them: a non-root process keeps the group if it is a member of it,
+    and root keeps both. Keeping the owner and group never stops a save: any error from
+    setting them (for example ``EPERM``, ``EINVAL`` for an ID the process's Linux user
+    namespace cannot map, or ``ENOSYS`` from a FUSE file system) leaves them as created,
+    and an unmapped owner or group shown as the overflow ID is not copied. Where the
+    process or the file system refuses to set the mode, the save still succeeds with the
+    mode it was created with; any other error from setting the mode (for example ``EIO``)
+    stops the save. A read-only
+    project (``0o444``) is replaced like any other file and stays read-only: the save
+    succeeds, because replacing a file needs write access to its folder, not to the file.
+
+    On Windows no mode or owner is copied, and saving over a read-only project raises
+    :class:`PermissionError`, because Windows refuses to replace a read-only file; the
+    temporary file is removed.
 
     Raises:
         ValueError: The project schema version is not the current one, a file
             path is outside ``input/``, ``cad/`` and ``results/``, or the casting
             model file or a results file of a stored analysis is missing from
-            ``files``.
+            ``files``, or ``max_uncompressed_bytes`` is zero or negative.
         UnsafeArchiveError: A file path is unsafe (absolute, ``..`` and so on), or
-            two file paths differ only in letter case.
+            two file paths differ only in letter case, in Unicode normalization or in
+            trailing dots or spaces, or a file path is also a folder of another file
+            path (``input/a.stl`` and ``input/a.stl/b.stl``), compared the same way.
         ArchiveTooLargeError: The total uncompressed size exceeds
             ``max_uncompressed_bytes``.
+        IsADirectoryError: ``path`` is an existing directory, or a symbolic link to
+            one. Raised before any temporary file is created; its ``filename`` is
+            ``path``.
+        FileNotFoundError: The folder the saved file goes in (the folder of
+            ``path``, or of its link target) does not exist. Raised before any
+            temporary file is created; its ``filename`` is ``path``.
+        NotADirectoryError: That folder is not a directory, or a part of its path
+            is not. Raised before any temporary file is created; its ``filename``
+            is ``path``.
+        OSError: The temporary file cannot be written or moved into place, or
+            ``path`` itself, or that folder, is a symbolic link that loops
+            (``errno.ELOOP``, raised before any temporary file is created; its
+            ``filename`` is ``path``). If the file system changes after these checks,
+            the error may still name the temporary file, which is removed all the same.
     """
+    _check_size_limit(max_uncompressed_bytes)
     if project.schema_version != CURRENT_SCHEMA_VERSION:
         msg = (
             f"can only save projects with schema version {CURRENT_SCHEMA_VERSION}, "
@@ -116,6 +200,7 @@ def save_project(
     for name in files:
         validate_data_file_name(name)
     validate_member_names_distinct_case(files)
+    validate_member_names_file_or_folder(files)
     if project.casting_model is not None and project.casting_model.path not in files:
         msg = f"casting model file {project.casting_model.path!r} is missing from files"
         raise ValueError(msg)
@@ -136,10 +221,18 @@ def save_project(
         )
         raise ArchiveTooLargeError(msg, size_bytes=total_bytes, limit_bytes=max_uncompressed_bytes)
 
-    target = Path(path)
-    fd, tmp_name = create_temp_file(target.parent, prefix=f".{target.name}.", suffix=".tmp")
+    _reject_directory(Path(path))
+    target = _resolve_save_target(path)
+    _check_save_folder(target.parent, path)
+    existing = _existing_regular_file(target)
+    fd, tmp_name = create_temp_file(
+        target.parent, prefix=_temp_prefix(target.name), suffix=_TEMP_SUFFIX
+    )
     try:
         with os.fdopen(fd, "wb") as handle:
+            if existing is not None:
+                # Set on the open descriptor, so a read-only mode does not stop the write.
+                _keep_owner_and_mode(handle.fileno(), existing)
             with zipfile.ZipFile(handle, "w") as archive:
                 for name, content in entries.items():
                     info = zipfile.ZipInfo(name, date_time=_FIXED_ZIP_DATE_TIME)
@@ -165,16 +258,22 @@ def load_project(
     """Read a ``.mrcast`` file, migrating it to the current schema if needed.
 
     Raises:
+        ValueError: ``max_uncompressed_bytes`` is zero or negative.
         FileNotFoundError: ``path`` does not exist.
+        IsADirectoryError: ``path`` is a directory; its ``filename`` is ``path``.
         CorruptedProjectError: The file is not a ZIP archive, an entry is
             damaged, a required entry is missing, or the JSON is invalid.
-        UnsafeArchiveError: An entry name could escape the project (zip slip).
+        UnsafeArchiveError: An entry name could escape the project (zip slip), or
+            an entry name is unsafe in another way, such as a file that another entry
+            uses as a folder (``input/a.stl`` and ``input/a.stl/b.stl``).
         ArchiveTooLargeError: The archive expands beyond ``max_uncompressed_bytes``.
         UnsupportedSchemaVersionError: The schema version has no migration path, or
             (as its subclass ``NewerSchemaVersionError``) is newer than this version of
             mrFOUNDRY supports.
     """
+    _check_size_limit(max_uncompressed_bytes)
     source = Path(path)
+    _reject_directory(source)
     return _load(source, source, migrations, max_uncompressed_bytes)
 
 
@@ -190,7 +289,149 @@ def load_project_bytes(
     ``name`` stands for the file in error messages. Lets a caller hash and load the same
     bytes of a file that another program may replace at any time.
     """
+    _check_size_limit(max_uncompressed_bytes)
     return _load(io.BytesIO(content), Path(name), migrations, max_uncompressed_bytes)
+
+
+def _reject_directory(path: Path) -> None:
+    """Raise :class:`IsADirectoryError` naming ``path`` if it is a directory.
+
+    Checked up front so the error is the same on every platform (Windows reports a
+    directory as ``PermissionError`` when opened) and, for a save, names the target
+    instead of the temporary file next to it.
+    """
+    if path.is_dir():
+        raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(path))
+
+
+def _resolve_save_target(path: str | os.PathLike[str]) -> Path:
+    """Return the file a save to ``path`` must replace, following symbolic links.
+
+    ``os.replace`` replaces a symbolic link itself, so a save through a link would turn
+    the link into a regular file and leave the linked project unchanged. Saving to the
+    link's target instead keeps the link and updates the project it points to; a
+    dangling link gets its target created. The temporary file then goes in the target's
+    directory, so the rename stays on one file system and atomic.
+
+    Raises:
+        OSError: ``path`` is a symbolic link that loops (``errno.ELOOP``).
+    """
+    target = Path(os.path.realpath(path))
+    if target.is_symlink():
+        # ``realpath`` stops at a link loop and returns a path that is still a link.
+        raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), os.fspath(path))
+    return target
+
+
+def _existing_regular_file(target: Path) -> os.stat_result | None:
+    """Return the status of ``target`` if a save over it must keep its owner and mode.
+
+    ``None`` means the saved file keeps the owner, group and mode it was created with:
+    ``target`` does not exist or is not a regular file, or the platform is Windows, where
+    ``os.chmod`` only sets the read-only flag.
+    """
+    if sys.platform == "win32":
+        return None
+    try:
+        status = os.stat(target)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(status.st_mode):
+        return None
+    return status
+
+
+def _keep_owner_and_mode(fd: int, existing: os.stat_result) -> None:
+    """Give the open file ``fd`` the owner, group and permission bits of ``existing``.
+
+    Best effort. Keeping the owner and group never stops a save: any error from setting
+    them leaves them as created, whether the process may not give the file away, the user
+    namespace cannot map the ID (``EINVAL``), or the file system has no owners (for example
+    ``ENOSYS`` from a FUSE file system). An owner or group the process's user namespace
+    cannot map shows as the overflow ID (see :func:`_overflow_id`), which is not the real
+    owner, so it is not copied. A mode the process may not set, or the file system cannot
+    store, is left as created too; any other error from setting the mode propagates. The
+    owner goes first, because changing it can clear mode bits.
+    """
+    if sys.platform == "win32":
+        return
+    uid = -1 if existing.st_uid == _overflow_id("uid") else existing.st_uid
+    gid = -1 if existing.st_gid == _overflow_id("gid") else existing.st_gid
+    current = os.fstat(fd)
+    if uid not in (-1, current.st_uid) or gid not in (-1, current.st_gid):
+        try:
+            os.fchown(fd, uid, gid)
+        except OSError:
+            # Only root may give a file away; a member of the group may still set it. Retry
+            # the group alone only if the failed call also tried to change the owner.
+            if uid not in (-1, current.st_uid) and gid not in (-1, current.st_gid):
+                with contextlib.suppress(OSError):
+                    os.fchown(fd, -1, gid)
+    mode = stat.S_IMODE(existing.st_mode) & _PERMISSION_BITS
+    try:
+        os.fchmod(fd, mode)
+    except OSError as error:
+        if error.errno not in _MODE_REFUSED_ERRNOS:
+            raise
+
+
+@functools.cache
+def _overflow_id(kind: str) -> int | None:
+    """Return the ID that ``stat`` shows for an unmapped ``kind`` (``"uid"`` or ``"gid"``).
+
+    Inside a Linux user namespace, a file whose owner or group has no mapping shows as the
+    overflow ID (usually 65534). Copying it would give the saved file to that ID instead of
+    the real owner. ``None`` outside a user namespace (the identity map of all IDs), on
+    other systems, or when ``/proc`` cannot be read: then every ID is the real one.
+    """
+    try:
+        with open(f"/proc/self/{kind}_map", encoding="ascii") as id_map:
+            if tuple(id_map.read().split()) == _IDENTITY_ID_MAP:
+                return None
+        with open(f"/proc/sys/kernel/overflow{kind}", encoding="ascii") as overflow:
+            return int(overflow.read())
+    except (OSError, ValueError):
+        return None
+
+
+def _check_save_folder(folder: Path, path: str | os.PathLike[str]) -> None:
+    """Raise an :class:`OSError` naming ``path`` if ``folder`` cannot hold the saved file.
+
+    ``folder`` is the directory the temporary file goes in. Checked before the temporary
+    file is created, so the error names the target instead of that file. The check is not
+    atomic: if the file system changes before the write, the later error may still name
+    the temporary file.
+
+    Raises:
+        FileNotFoundError: ``folder`` does not exist.
+        NotADirectoryError: ``folder``, or a part of its path, is not a directory.
+        OSError: ``folder`` cannot be read for another reason, such as a symbolic link
+            loop; ``errno`` is the one ``os.stat`` reported.
+    """
+    try:
+        info = os.stat(folder)
+    except OSError as error:
+        if error.errno == errno.ENOENT:
+            reason = f"its folder {str(folder)!r} does not exist"
+        elif error.errno == errno.ENOTDIR:
+            reason = f"a part of its folder path {str(folder)!r} is not a directory"
+        else:
+            reason = f"its folder {str(folder)!r} cannot be used: {error.strerror}"
+        # ``OSError`` with ``ENOENT`` or ``ENOTDIR`` creates the matching subclass.
+        raise OSError(error.errno, f"cannot save the project: {reason}", os.fspath(path)) from error
+    if not stat.S_ISDIR(info.st_mode):
+        raise NotADirectoryError(
+            errno.ENOTDIR,
+            f"cannot save the project: its folder {str(folder)!r} is not a directory",
+            os.fspath(path),
+        )
+
+
+def _check_size_limit(max_uncompressed_bytes: int) -> None:
+    """Raise :class:`ValueError` unless the size limit is a positive number of bytes."""
+    if max_uncompressed_bytes <= 0:
+        msg = f"max_uncompressed_bytes must be positive, got {max_uncompressed_bytes}"
+        raise ValueError(msg)
 
 
 def _load(
@@ -213,9 +454,20 @@ def _load(
     provenance_raw = _parse_json_object(entries, PROVENANCE_JSON, source)
     version = _schema_version(project_raw, source)
     if version != CURRENT_SCHEMA_VERSION:
-        migrated = migrations.migrate(
-            RawDocuments(project_raw, provenance_raw), version, CURRENT_SCHEMA_VERSION
-        )
+        try:
+            migrated = migrations.migrate(
+                RawDocuments(project_raw, provenance_raw), version, CURRENT_SCHEMA_VERSION
+            )
+        except UnsupportedSchemaVersionError as exc:
+            # The registry does not know the file; name it like every other load error
+            # and keep the exact exception class a migration raised.
+            msg = f"{source}: {exc}"
+            raise type(exc)(msg) from exc
+        except CorruptedProjectError as exc:
+            # The migration names the damaged document; add the file like every other
+            # load error.
+            msg = f"{source} is damaged: {exc}"
+            raise CorruptedProjectError(msg) from exc
         project_raw, provenance_raw = migrated.project, migrated.provenance
 
     project = _validate(Project, project_raw, PROJECT_JSON, source)
@@ -233,7 +485,9 @@ def _load(
             f"referenced in {PROJECT_JSON} is missing"
         )
         raise CorruptedProjectError(msg)
-    return LoadedProject(project=project, provenance=provenance, files=files)
+    return LoadedProject(
+        project=project, provenance=provenance, files=files, stored_schema_version=version
+    )
 
 
 _EOCD_SIGNATURE = b"PK\x05\x06"
@@ -285,6 +539,20 @@ def _to_json_bytes(model: Project | Provenance) -> bytes:
     return (model.model_dump_json(indent=2) + "\n").encode("utf-8")
 
 
+@contextlib.contextmanager
+def _naming_the_file(source: Path) -> Iterator[None]:
+    """Add ``source`` to an :class:`UnsafeArchiveError` from an entry name check.
+
+    The checks in ``paths.py`` know only the entry names; name the file like every
+    other load error and keep the exception class.
+    """
+    try:
+        yield
+    except UnsafeArchiveError as exc:
+        msg = f"{source}: {exc}"
+        raise UnsafeArchiveError(msg) from exc
+
+
 def _read_entries(
     archive: zipfile.ZipFile, source: Path, max_uncompressed_bytes: int
 ) -> dict[str, bytes]:
@@ -292,7 +560,8 @@ def _read_entries(
     seen: set[str] = set()
     declared_bytes = 0
     for info in infos:
-        validate_member_name(info.filename)
+        with _naming_the_file(source):
+            validate_member_name(info.filename)
         if info.filename in seen:
             msg = f"{source} is damaged: duplicate archive entry {info.filename!r}"
             raise CorruptedProjectError(msg)
@@ -301,13 +570,17 @@ def _read_entries(
             msg = f"{source}: encrypted archive entry {info.filename!r} is not supported"
             raise CorruptedProjectError(msg)
         declared_bytes += info.file_size
-    validate_member_names_distinct_case(info.filename for info in infos)
+    with _naming_the_file(source):
+        validate_member_names_distinct_case(info.filename for info in infos)
+        validate_member_names_file_or_folder(info.filename for info in infos)
     if declared_bytes > max_uncompressed_bytes:
         msg = (
             f"{source} expands to {declared_bytes} bytes, "
             f"over the limit of {max_uncompressed_bytes} bytes"
         )
-        raise ArchiveTooLargeError(msg)
+        raise ArchiveTooLargeError(
+            msg, size_bytes=declared_bytes, limit_bytes=max_uncompressed_bytes
+        )
     # A newer mrFOUNDRY may add entries this release does not know, so the schema
     # version is checked before entry names. Unknown entries are only an error
     # for schema versions this release understands.
@@ -320,9 +593,17 @@ def _read_entries(
     entries: dict[str, bytes] = {}
     budget = max_uncompressed_bytes
     for info in infos:
-        if info.is_dir():
-            continue
+        # Directory entries are read too: the declared size cannot be trusted, and data
+        # stored under a directory name would otherwise be dropped without an error.
         content, budget = _read_entry(archive, info, source, budget, max_uncompressed_bytes)
+        if info.is_dir():
+            if content:
+                msg = (
+                    f"{source} is damaged: directory entry {info.filename!r} "
+                    f"holds {len(content)} bytes of data"
+                )
+                raise CorruptedProjectError(msg)
+            continue
         entries[info.filename] = content
     return entries
 
@@ -374,7 +655,11 @@ def _read_entry(
                         f"{source} expands beyond the limit of {max_uncompressed_bytes} bytes "
                         f"(while reading {info.filename!r})"
                     )
-                    raise ArchiveTooLargeError(msg)
+                    raise ArchiveTooLargeError(
+                        msg,
+                        size_bytes=max_uncompressed_bytes - budget,
+                        limit_bytes=max_uncompressed_bytes,
+                    )
                 chunks.append(chunk)
     except (
         zipfile.BadZipFile,

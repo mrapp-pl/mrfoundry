@@ -9,7 +9,10 @@ import pytest
 from mrfoundry.app import field_panel as field_panel_module
 from mrfoundry.app.field_panel import FieldPanel, format_mm
 from mrfoundry.app.project_panel import ProjectPanel
-from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.resolution import (
+    GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
+    VOXELS_ACROSS_WALL_QUANTITY,
+)
 from mrfoundry.project import (
     AnalysisWarning,
     CastingModelRef,
@@ -42,7 +45,7 @@ def test_layer_position_at_a_float_residue_is_zero(
     panel = FieldPanel()
     panel.decimal_point = lambda: point
     monkeypatch.setattr(field_panel_module, "slice_position_m", lambda *_: -6.939e-18)
-    grid = SimpleNamespace(shape=(3, 3, 3))
+    grid = SimpleNamespace(shape=(3, 3, 3), spacing_m=(0.001, 0.001, 0.001))
     panel._result = cast("ShownAnalysis", SimpleNamespace(field=SimpleNamespace(grid=grid)))
     assert panel.position_text() == f"Layer 1 of 3, Y = {text} mm"
 
@@ -95,3 +98,44 @@ def test_voxel_warnings_do_not_round_up_to_the_minimum(
     # Ordinary values keep two decimals.
     plain = wall.model_copy(update={"value": 2.5})
     assert "Only 2.50 voxels" in panel.warning_message(plain).replace(",", ".")
+
+
+@pytest.mark.parametrize(
+    ("point", "wall_m", "extent_m", "wall", "extent"),
+    [
+        # Just above the extent: 4 significant digits would show both as 100 mm.
+        (".", 0.10001, 0.1, "100.01", "100"),
+        (",", 0.10001, 0.1, "100,01", "100"),
+        # Just above an extent with decimals: 12.34 mm against 12.34 mm otherwise.
+        (".", 0.0123401, 0.01234, "12.3401", "12.34"),
+        # At the tolerance of the check (COUNT_RTOL = 1e-9): ten significant digits.
+        (".", 0.1000000002, 0.1, "100.0000002", "100"),
+        # The extent rounds up to the shown 100 mm: it gets digits too.
+        (".", 0.099997, 0.099996, "99.997", "99.996"),
+        (",", 0.0999962, 0.0999961, "99,9962", "99,996"),
+        (".", 0.0099999, 0.0099996, "9.9999", "9.9996"),
+        # Above 10000 mm both read 12346 without decimals.
+        (".", 12.3457, 12.3456, "12345.7", "12345.6"),
+        # Ordinary cases keep their usual text.
+        (".", 0.12, 0.04, "120", "40"),
+        (",", 0.0125, 0.01, "12,5", "10"),
+        (".", 0.0999, 0.1, "99.9", "100"),
+    ],
+)
+def test_given_wall_above_extent_reads_larger_than_the_extent(
+    qapp: "QApplication", point: str, wall_m: float, extent_m: float, wall: str, extent: str
+) -> None:
+    panel = FieldPanel()
+    panel.decimal_point = lambda: point
+    warning = AnalysisWarning(
+        code="out_of_range",
+        message="x",
+        quantity=GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
+        value=wall_m,
+        valid_min=0.0,
+        valid_max=extent_m,
+    )
+    assert panel.warning_message(warning).startswith(
+        f"The given thinnest wall of {wall} mm is thicker than the model ({extent} mm "
+        "at its smallest dimension)"
+    )

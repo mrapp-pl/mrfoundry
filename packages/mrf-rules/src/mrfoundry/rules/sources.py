@@ -14,6 +14,8 @@ for ``data/constants/``. Here a key only has to look like a BibTeX key.
 
 import math
 import re
+from collections.abc import Iterable
+from numbers import Rational, Real
 from typing import Final
 
 from mrfoundry.core.constants import BIBTEX_KEY_PATTERN, TODO_SOURCE
@@ -31,21 +33,41 @@ SourceKeys = tuple[str, ...]
 
 _KEY_RE: Final = re.compile(BIBTEX_KEY_PATTERN)
 
+# A binary sequence iterates as integers (b"ab" as 97 and 98) and an empty one would pass
+# as no keys, so it is rejected by its type like a string is. The gating rules share this
+# one definition for their sequence inputs (mrfoundry.rules.gating imports it from here).
+_BINARY_TYPES: Final = (bytes, bytearray, memoryview)
 
-def check_source_keys(source_keys: SourceKeys, *, parameter: str) -> SourceKeys:
+
+def check_source_keys(source_keys: Iterable[str], *, parameter: str) -> SourceKeys:
     """Validate the source keys of ``parameter`` and return them without duplicates.
 
-    An empty tuple is allowed: it means the parameter has no source yet.
+    An empty iterable is allowed: it means the parameter has no source yet. Any iterable of
+    keys (a tuple, a list, an iterator, a generator) is read once into a tuple before the
+    keys are validated, as the sequence inputs of the gating rules are, so a one-shot
+    iterator gives the same keys as a list. The keys keep the order in which
+    ``source_keys`` yields them (the first of two duplicates stays), so an unordered
+    ``set`` gives them in an order that can change between runs: pass a tuple or a list.
 
     Raises:
-        TypeError: if ``source_keys`` is a single string instead of a tuple of keys (a
-            string would be read as a tuple of one-letter keys).
+        TypeError: if ``source_keys`` is a single string instead of an iterable of keys,
+            or a binary sequence (``bytes``, ``bytearray`` or ``memoryview``), even an
+            empty one. A string is an ``Iterable[str]`` to a type checker, so the
+            signature accepts it, but it is rejected at runtime because it would be read
+            as one-letter keys.
         ValueError: if a key is not a valid BibTeX key, e.g. blank, with a space, or the
             ``TODO(source)`` placeholder (pass no key instead).
     """
     if isinstance(source_keys, str):
         raise TypeError(f"source keys of {parameter} must be a tuple of keys, not a string")
-    for key in source_keys:
+    if isinstance(source_keys, _BINARY_TYPES):
+        raise TypeError(
+            f"source keys of {parameter} must be a tuple of keys, not {type(source_keys).__name__}"
+        )
+    # Materialized once: validating a one-shot iterator would otherwise consume it, and
+    # its keys would be lost before they are returned.
+    keys = tuple(source_keys)
+    for key in keys:
         if not isinstance(key, str):
             raise TypeError(f"source key {key!r} of {parameter} is not a string")
         if TODO_SOURCE in key:
@@ -54,7 +76,7 @@ def check_source_keys(source_keys: SourceKeys, *, parameter: str) -> SourceKeys:
             )
         if _KEY_RE.fullmatch(key) is None:
             raise ValueError(f"source key {key!r} of {parameter} is not a valid BibTeX key")
-    return tuple(dict.fromkeys(source_keys))
+    return tuple(dict.fromkeys(keys))
 
 
 def missing_source_warning(*, quantity: str, value: float) -> RuleWarning:
@@ -71,18 +93,61 @@ def missing_source_warning(*, quantity: str, value: float) -> RuleWarning:
 
 
 def check_finite(value: float, *, name: str) -> float:
-    """Return ``value`` as a float, or raise when it is not a finite number.
+    """Return ``value`` as a Python float, or raise when it is not a finite number.
+
+    A number is a real number as mrf-core takes it in ``Result`` and ``ValidityRange``:
+    any :class:`numbers.Real` (an int, a float, a NumPy scalar such as ``numpy.float32``
+    or ``numpy.int64``, a ``fractions.Fraction``) except a bool. It is converted with
+    ``float()``, so a rule computes with Python floats and its result holds no NumPy
+    scalar; a float input comes back as the same float, bit for bit.
+
+    A type with more range than a float (a fraction, ``numpy.longdouble``) can hold a
+    nonzero number that ``float()`` rounds to zero. That silent underflow is rejected, never
+    returned as a zero; a zero of any type is still a zero.
 
     Raises:
-        TypeError: if ``value`` is a bool or not a real number.
-        ValueError: if ``value`` is NaN or infinite, or an integer too large for a float.
+        TypeError: if ``value`` is a bool (Python's or NumPy's) or not a real number,
+            e.g. a string, a ``decimal.Decimal`` or a complex number, or a
+            :class:`numbers.Real` that ``float()`` refuses, such as a ``numpy.timedelta64``
+            with a unit.
+        ValueError: if ``value`` is NaN or infinite, a number too large for a float, or a
+            nonzero number so small that it rounds to zero. The message shows the value,
+            except for an int (or a fraction) with more digits than
+            ``sys.get_int_max_str_digits()``, which is described instead.
     """
-    if isinstance(value, bool) or not isinstance(value, int | float):
+    # numpy.bool is not a numbers.Real, so only Python's bool, an int, is excluded by name.
+    if isinstance(value, bool) or not isinstance(value, Real):
         raise TypeError(f"{name} must be a number, got {type(value).__name__}")
     try:
         number = float(value)
     except OverflowError:
-        raise ValueError(f"{name} = {value} is not a finite number") from None
+        raise ValueError(f"{name} = {_shown(value)} is not a finite number") from None
+    except TypeError:
+        raise TypeError(f"{name} must be a number, got {type(value).__name__}") from None
     if not math.isfinite(number):
-        raise ValueError(f"{name} = {value} is not a finite number")
+        raise ValueError(f"{name} = {_shown(value)} is not a finite number")
+    # float() returns a float input unchanged, so this only catches a wider type's underflow.
+    if number == 0.0 and value != 0:
+        raise ValueError(f"{name} = {_shown(value)} is too small for a float: it rounds to zero")
     return number
+
+
+def _shown(value: float) -> str:
+    """``value`` as the error messages of :func:`check_finite` and the rules show it.
+
+    An int or a float (a subclass included) is shown as ``f"{value}"``, as it always was.
+    Any other number is shown as ``str(value)``, the value as given: a NumPy scalar formats
+    as the float it converts to, so ``f"{value}"`` would show ``numpy.longdouble("1e-4000")``
+    as ``0.0``, ``numpy.longdouble("1e4000")`` as ``inf`` and ``numpy.float32(-0.1)`` as
+    ``-0.10000000149011612``. An int with more digits than ``sys.get_int_max_str_digits()``
+    cannot be turned into text (a ``ValueError``), so such an int, or a fraction made of
+    one, is described instead.
+    """
+    try:
+        return f"{value}" if isinstance(value, int | float) else str(value)
+    except ValueError:
+        if isinstance(value, int):
+            return "an int too large to show"
+        if isinstance(value, Rational):  # e.g. a Fraction with such an int in it
+            return f"a {type(value).__name__} too large to show"
+        raise
