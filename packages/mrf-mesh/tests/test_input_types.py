@@ -8,6 +8,7 @@ provenance of a generated grid is always plain JSON.
 """
 
 import json
+from decimal import Decimal
 from fractions import Fraction
 
 import numpy as np
@@ -43,8 +44,12 @@ NOT_INTEGERS = [
     None,
     Fraction(2),
 ]
-NOT_REALS = ["0.01", b"0.01", 0.01 + 0j, np.complex128(0.01)]
-"""Values that are not real numbers, as a scalar or as each value of a spacing."""
+NOT_REALS = ["0.01", b"0.01", 0.01 + 0j, np.complex128(0.01), Decimal("0.01")]
+"""Values that are not real numbers, as a scalar or as each value of a spacing.
+
+``decimal.Decimal`` is not a ``numbers.Real`` and is refused, as by the analysis checks;
+on main a ``Decimal`` spacing gave a grid.
+"""
 NOT_REAL_SCALARS = [*NOT_REALS, [0.02], np.array(0.02)]
 """Also not a real number where one scalar is expected (a 0-d array included)."""
 
