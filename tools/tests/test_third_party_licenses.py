@@ -5,7 +5,7 @@ import importlib.util
 import re
 import sys
 from importlib.metadata import version
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import ModuleType
 from typing import Any
 
@@ -1233,8 +1233,11 @@ def test_lgpl_section_lists_each_library_with_the_installed_or_pinned_version(
     for repo in ("qtbase", "qtsvg", "qttranslations"):
         assert f"https://github.com/qt/{repo}/tree/v{qt_runtime}\n" in entry
     assert f"https://github.com/pyside/pyside-setup/tree/v{version('PySide6')}\n" in entry
-    assert "inside mrfoundry.exe" in entry
-    assert "stored inside the executables cannot" in section
+    for path in ("PySide6\\*.py", "PySide6\\support\\*.py", "shiboken6\\*.py"):
+        assert f"    _internal\\{path}\n" in entry
+    # The modules are loose files since #1725; nothing may say that they are in the executables.
+    assert ".exe" not in section
+    assert "executable" not in section
 
     occt = next(c for c in ocp.COMPONENTS if c.name == "Open CASCADE Technology")
     assert version(ocp.WHEEL).startswith(f"{occt.version}.")
@@ -1278,11 +1281,12 @@ def test_lgpl_section_gives_no_address_for_a_version_that_was_not_checked(
 
 
 def _lgpl_bundle_names(tool: ModuleType) -> list[str]:
-    """One file name per pattern of the LGPL section, as in the Windows bundle."""
+    """One file name per pattern of the LGPL section that the native inventory can hold."""
     return [
         pattern.replace("*", "x").removeprefix("_internal/")
         for lib in tool.lgpl_libraries()
         for pattern in lib.files
+        if not pattern.endswith(".py")  # the inventory lists no .py files
     ]
 
 
@@ -1294,6 +1298,36 @@ def test_lgpl_file_missing_from_the_bundle_is_reported(tool: ModuleType) -> None
     names = [n for n in _lgpl_bundle_names(tool) if not n.startswith("edt.")]
     # A file of the same name in another folder does not count.
     problems = tool.lgpl_bundle_file_problems(_inventory([*names, "sub/edt.x.pyd"]))
-    assert problems == [
-        "_internal/edt.*.pyd: named in the LGPL section but not in the bundle inventory"
-    ]
+    assert len(problems) == 1
+    assert problems[0].startswith("_internal/edt.*.pyd: named in the LGPL section but not in")
+
+
+@pytest.mark.parametrize(
+    ("pattern", "names"),
+    [
+        ("_internal/PySide6/*.py", {"PySide6/__init__.py"}),
+        (
+            "_internal/PySide6/support/*.py",
+            {"PySide6/support/__init__.py", "PySide6/support/deprecated.py"},
+        ),
+        ("_internal/shiboken6/*.py", {"shiboken6/__init__.py"}),
+    ],
+)
+def test_lgpl_python_files_are_compared_with_the_loose_module_check(
+    tool: ModuleType, monkeypatch: pytest.MonkeyPatch, pattern: str, names: set[str]
+) -> None:
+    loose = tool._sibling_module("check_bundle_loose_modules")
+    left = tuple(name for name in loose.REQUIRED_FILES if name not in names)
+    assert len(left) == len(loose.REQUIRED_FILES) - len(names)
+    monkeypatch.setattr(loose, "REQUIRED_FILES", left)
+    problems = tool.lgpl_bundle_file_problems(_inventory(_lgpl_bundle_names(tool)))
+    assert len(problems) == 1
+    assert problems[0].startswith(f"{pattern}: named in the LGPL section but not in")
+
+
+def test_lgpl_section_covers_every_file_of_the_loose_module_check(tool: ModuleType) -> None:
+    loose = tool._sibling_module("check_bundle_loose_modules")
+    patterns = [pattern for lib in tool.lgpl_libraries() for pattern in lib.files]
+    for name in loose.REQUIRED_FILES:
+        path = PurePosixPath("_internal") / name
+        assert any(path.match(pattern) for pattern in patterns), name

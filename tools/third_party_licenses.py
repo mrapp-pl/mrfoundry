@@ -2661,7 +2661,7 @@ class LgplLibrary:
     """One entry of the LGPL section.
 
     ``files`` are paths relative to the install folder, with ``/`` and ``*``; every pattern must
-    match a file of the bundle (``lgpl_bundle_file_problems``).
+    match a file that a Build Windows step checks in the bundle (``lgpl_bundle_file_problems``).
     """
 
     title: str
@@ -2723,14 +2723,16 @@ def lgpl_libraries() -> tuple[LgplLibrary, ...]:
                 "_internal/PySide6/pyside6.abi3.dll",
                 "_internal/PySide6/plugins/*/*.dll",
                 "_internal/PySide6/translations/*.qm",
+                "_internal/PySide6/*.py",
+                "_internal/PySide6/support/*.py",
                 "_internal/shiboken6/shiboken6.abi3.dll",
                 "_internal/shiboken6/Shiboken.pyd",
+                "_internal/shiboken6/*.py",
             ),
             sources=qt_sources if qt_checked else (LGPL_SOURCE_NOT_CHECKED,),
             remark=(
-                "Some Python modules of PySide6 and shiboken6 are stored inside mrfoundry.exe",
-                "and mrf.exe; they are not among the files listed here. Other files in these",
-                "two folders have their own entries in this file.",
+                "Other files in the PySide6 and shiboken6 folders have their own entries in this",
+                "file.",
             ),
         ),
         LgplLibrary(
@@ -2771,10 +2773,9 @@ def render_lgpl_section() -> list[str]:
         "",
         "You may replace these libraries with modified versions that are interface-compatible",
         "with the ones shipped. For the files listed below, put your file in the place of the",
-        "shipped one, under the same name; Python modules stored inside the executables cannot",
-        "be replaced this way. You may also modify the combined work (mrFOUNDRY together with",
-        "these libraries) for your own use, and you may reverse engineer it for debugging such",
-        "modifications.",
+        "shipped one, under the same name. You may also modify the combined work (mrFOUNDRY",
+        "together with these libraries) for your own use, and you may reverse engineer it for",
+        "debugging such modifications.",
         "",
     ]
     for lib in lgpl_libraries():
@@ -2789,14 +2790,23 @@ def render_lgpl_section() -> list[str]:
 
 
 def lgpl_bundle_file_problems(inventory: dict[str, Any]) -> list[str]:
-    """Every file pattern of the LGPL section must match a file of the bundle inventory."""
-    paths = [
-        PurePosixPath(str(entry["path"]).lower())
+    """Every file pattern of the LGPL section must match a file known to be in the bundle.
+
+    The inventory lists native files and ``.qm`` files only. The ``.py`` patterns are compared
+    with ``REQUIRED_FILES`` of ``tools/check_bundle_loose_modules.py``; the Build Windows
+    workflow runs that tool, which fails when one of those files is not in the bundle.
+    """
+    names = [
+        str(entry["path"])
         for group in inventory.get("groups", [])
         for entry in group.get("files", [])
     ]
+    loose = _sibling_module("check_bundle_loose_modules")
+    names += [f"_internal/{name}" for name in loose.REQUIRED_FILES]
+    paths = [PurePosixPath(name.lower()) for name in names]
     return [
-        f"{pattern}: named in the LGPL section but not in the bundle inventory"
+        f"{pattern}: named in the LGPL section but not in the bundle inventory or among the "
+        "required files of check_bundle_loose_modules.py"
         for lib in lgpl_libraries()
         for pattern in lib.files
         if not any(path.match(pattern.lower()) for path in paths)
