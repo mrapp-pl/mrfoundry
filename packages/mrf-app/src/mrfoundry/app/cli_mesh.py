@@ -305,7 +305,8 @@ def _stl_bytes(surface: VoxelBoundarySurface, vertices_mm: NDArray[np.float64]) 
         raise ValueError(
             "the surface cannot be written as STL: the model lies so far from the origin that "
             "the float32 coordinates of an STL file would merge neighboring voxel planes along "
-            f"{', '.join(merged)}; use a .vtk file for --surface-out"
+            f"{', '.join(merged)}; move the model nearer the origin or "
+            "use a .vtk file, which stores more digits"
         )
     mesh = trimesh.Trimesh(vertices_mm, surface.triangles, process=False)
     content = mesh.export(file_type="stl")

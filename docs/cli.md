@@ -349,8 +349,9 @@ surface: plate_voxels.stl (5580 triangles, vertices in mm)
   An STL file stores its coordinates as float32. When the model lies so far from the origin,
   compared with the voxel spacing, that this rounding would merge neighboring voxel planes of
   the surface, no STL file is written and an existing one stays unchanged: the figures are
-  printed, then an `error:` line that suggests `.vtk`, with exit code 1. The VTK file keeps
-  every plane.
+  printed, then an `error:` line that suggests to move the model nearer the origin or to use
+  `.vtk`, with exit code 1. The VTK file stores more digits, so it keeps the planes much farther
+  from the origin, but its coordinates are rounded too, and this is not checked.
 
 ### `mrf info`
 

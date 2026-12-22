@@ -266,7 +266,8 @@ def test_an_stl_surface_with_merged_voxel_planes_is_refused(
     assert errors == [
         "error: the surface cannot be written as STL: the model lies so far from the origin "
         "that the float32 coordinates of an STL file would merge neighboring voxel planes "
-        f"along {axes}; use a .vtk file for --surface-out"
+        f"along {axes}; move the model nearer the origin or use a .vtk file, which stores "
+        "more digits"
     ]
     assert sorted(tmp_path.iterdir()) == files
     if existing:
