@@ -2,8 +2,8 @@
 
 All quantities are SI. The imported casting model keeps a record of the length
 unit it was drawn in and the scale that converts that unit to meters, so the
-import can be reproduced. Timestamps are always passed in by the caller; nothing
-in this package reads the clock.
+import can be reproduced. Timestamps are passed in by the caller; only
+:func:`modification_time` reads the clock, and only when it is called without ``now``.
 
 Every analysis run on the project is recorded as an :class:`AnalysisRecord` in
 ``Project.analyses``. The records hold plain JSON values only: this package does
