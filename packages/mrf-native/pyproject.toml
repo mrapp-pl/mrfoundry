@@ -26,9 +26,9 @@ cmake.build-type = "Release"
 # The Python package (src/mrfoundry/native) lives inside the shared `mrfoundry` namespace.
 wheel.packages = ["src/mrfoundry"]
 
-# uv rebuilds the editable install when one of these files is added or edited, so
-# `uv sync --all-packages` picks up a C++ change without --reinstall-package. uv compares only
-# the newest timestamp of all these files, so it can miss a deleted file. After deleting one, run
+# uv rebuilds the editable install when the newest timestamp of these files changes, so
+# `uv sync --all-packages` picks up an edited C++ file without --reinstall-package. It can miss a
+# deleted file and, on Windows, a file copied in with an old modification time. Then run
 # `uv sync --all-packages --locked --reinstall-package mrf-native`.
 [tool.uv]
 cache-keys = [

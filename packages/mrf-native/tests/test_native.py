@@ -70,7 +70,7 @@ def _is_uv_cache_key(path: str) -> bool:
 
 @pytest.mark.parametrize("suffix", [".cpp", ".h", ".hpp"])
 @pytest.mark.parametrize("folder", ["src", "src/nested/folder"])
-def test_a_changed_cpp_file_rebuilds_the_editable_install(folder: str, suffix: str) -> None:
+def test_cpp_sources_and_headers_are_uv_cache_keys(folder: str, suffix: str) -> None:
     assert _is_uv_cache_key(f"{folder}/example{suffix}")
 
 

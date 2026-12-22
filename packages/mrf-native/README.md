@@ -50,8 +50,9 @@ uv sync --all-packages --locked
 ```
 
 rebuilds the module (about 4 s on the cloud container). uv compares only the newest
-timestamp of these files, so it can miss a deleted one. To force a rebuild after deleting a
-file, or without a change (for example after updating the compiler):
+timestamp of these files, so it can miss a deleted file and, on Windows, a file copied in with
+an old modification time. To force a rebuild in these cases, or without a change (for example
+after updating the compiler):
 
 ```sh
 uv sync --all-packages --locked --reinstall-package mrf-native
