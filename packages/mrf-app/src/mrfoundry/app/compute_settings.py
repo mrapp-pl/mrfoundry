@@ -18,8 +18,8 @@ When a change cannot be written to the settings file (for example a read-only co
 folder or a full disk), a warning names the file and the keys, and the function returns
 normally, as in :mod:`mrfoundry.app.profile_setting`.
 
-The module does not import Qt at import time: only :func:`save_compute_settings` imports it,
-when called.
+The module does not import Qt at import time: only :func:`load_compute_settings` and
+:func:`save_compute_settings` import it, when called.
 """
 
 from __future__ import annotations
@@ -96,9 +96,11 @@ def load_compute_settings(settings: QSettings) -> ComputeSettings:
 
     A field whose stored value is missing, damaged or out of range has its default.
     """
-    requested_bytes = _stored_count(_read(settings, MEMORY_SETTINGS_KEY))
+    from mrfoundry.app.recent_projects import read_setting  # imports Qt
+
+    requested_bytes = _stored_count(read_setting(settings, MEMORY_SETTINGS_KEY))
     return ComputeSettings(
-        threads=_stored_count(_read(settings, THREADS_SETTINGS_KEY)),
+        threads=_stored_count(read_setting(settings, THREADS_SETTINGS_KEY)),
         memory_mode=MAXIMUM if requested_bytes is None else CustomBudget(requested_bytes),
     )
 
@@ -138,22 +140,6 @@ def threads_to_use(compute: ComputeSettings, *, available_threads: int) -> Threa
             ),
         )
     return ThreadChoice(compute.threads)
-
-
-def _read(settings: QSettings, key: str) -> object:
-    """Return the value stored under ``key``, or ``None`` when it cannot be read.
-
-    PySide raises ``RuntimeError`` for a damaged entry that holds a Python object. Qt reads
-    the entries of a section together, so the error of one key can come up at the first read
-    of another one, and only there: a second read gives the value of ``key`` itself.
-    """
-    try:
-        return settings.value(key)
-    except RuntimeError:
-        try:
-            return settings.value(key)
-        except RuntimeError:
-            return None
 
 
 def _stored_count(value: object) -> int | None:

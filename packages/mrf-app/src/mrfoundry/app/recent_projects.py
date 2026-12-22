@@ -45,8 +45,7 @@ def read_setting(settings: QSettings, key: str) -> object:
 
     PySide raises ``RuntimeError`` for a damaged entry that holds a Python object. Qt reads
     the entries of a section together, so the error of one key can come up at the first read
-    of another one, and only there: a second read gives the value of ``key`` itself. The same
-    rule as ``compute_settings._read``.
+    of another one, and only there: a second read gives the value of ``key`` itself.
     """
     try:
         return settings.value(key)

@@ -14,7 +14,9 @@ context menu. A panel that was floating is therefore restored hidden and floats 
 was when the window shows it.
 
 A stored value that is missing, not a byte array (for example written by hand or by another
-version) or rejected by Qt leaves the window's default size and layout, and never raises.
+version), damaged so that PySide cannot read it (see
+:func:`mrfoundry.app.recent_projects.read_setting`) or rejected by Qt leaves the window's
+default size and layout, and never raises.
 
 When the layout cannot be written to the settings file (for example a read-only configuration
 folder or a full disk), a warning names the file and the keys. Saving still returns normally,
@@ -28,6 +30,8 @@ from typing import Final
 
 from PySide6.QtCore import QByteArray, QSettings
 from PySide6.QtWidgets import QDockWidget, QMainWindow, QToolBar, QWidget
+
+from mrfoundry.app.recent_projects import read_setting
 
 WINDOW_GEOMETRY_SETTINGS_KEY: Final = "window/geometry"
 """QSettings key that stores ``QMainWindow.saveGeometry()`` of the main window."""
@@ -73,7 +77,7 @@ def _sync(settings: QSettings, values: dict[str, QByteArray]) -> None:
     check = QSettings(settings.fileName(), settings.format())
     status = check.status()
     if status == QSettings.Status.NoError and all(
-        _byte_array(check.value(key)) == value for key, value in values.items()
+        _byte_array(read_setting(check, key)) == value for key, value in values.items()
     ):
         return
     if status == QSettings.Status.NoError:
@@ -96,12 +100,12 @@ def restore_window_layout(settings: QSettings, window: QMainWindow) -> tuple[boo
 
     Returns:
         Whether the geometry and whether the dock layout were restored. ``False`` means the
-        value was missing, not a byte array or rejected by Qt; that part of the window was
-        left as it was.
+        value was missing, unreadable, not a byte array or rejected by Qt; that part of the
+        window was left as it was.
     """
-    geometry = _byte_array(settings.value(WINDOW_GEOMETRY_SETTINGS_KEY))
+    geometry = _byte_array(read_setting(settings, WINDOW_GEOMETRY_SETTINGS_KEY))
     geometry_restored = geometry is not None and window.restoreGeometry(geometry)
-    state = _byte_array(settings.value(WINDOW_STATE_SETTINGS_KEY))
+    state = _byte_array(read_setting(settings, WINDOW_STATE_SETTINGS_KEY))
     state_restored = False
     if state is not None:
         bars: list[QWidget] = [*window.findChildren(QDockWidget), *window.findChildren(QToolBar)]
