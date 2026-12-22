@@ -25,7 +25,9 @@ Usage (from the repository root, with the workspace synced as for the build)::
 
     uv run --no-sync python tools/native_binaries_inventory.py BUNDLE_DIR OUTPUT_DIR
 
-Writes ``OUTPUT_DIR/native-binaries.json`` and ``OUTPUT_DIR/native-binaries.md``.
+Writes ``OUTPUT_DIR/native-binaries.json`` and ``OUTPUT_DIR/native-binaries.md``. A bundle
+without a native binary (an empty or wrong folder; Qt catalogs alone do not count) and an output
+folder that cannot be created or written give one ``error:`` line and exit code 1.
 """
 
 from __future__ import annotations
@@ -132,6 +134,11 @@ def find_native_files(bundle: Path) -> list[Path]:
     return sorted(
         p for p in bundle.rglob("*") if p.is_file() and is_listed(p.relative_to(bundle).as_posix())
     )
+
+
+def has_native_binary(bundle: Path) -> bool:
+    """True when the bundle holds a native binary; a Qt catalog alone is not one."""
+    return any(NATIVE_SUFFIX.search(p.name.lower()) for p in find_native_files(bundle))
 
 
 def build_inventory(bundle: Path, dists: Iterable[DistFiles]) -> list[Binary]:
@@ -247,10 +254,25 @@ def main(argv: list[str] | None = None) -> int:
     if not args.bundle.is_dir():
         print(f"error: {args.bundle} is not a directory", file=sys.stderr)
         return 1
+    if not has_native_binary(args.bundle):
+        print(f"error: {args.bundle} holds no native binary", file=sys.stderr)
+        return 1
+    try:  # before the hashing, which takes long on a real bundle
+        args.output.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        print(f"error: {args.output}: {error.strerror or error}", file=sys.stderr)
+        return 1
     binaries = build_inventory(args.bundle, installed_distributions())
-    args.output.mkdir(parents=True, exist_ok=True)
-    (args.output / JSON_NAME).write_text(render_json(binaries), encoding="utf-8")
-    (args.output / MARKDOWN_NAME).write_text(render_markdown(binaries), encoding="utf-8")
+    for name, text in (
+        (JSON_NAME, render_json(binaries)),
+        (MARKDOWN_NAME, render_markdown(binaries)),
+    ):
+        report = args.output / name
+        try:
+            report.write_text(text, encoding="utf-8")
+        except OSError as error:
+            print(f"error: {report}: {error.strerror or error}", file=sys.stderr)
+            return 1
     for owner, items in group_by_owner(binaries).items():
         print(f"{owner}: {len(items)} files, {sum(b.size for b in items):,} bytes")
     print(f"{len(binaries)} native files, report in {args.output}")
