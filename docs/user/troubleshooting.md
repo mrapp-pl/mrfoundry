@@ -506,8 +506,9 @@ available only when the project holds a STEP solid.
   analysis, so it can reach the cell limit when the analysis itself did not. The reason is then
   "The finer voxel grid of the check (half the voxel spacing of the shown analysis) would exceed
   the cell limit. Run the analysis with a coarser resolution first, then check the convergence
-  again." Run **Analysis > Analyze** again with a larger voxel spacing in "Analysis resolution",
-  then **Find hot spots** and **Check convergence (h/2)** again
+  again." Run **Analysis > Analyze** again: in "Analysis resolution" tick "Explicit voxel spacing
+  (mm):" and enter a value larger than the spacing of the shown analysis. Then run
+  **Find hot spots** and **Check convergence (h/2)** again
   (`mrf-app/src/mrfoundry/app/main_window_zones.py`, `_convergence_failure_reason`). Any other
   reason is one of the usual short sentences (`error_texts.py`, `describe_error`), for example
   "Not enough memory. Try a coarser resolution or close other programs."
