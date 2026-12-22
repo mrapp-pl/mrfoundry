@@ -75,6 +75,12 @@ def test_an_older_file_with_a_local_offset_still_loads(tmp_path: Path) -> None:
     assert loaded.modified_at == datetime(2026, 12, 10, 12, 30, tzinfo=UTC)
 
 
+@pytest.mark.parametrize("stamp", ["0001-01-01T00:00:00+02:00", "9999-12-31T23:59:59-02:00"])
+def test_a_timestamp_outside_the_utc_range_is_a_validation_error(stamp: str) -> None:
+    with pytest.raises(ValidationError, match="outside the range of dates in UTC"):
+        Project.model_validate({"name": "p", "created_at": stamp, "modified_at": stamp})
+
+
 def test_modified_at_before_created_at_is_refused() -> None:
     with pytest.raises(ValidationError) as excinfo:
         Project.model_validate(

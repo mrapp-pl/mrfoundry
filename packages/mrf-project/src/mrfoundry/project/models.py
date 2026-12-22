@@ -181,7 +181,12 @@ _Timestamp = Annotated[_IsoDatetime, AfterValidator(_whole_minute_offset)]
 
 def _to_utc(value: datetime) -> datetime:
     # An older file may store a local offset; the same instant is kept, written in UTC.
-    return value.astimezone(UTC)
+    try:
+        return value.astimezone(UTC)
+    except OverflowError as error:
+        # Year 1 or 9999 with an offset. Pydantic reports only a ValueError as invalid data.
+        msg = f"timestamp {value.isoformat()} is outside the range of dates in UTC"
+        raise ValueError(msg) from error
 
 
 _UtcTimestamp = Annotated[_Timestamp, AfterValidator(_to_utc)]
