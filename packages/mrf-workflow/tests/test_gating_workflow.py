@@ -29,7 +29,8 @@ from mrfoundry.workflow import (
     DENSITY_LIQUID_QUANTITY,
     DENSITY_SOLID_QUANTITY,
     ENTERED_INGATE_AREA_QUANTITY,
-    INGATE_LEVEL_SPREAD_QUANTITY,
+    INGATE_ABOVE_METAL_QUANTITY,
+    INGATE_LEVEL_QUANTITY,
     POURED_MASS_QUANTITY,
     RISER_VOLUME_QUANTITY,
     ChartPourTime,
@@ -410,7 +411,11 @@ def test_a_low_metal_level_gives_warnings_and_a_result() -> None:
 
 def test_a_gate_level_outside_the_casting_is_reported_once() -> None:
     result = calculate_gating(BOX, UP_Z, _inputs(gate_level_m=-0.05, riser_volumes_m3=()))
-    assert _found(result) == [(WarningCode.OUT_OF_RANGE, CASTING_HEIGHT_ABOVE_GATE_QUANTITY)]
+    assert _found(result) == [
+        (WarningCode.OUT_OF_RANGE, CASTING_HEIGHT_ABOVE_GATE_QUANTITY),
+        # The ingates are at the bottom of the casting, not at the gate level.
+        (WarningCode.LOW_CONFIDENCE, INGATE_LEVEL_QUANTITY),
+    ]
     assert "comparison" not in result.warnings[0].message
 
 
@@ -521,18 +526,66 @@ def test_the_ingates_are_moved_to_the_surface_and_their_levels_are_checked() -> 
     assert first.snapped.snap_distance_m == pytest.approx(0.01)
     assert first.level_above_gate_m == pytest.approx(0.0, abs=1e-12)
     assert second.level_above_gate_m == pytest.approx(0.03)
-    warning = _warning(result, INGATE_LEVEL_SPREAD_QUANTITY)
+    warning = _warning(result, INGATE_LEVEL_QUANTITY)
     assert warning.code is WarningCode.LOW_CONFIDENCE
     assert warning.value == pytest.approx(0.03)
+    assert "from 0 m to 0.03 m" in warning.message
 
 
-def test_the_rounding_of_single_precision_coordinates_is_not_another_level() -> None:
-    ingates = (
-        IngateInput((0.0, 0.05, 0.03)),
-        IngateInput((0.2, 0.05, float(np.float32(0.03)))),
+@pytest.mark.parametrize(("gate", "offset"), [(0.0, 0.1), (0.1, -0.1)], ids=["above", "below"])
+def test_ingates_that_share_a_level_off_the_gate_level_give_a_warning(
+    gate: float, offset: float
+) -> None:
+    level = gate + offset
+    ingates = (IngateInput((0.0, 0.05, level)), IngateInput((0.2, 0.05, level)))
+    result = calculate_gating(BOX, UP_Z, _inputs(gate_level_m=gate, ingates=ingates))
+    warning = _warning(result, INGATE_LEVEL_QUANTITY)
+    assert warning.code is WarningCode.LOW_CONFIDENCE
+    assert warning.value == pytest.approx(offset)
+    assert f"the ingates lie at {offset:g} m relative to the reference gate level" in (
+        warning.message
     )
-    result = calculate_gating(BOX, UP_Z, _inputs(ingates=ingates))
-    assert INGATE_LEVEL_SPREAD_QUANTITY not in {w.quantity for w in result.warnings}
+    assert INGATE_ABOVE_METAL_QUANTITY not in {w.quantity for w in result.warnings}
+
+
+@pytest.mark.parametrize("level", [0.05, 0.1], ids=["at the metal level", "above it"])
+def test_an_ingate_that_the_metal_does_not_reach_gives_a_warning(level: float) -> None:
+    ingates = (IngateInput((0.0, 0.05, 0.0)), IngateInput((0.2, 0.05, level)))
+    result = calculate_gating(BOX, UP_Z, _inputs(metal_level_m=0.05, ingates=ingates))
+    # Only the second ingate, and the calculation goes on.
+    warning = _warning(result, INGATE_ABOVE_METAL_QUANTITY)
+    assert warning.code is WarningCode.OUT_OF_RANGE
+    assert warning.value == pytest.approx(level - 0.05, abs=1e-12)
+    assert warning.valid_range is not None
+    assert warning.value is not None
+    assert not warning.valid_range.contains(warning.value)
+    assert warning.message.startswith("ingate 2 of 2")
+    assert _sizing(result).choke_area_m2 > 0.0
+
+
+def test_a_single_ingate_above_the_metal_gives_a_warning() -> None:
+    result = calculate_gating(
+        BOX, UP_Z, _inputs(metal_level_m=0.05, ingates=(IngateInput((0.0, 0.05, 0.1)),))
+    )
+    assert (WarningCode.OUT_OF_RANGE, INGATE_ABOVE_METAL_QUANTITY) in _found(result)
+    assert (WarningCode.LOW_CONFIDENCE, INGATE_LEVEL_QUANTITY) in _found(result)
+
+
+@pytest.mark.parametrize("height", [0.0, 10.0], ids=["at the origin", "10 m above it"])
+def test_the_rounding_of_single_precision_coordinates_is_not_another_level(height: float) -> None:
+    # The rounding grows with the distance from the origin, not with the size of the casting.
+    gate = height + 0.03
+    mesh = _box((0.0, 0.0, height), (0.2, 0.1, height + 0.1))
+    ingates = (
+        IngateInput((0.0, 0.05, gate)),
+        IngateInput((0.2, 0.05, float(np.float32(gate)))),
+    )
+    result = calculate_gating(
+        mesh, UP_Z, _inputs(gate_level_m=gate, metal_level_m=height + 0.2, ingates=ingates)
+    )
+    levels = [ingate.level_above_gate_m for ingate in result.value.ingates]
+    assert levels[0] != levels[1]
+    assert INGATE_LEVEL_QUANTITY not in {w.quantity for w in result.warnings}
 
 
 def _entered(first_m2: float, second_m2: float) -> tuple[IngateInput, ...]:
@@ -555,6 +608,37 @@ def test_entered_ingate_areas_and_the_flow_split_set_the_velocities() -> None:
     split = calculate_gating(BOX, UP_Z, _inputs(flow_split=(0.25, 0.75)))
     flows = [i.flow_m3_per_s for i in _sizing(split).velocities.ingates]
     assert flows == pytest.approx([0.25 * sizing.flow_m3_per_s, 0.75 * sizing.flow_m3_per_s])
+
+
+@pytest.mark.parametrize(
+    ("ratio", "system_type", "total_share", "choke"),
+    [
+        ((1.0, 2.0, 2.0), "unpressurized", 0.9, rules.GatingElement.INGATE),
+        ((1.0, 2.0, 2.0), "unpressurized", 1.1, None),
+        ((1.0, 1.0, 1.0), "naturally_pressurized", 1.0, None),
+        ((2.0, 1.5, 1.0), "pressurized", 1.0, rules.GatingElement.INGATE),
+        ((2.0, 1.5, 1.0), "pressurized", 1.6, rules.GatingElement.RUNNER),
+        ((1.5, 2.0, 1.0), "pressurized", 1.6, None),
+    ],
+)
+def test_the_filter_check_takes_the_smallest_element_of_the_entered_areas(
+    ratio: tuple[float, float, float],
+    system_type: str,
+    total_share: float,
+    choke: rules.GatingElement | None,
+) -> None:
+    gating_ratio = GatingRatioInput(ratio=ratio, system_type=system_type, source_keys=("F2000",))
+    calculated = calculate_gating(BOX, UP_Z, _inputs(gating_ratio=gating_ratio))
+    area = total_share * _sizing(calculated).choke_area_m2 / 2.0
+    result = calculate_gating(
+        BOX, UP_Z, _inputs(gating_ratio=gating_ratio, ingates=_entered(area, area))
+    )
+    found = [w for w in result.warnings if w.code is WarningCode.FILTER_REQUIRES_SPRUE_CHOKE]
+    if choke is None:
+        assert not found
+        return
+    (warning,) = found
+    assert f"chokes at the {choke.value};" in warning.message
 
 
 @pytest.mark.parametrize(
@@ -584,6 +668,8 @@ def test_entered_ingate_areas_that_change_the_choke_give_a_warning(
     assert warning.valid_range is not None
     assert not warning.valid_range.contains(total_share * choke)
     assert f"is {side} than the calculated choke" in warning.message
+    time = "more" if side == "narrower" else "less"
+    assert f"the pour takes {time} time than the requested pour time" in warning.message
 
 
 # ---------------------------------------------------------------------------
@@ -625,7 +711,7 @@ def test_castings_from_millimeters_to_meters(scale: float) -> None:
         _sizing(base).velocities.ingates[0].velocity_m_per_s * math.sqrt(scale), rel=1e-9
     )
     assert scaled.value.masses.yield_fraction == pytest.approx(0.64)
-    assert INGATE_LEVEL_SPREAD_QUANTITY not in {w.quantity for w in scaled.warnings}
+    assert INGATE_LEVEL_QUANTITY not in {w.quantity for w in scaled.warnings}
 
 
 def test_another_up_direction_gives_the_same_result() -> None:

@@ -716,8 +716,12 @@
         <translation>Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego odlewu. Zwężka, przepływ i prędkości we wlewach doprowadzających są większe, niż potrzeba, aby w czasie zalewania wypełnić tę część odlewu, która się wypełnia.</translation>
     </message>
     <message>
-        <source>The ingates lie at several levels, up to {spread} mm apart. The effective head and the choke are those of the reference gate level alone.</source>
-        <translation>Wlewy doprowadzające leżą na kilku poziomach, odległych najwyżej o {spread} mm. Efektywną wysokość ciśnienia metalostatycznego i zwężkę obliczono tylko dla poziomu odniesienia wlewów doprowadzających.</translation>
+        <source>Not every ingate lies at the reference gate level: the farthest is {offset} mm away from it. The effective head and the choke are those of the reference gate level alone.</source>
+        <translation>Nie wszystkie wlewy doprowadzające leżą na poziomie odniesienia: najdalszy jest od niego oddalony o {offset} mm. Efektywną wysokość ciśnienia metalostatycznego i zwężkę obliczono tylko dla poziomu odniesienia wlewów doprowadzających.</translation>
+    </message>
+    <message>
+        <source>An ingate lies at the metal level or above it, so no metal flows through it. The flow and the ingate velocities are calculated as if it did.</source>
+        <translation>Wlew doprowadzający leży na poziomie metalu lub powyżej niego, więc metal przez niego nie płynie. Przepływ i prędkości we wlewach doprowadzających obliczono tak, jakby płynął.</translation>
     </message>
     <message>
         <source>With the entered ingate areas the smallest element of the gating system is not the calculated choke, so the pour does not take the requested pour time.</source>

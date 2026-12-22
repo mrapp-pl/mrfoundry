@@ -88,7 +88,8 @@ from mrfoundry.mesh.resolution import (
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow.gating import (
     ENTERED_INGATE_AREA_QUANTITY,
-    INGATE_LEVEL_SPREAD_QUANTITY,
+    INGATE_ABOVE_METAL_QUANTITY,
+    INGATE_LEVEL_QUANTITY,
     POURED_MASS_QUANTITY,
     RISER_VOLUME_QUANTITY,
 )
@@ -780,11 +781,17 @@ class FieldPanel(QDockWidget):
                 "the whole casting. The choke, the flow and the ingate velocities are larger than "
                 "needed to fill the part that fills in the pour time."
             )
-        if warning.quantity == INGATE_LEVEL_SPREAD_QUANTITY and warning.value is not None:
+        if warning.quantity == INGATE_LEVEL_QUANTITY and warning.value is not None:
             return self.tr(
-                "The ingates lie at several levels, up to {spread} mm apart. The effective head "
-                "and the choke are those of the reference gate level alone."
-            ).format(spread=self.mm(warning.value))
+                "Not every ingate lies at the reference gate level: the farthest is {offset} mm "
+                "away from it. The effective head and the choke are those of the reference gate "
+                "level alone."
+            ).format(offset=self.mm(abs(warning.value)))
+        if warning.quantity == INGATE_ABOVE_METAL_QUANTITY:
+            return self.tr(
+                "An ingate lies at the metal level or above it, so no metal flows through it. "
+                "The flow and the ingate velocities are calculated as if it did."
+            )
         if warning.quantity == ENTERED_INGATE_AREA_QUANTITY:
             return self.tr(
                 "With the entered ingate areas the smallest element of the gating system is not "

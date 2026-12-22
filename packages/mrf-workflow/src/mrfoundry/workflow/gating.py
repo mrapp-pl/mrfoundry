@@ -45,7 +45,10 @@ calculate: an invalid number, a surface that does not enclose a volume (also whe
 overlap, because the mass is then unknown), a metal level that reaches no part of the casting,
 or a gating ratio that contradicts its system type. A mass outside the foundry's pour time
 chart gives no pour time, because a chart is never extrapolated: the result then has the
-warning and everything that does not need a pour time, and its ``sizing`` is ``None``.
+warning and everything that does not need a pour time, and its ``sizing`` is ``None``. The steps
+that need a pour time do not run in that case, so their inputs (``mu``, ``g``, the liquid
+density, the mold class, the gating ratio, the ingate areas, the flow split, the velocity limit
+and the filter data) are not checked either.
 
 What the result is not
 ----------------------
@@ -65,8 +68,9 @@ and not a filling simulation:
 * with a metal level below the top of the casting the effective head is that of the part that
   fills, but the poured mass is still that of the whole casting. The choke, the flow and the
   velocities are then larger than those that fill that part in the pour time;
-* the effective head and the choke use one reference gate level also when the ingates lie at
-  several levels;
+* the effective head and the choke use the reference gate level alone, also when the ingates
+  lie at another level or at several levels. The flow is split over all ingates, also over one
+  that lies above the metal level. A warning says so in both cases;
 * the layout checks of the rules that need more than these inputs (velocity reducer, filter in
   free fall, one-sided runner) and the sprue taper (``G5``) are not called.
 
@@ -136,7 +140,8 @@ __all__ = [
     "DENSITY_LIQUID_QUANTITY",
     "DENSITY_SOLID_QUANTITY",
     "ENTERED_INGATE_AREA_QUANTITY",
-    "INGATE_LEVEL_SPREAD_QUANTITY",
+    "INGATE_ABOVE_METAL_QUANTITY",
+    "INGATE_LEVEL_QUANTITY",
     "POURED_MASS_QUANTITY",
     "RISER_VOLUME_QUANTITY",
     "ChartPourTime",
@@ -170,16 +175,19 @@ POURED_MASS_QUANTITY: Final = "gross_poured_mass_kg"
 """Quantity of the warning that the poured mass is that of the whole casting although only a
 part of it fills."""
 
-INGATE_LEVEL_SPREAD_QUANTITY: Final = "ingate_level_spread_m"
-"""Quantity of the warning that the ingates lie at several levels."""
+INGATE_LEVEL_QUANTITY: Final = "ingate_level_above_gate_m"
+"""Quantity of the warning that not every ingate lies at the reference gate level."""
+
+INGATE_ABOVE_METAL_QUANTITY: Final = "ingate_level_above_metal_m"
+"""Quantity of the warning that an ingate lies at the metal level or above it."""
 
 ENTERED_INGATE_AREA_QUANTITY: Final = "entered_ingate_area_m2"
 """Quantity of the warning that the entered ingate areas change the choke."""
 
 _LEVEL_FRACTION: Final = 1e-6
-"""Largest difference between the ingate levels, as a fraction of the casting height, that is
-taken as rounding (the coordinates of an STL file are single precision). A numerical tolerance,
-not a physical value."""
+"""Largest difference between two levels, as a fraction of the largest coordinate of the casting,
+that is taken as rounding (the coordinates of an STL file are single precision, so their rounding
+grows with the distance from the origin). A numerical tolerance, not a physical value."""
 
 _AREA_RTOL: Final = 1e-9
 """Relative difference between two areas that is taken as rounding. A numerical tolerance, not a
@@ -527,10 +535,13 @@ def calculate_gating(
           volume profile covers the casting alone;
         * ``low_confidence`` on :data:`POURED_MASS_QUANTITY` when the casting does not fill: the
           poured mass is still that of the whole casting;
-        * ``low_confidence`` on :data:`INGATE_LEVEL_SPREAD_QUANTITY` when the ingates lie at
-          several levels;
+        * ``low_confidence`` on :data:`INGATE_LEVEL_QUANTITY` when an ingate does not lie at the
+          reference gate level; the value is the largest offset, with its sign;
+        * ``out_of_range`` on :data:`INGATE_ABOVE_METAL_QUANTITY` for every ingate at the metal
+          level or above it: no metal flows through it;
         * ``out_of_range`` on :data:`ENTERED_INGATE_AREA_QUANTITY` when, with the entered ingate
-          areas, the smallest element of the system is not the calculated choke.
+          areas, the smallest element of the system is not the calculated choke. The check that
+          a filter needs the choke at the sprue bottom takes this smallest element.
 
     Raises:
         ValueError: The metal level is not above the gate level or reaches no part of the
@@ -592,7 +603,8 @@ def calculate_gating(
         )
         for ingate in snapped
     )
-    steps.warn(*_level_warnings(placements, heights))
+    tolerance = _LEVEL_FRACTION * float(np.abs(mesh.vertices_m).max())
+    steps.warn(*_level_warnings(placements, head_m=head, tolerance_m=tolerance))
 
     method, pour_time_result = _pour_time(inputs.pour_time, masses)
     pour_time = steps.take(pour_time_result)
@@ -691,24 +703,53 @@ def _mass_warnings(masses: MassBalance, fill_head: FillProfileHead) -> list[Rule
 
 
 def _level_warnings(
-    placements: tuple[IngatePlacement, ...], heights: CastingHeights
+    placements: tuple[IngatePlacement, ...], *, head_m: float, tolerance_m: float
 ) -> list[RuleWarning]:
+    """Warn about ingates off the reference gate level, and about those the metal cannot reach."""
     levels = [placement.level_above_gate_m for placement in placements]
-    spread = max(levels) - min(levels)
-    if spread <= _LEVEL_FRACTION * heights.casting_height_m:
-        return []
-    return [
+    warnings = []
+    farthest = max(levels, key=abs)
+    if abs(farthest) > tolerance_m:
+        # A level within the tolerance is that of the gate, so the message shows it as 0.
+        low, high = (
+            0.0 if abs(level) <= tolerance_m else level for level in (min(levels), max(levels))
+        )
+        where = (
+            f"at {format_significant(farthest)} m"
+            if high - low <= tolerance_m
+            else f"at several levels, from {format_significant(low)} m to "
+            f"{format_significant(high)} m"
+        )
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.LOW_CONFIDENCE,
+                quantity=INGATE_LEVEL_QUANTITY,
+                value=farthest,
+                message=(
+                    f"the ingates lie {where} relative to the reference gate level: the "
+                    "effective head and the choke are those of the reference gate level alone"
+                ),
+            )
+        )
+    warnings.extend(
         RuleWarning(
-            code=WarningCode.LOW_CONFIDENCE,
-            quantity=INGATE_LEVEL_SPREAD_QUANTITY,
-            value=spread,
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=INGATE_ABOVE_METAL_QUANTITY,
+            value=level - head_m,
+            valid_range=ValidityRange(
+                min=-math.inf, max=math.nextafter(-tolerance_m, -math.inf), unit="m"
+            ),
             message=(
-                f"the ingates lie at several levels, from {format_significant(min(levels))} m to "
-                f"{format_significant(max(levels))} m relative to the reference gate level: the "
-                "effective head and the choke are those of the reference gate level alone"
+                f"ingate {number} of {len(levels)} lies {format_significant(level)} m above the "
+                "reference gate level, at or above the metal level, "
+                f"{format_significant(head_m)} m above it: no metal flows through this ingate, "
+                "but the flow and the ingate velocities are calculated as if it did"
             ),
         )
-    ]
+        for number, level in enumerate(levels, start=1)
+        if level - head_m >= -tolerance_m
+    )
+    return warnings
 
 
 def _pour_time(
@@ -805,9 +846,11 @@ def _sizing(
             flow_split=inputs.flow_split,
         )
     )
+    smallest_element = areas.choke
     if entered:
         # The areas are checked by ingate_velocities.
         steps.warn(*_entered_area_warnings(areas, velocities, choke))
+        smallest_element = _smallest_element(areas, velocities)
 
     filters = None
     if inputs.filters is not None:
@@ -825,7 +868,7 @@ def _sizing(
             )
         )
         # The position is not an input; the check is the same for every position but "none".
-        steps.take(check_filter_choke(filter_position=FilterPosition.OTHER, choke=areas.choke))
+        steps.take(check_filter_choke(filter_position=FilterPosition.OTHER, choke=smallest_element))
     return GatingSizing(
         pour_time_s=pour_time_s,
         choke_area_m2=choke,
@@ -838,16 +881,37 @@ def _sizing(
     )
 
 
+def _entered_total_m2(velocities: IngateVelocities) -> float:
+    return math.fsum(ingate.area_m2 for ingate in velocities.ingates)
+
+
+def _smallest_element(areas: GatingAreas, velocities: IngateVelocities) -> GatingElement:
+    """Return the smallest element with the entered ingate areas.
+
+    On a tie the order is that of :func:`~mrfoundry.rules.gating.choke_location`: the sprue
+    bottom, then the ingates.
+    """
+    sizes = (
+        (GatingElement.SPRUE_BOTTOM, areas.sprue_bottom_m2),
+        (GatingElement.INGATE, _entered_total_m2(velocities)),
+        (GatingElement.RUNNER, areas.runner_m2),
+    )
+    smallest = min(size for _element, size in sizes)
+    return next(
+        element for element, size in sizes if math.isclose(size, smallest, rel_tol=_AREA_RTOL)
+    )
+
+
 def _entered_area_warnings(
     areas: GatingAreas, velocities: IngateVelocities, choke_m2: float
 ) -> list[RuleWarning]:
     """Warn when the entered ingates move or resize the choke, the smallest element."""
-    total = math.fsum(ingate.area_m2 for ingate in velocities.ingates)
+    total = _entered_total_m2(velocities)
     smallest = min(areas.sprue_bottom_m2, areas.runner_m2, total)
     if math.isclose(smallest, choke_m2, rel_tol=_AREA_RTOL):
         return []
     side = "narrower" if smallest < choke_m2 else "wider"
-    effect = "longer" if smallest < choke_m2 else "shorter"
+    effect = "more" if smallest < choke_m2 else "less"
     return [
         RuleWarning(
             code=WarningCode.OUT_OF_RANGE,
@@ -862,8 +926,8 @@ def _entered_area_warnings(
                 f"with the entered ingate areas, {format_significant(total)} m2 in total, the "
                 f"smallest element of the gating system has {format_significant(smallest)} m2 and "
                 f"is {side} than the calculated choke, {format_significant(choke_m2)} m2: the "
-                f"pour takes {effect} than the pour time, for which the flow and the ingate "
-                "velocities are given"
+                f"pour takes {effect} time than the requested pour time, for which the flow and "
+                "the ingate velocities are given"
             ),
         )
     ]
