@@ -236,6 +236,7 @@ def test_model_panel_withholds_the_volume_of_an_inconsistently_oriented_surface(
     import trimesh
 
     from mrfoundry.geometry import ImportWarningCode
+    from mrfoundry.project import AnalysisWarning
 
     block = trimesh.creation.box(extents=[1e3 * size_m for size_m in BOX_M])
     block.faces[0] = block.faces[0][::-1]  # one triangle with the opposite winding
@@ -246,6 +247,11 @@ def test_model_panel_withholds_the_volume_of_an_inconsistently_oriented_surface(
     result = window.import_result
     assert result is not None
     assert ImportWarningCode.INCONSISTENT_WINDING in [w.code for w in result.warnings]
+    # The main window gives the Distance field panel the same sentence for a stored warning.
+    stored = AnalysisWarning(code="inconsistent_winding", message="raw", quantity="import")
+    sentence = window.field_panel.warning_message(stored)
+    assert "overlaps between them were not checked" in sentence
+    assert sentence in window.model_panel.warnings_text()
     text = window.model_panel.info_text()
     assert "Volume: not available (see the import warnings)" in text
     assert "cm³" not in text

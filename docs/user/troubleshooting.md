@@ -141,9 +141,11 @@ by `mrf import`; the app refuses a dropped folder. The command line prints the r
   consistently oriented surface. So a missing "Separate bodies of the model overlap; ..." warning
   does not mean here that the bodies do not overlap. Import the repaired model again: its overlaps
   are then checked. The sentence is the same for every model and does not matter for a single
-  body. When the surface has more than one separate shell, the tooltip of the warnings and the
-  command line (`warning: ...`) give their number:
-  `overlapping bodies were not checked: the surface has N separate shells, ...`.
+  body. When the surface has more than one separate shell, the tooltip of the warnings in the
+  Casting model panel and the command line (`warning: ...`) give their number:
+  `overlapping bodies were not checked: the surface has N separate shells, ...`. The wall of a
+  closed cavity inside a body is a separate shell too, so N can be larger than the number of
+  bodies.
 
 Separate bodies that only touch (a riser standing on a face of the casting, a sleeve around a
 riser) are checked for watertightness one by one, so they do not cause this warning; an inverted
