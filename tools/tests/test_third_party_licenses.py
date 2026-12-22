@@ -1234,6 +1234,7 @@ def test_lgpl_section_lists_each_library_with_the_installed_or_pinned_version(
         assert f"https://github.com/qt/{repo}/tree/v{qt_runtime}\n" in entry
     assert f"https://github.com/pyside/pyside-setup/tree/v{version('PySide6')}\n" in entry
     assert "inside mrfoundry.exe" in entry
+    assert "stored inside the executables cannot" in section
 
     occt = next(c for c in ocp.COMPONENTS if c.name == "Open CASCADE Technology")
     assert version(ocp.WHEEL).startswith(f"{occt.version}.")
@@ -1242,6 +1243,7 @@ def test_lgpl_section_lists_each_library_with_the_installed_or_pinned_version(
     assert "License: LGPL-2.1-only WITH OCCT-exception-1.0\n" in entry
     assert f"/OCCT/tree/V{occt.version.replace('.', '_')}\n" in entry
     assert f"/blob/v{version(ocp.WHEEL)}/patches/occt-{occt.version}/" in entry
+    assert f"/ocp-build-system/tree/v{version(ocp.WHEEL)}\n" in entry
     assert "_internal\\cadquery_ocp_novtk.libs\\TK*.dll\n" in entry
 
     entry = _lgpl_entry(section, "edt")
@@ -1271,6 +1273,8 @@ def test_lgpl_section_gives_no_address_for_a_version_that_was_not_checked(
     entry = _lgpl_entry(_lgpl_section(tool), title)
     assert tool.LGPL_SOURCE_NOT_CHECKED in entry
     assert "https://" not in entry
+    if distribution_name in ("PySide6", "shiboken6"):
+        assert f"Version: Qt {tool.LGPL_QT_VERSION_UNKNOWN}," in entry
 
 
 def _lgpl_bundle_names(tool: ModuleType) -> list[str]:

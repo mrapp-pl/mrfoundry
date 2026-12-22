@@ -2642,6 +2642,9 @@ def render_credits() -> list[str]:
 # paragraph of LGPL-3.0 section 4 and of LGPL-2.1 section 6. Headers of OCCT in the OCP module:
 # OCCT_LGPL_EXCEPTION.txt (its acknowledgement is in DOCUMENTATION_CREDITS).
 # The section holds no written offer and names no copy of the sources hosted by the project.
+# Open question for the maintainers (issue #1708): whether upstream addresses are enough for
+# distributing the libraries themselves (LGPL-2.1 section 4; GPL-3.0 section 6 d), through
+# LGPL-3.0).
 #
 # The source addresses were opened on 2026-12-22 for the versions that lgpl_libraries() treats
 # as checked; another version gets LGPL_SOURCE_NOT_CHECKED instead of a guessed address. The
@@ -2649,6 +2652,7 @@ def render_credits() -> list[str]:
 # (tools/notices_qt.py cites the former too).
 LGPL_HEADING = "LGPL LIBRARIES: REPLACING THEM AND GETTING THEIR SOURCE"
 LGPL_SOURCE_NOT_CHECKED = "TODO(source): no source address was checked for this version"
+LGPL_QT_VERSION_UNKNOWN = "TODO(source): not checked for this PySide6"
 LGPL_QT_SOURCE_REPOSITORIES = ("qtbase", "qtsvg", "qttranslations")
 
 
@@ -2700,6 +2704,7 @@ def lgpl_libraries() -> tuple[LgplLibrary, ...]:
         f"https://github.com/Open-Cascade-SAS/OCCT/tree/V{occt.version.replace('.', '_')}",
         f"https://github.com/CadQuery/ocp-build-system/blob/v{ocp.WHEEL_VERSION}/patches/"
         f"occt-{occt.version}/switch-vtk-freetype-cmake-order.patch",
+        ocp.BUILD_RECIPE_URL,
     )
 
     edt = installed_version("edt") or missing
@@ -2707,7 +2712,10 @@ def lgpl_libraries() -> tuple[LgplLibrary, ...]:
     return (
         LgplLibrary(
             title="Qt, PySide6 and shiboken6",
-            version=f"Qt {qt.QT_VERSION}, PySide6 {pyside}, shiboken6 {shiboken}",
+            version=(
+                f"Qt {qt.QT_VERSION if qt_checked else LGPL_QT_VERSION_UNKNOWN}, "
+                f"PySide6 {pyside}, shiboken6 {shiboken}"
+            ),
             license=_declared_license("PySide6"),
             files=(
                 "_internal/PySide6/Qt6*.dll",
@@ -2732,7 +2740,8 @@ def lgpl_libraries() -> tuple[LgplLibrary, ...]:
             files=(f"_internal/{ocp.LIBS_DIRNAME}/TK*.dll",),
             sources=occt_sources if wheel == ocp.WHEEL_VERSION else (LGPL_SOURCE_NOT_CHECKED,),
             remark=(
-                "The second address is the patch that the build of these files applies to OCCT.",
+                "The second address is the patch that the build of these files applies to OCCT,",
+                "the third the build scripts.",
             ),
         ),
         LgplLibrary(
@@ -2761,9 +2770,11 @@ def render_lgpl_section() -> list[str]:
         "among the licenses they offer.",
         "",
         "You may replace these libraries with modified versions that are interface-compatible",
-        "with the ones shipped: put your file in the place of the shipped one, under the same",
-        "name. You may also modify the combined work (mrFOUNDRY together with these libraries)",
-        "for your own use, and reverse engineer it, to debug your changes to these libraries.",
+        "with the ones shipped. For the files listed below, put your file in the place of the",
+        "shipped one, under the same name; Python modules stored inside the executables cannot",
+        "be replaced this way. You may also modify the combined work (mrFOUNDRY together with",
+        "these libraries) for your own use, and you may reverse engineer it for debugging such",
+        "modifications.",
         "",
     ]
     for lib in lgpl_libraries():
