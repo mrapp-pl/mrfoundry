@@ -50,6 +50,13 @@ which is process-wide, so it also sees the background worker thread (checked wit
 thread): the listing mixes both threads. The GUI-thread part, which is what ``blocked_s``
 measures, is the subtree of ``MainWindow._on_job_succeeded`` and of the synchronous start. It
 slows the run, so do not read the timings of a profiled run as measurements.
+
+Exit codes: 0 when every interaction stayed within ``--threshold-s``, 1 when one did not or
+when an interaction failed (one ``error:`` line on stderr and no result), 2 for a bad argument
+(checked before anything runs). The app reports a failed interaction in a modal message box,
+which would hold the event loop, and so the tool, until someone closes it. During the
+measurement such a box returns at once, and its text and technical detail become the
+``error:`` line. A job that exceeds the time limit (600 s) still ends in a ``TimeoutError``.
 """
 
 from __future__ import annotations
@@ -58,15 +65,18 @@ import argparse
 import cProfile
 import io
 import json
+import logging
 import math
 import pstats
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+from unittest import mock
 
 if TYPE_CHECKING:
     import trimesh
@@ -95,6 +105,10 @@ MAX_SUBDIVISIONS = 9
 """Largest ``--generate`` level (12 * 4**9 = 3 145 728 triangles)."""
 _WAIT_TIMEOUT_S = 600.0
 _POLL_INTERVAL_S = 0.001
+
+
+class InteractionError(RuntimeError):
+    """An interaction could not be measured; the message is the ``error:`` line."""
 
 
 @dataclass(frozen=True)
@@ -232,7 +246,7 @@ def _run_interaction(
     started = start()
     call_s = time.perf_counter() - began
     if not started:
-        raise RuntimeError(f"{name}: the interaction did not start")
+        raise InteractionError(f"{name}: the interaction did not start")
     max_event_s = 0.0
     deadline = began + _WAIT_TIMEOUT_S
     while window.is_busy:
@@ -254,7 +268,7 @@ def run_sync(app: QApplication, name: str, action: Callable[[], bool]) -> Measur
     done = action()
     call_s = time.perf_counter() - began
     if not done:
-        raise RuntimeError(f"{name}: the interaction did not run")
+        raise InteractionError(f"{name}: the interaction did not run")
     before = time.perf_counter()
     app.processEvents()
     max_event_s = time.perf_counter() - before
@@ -268,6 +282,68 @@ def _wait(app: QApplication, window: MainWindow) -> None:
             raise TimeoutError("the background job did not finish")
         app.processEvents()
         time.sleep(_POLL_INTERVAL_S)
+
+
+@contextmanager
+def _recorded_dialogs() -> Iterator[list[str]]:
+    """Make every message box return at once and record its text, until the block ends.
+
+    ``QMessageBox.exec`` runs its own event loop inside the ``processEvents()`` call that
+    delivered the job's failure, so the time limit of the waiting loop is never checked.
+    """
+    from PySide6.QtWidgets import QMessageBox
+
+    shown: list[str] = []
+    ok = QMessageBox.StandardButton.Ok
+
+    def exec_box(box: QMessageBox) -> int:
+        shown.append(f"{box.text()} {box.detailedText()}")
+        return int(ok.value)
+
+    def static_box(*args: Any, **kwargs: Any) -> QMessageBox.StandardButton:
+        texts = [arg for arg in args if isinstance(arg, str)]
+        shown.append(texts[-1] if texts else "")
+        return ok
+
+    def question_box(*args: Any, **kwargs: Any) -> QMessageBox.StandardButton:
+        static_box(*args, **kwargs)
+        return QMessageBox.StandardButton.Discard  # lets a window with changes close
+
+    replacements: dict[str, Any] = {"exec": exec_box, "question": staticmethod(question_box)}
+    for name in ("warning", "critical", "information"):
+        replacements[name] = staticmethod(static_box)
+    with mock.patch.multiple(QMessageBox, **replacements):
+        yield shown
+
+
+@contextmanager
+def _dialog_is_failure(name: str, dialogs: list[str]) -> Iterator[None]:
+    """Raise :class:`InteractionError` with the dialog's text when ``name`` showed one."""
+    try:
+        yield
+    except InteractionError:
+        if not dialogs:
+            raise
+    if dialogs:
+        raise InteractionError(f"{name}: {' '.join(dialogs[0].split())}")
+
+
+@contextmanager
+def _logged_failures_hidden() -> Iterator[None]:
+    """Keep the app's logged tracebacks off stderr; its other log lines still go there.
+
+    The app logs a failure with its traceback and shows it in a dialog. The ``error:`` line
+    has the dialog's text and the error's type and message.
+    """
+    handler = logging.StreamHandler()
+    handler.setLevel(logging.WARNING)
+    handler.addFilter(lambda record: record.exc_info is None)
+    logger = logging.getLogger("mrfoundry")
+    logger.addHandler(handler)
+    try:
+        yield
+    finally:
+        logger.removeHandler(handler)
 
 
 def view_3d_available() -> bool:
@@ -312,54 +388,67 @@ def measure_once(
     report = directory / "bench.html"
 
     settings = QSettings(str(directory / "settings.ini"), QSettings.Format.IniFormat)
-    window = create_main_window(app, settings, language="en", view_3d=view_3d)
-    try:
-        if view_3d:
-            window.show()
-        app.processEvents()
-        # Set-up, not measured: the project file the later interactions need.
-        if not window.create_project(setup_model, setup_unit, project):
-            raise RuntimeError("cannot create the set-up project")
-        _wait(app, window)
-        measurements: list[Measurement] = []
-        for name in interactions_for(model):
-            if name == "import_stl":
-                measurements.append(
-                    run_interaction(
-                        app, window, name, lambda: window.load_model(stl, unit), profiler
-                    )
-                )
-            elif name == "import_step":
-                measurements.append(
-                    run_interaction(app, window, name, lambda: window.load_model(step), profiler)
-                )
-            elif name == "open_project":
-                measurements.append(
-                    run_interaction(
-                        app, window, name, lambda: window.open_project(project), profiler
-                    )
-                )
-            elif name == "start_analysis":
-                measurements.append(
-                    run_interaction(app, window, name, lambda: window.start_analysis(resolution))
-                )
-            elif name == "show_stored_field":
-                measurements.append(run_sync(app, name, lambda: window.show_stored_analysis(0)))
-            elif name == "save":
-                measurements.append(run_interaction(app, window, name, window.save_current_project))
-            else:
-                measurements.append(
-                    run_interaction(app, window, name, lambda: window.export_report(report))
-                )
-        surface = window.surface_mesh
-        shown = window.shown_analysis
-        if surface is None or shown is None:
-            raise RuntimeError("no model or field is shown at the end of the run")
-        shape = shown.field.grid.shape
-        return Run(measurements, len(surface.faces), (int(shape[0]), int(shape[1]), int(shape[2])))
-    finally:
-        window.close()
-        app.processEvents()
+    with _recorded_dialogs() as dialogs:
+        window = create_main_window(app, settings, language="en", view_3d=view_3d)
+        try:
+            if view_3d:
+                window.show()
+            app.processEvents()
+            # Set-up, not measured: the project file the later interactions need.
+            with _dialog_is_failure("set-up project", dialogs):
+                if not window.create_project(setup_model, setup_unit, project):
+                    raise InteractionError("cannot create the set-up project")
+                _wait(app, window)
+            measurements: list[Measurement] = []
+            for name in interactions_for(model):
+                with _dialog_is_failure(name, dialogs):
+                    if name == "import_stl":
+                        measurements.append(
+                            run_interaction(
+                                app, window, name, lambda: window.load_model(stl, unit), profiler
+                            )
+                        )
+                    elif name == "import_step":
+                        measurements.append(
+                            run_interaction(
+                                app, window, name, lambda: window.load_model(step), profiler
+                            )
+                        )
+                    elif name == "open_project":
+                        measurements.append(
+                            run_interaction(
+                                app, window, name, lambda: window.open_project(project), profiler
+                            )
+                        )
+                    elif name == "start_analysis":
+                        measurements.append(
+                            run_interaction(
+                                app, window, name, lambda: window.start_analysis(resolution)
+                            )
+                        )
+                    elif name == "show_stored_field":
+                        measurements.append(
+                            run_sync(app, name, lambda: window.show_stored_analysis(0))
+                        )
+                    elif name == "save":
+                        measurements.append(
+                            run_interaction(app, window, name, window.save_current_project)
+                        )
+                    else:
+                        measurements.append(
+                            run_interaction(app, window, name, lambda: window.export_report(report))
+                        )
+            surface = window.surface_mesh
+            shown = window.shown_analysis
+            if surface is None or shown is None:
+                raise InteractionError("no model or field is shown at the end of the run")
+            shape = shown.field.grid.shape
+            return Run(
+                measurements, len(surface.faces), (int(shape[0]), int(shape[1]), int(shape[2]))
+            )
+        finally:
+            window.close()
+            app.processEvents()
 
 
 def measure(
@@ -502,13 +591,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--profile-top",
-        type=int,
+        type=_positive_int,
         default=DEFAULT_PROFILE_TOP,
         metavar="N",
         help=f"functions to print with --profile (default {DEFAULT_PROFILE_TOP})",
     )
     parser.add_argument("--unit", default="mm", help="unit of an STL model (default mm)")
-    parser.add_argument("--spacing-mm", type=float, help="voxel size of the analysis, mm")
+    parser.add_argument("--spacing-mm", type=_positive_float, help="voxel size of the analysis, mm")
     args = parser.parse_args(argv)
     view_3d = False if args.no_3d else None
     with tempfile.TemporaryDirectory(prefix="mrf-bench-gui-model-") as tmp:
@@ -517,15 +606,20 @@ def main(argv: list[str] | None = None) -> int:
             model = Path(tmp) / f"block_{triangle_count(args.generate)}.stl"
             write_tessellated_block(model, args.generate)
         profiler = None if args.profile is None else cProfile.Profile()
-        result = measure(
-            args.repeat,
-            view_3d=view_3d,
-            model=model,
-            unit=args.unit,
-            spacing_mm=args.spacing_mm,
-            threshold_s=args.threshold_s,
-            profiler=profiler,
-        )
+        try:
+            with _logged_failures_hidden():
+                result = measure(
+                    args.repeat,
+                    view_3d=view_3d,
+                    model=model,
+                    unit=args.unit,
+                    spacing_mm=args.spacing_mm,
+                    threshold_s=args.threshold_s,
+                    profiler=profiler,
+                )
+        except InteractionError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
     if profiler is not None:
         profiler.dump_stats(str(args.profile))
         print(profile_report(profiler, args.profile_top), file=sys.stderr)
