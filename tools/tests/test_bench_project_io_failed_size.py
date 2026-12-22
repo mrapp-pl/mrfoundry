@@ -9,6 +9,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+import zipfile
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -141,5 +142,48 @@ def test_the_run_ends_normally_when_every_size_failed(
     assert failed["error"] == "analyze timed out after 5 s"
 
 
+def test_an_error_in_the_parent_process_keeps_the_other_sizes(
+    tool: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _stub_spawn(tool, monkeypatch, "no such phase", _timeout)
+
+    def build(directory: Path, edge: int, solid: str) -> Path:
+        if edge == FAILED_EDGE:
+            raise zipfile.BadZipFile("File is not a zip file")
+        return directory
+
+    monkeypatch.setattr(tool, "_build_project", build)
+    out = tmp_path / "io.json"
+    assert tool.main([*ARGV, "--out", str(out)]) == 1
+    records = json.loads(out.read_text(encoding="utf-8"))
+    assert [r["edge_voxels"] for r in records] == [8, 16, 32]
+    assert records[1]["error"] == "BadZipFile: File is not a zip file"
+
+
 def test_an_error_without_a_message_gives_its_type(tool: ModuleType) -> None:
     assert tool._one_line(MemoryError()) == "MemoryError"
+
+
+@pytest.mark.parametrize(
+    "error", [subprocess.TimeoutExpired("powershell", 60), FileNotFoundError("powershell")]
+)
+def test_free_memory_that_cannot_be_read_does_not_end_the_run(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    module = _load_tool()
+
+    def run(*args: Any, **kwargs: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(module.sys, "platform", "win32")
+    monkeypatch.setattr(module.subprocess, "run", run)
+    assert module._free_memory_gb() is None
+
+
+def test_a_failed_report_phase_returns_the_message_of_the_cli(
+    tool: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(tool, "_run_cli", lambda argv: (1, "", "error: too large"))
+    result = tool._worker("report", tmp_path / "model.mrcast", tmp_path, 1.0)
+    assert result["exit_code"] == 1
+    assert result["stderr"] == "error: too large"

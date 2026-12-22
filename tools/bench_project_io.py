@@ -61,8 +61,10 @@ the next size. The tables hold the measured sizes only. ``--out`` holds every si
 the order they ran; a failed one has only ``edge_voxels``, ``voxel_mm`` and ``error`` (the
 reason).
 
-Exit code 0 when no size failed, 1 when at least one size failed (the tables and ``--out`` are
-still written), 2 for bad arguments.
+Exit code 0 when no size failed, 1 when at least one size of ``--edge-voxels`` failed (the
+tables and ``--out`` are still written), 2 for bad arguments. A child process that times out or
+fails in ``--blob-mib`` or ``--limit-demo`` still ends the run with a traceback (also exit
+code 1) and without ``--out``.
 
 The large sizes are a measurement of the machine they run on, not part of CI. Keep the peak
 below the free memory of the machine: check it before each large size.
@@ -281,7 +283,8 @@ def _worker(phase: str, project: Path, scratch: Path, spacing_mm: float | None) 
         )
         result["exit_code"] = code
         result["stderr"] = err.strip()[-300:]
-        result["html_bytes"] = (scratch / "r.html").stat().st_size
+        if code == 0:  # a failed report may leave no file
+            result["html_bytes"] = (scratch / "r.html").stat().st_size
     elif phase == "info":
         code, _out, err = _run_cli(["info", str(project)])
         result["exit_code"] = code
@@ -414,11 +417,16 @@ class SizeFailure:
 
 
 def _one_line(exc: Exception) -> str:
-    """The message of ``exc`` on one line: the first and the last line of a longer one."""
+    """The message of ``exc`` on one line: the first and the last line of a longer one.
+
+    The type is named too, except for ``RuntimeError``, which this tool raises itself with a
+    message that is clear on its own.
+    """
     lines = [line.strip() for line in str(exc).splitlines() if line.strip()]
     if not lines:
         return type(exc).__name__
-    return lines[0] if len(lines) == 1 else f"{lines[0]} ... {lines[-1]}"
+    text = lines[0] if len(lines) == 1 else f"{lines[0]} ... {lines[-1]}"
+    return text if type(exc) is RuntimeError else f"{type(exc).__name__}: {text}"
 
 
 def _results_file_bytes(project: Path) -> tuple[int, int]:
@@ -549,23 +557,24 @@ def format_estimates(bbox_mm: Sequence[float], voxel_mms: Sequence[float], limit
 
 
 def _free_memory_gb() -> float | None:
+    """Free memory on Windows; ``None`` elsewhere and when it cannot be read."""
     if sys.platform != "win32":
         return None
-    completed = subprocess.run(
-        [
-            "powershell",
-            "-NoProfile",
-            "-Command",
-            "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1MB",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
-    )
     try:
+        completed = subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1MB",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
         return float(completed.stdout.strip().replace(",", "."))
-    except ValueError:
+    except (ValueError, OSError, subprocess.TimeoutExpired):
         return None
 
 
@@ -682,7 +691,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             continue
         try:
             result = bench_size(edge, args.solid, args.repeat, args.timeout_s, _free_memory_gb)
-        except (RuntimeError, OSError, MemoryError, subprocess.TimeoutExpired) as exc:
+        except Exception as exc:  # whatever went wrong, the other sizes are kept
             failure = SizeFailure(edge, BOX_MM / edge, _one_line(exc))
             records.append(failure)
             print(f"[{edge}] failed: {failure.error}", file=sys.stderr)
