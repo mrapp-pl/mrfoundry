@@ -185,6 +185,32 @@ def test_fine_shells_are_tested_beyond_the_first_test_points(
     assert overlapping_shells(hollow, structure) == ()
 
 
+def _uv_sphere(count: tuple[int, int], radius_m: float, *, inward: bool = False) -> Part:
+    """A UV sphere, built with a unit radius and scaled: trimesh 5.2 drops triangles near
+    the poles of a fine UV sphere built at a radius of 0.1 m, which leaves it open."""
+    sphere = trimesh.creation.uv_sphere(radius=1.0, count=list(count))
+    faces = np.asarray(sphere.faces)
+    return radius_m * np.asarray(sphere.vertices), faces[:, ::-1] if inward else faces
+
+
+@pytest.mark.parametrize(
+    "count",
+    [
+        pytest.param((64, 64), id="15872-faces"),
+        pytest.param((510, 490), id="995680-faces", marks=pytest.mark.slow),
+    ],
+)
+def test_thin_walled_hollow_sphere_is_not_reported(count: tuple[int, int]) -> None:
+    # Issue #1652, part 3: a hollow sphere with a 2 mm wall (radii 0.1 m and 0.098 m) has
+    # no overlap. The reported (0, 1) most likely came from an open sphere (built at a radius
+    # of 0.1 m), whose holes let the rays of the point test leave the body without a crossing.
+    mesh = _mesh(_uv_sphere(count, 0.1), _uv_sphere(count, 0.098, inward=True))
+    assert _codes(mesh) == set()
+    structure = find_shells(mesh)
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY, ShellRole.VOID]
+    assert overlapping_shells(mesh, structure) == ()
+
+
 def _corner_cubes(radius_m: float, *, inward: bool) -> list[Part]:
     """Eight small cubes, one per octant: inside a sphere of the radius, or (``inward``
     false) in the corners of its bounding box, clear of the sphere."""
@@ -446,6 +472,26 @@ def _brute_force_pairs(a: np.ndarray, b: np.ndarray, tolerance_m: float) -> set[
 _SMALL_CAP = 64
 
 
+def _record_grid_pairs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Record the cell keys that every call of ``_grid_pairs`` holds.
+
+    Returns:
+        The cell keys of the boxes of ``a`` and of ``b`` that every call of ``_grid_pairs``
+        holds at once, filled as they come.
+    """
+    grid_pairs = shells_module._grid_pairs
+    held: list[tuple[np.ndarray, np.ndarray]] = []
+
+    def recorded_grid_pairs(a, b, cells_a, sorted_b, dims, *args):  # type: ignore[no-untyped-def]
+        first, extent, counts = cells_a
+        keys_a, _ = shells_module._cell_entries(first, extent, counts, dims)
+        held.append((keys_a, sorted_b[0]))
+        return grid_pairs(a, b, cells_a, sorted_b, dims, *args)
+
+    monkeypatch.setattr(shells_module, "_grid_pairs", recorded_grid_pairs)
+    return held
+
+
 def _small_cap_with_guard(monkeypatch: pytest.MonkeyPatch) -> list[tuple[np.ndarray, np.ndarray]]:
     """Lower the cell entry cap and stop a cell-size loop that never ends.
 
@@ -455,9 +501,7 @@ def _small_cap_with_guard(monkeypatch: pytest.MonkeyPatch) -> list[tuple[np.ndar
     """
     monkeypatch.setattr(shells_module, "_MAX_CELL_ENTRIES", _SMALL_CAP)
     cell_ranges = shells_module._cell_ranges
-    grid_pairs = shells_module._grid_pairs
     calls = 0
-    held: list[tuple[np.ndarray, np.ndarray]] = []
 
     def counted_cell_ranges(*args, **kwargs):  # type: ignore[no-untyped-def]
         nonlocal calls
@@ -466,15 +510,8 @@ def _small_cap_with_guard(monkeypatch: pytest.MonkeyPatch) -> list[tuple[np.ndar
             raise RuntimeError("the cell-size loop of _box_pairs does not end")
         return cell_ranges(*args, **kwargs)
 
-    def recorded_grid_pairs(a, b, cells_a, sorted_b, dims, *args):  # type: ignore[no-untyped-def]
-        first, extent, counts = cells_a
-        keys_a, _ = shells_module._cell_entries(first, extent, counts, dims)
-        held.append((keys_a, sorted_b[0]))
-        return grid_pairs(a, b, cells_a, sorted_b, dims, *args)
-
     monkeypatch.setattr(shells_module, "_cell_ranges", counted_cell_ranges)
-    monkeypatch.setattr(shells_module, "_grid_pairs", recorded_grid_pairs)
-    return held
+    return _record_grid_pairs(monkeypatch)
 
 
 @pytest.mark.parametrize(
@@ -551,6 +588,116 @@ def test_box_pairs_below_the_cap_keep_a_fine_grid(monkeypatch: pytest.MonkeyPatc
     assert yielded == _brute_force_pairs(a, b, 0.0)
     candidates = sum(_candidate_pairs(keys_a, keys_b) for keys_a, keys_b in held)
     assert candidates <= len(a) * len(b) // 4
+
+
+def _sheet(rng: np.random.Generator, count: int, *, points: bool, axis: int) -> np.ndarray:
+    """Point boxes, or boxes up to 2 mm wide, on the plane through 0 across ``axis``.
+
+    The sheet fills a 0.2 m square; the boxes have no thickness across it.
+    """
+    lo = rng.uniform(0.0, 0.2, (count, 3))
+    lo[:, 2] = 0.0
+    size = np.zeros((count, 3)) if points else rng.uniform(0.0, 0.002, (count, 3))
+    size[:, 2] = 0.0
+    boxes = np.stack([lo, lo + size], axis=1)
+    return np.roll(boxes, axis - 2, axis=2)
+
+
+def _tall_boxes(
+    rng: np.random.Generator, count: int, *, axis: int, width_m: float = 0.02
+) -> np.ndarray:
+    """Boxes 0.2 m long along ``axis`` and up to ``width_m`` wide across it, half through 0."""
+    lo = rng.uniform(0.0, 0.2, (count, 3))
+    lo[:, 2] = rng.uniform(-0.3, 0.1, count)
+    size = rng.uniform(0.0, width_m, (count, 3))
+    size[:, 2] = 0.2
+    boxes = np.stack([lo, lo + size], axis=1)
+    return np.roll(boxes, axis - 2, axis=2)
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2], ids=["x", "y", "z"])
+@pytest.mark.parametrize(
+    ("points", "tolerance_m", "small_cap"),
+    [
+        (True, 0.0, False),  # the rays of a point-in-shell test
+        (False, 0.001, False),  # the edges of a crossing test
+        (True, 0.0, True),
+        (False, 0.001, True),
+    ],
+    ids=["points", "boxes", "points-small-cap", "boxes-small-cap"],
+)
+@pytest.mark.parametrize("tall_first", [True, False], ids=["tall-a", "tall-b"])
+def test_box_pairs_of_tall_boxes_over_a_dense_sheet_are_all_found(
+    monkeypatch: pytest.MonkeyPatch,
+    axis: int,
+    points: bool,
+    tolerance_m: float,
+    small_cap: bool,
+    tall_first: bool,
+) -> None:
+    # Issue #1652, part 1: the pairs must match the brute-force oracle whatever the cell
+    # size, also when the entries go past the cap.
+    if small_cap:
+        _small_cap_with_guard(monkeypatch)
+    rng = np.random.default_rng(1652 + axis)
+    sheet = _sheet(rng, 300, points=points, axis=axis)
+    tall = _tall_boxes(rng, 60, axis=axis)
+    a, b = (tall, sheet) if tall_first else (sheet, tall)
+    pairs = [
+        (int(i), int(j))
+        for pa, pb in shells_module._box_pairs(a, b, tolerance_m)
+        for i, j in zip(pa, pb, strict=True)
+    ]
+    expected = _brute_force_pairs(a, b, tolerance_m)
+    assert expected
+    assert set(pairs) == expected
+    if points and not tall_first:
+        # Each pair once: the parity count of the ray test relies on it.
+        assert len(pairs) == len(expected)
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2], ids=["x", "y", "z"])
+@pytest.mark.parametrize("points", [True, False], ids=["points", "boxes"])
+def test_box_pairs_of_tall_boxes_over_a_dense_sheet_keep_a_fine_grid(
+    monkeypatch: pytest.MonkeyPatch, axis: int, points: bool
+) -> None:
+    # Issue #1652, part 1: the cell size came from the median of the largest side of each
+    # box, so boxes 0.2 m tall put the points of a dense sheet under them in 0.2 m cells,
+    # and the broad phase tested about half of all pairs (over 400 for each pair found).
+    # The cells must follow the lengths of the boxes along each axis.
+    held = _record_grid_pairs(monkeypatch)
+    rng = np.random.default_rng(16520 + axis)
+    tolerance_m = 0.0 if points else 1e-6
+    a = _sheet(rng, 4000, points=points, axis=axis)
+    b = _tall_boxes(rng, 400, axis=axis)
+    pairs = {
+        (int(i), int(j))
+        for pa, pb in shells_module._box_pairs(a, b, tolerance_m)
+        for i, j in zip(pa, pb, strict=True)
+    }
+    assert pairs == _brute_force_pairs(a, b, tolerance_m)
+    # A pair of boxes shares a few cells, and a few more pairs near it share one.
+    candidates = sum(_candidate_pairs(keys_a, keys_b) for keys_a, keys_b in held)
+    assert candidates <= 8 * len(pairs)
+    # The entries grow with the boxes and the pairs, not with their product.
+    entries = sum(len(keys_a) + len(keys_b) for keys_a, keys_b in held)
+    assert entries <= 8 * (len(a) + len(b) + len(pairs))
+
+
+@pytest.mark.slow
+def test_box_pairs_of_tall_boxes_over_a_large_dense_sheet_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Issue #1652, part 1, at about the size of the probe that did not finish within
+    # 10 minutes: a million points of a sheet under 200,000 boxes 0.2 m tall.
+    held = _record_grid_pairs(monkeypatch)
+    rng = np.random.default_rng(1652)
+    a = _sheet(rng, 1_000_000, points=True, axis=2)
+    b = _tall_boxes(rng, 200_000, axis=2, width_m=0.001)
+    found = sum(len(pa) for pa, _ in shells_module._box_pairs(a, b, 0.0))
+    assert found > 0
+    candidates = sum(_candidate_pairs(keys_a, keys_b) for keys_a, keys_b in held)
+    assert candidates <= 8 * found
 
 
 @pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf], ids=["nan", "inf", "-inf"])
