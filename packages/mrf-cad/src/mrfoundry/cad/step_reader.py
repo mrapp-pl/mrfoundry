@@ -126,7 +126,8 @@ class StepReader:
 
         Raises:
             ModelImportError: The file cannot be read or tessellated, or it declares no
-                length unit and ``source_unit`` is not a known length unit. A file that is
+                length unit and ``source_unit`` is not a known length unit, or every
+                triangle of its tessellation collapses to a line or a point. A file that is
                 missing, is a directory or is not a regular file, or that the user may not
                 read, is reported this way too; the :class:`OSError` or :class:`StepError`
                 is its ``__cause__``.
@@ -193,8 +194,20 @@ class StepReader:
             mesh = SurfaceMesh.from_arrays(
                 triangles.vertices_m, triangles.faces, source_unit=unit.name
             )
+            facets = len(mesh.faces)
             mesh, collapsed = drop_collapsed_triangles(mesh)
+            # Compared with the count before the cleanup: the cleaned mesh holds only the
+            # triangles that were kept.
+            if collapsed == facets:
+                # The same message as for STL (issue #1657): nothing is left to check.
+                raise ModelImportError(
+                    f"{path} contains no triangles with an area: all {collapsed} facets "
+                    "collapse to a line or a point (two or three equal corners); export the "
+                    "model again"
+                )
             mesh, separated = separate_touching_bodies(mesh)
+        except ModelImportError:
+            raise  # already names the file and the cause
         except (TessellationError, ValueError) as exc:
             raise ModelImportError(
                 f"cannot tessellate {path}: {exc}{_size_hint(diagonal_m, unit.name)}"

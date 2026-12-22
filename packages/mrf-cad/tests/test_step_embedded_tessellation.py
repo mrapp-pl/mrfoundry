@@ -24,6 +24,7 @@ from OCP.TopoDS import TopoDS, TopoDS_Face, TopoDS_Shape
 
 from mrfoundry.cad import StepReader, make_t0_solid, read_step, tessellate, write_step
 from mrfoundry.geometry import t0
+from mrfoundry.geometry.model_readers import ModelImportError
 
 _RADIUS_M = 0.05
 # Deflection of the tessellation embedded in the file; coarser than StepReader's default.
@@ -87,6 +88,28 @@ def _tessellation_only_cube(path: Path) -> Path:
     BRep_Builder().MakeFace(face, triangulation)
     _write_ap242(face, path, "OnNoBRep")
     return path
+
+
+def _tessellation_only_triangles(
+    path: Path, triangles: list[tuple[tuple[float, float, float], ...]]
+) -> Path:
+    """Write one face without a surface, with the given triangles (corners in meters)."""
+    triangulation = Poly_Triangulation(3 * len(triangles), len(triangles), False)
+    for number, corners in enumerate(triangles):
+        for offset, corner in enumerate(corners, start=1):
+            triangulation.SetNode(3 * number + offset, gp_Pnt(*corner))
+        first = 3 * number + 1
+        triangulation.SetTriangle(number + 1, Poly_Triangle(first, first + 1, first + 2))
+    face = TopoDS_Face()
+    BRep_Builder().MakeFace(face, triangulation)
+    _write_ap242(face, path, "OnNoBRep")
+    return path
+
+
+_ORIGIN = (0.0, 0.0, 0.0)
+_X = (_CUBE_EDGE_M, 0.0, 0.0)
+_Y = (0.0, _CUBE_EDGE_M, 0.0)
+_Z = (0.0, 0.0, _CUBE_EDGE_M)
 
 
 def _triangulations(shape: TopoDS_Shape) -> list[tuple[int, float, bool]]:
@@ -160,3 +183,38 @@ def test_a_tessellation_only_file_keeps_its_triangles(tmp_path: Path) -> None:
     assert len(result.mesh.faces) == 12
     assert result.mesh.volume_m3 == pytest.approx(_CUBE_EDGE_M**3, rel=1e-9)
     assert len(tessellate(shape, 1e-4, _ANGULAR_DEFLECTION_RAD).faces) == 12
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize(
+    "triangles",
+    [
+        [(_ORIGIN, _X, _X), (_Y, _Y, _Z)],  # two equal corners each
+        [(_ORIGIN, _ORIGIN, _ORIGIN), (_X, _X, _X)],  # three equal corners each
+        [(_X, _X, _X)],  # everything in one point
+    ],
+    ids=["lines", "points", "one-point"],
+)
+def test_a_model_of_collapsed_triangles_only_is_refused(
+    tmp_path: Path, triangles: list[tuple[tuple[float, float, float], ...]]
+) -> None:
+    # Issue #1657: nothing is left to check, so no size or watertightness warnings.
+    path = _tessellation_only_triangles(tmp_path / "collapsed.step", triangles)
+
+    with pytest.raises(ModelImportError) as error:
+        StepReader().read(path, None)
+
+    assert str(error.value).startswith(
+        f"{path} contains no triangles with an area: all {len(triangles)} facets collapse"
+    )
+
+
+def test_half_collapsed_triangles_are_removed_and_the_rest_is_imported(tmp_path: Path) -> None:
+    path = _tessellation_only_triangles(
+        tmp_path / "half.step", [(_ORIGIN, _X, _Y), (_ORIGIN, _Z, _Z)]
+    )
+
+    result = StepReader().read(path, None)
+
+    assert len(result.mesh.faces) == 1
+    assert result.parameters["collapsed_triangles_removed"] == 1
