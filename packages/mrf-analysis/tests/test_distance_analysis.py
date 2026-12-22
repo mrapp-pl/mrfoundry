@@ -155,8 +155,10 @@ def test_a_bool_or_a_non_real_argument_is_rejected(name: str, value: object) -> 
         analyze_distance_field(grid, **{name: value})  # type: ignore[arg-type]
 
 
-# Real numbers beyond the float range (issue #1664).
-HUGE_IDS = ["10**400", "-10**400", "Fraction(10**400)"]
+# Real numbers beyond the float range (issue #1664). Python refuses to print an integer as long
+# as 10**5000, so the message must not print the argument itself.
+HUGE = [10**400, -(10**400), Fraction(10**400), 10**5000]
+HUGE_IDS = ["10**400", "-10**400", "Fraction(10**400)", "10**5000"]
 
 
 @pytest.mark.parametrize(
@@ -166,7 +168,7 @@ HUGE_IDS = ["10**400", "-10**400", "Fraction(10**400)"]
         ("grid_generation_s", "grid_generation_s must be finite and not negative"),
     ],
 )
-@pytest.mark.parametrize("huge", [10**400, -(10**400), Fraction(10**400)], ids=HUGE_IDS)
+@pytest.mark.parametrize("huge", HUGE, ids=HUGE_IDS)
 def test_an_argument_beyond_the_float_range_is_rejected_before_the_transform(
     name: str, message: str, huge: object, monkeypatch: pytest.MonkeyPatch
 ) -> None:

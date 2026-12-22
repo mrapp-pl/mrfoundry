@@ -222,7 +222,7 @@ def analyze_distance_field(
         generation_s = real_number_as_float(grid_generation_s, "grid_generation_s")
         if not (math.isfinite(generation_s) and generation_s >= 0.0):
             raise ValueError(
-                f"grid_generation_s must be finite and not negative, got {grid_generation_s!r}"
+                f"grid_generation_s must be finite and not negative, got {generation_s!r}"
             )
         timings[STAGE_GRID_GENERATION] = generation_s
 
