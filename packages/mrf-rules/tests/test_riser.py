@@ -8,7 +8,9 @@ import math
 import random
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from decimal import Decimal
+from fractions import Fraction
 
 import pytest
 from hypothesis import given
@@ -1001,3 +1003,83 @@ def test_zero_shrinkage_is_still_allowed() -> None:
     assert check.required_m3 == 0.0
     assert check.minimum_riser_volume_m3 == 0.0
     assert check.sufficient
+
+
+# ---------------------------------------------------------------------------
+# Number types (issue #1672)
+# ---------------------------------------------------------------------------
+
+# A number is any numbers.Real but a bool, as in mrf-core, so a NumPy scalar is accepted and
+# used as the float it converts to. 0.25 is a valid value of every input (and exact in a
+# float16).
+
+
+@pytest.mark.parametrize("kind", ["float16", "float32", "float64"])
+@pytest.mark.parametrize(("name", "call"), _input_calls())
+def test_a_numpy_number_gives_the_result_of_its_python_float(
+    name: str, call: Callable[[float], object], kind: str
+) -> None:
+    np = pytest.importorskip("numpy")
+    value = getattr(np, kind)(0.25)
+    # repr, not ==: it also shows that no NumPy scalar reaches the result.
+    assert repr(call(value)) == repr(call(float(value)))
+
+
+def test_a_numpy_margin_without_a_source_gives_the_result_of_its_python_float() -> None:
+    # The example of issue #1672, with its warnings: the margin they carry is a float too.
+    np = pytest.importorskip("numpy")
+    margin = np.float32(0.9)
+    result = required_riser_modulus_m(0.02, margin=margin, basis="modulus", source_keys=())
+    expected = required_riser_modulus_m(0.02, margin=float(margin), basis="modulus", source_keys=())
+    assert repr(result) == repr(expected)
+    assert codes(result) == {
+        (WarningCode.OUT_OF_RANGE, MODULUS_MARGIN_QUANTITY),
+        (WarningCode.MISSING_SOURCE, MODULUS_MARGIN_QUANTITY),
+    }
+    assert all(type(warning.value) is float for warning in result.warnings)
+
+
+# None is left out: it is how chvorinov_exponent is not given.
+@pytest.mark.parametrize("value", ["0.25", [0.25], True, Decimal("0.25")])
+@pytest.mark.parametrize(("name", "call"), _input_calls())
+def test_an_input_that_is_not_a_number_is_a_type_error(
+    name: str, call: Callable[[float], object], value: object
+) -> None:
+    with pytest.raises(TypeError, match=rf"^{name} must be a number, got {type(value).__name__}$"):
+        call(value)  # type: ignore[arg-type]
+
+
+@pytest.fixture
+def default_int_max_str_digits() -> Generator[None]:
+    """Run a test with Python's default int-to-str digit limit and restore the limit after."""
+    previous = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(sys.int_info.default_max_str_digits)
+    try:
+        yield
+    finally:
+        sys.set_int_max_str_digits(previous)
+
+
+# About -10, but written with more digits than Python turns into a str by default: the sign
+# check describes it instead of failing on the digit limit while it formats its message.
+LONG_NEGATIVE_FRACTION = Fraction(-(10**5000) - 1, 10**4999)
+
+
+@pytest.mark.usefixtures("default_int_max_str_digits")
+@pytest.mark.parametrize(("name", "call"), _input_calls())
+def test_a_negative_fraction_too_large_to_show_is_described(
+    name: str, call: Callable[[float], object]
+) -> None:
+    with pytest.raises(
+        ValueError, match=rf"^{name} = a Fraction too large to show must (be positive|not be)"
+    ):
+        call(LONG_NEGATIVE_FRACTION)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(("name", "call"), _input_calls())
+def test_a_nonzero_input_that_rounds_to_zero_is_rejected(
+    name: str, call: Callable[[float], object]
+) -> None:
+    # Not taken as a zero, not even for shrinkage, which may be zero.
+    with pytest.raises(ValueError, match=rf"^{name} = .* is too small for a float: it rounds"):
+        call(Fraction(1, 10**400))  # type: ignore[arg-type]
