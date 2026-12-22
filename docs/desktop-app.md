@@ -92,6 +92,10 @@ the Qt version the app runs on.
 the next start. Without a stored choice the app starts in Polish when the system language is
 Polish and in English otherwise.
 
+If the language chosen in the menu cannot be loaded (its translation file is missing or cannot
+be read), a "Language" warning says "The language <language> could not be loaded: <error>". The
+current language stays in use and stays marked in the menu.
+
 The language also sets the decimal separator of the numbers in the app: Polish shows `12,5`
 where English shows `12.5`. Only the separator changes, not the digits or the rounding. The
 `mrf` command always prints a dot.
@@ -228,7 +232,10 @@ check box:
 - "Given thinnest wall thickness (mm):" a thickness you supply instead of the estimated one. It
   is used for the spacing when the spacing is chosen automatically, and for the resolution
   check.
-- "Explicit voxel spacing (mm):" the edge length of the voxels.
+- "Explicit voxel spacing (mm):" the largest voxel edge, not necessarily the edge used. Each
+  axis gets the largest edge not above this value that fits the model's bounding box, so the
+  edges can differ between the axes and be smaller than asked (as with `--spacing-mm`, see
+  [the command line](cli.md#mrf-analyze)).
 
 With neither field switched on, the spacing is chosen automatically from the estimated thinnest
 wall (as `mrf analyze` does without options). With both, the spacing is the explicit one and the
@@ -389,7 +396,10 @@ Describes the imported file, one item per line:
 - "Size": the extent of the model in x, y and z, in millimeters.
 - "Triangles": the number of triangles of the surface.
 - "Watertight: yes/no": whether the surface encloses a volume.
-- "Surface area: <area> cm²": the area of the surface, in square centimeters.
+- "Surface area: <area> cm²": the area of the surface, in square centimeters. It reads
+  "Surface area: not available (separate bodies touch or overlap)" when the import warnings say
+  that separate bodies overlap, or when flat faces of separate bodies are found to touch: the
+  area would then count surface that lies inside the metal.
 - "Volume: <volume> cm³": the enclosed volume, in cubic centimeters. It reads "Volume: not
   available (the surface is not watertight)" for an open surface, and "Volume: not available
   (see the import warnings)" when the volume would be wrong, for example after an inconsistent
@@ -405,8 +415,8 @@ mm". The slice starts at the middle layer.
 
 The numbers below are all lengths in millimeters unless stated otherwise:
 
-- **Voxel spacing**: the edge length of one voxel (x × y × z). The model is cut into a grid of
-  such small cubes for the analysis; the thinnest wall needs enough voxels across it (see below).
+- **Voxel spacing**: the edge lengths of one voxel (x × y × z). The model is cut into a grid of
+  such small cells for the analysis; the thinnest wall needs enough voxels across it (see below).
 - **Voxel grid**: the number of cells along x, y and z.
 - **Voxels inside the solid**: how many voxels lie inside the casting.
 - **Thinnest wall**: shown as "(estimate)" with a plus-minus uncertainty when the app estimated
@@ -544,9 +554,14 @@ after a question (see [Replacing files](#replacing-files)). The status bar then 
   new file, merged with the analyses of the open file as **File > Save** merges them. The window
   then holds the new file: its name is in the title bar and **File > Save** writes to it. The old
   file is read but not changed. Choosing the open file itself is the same as **File > Save**.
-  If the open file cannot be read (damaged, or replaced by a project of another casting model),
-  the project as the window holds it is still written to the new file, and "Analyses not
-  merged" says that analyses another program may have added to the open file are not in it.
+  If the open file is gone, the project as the window holds it is written, without a warning.
+  In two other cases the analyses of the open file cannot be merged. The project as the window
+  holds it is then still written to the new file, and "Analyses not merged" says why:
+  - The open file cannot be read (for example it is damaged, or access to it fails): analyses
+    another program may have added to it are not in the new file, and the reason is given.
+  - The open file was replaced by a project of another casting model. It can be read, but "The
+    project was saved as <new file>, but the open file <old file> now holds another casting
+    model, so its analyses are not in <new file>."
 - **With a model opened by File > Open model** the dialog starts at the model's name with
   `.mrcast`. A new project is created from the model, as **New project from model...** creates
   it from the same file and unit (a STEP solid is stored too), and is opened. The model file
