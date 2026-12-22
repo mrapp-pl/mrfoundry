@@ -280,7 +280,7 @@ def save_project_as(
     loaded, not_merged = held, None
     try:
         # exists() is inside the try: it raises OSError when the file cannot be checked
-        # (no access to its folder, a network share that cannot be reached).
+        # (for example, no access to its folder).
         if source.exists():
             loaded = merge_stored_analyses(load_project(source), held)
     except (ProjectFileError, ProjectMismatchError, OSError) as error:
