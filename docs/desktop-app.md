@@ -92,9 +92,9 @@ the Qt version the app runs on.
 the next start. Without a stored choice the app starts in Polish when the system language is
 Polish and in English otherwise.
 
-If the chosen language cannot be loaded (its translation file is missing), a "Language" warning
-says "The language <language> could not be loaded: <error>". The current language stays in use
-and stays marked in the menu.
+If the language chosen in the menu cannot be loaded (its translation file is missing or cannot
+be read), a "Language" warning says "The language <language> could not be loaded: <error>". The
+current language stays in use and stays marked in the menu.
 
 The language also sets the decimal separator of the numbers in the app: Polish shows `12,5`
 where English shows `12.5`. Only the separator changes, not the digits or the rounding. The
@@ -235,7 +235,7 @@ check box:
 - "Explicit voxel spacing (mm):" the largest voxel edge, not necessarily the edge used. Each
   axis gets the largest edge not above this value that fits the model's bounding box, so the
   edges can differ between the axes and be smaller than asked (as with `--spacing-mm`, see
-  [the command line](cli.md)).
+  [the command line](cli.md#mrf-analyze)).
 
 With neither field switched on, the spacing is chosen automatically from the estimated thinnest
 wall (as `mrf analyze` does without options). With both, the spacing is the explicit one and the
@@ -415,8 +415,8 @@ mm". The slice starts at the middle layer.
 
 The numbers below are all lengths in millimeters unless stated otherwise:
 
-- **Voxel spacing**: the edge length of one voxel (x × y × z). The model is cut into a grid of
-  such small cubes for the analysis; the thinnest wall needs enough voxels across it (see below).
+- **Voxel spacing**: the edge lengths of one voxel (x × y × z). The model is cut into a grid of
+  such small cells for the analysis; the thinnest wall needs enough voxels across it (see below).
 - **Voxel grid**: the number of cells along x, y and z.
 - **Voxels inside the solid**: how many voxels lie inside the casting.
 - **Thinnest wall**: shown as "(estimate)" with a plus-minus uncertainty when the app estimated
@@ -554,10 +554,11 @@ after a question (see [Replacing files](#replacing-files)). The status bar then 
   new file, merged with the analyses of the open file as **File > Save** merges them. The window
   then holds the new file: its name is in the title bar and **File > Save** writes to it. The old
   file is read but not changed. Choosing the open file itself is the same as **File > Save**.
-  In two cases the analyses of the open file cannot be merged. The project as the window holds
-  it is then still written to the new file, and "Analyses not merged" says why:
-  - The open file cannot be read (it is damaged, or access to it fails): analyses another
-    program may have added to it are not in the new file, and the reason is given.
+  If the open file is gone, the project as the window holds it is written, without a warning.
+  In two other cases the analyses of the open file cannot be merged. The project as the window
+  holds it is then still written to the new file, and "Analyses not merged" says why:
+  - The open file cannot be read (for example it is damaged, or access to it fails): analyses
+    another program may have added to it are not in the new file, and the reason is given.
   - The open file was replaced by a project of another casting model. It can be read, but "The
     project was saved as <new file>, but the open file <old file> now holds another casting
     model, so its analyses are not in <new file>."
