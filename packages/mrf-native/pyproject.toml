@@ -3,6 +3,8 @@ name = "mrf-native"
 version = "0.0.0"
 description = "Native (C++20) extensions of mrFOUNDRY, bound to Python with nanobind."
 requires-python = ">=3.13"
+license = "PolyForm-Noncommercial-1.0.0"
+license-files = ["LICENSE"]
 dependencies = []
 
 # The build tools are pinned exactly: uv.lock does not cover build requirements, so these
