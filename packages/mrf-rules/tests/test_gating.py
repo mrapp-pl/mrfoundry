@@ -310,9 +310,18 @@ def test_a_metal_level_that_does_not_reach_the_casting_is_an_error(
 def test_a_metal_level_just_above_the_casting_bottom_is_calculated() -> None:
     head_m = math.nextafter(0.25, 1.0)
     result = effective_head_m(head_m, casting_height_above_gate_m=0.75, casting_height_m=0.5)
-    # A layer of one float step fills, with all of the head over it.
+    # A layer C' of one float step fills. The decided formula gives H - C'/2, about H (issue
+    # #1674). It does not model that this layer, above the gate, has almost no head over it.
     assert result.value == pytest.approx(0.25, rel=1e-15)
     assert f"fills up to {head_m - 0.25} m" in warning_on(result, HEAD_QUANTITY).message
+
+
+def test_the_height_that_fills_is_rounded_once() -> None:
+    # C' = C - (P - H) is exactly H = 1e-20 m here. A plain C - (P - H) rounds P - H to 1 and
+    # gives 0, which would wrongly mean that no metal reaches the casting.
+    result = effective_head_m(1e-20, casting_height_above_gate_m=1.0, casting_height_m=1.0)
+    assert result.value == pytest.approx(5e-21, rel=1e-15)
+    assert "fills up to 1e-20 m" in warning_on(result, HEAD_QUANTITY).message
 
 
 @pytest.mark.parametrize(("above_m", "height_m"), [(0.2, 0.2), (0.1, 1.0), (0.25, 0.2)])
@@ -418,6 +427,18 @@ def test_the_choke_shortfall_grows_towards_the_casting_top(
     head_ratio: float, gate_share: float, percent: float
 ) -> None:
     # The table of issue #1686.
+    assert 100.0 * choke_shortfall(head_ratio, gate_share) == pytest.approx(percent, abs=0.051)
+
+
+@pytest.mark.parametrize(
+    ("head_ratio", "gate_share", "percent"), [(1.5, 1.25, 11.9), (1.5, 20.0, 40.4)]
+)
+def test_the_3_4_percent_does_not_hold_for_a_gate_below_the_casting(
+    head_ratio: float, gate_share: float, percent: float
+) -> None:
+    # P > C: P is clamped to C in the formula, and the choke is much smaller than the integral
+    # over the casting says, although H / P is at the limit. The docstring of MIN_HEAD_RATIO
+    # states this.
     assert 100.0 * choke_shortfall(head_ratio, gate_share) == pytest.approx(percent, abs=0.051)
 
 

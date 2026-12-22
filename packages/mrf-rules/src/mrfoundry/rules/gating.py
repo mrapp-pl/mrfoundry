@@ -244,8 +244,10 @@ fills in the requested time::
 
 ``G1`` makes the choke smaller than this integral by the factor
 ``sqrt(H_exact / H_eff)``: with a bottom gate (``P = C``) it is 3.4 % too small at
-``H / P = 1.5``, 11.9 % at 1.1 and 29.3 % at 1. A casting of another shape can deviate
-more, also above this limit."""
+``H / P = 1.5``, 11.9 % at 1.1 and 29.3 % at 1. The integral and these numbers hold for a
+gate inside the casting or at its bottom, ``0 < P <= C``. With the gate below the casting
+(``P > C``), where ``G1`` uses ``P`` clamped to ``C``, or with a casting of another shape, the
+choke can deviate much more, also above this limit."""
 
 POUR_TIME_COEFFICIENT_QUANTITY: Final = "pour_time_coefficient_s_per_sqrt_kg"
 """Quantity of the ``missing_source`` warning about ``s`` (``G2``)."""
@@ -507,6 +509,8 @@ def effective_head_m(
       :data:`MIN_HEAD_RATIO`: the formula makes the choke of a casting with a constant
       cross-section too small, so the real pour takes longer than the requested pour time.
       ``H / P`` uses the given ``P`` too, and is compared without a rounding tolerance.
+      The accuracy at this limit is stated for ``0 < P <= C`` only. With the gate below the
+      casting the formula can overestimate the head much more, without this warning.
     * **Not above the highest riser top**, when that height is given: the risers cannot
       fill. ``H_eff`` does not change.
 
