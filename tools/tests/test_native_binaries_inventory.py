@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 import sys
+from importlib.metadata import files
 from pathlib import Path
 from types import ModuleType
 
@@ -161,6 +162,21 @@ def test_missing_bundle_is_an_error(tool: ModuleType, tmp_path: Path) -> None:
 def test_installed_distributions_lists_numpy(tool: ModuleType) -> None:
     names = {d.name.lower() for d in tool.installed_distributions()}
     assert "numpy" in names
+
+
+def test_a_renamed_copy_of_an_installed_file_is_matched_by_its_record_hash(
+    tool: ModuleType, tmp_path: Path
+) -> None:
+    """Uses the real RECORD files, whose hashes come as ``importlib.metadata.FileHash``."""
+    source = next(f for f in files("numpy") or [] if tool.is_listed(f.as_posix()))
+    data = Path(str(source.locate())).read_bytes()
+    bundle = tmp_path / "mrfoundry"
+    digest = _put(bundle, "_internal/renamed_by_the_test.dll", data)
+    dists = tool.installed_distributions()
+    (numpy,) = [d for d in dists if d.name.lower() == "numpy"]
+    assert numpy.files[source.as_posix().lower()] == digest
+    (binary,) = tool.build_inventory(bundle, dists)
+    assert (binary.owner, binary.match) == (numpy.label, "hash")
 
 
 def test_our_own_extension_module_is_marked_as_own(tool: ModuleType, tmp_path: Path) -> None:
