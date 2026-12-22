@@ -3,6 +3,10 @@
 Issue #1195: ``tools/m0_acceptance_report.py`` and ``tools/m1_acceptance_report.py`` used to
 run every check and print the report before ``--out`` failed with a traceback. For the M1
 tool the exit code was 1, the same as "a check is not done".
+
+Issue #1555: a write of ``--out`` that still fails after the report is printed, and an
+``OSError`` from the ``--out`` checks before the run, end with one ``error:`` line and exit
+code 2 instead of a traceback.
 """
 
 from __future__ import annotations
@@ -94,3 +98,114 @@ def test_a_new_file_in_an_existing_folder_is_written(
     assert tool.main([*extra, "--out", str(out)]) == 0
     assert out.read_text(encoding="utf-8") == "report text\n"
     assert capsys.readouterr().out == "report text\n"
+
+
+@TOOLS_UNDER_TEST
+def test_a_failed_write_of_out_is_one_error_line_with_exit_code_2(
+    tool: ModuleType,
+    extra: list[str],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Issue #1555: a write that fails after the checks (a full disk, a read-only file) used
+    # to end in a traceback with exit code 1, the same as "a check failed / not done".
+    monkeypatch.setattr(tool, "run_checks", lambda *args, **kwargs: [])
+    monkeypatch.setattr(tool, "format_report", lambda checks: "report text")
+
+    def full_disk(self: Path, *args: object, **kwargs: object) -> int:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_text", full_disk)
+    out = tmp_path / "report.md"
+    assert tool.main([*extra, "--out", str(out)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == "report text\n"
+    error_lines = captured.err.splitlines()
+    assert len(error_lines) == 1
+    assert error_lines[0].startswith("error: ")
+    assert str(out) in error_lines[0]
+    assert "No space left on device" in error_lines[0]
+    assert "Traceback" not in captured.err
+
+
+@TOOLS_UNDER_TEST
+def test_a_failed_write_wins_over_a_failed_check(
+    tool: ModuleType,
+    extra: list[str],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A failed check alone is exit code 1; when --out cannot be written either, the usage
+    # error (2) is what the caller sees.
+    class FailedCheck:
+        is_failure = True
+        criterion = number = "1"
+        case = title = "a check"
+
+    monkeypatch.setattr(tool, "run_checks", lambda *args, **kwargs: [FailedCheck()])
+    monkeypatch.setattr(tool, "format_report", lambda checks: "report text")
+
+    def read_only(self: Path, *args: object, **kwargs: object) -> int:
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "write_text", read_only)
+    out = tmp_path / "report.md"
+    assert tool.main([*extra, "--out", str(out)]) == 2
+    err = capsys.readouterr().err
+    # One line that names the file once (on Windows the error shows it in repr form).
+    assert len(err.splitlines()) == 1
+    assert err.count(out.name) == 1
+    assert err.startswith("error: ")
+    assert "Traceback" not in err
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"),
+    reason="Linux raises ENAMETOOLONG for a long name; Windows reports it as a missing file",
+)
+@TOOLS_UNDER_TEST
+def test_a_name_too_long_for_the_file_system_is_a_usage_error_before_any_check(
+    tool: ModuleType,
+    extra: list[str],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Issue #1555: exists()/is_dir() raise for a name longer than the file system allows.
+    _forbid_checks(monkeypatch, tool)
+    out = tmp_path / ("a" * 300 + ".md")
+    with pytest.raises(SystemExit) as excinfo:
+        tool.main([*extra, "--out", str(out)])
+    assert excinfo.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "error: argument --out:" in captured.err
+    assert str(out) in captured.err
+    assert "Traceback" not in captured.err
+
+
+@TOOLS_UNDER_TEST
+def test_an_os_error_from_is_dir_is_a_usage_error(
+    tool: ModuleType,
+    extra: list[str],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The same without relying on the file system's name limit (e.g. on Windows).
+    _forbid_checks(monkeypatch, tool)
+
+    def too_long(self: Path) -> bool:
+        raise OSError(36, "File name too long", str(self))
+
+    monkeypatch.setattr(Path, "is_dir", too_long)
+    out = tmp_path / "report.md"
+    with pytest.raises(SystemExit) as excinfo:
+        tool.main([*extra, "--out", str(out)])
+    assert excinfo.value.code == 2
+    err = capsys.readouterr().err
+    assert "error: argument --out:" in err
+    assert "File name too long" in err
+    assert "Traceback" not in err

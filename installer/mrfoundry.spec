@@ -14,6 +14,7 @@
 # ruff: noqa: F821
 
 import importlib.util
+import shutil
 import sys
 from importlib.metadata import version as _dist_version
 from pathlib import Path
@@ -426,6 +427,8 @@ _notices, _problems = _licenses_tool.collect_notices()
 if _problems:
     raise SystemExit("third-party licenses: " + "; ".join(_problems))
 _licenses_tool.write_output(_notices, Path(DISTPATH) / "mrfoundry" / "licenses")
+# The license of mrFOUNDRY itself, next to the third-party notices.
+shutil.copyfile(REPO_ROOT / "LICENSE", Path(DISTPATH) / "mrfoundry" / "licenses" / "LICENSE.txt")
 
 # The finished bundle must hold no uv_cache.json (it could still arrive as a binary or by a hook).
 _left = _meta_tool.find_uv_cache(Path(DISTPATH) / "mrfoundry")

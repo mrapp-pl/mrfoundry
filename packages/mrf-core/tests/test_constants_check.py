@@ -33,6 +33,7 @@ UNKNOWN_KEY = GOOD.replace("fixture_length_m", "fixture_other_m").replace(
 TODO = GOOD.replace("fixture_length_m", "fixture_todo_m").replace(
     'source = { bibtex_key = "Fixture2000", page = "12" }', 'source = "TODO(source)"'
 )
+TODO_PAGE = GOOD.replace('page = "12"', 'page = "TODO(source)"')
 NO_PAGE = GOOD.replace(', page = "12"', "")
 NON_SI = GOOD.replace('unit = "m"', 'unit = "mm"')
 
@@ -67,6 +68,7 @@ def test_empty_directory_passes(tmp_path: Path) -> None:
         (UNKNOWN_KEY, "'Unknown1999' is not in"),
         (TODO, "source is TODO(source)"),
         (NO_PAGE, "page"),
+        (TODO_PAGE, "placeholder page"),
         (NON_SI, "not an SI unit"),
         ("not toml [", "invalid TOML"),
     ],
@@ -96,6 +98,15 @@ def test_duplicate_id_across_files_fails(tmp_path: Path) -> None:
     constants_dir, bib = make_repo(tmp_path, {"a.toml": GOOD, "b.toml": GOOD})
     report = check_constants(constants_dir, bib)
     assert any("already defined" in error for error in report.errors)
+
+
+def test_a_placeholder_page_fails_even_with_allow_todo(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # --allow-todo is for source = "TODO(source)" only, which every result then warns about.
+    make_repo(tmp_path, {"a.toml": TODO_PAGE})
+    assert main(["--allow-todo"], root=tmp_path) == 1
+    assert 'write source = "TODO(source)" instead of a placeholder page' in capsys.readouterr().err
 
 
 def test_allow_todo_downgrades_to_warning(

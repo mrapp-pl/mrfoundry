@@ -409,6 +409,36 @@ def test_public_constant_unit_must_match(tmp_path: Path) -> None:
     assert any("invalid TOML" in error for error in check(PROFILE_B, constants_dir=constants))
 
 
+def test_a_missing_constants_dir_is_one_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A mistyped --constants-dir must not skip the unit check silently (issue #1422).
+    missing = tmp_path / "consts"
+    expected = f"{missing}: constants directory does not exist"
+    assert check(PROFILE_A, constants_dir=missing) == [expected]
+    assert main(["--path", str(PROFILE_A), "--constants-dir", str(missing)], root=REPO_ROOT) == 1
+    err = capsys.readouterr().err
+    assert [line for line in err.splitlines() if str(missing) in line] == [f"error: {expected}"]
+
+
+def test_a_constants_dir_that_is_a_file_is_an_error(tmp_path: Path) -> None:
+    file = tmp_path / "constants.toml"
+    file.write_text("", encoding="utf-8")
+    (error,) = check(PROFILE_A, constants_dir=file)
+    assert error.startswith(f"{file}: ")
+
+
+def test_a_placeholder_page_is_an_error(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    path = profile / "catalogs" / "sleeves" / "fictitious_vendor_a.toml"
+    edit(path, 'page = "1"', 'page = "TODO(source)"')
+    errors = check(profile, allow_todo=True)
+    assert any(
+        error.startswith(f"{path}: ") and "instead of a placeholder page" in error
+        for error in errors
+    ), errors
+
+
 def test_unloadable_parts_are_all_reported(tmp_path: Path) -> None:
     profile = copy_profile(PROFILE_B, tmp_path / "b")
     (profile / "stray.toml").write_text("x = 1\n", encoding="utf-8")
@@ -969,6 +999,71 @@ def test_release_inserts_a_missing_hash_line(tmp_path: Path) -> None:
     status = lines.index('status = "released"')
     assert lines[status + 1].startswith('content_hash = "')
     assert not load_profile(profile, public_materials_dir=PUBLIC_MATERIALS).is_draft
+
+
+def third_revision(target: Path) -> Path:
+    """A draft copy of profile A at revision 3, with a changelog entry for it."""
+    profile = copy_profile(PROFILE_A, target)
+    manifest = profile / "profile.toml"
+    edit(manifest, "revision = 2\n", "revision = 3\n")
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8")
+        + '\n[[changelog]]\nrevision = 3\ndate = "2026-12-09"\nauthor = "FX"\n'
+        'summary = "FICTITIOUS third revision."\n',
+        encoding="utf-8",
+    )
+    return profile
+
+
+@pytest.mark.parametrize("quote", ['"', "'"])
+@pytest.mark.parametrize("key", ["status", "content_hash", "revision", "changelog"])
+def test_release_replaces_a_quoted_key(tmp_path: Path, key: str, quote: str) -> None:
+    # "content_hash" = "..." is valid TOML: a second content_hash line broke the file (#1422).
+    profile = third_revision(tmp_path / "a")
+    manifest = profile / "profile.toml"
+    text = manifest.read_text(encoding="utf-8")
+    quoted = f"{quote}{key}{quote}"
+    text = text.replace(f"\n{key} = ", f"\n{quoted} = ").replace(f"[[{key}]]", f"[[{quoted}]]")
+    assert quoted in text
+    manifest.write_text(text, encoding="utf-8")
+    assert release(profile) == []
+    loaded = load_profile(profile, public_materials_dir=PUBLIC_MATERIALS)
+    assert (loaded.revision, loaded.is_draft) == (3, False)
+    entry = loaded.manifest.changelog_entry(3)
+    assert entry is not None
+    assert entry.content_hash == loaded.content_hash == profile_content_hash(profile)
+    old = loaded.manifest.changelog_entry(2)
+    assert old is not None
+    assert old.content_hash != loaded.content_hash
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        # A key spelled with an escape: the text edit would add a second content_hash.
+        ("content_hash = ", '"content\\u005fhash" = '),
+        # A line of a multi-line string that looks like the status line.
+        (
+            'name = "Fictitious Foundry A (test fixture)"\n',
+            'name = """Fictitious\nstatus = \'x\'\nFoundry A"""\n',
+        ),
+    ],
+)
+def test_a_manifest_that_cannot_be_edited_is_left_unchanged(
+    tmp_path: Path, old: str, new: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    profile = third_revision(tmp_path / "a")
+    manifest = profile / "profile.toml"
+    edit(manifest, old, new)
+    before = manifest.read_bytes()
+    assert check(profile) == []
+    (error,) = release(profile)
+    assert error.startswith(f"{manifest}: not released: ")
+    assert "\n" not in error
+    assert manifest.read_bytes() == before
+    assert main(["--path", str(profile), "--release"], root=REPO_ROOT) == 1
+    assert f"error: {error}\n" in capsys.readouterr().err
+    assert manifest.read_bytes() == before
 
 
 def test_failing_profile_is_not_released(tmp_path: Path) -> None:

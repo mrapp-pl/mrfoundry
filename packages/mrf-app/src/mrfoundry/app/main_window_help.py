@@ -45,6 +45,10 @@ def about_text(window: "MainWindow") -> str:
         "Design of risers and gating systems for castings, "
         "with a source for every number.",
     ).format(app=main_window.APP_NAME, version=app_version())
+    text += "\n\n" + QCoreApplication.translate(
+        "MainWindow",
+        "Source-available under the {license}. Commercial use needs a separate license: {contact}",
+    ).format(license=main_window.LICENSE_NAME, contact=main_window.LICENSE_CONTACT)
     log_file = current_log_file()
     if log_file is not None:
         text += "\n\n" + QCoreApplication.translate("MainWindow", "Log file: {path}").format(

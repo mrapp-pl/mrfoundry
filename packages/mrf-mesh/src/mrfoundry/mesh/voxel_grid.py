@@ -14,7 +14,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.core.validity import is_normal_positive
-from mrfoundry.mesh.alignment import Alignment, GridLayout
+from mrfoundry.mesh.alignment import Alignment, GridLayout, _integer, _real_triple
 
 __all__ = [
     "GENERATOR_NAME",
@@ -44,11 +44,16 @@ def package_version() -> str:
 
 
 def _triple(values: ArrayLike, name: str) -> tuple[float, float, float]:
-    array = np.broadcast_to(np.asarray(values, dtype=np.float64), (3,))
-    if not np.all(np.isfinite(array)):
+    """One value or three as three finite floats.
+
+    Raises:
+        TypeError: If a value is not a real number or is a bool (issue #1667).
+        ValueError: If a value is not finite.
+    """
+    triple = _real_triple(values, name)
+    if not all(math.isfinite(v) for v in triple):
         raise ValueError(f"{name} must be finite, got {values!r}")
-    x, y, z = (float(v) for v in array)
-    return x, y, z
+    return triple
 
 
 def _checked_spacing(values: ArrayLike) -> tuple[float, float, float]:
@@ -152,6 +157,14 @@ class VoxelGrid:
         padding_voxels: Empty voxel layers on each side of the grid.
         generator: Name of the method that filled the mask.
         generator_version: Version of that method.
+
+    Raises:
+        TypeError: If an origin or spacing value is not a real number or is a bool, or
+            ``padding_voxels`` is not an integer or is a bool (issue #1667). The grid
+            stores them as ``float`` and ``int``.
+        ValueError: For a mask that is not 3-D or is empty, an origin that is not finite, a
+            spacing that is not valid (see :func:`_checked_spacing`), or a negative
+            ``padding_voxels``.
     """
 
     mask: NDArray[np.bool_]
@@ -170,9 +183,11 @@ class VoxelGrid:
             raise ValueError("mask must not be empty")
         mask.flags.writeable = False
         spacing = _checked_spacing(self.spacing_m)
-        if self.padding_voxels < 0:
+        padding_voxels = _integer(self.padding_voxels, "padding_voxels")
+        if padding_voxels < 0:
             raise ValueError("padding_voxels must not be negative")
         object.__setattr__(self, "mask", mask)
+        object.__setattr__(self, "padding_voxels", padding_voxels)
         object.__setattr__(self, "origin_m", _triple(self.origin_m, "origin_m"))
         object.__setattr__(self, "spacing_m", spacing)
 

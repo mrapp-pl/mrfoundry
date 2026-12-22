@@ -44,6 +44,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import numpy as np
 from numpy.typing import ArrayLike
 
+from mrfoundry.analysis._checks import real_number_as_float, thread_count
 from mrfoundry.analysis.distance_analysis import DistanceAnalysis, analyze_distance_field
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.mesh import DEFAULT_ALIGNMENT, Alignment, generate_voxel_grid
@@ -236,15 +237,23 @@ class ConvergenceStudy:
 
 
 def _spacing(spacing_m: ArrayLike) -> tuple[float, float, float]:
-    values = [float(v) for v in np.broadcast_to(np.asarray(spacing_m, dtype=np.float64), (3,))]
+    # Each value is checked before it is converted (issue #1662): a float64 array would
+    # read True as 1 m, parse "0.01" and raise OverflowError for 10**400.
+    items = np.broadcast_to(np.asarray(spacing_m, dtype=object), (3,))
+    values = [real_number_as_float(item, "spacing_m") for item in items]
     if not all(math.isfinite(v) and v > 0.0 for v in values):
         raise ValueError(f"spacing_m must be positive and finite, got {spacing_m!r}")
     return values[0], values[1], values[2]
 
 
-def _check_reference(value: float | None, name: str) -> None:
-    if value is not None and not (math.isfinite(value) and value > 0.0):
+def _reference(value: float | None, name: str) -> float | None:
+    """The reference as a ``float`` (``None`` without one); the provenance records it."""
+    if value is None:
+        return None
+    reference = real_number_as_float(value, name)
+    if not (math.isfinite(reference) and reference > 0.0):
         raise ValueError(f"{name} must be positive and finite, got {value!r}")
+    return reference
 
 
 def _analyze(
@@ -279,12 +288,14 @@ def convergence_study(
 
     Args:
         surface_mesh: Watertight surface mesh in meters.
-        spacing_m: Coarse voxel spacing h, one value or one per axis.
+        spacing_m: Coarse voxel spacing h, one value or one per axis. Each value may be
+            any real number and is used as the ``float`` it converts to.
         alignment: Grid placement used for both grids.
         reference_max_distance_m: Reference for the distance field maximum, e.g. the
-            analytic inscribed radius; ``None`` compares with the finer grid.
+            analytic inscribed radius; ``None`` compares with the finer grid. Any real
+            number is used and recorded as the ``float`` it converts to.
         reference_volume_m3: Reference volume, e.g. the analytic volume; ``None`` compares
-            with the finer grid.
+            with the finer grid. Converted as ``reference_max_distance_m``.
         min_voxels_across_wall: Required voxels across the thinnest wall (see
             :func:`~mrfoundry.analysis.distance_analysis.analyze_distance_field`).
         parallel: Number of threads of the distance transform.
@@ -293,8 +304,12 @@ def convergence_study(
         The study with both analyses (their timings include the grid generation).
 
     Raises:
-        ValueError: For an invalid spacing or reference, or for any error of the grid
-            generator (open mesh, impossible alignment, too many cells).
+        ValueError: For an invalid spacing, reference or ``parallel`` (below 1), or for any
+            error of the grid generator (open mesh, impossible alignment, too many cells).
+        TypeError: If a spacing value or a reference is not a real number (a ``bool`` is
+            not one), if ``parallel`` is not an integer, or for an argument
+            :func:`~mrfoundry.analysis.distance_analysis.analyze_distance_field` refuses by
+            its type.
     """
     coarse_spacing = _spacing(spacing_m)
     fine_spacing = (
@@ -302,8 +317,10 @@ def convergence_study(
         coarse_spacing[1] / REFINEMENT_FACTOR,
         coarse_spacing[2] / REFINEMENT_FACTOR,
     )
-    _check_reference(reference_max_distance_m, "reference_max_distance_m")
-    _check_reference(reference_volume_m3, "reference_volume_m3")
+    reference_max_distance_m = _reference(reference_max_distance_m, "reference_max_distance_m")
+    reference_volume_m3 = _reference(reference_volume_m3, "reference_volume_m3")
+    # Checked here as well, so that a bad thread count fails before any grid is generated.
+    thread_count(parallel)
 
     coarse = _analyze(surface_mesh, coarse_spacing, alignment, min_voxels_across_wall, parallel)
     fine = _analyze(surface_mesh, fine_spacing, alignment, min_voxels_across_wall, parallel)

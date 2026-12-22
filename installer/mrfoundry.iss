@@ -39,6 +39,9 @@ OutputBaseFilename=mrfoundry-cast-design-{#AppVersion}-setup
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+; Setup shows the license of mrFOUNDRY and asks the user to accept it. Path relative to this file.
+; https://jrsoftware.org/ishelp/topic_setup_licensefile.htm
+LicenseFile=..\LICENSE
 ; Icon of the setup program; built by tools/build_app_icon.py. Path relative to this file.
 SetupIconFile=..\packages\mrf-app\src\mrfoundry\app\resources\mrfoundry.ico
 UninstallDisplayIcon={app}\{#AppExeName}

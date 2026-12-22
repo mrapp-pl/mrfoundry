@@ -34,7 +34,7 @@ import math
 import numbers
 import operator
 import re
-from collections.abc import Sequence
+from collections.abc import Buffer, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -275,6 +275,55 @@ def _check_iso_8601(text: str) -> None:
         raise ValueError(message) from None
 
 
+_REAL_KINDS = frozenset("iuf")
+"""NumPy dtype kinds of real numbers: signed and unsigned integers and floats."""
+
+
+def _real_array(values: object, name: str) -> NDArray[np.float64]:
+    """``values`` as a float64 array; only integer and floating-point values are accepted.
+
+    A bool, complex, string, bytes, object, timedelta or datetime array is refused before the
+    conversion, which would read bools as 1.0 and 0.0, parse strings, drop imaginary parts and
+    take raw time ticks for seconds (#1610). A sequence that mixes bools with numbers converts
+    to a number array, so its items are checked too (:func:`_bool_position`).
+    """
+    array = np.asarray(values)
+    if array.dtype.kind not in _REAL_KINDS:
+        raise ValueError(f"{name} must hold real numbers, got an array of dtype {array.dtype}")
+    position = _bool_position(values)
+    if position is not None:
+        where = ", ".join(str(i) for i in position)
+        raise ValueError(f"{name} must hold real numbers, got a boolean value at [{where}]")
+    return np.asarray(array, dtype=np.float64)
+
+
+def _bool_position(values: object) -> tuple[int, ...] | None:
+    """The position of a boolean item in a nested sequence, or ``None`` if there is none.
+
+    NumPy converts a sequence item by item, so a bool, a 0-d bool array or a bool array
+    inside a list of numbers becomes 1 or 0 of a number array. Arrays and other buffers carry
+    their own dtype, which :func:`_real_array` checks, so only sequences are walked. A level
+    that holds number scalars only is passed over by their types, without a loop in Python.
+    """
+    if isinstance(values, str | Buffer) or not isinstance(values, Sequence):
+        return None
+    if all(_is_number_type(kind) for kind in set(map(type, values))):
+        return None
+    for index, item in enumerate(values):
+        dtype = getattr(item, "dtype", None)
+        if _is_bool(item) or (isinstance(dtype, np.dtype) and dtype.kind == "b"):
+            return (index,)
+        inner = _bool_position(item)
+        if inner is not None:
+            return (index, *inner)
+    return None
+
+
+def _is_number_type(kind: type) -> bool:
+    """Whether ``kind`` is a scalar number type other than a boolean one."""
+    return issubclass(kind, numbers.Number) and not issubclass(kind, bool | np.bool_)
+
+
 def _read_only(values: NDArray[np.float64]) -> NDArray[np.float64]:
     copy = np.array(values, dtype=np.float64, copy=True)
     copy.flags.writeable = False
@@ -302,9 +351,10 @@ class CoolingCurve:
     """A cooling curve in SI units: time in s, temperature in K.
 
     Raises:
-        ValueError: on construction, if the arrays are not one-dimensional, differ in length,
-            have fewer than two points, contain non-finite values or temperatures below 0 K, or
-            if the time is not strictly increasing.
+        ValueError: on construction, if the arrays hold anything but integers and floats
+            (bools, complex numbers, strings, objects), are not one-dimensional, differ in
+            length, have fewer than two points, contain non-finite values or temperatures
+            below 0 K, or if the time is not strictly increasing.
     """
 
     time_s: NDArray[np.float64]
@@ -312,8 +362,8 @@ class CoolingCurve:
     metadata: CurveMetadata = field(default_factory=CurveMetadata)
 
     def __post_init__(self) -> None:
-        time_s = np.asarray(self.time_s, dtype=np.float64)
-        temperature_k = np.asarray(self.temperature_k, dtype=np.float64)
+        time_s = _real_array(self.time_s, "time_s")
+        temperature_k = _real_array(self.temperature_k, "temperature_k")
         if time_s.ndim != 1 or temperature_k.ndim != 1:
             raise ValueError("time_s and temperature_k must be one-dimensional")
         if time_s.shape != temperature_k.shape:
@@ -411,11 +461,12 @@ def moving_average(values: NDArray[np.float64], window: SupportsIndex) -> NDArra
     ``window`` may be any integer type (e.g. a NumPy integer) except ``bool``.
 
     Raises:
-        ValueError: if ``values`` is not one-dimensional, if ``window`` is not an odd integer of
-            at least 3 and at most ``len(values)``, if a value is not finite, or if an average
-            is not finite (values so large that the sum of a window overflows).
+        ValueError: if ``values`` holds anything but integers and floats (bools, complex
+            numbers, strings, objects) or is not one-dimensional, if ``window`` is not an odd
+            integer of at least 3 and at most ``len(values)``, if a value is not finite, or if
+            an average is not finite (values so large that the sum of a window overflows).
     """
-    data = np.asarray(values, dtype=np.float64)
+    data = _real_array(values, "values")
     # An overflow gives inf or NaN; it is reported below as an error, not as a warning.
     with np.errstate(over="ignore", invalid="ignore"):
         result = _moving_average(data, window)
@@ -474,18 +525,31 @@ def _moving_average(values: NDArray[np.float64], window: SupportsIndex) -> NDArr
 
 
 def _column_index(header: Sequence[str], column: str | int, role: str) -> int:
-    if isinstance(column, int) and not isinstance(column, bool):
-        if not 0 <= column < len(header):
-            raise CsvFormatError(
-                f"{role} column {column} does not exist (header has {len(header)})"
-            )
-        return column
+    """The zero-based index of a column given by its index or its header name.
+
+    Any integer type except ``bool`` is an index (e.g. a NumPy integer, #1610); anything else
+    is looked up as a name.
+    """
+    index = _integer_or_none(column)
+    if index is not None:
+        if not 0 <= index < len(header):
+            raise CsvFormatError(f"{role} column {index} does not exist (header has {len(header)})")
+        return index
     names = [name.strip() for name in header]
     if column not in names:
         raise CsvFormatError(f"{role} column {column!r} is not in the header {names}")
     if names.count(column) > 1:
         raise CsvFormatError(f"{role} column {column!r} appears more than once in the header")
     return names.index(column)
+
+
+def _integer_or_none(value: object) -> int | None:
+    if _is_bool(value):
+        return None
+    try:
+        return operator.index(value)  # type: ignore[arg-type]
+    except TypeError:
+        return None
 
 
 def _header_unit(
