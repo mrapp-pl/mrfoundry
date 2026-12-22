@@ -1,0 +1,37 @@
+[project]
+name = "mrf-native"
+version = "0.0.0"
+description = "Native (C++20) extensions of mrFOUNDRY, bound to Python with nanobind."
+requires-python = ">=3.13"
+license = "PolyForm-Noncommercial-1.0.0"
+license-files = ["LICENSE"]
+dependencies = []
+
+# The build tools are pinned exactly: uv.lock does not cover build requirements, so these
+# pins keep `uv sync` reproducible. scikit-build-core adds CMake and Ninja from PyPI itself
+# (pinned below in [tool.scikit-build]), so a C++20 compiler is the only thing the machine
+# has to provide (see README.md). On Windows it builds with the Visual Studio generator.
+[build-system]
+requires = [
+    "scikit-build-core==1.1.2",
+    "nanobind==3.1.0",
+]
+build-backend = "scikit_build_core.build"
+
+[tool.scikit-build]
+minimum-version = "build-system.requires"
+cmake.version = "==4.4.5"
+ninja.version = "==1.13.2"
+cmake.build-type = "Release"
+# The Python package (src/mrfoundry/native) lives inside the shared `mrfoundry` namespace.
+wheel.packages = ["src/mrfoundry"]
+
+# uv rebuilds the editable install whenever one of these files changes, so `uv sync`
+# picks up a C++ change without --reinstall-package.
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "CMakeLists.txt" },
+    { file = "src/**/*.cpp" },
+    { file = "src/**/*.hpp" },
+]

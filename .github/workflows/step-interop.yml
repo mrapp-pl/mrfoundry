@@ -55,6 +55,10 @@ jobs:
     timeout-minutes: 30
     env:
       UV_PYTHON_DOWNLOADS: automatic
+      # The FreeCAD AppImage puts its own Python 3.13 on PATH (see below). It ships no headers,
+      # so mrf-native cannot build against it. FreeCAD runs only as a subprocess (freecadcmd),
+      # so the venv uses uv's managed Python instead.
+      UV_PYTHON_PREFERENCE: only-managed
       # Official FreeCAD release AppImage (Linux x86_64), pinned by version and SHA-256. The
       # SHA-256 is the digest GitHub shows for the asset of release 26.3:
       #   https://github.com/FreeCAD/FreeCAD/releases/tag/26.3

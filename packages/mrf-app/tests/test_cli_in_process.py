@@ -6,6 +6,7 @@ block generated in ``tmp_path`` and check the printed text, the exit codes and t
 that format a stored analysis.
 """
 
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -123,6 +124,48 @@ def test_import_of_a_folder_says_it_is_a_folder(
     assert code == cli.EXIT_ERROR
     assert err == f"error: casting model path is a folder, not a file: {model}\n"
     assert not output.exists()
+
+
+def _not_a_regular_file(tmp_path: Path, kind: str) -> Path:
+    model = tmp_path / "model.stl"
+    try:
+        if kind == "named pipe":
+            if not hasattr(os, "mkfifo"):
+                pytest.skip("os.mkfifo is not available on this platform")
+            os.mkfifo(model)
+        else:
+            os.symlink(model, model)  # a link to itself: following it loops
+    except OSError as error:  # for example Windows without the symlink privilege
+        pytest.skip(f"cannot create the {kind}: {error}")
+    return model
+
+
+@pytest.mark.parametrize("kind", ["named pipe", "symbolic link loop"])
+def test_import_of_a_path_that_is_not_a_regular_file_says_so(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], kind: str
+) -> None:
+    # Issue #1559: these paths exist, so "not found" was wrong.
+    model = _not_a_regular_file(tmp_path, kind)
+    output = tmp_path / "o.mrcast"
+    code = cli.main(["import", str(model), "-o", str(output), "--unit", "mm"])
+    err = capsys.readouterr().err
+    assert code == cli.EXIT_ERROR
+    assert err == f"error: casting model path is not a regular file: {model}\n"
+    assert not output.exists()
+
+
+def test_import_of_a_dangling_link_is_still_not_found(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    model = tmp_path / "model.stl"
+    try:
+        os.symlink(tmp_path / "deleted.stl", model)
+    except OSError as error:  # for example Windows without the symlink privilege
+        pytest.skip(f"cannot create a symbolic link: {error}")
+    code = cli.main(["import", str(model), "-o", str(tmp_path / "o.mrcast"), "--unit", "mm"])
+    err = capsys.readouterr().err
+    assert code == cli.EXIT_ERROR
+    assert err == f"error: casting model file not found: {model}\n"
 
 
 def test_import_of_an_unsupported_suffix_is_an_error_not_a_traceback(
