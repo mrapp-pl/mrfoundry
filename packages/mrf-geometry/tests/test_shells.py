@@ -202,8 +202,8 @@ def _uv_sphere(count: tuple[int, int], radius_m: float, *, inward: bool = False)
 )
 def test_thin_walled_hollow_sphere_is_not_reported(count: tuple[int, int]) -> None:
     # Issue #1652, part 3: a hollow sphere with a 2 mm wall (radii 0.1 m and 0.098 m) has
-    # no overlap. The reported (0, 1) came from an open sphere, whose holes let the rays
-    # of the point test leave the body without a crossing.
+    # no overlap. The reported (0, 1) most likely came from an open sphere (built at a radius
+    # of 0.1 m), whose holes let the rays of the point test leave the body without a crossing.
     mesh = _mesh(_uv_sphere(count, 0.1), _uv_sphere(count, 0.098, inward=True))
     assert _codes(mesh) == set()
     structure = find_shells(mesh)

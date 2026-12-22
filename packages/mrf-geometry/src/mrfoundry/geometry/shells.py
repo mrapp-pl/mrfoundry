@@ -49,7 +49,8 @@ allocations on top of the mesh and its triangle coordinates,
 
 * :func:`find_shells` took 1.9 GB for 2.09 + 2.00 million triangles (about 470 bytes per
   triangle), 3.1 GB for 3.60 + 3.45 million and 3.6 GB for 4.12 + 4.12 million, which fit
-  a 5 GB address-space limit;
+  a 5 GB address-space limit with little headroom: the whole process, mesh included, came
+  close to the limit, so about 8 million triangles is not a safe size under it;
 * :func:`overlapping_shells` took 2.7 GB for 2.09 + 2.00 million triangles and 3.8 GB for
   3.02 + 2.88 million.
 """
@@ -660,11 +661,13 @@ def _cell_size(
     the whole sheet in a few cells, and the broad phase tested most pairs (issue #1652).
     Per axis, a box no longer than the cell takes at most two cells along it (a few more
     with a tolerance), so the boxes that are long along an axis take few entries along it
-    whenever they are at least half of the boxes with a length along it. Boxes without a
-    length along an axis (the test points of a point-in-shell test, a flat sheet) do not
-    set the cell along it. A cell is never smaller than the tolerance or than 1/1024 of the
-    largest side of the region where the two sets of boxes meet, which bounds the cells per
-    axis. The pairs found do not depend on the cell size.
+    whenever they are at least half of the boxes with a length along it. Where they are
+    fewer (thin sticks in three directions), each takes many cells along its long axis;
+    the entry cap and the doubling of the cell size in :func:`_box_pairs` bound those.
+    Boxes without a length along an axis (the test points of a point-in-shell test, a flat
+    sheet) do not set the cell along it. A cell is never smaller than the tolerance or than
+    1/1024 of the largest side of the region where the two sets of boxes meet, which bounds
+    the cells per axis. The pairs found do not depend on the cell size.
     """
     lengths = np.concatenate([a[:, 1] - a[:, 0], b[:, 1] - b[:, 0]])
     cell = np.empty(3)
