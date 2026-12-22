@@ -72,10 +72,10 @@ Peak memory of the process in MiB, largest of 3 runs:
 
 ## What the numbers show
 
-- The build time grows about in proportion to the faces: 9 to 11 times longer for 10 times the faces.
+- The build time grows about in proportion to the faces: 8 to 11 times longer for 10 times the faces.
 - The voxel edges make the build about 6 times longer at every size. At 1e7 faces that is 5.7 s instead of 1.0 s.
-- With this renderer the frame time grows more slowly than the faces: 5 times from 1e5 to 1e6 faces and 7 to 8 times from
-  1e6 to 1e7. The edges add 43 to 76 % to a frame.
+- With this renderer the frame time grows more slowly than the faces: about 5 times from 1e5 to 1e6 faces and 7 to 8.5 times
+  from 1e6 to 1e7. The edges add 43 to 76 % to a frame.
 - With this renderer a frame takes 0.2 to 0.3 s already at 1e5 faces.
 - At 1e7 faces the boundary surface alone brings the peak to 3.1 GiB, before anything is drawn. After the last frame it is
   5.1 GiB without the edges and 6.3 GiB with them.
