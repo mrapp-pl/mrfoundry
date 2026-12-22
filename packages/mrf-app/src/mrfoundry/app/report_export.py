@@ -185,9 +185,12 @@ def write_report_bytes(output: Path, content: bytes) -> None:
     from creating the temporary file, for example in a folder the process may not write
     to, names ``output`` and the folder too.
 
-    An existing regular file that is replaced keeps its permission bits, and its owner and
-    group as far as the process may set them, as ``save_project`` does (see
-    :func:`~mrfoundry.project.archive.keep_owner_and_mode`). On Windows nothing is copied.
+    An existing regular file that is replaced keeps its permission bits (not set-user-ID,
+    set-group-ID or sticky), owner and group as far as the process may set them, as
+    ``save_project`` does (see :func:`~mrfoundry.project.archive.keep_owner_and_mode`). So a
+    process that may not keep the owner and replaces another user's ``0o600`` report leaves
+    a ``0o600`` file of its own, which the original owner cannot read. On Windows nothing is
+    copied.
 
     The temporary file is flushed and ``fsync``-ed before it is moved into place, as
     ``save_project`` does, so a crash right after the rename cannot leave ``output``
@@ -203,10 +206,10 @@ def write_report_bytes(output: Path, content: bytes) -> None:
             ``filename`` is ``output``.
         OSError: ``output`` is a symbolic link that loops (``errno.ELOOP``), the folder
             cannot be used for another reason, or the temporary file cannot be created for
-            another reason; the ``filename`` is ``output``. Or the temporary file cannot be
-            written or moved into place: that error may name the temporary file, which is
-            removed all the same. A failed ``fsync`` also removes the temporary file and
-            leaves ``output`` unchanged.
+            another reason; the ``filename`` is ``output``. Or a later step fails: reading
+            the status of the replaced file, setting the mode, or writing, syncing or
+            moving the temporary file. That error may name the temporary file, the link
+            target or no file; the temporary file is removed and ``output`` is unchanged.
     """
     target = _resolve_write_target(output)
     _check_output_folder(target.parent, output, link_target=target != output)
