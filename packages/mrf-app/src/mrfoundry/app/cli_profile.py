@@ -26,8 +26,10 @@ the public layer is not bundled and fails. No other path is tried. The public bi
 ``docs/theory/refs.bib``, which the bundle does include
 (:func:`mrfoundry.app.source_keys.refs_bib_path`).
 
-Warnings and errors go to stderr, one ``warning:`` or ``error:`` line each, the result lines to
-stdout. Exit codes as for the other commands: 0 success (warnings allowed), 1 error. A
+Notes, warnings and errors go to stderr, one ``note:``, ``warning:`` or ``error:`` line each, the
+result lines to stdout. A note (:attr:`mrfoundry.core.profile_check.CheckReport.notes`) is neither
+a warning nor an error; only ``check`` prints notes, and its result line counts them when there
+are any. Exit codes as for the other commands: 0 success (notes and warnings allowed), 1 error. A
 release (``tools/check_profile.py --release``) writes into the profile and stays in the tool.
 ``cli.py`` registers the command. The module imports neither Qt nor VTK.
 """
@@ -263,6 +265,8 @@ def _check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 
 def _print_report(report: CheckReport, out: TextIO, err: TextIO) -> None:
+    for note in report.notes:
+        print(f"note: {note}", file=err)
     for warning in report.warnings:
         print(f"warning: {warning}", file=err)
     for error in report.errors:
@@ -274,10 +278,11 @@ def _print_report(report: CheckReport, out: TextIO, err: TextIO) -> None:
         else "profile"
     )
     status = "OK" if report.ok else "FAILED"
+    notes = f", {len(report.notes)} note(s)" if report.notes else ""
     print(
         f"check: {status}: {profile}, {report.entry_count} entr{_y_ies(report.entry_count)} "
         f"in {report.file_count} file(s), {len(report.errors)} error(s), "
-        f"{len(report.warnings)} warning(s)",
+        f"{len(report.warnings)} warning(s){notes}",
         file=out,
     )
 
