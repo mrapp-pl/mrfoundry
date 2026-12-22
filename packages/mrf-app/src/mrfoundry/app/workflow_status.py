@@ -18,8 +18,8 @@ from enum import IntEnum, StrEnum
 from pathlib import PurePosixPath
 
 from mrfoundry.app.model_readers import STEP_SUFFIXES
-from mrfoundry.app.modulus_text import outdated_modulus_version
-from mrfoundry.project import CastingModelRef, LoadedProject
+from mrfoundry.app.modulus_text import current_modulus_version
+from mrfoundry.project import CastingModelRef, LoadedProject, ModulusRecord
 
 
 class WorkflowStep(IntEnum):
@@ -60,7 +60,7 @@ class StepReason(StrEnum):
     """PLAN section 8, step 4: the project stores no alloy (``Project.alloy_id``)."""
     ANALYSIS_NEEDS_RERUN = "analysis_needs_rerun"
     """PLAN section 8, step 5: analyses are stored, but each of them ran on another model
-    than the project's casting model or has a modulus of an older method version."""
+    than the project's casting model or has no modulus of the current method version."""
     NEEDS_RISER_RULES = "needs_riser_rules"
     """PLAN section 8, step 6: the riser rules (modulus method, feeding distance, neck)."""
     NEEDS_GATING_RULES = "needs_gating_rules"
@@ -102,6 +102,15 @@ def _parting_reason(model: CastingModelRef | None) -> StepReason | None:
     return None
 
 
+def _is_current_modulus(record: ModulusRecord | None) -> bool:
+    """Whether an analysis stored a modulus value of the current method version."""
+    return (
+        record is not None
+        and record.modulus_m is not None
+        and record.version == current_modulus_version()
+    )
+
+
 def _has_current_analysis(loaded: LoadedProject) -> bool:
     """Whether a stored analysis ran on the current casting model with the current modulus.
 
@@ -113,8 +122,7 @@ def _has_current_analysis(loaded: LoadedProject) -> bool:
     hashes = {
         record.input_model.sha256
         for record in loaded.project.analyses
-        if record.input_model.path == model.path
-        and outdated_modulus_version(record.modulus) is None
+        if record.input_model.path == model.path and _is_current_modulus(record.modulus)
     }
     content = loaded.files.get(model.path)
     if not hashes or content is None:
@@ -158,10 +166,11 @@ def workflow_status(loaded: LoadedProject | None) -> list[StepStatus]:
        the project yet, so only the alloy counts.
     5. Modulus analysis: at least one stored analysis (``Project.analyses``) is current. It
        ran on the project's casting model: the same ``path``, and the SHA-256 of that file
-       when ``LoadedProject.files`` holds it. Its modulus is not from an older method
-       version (:func:`~mrfoundry.app.modulus_text.outdated_modulus_version`); an analysis
-       stored without a modulus is not outdated by this check. When analyses are stored but
-       none is current, the step is ``NOT_SET`` with the reason ``ANALYSIS_NEEDS_RERUN``.
+       when ``LoadedProject.files`` holds it. It also has a modulus of the current method
+       version (:func:`~mrfoundry.app.modulus_text.current_modulus_version`); an analysis
+       stored without a modulus, or with an undefined one (``ModulusRecord.modulus_m`` is
+       ``None``), does not count. When analyses are stored but none is current, the step is
+       ``NOT_SET`` with the reason ``ANALYSIS_NEEDS_RERUN``.
     9. STEP: a STEP solid is stored under ``cad/``: ``LoadedProject.cad_files`` holds a
        name whose suffix is in ``STEP_SUFFIXES``, in any letter case. A file of another
        format there does not count: STEP export cannot use it. Otherwise, with a casting

@@ -79,6 +79,7 @@ from mrfoundry.app import (
     main_window_report,
     main_window_save_as,
     main_window_step,
+    main_window_texts,
     main_window_zones,
     side_panel,
 )
@@ -97,10 +98,6 @@ from mrfoundry.app.background_jobs import (
 from mrfoundry.app.demo_model import DEMO_COLOR
 from mrfoundry.app.demo_model import demo_solid as demo_solid
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
-from mrfoundry.app.feeding_zone_extras_job import (
-    STAGE_FEEDING_ROUTES,
-    STAGE_HOT_SPOT_CONVERGENCE,
-)
 from mrfoundry.app.feeding_zone_panel import FeedingZonePanel
 from mrfoundry.app.feeding_zone_view import ZoneMarkerView
 from mrfoundry.app.field_analysis import (
@@ -108,7 +105,7 @@ from mrfoundry.app.field_analysis import (
     polydata_from_surface_mesh,
     surface_mesh_from_polydata,
 )
-from mrfoundry.app.field_panel import FieldPanel, format_spacing_mm
+from mrfoundry.app.field_panel import FieldPanel
 from mrfoundry.app.help_viewer import HelpViewer
 from mrfoundry.app.help_viewer import user_guide_dir as user_guide_dir
 from mrfoundry.app.languages import (
@@ -134,17 +131,11 @@ from mrfoundry.app.main_window_zones import JOB_HOT_SPOTS as JOB_HOT_SPOTS
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import ReaderRegistryProvider, model_format_for
 from mrfoundry.app.notices import notices_file as notices_file
-from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.profile_setting import ProfileSettingCheck
 from mrfoundry.app.project_file_name import PROJECT_SUFFIX as PROJECT_SUFFIX
 from mrfoundry.app.project_file_name import project_output_path
-from mrfoundry.app.project_panel import (
-    DATE_TIME_FORMAT,
-    MOLD_TOP_LABELS,
-    ProjectPanel,
-    format_analysis_time,
-)
+from mrfoundry.app.project_panel import MOLD_TOP_LABELS, ProjectPanel
 from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS, key_sequences
 from mrfoundry.app.shortcuts_dialog import ShortcutsDialog
 from mrfoundry.app.version import app_version as app_version
@@ -159,16 +150,7 @@ from mrfoundry.project import (
     MoldUpAxis,
     PartingPlane,
 )
-from mrfoundry.workflow import (
-    STAGE_DISTANCE_FIELD,
-    STAGE_GRID_GENERATION,
-    STAGE_HOT_SPOTS,
-    STAGE_MODEL_IMPORT,
-    STAGE_MODULUS,
-    STAGE_RESULTS_FILE,
-    STAGE_ZONE_MODULI,
-    ImportResult,
-)
+from mrfoundry.workflow import ImportResult
 
 _log = logging.getLogger(__name__)
 
@@ -749,120 +731,35 @@ class MainWindow(QMainWindow):
 
         The file name starts with ``*`` while the project has unsaved changes.
         """
-        if self._project_path is None:
-            return APP_NAME
-        marker = "*" if self._modified else ""
-        return f"{marker}{self._project_path.name} - {APP_NAME}"
+        return main_window_texts.window_title(self)
 
     def stage_text(self, stage: str) -> str:
         """Return the status bar message of an analysis stage (a workflow ``STAGE_*`` key)."""
-        texts = {
-            STAGE_MODEL_IMPORT: self.tr("Analyzing: reading the casting model of the project..."),
-            STAGE_GRID_GENERATION: self.tr("Analyzing: generating the voxel grid..."),
-            STAGE_DISTANCE_FIELD: self.tr("Analyzing: computing the distance field..."),
-            STAGE_MODULUS: self.tr("Analyzing: computing the solidification modulus..."),
-            STAGE_RESULTS_FILE: self.tr("Analyzing: saving the results in the project..."),
-            STAGE_HOT_SPOTS: self.tr("Finding hot spots..."),
-            STAGE_ZONE_MODULI: self.tr("Computing the moduli of the feeding zones..."),
-            STAGE_HOT_SPOT_CONVERGENCE: self.tr(
-                "Checking convergence: finding the hot spots at h and h/2..."
-            ),
-            STAGE_FEEDING_ROUTES: self.tr("Finding the feeding routes..."),
-        }
-        return texts.get(stage, self.tr("Analyzing..."))
+        return main_window_texts.stage_text(self, stage)
 
     def job_text(self, kind: str) -> str:
         """Return the status bar message while a background job of ``kind`` runs."""
-        texts = {
-            JOB_IMPORT: self.tr("Opening the casting model..."),
-            JOB_CREATE_PROJECT: self.tr("Creating the project..."),
-            JOB_OPEN_PROJECT: self.tr("Opening the project..."),
-            JOB_SAVE_PROJECT: self.tr("Saving the project..."),
-            JOB_SAVE_PROJECT_AS: self.tr("Saving the project..."),
-            JOB_EXPORT_REPORT: self.tr("Exporting the report..."),
-            JOB_EXPORT_STEP: self.tr("Exporting the STEP file..."),
-        }
-        return texts.get(kind, self.tr("Working..."))
+        return main_window_texts.job_text(self, kind)
 
     def _job_message(self) -> str | None:
         """Return the message of the running job without its elapsed time, if a job runs."""
-        if self._job_status_kind in (
-            JOB_ANALYSIS,
-            JOB_HOT_SPOTS,
-            JOB_HOT_SPOT_CONVERGENCE,
-            JOB_FEEDING_ROUTES,
-        ):
-            return self.stage_text(self._job_stage or "")
-        if self._job_status_kind is not None:
-            return self.job_text(self._job_status_kind)
-        return None
+        return main_window_texts.job_message(self)
 
     def status_text(self) -> str:
         """Return the status bar message for the current state."""
-        job_message = self._job_message()
-        if job_message is not None:
-            return self._with_elapsed_time(job_message)
-        parts: list[str] = []
-        shown = self._shown
-        result = self._import_result
-        if self._analysis_failed:
-            parts.append(self.tr("The analysis failed."))
-        if shown is not None:
-            spacing = format_spacing_mm(shown.spacing_m, decimal_point=self.decimal_point())
-            count = len(shown.warnings)
-            created_at = shown.created_at
-            if self._shown_is_stored and created_at is not None:
-                parts.append(
-                    self.tr(
-                        "Stored analysis of {date}. Voxel spacing {spacing} mm, warnings: {count}."
-                    ).format(
-                        date=format_analysis_time(created_at, DATE_TIME_FORMAT),
-                        spacing=spacing,
-                        count=count,
-                    )
-                )
-            else:
-                parts.append(
-                    self.tr(
-                        "Distance field ready. Voxel spacing {spacing} mm, warnings: {count}."
-                    ).format(spacing=spacing, count=count)
-                )
-            if self.plotter is None:
-                parts.append(self.tr("The 3D view is not available, so no slice is shown."))
-        elif self._loaded_project is not None:
-            parts.append(self.tr("Project: {name}.").format(name=self._loaded_project.project.name))
-        elif result is not None:
-            parts.append(self.tr("Casting model: {name}.").format(name=result.source_path.name))
-        else:
-            parts.append(self.tr("Ready. Showing a demo solid."))
-            return " ".join(parts)
-        if shown is None and result is not None and result.warnings:
-            parts.append(
-                self.tr("Import warnings: {count}, see the Casting model panel.").format(
-                    count=len(result.warnings)
-                )
-            )
-        if self._loaded_project is None:
-            parts.append(self.tr("Without a project, analysis results are not saved."))
-        return " ".join(parts)
+        return main_window_texts.status_text(self)
 
     def _with_elapsed_time(self, message: str) -> str:
         """Return ``message`` of the running job followed by its elapsed time."""
-        if self._job_started_s is None:
-            return message
-        elapsed = format_elapsed(self._clock() - self._job_started_s)
-        return self.tr("{message} Elapsed time: {elapsed}").format(message=message, elapsed=elapsed)
+        return main_window_texts.with_elapsed_time(self, message)
 
     def legend_title(self) -> str:
         """Return the title of the color legend; its unit is millimeters."""
-        return self.tr("Distance to the surface [mm]")
+        return main_window_texts.legend_title(self)
 
     def view_unavailable_text(self) -> str:
         """Return the message shown in place of the 3D view when OpenGL is not usable."""
-        return self.tr(
-            "The 3D view is not available: this computer does not support OpenGL {version}. "
-            "Install or update the graphics card driver."
-        ).format(version=REQUIRED_OPENGL_VERSION)
+        return main_window_texts.view_unavailable_text(self)
 
     # -- dialogs -----------------------------------------------------------------------
 
