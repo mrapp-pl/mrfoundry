@@ -6,6 +6,7 @@ INI file; the menu on a ``MainWindow`` with such a file. The STL models are gene
 """
 
 import errno
+import os
 import shutil
 import sys
 import time
@@ -622,14 +623,15 @@ def test_a_project_whose_path_cannot_be_checked_gives_a_message_and_is_kept(
     )
     uncaught: list[BaseException] = []
     monkeypatch.setattr(sys, "excepthook", lambda _type, value, _tb: uncaught.append(value))
-    original_exists = Path.exists
+    # Not Path.exists: on Python 3.14 it returns False instead of raising (issue #1826).
+    original_stat = Path.stat
 
-    def exists(path: Path, *, follow_symlinks: bool = True) -> bool:
+    def stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
         if path == first:
             raise error
-        return original_exists(path, follow_symlinks=follow_symlinks)
+        return original_stat(path, follow_symlinks=follow_symlinks)
 
-    monkeypatch.setattr(Path, "exists", exists)
+    monkeypatch.setattr(Path, "stat", stat)
 
     window.recent_project_actions[1].trigger()
     assert not window.open_recent_project(first)
