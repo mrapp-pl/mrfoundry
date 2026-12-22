@@ -33,6 +33,8 @@ from enum import IntEnum
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from mrfoundry.mesh.alignment import _real_triple
+
 __all__ = ["FaceDirection", "VoxelBoundarySurface", "voxel_boundary_surface"]
 
 _AXES = 3
@@ -136,7 +138,9 @@ class VoxelBoundarySurface:
 
 
 def _finite_triple(values: ArrayLike, name: str) -> NDArray[np.float64]:
-    array = np.array(np.broadcast_to(np.asarray(values, dtype=np.float64), (_AXES,)))
+    # Each value is checked before it is converted: a float64 array would read True as 1
+    # and parse "0.5" (issue #1667).
+    array = np.array(_real_triple(values, name), dtype=np.float64)
     if not np.all(np.isfinite(array)):
         raise ValueError(f"{name} must be finite, got {values!r}")
     return array
@@ -218,6 +222,7 @@ def voxel_boundary_surface(
         The surface, ordered as described in :mod:`mrfoundry.mesh.boundary_surface`.
 
     Raises:
+        TypeError: If an origin or spacing value is not a real number or is a bool.
         ValueError: If the mask is not boolean or integer (a float mask is refused, NaN
             included, even when it holds only 0 and 1), or an integer mask holds a value
             other than 0 and 1, or the mask is not 3-D, or the origin or the spacing is not
