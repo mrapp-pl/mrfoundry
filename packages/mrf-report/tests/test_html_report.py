@@ -417,11 +417,15 @@ def test_only_a_step_file_under_cad_is_labeled_a_solid(
 
 
 def test_the_step_suffixes_are_those_of_mrf_cad() -> None:
-    """The report must agree with the Workflow steps panel, which uses the set of mrf-cad."""
-    from mrfoundry.cad import STEP_SUFFIXES
+    """The report calls a solid what mrf-cad stores as one and what its STEP reader reads.
+
+    The Workflow steps panel has its own set, which a test of mrf-app compares with the reader.
+    """
+    from mrfoundry.cad import STEP_SUFFIXES, StepReader
     from mrfoundry.report.html import _STEP_SUFFIXES
 
     assert _STEP_SUFFIXES == STEP_SUFFIXES
+    assert StepReader.suffixes == _STEP_SUFFIXES
 
 
 def test_report_without_cad_files_has_no_cad_rows(tmp_path: Path) -> None:
