@@ -38,11 +38,14 @@ was filled from:
   diameter ``thin_section_m`` that touches the surface at the point from the material
   side. This is a property of the surface mesh, not of the grid, so it also sees a short
   thin web between two thick sections, which the ridge test of the thinnest-wall estimate
-  takes for a step of the voxelized surface (issue #239). It is measured only where the
-  caller gives the threshold and the triangles are consistently oriented (otherwise the
-  material side of a triangle is not known). Two faces meeting at a convex edge are not
-  taken for a section unless the edge is sharper than :data:`OPPOSITE_FACE_ANGLE_RAD`
-  (a knife edge, which is thin); the 90 degree edges of a box are far from it.
+  takes for a step of the voxelized surface (issue #239). Every facing point in the ball
+  counts alike, whatever its angle up to that limit (issue #1670: the accepted part of the
+  ball used to shrink with the angle, to its center at 45 degrees, so that the sections
+  next to a sharp edge were hardly counted). It is measured only where the caller gives
+  the threshold and the triangles are consistently oriented (otherwise the material side
+  of a triangle is not known). Two faces meeting at a convex edge are not taken for a
+  section unless their included angle is at most :data:`OPPOSITE_FACE_ANGLE_RAD` (a knife
+  edge, which is thin); the 90 degree edges of a box are far from it.
 
 The surface is sampled deterministically: points spread over the triangles in proportion to
 their area (systematic sampling of the cumulative area) with barycentric coordinates from
@@ -86,8 +89,10 @@ The tolerances are numerical acceptance criteria, not physical constants:
 
 from __future__ import annotations
 
+import decimal
+import itertools
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -133,8 +138,9 @@ OPPOSITE_FACE_ANGLE_RAD = math.pi / 4.0
 inward normal at another surface point for the two to face each other across a section
 (see the module docstring): 45 degrees, half way between parallel faces (0, a section) and
 the faces of a box edge (90 degrees, not a section). A draft of a few degrees on both faces
-of a wall keeps it a section; a wedge counts as one where its included angle is below this
-angle. A numerical parameter, not a physical constant."""
+of a wall keeps it a section; a wedge counts as one where its included angle is at most
+this angle, up to the rounding of the normals. A numerical parameter, not a physical
+constant."""
 
 SAMPLES_PER_VOXEL_FACE = 2.0
 """Surface sample points per area of the smallest voxel face. A numerical parameter, not a
@@ -162,12 +168,23 @@ FINER_INPUT_ADVICE = "give a finer voxel spacing or the thinnest wall thickness 
 _MIN_SAMPLES = 20_000
 _MAX_SAMPLES = 2_000_000
 # Relative tolerance on the thin-section threshold: a section exactly as thick as the
-# threshold (N voxels across a face-aligned wall) is not thinner than it.
+# threshold (N voxels across a face-aligned wall) is not thinner than it. Also on the
+# cosine of the largest facing angle: faces at exactly that angle face each other in any
+# orientation of the model.
 _THIN_SECTION_RTOL = 1e-9
 # Largest number of surface points queried by the thin-section measure: enough for a share
 # of a small fraction of the tolerance, at a bounded cost near the cell limit. A software
 # limit.
 _MAX_THIN_SECTION_QUERIES = 5_000
+# Largest number of (query, point in its ball) pairs the thin-section measure handles at
+# once, unless a single query has more: it bounds the memory, not the result. A software
+# limit.
+_SECTION_PAIR_CHUNK = 250_000
+# Ball diameters the thin-section measure tries in turn, as shares of the threshold. The
+# balls at a point lie inside each other, so a point found on a thin section with a smaller
+# one needs no larger one, which can hold far more points: this saves time, the result is
+# that of the last one alone. A software parameter.
+_BALL_SHARES = (1.0 / 16.0, 1.0 / 4.0, 1.0)
 # Generator of the R2 sequence: the plastic number, the real root of x**3 = x + 1 (a
 # mathematical constant).
 _PLASTIC_NUMBER = 1.324717957244746
@@ -192,9 +209,10 @@ class FillCheck:
         thin_section_fraction: Share of the surface area on sections thinner than
             ``thin_section_m``, or ``None`` when the measure was not taken.
         thin_section_target_m: When that share exceeds the tolerance, the section
-            thickness below which only the tolerated share of the surface lies (measured
-            along the inward normal to the facing surface): a grid with the required voxels
-            across it passes the measure, as far as these thicknesses are exact. ``None``
+            thickness below which only the tolerated share of the surface lies (the largest
+            ball that touches the surface from inside the material without reaching a facing
+            part of it, see :func:`_thin_sections`): a grid with the required voxels across
+            it passes the measure, as far as the samples show these thicknesses. ``None``
             otherwise.
     """
 
@@ -388,15 +406,12 @@ def _thin_sections(
 ) -> _ThinSections:
     """The thin-section measure of the module docstring.
 
-    Each boundary point ``q`` with inward normal ``m_q`` is mapped to ``(q, lam m_q)`` and
-    a boundary point ``p`` is queried from ``(c, -lam m_p)``, where ``c = p + m_p d / 2`` is
-    the center of the ball of diameter ``d = thin_section_m`` that touches the surface at
-    ``p`` from the material side, ``lam = (d / 2) / b_max`` and
-    ``b_max = 2 sin(OPPOSITE_FACE_ANGLE_RAD / 2)``, the length of ``m_q + m_p`` for two
-    normals at that angle from opposite. ``q`` lies within ``d / 2`` of the query when
-    ``(|q - c| / (d / 2))**2 + (|m_q + m_p| / b_max)**2 <= 1``: it lies in that ball and
-    faces ``p`` (a point of the same face, ``|m_q + m_p| = 2``, never does). Parallel faces
-    use the whole ball; faces near the largest angle only its center.
+    A boundary point ``p`` with inward normal ``m_p`` lies on a thin section when a
+    boundary point ``q`` with inward normal ``m_q``
+
+    * lies in the ball of diameter ``d = thin_section_m`` that touches the surface at ``p``
+      from the material side, ``|q - c| < d / 2`` with ``c = p + m_p d / 2``, and
+    * faces ``p``: ``-m_q . m_p >= cos(OPPOSITE_FACE_ANGLE_RAD)``.
 
     The measure uses every ``stride``-th sample, about :data:`SAMPLES_PER_VOXEL_FACE` per
     voxel face (the other measures use at least ``_MIN_SAMPLES``, far denser on a coarse
@@ -404,29 +419,35 @@ def _thin_sections(
     :data:`_MAX_THIN_SECTION_QUERIES` of them: the samples are spread in proportion to the
     area, so every k-th one is too. Two points per voxel face put several points in front
     of a point on a section down to a fraction of a voxel thick. The thickness of a section
-    at a queried point is the depth of the facing point found, along the inward normal
-    (exact for parallel faces).
+    at a queried point is taken from the facing point the ball meets first as it grows from
+    ``p``: the ``q`` with the smallest ``|q - p|**2 / ((q - p) . m_p)``, the diameter of the
+    ball through it. The samples do not hold the exact place where the ball touches the
+    facing surface, so that diameter is a little too large. The thickness is the larger of
+    two values that never exceed it: the depth ``(q - p) . m_p`` along the inward normal, and
+    the diameter ``2 (p - q) . m_q / (1 - m_q . m_p)`` of the ball that touches the tangent
+    plane at ``q``. It is exact for parallel faces, for the faces of a wedge and across a
+    sphere, and ``p`` is not counted with a threshold down to it.
     """
     used = np.arange(0, len(points), stride)
     queried = used[:: max(1, math.ceil(len(used) / _MAX_THIN_SECTION_QUERIES))]
     # Leaving the points off the boundary out only removes facing points and queries, so
     # when no queried point lies on a thin section with them in, none does without them:
     # the boundary test is needed only when some does.
-    thin, depth = _section_depths(points, inward, used, queried, thin_section_m)
-    if len(depth):
+    thin, thickness = _section_thicknesses(points, inward, used, queried, thin_section_m)
+    if len(thickness):
         on = used[boundary.of(used)]
         on_boundary = boundary.of(queried)
-        asked_thin, depth = _section_depths(
+        asked_thin, thickness = _section_thicknesses(
             points, inward, on, queried[on_boundary], thin_section_m
         )
         thin = np.zeros(len(queried), dtype=bool)
         thin[np.flatnonzero(on_boundary)[asked_thin]] = True
     allowed = math.floor(UNRESOLVED_SURFACE_TOLERANCE * len(queried))
-    target = float(np.sort(depth)[allowed]) if len(depth) > allowed else None
-    return _ThinSections(len(depth) / len(queried), target, queried, thin)
+    target = float(np.sort(thickness)[allowed]) if len(thickness) > allowed else None
+    return _ThinSections(len(thickness) / len(queried), target, queried, thin)
 
 
-def _section_depths(
+def _section_thicknesses(
     points: NDArray[np.float64],
     inward: NDArray[np.float64],
     facing: NDArray[np.int64],
@@ -436,22 +457,60 @@ def _section_depths(
     """Which asked points lie on a section thinner than the threshold, with the given
     points as the facing surface (see :func:`_thin_sections`), and the section thickness
     at each of those."""
-    if len(facing) < 2 or len(asked) == 0:
-        return np.zeros(len(asked), dtype=bool), np.zeros(0)
-    radius = 0.5 * thin_section_m * (1.0 - _THIN_SECTION_RTOL)
-    b_max = 2.0 * math.sin(0.5 * OPPOSITE_FACE_ANGLE_RAD)
-    scale = 0.5 * thin_section_m / b_max
+    thin = np.zeros(len(asked), dtype=bool)
+    thickness = np.zeros(len(asked))
+    if len(facing) == 0 or len(asked) == 0:
+        return thin, thickness[thin]
     from scipy.spatial import cKDTree  # heavy: keep it off the import path of the CLI
 
-    tree = cKDTree(np.hstack([points[facing], scale * inward[facing]]))
-    p, m = points[asked], inward[asked]
-    centers = np.hstack([p + 0.5 * thin_section_m * m, -scale * m])
-    distance, found = tree.query(centers, k=1, distance_upper_bound=radius)
-    thin: NDArray[np.bool_] = distance <= radius
-    depth: NDArray[np.float64] = np.einsum(
-        "ij,ij->i", points[facing[found[thin]]] - p[thin], m[thin]
-    )
-    return thin, depth
+    min_cosine = math.cos(OPPOSITE_FACE_ANGLE_RAD) * (1.0 - _THIN_SECTION_RTOL)
+    tree = cKDTree(points[facing])
+    for share in _BALL_SHARES:
+        ball_radius_m = 0.5 * share * thin_section_m
+        radius = ball_radius_m * (1.0 - _THIN_SECTION_RTOL)
+        left = np.flatnonzero(~thin)
+        centers = points[asked[left]] + ball_radius_m * inward[asked[left]]
+        # The ball touches the face of its own point from inside, so on a part without thin
+        # sections most balls are empty.
+        counts = np.asarray(
+            tree.query_ball_point(centers, radius, return_length=True), dtype=np.int64
+        )
+        occupied = np.flatnonzero(counts)
+        for chunk in _pair_chunks(occupied, counts[occupied]):
+            near = tree.query_ball_point(centers[chunk], radius)
+            pairs = int(counts[chunk].sum())
+            found = facing[np.fromiter(itertools.chain.from_iterable(near), np.int64, pairs)]
+            query = np.repeat(left[chunk], counts[chunk])
+            normal = inward[asked[query]]
+            cosine = -np.einsum("ij,ij->i", inward[found], normal)
+            faces = cosine >= min_cosine
+            found, query, normal, cosine = found[faces], query[faces], normal[faces], cosine[faces]
+            offset = points[found] - points[asked[query]]
+            along = np.einsum("ij,ij->i", offset, normal)
+            # Positive inside the ball; the diameter of the ball through each facing point.
+            diameter = np.einsum("ij,ij->i", offset, offset) / along
+            order = np.lexsort((found, diameter, query))
+            first, start = np.unique(query[order], return_index=True)
+            met = order[start]
+            height = -np.einsum("ij,ij->i", offset[met], inward[found[met]])
+            thin[first] = True
+            thickness[first] = np.maximum(along[met], 2.0 * height / (1.0 + cosine[met]))
+    return thin, thickness[thin]
+
+
+def _pair_chunks(
+    queries: NDArray[np.int64], pairs: NDArray[np.int64]
+) -> Iterator[NDArray[np.int64]]:
+    """The queries in chunks of at most :data:`_SECTION_PAIR_CHUNK` pairs, or of a single
+    query with more; ``pairs`` is the number of pairs of each query."""
+    end = np.cumsum(pairs)
+    start = 0
+    while start < len(queries):
+        done = int(end[start - 1]) if start else 0
+        stop = int(np.searchsorted(end, done + _SECTION_PAIR_CHUNK, side="right"))
+        stop = max(stop, start + 1)
+        yield queries[start:stop]
+        start = stop
 
 
 @dataclass(frozen=True)
@@ -814,16 +873,51 @@ def fill_check_warnings(check: FillCheck) -> list[RuleWarning]:
     return warnings
 
 
-def thin_section_warnings(check: FillCheck) -> list[RuleWarning]:
+def _rounded_down(value: float) -> str:
+    """A positive ``value`` to six significant digits, rounded down.
+
+    A proposed largest voxel edge must not be rounded up: a section would then get slightly
+    fewer voxels than required and count as thin again. The value is taken up to the
+    tolerance of the thin-section threshold, so that a rounding error of the last bit
+    (0.0019999999999999996) does not cost a digit.
+    """
+    digits = decimal.Context(prec=6, rounding=decimal.ROUND_FLOOR)
+    return f"{float(digits.create_decimal(value * (1.0 + 0.5 * _THIN_SECTION_RTOL))):.6g}"
+
+
+def thin_section_warnings(
+    check: FillCheck, *, min_voxels_across_wall: float | None = None
+) -> list[RuleWarning]:
     """Warning (rule 11) that part of the surface lies on sections with too few voxels.
 
     The thinnest-wall estimate may not see such a section (a short web between thicker
     sections), so the grid may be too coarse for it although the estimate is resolved.
+
+    Args:
+        check: The fill check of the grid.
+        min_voxels_across_wall: The required voxels across the thinnest wall that
+            :attr:`FillCheck.thin_section_m` was taken for; positive. With it the warning
+            proposes a denser grid (issue #1670): the largest voxel edge that puts that many
+            voxels across the measured :attr:`FillCheck.thin_section_target_m`, rounded
+            down. ``None`` leaves the number out.
     """
+    if min_voxels_across_wall is not None and not (
+        math.isfinite(min_voxels_across_wall) and min_voxels_across_wall > 0.0
+    ):
+        raise ValueError(
+            f"min_voxels_across_wall must be positive and finite, got {min_voxels_across_wall!r}"
+        )
     share = check.thin_section_fraction
     if share is None or check.sections_resolved:
         return []
     assert check.thin_section_m is not None  # measured together with the share
+    proposal = ""
+    if min_voxels_across_wall is not None and check.thin_section_target_m is not None:
+        edge = _rounded_down(check.thin_section_target_m / min_voxels_across_wall)
+        proposal = (
+            f"; a denser grid with voxel edges of at most {edge} m gives the sections down to "
+            f"{check.thin_section_target_m:.6g} m the required {min_voxels_across_wall:g} voxels"
+        )
     return [
         RuleWarning(
             code=WarningCode.OUT_OF_RANGE,
@@ -835,7 +929,7 @@ def thin_section_warnings(check: FillCheck) -> list[RuleWarning]:
                 f"{check.thin_section_m:.6g} m, which get fewer voxels across them than "
                 f"required (at most {UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed), so the "
                 "distance field there and the thinnest-wall estimate are unreliable; "
-                f"{FINER_INPUT_ADVICE}"
+                f"{FINER_INPUT_ADVICE}{proposal}"
             ),
         )
     ]

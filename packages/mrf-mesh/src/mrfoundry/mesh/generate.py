@@ -22,12 +22,12 @@
    looks for surface with no inside, or no outside, voxel near it);
    when part of the surface lies on a section with fewer voxels across it than required
    that the estimate does not see (a short web between thicker sections; unless the
-   thinnest wall is given, or the estimate already has too few voxels); when the surface
-   shows a section thinner than the estimate allows that has no ridge for the estimate to
-   take (a web shorter than it is thick; reported like a hidden ridge); or when the model
-   lies so far from the origin, measured in voxels, that float32 rounding of its
-   coordinates (an STL file) may change the mask (the coordinate band of
-   :mod:`mrfoundry.mesh.alignment` exceeds its cap).
+   thinnest wall is given, or the estimate already has too few voxels), with a proposal of
+   the largest voxel edge that resolves it; when the surface shows a section thinner than
+   the estimate allows that has no ridge for the estimate to take (a web shorter than it
+   is thick; reported like a hidden ridge); or when the model lies so far from the origin,
+   measured in voxels, that float32 rounding of its coordinates (an STL file) may change
+   the mask (the coordinate band of :mod:`mrfoundry.mesh.alignment` exceeds its cap).
 
 The thinnest wall is decided here, once: :attr:`GeneratedVoxelGrid.thinnest_wall_m` is the
 given thickness, or the estimate taken on the very grid that is returned, with its stated
@@ -152,8 +152,9 @@ cube, 24 for a plate 8 voxels thick (grid 802 x 802 x 10) and 32 for a plate one
 thick (1002 x 1002 x 3). A grid kept from an earlier pass of the automatic spacing adds a
 byte per cell of its own. The rest does not grow with the grid: the (triangle, column)
 pairs of the fill and the ridge candidates handled at once (a few tens of MB each), and
-the surface samples of the fill check, at most 2e6 (324 MB measured at that cap). This
-fits a 16 GB workstation with room for the rest of the application.
+the surface samples of the fill check, at most 2e6 (293 MB measured at that cap,
+with and without thin sections). This fits a 16 GB workstation with room for the rest of
+the application.
 Before issue #239 (finding 4) a large face triangle of a plate was filled in one piece and
 every ridge candidate held its own index arrays: 76 to 198 bytes per cell on plate-like
 grids, three to five times the 25 bytes per cell then documented.
@@ -1066,7 +1067,9 @@ def generate_voxel_grid(
         # A section thinner than the required voxels that the estimate did not see; when
         # the estimate itself has too few voxels, its own warning already says so.
         if fill.resolved and not any(w.quantity == VOXELS_ACROSS_WALL_QUANTITY for w in warnings):
-            warnings.extend(thin_section_warnings(fill))
+            warnings.extend(
+                thin_section_warnings(fill, min_voxels_across_wall=min_voxels_across_wall)
+            )
     else:
         warnings.append(
             RuleWarning(
