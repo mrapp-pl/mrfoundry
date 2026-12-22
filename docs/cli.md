@@ -994,7 +994,8 @@ error handler for stdout is `surrogateescape` (for example on Linux in the `C` a
 locales). With the handler `strict`, which `mrf` replaces with `backslashreplace`, and always on
 stderr, its invalid bytes are shown as escapes such as `\udcff`.
 
-Any other error handler of stdout is kept.
+Any other error handler of stdout (for example `replace`) is kept, and it decides what happens to
+such a character instead of the escapes above.
 
 ## Exit codes and errors
 
