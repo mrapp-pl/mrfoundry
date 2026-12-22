@@ -187,7 +187,10 @@ def pyz_modules(executable: Path) -> dict[str, list[str]]:
         package = CArchiveReader(str(executable))
         for name, entry in package.toc.items():
             if entry[-1] == PKG_ITEM_PYZ:
-                archives[name] = list(package.open_embedded_archive(name).toc.keys())
+                modules = list(package.open_embedded_archive(name).toc.keys())
+                if not all(isinstance(module, str) for module in modules):
+                    raise TypeError(f"a module name in {name} is not a string")
+                archives[name] = modules
     except Exception as error:
         # Every type on purpose: the reader raises its own ArchiveReadError only when a magic
         # pattern is missing. Other damage surfaces as struct.error, EOFError, OSError, ...

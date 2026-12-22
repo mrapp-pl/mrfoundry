@@ -106,8 +106,9 @@ def test_missing_executable_and_wrong_archive_fail(
 def fake_reader(monkeypatch: pytest.MonkeyPatch, *, unreadable: str, fails_in: str) -> None:
     """Fake ``PyInstaller.archive.readers``: it fails on the executable ``unreadable`` only.
 
-    ``fails_in`` is ``"executable"`` (no archive at the end of the file) or ``"PYZ"`` (the
-    archive opens, the PYZ in it is damaged).
+    ``fails_in`` is ``"executable"`` (no archive at the end of the file), ``"PYZ"`` (the archive
+    opens, the PYZ in it is damaged) or ``"names"`` (the PYZ opens, but its damaged table has a
+    module name that is not a string).
     """
 
     class FakeReader:
@@ -118,6 +119,8 @@ def fake_reader(monkeypatch: pytest.MonkeyPatch, *, unreadable: str, fails_in: s
                 raise RuntimeError("no magic pattern")
 
         def open_embedded_archive(self, name: str) -> SimpleNamespace:
+            if self.damaged and fails_in == "names":
+                return SimpleNamespace(toc=dict.fromkeys([*CLEAN, 73]))
             if self.damaged:
                 raise struct.error("damaged PYZ")
             return SimpleNamespace(toc=dict.fromkeys(CLEAN))
@@ -135,6 +138,7 @@ def fake_reader(monkeypatch: pytest.MonkeyPatch, *, unreadable: str, fails_in: s
     [
         ("executable", "RuntimeError: no magic pattern"),
         ("PYZ", "error: damaged PYZ"),  # struct.error has the class name "error"
+        ("names", "TypeError: a module name in PYZ.pyz is not a string"),
     ],
 )
 def test_unreadable_executable_is_one_error_next_to_the_other_problems(
