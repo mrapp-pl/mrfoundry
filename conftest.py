@@ -212,8 +212,8 @@ def _dispose_window(qapp: "QApplication", window: "QWidget") -> None:
 
     A window whose background job still runs is not deleted: the job's thread would keep
     running with its signals connected to the deleted window. The job is waited for (at most
-    ``_DISPOSE_JOB_WAIT_S``); if it still runs then, or the window refuses to close because
-    of it, the test fails with a message naming the job and the window is left alive.
+    ``_DISPOSE_JOB_WAIT_S``), and so is a job that closing the window starts; if it still runs
+    then, the test fails with a message naming the job and the window is left alive.
     """
     from PySide6.QtCore import QEvent
     from shiboken6 import isValid
@@ -221,15 +221,13 @@ def _dispose_window(qapp: "QApplication", window: "QWidget") -> None:
     if not isValid(window):
         return
     job = _wait_for_job(qapp, window)
+    if job is None and not window.close():
+        # Closing can start a job itself: the save of unsaved changes.
+        job = _wait_for_job(qapp, window)
     if job is not None:
         pytest.fail(
             f"dispose_window: the window's background job {job!r} still runs after "
             f"{_DISPOSE_JOB_WAIT_S:g} s; the window is not deleted under a running job"
-        )
-    if not window.close() and (job := _running_job(window)) is not None:
-        pytest.fail(
-            f"dispose_window: the window refused to close while its background job {job!r} "
-            "runs; the window is not deleted under a running job"
         )
     window.deleteLater()
     qapp.processEvents()

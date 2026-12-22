@@ -128,3 +128,34 @@ def test_a_job_that_ends_during_the_wait_is_waited_for(
     assert not isValid(window), "the window was not deleted after its job ended"
     # The window finished the job (its handler ran) before it was deleted.
     assert outcome == ["succeeded"]
+
+
+def test_a_job_started_by_closing_is_waited_for(
+    qapp: "QApplication",
+    window: "MainWindow",
+    release: threading.Event,
+    dispose_window: DisposeWindow,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Closing with unsaved changes saves them in a job and refuses the close meanwhile."""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QMessageBox
+    from shiboken6 import isValid
+
+    outcome: list[str] = []
+
+    def save(**_kwargs: object) -> None:
+        _start_blocking_job(window, release, outcome)
+        window._modified = False
+        QTimer.singleShot(_RELEASE_DELAY_MS, release.set)
+
+    monkeypatch.setattr(window, "_modified", True)
+    monkeypatch.setattr(window, "_project_path", tmp_path / "project.mrf")
+    monkeypatch.setattr(window, "_ask_save_changes", lambda _path: QMessageBox.StandardButton.Save)
+    monkeypatch.setattr(window, "save_current_project", save)
+
+    dispose_window(qapp, window)
+
+    assert outcome == ["succeeded"], "the window was deleted while its save job ran"
+    assert not isValid(window)
