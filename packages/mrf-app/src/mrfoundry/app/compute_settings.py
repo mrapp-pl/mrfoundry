@@ -3,8 +3,9 @@
 :class:`ComputeSettings` holds what the user chose: the number of threads (or all available)
 and the memory mode of :mod:`mrfoundry.app.compute_budget`. :func:`load_compute_settings` and
 :func:`save_compute_settings` read and write it in a ``QSettings`` the caller gives, and
-:func:`threads_to_use` turns the stored number into the threads to use on this computer. No
-dialog and no analysis uses them yet.
+:func:`threads_to_use` turns the stored number into the threads to use on this computer.
+:mod:`mrfoundry.app.compute_settings_dialog` lets the user edit a :class:`ComputeSettings`;
+nothing in the app loads or saves the settings yet, and no analysis uses them.
 
 Each field is stored as text under one key: a decimal number, or a word for "all available"
 and for the maximum mode. Text reads back the same from an INI file and from the Windows
