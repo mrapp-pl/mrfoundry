@@ -19,9 +19,11 @@ on:
       - "uv.lock"
       - "tools/build_app_icon.py"
       - "tools/bundle_metadata.py"
+      - "tools/check_bundle_loose_modules.py"
       - "tools/check_bundle_notices.py"
       - "tools/check_bundle_packages.py"
       - "tools/check_bundle_tool_versions.py"
+      - "tools/tests/test_check_bundle_loose_modules.py"
       - "tools/tests/test_check_bundle_notices.py"
       - "tools/tests/test_check_bundle_packages.py"
       - "tools/tests/test_check_bundle_packages_gaps_i2.py"
@@ -491,6 +493,13 @@ jobs:
           # names is in tools/check_bundle_packages.py; it reads the executables with
           # PyInstaller's archive reader, so it runs in the build environment.
           uv run --no-sync python tools/check_bundle_packages.py dist\mrfoundry
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check that the PySide6 and shiboken6 modules are loose files (#245)
+        run: |
+          # LGPL: installer/README.md says they are separate files. Fails when one of them is in
+          # the PYZ of mrfoundry.exe or mrf.exe again (module_collection_mode in the spec).
+          uv run --no-sync python tools/check_bundle_loose_modules.py dist\mrfoundry
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Check that every distribution in the bundle has a third-party notice

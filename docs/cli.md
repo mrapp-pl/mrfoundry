@@ -26,6 +26,8 @@ positional arguments:
     analyze      run the distance-field analysis and store it in the project
     run          run the project's whole pipeline and store the results in the
                  project
+    mesh         generate the voxel grid of a project and print its figures
+                 (nothing is stored)
     info         show the content of a .mrcast project
     set-mold     set the mold top and the flat parting plane of a .mrcast
                  project
@@ -268,6 +270,82 @@ total time: 0.092 s
 ```
 
 Warnings and hints go to stderr and do not change the exit code, as with `mrf analyze`.
+
+### `mrf mesh`
+
+Generates the voxel grid of the project's model and prints its figures, to see the grid an
+analysis would use before running one. It takes the grid options of `mrf analyze` and uses
+the same number of threads, and it stores nothing: the project file is not changed.
+
+```text
+$ mrf mesh --help
+usage: mrf mesh [-h] [--spacing-mm X] [--thinnest-wall-mm T]
+                [--surface-out PATH] [--force]
+                project
+
+Generate the voxel grid of the project's casting model, the one an analysis
+with the same grid options would use, and print its figures. The project file
+is not changed.
+
+positional arguments:
+  project               the .mrcast project file (not changed)
+
+options:
+  -h, --help            show this help message and exit
+  --spacing-mm X        largest voxel edge length in mm, fitted to the model
+                        per axis (default: chosen from the thinnest wall)
+  --thinnest-wall-mm T  thickness of the thinnest relevant wall in mm, used as
+                        given instead of the estimate (for the spacing, unless
+                        --spacing-mm is given, and for the check)
+  --surface-out PATH    also write the boundary surface of the inside voxels,
+                        in millimeters, as STL or VTK (by the suffix: .stl or
+                        .vtk)
+  --force               overwrite the surface file if it exists
+```
+
+On the T0 plate (20 mm wall, 100 x 100 mm) written by
+`tools/make_t0_models.py models --solids plate` and imported with
+`mrf import models/plate.step -o plate.mrcast`:
+
+```text
+$ mrf mesh plate.mrcast --surface-out plate_voxels.stl
+spacing (x, y, z): 3.226 x 3.226 x 2.857 mm
+requested spacing: 3.284 mm (chosen from the thinnest wall)
+grid: 33 x 33 x 9 voxels
+cells: 9801
+inside voxels: 6727
+working memory per pass that grows with the grid: at most 0.402 MB (PEAK_BYTES_PER_CELL = 41 bytes per cell)
+thinnest wall: 20 mm ± 6 mm (estimated)
+voxels across the thinnest wall: 6.2 (at least 4 needed)
+voxel volume: 200 cm3
+model volume: 200 cm3
+voxel volume deviation: +0.0 %
+surface with no inside voxel nearby: 0 %
+surface with no outside voxel nearby: 0 %
+surface on too thin sections (below 12.9 mm): 0 %
+located, no inside voxel nearby: 0 of 20000 samples, on 0 triangles
+located, no outside voxel nearby: 0 of 20000 samples, on 0 triangles
+located, too thin sections: 0 of 3334 samples, on 0 triangles
+automatic-spacing passes: 3, estimate settled
+warnings: 0
+surface: plate_voxels.stl (5580 triangles, vertices in mm)
+```
+
+* The memory figure is an upper bound on the working memory of one grid generation pass that
+  grows with the grid: the number of cells times `PEAK_BYTES_PER_CELL`. It is derived from
+  the array types of the generator, not measured, and leaves out the parts that do not grow
+  with the grid and the memory of a later analysis.
+* The voxel and model volumes are those of the fill check: where bodies overlap, both count
+  the overlap once per body. The three surface shares are shares of surface sample points; the
+  `located` lines give the sample counts and the number of triangles of the model that hold
+  one of them.
+* Warnings of the import and of the grid are printed on stderr as `warning: ...`, counted on
+  the `warnings:` line, and do not change the exit code.
+* `--surface-out` writes the faces between inside and outside voxels, as a binary STL or a
+  legacy ASCII VTK file, with the vertices in millimeters. An existing file is replaced only
+  with `--force` (else exit code 1), and the project file never. An unknown suffix, or a path
+  that cannot be written, is one `error:` line with exit code 2. A grid with no inside voxel
+  has no surface: the figures are printed, then an `error:` line, with exit code 1.
 
 ### `mrf info`
 
@@ -910,7 +988,7 @@ console keeps its own encoding.
 | --- | --- |
 | 0 | Success (warnings allowed) |
 | 1 | Error |
-| 2 | Invalid command line (printed by the argument parser) |
+| 2 | Invalid command line (printed by the argument parser), or a `--surface-out` path of `mrf mesh` with an unknown suffix or that cannot be written |
 | 130 | Interrupted with Ctrl-C (prints `error: interrupted`) |
 
 When the reader of stdout goes away before `mrf` has written everything (for example
@@ -970,7 +1048,7 @@ error: the analysis finished, but its result is too large to store in the projec
 
 (The sizes in this example are illustrative, not measured.)
 
-`mrf import`, `mrf report` and `mrf export-step` refuse to overwrite an existing output file unless `--force` is
-given. For an unexpected error, the line reads `error: unexpected <ExceptionType>: ...`; the
+`mrf import`, `mrf report`, `mrf export-step` and `mrf mesh --surface-out` refuse to overwrite an existing output
+file unless `--force` is given. For an unexpected error, the line reads `error: unexpected <ExceptionType>: ...`; the
 traceback is logged and shown on stderr only with the global `--verbose`, which goes before
 the command: `mrf --verbose analyze block.mrcast`.
