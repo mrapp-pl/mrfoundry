@@ -15,6 +15,7 @@ on:
       - "docs/user/**"
       - "packages/*/src/**"
       - "packages/*/pyproject.toml"
+      - "packages/mrf-native/CMakeLists.txt"
       - "pyproject.toml"
       - "uv.lock"
       - "tools/build_app_icon.py"
@@ -235,7 +236,10 @@ jobs:
           # uninstaller last. Third-party DLLs are left as the vendors shipped them. /fd and /td
           # are required by current signtool builds; /sha1 selects the imported certificate
           # (https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool).
-          foreach ($name in 'mrfoundry.exe', 'mrf.exe') {
+          # The compiled module of mrf-native is ours too.
+          $native = @(Get-ChildItem dist\mrfoundry\_internal\mrfoundry\native -Filter '_native.*.pyd')
+          if ($native.Count -ne 1) { throw "expected one _native.*.pyd in the bundle, found $($native.Count)" }
+          foreach ($name in 'mrfoundry.exe', 'mrf.exe', "_internal\mrfoundry\native\$($native[0].Name)") {
             & $env:SIGNTOOL sign /fd SHA256 /tr $env:TIMESTAMP_URL /td SHA256 /sha1 $env:SIGN_THUMBPRINT "dist\mrfoundry\$name"
             if ($LASTEXITCODE -ne 0) { throw "signtool sign failed for $name (exit $LASTEXITCODE)" }
           }
@@ -284,7 +288,7 @@ jobs:
             throw "licenses\LICENSE.txt is missing from the bundle or differs from LICENSE"
           }
           $text = Get-Content $notices -Raw
-          foreach ($name in 'PySide6', 'shiboken6', 'edt', 'cadquery-ocp-novtk', 'vtk', 'numpy', 'scipy') {
+          foreach ($name in 'PySide6', 'shiboken6', 'edt', 'cadquery-ocp-novtk', 'vtk', 'numpy', 'scipy', 'nanobind', 'robin-map') {
             if ($text -notmatch "(?m)^$([regex]::Escape($name)) \d") { throw "$name is not in the notices" }
           }
           if (-not (Get-ChildItem "$bundled\packages" -Recurse -File)) { throw "no license files copied" }
@@ -314,6 +318,9 @@ jobs:
           if (-not $analysis) { throw "$Name smoke test: no analysis line in the log" }
           $step = Select-String -Path $Log -Pattern 'STEP round trip: .*, ([0-9.]+) s$'
           if (-not $step) { throw "$Name smoke test: no STEP round trip line in the log" }
+          # The compiled module of mrf-native must be in the bundle and run (#1713).
+          $native = Select-String -Path $Log -Pattern 'native module: _native\.\S+\.pyd, C\+\+ [0-9]+$'
+          if (-not $native) { throw "$Name smoke test: no native module line in the log" }
           $report = Select-String -Path $Log -Pattern 'report: HTML [0-9]+ bytes, PDF [0-9]+ bytes \(starts with %PDF-\), [0-9.]+ s$'
           if (-not $report) { throw "$Name smoke test: no report line in the log" }
           # The provenance must record the commit stamped by the build (installer/mrfoundry.spec):
@@ -426,6 +433,10 @@ jobs:
         run: |
           # Facts only: file, size, SHA-256 and the owning distribution (from RECORD files).
           uv run --no-sync python tools/native_binaries_inventory.py dist\mrfoundry "$env:RUNNER_TEMP\native-binaries"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The DLLs our own module links to (pefile comes with PyInstaller on Windows). For the log.
+          $native = (Get-Item dist\mrfoundry\_internal\mrfoundry\native\_native.*.pyd).FullName
+          uv run --no-sync python -c "import pefile, sys; print('mrf-native imports:', *[e.dll.decode() for e in pefile.PE(sys.argv[1]).DIRECTORY_ENTRY_IMPORT])" $native
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $md = Get-Content "$env:RUNNER_TEMP\native-binaries\native-binaries.md" -TotalCount 40
           $md | Add-Content $env:GITHUB_STEP_SUMMARY
@@ -654,7 +665,8 @@ jobs:
         run: |
           # Facts only: Get-AuthenticodeSignature of every PE file (.exe, .dll, .pyd) of the bundle,
           # the setup and the installed uninstaller. "ours" are the files this project builds:
-          # mrfoundry.exe, mrf.exe, the setup and unins*.exe. Everything else is third party.
+          # mrfoundry.exe, mrf.exe, the compiled module of mrf-native, the setup and unins*.exe.
+          # Everything else is third party.
           $installed = "$env:RUNNER_TEMP\installed"
           $files = @(Get-ChildItem dist\mrfoundry -Recurse -File | Where-Object { '.exe', '.dll', '.pyd' -contains $_.Extension.ToLower() })
           $files += Get-Item $env:SETUP_EXE
@@ -664,7 +676,7 @@ jobs:
             $sig = Get-AuthenticodeSignature -LiteralPath $f.FullName
             $subject = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '' }
             $cn = if ($subject -match 'CN=("[^"]+"|[^,]+)') { $Matches[1].Trim('"') } else { '' }
-            $ours = ($ourNames -contains $f.Name) -or ($f.Name -like 'unins*.exe')
+            $ours = ($ourNames -contains $f.Name) -or ($f.Name -like 'unins*.exe') -or ($f.FullName -like '*\_internal\mrfoundry\native\_native.*.pyd')
             [pscustomobject]@{
               Owner = $(if ($ours) { 'ours' } else { 'third party' })
               Status = $sig.Status.ToString()

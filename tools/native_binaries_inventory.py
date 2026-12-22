@@ -18,6 +18,9 @@ The owning distribution comes from the ``RECORD`` files of the installed distrib
    (``candidates`` lists them), ``(none)`` when none does (CPython, the MSVC runtime and
    similar components that are not Python distributions).
 
+Distributions named ``mrf-*`` are our own code (the extension module of ``mrf-native``). Their
+groups have ``"own": true`` in the JSON file and "(own)" after the name in the Markdown file.
+
 Usage (from the repository root, with the workspace synced as for the build)::
 
     uv run --no-sync python tools/native_binaries_inventory.py BUNDLE_DIR OUTPUT_DIR
@@ -50,6 +53,7 @@ QT_TRANSLATIONS_DIR = "/pyside6/translations/"
 QT_TRANSLATIONS_SUFFIX = ".qm"
 NO_OWNER = "(none)"
 AMBIGUOUS = "(ambiguous)"
+OWN_PREFIX = "mrf-"  # the workspace packages, as in tools/check_bundle_notices.py
 JSON_NAME = "native-binaries.json"
 MARKDOWN_NAME = "native-binaries.md"
 
@@ -168,6 +172,11 @@ def build_inventory(bundle: Path, dists: Iterable[DistFiles]) -> list[Binary]:
     return result
 
 
+def is_own(owner: str) -> bool:
+    """True when the owner label (``<name> <version>``) is one of our own packages."""
+    return owner.lower().replace("_", "-").startswith(OWN_PREFIX)
+
+
 def group_by_owner(binaries: Iterable[Binary]) -> dict[str, list[Binary]]:
     groups: dict[str, list[Binary]] = defaultdict(list)
     for binary in binaries:
@@ -183,6 +192,7 @@ def render_json(binaries: list[Binary]) -> str:
         "groups": [
             {
                 "owner": owner,
+                "own": is_own(owner),
                 "files": [
                     {
                         "path": b.path,
@@ -212,11 +222,12 @@ def render_markdown(binaries: list[Binary]) -> str:
         "| --- | ---: | ---: |",
     ]
     for owner, items in groups.items():
-        lines.append(f"| {owner} | {len(items)} | {sum(b.size for b in items):,} |")
+        label = f"{owner} (own)" if is_own(owner) else owner
+        lines.append(f"| {label} | {len(items)} | {sum(b.size for b in items):,} |")
     for owner, items in groups.items():
         lines += [
             "",
-            f"## {owner}",
+            f"## {owner} (own)" if is_own(owner) else f"## {owner}",
             "",
             "| File | Size | SHA-256 | Match |",
             "| --- | ---: | --- | --- |",

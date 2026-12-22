@@ -56,6 +56,7 @@ def _stub_checks(monkeypatch: pytest.MonkeyPatch, *, fail_in: str | None = None)
         "_check_analysis",
         "_check_hot_spots",
         "_check_step",
+        "_check_native",
         "_check_report",
     ):
         monkeypatch.setattr(smoke_test, name, make(name))
@@ -80,6 +81,7 @@ def test_success_exits_zero_and_writes_the_log_file(
         "_check_analysis",
         "_check_hot_spots",
         "_check_step",
+        "_check_native",
         "_check_report",
     ]
     text = log_path.read_text(encoding="utf-8")

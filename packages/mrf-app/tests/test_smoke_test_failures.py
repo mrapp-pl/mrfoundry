@@ -7,6 +7,7 @@ attribute on the source module; nothing is computed for real on the failing path
 from __future__ import annotations
 
 import io
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -179,3 +180,47 @@ def test_an_unwritable_log_path_without_stderr_fails_silently(
     monkeypatch.setattr(smoke_test, "_run_logged", lambda _qt_argv, _log: 0)
     monkeypatch.setattr(sys, "stderr", None)
     assert smoke_test.run_smoke_test([], _unwritable_log_paths(tmp_path)["a folder"]) == 1
+
+
+def _hide_native(monkeypatch: pytest.MonkeyPatch, hidden: str) -> None:
+    """Make ``hidden`` unimportable: a None entry in ``sys.modules`` stops the import."""
+    for name in ("mrfoundry.native", "mrfoundry.native._native"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    monkeypatch.setitem(sys.modules, hidden, None)
+
+
+def test_the_native_module_is_called_and_logged() -> None:
+    stream = io.StringIO()
+    smoke_test._check_native(_Log(stream))
+    assert re.search(r"native module: _native\.\S+, C\+\+ \d+$", stream.getvalue().rstrip())
+
+
+@pytest.mark.parametrize("frozen", [False, True])
+def test_a_missing_compiled_module_fails(monkeypatch: pytest.MonkeyPatch, frozen: bool) -> None:
+    """The bundle before #1713: the Python file is there, the compiled module is not."""
+    monkeypatch.setattr(sys, "frozen", frozen, raising=False)
+    _hide_native(monkeypatch, "mrfoundry.native._native")
+    with pytest.raises(ImportError, match=r"mrfoundry\.native\._native"):
+        smoke_test._check_native(_log())
+
+
+def test_a_bundle_without_the_native_package_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    _hide_native(monkeypatch, "mrfoundry.native")
+    with pytest.raises(ImportError, match=r"mrfoundry\.native"):
+        smoke_test._check_native(_log())
+
+
+def test_a_source_run_without_mrf_native_skips_the_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("importlib.util.find_spec", lambda _name: None)
+    stream = io.StringIO()
+    smoke_test._check_native(_Log(stream))
+    assert "native module SKIPPED" in stream.getvalue()
+
+
+def test_a_wrong_native_result_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    import mrfoundry.native
+
+    monkeypatch.setattr(mrfoundry.native, "add", lambda _a, _b: 0)
+    with pytest.raises(RuntimeError, match="returned 0"):
+        smoke_test._check_native(_log())
