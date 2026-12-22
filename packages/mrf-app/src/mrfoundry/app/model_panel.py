@@ -384,8 +384,8 @@ def _any_pair_in_regions(
 class _MeshNumbers:
     """The mesh quantities the panel shows, read once per imported result.
 
-    Each of ``SurfaceMesh.is_watertight``, ``area_m2`` and ``volume_m3`` builds a new
-    trimesh; reading them on every text update (every language switch) blocked the GUI.
+    ``SurfaceMesh.is_watertight``, ``area_m2`` and ``volume_m3`` cost seconds for a large
+    mesh unless a job computed them on the worker thread (``precompute_properties``).
     ``volume_m3`` is ``None`` when the panel does not show a volume (a surface that is not
     watertight, or an import warning that makes the volume unreliable), so it is not read.
     ``area_m2`` is ``None`` when separate bodies touch or overlap (module docstring), so the

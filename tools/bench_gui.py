@@ -45,10 +45,11 @@ no alarm beyond the threshold check.
 
 ``--profile PATH`` writes a ``cProfile`` dump (readable with ``pstats``) of the import and
 open-project interactions and prints the top ``--profile-top`` functions to stderr, so the
-JSON on stdout does not change. ``cProfile`` sees only the thread that enables it: this is the
-GUI thread (the synchronous start and the event processing, which is what ``blocked_s``
-measures), not the background worker. It slows the run, so do not read the timings of a
-profiled run as measurements.
+JSON on stdout does not change. On Python 3.13 ``cProfile`` is built on ``sys.monitoring``,
+which is process-wide, so it also sees the background worker thread (checked with a plain
+thread): the listing mixes both threads. The GUI-thread part, which is what ``blocked_s``
+measures, is the subtree of ``MainWindow._on_job_succeeded`` and of the synchronous start. It
+slows the run, so do not read the timings of a profiled run as measurements.
 """
 
 from __future__ import annotations
