@@ -1,14 +1,16 @@
 """Tests for ``tools/check_bundle_loose_modules.py`` and the setting of the spec it guards.
 
 The tool reads the PYZ archives with ``pyz_modules`` of ``tools/check_bundle_packages.py``,
-whose tests read real archives; here it is replaced, so these tests run without PyInstaller.
+whose tests read real archives; here it, or the PyInstaller reader it uses, is replaced, so these
+tests run without PyInstaller.
 """
 
 import ast
 import importlib.util
+import struct
 import sys
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -99,6 +101,73 @@ def test_missing_executable_and_wrong_archive_fail(
     assert len(problems) == 2
     assert "mrf.exe does not exist" in problems[0]
     assert problems[1] == "mrfoundry.exe PYZ.pyz: no mrfoundry module in the PYZ"
+
+
+def fake_reader(monkeypatch: pytest.MonkeyPatch, *, unreadable: str, fails_in: str) -> None:
+    """Fake ``PyInstaller.archive.readers``: it fails on the executable ``unreadable`` only.
+
+    ``fails_in`` is ``"executable"`` (no archive at the end of the file) or ``"PYZ"`` (the
+    archive opens, the PYZ in it is damaged).
+    """
+
+    class FakeReader:
+        def __init__(self, path: str) -> None:
+            self.damaged = Path(path).name == unreadable
+            self.toc = {"PYZ.pyz": (0, 0, 0, 0, "z")}
+            if self.damaged and fails_in == "executable":
+                raise RuntimeError("no magic pattern")
+
+        def open_embedded_archive(self, name: str) -> SimpleNamespace:
+            if self.damaged:
+                raise struct.error("damaged PYZ")
+            return SimpleNamespace(toc=dict.fromkeys(CLEAN))
+
+    readers = ModuleType("PyInstaller.archive.readers")
+    readers.CArchiveReader = FakeReader  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "PyInstaller", ModuleType("PyInstaller"))
+    monkeypatch.setitem(sys.modules, "PyInstaller.archive", ModuleType("PyInstaller.archive"))
+    monkeypatch.setitem(sys.modules, "PyInstaller.archive.readers", readers)
+
+
+@pytest.mark.parametrize("unreadable", ["mrfoundry.exe", "mrf.exe"])
+@pytest.mark.parametrize(
+    ("fails_in", "reason"),
+    [
+        ("executable", "RuntimeError: no magic pattern"),
+        ("PYZ", "error: damaged PYZ"),  # struct.error has the class name "error"
+    ],
+)
+def test_unreadable_executable_is_one_error_next_to_the_other_problems(
+    tool: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    unreadable: str,
+    fails_in: str,
+    reason: str,
+) -> None:
+    bundle = make_bundle(tmp_path, tool)
+    (bundle / "_internal/PySide6/support/deprecated.py").unlink()
+    (bundle / "_internal/setuptools").mkdir()
+    fake_reader(monkeypatch, unreadable=unreadable, fails_in=fails_in)
+    readable = {"mrfoundry.exe": "mrf.exe", "mrf.exe": "mrfoundry.exe"}[unreadable]
+    line = f"error: {unreadable}: PyInstaller's reader cannot read the executable ({reason})"
+
+    assert tool.main([str(bundle)]) == 1
+    out, err = capsys.readouterr()
+    assert err.splitlines() == [
+        "error: _internal/PySide6/support/deprecated.py is not a file in the bundle",
+        line,
+    ]
+    assert f"{readable} PYZ.pyz: {len(CLEAN)} modules checked" in out
+
+    assert tool.packages_tool.main([str(bundle)]) == 1
+    out, err = capsys.readouterr()
+    assert err.splitlines() == [
+        "error: dev or build-only packages in _internal: setuptools",
+        line,
+    ]
+    assert f"{readable} PYZ.pyz: {len(CLEAN)} modules checked" in out
 
 
 def test_spec_collects_the_packages_as_source_files_for_both_executables(
