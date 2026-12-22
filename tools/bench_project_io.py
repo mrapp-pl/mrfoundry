@@ -53,7 +53,8 @@ sizes. ``--out`` writes the raw JSON of whichever mode ran.
 Sizes and counts are checked before any run: ``--edge-voxels``, ``--repeat`` and
 ``--blob-mib`` must be at least 1, the ``--estimate-*`` values and ``--timeout-s`` positive
 and finite, and the directory of ``--out`` must exist while ``--out`` itself is not a
-directory.
+directory. The estimates of the ``--edge-voxels`` mode are computed before the first size runs
+too: a bounding box or a voxel size for which they cannot be computed is a usage error.
 
 A size of ``--edge-voxels`` whose child process times out (``--timeout-s``) or fails does not
 end the run: the tool prints one line ``[<edge>] failed: <reason>`` on stderr and goes on with
@@ -61,10 +62,14 @@ the next size. The tables hold the measured sizes only. ``--out`` holds every si
 the order they ran; a failed one has only ``edge_voxels``, ``voxel_mm`` and ``error`` (the
 reason).
 
-Exit code 0 when no size failed, 1 when at least one size of ``--edge-voxels`` failed (the
-tables and ``--out`` are still written), 2 for bad arguments. A child process that times out or
-fails in ``--blob-mib`` or ``--limit-demo`` still ends the run with a traceback (also exit
-code 1) and without ``--out``.
+``--blob-mib`` does the same: a failed size prints ``[<size> MiB] failed: <reason>`` on stderr,
+the next sizes still run, and its record in ``--out`` has only ``blob_mib`` and ``error``. A
+``--limit-demo`` that times out or fails prints ``limit demo failed: <reason>`` on stderr and
+does not write ``--out``.
+
+Exit code 0 when nothing failed, 1 when at least one size of ``--edge-voxels`` or
+``--blob-mib`` failed (the tables and ``--out`` are still written) or when the limit demo
+failed, 2 for bad arguments.
 
 The large sizes are a measurement of the machine they run on, not part of CI. Keep the peak
 below the free memory of the machine: check it before each large size.
@@ -154,6 +159,8 @@ def finest_voxel_mm_under_limit(
             if low == 0.0:
                 raise OverflowError
     except OverflowError:
+        # Either the ``raise`` above (``low`` reached zero) or ``grid_voxels``: ``math.ceil`` of
+        # an infinite quotient, when ``edge / low`` is too large for a float.
         raise ValueError("no voxel size is fine enough to exceed the limit") from None
     for _ in range(100):
         middle = math.sqrt(low) * math.sqrt(high)  # ``low * high`` can underflow
@@ -440,12 +447,17 @@ def _median(values: Sequence[float]) -> float:
     return statistics.median(values)
 
 
+def _spawn_named(name: str, args: list[str], timeout_s: float) -> dict[str, Any]:
+    """Run a child process; a timeout is a ``RuntimeError`` that starts with ``name``."""
+    try:
+        return _spawn(args, timeout_s)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"{name} timed out after {timeout_s:g} s") from exc
+
+
 def _spawn_phase(phase: str, base: Sequence[str], timeout_s: float) -> dict[str, Any]:
     """Run one phase in a child process; a timeout names the phase."""
-    try:
-        return _spawn(["--worker", phase, *base], timeout_s)
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(f"{phase} timed out after {timeout_s:g} s") from exc
+    return _spawn_named(phase, ["--worker", phase, *base], timeout_s)
 
 
 def bench_size(
@@ -556,6 +568,31 @@ def format_estimates(bbox_mm: Sequence[float], voxel_mms: Sequence[float], limit
     return "\n".join(lines)
 
 
+def _estimates_text(bbox_mm: Sequence[float], voxel_mms: Sequence[float], limit_bytes: int) -> str:
+    """The estimates printed after the measurements: the table and the finest voxel size.
+
+    Raises:
+        ValueError: One of them cannot be computed; the message starts with the options to change.
+    """
+    try:
+        table = format_estimates(bbox_mm, voxel_mms, limit_bytes)
+    except OverflowError:
+        raise ValueError(
+            f"--estimate-bbox-mm, --estimate-voxel-mm: the grid of {list(bbox_mm)} mm at the "
+            f"voxel sizes {list(voxel_mms)} mm is too large to compute"
+        ) from None
+    try:
+        finest = finest_voxel_mm_under_limit(bbox_mm, limit_bytes)
+    except ValueError:
+        raise ValueError(
+            f"--estimate-bbox-mm: no finest voxel size can be found for {list(bbox_mm)} mm"
+        ) from None
+    return (
+        f"{table}\n\nFinest voxel size whose raw float32 field fits {limit_bytes} "
+        f"bytes at {bbox_mm} mm: {finest:.4g} mm"
+    )
+
+
 def _free_memory_gb() -> float | None:
     """Free memory on Windows; ``None`` elsewhere and when it cannot be read."""
     if sys.platform != "win32":
@@ -604,6 +641,41 @@ def _write_json(path: Path | None, data: Any) -> None:
     """Write ``data`` as indented JSON to ``path`` when ``--out`` was given."""
     if path is not None:
         path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+def _run_blobs(blob_mibs: Sequence[int], timeout_s: float, out: Path | None) -> int:
+    """Measure every blob size in a child process; a failed one does not end the run."""
+    records: list[dict[str, Any]] = []  # every size that ran, for --out
+    failed = False
+    for mib in blob_mibs:
+        try:
+            record = _spawn_named("blob", ["--worker-blob", str(mib)], timeout_s)
+        except Exception as exc:  # whatever went wrong, the other sizes are kept
+            failed = True
+            record = {"blob_mib": mib, "error": _one_line(exc)}
+            print(f"[{mib} MiB] failed: {record['error']}", file=sys.stderr)
+        else:
+            print(json.dumps(record))
+        records.append(record)
+    _write_json(out, records)
+    return 1 if failed else 0
+
+
+def _run_limit_demo(solid: str, timeout_s: float, out: Path | None) -> int:
+    """Run the limit demo in a child process and print what it returned."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="mrf_bench_io_") as tmp:
+            demo = _spawn_named(
+                "child",
+                ["--worker-limit-demo", tmp, "--edge-voxels", "16", "--solid", solid],
+                timeout_s,
+            )
+    except Exception as exc:  # one line instead of a traceback
+        print(f"limit demo failed: {_one_line(exc)}", file=sys.stderr)
+        return 1
+    print(json.dumps(demo, indent=2))
+    _write_json(out, demo)
+    return 0
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -661,26 +733,22 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(json.dumps(_blob_worker(Path(tmp), args.worker_blob)))
         return 0
     if args.blob_mib:
-        blobs = []
-        for mib in args.blob_mib:
-            blobs.append(_spawn(["--worker-blob", str(mib)], args.timeout_s))
-            print(json.dumps(blobs[-1]))
-        _write_json(args.out, blobs)
-        return 0
+        return _run_blobs(args.blob_mib, args.timeout_s, args.out)
     if args.worker_limit_demo is not None:
         print(json.dumps(_limit_demo(args.worker_limit_demo, args.edge_voxels[0], args.solid)))
         return 0
     if args.limit_demo:
-        with tempfile.TemporaryDirectory(prefix="mrf_bench_io_") as tmp:
-            demo = _spawn(
-                ["--worker-limit-demo", tmp, "--edge-voxels", "16", "--solid", args.solid],
-                args.timeout_s,
-            )
-        print(json.dumps(demo, indent=2))
-        _write_json(args.out, demo)
-        return 0
+        return _run_limit_demo(args.solid, args.timeout_s, args.out)
 
     from mrfoundry.project import DEFAULT_MAX_UNCOMPRESSED_BYTES
+
+    # Before any run, so measured sizes are not lost to a bad estimate option.
+    try:
+        estimates = _estimates_text(
+            args.estimate_bbox_mm, args.estimate_voxel_mm, DEFAULT_MAX_UNCOMPRESSED_BYTES
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
 
     results: list[SizeResult] = []
     records: list[SizeResult | SizeFailure] = []  # every size that ran, for --out
@@ -701,16 +769,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(format_table(results[-1:]), file=sys.stderr)
     print(format_table(results))
     print()
-    print(
-        format_estimates(
-            args.estimate_bbox_mm, args.estimate_voxel_mm, DEFAULT_MAX_UNCOMPRESSED_BYTES
-        )
-    )
-    finest = finest_voxel_mm_under_limit(args.estimate_bbox_mm, DEFAULT_MAX_UNCOMPRESSED_BYTES)
-    print(
-        f"\nFinest voxel size whose raw float32 field fits {DEFAULT_MAX_UNCOMPRESSED_BYTES} "
-        f"bytes at {args.estimate_bbox_mm} mm: {finest:.4g} mm"
-    )
+    print(estimates)
     _write_json(args.out, [r.__dict__ for r in records])
     return 1 if len(records) > len(results) else 0
 
