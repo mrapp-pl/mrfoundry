@@ -134,8 +134,10 @@ writer use. In the install folder they are separate files under `_internal\`, no
 Python extension modules, the Python modules of PySide6 and shiboken6 (`.py` files in
 `_internal\PySide6\` and `_internal\shiboken6\`) and OCCT's `TK*.dll` libraries
 (`_internal\cadquery_ocp_novtk.libs\`). The OCCT bindings (the `OCP` extension module) also hold
-code compiled from OCCT header files. `tools/check_bundle_loose_modules.py` fails the build when
-a PySide6 or shiboken6 module is in a PYZ archive or its file is missing.
+code compiled from OCCT header files. The shiboken6 library (`libshiboken6`) also has some
+Python source of its own built in, which is replaced together with that library. The Build
+Windows workflow runs `tools/check_bundle_loose_modules.py`, which fails when a PySide6 or
+shiboken6 module is in a PYZ archive or one of the `.py` files listed in the tool is missing.
 This is a statement of how the bundle is laid out, not a statement of license
 terms. mrFOUNDRY itself is under the [PolyForm Noncommercial License 1.0.0](../LICENSE)
 (ADR 0002): the setup shows it for acceptance, and the spec copies it to
