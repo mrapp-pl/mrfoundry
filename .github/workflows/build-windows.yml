@@ -15,6 +15,7 @@ on:
       - "docs/user/**"
       - "packages/*/src/**"
       - "packages/*/pyproject.toml"
+      - "packages/mrf-native/CMakeLists.txt"
       - "pyproject.toml"
       - "uv.lock"
       - "tools/build_app_icon.py"
@@ -284,7 +285,7 @@ jobs:
             throw "licenses\LICENSE.txt is missing from the bundle or differs from LICENSE"
           }
           $text = Get-Content $notices -Raw
-          foreach ($name in 'PySide6', 'shiboken6', 'edt', 'cadquery-ocp-novtk', 'vtk', 'numpy', 'scipy') {
+          foreach ($name in 'PySide6', 'shiboken6', 'edt', 'cadquery-ocp-novtk', 'vtk', 'numpy', 'scipy', 'nanobind', 'robin-map') {
             if ($text -notmatch "(?m)^$([regex]::Escape($name)) \d") { throw "$name is not in the notices" }
           }
           if (-not (Get-ChildItem "$bundled\packages" -Recurse -File)) { throw "no license files copied" }
@@ -314,6 +315,9 @@ jobs:
           if (-not $analysis) { throw "$Name smoke test: no analysis line in the log" }
           $step = Select-String -Path $Log -Pattern 'STEP round trip: .*, ([0-9.]+) s$'
           if (-not $step) { throw "$Name smoke test: no STEP round trip line in the log" }
+          # The compiled module of mrf-native must be in the bundle and run (#1713).
+          $native = Select-String -Path $Log -Pattern 'native module: _native\.\S+\.pyd, C\+\+ [0-9]+$'
+          if (-not $native) { throw "$Name smoke test: no native module line in the log" }
           $report = Select-String -Path $Log -Pattern 'report: HTML [0-9]+ bytes, PDF [0-9]+ bytes \(starts with %PDF-\), [0-9.]+ s$'
           if (-not $report) { throw "$Name smoke test: no report line in the log" }
           # The provenance must record the commit stamped by the build (installer/mrfoundry.spec):

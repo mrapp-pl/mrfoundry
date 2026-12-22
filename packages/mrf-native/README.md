@@ -116,7 +116,9 @@ copyright holder next to Wenzel Jakob: Hudson River Trading LLC
 `LICENSE` does not name it.
 
 A binary that is distributed with this module in it has to carry the copyright notices and
-license texts of nanobind (BSD-3-Clause, clause 2) and robin-map (MIT).
+license texts of nanobind (BSD-3-Clause, clause 2) and robin-map (MIT). The Windows bundle has
+them in `licenses\THIRD-PARTY-NOTICES.txt`; the texts are in `tools/notices_native.py`, which has
+to be updated together with the nanobind pin.
 
 The editable install that `uv sync` creates also puts an import redirect generated from
 scikit-build-core (`_editable_skbc_mrf_native.py`) into the virtual environment. It is not
