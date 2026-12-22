@@ -573,6 +573,7 @@ def test_choke_warns_for_mu_just_outside_its_range(mu: float) -> None:
     result = choke_with_mu_range(mu)
     assert result.value == choke(mu=mu).value
     assert codes(result) == {(WarningCode.OUT_OF_RANGE, LOSS_COEFFICIENT_QUANTITY)}
+    assert len(result.warnings) == 1
     assert result.warnings[0].value == mu
     assert result.warnings[0].valid_range == MU_RANGE
 
@@ -1547,7 +1548,8 @@ def test_mu_above_one_is_returned_with_a_warning() -> None:
 
 # Fictitious pour whose G8 denominator rho_l A_ch t sqrt(2 g H_eff) is exact in binary in any
 # order of multiplication: sqrt(2 * 8 * 0.25) = 2 m/s and A_ch = 2^-10 m2 give
-# 7000 * 2^-10 * 10 * 2 = 136.71875 kg. A mass of mu times that gives mu_i = mu exactly.
+# 7000 * 2^-10 * 10 * 2 = 136.71875 kg. For mu = 0.5 and mu = 1 (powers of two), a mass of mu
+# times that gives mu_i = mu exactly; for other mu the quotient can be off by an ulp.
 EXACT_GRAVITY_M_PER_S2 = 8.0
 EXACT_HEAD_M = 0.25
 EXACT_CHOKE_AREA_M2 = 2.0**-10
@@ -1589,7 +1591,10 @@ def test_mu_just_above_one_is_returned_with_a_warning() -> None:
     result = mu_of_exact_pour(mass, gravity_source_keys=G_KEY)
     assert result.value == math.nextafter(1.0, 2.0)
     assert codes(result) == {(WarningCode.OUT_OF_RANGE, LOSS_COEFFICIENT_QUANTITY)}
+    assert len(result.warnings) == 1
     assert result.warnings[0].value == result.value
+    assert result.warnings[0].valid_range == gating.LOSS_COEFFICIENT_LIMITS
+    assert "exclude the pour" in result.warnings[0].message
 
 
 @given(mass=positive, coefficient=positive, basis=st.sampled_from(list(MassBasis)))
