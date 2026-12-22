@@ -517,3 +517,54 @@ def test_the_default_number_of_layers_is_converged() -> None:
                 for profile in (coarse, fine)
             ]
             assert heads[0] == pytest.approx(heads[1], rel=tolerance), (shape, head_ratio)
+
+
+@pytest.mark.parametrize(
+    ("layers_thick", "bounds"),
+    [
+        # Upper bounds of the relative error at H / P = 1, 1.001, 1.01, 1.02 and 1.1.
+        (0.4, (1.0, 0.23, 0.024, 0.011, 0.0014)),
+        (1.4, (0.027, 0.028, 0.0095, 0.0055, 0.001)),
+        (2.45, (0.0095, 0.0105, 0.0055, 0.0035, 0.0007)),
+    ],
+)
+def test_a_thin_plate_at_the_top_has_the_documented_error(
+    layers_thick: float, bounds: tuple[float, ...]
+) -> None:
+    # The second table of the module docstring: a stem with a plate of 100 times its area.
+    rules = pytest.importorskip("mrfoundry.rules.fill_profile")
+    height, stem, plate = 0.2, 1e-4, 1e-2
+    thickness = layers_thick * height / DEFAULT_LAYER_COUNT
+    underside = height - thickness
+    mesh = boxes_union_mesh(
+        [((0.0, 0.0, 0.0), (0.01, 0.01, height)), ((0.0, 0.0, underside), (0.1, 0.1, height))]
+    )
+    profile = _profile(SurfaceMesh.from_arrays(mesh.vertices, mesh.faces))
+    for head_ratio, bound in zip((1.0, 1.001, 1.01, 1.02, 1.1), bounds, strict=True):
+        head = head_ratio * height
+        # The cross-section is constant in each of two layers: exact in closed form.
+        slow = plate * 2.0 * (math.sqrt(head - underside) - math.sqrt(max(head - height, 0.0)))
+        time = stem * 2.0 * (math.sqrt(head) - math.sqrt(head - underside)) + slow
+        exact = ((stem * underside + plate * thickness) / time) ** 2
+        value = rules.effective_head_from_fill_profile(
+            head,
+            levels_above_gate_m=profile.levels_above_gate_m,
+            cumulative_volumes_m3=profile.cumulative_volumes_m3,
+        ).value.effective_head_m
+        assert value == pytest.approx(exact, rel=bound), head_ratio
+
+
+def test_a_metal_level_close_to_the_bottom_has_the_documented_error() -> None:
+    # The point-down cone fills as z^3; at H / P = 0.05 only 20 of the 400 layers count.
+    rules = pytest.importorskip("mrfoundry.rules.fill_profile")
+    profile = _profile(SHAPES["point_down"][0]())
+    head = 0.05 * 0.2
+    value = rules.effective_head_from_fill_profile(
+        head,
+        levels_above_gate_m=profile.levels_above_gate_m,
+        cumulative_volumes_m3=profile.cumulative_volumes_m3,
+    ).value.effective_head_m
+    # int 3 z^2 dz / sqrt(H - z) from 0 to H is 16 H^2.5 / 5, and the volume is H^3.
+    exact = head * (5.0 / 16.0) ** 2
+    assert value == pytest.approx(exact, rel=0.017)
+    assert value != pytest.approx(exact, rel=0.01)

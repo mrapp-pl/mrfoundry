@@ -48,26 +48,65 @@ numerical parameter. The largest error of the effective head was measured on a s
 with the point up and one with the point down, with a bottom gate, against the integral in
 closed form. ``H`` is the metal level above the gate and ``P`` the top of the casting:
 
-======  ===================  ===================
-layers  H / P from 1.02 up   H / P from 0.5 to 1
-======  ===================  ===================
-50      0.12 %               1.2 %
-100     0.030 %              0.42 %
-200     0.008 %              0.15 %
-400     0.002 %              0.06 %
-800     0.0005 %             0.02 %
-======  ===================  ===================
+======  ==================  ======================
+layers  H / P from 1.02 up  H / P from 0.5 to 1.02
+======  ==================  ======================
+50      0.12 %              1.2 %
+100     0.030 %             0.42 %
+200     0.008 %             0.15 %
+400     0.002 %             0.06 %
+800     0.0005 %            0.02 %
+======  ==================  ======================
 
 A box is exact with any number of layers. The error falls with the square of the number of
 layers, and with its power 1.5 when the metal level lies in the casting or at its top, where the
-flow stops. Only the layers below the metal level count, so the error grows as it falls. The
-default is 400 layers.
+flow stops. Only the layers below the metal level count, so the error grows as it falls: with
+400 layers and the cone with the point down it is 1.6 % at ``H / P = 0.05``. The default is 400
+layers.
 
 The layers must be thinner than the parts of the casting that hold much of its volume, above
-all a flat part just below the metal level. For a 0.2 m high fictitious casting that ends in a
-wide plate 2 mm thick, layers of 4 mm gave an effective head 2.6 % too high at ``H / P = 1.1``,
-12 % at 1.02 and 79 % at 1; layers of 2 mm, with a level at the underside of the plate, gave
-less than 0.01 %.
+all a flat part just below the metal level. This function does not detect such a part and gives
+no warning. The next table shows the largest error of the effective head at the default of 400
+layers, for a stem that ends in a flat plate. The gate is at the bottom, ``C`` is the height of
+both together, and the plate has 4 to 100 times the area of the stem and is at least
+``C / 2000`` thick:
+
+==========  ======================
+layers  H / P from 1.02 up  H / P from 0.5 to 1.02
+======  ==================  ======================
+50      0.12 %              1.2 %
+100     0.030 %             0.42 %
+200     0.008 %             0.15 %
+400     0.002 %             0.06 %
+800     0.0005 %            0.02 %
+======  ==================  ======================
+
+A box is exact with any number of layers. The error falls with the square of the number of
+layers, and with its power 1.5 when the metal level lies in the casting or at its top, where the
+flow stops. Only the layers below the metal level count, so the error grows as it falls: with
+400 layers and the cone with the point down it is 1.6 % at ``H / P = 0.05``. The default is 400
+layers.
+
+The layers must be thinner than the parts of the casting that hold much of its volume, above
+all a flat part just below the metal level. The function does not detect such a part and gives
+no warning. The table shows the largest error of the effective head at the default of 400
+layers for a stem of the height ``C`` that ends in a flat plate, with a bottom gate, the plate 4
+to 100 times as wide in area as the stem and from ``C / 2000`` thick:
+
+==========  =================  =================  =================
+``H / P``   plate thinner      plate from 1 to 2  plate thicker
+            than one layer     layers thick       than 2 layers
+==========  =================  =================  =================
+1           161 %              2.6 %              0.9 %
+1.001       23 %               2.7 %              1.0 %
+1.01        2.3 %              0.9 %              0.5 %
+1.02        1.0 %              0.5 %              0.3 %
+1.1         0.13 %             0.09 %             0.07 %
+==========  =================  =================  =================
+
+With 400 layers, one layer of a 0.2 m high casting is 0.5 mm. For a plate thinner than one layer
+the effective head is too high, so a choke sized with it is too small. When a thin flat part
+lies just below the metal level, compare the result with that of more layers.
 
 Limits
 ------
