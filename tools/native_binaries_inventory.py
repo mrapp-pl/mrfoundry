@@ -105,7 +105,8 @@ def installed_distributions() -> list[DistFiles]:
         for package_path in files:
             if ".." in package_path.parts:  # scripts and data outside site-packages
                 continue
-            digest = record_hash_to_hex(str(package_path.hash)) if package_path.hash else None
+            recorded = package_path.hash  # a FileHash; its str() is not the RECORD format
+            digest = record_hash_to_hex(f"{recorded.mode}={recorded.value}") if recorded else None
             entry.files[package_path.as_posix().lower()] = digest
         found.setdefault(entry.label.lower(), entry)
     return list(found.values())
