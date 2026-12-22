@@ -9,8 +9,12 @@ Each ``RUN.json`` is the ``--out`` file of one ``tools/bench_edt.py`` run (kind 
 one ``tools/bench_hot_spots.py`` run (kind ``hot-spots``); ``--kind auto`` (the default) tells
 them apart by the JSON layout (an object with ``cases`` against a list of case results). The
 runs are repetitions of the same benchmark; the tool reduces every case to the median of its
-total time and records the spread across the repetitions, so that the noise of the runner is
-measured before any threshold is trusted. An EDT case is identified by label, grid path and
+total time and records the spread across the repetitions. All repetitions use one runner, so the
+spread is the noise within that runner; it cannot show the difference between two runners. The
+summary and the report therefore name the CPU model (``cpu_model``) of the machine this tool runs
+on, so run it on the machine that ran the benchmark, as the nightly does. The model comes from
+``/proc/cpuinfo``; where that file does not give one it is ``null``, and the report says that it
+is unknown. An EDT case is identified by label, grid path and
 voxel size (time = grid + EDT); a hot-spots case by shape and target voxel count (time = the
 median ``total_s`` of the run's repetitions; cases whose status is not ``ok`` are failures).
 The step (``--step``) is part of a hot-spots key unless it is the default ``zones``.
@@ -31,7 +35,9 @@ Comparison with a baseline (the summary of a previous nightly) is informational:
 whose median time grew by more than ``REGRESSION_THRESHOLD`` is reported as a GitHub
 ``::warning::`` annotation and in the Markdown report, unless the growth is within the noise
 measured by the runs themselves: it must also exceed the larger of the two summaries' spreads
-(``(max - min) / median``). The tool never fails because of a
+(``(max - min) / median``). The report names the CPU of both runs. When they differ, or one is
+unknown (for example a baseline written before ``cpu_model`` was recorded), the growth is still
+reported, with the note that it may come from the runner. The tool never fails because of a
 regression, and without ``--baseline`` it only reports that there is nothing to compare
 with. A baseline that cannot be read (corrupt or truncated download, not a summary) is
 reported as a ``::warning::`` and treated as no baseline. A run file that cannot be read, or
@@ -64,7 +70,11 @@ of the internal plan repository)."""
 
 SUMMARY_VERSION = 1
 """The summary layout is the same for every kind (``{version, runs, cases}``), so the version
-did not change when the ``hot-spots`` kind was added."""
+did not change when the ``hot-spots`` kind was added. The optional ``cpu_model`` did not change it
+either: a summary without it is still read, and its CPU is unknown."""
+
+CPUINFO = Path("/proc/cpuinfo")
+"""Where Linux names the CPU model (the nightly runs on Linux)."""
 
 KINDS = ("edt", "hot-spots")
 KIND_TITLES = {"edt": "EDT", "hot-spots": "Hot-spots"}
@@ -124,6 +134,37 @@ def seconds(value: Any) -> float:
     if not math.isfinite(result):
         raise ValueError(f"time {value!r} is not finite")
     return result
+
+
+def read_cpu_model(cpuinfo: Path = CPUINFO) -> str | None:
+    """CPU model of this machine (first ``model name`` of ``cpuinfo``), ``None`` if unknown.
+
+    The file does not exist outside Linux and has no ``model name`` on some architectures.
+    """
+    try:
+        text = cpuinfo.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        name, _, value = line.partition(":")
+        if name.strip() == "model name" and value.strip():
+            return _flat(value)
+    return None
+
+
+def summary_cpu_model(summary: dict[str, Any]) -> str | None:
+    """CPU model recorded in ``summary``; ``None`` if absent, empty or not a text."""
+    value = summary.get("cpu_model")
+    return (_flat(value) or None) if isinstance(value, str) else None
+
+
+def runner_note(current_cpu: str | None, baseline_cpu: str | None) -> str:
+    """Why a growth may come from the runner, or ``""`` when both runs name the same CPU."""
+    if current_cpu is None or baseline_cpu is None:
+        return "the CPU of at least one run is unknown, so the growth may come from the runner"
+    if current_cpu != baseline_cpu:
+        return "the CPUs differ, so the growth may come from the runner"
+    return ""
 
 
 def load_json(path: Path) -> Any:
@@ -253,10 +294,11 @@ def read_run_and_failures(
         ) from None
 
 
-def summarize(runs: Sequence[dict[str, float]]) -> dict[str, Any]:
+def summarize(runs: Sequence[dict[str, float]], cpu_model: str | None = None) -> dict[str, Any]:
     """Median, minimum, maximum and relative spread of the total time per case.
 
-    The spread is ``(max - min) / median`` over the repetitions of the case.
+    The spread is ``(max - min) / median`` over the repetitions of the case. ``cpu_model`` is
+    the CPU the runs were measured on (``None``: unknown).
     """
     samples: dict[str, list[float]] = {}
     for run in runs:
@@ -273,7 +315,12 @@ def summarize(runs: Sequence[dict[str, float]]) -> dict[str, Any]:
             "spread": (max(values) - min(values)) / median if median > 0 else 0.0,
             "repetitions": len(values),
         }
-    return {"version": SUMMARY_VERSION, "runs": len(runs), "cases": cases}
+    return {
+        "version": SUMMARY_VERSION,
+        "runs": len(runs),
+        "cpu_model": cpu_model,
+        "cases": cases,
+    }
 
 
 def compare(
@@ -282,8 +329,8 @@ def compare(
     """Cases present in both summaries, with the relative change of the median time.
 
     ``regression`` is ``True`` when the median grew by more than ``threshold`` and also by
-    more than the larger of the baseline's and the current spread (the runner's own noise,
-    see :func:`summarize`; a missing spread counts as 0). Cases that exist in only one
+    more than the larger of the baseline's and the current spread (the noise within
+    one runner, see :func:`summarize`; a missing spread counts as 0). Cases that exist in only one
     summary are left out.
     """
     rows: list[dict[str, Any]] = []
@@ -358,10 +405,15 @@ def markdown(
     missing: Sequence[str] = (),
     baseline_unreadable: bool = False,
     failed: Sequence[tuple[str, int, str]] = (),
+    baseline_cpu: str | None = None,
 ) -> str:
+    """The Markdown report; ``baseline_cpu`` is the baseline's CPU model (``None``: unknown)."""
+    current_cpu = summary_cpu_model(summary)
     what = "(total time = grid + EDT)" if kind == "edt" else "(median total time per run)"
     lines = [
         f"{KIND_TITLES[kind]} benchmark, {summary['runs']} repetitions {what}.",
+        "",
+        f"CPU of this run: {current_cpu or 'unknown'}.",
         "",
         "| case | median s | min s | max s | spread |",
         "|---|---|---|---|---|",
@@ -407,14 +459,21 @@ def markdown(
         else:
             lines.append("No previous nightly benchmark found: nothing to compare with.")
     else:
+        note = runner_note(current_cpu, baseline_cpu)
         lines += [
             f"Comparison with the previous nightly (warning above {REGRESSION_THRESHOLD:.0%}):",
+            "",
+            f"CPU of the previous nightly: {baseline_cpu or 'unknown'}; "
+            f"of this run: {current_cpu or 'unknown'}"
+            + (f" ({note})." if note else " (same model)."),
             "",
             "| case | previous s | current s | change | |",
             "|---|---|---|---|---|",
         ]
         for r in comparison:
-            flag = "REGRESSION" if r["regression"] else ""
+            flag = ""
+            if r["regression"]:
+                flag = "REGRESSION (may come from the runner)" if note else "REGRESSION"
             lines.append(
                 f"| {r['case']} | {r['baseline_s']:.3f} | {r['current_s']:.3f} "
                 f"| {r['change'] * 100:+.1f} % | {flag} |"
@@ -464,7 +523,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise SystemExit("run files mix benchmark kinds; pass --kind or separate them")
         kind = kinds.pop()
     read = [read_run_and_failures(p, kind) for p in args.runs]
-    summary = summarize([times for times, _ in read])
+    summary = summarize([times for times, _ in read], read_cpu_model())
     failed = failed_cases([failures for _, failures in read])
     args.out.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 
@@ -489,6 +548,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     comparison: list[dict[str, Any]] | None = None
     absent: list[str] = []
     baseline: dict[str, Any] | None = None
+    baseline_cpu: str | None = None
     baseline_unreadable = False
     if args.baseline is not None:
         baseline, reason = load_baseline(args.baseline)
@@ -500,12 +560,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
     if baseline is not None:
         comparison = compare(summary, baseline)
+        current_cpu = summary_cpu_model(summary)
+        baseline_cpu = summary_cpu_model(baseline)
+        cpus = f"CPU {current_cpu or 'unknown'} against {baseline_cpu or 'unknown'}"
+        note = runner_note(current_cpu, baseline_cpu)
+        cpu_text = _annotation(f"{cpus}: {note}" if note else f"{cpus}, same model")
         for r in comparison:
             if r["regression"]:
                 print(
                     f"::warning title={KIND_TITLES[kind]} benchmark regression::{r['case']} took "
                     f"{r['current_s']:.3f} s against {r['baseline_s']:.3f} s "
-                    f"({r['change'] * 100:+.1f} %, threshold {REGRESSION_THRESHOLD:.0%})"
+                    f"({r['change'] * 100:+.1f} %, threshold {REGRESSION_THRESHOLD:.0%}); "
+                    f"{cpu_text}"
                 )
         absent = missing_cases(summary, baseline)
         for key in absent:
@@ -514,7 +580,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "in the previous nightly but is missing or not ok in this run (killed at "
                 "the memory limit, crashed or skipped); it is not compared"
             )
-    report = markdown(summary, comparison, kind, absent, baseline_unreadable, failed)
+    report = markdown(summary, comparison, kind, absent, baseline_unreadable, failed, baseline_cpu)
     print(report)
     if args.markdown is not None:
         args.markdown.write_text(report, encoding="utf-8")
