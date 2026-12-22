@@ -168,6 +168,10 @@ class AnalysisResolutionDialog(QDialog):
         self._resolution = AUTOMATIC
         self.hint_label = QLabel()
         self.hint_label.setWordWrap(True)
+        # A label of its own: one long hint would open the dialog wide, and on a small screen Qt
+        # then narrows the dialog without making it higher, which clips the text.
+        self.spacing_hint_label = QLabel()
+        self.spacing_hint_label.setWordWrap(True)
         self.wall_check = QCheckBox()
         self.spacing_check = QCheckBox()
         for check in (self.wall_check, self.spacing_check):
@@ -189,6 +193,7 @@ class AnalysisResolutionDialog(QDialog):
         layout.addWidget(self.wall_edit)
         layout.addWidget(self.spacing_check)
         layout.addWidget(self.spacing_edit)
+        layout.addWidget(self.spacing_hint_label)
         layout.addWidget(self.error_label)
         layout.addWidget(self.buttons)
         for value_mm, check, edit in (
@@ -278,10 +283,14 @@ class AnalysisResolutionDialog(QDialog):
         self.hint_label.setText(
             self.tr(
                 "With neither value given, the voxel spacing is chosen automatically from the "
-                "estimated thinnest wall. An explicit voxel spacing is the largest voxel edge: "
-                "each axis gets the largest edge not above it that fits the model, so the edges "
-                "used can be smaller. With both values, the explicit spacing is used this way "
-                "and the given thinnest wall is used for the resolution check."
+                "estimated thinnest wall. With both, the explicit spacing sets the largest voxel "
+                "edge and the given thinnest wall is used for the resolution check."
+            )
+        )
+        self.spacing_hint_label.setText(
+            self.tr(
+                "An explicit voxel spacing is the largest voxel edge: each axis gets the largest "
+                "edge not above it that fits the model, so the edges used can be smaller."
             )
         )
         self.wall_check.setText(self.tr("Given &thinnest wall thickness (mm):"))
