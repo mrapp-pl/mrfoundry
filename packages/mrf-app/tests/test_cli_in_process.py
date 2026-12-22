@@ -87,7 +87,8 @@ def test_import_withholds_the_volume_of_a_model_with_an_inverted_body(
     assert "warning: 1 of the 2 bodies (closed shells) of the surface has normals" in captured.err
     assert "watertight: yes" in captured.out
     assert "volume: not available (see the warnings)" in captured.out
-    assert "0.000488" not in captured.out
+    # Without the path of the temporary folder, which can contain any text.
+    assert "0.000488" not in captured.out.replace(str(tmp_path), "")
 
 
 def test_import_refuses_to_overwrite_without_force(
@@ -449,7 +450,8 @@ def test_import_prints_a_small_volume_without_an_exponent(
     assert code == cli.EXIT_OK
     assert "volume: 0.00004 m3\n" in out
     assert "size: 0.04 x 0.04 x 0.025 m\n" in out
-    assert "e-0" not in out
+    # Without the path of the temporary folder, which can contain "e-0" (issue #1825).
+    assert "e-0" not in out.replace(str(tmp_path), "")
 
 
 def test_deviation_text_never_shows_a_deviation_beyond_the_tolerance_as_it(

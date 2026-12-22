@@ -100,7 +100,7 @@ def test_another_casting_model_stored_meanwhile_is_an_error_and_is_kept(
     errors = [line for line in captured.err.splitlines() if line.startswith("error:")]
     assert len(errors) == 1
     assert "another casting model" in errors[0]
-    assert "updated" not in captured.out
+    assert "updated" not in captured.out.replace(str(project), "")
     assert load_project(project) == replaced[0]
 
 

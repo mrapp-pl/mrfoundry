@@ -207,7 +207,7 @@ def test_a_deeply_nested_file_exits_1_with_one_error_line(
     assert code == EXIT_ERROR
     errors = _lines(err, "error:")
     assert len(errors) == 1
-    assert "unexpected" not in errors[0]
+    assert "unexpected" not in errors[0].replace(str(tmp_path), "")
     assert "error:" not in out
 
 
@@ -233,7 +233,7 @@ def test_check_reports_a_deeply_nested_public_file_as_one_error_line(
     assert code == EXIT_ERROR
     errors = _lines(err, "error:")
     assert len(errors) == 1
-    assert "unexpected" not in errors[0]
+    assert "unexpected" not in errors[0].replace(str(tmp_path), "")
     assert str(PROFILE_A) not in errors[0]
     assert "error:" not in out
 
@@ -412,8 +412,8 @@ def test_mrf_profile_reports_a_deeply_nested_file_as_an_error(tmp_path: Path, ac
     assert run.returncode == EXIT_ERROR
     errors = _lines(run.stderr, "error:")
     assert len(errors) == 1
-    assert "unexpected" not in errors[0]
-    assert "Traceback" not in run.stderr
+    assert "unexpected" not in errors[0].replace(str(tmp_path), "")
+    assert "Traceback" not in run.stderr.replace(str(tmp_path), "")
 
 
 def test_mrf_profile_needs_an_action() -> None:
