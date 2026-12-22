@@ -43,8 +43,10 @@ A grid that does not fit is skipped with the reason; an OpenCL error in one case
 and the run goes on. Without any OpenCL device (or without ``pyopencl``) the tool runs the
 NumPy cases, says that no OpenCL device was found, and exits with 0.
 
-Output: a short summary on stdout and, with ``--json PATH``, all results as JSON. An exit
-code of 2 means bad arguments (including a ``--json`` folder that does not exist).
+Output: a short summary on stdout and, with ``--json PATH``, all results as JSON. Exit codes:
+0 when the run finished, 1 when the JSON file could not be written (the summary is printed
+first, so the results are not lost), 2 for bad arguments (including a ``--json`` folder that
+does not exist).
 
 Numbers in this file: AGENTS.md rule 2 covers numbers that results depend on, not benchmark
 settings. The settings here (grid sizes, repetitions, weights, the verification grid, the
@@ -58,6 +60,7 @@ import argparse
 import contextlib
 import json
 import math
+import os
 import statistics
 import sys
 import time
@@ -800,7 +803,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.json is not None and (args.json.is_dir() or not args.json.parent.is_dir()):
+    # os.path.isdir, not Path.is_dir: the latter raises on Python 3.13 if the name is too long.
+    if args.json is not None and (os.path.isdir(args.json) or not os.path.isdir(args.json.parent)):
         parser.error(f"--json: cannot write {args.json} (missing folder or a directory)")
     report = run_benchmark(
         args.cells,
@@ -811,9 +815,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         tdr_s=args.tdr_s,
         verify_edge=args.verify_edge,
     )
+    # Summary first and flushed: a failed write must not lose the results of a long run.
+    print("\n".join(summary_lines(report)), flush=True)
     if args.json is not None:
-        args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print("\n".join(summary_lines(report)))
+        try:
+            args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        except OSError as error:
+            print(f"error: cannot write {args.json}: {error.strerror or error}", file=sys.stderr)
+            return 1
     return 0
 
 
