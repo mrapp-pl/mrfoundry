@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import sys
 import zipfile
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -287,6 +288,8 @@ def test_save_that_cannot_create_its_temp_file_names_the_target(
 def test_save_to_a_folder_without_write_permission_names_the_target(
     tmp_path: Path, through_link: bool
 ) -> None:
+    if sys.platform == "win32":  # skipped there anyway; tells mypy that os.geteuid exists
+        return
     if os.geteuid() == 0:
         pytest.skip("root may write to any folder")
     project, files = _small_project()

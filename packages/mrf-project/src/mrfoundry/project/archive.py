@@ -184,8 +184,8 @@ def save_project(
         NotADirectoryError: That folder is not a directory, or a part of its path
             is not. Raised before any temporary file is created; its ``filename``
             is ``path``.
-        PermissionError: The process may not create a file in that folder. Its
-            ``filename`` is ``path``.
+        PermissionError: The process may not create the temporary file in that folder.
+            Its ``filename`` is ``path``.
         OSError: The temporary file cannot be created for another reason, or
             ``path`` itself, or that folder, is a symbolic link that loops
             (``errno.ELOOP``, raised before any temporary file is created); the
