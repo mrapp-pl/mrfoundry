@@ -260,8 +260,8 @@ there: at most 5e-14 relative). A numerical tolerance, not a physical constant.
 
 The same value is used for position and orientation, scaled to the size of the shape: the
 center of mass may differ by ``STEP_VERIFY_RTOL`` times the diagonal of the bounding box, and
-each entry of the inertia matrix (about the origin) by ``STEP_VERIFY_RTOL`` times volume times
-diagonal squared. The repository has no separate bound for these quantities.
+each entry of the inertia matrix (about the center of mass) by ``STEP_VERIFY_RTOL`` times
+volume times diagonal squared. The repository has no separate bound for these quantities.
 
 A shape without solids whose volume is at most ``STEP_VERIFY_RTOL`` times area times diagonal
 (for example a flat open shell) counts as a shape without volume: its volume in OCCT is zero or
@@ -1236,10 +1236,10 @@ def write_step(
             with ``shape`` with :func:`verify_step_file`: valid, same number of solids, shells and
             faces, volume and area within :data:`STEP_VERIFY_RTOL`, and the center of
             mass and inertia matrix (position and orientation) within the tolerances described at
-            :data:`STEP_VERIFY_RTOL` (for a shape without volume, those of its surface; the
-            position of edges and vertices outside any face is not checked). On a
-            mismatch, or when the file cannot be read back,
-            :class:`StepVerificationError` is raised and the target is left untouched. A
+            :data:`STEP_VERIFY_RTOL` (for a shape without volume, those of its surface; see
+            :func:`verify_step_file` for what is not checked). On a mismatch, or when the file
+            cannot be read back, :class:`StepVerificationError` is raised and the target is
+            left untouched. A
             shape with a face outside any shell is rejected with :class:`ValueError` before
             anything is written, because the read-back wraps that face in a shell.
         header_file_name: the file name written to the FILE_NAME header; ``None`` means
@@ -1457,9 +1457,9 @@ def _bounding_box_diagonal_m(shape: TopoDS_Shape) -> float:
 def _no_volume_bound_m3(shape: TopoDS_Shape, signature: ShapeSignature) -> float | None:
     """Volume bound of a shape without volume, or ``None`` when ``shape`` has a volume.
 
-    OCCT gives a flat open shell a volume of zero, or of rounding noise when it is not
-    parallel to a coordinate plane, so the volume is compared with area times diagonal and
-    not with zero. A shape with a solid always counts as having a volume, however thin it is.
+    OCCT gives a flat open shell a volume of zero or of rounding noise, depending on its
+    position and orientation, so the volume is compared with area times diagonal and not
+    with zero. A shape with a solid always counts as having a volume, however thin it is.
     """
     if signature.solids:
         return None
@@ -1502,13 +1502,17 @@ def verify_step_file(shape: TopoDS_Shape, path: str | Path) -> ShapeSignature:
     The file must be readable, pass :func:`mrfoundry.cad.solids.is_valid`, have the same
     number of solids, shells and faces as ``shape``, and agree in volume and area within
     :data:`STEP_VERIFY_RTOL`. Position and orientation are checked through the center of
-    mass and the inertia matrix about the origin, within the tolerances described at
+    mass and the inertia matrix about it, within the tolerances described at
     :data:`STEP_VERIFY_RTOL`, so a moved, mirrored or shell-only result fails. For a shape
-    without volume, such as a flat open shell, they are those of its surface. Not checked: the
-    position of edges and vertices outside any face (a shape with no faces passes wherever it
-    is), the numbers of edges and vertices, the surface types, and the geometry between these
-    integral quantities (a mirror through a plane that leaves the center of mass and all
-    second moments unchanged is not seen); ``passed`` does not mean the geometry is identical.
+    without volume, such as a flat open shell, they are those of its surface.
+
+    Not checked: the numbers of edges and vertices, the surface types, and the geometry between
+    these integral quantities (a mirror through a plane that leaves the center of mass and all
+    second moments unchanged is not seen, nor is a flat open shell with its normal reversed);
+    ``passed`` does not mean the geometry is identical. Not reliably checked: the position of
+    edges and vertices outside any face (a shape with no faces passes wherever it is), and the
+    position of a flat open shell in a shape that also has a volume, because the shell may add
+    nothing to the volume properties.
 
     Returns:
         The signature of the shape read back.
