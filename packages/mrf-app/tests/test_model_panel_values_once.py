@@ -1,13 +1,15 @@
 """The model panel reads the mesh watertightness, area and volume once per import.
 
-Each of ``SurfaceMesh.is_watertight``, ``area_m2`` and ``volume_m3`` builds a new trimesh
-(they are not cached), so reading them on every text update blocked the GUI thread on
-every language switch. The tests count the reads; the model files are generated in
-``tmp_path`` (no CAD files are committed).
+``SurfaceMesh.is_watertight``, ``area_m2`` and ``volume_m3`` cost seconds for a large mesh.
+The import jobs compute them on the worker thread and the surface keeps them, but a mesh that
+was not prepared that way computes them on the first read, so the panel reads them once per
+import and not on every text update. The tests count the reads; the model files are generated
+in ``tmp_path`` (no CAD files are committed).
 """
 
 from collections import Counter
 from collections.abc import Iterator
+from functools import cached_property
 from pathlib import Path
 
 import pytest
@@ -31,12 +33,15 @@ def reads(monkeypatch: pytest.MonkeyPatch) -> Counter[str]:
     counter: Counter[str] = Counter()
     for name in _COUNTED:
         original = getattr(SurfaceMesh, name)
-        assert isinstance(original, property)
+        assert isinstance(original, cached_property)
 
-        def counted(mesh: SurfaceMesh, _name: str = name, _get: property = original) -> object:
+        def counted(
+            mesh: SurfaceMesh, _name: str = name, _get: cached_property[object] = original
+        ) -> object:
             counter[_name] += 1
-            return _get.fget(mesh) if _get.fget is not None else None
+            return _get.__get__(mesh, SurfaceMesh)
 
+        # A property comes before the instance's cached value, so every read is counted.
         monkeypatch.setattr(SurfaceMesh, name, property(counted))
     return counter
 
