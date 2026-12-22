@@ -501,6 +501,16 @@ available only when the project holds a STEP solid.
 - **"Hot spots failed".** The dialog shows "The hot spots could not be found:" and the reason.
   Check the model and its unit; the warnings are explained in
   [hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md#warnings).
+- **"Convergence check failed".** The dialog shows "The convergence of the hot spots could not be
+  checked:" and the reason. The check builds a second voxel grid at half the spacing of the shown
+  analysis, so it can reach the cell limit when the analysis itself did not. The reason is then
+  "The finer voxel grid of the check (half the voxel spacing of the shown analysis) would exceed
+  the cell limit. Run the analysis with a coarser resolution first, then check the convergence
+  again." Run **Analysis > Analyze** again with a larger voxel spacing in "Analysis resolution",
+  then **Find hot spots** and **Check convergence (h/2)** again
+  (`mrf-app/src/mrfoundry/app/main_window_zones.py`, `_convergence_failure_reason`). Any other
+  reason is one of the usual short sentences (`error_texts.py`, `describe_error`), for example
+  "Not enough memory. Try a coarser resolution or close other programs."
 - **The question "Find hot spots ... Continue?".** It appears from 5 x 10^6 inside voxels. Answer
   No (the default) to analyze again with a coarser spacing, or Yes to wait. The figures are a
   rough guide from one computer; see
