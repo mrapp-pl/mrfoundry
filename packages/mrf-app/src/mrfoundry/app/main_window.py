@@ -42,12 +42,11 @@ from pathlib import Path
 from typing import Final
 
 import pyvista as pv
-from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
     QCloseEvent,
-    QDesktopServices,
     QDragEnterEvent,
     QDropEvent,
     QKeyEvent,
@@ -73,6 +72,7 @@ from mrfoundry.app import (
     background_jobs,
     main_window_analysis,
     main_window_drop,
+    main_window_help,
     main_window_mold,
     main_window_profile,
     main_window_report,
@@ -108,7 +108,8 @@ from mrfoundry.app.field_analysis import (
     surface_mesh_from_polydata,
 )
 from mrfoundry.app.field_panel import FieldPanel, format_spacing_mm
-from mrfoundry.app.help_viewer import USER_GUIDE_INDEX_NAME, HelpViewer, user_guide_dir
+from mrfoundry.app.help_viewer import HelpViewer
+from mrfoundry.app.help_viewer import user_guide_dir as user_guide_dir
 from mrfoundry.app.languages import (
     LANGUAGE_NAMES,
     SUPPORTED_LANGUAGES,
@@ -116,7 +117,6 @@ from mrfoundry.app.languages import (
     language_decimal_point,
     save_language,
 )
-from mrfoundry.app.logging_setup import current_log_file
 from mrfoundry.app.main_window_analysis import JOB_ANALYSIS as JOB_ANALYSIS
 from mrfoundry.app.main_window_mold import oblique_view_vector as oblique_view_vector
 from mrfoundry.app.main_window_report import JOB_EXPORT_REPORT as JOB_EXPORT_REPORT
@@ -132,7 +132,7 @@ from mrfoundry.app.main_window_zones import JOB_HOT_SPOT_CONVERGENCE as JOB_HOT_
 from mrfoundry.app.main_window_zones import JOB_HOT_SPOTS as JOB_HOT_SPOTS
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import ReaderRegistryProvider, model_format_for
-from mrfoundry.app.notices import notices_file
+from mrfoundry.app.notices import notices_file as notices_file
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.profile_setting import ProfileSettingCheck
@@ -873,87 +873,31 @@ class MainWindow(QMainWindow):
 
     def about_title(self) -> str:
         """Return the title of the About dialog."""
-        return self.tr("About {app}").format(app=APP_NAME)
+        return main_window_help.about_title(self)
 
     def about_text(self) -> str:
         """Return the text of the About dialog."""
-        text = self.tr(
-            "{app}, version {version}.\n\n"
-            "Design of risers and gating systems for castings, "
-            "with a source for every number."
-        ).format(app=APP_NAME, version=app_version())
-        text += "\n\n" + self.tr(
-            "Source-available under the {license}. "
-            "Commercial use needs a separate license: {contact}"
-        ).format(license=LICENSE_NAME, contact=LICENSE_CONTACT)
-        log_file = current_log_file()
-        if log_file is not None:
-            text += "\n\n" + self.tr("Log file: {path}").format(path=log_file)
-        else:
-            # Imported here: mrfoundry.app.main imports this module.
-            from mrfoundry.app.main import file_logging_off
-
-            failure = file_logging_off()
-            if failure is None:
-                return text
-            folder, error = failure
-            text += "\n\n" + self.tr(
-                "No log file is written: cannot write to {folder}: {error}"
-            ).format(folder=folder, error=error)
-        return text
+        return main_window_help.about_text(self)
 
     def show_about(self) -> None:
         """Show the About dialog."""
-        QMessageBox.about(self, self.about_title(), self.about_text())
+        main_window_help.show_about(self)
 
     def show_user_guide(self) -> None:
         """Open the offline user guide at its first page, or say that it is missing."""
-        guide_dir = user_guide_dir()
-        if self.help_viewer is None or self.help_viewer.guide_dir != guide_dir:
-            if not (guide_dir / USER_GUIDE_INDEX_NAME).is_file():
-                QMessageBox.warning(
-                    self,
-                    self.tr("User guide"),
-                    self.tr("The user guide is missing: {path}").format(path=guide_dir),
-                )
-                return
-            if self.help_viewer is not None:  # the guide moved: drop the old window
-                self.help_viewer.close()
-                self.help_viewer.deleteLater()
-            self.help_viewer = HelpViewer(guide_dir, self)
-            self.help_viewer.show_index()
-        bring_to_front(self.help_viewer)
+        main_window_help.show_user_guide(self)
 
     def show_keyboard_shortcuts(self) -> None:
         """Show the list of the window's keyboard shortcuts (Help > Keyboard shortcuts)."""
-        if self.shortcuts_dialog is None:
-            actions = {name: getattr(self, name) for name in WINDOW_SHORTCUTS}
-            self.shortcuts_dialog = ShortcutsDialog(actions, self)
-        bring_to_front(self.shortcuts_dialog)
+        main_window_help.show_keyboard_shortcuts(self)
 
     def show_third_party_notices(self) -> None:
         """Open the installed third-party notices file, or say that this run has none."""
-        path = notices_file()
-        if path is None:
-            QMessageBox.information(
-                self,
-                self.tr("Third-party licenses"),
-                self.tr(
-                    "The third-party license notices are installed with the {app} setup "
-                    "(the licenses folder next to the program). They are not available "
-                    "in this run."
-                ).format(app=APP_NAME),
-            )
-        elif not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
-            QMessageBox.warning(
-                self,
-                self.tr("Third-party licenses"),
-                self.tr("The file could not be opened: {path}").format(path=path),
-            )
+        main_window_help.show_third_party_notices(self)
 
     def show_about_qt(self) -> None:
         """Show the standard "About Qt" dialog."""
-        QMessageBox.aboutQt(self)
+        main_window_help.show_about_qt(self)
 
     def open_model_dialog(self) -> None:
         """Ask for a casting model file (and the unit of an STL file), then import it."""
