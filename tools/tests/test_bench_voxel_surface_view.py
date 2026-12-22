@@ -150,6 +150,9 @@ def test_a_failed_size_does_not_end_the_run(
 
     def popen(command: list[str], **kwargs: Any) -> subprocess.Popen[str]:
         """Start a small real child in place of the benchmark."""
+        if "--worker" not in command:  # taskkill, which stops the child on Windows
+            other: subprocess.Popen[str] = real_popen(command, **kwargs)
+            return other
         commands.append(command)
         bad = command[command.index("--worker") + 1] == str(bad_edge)
         code = child if bad else f"print({json.dumps(_run())!r})"

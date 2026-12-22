@@ -324,9 +324,11 @@ def _spawn(edge_voxels: int, with_edges: bool, frames: int, timeout_s: float) ->
 
 def _stop(process: subprocess.Popen[str]) -> None:
     """Kill the child, on Windows with its own children (the venv launcher starts Python)."""
-    if sys.platform == "win32":
-        _bench_hot_spots().stop_tree(process)
-    process.kill()
+    try:
+        if sys.platform == "win32":
+            _bench_hot_spots().stop_tree(process)
+    finally:
+        process.kill()
 
 
 def _failure_reason(returncode: int, stderr: str) -> str:
