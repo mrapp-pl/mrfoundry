@@ -37,7 +37,8 @@ WINDOWS_DLLS = frozenset({"kernel32.dll"})
 WINDOWS_API_SET_PREFIX = "api-ms-win-"
 
 PYTHON_DLL = re.compile(r"python3\d*\.dll\Z")
-VC_RUNTIME_DLL = re.compile(r"(?:msvcp|vcruntime|vcomp|concrt|vccorlib)\d+\w*\.dll\Z")
+# Wheels repaired with delvewheel carry copies with a hash in the name (msvcp140-<hash>.dll).
+VC_RUNTIME_DLL = re.compile(r"(?:msvcp|vcruntime|vcomp|concrt|vccorlib)\d+[\w-]*\.dll\Z")
 
 
 def is_windows_dll(name: str) -> bool:

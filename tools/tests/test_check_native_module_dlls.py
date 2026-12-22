@@ -65,10 +65,12 @@ def test_a_missing_runtime_dll_is_a_problem(tmp_path: Path) -> None:
 def test_a_copy_in_the_folder_of_another_package_does_not_count(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    bundle = make_bundle(tmp_path, "_internal/PySide6/MSVCP140.dll")
-    problems = tool.check_bundle(bundle, reader(native("MSVCP140.dll")))
+    copies = ["_internal/PySide6/MSVCP140.dll", "_internal/numpy.libs/msvcp140-0a1b2c.dll"]
+    problems = tool.check_bundle(make_bundle(tmp_path, *copies), reader(native("MSVCP140.dll")))
     assert len(problems) == 1
-    assert "  _internal/PySide6/MSVCP140.dll\n" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    for copy in copies:
+        assert f"  {copy}\n" in out
 
 
 @pytest.mark.parametrize(
@@ -125,3 +127,16 @@ def test_read_imports_of_the_python_dll() -> None:
 def test_build_windows_runs_the_check() -> None:
     workflow = (ROOT / ".github/workflows/build-windows.yml").read_text(encoding="utf-8")
     assert r"python tools/check_native_module_dlls.py dist\mrfoundry" in workflow
+
+
+def test_the_module_links_the_visual_cpp_runtime_statically() -> None:
+    cmake = (ROOT / "packages/mrf-native/CMakeLists.txt").read_text(encoding="utf-8")
+    runtime = cmake.index('set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")')
+    # Set later, it would not apply to nanobind's static library.
+    assert runtime < cmake.index("nanobind_add_module(_native ")
+    assert "/NODEFAULTLIB:libucrt.lib /DEFAULTLIB:ucrt.lib" in cmake
+
+
+def test_the_notices_name_the_runtime_code_in_the_module() -> None:
+    notices = (ROOT / "tools/third_party_licenses.py").read_text(encoding="utf-8")
+    assert "is also linked into the compiled module of mrf-native" in notices
