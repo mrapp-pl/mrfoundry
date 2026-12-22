@@ -135,12 +135,16 @@ def check_finite(value: float, *, name: str) -> float:
 def _shown(value: float) -> str:
     """``value`` as the error messages of :func:`check_finite` and the rules show it.
 
-    That is ``f"{value}"``, unless it is too long to make: formatting an int with more digits
-    than ``sys.get_int_max_str_digits()`` raises a ``ValueError``, so such an int, or a
-    fraction made of one, is described instead.
+    An int or a float (a subclass included) is shown as ``f"{value}"``, as it always was.
+    Any other number is shown as ``str(value)``, the value as given: a NumPy scalar formats
+    as the float it converts to, so ``f"{value}"`` would show ``numpy.longdouble("1e-4000")``
+    as ``0.0``, ``numpy.longdouble("1e4000")`` as ``inf`` and ``numpy.float32(-0.1)`` as
+    ``-0.10000000149011612``. An int with more digits than ``sys.get_int_max_str_digits()``
+    cannot be turned into text (a ``ValueError``), so such an int, or a fraction made of
+    one, is described instead.
     """
     try:
-        return f"{value}"
+        return f"{value}" if isinstance(value, int | float) else str(value)
     except ValueError:
         if isinstance(value, int):
             return "an int too large to show"

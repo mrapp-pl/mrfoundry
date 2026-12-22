@@ -353,9 +353,12 @@ def _count(value: int, *, name: str) -> int:
     """Return the number of ingates or filters ``value`` as a Python int.
 
     An integer is anything ``operator.index`` accepts, such as an int or a NumPy integer
-    (``numpy.int64``), except a bool, as :func:`check_finite` takes any number. A float is
-    not an integer, even with an integral value. NumPy's bool has no ``__index__``, so only
-    Python's bool, which is an int, is excluded by name.
+    (``numpy.int64``), except a bool, as :func:`check_finite` takes any number and as the
+    counts of mrf-analysis are read. That includes a 0-d integer array (``numpy.array(3)``),
+    which :func:`check_finite` does not take as a number (it is not a
+    :class:`numbers.Real`); any other array is not an integer. A float is not an integer,
+    even with an integral value. NumPy's bool has no ``__index__``, so only Python's bool,
+    which is an int, is excluded by name.
     """
     if isinstance(value, bool):
         raise TypeError(f"{name} must be an integer, got {type(value).__name__}")

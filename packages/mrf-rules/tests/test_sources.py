@@ -6,8 +6,8 @@ import sys
 from collections.abc import Callable, Generator, Iterable, Iterator
 from decimal import Decimal
 from fractions import Fraction
-from typing import Any
 
+import numpy as np
 import pytest
 
 from mrfoundry.core.profile import profile_source_key
@@ -197,19 +197,18 @@ def test_check_finite_describes_an_int_too_large_to_show(value: int) -> None:
 # numbers.Real, as mrf-core's Result and ValidityRange accept it: an int, a float, a NumPy
 # scalar or a fraction, but not a bool (issue #1672). Built lazily, since NumPy is only a
 # test dependency here (rule 5: the rules themselves never import it).
-NUMPY_REALS: dict[str, Callable[[Any], object]] = {
-    "float16": lambda np: np.float16(0.5),
-    "float32": lambda np: np.float32(1.2),
-    "float64": lambda np: np.float64(1.2),
-    "int64": lambda np: np.int64(2),
-    "uint8": lambda np: np.uint8(3),
+NUMPY_REALS: dict[str, object] = {
+    "float16": np.float16(0.5),
+    "float32": np.float32(1.2),
+    "float64": np.float64(1.2),
+    "int64": np.int64(2),
+    "uint8": np.uint8(3),
 }
 
 
 @pytest.mark.parametrize("kind", list(NUMPY_REALS))
 def test_check_finite_accepts_a_numpy_scalar_as_a_python_float(kind: str) -> None:
-    np = pytest.importorskip("numpy")
-    value = NUMPY_REALS[kind](np)
+    value = NUMPY_REALS[kind]
     number = check_finite(value, name="x")  # type: ignore[arg-type]
     assert type(number) is float
     assert number == float(value)  # type: ignore[arg-type]
@@ -232,9 +231,8 @@ def test_check_finite_returns_a_valid_float_bit_for_bit(value: float) -> None:
 
 @pytest.mark.parametrize("kind", ["nan", "inf", "-inf"])
 def test_check_finite_rejects_a_non_finite_numpy_float(kind: str) -> None:
-    np = pytest.importorskip("numpy")
     with pytest.raises(ValueError, match=rf"^x = {kind} is not a finite number$"):
-        check_finite(np.float32(kind), name="x")
+        check_finite(np.float32(kind), name="x")  # type: ignore[arg-type]
 
 
 def test_check_finite_rejects_a_fraction_beyond_the_float_range() -> None:
@@ -254,10 +252,9 @@ def test_check_finite_describes_a_fraction_too_large_to_show() -> None:
 
 def test_check_finite_rejects_a_numpy_bool() -> None:
     # numpy.bool is not a numbers.Real, and a bool is not a number to the rules either.
-    np = pytest.importorskip("numpy")
     for flag in (np.True_, np.False_):
         with pytest.raises(TypeError, match=r"^x must be a number, got bool$"):
-            check_finite(flag, name="x")
+            check_finite(flag, name="x")  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("value", [True, False, "1.0", Decimal("1.0"), None, 1j])
@@ -279,13 +276,26 @@ def test_check_finite_rejects_a_nonzero_number_that_rounds_to_zero(value: Fracti
         check_finite(value, name="x")  # type: ignore[arg-type]
 
 
-def test_check_finite_rejects_a_numpy_long_double_that_rounds_to_zero() -> None:
-    np = pytest.importorskip("numpy")
-    value = np.longdouble("1e-4000")
+# The message shows the value as given, not the float it rounds to: "x = 0.0 is too small"
+# or "x = inf is not a finite number" would contradict itself.
+@pytest.mark.parametrize("text", ["1e-4000", "-1e-4000"])
+def test_check_finite_rejects_a_numpy_long_double_that_rounds_to_zero(text: str) -> None:
+    value = np.longdouble(text)
     if value == 0:
         pytest.skip("this platform's long double has the range of a float")
-    with pytest.raises(ValueError, match=r"^x = .* is too small for a float: it rounds to zero$"):
-        check_finite(value, name="x")
+    message = f"x = {text} is too small for a float: it rounds to zero"
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        check_finite(value, name="x")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("text", ["1e+4000", "-1e+4000"])
+def test_check_finite_rejects_a_numpy_long_double_beyond_the_float_range(text: str) -> None:
+    value = np.longdouble(text)
+    if np.isinf(value):
+        pytest.skip("this platform's long double has the range of a float")
+    message = f"x = {text} is not a finite number"
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        check_finite(value, name="x")  # type: ignore[arg-type]
 
 
 @pytest.mark.usefixtures("default_int_max_str_digits")
@@ -299,17 +309,15 @@ def test_check_finite_describes_a_tiny_fraction_too_large_to_show() -> None:
 
 def test_check_finite_keeps_a_zero_of_any_number_type() -> None:
     # Only a nonzero number that rounds to zero is rejected; a zero stays a zero, sign included.
-    np = pytest.importorskip("numpy")
     for zero in (0, Fraction(0), np.int64(0), np.float32(0.0), np.longdouble(0.0)):
         number = check_finite(zero, name="x")  # type: ignore[arg-type]
         assert type(number) is float
         assert number.hex() == "0x0.0p+0"
-    assert check_finite(np.float32(-0.0), name="x").hex() == "-0x0.0p+0"
+    assert check_finite(np.float32(-0.0), name="x").hex() == "-0x0.0p+0"  # type: ignore[arg-type]
 
 
 def test_check_finite_rejects_a_numpy_timedelta_as_not_a_number() -> None:
     # numpy.timedelta64 registers as a numbers.Real, but float() refuses one with a unit: the
     # error is the TypeError of any other non-number, not float()'s own message.
-    np = pytest.importorskip("numpy")
     with pytest.raises(TypeError, match=r"^x must be a number, got timedelta64$"):
-        check_finite(np.timedelta64(1, "s"), name="x")
+        check_finite(np.timedelta64(1, "s"), name="x")  # type: ignore[arg-type]

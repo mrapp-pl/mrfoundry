@@ -12,6 +12,7 @@ from collections.abc import Callable, Generator, Iterator, Sequence
 from fractions import Fraction
 from typing import Any
 
+import numpy as np
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -851,7 +852,6 @@ NUMPY_FLOAT_RULES: dict[str, Callable[[Callable[[float], float]], object]] = {
 def test_numpy_numbers_give_the_result_of_their_python_floats(
     rule: Callable[[Callable[[float], float]], object], kind: str
 ) -> None:
-    np = pytest.importorskip("numpy")
     scalar = getattr(np, kind)
 
     def numpy_value(value: float) -> float:
@@ -864,6 +864,13 @@ def test_numpy_numbers_give_the_result_of_their_python_floats(
     assert repr(rule(numpy_value)) == repr(rule(python_value))
 
 
+def test_a_negative_numpy_number_is_shown_as_given() -> None:
+    # The message shows -0.1, the value as given, as for a Python float, not
+    # -0.10000000149011612, the float it converts to.
+    with pytest.raises(ValueError, match=r"^poured_mass_kg = -0\.1 must be positive$"):
+        choke(np.float32(-0.1))  # type: ignore[arg-type]
+
+
 # A count is any integer that operator.index accepts, such as a NumPy integer, as mrf-core
 # accepts numbers.Real for a number; it is used as a Python int (issue #1672).
 NUMPY_INTEGERS = ["int64", "int32", "uint8"]
@@ -874,24 +881,35 @@ NUMPY_INTEGERS = ["int64", "int32", "uint8"]
 def test_a_numpy_integer_count_gives_the_result_of_an_int(
     rule: Callable[[int], object], kind: str
 ) -> None:
-    np = pytest.importorskip("numpy")
     # repr, not ==: it also shows that no NumPy scalar reaches the result.
     assert repr(rule(getattr(np, kind)(3))) == repr(rule(3))
 
 
 @pytest.mark.parametrize("rule", list(COUNT_RULES.values()), ids=list(COUNT_RULES))
 def test_a_numpy_integer_count_is_checked_like_an_int(rule: Callable[[int], object]) -> None:
-    np = pytest.importorskip("numpy")
     with pytest.raises(ValueError, match=r"= 0 must be at least 1$"):
-        rule(np.int64(0))
+        rule(np.int64(0))  # type: ignore[arg-type]
     with pytest.raises(ValueError, match=rf"= {MAX_COUNT + 1} is above {MAX_COUNT}, the software"):
-        rule(np.int64(MAX_COUNT + 1))
+        rule(np.int64(MAX_COUNT + 1))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("rule", list(COUNT_RULES.values()), ids=list(COUNT_RULES))
+def test_a_zero_dimensional_integer_array_count_gives_the_result_of_an_int(
+    rule: Callable[[int], object],
+) -> None:
+    # A count is what operator.index accepts, as in mrf-analysis, and that includes a 0-d
+    # integer array (a check_finite number does not: a 0-d array is not a numbers.Real). It
+    # is used as a Python int.
+    assert repr(rule(np.array(3))) == repr(rule(3))  # type: ignore[arg-type]
+    # Any other array is not a count.
+    for count in (np.array([3]), np.array(3.0)):
+        with pytest.raises(TypeError, match=r" must be an integer, got ndarray$"):
+            rule(count)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("rule", list(COUNT_RULES.values()), ids=list(COUNT_RULES))
 def test_a_count_that_is_not_an_integer_is_a_type_error(rule: Callable[[int], object]) -> None:
     # A bool (Python's or NumPy's) is not a count, nor is a float with an integral value.
-    np = pytest.importorskip("numpy")
     for count in (True, np.True_, 2.0, np.float32(2.0), "2"):
         with pytest.raises(TypeError, match=rf" must be an integer, got {type(count).__name__}$"):
             rule(count)  # type: ignore[arg-type]
