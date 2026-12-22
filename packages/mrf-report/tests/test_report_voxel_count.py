@@ -112,3 +112,9 @@ def test_the_warning_quantity_is_that_of_the_mesh_package() -> None:
     from mrfoundry.report.html import _VOXELS_ACROSS_WALL_QUANTITY
 
     assert _VOXELS_ACROSS_WALL_QUANTITY == VOXELS_ACROSS_WALL_QUANTITY == WALL_QUANTITY
+
+
+def test_a_flagged_count_above_the_minimum_keeps_three_digits() -> None:
+    # The check never stores such a record; more digits could not bring it below the minimum.
+    row = _wall_row(4.001, quantity=WALL_QUANTITY)
+    assert '<span data-si="4.001" title="4.001">4</span> voxels across)' in row
