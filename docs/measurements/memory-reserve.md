@@ -62,7 +62,7 @@ uv run python tools/measure_app_memory.py --out memory-windows.json
 ```
 
 Options: `--model PATH` (STL or STEP), `--unit` (STL unit, default mm), `--job-mib N` (size of the dummy job, MiB),
-`--timeout-s S` (time limit of each step, default 300 s), `--out PATH` (`.md` or `.json`).
+`--timeout-s S` (time limit of each step, default 300 s, at most 1073741 s), `--out PATH` (`.md` or `.json`).
 
 The tool prints one Markdown table on stdout and writes it to `--out` as Markdown (`.md`) or JSON (`.json`). Exit codes:
 0 when the table was written, 1 when the measurement failed (one `error:` line on stderr; also when `--out` cannot be

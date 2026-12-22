@@ -6,7 +6,7 @@ packs pure-Python modules into the PYZ archive inside each executable unless
 
 - a module of :data:`PACKAGES` is in a PYZ archive of ``mrfoundry.exe`` or ``mrf.exe``;
 - a file of :data:`REQUIRED_FILES` is not under ``_internal``;
-- an executable is missing, or has no PYZ archive with the app in it.
+- an executable is missing, cannot be read, or has no PYZ archive with the app in it.
 
 The executables are read as in ``tools/check_bundle_packages.py``, so this needs the build
 environment (``installer`` group).
@@ -51,7 +51,11 @@ def check_bundle(bundle: Path) -> list[str]:
     executables, missing = packages_tool.find_executables(bundle)
     problems.extend(missing)
     for exe in executables:
-        archives = packages_tool.pyz_modules(exe)
+        try:
+            archives = packages_tool.pyz_modules(exe)
+        except packages_tool.UnreadableExecutableError as error:
+            problems.append(str(error))
+            continue
         if not archives:
             problems.append(f"{exe.name}: no PYZ archive found")
         for archive, modules in archives.items():

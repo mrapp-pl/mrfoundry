@@ -86,6 +86,13 @@ DEFAULT_JOB_MIB = 256
 """Size of the dummy background job, MiB. A tool parameter, not a physical constant."""
 DEFAULT_TIMEOUT_S = 300.0
 """How long the tool waits for each step of a child process, s."""
+_OPEN_WAIT_FACTOR = 2
+"""The tool waits this many time limits for the app to open the project."""
+_POLL_MAX_MS = 2**31 - 1
+"""The longest wait of ``poll()``, ms: a C ``int``. ``subprocess`` waits with it on Linux; the
+other wait calls the tool uses take longer waits on Linux and Windows."""
+MAX_TIMEOUT_S = _POLL_MAX_MS // 1000 // _OPEN_WAIT_FACTOR
+"""The largest ``--timeout-s``, s: the longest wait of the tool still fits every wait call."""
 DEFAULT_PART = "t4"
 """The placeholder part of ``tools/make_placeholder_models.py`` measured by default."""
 STDERR_TAIL_LINES = 8
@@ -96,6 +103,9 @@ _STEP_SUFFIXES = (".step", ".stp")
 MODEL_SUFFIXES = (".stl", *_STEP_SUFFIXES)
 
 _POLL_INTERVAL_S = 0.01
+_CHILD_DECODE_ERRORS = "backslashreplace"
+"""A byte of a child's output that is not UTF-8 is shown as ``\\xb3``: native libraries can
+write text in another encoding, and it must not hide the cause of a failure."""
 
 ROWS = (
     "physical_memory_bytes",
@@ -415,7 +425,7 @@ class _Child:
         self.timeout_s = timeout_s
         # Closed in close(); the child writes to it for its whole life.
         self._stderr: IO[str] = tempfile.TemporaryFile(  # noqa: SIM115
-            mode="w+", encoding="utf-8"
+            mode="w+", encoding="utf-8", errors=_CHILD_DECODE_ERRORS
         )
         self.process = subprocess.Popen(
             [sys.executable, str(Path(__file__).resolve()), *args],
@@ -424,6 +434,7 @@ class _Child:
             stderr=self._stderr,
             text=True,
             encoding="utf-8",
+            errors=_CHILD_DECODE_ERRORS,
             env=env,
         )
         self._lines: queue.Queue[str | None] = queue.Queue()
@@ -460,9 +471,13 @@ class _Child:
                 return line[len(prefix) :].strip()
 
     def send(self, line: str) -> None:
+        """Send ``line`` to the child; a child that no longer reads is an error."""
         assert self.process.stdin is not None
-        self.process.stdin.write(line + "\n")
-        self.process.stdin.flush()
+        try:
+            self.process.stdin.write(line + "\n")
+            self.process.stdin.flush()
+        except OSError:  # a closed pipe: BrokenPipeError on Linux, EINVAL on Windows
+            raise self._failure("stopped early") from None
 
     def finish(self) -> None:
         """Close stdin and wait for the exit; a non-zero exit is an error."""
@@ -480,6 +495,10 @@ class _Child:
         if self.process.poll() is None:
             self.process.kill()
             self.process.wait()
+        # A line the dead child did not take is still buffered, so closing can fail too.
+        assert self.process.stdin is not None
+        with contextlib.suppress(OSError):
+            self.process.stdin.close()
         self._stderr.close()
 
 
@@ -495,6 +514,7 @@ def _run_prepare(
             capture_output=True,
             text=True,
             encoding="utf-8",
+            errors=_CHILD_DECODE_ERRORS,
             check=False,
             timeout=timeout_s,
             env=env,
@@ -546,7 +566,7 @@ def measure(
             committed_before, physical = system_memory_bytes()
             app.send(_OPEN)
             # The app gives up opening after timeout_s and says why; wait a little longer.
-            app.expect(_OPENED, 2 * timeout_s)
+            app.expect(_OPENED, _OPEN_WAIT_FACTOR * timeout_s)
             committed_open, _ = system_memory_bytes()
             job = _Child(["--job-worker", str(job_bytes)], "dummy job", timeout_s, env)
             job_result = json.loads(job.expect(_TOUCHED))
@@ -627,13 +647,15 @@ def _positive_int(text: str) -> int:
     return value
 
 
-def _positive_float(text: str) -> float:
+def _timeout_s(text: str) -> float:
     try:
         value = float(text)
     except ValueError:
         raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
     if not math.isfinite(value) or value <= 0:
         raise argparse.ArgumentTypeError(f"must be positive and finite, got {text}")
+    if value > MAX_TIMEOUT_S:
+        raise argparse.ArgumentTypeError(f"must be at most {MAX_TIMEOUT_S} s, got {text}")
     return value
 
 
@@ -655,9 +677,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--timeout-s",
-        type=_positive_float,
+        type=_timeout_s,
         default=DEFAULT_TIMEOUT_S,
-        help=f"time limit of each step, s (default {DEFAULT_TIMEOUT_S:g})",
+        help=f"time limit of each step, s (default {DEFAULT_TIMEOUT_S:g}, at most {MAX_TIMEOUT_S})",
     )
     parser.add_argument("--out", type=Path, help="also write the table (.md or .json)")
     parser.add_argument("--prepare-worker", type=Path, help=argparse.SUPPRESS)
