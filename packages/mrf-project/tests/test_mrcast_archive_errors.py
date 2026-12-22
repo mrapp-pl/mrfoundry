@@ -568,8 +568,12 @@ class _FailingFile(io.BufferedReader):
         self._count("seek")
         return super().seek(target, whence)
 
+    def tell(self) -> int:
+        self._count("tell")
+        return super().tell()
 
-@pytest.mark.parametrize("method", ["read", "seek"])
+
+@pytest.mark.parametrize("method", ["read", "seek", "tell"])
 def test_load_reports_every_failed_read_as_an_os_error_naming_the_project(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
 ) -> None:

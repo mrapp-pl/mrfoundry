@@ -339,7 +339,12 @@ class _ProjectFile:
             raise
 
     def tell(self) -> int:
-        return self._handle.tell()
+        try:
+            return self._handle.tell()
+        except OSError as error:
+            if error.errno is not None:  # none: not seekable, as in ``seek``
+                self.error = error
+            raise
 
     def seekable(self) -> bool:
         return self._handle.seekable()
@@ -427,7 +432,7 @@ def keep_owner_and_mode(fd: int, existing: os.stat_result) -> None:
                 with contextlib.suppress(OSError):
                     os.fchown(fd, -1, gid)
     mode = stat.S_IMODE(existing.st_mode) & _PERMISSION_BITS
-    # An unmapped group (-1) is unknown, so it cannot be the group of the new file.
+    # An unmapped group (-1) is unknown, so the new file is not assumed to have it.
     if gid == -1 or os.fstat(fd).st_gid != gid:
         others_as_group = (mode & stat.S_IRWXO) << 3
         mode &= ~stat.S_IRWXG | others_as_group
