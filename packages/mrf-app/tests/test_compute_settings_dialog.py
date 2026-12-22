@@ -256,6 +256,7 @@ def test_cancel_keeps_the_initial_choice(open_dialog: OpenDialog) -> None:
     dialog.threads_edit.setText("2")
     dialog.maximum_radio.click()
     dialog.buttons.button(dialog.buttons.StandardButton.Cancel).click()
+    assert not dialog.isVisible()
     assert dialog.result() == dialog.DialogCode.Rejected
     assert dialog.compute_settings == stored
 
@@ -323,7 +324,7 @@ def test_a_stored_memory_above_the_total_warns_at_once(open_dialog: OpenDialog) 
 
 
 def test_the_total_memory_typed_as_shown_is_not_above_it(open_dialog: OpenDialog) -> None:
-    dialog = open_dialog(hardware=_hardware(total_bytes=16_839_999_999))  # 15.6835 GiB
+    dialog = open_dialog(hardware=_hardware(total_bytes=round(15.687 * _GIB)))
     assert "15.68 GiB in total" in dialog.memory_label.text()
     dialog.custom_radio.click()
     dialog.memory_edit.setText("15.68")
@@ -419,6 +420,12 @@ def test_the_dialog_grows_so_that_no_text_is_clipped(
     qapp.processEvents()
     assert dialog.memory_warning_label.isVisible()
     assert dialog.threads_warning_label.isVisible()
+    for label in dialog.findChildren(QLabel):
+        if label.isVisible():
+            assert label.height() >= label.heightForWidth(label.width()), label.text()
+
+    dialog.resize(1, 1)  # as low and narrow as the user can make it
+    qapp.processEvents()
     for label in dialog.findChildren(QLabel):
         if label.isVisible():
             assert label.height() >= label.heightForWidth(label.width()), label.text()

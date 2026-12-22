@@ -246,8 +246,8 @@ class ComputeSettingsDialog(QDialog):
         self.maximum_radio.setChecked(not isinstance(mode, CustomBudget))
         self.custom_radio.setChecked(isinstance(mode, CustomBudget))
         if isinstance(mode, CustomBudget):
-            text = _memory_input_text(mode.requested_bytes)
-            self.memory_edit.setText(localize_number(text, self._decimal_point()))
+            # With a dot: retranslate_ui() sets the decimal separator of the language.
+            self.memory_edit.setText(_memory_input_text(mode.requested_bytes))
 
     # -- state -------------------------------------------------------------------------
 
@@ -290,20 +290,17 @@ class ComputeSettingsDialog(QDialog):
 
     def event(self, event: QEvent) -> bool:
         handled = super().event(event)
-        # Qt sends this after a text changed or a warning appeared. It does not make an open
-        # dialog higher for word-wrapped text, which would clip the texts.
-        if event.type() == QEvent.Type.LayoutRequest:
-            self._grow_to_fit()
+        # Qt sends LayoutRequest after a text changed or a warning appeared. It does not count
+        # the lines of word-wrapped text in the minimum height, so texts could be clipped.
+        if event.type() in (QEvent.Type.LayoutRequest, QEvent.Type.Resize):
+            self._keep_texts_visible()
         return handled
 
-    def _grow_to_fit(self) -> None:
-        """Make the dialog high enough for its texts at the current width; never lower."""
+    def _keep_texts_visible(self) -> None:
+        """Keep the dialog at least as high as its texts need at the current width."""
         layout = self.layout()
-        if layout is None:
-            return
-        height = layout.totalHeightForWidth(self.width())
-        if height > self.height():
-            self.resize(self.width(), height)
+        if layout is not None:
+            self.setMinimumHeight(layout.totalHeightForWidth(self.width()))
 
     # -- texts -------------------------------------------------------------------------
 
