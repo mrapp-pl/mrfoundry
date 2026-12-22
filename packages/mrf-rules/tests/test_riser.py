@@ -9,6 +9,7 @@ import random
 import re
 import sys
 from collections.abc import Callable
+from decimal import Decimal
 
 import pytest
 from hypothesis import given
@@ -1001,3 +1002,47 @@ def test_zero_shrinkage_is_still_allowed() -> None:
     assert check.required_m3 == 0.0
     assert check.minimum_riser_volume_m3 == 0.0
     assert check.sufficient
+
+
+# ---------------------------------------------------------------------------
+# Number types (issue #1672)
+# ---------------------------------------------------------------------------
+
+# A number is any numbers.Real but a bool, as in mrf-core, so a NumPy scalar is accepted and
+# used as the float it converts to. 0.25 is a valid value of every input (and exact in a
+# float16).
+
+
+@pytest.mark.parametrize("kind", ["float16", "float32", "float64"])
+@pytest.mark.parametrize(("name", "call"), _input_calls())
+def test_a_numpy_number_gives_the_result_of_its_python_float(
+    name: str, call: Callable[[float], object], kind: str
+) -> None:
+    np = pytest.importorskip("numpy")
+    value = getattr(np, kind)(0.25)
+    # repr, not ==: it also shows that no NumPy scalar reaches the result.
+    assert repr(call(value)) == repr(call(float(value)))
+
+
+def test_a_numpy_margin_without_a_source_gives_the_result_of_its_python_float() -> None:
+    # The example of issue #1672, with its warnings: the margin they carry is a float too.
+    np = pytest.importorskip("numpy")
+    margin = np.float32(0.9)
+    result = required_riser_modulus_m(0.02, margin=margin, basis="modulus", source_keys=())
+    expected = required_riser_modulus_m(0.02, margin=float(margin), basis="modulus", source_keys=())
+    assert repr(result) == repr(expected)
+    assert codes(result) == {
+        (WarningCode.OUT_OF_RANGE, MODULUS_MARGIN_QUANTITY),
+        (WarningCode.MISSING_SOURCE, MODULUS_MARGIN_QUANTITY),
+    }
+    assert all(type(warning.value) is float for warning in result.warnings)
+
+
+# None is left out: it is how chvorinov_exponent is not given.
+@pytest.mark.parametrize("value", ["0.25", [0.25], True, Decimal("0.25")])
+@pytest.mark.parametrize(("name", "call"), _input_calls())
+def test_an_input_that_is_not_a_number_is_a_type_error(
+    name: str, call: Callable[[float], object], value: object
+) -> None:
+    with pytest.raises(TypeError, match=rf"^{name} must be a number, got {type(value).__name__}$"):
+        call(value)  # type: ignore[arg-type]

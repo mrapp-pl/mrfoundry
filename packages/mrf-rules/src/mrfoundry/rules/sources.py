@@ -15,6 +15,7 @@ for ``data/constants/``. Here a key only has to look like a BibTeX key.
 import math
 import re
 from collections.abc import Iterable
+from numbers import Rational, Real
 from typing import Final
 
 from mrfoundry.core.constants import BIBTEX_KEY_PATTERN, TODO_SOURCE
@@ -92,15 +93,23 @@ def missing_source_warning(*, quantity: str, value: float) -> RuleWarning:
 
 
 def check_finite(value: float, *, name: str) -> float:
-    """Return ``value`` as a float, or raise when it is not a finite number.
+    """Return ``value`` as a Python float, or raise when it is not a finite number.
+
+    A number is a real number as mrf-core takes it in ``Result`` and ``ValidityRange``:
+    any :class:`numbers.Real` (an int, a float, a NumPy scalar such as ``numpy.float32``
+    or ``numpy.int64``, a ``fractions.Fraction``) except a bool. It is converted with
+    ``float()``, so a rule computes with Python floats and its result holds no NumPy
+    scalar; a float input comes back as the same float, bit for bit.
 
     Raises:
-        TypeError: if ``value`` is a bool or not a real number.
-        ValueError: if ``value`` is NaN or infinite, or an integer too large for a float.
-            The message shows the value, except for an int with more digits than
-            ``sys.get_int_max_str_digits()``, which is described instead.
+        TypeError: if ``value`` is a bool (Python's or NumPy's) or not a real number,
+            e.g. a string, a ``decimal.Decimal`` or a complex number.
+        ValueError: if ``value`` is NaN or infinite, or a number too large for a float.
+            The message shows the value, except for an int (or a fraction) with more
+            digits than ``sys.get_int_max_str_digits()``, which is described instead.
     """
-    if isinstance(value, bool) or not isinstance(value, int | float):
+    # numpy.bool is not a numbers.Real, so only Python's bool, an int, is excluded by name.
+    if isinstance(value, bool) or not isinstance(value, Real):
         raise TypeError(f"{name} must be a number, got {type(value).__name__}")
     try:
         number = float(value)
@@ -115,12 +124,14 @@ def _shown(value: float) -> str:
     """``value`` as the error message of :func:`check_finite` shows it.
 
     That is ``f"{value}"``, unless it is too long to make: formatting an int with more digits
-    than ``sys.get_int_max_str_digits()`` raises a ``ValueError``, so such an int is described
-    instead.
+    than ``sys.get_int_max_str_digits()`` raises a ``ValueError``, so such an int, or a
+    fraction made of one, is described instead.
     """
     try:
         return f"{value}"
     except ValueError:
         if isinstance(value, int):
             return "an int too large to show"
+        if isinstance(value, Rational):  # e.g. a Fraction with such an int in it
+            return f"a {type(value).__name__} too large to show"
         raise

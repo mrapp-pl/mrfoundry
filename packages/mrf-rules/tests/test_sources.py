@@ -4,6 +4,9 @@ import math
 import re
 import sys
 from collections.abc import Callable, Generator, Iterable, Iterator
+from decimal import Decimal
+from fractions import Fraction
+from typing import Any
 
 import pytest
 
@@ -189,3 +192,76 @@ def test_check_finite_describes_an_int_too_large_to_show(value: int) -> None:
     # the digit limit instead of check_finite's error.
     with pytest.raises(ValueError, match=r"^x = an int too large to show is not a finite number$"):
         check_finite(value, name="x")
+
+
+# numbers.Real, as mrf-core's Result and ValidityRange accept it: an int, a float, a NumPy
+# scalar or a fraction, but not a bool (issue #1672). Built lazily, since NumPy is only a
+# test dependency here (rule 5: the rules themselves never import it).
+NUMPY_REALS: dict[str, Callable[[Any], object]] = {
+    "float16": lambda np: np.float16(0.5),
+    "float32": lambda np: np.float32(1.2),
+    "float64": lambda np: np.float64(1.2),
+    "int64": lambda np: np.int64(2),
+    "uint8": lambda np: np.uint8(3),
+}
+
+
+@pytest.mark.parametrize("kind", list(NUMPY_REALS))
+def test_check_finite_accepts_a_numpy_scalar_as_a_python_float(kind: str) -> None:
+    np = pytest.importorskip("numpy")
+    value = NUMPY_REALS[kind](np)
+    number = check_finite(value, name="x")  # type: ignore[arg-type]
+    assert type(number) is float
+    assert number == float(value)  # type: ignore[arg-type]
+
+
+def test_check_finite_accepts_a_fraction() -> None:
+    # The annotation says float, as a type checker cannot see numbers.Real registrations.
+    number = check_finite(Fraction(1, 4), name="x")  # type: ignore[arg-type]
+    assert type(number) is float
+    assert number == 0.25
+
+
+@pytest.mark.parametrize("value", [1.2, 0.1, -0.0, -3.5e-300, 5e-324, sys.float_info.max])
+def test_check_finite_returns_a_valid_float_bit_for_bit(value: float) -> None:
+    # Accepting more types must not change a float input: same bits, sign of zero included.
+    number = check_finite(value, name="x")
+    assert type(number) is float
+    assert number.hex() == value.hex()
+
+
+@pytest.mark.parametrize("kind", ["nan", "inf", "-inf"])
+def test_check_finite_rejects_a_non_finite_numpy_float(kind: str) -> None:
+    np = pytest.importorskip("numpy")
+    with pytest.raises(ValueError, match=rf"^x = {kind} is not a finite number$"):
+        check_finite(np.float32(kind), name="x")
+
+
+def test_check_finite_rejects_a_fraction_beyond_the_float_range() -> None:
+    # float() of it raises OverflowError, reported as the ValueError of an int that large.
+    message = f"x = {Fraction(10**400)} is not a finite number"
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        check_finite(Fraction(10**400), name="x")  # type: ignore[arg-type]
+
+
+@pytest.mark.usefixtures("default_int_max_str_digits")
+def test_check_finite_describes_a_fraction_too_large_to_show() -> None:
+    with pytest.raises(
+        ValueError, match=r"^x = a Fraction too large to show is not a finite number$"
+    ):
+        check_finite(Fraction(10**5000), name="x")  # type: ignore[arg-type]
+
+
+def test_check_finite_rejects_a_numpy_bool() -> None:
+    # numpy.bool is not a numbers.Real, and a bool is not a number to the rules either.
+    np = pytest.importorskip("numpy")
+    for flag in (np.True_, np.False_):
+        with pytest.raises(TypeError, match=r"^x must be a number, got bool$"):
+            check_finite(flag, name="x")
+
+
+@pytest.mark.parametrize("value", [True, False, "1.0", Decimal("1.0"), None, 1j])
+def test_check_finite_rejects_what_is_not_a_real_number(value: object) -> None:
+    # Decimal and complex are not numbers.Real; mrf-core rejects them too.
+    with pytest.raises(TypeError, match=rf"^x must be a number, got {type(value).__name__}$"):
+        check_finite(value, name="x")  # type: ignore[arg-type]
