@@ -106,6 +106,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterator
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Literal
 
 import edt
@@ -256,6 +257,24 @@ def _voxel_count(thickness_m: float, largest_m: float) -> float:
     return count
 
 
+def _too_few_texts(count: float, min_voxels: float) -> tuple[str, str]:
+    """A count below ``min_voxels`` and that minimum, as written in a warning message.
+
+    The count has two decimals, or more where two would round it up to the minimum: 3.996
+    of 4 voxels reads ``3.996``, not ``4.00`` (issue #965). The minimum has six significant
+    digits, or all of them where six would change it.
+    """
+    limit = f"{min_voxels:g}"
+    if float(limit) != min_voxels:
+        limit = repr(float(min_voxels))
+    decimals = 2
+    # Compared as decimals, not floats: every float has a finite decimal expansion, so the
+    # loop ends for any count below the minimum.
+    while Decimal(text := f"{count:.{decimals}f}") >= Decimal(limit):
+        decimals += 1
+    return text, limit
+
+
 def wall_count_band_voxels(grid: VoxelGrid) -> float:
     """Coordinate band of a grid, in voxels: the rounding allowance of a given-wall count.
 
@@ -327,14 +346,15 @@ def voxels_across_wall(
     count = _voxel_count(thickness_m, largest)
     if count >= min_voxels * (1.0 - COUNT_RTOL) - band_voxels:
         return Result[float](value=count, unit="1")
+    count_text, min_text = _too_few_texts(count, min_voxels)
     warning = RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=VOXELS_ACROSS_WALL_QUANTITY,
         value=count,
         valid_range=voxels_across_wall_range(min_voxels),
         message=(
-            f"only {count:.2f} voxels across a {thickness_m:.6g} m wall "
-            f"(voxel {largest:.6g} m); at least {min_voxels:g} are needed "
+            f"only {count_text} voxels across a {thickness_m:.6g} m wall "
+            f"(voxel {largest:.6g} m); at least {min_text} are needed "
             "for a reliable distance field"
         ),
     )
@@ -427,9 +447,12 @@ def model_extent_warnings(
     )
     if not (too_few or wall_above):
         return []
+    count_text, min_text = f"{count:.2f}", f"{min_voxels:g}"
+    if too_few:
+        count_text, min_text = _too_few_texts(count, min_voxels)
     only = "only " if too_few else ""
     details = [
-        f"{only}{count:.2f} voxels across the model, whose smallest bounding-box extent is "
+        f"{only}{count_text} voxels across the model, whose smallest bounding-box extent is "
         f"{min_extent_m:.6g} m (voxel {largest:.6g} m)"
     ]
     if wall_above:
@@ -441,7 +464,7 @@ def model_extent_warnings(
         details.append(f"the given thinnest wall is {given_wall_m:.6g} m")
     if too_few:
         details.append(
-            f"at least {min_voxels:g} voxels are needed across the model, so the distance "
+            f"at least {min_text} voxels are needed across the model, so the distance "
             "field is unreliable"
         )
     remedies = []
@@ -892,14 +915,15 @@ def wall_resolution_check(
     count = _voxel_count(max(thickness_m, 0.0), largest)
     if count >= min_voxels * (1.0 - DISTANCE_FIELD_RTOL):
         return Result[float](value=count, unit="1")
+    count_text, min_text = _too_few_texts(count, min_voxels)
     warning = RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=VOXELS_ACROSS_WALL_QUANTITY,
         value=count,
         valid_range=voxels_across_wall_range(min_voxels),
         message=(
-            f"only about {count:.2f} voxels across the thinnest wall (estimated "
-            f"{thickness_m:.6g} m, voxel {largest:.6g} m); at least {min_voxels:g} are "
+            f"only about {count_text} voxels across the thinnest wall (estimated "
+            f"{thickness_m:.6g} m, voxel {largest:.6g} m); at least {min_text} are "
             "needed, so the distance field and the thinnest-wall estimate are unreliable; "
             f"{EXPLICIT_INPUT_ADVICE}"
         ),
