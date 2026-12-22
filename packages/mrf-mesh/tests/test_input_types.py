@@ -20,6 +20,7 @@ from mrfoundry.mesh import (
     GeneratedVoxelGrid,
     ReferencePlane,
     VoxelGrid,
+    estimate_thinnest_wall,
     generate_voxel_grid,
     layout_voxel_grid,
     voxel_boundary_surface,
@@ -140,6 +141,26 @@ def test_a_thread_count_that_is_not_an_integer_is_refused(parallel: object) -> N
 def test_a_numpy_integer_thread_count_gives_the_same_grid() -> None:
     generated = generate_voxel_grid(PLATE, SPACING_M, parallel=np.int64(1))  # type: ignore[arg-type]
     _same_result(generated, generate_voxel_grid(PLATE, SPACING_M, parallel=1))
+
+
+@pytest.mark.parametrize("parallel", BOOLS + NOT_INTEGERS, ids=repr)
+@pytest.mark.parametrize("given", [False, True], ids=["computed", "given"])
+def test_a_thread_count_that_is_not_an_integer_is_refused_by_the_wall_estimate(
+    given: bool, parallel: object
+) -> None:
+    # On main 2.0 and 2.5 ran on 2 threads and False on all of them (issue #1680).
+    grid = VoxelGrid(MASK, (0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
+    distance_m = np.ones(MASK.shape) if given else None
+    with pytest.raises(TypeError, match="parallel must be an integer"):
+        estimate_thinnest_wall(grid, distance_m=distance_m, parallel=parallel)  # type: ignore[arg-type]
+
+
+def test_a_numpy_integer_thread_count_gives_the_same_wall_estimate() -> None:
+    grid = generate_voxel_grid(PLATE, SPACING_M).grid
+    expected = estimate_thinnest_wall(grid)
+    assert expected is not None
+    assert estimate_thinnest_wall(grid, parallel=2) == expected
+    assert estimate_thinnest_wall(grid, parallel=np.int64(2)) == expected  # type: ignore[arg-type]
 
 
 # --- spacing_m ---------------------------------------------------------------------------
