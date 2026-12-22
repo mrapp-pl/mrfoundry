@@ -639,6 +639,29 @@ def test_the_fields_are_named_after_their_checkboxes_in_the_current_language(
     assert dialog.spacing_edit.accessibleName() == "Explicit voxel spacing (mm):"
 
 
+def test_the_hint_says_the_spacing_is_the_largest_edge_in_the_current_language(
+    window: "MainWindow", qapp: "QApplication"
+) -> None:
+    from mrfoundry.app.analysis_resolution import AnalysisResolutionDialog
+
+    english = (
+        "An explicit voxel spacing is the largest voxel edge: each axis gets the largest edge "
+        "not above it that fits the model, so the edges used can be smaller."
+    )
+    dialog = AnalysisResolutionDialog(window)
+    assert english in dialog.hint_label.text()
+    window.set_language("pl")
+    qapp.processEvents()  # the LanguageChange event that Qt posts
+    assert (
+        "Podany rozmiar woksela to największa krawędź woksela: każda oś dostaje największą "
+        "krawędź nie większą od niego, która pasuje do modelu, więc użyte krawędzie mogą być "
+        "mniejsze."
+    ) in dialog.hint_label.text()
+    window.set_language("en")
+    qapp.processEvents()
+    assert english in dialog.hint_label.text()
+
+
 def test_the_dialog_is_freed_when_dropped(qapp: "QApplication") -> None:
     import gc
     import weakref

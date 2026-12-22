@@ -7,7 +7,9 @@ with the same options as ``mrf analyze``:
   estimated thinnest wall,
 * a given thinnest wall thickness in mm (used for the spacing, when it is chosen, and for
   the resolution check),
-* an explicit voxel spacing in mm,
+* an explicit voxel spacing in mm: the largest voxel edge, not necessarily the edge used.
+  Each axis gets the largest edge not above it that fits the model's bounding box (see
+  :mod:`mrfoundry.mesh.alignment`), so the edges can differ between the axes and be smaller,
 * both: the spacing is explicit and the given thinnest wall is used for the check (the
   same meaning as ``--spacing-mm`` with ``--thinnest-wall-mm``).
 
@@ -64,7 +66,8 @@ class AnalysisResolution:
     """How the voxel grid of an analysis is chosen. Both fields ``None`` means automatic.
 
     Attributes:
-        spacing_mm: Explicit voxel edge length in mm, or ``None``.
+        spacing_mm: Explicit largest voxel edge length in mm, or ``None``. Each axis gets an
+            edge not above it that fits the model, so the edges used can be smaller.
         thinnest_wall_mm: Given thickness of the thinnest wall in mm, or ``None``.
     """
 
@@ -73,7 +76,10 @@ class AnalysisResolution:
 
     @property
     def spacing_m(self) -> float | None:
-        """The explicit voxel spacing in meters, or ``None``."""
+        """The explicit largest voxel edge in meters, or ``None``.
+
+        Each axis gets an edge not above it that fits the model (see ``spacing_mm``).
+        """
         return None if self.spacing_mm is None else mm_to_m(self.spacing_mm)
 
     @property
@@ -272,8 +278,10 @@ class AnalysisResolutionDialog(QDialog):
         self.hint_label.setText(
             self.tr(
                 "With neither value given, the voxel spacing is chosen automatically from the "
-                "estimated thinnest wall. With both, the spacing is the explicit one and the "
-                "given thinnest wall is used for the resolution check."
+                "estimated thinnest wall. An explicit voxel spacing is the largest voxel edge: "
+                "each axis gets the largest edge not above it that fits the model, so the edges "
+                "used can be smaller. With both values, the explicit spacing is used this way "
+                "and the given thinnest wall is used for the resolution check."
             )
         )
         self.wall_check.setText(self.tr("Given &thinnest wall thickness (mm):"))
