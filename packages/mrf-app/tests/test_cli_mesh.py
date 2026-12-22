@@ -5,6 +5,7 @@ The model is the T0 plate (20 mm wall, 100 mm square), imported from an STL gene
 """
 
 import io
+import os
 import subprocess
 import sys
 from contextlib import redirect_stderr, redirect_stdout
@@ -17,7 +18,7 @@ import pytest
 import pyvista
 import trimesh
 
-from mrfoundry.app import cli, cli_mesh
+from mrfoundry.app import cli, cli_mesh, report_export
 from mrfoundry.core.units import mm_to_m
 from mrfoundry.geometry import t0
 from mrfoundry.mesh import GeneratedVoxelGrid, generate_voxel_grid, voxel_boundary_surface
@@ -198,6 +199,41 @@ def test_a_failed_surface_write_is_one_error_line_and_exit_2(
     assert code == 2
     output = project.parent / "s.stl"
     assert err == f"error: cannot write the surface to {output}: Permission denied\n"
+
+
+def test_a_surface_link_into_a_missing_folder_names_the_reason_once(project: Path) -> None:
+    output = project.parent / "s.stl"
+    folder = project.parent / "missing"
+    try:
+        output.symlink_to(folder / "s.stl")
+    except OSError as error:
+        pytest.skip(f"cannot create symbolic links here: {error}")
+    folder = Path(os.path.realpath(folder))
+    code, _, err = _run("mesh", project, "--surface-out", output)
+    assert code == 2
+    assert err == (
+        f"error: cannot write the surface to {output}: "
+        f"the folder of its link target {str(folder)!r} does not exist\n"
+    )
+    assert output.is_symlink()
+
+
+def test_a_surface_file_that_cannot_be_created_names_the_reason_once(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(folder: Path, *, prefix: str, suffix: str) -> tuple[int, str]:
+        raise PermissionError(13, "Permission denied", str(folder / f"{prefix}0{suffix}"))
+
+    # Only the creation of the temporary file fails; the write itself is the real one.
+    monkeypatch.setattr(report_export, "create_temp_file", refuse)
+    output = project.parent / "s.stl"
+    code, _, err = _run("mesh", project, "--surface-out", output)
+    assert code == 2
+    assert err == (
+        f"error: cannot write the surface to {output}: no file can be created in "
+        f"its folder {str(project.parent)!r}: Permission denied\n"
+    )
+    assert not output.exists()
 
 
 def test_no_inside_voxel_writes_no_surface(tmp_path: Path) -> None:

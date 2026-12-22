@@ -306,4 +306,5 @@ def _write_surface(surface: VoxelBoundarySurface, output: Path) -> None:
         content = _stl_bytes(surface, vertices_mm)
     else:
         content = _vtk_bytes(surface, vertices_mm)
-    write_report_bytes(output, content)
+    # The caller prints "cannot write the surface to ..." itself, so the error is the reason only.
+    write_report_bytes(output, content, error_prefix="")

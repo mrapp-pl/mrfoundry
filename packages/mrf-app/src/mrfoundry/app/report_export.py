@@ -41,6 +41,7 @@ REPORT_FORMATS = ("html", "pdf")
 _MAX_NAME_BYTES = 255
 _TEMP_RANDOM_BYTES = 16  # ``create_temp_file`` puts 16 hex digits between prefix and suffix
 _TEMP_SUFFIX = ".tmp"
+_REPORT_ERROR_PREFIX = "cannot write the report: "
 
 
 def _temp_prefix(target_name: str) -> str:
@@ -171,8 +172,14 @@ def render_loaded_report_html(loaded: LoadedProject, project_sha256: str, fmt: s
     )
 
 
-def write_report_bytes(output: Path, content: bytes) -> None:
+def write_report_bytes(
+    output: Path, content: bytes, *, error_prefix: str = _REPORT_ERROR_PREFIX
+) -> None:
     """Write ``content`` to ``output`` through a temporary file in the same directory.
+
+    ``error_prefix`` starts the text (``strerror``) of the errors this module words itself.
+    A caller that writes another kind of file and prints its own "cannot write ..." passes
+    ``""``, so the text is the reason only.
 
     When ``output`` is a symbolic link, the file it points to is written and the link is
     kept, as ``save_project`` does (see :func:`_resolve_write_target`); a dangling link gets
@@ -212,9 +219,12 @@ def write_report_bytes(output: Path, content: bytes) -> None:
             target or no file; the temporary file is removed and ``output`` is unchanged.
     """
     target = _resolve_write_target(output)
-    _check_output_folder(target.parent, output, link_target=target != output)
-    _reject_folder_target(target, output, link_target=target != output)
-    handle, temporary = _create_report_temp_file(target, output, link_target=target != output)
+    link_target = target != output
+    _check_output_folder(target.parent, output, link_target=link_target, error_prefix=error_prefix)
+    _reject_folder_target(target, output, link_target=link_target, error_prefix=error_prefix)
+    handle, temporary = _create_report_temp_file(
+        target, output, link_target=link_target, error_prefix=error_prefix
+    )
     try:
         with os.fdopen(handle, "wb") as file:
             existing = existing_regular_file(target)
@@ -232,7 +242,11 @@ def write_report_bytes(output: Path, content: bytes) -> None:
 
 
 def _create_report_temp_file(
-    target: Path, output: Path, *, link_target: bool = False
+    target: Path,
+    output: Path,
+    *,
+    link_target: bool = False,
+    error_prefix: str = _REPORT_ERROR_PREFIX,
 ) -> tuple[int, str]:
     """Create the temporary file of a write to ``target`` and return ``(fd, name)``.
 
@@ -252,7 +266,7 @@ def _create_report_temp_file(
         its = "the folder of its link target" if link_target else "its folder"
         # ``create_temp_file`` sets no ``strerror`` when it finds no free name.
         reason = error.strerror or str(error)
-        msg = f"cannot write the report: no file can be created in {its} {str(folder)!r}: {reason}"
+        msg = f"{error_prefix}no file can be created in {its} {str(folder)!r}: {reason}"
         raise type(error)(error.errno, msg, os.fspath(output)) from error
 
 
@@ -280,7 +294,13 @@ def _resolve_write_target(output: Path) -> Path:
     return target
 
 
-def _reject_folder_target(target: Path, output: Path, *, link_target: bool = False) -> None:
+def _reject_folder_target(
+    target: Path,
+    output: Path,
+    *,
+    link_target: bool = False,
+    error_prefix: str = _REPORT_ERROR_PREFIX,
+) -> None:
     """Raise :class:`IsADirectoryError` naming ``output`` if ``target`` is a folder.
 
     ``target`` is the file the report replaces: ``output``, or its link target when
@@ -292,12 +312,16 @@ def _reject_folder_target(target: Path, output: Path, *, link_target: bool = Fal
     if not os.path.isdir(target):
         return
     what = f"its link target {str(target)!r} is a folder" if link_target else "it is a folder"
-    raise IsADirectoryError(
-        errno.EISDIR, f"cannot write the report: {what}, not a file", os.fspath(output)
-    )
+    raise IsADirectoryError(errno.EISDIR, f"{error_prefix}{what}, not a file", os.fspath(output))
 
 
-def _check_output_folder(folder: Path, output: Path, *, link_target: bool = False) -> None:
+def _check_output_folder(
+    folder: Path,
+    output: Path,
+    *,
+    link_target: bool = False,
+    error_prefix: str = _REPORT_ERROR_PREFIX,
+) -> None:
     """Raise an :class:`OSError` naming ``output`` if ``folder`` cannot hold the report.
 
     ``folder`` is the directory the temporary file goes in: the folder of ``output``, or
@@ -317,12 +341,10 @@ def _check_output_folder(folder: Path, output: Path, *, link_target: bool = Fals
         else:
             reason = f"{its} {str(folder)!r} cannot be used: {error.strerror}"
         # ``OSError`` with ``ENOENT`` or ``ENOTDIR`` creates the matching subclass.
-        raise OSError(
-            error.errno, f"cannot write the report: {reason}", os.fspath(output)
-        ) from error
+        raise OSError(error.errno, f"{error_prefix}{reason}", os.fspath(output)) from error
     if not stat.S_ISDIR(info.st_mode):
         raise NotADirectoryError(
             errno.ENOTDIR,
-            f"cannot write the report: {its} {str(folder)!r} is not a directory",
+            f"{error_prefix}{its} {str(folder)!r} is not a directory",
             os.fspath(output),
         )
