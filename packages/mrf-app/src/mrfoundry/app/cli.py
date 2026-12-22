@@ -6,6 +6,8 @@ Commands::
     mrf import <model.stl|model.step> [--unit mm|cm|m|in] -o <project.mrcast>
     mrf analyze <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
     mrf run <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
+    mrf mesh <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T]
+             [--surface-out <surface.stl|surface.vtk>] [--force]
     mrf info <project.mrcast>
     mrf set-mold <project.mrcast> [--top AXIS] [--parting-height MM | --no-parting-plane]
     mrf set-alloy <project.mrcast> --alloy ID (--profile DIR | --materials DIR)
@@ -105,6 +107,7 @@ from mrfoundry.app.cli_args import (
 from mrfoundry.app.cli_encoding import use_utf8_when_redirected
 from mrfoundry.app.cli_hardware import add_hardware_parser
 from mrfoundry.app.cli_hot_spots import add_hot_spots_parser
+from mrfoundry.app.cli_mesh import add_mesh_parser
 from mrfoundry.app.cli_profile import register as add_profile_parser
 from mrfoundry.app.cli_project_edit import (
     _mold_top_text,
@@ -427,6 +430,7 @@ def _parser() -> argparse.ArgumentParser:
     importer.set_defaults(handler=_import)
 
     add_analysis_parsers(commands)
+    add_mesh_parser(commands)
 
     info = commands.add_parser("info", help="show the content of a .mrcast project")
     info.add_argument("project", help="the .mrcast project file")

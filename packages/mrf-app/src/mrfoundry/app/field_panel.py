@@ -26,6 +26,7 @@ from mrfoundry.analysis.feeding import (
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
     FEEDING_UNFED_ZONE_QUANTITY,
 )
+from mrfoundry.analysis.fill_profile import FILL_VOLUME_QUANTITY
 from mrfoundry.analysis.gating_inputs import CASTING_HEIGHT_ABOVE_GATE_QUANTITY
 from mrfoundry.analysis.hot_spot_convergence import (
     HOT_SPOT_COUNT_CHANGE_QUANTITY,
@@ -218,12 +219,12 @@ def format_position_mm(
 ) -> str:
     """Format the position of a layer center in millimeters (without the unit).
 
-    The text of :func:`format_mm` where its four significant digits are fine enough for the
-    voxel spacing ``spacing_m`` of that axis; otherwise (a model far from the origin, issue
-    #1511) as many decimals as tell two centers one spacing apart, so that neighboring layers
-    never read the same: 1000.26 mm with a 0.5 mm spacing is ``1000.3``, not ``1000``. No
-    exponent, trailing zeros dropped, and a float residue shown as ``0`` as by
-    :func:`format_mm`.
+    The text of :func:`format_mm` (four significant digits below 10000 mm, every integer digit
+    from there on) where it is fine enough for the voxel spacing ``spacing_m`` of that axis;
+    otherwise (a model far from the origin, issue #1511) as many decimals as tell two centers
+    one spacing apart, so that neighboring layers never read the same: 1000.26 mm with a 0.5 mm
+    spacing is ``1000.3``, not ``1000``. No exponent, trailing zeros dropped, and a float
+    residue shown as ``0`` as by :func:`format_mm`.
     """
     shown_m = display_zero(position_m, LENGTH_ZERO_BELOW_M)
     text = format_length_mm(shown_m)
@@ -231,7 +232,7 @@ def format_position_mm(
     value_mm = m_to_mm(shown_m)
     if decimals is None or not math.isfinite(value_mm):
         return localize_number(text, decimal_point)
-    # Keep the four significant digits where they are no further from the position than the
+    # Keep the text of ``format_length_mm`` where it is no further from the position than the
     # rounding to ``decimals`` would be (always so near the origin with a usual spacing).
     if abs(float(text) - value_mm) <= 0.5 * 10.0**-decimals:
         return localize_number(text, decimal_point)
@@ -755,5 +756,11 @@ class FieldPanel(QDockWidget):
             ).format(
                 value=self.mm(warning.value),
                 height=self.mm(height) if height is not None else "?",
+            )
+        if warning.quantity == FILL_VOLUME_QUANTITY:
+            return self.tr(
+                "Bodies or voids of the model overlap, so the volumes of the fill profile, and an "
+                "effective head computed from them, are not those of the casting. Merge the "
+                "bodies in CAD if they form one casting."
             )
         return warning.message

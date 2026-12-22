@@ -184,11 +184,14 @@ def save_project(
         NotADirectoryError: That folder is not a directory, or a part of its path
             is not. Raised before any temporary file is created; its ``filename``
             is ``path``.
-        OSError: The temporary file cannot be written or moved into place, or
+        PermissionError: The process may not create the temporary file in that folder.
+            Its ``filename`` is ``path``.
+        OSError: The temporary file cannot be created for another reason, or
             ``path`` itself, or that folder, is a symbolic link that loops
-            (``errno.ELOOP``, raised before any temporary file is created; its
-            ``filename`` is ``path``). If the file system changes after these checks,
-            the error may still name the temporary file, which is removed all the same.
+            (``errno.ELOOP``, raised before any temporary file is created); the
+            ``filename`` is ``path``. Or the temporary file cannot be written or
+            moved into place: that error may name the temporary file, which is
+            removed all the same.
     """
     _check_size_limit(max_uncompressed_bytes)
     if project.schema_version != CURRENT_SCHEMA_VERSION:
@@ -225,9 +228,7 @@ def save_project(
     target = _resolve_save_target(path)
     _check_save_folder(target.parent, path)
     existing = _existing_regular_file(target)
-    fd, tmp_name = create_temp_file(
-        target.parent, prefix=_temp_prefix(target.name), suffix=_TEMP_SUFFIX
-    )
+    fd, tmp_name = _create_save_temp_file(target, path)
     try:
         with os.fdopen(fd, "wb") as handle:
             if existing is not None:
@@ -399,8 +400,8 @@ def _check_save_folder(folder: Path, path: str | os.PathLike[str]) -> None:
 
     ``folder`` is the directory the temporary file goes in. Checked before the temporary
     file is created, so the error names the target instead of that file. The check is not
-    atomic: if the file system changes before the write, the later error may still name
-    the temporary file.
+    atomic: if the file system changes before the temporary file is created,
+    :func:`_create_save_temp_file` reports it.
 
     Raises:
         FileNotFoundError: ``folder`` does not exist.
@@ -425,6 +426,28 @@ def _check_save_folder(folder: Path, path: str | os.PathLike[str]) -> None:
             f"cannot save the project: its folder {str(folder)!r} is not a directory",
             os.fspath(path),
         )
+
+
+def _create_save_temp_file(target: Path, path: str | os.PathLike[str]) -> tuple[int, str]:
+    """Create the temporary file of a save to ``target`` and return ``(fd, name)``.
+
+    Raises:
+        OSError: The file cannot be created, for example because the process may not write
+            to the folder (:class:`PermissionError`). The class and ``errno`` are those of
+            the original error, but it names ``path``, the file the caller asked to save,
+            instead of the temporary file, which does not exist.
+    """
+    folder = target.parent
+    try:
+        return create_temp_file(folder, prefix=_temp_prefix(target.name), suffix=_TEMP_SUFFIX)
+    except OSError as error:
+        # ``create_temp_file`` sets no ``strerror`` when it finds no free name.
+        reason = error.strerror or str(error)
+        msg = (
+            f"cannot save the project: no file can be created in its folder {str(folder)!r}: "
+            f"{reason}"
+        )
+        raise type(error)(error.errno, msg, os.fspath(path)) from error
 
 
 def _check_size_limit(max_uncompressed_bytes: int) -> None:

@@ -703,6 +703,10 @@
         <source>The reference gate level lies outside the casting: the casting height above it is {value} mm, outside 0 to {height} mm (the casting height), so it was clamped to that range. Check the gate level.</source>
         <translation>Poziom odniesienia wlewów doprowadzających leży poza odlewem: wysokość odlewu nad nim wynosi {value} mm, poza zakresem od 0 do {height} mm (wysokość odlewu), więc ograniczono ją do tego zakresu. Sprawdź ten poziom.</translation>
     </message>
+    <message>
+        <source>Bodies or voids of the model overlap, so the volumes of the fill profile, and an effective head computed from them, are not those of the casting. Merge the bodies in CAD if they form one casting.</source>
+        <translation>Bryły lub pustki modelu nachodzą na siebie, więc objętości w profilu objętości wypełniania i obliczona z nich efektywna wysokość ciśnienia metalostatycznego nie są wartościami dla odlewu. Połącz bryły w programie CAD, jeśli tworzą jeden odlew.</translation>
+    </message>
 </context>
 <context>
     <name>HelpViewer</name>
@@ -1547,6 +1551,10 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Pole powierzchni: {area} cm²</translation>
     </message>
     <message>
+        <source>Surface area: not available (separate bodies touch or overlap)</source>
+        <translation>Pole powierzchni: niedostępne (oddzielne bryły stykają się lub nachodzą na siebie)</translation>
+    </message>
+    <message>
         <source>Volume: {volume} cm³</source>
         <translation>Objętość: {volume} cm³</translation>
     </message>
@@ -1914,6 +1922,10 @@ wall [mm]</source>
     <message>
         <source>No alloy is set in the project.</source>
         <translation>W projekcie nie ustawiono stopu.</translation>
+    </message>
+    <message>
+        <source>No stored analysis fits the current model and modulus method; run the analysis again.</source>
+        <translation>Żadna zapisana analiza nie pasuje do obecnego modelu i metody modułu; uruchom analizę ponownie.</translation>
     </message>
     <message>
         <source>The program does not size risers yet.</source>

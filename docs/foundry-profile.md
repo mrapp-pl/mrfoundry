@@ -2,24 +2,24 @@
 
 > Status: describes the code on `main` (`packages/mrf-core/src/mrfoundry/core/profile.py`, `profile_check.py`, and the `mrf profile` command in `packages/mrf-app/src/mrfoundry/app/cli_profile.py`). The decisions behind it are ADR 0016 (gating system calculation) and ADR 0017 (foundry profile). This page documents only what the code does. Fictitious example profiles are in `tests/fixtures/profiles/` (every value there is made up; real profiles never go into this repository).
 
-A foundry profile is a directory that the caller passes explicitly (`load_profile`, `profile.py:1587`). It is never found on a search path.
+A foundry profile is a directory that the caller passes explicitly (`load_profile`, `profile.py:1594`). It is never found on a search path.
 
 ## Directory layout
 
-Module docstring, `profile.py:1-26`; the file names are `MANIFEST_FILE`, `REFS_FILE` and `MATERIALS_DIR` (`profile.py:160-162`).
+Module docstring, `profile.py:1-26`; the file names are `MANIFEST_FILE`, `REFS_FILE` and `MATERIALS_DIR` (`profile.py:166-168`).
 
 - `profile.toml`: the manifest.
-- `refs.bib`: optional, the profile's own references. One that is there but cannot be read (a directory, not valid UTF-8, ...) or holds an entry that is never closed (which would hide every entry after it) fails to load with the same message the checkers report (`read_profile_refs`, `profile.py:1418`).
+- `refs.bib`: optional, the profile's own references. One that is there but cannot be read (a directory, not valid UTF-8, ...) or holds an entry that is never closed (which would hide every entry after it) fails to load with the same message the checkers report (`read_profile_refs`, `profile.py:1425`).
 - `materials/*.toml`: the ADR 0010 material layer, loaded by `mrfoundry.core.materials` on top of the public one.
 - The section directories below, each holding `*.toml` data files directly in it.
 
 Every TOML file of a profile (`profile.toml`, the section files and `materials/*.toml`) must be UTF-8 without a byte order mark, as TOML requires. A file that is not valid UTF-8 or starts with a byte order mark fails to load with a message that says so, and the checkers report it once and go on with the other files (`read_toml_text`, `tomlfile.py:26`). A named pipe or another entry that is not a regular file is never opened, since reading it could wait forever: it fails to load as `not a regular file`.
 
-A `*.toml` file anywhere else (or with a non-lowercase suffix, or named just `.toml`) is an error, never skipped; `materials/` is checked by the materials loader instead (`unexpected_profile_paths`, `profile.py:1337`; `load_profile`, `profile.py:1587`).
+A `*.toml` file anywhere else (or with a non-lowercase suffix, or named just `.toml`) is an error, never skipped; `materials/` is checked by the materials loader instead (`unexpected_profile_paths`, `profile.py:1344`; `load_profile`, `profile.py:1594`).
 
 ## Sections
 
-`SECTIONS` (`profile.py:1237`) names the data directories and what each may hold:
+`SECTIONS` (`profile.py:1243`) names the data directories and what each may hold:
 
 | Section | Arrays | Record kinds |
 |---|---|---|
@@ -30,34 +30,34 @@ A `*.toml` file anywhere else (or with a non-lowercase suffix, or named just `.t
 | `catalogs/chills` | `records` | `chill` |
 | `protected` | `tables`, `graded_tables` | none |
 
-An array or record kind in the wrong section fails to load (`read_profile_file`, `profile.py:1292`). A data file needs at least one entry (`ProfileFile`, `profile.py:1143`). Entry ids are unique across the profile (`load_profile`, `profile.py:1587`).
+An array or record kind in the wrong section fails to load (`read_profile_file`, `profile.py:1299`). A data file needs at least one entry (`ProfileFile`, `profile.py:1149`). Entry ids are unique across the profile (`load_profile`, `profile.py:1594`).
 
 ## Manifest (`profile.toml`)
 
-`Manifest`, `profile.py:1178`. Fields: `id`, `name`, `schema_version`, `revision` (at least 1), `status`, `date`, `authors` (at least one), `content_hash`, `changelog`.
+`Manifest`, `profile.py:1184`. Fields: `id`, `name`, `schema_version`, `revision` (at least 1), `status`, `date`, `authors` (at least one), `content_hash`, `changelog`.
 
-- `schema_version`: only the values in `PROFILE_SCHEMA_VERSIONS` (`profile.py:157`) are accepted; today that is `1`.
-- `status`: `draft` or `released` (`ProfileStatus`, `profile.py:151`). Every parameter, preset and table value resolved with a draft profile carries a `low_confidence` warning (`Profile.is_draft`, `profile.py:1541`; `ProfileResolver._draft_warnings`, `profile.py:2050`).
-- A `released` manifest needs `content_hash`, and the changelog entry of the current `revision` must record the same hash (`Manifest._check_manifest`, `profile.py:1200`). `load_profile` also rejects a released profile whose content no longer matches the hash.
-- `changelog` entries have `revision`, `date`, `author`, `summary` and an optional `content_hash` (`ChangelogEntry`, `profile.py:1164`). A changelog revision may not exceed the profile revision or repeat.
-- The content hash is SHA-256 over the canonical form of the manifest (without `content_hash`, `status`, `changelog`), `refs.bib`, all section files and `materials/*.toml` (`profile_content_hash`, `profile.py:1447`). Formatting does not change it. In `refs.bib`, a `%` line inside an entry is part of the hash, while a `%` line outside entries is not (`canonical_bibtex`, `profile.py:1396`).
+- `schema_version`: only the values in `PROFILE_SCHEMA_VERSIONS` (`profile.py:163`) are accepted; today that is `1`.
+- `status`: `draft` or `released` (`ProfileStatus`, `profile.py:157`). Every parameter, preset and table value resolved with a draft profile carries a `low_confidence` warning (`Profile.is_draft`, `profile.py:1548`; `ProfileResolver._draft_warnings`, `profile.py:2057`).
+- A `released` manifest needs `content_hash`, and the changelog entry of the current `revision` must record the same hash (`Manifest._check_manifest`, `profile.py:1206`). `load_profile` also rejects a released profile whose content no longer matches the hash.
+- `changelog` entries have `revision`, `date`, `author`, `summary` and an optional `content_hash` (`ChangelogEntry`, `profile.py:1170`). A changelog revision may not exceed the profile revision or repeat.
+- The content hash is SHA-256 over the canonical form of the manifest (without `content_hash`, `status`, `changelog`), `refs.bib`, all section files and `materials/*.toml` (`profile_content_hash`, `profile.py:1454`). Formatting does not change it. In `refs.bib`, a `%` line inside an entry is part of the hash, while a `%` line outside entries is not (`canonical_bibtex`, `profile.py:1403`).
 
 ## Entry kinds and origin
 
-Entries are `[[parameters]]`, `[[presets]]`, `[[records]]` and `[[tables]]`. Every entry has `description`, `confidence`, `origin` and optionally `source` (a table `{ bibtex_key, page }`, `SourceRef` in `constants.py:62`, or the string `"TODO(source)"`), plus the metadata its origin requires (`_Entry`, `profile.py:460`).
+Entries are `[[parameters]]`, `[[presets]]`, `[[records]]` and `[[tables]]`. Every entry has `description`, `confidence`, `origin` and optionally `source` (a table `{ bibtex_key, page }`, `SourceRef` in `constants.py:63`, or the string `"TODO(source)"`), plus the metadata its origin requires (`_Entry`, `profile.py:466`).
 
-The enum of origins is `Origin` (`materials.py:90`). The origins a profile entry may have are `PROFILE_ORIGINS` (`profile.py:197`):
+The enum of origins is `Origin` (`materials.py:95`). The origins a profile entry may have are `PROFILE_ORIGINS` (`profile.py:203`):
 
 - `foundry_measurement`
 - `literature`
 - `default`
-- `foundry_calibration` (parameters only, `_Entry._check_provenance`, `profile.py:482`)
+- `foundry_calibration` (parameters only, `_Entry._check_provenance`, `profile.py:488`)
 - `vendor_document`
 - `foundry_practice`
 
-`lab_measurement` and `calphad` describe material properties and belong in `materials/`; a profile entry with them is rejected (`_Entry._check_provenance`, `profile.py:482`).
+`lab_measurement` and `calphad` describe material properties and belong in `materials/`; a profile entry with them is rejected (`_Entry._check_provenance`, `profile.py:488`).
 
-Required metadata per origin is `REQUIRED_METADATA` (`materials.py:281`), checked by `missing_metadata` (`materials.py:317`) when an entry is validated. Confidence may not exceed the origin's ceiling (`CONFIDENCE_CEILINGS`, `materials.py:332`). For the profile origins:
+Required metadata per origin is `REQUIRED_METADATA` (`materials.py:286`), checked by `missing_metadata` (`materials.py:322`) when an entry is validated. Confidence may not exceed the origin's ceiling (`CONFIDENCE_CEILINGS`, `materials.py:337`). For the profile origins:
 
 | Origin | Required metadata | Highest `confidence` |
 |---|---|---|
@@ -69,30 +69,30 @@ Required metadata per origin is `REQUIRED_METADATA` (`materials.py:281`), checke
 | `foundry_practice` | `author`, `date`, `reason` | `medium` |
 
 - `source = "TODO(source)"` counts as given here; the checker then fails unless `--allow-todo` is given. A `page` that contains `TODO(source)` is refused on load, also with `--allow-todo` (`SourceRef`, `constants.py`): a source without a known page is `source = "TODO(source)"`.
-- `sample_count` is at least 2. `dataset`, `sample_count` and `spread` are accepted only with `foundry_calibration` (`Parameter._check_parameter`, `profile.py:613`).
-- The checker requires the `bibtex_key` of a `vendor_document` entry's `source` to be in the profile's own `refs.bib`, not the public one (`_check_entries`, `profile_check.py:345`).
+- `sample_count` is at least 2. `dataset`, `sample_count` and `spread` are accepted only with `foundry_calibration` (`Parameter._check_parameter`, `profile.py:619`).
+- The checker requires the `bibtex_key` of a `vendor_document` entry's `source` to be in the profile's own `refs.bib`, not the public one (`_check_entries`, `profile_check.py:350`).
 
-An entry whose `source` is still `TODO(source)`, or that has low confidence or origin `default`, makes results carry `missing_source` or `low_confidence` warnings (`_Entry.provenance_warnings`, `profile.py:517`).
+An entry whose `source` is still `TODO(source)`, or that has low confidence or origin `default`, makes results carry `missing_source` or `low_confidence` warnings (`_Entry.provenance_warnings`, `profile.py:523`).
 
 Entry specifics (all in `profile.py`):
 
-- `Parameter` (`:575`): `id`, optional `entry_id`, `value`, `unit`, `valid_range`, `applies_to`, `input_domain`, and the `foundry_calibration` fields above. A parameter in `s/kg^0.5` needs `mass_basis` (`casting` or `gross_poured`). A parameter with `mass_range_kg` in `applies_to` or `mass_kg` in `input_domain`, and a preset or table with `mass_range_kg`, states `mass_basis` too, which the resolver checks against the query's like that of s. One without it (written before this was required, like the fixture profiles at revision 2) still loads, and each value resolved from it carries an `out_of_range` warning that names it. The `mass_basis` of `loss_coefficient` (mu) is `gross_poured`; one with a mass key that states none is checked as `gross_poured`.
-- `Preset` (`:677`): `ratio = [sprue_bottom, runner, ingate]` and `system_type`; the choke of the ratio must agree with the system type, and an unpressurized ratio needs runner and ingate numbers both larger than the sprue bottom (so `[1, 1, 1]` can only be naturally pressurized); no `system` key in its `applies_to`.
-- Records (`:730-1009`): `ladle`, `basin`, `mold`, `pour_time_method`, `pour`, `sleeve`, `filter`, `chill`, with closed, unit-suffixed fields.
-- `ProfileTable` (`:1017`): piecewise-linear `x` and `y`, `x_quantity` one of `INPUT_QUANTITIES` (`:185`: `mass_kg`, `h_eff_m`, `pouring_temperature_k`); never extrapolated. A table that `pour_time_method` records name as their `table` is a mass-time chart, valid only with one of those records as `pour_time_definition` and with that record's `mass_basis`: a mismatch is a `ProfileResolutionError`, a value not given an `out_of_range` warning, like the coefficient s (`ProfileResolver._chart_basis_warnings`, `profile.py:2351`).
-- `GradedTable` (`:1091`), only in `protected/` as `[[graded_tables]]`: `id`, `unit` and `rows`, each row `{ grade, dimension_min_m, dimension_max_m, value }` (`GradedRow`, `:1064`). A row holds the dimensions in `[dimension_min_m, dimension_max_m)`; `dimension_max_m` may be `inf`. Rows of one grade may not overlap, and a gap between them is allowed. The id is unique, with no `applies_to`. `ProfileResolver.graded_value` (`profile.py:2601`) looks up the value of a grade at a dimension in m; it is never interpolated or extrapolated: an unknown grade or a dimension outside every row of its grade is a `ProfileResolutionError`. The value carries the table's provenance warnings and, for a draft, `low_confidence`.
+- `Parameter` (`:581`): `id`, optional `entry_id`, `value`, `unit`, `valid_range`, `applies_to`, `input_domain`, and the `foundry_calibration` fields above. A parameter in `s/kg^0.5` needs `mass_basis` (`casting` or `gross_poured`). A parameter with `mass_range_kg` in `applies_to` or `mass_kg` in `input_domain`, and a preset or table with `mass_range_kg`, states `mass_basis` too, which the resolver checks against the query's like that of s. One without it (written before this was required, like the fixture profiles at revision 2) still loads, and each value resolved from it carries an `out_of_range` warning that names it. The `mass_basis` of `loss_coefficient` (mu) is `gross_poured`; one with a mass key that states none is checked as `gross_poured`.
+- `Preset` (`:683`): `ratio = [sprue_bottom, runner, ingate]` and `system_type`; the choke of the ratio must agree with the system type, and an unpressurized ratio needs runner and ingate numbers both larger than the sprue bottom (so `[1, 1, 1]` can only be naturally pressurized); no `system` key in its `applies_to`.
+- Records (`:736-1015`): `ladle`, `basin`, `mold`, `pour_time_method`, `pour`, `sleeve`, `filter`, `chill`, with closed, unit-suffixed fields.
+- `ProfileTable` (`:1023`): piecewise-linear `x` and `y`, `x_quantity` one of `INPUT_QUANTITIES` (`:191`: `mass_kg`, `h_eff_m`, `pouring_temperature_k`); never extrapolated. A table that `pour_time_method` records name as their `table` is a mass-time chart, valid only with one of those records as `pour_time_definition` and with that record's `mass_basis`: a mismatch is a `ProfileResolutionError`, a value not given an `out_of_range` warning, like the coefficient s (`ProfileResolver._chart_basis_warnings`, `profile.py:2358`).
+- `GradedTable` (`:1097`), only in `protected/` as `[[graded_tables]]`: `id`, `unit` and `rows`, each row `{ grade, dimension_min_m, dimension_max_m, value }` (`GradedRow`, `:1070`). A row holds the dimensions in `[dimension_min_m, dimension_max_m)`; `dimension_max_m` may be `inf`. Rows of one grade may not overlap, and a gap between them is allowed. The id is unique, with no `applies_to`. `ProfileResolver.graded_value` (`profile.py:2608`) looks up the value of a grade at a dimension in m; it is never interpolated or extrapolated: an unknown grade or a dimension outside every row of its grade is a `ProfileResolutionError`. The value carries the table's provenance warnings and, for a draft, `low_confidence`.
 
 ## `applies_to` keys
 
-`APPLIES_TO_KEYS` (`profile.py:171`) is the closed list: `alloy_id`, `alloy_family`, `mold_type`, `mold`, `system`, `filter`, `mass_range_kg`. Every key given must match the query; a missing key matches anything. `filter = "any"` equals leaving it out. `alloy_id` implies `alloy_family` and `mold_type` implies `mold` (`AppliesTo`, `profile.py:344`). `thickness_range_m` is reserved and rejected (`RESERVED_APPLIES_TO_KEYS`, `profile.py:182`). Any other key is an error.
+`APPLIES_TO_KEYS` (`profile.py:177`) is the closed list: `alloy_id`, `alloy_family`, `mold_type`, `mold`, `system`, `filter`, `mass_range_kg`. Every key given must match the query; a missing key matches anything. `filter = "any"` equals leaving it out. `alloy_id` implies `alloy_family` and `mold_type` implies `mold` (`AppliesTo`, `profile.py:350`). `thickness_range_m` is reserved and rejected (`RESERVED_APPLIES_TO_KEYS`, `profile.py:188`). Any other key is an error.
 
 ## Resolution order
 
-`ProfileResolver.parameter` (`profile.py:2098`; `ProfileResolver`, `profile.py:1884`): project override, then the profile, then the public constants (`data/constants`), then `None` (no hidden default). Among matching profile entries of one id the most specific `applies_to` wins (`_more_specific`, `profile.py:1676`); if none is more specific the resolver raises `ProfileResolutionError` (`ProfileResolver._most_specific`, `profile.py:2027`). Entries that would make this depend on file order are checker errors (`applies_to_conflicts`, `profile.py:1696`). Presets: the profile's, else the public one. Tables and graded tables: the profile only. A project override may state `mass_basis` and `pour_time_definition`, checked against the query like those of a profile entry; an override in `s/kg^0.5` or of `loss_coefficient` must state both, and with a profile its `pour_time_definition` must be a pour time method record of it; an override in `s/kg^0.5` must also name a `sqrt_mass` method with its `mass_basis`, as the checker requires of a profile entry (`pour_time_method_mismatches`, `profile.py:792`). When the profile has entries of the id that need `mass_kg` (for `mass_range_kg`) and the query, agreeing with their other keys, does not give it, the public value carries an `out_of_range` warning that names the missing input.
+`ProfileResolver.parameter` (`profile.py:2105`; `ProfileResolver`, `profile.py:1891`): project override, then the profile, then the public constants (`data/constants`), then `None` (no hidden default). Among matching profile entries of one id the most specific `applies_to` wins (`_more_specific`, `profile.py:1683`); if none is more specific the resolver raises `ProfileResolutionError` (`ProfileResolver._most_specific`, `profile.py:2034`). Entries that would make this depend on file order are checker errors (`applies_to_conflicts`, `profile.py:1703`). Presets: the profile's, else the public one. Tables and graded tables: the profile only. A project override may state `mass_basis` and `pour_time_definition`, checked against the query like those of a profile entry; an override in `s/kg^0.5` or of `loss_coefficient` must state both, and with a profile its `pour_time_definition` must be a pour time method record of it; an override in `s/kg^0.5` must also name a `sqrt_mass` method with its `mass_basis`, as the checker requires of a profile entry (`pour_time_method_mismatches`, `profile.py:798`). When the profile has entries of the id that need `mass_kg` (for `mass_range_kg`) and the query, agreeing with their other keys, does not give it, the public value carries an `out_of_range` warning that names the missing input.
 
 ## Source key
 
-A profile value reaches a rule with the source key `profile:<id>@r<revision>#<entry id>` (`profile_source_key`, `profile.py:1499`). The entry id is `entry_id` if given, else `id`.
+A profile value reaches a rule with the source key `profile:<id>@r<revision>#<entry id>` (`profile_source_key`, `profile.py:1506`). The entry id is `entry_id` if given, else `id`.
 
 ## Checker
 
@@ -113,9 +113,9 @@ In a source checkout the same check runs as a tool:
 uv run python tools/check_profile.py --path DIR [--bib FILE] [--public-materials DIR] [--constants-dir DIR] [--allow-todo] [--release]
 ```
 
-Documented in its module docstring, `profile_check.py:1-61`. It validates schema, references, `TODO(source)` (unless `--allow-todo`), `applies_to` conflicts and the released hash. A directory without `profile.toml` is that one error, and nothing below it is read. A `--constants-dir` that does not exist is an error, too. A draft passes with a warning. `--release` writes `content_hash` and sets `status = "released"`; it needs a changelog entry for the revision and refuses changed content under an already released revision, and it does not combine with `--allow-todo`. A manifest whose lines it cannot edit safely (e.g. a key spelled with an escape) is an error, and the file is left unchanged. Exit code 0 means passed, 1 means failed, 2 means wrong arguments.
+Documented in its module docstring, `profile_check.py:1-61`. It validates schema, references, `TODO(source)` (unless `--allow-todo`), `applies_to` conflicts and the released hash. A directory without `profile.toml` is that one error, and nothing below it is read. A `--constants-dir` that does not exist or is not a directory is an error, too. A draft passes with a warning. `--release` writes `content_hash` and sets `status = "released"`; it needs a changelog entry for the revision and refuses changed content under an already released revision, and it does not combine with `--allow-todo`. A manifest whose lines it cannot edit safely (e.g. a key spelled with an escape) is an error, and the file is left unchanged. Exit code 0 means passed, 1 means failed, 2 means wrong arguments.
 
-- A pour of a `foundry_calibration` parameter's dataset counts for it when it agrees with the parameter: the pour's `pour_time_definition` and its alloy, alloy family, system, mold type, mold class, filter and mass against `applies_to` (`pour_mismatches`, `profile_check.py:596`). One dataset may serve several parameters: a pour that does not agree is left out of that parameter's calibration and `sample_count`, and each parameter that leaves pours out gets one note in `CheckReport.notes` (printed as `note:` by `tools/check_profile.py`) that lists them with the reason; that is not an error. At least `sample_count` agreeing pours must lie inside `input_domain` (`mass_kg` is the mass of the parameter's `mass_basis`, else the gross poured mass), and the value must lie inside `spread`, up to a few float steps (`_check_dataset`, `profile_check.py:486`). A parameter in `s/kg^0.5` is fitted on every agreeing pour, so `sample_count` must equal their number and `input_domain` their span; it must also name a `sqrt_mass` pour time method. The `mass_basis` of a parameter in `s/kg^0.5` must equal that of the method named (`_check_pour_time_method`, `profile_check.py:746`).
+- A pour of a `foundry_calibration` parameter's dataset counts for it when it agrees with the parameter: the pour's `pour_time_definition` and its alloy, alloy family, system, mold type, mold class, filter and mass against `applies_to` (`pour_mismatches`, `profile_check.py:601`). One dataset may serve several parameters: a pour that does not agree is left out of that parameter's calibration and `sample_count`, and each parameter that leaves pours out gets one note in `CheckReport.notes` (printed as `note:` by `tools/check_profile.py`) that lists them with the reason; that is not an error. At least `sample_count` agreeing pours must lie inside `input_domain` (`mass_kg` is the mass of the parameter's `mass_basis`, else the gross poured mass), and the value must lie inside `spread`, up to a few float steps (`_check_dataset`, `profile_check.py:491`). A parameter in `s/kg^0.5` is fitted on every agreeing pour, so `sample_count` must equal their number and `input_domain` their span; it must also name a `sqrt_mass` pour time method. The `mass_basis` of a parameter in `s/kg^0.5` must equal that of the method named (`_check_pour_time_method`, `profile_check.py:751`).
 
 CI (`.github/workflows/ci.yml`) runs `tools/check_profile.py` on both fictitious profiles, `tests/fixtures/profiles/fictitious_foundry_a` and `fictitious_foundry_b`. It also runs `tools/check_profile_locations.py`, which fails when a tracked `profile.toml` lies outside `tests/fixtures/profiles/`.
 

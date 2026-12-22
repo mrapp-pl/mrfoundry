@@ -60,16 +60,18 @@ Notes on the rows:
   An Intel Arc card or an Intel integrated GPU both count for the Intel row; say which.
 - **Integrated GPU only**: a machine with no discrete GPU at all (for example a laptop or an
   office PC that has only the GPU inside the CPU).
-- **No OpenCL runtime**: a machine where no OpenCL driver (ICD) is installed. The app on `main`
-  does not use OpenCL yet (2026-12-16); this row checks that it still installs and passes the
-  smoke test on such a machine.
+- **No OpenCL runtime**: a machine where no OpenCL driver (ICD) is installed. The app uses
+  OpenCL only to detect and list devices (`mrf hardware`), not for any computation. This row
+  checks that the app still installs and passes the smoke test on such a machine, and that
+  `mrf hardware --json` reports an empty `opencl_devices` list there, with no OpenCL entry in
+  `notes`.
 
 A row that cannot be filled for a release (no such machine available) says so in the Machine
 cell, for example `AMD GPU: not tested, no machine`. Do not leave it out.
 
 ## What CI covers and what it cannot
 
-Checked against `.github/workflows/` on 2026-12-16 (commit `ca60b01`):
+Checked against `.github/workflows/` on 2026-12-22 (commit `a12748f`):
 
 - Every job runs on GitHub-hosted runners (`ubuntu-latest` or `windows-latest`). No workflow uses
   a self-hosted runner or a GPU runner, so no CI job has a GPU or a vendor GPU driver.
@@ -82,6 +84,11 @@ Checked against `.github/workflows/` on 2026-12-16 (commit `ca60b01`):
   OpenGL; it never renders on a GPU.
 - The test workflows (`ci.yml` and `geometry.yml` on `ubuntu-latest` and `windows-latest`, the
   others on `ubuntu-latest`) run without a GPU as well.
-- CI cannot check: rendering on an NVIDIA, AMD or Intel GPU and its driver, a machine with only an
-  integrated GPU, the behavior with or without an OpenCL runtime, or the detected-hardware output
-  on real hardware. That is what the table above records.
+- On Linux, `ci.yml` installs PoCL (a CPU OpenCL runtime) after the tests and fails unless
+  `mrf hardware --json` lists a CPU OpenCL device. The behavior without a runtime is asserted only
+  with fake sources: the tests before the install run the real detection but do not check its
+  device list.
+- CI does not check: rendering on an NVIDIA, AMD or Intel GPU and its driver, a machine with only
+  an integrated GPU, OpenCL with a GPU driver, OpenCL detection results on Windows (no job installs
+  a runtime there or checks the device list), or the detected-hardware output on real hardware.
+  That is what the table above records.

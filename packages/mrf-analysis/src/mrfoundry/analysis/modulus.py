@@ -163,6 +163,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, Final, Literal
 
 import numpy as np
@@ -1274,6 +1275,7 @@ def _region_result(
             warnings.append(deviation_warning)
     share = attribution.unattributed_fraction
     if share > UNRESOLVED_SURFACE_TOLERANCE:
+        share_text = _percent_above_text(share, UNRESOLVED_SURFACE_TOLERANCE)
         warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
@@ -1281,7 +1283,7 @@ def _region_result(
                 value=share,
                 valid_range=ValidityRange(min=0.0, max=UNRESOLVED_SURFACE_TOLERANCE, unit="1"),
                 message=(
-                    f"the modulus may be too large: {share:.1%} of the casting surface has "
+                    f"the modulus may be too large: {share_text} of the casting surface has "
                     f"no voxel of a region within one voxel (at most "
                     f"{UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed), so its cooling area is "
                     f"not counted; give a finer voxel spacing"
@@ -1310,6 +1312,24 @@ def _check_reference_volume(reference_volume_m3: float | None) -> None:
         raise ValueError(
             f"reference volume must be positive and finite, got {reference_volume_m3!r}"
         )
+
+
+def _percent_above_text(fraction: float, limit: float, *, sign: Literal["", "+"] = "") -> str:
+    """A ``fraction`` whose magnitude is above ``limit``, in percent for a warning message.
+
+    One decimal, or more where one would round the magnitude down to the limit: a deviation
+    of 8.04 % above a limit of 8 % reads ``+8.04%``, not ``+8.0%`` (issue #965). ``sign`` is
+    ``"+"`` to write the sign of a positive fraction too.
+    """
+    fraction = float(fraction)  # Decimal rejects a NumPy float32, e.g. of a float32 volume
+    text = f"{fraction:{sign}.1%}"
+    decimals = 1
+    # In decimals, not floats: scaling by 100 in floats can round the fraction to the limit.
+    limit_percent = 100 * Decimal(repr(limit))
+    while math.isfinite(fraction) and abs(Decimal(text.rstrip("%"))) <= limit_percent:
+        decimals += 1
+        text = f"{100 * Decimal(fraction):{sign}.{decimals}f}%"
+    return text
 
 
 def volume_deviation_warning(
@@ -1342,6 +1362,7 @@ def volume_deviation_warning(
     deviation = (volume_m3 - reference_volume_m3) / reference_volume_m3
     if abs(deviation) <= MODULUS_VOLUME_DEVIATION_RTOL:
         return None
+    deviation_text = _percent_above_text(deviation, MODULUS_VOLUME_DEVIATION_RTOL, sign="+")
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=MODULUS_VOLUME_DEVIATION_QUANTITY,
@@ -1351,7 +1372,7 @@ def volume_deviation_warning(
         ),
         message=(
             f"{subject} differs from the volume enclosed by the surface mesh by "
-            f"{deviation:+.1%} (at most {MODULUS_VOLUME_DEVIATION_RTOL:.0%} allowed), and "
+            f"{deviation_text} (at most {MODULUS_VOLUME_DEVIATION_RTOL:.0%} allowed), and "
             f"{consequence}; give a finer voxel spacing"
         ),
     )
