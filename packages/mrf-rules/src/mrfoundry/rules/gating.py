@@ -4,7 +4,8 @@ Pure rules on scalars and small enums (rule 5 in AGENTS.md), all in SI units. Ev
 returns a :class:`~mrfoundry.core.validity.Result` with its warnings and the source keys of
 the parameters it used. The equations, by ID:
 
-* ``G1`` effective head, :func:`effective_head_m`: ``H_eff = H - P^2 / (2 C)``, for ``H >= P``.
+* ``G1`` effective head, :func:`effective_head_m`: ``H_eff = H - P^2 / (2 C)``; for a
+  metal level below the casting top, the same formula for the part that fills.
 * ``G2`` pour time, :func:`pour_time_sqrt_mass_s`: ``tau = s sqrt(m)``, ``s`` in s/kg^0.5;
   also a foundry's mass-time chart (:func:`pour_time_chart_s`) and a pour time entered by
   the engineer (:func:`pour_time_manual_s`).
@@ -84,14 +85,18 @@ __all__ = [
     "FILTER_TO_CHOKE_RATIO_QUANTITY",
     "GATING_RATIO_QUANTITY",
     "GRAVITY_QUANTITY",
+    "HEAD_QUANTITY",
+    "HEAD_RATIO_QUANTITY",
     "INGATE_VELOCITY_QUANTITY",
     "LOSS_COEFFICIENT_LIMITS",
     "LOSS_COEFFICIENT_QUANTITY",
     "MAX_COUNT",
+    "MIN_HEAD_RATIO",
     "MOLD_CLASS_QUANTITY",
     "POUR_TIME_CHART_MASS_QUANTITY",
     "POUR_TIME_CHART_QUANTITY",
     "POUR_TIME_COEFFICIENT_QUANTITY",
+    "RISER_TOP_QUANTITY",
     "RUNNER_TYPE_QUANTITY",
     "SPLIT_SUM_TOLERANCE",
     "VELOCITY_LIMIT_QUANTITY",
@@ -214,7 +219,35 @@ class GatingRatio(NamedTuple):
 # ---------------------------------------------------------------------------
 
 CASTING_HEIGHT_ABOVE_GATE_QUANTITY: Final = "casting_height_above_gate_m"
-"""Quantity of the warning that ``P`` was clamped to ``[0, C]`` (``G1``)."""
+"""Quantity of the warning that ``P`` is outside ``[0, C]`` (``G1``)."""
+
+HEAD_QUANTITY: Final = "head_m"
+"""Quantity of the warning that the metal level is below the top of the casting, so the
+casting cannot fill (``G1``)."""
+
+HEAD_RATIO_QUANTITY: Final = "head_to_casting_height_above_gate_ratio"
+"""Quantity of the warning that ``H / P`` is below :data:`MIN_HEAD_RATIO` (``G1``)."""
+
+RISER_TOP_QUANTITY: Final = "riser_top_height_above_gate_m"
+"""Quantity of the warning that the highest riser top is not below the metal level (``G1``)."""
+
+MIN_HEAD_RATIO: Final = 1.5
+"""Smallest ``H / P`` without a warning that ``G1`` makes the choke too small.
+
+An accuracy limit derived from the formula itself, not a literature value. ``G1`` averages
+the head over the casting height, but the fill time depends on the mean of ``1 / sqrt(h)``.
+For a casting with a constant cross-section, a constant metal level and a constant ``mu``,
+the quasi-steady flow ``sqrt(2 g h)`` through the choke gives the head ``H_exact`` that
+fills in the requested time::
+
+    C / sqrt(H_exact) = (C - P) / sqrt(H) + 2 (sqrt(H) - sqrt(H - P))
+
+``G1`` makes the choke smaller than this integral by the factor
+``sqrt(H_exact / H_eff)``: with a bottom gate (``P = C``) it is 3.4 % too small at
+``H / P = 1.5``, 11.9 % at 1.1 and 29.3 % at 1. The integral and these numbers hold for a
+gate inside the casting or at its bottom, ``0 < P <= C``. With the gate below the casting
+(``P > C``), where ``G1`` uses ``P`` clamped to ``C``, or with a casting of another shape, the
+choke can deviate much more, also above this limit."""
 
 POUR_TIME_COEFFICIENT_QUANTITY: Final = "pour_time_coefficient_s_per_sqrt_kg"
 """Quantity of the ``missing_source`` warning about ``s`` (``G2``)."""
@@ -231,7 +264,8 @@ LOSS_COEFFICIENT_QUANTITY: Final = "loss_coefficient"
 LOSS_COEFFICIENT_LIMITS: Final = ValidityRange(min=0.0, max=1.0, unit="1")
 """Physical bounds of ``mu``: a discharge through the choke cannot be faster than the free
 fall from the effective head, so ``mu <= 1``; ``mu = 0`` means no flow. The rules accept
-``(0, 1]``; this follows from the definition of ``mu``, not from a literature value."""
+``(0, 1]``; this follows from the definition of ``mu``, not from a literature value. The
+bound is strict, with no rounding tolerance (see :func:`loss_coefficient_from_pour`)."""
 
 GRAVITY_QUANTITY: Final = "gravity_m_per_s2"
 """Quantity of the ``missing_source`` warning about ``g``."""
@@ -464,34 +498,54 @@ def effective_head_m(
     gives ``H_eff = H`` and ``P = C`` (bottom gate) gives ``H_eff = H - C / 2`` (Erbul et al.
     2017; Brůna et al. 2021).
 
-    The metal level must reach the top of the casting, ``H >= P`` (with ``P`` after the
-    clamp below); otherwise the casting cannot fill and the formula does not apply. This
-    also excludes ``H_eff <= 0``: with ``P <= H`` and ``P <= C``, ``H_eff >= H / 2``. When
-    the height of the highest riser top above the gate level is given, the metal level must
-    also be above it.
+    A low metal level gives a warning and still a result:
+
+    * **Below the top of the casting**, ``H < P`` (with the given ``P``, before any clamp):
+      the casting cannot fill. Only its lowest ``C' = C - (P - H)`` fills, with its top at
+      the metal level, so ``H_eff = H - P'^2 / (2 C')`` with ``P' = min(H, C')``. When
+      ``C'`` is not positive (``H <= P - C``, a gate below the casting), no metal reaches
+      the casting and there is nothing to calculate: that is an error.
+    * **Close to the top of the casting**, ``0 < P`` and ``H / P`` below
+      :data:`MIN_HEAD_RATIO`: the formula makes the choke of a casting with a constant
+      cross-section too small, so the real pour takes longer than the requested pour time.
+      ``H / P`` uses the given ``P`` too, and is compared without a rounding tolerance.
+      The accuracy at this limit is stated for ``0 < P <= C`` only. With the gate below the
+      casting the formula can overestimate the head much more, without this warning.
+    * **Not above the highest riser top**, when that height is given: the risers cannot
+      fill. ``H_eff`` does not change.
+
+    ``H_eff`` is never below ``H / 2`` (to rounding): the formula is only used with ``P``
+    at most ``H`` and ``C``, and with ``P'`` at most ``H`` and ``C'``.
 
     Args:
         head_m: Metal head ``H``: the metal level above the reference gate level.
-        casting_height_above_gate_m: ``P``. A value outside ``[0, C]`` is clamped to it
-            with a warning, as the geometry may place the gate level outside the casting.
-            ``0`` is allowed; any other value must be a normal float.
+        casting_height_above_gate_m: ``P``, the casting top above the reference gate level.
+            Pass it unclamped, because the metal level is compared with it. In the formula a
+            value outside ``[0, C]`` is clamped to it with a warning, as the geometry may
+            place the gate level outside the casting. ``0`` is allowed; any other value must
+            be a normal float.
         casting_height_m: Total casting height ``C`` along the mold's up direction.
         riser_top_height_above_gate_m: Height of the highest riser top above the reference
             gate level, or ``None`` (the default) to check ``H`` against the casting alone.
             It does not change ``H_eff``.
 
     Returns:
-        ``H_eff`` in ``"m"``, with an ``out_of_range`` warning on
-        :data:`CASTING_HEIGHT_ABOVE_GATE_QUANTITY` when ``P`` was clamped. Pure geometry:
-        no source keys.
+        ``H_eff`` in ``"m"``, with an ``out_of_range`` warning on each of these quantities
+        that applies. Pure geometry: no source keys.
+
+        * :data:`CASTING_HEIGHT_ABOVE_GATE_QUANTITY` when ``P`` is outside ``[0, C]``;
+        * :data:`HEAD_QUANTITY` when ``H < P``; the message says up to which height the
+          casting fills;
+        * :data:`HEAD_RATIO_QUANTITY` when ``P > 0`` and ``H / P`` is below
+          :data:`MIN_HEAD_RATIO`, which includes every ``H < P``;
+        * :data:`RISER_TOP_QUANTITY` when ``H`` does not exceed a given riser top height.
 
     Raises:
         ValueError: if ``H``, ``C`` or a given riser top height is not a positive finite
-            number, ``P`` is not finite or is a nonzero subnormal float, ``H < P`` (the
-            metal level is below the top of the casting, which therefore cannot fill), ``H``
-            does not exceed a given riser top height (the metal level is too low to fill the
-            risers), or ``H_eff`` is a subnormal float (positive but below the smallest
-            normal float).
+            number, ``P`` is not finite or is a nonzero subnormal float, ``H <= P - C`` (the
+            metal level is not above the bottom of the casting, so no metal reaches it), or
+            ``H_eff`` or the height that fills is a subnormal float (positive but below the
+            smallest normal float).
         TypeError: if an input is not a number.
     """
     head = _positive(head_m, name="head_m")
@@ -505,42 +559,102 @@ def effective_head_m(
         else _positive(riser_top_height_above_gate_m, name="riser_top_height_above_gate_m")
     )
 
-    warnings: tuple[RuleWarning, ...] = ()
-    clamped = min(max(above, 0.0), height)
-    if clamped != above:
-        valid = ValidityRange(min=0.0, max=height, unit="m")
-        warnings = (
+    # The part of the casting that fills: all of it, or up to the metal level when that is
+    # below the top. top_above_gate_m is the top of that part above the gate, clamped to its
+    # height.
+    fills = head >= above
+    if fills:
+        filled_height_m = height
+        top_above_gate_m = min(max(above, 0.0), height)
+    else:
+        # fsum rounds the exact sum once, so its sign is exact: it is positive only when the
+        # metal level is above the bottom of the casting. It is at least H when P <= C.
+        filled_height_m = math.fsum((height, -above, head))
+        if filled_height_m <= 0.0:
+            raise ValueError(
+                f"the metal head H = {head} m does not reach the bottom of the casting: its "
+                f"top is P = {above} m above the gate level and its height is C = {height} m, "
+                "so no metal reaches the casting"
+            )
+        _computed(filled_height_m, name="the casting height that fills")
+        top_above_gate_m = min(head, filled_height_m)
+
+    warnings: list[RuleWarning] = []
+    if not 0.0 <= above <= height:
+        warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
                 quantity=CASTING_HEIGHT_ABOVE_GATE_QUANTITY,
                 value=above,
-                valid_range=valid,
+                valid_range=ValidityRange(min=0.0, max=height, unit="m"),
                 message=(
                     f"the casting height above the gate level, {above} m, is outside "
-                    f"[0, {height}] m (the casting height) and was clamped to {clamped} m"
+                    f"[0, {height}] m (the casting height) and was clamped to "
+                    f"{top_above_gate_m} m"
+                    + ("" if fills else ", the height of the part that fills")
                 ),
-            ),
+            )
         )
-    if head < clamped:
-        given = "" if clamped == above else f" (clamped from {above} m)"
-        raise ValueError(
-            f"the metal head H = {head} m is below the casting height above the gate level "
-            f"P = {clamped} m{given} (C = {height} m): the metal level is below the top of the "
-            "casting, so it cannot fill"
+    if not fills:
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=HEAD_QUANTITY,
+                value=head,
+                valid_range=ValidityRange(min=above, max=math.inf, unit="m"),
+                message=(
+                    f"the metal head H = {head} m is below the casting height above the gate "
+                    f"level P = {above} m: the metal level is below the top of the casting, so "
+                    f"it cannot fill. It fills up to {filled_height_m} m of its height of "
+                    f"{height} m, and the effective head is that of this part"
+                ),
+            )
+        )
+    if above > 0.0 and head / above < MIN_HEAD_RATIO:
+        ratio = head / above
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=HEAD_RATIO_QUANTITY,
+                value=ratio,
+                valid_range=ValidityRange(min=MIN_HEAD_RATIO, max=math.inf, unit="1"),
+                message=(
+                    f"the metal head over the casting height above the gate level, H / P = "
+                    f"{ratio}, is below {MIN_HEAD_RATIO}: with a metal level this low the "
+                    "effective head formula makes the choke of a casting with a constant "
+                    "cross-section too small, so the pour takes longer than the requested "
+                    "pour time"
+                ),
+            )
         )
     if riser_top is not None and not head > riser_top:
-        raise ValueError(
-            f"the metal head H = {head} m does not exceed the highest riser top, "
-            f"{riser_top} m above the gate level: the metal level is too low to fill the risers"
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=RISER_TOP_QUANTITY,
+                value=riser_top,
+                # The metal level must exceed the riser top, so the largest height in range
+                # is the float below H.
+                valid_range=ValidityRange(min=0.0, max=math.nextafter(head, 0.0), unit="m"),
+                message=(
+                    f"the metal head H = {head} m does not exceed the highest riser top, "
+                    f"{riser_top} m above the gate level: the metal level is too low to fill "
+                    "the risers"
+                ),
+            )
         )
+    # Below, P and C are the top and the height of the part that fills.
     # P (P / C) / 2 instead of P^2 / (2 C): P <= C, so this cannot overflow. P / C and the
     # term may underflow to a subnormal float or to zero without a check: C is at most the
     # largest float, so a subnormal P / C needs P < 4, and the absolute error of the term
     # is then at most one step of the smallest normal float, no more than one step of the
     # normal H it is subtracted from. With P <= H the term is at most H / 2, so H_eff is
     # positive; it may still be subnormal, which _computed rejects.
-    effective = _computed(head - clamped * (clamped / height) / 2.0, name="effective_head_m")
-    return Result[float](value=effective, unit="m", warnings=warnings)
+    effective = _computed(
+        head - top_above_gate_m * (top_above_gate_m / filled_height_m) / 2.0,
+        name="effective_head_m",
+    )
+    return Result[float](value=effective, unit="m", warnings=tuple(warnings))
 
 
 # ---------------------------------------------------------------------------
@@ -1525,6 +1639,11 @@ def loss_coefficient_from_pour(
     ``G3`` solved for ``mu``: ``mu_i = m / (rho_l A_ch t sqrt(2 g H_eff))``. Calibration
     (ADR 0017 section 6) excludes a pour whose ``mu_i`` is outside ``(0, 1]`` and lists it,
     so such a value is returned with a warning, not rejected.
+
+    The bound ``mu_i <= 1`` is strict: there is no tolerance for floating-point rounding. A
+    pour exactly at ``mu = 1`` can therefore be flagged, because the division can round to
+    the next float above 1 (1.0000000000000002), and :func:`choke_area_m2` rejects that
+    value.
 
     Args:
         poured_mass_kg: Gross poured mass ``m`` of the pour.

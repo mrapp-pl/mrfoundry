@@ -315,7 +315,9 @@ def required_riser_modulus_m(
         source_keys: BibTeX keys of the source of ``margin``; ``()`` when it has none.
         chvorinov_exponent: Exponent ``n`` of Chvorinov's rule, dimensionless. Required
             on the ``"time"`` basis; must be left out (``None``) on the ``"modulus"``
-            basis, which does not use it.
+            basis, which does not use it. The value is not checked beyond being positive
+            and has no validity range, because no source for one is known yet
+            (TODO(source)): a mistyped ``n`` gives a wrong ``M_R`` without a warning.
         chvorinov_exponent_source_keys: BibTeX keys of the source of
             ``chvorinov_exponent``; ``()`` when it has none. Only on the ``"time"`` basis.
 
