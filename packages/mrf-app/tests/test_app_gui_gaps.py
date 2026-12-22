@@ -520,6 +520,7 @@ def test_arrow_keys_in_the_stored_analyses_only_move_the_selection(
     loads = _count_field_loads(monkeypatch)
     messages = _Messages(monkeypatch)
 
+    analyses.setFocus()  # a new window has the focus in the 3D view, whose arrow keys turn it
     QTest.keyClick(analyses, Qt.Key.Key_Down)  # onto the analysis without a field
     QTest.keyClick(analyses, Qt.Key.Key_Down)  # past it
 
@@ -549,6 +550,7 @@ def test_the_analysis_without_a_field_says_so_only_when_activated(
     window.project_panel.select(0, notify=False)
     messages = _Messages(monkeypatch)
 
+    analyses.setFocus()  # a new window has the focus in the 3D view, whose arrow keys turn it
     QTest.keyClick(analyses, Qt.Key.Key_Down)
     assert messages.informations == []
     assert window.project_panel.selected_index == 1

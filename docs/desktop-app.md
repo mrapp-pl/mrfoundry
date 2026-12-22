@@ -121,8 +121,8 @@ standard Save As or Quit key, so there Save as uses Ctrl+Shift+S and Quit uses C
 Quit shortcut is disabled together with Quit while the app is working. Export STEP has the key
 Ctrl+Shift+E and Open model the key Ctrl+Shift+O, the same on every platform; Export report has
 no key. A key does nothing while its entry is disabled. Find hot spots (Shift+F5), Reset view
-(Ctrl+0) and Help > Keyboard shortcuts (Ctrl+F1) have keys too; [Keyboard
-shortcuts](user/keyboard-shortcuts.md) lists them all.
+(Ctrl+0), the camera commands of the [View menu](#view-menu) and Help > Keyboard shortcuts
+(Ctrl+F1) have keys too; [Keyboard shortcuts](user/keyboard-shortcuts.md) lists them all.
 
 The file dialogs filter for "Casting models (*.stl *.STL *.step *.STEP *.stp *.STP)" (also
 separately "STL files" and "STEP files"), "mrFOUNDRY projects (*.mrcast)" and "HTML reports
@@ -383,9 +383,22 @@ without a shown analysis, and Feeding zones until Analysis > Find hot spots has 
 shown analysis. A shown panel can always be closed from the menu. The same entries are in the
 menu that opens with a right click on a panel title bar or on the tool bar.
 
-Below the panel entries and a separator, the View menu ends with **Reset view**. It is the same
-command as **Orientation > Reset view**, with the same key (Ctrl+0) and the same enabled state.
-The right-click menu does not have it.
+Below the panel entries and a separator are the camera commands. They move only the camera of the
+3D view, and they are enabled whenever the 3D view shows a model, also while the app works. The
+right-click menu does not have them.
+
+- **Standard views** turns the camera and shows the whole model: **Front view** (Ctrl+1), **Back
+  view** (Ctrl+2), **Left view** (Ctrl+3), **Right view** (Ctrl+4), **Top view** (Ctrl+5), **Bottom
+  view** (Ctrl+6) and **Isometric view** (Ctrl+7). The mold top is up, or +Z without a chosen mold
+  top. With +Z up, Front looks along +Y and Right along −X; [Keyboard
+  shortcuts](user/keyboard-shortcuts.md#standard-views) gives the axes of every view for each mold
+  top.
+- **Move the view** rotates the view around its center by 15° (Left, Right, Up, Down) or by 90°
+  (Shift+Left, Shift+Right, Shift+Up, Shift+Down), pans it (Ctrl+Left, Ctrl+Right, Ctrl+Up,
+  Ctrl+Down) and zooms in (+) and out (-). These keys act only while the 3D view has the focus. The
+  model moves in the picture the way the arrow points.
+- **Reset view** is the same command as **Orientation > Reset view**, with the same key (Ctrl+0) and
+  the same enabled state.
 
 ### Casting model
 

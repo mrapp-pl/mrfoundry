@@ -179,7 +179,11 @@ def _standard_bindings() -> dict[str, str]:
 
 
 def _custom_key_collisions(table: Mapping[str, Shortcut]) -> list[str]:
-    """Describe each custom key of ``table`` that a standard key or another entry uses here."""
+    """Describe each custom key of ``table`` that a standard key or another entry uses here.
+
+    A key that acts only in the focused 3D view may be a standard key: those move the text
+    cursor or the selection, and the 3D view has neither.
+    """
     from PySide6.QtGui import QKeySequence
 
     standard = _standard_bindings()
@@ -189,7 +193,7 @@ def _custom_key_collisions(table: Mapping[str, Shortcut]) -> list[str]:
         if shortcut.custom_key is None:
             continue
         key = _keys_as_text([QKeySequence(shortcut.custom_key)])[0]
-        if key in standard:
+        if key in standard and not shortcut.view_3d_only:
             found.append(f"{name}: {key} is the standard key {standard[key]}")
         found.extend(
             f"{name}: {key} is a key of {other}"
@@ -209,6 +213,14 @@ def test_the_collision_check_finds_a_standard_key_and_a_shared_key(qapp: "QAppli
     assert _custom_key_collisions({"a": Shortcut(fallback=_CUSTOM)}) == []
     assert _custom_key_collisions({"a": Shortcut(fallback="Ctrl+S")}) == [
         "a: Ctrl+S is the standard key Save"
+    ]
+    # A key of the 3D view may be a standard key, but not a key of another action.
+    in_view = Shortcut(fallback="Left", view_3d_only=True)
+    assert _custom_key_collisions({"a": in_view}) == []
+    assert _custom_key_collisions({"a": Shortcut(fallback="Left")}) != []
+    assert _custom_key_collisions({"a": in_view, "b": in_view}) == [
+        "a: Left is a key of b",
+        "b: Left is a key of a",
     ]
     shared = {"a": Shortcut(fallback=_CUSTOM), "b": Shortcut(fallback=_CUSTOM)}
     assert _custom_key_collisions(shared) == [
@@ -244,7 +256,14 @@ def test_f5_is_a_standard_key_so_analyze_does_not_get_it(qapp: "QApplication") -
 
 @pytest.mark.gui
 def test_the_table_is_in_the_order_of_the_window_menus(window: "MainWindow") -> None:
-    menus = (window.file_menu, window.analysis_menu, window.orientation_menu, window.help_menu)
+    menus = (
+        window.file_menu,
+        window.analysis_menu,
+        window.orientation_menu,
+        window.standard_views_menu,
+        window.move_view_menu,
+        window.help_menu,
+    )
     menu_order = [action for menu in menus for action in menu.actions()]
     table_actions = [getattr(window, name) for name in WINDOW_SHORTCUTS]
     assert all(action in menu_order for action in table_actions)
