@@ -205,9 +205,10 @@ def test_boxes_union_rejects_corners_beyond_the_reach_of_the_vertex_merge(far_m:
 def test_box_solids_reject_sizes_beyond_the_reach_of_the_vertex_merge(
     make: Callable[[], object],
 ) -> None:
-    # Issue #1121: finite positive sizes passed the checks of the factories and ended in
-    # RuntimeError("box union mesh is not watertight"). The message names the limit, which
-    # follows from the merge tolerance of trimesh and the int64 range.
+    # Issue #1121: before the range check, the cubes, the plate and the X junction ended in
+    # RuntimeError("box union mesh is not watertight"), while the L and T junctions were built
+    # despite an overflow in the vertex merge. The message names the limit, which follows from
+    # the merge tolerance of trimesh and the int64 range.
     limit_m = np.iinfo(np.int64).max * trimesh.tol.merge
     with pytest.raises(ValueError, match=re.escape(f"beyond the {limit_m:.3g} m")):
         make()
