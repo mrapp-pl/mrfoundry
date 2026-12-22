@@ -28,8 +28,8 @@ file (read only)." Each row has the columns "Step", "State" and "Reason". The st
   is chosen (2), a parting plane is set (3), an alloy is stored (4), at least one stored
   analysis is current (5), a STEP solid is stored (9). An analysis is current when it ran on the
   casting model the project holds now and its modulus was not computed with an older method
-  version. The app stores a STEP solid only in a project made from a STEP model whose solid
-  could be stored.
+  version; an old analysis stored without a modulus also counts as current. The app stores a
+  STEP solid only in a project made from a STEP model whose solid could be stored.
 - "Not set": the project does not hold the result of the step yet, so steps 1, 2, 3, 4, 5 and 9
   show it until they are done. Some of them also give a reason:
   - Step 3 has the reason "The parting plane needs the mold top of step 2 first." while no mold
