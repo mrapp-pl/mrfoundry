@@ -12,6 +12,7 @@ from collections.abc import Callable, Generator
 from decimal import Decimal
 from fractions import Fraction
 
+import numpy as np
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -1019,7 +1020,6 @@ def test_zero_shrinkage_is_still_allowed() -> None:
 def test_a_numpy_number_gives_the_result_of_its_python_float(
     name: str, call: Callable[[float], object], kind: str
 ) -> None:
-    np = pytest.importorskip("numpy")
     value = getattr(np, kind)(0.25)
     # repr, not ==: it also shows that no NumPy scalar reaches the result.
     assert repr(call(value)) == repr(call(float(value)))
@@ -1027,9 +1027,13 @@ def test_a_numpy_number_gives_the_result_of_its_python_float(
 
 def test_a_numpy_margin_without_a_source_gives_the_result_of_its_python_float() -> None:
     # The example of issue #1672, with its warnings: the margin they carry is a float too.
-    np = pytest.importorskip("numpy")
     margin = np.float32(0.9)
-    result = required_riser_modulus_m(0.02, margin=margin, basis="modulus", source_keys=())
+    result = required_riser_modulus_m(
+        0.02,
+        margin=margin,  # type: ignore[arg-type]
+        basis="modulus",
+        source_keys=(),
+    )
     expected = required_riser_modulus_m(0.02, margin=float(margin), basis="modulus", source_keys=())
     assert repr(result) == repr(expected)
     assert codes(result) == {
@@ -1037,6 +1041,20 @@ def test_a_numpy_margin_without_a_source_gives_the_result_of_its_python_float() 
         (WarningCode.MISSING_SOURCE, MODULUS_MARGIN_QUANTITY),
     }
     assert all(type(warning.value) is float for warning in result.warnings)
+
+
+@pytest.mark.parametrize(("name", "call"), _input_calls())
+def test_a_negative_numpy_number_is_shown_as_given(
+    name: str, call: Callable[[float], object]
+) -> None:
+    # The message shows -0.1, the value as given, as for a Python float, not
+    # -0.10000000149011612, the float it converts to.
+    shown = rf"^{name} = -0\.1 must "
+    with pytest.raises(ValueError, match=shown) as numpy_error:
+        call(np.float32(-0.1))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match=shown) as float_error:
+        call(-0.1)
+    assert str(numpy_error.value) == str(float_error.value)
 
 
 # None is left out: it is how chvorinov_exponent is not given.
