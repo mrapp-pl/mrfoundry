@@ -18,9 +18,13 @@ from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.geometry.shells import find_shells, on_material_boundary
 from mrfoundry.mesh import (
     MIN_VOXELS_ACROSS_WALL,
+    Alignment,
     GeneratedVoxelGrid,
+    ReferencePlane,
     fill_check,
+    generate,
     generate_voxel_grid,
+    layout_voxel_grid,
 )
 from mrfoundry.mesh.fill_check import (
     FINER_INPUT_ADVICE,
@@ -33,7 +37,7 @@ from mrfoundry.mesh.fill_check import (
     sections_thinner_than,
     thin_section_warnings,
 )
-from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
+from mrfoundry.mesh.generate import DEFAULT_ALIGNMENT, WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 
@@ -585,16 +589,23 @@ def test_the_thin_section_measure_is_its_definition(
     assert np.all(thickness <= np.array(largest) * (1.0 + 1e-9))
 
 
-@pytest.mark.parametrize("angle_deg", [5.0, 20.0, 40.0, 45.0])
-def test_the_section_at_the_tolerated_share_follows_the_wedge(angle_deg: float) -> None:
+@pytest.mark.parametrize("coarse", [2.0, 5.0, 20.0])
+@pytest.mark.parametrize(("depth_m", "length_m"), [(0.08, 0.1), (0.05, 0.0125)])
+@pytest.mark.parametrize("angle_deg", [20.0, 40.0, 45.0])
+def test_the_section_at_the_tolerated_share_follows_the_wedge(
+    angle_deg: float, depth_m: float, length_m: float, coarse: float
+) -> None:
     angle = math.radians(angle_deg)
-    prism = _prism(angle, 0.08, 0.1)
-    # The share is proportional to the threshold: twice the tolerated share at d.
-    expected = UNRESOLVED_SURFACE_TOLERANCE / _wedge_share(angle, 0.08, 0.1, 1.0)
-    d = 2.0 * expected
+    prism = _prism(angle, depth_m, length_m)
+    # The share is proportional to the threshold: ``coarse`` times the tolerated share at d.
+    expected = UNRESOLVED_SURFACE_TOLERANCE / _wedge_share(angle, depth_m, length_m, 1.0)
+    d = coarse * expected
     share = sections_thinner_than(prism.triangles_m, _inward_normals(prism), d, (d / 4,) * 3)
-    # It rests on some fifty samples.
-    assert share.section_m == pytest.approx(expected, rel=0.15)
+    # It rests on some fifty samples, and next to the edge, below the distance between the
+    # samples, it is the depth of the nearest facing one: up to about twice too thick with
+    # a threshold far above it, which is why the proposed grid is measured again.
+    assert share.section_m is not None
+    assert 0.85 * expected < share.section_m < (1.25 if coarse == 2.0 else 2.5) * expected
 
 
 @pytest.mark.parametrize("solid", [t0.sphere(0.05), t0.cylinder(0.05, 0.3)], ids=lambda s: s.name)
@@ -635,24 +646,78 @@ def test_the_warning_proposes_a_grid_that_resolves_a_web(min_voxels: float) -> N
     assert THIN_SECTION_QUANTITY not in {w.quantity for w in denser.warnings}
 
 
-def test_a_44_degree_edge_warns_and_proposes_a_denser_grid() -> None:
-    # End to end, as in the issue: the share was a tenth of the documented one and there was no
-    # thin-section warning.
-    prism = _prism(math.radians(44.0), 0.08, 0.1)
-    coarse = generate_voxel_grid(prism, 0.0015)
-    assert coarse.fill_check is not None
-    assert coarse.fill_check.thin_section_fraction == pytest.approx(
-        _wedge_share(math.radians(44.0), 0.08, 0.1, coarse.fill_check.thin_section_m or 0.0),
-        rel=0.05,
+def _share_on(mesh: SurfaceMesh, edge_m: float) -> float:
+    """The thin-section share of the grid of ``edge_m``, without the cost of filling it."""
+    layout = layout_voxel_grid(mesh.bounds_m, edge_m, DEFAULT_ALIGNMENT)
+    d = MIN_VOXELS_ACROSS_WALL * max(layout.spacing_m)
+    return sections_thinner_than(
+        mesh.triangles_m, _inward_normals(mesh), d, layout.spacing_m
+    ).fraction
+
+
+@pytest.mark.parametrize(("depth_m", "length_m"), [(0.1, 0.05), (0.05, 0.0125)])
+@pytest.mark.parametrize("angle_deg", [30.0, 40.0, 44.0, 45.0])
+def test_a_sharp_edge_warns_and_proposes_a_grid_that_resolves_it(
+    angle_deg: float, depth_m: float, length_m: float
+) -> None:
+    # As in the issue, where the share of the 44 degree edge was a tenth of the documented one
+    # and there was no thin-section warning. The section first measured is too thick next to
+    # an edge, so a grid with 4 voxels across it warned again.
+    angle = math.radians(angle_deg)
+    prism = _prism(angle, depth_m, length_m)
+    fill = generate_voxel_grid(prism, 0.0015).fill_check
+    assert fill is not None
+    assert fill.thin_section_m is not None
+    expected_share = _wedge_share(angle, depth_m, length_m, fill.thin_section_m)
+    assert fill.thin_section_fraction == pytest.approx(expected_share, rel=0.1)
+    edge, confirmed = generate._denser_spacing(
+        generate._FillSource.of(prism),
+        prism.bounds_m,
+        DEFAULT_ALIGNMENT,
+        fill,
+        MIN_VOXELS_ACROSS_WALL,
     )
-    edge = _proposed_edge_m(_thin_section_warning(coarse))
+    assert confirmed
+    assert _share_on(prism, edge) <= UNRESOLVED_SURFACE_TOLERANCE
+    # Not much finer than needed: the exact edge for the tolerated share.
+    exact = UNRESOLVED_SURFACE_TOLERANCE / _wedge_share(angle, depth_m, length_m, 1.0)
+    assert edge > 0.85 * exact / MIN_VOXELS_ACROSS_WALL
+
+
+def test_the_grid_proposed_for_a_44_degree_edge_does_not_warn_again() -> None:
+    # End to end: the proposal of the message, given back as the spacing (about 1e6 cells).
+    prism = _prism(math.radians(44.0), 0.05, 0.0125)
+    edge = _proposed_edge_m(_thin_section_warning(generate_voxel_grid(prism, 0.0015)))
     assert edge < 0.0015
-    # The measure on that grid, without the cost of filling it (about 3e7 cells). The target
-    # rests on some fifty samples at the tolerated share, hence the allowance.
-    denser = sections_thinner_than(
-        prism.triangles_m, _inward_normals(prism), MIN_VOXELS_ACROSS_WALL * edge, (edge,) * 3
-    )
-    assert denser.fraction <= 1.25 * UNRESOLVED_SURFACE_TOLERANCE
+    denser = generate_voxel_grid(prism, edge)
+    assert denser.fill_check is not None
+    assert denser.fill_check.sections_resolved
+    assert THIN_SECTION_QUANTITY not in {w.quantity for w in denser.warnings}
+
+
+def test_a_proposal_that_could_not_be_confirmed_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A bounded number of measurements; one is not enough for this edge.
+    monkeypatch.setattr(generate, "MAX_ESTIMATE_PASSES", 1)
+    prism = _prism(math.radians(44.0), 0.05, 0.0125)
+    message = _thin_section_warning(generate_voxel_grid(prism, 0.0015))
+    assert _proposed_edge_m(message) < 0.0015
+    assert "may need a further refinement" in message
+
+
+def test_a_proposal_the_alignment_cannot_take_is_not_an_error() -> None:
+    # No spacing near the proposed one puts this plane and the bounding box on voxel faces;
+    # the measured section still gives a proposal, unconfirmed.
+    web = _web(0.008, 0.012)
+    fill = generate_voxel_grid(web, 0.004).fill_check
+    assert fill is not None
+    z = float(web.bounds_m[0][2] + math.sqrt(0.5) * (web.bounds_m[1] - web.bounds_m[0])[2])
+    alignment = Alignment.with_bounding_box(ReferencePlane("parting_plane", "z", z))
+    with pytest.raises(ValueError, match="cannot lie on voxel"):
+        layout_voxel_grid(web.bounds_m, 0.002, alignment)
+    source = generate._FillSource.of(web)
+    edge, confirmed = generate._denser_spacing(source, web.bounds_m, alignment, fill, 4.0)
+    assert edge == pytest.approx(0.002, rel=1e-5)
+    assert not confirmed
 
 
 def test_the_warning_of_a_stopped_refinement_proposes_a_denser_grid() -> None:
@@ -663,27 +728,23 @@ def test_the_warning_of_a_stopped_refinement_proposes_a_denser_grid() -> None:
     assert edge < generated.grid.max_spacing_m
 
 
-def _thin_check(target_m: float | None) -> FillCheck:
-    return FillCheck(1.0, 1.0, 0.0, 0.0, 0.01, 0.5, target_m)
-
-
 @pytest.mark.parametrize(
-    ("target_m", "voxels", "edge"),
+    ("value", "rounded"),
     [
-        (0.02, 3.0, "0.00666666"),  # not 0.00666667
-        (0.008, 4.0, "0.002"),
-        (0.007999999999999, 4.0, "0.002"),  # a rounding error does not cost a digit
-        (12.3456789, 1.0, "12.3456"),
+        (0.02 / 3.0, 0.00666666),  # not 0.00666667
+        (0.002, 0.002),
+        (0.0019999999999999996, 0.002),  # a rounding error does not cost a digit
+        (12.3456789, 12.3456),
     ],
 )
-def test_the_proposed_edge_is_rounded_down(target_m: float, voxels: float, edge: str) -> None:
-    (warning,) = thin_section_warnings(_thin_check(target_m), min_voxels_across_wall=voxels)
-    assert f"voxel edges of at most {edge} m gives" in warning.message
+def test_the_proposed_edge_is_rounded_down(value: float, rounded: float) -> None:
+    assert fill_check._rounded_down(value) == rounded
 
 
-def test_without_the_required_voxels_the_warning_keeps_its_plain_advice() -> None:
-    (warning,) = thin_section_warnings(_thin_check(0.008))
+def test_without_a_proposal_the_warning_keeps_its_plain_advice() -> None:
+    check = FillCheck(1.0, 1.0, 0.0, 0.0, 0.01, 0.5, 0.008)
+    (warning,) = thin_section_warnings(check)
     assert warning.message.endswith(FINER_INPUT_ADVICE)
     for bad in (0.0, -1.0, math.nan, math.inf):
-        with pytest.raises(ValueError, match="min_voxels_across_wall"):
-            thin_section_warnings(_thin_check(0.008), min_voxels_across_wall=bad)
+        with pytest.raises(ValueError, match="denser_spacing_m"):
+            thin_section_warnings(check, denser_spacing_m=bad)

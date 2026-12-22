@@ -211,9 +211,10 @@ class FillCheck:
         thin_section_target_m: When that share exceeds the tolerance, the section
             thickness below which only the tolerated share of the surface lies (the largest
             ball that touches the surface from inside the material without reaching a facing
-            part of it, see :func:`_thin_sections`): a grid with the required voxels across
-            it passes the measure, as far as the samples show these thicknesses. ``None``
-            otherwise.
+            part of it, as far as the samples show it, see :func:`_thin_sections`). A grid
+            with the required voxels across it passes the measure on walls and webs; next to
+            a sharp edge the samples show the section too thick, so that grid can need a
+            further refinement. ``None`` otherwise.
     """
 
     voxel_volume_m3: float
@@ -425,8 +426,13 @@ def _thin_sections(
     facing surface, so that diameter is a little too large. The thickness is the larger of
     two values that never exceed it: the depth ``(q - p) . m_p`` along the inward normal, and
     the diameter ``2 (p - q) . m_q / (1 - m_q . m_p)`` of the ball that touches the tangent
-    plane at ``q``. It is exact for parallel faces, for the faces of a wedge and across a
-    sphere, and ``p`` is not counted with a threshold down to it.
+    plane at ``q``. It is exact for parallel faces and across a sphere. Across a wedge the
+    second value is exact, but the first exceeds it where the nearest facing sample lies
+    farther from the edge than ``p``: closer to the edge than the distance between the
+    samples the thickness is too large (the second value alone would not do: it can vanish
+    where the plane at ``q`` extends past its face). With a threshold far above it, the
+    section at the tolerated share of wedges of 10 to 45 degrees came out up to about twice
+    too thick, so a grid chosen from it has to be measured again.
     """
     used = np.arange(0, len(points), stride)
     queried = used[:: max(1, math.ceil(len(used) / _MAX_THIN_SECTION_QUERIES))]
@@ -873,7 +879,7 @@ def fill_check_warnings(check: FillCheck) -> list[RuleWarning]:
     return warnings
 
 
-def _rounded_down(value: float) -> str:
+def _rounded_down(value: float) -> float:
     """A positive ``value`` to six significant digits, rounded down.
 
     A proposed largest voxel edge must not be rounded up: a section would then get slightly
@@ -882,11 +888,11 @@ def _rounded_down(value: float) -> str:
     (0.0019999999999999996) does not cost a digit.
     """
     digits = decimal.Context(prec=6, rounding=decimal.ROUND_FLOOR)
-    return f"{float(digits.create_decimal(value * (1.0 + 0.5 * _THIN_SECTION_RTOL))):.6g}"
+    return float(digits.create_decimal(value * (1.0 + 0.5 * _THIN_SECTION_RTOL)))
 
 
 def thin_section_warnings(
-    check: FillCheck, *, min_voxels_across_wall: float | None = None
+    check: FillCheck, *, denser_spacing_m: float | None = None, confirmed: bool = True
 ) -> list[RuleWarning]:
     """Warning (rule 11) that part of the surface lies on sections with too few voxels.
 
@@ -895,29 +901,24 @@ def thin_section_warnings(
 
     Args:
         check: The fill check of the grid.
-        min_voxels_across_wall: The required voxels across the thinnest wall that
-            :attr:`FillCheck.thin_section_m` was taken for; positive. With it the warning
-            proposes a denser grid (issue #1670): the largest voxel edge that puts that many
-            voxels across the measured :attr:`FillCheck.thin_section_target_m`, rounded
-            down. ``None`` leaves the number out.
+        denser_spacing_m: Largest voxel edge of a denser grid to propose (issue #1670);
+            positive. ``None`` leaves the proposal out.
+        confirmed: Whether the thin-section measure was taken for the grid of that edge and
+            is within its tolerance there; otherwise the warning says that the proposed
+            grid may still be too coarse.
     """
-    if min_voxels_across_wall is not None and not (
-        math.isfinite(min_voxels_across_wall) and min_voxels_across_wall > 0.0
+    if denser_spacing_m is not None and not (
+        math.isfinite(denser_spacing_m) and denser_spacing_m > 0.0
     ):
-        raise ValueError(
-            f"min_voxels_across_wall must be positive and finite, got {min_voxels_across_wall!r}"
-        )
+        raise ValueError(f"denser_spacing_m must be positive and finite, got {denser_spacing_m!r}")
     share = check.thin_section_fraction
     if share is None or check.sections_resolved:
         return []
     assert check.thin_section_m is not None  # measured together with the share
     proposal = ""
-    if min_voxels_across_wall is not None and check.thin_section_target_m is not None:
-        edge = _rounded_down(check.thin_section_target_m / min_voxels_across_wall)
-        proposal = (
-            f"; a denser grid with voxel edges of at most {edge} m gives the sections down to "
-            f"{check.thin_section_target_m:.6g} m the required {min_voxels_across_wall:g} voxels"
-        )
+    if denser_spacing_m is not None:
+        proposal = f"; a denser grid with voxel edges of at most {denser_spacing_m:.6g} m "
+        proposal += "is within this tolerance" if confirmed else "may need a further refinement"
     return [
         RuleWarning(
             code=WarningCode.OUT_OF_RANGE,

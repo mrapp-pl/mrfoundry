@@ -23,11 +23,12 @@
    when part of the surface lies on a section with fewer voxels across it than required
    that the estimate does not see (a short web between thicker sections; unless the
    thinnest wall is given, or the estimate already has too few voxels), with a proposal of
-   the largest voxel edge that resolves it; when the surface shows a section thinner than
-   the estimate allows that has no ridge for the estimate to take (a web shorter than it
-   is thick; reported like a hidden ridge); or when the model lies so far from the origin,
-   measured in voxels, that float32 rounding of its coordinates (an STL file) may change
-   the mask (the coordinate band of :mod:`mrfoundry.mesh.alignment` exceeds its cap).
+   a denser grid, for which the measure is taken again; when the surface shows a section
+   thinner than the estimate allows that has no ridge for the estimate to take (a web
+   shorter than it is thick; reported like a hidden ridge); or when the model lies so far
+   from the origin, measured in voxels, that float32 rounding of its coordinates (an STL
+   file) may change the mask (the coordinate band of :mod:`mrfoundry.mesh.alignment`
+   exceeds its cap).
 
 The thinnest wall is decided here, once: :attr:`GeneratedVoxelGrid.thinnest_wall_m` is the
 given thickness, or the estimate taken on the very grid that is returned, with its stated
@@ -190,6 +191,7 @@ from mrfoundry.mesh.fill_check import (
     BoundaryTest,
     FillCheck,
     LocatedFillCheck,
+    _rounded_down,
     check_fill,
     fill_check_warnings,
     locate_fill_check,
@@ -666,6 +668,49 @@ class _FillSource:
         return None if share.within_tolerance else share.section_m
 
 
+def _denser_spacing(
+    fill_source: _FillSource,
+    bounds: NDArray[np.float64],
+    alignment: Alignment,
+    fill: FillCheck,
+    min_voxels: float,
+) -> tuple[float, bool]:
+    """The voxel edge to propose where the grid does not resolve the thin sections.
+
+    The edge that puts ``min_voxels`` voxels across the section measured at the tolerated
+    share. Next to a sharp edge that section is measured too thick on a coarse grid
+    (:attr:`~mrfoundry.mesh.fill_check.FillCheck.thin_section_target_m`), so the
+    thin-section measure is taken for the grid of the proposed edge, as the fill check of
+    that grid would take it, and the edge follows from the section measured there until the
+    share is within the tolerance. This needs the surface and the layout only, not the
+    grid. It is bounded like the passes of the automatic spacing.
+
+    Returns:
+        The edge, rounded down, and whether the measure passes on its grid.
+    """
+    section_m = fill.thin_section_target_m
+    assert section_m is not None  # the share exceeds the tolerance
+    assert fill_source.inward_normals is not None  # the share was measured
+    for _ in range(MAX_ESTIMATE_PASSES):
+        spacing = _rounded_down(section_m / min_voxels)
+        try:
+            spacings = layout_voxel_grid(bounds, spacing, alignment).spacing_m
+        except ValueError:  # no grid of this edge takes the alignment
+            return spacing, False
+        share = sections_thinner_than(
+            fill_source.triangles_m,
+            fill_source.inward_normals,
+            min_voxels * max(spacings),
+            spacings,
+            on_boundary=fill_source.on_boundary,
+        )
+        if share.within_tolerance:
+            return spacing, True
+        assert share.section_m is not None  # set whenever the share exceeds the tolerance
+        section_m = share.section_m
+    return _rounded_down(section_m / min_voxels), False
+
+
 def _pass_resolved(fill: FillCheck) -> bool:
     """Whether a pass grid resolves the whole solid and gives every section enough voxels."""
     return fill.resolved and fill.sections_resolved
@@ -1066,9 +1111,16 @@ def generate_voxel_grid(
         warnings.extend(fill_check_warnings(fill))
         # A section thinner than the required voxels that the estimate did not see; when
         # the estimate itself has too few voxels, its own warning already says so.
-        if fill.resolved and not any(w.quantity == VOXELS_ACROSS_WALL_QUANTITY for w in warnings):
+        if (
+            fill.resolved
+            and not fill.sections_resolved
+            and not any(w.quantity == VOXELS_ACROSS_WALL_QUANTITY for w in warnings)
+        ):
+            denser, confirmed = _denser_spacing(
+                fill_source, bounds, alignment, fill, min_voxels_across_wall
+            )
             warnings.extend(
-                thin_section_warnings(fill, min_voxels_across_wall=min_voxels_across_wall)
+                thin_section_warnings(fill, denser_spacing_m=denser, confirmed=confirmed)
             )
     else:
         warnings.append(
