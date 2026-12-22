@@ -16,6 +16,7 @@ from pathlib import Path
 from mrfoundry.app.modulus_text import current_modulus_version
 from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.project import LoadedProject, load_project_bytes
+from mrfoundry.project.archive import existing_regular_file, keep_owner_and_mode
 from mrfoundry.report import render_html, render_project_file
 
 __all__ = [
@@ -180,7 +181,16 @@ def write_report_bytes(output: Path, content: bytes) -> None:
     The folder of the written file is checked before the temporary file is created, so a
     missing folder or a folder path that is a file gives an error naming ``output`` (its
     ``filename``) and the folder, not the temporary file, and nothing is left behind. The
-    same holds when ``output``, or the target of its link, is itself a folder.
+    same holds when ``output``, or the target of its link, is itself a folder. An error
+    from creating the temporary file, for example in a folder the process may not write
+    to, names ``output`` and the folder too.
+
+    An existing regular file that is replaced keeps its permission bits (not set-user-ID,
+    set-group-ID or sticky), owner and group as far as the process may set them, as
+    ``save_project`` does (see :func:`~mrfoundry.project.archive.keep_owner_and_mode`). So a
+    process that may not keep the owner and replaces another user's ``0o600`` report leaves
+    a ``0o600`` file of its own, which the original owner cannot read. On Windows nothing is
+    copied.
 
     The temporary file is flushed and ``fsync``-ed before it is moved into place, as
     ``save_project`` does, so a crash right after the rename cannot leave ``output``
@@ -192,20 +202,25 @@ def write_report_bytes(output: Path, content: bytes) -> None:
         FileNotFoundError: the folder of ``output`` (or of its link target) does not exist.
         NotADirectoryError: the folder of ``output`` (or of its link target), or a part of
             its path, is not a directory.
+        PermissionError: the process may not create the temporary file in that folder. Its
+            ``filename`` is ``output``.
         OSError: ``output`` is a symbolic link that loops (``errno.ELOOP``), the folder
-            cannot be used for another reason, or the temporary file cannot be written or
-            moved into place. If the file system changes after the folder check, the error
-            may still name the temporary file, which is removed all the same. A failed
-            ``fsync`` also removes the temporary file and leaves ``output`` unchanged.
+            cannot be used for another reason, or the temporary file cannot be created for
+            another reason; the ``filename`` is ``output``. Or a later step fails: reading
+            the status of the replaced file, setting the mode, or writing, syncing or
+            moving the temporary file. That error may name the temporary file, the link
+            target or no file; the temporary file is removed and ``output`` is unchanged.
     """
     target = _resolve_write_target(output)
     _check_output_folder(target.parent, output, link_target=target != output)
     _reject_folder_target(target, output, link_target=target != output)
-    handle, temporary = create_temp_file(
-        target.parent, prefix=_temp_prefix(target.name), suffix=_TEMP_SUFFIX
-    )
+    handle, temporary = _create_report_temp_file(target, output, link_target=target != output)
     try:
         with os.fdopen(handle, "wb") as file:
+            existing = existing_regular_file(target)
+            if existing is not None:
+                # Set on the open descriptor, so a read-only mode does not stop the write.
+                keep_owner_and_mode(file.fileno(), existing)
             file.write(content)
             # The bytes must be on disk before the rename makes them the report file.
             file.flush()
@@ -214,6 +229,31 @@ def write_report_bytes(output: Path, content: bytes) -> None:
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise
+
+
+def _create_report_temp_file(
+    target: Path, output: Path, *, link_target: bool = False
+) -> tuple[int, str]:
+    """Create the temporary file of a write to ``target`` and return ``(fd, name)``.
+
+    ``target`` is the file the report replaces: ``output``, or its link target when
+    ``link_target`` is true. Mirrors ``save_project``.
+
+    Raises:
+        OSError: the file cannot be created, for example because the process may not write
+            to the folder (:class:`PermissionError`). The class and ``errno`` are those of
+            the original error, but it names ``output`` instead of the temporary file,
+            which does not exist.
+    """
+    folder = target.parent
+    try:
+        return create_temp_file(folder, prefix=_temp_prefix(target.name), suffix=_TEMP_SUFFIX)
+    except OSError as error:
+        its = "the folder of its link target" if link_target else "its folder"
+        # ``create_temp_file`` sets no ``strerror`` when it finds no free name.
+        reason = error.strerror or str(error)
+        msg = f"cannot write the report: no file can be created in {its} {str(folder)!r}: {reason}"
+        raise type(error)(error.errno, msg, os.fspath(output)) from error
 
 
 def _resolve_write_target(output: Path) -> Path:
@@ -229,10 +269,12 @@ def _resolve_write_target(output: Path) -> Path:
     Raises:
         OSError: ``output`` is a symbolic link that loops (``errno.ELOOP``).
     """
-    if not output.is_symlink():
+    # Unlike ``Path.is_symlink``, ``os.path.islink`` is false, not an error, in a folder
+    # without search permission; creating the temporary file then fails naming ``output``.
+    if not os.path.islink(output):
         return output
     target = Path(os.path.realpath(output))
-    if target.is_symlink():
+    if os.path.islink(target):
         # ``realpath`` stops at a link loop and returns a path that is still a link.
         raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), os.fspath(output))
     return target
@@ -246,7 +288,8 @@ def _reject_folder_target(target: Path, output: Path, *, link_target: bool = Fal
     error that names the temporary file. Checked before the temporary file is created, not
     atomic with the write.
     """
-    if not target.is_dir():
+    # ``os.path.isdir``, not ``Path.is_dir``: see :func:`_resolve_write_target`.
+    if not os.path.isdir(target):
         return
     what = f"its link target {str(target)!r} is a folder" if link_target else "it is a folder"
     raise IsADirectoryError(

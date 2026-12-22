@@ -84,7 +84,7 @@ classes. Set-user-ID, set-group-ID and sticky bits are not copied."""
 _MODE_REFUSED_ERRNOS = frozenset({errno.EPERM, errno.EACCES, errno.ENOTSUP, errno.EOPNOTSUPP})
 """Errors of ``os.fchmod`` after which a save goes on without the change: the process may
 not make it, or the file system cannot store it. Any ``os.fchown`` error is skipped (see
-:func:`_keep_owner_and_mode`)."""
+:func:`keep_owner_and_mode`)."""
 _IDENTITY_ID_MAP = ("0", "0", "4294967295")
 """Content of ``/proc/self/uid_map`` (and ``gid_map``) outside a user namespace: all 2**32
 IDs mapped to themselves, as described in the Linux ``user_namespaces(7)`` manual page."""
@@ -227,13 +227,13 @@ def save_project(
     _reject_directory(Path(path))
     target = _resolve_save_target(path)
     _check_save_folder(target.parent, path)
-    existing = _existing_regular_file(target)
+    existing = existing_regular_file(target)
     fd, tmp_name = _create_save_temp_file(target, path)
     try:
         with os.fdopen(fd, "wb") as handle:
             if existing is not None:
                 # Set on the open descriptor, so a read-only mode does not stop the write.
-                _keep_owner_and_mode(handle.fileno(), existing)
+                keep_owner_and_mode(handle.fileno(), existing)
             with zipfile.ZipFile(handle, "w") as archive:
                 for name, content in entries.items():
                     info = zipfile.ZipInfo(name, date_time=_FIXED_ZIP_DATE_TIME)
@@ -324,8 +324,11 @@ def _resolve_save_target(path: str | os.PathLike[str]) -> Path:
     return target
 
 
-def _existing_regular_file(target: Path) -> os.stat_result | None:
+def existing_regular_file(target: Path) -> os.stat_result | None:
     """Return the status of ``target`` if a save over it must keep its owner and mode.
+
+    Public, with :func:`keep_owner_and_mode`, so that other writers that replace a file
+    through a temporary one (the report export of ``mrf-app``) follow the same rule.
 
     ``None`` means the saved file keeps the owner, group and mode it was created with:
     ``target`` does not exist or is not a regular file, or the platform is Windows, where
@@ -342,7 +345,7 @@ def _existing_regular_file(target: Path) -> os.stat_result | None:
     return status
 
 
-def _keep_owner_and_mode(fd: int, existing: os.stat_result) -> None:
+def keep_owner_and_mode(fd: int, existing: os.stat_result) -> None:
     """Give the open file ``fd`` the owner, group and permission bits of ``existing``.
 
     Best effort. Keeping the owner and group never stops a save: any error from setting
