@@ -11,7 +11,6 @@ from typing import Any
 
 import numpy as np
 import pytest
-from pydantic import ValidationError
 
 from mrfoundry.analysis.fill_profile import FILL_VOLUME_QUANTITY, fill_volume_profile
 from mrfoundry.analysis.gating_inputs import (
@@ -201,10 +200,10 @@ def test_a_box_by_hand_from_end_to_end() -> None:
 
 def test_the_result_cannot_be_changed_and_reads_back_from_json() -> None:
     result = calculate_gating(BOX, UP_Z, _inputs())
-    with pytest.raises(ValidationError):
-        result.value.head_m = 1.0
-    with pytest.raises(ValidationError):
-        _sizing(result).choke_area_m2 = 1.0
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        result.value.head_m = 1.0  # type: ignore[misc]
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        _sizing(result).choke_area_m2 = 1.0  # type: ignore[misc]
     read = Result[GatingCalculation].model_validate_json(result.model_dump_json())
     assert read == result
 
@@ -446,8 +445,7 @@ def test_missing_sources_are_named_once_each_and_do_not_stop_the_calculation() -
     assert values.filters is not None
     assert expected.filters is not None
     assert values.filters.required_m2 == expected.filters.required_m2
-    without_filters = {"filters": None}
-    assert values.model_copy(update=without_filters) == expected.model_copy(update=without_filters)
+    assert dataclasses.replace(values, filters=None) == dataclasses.replace(expected, filters=None)
     assert result.value.masses == sourced.value.masses
     assert result.value.fill_head == sourced.value.fill_head
     assert result.source_keys == ()

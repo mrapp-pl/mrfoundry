@@ -84,7 +84,6 @@ from typing import Final
 
 import numpy as np
 from numpy.typing import ArrayLike
-from pydantic import BaseModel, ConfigDict
 
 from mrfoundry.analysis.fill_profile import (
     DEFAULT_LAYER_COUNT,
@@ -379,10 +378,9 @@ class GatingInputs:
 # Result
 # ---------------------------------------------------------------------------
 
-_MODEL_CONFIG: Final = ConfigDict(frozen=True, extra="forbid")
 
-
-class IngatePlacement(BaseModel):
+@dataclass(frozen=True, kw_only=True)
+class IngatePlacement:
     """Where an ingate meets the casting.
 
     Attributes:
@@ -390,13 +388,12 @@ class IngatePlacement(BaseModel):
         level_above_gate_m: Level of the snapped point relative to the reference gate level.
     """
 
-    model_config = _MODEL_CONFIG
-
     snapped: SnappedIngate
     level_above_gate_m: float
 
 
-class GatingSizing(BaseModel):
+@dataclass(frozen=True, kw_only=True)
+class GatingSizing:
     """The part of the calculation that follows from the pour time.
 
     Attributes:
@@ -414,8 +411,6 @@ class GatingSizing(BaseModel):
         filters: Filter areas; ``None`` without filter data.
     """
 
-    model_config = _MODEL_CONFIG
-
     pour_time_s: float
     choke_area_m2: float
     literature_choke_area_m2: float
@@ -426,7 +421,8 @@ class GatingSizing(BaseModel):
     filters: FilterAreas | None
 
 
-class GatingCalculation(BaseModel):
+@dataclass(frozen=True, kw_only=True)
+class GatingCalculation:
     """Every intermediate value of :func:`calculate_gating`.
 
     The module docstring says what the calculation leaves out.
@@ -445,8 +441,6 @@ class GatingCalculation(BaseModel):
         sizing: The choke and what follows from it; ``None`` when the pour time chart does not
             cover the mass (a warning says so).
     """
-
-    model_config = _MODEL_CONFIG
 
     heights: CastingHeights
     metal_level_m: float
