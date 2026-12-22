@@ -868,8 +868,8 @@ The bibliography defaults to `docs/theory/refs.bib`, which the bundle includes.
 
 Results go to stdout, warnings and errors to stderr, one `warning:` or `error:` line each. Both
 commands warn about a draft profile. For a released profile whose content no longer matches its
-stored `content_hash`, `show` prints a warning (exit 0), while `check` reports an error. Either
-command exits with status 1 on an error.
+stored `content_hash`, `show` prints a warning (exit 0), while `check` reports an error (exit 1).
+With any other `error:` line, either command exits with status 1 as well.
 
 The examples run on the fictitious profiles in `tests/fixtures/profiles` (test fixtures, not
 real foundry data):
