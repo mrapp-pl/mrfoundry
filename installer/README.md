@@ -102,7 +102,8 @@ To bump it (for example when the runner image moves to a newer 3.13.x and the bu
   name, which the wheel's own loader code expects. No OpenCASCADE data files are needed.
 - SciPy: `mrfoundry.mesh` (ADR 0007) needs it.
 - `licenses/` next to the executable (installed to `{app}\licenses\`): `THIRD-PARTY-NOTICES.txt`
-  and the license files of the bundled Python packages. The spec generates them with
+  and the license files of the bundled Python packages, and `LICENSE.txt`, a copy of the
+  license of mrFOUNDRY. The spec generates the third-party files with
   `tools/third_party_licenses.py` from the metadata of the installed dependencies of `mrf-app`
   (name, version, declared license, home page, and the license files inside each
   package's `.dist-info`); nothing is typed by hand. A package that ships no license file is

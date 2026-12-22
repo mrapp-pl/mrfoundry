@@ -22,7 +22,7 @@ def test_the_project_declares_and_ships_the_license(project: Path) -> None:
 
 
 def test_the_license_starts_with_the_required_notice() -> None:
-    lines = (REPO_ROOT / "LICENSE").read_text(encoding="ascii").splitlines()
+    lines = (REPO_ROOT / "LICENSE").read_text(encoding="utf-8").splitlines()
     assert lines[0].startswith("Required Notice: Copyright (c) 2026 ")
     assert lines[2] == "# PolyForm Noncommercial License 1.0.0"
 
