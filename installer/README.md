@@ -101,6 +101,12 @@ To bump it (for example when the runner image moves to a newer 3.13.x and the bu
   `cadquery_ocp_novtk.libs/`; PyInstaller finds both without a hook and keeps that directory
   name, which the wheel's own loader code expects. No OpenCASCADE data files are needed.
 - SciPy: `mrfoundry.mesh` (ADR 0007) needs it.
+- `mrfoundry.native` (`mrf-native`), our own C++ extension:
+  `_internal\mrfoundry\native\_native.*.pyd`. No app code imports it yet, so the spec lists it in
+  `hiddenimports`, and it adds the compiled module to `binaries`, because PyInstaller does not
+  find that file in the editable install. The smoke test imports the module and fails when it is
+  missing. The libraries compiled into it (nanobind, robin-map) have entries in the third-party
+  notices, with the texts in `tools/notices_native.py`.
 - `licenses/` next to the executable (installed to `{app}\licenses\`): `THIRD-PARTY-NOTICES.txt`
   and the license files of the bundled Python packages, and `LICENSE.txt`, a copy of the
   license of mrFOUNDRY. The spec generates the third-party files with
@@ -324,7 +330,8 @@ pass.
    <https://pyinstaller.org/en/stable/usage.html>) and says nothing about signing Windows
    executables, so the Windows procedure below is ours, not PyInstaller's. The spec builds with
    `upx=False`, so no packer touches the files afterwards.
-2. **`signtool sign`** signs our two executables, `mrfoundry.exe` and `mrf.exe`, in place
+2. **`signtool sign`** signs our two executables, `mrfoundry.exe` and `mrf.exe`, and the
+   compiled module of `mrf-native` (`_internal\mrfoundry\native\_native.*.pyd`), in place
    (`/fd SHA256`, an RFC 3161 timestamp with `/tr` and `/td SHA256`; current SignTool builds
    require `/fd` and `/td`; `/sha1 <thumbprint>` picks the certificate in the current user's
    store: <https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool>). The PFX is
@@ -420,7 +427,8 @@ The `Build Windows` workflow runs `tools/native_binaries_inventory.py` on the bu
 and `native-binaries.md`. Every native file (`.dll`, `.pyd`, `.so`, `.dylib`) and every Qt message catalog (`.qm` under
 `PySide6/translations/`) is listed with
 its path, size, SHA-256 and the Python distribution that ships it (from the `RECORD` files),
-or as unowned when none matches (CPython, the MSVC runtime, and similar). The first lines of
+or as unowned when none matches (CPython, the MSVC runtime, and similar). The files of our own
+packages (`mrf-*`) are marked as own. The first lines of
 the Markdown report go to the job summary. The workflow also runs on pushes to `main`
 that change the bundle inputs, so `main` always has an inventory artifact to compare a pull request
 against. The inventory states facts only; it draws no

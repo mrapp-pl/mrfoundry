@@ -83,8 +83,12 @@
         <translation>Rozdzielczość analizy</translation>
     </message>
     <message>
-        <source>With neither value given, the voxel spacing is chosen automatically from the estimated thinnest wall. With both, the spacing is the explicit one and the given thinnest wall is used for the resolution check.</source>
-        <translation>Gdy nie podano żadnej wartości, rozmiar woksela jest dobierany automatycznie z szacowanej najcieńszej ścianki. Gdy podano obie, używany jest podany rozmiar woksela, a podana grubość najcieńszej ścianki służy do sprawdzenia rozdzielczości.</translation>
+        <source>With neither value given, the voxel spacing is chosen automatically from the estimated thinnest wall. With both, the explicit spacing sets the largest voxel edge and the given thinnest wall is used for the resolution check.</source>
+        <translation>Gdy nie podano żadnej wartości, rozmiar woksela jest dobierany automatycznie z szacowanej najcieńszej ścianki. Gdy podano obie, podany rozmiar woksela wyznacza największą krawędź woksela, a podana grubość najcieńszej ścianki służy do sprawdzenia rozdzielczości.</translation>
+    </message>
+    <message>
+        <source>An explicit voxel spacing is the largest voxel edge: each axis gets the largest edge not above it that fits the model, so the edges used can be smaller.</source>
+        <translation>Podany rozmiar woksela to największa krawędź woksela: każda oś dostaje największą krawędź nie większą od niego, która pasuje do modelu, więc użyte krawędzie mogą być mniejsze.</translation>
     </message>
     <message>
         <source>Given &amp;thinnest wall thickness (mm):</source>
@@ -710,6 +714,26 @@
     <message>
         <source>The fill profile does not resolve all the flat or nearly flat parts of the casting, so an effective head computed from it can be too high by up to {percent} %, and the choke too small.</source>
         <translation>Profil objętości wypełniania nie odwzorowuje wszystkich płaskich lub prawie płaskich części odlewu, więc obliczona z niego efektywna wysokość ciśnienia metalostatycznego może być zawyżona nawet o {percent} %, a przekrój zwężki za mały.</translation>
+    </message>
+    <message>
+        <source>The effective head leaves out the risers: only their volume is known, not their shape. Their mass is in the poured mass.</source>
+        <translation>Efektywna wysokość ciśnienia metalostatycznego nie uwzględnia nadlewów: znana jest tylko ich objętość, a nie kształt. Ich masa jest wliczona w masę zalewaną.</translation>
+    </message>
+    <message>
+        <source>The metal level is too low to fill the casting, but the poured mass is that of the whole casting. The choke, the flow and the ingate velocities are larger than needed to fill the part that fills in the pour time.</source>
+        <translation>Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego odlewu. Zwężka, przepływ i prędkości we wlewach doprowadzających są większe, niż potrzeba, aby w czasie zalewania wypełnić tę część odlewu, która się wypełnia.</translation>
+    </message>
+    <message>
+        <source>Not every ingate lies at the reference gate level: the farthest is {offset} mm away from it. The effective head and the choke are those of the reference gate level alone.</source>
+        <translation>Nie wszystkie wlewy doprowadzające leżą na poziomie odniesienia: najdalszy jest od niego oddalony o {offset} mm. Efektywną wysokość ciśnienia metalostatycznego i zwężkę obliczono tylko dla poziomu odniesienia wlewów doprowadzających.</translation>
+    </message>
+    <message>
+        <source>An ingate lies at the metal level or above it, so no metal flows through it. The flow and the ingate velocities are calculated as if it did.</source>
+        <translation>Wlew doprowadzający leży na poziomie metalu lub powyżej niego, więc metal przez niego nie płynie. Przepływ i prędkości we wlewach doprowadzających obliczono tak, jakby płynął.</translation>
+    </message>
+    <message>
+        <source>With the entered ingate areas the smallest element of the gating system is not the calculated choke, so the pour does not take the requested pour time.</source>
+        <translation>Przy podanych polach przekroju wlewów doprowadzających najmniejszy element układu wlewowego nie odpowiada obliczonej zwężce, więc zalewanie nie potrwa tyle, ile wynosi zadany czas zalewania.</translation>
     </message>
 </context>
 <context>

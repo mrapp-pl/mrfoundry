@@ -145,7 +145,22 @@ excludes = [
 # extension module is found through the imports of mrfoundry.cad, and PyInstaller collects
 # the OpenCASCADE libraries it links against (cadquery_ocp_novtk.libs, a
 # delvewheel/auditwheel directory) by binary analysis.
-hiddenimports = ["mrfoundry.cad"]
+#
+# mrfoundry.native (mrf-native, C++) has no static import in the app yet, so it is listed here.
+hiddenimports = ["mrfoundry.cad", "mrfoundry.native"]
+# Its compiled module needs its own entry: in the editable install that `uv sync` makes, the
+# Python files are in packages/mrf-native/src and the compiled module is in site-packages.
+# PyInstaller looks in the first folder only and reports the module as missing in its warnings
+# file, without an error, so the bundle would hold a package that cannot be imported. The
+# find_spec call imports mrfoundry.native, so the build stops here when the module is broken.
+try:
+    _native_spec = importlib.util.find_spec("mrfoundry.native._native")
+except ImportError as error:
+    raise SystemExit(
+        f"cannot import mrfoundry.native ({error}); run: "
+        "uv sync --all-packages --locked --no-dev --group installer"
+    ) from error
+binaries = [(_native_spec.origin, "mrfoundry/native")]
 
 # The Python modules of PySide6 and shiboken6 (LGPL) stay out of the PYZ archives: "py" makes
 # PyInstaller copy the source files into _internal/, so they are separate files like the Qt
@@ -326,7 +341,7 @@ def without_ucrt(toc):
 a = Analysis(
     [str(Path(SPECPATH) / "mrfoundry_app.py")],
     pathex=[],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
@@ -372,7 +387,7 @@ exe = EXE(
 cli_a = Analysis(
     [str(Path(SPECPATH) / "mrf_cli.py")],
     pathex=[],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],

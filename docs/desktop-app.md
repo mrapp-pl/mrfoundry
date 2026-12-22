@@ -93,7 +93,7 @@ the next start. Without a stored choice the app starts in Polish when the system
 Polish and in English otherwise.
 
 If the language chosen in the menu cannot be loaded (its translation file is missing or cannot
-be read), a "Language" warning says "The language <language> could not be loaded: <error>". The
+be read), a "Language" warning says "The language \<language> could not be loaded: \<error>". The
 current language stays in use and stays marked in the menu.
 
 The language also sets the decimal separator of the numbers in the app: Polish shows `12,5`
@@ -166,11 +166,11 @@ and needs no dialog:
 
 | Status bar | When |
 | --- | --- |
-| "Foundry profile: <name> (r<revision>)" | A released profile loaded. |
-| "DRAFT foundry profile: <name> (r<revision>), not released" | A draft profile loaded. A draft is never shown as a released profile. |
-| "Foundry profile directory not found: <directory>" | The chosen directory was moved, deleted or cannot be reached. |
-| "Foundry profile path is not a directory: <directory>" | The stored path exists but is a file, not a directory, for example the profile's `profile.toml` instead of the directory that holds it. |
-| "Foundry profile cannot be loaded: <message>" | The directory is not a valid profile. The first line of the error is shown; the tool tip has all of it. |
+| "Foundry profile: \<name> (r\<revision>)" | A released profile loaded. |
+| "DRAFT foundry profile: \<name> (r\<revision>), not released" | A draft profile loaded. A draft is never shown as a released profile. |
+| "Foundry profile directory not found: \<directory>" | The chosen directory was moved, deleted or cannot be reached. |
+| "Foundry profile path is not a directory: \<directory>" | The stored path exists but is a file, not a directory, for example the profile's `profile.toml` instead of the directory that holds it. |
+| "Foundry profile cannot be loaded: \<message>" | The directory is not a valid profile. The first line of the error is shown; the tool tip has all of it. |
 | "Foundry profile not loaded: this installation has no public materials" | The profile's materials load on top of the public materials of the source checkout, as for `mrf profile check` without `--public-materials`. The Windows installation and an installed package do not include them; the directory is then not checked either. |
 | "No foundry profile" | No directory is chosen. |
 
@@ -197,7 +197,7 @@ The window takes exactly one file on this computer, and only reads it: a drop is
 never a move, so the file stays where it is. Several files, a folder, a web address and
 any other suffix are refused: the pointer shows that the window does not take the drop. If such
 a drop arrives all the same, nothing changes and the status bar says why, for example "Drop one
-file at a time." or "<file name> is neither a project (.mrcast) nor a casting model in STL or
+file at a time." or "\<file name> is neither a project (.mrcast) nor a casting model in STL or
 STEP format."
 
 While the app is working (see [Closing while the app works](#closing-while-the-app-works)),
@@ -211,7 +211,7 @@ rules.
 ### STL unit question
 
 An STL file stores coordinates without a unit, so for an STL file the app asks, in a dialog
-titled "STL unit": "Length unit of the coordinates in <file name>:". The choices are
+titled "STL unit": "Length unit of the coordinates in \<file name>:". The choices are
 "millimeters (mm)" (preselected), "centimeters (cm)", "meters (m)" and "inches (in)". Cancel
 stops the opening. A STEP file declares its own unit, so no question is asked.
 
@@ -260,8 +260,8 @@ The analysis runs in the background, so the window stays responsive.
   stored: "Not saved: no project is open." The status bar adds "Without a project, analysis
   results are not saved."
 
-When it ends, the status bar says "Distance field ready. Voxel spacing <spacing> mm, warnings:
-<count>." If it fails, a dialog "Analysis failed" gives the reason. To keep results, use File >
+When it ends, the status bar says "Distance field ready. Voxel spacing \<spacing> mm, warnings:
+\<count>." If it fails, a dialog "Analysis failed" gives the reason. To keep results, use File >
 New project from model first.
 
 ### Find hot spots
@@ -291,7 +291,7 @@ mold is. The choices are exclusive and the current one is checked. They are disa
 project (tool tip: "Open a project to choose the mold top.") and while the app works.
 
 Choosing one turns the 3D view so that the mold top points up, and draws an arrow above the model
-pointing to it. The Project panel shows "Mold top: <direction>" or "Mold top: not set". The
+pointing to it. The Project panel shows "Mold top: \<direction>" or "Mold top: not set". The
 choice marks the project as modified; it is written by **File > Save** (see
 [Saving](#saving-and-the-mrcast-file)). When a project with unsaved changes is about to be
 replaced, the app asks "Unsaved changes" first.
@@ -317,7 +317,7 @@ direction:
   model.
 
 The plane is drawn as a semi-transparent square in the 3D view, and the Project panel shows
-"Parting plane: <height> mm along the mold top". Until a mold top is chosen, the panel says
+"Parting plane: \<height> mm along the mold top". Until a mold top is chosen, the panel says
 "Choose the mold top first (Orientation menu)." A change of the plane marks the project as
 modified too. Choosing another mold top removes the plane, because its height is measured along
 the mold top; the status bar says "The parting plane was removed: place it again for the new mold
@@ -336,7 +336,7 @@ Foundry profile** (the public materials with the profile's materials on top), th
 `mrf set-alloy --profile` accepts. Its first line is the profile line of the status bar (see
 [Foundry profile](#foundry-profile)); the next line shows the alloy the project has now, or
 "Alloy of the project: not set". When the dialog offers alloys but the project's alloy is not
-among them, that line reads "Alloy of the project: <alloy> (not in the loaded materials)".
+among them, that line reads "Alloy of the project: \<alloy> (not in the loaded materials)".
 Each alloy is one row with the columns **Alloy** (its id; the tool tip shows its description),
 **Family**, **Confidence**, **Layers**, **Origins** and **Sources**. The values are shown
 exactly as the material files give them and not translated; only these placeholders are
@@ -363,7 +363,7 @@ disabled and the dialog says why:
 | "There is no alloy to choose: the loaded materials hold no alloy." | The profile loaded, but neither it nor the public materials define an alloy. |
 
 Choosing an alloy changes only the alloy of the project: the Project panel shows "Alloy:
-<alloy>" (or "Alloy: not set"), the "Workflow steps" panel turns step 4 to "Done", and the project
+\<alloy>" (or "Alloy: not set"), the "Workflow steps" panel turns step 4 to "Done", and the project
 is marked as modified until **File > Save** writes it, as for the mold top. The report shows the
 saved alloy. The model's mass stays a `TODO(source)`: no density with a source exists yet.
 
@@ -396,11 +396,11 @@ Describes the imported file, one item per line:
 - "Size": the extent of the model in x, y and z, in millimeters.
 - "Triangles": the number of triangles of the surface.
 - "Watertight: yes/no": whether the surface encloses a volume.
-- "Surface area: <area> cm²": the area of the surface, in square centimeters. It reads
+- "Surface area: \<area> cm²": the area of the surface, in square centimeters. It reads
   "Surface area: not available (separate bodies touch or overlap)" when the import warnings say
   that separate bodies overlap, or when flat faces of separate bodies are found to touch: the
   area would then count surface that lies inside the metal.
-- "Volume: <volume> cm³": the enclosed volume, in cubic centimeters. It reads "Volume: not
+- "Volume: \<volume> cm³": the enclosed volume, in cubic centimeters. It reads "Volume: not
   available (the surface is not watertight)" for an open surface, and "Volume: not available
   (see the import warnings)" when the volume would be wrong, for example after an inconsistent
   orientation, inverted normals or overlapping bodies.
@@ -431,8 +431,8 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **Maximum distance**: the largest distance from a point inside the casting to its surface.
   The slice is colored by this distance, from 0 at the surface up to this value, as the legend
   shows.
-- **Solidification modulus**: M = V/A of the whole casting, shown as "<M> mm (V = <V> cm³, A =
-  <A> cm²)": V is the volume of the voxels inside the casting in cm³ and A is the cooling area,
+- **Solidification modulus**: M = V/A of the whole casting, shown as "\<M> mm (V = \<V> cm³, A =
+  \<A> cm²)": V is the volume of the voxels inside the casting in cm³ and A is the cooling area,
   the surface area of the casting in cm²: the surface of the model without the faces where its
   separate bodies touch or overlap. It is "undefined" when the region touches no casting
   surface, and "not computed" for analyses stored before the modulus was added. A modulus
@@ -463,7 +463,7 @@ and **Warnings** (the number of warnings). In the wall column "not determined" o
 appear, and "undefined" in the modulus column. Hovering a modulus cell shows V and A.
 
 Clicking an analysis, or pressing Enter on the selected one, shows its stored distance field and
-numbers without recomputing anything; the status bar then says "Stored analysis of <date>. ...".
+numbers without recomputing anything; the status bar then says "Stored analysis of \<date>. ...".
 The arrow keys only move the selection, so moving through the list reads no field. If an entry
 was stored without its field, a dialog "No distance field" says so when you choose it; if the
 field cannot be read, "Cannot show analysis". The list is disabled while the app works.
@@ -539,7 +539,7 @@ A change of the mold top or of the parting plane is not written until you save. 
 reads the file again and merges: every analysis already in the file is kept
 (for example one added meanwhile by `mrf analyze`), and one the window holds but the file lacks
 is added back. If the file is gone, the window's state is written. The status bar then says
-"Project saved: <file>". A warning dialog appears if the file cannot be read, holds another
+"Project saved: \<file>". A warning dialog appears if the file cannot be read, holds another
 casting model, or cannot be written.
 
 ### Save as
@@ -547,7 +547,7 @@ casting model, or cannot be written.
 **File > Save as...** asks for a project file ("Save project as", filter "mrFOUNDRY projects
 (*.mrcast)"). The suffix `.mrcast` is added when missing, and an existing file is replaced only
 after a question (see [Replacing files](#replacing-files)). The status bar then says
-"Project saved: <file>".
+"Project saved: \<file>".
 
 - **With a project open** the dialog starts at the project's file. The project as the window
   holds it, unsaved changes of the mold top and the parting plane included, is written to the
@@ -560,8 +560,8 @@ after a question (see [Replacing files](#replacing-files)). The status bar then 
   - The open file cannot be read (for example it is damaged, or access to it fails): analyses
     another program may have added to it are not in the new file, and the reason is given.
   - The open file was replaced by a project of another casting model. It can be read, but "The
-    project was saved as <new file>, but the open file <old file> now holds another casting
-    model, so its analyses are not in <new file>."
+    project was saved as \<new file>, but the open file \<old file> now holds another casting
+    model, so its analyses are not in \<new file>."
 - **With a model opened by File > Open model** the dialog starts at the model's name with
   `.mrcast`. A new project is created from the model, as **New project from model...** creates
   it from the same file and unit (a STEP solid is stored too), and is opened. The model file
@@ -589,11 +589,11 @@ writes a PDF. The PDF is a draft rendering through Qt (see [report.md](report.md
 is read and the report rendered in the background job, the PDF page layout runs on the GUI
 thread right after it. It writes the report of the project **as saved in its file**; the status
 bar says
-"Report written: <file>".
+"Report written: \<file>".
 
 Edits that are not saved yet (mold top, parting plane) would be missing from the report. With
 unsaved changes the app therefore first asks, in the dialog "Unsaved changes": "The project
-<name> has unsaved changes that the report would not show. Save them before exporting?" The
+\<name> has unsaved changes that the report would not show. Save them before exporting?" The
 buttons are "Save and export" (the default), "Export saved version" (the report shows the file
 as it was saved) and Cancel. The file dialog comes after this question; cancelling either one
 saves nothing. With "Save and export" the project is saved only after you have chosen the report
@@ -624,7 +624,7 @@ has no solid to export.
 **File > Export STEP...** asks for a file (suggested name: the project file name plus `-export`
 with `.step`, for example `part-export.step`; `.step` is added when the name has no STEP suffix)
 and writes the stored solid to it in the background; the status bar says "STEP file written:
-<file>". The file dialog has two filters, "STEP AP214" (the default) and "STEP AP242"; the
+\<file>". The file dialog has two filters, "STEP AP214" (the default) and "STEP AP242"; the
 selected one sets the STEP schema. AP242 is written as AP242DIS, the Draft International
 Standard version of AP242 that the OCCT library offers. The solid is checked for validity
 first. The file is written to a temporary file and checked by reading it back (valid solid, the
@@ -644,7 +644,7 @@ working.
 The save dialogs (new project, Save as, report and STEP export) ask before they replace an
 existing file. The system dialog asks about the name you typed. When the app adds a suffix afterwards (`.mrcast`,
 `.html`, `.pdf` or `.step`) and the resulting file exists, it asks again in a dialog "Replace
-file": "<name> already exists. Do you want to replace it?" (preselected answer: No). A name that
+file": "\<name> already exists. Do you want to replace it?" (preselected answer: No). A name that
 was not changed gets no second question. Declining writes nothing.
 
 ## Closing while the app works

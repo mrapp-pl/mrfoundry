@@ -13,7 +13,7 @@ step the program does not cover says so in the last column.
 | 4 | Alloy and mold | **Material > Alloy...** (dialog "Alloy of the project") and `mrf set-alloy` store the alloy in the project, chosen from the alloys of the foundry profile; the report shows it. | Choosing the mold material. Nothing uses the alloy yet: the mass needs a density, and there is no sourced density yet. |
 | 5 | Modulus analysis | **Analysis > Analyze** (dialog "Analysis resolution"), `mrf analyze`, `mrf run`: voxel grid, distance field, solidification modulus of the whole casting. **Analysis > Find hot spots** and `mrf hot-spots`: hot spots, feeding zones, necks, convergence check, feeding routes with the Heuvers check for riser zones you choose. | Hot spots and zones are not stored in the project. |
 | 6 | Risers | Only the Heuvers check of feeding routes, for zones you mark as riser zones; a riser is assumed at the hot spot of its zone. | Riser sizing, shrinkage volume, feeding distance, riser neck dimensions, sleeves. Riser sizing rules exist in the code library, but neither the app nor `mrf` uses them. |
-| 7 | Gating system | Nothing in the app or the command. | The whole step. Gating rules (pour time, choke area, ratios, velocities, filters) exist in the code library, but neither the app nor `mrf` uses them. |
+| 7 | Gating system | Nothing in the app or the command. | The whole step. Gating rules (pour time, choke area, ratios, velocities, filters) and a calculation from the casting model to the ingate velocities exist in the code library, but neither the app nor `mrf` uses them. |
 | 8 | Yield | Nothing in the app or the command. | The whole step. |
 | 9 | STEP | **File > Export STEP...** and `mrf export-step` write the solid stored in the project (AP214 or AP242) after a validity check; the file is read back and compared with the solid. | Only a project made from a STEP model has a solid, and only when the import could store it. |
 | 10 | Report | **File > Export report...** and `mrf report` write an HTML report or a draft PDF of the saved project: project data (with the alloy, or not set), model import with mold top and parting plane, the stored analyses with their warnings, assumptions, sources and validity ranges, software versions and hashes. | The PDF is a draft. Hot spots, feeding zones, risers, gating and yield are not in the report. |
@@ -27,9 +27,11 @@ file (read only)." Each row has the columns "Step", "State" and "Reason". The st
 - "Done": the project holds the result of the step: a casting model is stored (1), a mold top
   is chosen (2), a parting plane is set (3), an alloy is stored (4), at least one stored
   analysis is current (5), a STEP solid is stored (9). An analysis is current when it ran on the
-  casting model the project holds now and its modulus was not computed with an older method
-  version; an old analysis stored without a modulus also counts as current. The app stores a
-  STEP solid only in a project made from a STEP model whose solid could be stored.
+  casting model the project holds now and has a modulus computed with the current method
+  version; an old analysis stored without a modulus does not count, and neither does one whose
+  modulus is undefined because the voxels were too coarse for the casting: run that one again
+  with a finer voxel size. The app stores a STEP solid only in a project made from a
+  STEP model whose solid could be stored.
 - "Not set": the project does not hold the result of the step yet, so steps 1, 2, 3, 4, 5 and 9
   show it until they are done. Some of them also give a reason:
   - Step 3 has the reason "The parting plane needs the mold top of step 2 first." while no mold
@@ -105,13 +107,19 @@ right when the code around them moves.
 6. **Risers:** feeding routes note `app/feeding_zone_panel.py::FeedingZonePanel.routes_text`;
    riser sizing rules `packages/mrf-rules/src/mrfoundry/rules/riser.py::size_cylindrical_riser`
    and `packages/mrf-rules/src/mrfoundry/rules/riser.py::riser_feed_volume_check`. No source code
-   outside `packages/mrf-rules/` imports `mrfoundry.rules`; only some tests of `mrf-analysis` do.
+   outside `packages/mrf-rules/` imports the riser sizing rules.
 7. **Gating system:** gating rules G1 to G9, listed in the module docstring of
    `packages/mrf-rules/src/mrfoundry/rules/gating.py`, for example
    `packages/mrf-rules/src/mrfoundry/rules/gating.py::choke_area_m2` and
-   `packages/mrf-rules/src/mrfoundry/rules/gating.py::filter_areas`. No source code outside
-   `packages/mrf-rules/` imports `mrfoundry.rules`; only some tests of `mrf-analysis` do.
-8. **Yield:** no code in `packages/` computes the yield.
+   `packages/mrf-rules/src/mrfoundry/rules/gating.py::filter_areas`. One library function calls
+   them in sequence, from the casting model to the ingate velocities:
+   `packages/mrf-workflow/src/mrfoundry/workflow/gating.py::calculate_gating`. Neither the app nor
+   `mrf` calls it.
+8. **Yield:** the mass balance
+   `packages/mrf-analysis/src/mrfoundry/analysis/gating_inputs.py::mass_balance` gives the yield
+   from the given density, riser volumes and gating mass; only
+   `packages/mrf-workflow/src/mrfoundry/workflow/gating.py::calculate_gating` calls it. Neither the
+   app nor `mrf` uses them.
 9. **STEP:** menu `app/main_window.py::MainWindow.retranslate_ui`; export
    `app/main_window_step.py::export_step`; validity check and read-back check
    `app/step_export.py::export_loaded_solid`; `mrf export-step` `app/cli_step.py::_export_step`.

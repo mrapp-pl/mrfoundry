@@ -161,3 +161,38 @@ def test_missing_bundle_is_an_error(tool: ModuleType, tmp_path: Path) -> None:
 def test_installed_distributions_lists_numpy(tool: ModuleType) -> None:
     names = {d.name.lower() for d in tool.installed_distributions()}
     assert "numpy" in names
+
+
+def test_our_own_extension_module_is_marked_as_own(tool: ModuleType, tmp_path: Path) -> None:
+    bundle = tmp_path / "mrfoundry"
+    rel = "mrfoundry/native/_native.cp313-win_amd64.pyd"
+    digest = _put(bundle, f"_internal/{rel}", b"native")
+    _put(bundle, "_internal/numpy/x.pyd", b"numpy")
+    dists = [
+        tool.DistFiles("mrf-native", "0.0.0", {rel: digest}),
+        tool.DistFiles("numpy", "2", {"numpy/x.pyd": None}),
+    ]
+    binaries = tool.build_inventory(bundle, dists)
+    groups = {g["owner"]: g for g in json.loads(tool.render_json(binaries))["groups"]}
+    assert groups["mrf-native 0.0.0"]["own"] is True
+    (entry,) = groups["mrf-native 0.0.0"]["files"]
+    assert (entry["path"], entry["sha256"], entry["match"]) == (f"_internal/{rel}", digest, "path")
+    assert groups["numpy 2"]["own"] is False
+    markdown = tool.render_markdown(binaries)
+    assert "| mrf-native 0.0.0 (own) | 1 | 6 |" in markdown
+    assert "## mrf-native 0.0.0 (own)" in markdown
+    assert "numpy 2 (own)" not in markdown
+
+
+@pytest.mark.parametrize(
+    ("owner", "own"),
+    [("mrf_native 0.0.0", True), ("mrfx 1", False), ("(none)", False), ("(ambiguous)", False)],
+)
+def test_is_own(tool: ModuleType, owner: str, own: bool) -> None:
+    assert tool.is_own(owner) is own
+
+
+def test_the_installed_mrf_native_lists_its_compiled_module(tool: ModuleType) -> None:
+    """The RECORD of the editable install names the file, so the bundle's copy gets its owner."""
+    (dist,) = [d for d in tool.installed_distributions() if d.name == "mrf-native"]
+    assert [f for f in dist.files if f.startswith("mrfoundry/native/_native.")]

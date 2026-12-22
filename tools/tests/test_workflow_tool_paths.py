@@ -462,10 +462,11 @@ def test_uncovered_imports(tmp_path: Path) -> None:
 def test_main_release_yml_missed_the_notices_modules() -> None:
     """The paths filter of release.yml before #832 misses the modules sbom_native imports."""
     before = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
-    for module in ("notices_ocp", "notices_qt", "notices_vtk"):
+    for module in ("notices_native", "notices_ocp", "notices_qt", "notices_vtk"):
         before = before.replace(f"      - 'tools/{module}.py'\n", "")
     assert "notices_" not in before.split("permissions:", 1)[0]
     assert uncovered_imports(before, {"tools/check_release_version.py"}) == {
+        "tools/notices_native.py",
         "tools/notices_ocp.py",
         "tools/notices_qt.py",
         "tools/notices_vtk.py",

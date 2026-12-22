@@ -423,8 +423,8 @@ reason. The words are fixed identifiers, not translated:
   step, so its state is unknown).
 - `<reason>`: `mold_top_not_set` (step 3: the parting plane is measured along the mold top,
   which is not set), `alloy_not_set` (step 4), `analysis_needs_rerun` (step 5: analyses are
-  stored, but each ran on another model than the project's or has a modulus of an older method
-  version), `needs_riser_rules`, `needs_gating_rules`,
+  stored, but each ran on another model than the project's or has no modulus of the current
+  method version), `needs_riser_rules`, `needs_gating_rules`,
   `needs_risers_and_gating` (steps 6, 7 and 8), `model_not_step` (step 9: the casting model
   is not a STEP file, so the project holds no solid to export), `step_solid_not_stored`
   (step 9: a STEP model whose solid was not stored under `cad/`) and `report_not_stored`
@@ -985,6 +985,18 @@ $ uv run mrf hardware --json
 When stdout or stderr is redirected to a file or a pipe (not a console), `mrf` writes UTF-8,
 so characters such as `±` are not written in the Windows console code page. An interactive
 console keeps its own encoding.
+
+On a console, a character that its encoding cannot write (for example `Ł` on an ASCII console)
+is shown as a backslash escape such as `\u0141`, and the command does not fail.
+
+A file name that is not valid UTF-8 is written to stdout with its original bytes when Python's
+error handler for stdout is `surrogateescape` (for example on Linux in the `C` and `C.UTF-8`
+locales). With the handler `strict`, which `mrf` replaces with `backslashreplace`, and always on
+stderr, its invalid bytes are shown as escapes such as `\udcff`.
+
+Any other error handler of stdout is kept. One exception to the escapes above: when stdout is a
+console with the handler `surrogateescape` and an encoding other than UTF-8 (for example with
+`PYTHONIOENCODING=ascii:surrogateescape`), a character such as `Ł` still fails the command.
 
 ## Exit codes and errors
 
