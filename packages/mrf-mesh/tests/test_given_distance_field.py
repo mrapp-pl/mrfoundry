@@ -48,8 +48,9 @@ def _with(field: NDArray[np.float64], voxel: tuple[int, int, int], value: float)
 @pytest.mark.filterwarnings("error")
 @pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf], ids=repr)
 def test_a_field_that_is_not_finite_is_refused(value: float) -> None:
-    # On main an all-NaN field was an AssertionError, one NaN voxel was ignored, and an
-    # infinity gave RuntimeWarnings and an IndexError.
+    # On main an all-NaN field was an AssertionError, one NaN voxel was ignored, +inf gave
+    # RuntimeWarnings and an IndexError, and one -inf voxel made the estimate one voxel too
+    # thin.
     grid = _box()
     field = _distance_field(grid)
     for bad in (np.full_like(field, value), _with(field, INSIDE, value)):
