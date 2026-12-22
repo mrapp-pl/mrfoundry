@@ -168,7 +168,9 @@ def test_a_renamed_copy_of_an_installed_file_is_matched_by_its_record_hash(
     tool: ModuleType, tmp_path: Path
 ) -> None:
     """Uses the real RECORD files, whose hashes come as ``importlib.metadata.FileHash``."""
-    source = next(f for f in files("numpy") or [] if tool.is_listed(f.as_posix()))
+    # An extension module of numpy: other wheels can ship the same DLL as numpy.libs (msvcp140).
+    listed = [f for f in files("numpy") or [] if tool.is_listed(f.as_posix())]
+    source = next(f for f in listed if f.parts[0] == "numpy")
     data = Path(str(source.locate())).read_bytes()
     bundle = tmp_path / "mrfoundry"
     digest = _put(bundle, "_internal/renamed_by_the_test.dll", data)
