@@ -369,9 +369,13 @@ def measure(
     model: Path | None = None,
     unit: str | None = "mm",
     spacing_mm: float | None = None,
+    threshold_s: float = THRESHOLD_S,
     profiler: cProfile.Profile | None = None,
 ) -> dict[str, object]:
-    """Run the interactions ``repeat`` times; return the result as a JSON-ready dict."""
+    """Run the interactions ``repeat`` times; return the result as a JSON-ready dict.
+
+    ``threshold_s`` is only recorded in the result; pass the same value to :func:`violations`.
+    """
     from PySide6.QtWidgets import QApplication
 
     from mrfoundry.app.analysis_resolution import AnalysisResolution
@@ -406,7 +410,7 @@ def measure(
             "runs": [asdict(s) for s in samples],
         }
     return {
-        "threshold_s": THRESHOLD_S,
+        "threshold_s": threshold_s,
         "view_3d": view_3d,
         "render_measured": view_3d,
         "platform": QApplication.platformName(),
@@ -435,17 +439,58 @@ def profile_report(profiler: cProfile.Profile, top: int) -> str:
     return stream.getvalue()
 
 
+def _whole_number(text: str) -> int:
+    try:
+        return int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a whole number: {text!r}") from None
+
+
+def _positive_int(text: str) -> int:
+    """``argparse`` type: a whole number of at least 1."""
+    value = _whole_number(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {text!r}")
+    return value
+
+
+def _subdivisions(text: str) -> int:
+    """``argparse`` type: a whole number from 0 to :data:`MAX_SUBDIVISIONS`."""
+    value = _whole_number(text)
+    if not 0 <= value <= MAX_SUBDIVISIONS:
+        raise argparse.ArgumentTypeError(f"must be 0..{MAX_SUBDIVISIONS}, got {text!r}")
+    return value
+
+
+def _positive_float(text: str) -> float:
+    """``argparse`` type: a finite number above zero."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError(f"must be a positive number, got {text!r}")
+    return value
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
-    parser.add_argument("--repeat", type=int, default=3, help="number of runs (default 3)")
+    parser.add_argument(
+        "--repeat", type=_positive_int, default=3, help="number of runs (default 3)"
+    )
     parser.add_argument("--no-3d", action="store_true", help="build the window without the 3D view")
-    parser.add_argument("--threshold-s", type=float, default=THRESHOLD_S)
+    parser.add_argument(
+        "--threshold-s",
+        type=_positive_float,
+        default=THRESHOLD_S,
+        help=f"longest allowed blocking of the GUI thread, s (default {THRESHOLD_S})",
+    )
     parser.add_argument("--out", type=Path, help="write the JSON result to this file")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--model", type=Path, help="measure this STL or STEP file")
     source.add_argument(
         "--generate",
-        type=int,
+        type=_subdivisions,
         metavar="K",
         help=f"measure a generated block of 12*4**K triangles (K 0..{MAX_SUBDIVISIONS})",
     )
@@ -478,6 +523,7 @@ def main(argv: list[str] | None = None) -> int:
             model=model,
             unit=args.unit,
             spacing_mm=args.spacing_mm,
+            threshold_s=args.threshold_s,
             profiler=profiler,
         )
     if profiler is not None:

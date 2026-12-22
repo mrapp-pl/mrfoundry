@@ -8,6 +8,7 @@ without a usable Qt platform) and prints the measured maxima (use ``-s`` to see 
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -97,7 +98,6 @@ def test_peak_working_set_is_a_positive_number_of_bytes() -> None:
 def test_profile_writes_a_parsable_dump_and_leaves_the_json_unchanged(
     qapp: object, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    import json
     import pstats
 
     tool = _load_tool()
@@ -121,3 +121,99 @@ def test_profile_covers_import_and_open_project_only() -> None:
     tool = _load_tool()
     assert tool.DEFAULT_PROFILE_TOP == 20
     assert set(tool._PROFILED) == {"import_stl", "import_step", "open_project"}
+
+
+def _stub_measure(tool: ModuleType, monkeypatch: pytest.MonkeyPatch, blocked_s: float) -> None:
+    """Replace the interactions with one fixed sample, so ``measure`` needs no window."""
+    names = tool.interactions_for(None)
+
+    def measure_once(*args: object, **kwargs: object) -> object:
+        samples = [tool.Measurement(name, blocked_s, 0.0, blocked_s) for name in names]
+        return tool.Run(samples, 12, (2, 3, 4))
+
+    monkeypatch.setattr(tool, "measure_once", measure_once)
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize(("threshold", "code"), [("5", 0), ("1.5", 1)])
+def test_the_result_records_the_threshold_that_decides_the_exit_code(
+    qapp: object,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    threshold: str,
+    code: int,
+) -> None:
+    tool = _load_tool()
+    _stub_measure(tool, monkeypatch, blocked_s=2.0)
+    out = tmp_path / "r.json"
+    argv = ["--no-3d", "--repeat", "1", "--threshold-s", threshold, "--out", str(out)]
+    assert tool.main(argv) == code
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    assert saved["threshold_s"] == float(threshold)
+    assert json.loads(capsys.readouterr().out) == saved
+
+
+def test_main_passes_the_threshold_to_measure(monkeypatch: pytest.MonkeyPatch) -> None:
+    tool = _load_tool()
+    seen: list[object] = []
+
+    def measure(*args: object, **kwargs: object) -> dict[str, object]:
+        seen.append(kwargs.get("threshold_s"))
+        return {"interactions": {"save": {"max_blocked_s": 2.0}}}
+
+    monkeypatch.setattr(tool, "measure", measure)
+    assert tool.main(["--threshold-s", "5"]) == 0
+    assert tool.main([]) == 1
+    assert seen == [5.0, tool.THRESHOLD_S]
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [
+        ("--threshold-s", "0"),
+        ("--threshold-s", "-1"),
+        ("--threshold-s", "nan"),
+        ("--threshold-s", "inf"),
+        ("--threshold-s", "abc"),
+        ("--repeat", "0"),
+        ("--repeat", "-1"),
+        ("--repeat", "1.5"),
+        ("--generate", "-1"),
+        ("--generate", "10"),
+        ("--generate", "abc"),
+    ],
+)
+def test_an_option_out_of_range_is_a_usage_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], option: str, value: str
+) -> None:
+    tool = _load_tool()
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        pytest.fail("the measurement started")
+
+    monkeypatch.setattr(tool, "measure", refuse)
+    monkeypatch.setattr(tool, "write_tessellated_block", refuse)
+    with pytest.raises(SystemExit) as error:
+        tool.main([f"{option}={value}"])
+    assert error.value.code == 2
+    message = capsys.readouterr().err
+    assert f"argument {option}: " in message
+    assert repr(value) in message
+
+
+@pytest.mark.parametrize("subdivisions", [0, 9])
+def test_generate_accepts_both_ends_of_its_range(
+    monkeypatch: pytest.MonkeyPatch, subdivisions: int
+) -> None:
+    tool = _load_tool()
+    written: list[int] = []
+
+    def write_block(path: Path, level: int) -> int:
+        written.append(level)
+        return 0
+
+    monkeypatch.setattr(tool, "write_tessellated_block", write_block)
+    monkeypatch.setattr(tool, "measure", lambda *args, **kwargs: {"interactions": {}})
+    assert tool.main(["--repeat", "1", "--generate", str(subdivisions)]) == 0
+    assert written == [subdivisions]
