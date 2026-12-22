@@ -874,7 +874,12 @@ The Windows bundle does not include `data/`, so there both directories must be g
 layer is not bundled and exits with status 1. A directory given with either option must exist.
 The bibliography defaults to `docs/theory/refs.bib`, which the bundle includes.
 
-Results go to stdout, warnings and errors to stderr, one `warning:` or `error:` line each. Both
+Results go to stdout, notes, warnings and errors to stderr, one `note:`, `warning:` or `error:`
+line each. A note is information that is neither a warning nor an error and does not change the
+exit status. Only `check` prints notes: when some pours of a measurement dataset do not match a
+parameter calibrated on it, for example because they were poured with another gating system, one
+note per parameter lists the pours left out of its calibration and `sample_count`, with the
+reason. The result line then ends with the number of notes, for example `, 1 note(s)`. Both
 commands warn about a draft profile. For a released profile whose content no longer matches its
 stored `content_hash`, `show` prints a warning (exit 0), while `check` reports an error (exit 1).
 With any other `error:` line, either command exits with status 1 as well.

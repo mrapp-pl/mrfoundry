@@ -684,6 +684,7 @@ def test_tab_leaves_the_read_only_tables(analyzed: MainWindow) -> None:
 
     # The arrow keys still move inside a table.
     panel.zone_table.setCurrentCell(0, 0)
+    panel.zone_table.setFocus()  # a new window has the focus in the 3D view
     QTest.keyClick(panel.zone_table, Qt.Key.Key_Down)
     assert panel.zone_table.currentRow() == 1
 

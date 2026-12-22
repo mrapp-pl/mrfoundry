@@ -13,12 +13,16 @@ and in the name of the cell array, :data:`DISTANCE_ARRAY`.
 
 from __future__ import annotations
 
+import errno
+import os
 from pathlib import Path
 
 import numpy as np
 import pyvista as pv
 from numpy.typing import NDArray
+from vtkmodules.vtkIOXML import vtkXMLImageDataWriter
 
+from mrfoundry.app.report_export import write_report_bytes
 from mrfoundry.project import AnalysisRecord, LoadedProject
 from mrfoundry.workflow import load_distance_field
 
@@ -35,6 +39,8 @@ UNIT_FIELD_DATA = "unit"
 
 VTI_SUFFIX = ".vti"
 
+_VTI_END = "</VTKFile>\n"  # the last bytes of a complete file
+
 
 def export_distance_field_vti(
     loaded: LoadedProject, record: AnalysisRecord, output: Path | str
@@ -47,10 +53,17 @@ def export_distance_field_vti(
     solid, as in the project. It keeps the stored floating-point type (float32 for the
     ``edt`` package), so nothing is rounded.
 
+    The complete content is built in memory, written to a temporary file in the folder of
+    ``output`` and moved into place (see
+    :func:`mrfoundry.app.report_export.write_report_bytes`). So a failure leaves an existing
+    ``output`` unchanged and no partial or temporary file. When ``output`` is a symbolic
+    link, the file it points to is written and the link is kept.
+
     Args:
         loaded: The project the analysis is stored in.
         record: A stored analysis with a results file.
-        output: Target path, ending in ``.vti``. An existing file is overwritten.
+        output: Target path, ending in ``.vti``. An existing file is overwritten. A missing
+            folder is created, and stays if the write fails afterwards.
 
     Returns:
         ``output`` as a path.
@@ -59,6 +72,9 @@ def export_distance_field_vti(
         ValueError: ``output`` does not end in ``.vti``, or the analysis has no usable field
             (see :func:`mrfoundry.workflow.load_distance_field`).
         KeyError: The results file is not in the project.
+        OSError: The file cannot be written, for example because ``output`` is a folder
+            (:class:`IsADirectoryError`), its folder cannot be used or the disk is full. The
+            ``filename`` is ``output``.
     """
     path = Path(output)
     if path.suffix.lower() != VTI_SUFFIX:
@@ -76,6 +92,53 @@ def export_distance_field_vti(
     image.field_data[UNIT_FIELD_DATA] = UNIT
     image.field_data[VALUES_UNIT_FIELD_DATA] = UNIT
     image.field_data[GEOMETRY_UNIT_FIELD_DATA] = UNIT
-    path.parent.mkdir(parents=True, exist_ok=True)
-    image.save(path)
+    content = _vti_bytes(image, path)
+    try:
+        _create_folder(path.parent)
+        write_report_bytes(path, content, error_prefix="")
+    except OSError as error:
+        if error.filename == os.fspath(path):
+            raise
+        # For example a full disk: the error names no file, or the temporary file.
+        reason = error.strerror or str(error)
+        raise OSError(error.errno, reason, os.fspath(path)) from error
     return path
+
+
+def _create_folder(folder: Path) -> None:
+    """Create ``folder`` and its parents if missing.
+
+    Raises:
+        OSError: The folder cannot be created. The text names the folder.
+    """
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except FileExistsError:
+        # ``folder`` is a file. ``write_report_bytes`` reports it as "not a directory";
+        # "file exists" would read as if the output file were in the way.
+        return
+    except OSError as error:
+        reason = f"its folder {str(folder)!r} cannot be created: {error.strerror}"
+        raise OSError(error.errno, reason, os.fspath(folder)) from error
+
+
+def _vti_bytes(image: pv.ImageData, output: Path) -> bytes:
+    """Return the bytes ``image.save`` writes to a ``.vti`` file.
+
+    Raises:
+        OSError: VTK did not return a complete file. VTK itself only logs an error, so its
+            return value, its error code and the end of the text are checked. The
+            ``filename`` is ``output``.
+    """
+    writer = vtkXMLImageDataWriter()
+    writer.SetInputData(image)
+    # The settings of ``image.save``. Selecting zlib again is not redundant: it changes the
+    # compression level from the one of a new writer, and with it the bytes.
+    writer.SetDataModeToBinary()
+    writer.SetCompressorTypeToZLib()
+    writer.WriteToOutputStringOn()
+    written = writer.Write()
+    text = str(writer.GetOutputString())
+    if written != 1 or writer.GetErrorCode() != 0 or not text.endswith(_VTI_END):
+        raise OSError(errno.EIO, "VTK did not write the complete image", os.fspath(output))
+    return text.encode("ascii")

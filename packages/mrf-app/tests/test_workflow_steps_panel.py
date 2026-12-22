@@ -301,6 +301,8 @@ def test_the_steps_list_is_in_the_tab_chain_and_the_arrow_keys_move_between_step
     assert first is not None
     assert second is not None
     steps.setCurrentItem(first)
+    window.workflow_steps_panel.show()  # a hidden list cannot take the focus from the 3D view
+    steps.setFocus()
     QTest.keyClick(steps, Qt.Key.Key_Down)
     qapp.processEvents()
     assert steps.currentItem() is second

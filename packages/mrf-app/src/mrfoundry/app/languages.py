@@ -36,6 +36,7 @@ from pathlib import Path
 from PySide6.QtCore import QCoreApplication, QLibraryInfo, QLocale, QSettings, QTranslator
 
 from mrfoundry.app import translation_build
+from mrfoundry.app.recent_projects import read_setting
 
 SOURCE_LANGUAGE = "en"
 """Language of the strings in the code."""
@@ -109,9 +110,10 @@ def default_language() -> str:
 def load_language(settings: QSettings) -> str:
     """Return the language stored in ``settings``, or the default one.
 
-    An unknown stored value falls back to the default language.
+    An unknown stored value falls back to the default language, and so does a damaged entry
+    that PySide cannot read (see :func:`mrfoundry.app.recent_projects.read_setting`).
     """
-    value = settings.value(LANGUAGE_SETTINGS_KEY)
+    value = read_setting(settings, LANGUAGE_SETTINGS_KEY)
     if isinstance(value, str) and value in SUPPORTED_LANGUAGES:
         return value
     return default_language()
@@ -141,7 +143,9 @@ def _sync(settings: QSettings, language: str) -> None:
         return
     check = QSettings(settings.fileName(), settings.format())
     status = check.status()
-    if status == QSettings.Status.NoError and check.value(LANGUAGE_SETTINGS_KEY) == language:
+    if status == QSettings.Status.NoError and (
+        read_setting(check, LANGUAGE_SETTINGS_KEY) == language
+    ):
         return
     if status == QSettings.Status.NoError:
         status = settings.status()
