@@ -41,6 +41,17 @@ Shells that only touch (along a face, an edge or a vertex) do not overlap: a tes
 inside its own shell, off the touching face. Overlapping bodies make the volume enclosed by
 the surface (:attr:`SurfaceMesh.volume_m3`) count the overlap more than once; the voxel grid
 and everything computed from it use the union.
+
+**Memory.** The tests above pair boxes on a uniform grid (a broad phase) and keep the
+triangles, boxes and grid entries of the shells they compare. The peak grows with the
+triangles of the shells: measured on fictitious hollow UV spheres (issue #1652), as the
+allocations on top of the mesh and its triangle coordinates,
+
+* :func:`find_shells` took 1.9 GB for 2.09 + 2.00 million triangles (about 470 bytes per
+  triangle), 3.1 GB for 3.60 + 3.45 million and 3.6 GB for 4.12 + 4.12 million, which fit
+  a 5 GB address-space limit;
+* :func:`overlapping_shells` took 2.7 GB for 2.09 + 2.00 million triangles and 3.8 GB for
+  3.02 + 2.88 million.
 """
 
 from __future__ import annotations
@@ -191,6 +202,8 @@ def find_shells(mesh: SurfaceMesh) -> ShellStructure:
     a, b, c = (triangles[:, k] - center for k in range(3))
     tetra = np.einsum("ij,ij->i", a, np.cross(b, c)) / 6.0
     volumes = np.bincount(labels, weights=tetra, minlength=count)
+    # Three copies of the coordinates: free them before the void test.
+    del a, b, c, tetra
     order = np.argsort(labels, kind="stable")
     starts = np.searchsorted(labels[order], np.arange(count + 1))
     members = [order[starts[k] : starts[k + 1]] for k in range(count)]
@@ -587,14 +600,7 @@ def _box_pairs(
     a, b = boxes_a[keep_a], boxes_b[keep_b]
     # Point boxes without a tolerance lie in one cell each: no pair can come twice.
     single_cells = tolerance_m == 0.0 and bool(np.all(a[:, 0] == a[:, 1]))
-    sizes = np.concatenate([(a[:, 1] - a[:, 0]).max(axis=1), (b[:, 1] - b[:, 0]).max(axis=1)])
-    # Point boxes (the test points of a point-in-shell test) do not set the cell size.
-    sizes = sizes[sizes > 0.0]
-    typical = float(np.median(sizes)) if len(sizes) else 0.0
-    cell = max(typical, float((hi - lo).max()) / 1024.0, tolerance_m)
-    if cell <= 0.0:
-        # All boxes are the same single point: any cell size puts them in one cell.
-        cell = 1.0
+    cell = _cell_size(a, b, lo, hi, tolerance_m)
     # Doubling the cell size cuts the entries of the boxes larger than a cell, but puts more
     # boxes in every cell: double only while that at least halves the entries. Past that,
     # and always once the boxes alone exceed the cap (each box takes at least one entry),
@@ -638,6 +644,41 @@ def _box_pairs(
                 yield keep_a[start_a + pa], keep_b[start_b + pb]
 
 
+def _cell_size(
+    a: NDArray[np.float64],
+    b: NDArray[np.float64],
+    lo: NDArray[np.float64],
+    hi: NDArray[np.float64],
+    tolerance_m: float,
+) -> NDArray[np.float64]:
+    """Starting cell size of the broad-phase grid along each axis.
+
+    Along each axis the cell is the median length of the boxes along that axis: an
+    algorithmic choice, the same median as for one cell size for all axes, taken per axis.
+    One cell size set by the largest side of each box puts boxes that are long along one
+    axis in cells as large across it: boxes 0.2 m tall over a dense sheet of points put
+    the whole sheet in a few cells, and the broad phase tested most pairs (issue #1652).
+    Per axis, a box no longer than the cell takes at most two cells along it (a few more
+    with a tolerance), so the boxes that are long along an axis take few entries along it
+    whenever they are at least half of the boxes with a length along it. Boxes without a
+    length along an axis (the test points of a point-in-shell test, a flat sheet) do not
+    set the cell along it. A cell is never smaller than the tolerance or than 1/1024 of the
+    largest side of the region where the two sets of boxes meet, which bounds the cells per
+    axis. The pairs found do not depend on the cell size.
+    """
+    lengths = np.concatenate([a[:, 1] - a[:, 0], b[:, 1] - b[:, 0]])
+    cell = np.empty(3)
+    floor = max(float((hi - lo).max()) / 1024.0, tolerance_m)
+    for axis in range(3):
+        along = lengths[:, axis]
+        along = along[along > 0.0]
+        typical = float(np.median(along)) if len(along) else 0.0
+        cell[axis] = max(typical, floor)
+    # All boxes are the same single point: any cell size puts them in one cell.
+    cell[cell <= 0.0] = 1.0
+    return cell
+
+
 def _require_finite(values: NDArray[np.float64], what: str) -> None:
     """Raise :class:`ValueError` when any of ``values`` is NaN or infinite."""
     if not np.all(np.isfinite(values)):
@@ -649,7 +690,7 @@ def _grid(
     b: NDArray[np.float64],
     lo: NDArray[np.float64],
     hi: NDArray[np.float64],
-    cell: float,
+    cell: NDArray[np.float64],
     tolerance_m: float,
 ) -> tuple[NDArray[np.int64], _Cells, _Cells]:
     """Cells per axis of a uniform grid, and the cell ranges of the boxes on it."""
@@ -738,7 +779,7 @@ def _boxes_meeting(
 def _cell_ranges(
     boxes: NDArray[np.float64],
     lo: NDArray[np.float64],
-    cell: float,
+    cell: NDArray[np.float64],
     dims: NDArray[np.int64],
     tolerance_m: float,
 ) -> _Cells:
