@@ -153,12 +153,13 @@ hiddenimports = ["mrfoundry.cad", "mrfoundry.native"]
 # PyInstaller looks in the first folder only and reports the module as missing in its warnings
 # file, without an error, so the bundle would hold a package that cannot be imported. The
 # find_spec call imports mrfoundry.native, so the build stops here when the module is broken.
-_native_spec = importlib.util.find_spec("mrfoundry.native._native")
-if _native_spec is None or not _native_spec.origin:
+try:
+    _native_spec = importlib.util.find_spec("mrfoundry.native._native")
+except ImportError as error:
     raise SystemExit(
-        "the compiled module of mrf-native is not installed; run: "
+        f"cannot import mrfoundry.native ({error}); run: "
         "uv sync --all-packages --locked --no-dev --group installer"
-    )
+    ) from error
 binaries = [(_native_spec.origin, "mrfoundry/native")]
 
 # The Python modules of PySide6 and shiboken6 (LGPL) stay out of the PYZ archives: "py" makes

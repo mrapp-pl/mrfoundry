@@ -297,6 +297,24 @@ def test_setup_icon_file_exists() -> None:
     assert _setup_icon().is_file(), _setup_icon()
 
 
+def test_both_executables_bundle_the_compiled_module_of_mrf_native() -> None:
+    """A hidden import alone brings only the Python file of mrfoundry.native (#1713)."""
+    values = {
+        target.id: ast.unparse(stmt.value)
+        for stmt in _spec_tree().body
+        if isinstance(stmt, ast.Assign)
+        for target in stmt.targets
+        if isinstance(target, ast.Name)
+    }
+    assert "'mrfoundry.native'" in values["hiddenimports"]
+    assert values["binaries"] == "[(_native_spec.origin, 'mrfoundry/native')]"
+    analyses = _spec_calls("Analysis")
+    assert len(analyses) == 2
+    for call in analyses:
+        assert ast.unparse(_keywords(call)["binaries"]) == "binaries"
+        assert ast.unparse(_keywords(call)["hiddenimports"]) == "hiddenimports"
+
+
 def test_setup_icon_is_the_icon_of_the_spec_executables() -> None:
     spec_icon = _spec_paths()["ICON_ICO"].resolve()
     assert _setup_icon() == spec_icon

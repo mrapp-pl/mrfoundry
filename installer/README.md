@@ -330,7 +330,8 @@ pass.
    <https://pyinstaller.org/en/stable/usage.html>) and says nothing about signing Windows
    executables, so the Windows procedure below is ours, not PyInstaller's. The spec builds with
    `upx=False`, so no packer touches the files afterwards.
-2. **`signtool sign`** signs our two executables, `mrfoundry.exe` and `mrf.exe`, in place
+2. **`signtool sign`** signs our two executables, `mrfoundry.exe` and `mrf.exe`, and the
+   compiled module of `mrf-native` (`_internal\mrfoundry\native\_native.*.pyd`), in place
    (`/fd SHA256`, an RFC 3161 timestamp with `/tr` and `/td SHA256`; current SignTool builds
    require `/fd` and `/td`; `/sha1 <thumbprint>` picks the certificate in the current user's
    store: <https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool>). The PFX is
