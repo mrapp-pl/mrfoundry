@@ -810,6 +810,7 @@ def test_body_next_to_an_open_sphere_is_not_reported_as_overlapping() -> None:
     centroids = vertices[faces].mean(axis=1)
     hole = (centroids[:, 2] > 0.0) & np.all(np.abs(centroids[:, :2] - 0.03) < 0.005, axis=1)
     mesh = _mesh((vertices, faces[~hole]), _box([0.029, 0.029, -0.049], [0.031, 0.031, -0.045]))
+    assert overlapping_shells(mesh, find_shells(mesh)) == (0, 1)
     (warning,) = check_surface_mesh(mesh, source_unit="m")
     assert warning.code is ImportWarningCode.NOT_WATERTIGHT
     assert _NOT_CHECKED in warning.message

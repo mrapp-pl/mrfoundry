@@ -185,7 +185,8 @@ def count_shells(mesh: SurfaceMesh) -> int:
     """Number of shells: sets of triangles connected across shared edges.
 
     Unlike :func:`find_shells` this does not compare the shells with each other, so it also
-    suits a surface that is not watertight, with any number of open shells.
+    suits a surface that is not watertight, with any number of open shells. A triangle
+    collapsed to a point has no edge to share and counts as a shell of its own.
     """
     return int(_edge_connected_components(mesh.faces).max()) + 1
 
