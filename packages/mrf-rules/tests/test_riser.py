@@ -247,6 +247,22 @@ def test_time_basis_rejects_invalid_exponent(exponent: float) -> None:
         )
 
 
+@pytest.mark.parametrize("exponent", [0.01, 0.5, 100.0])
+def test_time_basis_does_not_check_the_range_of_the_exponent(exponent: float) -> None:
+    # No source for a validity range of n is known yet (issue #1675), so a mistyped exponent
+    # gives no warning, as the docstring states.
+    result = required_riser_modulus_m(
+        0.02,
+        margin=1.2,
+        basis="time",
+        source_keys=KEY,
+        chvorinov_exponent=exponent,
+        chvorinov_exponent_source_keys=EXPONENT_KEY,
+    )
+    assert result.value == pytest.approx(1.2 ** (1.0 / exponent) * 0.02, rel=1e-12)
+    assert result.warnings == ()
+
+
 def test_time_basis_needs_a_smaller_riser_than_modulus_basis() -> None:
     by_time = required_riser_modulus_m(
         0.03, margin=1.2, basis="time", chvorinov_exponent=2.0, source_keys=KEY
