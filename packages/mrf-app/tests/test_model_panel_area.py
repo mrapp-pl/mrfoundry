@@ -6,7 +6,7 @@ panel withholds the area with a note instead of showing the larger mesh area. Th
 files are generated in ``tmp_path`` (no CAD files are committed).
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +18,7 @@ from PySide6.QtWidgets import QApplication
 from mrfoundry.app import model_panel as model_panel_module
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import build_reader_registry
-from mrfoundry.geometry import ImportWarningCode
+from mrfoundry.geometry import ImportWarningCode, SurfaceMesh
 from mrfoundry.workflow import ImportResult, import_casting_model
 
 _BOX_MM = (10.0, 20.0, 30.0)
@@ -184,5 +184,73 @@ def test_crossing_bodies_withhold_the_area(panel: ModelPanel, tmp_path: Path) ->
     )
     assert ImportWarningCode.OVERLAPPING_SHELLS in [w.code for w in result.warnings]
     assert not model_panel_module.has_touching_faces(result.mesh)
+    panel.set_result(result)
+    assert _WITHHELD in panel.info_text()
+
+
+def _fine_plate(at_mm: tuple[float, float, float]) -> Any:
+    """A 100 x 100 x 10 mm plate of 12288 triangles."""
+    plate = _box((100, 100, 10), at_mm)
+    for _ in range(5):
+        plate = plate.subdivide()
+    return plate
+
+
+def _disc_in_ring(disc_radius_mm: float) -> tuple[Any, Any]:
+    """A ring with a 50 mm hole radius, and a disc whose bottom lies in the plane of its top."""
+    ring = trimesh.creation.annulus(r_min=50, r_max=80, height=10, sections=2000)
+    disc = trimesh.creation.cylinder(radius=disc_radius_mm, height=10, sections=2000)
+    disc.apply_translation((0, 0, 10))
+    return ring, disc
+
+
+# Models with thousands of triangles in one plane that face opposite ways.
+_LARGE_CASES: dict[str, tuple[Callable[[], tuple[Any, Any]], bool]] = {
+    "plates apart": (lambda: (_fine_plate((0, 0, 0)), _fine_plate((120, 0, 10))), False),
+    "plates along an edge": (lambda: (_fine_plate((0, 0, 0)), _fine_plate((100, 0, 10))), False),
+    "plates that touch": (lambda: (_fine_plate((0, 0, 0)), _fine_plate((99, 0, 10))), True),
+    # The bounding boxes of the long triangles overlap; only their outlines are apart.
+    "disc inside a ring": (lambda: _disc_in_ring(49.9), False),
+    "disc on a ring": (lambda: _disc_in_ring(50.5), True),
+}
+
+
+@pytest.mark.parametrize("angle_rad", [0.0, 0.6], ids=["straight", "turned"])
+@pytest.mark.parametrize("case", list(_LARGE_CASES))
+def test_the_touching_test_does_not_compare_every_pair(
+    monkeypatch: pytest.MonkeyPatch, case: str, angle_rad: float
+) -> None:
+    """The work stays in proportion to the triangles, not to the square of their number.
+
+    The work limit pins this without a clock: a search that compared every pair would pass
+    the limit and answer ``True`` for the bodies apart. For the bodies that touch, the spy
+    checks that a real overlap was found, not the limit.
+    """
+    build, touching = _LARGE_CASES[case]
+    joined = trimesh.util.concatenate(list(build()))
+    assert isinstance(joined, trimesh.Trimesh)
+    turn = trimesh.transformations.rotation_matrix(angle_rad, (0, 0, 1))  # type: ignore[no-untyped-call]
+    joined.apply_transform(turn)
+    mesh = SurfaceMesh(vertices_m=joined.vertices * 1e-3, faces=joined.faces)
+    assert len(mesh.faces) ** 2 / 100 > model_panel_module._MIN_WORK_LIMIT
+    found: list[bool] = []
+    compare = model_panel_module._Outlines.any_pair_overlaps
+
+    def spy(self: Any, a: Any, b: Any, tolerance: float) -> bool:
+        found.append(compare(self, a, b, tolerance))
+        return found[-1]
+
+    monkeypatch.setattr(model_panel_module._Outlines, "any_pair_overlaps", spy)
+    assert model_panel_module.has_touching_faces(mesh) is touching
+    assert any(found) is touching
+
+
+def test_the_area_is_withheld_when_the_work_limit_is_reached(
+    panel: ModelPanel, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _model(tmp_path, "limit", _box((50, 50, 10), (0, 0, 0)), _box((9, 9, 10), (60, 0, 10)))
+    assert not model_panel_module.has_touching_faces(result.mesh)
+    monkeypatch.setattr(model_panel_module, "_MIN_WORK_LIMIT", 0)
+    monkeypatch.setattr(model_panel_module, "_WORK_PER_TRIANGLE", 0)
     panel.set_result(result)
     assert _WITHHELD in panel.info_text()

@@ -58,9 +58,15 @@ _DISPLAY_DIGITS = 4
 # 1e-7 of the diagonal) and far below any wall of a casting model.
 _SAME_PLANE_NORMAL = 2e-4
 _SAME_PLANE_FRACTION = 1e-6
-# Upper bound on the triangle pairs the touching-face test holds at once: a software limit
-# on memory use.
-_PAIR_CHUNK = 1_000_000
+# Limits on the work of the touching-face test (software limits, not physical constants). A
+# region of a plane is halved until comparing all its pairs costs at most _PAIRS_PER_TRIANGLE
+# per triangle in it. _PAIR_CHUNK pairs at most are held at once, a limit on memory use. The
+# whole search handles at most _WORK_PER_TRIANGLE triangles and pairs per triangle that
+# shares a plane with an opposite one, or _MIN_WORK_LIMIT if that is more; then it gives up.
+_PAIRS_PER_TRIANGLE = 16
+_PAIR_CHUNK = 250_000
+_WORK_PER_TRIANGLE = 200
+_MIN_WORK_LIMIT = 1_000_000
 # Bits of one integer that holds a cell of the plane grid: each normal component in units
 # of _SAME_PLANE_NORMAL (at most 1 / 2e-4 = 5000 from zero, fits 14 bits with its sign
 # offset) and the plane offset from the bounding-box center in units of
@@ -103,9 +109,11 @@ def has_touching_faces(mesh: SurfaceMesh) -> bool:
     the bounding box rounded on a grid (twice, the second grid shifted by half a cell, so
     that two planes that differ by rounding noise near a cell border of one grid share a cell
     of the other; a plane near a border in one component of each grid can be missed, and the
-    area is then shown as before); only triangles of one group
-    that face opposite ways are compared, by their bounding boxes and then by the separating
-    axis test of their outlines in the plane.
+    area is then shown as before); only triangles of one group that face opposite ways are
+    compared (:func:`_any_overlap`). The work is limited, because the test runs on the GUI
+    thread: if the limit is reached, the answer is ``True``, so that the panel withholds an
+    area it could not check instead of showing one that may be too large. That takes very many
+    long, thin triangles interleaved at a small distance, or very many meeting at one point.
     """
     corners = mesh.triangles_m
     normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
@@ -141,54 +149,223 @@ def has_touching_faces(mesh: SurfaceMesh) -> bool:
         own_end = np.searchsorted(own[own_order], shared, side="right")
         flipped_start = np.searchsorted(flipped[flipped_order], shared)
         flipped_end = np.searchsorted(flipped[flipped_order], shared, side="right")
-        for k in range(len(shared)):
-            first = own_order[own_start[k] : own_end[k]]
-            second = flipped_order[flipped_start[k] : flipped_end[k]]
-            if _any_overlap(corners, unit[first[0]], first, second, tolerance):
-                return True
+        first = own_order[_ranges(own_start, own_end)]
+        second = flipped_order[_ranges(flipped_start, flipped_end)]
+        groups = np.arange(len(shared))
+        if _any_overlap(
+            corners[np.concatenate([first, second])],
+            unit[own_order[own_start]],
+            np.concatenate(
+                [
+                    np.repeat(groups, own_end - own_start),
+                    np.repeat(groups, flipped_end - flipped_start),
+                ]
+            ),
+            len(first),
+            tolerance,
+        ):
+            return True
     return False
+
+
+def _ranges(start: np.ndarray, end: np.ndarray) -> np.ndarray:
+    """The integers of every range ``start[k] <= i < end[k]``, one range after another."""
+    sizes = end - start
+    return np.repeat(start - (np.cumsum(sizes) - sizes), sizes) + np.arange(sizes.sum())
+
+
+@dataclass(frozen=True)
+class _Outlines:
+    """Triangles drawn in their plane: each array has one row per triangle.
+
+    ``axes`` are the unit normals of the three edges; a triangle lies between ``axes_low``
+    and ``axes_high`` along them, and between ``low`` and ``high`` along the plane's axes.
+    """
+
+    corners: np.ndarray  # (triangles, 3, 2)
+    low: np.ndarray  # (triangles, 2)
+    high: np.ndarray  # (triangles, 2)
+    axes: np.ndarray  # (triangles, 3, 2)
+    axes_low: np.ndarray  # (triangles, 3)
+    axes_high: np.ndarray  # (triangles, 3)
+
+    @classmethod
+    def of(cls, corners: np.ndarray, normals: np.ndarray) -> _Outlines:
+        """Draw each triangle (three points in space) in the plane with its ``normals`` row."""
+        helper = np.eye(3)[np.argmin(np.abs(normals), axis=1)]
+        axis_u = np.cross(normals, helper)
+        axis_u /= np.linalg.norm(axis_u, axis=1, keepdims=True)
+        axis_v = np.cross(normals, axis_u)
+        flat = np.einsum("tcd,tkd->tck", corners, np.stack([axis_u, axis_v], axis=1))
+        edges = np.roll(flat, -1, axis=1) - flat
+        axes = np.stack([-edges[..., 1], edges[..., 0]], axis=-1)
+        axes /= np.maximum(np.linalg.norm(axes, axis=-1, keepdims=True), np.finfo(float).tiny)
+        along = np.einsum("tkd,tcd->tkc", axes, flat)
+        return cls(
+            flat, flat.min(axis=1), flat.max(axis=1), axes, along.min(axis=2), along.max(axis=2)
+        )
+
+    def meet_boxes(self, rows: np.ndarray, low: np.ndarray, high: np.ndarray) -> np.ndarray:
+        """Whether triangle ``rows[k]`` meets the box from ``low[k]`` to ``high[k]``."""
+        axes = self.axes[rows]
+        center = np.einsum("tkd,td->tk", axes, (low + high) / 2)
+        reach = np.einsum("tkd,td->tk", np.abs(axes), (high - low) / 2)
+        meets: np.ndarray = (
+            np.all((self.low[rows] <= high) & (self.high[rows] >= low), axis=1)
+            & np.all(self.axes_low[rows] <= center + reach, axis=1)
+            & np.all(self.axes_high[rows] >= center - reach, axis=1)
+        )
+        return meets
+
+    def any_pair_overlaps(self, a: np.ndarray, b: np.ndarray, tolerance: float) -> bool:
+        """Whether for some ``k`` triangles ``a[k]`` and ``b[k]`` overlap by more than
+        ``tolerance`` across every edge of both (separating axis test)."""
+        near = np.all(
+            np.minimum(self.high[a], self.high[b]) - np.maximum(self.low[a], self.low[b])
+            > tolerance,
+            axis=1,
+        )
+        a, b = a[near], b[near]
+        crossing = self._overlap_along_edges(a, b, tolerance)
+        a, b = a[crossing], b[crossing]
+        return bool(np.any(self._overlap_along_edges(b, a, tolerance)))
+
+    def _overlap_along_edges(self, a: np.ndarray, b: np.ndarray, tolerance: float) -> np.ndarray:
+        """Whether ``a[k]`` and ``b[k]`` overlap by more than ``tolerance`` across every edge
+        of ``a[k]``."""
+        along = np.einsum("pkd,pcd->pkc", self.axes[a], self.corners[b])
+        overlap = np.minimum(self.axes_high[a], along.max(axis=2)) - np.maximum(
+            self.axes_low[a], along.min(axis=2)
+        )
+        crossing: np.ndarray = np.all(overlap > tolerance, axis=1)
+        return crossing
 
 
 def _any_overlap(
     corners: np.ndarray,
-    normal: np.ndarray,
-    first: np.ndarray,
-    second: np.ndarray,
+    group_normals: np.ndarray,
+    group: np.ndarray,
+    first_count: int,
     tolerance: float,
 ) -> bool:
-    """Whether a triangle of ``first`` and one of ``second``, all in the plane with this
-    ``normal``, overlap by more than ``tolerance`` across every edge of both."""
-    # Two axes in the plane.
-    helper = np.eye(3)[int(np.argmin(np.abs(normal)))]
-    axis_u = np.cross(normal, helper)
-    axis_u /= np.linalg.norm(axis_u)
-    axis_v = np.cross(normal, axis_u)
-    flat = np.stack([corners @ axis_u, corners @ axis_v], axis=-1)  # (triangles, 3, 2)
-    low = flat.min(axis=1)
-    high = flat.max(axis=1)
-    rows = max(1, _PAIR_CHUNK // len(second))
-    for begin in range(0, len(first), rows):
-        part = first[begin : begin + rows]
-        meets = np.all(
-            (low[part, None] < high[None, second] - tolerance)
-            & (low[None, second] < high[part, None] - tolerance),
-            axis=2,
-        )
-        a_index, b_index = np.nonzero(meets)
-        if len(a_index) == 0:
-            continue
-        a = flat[part[a_index]]
-        b = flat[second[b_index]]
-        edges = np.concatenate([np.roll(a, -1, axis=1) - a, np.roll(b, -1, axis=1) - b], axis=1)
-        axes = np.stack([-edges[..., 1], edges[..., 0]], axis=-1)
-        axes /= np.maximum(np.linalg.norm(axes, axis=-1, keepdims=True), np.finfo(float).tiny)
-        project_a = np.einsum("pkd,pcd->pkc", axes, a)
-        project_b = np.einsum("pkd,pcd->pkc", axes, b)
-        overlap = np.minimum(project_a.max(axis=2), project_b.max(axis=2)) - np.maximum(
-            project_a.min(axis=2), project_b.min(axis=2)
-        )
-        if np.any(np.all(overlap > tolerance, axis=1)):
+    """Whether two triangles of one group that face opposite ways overlap in their plane.
+
+    The first ``first_count`` triangles face along the normal of their ``group``, the others
+    against it. Comparing every pair of a group would cost the square of its size, so each
+    group starts with the region both kinds share, and a region is halved until it holds few
+    pairs or only one kind. The halves are cut along the axis that leaves fewer pairs. A
+    triangle goes to every half its outline meets, not only its bounding box, so the long
+    triangles of a round face separate too. ``True`` also when the work limit is reached
+    (:func:`has_touching_faces`).
+    """
+    outlines = _Outlines.of(corners, group_normals[group])
+    work_left = max(_MIN_WORK_LIMIT, _WORK_PER_TRIANGLE * len(corners))
+    # One entry per triangle and region it meets; regions are numbered from zero.
+    rows, region = np.arange(len(corners)), group
+    region_low = np.full((len(group_normals), 2), -np.inf)
+    region_high = np.full((len(group_normals), 2), np.inf)
+    while len(rows):
+        work_left -= len(rows)
+        if work_left < 0:
             return True
+        # Shrink each region to the part both kinds reach. A region where they share no more
+        # than the tolerance holds no overlap: one kind is missing, or they meet at an edge.
+        regions = len(region_low)
+        kind = np.where(rows < first_count, 0, regions) + region
+        low = np.full((2 * regions, 2), np.inf)
+        high = np.full((2 * regions, 2), -np.inf)
+        for d in range(2):
+            np.minimum.at(low[:, d], kind, outlines.low[rows, d])
+            np.maximum.at(high[:, d], kind, outlines.high[rows, d])
+        low = np.maximum(low[:regions], low[regions:])
+        high = np.minimum(high[:regions], high[regions:])
+        alive = np.all(high - low > tolerance, axis=1)
+        region_low = np.maximum(region_low, low)
+        region_high = np.minimum(region_high, high)
+        alive &= np.all(region_low <= region_high, axis=1)
+        kept = alive[region]
+        rows, region = rows[kept], region[kept]
+        region_low[~alive] = region_high[~alive] = 0.0  # empty now, and maybe not finite
+        # Compare the pairs of the regions that hold few, or that are too small to halve.
+        counts = _kind_counts(rows < first_count, region, regions)
+        pairs = counts[0] * counts[1]
+        small = np.all(region_high - region_low <= tolerance, axis=1)
+        compare = (pairs <= _PAIRS_PER_TRIANGLE * counts.sum(axis=0)) | small
+        work_left -= int(pairs[compare].sum())
+        if work_left < 0:
+            return True
+        chosen = compare[region]
+        if _any_pair_in_regions(outlines, rows[chosen], region[chosen], first_count, tolerance):
+            return True
+        rows, region = rows[~chosen], region[~chosen]
+        if len(rows) == 0:
+            return False
+        # Halve the others along the axis that leaves fewer pairs.
+        middle = (region_low + region_high) / 2
+        halves = []
+        costs = []
+        for d in range(2):
+            lower_high, upper_low = region_high.copy(), region_low.copy()
+            lower_high[:, d] = upper_low[:, d] = middle[:, d]
+            in_lower = outlines.meet_boxes(rows, region_low[region], lower_high[region])
+            in_upper = outlines.meet_boxes(rows, upper_low[region], region_high[region])
+            halves.append((in_lower, in_upper, lower_high, upper_low))
+            costs.append(
+                sum(
+                    np.prod(_kind_counts(rows[half] < first_count, region[half], regions), axis=0)
+                    for half in (in_lower, in_upper)
+                )
+            )
+        size = region_high - region_low
+        along_v = (costs[1] < costs[0]) | ((costs[1] == costs[0]) & (size[:, 1] > size[:, 0]))
+        in_lower = np.where(along_v[region], halves[1][0], halves[0][0])
+        in_upper = np.where(along_v[region], halves[1][1], halves[0][1])
+        lower_high = np.where(along_v[:, None], halves[1][2], halves[0][2])
+        upper_low = np.where(along_v[:, None], halves[1][3], halves[0][3])
+        region_low = np.concatenate([region_low, upper_low])
+        region_high = np.concatenate([lower_high, region_high])
+        rows = np.concatenate([rows[in_lower], rows[in_upper]])
+        region = np.concatenate([region[in_lower], region[in_upper] + regions])
+        used, region = np.unique(region, return_inverse=True)
+        region_low, region_high = region_low[used], region_high[used]
+    return False
+
+
+def _kind_counts(is_first: np.ndarray, region: np.ndarray, regions: int) -> np.ndarray:
+    """The entries of each region, shape ``(2, regions)``: the first kind, then the second."""
+    return np.stack(
+        [
+            np.bincount(region[is_first], minlength=regions),
+            np.bincount(region[~is_first], minlength=regions),
+        ]
+    )
+
+
+def _any_pair_in_regions(
+    outlines: _Outlines,
+    rows: np.ndarray,
+    region: np.ndarray,
+    first_count: int,
+    tolerance: float,
+) -> bool:
+    """Whether two triangles of different kinds in one region overlap; compares all pairs."""
+    is_first = rows < first_count
+    a_rows, a_region = rows[is_first], region[is_first]
+    order = np.argsort(region[~is_first], kind="stable")
+    b_rows, b_region = rows[~is_first][order], region[~is_first][order]
+    start = np.searchsorted(b_region, a_region)
+    end = np.searchsorted(b_region, a_region, side="right")
+    before = np.cumsum(end - start)
+    begin = 0
+    while begin < len(a_rows):
+        done = before[begin - 1] if begin else 0
+        stop = max(begin + 1, int(np.searchsorted(before, done + _PAIR_CHUNK, side="right")))
+        part = slice(begin, stop)
+        a = np.repeat(a_rows[part], end[part] - start[part])
+        b = b_rows[_ranges(start[part], end[part])]
+        if outlines.any_pair_overlaps(a, b, tolerance):
+            return True
+        begin = stop
     return False
 
 
@@ -331,7 +508,7 @@ class ModelPanel(QDockWidget):
         return "\n".join(lines)
 
     def area_line(self) -> str:
-        """Return the surface area in cm², or a note when the bodies of the model touch.
+        """Return the surface area in cm², or a note when separate bodies touch or overlap.
 
         The area of a model whose separate bodies touch or overlap is withheld: the mesh
         area counts the faces inside the material (module docstring).
