@@ -196,7 +196,8 @@ class ReferencePlane:
     Attributes:
         name: Name of the plane, e.g. ``"parting_plane"`` or ``"symmetry_x"``.
         axis: Normal axis of the plane: ``"x"``, ``"y"`` or ``"z"``.
-        coordinate_m: Position of the plane along ``axis``.
+        coordinate_m: Position of the plane along ``axis``; a real number other than a
+            bool, kept as ``float``.
         placement: Whether the plane lies on voxel faces or through voxel centers.
     """
 
@@ -210,9 +211,12 @@ class ReferencePlane:
             raise ValueError("a reference plane needs a name")
         if self.axis not in AXES:
             raise ValueError(f"axis must be one of {AXES}, got {self.axis!r}")
-        if not math.isfinite(self.coordinate_m):
+        # A bool, a string or a Decimal is refused, and the coordinate is kept as the float
+        # it converts to (issue #1667); one beyond the float range is a ValueError.
+        coordinate_m = _real_as_float(self.coordinate_m, "coordinate_m")
+        if not math.isfinite(coordinate_m):
             raise ValueError(f"coordinate_m must be finite, got {self.coordinate_m!r}")
-        object.__setattr__(self, "coordinate_m", float(self.coordinate_m))
+        object.__setattr__(self, "coordinate_m", coordinate_m)
         object.__setattr__(self, "placement", PlanePlacement(self.placement))
 
     @property
