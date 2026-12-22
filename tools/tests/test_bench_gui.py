@@ -11,7 +11,7 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -124,7 +124,25 @@ def test_profile_covers_import_and_open_project_only() -> None:
 
 
 def _stub_measure(tool: ModuleType, monkeypatch: pytest.MonkeyPatch, blocked_s: float) -> None:
-    """Replace the interactions with one fixed sample, so ``measure`` needs no window."""
+    """Replace Qt and the interactions with fixed samples, so ``measure`` needs no display."""
+
+    class FakeApplication:
+        @staticmethod
+        def instance() -> FakeApplication:
+            return FakeApplication()
+
+        @staticmethod
+        def platformName() -> str:
+            return "stub"
+
+    # Both modules that ``measure`` imports load the real Qt widgets, which need libEGL on Linux.
+    for module_name, attribute, value in (
+        ("PySide6.QtWidgets", "QApplication", FakeApplication),
+        ("mrfoundry.app.analysis_resolution", "AnalysisResolution", SimpleNamespace),
+    ):
+        module = ModuleType(module_name)
+        setattr(module, attribute, value)
+        monkeypatch.setitem(sys.modules, module_name, module)
     names = tool.interactions_for(None)
 
     def measure_once(*args: object, **kwargs: object) -> object:
@@ -134,10 +152,8 @@ def _stub_measure(tool: ModuleType, monkeypatch: pytest.MonkeyPatch, blocked_s: 
     monkeypatch.setattr(tool, "measure_once", measure_once)
 
 
-@pytest.mark.gui
 @pytest.mark.parametrize(("threshold", "code"), [("5", 0), ("1.5", 1)])
 def test_the_result_records_the_threshold_that_decides_the_exit_code(
-    qapp: object,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
