@@ -109,7 +109,9 @@ the riser can give to the volume the fed zone and the riser need."""
 
 FEED_VOLUME_RATIO_RANGE: Final = ValidityRange(min=1.0, max=math.inf, unit="1")
 """Ratios of available to needed feed volume for which the riser is large enough. This is
-the balance of :func:`riser_feed_volume_check`, not a literature value."""
+the balance of :func:`riser_feed_volume_check`, not a literature value. One exception: for
+``eta <= beta`` no riser is large enough, but the ratio can be exactly 1 after rounding, see
+:class:`FeedVolumeCheck`."""
 
 
 # ---------------------------------------------------------------------------
