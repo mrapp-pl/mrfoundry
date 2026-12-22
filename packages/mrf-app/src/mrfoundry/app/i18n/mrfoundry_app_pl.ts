@@ -83,8 +83,12 @@
         <translation>Rozdzielczość analizy</translation>
     </message>
     <message>
-        <source>With neither value given, the voxel spacing is chosen automatically from the estimated thinnest wall. With both, the spacing is the explicit one and the given thinnest wall is used for the resolution check.</source>
-        <translation>Gdy nie podano żadnej wartości, rozmiar woksela jest dobierany automatycznie z szacowanej najcieńszej ścianki. Gdy podano obie, używany jest podany rozmiar woksela, a podana grubość najcieńszej ścianki służy do sprawdzenia rozdzielczości.</translation>
+        <source>With neither value given, the voxel spacing is chosen automatically from the estimated thinnest wall. With both, the explicit spacing sets the largest voxel edge and the given thinnest wall is used for the resolution check.</source>
+        <translation>Gdy nie podano żadnej wartości, rozmiar woksela jest dobierany automatycznie z szacowanej najcieńszej ścianki. Gdy podano obie, podany rozmiar woksela wyznacza największą krawędź woksela, a podana grubość najcieńszej ścianki służy do sprawdzenia rozdzielczości.</translation>
+    </message>
+    <message>
+        <source>An explicit voxel spacing is the largest voxel edge: each axis gets the largest edge not above it that fits the model, so the edges used can be smaller.</source>
+        <translation>Podany rozmiar woksela to największa krawędź woksela: każda oś dostaje największą krawędź nie większą od niego, która pasuje do modelu, więc użyte krawędzie mogą być mniejsze.</translation>
     </message>
     <message>
         <source>Given &amp;thinnest wall thickness (mm):</source>
