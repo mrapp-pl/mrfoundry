@@ -274,7 +274,7 @@ def missing_directory_message(path: Path, kind: str) -> str:
 
     ``kind`` names the data the directory should hold (``"constants"``, ``"materials"`` or
     ``"profile"``). A path that exists, for example a regular file, is told apart from a
-    missing one (also a dangling symbolic link).
+    missing one (also a dangling or looping symbolic link).
     """
     if path.exists():
         return f"{kind} path is not a directory"
