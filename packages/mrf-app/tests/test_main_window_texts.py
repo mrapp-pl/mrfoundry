@@ -75,15 +75,24 @@ def test_the_status_text_of_a_job_is_built_through_the_window_members(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from mrfoundry.app import main_window_texts
-    from mrfoundry.app.main_window import JOB_ANALYSIS, JOB_SAVE_PROJECT
+    from mrfoundry.app.main_window import (
+        JOB_ANALYSIS,
+        JOB_FEEDING_ROUTES,
+        JOB_HOT_SPOT_CONVERGENCE,
+        JOB_HOT_SPOTS,
+        JOB_SAVE_PROJECT,
+    )
+
+    kinds = (JOB_ANALYSIS, JOB_HOT_SPOTS, JOB_HOT_SPOT_CONVERGENCE, JOB_FEEDING_ROUTES)
 
     with monkeypatch.context() as patch:
         patch.setattr(window, "stage_text", lambda stage: f"stage {stage}")
         patch.setattr(window, "job_text", lambda kind: f"job {kind}")
         patch.setattr(window, "_with_elapsed_time", lambda message: f"{message}, timed")
         patch.setattr(window, "_job_stage", "modulus")
-        patch.setattr(window, "_job_status_kind", JOB_ANALYSIS)
-        assert main_window_texts.status_text(window) == "stage modulus, timed"
+        for kind in kinds:
+            patch.setattr(window, "_job_status_kind", kind)
+            assert main_window_texts.status_text(window) == "stage modulus, timed", kind
         patch.setattr(window, "_job_status_kind", JOB_SAVE_PROJECT)
         assert main_window_texts.status_text(window) == f"job {JOB_SAVE_PROJECT}, timed"
         patch.setattr(window, "_job_message", lambda: "message")

@@ -132,9 +132,9 @@ def job_message(window: "MainWindow") -> str | None:
 
 def status_text(window: "MainWindow") -> str:
     """Return the status bar message for the current state."""
-    job_message = window._job_message()
-    if job_message is not None:
-        return window._with_elapsed_time(job_message)
+    message = window._job_message()
+    if message is not None:
+        return window._with_elapsed_time(message)
     parts: list[str] = []
     shown = window._shown
     result = window._import_result
