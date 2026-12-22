@@ -22,6 +22,7 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app import recent_projects as stored_projects
+from mrfoundry.app.background_jobs import path_exists
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 
 if TYPE_CHECKING:
@@ -49,7 +50,7 @@ def open_recent_project(window: "MainWindow", path: Path) -> bool:
     if window.is_busy:
         return False
     try:
-        exists = path.exists()
+        exists = path_exists(path)
     except OSError as error:
         log_error(_log, f"checking recent project {path}", error)
         show_error_dialog(
