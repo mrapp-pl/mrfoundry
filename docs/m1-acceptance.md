@@ -33,7 +33,7 @@ part of the default check (`uv run pytest -m "not slow"`).
 | # | Check | `done` when |
 |---|---|---|
 | 1 | STEP opens in at least two CAD programs | **FreeCAD:** the `report.json` has at least one `ours -> FreeCAD` row and no row lists a problem. **Onshape:** the table under "Manual check in Onshape (M1)" in `docs/measurements/step-interop.md` has at least one row, no cell of any row holds `TODO`, and every row reads `yes` in its "valid" column. Both programs must be `done`. FreeCAD uses the same kernel as mrFOUNDRY (OCCT), so it does not count as the independent program on its own; see `docs/measurements/step-interop.md`. |
-| 2 | Every number in the HTML report has a source | `tools/report_number_audit.py` classifies every number of the report (its functions are called, not copied). The report has at least one number, and no number has `TODO(source)` in its detail; a report with no numbers is `not done`. The count of unclassified numbers (class `d`: neither a `data-si` value nor a source row, e.g. counts, timings and the grid provenance) is shown for information and does not decide the state. |
+| 2 | Every number in the HTML report has a source | `tools/report_number_audit.py` classifies every number of the report (its functions are called, not copied). The report has at least one number, and no number has `TODO(source)` in its detail; a report with no numbers is `not done`. The count of unclassified numbers (class `d`: neither a `data-si` value nor a source row, e.g. a count in a section heading, a warning value, or a grid provenance number under a key without a known unit) is shown for information and does not decide the state. |
 | 3 | Hot spot check | Partner A's part. The row is always `pending (A)`; the tool has no logic for it. |
 
 ## States
@@ -43,17 +43,19 @@ part of the default check (`uv run pytest -m "not slow"`).
   exits with status 1.
 - `pending (A)`: partner A's part, not checked by this tool.
 
-## State on 2026-12-08
+## State on 2026-12-22
 
-Run in a Linux cloud container on branch `feat/m1-acceptance-report` (based on
-`tools/bn4-report-source-audit`), with the T0 plate project of
+Run in a Linux cloud container on `main` at commit `c1e95d7`, with the T0 plate project of
 `docs/measurements/report-number-sources.md` as `--report` and without a `report.json`
-(the artifact could not be downloaded from the container). The path of the project is shortened to its file name:
+(the artifact could not be downloaded from the container). The path of the project is
+shortened to its file name:
 
 | # | check | state | evidence |
 |---|---|---|---|
 | 1 | STEP opens in >= 2 CAD programs | **not done** | FreeCAD: no report.json given (--step-interop-report); Onshape: docs/measurements/step-interop.md, 0 of 14 rows filled in, 14 rows hold TODO |
-| 2 | every number in the HTML report has a source | **not done** | plate.mrcast: 155 numbers, 2 with TODO(source), 93 unclassified (class d, for information) by tools/report_number_audit.py |
+| 2 | every number in the HTML report has a source | **not done** | plate.mrcast: 206 numbers, 2 with TODO(source), 0 unclassified (class d, for information) by tools/report_number_audit.py |
 | 3 | hot spot check | pending (A) | partner A's part, not checked here |
 
-Check 1 stays `not done` until the Onshape table is filled in, whatever FreeCAD shows.
+Check 1 stays `not done` until the Onshape table is filled in, whatever FreeCAD shows. The two
+`TODO(source)` numbers of check 2 are the largest distance and the solidification modulus;
+`docs/measurements/report-number-sources.md` lists every number of the report with its class.

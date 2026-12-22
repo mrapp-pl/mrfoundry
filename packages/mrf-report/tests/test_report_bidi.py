@@ -2,8 +2,9 @@
 
 An unterminated override, embedding or isolate in a stored string (project name, analysis
 name, unit, warning, step output, ...) would keep acting on the report text that follows it
-in the same block, in the browser and in the PDF. The report keeps the stored text and closes
-every scope the text leaves open, right after the field.
+in the same block, in the browser and in the PDF. The report closes every scope the text
+leaves open, right after the field. A closer without a scope of its own would end a scope the
+report opened around the field, so the report drops it. The rest of the text is kept.
 """
 
 import hashlib
@@ -26,6 +27,7 @@ from mrfoundry.project import (
     save_project,
 )
 from mrfoundry.report import render_html
+from mrfoundry.report.html import _isolated, escape_bidi_closed
 
 NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 MODEL_BYTES = b"solid fake\nendsolid fake\n"
@@ -272,3 +274,39 @@ def test_a_right_to_left_value_is_isolated_from_the_next_parameter(
     )
     assert f"x={FSI}&#x27;{value}&#x27;{PDI}, {FSI}\u05e2\u05d5\u05d1\u05d9{PDI}=" in report
     assert "z=&#x27;plain&#x27;" in report  # a Latin value is written as before
+
+
+@pytest.mark.parametrize("closer", [PDI, PDF], ids=["PDI", "PDF"])
+def test_an_unmatched_closer_does_not_end_the_isolate_of_the_report(closer: str) -> None:
+    assert _isolated(f"\u05d0{closer}tail") == f"{FSI}\u05d0tail{PDI}"
+
+
+@pytest.mark.parametrize(
+    ("stored", "shown"),
+    [
+        (f"a{PDI}b{PDF}c", "abc"),
+        (f"{PDI}{RLI}a{PDI}{PDI}b", f"{RLI}a{PDI}b"),
+        (f"{PDF}{RLO}a{PDF}{PDF}b", f"{RLO}a{PDF}b"),
+        # A PDF inside an isolate does not close the embedding outside it.
+        (f"{RLE}a{RLI}b{PDF}c", f"{RLE}a{RLI}bc{PDI}{PDF}"),
+        # A PDI closes the override inside its isolate, so the PDF after it has no scope.
+        (f"{RLI}a{RLO}b{PDI}c{PDF}d", f"{RLI}a{RLO}b{PDI}cd"),
+        # A PDI without an isolate does not close an embedding.
+        (f"{RLE}a{PDI}b", f"{RLE}ab{PDF}"),
+    ],
+)
+def test_closers_without_a_scope_of_their_own_are_dropped(stored: str, shown: str) -> None:
+    assert escape_bidi_closed(stored) == shown
+
+
+@pytest.mark.parametrize("for_print", [False, True])
+@pytest.mark.parametrize("closer", [PDI, PDF], ids=["PDI", "PDF"])
+def test_a_report_keeps_no_unmatched_closer(tmp_path: Path, closer: str, for_print: bool) -> None:
+    report = _report(tmp_path, closer, for_print=for_print)
+    assert closer not in report
+    assert "<title>Bracket - mrFOUNDRY report</title>" in report
+    assert "File input/x.bin SHA-256" in report
+    names = [f"\u05d0{closer}tail", "b", "c"]
+    report = _report_with_names(tmp_path, names, names, for_print=for_print)
+    isolated = [f"{FSI}\u05d0tail{PDI}", "b", "c"]
+    assert _shown_names(report) == (isolated, isolated)
