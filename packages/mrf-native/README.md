@@ -42,15 +42,16 @@ implementation is a bottleneck.
 
 ## Rebuilding after a C++ change
 
-`pyproject.toml` lists `CMakeLists.txt`, `pyproject.toml` and the C++ sources under
-`src/` as uv cache keys, so after editing them a plain
+`pyproject.toml` lists `CMakeLists.txt`, `pyproject.toml` and the C++ sources and headers
+under `src/` (`.cpp`, `.h`, `.hpp`) as uv cache keys, so after editing them a plain
 
 ```sh
 uv sync --all-packages --locked
 ```
 
-rebuilds the module (about 4 s on the cloud container). To force a rebuild without a
-change, for example after updating the compiler:
+rebuilds the module (about 4 s on the cloud container). uv compares only the newest
+timestamp of these files, so it can miss a deleted one. To force a rebuild after deleting a
+file, or without a change (for example after updating the compiler):
 
 ```sh
 uv sync --all-packages --locked --reinstall-package mrf-native

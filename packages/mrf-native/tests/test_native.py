@@ -1,5 +1,8 @@
 """Tests of the nanobind extension mrfoundry.native."""
 
+import tomllib
+from pathlib import Path, PurePosixPath
+
 import pytest
 
 import mrfoundry.native
@@ -10,6 +13,8 @@ CPP20_STANDARD = 202002
 
 INT32_MIN = -(2**31)
 INT32_MAX = 2**31 - 1
+
+PACKAGE_DIR = Path(__file__).parents[1]
 
 
 def test_the_package_re_exports_the_compiled_module() -> None:
@@ -54,3 +59,27 @@ def test_add_rejects_an_argument_outside_int32(too_big: int) -> None:
 def test_add_rejects_a_float() -> None:
     with pytest.raises(TypeError):
         add(1.5, 0)  # type: ignore[arg-type]
+
+
+def _is_uv_cache_key(path: str) -> bool:
+    """Tell whether ``uv sync`` watches ``path`` (relative to the package) for changes."""
+    pyproject = tomllib.loads((PACKAGE_DIR / "pyproject.toml").read_text(encoding="utf-8"))
+    keys = pyproject["tool"]["uv"]["cache-keys"]
+    return any(PurePosixPath(path).full_match(key["file"]) for key in keys if "file" in key)
+
+
+@pytest.mark.parametrize("suffix", [".cpp", ".h", ".hpp"])
+@pytest.mark.parametrize("folder", ["src", "src/nested/folder"])
+def test_a_changed_cpp_file_rebuilds_the_editable_install(folder: str, suffix: str) -> None:
+    assert _is_uv_cache_key(f"{folder}/example{suffix}")
+
+
+def test_every_native_source_in_the_package_is_a_uv_cache_key() -> None:
+    # The Python files live in src/mrfoundry; they are installed in editable mode, not compiled.
+    sources = [
+        path.relative_to(PACKAGE_DIR).as_posix()
+        for path in (PACKAGE_DIR / "src").rglob("*")
+        if path.is_file() and not path.is_relative_to(PACKAGE_DIR / "src" / "mrfoundry")
+    ]
+    assert "src/native.cpp" in sources
+    assert [source for source in sources if not _is_uv_cache_key(source)] == []
