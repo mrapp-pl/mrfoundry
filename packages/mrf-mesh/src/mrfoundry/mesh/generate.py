@@ -177,6 +177,9 @@ from mrfoundry.mesh.alignment import (
     MAX_COORDINATE_BAND_VOXELS,
     Alignment,
     GridLayout,
+    _integer,
+    _real_as_float,
+    _real_triple,
     coordinate_band_voxels,
     layout_voxel_grid,
     max_abs_coordinate_m,
@@ -423,11 +426,10 @@ def _isotropic(value: float) -> tuple[float, float, float]:
 
 
 def _requested_spacing(spacing_m: ArrayLike) -> tuple[float, float, float]:
-    spacing = np.broadcast_to(np.asarray(spacing_m, dtype=np.float64), (3,))
-    if not np.all(np.isfinite(spacing)) or np.any(spacing <= 0.0):
+    spacing = _real_triple(spacing_m, "spacing_m")
+    if not all(math.isfinite(s) and s > 0.0 for s in spacing):
         raise ValueError(f"voxel spacing must be positive and finite, got {spacing_m!r}")
-    x, y, z = (float(v) for v in spacing)
-    return x, y, z
+    return spacing
 
 
 def _fit_cell_limit(
@@ -893,6 +895,10 @@ def generate_voxel_grid(
         The grid with its generation parameters, thinnest wall and warnings.
 
     Raises:
+        TypeError: If a spacing value, ``min_voxels_across_wall`` or ``thinnest_wall_m`` is
+            not a real number or is a bool, or ``padding_voxels``, ``max_cells`` or
+            ``parallel`` is not an integer or is a bool (a float such as ``1e8`` or NaN
+            included). The result records the reals as ``float`` and the integers as ``int``.
         ValueError: For an open mesh, invalid parameters (including a
             ``thinnest_wall_m / min_voxels_across_wall`` that underflows to zero or
             overflows, or a ``thinnest_wall_m`` that is not a finite number of voxels of
@@ -903,18 +909,28 @@ def generate_voxel_grid(
             :func:`~mrfoundry.mesh.resolution.check_edt_float32_range`).
     """
     require_watertight(surface_mesh)
-    if not (math.isfinite(min_voxels_across_wall) and min_voxels_across_wall > 0.0):
+    # The arguments are used and recorded as the float or int they convert to, so the
+    # provenance is plain JSON; a bool, a string or a float count is refused (issue #1667).
+    min_voxels = _real_as_float(min_voxels_across_wall, "min_voxels_across_wall")
+    if not (math.isfinite(min_voxels) and min_voxels > 0.0):
         raise ValueError(
             f"min_voxels_across_wall must be positive and finite, got {min_voxels_across_wall!r}"
         )
-    if thinnest_wall_m is not None and not (
-        math.isfinite(thinnest_wall_m) and thinnest_wall_m > 0.0
-    ):
-        raise ValueError(f"thinnest_wall_m must be positive and finite, got {thinnest_wall_m!r}")
+    given_wall_m: float | None = None
+    if thinnest_wall_m is not None:
+        given_wall_m = _real_as_float(thinnest_wall_m, "thinnest_wall_m")
+        if not (math.isfinite(given_wall_m) and given_wall_m > 0.0):
+            raise ValueError(
+                f"thinnest_wall_m must be positive and finite, got {thinnest_wall_m!r}"
+            )
+    min_voxels_across_wall, thinnest_wall_m = min_voxels, given_wall_m
+    padding_voxels = _integer(padding_voxels, "padding_voxels")
     if padding_voxels < 1:
         raise ValueError("padding_voxels must be at least 1 (an empty layer around the solid)")
+    max_cells = _integer(max_cells, "max_cells")
     if max_cells < (1 + 2 * padding_voxels) ** 3:
         raise ValueError(f"max_cells={max_cells} is too small for any grid")
+    parallel = _integer(parallel, "parallel")
     if parallel < 1:
         raise ValueError("parallel must be at least 1")
     fill_source = _FillSource.of(surface_mesh)
