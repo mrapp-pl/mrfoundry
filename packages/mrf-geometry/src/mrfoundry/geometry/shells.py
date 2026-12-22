@@ -41,6 +41,18 @@ Shells that only touch (along a face, an edge or a vertex) do not overlap: a tes
 inside its own shell, off the touching face. Overlapping bodies make the volume enclosed by
 the surface (:attr:`SurfaceMesh.volume_m3`) count the overlap more than once; the voxel grid
 and everything computed from it use the union.
+
+**Memory.** The tests above pair boxes on a uniform grid (a broad phase) and keep the
+triangles, boxes and grid entries of the shells they compare. The peak grows with the
+triangles of the shells: measured on fictitious hollow UV spheres (issue #1652), as the
+allocations on top of the mesh and its triangle coordinates,
+
+* :func:`find_shells` took 1.9 GB for 2.09 + 2.00 million triangles (about 470 bytes per
+  triangle), 3.1 GB for 3.60 + 3.45 million and 3.6 GB for 4.12 + 4.12 million, which fit
+  a 5 GB address-space limit with little headroom: the whole process, mesh included, came
+  close to the limit, so about 8 million triangles is not a safe size under it;
+* :func:`overlapping_shells` took 2.7 GB for 2.09 + 2.00 million triangles and 3.8 GB for
+  3.02 + 2.88 million.
 """
 
 from __future__ import annotations
@@ -49,6 +61,7 @@ import math
 from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import StrEnum
+from functools import cached_property
 from typing import Final
 
 import numpy as np
@@ -86,6 +99,9 @@ _MAX_CELL_ENTRIES: Final = 4_000_000
 # Test points of a shell that the overlap test tries first, before all the others: most
 # overlaps show in them, and the test stops there. A software limit, for speed only.
 _FIRST_POINTS: Final = 4096
+
+# First cell, cells per axis and cell count of every box of a broad phase.
+type _Cells = tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]
 
 
 class ShellRole(StrEnum):
@@ -172,6 +188,9 @@ def find_shells(mesh: SurfaceMesh) -> ShellStructure:
 
     Returns:
         The shells, their roles and the shell of every triangle.
+
+    Raises:
+        ValueError: The coordinates are so large that the test points overflow.
     """
     faces = mesh.faces
     labels = _edge_connected_components(faces)
@@ -184,21 +203,28 @@ def find_shells(mesh: SurfaceMesh) -> ShellStructure:
     a, b, c = (triangles[:, k] - center for k in range(3))
     tetra = np.einsum("ij,ij->i", a, np.cross(b, c)) / 6.0
     volumes = np.bincount(labels, weights=tetra, minlength=count)
+    # Three copies of the coordinates: free them before the void test.
+    del a, b, c, tetra
     order = np.argsort(labels, kind="stable")
     starts = np.searchsorted(labels[order], np.arange(count + 1))
     members = [order[starts[k] : starts[k + 1]] for k in range(count)]
 
     roles = [ShellRole.BODY] * count
-    if oriented:
-        bodies = [k for k in range(count) if volumes[k] > 0.0]
+    # Only a shell of negative volume can be a void: without one, copy no body.
+    if oriented and bool((volumes < 0.0).any()):
+        bodies = [
+            _ShellGeometry(mesh.vertices_m, faces[members[k]], triangles[members[k]])
+            for k in range(count)
+            if volumes[k] > 0.0
+        ]
         diagonal = mesh.diagonal_m
         for k in range(count):
             if volumes[k] >= 0.0 or not bodies:
                 continue
             points = _test_points(triangles[members[k]], volumes[k], diagonal)
             inside = np.zeros(len(points), dtype=bool)
-            for j in bodies:
-                inside |= _inside(points, triangles[members[j]], diagonal)
+            for body in bodies:
+                inside |= _inside(points, body, diagonal)
             if 2 * np.count_nonzero(inside) >= len(points):
                 roles[k] = ShellRole.VOID
     shells = tuple(
@@ -221,6 +247,9 @@ def overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[in
     Returns:
         The indices into ``structure.shells`` of every shell that overlaps another shell,
         and of the bodies it overlaps; empty when none do.
+
+    Raises:
+        ValueError: The coordinates are so large that the test points overflow.
     """
     shells = structure.shells
     if len(shells) < 2:
@@ -228,28 +257,31 @@ def overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[in
     triangles = mesh.triangles_m
     diagonal = mesh.diagonal_m
     tolerance = _PIERCE_TOLERANCE_FRACTION * diagonal
-    shell_faces = [mesh.faces[shell.face_indices] for shell in shells]
-    shell_triangles = [triangles[shell.face_indices] for shell in shells]
-    boxes = np.array([[t.min(axis=(0, 1)), t.max(axis=(0, 1))] for t in shell_triangles])
+    geometry = [
+        _ShellGeometry(
+            mesh.vertices_m, mesh.faces[shell.face_indices], triangles[shell.face_indices]
+        )
+        for shell in shells
+    ]
+    boxes = np.array([shell.bounds for shell in geometry])
     meeting = np.all(
         (boxes[:, None, 0] <= boxes[None, :, 1] + tolerance)
         & (boxes[None, :, 0] <= boxes[:, None, 1] + tolerance),
         axis=2,
     )
-    vertices = mesh.vertices_m
     found: set[int] = set()
     # The test points first: they also catch flush faces and coincident surfaces.
     for k, shell in enumerate(shells):
         others = [j for j in range(len(shells)) if j != k and meeting[k, j]]
         if not others:
             continue
-        all_points = _test_points(shell_triangles[k], shell.volume_m3, diagonal)
+        all_points = _test_points(geometry[k].triangles, shell.volume_m3, diagonal)
         body = shell.role is ShellRole.BODY
         for points in (all_points[:_FIRST_POINTS], all_points[_FIRST_POINTS:]):
             count = np.zeros(len(points), dtype=np.int64)
             inside: dict[int, NDArray[np.bool_]] = {}
             for j in others:
-                inside[j] = _inside(points, shell_triangles[j], diagonal)
+                inside[j] = _inside(points, geometry[j], diagonal)
                 count += shells[j].role_sign * inside[j]
             # A body must not reach into material, a void must stay inside it.
             wrong = count >= 1 if body else count <= 0
@@ -269,8 +301,8 @@ def overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[in
     for i, j in np.argwhere(np.triu(meeting, k=1)).tolist():
         if i in found and j in found:
             continue
-        if _surfaces_cross(vertices, shell_faces[i], shell_faces[j], tolerance) or (
-            _surfaces_cross(vertices, shell_faces[j], shell_faces[i], tolerance)
+        if _surfaces_cross(geometry[i], geometry[j], tolerance) or (
+            _surfaces_cross(geometry[j], geometry[i], tolerance)
         ):
             found.update((i, j))
     return tuple(sorted(found))
@@ -300,8 +332,13 @@ def on_material_boundary(
 
     Returns:
         One flag per point.
+
+    Raises:
+        ValueError: A point is not finite, or the coordinates are so large that the
+            points moved off the triangles overflow.
     """
     points = np.asarray(points_m, dtype=np.float64)
+    _require_finite(points, "points")
     weights = structure.face_weights
     if len(structure.shells) < 2 or weights is None or len(points) == 0:
         return np.ones(len(points), dtype=bool)
@@ -316,7 +353,10 @@ def on_material_boundary(
     off = points + _INSIDE_OFFSET_FRACTION * diagonal * away
     count = np.zeros(len(points), dtype=np.int64)
     for shell in structure.shells:
-        count += shell.role_sign * _inside(off, triangles[shell.face_indices], diagonal)
+        geometry = _ShellGeometry(
+            mesh.vertices_m, mesh.faces[shell.face_indices], triangles[shell.face_indices]
+        )
+        count += shell.role_sign * _inside(off, geometry, diagonal)
     boundary: NDArray[np.bool_] = count <= 0
     return boundary
 
@@ -377,21 +417,99 @@ def _test_points(
     return points
 
 
+class _ShellGeometry:
+    """The triangles of one shell, and the boxes and edges its tests share.
+
+    Every test of a pair of shells reads these, so each is computed once per shell, when
+    first needed, instead of once per pair.
+    """
+
+    def __init__(
+        self,
+        vertices_m: NDArray[np.float64],
+        faces: NDArray[np.int64],
+        triangles_m: NDArray[np.float64],
+    ) -> None:
+        self.vertices = vertices_m
+        self.faces = faces
+        self.triangles = triangles_m
+
+    @cached_property
+    def bounds(self) -> NDArray[np.float64]:
+        """Bounding box of the shell, shape ``(2, 3)``: minimum corner, maximum corner."""
+        corners = self.triangles.reshape(-1, 3)
+        bounds: NDArray[np.float64] = np.stack([corners.min(axis=0), corners.max(axis=0)])
+        return bounds
+
+    @cached_property
+    def triangle_boxes(self) -> NDArray[np.float64]:
+        """Bounding box of every triangle, shape ``(m, 2, 3)``."""
+        boxes: NDArray[np.float64] = np.stack(
+            [self.triangles.min(axis=1), self.triangles.max(axis=1)], axis=1
+        )
+        return boxes
+
+    @cached_property
+    def segments(self) -> NDArray[np.float64]:
+        """Ends of every edge, each edge once, shape ``(e, 2, 3)``."""
+        # Within a closed shell every edge is shared by two triangles: keep each edge once.
+        n = len(self.vertices)
+        keys = np.unique(_edge_keys(self.faces, n))
+        segments: NDArray[np.float64] = self.vertices[np.stack([keys // n, keys % n], axis=1)]
+        return segments
+
+    @cached_property
+    def segment_boxes(self) -> NDArray[np.float64]:
+        """Bounding box of every edge of :attr:`segments`, shape ``(e, 2, 3)``."""
+        segments = self.segments
+        boxes: NDArray[np.float64] = np.stack([segments.min(axis=1), segments.max(axis=1)], axis=1)
+        return boxes
+
+
+def _near_box(
+    boxes: NDArray[np.float64],
+    bounds: NDArray[np.float64],
+    tolerance_m: float,
+    axes: int = 3,
+) -> NDArray[np.int64]:
+    """Indices of the boxes that meet a box ``bounds`` within ``tolerance_m``.
+
+    Only the first ``axes`` axes are compared. The comparisons are those of the broad
+    phase, so every box that meets there a box inside ``bounds`` is kept, rounding
+    included. One axis at a time: the later axes compare only the boxes left.
+    """
+    lo, hi = bounds[0], bounds[1] + tolerance_m
+    found: NDArray[np.int64] = np.flatnonzero(
+        (boxes[:, 0, 0] <= hi[0]) & (lo[0] <= boxes[:, 1, 0] + tolerance_m)
+    )
+    for axis in range(1, axes):
+        near = boxes[found]
+        found = found[(near[:, 0, axis] <= hi[axis]) & (lo[axis] <= near[:, 1, axis] + tolerance_m)]
+    return found
+
+
 def _inside(
-    points: NDArray[np.float64], triangles: NDArray[np.float64], diagonal_m: float
+    points: NDArray[np.float64], shell: _ShellGeometry, diagonal_m: float
 ) -> NDArray[np.bool_]:
     """Whether a closed shell encloses each point (parity of the crossings of +z rays).
 
     The rays are shifted slightly in x and y so that they miss edges and vertices.
     """
+    # A point that is not finite would fail the bounding-box test below and come out as
+    # outside without notice.
+    _require_finite(points, "points")
     result = np.zeros(len(points), dtype=bool)
+    triangles = shell.triangles
     if len(points) == 0 or len(triangles) == 0:
         return result
     # A point outside the bounding box of a closed shell is outside it.
-    corners = triangles.reshape(-1, 3)
-    near = np.all((points >= corners.min(axis=0)) & (points <= corners.max(axis=0)), axis=1)
-    if not near.all():
-        result[near] = _inside(points[near], triangles, diagonal_m)
+    lo, hi = shell.bounds
+    near = np.flatnonzero((points[:, 0] >= lo[0]) & (points[:, 0] <= hi[0]))
+    for axis in (1, 2):
+        coordinate = points[near, axis]
+        near = near[(coordinate >= lo[axis]) & (coordinate <= hi[axis])]
+    if len(near) < len(points):
+        result[near] = _inside(points[near], shell, diagonal_m)
         return result
     px = points[:, 0] + _RAY_SHIFT_FRACTION[0] * diagonal_m
     py = points[:, 1] + _RAY_SHIFT_FRACTION[1] * diagonal_m
@@ -399,12 +517,21 @@ def _inside(
     point_boxes = np.zeros((len(points), 2, 3))
     point_boxes[:, :, 0] = px[:, None]
     point_boxes[:, :, 1] = py[:, None]
-    triangle_boxes = np.zeros((len(triangles), 2, 3))
-    triangle_boxes[:, 0, :2] = triangles[:, :, :2].min(axis=1)
-    triangle_boxes[:, 1, :2] = triangles[:, :, :2].max(axis=1)
+    # The broad phase rejects rays that are not finite even when no triangle is near them.
+    _require_finite(point_boxes, "box coordinates")
+    # Only the triangles whose xy boxes meet the xy box of all the rays can be hit: the
+    # broad phase gets those alone, not the whole shell. The comparisons are those of the
+    # broad phase, so no pair it would find is lost.
+    rays = np.array([[px.min(), py.min(), 0.0], [px.max(), py.max(), 0.0]])
+    column = _near_box(shell.triangle_boxes, rays, 0.0, axes=2)
+    if len(column) == 0:
+        return result
+    triangle_boxes = np.zeros((len(column), 2, 3))
+    triangle_boxes[:, :, :2] = shell.triangle_boxes[column, :, :2]
     crossings = np.zeros(len(points), dtype=np.int64)
     # Without a tolerance a point lies in one cell of the broad phase: no pair comes twice.
-    for point_index, triangle_index in _box_pairs(point_boxes, triangle_boxes, 0.0):
+    for point_index, column_index in _box_pairs(point_boxes, triangle_boxes, 0.0):
+        triangle_index = column[column_index]
         qx, qy = px[point_index], py[point_index]
         x, y, z = (triangles[triangle_index, :, k] for k in range(3))
         # Edge functions: twice the signed areas of the sub-triangles opposite each vertex.
@@ -420,21 +547,23 @@ def _inside(
     return inside
 
 
-def _surfaces_cross(
-    vertices_m: NDArray[np.float64],
-    edge_faces: NDArray[np.int64],
-    target_faces: NDArray[np.int64],
-    tolerance_m: float,
-) -> bool:
+def _surfaces_cross(edge_shell: _ShellGeometry, target: _ShellGeometry, tolerance_m: float) -> bool:
     """Whether an edge of the first shell passes through a triangle of the second."""
-    # Within a closed shell every edge is shared by two triangles: test each edge once.
-    keys = np.unique(_edge_keys(edge_faces, len(vertices_m)))
-    segments = vertices_m[np.stack([keys // len(vertices_m), keys % len(vertices_m)], axis=1)]
-    targets = vertices_m[target_faces]
-    segment_box = np.stack([segments.min(axis=1), segments.max(axis=1)], axis=1)
-    target_box = np.stack([targets.min(axis=1), targets.max(axis=1)], axis=1)
-    for segment_index, target_index in _box_pairs(segment_box, target_box, tolerance_m):
-        if _pierces(segments[segment_index], targets[target_index], tolerance_m):
+    # The broad phase rejects a tolerance that is not finite even when nothing is near.
+    _require_finite(np.array([tolerance_m]), "the tolerance")
+    # Only the edges near the target's box can pass through its triangles, and only the
+    # triangles near the edge shell's box can be passed through: the broad phase gets
+    # those alone, not the whole of a large shell.
+    near_segments = _near_box(edge_shell.segment_boxes, target.bounds, tolerance_m)
+    near_targets = _near_box(target.triangle_boxes, edge_shell.bounds, tolerance_m)
+    if len(near_segments) == 0 or len(near_targets) == 0:
+        return False
+    pairs = _box_pairs(
+        edge_shell.segment_boxes[near_segments], target.triangle_boxes[near_targets], tolerance_m
+    )
+    for segment_index, target_index in pairs:
+        segments = edge_shell.segments[near_segments[segment_index]]
+        if _pierces(segments, target.triangles[near_targets[target_index]], tolerance_m):
             return True
     return False
 
@@ -453,7 +582,14 @@ def _box_pairs(
         Index arrays into ``boxes_a`` and ``boxes_b`` of the same length. A pair can be
         yielded more than once, unless every box of ``boxes_a`` is a single point and
         ``tolerance_m`` is zero.
+
+    Raises:
+        ValueError: A box coordinate or the tolerance is not finite. A single NaN would
+            make the grid bounds NaN, and no pair would be found for any box.
     """
+    _require_finite(boxes_a, "box coordinates")
+    _require_finite(boxes_b, "box coordinates")
+    _require_finite(np.array([tolerance_m]), "the tolerance")
     lo = np.maximum(boxes_a[:, 0].min(axis=0), boxes_b[:, 0].min(axis=0)) - tolerance_m
     hi = np.minimum(boxes_a[:, 1].max(axis=0), boxes_b[:, 1].max(axis=0)) + tolerance_m
     if np.any(lo > hi):
@@ -465,25 +601,153 @@ def _box_pairs(
     a, b = boxes_a[keep_a], boxes_b[keep_b]
     # Point boxes without a tolerance lie in one cell each: no pair can come twice.
     single_cells = tolerance_m == 0.0 and bool(np.all(a[:, 0] == a[:, 1]))
-    sizes = np.concatenate([(a[:, 1] - a[:, 0]).max(axis=1), (b[:, 1] - b[:, 0]).max(axis=1)])
-    # Point boxes (the test points of a point-in-shell test) do not set the cell size.
-    sizes = sizes[sizes > 0.0]
-    typical = float(np.median(sizes)) if len(sizes) else 0.0
-    cell = max(typical, float((hi - lo).max()) / 1024.0, tolerance_m)
-    if cell <= 0.0:
-        # All boxes are the same single point: any cell size puts them in one cell.
-        cell = 1.0
-    while True:
-        dims = np.floor((hi - lo) / cell).astype(np.int64) + 1
-        cells_a = _cell_ranges(a, lo, cell, dims, tolerance_m)
-        cells_b = _cell_ranges(b, lo, cell, dims, tolerance_m)
-        if int(cells_a[2].sum() + cells_b[2].sum()) <= _MAX_CELL_ENTRIES:
+    cell = _cell_size(a, b, lo, hi, tolerance_m)
+    # Doubling the cell size cuts the entries of the boxes larger than a cell, but puts more
+    # boxes in every cell: double only while that at least halves the entries. Past that,
+    # and always once the boxes alone exceed the cap (each box takes at least one entry),
+    # pair blocks of boxes instead: a block of b with at most half the cap of entries, and
+    # a block of a with the rest. Each pair comes from the one pair of blocks that holds
+    # its two boxes, so the pairs found do not depend on the blocks.
+    half = _MAX_CELL_ENTRIES // 2
+    dims, cells_a, cells_b = _grid(a, b, lo, hi, cell, tolerance_m)
+    entries = int(cells_a[2].sum() + cells_b[2].sum())
+    while entries > _MAX_CELL_ENTRIES:
+        wider = _grid(a, b, lo, hi, 2.0 * cell, tolerance_m)
+        wider_entries = int(wider[1][2].sum() + wider[2][2].sum())
+        # Every single box must fit in a block.
+        blocks_fit = max(int(cells_a[2].max()), int(cells_b[2].max())) <= half
+        if blocks_fit and 2 * wider_entries > entries:
             break
         cell *= 2.0
+        dims, cells_a, cells_b = wider
+        entries = wider_entries
+    if entries <= _MAX_CELL_ENTRIES:
+        sorted_b = _sorted_entries(cells_b, dims)
+        for pa, pb in _grid_pairs(a, b, cells_a, sorted_b, dims, tolerance_m, single_cells):
+            yield keep_a[pa], keep_b[pb]
+        return
+    for start_b, stop_b in _blocks(cells_b[2], half):
+        block_b = _cell_block(cells_b, start_b, stop_b)
+        # The entries of the b block, sorted once for all the a blocks.
+        sorted_b = _sorted_entries(block_b, dims)
+        budget_a = _MAX_CELL_ENTRIES - len(sorted_b[0])
+        for start_a, stop_a in _blocks(cells_a[2], budget_a):
+            block_a = _cell_block(cells_a, start_a, stop_a)
+            for pa, pb in _grid_pairs(
+                a[start_a:stop_a],
+                b[start_b:stop_b],
+                block_a,
+                sorted_b,
+                dims,
+                tolerance_m,
+                single_cells,
+            ):
+                yield keep_a[start_a + pa], keep_b[start_b + pb]
+
+
+def _cell_size(
+    a: NDArray[np.float64],
+    b: NDArray[np.float64],
+    lo: NDArray[np.float64],
+    hi: NDArray[np.float64],
+    tolerance_m: float,
+) -> NDArray[np.float64]:
+    """Starting cell size of the broad-phase grid along each axis.
+
+    Along each axis the cell is the median length of the boxes along that axis: an
+    algorithmic choice, the same median as for one cell size for all axes, taken per axis.
+    One cell size set by the largest side of each box puts boxes that are long along one
+    axis in cells as large across it: boxes 0.2 m tall over a dense sheet of points put
+    the whole sheet in a few cells, and the broad phase tested most pairs (issue #1652).
+    Per axis, a box no longer than the cell takes at most two cells along it (a few more
+    with a tolerance), so the boxes that are long along an axis take few entries along it
+    whenever they are at least half of the boxes with a length along it. Where they are
+    fewer (thin sticks in three directions), each takes many cells along its long axis;
+    the entry cap and the doubling of the cell size in :func:`_box_pairs` bound those.
+    Boxes without a length along an axis (the test points of a point-in-shell test, a flat
+    sheet) do not set the cell along it. A cell is never smaller than the tolerance or than
+    1/1024 of the largest side of the region where the two sets of boxes meet, which bounds
+    the cells per axis. The pairs found do not depend on the cell size.
+    """
+    lengths = np.concatenate([a[:, 1] - a[:, 0], b[:, 1] - b[:, 0]])
+    cell = np.empty(3)
+    floor = max(float((hi - lo).max()) / 1024.0, tolerance_m)
+    for axis in range(3):
+        along = lengths[:, axis]
+        along = along[along > 0.0]
+        typical = float(np.median(along)) if len(along) else 0.0
+        cell[axis] = max(typical, floor)
+    # All boxes are the same single point: any cell size puts them in one cell.
+    cell[cell <= 0.0] = 1.0
+    return cell
+
+
+def _require_finite(values: NDArray[np.float64], what: str) -> None:
+    """Raise :class:`ValueError` when any of ``values`` is NaN or infinite."""
+    if not np.all(np.isfinite(values)):
+        raise ValueError(f"{what} must be finite")
+
+
+def _grid(
+    a: NDArray[np.float64],
+    b: NDArray[np.float64],
+    lo: NDArray[np.float64],
+    hi: NDArray[np.float64],
+    cell: NDArray[np.float64],
+    tolerance_m: float,
+) -> tuple[NDArray[np.int64], _Cells, _Cells]:
+    """Cells per axis of a uniform grid, and the cell ranges of the boxes on it."""
+    dims = np.floor((hi - lo) / cell).astype(np.int64) + 1
+    return (
+        dims,
+        _cell_ranges(a, lo, cell, dims, tolerance_m),
+        _cell_ranges(b, lo, cell, dims, tolerance_m),
+    )
+
+
+def _cell_block(cells: _Cells, start: int, stop: int) -> _Cells:
+    first, extent, counts = cells
+    return first[start:stop], extent[start:stop], counts[start:stop]
+
+
+def _blocks(counts: NDArray[np.int64], budget: int) -> Iterator[tuple[int, int]]:
+    """Consecutive ranges of boxes whose cell entries add up to at most ``budget`` each.
+
+    A box with more entries than ``budget`` gets a range of its own.
+    """
+    cumulative = np.cumsum(counts)
+    start = 0
+    while start < len(counts):
+        offset = int(cumulative[start - 1]) if start > 0 else 0
+        stop = max(int(np.searchsorted(cumulative, offset + budget, side="right")), start + 1)
+        yield start, stop
+        start = stop
+
+
+def _sorted_entries(
+    cells: _Cells, dims: NDArray[np.int64]
+) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+    """Cell key and owning box of every (box, cell) incidence, sorted by cell key."""
+    keys, owner = _cell_entries(*cells, dims)
+    order = np.argsort(keys, kind="stable")
+    return keys[order], owner[order]
+
+
+def _grid_pairs(
+    a: NDArray[np.float64],
+    b: NDArray[np.float64],
+    cells_a: _Cells,
+    sorted_b: tuple[NDArray[np.int64], NDArray[np.int64]],
+    dims: NDArray[np.int64],
+    tolerance_m: float,
+    single_cells: bool,
+) -> Iterator[tuple[NDArray[np.int64], NDArray[np.int64]]]:
+    """Pairs of overlapping boxes of ``a`` and ``b`` that share a cell, in chunks.
+
+    ``sorted_b`` holds the entries of ``b`` from :func:`_sorted_entries`.
+    """
+    keys_b, owner_b = sorted_b
     keys_a, owner_a = _cell_entries(*cells_a, dims)
-    keys_b, owner_b = _cell_entries(*cells_b, dims)
-    order = np.argsort(keys_b, kind="stable")
-    keys_b, owner_b = keys_b[order], owner_b[order]
     left = np.searchsorted(keys_b, keys_a, side="left")
     counts = np.searchsorted(keys_b, keys_a, side="right") - left
     cumulative = np.cumsum(counts)
@@ -503,7 +767,7 @@ def _box_pairs(
             (a[pa, 0] <= b[pb, 1] + tolerance_m) & (b[pb, 0] <= a[pa, 1] + tolerance_m), axis=1
         )
         if meet.any():
-            yield keep_a[pa[meet]], keep_b[pb[meet]]
+            yield pa[meet], pb[meet]
         start = stop
 
 
@@ -518,10 +782,10 @@ def _boxes_meeting(
 def _cell_ranges(
     boxes: NDArray[np.float64],
     lo: NDArray[np.float64],
-    cell: float,
+    cell: NDArray[np.float64],
     dims: NDArray[np.int64],
     tolerance_m: float,
-) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]:
+) -> _Cells:
     """First cell, cells per axis and cell count of every box."""
     first = np.clip(np.floor((boxes[:, 0] - tolerance_m - lo) / cell), 0, dims - 1)
     last = np.clip(np.floor((boxes[:, 1] + tolerance_m - lo) / cell), 0, dims - 1)

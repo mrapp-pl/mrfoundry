@@ -285,7 +285,8 @@ def test_a_level_that_is_not_a_number_is_rejected(bad: object) -> None:
 )
 @pytest.mark.parametrize("name", ["parting_plane_offset_m", "gate_level_m"])
 def test_a_level_that_is_not_an_int_or_a_float_is_rejected(name: str, bad: object) -> None:
-    # The same policy as the rules' check_finite and the calibration statistics.
+    # The same policy as the calibration statistics. The rules' check_finite is wider: it
+    # accepts any numbers.Real except a bool, so also the float32, int64 and Fraction here.
     levels = {"parting_plane_offset_m": 0.1, name: bad}
     with pytest.raises(TypeError, match=f"{name} must be a number"):
         casting_heights(_box(), UP_Z, **levels)  # type: ignore[arg-type]

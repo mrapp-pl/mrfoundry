@@ -128,6 +128,84 @@ def test_main_missing_run_file(tmp_path: Path) -> None:
         tool.main([str(tmp_path / "nope.json"), "--out", str(tmp_path / "s.json")])
 
 
+def _bad_path_cases(tmp_path: Path) -> list[tuple[str, Path, str]]:
+    """``(option, path, expected message)`` for output paths that cannot be written."""
+    a_file = tmp_path / "file.txt"
+    a_file.write_text("", encoding="utf-8")
+    a_dir = tmp_path / "dir"
+    a_dir.mkdir()
+    return [
+        ("--out", tmp_path / "nope" / "s.json", "does not exist"),
+        ("--out", a_file / "s.json", "is not a directory"),
+        ("--out", a_dir, "is a directory, not a file"),
+        ("--markdown", tmp_path / "nope" / "r.md", "does not exist"),
+        ("--markdown", a_file / "r.md", "is not a directory"),
+        ("--markdown", a_dir, "is a directory, not a file"),
+    ]
+
+
+def test_main_refuses_unwritable_out_or_markdown_before_reading_runs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Issue #1566: these ended in a FileNotFoundError / IsADirectoryError traceback, with
+    # --markdown only after summary.json had been written.
+    tool = _load_tool()
+    # A corrupt run file: had it been read first, the tool would stop with exit code 1.
+    run = tmp_path / "corrupt.json"
+    run.write_text("{", encoding="utf-8")
+    for option, path, message in _bad_path_cases(tmp_path):
+        out = tmp_path / "s.json"
+        if option == "--out":
+            args = [str(run), "--out", str(path)]
+        else:
+            args = [str(run), "--out", str(out), "--markdown", str(path)]
+        with pytest.raises(SystemExit) as excinfo:
+            tool.main(args)
+        assert excinfo.value.code == 2, (option, path)
+        err = capsys.readouterr().err
+        assert f"argument {option}:" in err
+        assert message in err
+        assert not out.exists()
+
+
+def test_main_refuses_missing_baseline(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # Issue #1566: a mistyped --baseline was dropped silently and looked like a first run.
+    tool = _load_tool()
+    run = _write_run(tmp_path / "1.json", [_row("cube", 1.0)])
+    out = tmp_path / "s.json"
+    typo = tmp_path / "typo.json"
+    with pytest.raises(SystemExit) as excinfo:
+        tool.main([str(run), "--out", str(out), "--baseline", str(typo)])
+    assert excinfo.value.code == 2
+    err = capsys.readouterr().err
+    assert f"argument --baseline: '{typo}' does not exist" in err
+    assert not out.exists()
+
+
+def test_main_baseline_that_is_a_directory_warns_as_unreadable(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tool = _load_tool()
+    run = _write_run(tmp_path / "1.json", [_row("cube", 1.0)])
+    base = tmp_path / "base"
+    base.mkdir()
+    assert tool.main([str(run), "--out", str(tmp_path / "s.json"), "--baseline", str(base)]) == 0
+    assert "::warning title=EDT benchmark baseline unreadable::" in capsys.readouterr().out
+
+
+def test_cli_missing_out_folder_prints_no_traceback(tmp_path: Path) -> None:
+    run = _write_run(tmp_path / "1.json", [_row("cube", 1.0)])
+    proc = subprocess.run(
+        [sys.executable, str(TOOL), str(run), "--out", str(tmp_path / "nope" / "s.json")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 2
+    assert "Traceback" not in proc.stderr
+    assert proc.stderr.strip().splitlines()[-1].endswith("does not exist")
+
+
 def _hs_entry(
     shape: str, target: float, total_s: float, status: str = "ok", detail: str = ""
 ) -> dict[str, Any]:

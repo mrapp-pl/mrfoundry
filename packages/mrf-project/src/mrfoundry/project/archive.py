@@ -26,7 +26,7 @@ import struct
 import sys
 import zipfile
 import zlib
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NoReturn
@@ -38,6 +38,7 @@ from mrfoundry.project.errors import (
     ArchiveTooLargeError,
     CorruptedProjectError,
     NewerSchemaVersionError,
+    UnsafeArchiveError,
     UnsupportedSchemaVersionError,
 )
 from mrfoundry.project.migrations import DEFAULT_MIGRATIONS, MigrationRegistry, RawDocuments
@@ -538,6 +539,20 @@ def _to_json_bytes(model: Project | Provenance) -> bytes:
     return (model.model_dump_json(indent=2) + "\n").encode("utf-8")
 
 
+@contextlib.contextmanager
+def _naming_the_file(source: Path) -> Iterator[None]:
+    """Add ``source`` to an :class:`UnsafeArchiveError` from an entry name check.
+
+    The checks in ``paths.py`` know only the entry names; name the file like every
+    other load error and keep the exception class.
+    """
+    try:
+        yield
+    except UnsafeArchiveError as exc:
+        msg = f"{source}: {exc}"
+        raise UnsafeArchiveError(msg) from exc
+
+
 def _read_entries(
     archive: zipfile.ZipFile, source: Path, max_uncompressed_bytes: int
 ) -> dict[str, bytes]:
@@ -545,7 +560,8 @@ def _read_entries(
     seen: set[str] = set()
     declared_bytes = 0
     for info in infos:
-        validate_member_name(info.filename)
+        with _naming_the_file(source):
+            validate_member_name(info.filename)
         if info.filename in seen:
             msg = f"{source} is damaged: duplicate archive entry {info.filename!r}"
             raise CorruptedProjectError(msg)
@@ -554,8 +570,9 @@ def _read_entries(
             msg = f"{source}: encrypted archive entry {info.filename!r} is not supported"
             raise CorruptedProjectError(msg)
         declared_bytes += info.file_size
-    validate_member_names_distinct_case(info.filename for info in infos)
-    validate_member_names_file_or_folder(info.filename for info in infos)
+    with _naming_the_file(source):
+        validate_member_names_distinct_case(info.filename for info in infos)
+        validate_member_names_file_or_folder(info.filename for info in infos)
     if declared_bytes > max_uncompressed_bytes:
         msg = (
             f"{source} expands to {declared_bytes} bytes, "

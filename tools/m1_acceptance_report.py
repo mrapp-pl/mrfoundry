@@ -30,7 +30,11 @@ evidence that decides it (the file it read and the number that counts):
 States: ``done``; ``not done``; ``pending (A)`` (partner A's part, not checked here). The
 exit status is 1 when any check is ``not done``, otherwise 0, as in
 ``tools/m0_acceptance_report.py`` (a pending row does not fail). An ``--out`` whose folder
-does not exist, or that is a directory, is a usage error with status 2 before any check runs.
+does not exist, that is a directory, or that the file system refuses to look up (for example
+a name that is too long), is a usage error with status 2 before any check runs. When writing
+``--out`` fails after the report is printed (for example a full disk or a read-only file),
+the tool prints one ``error:`` line that names the file and exits with status 2, so a caller
+can tell it apart from a check that is ``not done`` (status 1).
 
 Nothing here is a physical constant or a tolerance: the tool only counts rows and numbers.
 """
@@ -328,12 +332,39 @@ def _check_out(parser: argparse.ArgumentParser, out: Path | None) -> None:
     if out is None:
         return
     folder = out.parent
-    if not folder.exists():
+    try:
+        folder_exists = folder.exists()
+        folder_is_dir = folder.is_dir()
+        out_is_dir = out.is_dir()
+    except OSError as error:
+        # For example a name longer than the file system allows.
+        parser.error(f"argument --out: {_os_error_message(out, error)}")
+    if not folder_exists:
         parser.error(f"argument --out: folder '{folder}' does not exist")
-    if not folder.is_dir():
+    if not folder_is_dir:
         parser.error(f"argument --out: '{folder}' is not a directory")
-    if out.is_dir():
+    if out_is_dir:
         parser.error(f"argument --out: '{out}' is a directory, not a file")
+
+
+def _os_error_message(path: Path, error: OSError) -> str:
+    """One line for ``error`` that names ``path`` once."""
+    message = " ".join(str(error).split())
+    # An error with a file name already names it (on Windows in repr form, with doubled
+    # backslashes, so a plain substring test would miss it).
+    if error.filename is None and str(path) not in message:
+        message = f"{path}: {message}"
+    return message
+
+
+def _write_out(path: Path, text: str) -> bool:
+    """Write ``text`` to ``path``; on failure print one ``error:`` line and return ``False``."""
+    try:
+        path.write_text(text, encoding="utf-8")
+    except OSError as error:
+        print(f"error: cannot write --out: {_os_error_message(path, error)}", file=sys.stderr)
+        return False
+    return True
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -343,8 +374,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     checks = run_checks(args.step_interop_report, args.report, args.onshape_table)
     report = format_report(checks)
     print(report)
-    if args.out is not None:
-        args.out.write_text(report + "\n", encoding="utf-8")
+    if args.out is not None and not _write_out(args.out, report + "\n"):
+        return 2
     failed = [f"{c.number} {c.title}" for c in checks if c.is_failure]
     if failed:
         print(f"M1 acceptance not done: {', '.join(failed)}", file=sys.stderr)

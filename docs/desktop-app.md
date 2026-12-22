@@ -81,7 +81,7 @@ window is not modal, so it can stay open next to the main window, and it follows
 language. The same table is described in [Keyboard shortcuts](user/keyboard-shortcuts.md).
 The entry has the key Ctrl+F1, and it stays available while an analysis or another job runs.
 
-**Help > About** shows the version and, when the app could write one, the path of its log file.
+**Help > About** shows the version, the license and, when the app could write one, the path of its log file.
 **Help > Third-party licenses** opens the license notices installed with the app.
 **Help > About Qt** shows the standard About Qt dialog of Qt, the GUI toolkit of the app, with
 the Qt version the app runs on.
@@ -428,7 +428,7 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   surface, and "not computed" for analyses stored before the modulus was added. A modulus
   computed with an older modulus method version is marked with a warning sign (⚠) in the
   **Modulus [mm]** column; its tooltip and the Distance field panel say "Computed with an older
-  modulus method (v1, current v2); run the analysis again."
+  modulus method (v2, current v3); run the analysis again."
 - **Voxel volume vs model volume**: how far the voxel volume is from the volume of the model, in
   percent with its sign, with the tolerance. The modulus carries this error.
 - **For comparison only, r/k**: the maximum distance divided by 1 (plate), 2 (cylinder) and 3

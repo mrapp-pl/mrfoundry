@@ -698,7 +698,7 @@ def main(argv: list[str] | None = None) -> int:
         for target in args.voxels:
             free_gb = free_physical_bytes() / BYTES_PER_GB
             if free_gb < args.min_free_gb:
-                print(f"skip {shape} {target:.0e}: free {free_gb:.2f} GB < {args.min_free_gb}")
+                print(f"skip {shape} {target:.17g}: free {free_gb:.2f} GB < {args.min_free_gb}")
                 continue
             result = run_case(
                 Case(shape, target, args.step),
@@ -708,7 +708,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             summary = summarize(result)
             print(
-                f"{args.step} {shape} target {target:.0e}: {result.status} {result.detail} "
+                f"{args.step} {shape} target {target:.17g}: {result.status} {result.detail} "
                 f"inside={result.inside_voxels} cells={result.cells} {summary} load={result.load}",
                 flush=True,
             )

@@ -86,6 +86,8 @@ class SourceRef(BaseModel):
     def _page_not_blank(cls, page: str) -> str:
         if not page.strip():
             raise ValueError("page must not be blank")
+        if TODO_SOURCE in page:
+            raise ValueError(f'write source = "{TODO_SOURCE}" instead of a placeholder page')
         return page
 
 

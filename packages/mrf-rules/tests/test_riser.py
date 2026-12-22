@@ -8,10 +8,13 @@ import math
 import random
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from decimal import Decimal
+from fractions import Fraction
 
+import numpy as np
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from mrfoundry.core.validity import WarningCode
@@ -242,6 +245,22 @@ def test_time_basis_rejects_invalid_exponent(exponent: float) -> None:
             chvorinov_exponent=exponent,
             chvorinov_exponent_source_keys=EXPONENT_KEY,
         )
+
+
+@pytest.mark.parametrize("exponent", [0.01, 0.5, 100.0])
+def test_time_basis_does_not_check_the_range_of_the_exponent(exponent: float) -> None:
+    # No source for a validity range of n is known yet (issue #1675), so a mistyped exponent
+    # gives no warning, as the docstring states.
+    result = required_riser_modulus_m(
+        0.02,
+        margin=1.2,
+        basis="time",
+        source_keys=KEY,
+        chvorinov_exponent=exponent,
+        chvorinov_exponent_source_keys=EXPONENT_KEY,
+    )
+    assert result.value == pytest.approx(1.2 ** (1.0 / exponent) * 0.02, rel=1e-12)
+    assert result.warnings == ()
 
 
 def test_time_basis_needs_a_smaller_riser_than_modulus_basis() -> None:
@@ -747,6 +766,39 @@ def test_efficiency_not_above_shrinkage_can_never_feed() -> None:
     assert result.source_keys == KEY
 
 
+@pytest.mark.parametrize(
+    ("riser_volume_m3", "fed_volume_m3", "efficiency", "shrinkage"),
+    [
+        # The example of issue #1673.
+        (1.0, 1e-20, 0.5, 0.5),
+        # V_C / V_R just below 2**-53, half the last digit of V_R.
+        (1.0, math.nextafter(2.0**-53, 0.0), 0.5, 0.5),
+        # eta one float below beta: eta V_R and beta V_R round to the same float.
+        (0.005, 1e-20, math.nextafter(0.2, 0.0), 0.2),
+    ],
+)
+def test_efficiency_not_above_shrinkage_is_rejected_when_the_volumes_round_equal(
+    riser_volume_m3: float, fed_volume_m3: float, efficiency: float, shrinkage: float
+) -> None:
+    # V_C is lost in the rounding of V_C + V_R, so the reported volumes show no shortfall.
+    # The riser is still rejected, with a warning that says why.
+    result = riser_feed_volume_check(
+        riser_volume_m3,
+        fed_volume_m3,
+        feed_efficiency=efficiency,
+        feed_efficiency_source_keys=KEY,
+        shrinkage=shrinkage,
+        shrinkage_source_keys=KEY,
+    )
+    assert result.value.available_m3 == result.value.required_m3
+    assert not result.value.sufficient
+    assert result.value.minimum_riser_volume_m3 is None
+    assert codes(result) == {(WarningCode.OUT_OF_RANGE, FEED_VOLUME_RATIO_QUANTITY)}
+    (warning,) = result.warnings
+    assert warning.value == 1.0
+    assert "no riser volume is enough" in warning.message
+
+
 def test_zero_shrinkage_needs_no_feed() -> None:
     result = riser_feed_volume_check(
         1e-4,
@@ -789,6 +841,8 @@ def test_feed_volume_without_sources_warns() -> None:
     # volume underflow to zero (test_feed_volume_refuses_an_underflowing_required_volume).
     shrinkage=st.one_of(st.just(0.0), st.floats(min_value=1e-6, max_value=0.2)),
 )
+# Far outside the strategies: V_C is below the last digit of V_R (issue #1673).
+@example(riser_volume_m3=1.0, fed_volume_m3=1e-20, efficiency=0.5, shrinkage=0.5)
 def test_feed_volume_balance_agrees_with_minimum(
     riser_volume_m3: float, fed_volume_m3: float, efficiency: float, shrinkage: float
 ) -> None:
@@ -801,12 +855,15 @@ def test_feed_volume_balance_agrees_with_minimum(
         shrinkage_source_keys=KEY,
     ).value
     minimum = check.minimum_riser_volume_m3
-    if not check.sufficient:
-        # A rejected riser always shows the shortfall in the volumes it reports.
-        assert check.available_m3 < check.required_m3
     if minimum is None:
+        # The two volumes can be equal after rounding
+        # (test_efficiency_not_above_shrinkage_is_rejected_when_the_volumes_round_equal).
         assert not check.sufficient
+        assert check.available_m3 <= check.required_m3
     else:
+        if not check.sufficient:
+            # The volumes it reports show the shortfall.
+            assert check.available_m3 < check.required_m3
         assert check.sufficient == (
             riser_volume_m3 >= minimum or check.available_m3 >= check.required_m3
         )
@@ -1001,3 +1058,100 @@ def test_zero_shrinkage_is_still_allowed() -> None:
     assert check.required_m3 == 0.0
     assert check.minimum_riser_volume_m3 == 0.0
     assert check.sufficient
+
+
+# ---------------------------------------------------------------------------
+# Number types (issue #1672)
+# ---------------------------------------------------------------------------
+
+# A number is any numbers.Real but a bool, as in mrf-core, so a NumPy scalar is accepted and
+# used as the float it converts to. 0.25 is a valid value of every input (and exact in a
+# float16).
+
+
+@pytest.mark.parametrize("kind", ["float16", "float32", "float64"])
+@pytest.mark.parametrize(("name", "call"), _input_calls())
+def test_a_numpy_number_gives_the_result_of_its_python_float(
+    name: str, call: Callable[[float], object], kind: str
+) -> None:
+    value = getattr(np, kind)(0.25)
+    # repr, not ==: it also shows that no NumPy scalar reaches the result.
+    assert repr(call(value)) == repr(call(float(value)))
+
+
+def test_a_numpy_margin_without_a_source_gives_the_result_of_its_python_float() -> None:
+    # The example of issue #1672, with its warnings: the margin they carry is a float too.
+    margin = np.float32(0.9)
+    result = required_riser_modulus_m(
+        0.02,
+        margin=margin,  # type: ignore[arg-type]
+        basis="modulus",
+        source_keys=(),
+    )
+    expected = required_riser_modulus_m(0.02, margin=float(margin), basis="modulus", source_keys=())
+    assert repr(result) == repr(expected)
+    assert codes(result) == {
+        (WarningCode.OUT_OF_RANGE, MODULUS_MARGIN_QUANTITY),
+        (WarningCode.MISSING_SOURCE, MODULUS_MARGIN_QUANTITY),
+    }
+    assert all(type(warning.value) is float for warning in result.warnings)
+
+
+@pytest.mark.parametrize(("name", "call"), _input_calls())
+def test_a_negative_numpy_number_is_shown_as_given(
+    name: str, call: Callable[[float], object]
+) -> None:
+    # The message shows -0.1, the value as given, as for a Python float, not
+    # -0.10000000149011612, the float it converts to.
+    shown = rf"^{name} = -0\.1 must "
+    with pytest.raises(ValueError, match=shown) as numpy_error:
+        call(np.float32(-0.1))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match=shown) as float_error:
+        call(-0.1)
+    assert str(numpy_error.value) == str(float_error.value)
+
+
+# None is left out: it is how chvorinov_exponent is not given.
+@pytest.mark.parametrize("value", ["0.25", [0.25], True, Decimal("0.25")])
+@pytest.mark.parametrize(("name", "call"), _input_calls())
+def test_an_input_that_is_not_a_number_is_a_type_error(
+    name: str, call: Callable[[float], object], value: object
+) -> None:
+    with pytest.raises(TypeError, match=rf"^{name} must be a number, got {type(value).__name__}$"):
+        call(value)  # type: ignore[arg-type]
+
+
+@pytest.fixture
+def default_int_max_str_digits() -> Generator[None]:
+    """Run a test with Python's default int-to-str digit limit and restore the limit after."""
+    previous = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(sys.int_info.default_max_str_digits)
+    try:
+        yield
+    finally:
+        sys.set_int_max_str_digits(previous)
+
+
+# About -10, but written with more digits than Python turns into a str by default: the sign
+# check describes it instead of failing on the digit limit while it formats its message.
+LONG_NEGATIVE_FRACTION = Fraction(-(10**5000) - 1, 10**4999)
+
+
+@pytest.mark.usefixtures("default_int_max_str_digits")
+@pytest.mark.parametrize(("name", "call"), _input_calls())
+def test_a_negative_fraction_too_large_to_show_is_described(
+    name: str, call: Callable[[float], object]
+) -> None:
+    with pytest.raises(
+        ValueError, match=rf"^{name} = a Fraction too large to show must (be positive|not be)"
+    ):
+        call(LONG_NEGATIVE_FRACTION)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(("name", "call"), _input_calls())
+def test_a_nonzero_input_that_rounds_to_zero_is_rejected(
+    name: str, call: Callable[[float], object]
+) -> None:
+    # Not taken as a zero, not even for shrinkage, which may be zero.
+    with pytest.raises(ValueError, match=rf"^{name} = .* is too small for a float: it rounds"):
+        call(Fraction(1, 10**400))  # type: ignore[arg-type]

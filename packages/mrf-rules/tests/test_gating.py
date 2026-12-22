@@ -8,9 +8,11 @@ not literature or foundry values. The source keys are made up and are not real r
 import math
 import re
 import sys
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterator, Sequence
+from fractions import Fraction
 from typing import Any
 
+import numpy as np
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -24,7 +26,7 @@ from mrfoundry.core.units import (
     is_si_unit,
     m2_to_cm2,
 )
-from mrfoundry.core.validity import Result, ValidityRange, WarningCode
+from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
 from mrfoundry.rules import gating, sources
 from mrfoundry.rules.gating import (
     CASTING_HEIGHT_ABOVE_GATE_QUANTITY,
@@ -34,13 +36,17 @@ from mrfoundry.rules.gating import (
     FILTER_TO_CHOKE_RATIO_QUANTITY,
     GATING_RATIO_QUANTITY,
     GRAVITY_QUANTITY,
+    HEAD_QUANTITY,
+    HEAD_RATIO_QUANTITY,
     INGATE_VELOCITY_QUANTITY,
     LOSS_COEFFICIENT_QUANTITY,
     MAX_COUNT,
+    MIN_HEAD_RATIO,
     MOLD_CLASS_QUANTITY,
     POUR_TIME_CHART_MASS_QUANTITY,
     POUR_TIME_CHART_QUANTITY,
     POUR_TIME_COEFFICIENT_QUANTITY,
+    RISER_TOP_QUANTITY,
     RUNNER_TYPE_QUANTITY,
     VELOCITY_LIMIT_QUANTITY,
     VELOCITY_REDUCER_QUANTITY,
@@ -214,8 +220,8 @@ def test_effective_head_top_gate_is_the_head() -> None:
 
 
 def test_effective_head_bottom_gate_is_head_minus_half_the_casting() -> None:
-    result = effective_head_m(0.3, casting_height_above_gate_m=0.2, casting_height_m=0.2)
-    assert result.value == pytest.approx(0.3 - 0.2 / 2.0, rel=1e-15)
+    result = effective_head_m(0.4, casting_height_above_gate_m=0.2, casting_height_m=0.2)
+    assert result.value == pytest.approx(0.4 - 0.2 / 2.0, rel=1e-15)
     assert result.warnings == ()
 
 
@@ -227,8 +233,8 @@ def test_effective_head_in_between() -> None:
 
 @pytest.mark.parametrize(("above_m", "clamped_m"), [(-0.05, 0.0), (0.25, 0.2)])
 def test_effective_head_clamps_p_with_a_warning(above_m: float, clamped_m: float) -> None:
-    result = effective_head_m(0.3, casting_height_above_gate_m=above_m, casting_height_m=0.2)
-    expected = effective_head_m(0.3, casting_height_above_gate_m=clamped_m, casting_height_m=0.2)
+    result = effective_head_m(0.4, casting_height_above_gate_m=above_m, casting_height_m=0.2)
+    expected = effective_head_m(0.4, casting_height_above_gate_m=clamped_m, casting_height_m=0.2)
     assert result.value == expected.value
     (warning,) = result.warnings
     assert warning.code is WarningCode.OUT_OF_RANGE
@@ -237,59 +243,235 @@ def test_effective_head_clamps_p_with_a_warning(above_m: float, clamped_m: float
     assert warning.valid_range == ValidityRange(min=0.0, max=0.2, unit="m")
 
 
+def warning_on(result: Result[float], quantity: str) -> RuleWarning:
+    (warning,) = (w for w in result.warnings if w.quantity == quantity)
+    assert warning.code is WarningCode.OUT_OF_RANGE
+    # A machine-readable range that contradicts its own warning would mislead a consumer.
+    assert warning.value is not None
+    assert warning.valid_range is not None
+    assert not warning.valid_range.contains(warning.value)
+    return warning
+
+
+@pytest.mark.parametrize(
+    ("head_m", "above_m", "height_m", "filled_m", "expected_m"),
+    [
+        # Gate inside the casting or at its bottom: C' = C - (P - H), P' = H.
+        # C' = 0.15, H_eff = 0.15 - 0.15 / 2.
+        (0.15, 0.2, 0.2, 0.15, 0.075),
+        # H - C / 2 is zero and negative for the whole casting; for the part it is H / 2.
+        (0.1, 0.2, 0.2, 0.1, 0.05),
+        (0.05, 0.2, 0.2, 0.05, 0.025),
+        # C' = 0.4 - (0.2 - 0.1) = 0.3, H_eff = 0.1 - 0.01 / 0.6.
+        (0.1, 0.2, 0.4, 0.3, 0.1 - 0.01 / 0.6),
+        # Gate below the casting, P > C: P' = C' = 0.2 - (0.25 - 0.21) = 0.16 (issue #1674).
+        (0.21, 0.25, 0.2, 0.16, 0.13),
+        (0.15, 0.25, 0.2, 0.1, 0.1),
+    ],
+)
+def test_a_metal_level_below_the_casting_top_gives_the_head_of_the_part_that_fills(
+    head_m: float, above_m: float, height_m: float, filled_m: float, expected_m: float
+) -> None:
+    result = effective_head_m(
+        head_m, casting_height_above_gate_m=above_m, casting_height_m=height_m
+    )
+    assert result.value == pytest.approx(expected_m, rel=1e-14)
+    warning = warning_on(result, HEAD_QUANTITY)
+    assert warning.value == head_m
+    assert warning.valid_range == ValidityRange(min=above_m, max=math.inf, unit="m")
+    assert "cannot fill" in warning.message
+    stated = re.search(r"fills up to (\S+) m of its height", warning.message)
+    assert stated is not None
+    assert float(stated.group(1)) == pytest.approx(filled_m, rel=1e-14)
+    # The low-head warning uses the given P, and so does the one about the gate level.
+    assert warning_on(result, HEAD_RATIO_QUANTITY).value == head_m / above_m
+    quantities = {HEAD_QUANTITY, HEAD_RATIO_QUANTITY}
+    if above_m > height_m:
+        quantities.add(CASTING_HEIGHT_ABOVE_GATE_QUANTITY)
+        assert warning_on(result, CASTING_HEIGHT_ABOVE_GATE_QUANTITY).value == above_m
+    assert {w.quantity for w in result.warnings} == quantities
+
+
 @pytest.mark.parametrize(
     ("head_m", "above_m", "height_m"),
     [
-        # H - C / 2 = 0.1 - 0.1 = 0 and 0.05 - 0.1 < 0: H_eff <= 0 needs H < P.
-        (0.1, 0.2, 0.2),
-        (0.05, 0.2, 0.2),
-        # H just below P.
-        (math.nextafter(0.2, 0.0), 0.2, 0.2),
-        (math.nextafter(0.1, 0.0), 0.1, 1.0),
-        # P^2 / (2 C) < H < P: H_eff = 0.05 m and 0.055 m would be positive (issue #718).
-        (0.15, 0.2, 0.2),
-        (0.06, 0.1, 1.0),
-        # Near H = P^2 / (2 C), H_eff would be about 1e-17 m by cancellation (issue #718).
-        (math.nextafter(0.1, 1.0), 0.2, 0.2),
+        (0.2, 10.0, 0.2),  # the casting is far above the metal level (issue #1674)
+        (0.25, 0.75, 0.5),  # H = P - C exactly: the level is at the bottom of the casting
+        (math.nextafter(0.25, 0.0), 0.75, 0.5),
     ],
 )
-def test_a_metal_level_below_the_casting_top_is_an_error(
+def test_a_metal_level_that_does_not_reach_the_casting_is_an_error(
     head_m: float, above_m: float, height_m: float
 ) -> None:
-    with pytest.raises(ValueError, match="below the top of the casting"):
+    with pytest.raises(ValueError, match="no metal reaches the casting"):
         effective_head_m(head_m, casting_height_above_gate_m=above_m, casting_height_m=height_m)
 
 
+def test_a_metal_level_just_above_the_casting_bottom_is_calculated() -> None:
+    head_m = math.nextafter(0.25, 1.0)
+    result = effective_head_m(head_m, casting_height_above_gate_m=0.75, casting_height_m=0.5)
+    # A layer C' of one float step fills. The decided formula gives H - C'/2, about H (issue
+    # #1674). It does not model that this layer, above the gate, has almost no head over it.
+    assert result.value == pytest.approx(0.25, rel=1e-15)
+    assert f"fills up to {head_m - 0.25} m" in warning_on(result, HEAD_QUANTITY).message
+
+
+def test_the_height_that_fills_is_rounded_once() -> None:
+    # C' = C - (P - H) is exactly H = 1e-20 m here. A plain C - (P - H) rounds P - H to 1 and
+    # gives 0, which would wrongly mean that no metal reaches the casting.
+    result = effective_head_m(1e-20, casting_height_above_gate_m=1.0, casting_height_m=1.0)
+    assert result.value == pytest.approx(5e-21, rel=1e-15)
+    assert "fills up to 1e-20 m" in warning_on(result, HEAD_QUANTITY).message
+
+
+@pytest.mark.parametrize(("above_m", "height_m"), [(0.2, 0.2), (0.1, 1.0), (0.25, 0.2)])
+def test_the_effective_head_is_continuous_at_the_casting_top(
+    above_m: float, height_m: float
+) -> None:
+    def at(head_m: float) -> Result[float]:
+        return effective_head_m(
+            head_m, casting_height_above_gate_m=above_m, casting_height_m=height_m
+        )
+
+    level, below = at(above_m), at(math.nextafter(above_m, 0.0))
+    assert below.value == pytest.approx(level.value, rel=1e-14)
+    assert HEAD_QUANTITY not in {w.quantity for w in level.warnings}
+    assert HEAD_QUANTITY in {w.quantity for w in below.warnings}
+
+
 def test_a_metal_level_at_the_casting_top_is_allowed() -> None:
-    # H = P = C: H_eff = H - C / 2.
+    # H = P = C: H_eff = H - C / 2, with only the low-head warning.
     result = effective_head_m(0.2, casting_height_above_gate_m=0.2, casting_height_m=0.2)
     assert result.value == pytest.approx(0.1, rel=1e-15)
-    assert result.warnings == ()
+    assert codes(result) == {(WarningCode.OUT_OF_RANGE, HEAD_RATIO_QUANTITY)}
 
 
-def test_the_metal_level_is_checked_against_the_clamped_p() -> None:
-    # P = 0.25 m is clamped to C = 0.2 m; H = 0.21 m is below the given P but not the clamped.
-    result = effective_head_m(0.21, casting_height_above_gate_m=0.25, casting_height_m=0.2)
-    assert result.value == pytest.approx(0.21 - 0.1, rel=1e-15)
+def test_a_low_head_warns_and_keeps_the_value() -> None:
+    # H / P = 1.2: the value is still H - P^2 / (2 C).
+    result = effective_head_m(0.24, casting_height_above_gate_m=0.2, casting_height_m=0.4)
+    assert result.value == 0.24 - 0.2 * (0.2 / 0.4) / 2.0
     (warning,) = result.warnings
-    assert warning.quantity == CASTING_HEIGHT_ABOVE_GATE_QUANTITY
-    # The error names the given P next to the clamped one, as the warning is lost with it.
-    with pytest.raises(ValueError, match=re.escape("P = 0.2 m (clamped from 0.25 m)")):
-        effective_head_m(0.15, casting_height_above_gate_m=0.25, casting_height_m=0.2)
-    with pytest.raises(ValueError, match=re.escape("P = 0.2 m (C = 0.2 m)")):
-        effective_head_m(0.15, casting_height_above_gate_m=0.2, casting_height_m=0.2)
+    assert warning == warning_on(result, HEAD_RATIO_QUANTITY)
+    assert warning.value == 0.24 / 0.2
+    assert warning.valid_range == ValidityRange(min=MIN_HEAD_RATIO, max=math.inf, unit="1")
+    assert "choke" in warning.message
+
+
+def test_the_low_head_limit_itself_gives_no_warning() -> None:
+    # Binary fractions, so H / P is exactly 1.5.
+    at = effective_head_m(0.375, casting_height_above_gate_m=0.25, casting_height_m=0.25)
+    assert at.warnings == ()
+    below = effective_head_m(
+        math.nextafter(0.375, 0.0), casting_height_above_gate_m=0.25, casting_height_m=0.25
+    )
+    assert codes(below) == {(WarningCode.OUT_OF_RANGE, HEAD_RATIO_QUANTITY)}
+    # There is no rounding tolerance: the floats 0.3 and 0.2 have a ratio just below 1.5.
+    rounded = effective_head_m(0.3, casting_height_above_gate_m=0.2, casting_height_m=0.2)
+    assert rounded.value == 0.3 - 0.2 / 2.0
+    assert codes(rounded) == {(WarningCode.OUT_OF_RANGE, HEAD_RATIO_QUANTITY)}
+
+
+def test_a_top_gate_gives_no_low_head_warning() -> None:
+    # P = 0: the head is constant and the formula is exact, however low the head is. A gate
+    # above the casting (P < 0) only gives the warning about the gate level.
+    low = effective_head_m(1e-6, casting_height_above_gate_m=0.0, casting_height_m=1.0)
+    assert (low.value, low.warnings) == (1e-6, ())
+    above = effective_head_m(1e-6, casting_height_above_gate_m=-0.1, casting_height_m=1.0)
+    assert above.value == 1e-6
+    assert codes(above) == {(WarningCode.OUT_OF_RANGE, CASTING_HEIGHT_ABOVE_GATE_QUANTITY)}
+
+
+def test_a_head_ratio_that_overflows_gives_no_warning() -> None:
+    result = effective_head_m(1e10, casting_height_above_gate_m=1e-300, casting_height_m=1.0)
+    assert (result.value, result.warnings) == (1e10, ())
+
+
+def choke_shortfall(head_ratio: float, gate_share: float) -> float:
+    """Return how much too small G1 makes the choke of a prismatic casting, as a fraction.
+
+    Independent of the rule's docstring: the fill time is integrated numerically (midpoint
+    rule) over the casting height, with the quasi-steady speed sqrt(2 g h) at each level and
+    ``h`` the head over the metal, or over the gate while the metal is below it.
+    """
+    above = 1.0
+    head, height = head_ratio * above, above / gate_share
+    steps = 200_000
+    level = (np.arange(steps) + 0.5) * (height / steps) - (height - above)
+    mean_inverse_speed = float(np.mean(1.0 / np.sqrt(head - np.maximum(level, 0.0))))
+    exact_head = 1.0 / mean_inverse_speed**2
+    formula_head = effective_head_m(
+        head, casting_height_above_gate_m=above, casting_height_m=height
+    ).value
+    # A_ch is proportional to H_eff^(-1/2).
+    return 1.0 - math.sqrt(exact_head / formula_head)
+
+
+def test_the_low_head_limit_is_the_ratio_of_a_3_4_percent_smaller_choke() -> None:
+    # The stated basis of MIN_HEAD_RATIO (issue #1686), for a bottom gate, P = C.
+    assert MIN_HEAD_RATIO == 1.5
+    assert choke_shortfall(MIN_HEAD_RATIO, 1.0) == pytest.approx(0.034, abs=5e-4)
+
+
+@pytest.mark.parametrize(
+    ("head_ratio", "gate_share", "percent"),
+    [
+        (3.0, 1.0, 0.5),
+        (2.0, 1.0, 1.4),
+        (1.25, 1.0, 6.6),
+        (1.1, 1.0, 11.9),
+        (1.5, 0.5, 3.4),
+        (1.1, 0.5, 10.3),
+    ],
+)
+def test_the_choke_shortfall_grows_towards_the_casting_top(
+    head_ratio: float, gate_share: float, percent: float
+) -> None:
+    # The table of issue #1686.
+    assert 100.0 * choke_shortfall(head_ratio, gate_share) == pytest.approx(percent, abs=0.051)
+
+
+@pytest.mark.parametrize(
+    ("head_ratio", "gate_share", "percent"), [(1.5, 1.25, 11.9), (1.5, 20.0, 40.4)]
+)
+def test_the_3_4_percent_does_not_hold_for_a_gate_below_the_casting(
+    head_ratio: float, gate_share: float, percent: float
+) -> None:
+    # P > C: P is clamped to C in the formula, and the choke is much smaller than the integral
+    # over the casting says, although H / P is at the limit. The docstring of MIN_HEAD_RATIO
+    # states this.
+    assert 100.0 * choke_shortfall(head_ratio, gate_share) == pytest.approx(percent, abs=0.051)
 
 
 @pytest.mark.parametrize("riser_top_m", [0.35, 0.3, math.nextafter(0.3, 1.0)])
-def test_a_metal_level_not_above_the_highest_riser_top_is_an_error(riser_top_m: float) -> None:
-    # H = 0.3 m must exceed the riser top; equal is not enough.
-    with pytest.raises(ValueError, match="highest riser top"):
-        effective_head_m(
-            0.3,
-            casting_height_above_gate_m=0.1,
-            casting_height_m=0.2,
-            riser_top_height_above_gate_m=riser_top_m,
-        )
+def test_a_metal_level_not_above_the_highest_riser_top_gives_a_warning(riser_top_m: float) -> None:
+    # H = 0.3 m must exceed the riser top; equal is not enough. H_eff does not change.
+    result = effective_head_m(
+        0.3,
+        casting_height_above_gate_m=0.1,
+        casting_height_m=0.2,
+        riser_top_height_above_gate_m=riser_top_m,
+    )
+    without = effective_head_m(0.3, casting_height_above_gate_m=0.1, casting_height_m=0.2)
+    assert result.value == without.value
+    (warning,) = result.warnings
+    assert warning == warning_on(result, RISER_TOP_QUANTITY)
+    assert warning.value == riser_top_m
+    assert "too low to fill the risers" in warning.message
+
+
+def test_a_metal_level_below_the_casting_and_the_riser_gives_both_warnings() -> None:
+    result = effective_head_m(
+        0.15,
+        casting_height_above_gate_m=0.2,
+        casting_height_m=0.2,
+        riser_top_height_above_gate_m=0.3,
+    )
+    assert result.value == pytest.approx(0.075, rel=1e-14)
+    assert [w.quantity for w in result.warnings] == [
+        HEAD_QUANTITY,
+        HEAD_RATIO_QUANTITY,
+        RISER_TOP_QUANTITY,
+    ]
 
 
 @pytest.mark.parametrize("riser_top_m", [0.25, math.nextafter(0.3, 0.0)])
@@ -320,15 +502,33 @@ def test_effective_head_lies_between_h_minus_c_over_2_and_h(
     above = fraction * height
     if 0.0 < above < sys.float_info.min:
         return  # a subnormal P is rejected (issue #504)
-    if head < above:
-        # The metal level is below the top of the casting (issue #718).
-        with pytest.raises(ValueError, match="below the top of the casting"):
-            effective_head_m(head, casting_height_above_gate_m=above, casting_height_m=height)
-        return
     value = effective_head_m(head, casting_height_above_gate_m=above, casting_height_m=height).value
     assert head - height / 2.0 - 1e-12 * head <= value <= head
-    # With P <= H and P <= C, H_eff >= H / 2 (up to rounding).
+    # H_eff >= H / 2 (up to rounding), also for the part that fills when H < P.
     assert value >= head / 2.0 * (1.0 - 1e-15)
+
+
+@given(head=positive, above=positive, height=positive)
+def test_a_metal_level_that_reaches_the_casting_always_gives_a_result(
+    head: float, above: float, height: float
+) -> None:
+    def call() -> Result[float]:
+        return effective_head_m(head, casting_height_above_gate_m=above, casting_height_m=height)
+
+    if Fraction(head) <= Fraction(above) - Fraction(height):
+        with pytest.raises(ValueError, match="no metal reaches the casting"):
+            call()
+        return
+    result = call()
+    assert head / 2.0 * (1.0 - 1e-15) <= result.value <= head
+    if head >= above:
+        # Unchanged from before the warnings were added: P clamped to C.
+        top = min(above, height)
+        assert result.value == head - top * (top / height) / 2.0
+    quantities = {w.quantity for w in result.warnings}
+    assert (HEAD_QUANTITY in quantities) == (head < above)
+    assert (HEAD_RATIO_QUANTITY in quantities) == (head / above < MIN_HEAD_RATIO)
+    assert (CASTING_HEIGHT_ABOVE_GATE_QUANTITY in quantities) == (above > height)
 
 
 # ---------------------------------------------------------------------------
@@ -538,6 +738,42 @@ def test_choke_warns_for_missing_sources_and_mu_outside_its_range() -> None:
         (WarningCode.MISSING_SOURCE, GRAVITY_QUANTITY),
     }
     assert result.source_keys == ()
+
+
+# A fictitious stated range of mu, as in the test above.
+MU_RANGE = ValidityRange(min=0.2, max=0.6, unit="1")
+
+
+def choke_with_mu_range(mu: float) -> Result[float]:
+    return choke_area_m2(
+        MASS_KG,
+        liquid_density_kg_per_m3=DENSITY_KG_PER_M3,
+        pour_time_s=TIME_S,
+        effective_head_m=HEAD_M,
+        loss_coefficient=mu,
+        loss_coefficient_source_keys=KEY,
+        gravity_m_per_s2=G_TEST,
+        gravity_source_keys=G_KEY,
+        mold_class=MoldClass.SAND,
+        loss_coefficient_range=MU_RANGE,
+    )
+
+
+@pytest.mark.parametrize("mu", [0.2, 0.4, 0.6])
+def test_choke_gives_no_warning_for_mu_inside_its_range_or_at_a_bound(mu: float) -> None:
+    result = choke_with_mu_range(mu)
+    assert result.value == choke(mu=mu).value
+    assert result.warnings == ()
+
+
+@pytest.mark.parametrize("mu", [math.nextafter(0.2, 0.0), math.nextafter(0.6, 1.0)])
+def test_choke_warns_for_mu_just_outside_its_range(mu: float) -> None:
+    result = choke_with_mu_range(mu)
+    assert result.value == choke(mu=mu).value
+    assert codes(result) == {(WarningCode.OUT_OF_RANGE, LOSS_COEFFICIENT_QUANTITY)}
+    assert len(result.warnings) == 1
+    assert result.warnings[0].value == mu
+    assert result.warnings[0].valid_range == MU_RANGE
 
 
 def test_choke_rejects_a_range_with_a_unit() -> None:
@@ -818,6 +1054,144 @@ def test_a_count_above_the_software_limit_is_rejected(rule: Callable[[int], obje
     rule(MAX_COUNT)
     with pytest.raises(ValueError, match=rf"= {MAX_COUNT + 1} is above {MAX_COUNT}, the software"):
         rule(MAX_COUNT + 1)
+
+
+# A number is any numbers.Real but a bool, as in mrf-core, so a NumPy scalar is accepted and
+# used as the float it converts to: the result holds only Python floats (issue #1672).
+NUMPY_FLOAT_RULES: dict[str, Callable[[Callable[[float], float]], object]] = {
+    "choke_area_m2": lambda to: choke(
+        to(MASS_KG),
+        density=to(DENSITY_KG_PER_M3),
+        time_s=to(TIME_S),
+        head_m=to(HEAD_M),
+        mu=to(MU),
+        gravity=to(G_TEST),
+    ),
+    "gating_areas": lambda to: gating_areas(
+        to(1e-4),
+        ratio=(to(1.0), to(2.0), to(2.0)),
+        system_type=SystemType.UNPRESSURIZED,
+        ratio_source_keys=(),
+        ingate_count=2,
+        ingate_split=(to(0.25), to(0.75)),
+    ),
+    "ingate_velocities": lambda to: velocities(
+        (to(1e-3), to(2e-3)), limit=to(1.0), split=(to(0.25), to(0.75)), flow=to(1e-3)
+    ),
+}
+
+
+@pytest.mark.parametrize("kind", ["float16", "float32", "float64"])
+@pytest.mark.parametrize("rule", list(NUMPY_FLOAT_RULES.values()), ids=list(NUMPY_FLOAT_RULES))
+def test_numpy_numbers_give_the_result_of_their_python_floats(
+    rule: Callable[[Callable[[float], float]], object], kind: str
+) -> None:
+    scalar = getattr(np, kind)
+
+    def numpy_value(value: float) -> float:
+        return scalar(value)  # type: ignore[no-any-return]
+
+    def python_value(value: float) -> float:
+        return float(scalar(value))
+
+    # repr, not ==: it also shows that no NumPy scalar reaches the result.
+    assert repr(rule(numpy_value)) == repr(rule(python_value))
+
+
+def test_a_negative_numpy_number_is_shown_as_given() -> None:
+    # The message shows -0.1, the value as given, as for a Python float, not
+    # -0.10000000149011612, the float it converts to.
+    with pytest.raises(ValueError, match=r"^poured_mass_kg = -0\.1 must be positive$"):
+        choke(np.float32(-0.1))  # type: ignore[arg-type]
+
+
+# A count is any integer that operator.index accepts, such as a NumPy integer, as mrf-core
+# accepts numbers.Real for a number; it is used as a Python int (issue #1672).
+NUMPY_INTEGERS = ["int64", "int32", "uint8"]
+
+
+@pytest.mark.parametrize("kind", NUMPY_INTEGERS)
+@pytest.mark.parametrize("rule", list(COUNT_RULES.values()), ids=list(COUNT_RULES))
+def test_a_numpy_integer_count_gives_the_result_of_an_int(
+    rule: Callable[[int], object], kind: str
+) -> None:
+    # repr, not ==: it also shows that no NumPy scalar reaches the result.
+    assert repr(rule(getattr(np, kind)(3))) == repr(rule(3))
+
+
+@pytest.mark.parametrize("rule", list(COUNT_RULES.values()), ids=list(COUNT_RULES))
+def test_a_numpy_integer_count_is_checked_like_an_int(rule: Callable[[int], object]) -> None:
+    with pytest.raises(ValueError, match=r"= 0 must be at least 1$"):
+        rule(np.int64(0))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match=rf"= {MAX_COUNT + 1} is above {MAX_COUNT}, the software"):
+        rule(np.int64(MAX_COUNT + 1))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("rule", list(COUNT_RULES.values()), ids=list(COUNT_RULES))
+def test_a_zero_dimensional_integer_array_count_gives_the_result_of_an_int(
+    rule: Callable[[int], object],
+) -> None:
+    # A count is what operator.index accepts, as in mrf-analysis, and that includes a 0-d
+    # integer array (a check_finite number does not: a 0-d array is not a numbers.Real). It
+    # is used as a Python int.
+    assert repr(rule(np.array(3))) == repr(rule(3))  # type: ignore[arg-type]
+    # Any other array is not a count.
+    for count in (np.array([3]), np.array(3.0)):
+        with pytest.raises(TypeError, match=r" must be an integer, got ndarray$"):
+            rule(count)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("rule", list(COUNT_RULES.values()), ids=list(COUNT_RULES))
+def test_a_count_that_is_not_an_integer_is_a_type_error(rule: Callable[[int], object]) -> None:
+    # A bool (Python's or NumPy's) is not a count, nor is a float with an integral value.
+    for count in (True, np.True_, 2.0, np.float32(2.0), "2"):
+        with pytest.raises(TypeError, match=rf" must be an integer, got {type(count).__name__}$"):
+            rule(count)  # type: ignore[arg-type]
+
+
+@pytest.fixture
+def default_int_max_str_digits() -> Generator[None]:
+    """Run a test with Python's default int-to-str digit limit and restore the limit after."""
+    previous = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(sys.int_info.default_max_str_digits)
+    try:
+        yield
+    finally:
+        sys.set_int_max_str_digits(previous)
+
+
+@pytest.mark.usefixtures("default_int_max_str_digits")
+@pytest.mark.parametrize("rule", list(COUNT_RULES.values()), ids=list(COUNT_RULES))
+def test_a_negative_count_too_large_to_show_is_described(rule: Callable[[int], object]) -> None:
+    # Formatting it would fail on Python's digit limit instead of giving the rule's message.
+    with pytest.raises(ValueError, match=r"= an int too large to show must be at least 1$"):
+        rule(-(10**5000))
+
+
+@pytest.mark.usefixtures("default_int_max_str_digits")
+def test_a_negative_fraction_too_large_to_show_is_described() -> None:
+    # About -10, with more digits than Python turns into a str by default.
+    mass = Fraction(-(10**5000) - 1, 10**4999)
+    with pytest.raises(
+        ValueError, match=r"^poured_mass_kg = a Fraction too large to show must be positive$"
+    ):
+        choke(mass)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("above_m", [Fraction(1, 10**400), Fraction(-1, 10**400)])
+def test_a_casting_height_above_the_gate_that_rounds_to_zero_is_rejected(
+    above_m: Fraction,
+) -> None:
+    # Zero is a valid height above the gate, but a nonzero one is not silently made zero.
+    with pytest.raises(
+        ValueError,
+        match=r"^casting_height_above_gate_m = .* is too small for a float: it rounds to zero$",
+    ):
+        effective_head_m(
+            0.3,
+            casting_height_above_gate_m=above_m,  # type: ignore[arg-type]
+            casting_height_m=0.2,
+        )
 
 
 def test_the_count_limit_is_a_positive_integer() -> None:
@@ -1370,6 +1744,77 @@ def test_mu_above_one_is_returned_with_a_warning() -> None:
     }
 
 
+# Fictitious pour whose G8 denominator rho_l A_ch t sqrt(2 g H_eff) is exact in binary in any
+# order of multiplication: sqrt(2 * 8 * 0.25) = 2 m/s and A_ch = 2^-10 m2 give
+# 7000 * 2^-10 * 10 * 2 = 136.71875 kg. For mu = 0.5 and mu = 1 (powers of two), a mass of mu
+# times that gives mu_i = mu exactly; for other mu the quotient can be off by an ulp.
+EXACT_GRAVITY_M_PER_S2 = 8.0
+EXACT_HEAD_M = 0.25
+EXACT_CHOKE_AREA_M2 = 2.0**-10
+EXACT_MU_ONE_MASS_KG = 136.71875
+
+
+def mu_of_exact_pour(mass_kg: float, *, gravity_source_keys: tuple[str, ...]) -> Result[float]:
+    return loss_coefficient_from_pour(
+        mass_kg,
+        liquid_density_kg_per_m3=DENSITY_KG_PER_M3,
+        choke_area_m2=EXACT_CHOKE_AREA_M2,
+        pour_time_s=TIME_S,
+        effective_head_m=EXACT_HEAD_M,
+        gravity_m_per_s2=EXACT_GRAVITY_M_PER_S2,
+        gravity_source_keys=gravity_source_keys,
+    )
+
+
+def test_the_exact_pour_has_the_stated_denominator() -> None:
+    speed = math.sqrt(2.0 * EXACT_GRAVITY_M_PER_S2 * EXACT_HEAD_M)
+    assert speed == 2.0
+    assert DENSITY_KG_PER_M3 * EXACT_CHOKE_AREA_M2 * TIME_S * speed == EXACT_MU_ONE_MASS_KG
+
+
+@pytest.mark.parametrize("mu", [0.5, 1.0])
+def test_mu_up_to_one_is_returned_without_a_limit_warning(mu: float) -> None:
+    result = mu_of_exact_pour(mu * EXACT_MU_ONE_MASS_KG, gravity_source_keys=G_KEY)
+    assert result.value == mu
+    assert result.warnings == ()
+    without_keys = mu_of_exact_pour(mu * EXACT_MU_ONE_MASS_KG, gravity_source_keys=())
+    assert without_keys.value == mu
+    assert codes(without_keys) == {(WarningCode.MISSING_SOURCE, GRAVITY_QUANTITY)}
+
+
+def test_mu_just_above_one_is_returned_with_a_warning() -> None:
+    # The next float above the mass of mu = 1 is one ulp above the denominator, so the
+    # quotient rounds to the next float above 1.
+    mass = math.nextafter(EXACT_MU_ONE_MASS_KG, math.inf)
+    result = mu_of_exact_pour(mass, gravity_source_keys=G_KEY)
+    assert result.value == math.nextafter(1.0, 2.0)
+    assert codes(result) == {(WarningCode.OUT_OF_RANGE, LOSS_COEFFICIENT_QUANTITY)}
+    assert len(result.warnings) == 1
+    assert result.warnings[0].value == result.value
+    assert result.warnings[0].valid_range == gating.LOSS_COEFFICIENT_LIMITS
+    assert "exclude the pour" in result.warnings[0].message
+
+
+def test_a_pour_at_mu_one_can_be_flagged_by_rounding() -> None:
+    # The bound has no rounding tolerance (issue #1675): a choke sized with mu = 1 gives back
+    # the next float above 1 for this fictitious pour, so the pour is flagged, and choke_area_m2
+    # does not accept that mu.
+    area = choke(10.0, mu=1.0, time_s=5.0, head_m=0.15).value
+    result = loss_coefficient_from_pour(
+        10.0,
+        liquid_density_kg_per_m3=DENSITY_KG_PER_M3,
+        choke_area_m2=area,
+        pour_time_s=5.0,
+        effective_head_m=0.15,
+        gravity_m_per_s2=G_TEST,
+        gravity_source_keys=G_KEY,
+    )
+    assert result.value == math.nextafter(1.0, 2.0)
+    assert codes(result) == {(WarningCode.OUT_OF_RANGE, LOSS_COEFFICIENT_QUANTITY)}
+    with pytest.raises(ValueError, match="loss_coefficient"):
+        choke(mu=result.value)
+
+
 @given(mass=positive, coefficient=positive, basis=st.sampled_from(list(MassBasis)))
 def test_s_inversion_round_trips_the_pour_time(
     mass: float, coefficient: float, basis: MassBasis
@@ -1807,6 +2252,13 @@ def _subnormal_calls() -> list[tuple[str, Callable[[], object]]]:
             ),
         ),
         (
+            "the casting height that fills",
+            # C' = C - (P - H) = 5e-309 is subnormal; H, P and C are normal.
+            lambda: effective_head_m(
+                2.5e-308, casting_height_above_gate_m=5e-308, casting_height_m=3e-308
+            ),
+        ),
+        (
             "pour_time_s",
             lambda: pour_time_sqrt_mass_s(
                 1e-20,
@@ -1952,9 +2404,9 @@ def test_a_zero_casting_height_above_gate_is_still_allowed() -> None:
 
 
 def test_a_subnormal_p_over_c_is_accepted() -> None:
-    # P / C = 1e-308 is subnormal and may underflow without an error. With H >= P required
-    # (issue #718) the term P (P / C) / 2, about 5e-309, is far below one step of H, so this
-    # only checks that the underflow is accepted and H_eff equals H.
+    # P / C = 1e-308 is subnormal and may underflow without an error. With H >= P the term
+    # P (P / C) / 2, about 5e-309, is far below one step of H, so this only checks that the
+    # underflow is accepted and H_eff equals H.
     result = effective_head_m(1.0, casting_height_above_gate_m=1.0, casting_height_m=1e308)
     assert result.value == pytest.approx(1.0, rel=1e-15)
 

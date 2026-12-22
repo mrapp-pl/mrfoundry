@@ -10,10 +10,12 @@ one grid is not monotone in h.
 
 import json
 import math
+from fractions import Fraction
 
 import numpy as np
 import pytest
 
+from mrfoundry.analysis import convergence
 from mrfoundry.analysis.convergence import (
     ZERO_ERROR_RTOL,
     ConvergenceQuantity,
@@ -135,6 +137,29 @@ def test_observed_order() -> None:
     assert math.isinf(ConvergenceQuantity("q", "m", 1.0, 0.0, 0.0, "finer", 1.0, 0.5).coarse_error)
 
 
+@pytest.mark.parametrize("name", ["reference_max_distance_m", "reference_volume_m3"])
+@pytest.mark.parametrize("flag", [True, np.True_])
+def test_a_bool_reference_is_rejected(name: str, flag: object) -> None:
+    # Issue #1610: True passed the check as a reference of 1.
+    with pytest.raises(TypeError, match=f"{name} must be a real number"):
+        convergence_study(t0.cube(0.05).mesh, 0.01, **{name: flag})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("parallel", [2.5, True])
+def test_a_thread_count_that_is_not_an_integer_is_rejected_before_any_grid(
+    parallel: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Issue #1610: the thread count was checked only after the coarse grid was generated.
+    def no_grid(*args: object, **kwargs: object) -> None:
+        raise AssertionError("a grid was generated")
+
+    monkeypatch.setattr(convergence, "generate_voxel_grid", no_grid)
+    with pytest.raises(TypeError, match="parallel must be an integer number of threads"):
+        convergence_study(t0.cube(0.05).mesh, 0.01, parallel=parallel)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="parallel must be at least 1"):
+        convergence_study(t0.cube(0.05).mesh, 0.01, parallel=0)
+
+
 def test_rejects_invalid_input() -> None:
     mesh = t0.cube(0.05).mesh
     with pytest.raises(ValueError, match="spacing_m"):
@@ -143,6 +168,110 @@ def test_rejects_invalid_input() -> None:
         convergence_study(mesh, 0.01, reference_volume_m3=-1.0)
     with pytest.raises(ValueError, match="reference_max_distance_m"):
         convergence_study(mesh, 0.01, reference_max_distance_m=math.nan)
+
+
+# Real numbers beyond the float range (issue #1662).
+HUGE_IDS = ["10**400", "-10**400", "Fraction(10**400)"]
+
+
+def _no_grid(*args: object, **kwargs: object) -> None:
+    raise AssertionError("a grid was generated")
+
+
+@pytest.mark.parametrize(
+    "spacing_m",
+    [
+        True,
+        np.True_,
+        (0.01, True, 0.01),
+        (0.01, np.True_, 0.01),
+        np.array([True, True, True]),
+        "0.01",
+        ("0.01", 0.01, 0.01),
+        1j,
+    ],
+    ids=repr,
+)
+def test_a_spacing_that_is_not_a_real_number_is_rejected_before_any_grid(
+    spacing_m: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Issue #1662: True was read as a spacing of 1 m; NumPy also parsed a numeric string.
+    monkeypatch.setattr(convergence, "generate_voxel_grid", _no_grid)
+    with pytest.raises(TypeError, match="spacing_m must be a real number"):
+        convergence_study(t0.cube(0.05).mesh, spacing_m)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "spacing_m",
+    [10**400, -(10**400), Fraction(10**400), (0.01, 10**400, 0.01)],
+    ids=[*HUGE_IDS, "one axis"],
+)
+def test_a_spacing_beyond_the_float_range_is_rejected(
+    spacing_m: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Issue #1662: an integer too large for a float raised OverflowError.
+    monkeypatch.setattr(convergence, "generate_voxel_grid", _no_grid)
+    with pytest.raises(ValueError, match="spacing_m must be positive and finite"):
+        convergence_study(t0.cube(0.05).mesh, spacing_m)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("name", ["reference_max_distance_m", "reference_volume_m3"])
+@pytest.mark.parametrize("huge", [10**400, -(10**400), Fraction(10**400)], ids=HUGE_IDS)
+def test_a_reference_beyond_the_float_range_is_rejected(
+    name: str, huge: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Issue #1662: an integer too large for a float raised OverflowError.
+    monkeypatch.setattr(convergence, "generate_voxel_grid", _no_grid)
+    with pytest.raises(ValueError, match=f"{name} must be positive and finite"):
+        convergence_study(t0.cube(0.05).mesh, 0.01, **{name: huge})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("huge", [10**400, -(10**400), Fraction(10**400)], ids=HUGE_IDS)
+def test_a_required_voxel_count_beyond_the_float_range_is_rejected(huge: object) -> None:
+    # Issue #1664: the argument reaches analyze_distance_field, which raised OverflowError.
+    with pytest.raises(ValueError, match="min_voxels_across_wall must be positive and finite"):
+        convergence_study(t0.cube(0.05).mesh, 0.01, min_voxels_across_wall=huge)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "value", [1, np.float64(0.025), np.float32(0.025), Fraction(1, 40)], ids=repr
+)
+def test_a_reference_of_another_real_type_is_used_and_recorded_as_its_float(
+    value: float,
+) -> None:
+    # Issue #1662: an np.float32 or Fraction reference was stored as given, and the
+    # provenance was not JSON.
+    mesh = t0.cube(0.05).mesh
+    study = convergence_study(mesh, 0.01, reference_max_distance_m=value, reference_volume_m3=value)
+    as_float = float(value)
+    expected = convergence_study(
+        mesh, 0.01, reference_max_distance_m=as_float, reference_volume_m3=as_float
+    )
+    record = json.loads(json.dumps(study.to_provenance()))
+    for quantity, recorded in zip(study.quantities, record["quantities"], strict=True):
+        assert type(quantity.reference) is float
+        assert recorded["reference"] == as_float
+        assert recorded["reference_kind"] == "given"
+    assert [q.to_provenance() for q in study.quantities] == [
+        q.to_provenance() for q in expected.quantities
+    ]
+
+
+@pytest.mark.parametrize(
+    "spacing_m",
+    [np.float64(0.01), np.float32(0.01), Fraction(1, 100), (Fraction(1, 100), 0.01, 0.01)],
+    ids=repr,
+)
+def test_a_spacing_of_another_real_type_acts_as_its_float(spacing_m: object) -> None:
+    mesh = t0.cube(0.05).mesh
+    study = convergence_study(mesh, spacing_m)  # type: ignore[arg-type]
+    as_float = np.broadcast_to(np.asarray(spacing_m, dtype=np.float64), (3,))
+    expected = convergence_study(mesh, tuple(float(h) for h in as_float))  # type: ignore[arg-type]
+    assert study.requested_spacing_m == expected.requested_spacing_m
+    assert all(type(h) is float for h in study.requested_spacing_m)
+    assert [q.to_provenance() for q in study.quantities] == [
+        q.to_provenance() for q in expected.quantities
+    ]
 
 
 # Even voxel counts across every wall: bounding-box alignment only, so the flat faces lie on

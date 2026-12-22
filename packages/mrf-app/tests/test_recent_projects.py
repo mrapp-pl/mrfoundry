@@ -149,6 +149,62 @@ def test_remove_and_clear(tmp_path: Path) -> None:
     assert load_recent_projects(settings) == []
 
 
+def test_a_missing_project_whose_folder_became_a_symlink_can_be_removed(tmp_path: Path) -> None:
+    from mrfoundry.app.recent_projects import (
+        add_recent_project,
+        load_recent_projects,
+        remove_recent_project,
+    )
+
+    path = tmp_path / "settings.ini"
+    settings = _settings(path)
+    root = tmp_path.resolve()
+    project = _project_file(root / "old" / "p.mrcast")
+    other = _project_file(root / "other.mrcast")
+    add_recent_project(settings, other)
+    add_recent_project(settings, project)
+
+    # The folder was moved and a link keeps the old name; the project itself is gone.
+    shutil.rmtree(root / "old")
+    (root / "new").mkdir()
+    try:
+        (root / "old").symlink_to(root / "new", target_is_directory=True)
+    except OSError as error:  # Windows without the right to create symlinks
+        pytest.skip(f"cannot create a symlink: {error}")
+
+    entry = load_recent_projects(settings)[0]
+    assert entry == project
+    assert not entry.exists()
+    assert entry.resolve() != entry
+    assert remove_recent_project(settings, entry) == [other]
+    assert load_recent_projects(_settings(path)) == [other]
+
+
+def test_a_stored_entry_with_dot_dot_can_be_removed(tmp_path: Path) -> None:
+    from mrfoundry.app.recent_projects import (
+        RECENT_PROJECTS_SETTINGS_KEY,
+        load_recent_projects,
+        remove_recent_project,
+    )
+
+    # A hand-edited (or older) entry is not resolved when the list is read.
+    root = tmp_path.resolve()
+    (root / "sub").mkdir()
+    gone = root / "sub" / ".." / "gone.mrcast"
+    other = _project_file(root / "other.mrcast")
+    path = tmp_path / "settings.ini"
+    settings = _settings(path)
+    settings.setValue(RECENT_PROJECTS_SETTINGS_KEY, [str(gone), str(other)])
+    settings.sync()
+
+    settings = _settings(path)
+    entry = load_recent_projects(settings)[0]
+    assert entry == gone
+    assert not entry.exists()
+    assert remove_recent_project(settings, entry) == [other]
+    assert load_recent_projects(_settings(path)) == [other]
+
+
 def test_the_list_persists_in_the_settings_file(tmp_path: Path) -> None:
     from mrfoundry.app.recent_projects import add_recent_project, load_recent_projects
 

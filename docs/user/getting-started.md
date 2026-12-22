@@ -15,7 +15,7 @@ system; **Language** switches it ([Language](../desktop-app.md#language)).
 ## 1. Install and start
 
 1. Run the installer, `mrfoundry-cast-design-<version>-setup.exe`
-   ([installer/README.md](../../installer/README.md)).
+   ([installer/README.md](../../installer/README.md)), and accept the license.
 2. Start **mrFOUNDRY Cast Design** from the Start menu. The window opens with a demo solid and
    the status bar says "Ready. Showing a demo solid." See
    [Starting the app](../desktop-app.md#starting-the-app).

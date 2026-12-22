@@ -20,6 +20,7 @@ The check fails (exit code 1) when:
   preset ratio against its system type, ...) or holds an entry kind that does not belong in
   its section (one error per data file of a section, however many checks read it; a
   dataset outside the sections is reported by each parameter that points to it),
+- the public constants directory is given but does not exist, or does not load,
 - an entry id repeats, one parameter id is given in two units (or in another unit than the
   public constant of that id), or tables of one id differ in ``x_quantity`` or ``y_unit``,
 - the ADR 0010 materials checker fails on ``materials/`` (layered on the public materials),
@@ -63,6 +64,7 @@ import argparse
 import math
 import re
 import sys
+import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -209,8 +211,8 @@ def check_profile(
         profile_dir: the profile directory.
         bibtex_path: the public ``docs/theory/refs.bib``.
         public_materials_dir: the public ``data/materials`` the profile's materials go on.
-        constants_dir: the public ``data/constants``; a profile parameter with the id of a
-            public constant must use its unit. ``None`` skips that check.
+        constants_dir: the public ``data/constants`` (a missing directory is an error); a
+            parameter with the id of a public constant must use its unit. ``None``: no check.
         allow_todo: report ``TODO(source)`` as a warning instead of an error.
     """
     report = CheckReport()
@@ -381,7 +383,7 @@ def _check_units(context: _Context, constants_dir: Path | None) -> None:
     report = context.report
     units: dict[str, tuple[str, str]] = {}
     public: dict[str, str] = {}
-    if constants_dir is not None and constants_dir.is_dir():
+    if constants_dir is not None:
         try:
             public = {key: constant.unit for key, constant in load_constants(constants_dir).items()}
         except ConstantsLoadError as error:
@@ -893,10 +895,13 @@ def _check_manifest(context: _Context) -> None:
 # ---------------------------------------------------------------------------
 
 _HEADER_RE = re.compile(r"^\s*\[")
-_CHANGELOG_RE = re.compile(r"^\s*\[\[\s*changelog\s*\]\]\s*(#.*)?$")
-_STATUS_RE = re.compile(r"^\s*status\s*=")
-_HASH_RE = re.compile(r"^\s*content_hash\s*=")
-_REVISION_RE = re.compile(r"^\s*revision\s*=\s*(?P<revision>[0-9]+)\s*(#.*)?$")
+# TOML allows a key in quotes: "content_hash" = "..." is the same key as content_hash = "...".
+_CHANGELOG_RE = re.compile(r"^\s*\[\[\s*(?P<quote>[\"']?)changelog(?P=quote)\s*\]\]\s*(#.*)?$")
+_STATUS_RE = re.compile(r"^\s*(?P<quote>[\"']?)status(?P=quote)\s*=")
+_HASH_RE = re.compile(r"^\s*(?P<quote>[\"']?)content_hash(?P=quote)\s*=")
+_REVISION_RE = re.compile(
+    r"^\s*(?P<quote>[\"']?)revision(?P=quote)\s*=\s*(?P<revision>[0-9]+)\s*(#.*)?$"
+)
 
 
 def _released_manifest_text(text: str, content_hash: str) -> str:
@@ -955,6 +960,34 @@ def _changelog_hash_text(text: str, revision: int, content_hash: str) -> str:
     raise ValueError(f"the changelog entry of revision {revision} is not a [[changelog]] table")
 
 
+def _check_released_text(text: str, released: str, revision: int, content_hash: str) -> None:
+    """Check that ``released`` is ``text`` with only the release fields changed.
+
+    The release edits single lines, so a spelling it does not know (a key with an escape, a line
+    of a multi-line string that looks like a key) could give a broken or a wrong manifest. This
+    is checked before the file is written.
+
+    Raises:
+        ValueError: if ``released`` is not valid TOML or differs from ``text`` in anything but
+            ``status``, ``content_hash`` and the ``content_hash`` of the changelog entry.
+    """
+    expected = tomllib.loads(text)
+    expected["status"] = "released"
+    expected["content_hash"] = content_hash
+    for entry in expected["changelog"]:
+        if entry["revision"] == revision:
+            entry["content_hash"] = content_hash
+    try:
+        unchanged = tomllib.loads(released) == expected
+    except tomllib.TOMLDecodeError:
+        unchanged = False
+    if not unchanged:
+        raise ValueError(
+            "cannot set status and content_hash in this file; write each of them as a plain "
+            "key on its own line, and no line of a multi-line string that looks like one"
+        )
+
+
 def release_profile(
     profile_dir: Path,
     bibtex_path: Path,
@@ -968,7 +1001,8 @@ def release_profile(
     entry for the profile's revision; the hash is written to it as well, and a revision whose
     entry already holds another hash is refused (ADR 0017 section 2: the revision is increased
     on every released change, so a source key ``profile:<id>@r<revision>#<entry>`` always names
-    one value). ``TODO(source)`` entries block a release.
+    one value). ``TODO(source)`` entries block a release. A manifest whose lines cannot be edited
+    safely is an error, and the file is left unchanged.
     """
     report = check_profile(
         profile_dir,
@@ -1000,6 +1034,7 @@ def release_profile(
         released = _changelog_hash_text(
             _released_manifest_text(text, content_hash), manifest.revision, content_hash
         )
+        _check_released_text(text, released, manifest.revision, content_hash)
     except ValueError as error:
         report.errors.append(f"{path}: not released: {error}")
         return report

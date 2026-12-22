@@ -123,19 +123,33 @@ def finest_voxel_mm_under_limit(
 ) -> float:
     """Smallest voxel size (mm) whose raw field of ``bbox_mm`` still fits ``limit_bytes``.
 
-    Bisection on :func:`grid_voxels` times ``bytes_per_voxel``.
+    Bisection on :func:`grid_voxels` times ``bytes_per_voxel``. The lower bound starts at
+    1e-3 mm and moves down by factors of ten until the field there no longer fits, so a
+    small box never gets the starting bound back as its answer.
     """
     if limit_bytes <= 0 or bytes_per_voxel <= 0.0:
         raise ValueError("limit and bytes per voxel must be positive")
-    low, high = 1e-3, max(bbox_mm)  # ``low`` is far too fine, ``high`` is a single voxel
-    if grid_voxels(bbox_mm, high) * bytes_per_voxel > limit_bytes:
+
+    def fits(voxel_mm: float) -> bool:
+        return grid_voxels(bbox_mm, voxel_mm) * bytes_per_voxel <= limit_bytes
+
+    low, high = 1e-3, max(bbox_mm)  # ``high`` is a single voxel
+    if not fits(high):
         raise ValueError("even a single voxel layer does not fit the limit")
+    try:
+        while fits(low):  # ``low`` must be too fine, or the bisection only finds ``low``
+            high = min(high, low)
+            low /= 10.0
+            if low == 0.0:
+                raise OverflowError
+    except OverflowError:
+        raise ValueError("no voxel size is fine enough to exceed the limit") from None
     for _ in range(100):
-        middle = math.sqrt(low * high)
-        if grid_voxels(bbox_mm, middle) * bytes_per_voxel > limit_bytes:
-            low = middle
-        else:
+        middle = math.sqrt(low) * math.sqrt(high)  # ``low * high`` can underflow
+        if fits(middle):
             high = middle
+        else:
+            low = middle
     return high
 
 
@@ -643,7 +657,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     finest = finest_voxel_mm_under_limit(args.estimate_bbox_mm, DEFAULT_MAX_UNCOMPRESSED_BYTES)
     print(
         f"\nFinest voxel size whose raw float32 field fits {DEFAULT_MAX_UNCOMPRESSED_BYTES} "
-        f"bytes at {args.estimate_bbox_mm} mm: {finest:.4f} mm"
+        f"bytes at {args.estimate_bbox_mm} mm: {finest:.4g} mm"
     )
     _write_json(args.out, [r.__dict__ for r in results])
     return 0

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import math
+from fractions import Fraction
+from typing import Any
 
 import numpy as np
 import pytest
@@ -197,6 +199,26 @@ def test_a_given_prominence_threshold_is_used_and_recorded() -> None:
     assert merged.min_prominence_m == prominence
     assert merged.to_provenance()["requested_min_prominence_m"] == prominence
     assert zone.volume_m3 == pytest.approx(casting.modulus.volume_m3)
+
+
+@pytest.mark.parametrize(
+    "threshold_m",
+    [np.float32(0.004), Fraction(1, 250), 1],
+    ids=["float32", "Fraction", "int"],
+)
+def test_the_requested_threshold_is_recorded_as_a_float(threshold_m: Any) -> None:
+    # Issue #1663: every real threshold is recorded as the float it converts to, so the
+    # record is JSON-serializable and agrees with the threshold the hot spots were
+    # selected with.
+    casting = analyze_casting_model(DUMBBELL, H)
+    result = analyze_hot_spots(casting, DUMBBELL, min_prominence_m=threshold_m)
+
+    assert type(result.requested_min_prominence_m) is float
+    assert result.requested_min_prominence_m == float(threshold_m)
+    record = json.loads(json.dumps(result.to_provenance(), allow_nan=False))
+    # An int would survive JSON as an int.
+    assert type(record["requested_min_prominence_m"]) is float
+    assert record["requested_min_prominence_m"] == record["min_prominence_m"]
 
 
 def test_hot_spot_warnings_are_propagated() -> None:
