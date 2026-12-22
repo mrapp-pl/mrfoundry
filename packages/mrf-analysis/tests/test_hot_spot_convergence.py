@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -617,6 +618,33 @@ def test_a_bool_prominence_threshold_is_rejected(flag: object) -> None:
     # Issue #1610: True was used as a threshold of 1 m and recorded as a JSON true.
     with pytest.raises(TypeError, match="min_prominence_m must be a real number"):
         hot_spot_convergence(t0.cube(0.05).mesh, 0.01, min_prominence_m=flag)  # type: ignore[arg-type]
+
+
+# Real numbers beyond the float range (issue #1662).
+HUGE_IDS = ["10**400", "-10**400", "Fraction(10**400)"]
+
+
+@pytest.mark.parametrize("huge", [10**400, -(10**400), Fraction(10**400)], ids=HUGE_IDS)
+def test_a_prominence_threshold_beyond_the_float_range_is_rejected(huge: object) -> None:
+    # Issue #1662: an integer too large for a float raised OverflowError.
+    with pytest.raises(ValueError, match="min_prominence_m must be finite and >= 0"):
+        hot_spot_convergence(t0.cube(0.05).mesh, 0.01, min_prominence_m=huge)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "threshold", [0, np.float64(0.004), np.float32(0.004), Fraction(1, 250)], ids=repr
+)
+def test_a_prominence_threshold_of_another_real_type_is_recorded_as_its_float(
+    threshold: object,
+) -> None:
+    # Issue #1662: an np.float32 or Fraction threshold was stored as given, and the
+    # provenance was not JSON.
+    result = hot_spot_convergence(t0.cube(0.05).mesh, 0.01, min_prominence_m=threshold)  # type: ignore[arg-type]
+    as_float = float(threshold)  # type: ignore[arg-type]
+    record = json.loads(json.dumps(result.to_provenance()))
+    assert type(result.min_prominence_m) is float
+    assert record["min_prominence_m"] == as_float
+    assert result.coarse.min_prominence_m == result.fine.min_prominence_m == as_float
 
 
 def test_invalid_input() -> None:

@@ -255,6 +255,7 @@ from typing import Any, Final
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from mrfoundry.analysis._checks import real_number_as_float
 from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.edt_field import DistanceField
 from mrfoundry.analysis.modulus import (
@@ -735,13 +736,15 @@ def find_hot_spots(
     Args:
         field: Distance field of the casting from :func:`.edt_field.distance_field_m`.
         min_prominence_m: Prominence a maximum needs to be a hot spot, in meters; by
-            default :data:`DEFAULT_MIN_PROMINENCE_DIAGONALS` voxel diagonals.
+            default :data:`DEFAULT_MIN_PROMINENCE_DIAGONALS` voxel diagonals. Any real
+            number is used as the ``float`` it converts to.
 
     Returns:
         The hot spots with their zones, the zone label array and the necks.
 
     Raises:
-        TypeError: If ``field`` is not a :class:`~.edt_field.DistanceField`.
+        TypeError: If ``field`` is not a :class:`~.edt_field.DistanceField`, or
+            ``min_prominence_m`` is not a real number (a ``bool`` is not one).
         ValueError: If ``min_prominence_m`` is negative or not finite, the grid has no
             voxel inside the solid, a field value inside the solid is negative, not
             finite or larger than the diagonal of the grid, or the volume of a zone is not
@@ -752,9 +755,14 @@ def find_hot_spots(
     grid = field.grid
     if min_prominence_m is None:
         diagonal = math.sqrt(sum(step * step for step in grid.spacing_m))
-        min_prominence_m = DEFAULT_MIN_PROMINENCE_DIAGONALS * diagonal
-    if not (math.isfinite(min_prominence_m) and min_prominence_m >= 0.0):
+        threshold_m = DEFAULT_MIN_PROMINENCE_DIAGONALS * diagonal
+    else:
+        # Issue #1662: a bool is not a threshold; 10**400 is refused below, not an
+        # OverflowError.
+        threshold_m = real_number_as_float(min_prominence_m, "min_prominence_m")
+    if not (math.isfinite(threshold_m) and threshold_m >= 0.0):
         raise ValueError(f"min_prominence_m must be finite and >= 0, got {min_prominence_m}")
+    min_prominence_m = threshold_m
     if grid.inside_count == 0:
         raise ValueError("the grid has no voxel inside the solid")
 
@@ -1086,7 +1094,7 @@ def find_hot_spots(
         zones=zones,
         hot_spots=tuple(hot_spots),
         connections=connections,
-        min_prominence_m=float(min_prominence_m),
+        min_prominence_m=min_prominence_m,
         regional_maxima=basin_count,
         warnings=(*all_warnings, *wall_warnings),
     )

@@ -3,16 +3,23 @@
 ``math.isfinite`` and comparisons accept ``bool`` and ``numpy.bool_``, and ``float`` parses a
 numeric string, so a range check alone lets ``True`` through as 1 and ``"6"`` as 6.0. These
 checks refuse such arguments before their range is checked (#1610).
+
+:func:`real_number_as_float` also converts the value to the ``float`` the analysis computes
+with and records in its provenance, so the JSON record of an ``np.float32`` or ``Fraction``
+argument holds a float, and a number beyond the float range gives the caller's
+``ValueError`` instead of an ``OverflowError`` (#1662).
 """
 
 from __future__ import annotations
 
+import math
 import numbers
 import operator
+from typing import cast
 
 import numpy as np
 
-__all__ = ["check_real_number", "thread_count"]
+__all__ = ["check_real_number", "real_number_as_float", "thread_count"]
 
 
 def check_real_number(value: object, name: str) -> None:
@@ -24,6 +31,25 @@ def check_real_number(value: object, name: str) -> None:
     """
     if isinstance(value, bool | np.bool_) or not isinstance(value, numbers.Real):
         raise TypeError(f"{name} must be a real number, got {value!r}")
+
+
+def real_number_as_float(value: object, name: str) -> float:
+    """``value`` as a ``float``, after :func:`check_real_number`.
+
+    A real number beyond the float range (``10**400``, ``Fraction(10**400)``) becomes an
+    infinity of its sign instead of raising ``OverflowError``, so the caller's check of a
+    finite range refuses it with its ``ValueError``. Every other value converts exactly as
+    ``float(value)``.
+
+    Raises:
+        TypeError: If ``value`` is not a real number or is a boolean.
+    """
+    check_real_number(value, name)
+    real = cast(numbers.Real, value)
+    try:
+        return float(real)
+    except OverflowError:
+        return -math.inf if real < 0 else math.inf
 
 
 def thread_count(parallel: object) -> int:
