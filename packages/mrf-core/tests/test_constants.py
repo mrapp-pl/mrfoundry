@@ -123,6 +123,14 @@ def test_todo_source_loads_but_is_flagged(tmp_path: Path) -> None:
         ({"source": 'source = { bibtex_key = "Fixture2000", page = "  " }'}, "page"),
         ({"source": 'source = { page = "12" }'}, "bibtex_key"),
         ({"source": 'source = { bibtex_key = "TODO(source)", page = "12" }'}, "bibtex_key"),
+        (
+            {"source": 'source = { bibtex_key = "Fixture2000", page = "TODO(source)" }'},
+            "instead of a placeholder page",
+        ),
+        (
+            {"source": 'source = { bibtex_key = "Fixture2000", page = "p. TODO(source)" }'},
+            "instead of a placeholder page",
+        ),
         ({"source": 'source = "unknown"'}, "source"),
         ({"unit": 'unit = "mm"'}, "not an SI unit"),
         ({"unit": 'unit = "s"'}, "differs from unit"),

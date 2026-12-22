@@ -55,6 +55,7 @@ LICENSED = (
 TODO = GOOD.replace("example_fictitious_alloy", "example_fictitious_todo").replace(
     'source = { bibtex_key = "Fixture2000", page = "1" }', 'source = "TODO(source)"'
 )
+TODO_PAGE = GOOD.replace('page = "1"', 'page = "TODO(source)"')
 UNKNOWN_KEY = GOOD.replace("example_fictitious_alloy", "example_fictitious_other").replace(
     "Fixture2000", "Unknown1999"
 )
@@ -147,6 +148,7 @@ def test_empty_directory_passes(tmp_path: Path) -> None:
         (NO_SOURCE, "public layer needs a source"),
         (LICENSED, "data license 'ODbL-1.0' is not accepted"),
         (TODO, "source is TODO(source)"),
+        (TODO_PAGE, "instead of a placeholder page"),
         (NO_SOURCE, "origin 'foundry_measurement' is a measurement"),
         (LAB_WITH_SOURCE, "origin 'lab_measurement' is a measurement"),
     ],
