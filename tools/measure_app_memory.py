@@ -51,8 +51,8 @@ the machine's values, not the container's memory limit.
 
 The tool prints one Markdown table. ``--out PATH`` also writes it, as Markdown for ``.md``
 and as JSON for ``.json``. Exit codes: 0 when the table was written, 1 when the measurement
-failed (one ``error:`` line, also when ``--out`` cannot be written at the end; when a child
-process fails without an ``error:`` line of its own, the last lines of its stderr follow,
+failed (one ``error:`` line, also when ``--out`` cannot be written at the end; when the
+stderr of a failed child does not end with an ``error:`` line, its last lines follow,
 indented), 2 for a bad argument (checked before anything runs). The app child turns any
 message box into an error instead of waiting for a click.
 Linux and Windows only.
@@ -390,15 +390,16 @@ def _stderr_cause(stderr: str) -> str:
 
     A last line that starts with ``error:`` is the child's own message and is shown alone.
     Otherwise (a Qt or interpreter failure) the cause can be above the last line, so up to
-    ``STDERR_TAIL_LINES`` non-empty lines are shown, each indented on its own line. The
-    child's ``error:`` is left out: the tool prints its own.
+    ``STDERR_TAIL_LINES`` non-empty lines are shown, each indented on its own line (a
+    single line stays on the line of the message). The child's ``error:`` is left out: the tool
+    prints its own.
     """
     lines = [line.rstrip() for line in stderr.splitlines() if line.strip()]
     if not lines:
         return ""
-    count = 1 if lines[-1].startswith("error:") else STDERR_TAIL_LINES
+    count = 1 if lines[-1].lstrip().startswith("error:") else STDERR_TAIL_LINES
     tail = [
-        line.removeprefix("error:").strip() if line.startswith("error:") else line
+        line.strip().removeprefix("error:").strip() if line.lstrip().startswith("error:") else line
         for line in lines[-count:]
     ]
     if len(tail) == 1:

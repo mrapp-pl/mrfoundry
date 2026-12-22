@@ -66,8 +66,8 @@ Options: `--model PATH` (STL or STEP), `--unit` (STL unit, default mm), `--job-m
 
 The tool prints one Markdown table on stdout and writes it to `--out` as Markdown (`.md`) or JSON (`.json`). Exit codes:
 0 when the table was written, 1 when the measurement failed (one `error:` line on stderr; also when `--out` cannot be
-written at the end; when a child process fails without an `error:` line of its own, for example because Qt cannot load
-its platform plugin, the last lines of its stderr follow, indented), 2 for a bad argument such as an `--out` in a folder
+written at the end; when the stderr of a failed child process does not end with an `error:` line, for example because Qt
+cannot load its platform plugin, its last lines follow, indented), 2 for a bad argument such as an `--out` in a folder
 that does not exist, a `--model` that is not an STL or STEP file or an unknown `--unit` (one `error:` line after the
 usage, checked before anything runs). The tool runs on Linux and Windows only.
 

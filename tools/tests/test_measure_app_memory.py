@@ -238,6 +238,7 @@ def test_the_stderr_of_a_failed_child_is_limited_and_never_doubles_error() -> No
     )
     assert tool._stderr_cause("error: no memory\nQt noise\n") == ":\n  no memory\n  Qt noise"
     assert tool._stderr_cause("only line\n") == ": only line"
+    assert tool._stderr_cause("a warning\n  error: no memory\n") == ": no memory"
     assert tool._stderr_cause("\n \n") == ""
 
 
