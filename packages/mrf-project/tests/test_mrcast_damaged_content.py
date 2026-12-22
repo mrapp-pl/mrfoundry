@@ -34,9 +34,12 @@ from mrfoundry.project import (
 )
 
 _MAX_EXAMPLES = 100
+# Hypothesis's per-example deadline is off: a single example can take seconds on a slow CI
+# runner (4.5 s seen on windows-latest, #1701), which is not a property of the input. A real
+# hang is still stopped by the timeout of the CI job.
 _SETTINGS = settings(
     max_examples=_MAX_EXAMPLES,
-    deadline=2000,
+    deadline=None,
     derandomize=True,
     suppress_health_check=[HealthCheck.too_slow],
     database=None,
