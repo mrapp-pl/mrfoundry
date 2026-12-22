@@ -249,6 +249,7 @@ def test_without_a_model_step_9_has_no_reason() -> None:
 
 
 OLD_VERSION = str(int(current_modulus_version()) - 1)
+NEWER_VERSION = str(int(current_modulus_version()) + 1)
 OTHER_SHA256 = hashlib.sha256(b"solid other").hexdigest()
 STEP_5_DONE = StepStatus(WorkflowStep.MODULUS_ANALYSIS, StepState.DONE)
 STEP_5_RERUN = StepStatus(
@@ -274,8 +275,24 @@ def test_a_current_analysis_makes_step_5_done(files: dict[str, bytes] | None) ->
     assert _step_5(_analysis(), files=files) == STEP_5_DONE
 
 
-def test_an_analysis_without_a_modulus_is_not_outdated() -> None:
-    assert _step_5(_analysis().model_copy(update={"modulus": None})) == STEP_5_DONE
+@pytest.mark.parametrize("files", [None, {}], ids=["model file stored", "model file absent"])
+@pytest.mark.parametrize(
+    "modulus",
+    [
+        pytest.param(None, id="no modulus"),
+        pytest.param(
+            _modulus(current_modulus_version()).model_copy(update={"modulus_m": None}),
+            id="undefined modulus",
+        ),
+        pytest.param(_modulus(NEWER_VERSION), id="modulus of a newer version"),
+    ],
+)
+def test_an_analysis_without_a_current_modulus_must_be_run_again(
+    modulus: ModulusRecord | None, files: dict[str, bytes] | None
+) -> None:
+    analysis = _analysis().model_copy(update={"modulus": modulus})
+    assert _step_5(analysis, files=files) == STEP_5_RERUN
+    assert _step_5(analysis, _analysis(), files=files) == STEP_5_DONE
 
 
 @pytest.mark.parametrize("files", [None, {}], ids=["model file stored", "model file absent"])
