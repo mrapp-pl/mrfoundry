@@ -155,7 +155,8 @@ def check_profile_setting(
         profile = load_profile(directory, public_materials_dir=public_materials_dir)
     except (ProfileLoadError, OSError, ValueError, RecursionError) as error:
         # ValueError covers a file that is not UTF-8 (UnicodeDecodeError), as in ``cli_profile``;
-        # RecursionError covers a TOML file nested too deeply for the parser
+        # RecursionError is only a safety net for a recursion elsewhere: ``mrf-core`` reports a
+        # TOML file nested too deeply as its own load error (ProfileLoadError) naming the file
         return ProfileSettingCheck(directory, problem=ProfileProblem.LOAD_ERROR, message=str(error))
     return ProfileSettingCheck(directory, profile=profile)
 

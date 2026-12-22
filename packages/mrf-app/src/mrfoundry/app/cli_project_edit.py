@@ -230,13 +230,14 @@ def _set_alloy(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     except (MaterialLoadError, ProfileLoadError) as exc:
         raise ValueError(str(exc)) from exc  # reported like any other error, see main()
     except RecursionError as exc:
-        # The TOML parser recurses once per nesting level, so a deeply nested array or table
-        # overflows the stack. The parser does not say which file it was reading.
+        # Only a safety net for a recursion elsewhere: ``mrf-core`` reports a TOML file nested
+        # too deeply as its own load error naming the file, caught above. A bare RecursionError
+        # does not say which file was being processed.
         if args.profile is not None:
             failed, source = "profile does not load", args.profile
         else:
             failed, source = "materials do not load", args.materials
-        msg = f"{failed}: a TOML file in {source} or {public_dir} is nested too deeply"
+        msg = f"{failed}: recursion limit exceeded while loading {source} or {public_dir}"
         raise ValueError(msg) from exc
     for warning in warnings:  # before any error below, so a draft never goes unnoticed
         print(f"warning: {warning}", file=err)

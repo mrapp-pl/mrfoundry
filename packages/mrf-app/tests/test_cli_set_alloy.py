@@ -225,6 +225,37 @@ def test_a_deeply_nested_toml_file_is_an_error_and_leaves_the_project(
     assert project.read_bytes() == content
 
 
+@pytest.mark.parametrize(
+    ("option", "loader", "failed"),
+    [
+        ("--profile", "load_profile", "profile does not load"),
+        ("--materials", "load_alloy_registry", "materials do not load"),
+    ],
+)
+def test_a_recursion_outside_the_toml_parser_is_an_error_without_a_guessed_cause(
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    option: str,
+    loader: str,
+    failed: str,
+) -> None:
+    """The safety net for a bare ``RecursionError`` does not blame a nested TOML file (#1627)."""
+
+    def recurse(*_args: object, **_kwargs: object) -> None:
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(cli_project_edit, loader, recurse)
+    argv = ["set-alloy", str(project), "--alloy", ALLOY, option, str(PROFILE_A)]
+    capsys.readouterr()
+    code = cli.main([*argv, "--public-materials", str(PUBLIC_MATERIALS)])
+    assert code == cli.EXIT_ERROR
+    assert capsys.readouterr().err == (
+        f"error: {failed}: recursion limit exceeded while loading {PROFILE_A} "
+        f"or {PUBLIC_MATERIALS}\n"
+    )
+
+
 def test_the_public_layer_is_required_outside_a_checkout(
     project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
