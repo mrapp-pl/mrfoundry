@@ -7,7 +7,8 @@ millimeters (the display unit of the app and the CLI). The exact SI value of eve
 converted length is kept in a ``data-si`` attribute.
 
 All text that comes from the project file goes through :func:`escape_bidi_closed`, which
-escapes it for HTML and closes every bidi scope it leaves open.
+escapes it for HTML, closes every bidi scope it leaves open and drops every bidi closer
+(PDF or PDI) that does not close a scope the text opened itself.
 
 This first version covers what exists today: the project, the import provenance and the
 distance analyses. The plan also asks for the source key and validity range of every
@@ -759,12 +760,14 @@ _PDI = "\u2069"
 
 
 def escape_bidi_closed(value: object) -> str:
-    """Escape ``value`` for HTML and close any bidi scope it leaves open.
+    """Escape ``value`` for HTML and balance its bidi controls.
 
     Stored text (project and analysis names, units, step parameters, profile fields, ...)
     may hold an unterminated override, embedding or isolate. Left open, it would reorder the
-    report text after the field. The text itself is kept; only the missing closers are
-    appended. Every report section escapes stored text with this function.
+    report text after the field, so the missing closers are appended. It may also hold a
+    closer without a scope of its own, which would end a scope the report opened around the
+    field; such a closer is dropped. The rest of the text is kept. Every report section
+    escapes stored text with this function.
     """
     return html.escape(_closed(value), quote=True)
 
@@ -773,34 +776,32 @@ _e = escape_bidi_closed
 
 
 def _closed(value: object) -> str:
-    """``value`` as text with every bidi scope it opens closed (not yet HTML-escaped).
+    """``value`` as text with balanced bidi controls (not yet HTML-escaped).
 
-    Used for each stored piece of a string that is joined before :func:`_e` escapes it, so
-    a piece cannot reorder the text of the pieces after it.
+    Every scope the text opens is closed, and a PDF or PDI that closes no scope of the text
+    is dropped. Used for each stored piece of a string that is joined before :func:`_e`
+    escapes it, so a piece cannot reorder the text of the pieces around it.
     """
-    text = str(value)
-    return text + _bidi_closers(text)
-
-
-def _bidi_closers(text: str) -> str:
-    """The PDF and PDI characters that close every bidi scope ``text`` leaves open."""
-    if not any(c in _BIDI_EMBEDDINGS or c in _BIDI_ISOLATES for c in text):
-        return ""
+    kept: list[str] = []
     stack: list[str] = []  # _PDF for an open embedding or override, _PDI for an isolate
-    for char in text:
+    for char in str(value):
         if char in _BIDI_EMBEDDINGS:
             stack.append(_PDF)
         elif char in _BIDI_ISOLATES:
             stack.append(_PDI)
         elif char == _PDF:
             # Closes the innermost embedding, but never one outside an open isolate.
-            if stack and stack[-1] == _PDF:
-                stack.pop()
-        elif char == _PDI and _PDI in stack:
+            if not stack or stack[-1] != _PDF:
+                continue
+            stack.pop()
+        elif char == _PDI:
             # Closes the innermost isolate and every embedding opened inside it.
+            if _PDI not in stack:
+                continue
             while stack.pop() != _PDI:
                 pass
-    return "".join(reversed(stack))
+        kept.append(char)
+    return "".join(kept) + "".join(reversed(stack))
 
 
 # Bidi classes (UAX #9) that can make a stored name right-to-left: right-to-left letters
