@@ -80,9 +80,12 @@ CMake and Ninja come from PyPI as repackaged builds, so two more projects are in
 at build time only:
 
 - The [`cmake` package](https://github.com/scikit-build/cmake-python-distributions/tree/4.4.5)
-  4.4.5 ships Kitware's CMake binaries. Its repository has the license files
-  [`LICENSE_Apache_20`](https://github.com/scikit-build/cmake-python-distributions/blob/4.4.5/LICENSE_Apache_20)
-  and [`LICENSE_BSD_3`](https://github.com/scikit-build/cmake-python-distributions/blob/4.4.5/LICENSE_BSD_3).
+  4.4.5: the packaging is Apache-2.0
+  ([`LICENSE_Apache_20`](https://github.com/scikit-build/cmake-python-distributions/blob/4.4.5/LICENSE_Apache_20))
+  and CMake itself is BSD-3-Clause
+  ([`LICENSE_BSD_3`](https://github.com/scikit-build/cmake-python-distributions/blob/4.4.5/LICENSE_BSD_3)).
+  Its Windows and macOS builds repackage Kitware's binaries; its Linux build compiles
+  Kitware's source.
 - The [`ninja` package](https://github.com/scikit-build/ninja-python-distributions/tree/1.13.2)
   1.13.2 is Apache-2.0
   ([`LICENSE_Apache_20`](https://github.com/scikit-build/ninja-python-distributions/blob/1.13.2/LICENSE_Apache_20)).
@@ -90,8 +93,10 @@ at build time only:
   commit the package uses is Apache-2.0 too
   ([`COPYING`](https://github.com/Kitware/ninja/blob/7659b3d8f4f6204f6f9a1b3a5c9832334fa2834f/COPYING)).
 
-The CMake repository also holds LGPL texts in `Licenses/`. Its build files install them with
-the Qt GUI. mrFOUNDRY does not distribute CMake.
+The CMake repository also holds LGPL texts in `Licenses/` for the Qt GUI. The Windows wheel
+of the `cmake` package (`win_amd64`) contains `cmake-gui.exe` and `LGPLv3.txt`, so the GUI
+is installed on a Windows build machine. The build does not use it and mrFOUNDRY does not
+distribute it.
 
 ### Third-party code that nanobind brings into the module
 
@@ -100,17 +105,23 @@ the Qt GUI. mrFOUNDRY does not distribute CMake.
 | [robin-map](https://github.com/Tessil/robin-map), nanobind's only submodule (`ext/robin_map`) | 1.4.0 (commit `4ec1bf1`) | MIT | [`LICENSE`](https://github.com/Tessil/robin-map/blob/v1.4.0/LICENSE) |
 | MurmurHash3 finalizers (Austin Appleby), adapted | copied into nanobind 3.1.0 | Public domain | Header comment of [`src/hash.h`](https://github.com/wjakob/nanobind/blob/v3.1.0/src/hash.h); there is no separate license file. |
 
-Two files of nanobind refer to other projects and are covered by nanobind's own license
-header: `stl/detail/traits.h` is "adapted from pybind11" (`src/native.cpp` does not include
-the STL casters today), and the data structures in `ndarray.h` are "based on the DLPack
-project".
+Some nanobind files refer to other projects and carry nanobind's own license header. For
+example, `stl/detail/traits.h`, `eval.h` and `make_iterator.h` were adapted or ported from
+pybind11 (`src/native.cpp` includes none of them today), and the data structures in
+`ndarray.h` are "based on the DLPack project".
+
+`src/nb_datetime.cpp`, one of the sources of nanobind's static library, names a second
+copyright holder next to Wenzel Jakob: Hudson River Trading LLC
+([header](https://github.com/wjakob/nanobind/blob/v3.1.0/src/nb_datetime.cpp)). nanobind's
+`LICENSE` does not name it.
 
 A binary that is distributed with this module in it has to carry the copyright notices and
 license texts of nanobind (BSD-3-Clause, clause 2) and robin-map (MIT).
 
-The editable install that `uv sync` creates also puts a small import redirect generated from
+The editable install that `uv sync` creates also puts an import redirect generated from
 scikit-build-core (`_editable_skbc_mrf_native.py`) into the virtual environment. It is not
 part of the compiled module.
 
-Not covered here: the Python dependencies of the build tools, and the CPython headers and the
+Not covered here: the Python dependencies of the build tools, the libraries bundled into
+the CMake and Ninja binaries, and the CPython headers and the
 C++ runtime of the compiler.
