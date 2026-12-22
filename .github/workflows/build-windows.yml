@@ -24,11 +24,13 @@ on:
       - "tools/check_bundle_notices.py"
       - "tools/check_bundle_packages.py"
       - "tools/check_bundle_tool_versions.py"
+      - "tools/check_native_module_dlls.py"
       - "tools/tests/test_check_bundle_loose_modules.py"
       - "tools/tests/test_check_bundle_notices.py"
       - "tools/tests/test_check_bundle_packages.py"
       - "tools/tests/test_check_bundle_packages_gaps_i2.py"
       - "tools/tests/test_check_bundle_tool_versions.py"
+      - "tools/tests/test_check_native_module_dlls.py"
       - "tools/tests/test_exe_version_info.py"
       - "tools/check_qt_gpl_only.py"
       - "tools/exe_version_info.py"
@@ -434,12 +436,15 @@ jobs:
           # Facts only: file, size, SHA-256 and the owning distribution (from RECORD files).
           uv run --no-sync python tools/native_binaries_inventory.py dist\mrfoundry "$env:RUNNER_TEMP\native-binaries"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # The DLLs our own module links to (pefile comes with PyInstaller on Windows). For the log.
-          $native = (Get-Item dist\mrfoundry\_internal\mrfoundry\native\_native.*.pyd).FullName
-          uv run --no-sync python -c "import pefile, sys; print('mrf-native imports:', *[e.dll.decode() for e in pefile.PE(sys.argv[1]).DIRECTORY_ENTRY_IMPORT])" $native
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $md = Get-Content "$env:RUNNER_TEMP\native-binaries\native-binaries.md" -TotalCount 40
           $md | Add-Content $env:GITHUB_STEP_SUMMARY
+
+      - name: Check that Windows finds the DLLs the mrf-native module links to (#1775)
+        run: |
+          # The runner has the Visual C++ runtime system-wide, so the smoke test passes even when
+          # the bundle lacks a DLL of it. This reads the import table instead.
+          uv run --no-sync python tools/check_native_module_dlls.py dist\mrfoundry
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Compare the CPython notices with the native files in the bundle (backlog H9)
         run: |
@@ -560,6 +565,7 @@ jobs:
             tools/tests/test_check_bundle_packages.py `
             tools/tests/test_check_bundle_notices.py `
             tools/tests/test_check_bundle_packages_gaps_i2.py `
+            tools/tests/test_check_native_module_dlls.py `
             tools/tests/test_exe_version_info.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
