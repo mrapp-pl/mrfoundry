@@ -1,5 +1,6 @@
 """``write_project_report`` without Qt: guards, atomic write and temporary-file cleanup."""
 
+import errno
 import os
 import sys
 from collections.abc import Callable
@@ -206,6 +207,39 @@ def test_write_report_bytes_through_a_file_in_the_folder_path_names_the_output(
     assert caught.value.filename == str(output)
     assert ".tmp" not in str(caught.value)
     assert [p.name for p in tmp_path.iterdir()] == ["file"]
+
+
+@pytest.mark.parametrize(
+    ("code", "error_type"),
+    [(errno.EACCES, PermissionError), (errno.EROFS, OSError), (None, FileExistsError)],
+    ids=["no-permission", "read-only-file-system", "no-free-name"],
+)
+def test_write_report_bytes_that_cannot_create_its_temp_file_names_the_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    code: int | None,
+    error_type: type[OSError],
+) -> None:
+    output = tmp_path / "r.html"
+
+    def refused(directory: Path, prefix: str, suffix: str) -> NoReturn:
+        if code is None:  # as ``create_temp_file`` raises it: a message without an errno
+            raise FileExistsError("no free name")
+        raise OSError(code, os.strerror(code), str(directory / f"{prefix}0123456789abcdef{suffix}"))
+
+    monkeypatch.setattr(report_export, "create_temp_file", refused)
+    with pytest.raises(error_type) as caught:
+        report_export.write_report_bytes(output, b"x")
+
+    message = str(caught.value)
+    assert type(caught.value) is error_type
+    assert caught.value.errno == code
+    assert caught.value.filename == str(output)
+    assert repr(str(output)) in message  # OSError shows the repr of filename
+    assert repr(str(tmp_path)) in message
+    assert ("no free name" if code is None else os.strerror(code)) in message
+    assert ".tmp" not in message
+    assert list(tmp_path.iterdir()) == []
 
 
 _REAL_IMPORT = __import__

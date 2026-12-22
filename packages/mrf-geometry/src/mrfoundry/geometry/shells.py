@@ -73,6 +73,7 @@ __all__ = [
     "Shell",
     "ShellRole",
     "ShellStructure",
+    "count_shells",
     "find_shells",
     "on_material_boundary",
     "overlapping_shells",
@@ -180,6 +181,16 @@ class ShellStructure:
         return weights
 
 
+def count_shells(mesh: SurfaceMesh) -> int:
+    """Number of shells: sets of triangles connected across shared edges.
+
+    Unlike :func:`find_shells` this does not compare the shells with each other, so it also
+    suits a surface that is not watertight, with any number of open shells. A triangle
+    collapsed to a point has no edge to share and counts as a shell of its own.
+    """
+    return int(_edge_connected_components(mesh.faces).max()) + 1
+
+
 def find_shells(mesh: SurfaceMesh) -> ShellStructure:
     """Split a surface mesh into its closed shells and give each its role.
 
@@ -239,6 +250,12 @@ def overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[in
 
     The test needs the roles, so it is only meaningful for a watertight, consistently
     oriented mesh (:attr:`ShellStructure.oriented`).
+
+    **The result is not reliable for open shells.** Whether a point lies in a shell is
+    decided by counting the crossings of a ray, and a ray that passes through a hole misses
+    one: the test can then report an overlap that does not exist and miss one that does. It
+    does not detect this. Check :attr:`SurfaceMesh.is_watertight` first, as
+    :func:`~mrfoundry.geometry.surface_mesh.check_surface_mesh` does.
 
     Args:
         mesh: The surface mesh the shells were found in.

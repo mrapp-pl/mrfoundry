@@ -1,8 +1,13 @@
-"""Writing a report through a symbolic link writes the file it points to (#1411)."""
+"""Writing a report through a symbolic link writes the file it points to (#1411).
+
+Also: a replaced report keeps its mode and owner, through a link and for a plain path (#1624).
+"""
 
 import errno
 import os
+import stat
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -211,3 +216,122 @@ def test_a_plain_folder_output_raises_is_a_directory_naming_the_output(
     assert ".tmp" not in message
     assert sorted(p.name for p in real.iterdir()) == ["report.html"]
     assert list(folder.iterdir()) == []
+
+
+@pytest.fixture
+def umask_022() -> Iterator[None]:
+    """Set the process umask to ``0o022`` for one test and restore it after."""
+    previous = os.umask(0o022)
+    try:
+        yield
+    finally:
+        os.umask(previous)
+
+
+def _output(dirs: tuple[Path, Path], target: Path, through_link: bool) -> Path:
+    """Return ``target``, or a new symbolic link to it when ``through_link`` is true."""
+    if not through_link:
+        return target
+    link = dirs[1] / "report.html"
+    _symlink(str(target), link)
+    return link
+
+
+@pytest.mark.usefixtures("umask_022")
+@pytest.mark.parametrize("through_link", [False, True], ids=["plain", "symlink"])
+@pytest.mark.parametrize("mode", [0o600, 0o640, 0o664, 0o444], ids=oct)
+def test_a_replaced_report_keeps_its_mode(
+    dirs: tuple[Path, Path], through_link: bool, mode: int
+) -> None:
+    target = dirs[0] / "report.html"
+    target.write_bytes(b"old")
+    target.chmod(mode)
+    output = _output(dirs, target, through_link)
+
+    write_report_bytes(output, b"new")
+
+    assert stat.S_IMODE(target.stat().st_mode) == mode
+    assert target.read_bytes() == b"new"
+    assert output.is_symlink() == through_link
+    assert [p.name for p in dirs[0].iterdir()] == ["report.html"]
+
+
+@pytest.mark.usefixtures("umask_022")
+@pytest.mark.parametrize("through_link", [False, True], ids=["plain", "symlink"])
+def test_a_new_report_follows_the_umask(dirs: tuple[Path, Path], through_link: bool) -> None:
+    target = dirs[0] / "report.html"
+
+    write_report_bytes(_output(dirs, target, through_link), b"new")
+
+    assert stat.S_IMODE(target.stat().st_mode) == 0o644
+
+
+@pytest.mark.parametrize("through_link", [False, True], ids=["plain", "symlink"])
+def test_a_report_replaced_by_root_keeps_its_owner_and_group(
+    dirs: tuple[Path, Path], through_link: bool
+) -> None:
+    if sys.platform == "win32":  # skipped there anyway; tells mypy that os.chown exists
+        return
+    if os.geteuid() != 0:
+        pytest.skip("needs root to set owners")
+    target = dirs[0] / "report.html"
+    target.write_bytes(b"old")
+    os.chown(target, 65534, 65533)
+    target.chmod(0o600)
+
+    write_report_bytes(_output(dirs, target, through_link), b"new")
+
+    status = target.stat()
+    assert (status.st_uid, status.st_gid) == (65534, 65533)
+    assert stat.S_IMODE(status.st_mode) == 0o600
+    assert target.read_bytes() == b"new"
+
+
+def test_a_link_into_a_folder_that_takes_no_new_file_names_the_output(
+    dirs: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real, _ = dirs
+    link = _output(dirs, real / "report.html", True)
+
+    def refused(directory: Path, prefix: str, suffix: str) -> None:
+        name = str(directory / f"{prefix}0123456789abcdef{suffix}")
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), name)
+
+    monkeypatch.setattr(report_export, "create_temp_file", refused)
+    with pytest.raises(PermissionError) as caught:
+        write_report_bytes(link, b"new")
+
+    message = str(caught.value)
+    assert caught.value.errno == errno.EACCES
+    assert caught.value.filename == str(link)
+    assert f"the folder of its link target {str(real)!r}" in message
+    assert ".tmp" not in message
+
+
+@pytest.mark.parametrize("through_link", [False, True], ids=["plain", "symlink"])
+@pytest.mark.parametrize("folder_mode", [0o555, 0o600], ids=["no-write", "no-search"])
+def test_a_folder_without_permission_names_the_output(
+    dirs: tuple[Path, Path], through_link: bool, folder_mode: int
+) -> None:
+    if sys.platform == "win32":  # skipped there anyway; tells mypy that os.geteuid exists
+        return
+    if os.geteuid() == 0:
+        pytest.skip("root may write to any folder")
+    real = dirs[0]
+    target = real / "report.html"
+    target.write_bytes(b"old")
+    output = _output(dirs, target, through_link)
+    real.chmod(folder_mode)
+    try:
+        with pytest.raises(PermissionError) as caught:
+            write_report_bytes(output, b"new")
+    finally:
+        real.chmod(0o755)
+
+    message = str(caught.value)
+    assert caught.value.errno == errno.EACCES
+    assert caught.value.filename == str(output)
+    assert repr(str(real)) in message
+    assert ".tmp" not in message
+    assert [p.name for p in real.iterdir()] == ["report.html"]
+    assert target.read_bytes() == b"old"
