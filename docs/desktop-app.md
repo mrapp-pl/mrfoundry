@@ -489,8 +489,8 @@ field cannot be read, "Cannot show analysis". The list is disabled while the app
 
 ### Workflow steps
 
-Appears when a project is open. It lists the ten workflow steps of the project with the columns
-"Step", "State" and "Reason", read only. What each state means is described in
+Appears when a project is open. It lists the eleven workflow steps of the project with the
+columns "Step", "State" and "Reason", read only. What each state means is described in
 [user/workflow-steps.md](user/workflow-steps.md#the-workflow-steps-panel).
 
 ### Feeding zones
