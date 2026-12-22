@@ -52,6 +52,7 @@ BAD_FILE_TEXTS = [
     "@Invalid()",
     "@Variant(garbage)",
     r"@Variant(\0\0\0\x7f)",
+    r"@Variant(\0\0\0\x7f\0\0\0\x18PySide::PyObjectWrapper\0)",  # PySide raises RuntimeError
     "@ByteArray(4)",
     "@Rect(1 2 3 4)",
     "4, 5",
@@ -160,6 +161,12 @@ def test_a_damaged_file_entry_gives_the_default_of_its_field_only(
     (tmp_path / "memory").mkdir()
     _write_file(tmp_path / "memory", threads="5", memory=text)
     assert load_compute_settings(_settings(tmp_path / "memory")) == ComputeSettings(threads=5)
+
+
+@pytest.mark.parametrize("text", BAD_FILE_TEXTS)
+def test_two_damaged_file_entries_give_the_defaults(tmp_path: Path, text: str) -> None:
+    _write_file(tmp_path, threads=text, memory=text)
+    assert load_compute_settings(_settings(tmp_path)) == ComputeSettings()
 
 
 def test_a_number_stored_as_an_integer_is_read(tmp_path: Path) -> None:
