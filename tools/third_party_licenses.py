@@ -1115,6 +1115,7 @@ MSVC_LICENSE_DIRECTORY = "https://visualstudio.microsoft.com/license-terms/"
 MSVC_NOTE = (
     "The bundle contains Microsoft Visual C++ runtime DLLs (vcruntime140*.dll, "
     "msvcp140*.dll, vcomp140*.dll, in the application folder and inside several packages). "
+    "Code of that runtime is also linked into the compiled module of mrf-native. "
     "Microsoft states that distributing these files is limited to licensed Visual Studio "
     f"users and subject to the Microsoft Software License Terms ({MSVC_REDISTRIBUTION_DOC}). "
     f"The terms are listed in the Visual Studio License Directory ({MSVC_LICENSE_DIRECTORY}). "

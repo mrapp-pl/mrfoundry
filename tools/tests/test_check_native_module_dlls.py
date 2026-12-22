@@ -125,3 +125,16 @@ def test_read_imports_of_the_python_dll() -> None:
 def test_build_windows_runs_the_check() -> None:
     workflow = (ROOT / ".github/workflows/build-windows.yml").read_text(encoding="utf-8")
     assert r"python tools/check_native_module_dlls.py dist\mrfoundry" in workflow
+
+
+def test_the_module_links_the_visual_cpp_runtime_statically() -> None:
+    cmake = (ROOT / "packages/mrf-native/CMakeLists.txt").read_text(encoding="utf-8")
+    runtime = cmake.index('set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")')
+    # Set later, it would not apply to nanobind's static library.
+    assert runtime < cmake.index("nanobind_add_module(_native ")
+    assert "/NODEFAULTLIB:libucrt.lib /DEFAULTLIB:ucrt.lib" in cmake
+
+
+def test_the_notices_name_the_runtime_code_in_the_module() -> None:
+    notices = (ROOT / "tools/third_party_licenses.py").read_text(encoding="utf-8")
+    assert "is also linked into the compiled module of mrf-native" in notices

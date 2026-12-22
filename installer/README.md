@@ -106,7 +106,12 @@ To bump it (for example when the runner image moves to a newer 3.13.x and the bu
   `hiddenimports`, and it adds the compiled module to `binaries`, because PyInstaller does not
   find that file in the editable install. The smoke test imports the module and fails when it is
   missing. The libraries compiled into it (nanobind, robin-map) have entries in the third-party
-  notices, with the texts in `tools/notices_native.py`.
+  notices, with the texts in `tools/notices_native.py`. On Windows the Visual C++ runtime is linked
+  into the module (`packages/mrf-native/CMakeLists.txt`), so it needs no `MSVCP140.dll` or
+  `VCRUNTIME140.dll`; the Universal CRT stays the one of Windows.
+  `tools/check_native_module_dlls.py` reads the import table of the module and fails the build
+  when it needs a DLL that is neither part of Windows nor in a folder of the bundle where Windows
+  looks for it. The smoke test cannot show this, because the CI runner has the runtime installed.
 - `licenses/` next to the executable (installed to `{app}\licenses\`): `THIRD-PARTY-NOTICES.txt`
   and the license files of the bundled Python packages, and `LICENSE.txt`, a copy of the
   license of mrFOUNDRY. The spec generates the third-party files with

@@ -178,6 +178,11 @@ jobs:
       # The .qm files are not committed: compile them from the .ts sources with the locked
       # PySide6 before PyInstaller, which bundles them (installer/mrfoundry.spec fails when
       # one is missing). Keep in step with build-reproducibility.yml.
+      - name: Probe exceptions and memory across the nanobind boundary (temporary)
+        run: |
+          uv run --no-sync python probe.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Compile the translations (.ts -> .qm)
         run: uv run --no-sync python -m mrfoundry.app.translation_build
 
