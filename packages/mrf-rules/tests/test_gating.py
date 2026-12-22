@@ -542,6 +542,41 @@ def test_choke_warns_for_missing_sources_and_mu_outside_its_range() -> None:
     assert result.source_keys == ()
 
 
+# A fictitious stated range of mu, as in the test above.
+MU_RANGE = ValidityRange(min=0.2, max=0.6, unit="1")
+
+
+def choke_with_mu_range(mu: float) -> Result[float]:
+    return choke_area_m2(
+        MASS_KG,
+        liquid_density_kg_per_m3=DENSITY_KG_PER_M3,
+        pour_time_s=TIME_S,
+        effective_head_m=HEAD_M,
+        loss_coefficient=mu,
+        loss_coefficient_source_keys=KEY,
+        gravity_m_per_s2=G_TEST,
+        gravity_source_keys=G_KEY,
+        mold_class=MoldClass.SAND,
+        loss_coefficient_range=MU_RANGE,
+    )
+
+
+@pytest.mark.parametrize("mu", [0.2, 0.4, 0.6])
+def test_choke_gives_no_warning_for_mu_inside_its_range_or_at_a_bound(mu: float) -> None:
+    result = choke_with_mu_range(mu)
+    assert result.value == choke(mu=mu).value
+    assert result.warnings == ()
+
+
+@pytest.mark.parametrize("mu", [math.nextafter(0.2, 0.0), math.nextafter(0.6, 1.0)])
+def test_choke_warns_for_mu_just_outside_its_range(mu: float) -> None:
+    result = choke_with_mu_range(mu)
+    assert result.value == choke(mu=mu).value
+    assert codes(result) == {(WarningCode.OUT_OF_RANGE, LOSS_COEFFICIENT_QUANTITY)}
+    assert result.warnings[0].value == mu
+    assert result.warnings[0].valid_range == MU_RANGE
+
+
 def test_choke_rejects_a_range_with_a_unit() -> None:
     with pytest.raises(ValueError, match="unit '1'"):
         choke_area_m2(
@@ -1508,6 +1543,53 @@ def test_mu_above_one_is_returned_with_a_warning() -> None:
         (WarningCode.OUT_OF_RANGE, LOSS_COEFFICIENT_QUANTITY),
         (WarningCode.MISSING_SOURCE, GRAVITY_QUANTITY),
     }
+
+
+# Fictitious pour whose G8 denominator rho_l A_ch t sqrt(2 g H_eff) is exact in binary in any
+# order of multiplication: sqrt(2 * 8 * 0.25) = 2 m/s and A_ch = 2^-10 m2 give
+# 7000 * 2^-10 * 10 * 2 = 136.71875 kg. A mass of mu times that gives mu_i = mu exactly.
+EXACT_GRAVITY_M_PER_S2 = 8.0
+EXACT_HEAD_M = 0.25
+EXACT_CHOKE_AREA_M2 = 2.0**-10
+EXACT_MU_ONE_MASS_KG = 136.71875
+
+
+def mu_of_exact_pour(mass_kg: float, *, gravity_source_keys: tuple[str, ...]) -> Result[float]:
+    return loss_coefficient_from_pour(
+        mass_kg,
+        liquid_density_kg_per_m3=DENSITY_KG_PER_M3,
+        choke_area_m2=EXACT_CHOKE_AREA_M2,
+        pour_time_s=TIME_S,
+        effective_head_m=EXACT_HEAD_M,
+        gravity_m_per_s2=EXACT_GRAVITY_M_PER_S2,
+        gravity_source_keys=gravity_source_keys,
+    )
+
+
+def test_the_exact_pour_has_the_stated_denominator() -> None:
+    speed = math.sqrt(2.0 * EXACT_GRAVITY_M_PER_S2 * EXACT_HEAD_M)
+    assert speed == 2.0
+    assert DENSITY_KG_PER_M3 * EXACT_CHOKE_AREA_M2 * TIME_S * speed == EXACT_MU_ONE_MASS_KG
+
+
+@pytest.mark.parametrize("mu", [0.5, 1.0])
+def test_mu_up_to_one_is_returned_without_a_limit_warning(mu: float) -> None:
+    result = mu_of_exact_pour(mu * EXACT_MU_ONE_MASS_KG, gravity_source_keys=G_KEY)
+    assert result.value == mu
+    assert result.warnings == ()
+    without_keys = mu_of_exact_pour(mu * EXACT_MU_ONE_MASS_KG, gravity_source_keys=())
+    assert without_keys.value == mu
+    assert codes(without_keys) == {(WarningCode.MISSING_SOURCE, GRAVITY_QUANTITY)}
+
+
+def test_mu_just_above_one_is_returned_with_a_warning() -> None:
+    # The next float above the mass of mu = 1 is one ulp above the denominator, so the
+    # quotient rounds to the next float above 1.
+    mass = math.nextafter(EXACT_MU_ONE_MASS_KG, math.inf)
+    result = mu_of_exact_pour(mass, gravity_source_keys=G_KEY)
+    assert result.value == math.nextafter(1.0, 2.0)
+    assert codes(result) == {(WarningCode.OUT_OF_RANGE, LOSS_COEFFICIENT_QUANTITY)}
+    assert result.warnings[0].value == result.value
 
 
 @given(mass=positive, coefficient=positive, basis=st.sampled_from(list(MassBasis)))
