@@ -673,6 +673,25 @@ def _window_groups(
     yield start, len(values), current
 
 
+def _check_distance_field(field: NDArray[np.float64], grid: VoxelGrid) -> None:
+    """Raise unless ``field`` is a valid distance field of ``grid`` (see the ridge search).
+
+    The ridge search assumes finite, non-negative values that are positive inside the solid;
+    an invalid field would otherwise fail later with an assertion or an index error, or give
+    a silently wrong estimate.
+
+    Raises:
+        ValueError: If ``field`` has a non-finite value, a negative value, or a value that is
+            not positive on a voxel inside the solid.
+    """
+    if not np.isfinite(field).all():
+        raise ValueError("distance_m must be finite on every voxel of the grid")
+    if (field < 0.0).any():
+        raise ValueError("distance_m must not be negative on any voxel of the grid")
+    if not (field[grid.mask] > 0.0).all():
+        raise ValueError("distance_m must be positive on every voxel inside the solid")
+
+
 def _ridges(field: NDArray[np.float64], grid: VoxelGrid) -> _Ridges:
     """Smallest ridge value and thinnest-wall estimate (see the module docstring).
 
@@ -776,22 +795,23 @@ def estimate_thinnest_wall(
         The estimate, or ``None`` when the grid has no voxel inside the solid.
 
     Raises:
-        ValueError: If ``distance_m`` does not have the shape of the grid, or if the
-            distance field is computed here (``distance_m`` is ``None`` and the grid has a
-            voxel inside the solid) and the grid is outside the float32 range of the
+        ValueError: If ``distance_m`` does not have the shape of the grid, or is not a valid
+            distance field of the grid: a non-finite value on any voxel, a negative value on
+            any voxel, or a value that is not positive on a voxel inside the solid. Also if
+            the distance field is computed here (``distance_m`` is ``None`` and the grid has
+            a voxel inside the solid) and the grid is outside the float32 range of the
             distance transform (see :func:`check_edt_float32_range`).
     """
     if distance_m is not None and np.shape(distance_m) != grid.shape:
         raise ValueError(
             f"distance field shape {np.shape(distance_m)} does not match grid shape {grid.shape}"
         )
+    given = None if distance_m is None else np.asarray(distance_m, np.float64)
+    if given is not None:
+        _check_distance_field(given, grid)
     if not grid.mask.any():
         return None
-    field = (
-        _distance_field(grid, parallel)
-        if distance_m is None
-        else np.asarray(distance_m, np.float64)
-    )
+    field = _distance_field(grid, parallel) if given is None else given
     ridges = _ridges(field, grid)
     return WallEstimate(
         max_distance_m=ridges.ridge_m,
