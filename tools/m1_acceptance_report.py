@@ -42,8 +42,10 @@ Nothing here is a physical constant or a tolerance: the tool only counts rows an
 from __future__ import annotations
 
 import argparse
+import errno
 import importlib.util
 import json
+import stat
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -327,23 +329,46 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+# What ``pathlib`` of Python 3.13 reads as "there is no such path"; any other error means the
+# path cannot be checked. The Windows codes are ERROR_NOT_READY, ERROR_INVALID_NAME and
+# ERROR_CANT_RESOLVE_FILENAME.
+_ABSENT_ERRNOS = frozenset({errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP})
+_ABSENT_WINERRORS = frozenset({21, 123, 1921})
+
+
+def _mode_or_none(path: Path) -> int | None:
+    """The ``st_mode`` of ``path``, or ``None`` when there is no such path.
+
+    Raises ``OSError`` when the path cannot be checked, for example a name longer than the
+    file system allows or a folder without access. ``Path.exists()`` and ``Path.is_dir()``
+    do that only up to Python 3.13; since 3.14 they return ``False`` (issue #1838).
+    """
+    try:
+        return path.stat().st_mode
+    except OSError as error:
+        if error.errno in _ABSENT_ERRNOS or getattr(error, "winerror", None) in _ABSENT_WINERRORS:
+            return None
+        raise
+    except ValueError:  # a path the system cannot encode
+        return None
+
+
 def _check_out(parser: argparse.ArgumentParser, out: Path | None) -> None:
     """Refuse an ``--out`` that cannot be written, before any check runs (exit code 2)."""
     if out is None:
         return
     folder = out.parent
     try:
-        folder_exists = folder.exists()
-        folder_is_dir = folder.is_dir()
-        out_is_dir = out.is_dir()
+        folder_mode = _mode_or_none(folder)
+        out_mode = _mode_or_none(out)
     except OSError as error:
         # For example a name longer than the file system allows.
         parser.error(f"argument --out: {_os_error_message(out, error)}")
-    if not folder_exists:
+    if folder_mode is None:
         parser.error(f"argument --out: folder '{folder}' does not exist")
-    if not folder_is_dir:
+    if not stat.S_ISDIR(folder_mode):
         parser.error(f"argument --out: '{folder}' is not a directory")
-    if out_is_dir:
+    if out_mode is not None and stat.S_ISDIR(out_mode):
         parser.error(f"argument --out: '{out}' is a directory, not a file")
 
 

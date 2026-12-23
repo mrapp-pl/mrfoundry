@@ -11,10 +11,13 @@ code 2 instead of a traceback.
 
 from __future__ import annotations
 
+import errno
 import importlib.util
+import os
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -173,7 +176,7 @@ def test_a_name_too_long_for_the_file_system_is_a_usage_error_before_any_check(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Issue #1555: exists()/is_dir() raise for a name longer than the file system allows.
+    # Issue #1555: a name longer than the file system allows. Issue #1838: on Python 3.14 too.
     _forbid_checks(monkeypatch, tool)
     out = tmp_path / ("a" * 300 + ".md")
     with pytest.raises(SystemExit) as excinfo:
@@ -187,25 +190,45 @@ def test_a_name_too_long_for_the_file_system_is_a_usage_error_before_any_check(
 
 
 @TOOLS_UNDER_TEST
-def test_an_os_error_from_is_dir_is_a_usage_error(
+@pytest.mark.parametrize("unusable", ["out", "folder"])
+@pytest.mark.parametrize(
+    ("code", "reason"),
+    [(errno.ENAMETOOLONG, "File name too long"), (errno.EACCES, "Permission denied")],
+    ids=["name_too_long", "access_denied"],
+)
+def test_a_path_that_cannot_be_checked_is_a_usage_error_before_any_check(
     tool: ModuleType,
     extra: list[str],
+    unusable: str,
+    code: int,
+    reason: str,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The same without relying on the file system's name limit (e.g. on Windows).
+    # Issue #1838: since Python 3.14 exists() and is_dir() return False for every OSError,
+    # as os.path does on every version. With them in place this covers 3.14 on 3.13 too.
+    # The error is simulated, so the test needs no file system limit and no non-root user.
     _forbid_checks(monkeypatch, tool)
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    out = folder / "report.md"
+    bad = out if unusable == "out" else folder
+    real_stat = os.stat
 
-    def too_long(self: Path) -> bool:
-        raise OSError(36, "File name too long", str(self))
+    def failing_stat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if path == bad:
+            raise OSError(code, reason, str(path))
+        return real_stat(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "is_dir", too_long)
-    out = tmp_path / "report.md"
+    monkeypatch.setattr(os, "stat", failing_stat)
+    monkeypatch.setattr(Path, "exists", lambda self: os.path.exists(self))
+    monkeypatch.setattr(Path, "is_dir", lambda self: os.path.isdir(self))
     with pytest.raises(SystemExit) as excinfo:
         tool.main([*extra, "--out", str(out)])
     assert excinfo.value.code == 2
-    err = capsys.readouterr().err
-    assert "error: argument --out:" in err
-    assert "File name too long" in err
-    assert "Traceback" not in err
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "error: argument --out:" in captured.err
+    assert reason in captured.err
+    assert "Traceback" not in captured.err

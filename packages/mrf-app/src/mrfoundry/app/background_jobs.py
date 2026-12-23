@@ -22,6 +22,7 @@ it closes: it refuses to close while any job runs (see ``MainWindow.closeEvent``
 
 from __future__ import annotations
 
+import errno
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -70,6 +71,7 @@ __all__ = [
     "import_model",
     "is_progress_fraction",
     "open_project",
+    "path_exists",
     "render_report_pdf_source",
     "save_project",
     "save_project_as",
@@ -83,6 +85,16 @@ Job = Callable[[StageReporter], object]
 
 ProgressReporter = Callable[[int, int], None]
 """Called by a :class:`ProgressJob` with ``done`` and ``total`` (counts of the job's units)."""
+
+_MISSING_ERRNOS = frozenset({errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP})
+"""Errors of ``stat`` that :func:`path_exists` reads as "does not exist"."""
+
+_MISSING_WINDOWS_ERRORS = frozenset({21, 123, 1921})
+"""The same for ``OSError.winerror``, which can come with an ``errno`` not in the set above.
+
+ERROR_NOT_READY (a drive without a disk), ERROR_INVALID_NAME and ERROR_CANT_RESOLVE_FILENAME
+(a link that loops). Both sets are the errors ``Path.exists`` ignores on Python 3.13.
+"""
 
 _QT_INT_MAX = 2**31 - 1
 """The largest ``int`` a Qt signal and ``QProgressBar`` carry (a C++ ``int``, 32 bits)."""
@@ -252,6 +264,30 @@ def save_project(path: Path, held: LoadedProject, report_stage: StageReporter) -
     return loaded
 
 
+def path_exists(path: Path) -> bool:
+    """Whether ``path`` exists; raise ``OSError`` when that cannot be checked.
+
+    ``Path.exists`` does the same on Python 3.13, but from Python 3.14 on it returns ``False``
+    for every error, so a file in a folder without access looks like a missing one. This
+    function behaves as Python 3.13 does on every version. A path below a file, a symbolic
+    link that loops or has no target, and a path no file can have (such as one with a NUL
+    character) do not exist. Everything else, for example no access to the folder, a name
+    that is too long or a network share that does not answer, raises.
+    """
+    try:
+        path.stat()
+    except OSError as error:
+        if (
+            error.errno in _MISSING_ERRNOS
+            or getattr(error, "winerror", None) in _MISSING_WINDOWS_ERRORS
+        ):
+            return False
+        raise
+    except ValueError:  # the path cannot be passed to the system
+        return False
+    return True
+
+
 @dataclass(frozen=True)
 class SavedAs:
     """The result of :func:`save_project_as`."""
@@ -279,9 +315,9 @@ def save_project_as(
     report_stage(STAGE_PROJECT_FILE)
     loaded, not_merged = held, None
     try:
-        # exists() is inside the try: it raises OSError when the file cannot be checked
-        # (for example, no access to its folder).
-        if source.exists():
+        # Inside the try: path_exists() raises OSError when the file cannot be checked (for
+        # example, no access to its folder).
+        if path_exists(source):
             loaded = merge_stored_analyses(load_project(source), held)
     except (ProjectFileError, ProjectMismatchError, OSError) as error:
         _log.warning("Analyses of %s not merged: %s: %s", source.name, type(error).__name__, error)

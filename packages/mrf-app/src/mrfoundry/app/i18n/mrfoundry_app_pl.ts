@@ -100,6 +100,85 @@
     </message>
 </context>
 <context>
+    <name>ComputeSettingsDialog</name>
+    <message>
+        <source>Computation settings</source>
+        <translation>Ustawienia obliczeń</translation>
+    </message>
+    <message>
+        <source>This computer</source>
+        <translation>Ten komputer</translation>
+    </message>
+    <message>
+        <source>Processor cores: {logical} logical, {physical} physical</source>
+        <translation>Rdzenie procesora: logiczne: {logical}, fizyczne: {physical}</translation>
+    </message>
+    <message>
+        <source>Memory: {total} in total, {available} available now</source>
+        <translation>Pamięć: łącznie: {total}, teraz dostępne: {available}</translation>
+    </message>
+    <message>
+        <source>OpenCL devices (not used by computations): {devices}</source>
+        <translation>Urządzenia OpenCL (nieużywane w obliczeniach): {devices}</translation>
+    </message>
+    <message>
+        <source>none found</source>
+        <translation>nie znaleziono</translation>
+    </message>
+    <message>
+        <source>Threads</source>
+        <translation>Wątki</translation>
+    </message>
+    <message>
+        <source>&amp;All available threads</source>
+        <translation>&amp;Wszystkie dostępne wątki</translation>
+    </message>
+    <message>
+        <source>&amp;Number of threads:</source>
+        <translation>&amp;Liczba wątków:</translation>
+    </message>
+    <message>
+        <source>Memory</source>
+        <translation>Pamięć</translation>
+    </message>
+    <message>
+        <source>&amp;Maximum</source>
+        <translation>&amp;Maksimum</translation>
+    </message>
+    <message>
+        <source>The maximum is the total memory minus a reserve for the operating system and other programs.</source>
+        <translation>Maksimum to cała pamięć pomniejszona o rezerwę dla systemu operacyjnego i innych programów.</translation>
+    </message>
+    <message>
+        <source>C&amp;ustom value (GiB):</source>
+        <translation>Wła&amp;sna wartość (GiB):</translation>
+    </message>
+    <message>
+        <source>The chosen number of threads ({chosen}) is above the number available ({available}); {available} will be used.</source>
+        <translation>Wybrana liczba wątków ({chosen}) jest większa niż dostępna ({available}); użyta zostanie liczba {available}.</translation>
+    </message>
+    <message>
+        <source>This value is above the total memory of this computer ({total}); the maximum will be used.</source>
+        <translation>Ta wartość jest większa niż cała pamięć tego komputera ({total}); użyte zostanie maksimum.</translation>
+    </message>
+    <message>
+        <source>Invalid memory size: enter a positive number, for example 7.5.</source>
+        <translation>Nieprawidłowy rozmiar pamięci: wpisz liczbę dodatnią, na przykład 7,5.</translation>
+    </message>
+    <message>
+        <source>Invalid number of threads: enter a whole number, at least 1.</source>
+        <translation>Nieprawidłowa liczba wątków: wpisz liczbę całkowitą, co najmniej 1.</translation>
+    </message>
+    <message>
+        <source>Invalid number of threads: enter a whole number from 1 to {available}.</source>
+        <translation>Nieprawidłowa liczba wątków: wpisz liczbę całkowitą od 1 do {available}.</translation>
+    </message>
+    <message>
+        <source>not reported</source>
+        <translation>brak danych</translation>
+    </message>
+</context>
+<context>
     <name>ErrorTexts</name>
     <message>
         <source>Not enough memory. Try a coarser resolution or close other programs.</source>
