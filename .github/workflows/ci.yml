@@ -100,7 +100,9 @@ jobs:
       # The runners have no GPU, so the tests reach the OpenCL path of detect_hardware() only
       # through fake sources. PoCL (a CPU OpenCL runtime, MIT) and the ocl-icd loader
       # (libOpenCL.so.1, BSD-2-Clause) from the Ubuntu archive give the real ctypes code a real
-      # device. Installed after pytest, so the tests above run as before. Linux only.
+      # device, and the step "OpenCL stencil benchmark tests on the PoCL device" runs the OpenCL
+      # kernel on it. Installed after pytest, so the tests above run without an OpenCL device, as
+      # before. Linux only.
       # The download (about 70 MB with LLVM) is bounded: a mirror that hangs or crawls once
       # used up the whole job timeout. apt's own timeout only catches a stalled connection,
       # not a slow one, so each attempt also runs under `timeout`, with `-k 10` so apt-get is
@@ -147,3 +149,16 @@ jobs:
           uv run mrf hardware --json > "$RUNNER_TEMP/hardware.json"
           cat "$RUNNER_TEMP/hardware.json"
           uv run python -c "import json, sys; info = json.load(open(sys.argv[1])); cpus = [d for d in info['opencl_devices'] if 'CPU' in d['device_type'].split('+')]; sys.exit(0 if cpus else 'error: no OpenCL device of type CPU in mrf hardware --json')" "$RUNNER_TEMP/hardware.json"
+
+      # The pytest step above runs before PoCL is installed and skips the only test that checks
+      # the kernel's results on a device, so this file runs again here. pytest also exits with 0
+      # when that test is skipped, so the grep fails the job unless its result line says PASSED.
+      - name: OpenCL stencil benchmark tests on the PoCL device
+        if: runner.os == 'Linux'
+        run: |
+          set -o pipefail
+          uv run pytest -v --color=no tools/tests/test_bench_opencl_stencil.py | tee "$RUNNER_TEMP/opencl-tests.log"
+          if ! grep -q '::test_opencl_devices_agree_with_numpy PASSED' "$RUNNER_TEMP/opencl-tests.log"; then
+            echo "::error::test_opencl_devices_agree_with_numpy did not run on the PoCL device (skipped, renamed or removed; see the log above)."
+            exit 1
+          fi
