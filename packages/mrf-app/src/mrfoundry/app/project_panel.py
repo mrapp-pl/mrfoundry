@@ -21,7 +21,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QEvent, QLocale, Qt, Signal
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -40,6 +40,7 @@ from mrfoundry.app.modulus_text import (
     outdated_modulus_version,
 )
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
+from mrfoundry.app.parting_range import PARTING_HEIGHT_DECIMALS
 from mrfoundry.app.side_panel import (
     WrapAnywhereLabel,
     fit_width_to_body,
@@ -50,7 +51,13 @@ from mrfoundry.app.wall_text import (
     format_with_uncertainty_mm,
     wall_not_determined,
 )
-from mrfoundry.core.units import VECTOR_COMPONENT_ZERO_BELOW, display_zero, format_significant
+from mrfoundry.core.units import (
+    LENGTH_ZERO_BELOW_M,
+    VECTOR_COMPONENT_ZERO_BELOW,
+    display_zero,
+    format_significant,
+    m_to_mm,
+)
 from mrfoundry.project import AnalysisRecord, MoldOrientation, MoldUpAxis, Project
 
 __all__ = [
@@ -118,6 +125,23 @@ def mold_top_label(orientation: MoldOrientation, decimal_point: str = C_DECIMAL_
         for value in orientation.up
     )
     return f"({separator.join(parts)})"
+
+
+def _parting_height_text(offset_m: float, decimal_point: str) -> str:
+    """Return the height of the parting plane in millimeters (no unit), as its panel shows it.
+
+    Rounded to :data:`~mrfoundry.app.parting_range.PARTING_HEIGHT_DECIMALS` by Qt, as the
+    spin box of the Parting plane panel is: Python rounds a tie to even, so 2512.125 mm would
+    read 2512.12 here and 2512.13 there. Trailing zeros are dropped, and a height that rounds
+    to zero has no minus sign.
+    """
+    height_mm = m_to_mm(display_zero(offset_m, LENGTH_ZERO_BELOW_M))
+    locale = QLocale.c()
+    locale.setNumberOptions(QLocale.NumberOption.OmitGroupSeparator)
+    text = locale.toString(height_mm, "f", PARTING_HEIGHT_DECIMALS)
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return localize_number("0" if text == "-0" else text, decimal_point)
 
 
 _PANEL_MIN_WIDTH_PX = 370
@@ -393,7 +417,7 @@ class ProjectPanel(QDockWidget):
             else:
                 lines.append(
                     self.tr("Parting plane: {offset} mm along the mold top").format(
-                        offset=format_mm(plane.offset_m, decimal_point=self.decimal_point())
+                        offset=_parting_height_text(plane.offset_m, self.decimal_point())
                     )
                 )
         alloy_id = self._project.alloy_id
