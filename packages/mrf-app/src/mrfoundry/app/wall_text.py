@@ -17,7 +17,9 @@ translated in the app (:mod:`mrfoundry.app.field_panel`, :mod:`mrfoundry.app.pro
 * The **voxels across** the thinnest wall that the analysis flags as too few (the warning
   ``VOXELS_ACROSS_WALL_QUANTITY``) are never shown as the minimum: :func:`voxel_count_below`
   adds decimals until the shown count is smaller than the minimum (3.996 against 4 is
-  ``3.996``, not ``4``), so the line says why the grid is too coarse. A count that passed the
+  ``3.996``, not ``4``), so the line says why the grid is too coarse. Nor is a count above zero
+  shown as zero: below 0.01 it has three significant digits (``0.0002``, not ``0.00``), as in the
+  thinnest-wall line of ``mrf analyze`` and ``mrf info``. A count that passed the
   check is rounded as usual: the grid generator asks for exactly the minimum across a given
   wall, the layout rounding may leave a hair less (3.9999999), and the voxel-count check
   accepts that as rounding (:func:`mrfoundry.mesh.resolution.voxels_across_wall`), so such a
@@ -37,7 +39,7 @@ from collections.abc import Iterable
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Final
 
-from mrfoundry.core.units import m_to_mm
+from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.mesh.fill_check import (
     UNRESOLVED_GAP_QUANTITY,
     UNRESOLVED_SURFACE_QUANTITY,
@@ -73,6 +75,12 @@ _SIGNIFICANT_DIGITS: Final = 4
 
 _PLAIN_MM_RANGE: Final = (1e-9, 1e12)
 """Lengths in mm written in plain digits; outside this range the exponent form is kept."""
+
+_VOXEL_COUNT_DECIMALS: Final = 2
+"""Decimals of a voxel count, unless they would show it as the minimum or as zero."""
+
+_SMALL_VOXEL_COUNT_DIGITS: Final = 3
+"""Significant digits of a voxel count too small for its decimals, as in the ``mrf`` command."""
 
 # The rounding convention of the module docstring: the first three significant digits of
 # the uncertainty decide whether it keeps two significant digits or one.
@@ -176,19 +184,27 @@ def wall_not_determined(
 
 
 def voxel_count_below(value: float, minimum: float | None) -> str:
-    """Return a voxel count in fixed-point notation, with two decimals at least.
+    """Return a voxel count with two decimals, or more where two would mislead.
+
+    A count above zero but below 0.01 would round to "0.00" or to a single digit, so it has
+    three significant digits instead (``0.0002``, ``0.00346``), as in the
+    thinnest-wall line of ``mrf analyze`` (:func:`mrfoundry.core.units.format_significant`).
 
     A count just below the ``minimum`` of a warning would round to the minimum itself
     (3.996 against 4 is "4.00"), so the warning would not say why it fires; decimals are
-    added until the shown number is smaller than ``minimum``. This always ends: with enough
+    added until the shown number is smaller than ``minimum`` (and not zero, which a minimum far
+    below 0.01 would allow). This always ends: with enough
     decimals the text is the exact value of the float, which is below ``minimum`` (a count
     one ulp below 4 reads ``3.9999999999999996``).
     """
-    text = f"{value:.2f}"
+    decimals = _VOXEL_COUNT_DECIMALS
+    if 0.0 < value < 10.0**-decimals:
+        text = format_significant(value, _SMALL_VOXEL_COUNT_DIGITS)
+    else:
+        text = f"{value:.{decimals}f}"
     if minimum is None or not value < minimum:
         return text
-    decimals = 2
-    while not float(text) < minimum:
+    while not float(text) < minimum or (value > 0.0 and float(text) == 0.0):
         decimals += 1
         text = f"{value:.{decimals}f}"
     return text

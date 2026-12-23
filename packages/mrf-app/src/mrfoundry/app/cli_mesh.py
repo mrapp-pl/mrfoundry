@@ -8,7 +8,8 @@ Usage::
 It shows the grid an analysis would use before one is run: the model is imported from the
 project as ``mrf analyze`` does it, and the grid comes from
 :func:`mrfoundry.mesh.generate_voxel_grid` with the same grid options and thread count.
-Nothing is stored in the project.
+Nothing is stored in the project. When stderr is a terminal, the command says there what it is
+doing before each slow step (:func:`mrfoundry.app.cli_analysis.print_progress`).
 
 ``--surface-out`` writes the voxel boundary surface
 (:func:`mrfoundry.mesh.voxel_boundary_surface`) as a binary STL or a legacy ASCII VTK file,
@@ -35,6 +36,7 @@ from mrfoundry.app.cli_analysis import (
     _voxels_across_text,
     add_grid_options,
     analysis_threads,
+    print_progress,
 )
 from mrfoundry.app.cli_args import EXIT_ERROR, EXIT_OK, EXIT_USAGE, require_output_folder
 from mrfoundry.app.file_suffix import file_suffix
@@ -107,11 +109,13 @@ def _mesh(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     loaded = load_project(project)
     if loaded.project.casting_model is None:
         raise ValueError(f"project {loaded.project.name!r} has no casting model to mesh")
+    print_progress("reading the casting model of the project...", err)
     imported = import_casting_model_from_project(loaded, build_reader_registry())
     for import_warning in imported.warnings:
         print(f"warning: {import_warning.message}", file=err)
     spacing_mm: float | None = args.spacing_mm
     wall_mm: float | None = args.thinnest_wall_mm
+    print_progress("generating the voxel grid...", err)
     try:
         generated = generate_voxel_grid(
             imported.mesh,
@@ -130,6 +134,7 @@ def _mesh(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
     if surface_out is None:
         return EXIT_OK
+    print_progress("writing the voxel boundary surface...", err)
     grid = generated.grid
     surface = voxel_boundary_surface(grid.mask, grid.origin_m, grid.spacing_m)
     if surface.triangle_count == 0:

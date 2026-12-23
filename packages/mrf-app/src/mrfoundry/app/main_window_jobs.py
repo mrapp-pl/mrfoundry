@@ -208,7 +208,11 @@ def on_worker_finished(window: "MainWindow") -> None:
 
 
 def finish_job(window: "MainWindow") -> None:
-    """Enable the actions again and emit ``MainWindow.job_finished``; the job's thread ended."""
+    """Enable the actions again and emit ``MainWindow.job_finished``; the job's thread ended.
+
+    When the failure handler left a second attempt in ``MainWindow._retry_job``, that starts
+    instead, and the signal is emitted once, when it has ended.
+    """
     worker, kind = window._worker, window._worker_kind
     window._worker = None
     window._worker_kind = None
@@ -227,6 +231,9 @@ def finish_job(window: "MainWindow") -> None:
     if worker is not None:
         worker.deleteLater()
     then, window._after_save = window._after_save, None
+    retry, window._retry_job = window._retry_job, None
+    if retry is not None and retry():
+        return  # the signals below tell how the second attempt ended
     if kind == JOB_ANALYSIS:
         window.analysis_finished.emit(window._job_succeeded)
     if kind is not None:
