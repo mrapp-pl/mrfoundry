@@ -30,7 +30,7 @@ In the Windows installation the program is `mrf.exe`, in the same folder as the 
 | `memory available` | The part of it that programs can still take at this moment. It changes from run to run. |
 | `commit limit` | On Windows, the physical memory plus the page files: the most that all programs together can reserve. On Linux it is computed differently and can be lower than the total memory. |
 | `OpenCL device N` | A device that an OpenCL driver offers, for example a graphics card, with its vendor, type, memory (`global memory`), largest single allocation (`max allocation`), number of `compute units` and whether it supports double precision (`fp64`). |
-| `no OpenCL devices` | No OpenCL driver, or no device behind it. This is not an error: the program needs none. |
+| `no OpenCL devices` | No OpenCL driver, no device behind it, or the devices could not be read (a `note` line then says why). The program needs none. |
 | `note` | Something that could not be read, with the reason. |
 
 A value the operating system does not report is `not reported`. Sizes are in GiB, with the exact
@@ -58,12 +58,12 @@ a warning.
 
 **What it covers.** The choice applies to **Analysis > Analyze** only, not to **Find hot spots**,
 **Check convergence (h/2)** or **Feeding routes**. Within the analysis, only the distance
-transforms use this number of threads, so do not expect half the time from twice the threads. The measurement pages do not say how the time depends on the number of threads.
+transforms use this number of threads, so do not expect half the time from twice the threads.
 
 **The command line.** `mrf analyze`, `mrf run` and `mrf mesh` always use all available threads.
 They have no option for the number and do not read the choice made in the app. If you run `mrf`
 from the source code, the environment variable `PYTHON_CPU_COUNT` of Python sets how many threads
-count as available.
+count as available; `mrf hardware` then prints that number as `logical cores` too.
 
 ## Which device computes
 
@@ -77,8 +77,8 @@ driver ([Troubleshooting](troubleshooting.md)). Drawing does not change any resu
 
 ## Memory
 
-**What is checked before an analysis.** Only the size of the voxel grid: it may have at most
-100 million cells, counting the empty cells around the model. This is a fixed limit of the
+**What is checked before an analysis.** For the memory, only the size of the voxel grid: it may
+have at most 100 million cells, counting the empty cells around the model. This is a fixed limit of the
 program. It is the same on every computer, and neither the app nor `mrf` lets you change it. The
 program does not compare the grid with the total or available memory, so a grid below the limit can
 still need more memory than your computer has free.
@@ -89,8 +89,12 @@ still need more memory than your computer has free.
   voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing."
   `mrf` prints an `error:` line. The program never changes a spacing you entered to fit the limit.
 - With the automatic spacing or a given thinnest wall, the program takes a coarser spacing that
-  fits and warns: "The cell limit forces a coarser voxel spacing of \<spacing> mm." The result is
-  then less accurate than you asked for; read the other warnings as well.
+  fits and warns. The app says "The cell limit forces a coarser voxel spacing of \<spacing> mm.";
+  `mrf` prints a `warning:` line with the spacing in meters. The result is then less accurate than
+  you asked for; read the other warnings as well.
+- If the automatic spacing finds no voxel inside the model even at the finest spacing that fits (a
+  very thin model), the analysis fails. The app then advises to enter a voxel spacing, `mrf` to
+  give `--spacing-mm`.
 
 See [Troubleshooting: Analysis](troubleshooting.md#analysis) for these and the other messages.
 
@@ -101,13 +105,18 @@ ends with an `error:` line and exit code 1.
 **Later steps.** Before a large **Find hot spots** or **Check convergence (h/2)**, the app shows an
 estimate of the time and memory and asks whether to continue. The estimate comes from measurements
 on other computers, not from the memory of yours
-([Hot spots and feeding zones](hot-spots-and-feeding-zones.md#in-the-desktop-app)).
+([Hot spots and feeding zones](hot-spots-and-feeding-zones.md#in-the-desktop-app)). The convergence
+check builds a second grid at half the spacing, about eight times as many cells, so it can reach the
+cell limit when the analysis did not. It then fails with a message that says so.
 
 **To keep the memory use low:**
 
-- Run `mrf mesh` on the project first. It builds the grid an analysis with the same options would
-  use, prints its number of cells and stores nothing ([command reference](../cli.md#mrf-mesh)).
-- Compare that number with the [measured sizes](model-size-and-memory.md#largest-sizes-reached).
-- Choose a coarser voxel spacing. Twice the spacing gives about one eighth of the cells, but fewer
-  voxels across thin walls; the analysis warns when they are too few.
+- Start with a coarse voxel spacing and refine it step by step. Half the spacing gives about eight
+  times as many cells. A coarse spacing puts fewer voxels across thin walls; the analysis warns when
+  they are too few.
+- Compare the number of cells with the [measured sizes](model-size-and-memory.md#largest-sizes-reached).
+  `mrf mesh` prints it, with an upper bound of the working memory of one pass of the grid
+  generation, and stores nothing ([command reference](../cli.md#mrf-mesh)). It builds the same grid
+  as an analysis with the same options, so it can run out of memory too: use it at a coarse spacing
+  to estimate a finer one.
 - Close other programs.
