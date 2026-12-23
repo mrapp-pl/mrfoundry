@@ -826,17 +826,18 @@ options:
 ```
 
 `--zone-modulus-mm` is in millimeters and `--fed-volume-cm3` in cm3. Lengths and moduli are printed
-in millimeters and volumes in cm3, with up to six significant digits. The other values are
+in millimeters and volumes in cm3. Results have up to six significant digits. The other values are
 dimensionless; the feed efficiency and the shrinkage are fractions, not percent.
 
 No value has a default. The margin, the height-to-diameter ratio, the feed efficiency, the
 shrinkage and the exponent of Chvorinov's rule depend on the alloy, the riser type and the foundry
 practice, and the program does not suggest any. A required option that is missing is a usage error
 that names it. Each of these five values has an option `--...-source` (for example `--margin-source`)
-for the BibTeX key of the source it comes from; repeat it for several keys. The keys are listed in
-the `source keys` line. The command checks only the form of a key, not whether it exists in a
-bibliography. A value without a key is used, and a `warning:` says that the result has low
-confidence. A source key for a value that is not given is a usage error.
+for the BibTeX key of the source it comes from; repeat it for several keys. The keys of a value
+are on its `input` line, and the `source keys` line at the end lists all of them once;
+`(no key given)` stands where there is none. The command checks only the form of a key, not whether
+it exists in a bibliography. A value without a key is used, and a `warning:` says that the result
+has low confidence. A source key for a value that is not given is a usage error.
 
 - `--margin-basis modulus`: the margin multiplies the modulus of the zone.
 - `--margin-basis time`: the margin multiplies the solidification time. This needs
@@ -844,18 +845,29 @@ confidence. A source key for a value that is not given is a usage error.
 - `--cooling-faces`: the end faces of the riser that count as cooling surface, `none`, `top`,
   `bottom` or `both`. The side always counts.
 
-The numbers in these examples are made up to show the output; they are not recommended values:
+The lines that start with `input` show every value the calculation used, as the rules got it, with
+up to 12 significant digits. Check them first: a value in the wrong unit can change the riser or the
+feed volume check without any warning. The inputs of the feed volume check are there only when it
+runs.
+
+The numbers in these examples are made up to show the output; they are not recommended values,
+and the source keys name no real source:
 
 ```text
 $ mrf size-riser --zone-modulus-mm 20 --margin 1.1 --margin-basis modulus \
     --height-to-diameter 1 --cooling-faces top
+input zone modulus: 20 mm
+input margin: 1.1, source keys: (no key given)
+input margin basis: modulus
+input height-to-diameter ratio: 1, source keys: (no key given)
+input cooling end faces: top
 required riser modulus: 22 mm
 riser diameter: 110 mm
 riser height: 110 mm
 riser modulus: 22 mm
 riser volume: 1045.36 cm3
 feed volume check: not run (needs --fed-volume-cm3, --feed-efficiency, --shrinkage)
-source keys: none
+source keys: (no key given)
 warning: riser_modulus_margin = 1.1 was given without a source (TODO(source)); the result has low confidence
 warning: riser_height_to_diameter = 1.0 was given without a source (TODO(source)); the result has low confidence
 ```
@@ -871,7 +883,16 @@ rule and gives the volumes in m3:
 ```text
 $ mrf size-riser --zone-modulus-mm 20 --margin 1.1 --margin-basis modulus \
     --height-to-diameter 1 --cooling-faces top --fed-volume-cm3 5000 \
-    --feed-efficiency 0.3 --shrinkage 0.1
+    --feed-efficiency 0.3 --shrinkage 0.1 \
+    --margin-source FakeMargin2000 --shrinkage-source FakeShrinkage2000
+input zone modulus: 20 mm
+input margin: 1.1, source keys: FakeMargin2000
+input margin basis: modulus
+input height-to-diameter ratio: 1, source keys: (no key given)
+input cooling end faces: top
+input fed volume: 5000 cm3
+input feed efficiency: 0.3, source keys: (no key given)
+input shrinkage: 0.1, source keys: FakeShrinkage2000
 required riser modulus: 22 mm
 riser diameter: 110 mm
 riser height: 110 mm
@@ -881,12 +902,10 @@ feed volume check: not sufficient
 feed volume available: 313.609 cm3
 feed volume required: 604.536 cm3
 minimum riser volume: 2500 cm3
-source keys: none
-warning: riser_modulus_margin = 1.1 was given without a source (TODO(source)); the result has low confidence
+source keys: FakeMargin2000, FakeShrinkage2000
 warning: riser_height_to_diameter = 1.0 was given without a source (TODO(source)); the result has low confidence
 warning: the riser can give 0.0003136094866446012 m3 but the fed zone and the riser need 0.0006045364955482005 m3; the riser needs at least 0.0025 m3
 warning: riser_feed_efficiency = 0.3 was given without a source (TODO(source)); the result has low confidence
-warning: shrinkage = 0.1 was given without a source (TODO(source)); the result has low confidence
 ```
 
 The results go to stdout and the warnings to stderr. Zero, a negative number, NaN and infinity are
