@@ -343,16 +343,17 @@ class FeedingZonePanel(QDockWidget):
         return self._routes
 
     def set_analysis(self, analysis: FeedingZoneAnalysis | None) -> None:
-        """Show ``analysis`` (or clear the panel), with no row chosen.
+        """Show ``analysis`` (or clear the panel) from the top, with no row chosen.
 
         The convergence check and the routes of the previous zones are dropped.
         """
         self._analysis = analysis
         self._convergence = None
         self._routes = None
-        self._unseen_result = ()
         self.zone_table.clearSelection()
         self.retranslate_ui()
+        # A result of the previous zones may have scrolled the panel down.
+        self.scroll_area.verticalScrollBar().setValue(0)
 
     def set_convergence(self, convergence: HotSpotConvergence | None) -> None:
         """Show the convergence check of the zones shown (or clear it), scrolled into view."""
@@ -369,8 +370,7 @@ class FeedingZonePanel(QDockWidget):
     def _scroll_to_result(self, result: tuple[QWidget, ...]) -> None:
         """Scroll to the widgets of a new result; those of a cleared one are hidden.
 
-        A panel that is closed or behind another tab has no current layout, so it scrolls
-        when it is shown again.
+        A closed panel has no current layout, so it scrolls when it is shown again.
         """
         self._unseen_result = result
         if self.scroll_area.isVisible():

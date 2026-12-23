@@ -1113,6 +1113,12 @@ def _run_for_result(window: MainWindow, result: str) -> None:
     QApplication.processEvents()
 
 
+def _make_result_high(window: MainWindow, result: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give ``result`` more lines than the panel shows, whatever the font."""
+    text = "\n".join(["line"] * 50)
+    monkeypatch.setattr(_panel(window), f"{result}_text", lambda: text)
+
+
 def _zones_with_panel_height(
     sized_window: Callable[[tuple[int, int] | None], MainWindow], height_px: int
 ) -> MainWindow:
@@ -1140,15 +1146,18 @@ def test_a_new_result_that_fits_is_scrolled_into_view_as_a_whole(
 
 @pytest.mark.parametrize("result", _RESULTS)
 def test_a_new_result_higher_than_the_visible_part_starts_at_the_top(
-    sized_window: Callable[[tuple[int, int] | None], MainWindow], result: str
+    sized_window: Callable[[tuple[int, int] | None], MainWindow],
+    monkeypatch: pytest.MonkeyPatch,
+    result: str,
 ) -> None:
-    window = _zones_with_panel_height(sized_window, 100)
+    window = _zones_with_panel_height(sized_window, 200)
+    _make_result_high(window, result, monkeypatch)
     _run_for_result(window, result)
     panel = _panel(window)
     top, bottom = _result_span(window, result)
     assert bottom - top > panel.scroll_area.viewport().height()  # the case this test is about
     assert top == 0
-    assert panel.height() == 100
+    assert panel.height() == 200
 
 
 @pytest.mark.parametrize("result", _RESULTS)
@@ -1183,11 +1192,14 @@ def test_the_panel_scrolls_only_for_a_new_result(
 
 @pytest.mark.parametrize("result", _RESULTS)
 def test_a_result_that_came_while_the_panel_was_closed_is_shown_when_it_opens(
-    sized_window: Callable[[tuple[int, int] | None], MainWindow], result: str
+    sized_window: Callable[[tuple[int, int] | None], MainWindow],
+    monkeypatch: pytest.MonkeyPatch,
+    result: str,
 ) -> None:
     from PySide6.QtWidgets import QApplication
 
-    window = _zones_with_panel_height(sized_window, 100)
+    window = _zones_with_panel_height(sized_window, 200)
+    _make_result_high(window, result, monkeypatch)
     panel = _panel(window)
     panel.hide()
     _run_for_result(window, result)
@@ -1196,3 +1208,16 @@ def test_a_result_that_came_while_the_panel_was_closed_is_shown_when_it_opens(
     QApplication.processEvents()
     top, _bottom = _result_span(window, result)
     assert top == 0
+
+
+@pytest.mark.parametrize("result", _RESULTS)
+def test_new_zones_are_shown_from_the_top_after_a_result_scrolled_the_panel(
+    sized_window: Callable[[tuple[int, int] | None], MainWindow], result: str
+) -> None:
+    window = _zones_with_panel_height(sized_window, 200)
+    _run_for_result(window, result)
+    bar = _panel(window).scroll_area.verticalScrollBar()
+    assert bar.value() > 0
+    _find_and_lay_out(window)
+    assert bar.maximum() > 0
+    assert bar.value() == 0
