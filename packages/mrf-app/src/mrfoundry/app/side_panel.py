@@ -117,6 +117,15 @@ BREAK_OPPORTUNITY = "\N{ZERO WIDTH SPACE}"
 _WHITESPACE = re.compile(r"(\s+)")
 
 
+def _utf16(text: str) -> bytes:
+    """Return ``text`` in UTF-16 as Qt holds it, two bytes for each position Qt counts.
+
+    A file name that is not valid UTF-8 reaches Python with lone surrogates (the
+    ``surrogateescape`` error handler). Qt keeps them, but strict UTF-16 refuses them.
+    """
+    return text.encode("utf-16-le", "surrogatepass")
+
+
 def break_long_words(text: str, metrics: QFontMetrics, width_px: int) -> str:
     """Return ``text`` with a break opportunity between the characters of every long word.
 
@@ -139,14 +148,14 @@ def _graphemes(word: str) -> list[str]:
     positions after a character outside the Basic Multilingual Plane (an emoji, a flag),
     so the word is cut in UTF-16 and each cluster decoded on its own.
     """
-    utf16 = word.encode("utf-16-le")
+    utf16 = _utf16(word)
     finder = QTextBoundaryFinder(QTextBoundaryFinder.BoundaryType.Grapheme, word)
     clusters: list[str] = []
     start = 0
     end = finder.toNextBoundary()
     while end != -1:
         if end > start:
-            clusters.append(utf16[2 * start : 2 * end].decode("utf-16-le"))
+            clusters.append(utf16[2 * start : 2 * end].decode("utf-16-le", "surrogatepass"))
         start = end
         end = finder.toNextBoundary()
     return clusters
@@ -169,12 +178,17 @@ class WrapAnywhereLabel(SelectableLabel):
         self.wrap_width_px = 0
         """Width the label always has at least; a wider word breaks at any character."""
         self._full_text = ""
+        self._shown_text = ""
         # Only X11 has a mouse selection; elsewhere this signal is never sent.
         QGuiApplication.clipboard().selectionChanged.connect(self._clean_selection)
 
     def full_text(self) -> str:
         """Return the text as set, without the break opportunities."""
         return self._full_text
+
+    def setText(self, text: str) -> None:
+        self._shown_text = text
+        super().setText(text)
 
     def set_full_text(self, text: str) -> None:
         """Show ``text``, breaking its words wider than :attr:`wrap_width_px` anywhere."""
@@ -238,7 +252,9 @@ class WrapAnywhereLabel(SelectableLabel):
         """Select the whole text, as Select All in Qt's own menu does."""
         # setSelection counts UTF-16 code units, len() counts code points: every character
         # outside the BMP (an emoji) takes two units, so len() would leave the end out.
-        self.setSelection(0, len(self.text().encode("utf-16-le")) // 2)
+        # text() drops the lone surrogates that the label still counts, so the text is
+        # measured as it was set.
+        self.setSelection(0, len(_utf16(self._shown_text)) // 2)
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
         selectable = Qt.TextInteractionFlag.TextSelectableByMouse
