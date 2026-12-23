@@ -234,10 +234,17 @@ def test_every_name_of_the_rows_has_an_english_and_a_polish_label(shown: _Window
 
 
 @pytest.mark.parametrize("language", ["en", "pl"])
-def test_no_two_quantities_share_a_label(shown: _Window, language: str) -> None:
+def test_no_two_names_share_a_label(shown: _Window, language: str) -> None:
     shown.set_language(language)
-    labels = [shown.panel.quantity_label(quantity) for quantity in GatingQuantity]
-    assert len(set(labels)) == len(labels)
+    panel = shown.panel
+    for labels in (
+        [panel.quantity_label(quantity) for quantity in GatingQuantity],
+        [panel.group_label(group) for group in GatingRowGroup],
+        [panel.pour_time_method_text(method) for method in PourTimeMethod],
+        [panel.choke_element_text(element.value) for element in rules.GatingElement],
+        [panel.filter_criterion_text(criterion.value) for criterion in rules.FilterCriterion],
+    ):
+        assert len(set(labels)) == len(labels)
 
 
 def test_the_warning_quantities_are_those_of_the_rules() -> None:
@@ -357,16 +364,19 @@ def test_the_choke_of_entered_ingates_stands_with_its_warning(panel: GatingResul
     panel.set_result(_result(ingates=_SMALL_INGATES))
     lines = panel.summary_label.text().splitlines()
     choke = lines.index("Choke by the gating ratio: sprue bottom.")
-    assert lines[choke + 1].startswith("Another element can be the smallest: With the entered")
+    assert lines[choke + 1].startswith(
+        "The entered ingate areas change this: another element can be the smallest, or the choke "
+        "has another size. With the entered ingate areas"
+    )
     panel.set_result(_result())
-    assert "Another element" not in panel.summary_label.text()
+    assert "another element" not in panel.summary_label.text()
 
 
 def test_without_a_sizing_the_rows_that_exist_and_the_reason(panel: GatingResultPanel) -> None:
     panel.set_result(_result(pour_time=_CHART_TOO_SMALL))
     summary = panel.summary_label.text()
     assert summary.startswith("The pour time chart does not cover the mass")
-    assert "Pour time: from the pour time chart of the foundry." in summary
+    assert "Pour time:" not in summary
     assert "Choke by the gating ratio" not in summary
     headings = [row[0] for row in _cells(panel.value_table) if row[1:] == ["", ""]]
     assert headings == ["Levels and heights", "Effective head", "Masses"]
@@ -409,6 +419,35 @@ def test_the_cases_cover_every_warning_of_the_rules_that_the_calculation_gives()
         if name.endswith("_QUANTITY") and isinstance(value, str)
     }
     assert own - given == set()
+
+
+def test_the_sentences_of_the_rules_have_the_right_names_and_numbers(
+    panel: GatingResultPanel,
+) -> None:
+    def source(parameter: str) -> str:
+        return f"• Given without a source: {parameter}. The result has low confidence."
+
+    panel.set_result(_without_sources())
+    lines = _warning_lines(panel)
+    expected = {
+        source("density of the liquid metal, 7000 kg/m³"),
+        source("density of the solid metal, 8000 kg/m³"),
+        source("pour time coefficient, 1.6 s/√kg"),
+        source("loss coefficient, 0.5"),
+        source("gravitational acceleration, 10 m/s²"),
+        source("gating ratio"),
+        source("ingate velocity limit, 0.25 m/s"),
+        source("filter capacity, 10000 kg/m²"),
+        source("ratio of the filter area to the choke area, 4"),
+        "• The ingate velocity limit of 0.25 m/s has no verified source for this alloy family, so "
+        "the velocity check has low confidence.",
+    }
+    assert expected - set(lines) == set()
+    assert [line for line in lines if "Given without" in line and line not in expected] == []
+    panel.set_result(_low_metal())
+    text = panel.warnings_text()
+    assert "above the reference gate level is 0.8, below 1.5." in text
+    assert "the metal head is 80 mm, and the top is 100 mm above" in text
 
 
 def test_a_filter_with_the_choke_at_the_ingates(panel: GatingResultPanel) -> None:
@@ -560,7 +599,7 @@ def test_a_new_result_replaces_the_old_one(panel: GatingResultPanel) -> None:
     assert len(_cells(panel.value_table)) > len(short)
     panel.set_result(_result(pour_time=_CHART_TOO_SMALL))
     assert _cells(panel.value_table) == short
-    # Only the headings span the columns; no span of the longer table is left.
+    # Only the headings span the columns.
     for row, texts in enumerate(short):
         assert panel.value_table.columnSpan(row, 0) == (3 if texts[1:] == ["", ""] else 1)
 
@@ -608,6 +647,40 @@ def test_nothing_is_cut_off_in_a_small_window(
         panel.scroll_area.viewport(), QPoint(0, panel.warnings_label.height())
     )
     assert bottom.y() <= panel.scroll_area.viewport().height()
+
+
+def test_the_tables_follow_a_font_change(shown: _Window) -> None:
+    panel = shown.panel
+    shown.set_language("pl")
+    panel.set_result(_without_sources())
+    shown.show(640, 400)
+    before = panel.ingate_table.minimumWidth()
+    font = shown.window.font()
+    font.setPointSizeF(1.7 * font.pointSizeF())
+    shown.window.setFont(font)
+    shown.settle()
+    assert panel.ingate_table.minimumWidth() > before
+    for table in (panel.value_table, panel.ingate_table):
+        assert table.verticalHeader().length() <= table.viewport().height()
+        assert table.horizontalHeader().length() <= table.viewport().width()
+        for column in range(1, table.columnCount()):
+            assert table.columnWidth(column) >= table.sizeHintForColumn(column)
+            assert table.columnWidth(column) >= table.horizontalHeader().sectionSizeHint(column)
+
+
+def test_the_tables_follow_the_width_of_the_panel(shown: _Window) -> None:
+    panel = shown.panel
+    shown.set_language("pl")
+    panel.set_result(_result())
+    shown.show(1200, 600)
+    heights = []
+    for width in (420, 800, 420):
+        shown.window.resizeDocks([panel], [width], Qt.Orientation.Horizontal)
+        shown.settle()
+        heights.append(panel.value_table.height())
+        assert panel.value_table.verticalHeader().length() <= panel.value_table.viewport().height()
+    # Fewer labels wrap in a wide panel.
+    assert heights[0] == heights[2] > heights[1]
 
 
 def test_the_panel_follows_the_keyboard_through_a_table(shown: _Window) -> None:

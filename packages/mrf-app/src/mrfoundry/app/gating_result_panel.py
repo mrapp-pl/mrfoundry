@@ -195,6 +195,11 @@ class GatingResultPanel(QDockWidget):
         )
         self._result: Result[GatingCalculation] | None = None
         self._rows: GatingRows | None = None
+        # The widths depend on the font, which the tables get after the panel.
+        self._font_timer = QTimer(self)
+        self._font_timer.setSingleShot(True)
+        self._font_timer.setInterval(0)
+        self._font_timer.timeout.connect(self.retranslate_ui)
         self.warning_text: Callable[[AnalysisWarning], str] | None = None
         """Translates a warning that is not one of the gating rules (set by the window); the
         English message when ``None``."""
@@ -216,9 +221,6 @@ class GatingResultPanel(QDockWidget):
         self.ingates_label = self._label(body)
         layout.addWidget(self.ingates_label)
         self.ingate_table = _FullHeightTable(_INGATE_COLUMNS, body)
-        self.ingate_table.horizontalHeader().setSectionResizeMode(
-            _INGATE_COLUMNS - 1, QHeaderView.ResizeMode.Stretch
-        )
         layout.addWidget(self.ingate_table)
         # The English message of a warning can hold a long source key.
         self.warnings_label = WrapAnywhereLabel(body)
@@ -265,6 +267,11 @@ class GatingResultPanel(QDockWidget):
         if event.type() == QEvent.Type.LanguageChange:
             self.retranslate_ui()
         super().changeEvent(event)
+        # Qt may send a font change from the base constructor, before the timer exists.
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange) and hasattr(
+            self, "_font_timer"
+        ):
+            self._font_timer.start()
 
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
@@ -310,11 +317,12 @@ class GatingResultPanel(QDockWidget):
         lines = []
         if rows.missing_sizing is not None:
             lines.append(self.missing_sizing_text(rows.missing_sizing))
-        lines.append(
-            self.tr("Pour time: {method}.").format(
-                method=self.pour_time_method_text(rows.pour_time_method)
+        else:
+            lines.append(
+                self.tr("Pour time: {method}.").format(
+                    method=self.pour_time_method_text(rows.pour_time_method)
+                )
             )
-        )
         if rows.choke_element is not None:
             lines.append(
                 self.tr("Choke by the gating ratio: {element}.").format(
@@ -323,9 +331,10 @@ class GatingResultPanel(QDockWidget):
             )
             # The choke of the ratio must not be read as the smallest element then.
             lines += [
-                self.tr("Another element can be the smallest: {warning}").format(
-                    warning=self._warning_sentence(warning)
-                )
+                self.tr(
+                    "The entered ingate areas change this: another element can be the smallest, or "
+                    "the choke has another size. {warning}"
+                ).format(warning=self._warning_sentence(warning))
                 for warning in result.warnings
                 if warning.quantity == ENTERED_INGATE_AREA_QUANTITY
             ]
@@ -463,7 +472,6 @@ class GatingResultPanel(QDockWidget):
     def _fill_value_table(self) -> None:
         table = self.value_table
         table.setHorizontalHeaderLabels([self.tr("Quantity"), self.tr("Value"), self.tr("Unit")])
-        table.clearSpans()
         table.setRowCount(0)
         rows = self._rows
         if rows is not None:
@@ -507,6 +515,9 @@ class GatingResultPanel(QDockWidget):
                 self.tr("Velocity check"),
             ]
         )
+        # Every new cell would measure its whole column again while the columns fit their contents.
+        header = table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         table.setRowCount(len(ingates))
         for line, ingate in enumerate(ingates):
             cells = (
@@ -525,6 +536,8 @@ class GatingResultPanel(QDockWidget):
                 font.setBold(True)
                 check.setFont(font)
             table.setItem(line, _INGATE_COLUMNS - 1, check)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(_INGATE_COLUMNS - 1, QHeaderView.ResizeMode.Stretch)
         table.setMinimumWidth(
             sum(table.column_width_hint(column) for column in range(_INGATE_COLUMNS))
             + 2 * table.frameWidth()

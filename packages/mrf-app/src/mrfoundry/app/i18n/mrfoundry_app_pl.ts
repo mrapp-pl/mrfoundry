@@ -878,8 +878,8 @@
         <translation>Zwężka według przełożenia układu: {element}.</translation>
     </message>
     <message>
-        <source>Another element can be the smallest: {warning}</source>
-        <translation>Najmniejszy może być inny element: {warning}</translation>
+        <source>The entered ingate areas change this: another element can be the smallest, or the choke has another size. {warning}</source>
+        <translation>Podane pola wlewów doprowadzających to zmieniają: najmniejszy może być inny element albo zwężka ma inną wielkość. {warning}</translation>
     </message>
     <message>
         <source>The filter area follows from {criterion}.</source>
