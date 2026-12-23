@@ -26,12 +26,15 @@ The keyboard focus
 ------------------
 
 Qt lets a panel behind another tab keep the focus, so a key press could change an input that nobody
-sees. A panel that covers the one with the focus therefore takes it over, on its scroll area: the
-arrow keys scroll the panel there and change nothing. The scroll area also has the focus while the
-button that calculates is disabled, because Qt would give it to the next input field.
+sees. When one of the two panels covers the one with the focus, it therefore takes the focus over,
+on its scroll area: the arrow keys scroll the panel there and change nothing. Tab also reaches the
+fields of a covered panel, which then comes to the front (:class:`_FocusKeeper`). The scroll area
+also has the focus while the button that calculates is disabled, because Qt would give it to the
+next input field.
 
-When an input was changed while the calculation ran, there is no result to read. The input panel
-then stays in front if the user works in it, and the status bar says to calculate again.
+The input panel stays in front of the result while the user works in it: when an input was changed
+while the calculation ran, or when the user went to another field meanwhile. The next keys belong
+to that field. The status bar then says that the result is there, or to calculate again.
 
 The gate level
 --------------
@@ -67,9 +70,9 @@ from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Final, cast
 
-from PySide6.QtCore import QByteArray, QCoreApplication, QSettings, Qt
+from PySide6.QtCore import QByteArray, QCoreApplication, QObject, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QDockWidget, QWidget
+from PySide6.QtWidgets import QApplication, QComboBox, QDockWidget, QLineEdit, QWidget
 
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.gating_input_panel import GatingInputPanel
@@ -148,6 +151,8 @@ class GatingState:
     picker: IngatePicker | None = None
     focus_goes_to_button: bool = False
     """Whether the scroll area of the input panel has the focus in place of the disabled button."""
+    focus_at_start: QWidget | None = None
+    """What had the focus of the window when the calculation had started."""
 
 
 # -- panels and actions ----------------------------------------------------------------
@@ -167,6 +172,7 @@ def add_gating_panels(window: MainWindow) -> None:
         panel.decimal_point = window.decimal_point
         _put_scroll_area_before_body(panel)
     _stack_panels(window)
+    _FocusKeeper(window)
     window.gating_result_panel.warning_text = window.field_panel.warning_message
     window.gating_inputs_action = QAction(window)
     window.calculate_gating_action = QAction(window)
@@ -177,6 +183,57 @@ def add_gating_panels(window: MainWindow) -> None:
     window.gating_result_panel.toggleViewAction().triggered.connect(
         window._on_gating_result_toggled
     )
+
+
+class _FocusKeeper(QObject):
+    """Keeps the keyboard focus out of a gating panel that is behind another tab.
+
+    A child of the window, so that Qt ends its connection to the application with the window.
+    """
+
+    def __init__(self, window: MainWindow) -> None:
+        super().__init__(window)
+        self._window = window
+        self._panels = (window.gating_input_panel, window.gating_result_panel)
+        # Qt reports the panel that is covered before the one in front: wait for both.
+        self._tab_timer = QTimer(self)
+        self._tab_timer.setSingleShot(True)
+        self._tab_timer.setInterval(0)
+        self._tab_timer.timeout.connect(self._on_tab_changed)
+        for panel in self._panels:
+            panel.visibilityChanged.connect(self._on_visibility_changed)
+        app = QApplication.instance()
+        assert isinstance(app, QApplication)
+        app.focusChanged.connect(self._on_focus_changed)
+
+    def _on_visibility_changed(self, _visible: bool) -> None:
+        self._tab_timer.start()
+
+    def _on_tab_changed(self) -> None:
+        if self._window._closed or self._covered_panel() is None:
+            return
+        for panel in self._panels:
+            if not panel.isFloating() and not panel.visibleRegion().isEmpty():
+                _take_covered_focus(self._window, panel)
+        _drop_covered_focus(self._window)
+
+    def _on_focus_changed(self, _old: QWidget | None, _new: QWidget | None) -> None:
+        if self._window._closed:
+            return
+        panel = self._covered_panel()
+        if panel is None:
+            return
+        if self._window.is_busy:  # Qt moved the focus on from a field that the job disabled
+            _drop_covered_focus(self._window)
+        else:
+            panel.raise_()
+
+    def _covered_panel(self) -> QDockWidget | None:
+        """The gating panel that has the focus behind another tab."""
+        focused = _covered_focus(self._window)
+        if focused is None:
+            return None
+        return next((panel for panel in self._panels if panel.isAncestorOf(focused)), None)
 
 
 def _put_scroll_area_before_body(panel: GatingInputPanel | GatingResultPanel) -> None:
@@ -253,7 +310,7 @@ def show_gating_result(window: MainWindow) -> str:
 def _covered_focus(window: MainWindow) -> QWidget | None:
     """The widget with the focus of the window, if it is in a panel that is behind another one."""
     focused = window.focusWidget()
-    if focused is None:
+    if focused is None or not window.isVisible() or window.isMinimized():
         return None
     for panel in window.findChildren(QDockWidget):
         if panel.isAncestorOf(focused):
@@ -261,15 +318,21 @@ def _covered_focus(window: MainWindow) -> QWidget | None:
     return None
 
 
+def _drop_covered_focus(window: MainWindow) -> None:
+    """Take the focus from a widget that nobody sees; the next keys then go to no field."""
+    covered = _covered_focus(window)
+    if covered is not None:
+        covered.clearFocus()
+
+
 def _take_covered_focus(window: MainWindow, panel: GatingInputPanel | GatingResultPanel) -> None:
     """Give the focus to ``panel``, just shown, if nothing has it or nobody sees what has it."""
-    covered = _covered_focus(window)
-    if covered is None and window.focusWidget() is not None:
+    if _covered_focus(window) is None and window.focusWidget() is not None:
         return
-    if not panel.isFloating():
+    if panel.isFloating():  # a window with a focus of its own
+        _drop_covered_focus(window)
+    else:
         panel.scroll_area.setFocus()
-    elif covered is not None:
-        covered.clearFocus()  # a floating panel is a window with a focus of its own
 
 
 def _make_room_for_the_view(window: MainWindow) -> str:
@@ -446,9 +509,8 @@ def calculate(window: MainWindow) -> bool:
         on_success=partial(_on_succeeded, window, request),
         on_failure=partial(_on_failed, window, request),
     )
-    covered = _covered_focus(window)
-    if covered is not None:
-        covered.clearFocus()
+    _drop_covered_focus(window)
+    window._gating.focus_at_start = window.focusWidget()
     return started
 
 
@@ -464,22 +526,37 @@ def _on_succeeded(window: MainWindow, request: GatingRequest, result: object) ->
     if not current:
         _show_outdated(window)
         return
-    closed = show_gating_result(window)
+    closed = _show_beside_field(window) if _entered_field(window) else show_gating_result(window)
     done = QCoreApplication.translate(
         "MainWindow", "Gating system calculated. Warnings: {count}."
     ).format(count=len(result.warnings))
     window._job_done_message = f"{done} {closed}".rstrip()
 
 
+def _works_in_inputs(window: MainWindow) -> bool:
+    """Whether the focus of the window is in the input panel, and the panel can be seen."""
+    focused = window.focusWidget()
+    if focused is None or not window.gating_input_panel.isAncestorOf(focused):
+        return False
+    return _covered_focus(window) is None
+
+
+def _entered_field(window: MainWindow) -> bool:
+    """Whether the user went to a field of the visible input panel while the job ran."""
+    focused = window.focusWidget()
+    is_field = isinstance(focused, QLineEdit | QComboBox)
+    return is_field and focused is not window._gating.focus_at_start and _works_in_inputs(window)
+
+
+def _show_beside_field(window: MainWindow) -> str:
+    """Show the result panel without covering the inputs; return what was closed for it."""
+    window.gating_result_panel.show()  # not raised: as a tab it stays behind the inputs
+    return _make_room_for_the_view(window)
+
+
 def _show_outdated(window: MainWindow) -> None:
     """Say that the inputs changed while the job ran, without covering the ones being edited."""
-    focused = window.focusWidget()
-    editing = focused is not None and window.gating_input_panel.isAncestorOf(focused)
-    if not editing or _covered_focus(window) is not None:
-        show_gating_result(window)
-        return
-    window.gating_result_panel.show()  # not raised: as a tab it stays behind the inputs
-    closed = _make_room_for_the_view(window)
+    closed = _show_beside_field(window) if _works_in_inputs(window) else show_gating_result(window)
     window._job_done_message = f"{_note(window)} {closed}".rstrip()
 
 

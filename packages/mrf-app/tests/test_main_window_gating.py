@@ -1075,7 +1075,8 @@ def test_a_field_behind_another_tab_gets_no_keys_from_the_calculation_on(
     panel.gate_level.edit.setFocus()
     window.model_panel.raise_()
     session.settle()
-    assert window.focusWidget() is panel.gate_level.edit, "Qt leaves the focus there"
+    focused = window.focusWidget()
+    assert focused is None or not panel.isAncestorOf(focused)
     window.calculate_gating_action.trigger()
     assert window.is_busy
     focused = window.focusWidget()
@@ -1083,6 +1084,56 @@ def test_a_field_behind_another_tab_gets_no_keys_from_the_calculation_on(
     session.finish_job()
     assert results.result is not None
     assert results.isAncestorOf(_focused(window))
+
+
+def test_a_field_entered_during_the_calculation_is_not_covered(session: _Session) -> None:
+    window = _start_with_empty_gate_level(session)
+    panel, results = window.gating_input_panel, window.gating_result_panel
+    field = panel.manual_time.edit
+    text = field.text()
+    _press_calculate(session, "mouse")
+    field.setFocus()
+    field.selectAll()
+    QTest.keyClicks(_focused(window), text)  # the same value so far
+    session.finish_job()
+    assert results.result is not None
+    assert not results.isHidden()
+    assert _is_in_front(panel)
+    assert window.statusBar().currentMessage().startswith("Gating system calculated.")
+    QTest.keyClicks(_focused(window), "5")
+    assert field.text() == f"{text}5"
+    assert results.result is None
+
+
+def test_shift_tab_brings_the_inputs_to_the_front(session: _Session) -> None:
+    window = _start_with_empty_gate_level(session)
+    window.activateWindow()
+    panel, results = window.gating_input_panel, window.gating_result_panel
+    session.calculate()
+    assert _is_in_front(results)
+    if QApplication.focusWidget() is None:
+        pytest.skip("the window is not active, so Qt reports no change of the focus")
+    results.scroll_area.setFocus()
+    for _ in range(3):
+        QTest.keyClick(_focused(window), Qt.Key.Key_Tab, Qt.KeyboardModifier.ShiftModifier)
+        assert panel.isAncestorOf(_focused(window))
+        assert _is_in_front(panel)
+
+
+def test_the_front_tab_takes_the_focus_of_the_covered_one(session: _Session) -> None:
+    window = _start_with_empty_gate_level(session)
+    panel, results = window.gating_input_panel, window.gating_result_panel
+    session.calculate()
+    results.scroll_area.setFocus()
+    panel.raise_()  # as a click on its tab does
+    session.settle()
+    assert _focused(window) is panel.scroll_area
+    panel.gate_level.edit.setFocus()
+    results.raise_()
+    session.settle()
+    QTest.keyClicks(_focused(window), "7")
+    assert panel.gate_level.edit.text() == ""
+    assert results.result is not None
 
 
 @pytest.mark.parametrize("how", ["mouse", "keyboard"])
