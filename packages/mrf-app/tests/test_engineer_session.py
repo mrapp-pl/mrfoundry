@@ -201,6 +201,19 @@ def _widget_texts(widget: "QWidget") -> Iterator[str]:
                     yield str(model.index(row, column).data(role) or "")
 
 
+def _whole_legend_title(window: "MainWindow") -> str:
+    """The title drawn on the color legend, completed when a narrow 3D view shortens it.
+
+    The width of the view depends on the fonts of the system. A shortened title is not a text
+    of the app, so it is completed, but only from the title it is really the start of: one
+    left in the other language stays as it is and is reported.
+    """
+    shown = window.shown_legend_title() or ""
+    start, ellipsis, _unit = shown.partition("\u2026")
+    whole = window.legend_title()
+    return whole if ellipsis and whole.startswith(" ".join(start.split())) else shown
+
+
 def _visible_texts(window: "QWidget") -> set[str]:
     """Every text ``window`` and its menus show, or show when the user points at something."""
     from PySide6.QtGui import QAction
@@ -395,8 +408,8 @@ class SessionWatch:
             assert time.monotonic() < deadline, f"{step}: the background job did not finish"
             time.sleep(_POLL_INTERVAL_S)
         self.check_visible_texts(window)
-        for text in (window.shown_legend_title(), *window.shown_legend_labels()):
-            self.check_text(text or "", "color legend")
+        for text in (_whole_legend_title(window), *window.shown_legend_labels()):
+            self.check_text(text, "color legend")
         self._check_tracebacks()
         self.problems += [f"the dialog did not open: {kind}" for kind, _path in self._files]
         self.problems += [f"the dialog did not open: {kind}" for kind, _answer in self._dialogs]
