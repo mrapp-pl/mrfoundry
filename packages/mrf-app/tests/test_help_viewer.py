@@ -78,6 +78,46 @@ def test_the_guide_opens_at_its_index_and_follows_a_link(viewer: "HelpViewer") -
     assert viewer.back_button.isEnabled()
 
 
+@pytest.mark.parametrize(
+    ("available_px", "expected_px"),
+    [
+        ((1920, 1040), (820, 640)),
+        ((836, 680), (820, 640)),  # the default size just fits with the window frame
+        ((1092, 574), (820, 534)),  # 1366 x 768 at 125 %, less a taskbar of 40
+        ((700, 1040), (684, 640)),
+        ((640, 480), (624, 440)),
+    ],
+)
+def test_the_window_opens_no_larger_than_the_screen_of_its_parent(
+    qapp: "QApplication",
+    monkeypatch: pytest.MonkeyPatch,
+    available_px: tuple[int, int],
+    expected_px: tuple[int, int],
+) -> None:
+    from PySide6.QtCore import QRect
+    from PySide6.QtWidgets import QWidget
+
+    from mrfoundry.app.help_viewer import HelpViewer
+
+    class Screen:
+        def availableGeometry(self) -> QRect:
+            return QRect(0, 0, *available_px)
+
+    parent = QWidget()
+    monkeypatch.setattr(parent, "screen", Screen)
+    help_viewer = HelpViewer(user_guide_dir(), parent)
+    try:
+        assert help_viewer.size().toTuple() == expected_px
+        # No minimum of the content makes the window larger than that.
+        minimum = help_viewer.minimumSizeHint()
+        assert minimum.width() <= expected_px[0]
+        assert minimum.height() <= expected_px[1]
+    finally:
+        help_viewer.deleteLater()
+        parent.deleteLater()
+        qapp.processEvents()
+
+
 def test_back_and_contents_return_to_the_index(viewer: "HelpViewer") -> None:
     _click(viewer, "troubleshooting.md")
     viewer.back_button.click()
