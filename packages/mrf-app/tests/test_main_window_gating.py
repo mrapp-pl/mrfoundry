@@ -979,6 +979,83 @@ def test_the_rows_and_the_markers_stay_the_same(session: _Session) -> None:
     assert panel.ingates.rows[0].heading.text() == "Ingate 1"
 
 
+def _select_ingate(session: _Session, points_m: list[tuple[float, float, float]]) -> None:
+    """Load ingates at ``points_m`` with the areas 1, 2, ... cm² and click on the third."""
+    window = session.start(view_3d=True)
+    session.new_project()
+    window.gating_inputs_action.trigger()
+    session.load(ingates=_ingates(points_m))
+    session.settle()
+    _fit_view(session)
+    window.gating_input_panel.place_button.click()
+    _click(window, _pixel(window, points_m[2]))
+
+
+def _ingates(points_m: list[tuple[float, float, float]]) -> tuple[IngateInput, ...]:
+    return tuple(IngateInput(point, area_m2=n * 1e-4) for n, point in enumerate(points_m, 1))
+
+
+def _selected_point_m(window: MainWindow) -> tuple[float, float, float] | None:
+    picker = window._gating.picker
+    assert picker is not None
+    index = picker.selected_index
+    return None if index is None else picker.points_m[index]
+
+
+def _press_delete(window: MainWindow) -> None:
+    assert window.plotter is not None
+    QTest.keyClick(window.plotter, Qt.Key.Key_Delete)
+
+
+@needs_3d
+def test_delete_removes_the_clicked_ingate_after_a_row_above_it_was_removed(
+    session: _Session,
+) -> None:
+    left, right = (ingate.point_m for ingate in _INPUTS.ingates)
+    clicked, other = (0.12, 0.05, 0.1), (0.05, 0.05, 0.1)
+    _select_ingate(session, [left, right, clicked, other])
+    window = session.window
+    panel = window.gating_input_panel
+    assert _selected_point_m(window) == clicked
+
+    panel.ingates.rows[0].remove_button.click()
+    assert _selected_point_m(window) == clicked
+    _press_delete(window)
+    assert panel.ingate_points_m == (right, other)
+    assert [row.area.edit.text() for row in panel.ingates.rows] == ["2", "4"]
+
+
+@needs_3d
+def test_delete_removes_none_of_two_ingates_at_the_same_point_after_a_row_was_removed(
+    session: _Session,
+) -> None:
+    left, right = (ingate.point_m for ingate in _INPUTS.ingates)
+    clicked = (0.12, 0.05, 0.1)
+    _select_ingate(session, [left, right, clicked, clicked])
+    window = session.window
+    panel = window.gating_input_panel
+    assert _selected_point_m(window) == clicked
+
+    panel.ingates.rows[0].remove_button.click()
+    assert _selected_point_m(window) is None
+    _press_delete(window)
+    assert [row.area.edit.text() for row in panel.ingates.rows] == ["2", "3", "4"]
+
+
+@needs_3d
+def test_a_file_with_other_ingates_ends_the_selection(session: _Session) -> None:
+    left, right = (ingate.point_m for ingate in _INPUTS.ingates)
+    _select_ingate(session, [left, right, (0.12, 0.05, 0.1)])
+    window = session.window
+    assert _selected_point_m(window) == (0.12, 0.05, 0.1)
+
+    others = [(0.02, 0.05, 0.1), (0.05, 0.05, 0.1), (0.08, 0.05, 0.1)]
+    session.load(ingates=_ingates(others))
+    assert _selected_point_m(window) is None
+    _press_delete(window)
+    assert window.gating_input_panel.ingate_points_m == tuple(others)
+
+
 @needs_3d
 def test_deleting_the_only_marker_leaves_an_empty_row(session: _Session) -> None:
     window = session.start(view_3d=True)
