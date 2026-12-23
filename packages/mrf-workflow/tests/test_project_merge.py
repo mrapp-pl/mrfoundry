@@ -9,12 +9,23 @@ import pytest
 
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
-from mrfoundry.project import LoadedProject, load_project, save_project
+from mrfoundry.project import (
+    LoadedProject,
+    MoldOrientation,
+    MoldUpAxis,
+    PartingPlane,
+    load_project,
+    save_project,
+)
 from mrfoundry.project.paths import RESULTS_DIR
 from mrfoundry.workflow import (
     ANALYSIS_STEP_NAME,
     MODEL_IDENTITY_FIELDS,
+    MoldSetting,
     ProjectMismatchError,
+    ProjectSetting,
+    SettingConflict,
+    SettingConflictError,
     check_same_model,
     create_project_from_import,
     import_casting_model,
@@ -250,3 +261,80 @@ def test_the_held_tool_versions_win_and_versions_on_one_side_are_kept(
     }
     # Merging the same held project again changes nothing more.
     assert merge_stored_analyses(merged, held).provenance == merged.provenance
+
+
+def _edited(
+    loaded: LoadedProject,
+    *,
+    top: MoldUpAxis | None = None,
+    plane_m: float | None = None,
+    **fields: str,
+) -> LoadedProject:
+    """Return ``loaded`` with other project fields, and with another mold setting for ``top``."""
+    model = loaded.project.casting_model
+    assert model is not None
+    if top is not None:
+        model = model.model_copy(update=_mold(top, plane_m))
+    project = loaded.project.model_copy(update={**fields, "casting_model": model})
+    return LoadedProject(project=project, provenance=loaded.provenance, files=loaded.files)
+
+
+def _mold(top: MoldUpAxis, plane_m: float | None) -> dict[str, object]:
+    plane = PartingPlane(offset_m=plane_m) if plane_m is not None else None
+    return {"mold_orientation": MoldOrientation.from_axis(top), "parting_plane": plane}
+
+
+def test_settings_changed_only_in_the_file_are_kept(plate_project: Path) -> None:
+    base = _edited(load_project(plate_project), top="+z", plane_m=0.01)
+    on_disk = _edited(base, top="+x", plane_m=0.02, alloy_id="alloy_a", name="Bracket")
+
+    assert merge_stored_analyses(on_disk, base, base).project == on_disk.project
+    # Without ``base`` the held project wins, as before.
+    assert merge_stored_analyses(on_disk, base).project == base.project
+
+
+def test_settings_changed_only_in_the_program_or_alike_on_both_sides_are_saved(
+    plate_project: Path,
+) -> None:
+    base = load_project(plate_project)
+    held = _edited(base, top="+x", plane_m=0.02, alloy_id="alloy_a", name="Bracket")
+
+    assert merge_stored_analyses(base, held, base).project == held.project
+    assert merge_stored_analyses(held, held, base).project == held.project
+
+
+def test_different_settings_changed_on_both_sides_are_joined(plate_project: Path) -> None:
+    base = load_project(plate_project)
+    on_disk = _edited(base, alloy_id="alloy_a")
+    held = _edited(base, top="+x", plane_m=0.02)
+
+    merged = merge_stored_analyses(on_disk, held, base).project
+
+    assert merged.alloy_id == "alloy_a"
+    assert merged.casting_model == held.project.casting_model
+
+
+def test_a_setting_changed_to_different_values_needs_an_answer(plate_project: Path) -> None:
+    # The file moved the mold top, the program only the plane: still one setting, as the
+    # height of the program is measured along the old mold top.
+    base = _edited(load_project(plate_project), top="+z", plane_m=0.01)
+    on_disk = _edited(base, top="+x", plane_m=0.01, name="Bracket")
+    held = _edited(base, top="+z", plane_m=0.02)
+
+    with pytest.raises(SettingConflictError, match="mold") as raised:
+        merge_stored_analyses(on_disk, held, base)
+
+    up_x, up_z = MoldOrientation.from_axis("+x"), MoldOrientation.from_axis("+z")
+    conflict = SettingConflict(
+        ProjectSetting.MOLD,
+        held=MoldSetting(up_z, PartingPlane(offset_m=0.02)),
+        on_disk=MoldSetting(up_x, PartingPlane(offset_m=0.01)),
+    )
+    assert raised.value.conflicts == (conflict,)
+    merged = merge_stored_analyses(on_disk, held, base, accepted=[conflict]).project
+    assert merged.casting_model == held.project.casting_model
+    assert merged.name == "Bracket"
+    # The answer holds for these values only.
+    moved_again = _edited(on_disk, top="+y")
+    with pytest.raises(SettingConflictError):
+        merge_stored_analyses(moved_again, held, base, accepted=[conflict])
