@@ -2,7 +2,7 @@
 
 Usage::
 
-    mrf gating <project.mrcast> --inputs FILE [--json PATH] [--force]
+    mrf gating <project.mrcast> --inputs FILE [--json PATH] [--html PATH] [--force]
 
 It runs :func:`mrfoundry.workflow.calculate_gating` (ADR 0016) on the casting model and the mold
 top of the project with the inputs of a TOML file, whose format is in
@@ -30,6 +30,11 @@ warnings and the source keys (:func:`gating_json`). The file is written before a
 through a temporary file as the other outputs of ``mrf``; an existing one is replaced only with
 ``--force``, and the project and the input file never.
 
+``--html`` writes the same result as one self-contained page
+(:func:`mrfoundry.report.gating_page.render_gating_page`) by the same rules, and never to the file
+of ``--json``. Both texts are made before the first file is written. The JSON file is written
+first: when the HTML file then fails, the JSON file stays, and the error says so.
+
 An error of the calculation names the parameters of its functions and counts list entries from 0.
 It is printed with the keys of the input file, counted from 1 as the reader of the file does
 (:func:`_with_file_keys`).
@@ -43,6 +48,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -216,7 +222,17 @@ def add_gating_parser(commands: argparse._SubParsersAction[argparse.ArgumentPars
             "source keys"
         ),
     )
-    parser.add_argument("--force", action="store_true", help="overwrite the JSON file if it exists")
+    parser.add_argument(
+        "--html",
+        metavar="PATH",
+        help=(
+            "also write the calculation as one self-contained HTML page, with the inputs, the "
+            "warnings, the sources and the limits of the model"
+        ),
+    )
+    parser.add_argument(
+        "--force", action="store_true", help="overwrite the JSON or HTML file if it exists"
+    )
     parser.set_defaults(handler=run_gating)
 
 
@@ -227,6 +243,7 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     from mrfoundry.app.gating_rows import gating_rows
     from mrfoundry.app.model_readers import build_reader_registry
     from mrfoundry.app.report_export import write_report_bytes
+    from mrfoundry.report.gating_page import render_gating_page
     from mrfoundry.workflow import calculate_gating, import_casting_model_from_project
 
     # The check and its text are the ones of cli._require_project_file (``cli`` imports this
@@ -235,8 +252,12 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     if not path_is_file(project):
         raise FileNotFoundError(f"project file not found: {project}")
     json_path = None if args.json is None else Path(args.json)
-    if json_path is not None:
-        _require_replaceable(json_path, project, inputs_path, overwrite=args.force)
+    html_path = None if args.html is None else Path(args.html)
+    for kind, output in (("JSON", json_path), ("HTML", html_path)):
+        if output is not None:
+            _require_replaceable(kind, output, project, inputs_path, overwrite=args.force)
+    if json_path is not None and html_path is not None and _same_file(json_path, html_path):
+        raise ValueError(f"the HTML file must differ from the JSON file: {html_path}")
 
     try:
         given = read_gating_input_file(inputs_path)
@@ -273,15 +294,18 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     rows = gating_rows(result.value, missing=MISSING_ASCII)
     snap_distances_m = [ingate.snapped.snap_distance_m for ingate in result.value.ingates]
     # Every text is made before the first one is printed, so an error leaves no partial output.
+    mold_top_text = _mold_top_text(reference.mold_orientation)
+    import_warnings = [warning.message for warning in imported.warnings]
     lines = gating_lines(
         rows,
         inputs=inputs,
         snap_distances_m=snap_distances_m,
-        mold_top_text=_mold_top_text(reference.mold_orientation),
+        mold_top_text=mold_top_text,
         gate_level_source=gate_level_source,
         source_keys=result.source_keys,
         warning_count=len(imported.warnings) + len(result.warnings),
     )
+    outputs: list[tuple[str, Path, str]] = []
     if json_path is not None:
         content = gating_json(
             rows,
@@ -290,13 +314,33 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             gate_level_source=gate_level_source,
             mold_top=reference.mold_orientation.up,
             source_keys=result.source_keys,
-            import_warnings=[warning.message for warning in imported.warnings],
+            import_warnings=import_warnings,
             warnings=result.warnings,
         )
-        write_report_bytes(
-            json_path, content.encode("utf-8"), error_prefix="cannot write the JSON file: "
+        outputs.append(("JSON", json_path, content))
+    if html_path is not None:
+        content = render_gating_page(
+            inputs,
+            result,
+            project_name=loaded.project.name,
+            mold_top=mold_top_text,
+            gate_level_source=_GATE_LEVEL_SOURCES[gate_level_source],
+            import_warnings=import_warnings,
         )
-        lines.append(f"wrote {json_path}")
+        outputs.append(("HTML", html_path, content))
+    written = ""
+    for kind, path, content in outputs:
+        try:
+            write_report_bytes(
+                path, content.encode("utf-8"), error_prefix=f"cannot write the {kind} file: "
+            )
+        except OSError as exc:
+            if not written:
+                raise
+            reason = f"{exc.strerror or exc} ({written})"
+            raise type(exc)(exc.errno, reason, os.fspath(path)) from exc
+        written = f"the {kind} file was written: {path}"
+        lines.append(f"wrote {path}")
     for line in lines:
         print(line, file=out)
     for message in (w.message for source in (imported, result) for w in source.warnings):
@@ -330,8 +374,16 @@ def _with_file_keys(message: str) -> str:
     return re.sub(rf"(?<!\w)(?:{names})(?!\w)", lambda found: keys[found[0]], message)
 
 
+def _same_file(first: Path, second: Path) -> bool:
+    """Whether a write to either path would go to the same file; neither has to exist."""
+    if path_exists(first) and path_exists(second):
+        return first.samefile(second)
+    names = (os.path.normcase(os.path.realpath(path)) for path in (first, second))
+    return next(names) == next(names)
+
+
 def _require_replaceable(
-    output: Path, project: Path, inputs_path: Path, *, overwrite: bool
+    kind: str, output: Path, project: Path, inputs_path: Path, *, overwrite: bool
 ) -> None:
     """Refuse a path that cannot be written, a file the command reads, and an existing file
     without ``overwrite``."""
@@ -340,9 +392,9 @@ def _require_replaceable(
         return
     for name, path in (("project", project), ("input", inputs_path)):
         if path_exists(path) and output.samefile(path):
-            raise ValueError(f"the JSON file must differ from the {name} file: {output}")
+            raise ValueError(f"the {kind} file must differ from the {name} file: {output}")
     if not overwrite:
-        raise FileExistsError(f"JSON file already exists: {output} (use --force)")
+        raise FileExistsError(f"{kind} file already exists: {output} (use --force)")
 
 
 # ---------------------------------------------------------------------------
