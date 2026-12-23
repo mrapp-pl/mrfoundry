@@ -1,0 +1,764 @@
+"""Tests of the casting and mold domain with material IDs (ADR 0014).
+
+Every expected number is worked out by hand from the geometry of the bodies (volumes, faces,
+projected areas) or follows from conservation of cells. All materials are fictitious: they
+are names only, without a single property.
+"""
+
+import dataclasses
+import json
+import math
+import tracemalloc
+
+import numpy as np
+import pytest
+import trimesh
+from numpy.typing import ArrayLike, NDArray
+from scipy.spatial.transform import Rotation
+
+from mrfoundry.core import materials as core_materials
+from mrfoundry.geometry import SurfaceMesh, t0
+from mrfoundry.mesh import (
+    Alignment,
+    CellLimitError,
+    DomainBody,
+    GeneratedMaterialDomain,
+    GridLayout,
+    MaterialCategory,
+    MaterialDomain,
+    MaterialEntry,
+    MaterialTable,
+    OpenSurfaceError,
+    PlanePlacement,
+    ReferencePlane,
+    VoxelGrid,
+    generate_material_domain,
+    generate_voxel_grid,
+    material_domain,
+)
+from mrfoundry.mesh.fill_check import THIN_SECTION_QUANTITY, UNRESOLVED_SURFACE_QUANTITY
+from mrfoundry.mesh.generate import PEAK_BYTES_PER_CELL
+
+CASTING = MaterialCategory.CASTING
+RISER = MaterialCategory.RISER
+GATING = MaterialCategory.GATING
+SAND = MaterialCategory.SAND
+CHILL = MaterialCategory.CHILL
+SLEEVE = MaterialCategory.SLEEVE
+
+ALLOY = "fictitious_alloy"
+FILLING_SAND = "fictitious_sand"
+OTHER_SAND = "fictitious_core_sand"
+CHILL_METAL = "fictitious_chill"
+SLEEVE_STUFF = "fictitious_sleeve"
+
+H = 0.005
+"""Cell edge of the box tests in meters. All boxes are given in cells of this edge."""
+
+Triple = tuple[float, float, float]
+
+
+def _box(low: Triple, high: Triple, h: float = H) -> SurfaceMesh:
+    mesh = trimesh.creation.box(bounds=[np.array(low) * h, np.array(high) * h])
+    return SurfaceMesh.from_arrays(mesh.vertices, mesh.faces)
+
+
+def _lattice(spacing_m: ArrayLike = H) -> GridLayout:
+    """Cell faces at whole multiples of the spacing; only the lattice counts."""
+    x, y, z = np.broadcast_to(np.asarray(spacing_m, dtype=float), (3,)).tolist()
+    return GridLayout((0.0, 0.0, 0.0), (x, y, z), (1, 1, 1), Alignment(), 0)
+
+
+def _body(
+    name: str, category: MaterialCategory, mesh: SurfaceMesh, material: str = ALLOY
+) -> DomainBody:
+    return DomainBody(name, category, material, mesh)
+
+
+def _domain(
+    *bodies: DomainBody, sand_cells: float = 4, lattice: VoxelGrid | GridLayout | None = None
+) -> GeneratedMaterialDomain:
+    return generate_material_domain(
+        bodies,
+        _lattice() if lattice is None else lattice,
+        sand_thickness_m=sand_cells * H,
+        sand_material=FILLING_SAND,
+    )
+
+
+def _cells(result: GeneratedMaterialDomain, category: MaterialCategory, material: str) -> int:
+    domain = result.domain
+    return domain.cells_of(domain.table.material_id(category, material))
+
+
+def _quantities(result: GeneratedMaterialDomain) -> list[str]:
+    return [warning.quantity for warning in result.warnings]
+
+
+# The box and the lattice ---------------------------------------------------------------
+
+
+def test_cube_in_sand_has_the_cells_counted_by_hand() -> None:
+    # A cube of 10 cells with 4 cells of sand on every side: 18^3 cells, 1000 of them metal.
+    result = _domain(_body("cube", CASTING, _box((0, 0, 0), (10, 10, 10))))
+    domain = result.domain
+    assert domain.shape == (18, 18, 18)
+    assert domain.origin_m == pytest.approx((-4 * H,) * 3)
+    assert _cells(result, CASTING, ALLOY) == 1000
+    assert _cells(result, SAND, FILLING_SAND) == 18**3 - 1000
+    assert domain.cells_of(0) == 0
+    metal = np.zeros((18, 18, 18), dtype=bool)
+    metal[4:14, 4:14, 4:14] = True
+    np.testing.assert_array_equal(domain.mask_of(CASTING), metal)
+    assert domain.volume_of_m3(CASTING) == pytest.approx((10 * H) ** 3)
+    assert domain.volume_of_m3(*MaterialCategory) == pytest.approx((18 * H) ** 3)
+    assert result.warnings == ()
+
+
+def test_sand_thickness_is_given_per_side_and_rounded_up_to_whole_cells() -> None:
+    sand = [(4 * H, 2 * H), (3.2 * H, 0.1 * H), (1 * H, 6 * H)]
+    result = generate_material_domain(
+        [_body("cube", CASTING, _box((0, 0, 0), (10, 10, 10)))],
+        _lattice(),
+        sand_thickness_m=sand,
+        sand_material=FILLING_SAND,
+    )
+    assert result.sand_cells == ((4, 2), (4, 1), (1, 6))
+    assert result.domain.shape == (16, 15, 17)
+    metal = np.argwhere(result.domain.mask_of(CASTING))
+    np.testing.assert_array_equal(metal.min(axis=0), [4, 4, 1])
+    np.testing.assert_array_equal(metal.max(axis=0), [13, 13, 10])
+    assert result.sand_thickness_m == tuple(sand)
+
+
+def test_whole_cells_of_sand_do_not_gain_a_cell_by_rounding() -> None:
+    # 0.3 / 0.1 is 2.9999999999999996 and 0.6 / 0.2 is 2.9999999999999996 in floats, while
+    # 0.7 / 0.1 is 6.999999999999999 and 3 * 0.1 is 0.30000000000000004.
+    for spacing, cells in ((0.1, 3), (0.2, 3), (0.1, 7), (0.07, 13)):
+        result = generate_material_domain(
+            [_body("cube", CASTING, _box((0, 0, 0), (5, 5, 5), spacing))],
+            _lattice(spacing),
+            sand_thickness_m=cells * spacing,
+            sand_material=FILLING_SAND,
+        )
+        assert result.sand_cells == ((cells, cells),) * 3
+
+
+def test_cells_lie_on_the_lattice_of_the_casting_grid() -> None:
+    # The offset maps a cell of the grid to the cell of the domain with the same center.
+    plane = ReferencePlane("parting_plane", "z", 0.0131, PlanePlacement.VOXEL_FACES)
+    mesh = t0.t_junction(0.02, 0.1, 0.05, 0.06).mesh
+    grid = generate_voxel_grid(mesh, 0.0043, alignment=Alignment.reference_planes(plane)).grid
+    result = _domain(_body("junction", CASTING, mesh), lattice=grid)
+    for axis in range(3):
+        offset = result.lattice_offset[axis]
+        ours = result.domain.centers_m(axis)[offset : offset + grid.shape[axis]]
+        np.testing.assert_allclose(ours, grid.centers_m(axis)[: len(ours)], rtol=0, atol=1e-15)
+    # So the parting plane still lies on cell faces.
+    steps = (0.0131 - result.domain.origin_m[2]) / result.domain.spacing_m[2]
+    assert steps == pytest.approx(round(steps), abs=1e-9)
+
+
+def _rotated(mesh: SurfaceMesh, seed: int) -> SurfaceMesh:
+    rotation = Rotation.random(random_state=np.random.default_rng(seed)).as_matrix()
+    return SurfaceMesh.from_arrays(np.asarray(mesh.vertices_m) @ rotation.T, mesh.faces)
+
+
+@pytest.mark.parametrize(
+    "mesh",
+    [
+        t0.cube(0.1).mesh,
+        t0.plate(0.02, 0.1, 0.08).mesh,
+        t0.cylinder(0.03, 0.08).mesh,
+        t0.sphere(0.04).mesh,
+        t0.l_junction(0.02, 0.1, 0.04).mesh,
+        _rotated(t0.x_junction(0.02, 0.1, 0.04).mesh, 3),
+        _rotated(t0.plate(0.02, 0.1, 0.08).mesh, 4),
+    ],
+    ids=["cube", "plate", "cylinder", "sphere", "l", "x_rotated", "plate_rotated"],
+)
+def test_casting_cells_are_the_cells_of_the_voxel_grid(mesh: SurfaceMesh) -> None:
+    # The metal of the domain is the metal every other analysis sees, cell by cell.
+    grid = generate_voxel_grid(mesh, 0.0037).grid
+    result = _domain(_body("casting", CASTING, mesh), lattice=grid)
+    expected = np.argwhere(grid.mask) + np.array(result.lattice_offset)
+    np.testing.assert_array_equal(np.argwhere(result.domain.mask_of(CASTING)), expected)
+    assert result.domain.volume_of_m3(CASTING) == grid.volume_m3
+
+
+def test_float32_input_gives_the_same_domain() -> None:
+    # An STL file rounds the coordinates to float32 (issue #48); boxes on cell centers are
+    # the hard case.
+    casting, chill = _box((0.5, 0.5, 0.5), (10.5, 8.5, 6.5)), _box((2, 2, -3.5), (8, 6, 0.5))
+
+    def rounded(mesh: SurfaceMesh) -> SurfaceMesh:
+        return SurfaceMesh.from_arrays(np.asarray(mesh.vertices_m, dtype=np.float32), mesh.faces)
+
+    results = [
+        _domain(_body("a", CASTING, a), _body("b", CHILL, b, CHILL_METAL), sand_cells=5)
+        for a, b in ((casting, chill), (rounded(casting), rounded(chill)))
+    ]
+    assert results[0].domain.material_ids_sha256 == results[1].domain.material_ids_sha256
+
+
+# Overlapping bodies --------------------------------------------------------------------
+
+
+def test_priority_metal_over_chill_and_sleeve_over_sand() -> None:
+    # Everything overlaps the casting cube of 10 cells or its neighbors, by hand:
+    #   core   (sand)  x 5..15: 5 layers in the casting, 5 outside it
+    #   chill          x -5..5: 5 layers in the casting, 5 outside it
+    #   sleeve         z 8..16, around the riser: 2 layers in the casting
+    casting = _body("casting", CASTING, _box((0, 0, 0), (10, 10, 10)))
+    core = _body("core", SAND, _box((5, 0, 0), (15, 10, 10)), OTHER_SAND)
+    chill = _body("chill", CHILL, _box((-5, 0, 0), (5, 10, 10)), CHILL_METAL)
+    riser = _body("riser", RISER, _box((3, 3, 8), (7, 7, 16)))
+    sleeve = _body("sleeve", SLEEVE, _box((1, 1, 8), (9, 9, 16)), SLEEVE_STUFF)
+    sand_over_chill = _body("facing", SAND, _box((-7, 0, 0), (-3, 10, 10)), OTHER_SAND)
+    expected = {
+        (CASTING, ALLOY): 1000,
+        (RISER, ALLOY): 4 * 4 * 6,  # two layers lie in the casting
+        (CHILL, CHILL_METAL): 500,
+        (SLEEVE, SLEEVE_STUFF): (8 * 8 - 4 * 4) * 6,
+        (SAND, OTHER_SAND): 500 + 200,  # the chill keeps two of the four facing layers
+    }
+    bodies = [casting, core, chill, riser, sleeve, sand_over_chill]
+    digests = set()
+    for order in (bodies, bodies[::-1], bodies[3:] + bodies[:3]):
+        result = _domain(*order, sand_cells=8)
+        for (category, material), cells in expected.items():
+            assert _cells(result, category, material) == cells, (category, material)
+        filling = result.domain.cell_count - sum(expected.values())
+        assert _cells(result, SAND, FILLING_SAND) == filling
+        digests.add(result.domain.material_ids_sha256)
+        records = {body.name: body for body in result.bodies}
+        assert [body.name for body in result.bodies] == [body.name for body in order]
+        assert (records["core"].voxel_count, records["core"].cell_count) == (1000, 500)
+        assert (records["riser"].voxel_count, records["riser"].cell_count) == (128, 96)
+        assert material_domain.DISPUTED_CELLS_QUANTITY not in _quantities(result)
+    # No two bodies of one priority overlap, so the order of the bodies does not matter.
+    assert len(digests) == 1
+
+
+def test_casting_comes_before_riser_before_gating() -> None:
+    # Three metal boxes share the block x 0..4; the parts are 4 cells wide each.
+    casting = _body("casting", CASTING, _box((0, 0, 0), (4, 4, 4)))
+    riser = _body("riser", RISER, _box((0, 0, 0), (8, 4, 4)))
+    gating = _body("gating", GATING, _box((0, 0, 0), (12, 4, 4)))
+    result = _domain(gating, riser, casting)
+    assert [_cells(result, c, ALLOY) for c in (CASTING, RISER, GATING)] == [64, 64, 64]
+    assert material_domain.DISPUTED_CELLS_QUANTITY not in _quantities(result)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [((CHILL, CHILL_METAL), (SLEEVE, SLEEVE_STUFF)), ((SAND, OTHER_SAND), (SAND, "fictitious_b"))],
+)
+def test_overlap_without_a_rule_goes_to_the_body_given_first_with_a_warning(
+    first: tuple[MaterialCategory, str], second: tuple[MaterialCategory, str]
+) -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (8, 8, 8)))
+    a = _body("a", first[0], _box((0, 0, 8), (8, 8, 14)), first[1])
+    b = _body("b", second[0], _box((0, 0, 12), (8, 8, 20)), second[1])
+    for order, kept in (((a, b), (384, 384)), ((b, a), (256, 512))):
+        result = _domain(casting, *order, sand_cells=14)
+        assert (_cells(result, *first), _cells(result, *second)) == kept
+        (warning,) = result.warnings
+        assert warning.quantity == material_domain.DISPUTED_CELLS_QUANTITY
+        assert warning.value == 8 * 8 * 2
+        assert "'b'" in warning.message if order[0] is a else "'a'" in warning.message
+
+
+def test_two_bodies_of_one_material_overlap_without_a_dispute() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (8, 8, 8)))
+    a = _body("a", CHILL, _box((0, 0, 8), (8, 8, 14)), CHILL_METAL)
+    b = _body("b", CHILL, _box((0, 0, 12), (8, 8, 20)), CHILL_METAL)
+    result = _domain(casting, a, b, sand_cells=14)
+    assert _cells(result, CHILL, CHILL_METAL) == 8 * 8 * 12
+    assert result.warnings == ()
+
+
+def test_hollow_casting_is_filled_with_sand_or_with_its_core() -> None:
+    outer, inner = _box((0, 0, 0), (12, 12, 12)), _box((4, 4, 4), (8, 8, 8))
+    hollow = SurfaceMesh.from_arrays(
+        np.concatenate([outer.vertices_m, inner.vertices_m]),
+        np.concatenate([outer.faces, inner.faces[:, ::-1] + len(outer.vertices_m)]),
+    )
+    casting = _body("casting", CASTING, hollow)
+    plain = _domain(casting)
+    assert _cells(plain, CASTING, ALLOY) == 12**3 - 4**3
+    assert plain.domain.shape == (20, 20, 20)
+    assert _cells(plain, SAND, FILLING_SAND) == 20**3 - 12**3 + 4**3
+    cored = _domain(casting, _body("core", SAND, inner, OTHER_SAND))
+    assert _cells(cored, SAND, OTHER_SAND) == 4**3
+    # The walls of the cavity cool the metal too: 6 * 12^2 + 6 * 4^2 faces.
+    (interface,) = cored.interfaces
+    assert interface.voxel_area_m2 == pytest.approx((6 * 144 + 6 * 16) * H**2)
+    assert interface.surface_area_m2 == pytest.approx((6 * 144 + 6 * 16) * H**2)
+    sands = [cored.domain.table.material_id(SAND, m) for m in (OTHER_SAND, FILLING_SAND)]
+    areas = dict(interface.mold_areas_m2)
+    assert [areas[number] for number in sands] == pytest.approx([96 * H**2, 864 * H**2])
+
+
+# Interface areas -----------------------------------------------------------------------
+
+
+def _ratio(mesh: SurfaceMesh, spacing_m: float) -> tuple[float, GeneratedMaterialDomain]:
+    lattice = generate_voxel_grid(mesh, spacing_m).grid
+    result = generate_material_domain(
+        [_body("casting", CASTING, mesh)],
+        lattice,
+        sand_thickness_m=2 * spacing_m,
+        sand_material=FILLING_SAND,
+    )
+    (interface,) = result.interfaces
+    assert interface.area_ratio is not None
+    return interface.area_ratio, result
+
+
+@pytest.mark.parametrize("spacing_m", [H, (0.004, 0.005, 0.01)])
+def test_box_on_the_lattice_has_the_ratio_one(spacing_m: float | Triple) -> None:
+    result = generate_material_domain(
+        [_body("block", CASTING, _box((0, 0, 0), (0.1, 0.06, 0.04), 1.0))],
+        _lattice(spacing_m),
+        sand_thickness_m=0.02,
+        sand_material=FILLING_SAND,
+    )
+    (interface,) = result.interfaces
+    area = 2 * (0.1 * 0.06 + 0.06 * 0.04 + 0.1 * 0.04)
+    assert interface.voxel_area_m2 == pytest.approx(area)
+    assert interface.surface_area_m2 == pytest.approx(area)
+    assert material_domain.INTERFACE_AREA_RATIO_QUANTITY not in _quantities(result)
+
+
+# The voxels of a convex body form one run in every row of cells, so its exposed voxel faces
+# add up to twice its projections on the three grid planes. The projections, by hand:
+#   sphere of radius r: three circles, 6 pi r^2 of voxel faces on 4 pi r^2 of surface: 1.5;
+#   cylinder along z:   the lateral surface 2 pi r l shows 8 r l, the caps are exact;
+#   block turned by 45 degrees about z: the four sides show sqrt(2) times their area.
+SQUARE_SIDE, SQUARE_HEIGHT = 0.05, 0.06
+
+
+def _turned_block() -> SurfaceMesh:
+    half = SQUARE_SIDE / 2
+    block = _box((-half, -half, 0), (half, half, SQUARE_HEIGHT), 1.0)
+    turn = Rotation.from_euler("z", 45, degrees=True).as_matrix()
+    return SurfaceMesh.from_arrays(np.asarray(block.vertices_m) @ turn.T, block.faces)
+
+
+@pytest.mark.parametrize(
+    ("mesh", "expected"),
+    [
+        (t0.sphere(0.025, subdivisions=5).mesh, 1.5),
+        (
+            t0.cylinder(0.02, 0.06).mesh,
+            (8 * 0.02 * 0.06 + 2 * math.pi * 0.02**2)
+            / (2 * math.pi * 0.02 * 0.06 + 2 * math.pi * 0.02**2),
+        ),
+        (
+            _turned_block(),
+            (4 * SQUARE_SIDE * SQUARE_HEIGHT * math.sqrt(2) + 2 * SQUARE_SIDE**2)
+            / (4 * SQUARE_SIDE * SQUARE_HEIGHT + 2 * SQUARE_SIDE**2),
+        ),
+    ],
+    ids=["sphere", "cylinder", "turned_block"],
+)
+def test_staircase_ratio_matches_the_projected_areas_at_any_spacing(
+    mesh: SurfaceMesh, expected: float
+) -> None:
+    # A shape about 40 cells across: its projections are counted to about two percent.
+    for spacing_m in (0.0011, 0.0006):
+        ratio, result = _ratio(mesh, spacing_m)
+        assert ratio == pytest.approx(expected, rel=0.02)
+        (warning,) = result.warnings
+        assert warning.quantity == material_domain.INTERFACE_AREA_RATIO_QUANTITY
+        assert warning.value == pytest.approx(ratio)
+        assert "more heat" in warning.message
+
+
+def test_riser_on_a_casting_counts_only_the_surface_towards_the_mold() -> None:
+    # Cube of 20 cells, riser of 12 x 12 x 10 cells on top; the contact of 144 faces is not an
+    # interface: casting 6 * 400 - 144, riser 144 + 4 * 120.
+    casting = _body("casting", CASTING, _box((0, 0, 0), (20, 20, 20)))
+    riser = _body("riser", RISER, _box((4, 4, 20), (16, 16, 30)))
+    result = _domain(casting, riser)
+    by_category = {interface.category: interface for interface in result.interfaces}
+    faces = {CASTING: 6 * 400 - 144, RISER: 144 + 4 * 120}
+    for category, count in faces.items():
+        interface = by_category[category]
+        assert interface.voxel_area_m2 == pytest.approx(count * H**2)
+        # The surface is split along the contact edge of 48 cells to about one cell.
+        assert interface.surface_area_m2 == pytest.approx(count * H**2, abs=48 * H**2)
+    ids = [by_category[c].material_id for c in (CASTING, RISER)]
+    assert result.domain.face_area_m2(ids[0], ids[1]) == pytest.approx(144 * H**2)
+    assert result.unattributed_area_m2 == 0.0
+    # The error of that split is not taken for a staircase.
+    assert result.warnings == ()
+
+
+def test_ratio_of_touching_boxes_is_one_within_the_contact_tolerance() -> None:
+    # Boxes on the lattice have no staircase: the true ratio is 1 and the voxel interface is
+    # exact. What is left is the error of the surface split along the contact edge, for which
+    # CONTACT_AREA_RTOL was measured on 400 such pairs (these are 40 others).
+    rng = np.random.default_rng(14)
+    for _ in range(40):
+        a, b, c = rng.integers(8, 40, 3).tolist()
+        width, depth = int(rng.integers(4, a - 1)), int(rng.integers(4, b - 1))
+        x, y = int(rng.integers(1, a - width)), int(rng.integers(1, b - depth))
+        height, overlap = int(rng.integers(4, 30)), int(rng.choice([0, 2, 4]))
+        casting = _box((0, 0, 0), (a, b, c))
+        riser = _box((x, y, c - overlap), (x + width, y + depth, c + height))
+        result = _domain(
+            _body("casting", CASTING, casting), _body("riser", RISER, riser), sand_cells=1
+        )
+        faces = 2 * (a * b + b * c + a * c) + 2 * (width + depth) * height
+        voxel = sum(interface.voxel_area_m2 for interface in result.interfaces)
+        surface = sum(interface.surface_area_m2 for interface in result.interfaces)
+        assert voxel == pytest.approx(faces * H**2)
+        assert surface == pytest.approx(faces * H**2, rel=material_domain.CONTACT_AREA_RTOL)
+        assert result.warnings == ()
+
+
+def test_interface_is_split_by_the_mold_material_with_every_face_counted_once() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (10, 10, 10)))
+    chill = _body("chill", CHILL, _box((0, 0, -4), (10, 6, 0)), CHILL_METAL)
+    result = _domain(casting, chill, sand_cells=6)
+    table = result.domain.table
+    (interface,) = result.interfaces
+    chill_id = table.material_id(CHILL, CHILL_METAL)
+    sand_id = table.material_id(SAND, FILLING_SAND)
+    assert dict(interface.mold_areas_m2) == pytest.approx(
+        {chill_id: 60 * H**2, sand_id: 540 * H**2}
+    )
+    # The chill of 10 x 6 x 4 cells: 248 faces, 60 of them on the casting.
+    assert result.domain.face_area_m2(sand_id, chill_id) == pytest.approx(188 * H**2)
+    assert result.domain.face_area_m2(chill_id, sand_id) == pytest.approx(188 * H**2)
+    assert result.domain.face_area_m2(chill_id, 200) == 0.0
+
+
+def test_face_areas_match_a_count_face_by_face(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Random IDs, faces counted one at a time, for any slab size.
+    rng = np.random.default_rng(2178)
+    ids = rng.integers(0, 4, (5, 4, 6)).astype(np.uint8)
+    table = MaterialTable.of([(CASTING, ALLOY), (SAND, FILLING_SAND), (CHILL, CHILL_METAL)])
+    spacing = (0.1, 0.2, 0.5)
+    face = (0.2 * 0.5, 0.1 * 0.5, 0.1 * 0.2)
+    expected: dict[tuple[int, int], float] = {}
+    for index in np.ndindex(5, 4, 6):
+        for axis in range(3):
+            other = list(index)
+            other[axis] += 1
+            if other[axis] < ids.shape[axis]:
+                pair = sorted((int(ids[index]), int(ids[tuple(other)])))
+                key = (pair[0], pair[1])
+                expected[key] = expected.get(key, 0.0) + face[axis]
+    for slab in (1, 24, 50, 1 << 20):
+        monkeypatch.setattr(material_domain, "_SLAB_CELLS", slab)
+        domain = MaterialDomain(ids, (0.0, 0.0, 0.0), spacing, table)
+        for first in range(4):
+            assert domain.cells_of(first) == int(np.count_nonzero(ids == first))
+            for second in range(first + 1, 4):
+                area = domain.face_area_m2(first, second)
+                assert area == pytest.approx(expected.get((first, second), 0.0))
+
+
+# Warnings ------------------------------------------------------------------------------
+
+
+def test_chill_that_leaves_the_box_is_reported_and_sand_is_not() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (10, 10, 10)))
+    chill = _body("chill", CHILL, _box((0, 0, -7), (10, 10, 0)), CHILL_METAL)
+    facing = _body("facing", SAND, _box((-20, -20, -20), (30, 30, 30)), OTHER_SAND)
+    result = _domain(casting, chill, facing, sand_cells=4)
+    (warning,) = result.warnings
+    assert warning.quantity == material_domain.CUT_BODY_QUANTITY
+    assert warning.value == 300  # three of its seven layers
+    assert "'chill'" in warning.message
+    assert result.bodies[1].outside_count == 300
+    assert result.bodies[1].cell_count == 400
+    assert result.bodies[2].outside_count == 50**3 - 18**3
+    assert _cells(result, SAND, FILLING_SAND) == 0
+
+
+@pytest.mark.parametrize(
+    ("low", "high", "reason"),
+    [
+        ((2, 2, 2), (6, 6, 6), "cover it"),
+        ((0, 0, 40), (10, 10, 50), "outside the box"),
+        ((0, 0, 10.6), (10, 10, 11.4), "too coarse"),
+    ],
+)
+def test_body_without_a_cell_is_reported(low: Triple, high: Triple, reason: str) -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (10, 10, 10)))
+    result = _domain(casting, _body("chill", CHILL, _box(low, high), CHILL_METAL))
+    (warning,) = result.warnings
+    assert warning.quantity == material_domain.BODY_CELLS_QUANTITY
+    assert reason in warning.message
+    assert result.bodies[1].cell_count == 0
+
+
+def test_body_the_grid_does_not_resolve_is_reported_by_name() -> None:
+    # A sleeve wall of two cells is on the grid with too few cells across it; a chill with a
+    # fin thinner than a cell, between two layers of centers, loses the fin.
+    casting = _body("casting", CASTING, _box((0, 0, 0), (10, 10, 10)))
+    wall = _body("wall", SLEEVE, _box((0, 0, 10), (10, 10, 12)), SLEEVE_STUFF)
+    thin = [w for w in _domain(casting, wall).warnings if w.quantity == THIN_SECTION_QUANTITY]
+    assert len(thin) == 1
+    assert thin[0].message.startswith("body 'wall': ")
+
+    block, fin = _box((0, 0, 10), (10, 10, 16)), _box((0, 3.6, 16), (10, 4.4, 26))
+    union = SurfaceMesh.from_arrays(
+        np.concatenate([block.vertices_m, fin.vertices_m]),
+        np.concatenate([block.faces, fin.faces + len(block.vertices_m)]),
+    )
+    result = _domain(casting, _body("finned", CHILL, union, CHILL_METAL), sand_cells=18)
+    lost = [w for w in result.warnings if w.quantity == UNRESOLVED_SURFACE_QUANTITY]
+    assert len(lost) == 1
+    assert "'finned'" in lost[0].message
+
+
+def test_inconsistent_triangles_are_reported() -> None:
+    cube = _box((0, 0, 0), (10, 10, 10))
+    faces = np.array(cube.faces)
+    faces[0] = faces[0][::-1]
+    broken = SurfaceMesh.from_arrays(np.asarray(cube.vertices_m), faces)
+    result = _domain(_body("cube", CASTING, broken))
+    assert material_domain.BODY_ORIENTATION_QUANTITY in _quantities(result)
+    assert _cells(result, CASTING, ALLOY) == 1000
+
+
+def test_inverted_riser_in_a_casting_is_not_a_void() -> None:
+    # The riser reaches 4 cells into the casting with its normals pointing inwards.
+    casting = _body("casting", CASTING, _box((0, 0, 0), (20, 20, 20)))
+    riser = _box((4, 4, 8), (16, 16, 26))
+    inverted = SurfaceMesh.from_arrays(np.asarray(riser.vertices_m), riser.faces[:, ::-1])
+    right, wrong = (_domain(casting, _body("riser", RISER, m)) for m in (riser, inverted))
+    assert wrong.domain.material_ids_sha256 == right.domain.material_ids_sha256
+    for a, b in zip(right.interfaces, wrong.interfaces, strict=True):
+        assert a.surface_area_m2 == pytest.approx(b.surface_area_m2, rel=1e-9)
+
+
+def test_bodies_far_from_the_origin_are_reported() -> None:
+    result = _domain(_body("cube", CASTING, _box((40000, 0, 0), (40010, 10, 10))))
+    assert "coordinate_band_voxels" in _quantities(result)
+    assert _cells(result, CASTING, ALLOY) == 1000
+
+
+# The table and the input ---------------------------------------------------------------
+
+
+def test_table_numbers_do_not_depend_on_the_order_of_the_bodies() -> None:
+    contents = [
+        (SAND, FILLING_SAND),
+        (CHILL, CHILL_METAL),
+        (CASTING, ALLOY),
+        (SAND, OTHER_SAND),
+        (RISER, ALLOY),
+        (SAND, FILLING_SAND),
+    ]
+    table = MaterialTable.of(contents)
+    assert table == MaterialTable.of(contents[::-1])
+    assert [entry.material_id for entry in table.entries] == [1, 2, 3, 4, 5]
+    # One alloy with two IDs, two sands with two IDs.
+    assert table.metal_ids == (
+        table.material_id(CASTING, ALLOY),
+        table.material_id(RISER, ALLOY),
+    )
+    assert len(table.ids_of(SAND)) == 2
+    assert table.alloy == ALLOY
+    assert set(table.mold_ids) | set(table.metal_ids) == {1, 2, 3, 4, 5}
+    assert table[table.material_id(CHILL, CHILL_METAL)].category is CHILL
+    for missing in (0, 6):
+        with pytest.raises(KeyError):
+            table[missing]
+    with pytest.raises(KeyError):
+        table.material_id(GATING, ALLOY)
+    assert MaterialTable.of([(SAND, FILLING_SAND)]).alloy is None
+
+
+def test_table_holds_at_most_255_materials() -> None:
+    sands = [(SAND, f"fictitious_sand_{n}") for n in range(255)]
+    assert MaterialTable.of(sands).entries[-1].material_id == 255
+    with pytest.raises(ValueError, match="at most 255"):
+        MaterialTable.of([*sands, (CASTING, ALLOY)])
+
+
+def test_table_rejects_invalid_entries() -> None:
+    with pytest.raises(ValueError, match="one alloy"):
+        MaterialTable.of([(CASTING, ALLOY), (RISER, "fictitious_other_alloy")])
+    with pytest.raises(ValueError, match="used once"):
+        MaterialTable((MaterialEntry(1, ALLOY, CASTING), MaterialEntry(1, FILLING_SAND, SAND)))
+    for number in (0, 256, -1):
+        with pytest.raises(ValueError, match="material_id must be from 1 to 255"):
+            MaterialEntry(number, ALLOY, CASTING)
+    with pytest.raises(TypeError, match="integer"):
+        MaterialEntry(True, ALLOY, CASTING)
+    for material in ("", "Steel", "1sand", "a b", "a\n", 3):
+        with pytest.raises(ValueError, match="id of a material"):
+            MaterialEntry(1, material, SAND)  # type: ignore[arg-type]
+
+
+def test_material_ids_follow_the_pattern_of_the_materials_data() -> None:
+    assert f"^{material_domain._MATERIAL_PATTERN.pattern}$" == core_materials._ID_PATTERN
+
+
+def test_domain_is_immutable_and_checks_its_input() -> None:
+    table = MaterialTable.of([(CASTING, ALLOY), (SAND, FILLING_SAND)])
+    ids = np.ones((2, 3, 4), dtype=np.uint8)
+    domain = MaterialDomain(ids, (0.0, 0.0, 0.0), (1.0, 1.0, 1.0), table)
+    ids[0, 0, 0] = 2  # the domain keeps its own copy
+    assert domain.cells_of(1) == 24
+    with pytest.raises(ValueError, match="read-only"):
+        domain.material_ids[0, 0, 0] = 2
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        domain.origin_m = (1.0, 0.0, 0.0)  # type: ignore[misc]
+    # A read-only view of an array that can still change is copied too.
+    view = ids.view()
+    view.flags.writeable = False
+    viewed = MaterialDomain(view, (0.0, 0.0, 0.0), (1.0, 1.0, 1.0), table)
+    ids[:] = 2
+    assert viewed.material_ids[1, 1, 1] == 1
+
+    def build(array: NDArray[np.generic], spacing: Triple = (1.0, 1.0, 1.0)) -> MaterialDomain:
+        return MaterialDomain(array, (0.0, 0.0, 0.0), spacing, table)  # type: ignore[arg-type]
+
+    with pytest.raises(ValueError, match="uint8"):
+        build(np.ones((2, 2, 2), dtype=np.int64))
+    with pytest.raises(ValueError, match="3-D"):
+        build(np.ones((2, 2), dtype=np.uint8))
+    with pytest.raises(ValueError, match="empty"):
+        build(np.ones((0, 2, 2), dtype=np.uint8))
+    with pytest.raises(ValueError, match=r"table does not: \[3, 7\]"):
+        build(np.array([[[1, 3, 7, 0]]], dtype=np.uint8))
+    with pytest.raises(ValueError, match="positive"):
+        build(np.ones((2, 2, 2), dtype=np.uint8), (1.0, 0.0, 1.0))
+    with pytest.raises(ValueError, match="no area"):
+        domain.face_area_m2(1, 1)
+    for number in (-1, 256):
+        with pytest.raises(ValueError, match="from 0 to 255"):
+            domain.cells_of(number)
+
+
+def test_sand_thickness_is_required_and_checked() -> None:
+    bodies = [_body("cube", CASTING, _box((0, 0, 0), (4, 4, 4)))]
+    with pytest.raises(TypeError, match="sand_thickness_m"):
+        generate_material_domain(bodies, _lattice(), sand_material=FILLING_SAND)  # type: ignore[call-arg]
+
+    def build(thickness: object) -> None:
+        generate_material_domain(
+            bodies,
+            _lattice(),
+            sand_thickness_m=thickness,  # type: ignore[arg-type]
+            sand_material=FILLING_SAND,
+        )
+
+    for value in (0.0, -0.01, math.nan, math.inf, [(1.0, 1.0), (1.0, 0.0), (1.0, 1.0)]):
+        with pytest.raises(ValueError, match="positive and finite"):
+            build(value)
+    for wrong_shape in ([0.01, 0.01, 0.01], [0.01, 0.01], [[0.01] * 3] * 2):
+        with pytest.raises(ValueError, match="a pair"):
+            build(wrong_shape)
+    for wrong_type in (True, "0.01", None):
+        with pytest.raises(TypeError, match="real number"):
+            build(wrong_type)
+
+
+def test_bodies_are_checked() -> None:
+    cube = _box((0, 0, 0), (4, 4, 4))
+    casting = _body("cube", CASTING, cube)
+    with pytest.raises(ValueError, match="at least one metal body"):
+        _domain(_body("chill", CHILL, cube, CHILL_METAL))
+    with pytest.raises(ValueError, match="name of its own"):
+        _domain(casting, _body("cube", RISER, cube))
+    with pytest.raises(ValueError, match="one alloy"):
+        _domain(casting, _body("riser", RISER, cube, "fictitious_other_alloy"))
+    with pytest.raises(ValueError, match="needs a name"):
+        _body(" ", CASTING, cube)
+    with pytest.raises(ValueError, match="material of body 'cube'"):
+        _body("cube", CASTING, cube, "Not An Id")
+    with pytest.raises(ValueError, match="no voxel center lies inside the metal"):
+        _domain(_body("flake", CASTING, _box((0, 0, 0.6), (4, 4, 1.4))))
+    hole = SurfaceMesh.from_arrays(np.asarray(cube.vertices_m), cube.faces[1:])
+    with pytest.raises(OpenSurfaceError, match="body 'cube'"):
+        _domain(_body("cube", CASTING, hole))
+
+
+def test_cell_limit_holds_for_the_domain_and_for_each_body() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (10, 10, 10)))
+
+    def build(max_cells: int, *others: DomainBody, sand_cells: int = 4) -> GeneratedMaterialDomain:
+        return generate_material_domain(
+            [casting, *others],
+            _lattice(),
+            sand_thickness_m=sand_cells * H,
+            sand_material=FILLING_SAND,
+            max_cells=max_cells,
+        )
+
+    assert build(18**3).domain.cell_count == 18**3
+    with pytest.raises(CellLimitError, match="the domain would have 5832 cells"):
+        build(18**3 - 1)
+    # Refused before anything of this size is allocated.
+    with pytest.raises(CellLimitError, match="the domain"):
+        build(10**8, sand_cells=10**7)
+    long_bar = _body("bar", CHILL, _box((0, 0, 0), (10**6, 100, 100)), CHILL_METAL)
+    with pytest.raises(CellLimitError, match="the box of body 'bar'"):
+        build(10**8, long_bar)
+    with pytest.raises(TypeError, match="max_cells"):
+        build(1e8)  # type: ignore[arg-type]
+
+
+# Reproducibility and memory ------------------------------------------------------------
+
+
+def test_provenance_is_json_and_reproducible() -> None:
+    def build() -> GeneratedMaterialDomain:
+        return _domain(
+            _body("casting", CASTING, t0.sphere(0.03).mesh),
+            _body("chill", CHILL, _box((-4, -4, -9), (4, 4, -5)), CHILL_METAL),
+        )
+
+    first, second = build(), build()
+    stored = json.loads(json.dumps(first.to_provenance(), allow_nan=False))
+    assert stored == second.to_provenance()
+    assert stored["kind"] == "material_domain"
+    assert sum(entry["cells"] for entry in stored["materials"]) == first.domain.cell_count
+    assert {entry["category"] for entry in stored["materials"]} == {"casting", "chill", "sand"}
+    generation = stored["generation"]
+    assert generation["interfaces"][0]["area_ratio"] == first.interfaces[0].area_ratio
+    assert [body["name"] for body in generation["bodies"]] == ["casting", "chill"]
+    assert len(generation["warnings"]) == len(first.warnings) > 0
+
+
+def test_voxel_grid_of_the_metal_keeps_the_lattice() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (4, 4, 4)))
+    riser = _body("riser", RISER, _box((0, 0, 4), (4, 4, 8)))
+    domain = _domain(casting, riser).domain
+    grid = domain.voxel_grid(CASTING, RISER)
+    assert grid.inside_count == 128
+    assert grid.origin_m == domain.origin_m
+    assert grid.spacing_m == domain.spacing_m
+    assert grid.shape == domain.shape
+
+
+def test_mold_cells_cost_one_byte_each(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A small casting in much sand: 124^3 cells of domain, about 1.9 million. Beyond the one
+    # byte per cell there is the box of the body (the bound of the grid generator) and what
+    # does not grow with the domain: the samples of the checks and the slabs, made small here.
+    monkeypatch.setattr(material_domain, "_SLAB_CELLS", 1 << 14)
+    body = _body("cube", CASTING, _box((0, 0, 0), (24, 24, 24)))
+    fixed = 26**3 * PEAK_BYTES_PER_CELL
+    peaks = {}
+    _domain(body)  # imports and caches first
+    for sand_cells in (10, 50):
+        tracemalloc.start()
+        try:
+            result = _domain(body, sand_cells=sand_cells)
+            peaks[result.domain.cell_count] = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+    (small, small_peak), (large, large_peak) = sorted(peaks.items())
+    assert large == 124**3
+    assert small == 44**3
+    # The checks of the body set the peak of the small domain.
+    assert large_peak <= large + max(small_peak, fixed)
