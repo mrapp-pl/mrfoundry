@@ -279,6 +279,9 @@ def test_a_stopped_check_withholds_the_area_with_its_own_note(
     panel.set_result(result)
     text = panel.info_text()
     assert _NOT_CHECKED in text
+    numbers = panel._mesh_numbers()
+    assert numbers is not None
+    assert numbers.area_m2 is None
     assert _WITHHELD not in text
     assert "cm²" not in text.partition("Volume:")[0]
 
@@ -286,9 +289,47 @@ def test_a_stopped_check_withholds_the_area_with_its_own_note(
 def test_an_overlap_warning_keeps_its_note_when_the_check_would_stop(
     panel: ModelPanel, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    result = _model(
+        tmp_path,
+        "overlap",
+        _box((50, 50, 10), (0, 0, 0)),
+        _box((50, 50, 10), (25, 0, 0)),
+        _box((9, 9, 10), (90, 0, 10)),
+    )
+    assert ImportWarningCode.OVERLAPPING_SHELLS in [w.code for w in result.warnings]
     _stop_at_once(monkeypatch)
-    panel.set_result(_two_boxes(tmp_path, 5.0))  # the import warning says that they overlap
+    assert check_touching_faces(result.mesh) is TouchingFaces.STOPPED
+    panel.set_result(result)
     assert _WITHHELD in panel.info_text()
+
+
+def _turned_plates_apart() -> tuple[Any, Any]:
+    """Two bodies apart, with triangles in one plane whose bounding boxes overlap."""
+    turn = trimesh.transformations.rotation_matrix(np.pi / 4, (0, 0, 1))  # type: ignore[no-untyped-call]
+    lower, upper = _box((50, 50, 10), (0, 0, 0)), _box((50, 50, 10), (52, 0, 10))
+    lower.apply_transform(turn)
+    upper.apply_transform(turn)
+    return lower, upper
+
+
+def test_a_check_that_stops_before_comparing_pairs_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The limit is also tested after the pairs are counted, not only at the start."""
+    result = _model(tmp_path, "pairs", *_turned_plates_apart())
+    _stop_at_once(monkeypatch)
+    counted: list[bool] = []
+    count = touching_faces_module._kind_counts
+
+    def spy(is_first: Any, region: Any, regions: int) -> Any:
+        counted.append(True)
+        return count(is_first, region, regions)
+
+    monkeypatch.setattr(touching_faces_module, "_kind_counts", spy)
+    # Room for the triangles of the first round, but not for their pairs.
+    monkeypatch.setattr(touching_faces_module, "_WORK_PER_TRIANGLE", 1)
+    assert check_touching_faces(result.mesh) is TouchingFaces.STOPPED
+    assert len(counted) == 1
 
 
 def test_a_stopped_check_is_kept_for_the_panel(
