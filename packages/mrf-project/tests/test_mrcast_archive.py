@@ -368,7 +368,7 @@ def test_save_as_root_keeps_the_owner_and_group_of_the_file(
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX owners and file modes only")
-@pytest.mark.parametrize("may_give_away", [True, False], ids=["root", "group-member"])
+@pytest.mark.parametrize("may_give_away", [True, False], ids=["owner-and-group", "group-only"])
 def test_save_does_not_swap_the_owner_and_the_group_of_the_file(
     tmp_path: Path,
     project: Project,
