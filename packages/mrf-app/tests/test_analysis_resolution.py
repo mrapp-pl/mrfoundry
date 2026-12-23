@@ -749,10 +749,13 @@ def test_no_text_is_clipped_with_the_invalid_length_message(
     scroll_bar = dialog.scroll_area.verticalScrollBar()
     assert scroll_bar.maximum() == 0
 
-    opened_px = dialog.width()
+    # Wide first: with some fonts the dialog opens as narrow as it can be.
+    wide_px = 2 * dialog.width()
+    dialog.resize(wide_px, 1)
+    qapp.processEvents()
     dialog.resize(1, 1)  # as low and narrow as the user can make it
     qapp.processEvents()
-    assert dialog.width() < opened_px
+    assert dialog.width() < wide_px
     assert _clipped_texts(dialog) == []
     assert scroll_bar.maximum() == 0
     dialog.close()
@@ -834,6 +837,11 @@ def test_a_dialog_put_partly_below_the_screen_stays_there_when_made_narrower(
     _set_screen(monkeypatch, window, 2000)
     _set_screen(monkeypatch, dialog, 2000)
     dialog.show()
+    qapp.processEvents()
+    # Wide and low first: with some fonts the dialog opens as narrow as it can be.
+    dialog.resize(2 * dialog.width(), dialog.height())
+    qapp.processEvents()
+    dialog.resize(dialog.width(), 1)
     dialog.move(0, 1950)
     qapp.processEvents()
     top, height_before = dialog.y(), dialog.height()
@@ -879,16 +887,17 @@ def test_no_text_is_clipped_after_a_language_change_in_the_open_dialog(
     _set_screen(monkeypatch, window, 2000)
     _set_screen(monkeypatch, dialog, 2000)
     dialog.show()
-    dialog.resize(299, 1)  # here the Polish texts need more lines than the English ones
+    dialog.resize(1, 1)  # the Polish texts need more width and height than the English ones
     qapp.processEvents()
-    height_before = dialog.height()
+    size_before = dialog.size()
+    area = dialog.scroll_area
     window.set_language("pl")
     # The new texts pass through the layouts in several rounds of the event loop.
-    assert wait_until(lambda: dialog.height() > height_before)
+    assert wait_until(
+        lambda: dialog.size() != size_before and area.height() >= area.heightForWidth(area.width())
+    )
     assert _clipped_texts(dialog) == []
-    assert dialog.scroll_area.verticalScrollBar().maximum() == 0
-    needed_px = dialog.scroll_area.heightForWidth(dialog.scroll_area.width())
-    assert dialog.scroll_area.height() >= needed_px
+    assert area.verticalScrollBar().maximum() == 0
     dialog.close()
 
 
