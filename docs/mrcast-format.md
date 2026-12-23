@@ -39,7 +39,7 @@ The `cad/` folder (`CAD_DIR` in `paths.py`):
 
 | Array | dtype | Unit | Shape | Content |
 |---|---|---|---|---|
-| `distance_m` | float32 | m | `(nx, ny, nz)`, the shape of the voxel grid, equal to `grid["shape"]` of the `AnalysisRecord` | Distance from each voxel inside the solid to the nearest voxel outside, 0 outside (`mrfoundry.analysis.edt_field`: `DistanceField.values_m`). |
+| `distance_m` | float32 | m | `(nx, ny, nz)`, the shape of the voxel grid, equal to `grid["shape"]` of the `AnalysisRecord` | Distance from the center of each voxel inside the solid to the surface of the casting, always above 0, and 0 outside (`mrfoundry.analysis.edt_field`: `DistanceField.values_m`). In an analysis of version 1 to 4 (`AnalysisRecord.version`): distance to the center of the nearest voxel outside. |
 | `origin_m` | float64 | m | `(3,)` | Minimum corner of voxel `(0, 0, 0)`, in the model coordinates in meters (`mrfoundry.mesh.voxel_grid`: `VoxelGrid.origin_m`). |
 | `spacing_m` | float64 | m | `(3,)` | Voxel edge lengths along x, y and z. |
 

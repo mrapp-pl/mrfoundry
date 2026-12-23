@@ -59,7 +59,7 @@ from mrfoundry.analysis.distance_analysis import (
     DistanceAnalysis,
     analyze_distance_field,
 )
-from mrfoundry.analysis.edt_field import DistanceField
+from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
 from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
@@ -132,7 +132,11 @@ DISTANCE_FIELD_ARRAYS = ("distance_m", "origin_m", "spacing_m")
 _RESULTS_FILE_STEM = "distance_field"
 _FIXED_ZIP_DATE_TIME = (1980, 1, 1, 0, 0, 0)
 # Distributions whose versions are recorded in the provenance of an analysis.
-_TRACKED_DISTRIBUTIONS = ("mrf-mesh", "mrf-analysis", "edt", "numpy", "scipy")
+_TRACKED_DISTRIBUTIONS = ("mrf-mesh", "mrf-analysis", "mrf-native", "edt", "numpy", "scipy")
+
+_VOXEL_CENTER_VERSIONS = frozenset({"1", "2", "3", "4"})
+"""Versions of the analysis (``ANALYSIS_VERSION``) whose field holds the distance to the
+nearest outside voxel center; later ones hold the distance to the surface."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -456,10 +460,13 @@ def load_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> Distan
     """Read the stored distance field of ``record`` for display, without recomputing it.
 
     The results file holds the distance, the origin and the spacing, not the material mask.
-    The mask is rebuilt from the distance: the field is exactly 0 outside the solid and at
-    least the smallest voxel edge inside it (see :mod:`mrfoundry.analysis.edt_field`), so
-    the voxels with a positive distance are the voxels inside the solid. The distance is
-    returned as float64, converted from the stored float32 without loss.
+    The mask is rebuilt from the distance: the field is exactly 0 outside the solid and
+    positive inside it (see :mod:`mrfoundry.analysis.edt_field`), so the voxels with a
+    positive distance are the voxels inside the solid. The distance is returned as float64,
+    converted from the stored float32 without loss. The version of the analysis in ``record``
+    tells what it is measured to: the nearest outside voxel center up to version 4
+    (:data:`_VOXEL_CENTER_VERSIONS`), the surface of the casting from version 5 on. The
+    nearest triangles are not stored.
 
     Raises:
         ValueError: ``record`` has no results file, or the stored arrays are incomplete or
@@ -482,8 +489,17 @@ def load_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> Distan
     sx, sy, sz = (float(v) for v in arrays["spacing_m"])
     grid = VoxelGrid(mask=values > 0.0, origin_m=(ox, oy, oz), spacing_m=(sx, sy, sz))
     values.flags.writeable = False
-    # The stored type is the precision the values carry (float32 from the transform).
-    return DistanceField(grid=grid, values_m=values, computed_dtype=stored.dtype)
+    # The stored type is the precision the values carry (float32).
+    return DistanceField(
+        grid=grid,
+        values_m=values,
+        computed_dtype=stored.dtype,
+        reference=(
+            DistanceReference.OUTSIDE_VOXEL_CENTER
+            if record.version in _VOXEL_CENTER_VERSIONS
+            else DistanceReference.SURFACE
+        ),
+    )
 
 
 def _check_positive(name: str, value: float | None) -> None:
@@ -503,7 +519,7 @@ def _distance_field_npz(analysis: DistanceAnalysis) -> bytes:
     """A compressed ``.npz`` of the distance field, byte-for-byte reproducible."""
     grid = analysis.grid
     arrays: dict[str, NDArray[Any]] = {
-        # The distance transform computes in float32, so float32 storage is lossless.
+        # The distance field carries float32 precision, so float32 storage is lossless.
         "distance_m": analysis.field.values_m.astype(np.float32),
         "origin_m": np.asarray(grid.origin_m, dtype=np.float64),
         "spacing_m": np.asarray(grid.spacing_m, dtype=np.float64),

@@ -27,9 +27,10 @@ numbers. No threshold, constant or source file was changed.** Whether 0.5 stays 
   units of `t`, and its depth along the joint as a fraction of the depth.
 - Limits: the grids are cubic and placed at a random sub-voxel offset. The sweep does not cover the layout of the
   default grid generator (bounding-box faces on voxel faces, so the spacing can differ slightly between the axes); see
-  the production check under "Result". The values hold for the current distance field (c0, the distance to the
-  nearest outside voxel center; hot-spot method version 3). Rerun the sweep when issue #1067 replaces it with the exact
-  distance to the surface.
+  the production check under "Result". The values hold for the field of a bare voxel grid (c0, the
+  distance to the nearest outside voxel center; hot-spot method version 3). Since issue #1067 a generated grid gives the
+  exact distance to the surface instead, whose spurious prominence is at most half the default threshold (module
+  docstring of `mrfoundry.analysis.hot_spots`, "Threshold"). The threshold stays as it is until issue #1069 decides it.
 - Cost: 200 s for the whole sweep under `prlimit --as=5000000000`; the largest grid has 2.6e6 cells; that case alone,
   in its own process, had a peak RSS of 281 MiB. Machine: Linux container, 4 CPU, Python 3.13.18, NumPy 2.5.5,
   SciPy 1.18.1, `origin/main` at fd248559 plus the new test module. A rerun after the review changes to the test

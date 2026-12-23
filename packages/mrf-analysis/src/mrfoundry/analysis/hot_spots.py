@@ -50,9 +50,22 @@ Method
 Threshold
 ---------
 
-A voxel is inside when its center is inside the solid, so the segment from an inside voxel
-center to an outside one crosses the surface: the distance field never underestimates the
-true distance to the surface. It overestimates it by at most one voxel diagonal
+The field of a casting is the exact distance to its surface
+(:attr:`~mrfoundry.analysis.edt_field.DistanceReference.SURFACE`), so a spurious maximum (true
+prominence 0) comes only from where the voxel centers lie: along a ridge that is not parallel to
+the grid axes, they come nearer to it at some places than at others. Its prominence is at most
+half a voxel diagonal. From a point where the true field has no maximum, a path leads to a higher
+one without going down. Every point of the path lies within half a diagonal of the center of its
+voxel, and the true distance changes by no more than the way, so the values at those centers are
+at most half a diagonal below the start (own reasoning). The default threshold of one voxel
+diagonal is twice that. It was set for the field of a bare voxel grid, described next, and is
+kept until it is decided again for the exact field (issue #1069).
+
+**Bare voxel grid.** Its field is the distance to the nearest outside voxel center
+(:attr:`~mrfoundry.analysis.edt_field.DistanceReference.OUTSIDE_VOXEL_CENTER`). A voxel is
+inside when its center is inside the solid, so the segment from an inside voxel center to an
+outside one crosses the surface: this field never underestimates the true distance to the
+surface. It overestimates it by at most one voxel diagonal
 ``|spacing|`` where a ball of half a diagonal fits outside the solid at the surface point
 nearest to the voxel (a face, a convex edge or a convex corner): every ball of half a
 diagonal holds a voxel center, and that outside center is at most one diagonal from the
@@ -65,8 +78,9 @@ prominence 0): it depends on how much the overestimate varies between neighborin
 and on how far the voxel centers along a ridge lie from it. The default threshold of one
 voxel diagonal (:data:`DEFAULT_MIN_PROMINENCE_DIAGONALS` = 1, the bound of the
 overestimate) is therefore checked by measurement, not derived. Measured on 120 solids with
-random orientation and position against the grid (40 each of cylinders, spheres and plates
-with radii or half thicknesses of 2 to 20 voxels, cubic voxels; the slow test in
+random orientation and position against the grid, on the field of a bare grid (40 each of
+cylinders, spheres and plates with radii or half thicknesses of 2 to 20 voxels, cubic voxels;
+the slow test in
 ``tests/test_hot_spots.py``): the largest spurious prominence was 0.78 voxel edges (0.45
 diagonals), against a threshold of ``sqrt(3) = 1.73`` voxel edges. It is a numerical
 tolerance, not a physical constant; a caller can pass another ``min_prominence_m``, and it
@@ -166,20 +180,23 @@ Warnings (rule 11)
 A hot spot whose inscribed diameter is less than
 :data:`mrfoundry.mesh.resolution.MIN_VOXELS_ACROSS_WALL` voxels of the largest edge (beyond
 the rounding error of the field) is not resolved by the grid: its position and its
-existence depend on the grid. The diameter is not ``2 d_peak``: the field is the distance
-to the nearest *outside voxel center*, which lies up to a voxel edge beyond the surface, so
-``d_peak`` is too large. Across a flat wall parallel to a grid plane with ``n`` voxel centers
-inside, the field is a tent sampled at the voxel centers and ``d_peak`` is ``n h / 2`` for
-even ``n`` but ``(n + 1) h / 2`` for odd ``n``: a wall of 3 voxels has ``2 d_peak = 4 h``.
-The diameter is therefore counted as ``d_peak + d_1``, where ``d_1`` is the value of the
-neighbor across the ridge (on the axis on which the field falls fastest from the voxel, the
-higher of the two face neighbors), the same estimate as the thinnest wall of
-:mod:`mrfoundry.mesh.resolution`; it is ``n h`` for both parities, so the two checks agree
-on the same wall. It is taken at every core voxel with the peak value and the smallest
+existence depend on the grid. The diameter is not ``2 d_peak``, because the peak voxel center
+seldom lies on the ridge. It is counted as ``d_peak + d_1 + h``, where ``d_1`` is the value of
+the neighbor across the ridge (on the axis on which the field falls fastest from the voxel, the
+higher of the two face neighbors) and ``h`` the voxel edge along that axis. Across a flat wall
+parallel to a grid plane the two centers lie on both sides of the mid-plane, one voxel edge
+apart, so the sum is the thickness of the wall wherever its faces lie. Where the surface curves
+away it is smaller than the diameter, never larger. On the field of a bare grid ``d`` is
+measured to outside voxel centers beyond the surface, and the diameter is ``d_peak + d_1``: with
+``n`` voxel centers inside a flat wall ``d_peak`` is ``n h / 2`` for even ``n`` but
+``(n + 1) h / 2`` for odd ``n``, and the sum is ``n h`` for both. This is the estimate of the
+thinnest wall in :mod:`mrfoundry.mesh.resolution`. When the faces lie on voxel faces, all these
+give the same count. It is taken at every core voxel with the peak value and the smallest
 counts: on a plateau (the mid-plane of a plate) the axis across is ambiguous at the rim of
 the plateau, where the field falls as fast along the plate as across it. Since the field
-changes by at most one voxel edge between face neighbors, the estimate lies between
-``2 d_peak - h`` and ``2 d_peak``.
+changes by at most one voxel edge between face neighbors, the diameter lies between
+``2 d_peak`` and ``2 d_peak + h`` (between ``2 d_peak - h`` and ``2 d_peak`` on the field of a
+bare grid).
 
 That check covers the walls that hold a hot spot only. A wall that holds none, such as a fin
 or a plate whose mid-plane drains into a thicker section, is not resolved by the grid either
@@ -189,11 +206,13 @@ there, depend on the grid (issue #983). The analysis therefore also carries the 
 :data:`~mrfoundry.mesh.resolution.VOXELS_ACROSS_WALL_QUANTITY` (the number of voxels across
 the thinnest wall) when the thinnest wall of the casting is below that count. The wall is
 the thinnest-wall estimate of :func:`mrfoundry.mesh.resolution.estimate_thinnest_wall`,
-taken on this field: the same ``d + d_1`` as above, but its smallest value over the ridge
-points of the whole field instead of over the tops of the hot spots; the count and its
+which is defined on the distance to the nearest outside voxel center: ``d + d_1`` as above, but
+its smallest value over the ridge points of the whole field instead of over the tops of the hot
+spots. The field of a bare grid is used as it is; for a field measured to the surface the
+estimate computes the other one from the grid; the count and its
 rounding tolerance are those of :func:`mrfoundry.mesh.resolution.wall_resolution_check`.
 So this warning agrees with the thinnest-wall warning of the grid generator when the
-generator estimates the wall (it computes the same field). A section that the estimate
+generator estimates the wall (it uses the same estimate). A section that the estimate
 leaves out gives no warning here, and neither does it in the generator: the estimate takes
 ridges only, so a thin rib that is short and ends in a thicker section is not counted as a
 wall (:mod:`mrfoundry.mesh.resolution`, "Hidden ridges" and "Limitations"). Measured on a
@@ -230,7 +249,9 @@ one maximum per thousand voxels). The thinnest-wall estimate of the warning abov
 sphere and a plate of 80^3 cells) plus 16 bytes per local maximum of the field, and 8 bytes
 per grid cell more for a field that is not 0 outside the solid, less than the loops. It
 adds about 10 to 20 % to the time of :func:`find_hot_spots` (0.08 to 0.15 s of 0.66 to
-0.75 s, measured on a block, a plate and a block with a fin of 160^3 cells).
+0.75 s, measured on a block, a plate and a block with a fin of 160^3 cells). For a field
+measured to the surface it also runs the distance transform of the grid (13 bytes per grid cell
+and the time of one ``edt`` call more).
 
 Feeding-zone moduli
 -------------------
@@ -257,7 +278,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.analysis._checks import real_number_as_float
 from mrfoundry.analysis._provenance import warning_provenance
-from mrfoundry.analysis.edt_field import DistanceField
+from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
 from mrfoundry.analysis.modulus import (
     RegionModulus,
     _region_moduli,
@@ -297,8 +318,8 @@ or zones."""
 
 DEFAULT_MIN_PROMINENCE_DIAGONALS: Final = 1.0
 """Default prominence threshold of a hot spot, in voxel diagonals ``|spacing|``. A numerical
-tolerance: the bound of the overestimate of the distance field, and more than twice the
-largest spurious prominence measured; not a physical constant (module docstring,
+tolerance: the bound of the overestimate of the distance field of a bare grid, and more than
+twice the largest spurious prominence measured on it; not a physical constant (module docstring,
 "Threshold")."""
 
 UNRESOLVED_PROMINENCE_FRACTION: Final = 0.5
@@ -342,8 +363,13 @@ class HotSpot:
             to their centroid (module docstring, "Core and position").
         position_m: Center of that voxel, in meters.
         inscribed_radius_m: Distance field at the peak: the radius of the largest sphere
-            inscribed at the hot spot. It is the distance from the peak voxel center to
-            the nearest outside voxel center, so its grid error has either sign, depending
+            inside the casting around the peak voxel center. On a field measured to the
+            surface it is never above the inscribed radius of the hot spot, and at most half a
+            voxel diagonal below it, where the peak voxel center misses the center of the
+            largest inscribed sphere (by ``h / 2`` across a wall whose faces lie on voxel faces
+            with an even number of voxels across, by nothing with an odd number). It is not
+            corrected for that. On the field of a bare grid it is the distance to the nearest
+            outside voxel center, so its grid error has either sign, depending
             on where the grid falls. It is high by up to about one voxel diagonal where the
             field overestimates the distance to the surface, more at a re-entrant edge or
             in a gap narrower than a diagonal (module docstring, "Threshold"): by 0 to
@@ -411,8 +437,10 @@ class ZoneConnection:
         zone_b: The zone with the larger label.
         neck_radius_m: Highest pass between the zones: the largest ``min(d_u, d_v)`` over
             neighboring voxels ``u`` in one zone and ``v`` in the other. A value of the
-            distance field, so its grid error has either sign like that of
-            :attr:`HotSpot.inscribed_radius_m`: high by up to about one voxel diagonal where
+            distance field, with the grid error of :attr:`HotSpot.inscribed_radius_m`. On a
+            field measured to the surface it is at most the true radius of the neck. On the
+            field of a bare grid the error has either sign: high by up to about one voxel
+            diagonal where
             the field overestimates the distance to the surface, more at a re-entrant edge
             (0 to ``h / 2`` where the faces of the neck lie on voxel faces), low by up to
             half a voxel diagonal where the voxel centers lie off the axis of the neck; not
@@ -654,12 +682,14 @@ def _zone_centroids(
 def _diameters_across_ridge_m(
     field: DistanceField, index: NDArray[np.int64]
 ) -> NDArray[np.float64]:
-    """``d + d_1`` at the voxels ``index`` (shape ``(k, 3)``; module docstring, "Warnings").
+    """Diameter across the ridge at the voxels ``index`` (shape ``(k, 3)``; module docstring,
+    "Warnings"): ``d + d_1 + h`` on a field measured to the surface, ``d + d_1`` on one
+    measured to the nearest outside voxel center.
 
     ``d_1`` is the value of the neighbor across the ridge: on the grid axis on which the
     field falls fastest from the voxel (the drop to the lower of the two face neighbors per
     voxel edge; the first axis on a tie), the higher of the two face neighbors. A neighbor
-    beyond the grid or outside the solid counts as 0.
+    beyond the grid or outside the solid counts as 0. ``h`` is the voxel edge along that axis.
     """
     grid = field.grid
     shape = np.asarray(grid.shape)
@@ -667,6 +697,7 @@ def _diameters_across_ridge_m(
     peak = field.values_m[index[:, 0], index[:, 1], index[:, 2]]
     steepest = np.full(len(index), -np.inf)
     across = np.zeros(len(index))
+    to_surface = field.reference is DistanceReference.SURFACE
     for axis in range(3):
         pair: list[NDArray[np.float64]] = []
         for step in (-1, 1):
@@ -678,7 +709,8 @@ def _diameters_across_ridge_m(
         slope = (peak - np.minimum(pair[0], pair[1])) / grid.spacing_m[axis]
         steeper = slope > steepest
         steepest = np.where(steeper, slope, steepest)
-        across = np.where(steeper, np.maximum(pair[0], pair[1]), across)
+        step_m = grid.spacing_m[axis] if to_surface else 0.0
+        across = np.where(steeper, np.maximum(pair[0], pair[1]) + step_m, across)
     result: NDArray[np.float64] = peak + across
     return result
 
@@ -712,10 +744,11 @@ def _thin_wall_warnings(
     """Warning that the thinnest wall of the casting has too few voxels across (module
     docstring, "Warnings"), or none.
 
-    The wall is the thinnest-wall estimate of :mod:`mrfoundry.mesh.resolution` taken on
-    this field, and the count and its tolerance are those of
-    :func:`~mrfoundry.mesh.resolution.wall_resolution_check`, so the grid generator and this
-    analysis warn for the same walls.
+    The wall is the thinnest-wall estimate of :mod:`mrfoundry.mesh.resolution`, and the count
+    and its tolerance are those of :func:`~mrfoundry.mesh.resolution.wall_resolution_check`,
+    so the grid generator and this analysis warn for the same walls. The estimate is defined
+    on the distance to the nearest outside voxel center: a field of that kind is used as it
+    is, and for a field measured to the surface the estimate computes its own.
 
     Args:
         field: The distance field.
@@ -723,10 +756,12 @@ def _thin_wall_warnings(
             finite and non-negative).
     """
     grid = field.grid
-    distance_m = field.values_m
+    distance_m = None if field.reference is DistanceReference.SURFACE else field.values_m
     # The field is 0 outside the solid, but find_hot_spots reads no value outside it: a field
     # with other values there (more non-zero values than inside) is masked first.
-    if np.count_nonzero(distance_m) != np.count_nonzero(inside_values_m):
+    if distance_m is not None and (
+        np.count_nonzero(distance_m) != np.count_nonzero(inside_values_m)
+    ):
         distance_m = np.where(grid.mask, distance_m, 0.0)
     estimate = estimate_thinnest_wall(grid, distance_m=distance_m)
     if estimate is None:

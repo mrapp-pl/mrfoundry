@@ -62,12 +62,15 @@ the voxel diagonal ``|spacing|`` of the grid, ``c`` the center of the voxel that
 1. Every point of a voxel lies within half a diagonal of its center
    (:data:`CELL_REACH_DIAGONALS`), so ``|x* - c| <= g / 2``. The true distance is
    1-Lipschitz, so the true distance at ``c`` is at least ``R - g / 2``.
-2. The field never underestimates the true distance, so ``D(c) >= R - g / 2``.
-3. The field overestimates the true distance by up to one diagonal in general
-   (:mod:`.hot_spots`, "Threshold"), so the peak of the hot spot is at most ``R + g``, and
-   steps 2 and 3 together guarantee only ``D(c) >= D_peak - 1.5 g``. The overestimate at
-   the peak of a hot spot is much smaller in practice, because the peak lies deep inside
-   the solid, where the nearest surface is a face and not an edge or a corner.
+2. A field measured to the surface (:attr:`~mrfoundry.analysis.edt_field.
+   DistanceReference.SURFACE`, the field of a generated grid) holds the true distance, so
+   ``D(c) >= R - g / 2``. The field of a bare grid never underestimates it, so the same holds.
+3. The peak of the hot spot in a field measured to the surface is at most ``R``, so
+   ``D(c) >= D_peak - g / 2``. The field of a bare grid overestimates the true distance by up
+   to one diagonal in general (:mod:`.hot_spots`, "Threshold"): its peak is at most ``R + g``,
+   and only ``D(c) >= D_peak - 1.5 g`` is guaranteed. The overestimate at the peak is much
+   smaller in practice, because the peak lies deep inside the solid, where the nearest surface
+   is a face and not an edge or a corner.
 4. The **position region** of the hot spot is the connected set of voxels of its feeding
    zone, containing the peak, whose distance is at least ``D_peak - g``
    (:data:`POSITION_REGION_DEPTH_DIAGONALS` = 1 diagonal) and, like the core
@@ -75,20 +78,21 @@ the voxel diagonal ``|spacing|`` of the grid, ``c`` the center of the voxel that
    maximum of the zone (:attr:`~mrfoundry.analysis.hot_spots.HotSpot.unresolved_saddle_m`).
    Beyond that saddle lies the other maximum, which may be a separate hot spot that the
    grid does not resolve (:mod:`.hot_spots`, "Warnings"); without the cut the region would
-   reach over the neck into it. This depth is a measured tolerance, not the bound of
-   step 3: on 400 spheres and rotated cubes (radius 1.2 to 5 voxels, spacing anisotropic up
-   to 1:3) and 60 T0-type solids the voxel holding the true center always lay in the
-   position region, and the largest distance from the true center to the reported position
-   was 0.42 of the reach. ``test_reach_covers_the_true_hot_spot`` checks it on the T0
-   solids. With the default prominence threshold (one diagonal) the position region is the
-   core of the hot spot, also when the zone holds an unresolved maximum.
+   reach over the neck into it. For a field measured to the surface this depth is twice the
+   bound of step 3. For the field of a bare grid it is a measured tolerance: on 400 spheres
+   and rotated cubes (radius 1.2 to 5 voxels, spacing anisotropic up to 1:3) and 60 T0-type
+   solids the voxel holding the true center always lay in the position region, and the largest
+   distance from the true center to the reported position was 0.42 of the reach.
+   ``test_reach_covers_the_true_hot_spot`` checks it on the T0 solids. With the default
+   prominence threshold (one diagonal) the position region is the core of the hot spot, also
+   when the zone holds an unresolved maximum.
 
 Hence ``|p - x*| <= |p - c| + |c - x*| <= max over the region of |p - v| + g / 2``: the
 reach is the largest distance from the reported position to a voxel center of the
 position region plus half a voxel diagonal. It is a few voxel diagonals for a compact hot
 spot (2.5 diagonals for a cube whose faces lie on voxel faces) and spans the mid-plane of a
 plate or the axis of a bar, where the position of the hot spot is not determined by the
-geometry either. The bound rests on the measured depth of step 4 and assumes that the
+geometry either. The bound rests on the depth of step 4 and assumes that the
 voxel ``c`` lies in the feeding zone of the hot spot and is connected to its peak above
 ``D_peak - g`` and above the highest saddle of an unresolved maximum of the zone: a true
 maximum beyond that saddle is taken to be a separate hot spot. It is a numerical

@@ -5,7 +5,9 @@
 ``mrfoundry.mesh`` (ADR 0007), never a raw array, and returns a
 :class:`DistanceAnalysis` with:
 
-* the Euclidean distance field (:func:`~mrfoundry.analysis.edt_field.distance_field_m`);
+* the distance field (:func:`~mrfoundry.analysis.edt_field.distance_field_m`): for a generated
+  grid the exact distance to the surface of the casting, for a bare grid the distance to the
+  nearest outside voxel center;
 * the thinnest wall, in meters and in voxels. For a grid from
   :func:`mrfoundry.mesh.generate_voxel_grid` this is the generator's value
   (:attr:`~mrfoundry.mesh.GeneratedVoxelGrid.thinnest_wall_m`: the given thickness, or the
@@ -76,14 +78,14 @@ __all__ = [
 ANALYSIS_NAME = "mrfoundry.analysis.distance_field"
 """Name of this analysis in the provenance."""
 
-ANALYSIS_VERSION = "4"
+ANALYSIS_VERSION = "5"
 """Version of this analysis. Bump it whenever the same grid would give a different result."""
 
 STAGE_GRID_GENERATION = "grid_generation"
 """Timing key of the grid generation (measured by the caller)."""
 
 STAGE_DISTANCE_FIELD = "distance_field"
-"""Timing key of the Euclidean distance transform."""
+"""Timing key of the distance field."""
 
 STAGE_THINNEST_WALL = "thinnest_wall"
 """Timing key of the thinnest-wall estimate of a bare grid (a generated grid carries it)."""
@@ -154,6 +156,7 @@ class DistanceAnalysis:
             "analysis": {
                 "name": ANALYSIS_NAME,
                 "version": ANALYSIS_VERSION,
+                "distance_reference": self.field.reference.value,
                 "max_distance_m": self.max_distance_m,
                 "thinnest_wall_m": self.thinnest_wall_m,
                 "thinnest_wall_source": self.thinnest_wall_source,
@@ -185,7 +188,7 @@ def analyze_distance_field(
         grid_generation_s: Wall-clock time the caller spent generating the grid, recorded
             under :data:`STAGE_GRID_GENERATION` when given. Converted as
             ``min_voxels_across_wall``.
-        parallel: Number of threads of the distance transform.
+        parallel: Number of threads of the distance field.
 
     Returns:
         The analysis result.
@@ -196,7 +199,7 @@ def analyze_distance_field(
             ``bool`` is not one), or if ``parallel`` is not an integer.
         ValueError: For an invalid ``min_voxels_across_wall``, ``grid_generation_s`` or
             ``parallel``, or if the grid is outside the float32 range of the distance
-            transform (see :func:`mrfoundry.analysis.edt_field.distance_field_m`).
+            field (see :func:`mrfoundry.analysis.edt_field.distance_field_m`).
     """
     generated: GeneratedVoxelGrid | None = None
     if isinstance(grid, GeneratedVoxelGrid):
@@ -227,7 +230,7 @@ def analyze_distance_field(
         timings[STAGE_GRID_GENERATION] = generation_s
 
     start = time.perf_counter()
-    field = distance_field_m(voxel_grid, parallel=parallel)
+    field = distance_field_m(grid, parallel=parallel)
     timings[STAGE_DISTANCE_FIELD] = time.perf_counter() - start
 
     estimate: WallEstimate | None

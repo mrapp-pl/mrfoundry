@@ -149,5 +149,5 @@ The check that finds the hot spots again on a grid with half the voxel spacing (
 | siatka wokselowa | voxel grid | `VoxelGrid` | Origin, spacing per axis, cell counts and material mask, in SI units. |
 | woksel | voxel | `voxel` | One cell of a voxel grid; edge lengths as `spacing_m`. |
 | rozmiar woksela | voxel spacing | `spacing_m` | Edge length of a voxel along each axis. |
-| pole odległości | distance field | `DistanceField`, `distance_m` | Distance from each voxel inside the solid to the nearest voxel outside it. Not the modulus. |
+| pole odległości | distance field | `DistanceField`, `distance_m` | Distance from the center of each voxel inside the solid to the surface of the casting, 0 outside (for a voxel grid without a surface mesh: to the center of the nearest voxel outside). Not the modulus. |
 | najcieńsza ścianka | thinnest wall | `thinnest_wall_m` | Thickness of the thinnest relevant wall, given or estimated on the voxel grid. |

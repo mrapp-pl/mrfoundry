@@ -18,20 +18,19 @@ actually have (the bounding-box alignment may reduce the requested spacing per a
 ratio is not exactly 2).
 
 Grid placement matters. On one grid the maximum of the distance field is a sampled value:
-for a flat wall whose faces lie on voxel faces it is exact for an even number of voxels
-across the wall and half a voxel too large for an odd number. Halving the spacing therefore
-does not reduce the error of every single grid placement; it reduces the error bound. A
-convergence check on the error itself needs a controlled placement (ADR 0007), for example
-flat faces on voxel faces and the center of the inscribed sphere on a voxel center, which
-is what the T0 tests and ``tools/convergence_report.py`` use.
+the distance to the surface at the voxel center that comes nearest to the center of the
+inscribed sphere. For a flat wall whose faces lie on voxel faces it is exact for an odd number
+of voxels across the wall and half a voxel too small for an even number. Halving the spacing
+therefore does not reduce the error of every single grid placement; it reduces the error
+bound. A convergence check on the error itself needs a controlled placement (ADR 0007), for
+example flat faces on voxel faces and the center of the inscribed sphere on a voxel center,
+which is what the T0 tests and ``tools/convergence_report.py`` use.
 
 An error counts as zero when it is within the rounding error of the computation. The voxel
-volume is computed in float64 (:data:`ZERO_ERROR_RTOL`). The distance field comes from the
-``edt`` package in float32, whose rounding error grows with the distance counted in voxels;
-its bound is taken from the analysis on each grid
-(:meth:`~mrfoundry.analysis.edt_field.DistanceField.rounding_rtol`). With an even number of
-voxels across a flat wall both grids are exact, and the study reports the error as zero at
-both spacings and as decreased, with no observed order.
+volume is computed in float64 (:data:`ZERO_ERROR_RTOL`). The distance field is stored with
+float32 precision; the bound of its rounding error is taken from the analysis on each grid
+(:meth:`~mrfoundry.analysis.edt_field.DistanceField.rounding_rtol`). When both grids are exact,
+the study reports the error as zero at both spacings and as decreased, with no observed order.
 """
 
 from __future__ import annotations
