@@ -1,8 +1,8 @@
 name: Python next
 
 # The fast tests (pytest -m "not slow") on Python 3.14, once a day and on demand. Every package
-# allows it (`requires-python = ">=3.13"`), but the other workflows run only the version in
-# `.python-version`, so a difference of 3.14 would otherwise be seen by a user first.
+# allows it (`requires-python = ">=3.13"`), but the other workflows run only Python 3.13,
+# so a difference of 3.14 would otherwise be seen by a user first.
 #
 # UV_PYTHON takes precedence over `.python-version`; neither that file nor uv.lock changes.
 # "+gil" asks for the default build: a plain "3.14" also matches the free-threaded one, for
@@ -10,8 +10,10 @@ name: Python next
 #
 # Third-party packages are installed from wheels only (--no-build; the packages of this
 # workspace are exempt and are built as always). Without it uv would silently build a package
-# that has no wheel for 3.14 from its source. When wheels are missing, the job summary names
-# every such package and the job fails before the tests: no other version and no skipped package.
+# that has no wheel for 3.14 from its source. When packages from uv.lock have no wheel, the job
+# summary names all of them and the job fails before the tests: no other version and no skipped
+# package. A failed build of a workspace package, also for a build requirement without a wheel
+# (uv.lock does not cover those), puts the end of uv's output in the summary.
 #
 # Not a required check: a failure means that something needs an issue, it blocks no pull request.
 #
@@ -34,7 +36,8 @@ permissions:
 
 concurrency:
   group: python-next-${{ github.ref }}
-  cancel-in-progress: true
+  # A manual run does not cancel the scheduled one; only PR runs are superseded.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   fast-tests:
@@ -57,7 +60,7 @@ jobs:
       # uv stops at the first package without a wheel, so the dry run is repeated without the
       # packages found so far until all of them are known. They are left out of the dry run
       # only: the step fails when there is one, and nothing is installed.
-      - name: Every locked package has a wheel for this Python
+      - name: Every locked package to install has a wheel for this Python
         run: |
           missing=()
           skip=()
@@ -93,7 +96,22 @@ jobs:
           fi
 
       - name: Install the workspace
-        run: uv sync --all-packages --locked --no-build
+        run: |
+          set -o pipefail
+          status=0
+          uv sync --all-packages --locked --no-build 2>&1 | tee "$RUNNER_TEMP/install.log" || status=$?
+          if [ "$status" -ne 0 ]; then
+            {
+              echo "## Python 3.14: the installation failed"
+              echo
+              echo "The tests did not run. The end of the output of \`uv sync\`:"
+              echo
+              echo '```text'
+              tail -n 40 "$RUNNER_TEMP/install.log"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit "$status"
+          fi
 
       # From here on `uv run --no-sync`: the environment stays as it was installed above.
       - name: Python version that runs the tests
@@ -120,11 +138,19 @@ jobs:
           set -o pipefail
           status=0
           uv run --no-sync pytest -m "not slow" --color=no | tee "$RUNNER_TEMP/pytest.log" || status=$?
-          # The failed tests (the -ra lines) and the line with the counts, which is the last one.
+          # The failed tests (the -ra lines; a captured log line has more than one space after
+          # ERROR) and the line with the counts. A run that was killed has no such line: then the
+          # last line of the output.
+          counts=$(grep -E '^=+ .* in [0-9.]+s.* =+$' "$RUNNER_TEMP/pytest.log" | tail -n 1 || true)
           {
             echo '```text'
-            grep -E '^(FAILED|ERROR) ' "$RUNNER_TEMP/pytest.log" || true
-            tail -n 1 "$RUNNER_TEMP/pytest.log"
+            grep -E '^(FAILED|ERROR) [^ ]' "$RUNNER_TEMP/pytest.log" || true
+            if [ -n "$counts" ]; then
+              echo "$counts"
+            else
+              echo "No line with the counts. The last line of the output:"
+              tail -n 1 "$RUNNER_TEMP/pytest.log"
+            fi
             echo '```'
             echo
             echo "pytest exit code: ${status}."
