@@ -1,4 +1,4 @@
-"""How the thinnest wall is shown: estimate with uncertainty, given, not determined.
+"""How the thinnest wall is shown: estimate with uncertainty, given, not determined, not found.
 
 The ``mrf`` command and the desktop app format the figures with the same functions
 (:mod:`mrfoundry.app.wall_text`), so they show the same digits.
@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
 
 _NOT_DETERMINED = "Thinnest wall: not determined (part of the solid is not resolved)"
+_NOT_FOUND = "Thinnest wall: not found"
 _ESTIMATE = "Thinnest wall (estimate): {thickness} mm ± {uncertainty} mm"
 _VOXELS_ACROSS = "Voxels across the thinnest wall"
 
@@ -285,6 +286,57 @@ def test_a_closed_gap_makes_the_wall_not_determined(qapp: "QApplication") -> Non
     panel.set_result(_shown(record))
     assert _NOT_DETERMINED in panel.info_text()
     assert table.wall_cell_text(record) == "not determined"
+
+
+def _l_of_two_plates_without_an_inside_voxel() -> ShownAnalysis:
+    """Analyze an L of two 2 mm plates on 100 mm voxels: no voxel center lies inside it."""
+    from mrfoundry.app.analysis_resolution import AnalysisResolution
+    from mrfoundry.app.analysis_worker import analyze_model
+    from mrfoundry.geometry import SurfaceMesh
+
+    # The L in the xz plane, counterclockwise seen from -y, extruded along y.
+    section_m = [(0.0, 0.0), (0.1, 0.0), (0.1, 0.002), (0.002, 0.002), (0.002, 0.1), (0.0, 0.1)]
+    corners = len(section_m)
+    vertices_m = [(x, y, z) for y in (0.0, 0.1) for x, z in section_m]
+    front = [(3, 4, 5), (3, 5, 0), (3, 0, 1), (3, 1, 2)]
+    back = [(a + corners, c + corners, b + corners) for a, b, c in front]
+    sides = []
+    for i in range(corners):
+        j = (i + 1) % corners
+        sides += [(i, i + corners, j), (j, i + corners, j + corners)]
+    mesh = SurfaceMesh.from_arrays(np.array(vertices_m), np.array(front + back + sides))
+    analysis = analyze_model(mesh, AnalysisResolution(spacing_mm=100.0), lambda _stage: None)
+    return ShownAnalysis.from_model_analysis(analysis)
+
+
+@pytest.mark.gui
+def test_a_wall_that_was_not_found_is_said_so(qapp: "QApplication") -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+
+    shown = _l_of_two_plates_without_an_inside_voxel()
+    assert shown.thinnest_wall_m is None
+    panel = FieldPanel()
+    panel.set_result(shown)
+    lines = panel.info_text().splitlines()
+    # The wall line stands where it always does; there is no voxel count without a wall.
+    start = lines.index("Voxels inside the solid: 0")
+    assert lines[start + 1 : start + 3] == [_NOT_FOUND, "Maximum distance: 0 mm"]
+
+
+@pytest.mark.gui
+def test_the_not_found_wall_is_translated_as_in_the_project_panel(
+    qapp: "QApplication", polish: None
+) -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+    from mrfoundry.app.project_panel import ProjectPanel
+
+    record = _record(thinnest_wall_m=None, voxels_across_thinnest_wall=None)
+    panel, table = FieldPanel(), ProjectPanel()
+    panel.set_result(_shown(record))
+    text = _translated("FieldPanel", _NOT_FOUND)
+    assert text in panel.info_text().splitlines()
+    assert text.endswith(f": {table.wall_cell_text(record)}")
+    assert table.wall_cell_text(record) == _translated("ProjectPanel", "not found")
 
 
 @pytest.mark.gui
