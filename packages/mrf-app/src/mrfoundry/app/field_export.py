@@ -22,6 +22,7 @@ import pyvista as pv
 from numpy.typing import NDArray
 from vtkmodules.vtkIOXML import vtkXMLImageDataWriter
 
+from mrfoundry.app.file_suffix import file_suffix
 from mrfoundry.app.report_export import write_report_bytes
 from mrfoundry.project import AnalysisRecord, LoadedProject
 from mrfoundry.workflow import load_distance_field
@@ -77,7 +78,7 @@ def export_distance_field_vti(
             ``filename`` is ``output``.
     """
     path = Path(output)
-    if path.suffix.lower() != VTI_SUFFIX:
+    if file_suffix(path).lower() != VTI_SUFFIX:
         raise ValueError(f"output must end in {VTI_SUFFIX}, got {path.name!r}")
     field = load_distance_field(loaded, record)
     grid = field.grid
