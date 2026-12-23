@@ -839,10 +839,6 @@
         <translation>Współczynnik wydatku skalibrowano inną metodą wyznaczania efektywnej wysokości ciśnienia metalostatycznego niż ta, z której obliczono zwężkę, albo metody nie podano. Pole przekroju zwężki jest poprawne tylko wtedy, gdy obie metody dają tę samą wysokość.</translation>
     </message>
     <message>
-        <source>The loss coefficient was calibrated with another method of the effective head than the one that sizes the choke, or its method is not stated. The choke area is right only if the two methods give the same effective head.</source>
-        <translation>Współczynnik wydatku skalibrowano inną metodą wyznaczania efektywnej wysokości ciśnienia metalostatycznego niż ta, z której obliczono zwężkę, albo metody nie podano. Pole przekroju zwężki jest poprawne tylko wtedy, gdy obie metody dają tę samą wysokość.</translation>
-    </message>
-    <message>
         <source>With the entered ingate areas the smallest element of the gating system is not the calculated choke, so the pour does not take the requested pour time.</source>
         <translation>Przy podanych polach przekroju wlewów doprowadzających najmniejszy element układu wlewowego nie odpowiada obliczonej zwężce, więc zalewanie nie potrwa tyle, ile wynosi zadany czas zalewania.</translation>
     </message>

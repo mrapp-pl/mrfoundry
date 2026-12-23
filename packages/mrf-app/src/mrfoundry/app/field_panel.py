@@ -757,12 +757,6 @@ class FieldPanel(QDockWidget):
                 "than the one that sizes the choke, or its method is not stated. The choke area "
                 "is right only if the two methods give the same effective head."
             )
-        if warning.quantity == LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY:
-            return self.tr(
-                "The loss coefficient was calibrated with another method of the effective head "
-                "than the one that sizes the choke, or its method is not stated. The choke area "
-                "is right only if the two methods give the same effective head."
-            )
         if warning.quantity == ENTERED_INGATE_AREA_QUANTITY:
             return self.tr(
                 "With the entered ingate areas the smallest element of the gating system is not "
