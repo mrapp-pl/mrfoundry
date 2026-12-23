@@ -445,7 +445,7 @@ def test_the_dialog_checks_the_profile_again_when_it_opens(
 
     def status_text() -> str:
         """The whole status bar text: the label may cut it, its tool tip starts with it."""
-        return window.profile_label.toolTip().splitlines()[0]
+        return _shown_tool_tip(window.profile_label.toolTip()).splitlines()[0]
 
     assert status_text() == released
 
