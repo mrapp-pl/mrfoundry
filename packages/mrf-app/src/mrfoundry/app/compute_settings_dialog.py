@@ -10,8 +10,9 @@
 
 The dialog also shows the hardware the caller found with
 :func:`mrfoundry.app.hardware.detect_hardware`; it detects nothing itself. The available count
-is the number of logical cores. Where the operating system does not report it, any number from
-1 is accepted; where it does not report the total memory, a custom value is not compared.
+is the number of logical cores, unless the caller gives the number this process may use. Where
+neither is known, any number from 1 is accepted; where the operating system does not
+report the total memory, a custom value is not compared.
 
 A choice that will not be used as given says so (AGENTS.md rule 11): a stored number of threads
 above the available count is shown reduced, with the warning of
@@ -22,14 +23,18 @@ no number for the maximum: the reserve it depends on has no measured value yet.
 
 The dialog reads and writes no ``QSettings``. OK gives the choice in
 :attr:`ComputeSettingsDialog.compute_settings`; after Cancel that is still the initial one.
-Nothing opens the dialog yet.
+
+:func:`choose_compute_settings_dialog` opens the dialog for the main window (Analysis >
+Computation settings) and stores the choice. It hides the memory group, because no computation
+uses the memory mode yet and a choice without an effect would mislead; the stored memory mode
+stays as it is.
 """
 
 from __future__ import annotations
 
 import sys
 from collections.abc import Callable
-from typing import Final, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import (
@@ -44,16 +49,26 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.app.cli_analysis import analysis_threads
 from mrfoundry.app.compute_budget import MAXIMUM, BudgetMode, CustomBudget
-from mrfoundry.app.compute_settings import ComputeSettings, threads_to_use
-from mrfoundry.app.hardware import HardwareInfo
+from mrfoundry.app.compute_settings import (
+    ComputeSettings,
+    load_compute_settings,
+    save_compute_settings,
+    threads_to_use,
+)
+from mrfoundry.app.hardware import HardwareInfo, detect_hardware
 from mrfoundry.app.hot_spot_cost import BYTES_PER_GIB
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.numeric_input import parse_decimal
 from mrfoundry.app.shortcuts import without_mnemonic
 
+if TYPE_CHECKING:
+    from mrfoundry.app.main_window import MainWindow
+
 __all__ = [
     "ComputeSettingsDialog",
+    "choose_compute_settings_dialog",
     "parse_memory_gib",
     "parse_threads",
 ]
@@ -149,7 +164,9 @@ class ComputeSettingsDialog(QDialog):
     """Modal dialog that asks for the number of threads and the memory mode.
 
     ``decimal_point`` gives the decimal separator of the current UI language; it is called
-    again when the language changes while the dialog is open.
+    again when the language changes while the dialog is open. ``available_threads`` is the number
+    of threads computations may use; the logical cores of ``hardware`` when it is ``None``.
+    Without ``show_memory`` the memory group is hidden and the memory mode of ``initial`` is kept.
     """
 
     def __init__(
@@ -158,12 +175,17 @@ class ComputeSettingsDialog(QDialog):
         initial: ComputeSettings,
         *,
         decimal_point: Callable[[], str] = _dot,
+        available_threads: int | None = None,
+        show_memory: bool = True,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("computeSettingsDialog")
         self._hardware = hardware
-        self._available_threads = hardware.cpu.logical_cores
+        self._available_threads = (
+            hardware.cpu.logical_cores if available_threads is None else available_threads
+        )
+        self._show_memory = show_memory
         self._compute_settings = initial
         self._decimal_point = decimal_point
         self._error: Literal["threads", "memory"] | None = None
@@ -190,6 +212,7 @@ class ComputeSettingsDialog(QDialog):
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
         self._lay_out()
+        self.memory_box.setVisible(show_memory)
         self._show_choice(initial)
 
         self.threads_radio.toggled.connect(self._input_changed)
@@ -259,14 +282,16 @@ class ComputeSettingsDialog(QDialog):
     def accept(self) -> None:
         """Validate the input; accept only a valid choice, else show the reason."""
         threads: int | None = None
-        memory_mode: BudgetMode = MAXIMUM
+        memory_mode: BudgetMode = (
+            MAXIMUM if self._show_memory else self._compute_settings.memory_mode
+        )
         if self.threads_radio.isChecked():
             try:
                 threads = parse_threads(self.threads_edit.text(), self._available_threads)
             except ValueError:
                 self._show_error("threads", self.threads_edit)
                 return
-        if self.custom_radio.isChecked():
+        if self._show_memory and self.custom_radio.isChecked():
             try:
                 memory_mode = CustomBudget(parse_memory_gib(self.memory_edit.text()))
             except ValueError:
@@ -426,3 +451,31 @@ class ComputeSettingsDialog(QDialog):
             return self.tr("not reported")
         number = localize_number(_memory_display_text(size_bytes), self._decimal_point())
         return f"{number} GiB"
+
+
+def choose_compute_settings_dialog(window: MainWindow) -> bool:
+    """Show the stored settings with this computer's hardware; store the choice after OK.
+
+    The hardware is detected here, when the user opens the dialog, not when the app starts.
+    Returns whether the user accepted the dialog; ``False`` while a background job
+    runs. A failed write to the settings file is reported by
+    :func:`~mrfoundry.app.compute_settings.save_compute_settings`.
+    """
+    if window.is_busy:
+        return False
+    settings = window._settings
+    dialog = ComputeSettingsDialog(
+        detect_hardware(),
+        load_compute_settings(settings),
+        decimal_point=window.decimal_point,
+        available_threads=analysis_threads(),
+        show_memory=False,
+        parent=window,
+    )
+    try:
+        if dialog.exec() != ComputeSettingsDialog.DialogCode.Accepted:
+            return False
+        save_compute_settings(settings, dialog.compute_settings)
+        return True
+    finally:
+        dialog.deleteLater()

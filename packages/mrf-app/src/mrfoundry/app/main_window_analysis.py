@@ -36,6 +36,8 @@ from mrfoundry.app.analysis_resolution import (
 )
 from mrfoundry.app.analysis_worker import ProjectAnalysis, analyze_model, analyze_project
 from mrfoundry.app.background_jobs import Job
+from mrfoundry.app.cli_analysis import analysis_threads
+from mrfoundry.app.compute_settings import load_compute_settings, threads_to_use
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.field_analysis import DISTANCE_MM_ARRAY, ShownAnalysis, distance_slice
 from mrfoundry.app.legend_labels import (
@@ -88,6 +90,20 @@ def analyze_with_chosen_resolution(window: "MainWindow") -> None:
         window.start_analysis(resolution)
 
 
+def chosen_threads(window: "MainWindow") -> int:
+    """Return the threads the next analysis uses: the stored choice, at most those available.
+
+    A stored number above the available count (a settings file from another computer) is
+    reduced with a warning in the log; the settings dialog shows the same warning.
+    """
+    choice = threads_to_use(
+        load_compute_settings(window._settings), available_threads=analysis_threads()
+    )
+    if choice.warning is not None:
+        _log.warning("analysis: %s", choice.warning)
+    return choice.threads
+
+
 def start_analysis(window: "MainWindow", resolution: AnalysisResolution = AUTOMATIC) -> bool:
     """Start the distance-field analysis of the shown model in a background thread.
 
@@ -105,12 +121,16 @@ def start_analysis(window: "MainWindow", resolution: AnalysisResolution = AUTOMA
     The project analysis reads and writes the project file, so unsaved changes of the
     project are saved first (:meth:`save_current_project`), and the analysis starts when
     the save has succeeded; when it fails, no analysis starts.
+
+    The number of threads (Analysis > Computation settings) is read here, so a later change
+    of the setting does not affect a running analysis.
     """
     window.parting_plane_panel.commit_pending_input()
     if window.is_busy or window._surface_mesh is None:
         return False
     if window._modified:
         return window.save_current_project(then=partial(window.start_analysis, resolution))
+    threads = chosen_threads(window)
     job: Job
     if window._project_path is not None and window._loaded_project is not None:
         job = partial(
@@ -119,10 +139,11 @@ def start_analysis(window: "MainWindow", resolution: AnalysisResolution = AUTOMA
             window._loaded_project,
             window._reader_registry,
             resolution,
+            threads=threads,
         )
         first_stage = STAGE_MODEL_IMPORT
     else:
-        job = partial(analyze_model, window._surface_mesh, resolution)
+        job = partial(analyze_model, window._surface_mesh, resolution, threads=threads)
         first_stage = STAGE_GRID_GENERATION
     window._analysis_failed = False
     return window._start_job(
