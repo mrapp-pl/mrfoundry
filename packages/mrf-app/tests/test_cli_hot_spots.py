@@ -245,8 +245,8 @@ def test_convergence_cost_note_only_from_the_size_the_window_asks() -> None:
         "note: the convergence check at h/2 runs on about 5 600 000 inside voxels "
         "(700 000 at h times 8); the whole check took about 4.5 to 16.4 s on the measurement "
         "computer for 1 million voxels at h and more; fewer voxels took less; memory "
-        "estimate about 0.6 GiB (the highest measured use per voxel); the figures come from "
-        "one computer only and are a rough guide\n"
+        "estimate about 0.6 GiB (the highest measured use per voxel at h, for 1 million voxels "
+        "and more); the figures come from one computer only and are a rough guide\n"
     )
 
 
