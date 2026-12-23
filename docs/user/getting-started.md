@@ -60,17 +60,22 @@ still depends on what is open, so each panel stays hidden until it has something
    for it: [The workflow steps panel](workflow-steps.md#the-workflow-steps-panel).
 
    Choosing an alloy is optional in this session: the report shows it, but nothing else uses it
-   yet (row 4 of [the workflow steps](workflow-steps.md)). The alloys come from a foundry
-   profile, a directory with a foundry's own parameters, presets, records, tables and materials.
-   Choose that directory first with **File > Foundry profile > Choose directory...**, then the
-   alloy with **Material > Alloy...** ([Alloy](../desktop-app.md#alloy)). Without a profile the
-   dialog says "There is no alloy to choose: no foundry profile is loaded. Choose one with
-   File > Foundry profile." The Windows installation cannot load a profile today, because it does not
-   include the public materials a profile builds on; the dialog then says "There is no alloy to
-   choose: this installation has no public materials, so no foundry profile can be loaded." On
-   the command line, [`mrf set-alloy`](../cli.md#mrf-set-alloy) needs `--profile` (a foundry
-   profile directory) or `--materials` (a materials directory), and in the Windows installation
-   also `--public-materials`.
+   yet (row 4 of [the workflow steps](workflow-steps.md)). In the Windows installation, skip it:
+   that installation cannot load a foundry profile today, because it does not include the public
+   materials a profile builds on, and the dialog says "There is no alloy to choose: this
+   installation has no public materials, so no foundry profile can be loaded."
+
+   When you run the app from the source code, the alloys come from a foundry profile: a directory
+   with a foundry's own parameters, presets, records, tables and materials. The program comes
+   without one. Choose the directory first with **File > Foundry profile > Choose directory...**,
+   then the alloy with **Material > Alloy...** ([Alloy](../desktop-app.md#alloy)). Without a
+   profile the dialog says "There is no alloy to choose: no foundry profile is loaded. Choose one
+   with File > Foundry profile."
+
+   On the command line, [`mrf set-alloy`](../cli.md#mrf-set-alloy) needs `--alloy` (the alloy id)
+   and either `--profile` (a foundry profile directory) or `--materials` (a materials directory).
+   In the Windows installation it also needs `--public-materials` (the `data/materials` directory
+   of the source code).
 
 ## 3. Mold top and parting plane (optional)
 
@@ -96,7 +101,7 @@ Details: [Mold top and parting plane](../desktop-app.md#mold-top-and-parting-pla
 ## 4. Choose the analysis resolution and run the analysis
 
 The analysis cuts the model into a grid of small cells, called voxels. The *voxel spacing* is the
-edge length of one cell. For each voxel inside the casting the analysis computes the distance to
+edge length of one cell along x, y and z. For each voxel inside the casting the analysis computes the distance to
 the surface of the casting; these distances together are the *distance field*.
 
 1. **Analysis > Analyze** (or the **Analyze** button on the tool bar) opens the dialog "Analysis
@@ -126,7 +131,9 @@ The numbers a first session needs:
 
 - "Voxel spacing": the edge lengths of one voxel along x, y and z.
 - "Thinnest wall": the thickness of the thinnest wall, marked "(estimate)" when the app estimated
-  it or "(given)" when you entered it.
+  it (with its uncertainty after ±) or "(given)" when you entered it. "not found" or "not
+  determined (part of the solid is not resolved)" means that the voxel grid gives no reliable
+  figure.
 - "Voxels across the thinnest wall": how many voxels fit across that wall, with the required
   minimum in brackets. Fewer voxels than the minimum give a warning.
 - "Maximum distance": the largest distance from a point inside the casting to its surface. The
