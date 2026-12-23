@@ -298,8 +298,11 @@ def test_the_tool_tip_shows_a_profile_name_with_markup_literally(
 
 
 @pytest.mark.parametrize(
-    ("language", "directory"),
-    [("en", "Directory: {directory}"), ("pl", "Katalog: {directory}")],
+    ("language", "first", "directory"),
+    [
+        ("en", "Foundry profile directory not found: {directory}", "Directory: {directory}"),
+        ("pl", "Nie znaleziono katalogu profilu odlewni: {directory}", "Katalog: {directory}"),
+    ],
     ids=["en", "pl"],
 )
 def test_the_tool_tip_shows_a_directory_and_error_with_markup_literally(
@@ -307,6 +310,7 @@ def test_the_tool_tip_shows_a_directory_and_error_with_markup_literally(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     language: str,
+    first: str,
     directory: str,
 ) -> None:
     share = tmp_path / "<b>share"
@@ -323,8 +327,13 @@ def test_the_tool_tip_shows_a_directory_and_error_with_markup_literally(
         patch.setattr(Path, "is_dir", no_access)
         window.set_profile_dir(share)
     window.set_language(language)
-    lines = _shown_tool_tip(window).splitlines()
-    assert lines[1:] == [directory.format(directory=share.resolve()), str(error)]
+    lines = [
+        first.format(directory=share.resolve()),
+        directory.format(directory=share.resolve()),
+        str(error),
+    ]
+    assert _shown_tool_tip(window).splitlines() == lines
+    assert window.profile_label.accessibleDescription().splitlines() == lines
 
 
 def test_a_broken_profile_shows_the_problem(

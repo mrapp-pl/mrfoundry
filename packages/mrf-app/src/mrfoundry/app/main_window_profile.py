@@ -107,7 +107,10 @@ def update_profile_status(window: "MainWindow") -> None:
             text, Qt.TextElideMode.ElideMiddle, PROFILE_LABEL_MAX_WIDTH_PX
         )
     )
-    label.setToolTip(plain_tool_tip("\n".join((text, profile_tool_tip(window)))))
+    details = "\n".join((text, profile_tool_tip(window)))
+    label.setToolTip(plain_tool_tip(details))
+    # Without a description a screen reader gets the tool tip, which is HTML.
+    label.setAccessibleDescription(details)
     window.forget_profile_action.setEnabled(load_profile_dir(window._settings) is not None)
 
 
