@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 _BOX_MM = (100.0, 80.0, 50.0)
 _LONG_BOX_MM = (400.0, 40.0, 40.0)
 _BAR_MM = (2000.0, 20.0, 20.0)
+_TALL_BOX_MM = (40.0, 40.0, 120.0)
 _VIEW_ANGLE_DEG = 30.0
 _DIAGONAL_M = 0.2
 _TOLERANCE = 1e-9
@@ -481,20 +482,22 @@ def test_the_whole_parting_plane_is_within_the_clipping_range(
 
 @pytest.mark.gui
 @pytest.mark.parametrize(
-    ("extents_mm", "view", "toward_corner"),
+    ("extents_mm", "view_actions", "toward_corner"),
     [
-        (_BAR_MM, StandardView.RIGHT, (1, 0, 0)),
-        (_BOX_MM, StandardView.RIGHT, (1, 0, 0)),
-        (_BOX_MM, StandardView.ISOMETRIC, (1, 1, 1)),
+        (_BAR_MM, ["right_view_action"], (1, 0, 0)),
+        (_BOX_MM, ["right_view_action"], (1, 0, 0)),
+        (_BOX_MM, ["isometric_view_action"], (1, 1, 1)),
+        # From below, the arrow is behind the whole model: the far plane is farthest away.
+        (_TALL_BOX_MM, ["isometric_view_action", "rotate_up_90_action"], (1, 1, -1)),
     ],
-    ids=["bar-right", "box-right", "box-isometric"],
+    ids=["bar-right", "box-right", "box-isometric", "tall-box-from-below"],
 )
 def test_the_zoom_limit_keeps_the_center_in_front_of_the_near_plane(
     make_window: Callable[..., "MainWindow"],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     extents_mm: tuple[float, ...],
-    view: StandardView,
+    view_actions: list[str],
     toward_corner: tuple[int, ...],
 ) -> None:
     """Else the surface zoomed to is cut away and the inside is drawn (issue #2020)."""
@@ -507,9 +510,11 @@ def test_the_zoom_limit_keeps_the_center_in_front_of_the_near_plane(
     point_m = 0.5e-3 * np.asarray(extents_mm) * np.asarray(toward_corner)
     monkeypatch.setattr(main_window_camera, "model_point_under_cursor", lambda _window: point_m)
 
-    def check_the_limit(drawn: str) -> None:
+    def check_the_limit() -> None:
+        cut_away = []
         for key in ("zoom_to_point_action", "zoom_in_action"):
-            window.camera_actions[f"{view.value}_view_action"].trigger()
+            for name in view_actions:
+                window.camera_actions[name].trigger()
             window.camera_actions["zoom_to_point_action"].trigger()  # centers the point
             for _ in range(60):
                 window.camera_actions[key].trigger()
@@ -520,13 +525,15 @@ def test_the_zoom_limit_keeps_the_center_in_front_of_the_near_plane(
             _close(_camera(window).position_m, pose.position_m)  # this is the limit
             assert window.plotter is not None
             near_m, _ = window.plotter.renderer.GetActiveCamera().GetClippingRange()
-            assert near_m < distance_m, f"{key}, {drawn}"
+            if near_m >= distance_m:
+                cut_away.append((key, near_m, distance_m))
+        assert not cut_away
 
-    check_the_limit("model only")
+    check_the_limit()
     # The arrow and the plane reach beyond the model and move both clipping planes away.
     assert window.set_mold_top("+z")
-    assert window.set_parting_plane(0.0)
-    check_the_limit("with the mold-top arrow and the parting plane")
+    assert window.set_parting_plane(-0.5e-3 * extents_mm[2])  # at the bottom of the model
+    check_the_limit()
 
 
 @pytest.mark.gui
