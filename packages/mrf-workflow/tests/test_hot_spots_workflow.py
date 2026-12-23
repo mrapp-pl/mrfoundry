@@ -319,6 +319,7 @@ def test_a_hot_spot_just_below_the_threshold_is_named_in_a_warning() -> None:
     (warning,) = (
         w for w in result.warnings if w.quantity == HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY
     )
+    assert warning.value is not None
     assert warning.value == pytest.approx(0.0195, abs=1e-4)
     assert warning.value < result.hot_spots.min_prominence_m
 
