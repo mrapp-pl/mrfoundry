@@ -2,8 +2,8 @@
 
 The list holds the ``.mrcast`` files the user opened, created or saved, newest first, and is
 stored in ``QSettings`` under one key, like the language in :mod:`mrfoundry.app.languages`.
-The functions here are plain logic over a ``QSettings``; the menu is built by
-``mrfoundry.app.main_window``.
+The functions here are plain logic over a ``QSettings``; the menu is created by
+:mod:`mrfoundry.app.main_window_menus` and filled by :mod:`mrfoundry.app.main_window_recent`.
 
 Paths are stored resolved, and two entries name the same project when their paths are
 equal (on Windows also ignoring the letter case, as the file system does), so a project is
