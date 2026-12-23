@@ -56,7 +56,9 @@ from OCP.StepGeom import (
     StepGeom_CartesianPoint,
     StepGeom_CartesianTransformationOperator3d,
     StepGeom_Direction,
+    StepGeom_GeometricRepresentationContext,
     StepGeom_GeometricRepresentationContextAndGlobalUnitAssignedContext,
+    StepGeom_GeometricRepresentationContextAndParametricRepresentationContext,
     StepGeom_GeometricRepresentationItem,
     StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx,
 )
@@ -68,8 +70,10 @@ from OCP.StepRepr import (
     StepRepr_RepresentationContext,
     StepRepr_RepresentationMap,
     StepRepr_RepresentationRelationshipWithTransformation,
+    StepRepr_ShapeRepresentationRelationshipWithTransformation,
 )
 from OCP.StepShape import (
+    StepShape_ContextDependentShapeRepresentation,
     StepShape_Edge,
     StepShape_OrientedEdge,
     StepShape_ShapeRepresentation,
@@ -150,6 +154,13 @@ type _UnitContext = (
 _UNIT_CONTEXT_TYPES = (
     StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx,
     StepGeom_GeometricRepresentationContextAndGlobalUnitAssignedContext,
+)
+
+# The OCCT classes of a geometric context, which states the dimension of its coordinate space.
+_GEOMETRIC_CONTEXT_TYPES = (
+    *_UNIT_CONTEXT_TYPES,
+    StepGeom_GeometricRepresentationContext,
+    StepGeom_GeometricRepresentationContextAndParametricRepresentationContext,
 )
 
 # The OCCT classes of the entities a shape is built from: points, curves, surfaces and solids
@@ -1086,28 +1097,34 @@ def _vertex_problems(model: StepData_StepModel) -> list[str]:
 
 
 def _placement_operator_problems(model: StepData_StepModel) -> list[str]:
-    """Placements of ``model`` whose transformation OCCT reads wrong (#1335, #1866).
+    """Placements of ``model`` whose transformation OCCT reads wrong (#1335, #1866, #1896).
 
     A ``MAPPED_ITEM`` places a representation with its mapping target, and a
     ``REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION`` places a component of an assembly with
-    its transformation operator. OCCT builds the shape with the wrong transformation, and
-    without a warning, when:
+    its transformation operator. A ``CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`` ties that
+    relationship to the component. OCCT builds the shape with the wrong transformation, or
+    drops the component, and gives no warning, when:
 
     - the target or operator is a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` that scales or
-      mirrors (:func:`_operator_problems`);
+      mirrors, or whose origin is not a 3D point (:func:`_operator_problems`);
     - OCCT does not resolve the target of the mapped item (it is ``None``), for example an
       operator written as a complex entity: OCCT leaves the whole transformation out;
+    - the target of a mapped item that places a shape is of another type, or its origin is not
+      one OCCT reads (:func:`_mapped_shape_problems`);
     - the operator of the relationship is something else than a
       ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` or an ``ITEM_DEFINED_TRANSFORMATION`` between
       two ``AXIS2_PLACEMENT_3D`` that OCCT resolved: OCCT leaves it out too
-      (:func:`_relationship_problems`).
+      (:func:`_relationship_problems`);
+    - the relationship that places a component is itself not in the form OCCT reads
+      (:func:`_component_problems`).
 
     Every placement of the file is checked, also one no shape uses, for example in a drawing
-    next to the model. A mapped item with another resolved target is not reported: a 2D
-    operator, for example, is valid in a drawing. The transformation is not corrected, because
-    OCCT builds the shape.
+    next to the model. A mapped item with another resolved target is reported only if it
+    places a shape: a 2D operator, for example, is valid in a drawing. The transformation is
+    not corrected, because OCCT builds the shape.
     """
     problems: list[str] = []
+    placing = _shape_placing_items(model)
     for index in range(1, model.NbEntities() + 1):
         entity = model.Value(index)
         found: list[str] = []
@@ -1120,10 +1137,99 @@ def _placement_operator_problems(model: StepData_StepModel) -> list[str]:
                 ]
             elif isinstance(target, StepGeom_CartesianTransformationOperator3d):
                 found = _operator_problems(target)
+            elif id(entity) in placing:
+                found = _mapped_shape_problems(entity)
         elif isinstance(entity, StepRepr_RepresentationRelationshipWithTransformation):
             found = _relationship_problems(entity)
+        elif isinstance(entity, StepShape_ContextDependentShapeRepresentation):
+            found = _component_problems(entity)
         problems.extend(f"{_entity_name(index, entity)}: {problem}" for problem in found)
     return problems
+
+
+def _shape_placing_items(model: StepData_StepModel) -> dict[int, StepRepr_MappedItem]:
+    """The mapped items of ``model`` that place a shape, by the ``id`` of the Python object.
+
+    OCCT builds a shape only from a mapped item in a shape representation that maps another
+    shape representation. One in a drawing (``DRAUGHTING_MODEL``) or in a presentation view is
+    left out, and so is one that maps a representation in a 2D space (for example a
+    ``GEOMETRICALLY_BOUNDED_2D_WIREFRAME_REPRESENTATION``), which may use a 2D operator.
+
+    OCP returns the same Python object for the same OCCT entity while it is alive; the values
+    of the result keep the items alive.
+    """
+    placing: dict[int, StepRepr_MappedItem] = {}
+    for index in range(1, model.NbEntities() + 1):
+        entity = model.Value(index)
+        if not isinstance(entity, StepShape_ShapeRepresentation):
+            continue
+        for number in range(1, entity.NbItems() + 1):
+            item = entity.ItemsValue(number)
+            if not isinstance(item, StepRepr_MappedItem):
+                continue
+            source = item.MappingSource()
+            mapped = source.MappedRepresentation() if source is not None else None
+            if isinstance(mapped, StepShape_ShapeRepresentation) and not _is_2d(mapped):
+                placing[id(item)] = item
+    return placing
+
+
+def _is_2d(representation: StepRepr_Representation) -> bool:
+    """Whether the context of ``representation`` is a 2D space."""
+    context = representation.ContextOfItems()
+    return isinstance(context, _GEOMETRIC_CONTEXT_TYPES) and context.CoordinateSpaceDimension() == 2
+
+
+def _mapped_shape_problems(item: StepRepr_MappedItem) -> list[str]:
+    """Why OCCT leaves out the transformation of a mapped item that places a shape (#1896).
+
+    For a target that is not a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D``. OCCT then reads only
+    an ``AXIS2_PLACEMENT_3D``, which it combines with the mapping origin. (With an operator,
+    OCCT does not use the mapping origin.)
+    """
+    target = item.MappingTarget()
+    if not isinstance(target, StepGeom_Axis2Placement3d):
+        return [
+            f"the mapping target is {_kind(target)}, not a CARTESIAN_TRANSFORMATION_OPERATOR_3D "
+            f"or an AXIS2_PLACEMENT_3D, so OCCT leaves the transformation out"
+        ]
+    origin = item.MappingSource().MappingOrigin()
+    if not isinstance(origin, StepGeom_Axis2Placement3d):
+        return [
+            f"the mapping origin is {_kind(origin)}, not an AXIS2_PLACEMENT_3D, so OCCT leaves "
+            f"the transformation out"
+        ]
+    return []
+
+
+def _component_problems(
+    component: StepShape_ContextDependentShapeRepresentation,
+) -> list[str]:
+    """Why OCCT does not place a component of an assembly with its relationship (#1896).
+
+    OCCT resolves the relationship only as a complex entity of exactly the parts
+    ``REPRESENTATION_RELATIONSHIP``, ``REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION`` and
+    ``SHAPE_REPRESENTATION_RELATIONSHIP``. With another part, for example
+    ``GEOMETRIC_REPRESENTATION_RELATIONSHIP``, it drops the component; from a simple
+    ``REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION`` it leaves the transformation out. A
+    relationship that places no component does not change the shape and is not reported, and
+    neither is one without a transformation.
+    """
+    relationship = component.RepresentationRelation()
+    if relationship is None:
+        return [
+            "the relationship that places the component is missing or OCCT does not resolve it "
+            "(for example a complex entity with an extra part), so OCCT drops the component"
+        ]
+    if isinstance(
+        relationship, StepRepr_RepresentationRelationshipWithTransformation
+    ) and not isinstance(relationship, StepRepr_ShapeRepresentationRelationshipWithTransformation):
+        return [
+            "the relationship that places the component is a simple "
+            "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION, not one that is also a "
+            "SHAPE_REPRESENTATION_RELATIONSHIP, so OCCT leaves the transformation out"
+        ]
+    return []
 
 
 def _relationship_problems(
@@ -1153,10 +1259,11 @@ def _kind(entity: object) -> str:
 
 
 def _operator_problems(operator: StepGeom_CartesianTransformationOperator3d) -> list[str]:
-    """What OCCT applies wrong in a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` (#1335).
+    """What OCCT applies wrong in a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` (#1335, #1896).
 
     OCCT applies the inverse of a scale, to the translation too, and turns a mirror (axes that
-    form a left-handed frame) into a rotation or drops it.
+    form a left-handed frame) into a rotation or drops it. When the ``local_origin`` does not
+    have three coordinates, it leaves the whole transformation out.
 
     The scale counts as 1 within :data:`_OPERATOR_SCALE_RTOL`; an omitted scale is 1. The
     frame is left-handed when the determinant of its three axes is negative, an omitted axis
@@ -1168,6 +1275,15 @@ def _operator_problems(operator: StepGeom_CartesianTransformationOperator3d) -> 
     0 here, and OCCT finds no transferable shape in such a file.
     """
     problems: list[str] = []
+    origin = operator.LocalOrigin()
+    if origin is None or origin.NbCoordinates() != 3:
+        kind = (
+            _kind(None) if origin is None else f"a point with {origin.NbCoordinates()} coordinates"
+        )
+        problems.append(
+            f"the origin of the transformation is {kind}, not a 3D point, so OCCT leaves the "
+            f"transformation out"
+        )
     if operator.HasScale() and not math.isclose(
         operator.Scale(), 1.0, rel_tol=_OPERATOR_SCALE_RTOL
     ):

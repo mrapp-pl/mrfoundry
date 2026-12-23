@@ -1,13 +1,15 @@
-"""A placement whose transformation OCCT applies wrong is rejected (#1335, #1866).
+"""A placement whose transformation OCCT applies wrong is rejected (#1335, #1866, #1896).
 
 OCCT reads a ``MAPPED_ITEM`` with a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` target wrong and
 without a warning when the operator scales (it applies the inverse scale) or when its axes
 form a left-handed frame (it turns the mirror into a rotation or drops it). ``read_step``
 rejects such a file instead. The same holds for an assembly placement (a
 ``REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION``) with such an operator, and for an operator
-OCCT does not resolve, for example one written as a complex entity: OCCT leaves it out. The
-STEP files here are a box written by :func:`write_step` to ``tmp_path``, its solid wrapped in a
-mapped item, or an assembly of two boxes; no CAD files are committed.
+OCCT does not resolve, for example one written as a complex entity: OCCT leaves it out. A mapped
+solid with another target or origin, and a component whose relationship is not in the form OCCT
+reads, are rejected too. The STEP files here are a box written by :func:`write_step` to
+``tmp_path``, its solid wrapped in a mapped item, or an assembly of two boxes; no CAD files are
+committed.
 """
 
 from __future__ import annotations
@@ -344,4 +346,185 @@ def test_a_scaled_2d_operator_in_a_drawing_next_to_the_model_is_accepted(tmp_pat
         "#9014 = CARTESIAN_POINT('',(0.,0.));\n"
     )
     path.write_text(path.read_text().replace("ENDSEC;\nEND-ISO", extra + "ENDSEC;\nEND-ISO"))
+    _assert_bounds(path, (0.0, 0.0, 0.0, *BOX_M))
+
+
+# A 2D operator moving by (500, 0) mm, with the entities it uses.
+_OPERATOR_2D = "CARTESIAN_TRANSFORMATION_OPERATOR_2D('','','',#9021,#9022,#9024,1.)"
+_ENTITIES_2D = (
+    "#9021 = DIRECTION('',(1.,0.));\n#9022 = DIRECTION('',(0.,1.));\n"
+    "#9024 = CARTESIAN_POINT('',(500.,0.));\n"
+)
+
+
+def _append(path: Path, entities: str) -> None:
+    source = path.read_text()
+    assert "ENDSEC;\nEND-ISO" in source
+    path.write_text(source.replace("ENDSEC;\nEND-ISO", entities + "ENDSEC;\nEND-ISO"))
+
+
+def _replace(path: Path, old: str, new: str) -> None:
+    source = path.read_text()
+    assert source.count(old) == 1, f"the layout this test edits changed: {old}"
+    path.write_text(source.replace(old, new))
+
+
+def _mapped_with_target(tmp_path: Path, target: str) -> Path:
+    """The box of :func:`_mapped_box`, to be moved by 0.5 m in x, with another target."""
+    path = _mapped_box(tmp_path, "target.step", IDENTITY, "1.", origin="500.,0.,0.")
+    _replace(path, _simple_operator("1."), target)
+    _append(path, _ENTITIES_2D)
+    return path
+
+
+def _assert_rejected(path: Path, reason: str) -> None:
+    with pytest.raises(StepError, match=rf"\(1 found, first: {reason}") as error:
+        read_step(path)
+    assert str(path) in str(error.value)
+    with pytest.raises(ModelImportError, match=reason) as import_error:
+        StepReader().read(path, None)
+    assert str(path) in str(import_error.value)
+
+
+@pytest.mark.parametrize(
+    ("target", "kind"),
+    [
+        pytest.param(_OPERATOR_2D, "StepGeom_CartesianTransformationOperator2d", id="2d-operator"),
+        pytest.param(
+            "CARTESIAN_TRANSFORMATION_OPERATOR('','','',#9011,#9012,#9014,1.)",
+            "StepGeom_CartesianTransformationOperator",
+            id="base-operator",
+        ),
+        pytest.param("CARTESIAN_POINT('',(500.,0.,0.))", "StepGeom_CartesianPoint", id="point"),
+        pytest.param(
+            "AXIS2_PLACEMENT_2D('',#9024,#9021)", "StepGeom_Axis2Placement2d", id="2d-placement"
+        ),
+    ],
+)
+def test_a_mapped_solid_with_a_target_occt_leaves_out_is_rejected(
+    tmp_path: Path, target: str, kind: str
+) -> None:
+    path = _mapped_with_target(tmp_path, target)
+    _assert_rejected(
+        path, rf"StepRepr_MappedItem \(entity \d+ in the file\): the mapping target is a {kind},"
+    )
+
+
+_MOVED_PLACEMENT = "AXIS2_PLACEMENT_3D('',#9014,#9013,#9011)"
+
+
+def test_a_mapped_solid_between_two_placements_is_accepted(tmp_path: Path) -> None:
+    path = _mapped_with_target(tmp_path, _MOVED_PLACEMENT)
+    _assert_bounds(path, (0.5, 0.0, 0.0, 0.5 + BOX_M[0], BOX_M[1], BOX_M[2]))
+
+
+@pytest.mark.parametrize("origin", [_COMPLEX_PLACEMENT, "AXIS2_PLACEMENT_2D('',#9024,#9021)"])
+def test_a_mapping_origin_occt_does_not_read_is_rejected(tmp_path: Path, origin: str) -> None:
+    path = _mapped_with_target(tmp_path, _MOVED_PLACEMENT)
+    _replace(path, "REPRESENTATION_MAP(#11,", "REPRESENTATION_MAP(#9030,")
+    _append(path, f"#9030 = {origin};\n")
+    _assert_rejected(
+        path, r"StepRepr_MappedItem \(entity \d+ in the file\): the mapping origin is "
+    )
+
+
+def test_a_complex_mapping_origin_next_to_an_operator_is_accepted(tmp_path: Path) -> None:
+    """OCCT does not use the mapping origin with an operator, so nothing is lost."""
+    path = _mapped_with_target(tmp_path, _simple_operator("1."))
+    _replace(path, "REPRESENTATION_MAP(#11,", "REPRESENTATION_MAP(#9030,")
+    _append(path, f"#9030 = {_COMPLEX_PLACEMENT};\n")
+    _assert_bounds(path, (0.5, 0.0, 0.0, 0.5 + BOX_M[0], BOX_M[1], BOX_M[2]))
+
+
+def test_a_mapped_item_with_a_2d_operator_origin_is_rejected(tmp_path: Path) -> None:
+    path = _mapped_box(tmp_path, "origin.step", IDENTITY, "1.", origin="500.,0.")
+    _assert_rejected(
+        path,
+        r"StepRepr_MappedItem \(entity \d+ in the file\): the origin of the transformation is "
+        r"a point with 2 coordinates",
+    )
+
+
+def test_an_assembly_placement_with_a_2d_operator_origin_is_rejected(tmp_path: Path) -> None:
+    path = _assembly(tmp_path, "assembly.step", _simple_operator("1."))
+    _replace(
+        path, "#9014 = CARTESIAN_POINT('',(500.,0.,0.));", "#9014 = CARTESIAN_POINT('',(500.,0.));"
+    )
+    _assert_rejected(
+        path,
+        r"StepRepr_ShapeRepresentationRelationshipWithTransformation \(entity \d+ in the file\): "
+        r"the origin of the transformation is a point with 2 coordinates",
+    )
+
+
+# The relationship that places a component, as ``write_step`` writes it: a complex entity.
+_RELATIONSHIP = re.compile(
+    r"\(\s*REPRESENTATION_RELATIONSHIP\('','',(#\d+),(#\d+)\)\s*"
+    r"REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION\((#\d+)\)\s*"
+    r"SHAPE_REPRESENTATION_RELATIONSHIP\(\)\s*\)"
+)
+_SIMPLE_RELATIONSHIP = r"REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION('','',\1,\2,\3)"
+_GEOMETRIC_RELATIONSHIP = (
+    r"( GEOMETRIC_REPRESENTATION_RELATIONSHIP() REPRESENTATION_RELATIONSHIP('','',\1,\2) "
+    r"REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(\3) SHAPE_REPRESENTATION_RELATIONSHIP() )"
+)
+
+
+@pytest.mark.parametrize(
+    ("relationship", "reason"),
+    [
+        pytest.param(_SIMPLE_RELATIONSHIP, "is a simple REPRESENTATION_RELATIONSHIP", id="simple"),
+        pytest.param(_GEOMETRIC_RELATIONSHIP, "is missing or OCCT does not", id="geometric"),
+    ],
+)
+def test_an_assembly_relationship_occt_reads_wrong_is_rejected(
+    tmp_path: Path, relationship: str, reason: str
+) -> None:
+    path = _assembly(tmp_path, "assembly.step")
+    source, replaced = _RELATIONSHIP.subn(relationship, path.read_text(), count=1)
+    assert replaced == 1, "write_step changed the layout this test edits"
+    path.write_text(source)
+    _assert_rejected(
+        path,
+        r"StepShape_ContextDependentShapeRepresentation \(entity \d+ in the file\): "
+        rf"the relationship that places the component {reason}",
+    )
+
+
+@pytest.mark.parametrize("relationship", [_SIMPLE_RELATIONSHIP, _GEOMETRIC_RELATIONSHIP])
+def test_a_relationship_that_places_no_component_is_accepted(
+    tmp_path: Path, relationship: str
+) -> None:
+    """The same relationships next to an intact assembly do not change what OCCT builds."""
+    path = _assembly(tmp_path, "assembly.step")
+    match = _RELATIONSHIP.search(path.read_text())
+    assert match is not None, "write_step changed the layout this test edits"
+    _append(path, f"#9100 = {match.expand(relationship)};\n")
+    assert volume_m3(read_step(path)) == pytest.approx(2 * BOX_VOLUME_M3)
+    _assert_bounds(path, _ASSEMBLY_BOUNDS_M)
+
+
+@pytest.mark.parametrize(
+    "representation",
+    ["GEOMETRICALLY_BOUNDED_2D_WIREFRAME_REPRESENTATION", "SHAPE_REPRESENTATION"],
+)
+def test_a_scaled_2d_wireframe_next_to_the_model_is_accepted(
+    tmp_path: Path, representation: str
+) -> None:
+    """A mapped item in a 2D shape representation may use a scaled 2D operator."""
+    path = tmp_path / "wireframe.step"
+    write_step(BRepPrimAPI_MakeBox(*BOX_M).Shape(), path)
+    _append(
+        path,
+        _ENTITIES_2D + "#9060 = ( GEOMETRIC_REPRESENTATION_CONTEXT(2) "
+        "PARAMETRIC_REPRESENTATION_CONTEXT() REPRESENTATION_CONTEXT('2D SPACE','') );\n"
+        f"#9061 = {representation}('',(#9062,#9068),#9060);\n"
+        "#9062 = MAPPED_ITEM('',#9063,#9064);\n"
+        "#9063 = REPRESENTATION_MAP(#9068,#9065);\n"
+        "#9064 = CARTESIAN_TRANSFORMATION_OPERATOR_2D('','','',#9021,#9022,#9024,2.);\n"
+        f"#9065 = {representation}('',(#9066,#9068),#9060);\n"
+        "#9066 = GEOMETRIC_CURVE_SET('',(#9067));\n"
+        "#9067 = CIRCLE('',#9068,50.);\n"
+        "#9068 = AXIS2_PLACEMENT_2D('',#9024,#9021);\n",
+    )
     _assert_bounds(path, (0.0, 0.0, 0.0, *BOX_M))
