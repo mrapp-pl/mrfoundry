@@ -122,8 +122,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, cast, get_args
 
-from pydantic import ValidationError
-
 from mrfoundry.core.constants import BIBTEX_KEY_PATTERN, TODO_SOURCE
 from mrfoundry.core.profile import (
     POUR_TIME_UNIT,
@@ -134,6 +132,7 @@ from mrfoundry.core.profile import (
 )
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.tomlfile import load_toml_file
+from mrfoundry.core.units import format_significant
 from mrfoundry.core.validity import ValidityRange
 from mrfoundry.project import UNIT_LENGTH_TOLERANCE, MoldOrientation
 from mrfoundry.workflow import (
@@ -461,11 +460,11 @@ def _sourced(value: SourcedValue) -> str:
 
 def _mold_top(root: _Table) -> MoldOrientation:
     up = root.three_numbers("mold_top")
-    try:
-        return MoldOrientation(up=up)
-    except ValidationError as error:  # the zero vector, or not of length 1
-        reason = error.errors()[0]["ctx"]["error"]
-        raise root.error("mold_top", str(reason)) from error
+    length = math.hypot(*up)
+    if abs(length - 1.0) > UNIT_LENGTH_TOLERANCE:  # as MoldOrientation checks it
+        shown = format_significant(length, 12)
+        raise root.error("mold_top", f"must be a unit vector, not one of length {shown}")
+    return MoldOrientation(up=up)
 
 
 def _loss_coefficient(table: _Table) -> LossCoefficientInput:

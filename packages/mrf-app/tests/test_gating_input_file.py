@@ -727,10 +727,12 @@ def test_the_mold_top_of_the_levels_is_read_and_changes_no_input(tmp_path: Path)
         ("[0.0, 1.0]", "mold_top: must have 3 numbers, not 2"),
         ("[0.0, 0.0, true]", "mold_top[3]: must be a number, not a boolean"),
         ("[0.0, 0.0, nan]", "mold_top[3]: must be a finite number, not nan"),
-        ("[0.0, 0.0, 0.0]", "mold_top: the mold-top direction must not be the zero vector"),
+        ("[0.0, 0.0, 0.0]", "mold_top: must be a unit vector, not one of length 0"),
+        ("[0.0, 0.0, 2.0]", "mold_top: must be a unit vector, not one of length 2"),
+        ("[0.0, 0.0, 1.00000001]", "mold_top: must be a unit vector, not one of length 1.00000001"),
         (
-            "[0.0, 0.0, 2.0]",
-            "mold_top: the mold-top direction must be a unit vector, got length 2",
+            "[1e308, 1e308, 1e308]",
+            "mold_top: must be a unit vector, not one of length 1.73205080757e+308",
         ),
     ],
 )
