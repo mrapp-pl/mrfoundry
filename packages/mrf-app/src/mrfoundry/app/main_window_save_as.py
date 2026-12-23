@@ -65,6 +65,7 @@ def save_as_dialog(window: "MainWindow") -> bool:
         start,
         window.project_file_filters(),
         lambda chosen, _selected_filter: window.project_output_path(chosen),
+        partial(window._show_project_error, saving=True),
     )
     return target is not None and window.save_project_as(target)
 

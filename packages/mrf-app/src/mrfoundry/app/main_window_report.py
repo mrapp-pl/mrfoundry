@@ -121,6 +121,7 @@ def export_report_dialog(window: "MainWindow") -> bool:
         lambda chosen, selected_filter: window.report_output_path(
             chosen, selected_filter, suggested.name
         ),
+        partial(_show_export_error, window),
     )
     if output is None:
         return False

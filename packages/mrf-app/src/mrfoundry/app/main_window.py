@@ -152,6 +152,7 @@ from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import ReaderRegistryProvider, model_format_for
 from mrfoundry.app.notices import notices_file as notices_file
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
+from mrfoundry.app.path_checks import path_exists, path_is_dir
 from mrfoundry.app.profile_setting import ProfileSettingCheck
 from mrfoundry.app.project_file_name import PROJECT_SUFFIX as PROJECT_SUFFIX
 from mrfoundry.app.project_file_name import project_output_path
@@ -783,6 +784,7 @@ class MainWindow(QMainWindow):
             model.with_name(file_stem(model) + PROJECT_SUFFIX),
             self.project_file_filters(),
             lambda chosen, _selected_filter: self.project_output_path(chosen),
+            partial(self._show_project_error, saving=True),
         )
 
     @staticmethod
@@ -1180,6 +1182,7 @@ class MainWindow(QMainWindow):
         start: Path,
         filters: list[str],
         finalize: Callable[[Path, str], Path],
+        show_error: Callable[[Path, OSError], None],
     ) -> Path | None:
         """Ask for a file to write and return the path that will really be written.
 
@@ -1189,7 +1192,9 @@ class MainWindow(QMainWindow):
         final path, adding a suffix when the name has none. Returns ``None`` when the dialog
         is cancelled, the final path is an existing folder, or the user declines to replace
         an existing file that the added suffix led to (see
-        :meth:`_confirm_added_suffix_overwrite`).
+        :meth:`_confirm_added_suffix_overwrite`). Also when the system cannot tell whether
+        the final path exists, for example in a folder without access: then
+        ``show_error(final, error)`` tells the user that the file was not written.
         """
         target, selected_filter = QFileDialog.getSaveFileName(
             self, title, str(start), ";;".join(filters)
@@ -1198,7 +1203,12 @@ class MainWindow(QMainWindow):
             return None
         chosen = Path(target)
         final = finalize(chosen, selected_filter)
-        return final if self._confirm_added_suffix_overwrite(chosen, final) else None
+        try:
+            confirmed = self._confirm_added_suffix_overwrite(chosen, final)
+        except OSError as error:
+            show_error(final, error)
+            return None
+        return final if confirmed else None
 
     def _confirm_added_suffix_overwrite(self, chosen: Path, final: Path) -> bool:
         """Return whether writing ``final`` may go on after the file dialog returned ``chosen``.
@@ -1207,9 +1217,9 @@ class MainWindow(QMainWindow):
         afterwards (``final`` differs from ``chosen``) and that file exists, the user is asked
         here; a name that was not changed needs no second question. When ``final`` is an
         existing folder, nothing is offered for replacement: the user is told and the save
-        does not start.
+        does not start. Raises ``OSError`` when ``final`` cannot be checked.
         """
-        if final.is_dir():
+        if path_is_dir(final):
             QMessageBox.warning(
                 self,
                 self.tr("Folder exists"),
@@ -1218,7 +1228,7 @@ class MainWindow(QMainWindow):
                 ),
             )
             return False
-        if final == chosen or not final.exists():
+        if final == chosen or not path_exists(final):
             return True
         answer = QMessageBox.question(
             self,

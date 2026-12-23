@@ -88,6 +88,7 @@ def export_step_dialog(window: "MainWindow") -> bool:
         window.step_suggested_path(path),
         window.step_file_filters(),
         finalize,
+        partial(_show_step_export_error, window),
     )
     return output is not None and window.export_step(output, schemas[-1])
 
