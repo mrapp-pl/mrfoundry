@@ -296,7 +296,8 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   covers this case.
 - **"Analysis not run"** (with a project only): the project file now holds another casting model
   than the one shown. The app normally finds this before the calculation starts, so there is no
-  result. Reopen the project, then analyze again.
+  result. If the file was replaced during the calculation, the result is lost and the file is left
+  as it is. Reopen the project, then analyze again.
 
 ### Computation settings
 

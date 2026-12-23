@@ -234,6 +234,13 @@ saving the results in the project...
 These lines appear only when stderr is a terminal. When stderr goes to a file or a pipe, they are
 left out, so logs and scripts that capture it do not change. Stdout is the same in both cases.
 
+Right before saving, `mrf analyze` reads the project file again and adds only the new analysis to
+it, as [`mrf set-mold`](#mrf-set-mold) does with its own change. An analysis, a mold top, a parting
+plane or an alloy that another command or the desktop app stored during the calculation is kept. If
+the file then holds another casting model, cannot be read or no longer exists, the command stops
+with `error:` (exit 1), leaves the file as it is, and the result is lost. There is no file lock: a
+change written between that second read and the end of the save is still lost.
+
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. One `hint:`
 line that names the options to use follows them, for the first of these cases that applies:
 
