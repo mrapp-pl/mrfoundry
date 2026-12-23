@@ -12,6 +12,9 @@ the casting volume that fills and the yield in percent. Inputs without a convers
 exactly, results are rounded to six significant digits; a share or a yield below 100 % gets more
 digits where six would round it to 100 %.
 
+In the print variant (:func:`~mrfoundry.report.gating_page.render_gating_page` with
+``for_print=True``) the exact SI value is in the text, and the tables of the ingates are split.
+
 A parameter without a source key reads ``TODO(source)``, as in the rest of the report. The limits
 repeat those of the module docstring of :mod:`mrfoundry.workflow.gating`; a test compares the two.
 Every text from the inputs, the warnings and the source keys goes through
@@ -32,6 +35,7 @@ from mrfoundry.core.units import (
 from mrfoundry.core.validity import Result, RuleWarning
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.report.html import (
+    _FOR_PRINT,
     _area,
     _exact,
     _notice_block,
@@ -570,6 +574,7 @@ def _positions_table(calculation: GatingCalculation) -> str:
             )
             for number, placement in enumerate(calculation.ingates, start=1)
         ),
+        print_split=3,
     )
 
 
@@ -628,6 +633,7 @@ def _velocities_table(inputs: GatingInputs, sizing: GatingSizing) -> str:
                 zip(sizing.areas.ingate_areas_m2, velocities.ingates, strict=True), start=1
             )
         ),
+        print_split=3,
     )
     verified = "verified" if inputs.velocity_limit.verified else "not verified"
     limit = _number(velocities.velocity_limit_m_per_s, "m/s")
@@ -661,8 +667,24 @@ def _filters(sizing: GatingSizing) -> str:
 # --- helpers ----------------------------------------------------------------------------
 
 
-def _columns(names: Iterable[str], rows: Iterable[Iterable[str]]) -> str:
-    """A table with a header row; the names are plain text, the cells are HTML."""
+def _columns(names: Sequence[str], rows: Iterable[Sequence[str]], *, print_split: int) -> str:
+    """A table with a header row; the names are plain text, the cells are HTML.
+
+    For print the exact values are in the cells, and all columns side by side would be so narrow
+    that numbers break in the middle. The columns from ``print_split`` on are then a second table,
+    which repeats the first column.
+    """
+    if not _FOR_PRINT.get():
+        return _header_table(names, rows)
+    kept = list(rows)
+    first = _header_table(names[:print_split], [row[:print_split] for row in kept])
+    second = _header_table(
+        (names[0], *names[print_split:]), [(row[0], *row[print_split:]) for row in kept]
+    )
+    return f"{first}<p>&nbsp;</p>{second}"
+
+
+def _header_table(names: Iterable[str], rows: Iterable[Iterable[str]]) -> str:
     head = "".join(f"<th>{_e(name)}</th>" for name in names)
     body = "".join("<tr>" + "".join(f"<td>{cell}</td>" for cell in row) + "</tr>" for row in rows)
     return f"{_table_open()}<tr>{head}</tr>{body}</table>"
@@ -722,4 +744,6 @@ def _length(length_m: float) -> str:
 
 
 def _point(point_m: Iterable[float]) -> str:
-    return ", ".join(_length(coordinate) for coordinate in point_m)
+    """The coordinates; for print one per line, so that no line breaks inside a value."""
+    separator = ",<br>" if _FOR_PRINT.get() else ", "
+    return separator.join(_length(coordinate) for coordinate in point_m)
