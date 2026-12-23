@@ -864,16 +864,20 @@ def test_the_dialog_fits_a_lower_screen_it_is_moved_to(
     _set_screen(monkeypatch, dialog, 2000)
     dialog.show()
     qapp.processEvents()
-    height_before = dialog.height()
     _set_screen(monkeypatch, dialog, 240)
     dialog.move(dialog.x() + 10, 0)
     qapp.processEvents()
     assert dialog.frameGeometry().height() <= 240
     assert dialog.rect().contains(dialog.buttons.geometry())
+    scroll_bar = dialog.scroll_area.verticalScrollBar()
+    assert scroll_bar.maximum() > 0
     _set_screen(monkeypatch, dialog, 2000)
     dialog.move(dialog.x() + 10, 0)
     qapp.processEvents()
-    assert dialog.height() == height_before
+    # Back on a high screen all texts are whole without scrolling. The dialog can be lower than
+    # it opened: Qt may open it higher than its texts need.
+    assert _clipped_texts(dialog) == []
+    assert scroll_bar.maximum() == 0
     dialog.close()
 
 
