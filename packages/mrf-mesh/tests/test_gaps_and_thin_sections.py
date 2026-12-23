@@ -847,8 +847,7 @@ def test_the_section_at_the_tolerated_share_follows_the_wedge(
     # It rests on some fifty samples, and next to the edge, below the distance between the
     # samples, it is the depth of the nearest facing one: too thick with a threshold far
     # above it, which is why the proposed grid is measured again. The error jumps with the
-    # sampling; the largest one measured is 6.5 times, at 44.9 degrees on the short prism
-    # with a threshold 20 times the section.
+    # sampling (up to about 8 times, see ``_thin_sections``); the bounds are for these angles.
     largest = 1.25 if coarse == 2.0 else 7.0 if (coarse, angle_deg) == (20.0, 44.9) else 2.5
     assert share.section_m is not None
     assert 0.85 * expected < share.section_m < largest * expected

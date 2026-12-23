@@ -1,11 +1,13 @@
 """``write_project_report`` without Qt: guards, atomic write and temporary-file cleanup."""
 
 import errno
+import io
 import os
+import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 import pytest
 
@@ -353,3 +355,141 @@ def test_failed_fsync_removes_the_temporary_and_keeps_the_output(
         report_export.write_report_bytes(output, b"new")
     assert output.read_text(encoding="utf-8") == "old"
     assert _temporaries(tmp_path) == []
+
+
+def _full_disk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every write to a file opened from a descriptor fail as on a full disk."""
+    real_fdopen = os.fdopen
+
+    class FullDisk(io.FileIO):
+        def write(self, _data: object) -> NoReturn:
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    def fdopen(fd: int, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+        if mode != "wb":
+            return real_fdopen(fd, mode, *args, **kwargs)
+        return FullDisk(fd, mode)
+
+    monkeypatch.setattr(os, "fdopen", fdopen)
+
+
+def _failing_fsync(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fsync(_fd: int) -> NoReturn:
+        raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    monkeypatch.setattr(os, "fsync", fsync)
+
+
+def _failing_replace(monkeypatch: pytest.MonkeyPatch) -> None:
+    def replace(src: str, dst: Path) -> NoReturn:
+        # As the system raises it: the error names both files, the temporary one first.
+        raise OSError(errno.EACCES, os.strerror(errno.EACCES), src, None, os.fspath(dst))
+
+    monkeypatch.setattr(os, "replace", replace)
+
+
+_LATE_FAILURES = pytest.mark.parametrize(
+    ("break_step", "code", "error_type"),
+    [
+        (_full_disk, errno.ENOSPC, OSError),
+        (_failing_fsync, errno.EIO, OSError),
+        (_failing_replace, errno.EACCES, PermissionError),
+    ],
+    ids=["full-disk-on-write", "fsync", "replace"],
+)
+
+
+@_LATE_FAILURES
+@pytest.mark.parametrize(
+    ("options", "prefix"),
+    [({}, "cannot write the report: "), ({"error_prefix": ""}, "")],
+    ids=["report-prefix", "no-prefix"],
+)
+def test_an_error_after_the_temp_file_is_created_names_the_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    break_step: Callable[[pytest.MonkeyPatch], None],
+    code: int,
+    error_type: type[OSError],
+    options: dict[str, str],
+    prefix: str,
+) -> None:
+    output = tmp_path / "r.html"
+    output.write_bytes(b"old")
+    break_step(monkeypatch)
+
+    with pytest.raises(error_type) as caught:
+        report_export.write_report_bytes(output, b"new", **options)
+
+    error = caught.value
+    assert type(error) is error_type
+    assert error.errno == code
+    assert error.filename == str(output)
+    assert error.filename2 is None
+    assert error.strerror == prefix + os.strerror(code)
+    assert ".tmp" not in str(error)
+    assert output.read_bytes() == b"old"
+    assert list(tmp_path.iterdir()) == [output]
+
+
+@_LATE_FAILURES
+def test_a_late_error_through_a_link_names_the_link(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    break_step: Callable[[pytest.MonkeyPatch], None],
+    code: int,
+    error_type: type[OSError],
+) -> None:
+    target = tmp_path / "target.html"
+    target.write_bytes(b"old")
+    link = tmp_path / "link.html"
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("symbolic links are not available here")
+    break_step(monkeypatch)
+
+    with pytest.raises(error_type) as caught:
+        report_export.write_report_bytes(link, b"new")
+
+    assert caught.value.errno == code
+    assert caught.value.filename == str(link)
+    assert link.is_symlink()
+    assert target.read_bytes() == b"old"
+    assert _temporaries(tmp_path) == []
+
+
+def test_a_failed_cleanup_does_not_hide_the_write_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unlink(path: str, *_args: object, **_kwargs: object) -> NoReturn:
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path)
+
+    output = tmp_path / "r.html"
+    _full_disk(monkeypatch)
+    monkeypatch.setattr(os, "unlink", unlink)
+    with pytest.raises(OSError, match=re.escape(os.strerror(errno.ENOSPC))) as caught:
+        report_export.write_report_bytes(output, b"new")
+    assert caught.value.errno == errno.ENOSPC
+    assert caught.value.filename == str(output)
+
+
+def test_cli_report_on_a_full_disk_names_the_report(
+    project: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from mrfoundry.app import cli
+
+    output = tmp_path / "r.html"
+    _full_disk(monkeypatch)
+    code = cli.main(["report", str(project), "-o", str(output)])
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_ERROR == 1
+    assert captured.err.splitlines() == [
+        f"error: [Errno {errno.ENOSPC}] cannot write the report: "
+        f"{os.strerror(errno.ENOSPC)}: {str(output)!r}"
+    ]
+    assert captured.out == ""
+    assert sorted(p.name for p in tmp_path.iterdir()) == [project.name]

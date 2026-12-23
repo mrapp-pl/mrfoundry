@@ -15,7 +15,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-__all__ = ["NESTED_TOO_DEEPLY_MESSAGE", "TomlErrorType", "load_toml_file", "read_toml_text"]
+__all__ = [
+    "NESTED_TOO_DEEPLY_MESSAGE",
+    "TomlErrorType",
+    "invalid_value_message",
+    "load_toml_file",
+    "read_toml_text",
+]
 
 TomlErrorType = Callable[[Path, str], Exception]
 """Builds the loader's own error from the file and the message, e.g. ``MaterialLoadError``."""
@@ -73,13 +79,23 @@ few hundred levels deep (about 1 KB of brackets) exceeds Python's recursion limi
 """
 
 
+def invalid_value_message(error: ValueError) -> str:
+    """The load error message for a value ``tomllib`` reads but Python cannot convert.
+
+    ``tomllib`` lets the plain ``ValueError`` of such a value through: an integer with more
+    digits than ``sys.get_int_max_str_digits()`` (4300 by default).
+    """
+    return f"invalid TOML value: {error}"
+
+
 def load_toml_file(path: Path, error_type: TomlErrorType) -> dict[str, Any]:
     """The parsed content of the TOML file at ``path`` (:func:`read_toml_text`, then parsed).
 
     Raises:
         Exception: ``error_type(path, message)`` for every problem :func:`read_toml_text`
-            reports, for text that is not valid TOML (``invalid TOML: ...``), and for arrays or
-            inline tables nested too deeply for the parser
+            reports, for text that is not valid TOML (``invalid TOML: ...``), for an integer
+            with more digits than Python converts (:func:`invalid_value_message`), and for
+            arrays or inline tables nested too deeply for the parser
             (:data:`NESTED_TOO_DEEPLY_MESSAGE`, chained to the ``RecursionError``).
     """
     text = read_toml_text(path, error_type)
@@ -87,5 +103,7 @@ def load_toml_file(path: Path, error_type: TomlErrorType) -> dict[str, Any]:
         return tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise error_type(path, f"invalid TOML: {error}") from error
+    except ValueError as error:  # after TOMLDecodeError, which is a ValueError too
+        raise error_type(path, invalid_value_message(error)) from error
     except RecursionError as error:
         raise error_type(path, NESTED_TOO_DEEPLY_MESSAGE) from error
