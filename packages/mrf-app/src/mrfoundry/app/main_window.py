@@ -1180,9 +1180,23 @@ class MainWindow(QMainWindow):
         self.model_panel.set_result(result)
         self.model_panel.show()
         self._update_actions()
-        main_window_mold.show_mold_top(self, turn_view=True)
+        main_window_mold.show_mold_top(self, turn_view=False)
         main_window_mold.show_parting_plane(self)
+        self._show_whole_scene()
         self.statusBar().showMessage(self.status_text())
+
+    def _show_whole_scene(self) -> None:
+        """Fit the isometric view of an opened model to everything drawn with it.
+
+        Call it when the panels are shown or hidden and the mold top and the parting plane are
+        drawn. Qt gives the 3D view the width a hidden panel leaves only in a later pass of the
+        event loop, so the dock layout is brought up to date first: the camera is then fitted
+        once, to the final size, and no later resize has to move it (issue #1970).
+        """
+        layout = self.layout()
+        if layout is not None:
+            layout.activate()
+        main_window_camera.show_standard_view(self, main_window_camera.StandardView.ISOMETRIC)
 
     def _show_project_error(
         self, path: Path, error: BaseException, *, saving: bool = False
