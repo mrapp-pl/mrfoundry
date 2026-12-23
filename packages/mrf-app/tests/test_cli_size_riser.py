@@ -7,6 +7,7 @@ from direct calls of :mod:`mrfoundry.rules.riser`, so the command cannot have it
 from __future__ import annotations
 
 import io
+import re
 import shlex
 import sys
 from pathlib import Path
@@ -263,6 +264,23 @@ def test_the_inputs_shown_are_those_the_rules_got(
     assert seen == [pytest.approx(0.0170012345, rel=1e-12), 12.0]
     assert values["input zone modulus"] == "17.0012345 mm"
     assert values["input margin"].startswith("12, ")
+
+
+def test_every_input_has_up_to_12_significant_digits(capsys: pytest.CaptureFixture[str]) -> None:
+    given = {
+        "--zone-modulus-mm": "17.0123456789",
+        "--margin": "1.30123456789",
+        "--margin-basis": "time",
+        "--chvorinov-exponent": "1.90123456789",
+        "--height-to-diameter": "1.70123456789",
+        "--fed-volume-cm3": "900.123456789",
+        "--feed-efficiency": "0.230123456789",
+        "--shrinkage": "0.0401234567891",
+    }
+    assert cli.main(_argv(SIZING, given)) == cli.EXIT_OK
+    lines = _input_lines(capsys.readouterr().out)
+    shown = [re.split("[ ,]", line.split(": ")[1])[0] for line in lines]
+    assert shown == [*list(given.values())[:5], "top", *list(given.values())[5:]]
 
 
 def test_a_key_named_none_differs_from_no_key(capsys: pytest.CaptureFixture[str]) -> None:
