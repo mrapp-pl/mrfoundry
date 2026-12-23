@@ -15,7 +15,7 @@ import trimesh
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
-from mrfoundry.app import model_panel as model_panel_module
+from mrfoundry.app import touching_faces as touching_faces_module
 from mrfoundry.app.main import create_main_window
 from mrfoundry.app.main_window import MainWindow
 from mrfoundry.geometry import SurfaceMesh
@@ -45,13 +45,13 @@ def window(
 def on_gui_thread(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
     """One entry per call of ``has_touching_faces``: whether it ran on the GUI thread."""
     calls: list[bool] = []
-    original = model_panel_module.has_touching_faces
+    original = touching_faces_module.has_touching_faces
 
     def recorded(mesh: SurfaceMesh) -> bool:
         calls.append(threading.current_thread() is threading.main_thread())
         return original(mesh)
 
-    monkeypatch.setattr(model_panel_module, "has_touching_faces", recorded)
+    monkeypatch.setattr(touching_faces_module, "has_touching_faces", recorded)
     return calls
 
 

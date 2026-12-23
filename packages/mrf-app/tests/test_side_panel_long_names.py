@@ -62,7 +62,7 @@ def _tool_tip_text(tool_tip: str) -> str:
 @pytest.fixture(autouse=True)
 def _fake_meshes_are_one_body(monkeypatch: pytest.MonkeyPatch) -> None:
     """The fake meshes of these tests carry no triangles; they stand for a single body."""
-    monkeypatch.setattr(model_panel_module, "_faces_touch", lambda mesh: False)
+    monkeypatch.setattr(model_panel_module, "faces_touch", lambda mesh: False)
 
 
 @pytest.fixture

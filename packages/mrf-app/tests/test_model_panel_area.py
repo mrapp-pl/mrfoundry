@@ -16,7 +16,7 @@ import trimesh
 from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication
 
-from mrfoundry.app import model_panel as model_panel_module
+from mrfoundry.app import touching_faces as touching_faces_module
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.geometry import ImportWarningCode, SurfaceMesh
@@ -167,7 +167,7 @@ def test_has_touching_faces(tmp_path: Path, case: str) -> None:
     result = _model(tmp_path, case.replace(" ", "_"), *parts)
     assert result.mesh.is_watertight
     assert not result.warnings
-    assert model_panel_module.has_touching_faces(result.mesh) is touching
+    assert touching_faces_module.has_touching_faces(result.mesh) is touching
 
 
 def test_bodies_that_touch_on_a_small_patch_withhold_the_area(
@@ -184,7 +184,7 @@ def test_crossing_bodies_withhold_the_area(panel: ModelPanel, tmp_path: Path) ->
         tmp_path, "crossing", _box((100, 10, 10), (0, 0, 0)), _box((10, 100, 10), (0, 0, 5))
     )
     assert ImportWarningCode.OVERLAPPING_SHELLS in [w.code for w in result.warnings]
-    assert not model_panel_module.has_touching_faces(result.mesh)
+    assert not touching_faces_module.has_touching_faces(result.mesh)
     panel.set_result(result)
     assert _WITHHELD in panel.info_text()
 
@@ -233,16 +233,16 @@ def test_the_touching_test_does_not_compare_every_pair(
     turn = trimesh.transformations.rotation_matrix(angle_rad, (0, 0, 1))  # type: ignore[no-untyped-call]
     joined.apply_transform(turn)
     mesh = SurfaceMesh(vertices_m=joined.vertices * 1e-3, faces=joined.faces)
-    assert len(mesh.faces) ** 2 / 100 > model_panel_module._BASE_WORK_LIMIT
+    assert len(mesh.faces) ** 2 / 100 > touching_faces_module._BASE_WORK_LIMIT
     found: list[bool] = []
-    compare = model_panel_module._Outlines.any_pair_overlaps
+    compare = touching_faces_module._Outlines.any_pair_overlaps
 
     def spy(self: Any, a: Any, b: Any, tolerance: float) -> bool:
         found.append(compare(self, a, b, tolerance))
         return found[-1]
 
-    monkeypatch.setattr(model_panel_module._Outlines, "any_pair_overlaps", spy)
-    assert model_panel_module.has_touching_faces(mesh) is touching
+    monkeypatch.setattr(touching_faces_module._Outlines, "any_pair_overlaps", spy)
+    assert touching_faces_module.has_touching_faces(mesh) is touching
     assert any(found) is touching
 
 
@@ -250,9 +250,9 @@ def test_the_area_is_withheld_when_the_work_limit_is_reached(
     panel: ModelPanel, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     result = _model(tmp_path, "limit", _box((50, 50, 10), (0, 0, 0)), _box((9, 9, 10), (60, 0, 10)))
-    assert not model_panel_module.has_touching_faces(result.mesh)
-    monkeypatch.setattr(model_panel_module, "_BASE_WORK_LIMIT", 0)
-    monkeypatch.setattr(model_panel_module, "_WORK_PER_TRIANGLE", 0)
+    assert not touching_faces_module.has_touching_faces(result.mesh)
+    monkeypatch.setattr(touching_faces_module, "_BASE_WORK_LIMIT", 0)
+    monkeypatch.setattr(touching_faces_module, "_WORK_PER_TRIANGLE", 0)
     panel.set_result(result)
     assert _WITHHELD in panel.info_text()
 
@@ -278,4 +278,4 @@ def test_triangles_that_meet_at_one_point_do_not_touch() -> None:
     outward = np.array([[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]])
     faces = np.concatenate([4 * k + (outward if k % 2 else outward[:, ::-1]) for k in range(count)])
     mesh = SurfaceMesh(vertices_m=np.array(vertices), faces=faces)
-    assert not model_panel_module.has_touching_faces(mesh)
+    assert not touching_faces_module.has_touching_faces(mesh)
