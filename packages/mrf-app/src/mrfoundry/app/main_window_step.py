@@ -28,6 +28,7 @@ from PySide6.QtCore import QCoreApplication
 from mrfoundry.app import background_jobs
 from mrfoundry.app.background_jobs import StepSchema
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
+from mrfoundry.app.file_suffix import file_stem, file_suffix
 from mrfoundry.app.main_window_report import is_project_read_error
 from mrfoundry.app.model_readers import STEP_SUFFIXES
 
@@ -93,7 +94,7 @@ def export_step_dialog(window: "MainWindow") -> bool:
 
 def step_suggested_path(project: Path) -> Path:
     """Return the suggested STEP file for ``project``: ``<project>-export.step``."""
-    return project.with_name(project.stem + STEP_EXPORT_NAME_SUFFIX + STEP_EXPORT_SUFFIX)
+    return project.with_name(file_stem(project) + STEP_EXPORT_NAME_SUFFIX + STEP_EXPORT_SUFFIX)
 
 
 def step_output_path(target: Path) -> Path:
@@ -101,9 +102,9 @@ def step_output_path(target: Path) -> Path:
 
     The suffix is compared without regard to case. A name that is just one of the STEP
     suffixes (``.step`` or ``.stp``, in any case, also in a folder) is kept as it is, although
-    :attr:`pathlib.PurePath.suffix` of such a dot-file name is empty.
+    :func:`~mrfoundry.app.file_suffix.file_suffix` of such a dot-file name is empty.
     """
-    if target.suffix.lower() in STEP_SUFFIXES or target.name.lower() in STEP_SUFFIXES:
+    if file_suffix(target).lower() in STEP_SUFFIXES or target.name.lower() in STEP_SUFFIXES:
         return target
     return target.with_name(target.name + STEP_EXPORT_SUFFIX)
 
