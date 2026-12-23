@@ -75,6 +75,38 @@ def test_a_path_with_a_nul_character_is_stored_absolute(tmp_path: Path) -> None:
     assert load_profile_dir(_settings(tmp_path)) == nul_dir
 
 
+def test_a_path_that_is_not_utf8_is_not_stored_and_logs_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # ``os.fsdecode`` makes the lone surrogate U+DCFF of the byte 0xFF, which UTF-8 never
+    # holds. The directory is not created, as not every file system accepts such a name.
+    directory = tmp_path / "prof\udcff"
+    settings = _settings(tmp_path)
+
+    with caplog.at_level("WARNING", logger="mrfoundry.app.profile_setting"):
+        assert save_profile_dir(settings, directory) is None
+
+    assert load_profile_dir(settings) is None
+    [record] = caplog.records
+    message = record.getMessage()
+    assert record.levelname == "WARNING"
+    assert "prof\\udcff" in message  # the escape, so that a UTF-8 log can hold it
+    assert PROFILE_DIR_SETTINGS_KEY in message
+    message.encode("utf-8")
+
+    # A directory stored before stays.
+    assert save_profile_dir(settings, PROFILE_A) == PROFILE_A.resolve()
+    assert save_profile_dir(settings, directory) is None
+    assert load_profile_dir(settings) == PROFILE_A.resolve()
+    assert load_profile_dir(_settings(tmp_path)) == PROFILE_A.resolve()
+
+
+def test_a_path_with_characters_outside_ascii_is_stored(tmp_path: Path) -> None:
+    directory = (tmp_path / "wa\u0142 \U0001f600").resolve()
+    assert save_profile_dir(_settings(tmp_path), directory) == directory
+    assert load_profile_dir(_settings(tmp_path)) == directory
+
+
 def test_a_stored_valid_profile_loads(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
     save_profile_dir(settings, PROFILE_A)

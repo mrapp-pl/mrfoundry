@@ -14,6 +14,10 @@ A stored value that is not a non-empty string (for example written by hand or by
 version) reads as nothing stored, and so does a damaged entry that PySide cannot read (see
 :func:`mrfoundry.app.recent_projects.read_setting`). The module imports neither VTK nor any widget.
 
+A path that is not valid UTF-8 (possible on Linux) is not stored, and a warning names it:
+``QSettings`` would silently store the path of another directory (see
+:func:`mrfoundry.app.recent_projects.is_storable_path`).
+
 When a change cannot be written to the settings file (for example a read-only configuration
 folder or a full disk), a warning names the file and the key. The functions still return
 normally: ``QSettings`` keeps the change in memory for the rest of the session, but it is lost
@@ -32,7 +36,7 @@ from typing import Final
 
 from PySide6.QtCore import QSettings
 
-from mrfoundry.app.recent_projects import read_setting
+from mrfoundry.app.recent_projects import is_storable_path, printable_path, read_setting
 from mrfoundry.core.profile import Profile, ProfileLoadError, load_profile
 
 __all__ = [
@@ -103,13 +107,22 @@ def load_profile_dir(settings: QSettings) -> Path | None:
     return Path(value).absolute()
 
 
-def save_profile_dir(settings: QSettings, path: Path) -> Path:
+def save_profile_dir(settings: QSettings, path: Path) -> Path | None:
     """Store ``path`` as the chosen profile directory in ``settings``; return what was stored.
 
     The path is stored resolved (absolute when it cannot be resolved). It is not checked to be
-    a profile: :func:`check_profile_setting` does that.
+    a profile: :func:`check_profile_setting` does that. A path that cannot be stored unchanged
+    is not stored: a warning is logged, the directory stored before stays, and the result is
+    ``None``.
     """
     stored = _resolved(path)
+    if not is_storable_path(stored):
+        _log.warning(
+            "the profile directory %s is not stored (%s): its path is not valid UTF-8",
+            printable_path(stored),
+            PROFILE_DIR_SETTINGS_KEY,
+        )
+        return None
     settings.setValue(PROFILE_DIR_SETTINGS_KEY, str(stored))
     _sync(settings, stored)
     return stored
