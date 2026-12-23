@@ -173,8 +173,8 @@ LIBRARIES: tuple[VendoredLibrary, ...] = (
         _NOT_STATED,
         ("Utilities/DICOMParser/Copyright.txt",),
         "the upstream version of DICOMParser is not stated in the VTK source tree: its files and "
-        "vtk.module name no version and no upstream repository, and their history in VTK starts with "
-        "commit a9af5c164a979e01bc9359372dc92d967c87d4e2 (2003-05-28)",
+        "vtk.module name no version and no upstream repository, and their history in VTK starts "
+        "with commit a9af5c164a979e01bc9359372dc92d967c87d4e2 (2003-05-28)",
     ),
     VendoredLibrary(
         "Exodus II (SEACAS) (vendored by VTK)",
@@ -500,8 +500,8 @@ LIBRARIES: tuple[VendoredLibrary, ...] = (
         ("ThirdParty/vpic/vtkvpic/LICENSE",),
         "the upstream version of vpic is not known to VTK itself, and the repository that its "
         "CMakeLists.txt names (https://github.com/lanl/vpic) has no commit with the reader's "
-        "files (VPICGlobal, VPICHeader, VPICView, VPICDataSet, GridExchange; history up to "
-        "5d1aa3cceac48c5ff36e131cd26c89a85b118d75)",
+        "files (VPICGlobal, VPICHeader, VPICView, VPICDataSet, GridExchange) on any branch or "
+        "tag; its master was at 5d1aa3cceac48c5ff36e131cd26c89a85b118d75",
     ),
     VendoredLibrary(
         "XDMF2 (vendored by VTK)",
@@ -518,9 +518,9 @@ LIBRARIES: tuple[VendoredLibrary, ...] = (
         "the VTK source tree gives two different versions of xdmf2, and neither is confirmed: "
         'ThirdParty/xdmf2/CMakeLists.txt declares VERSION "1.2.11", but '
         "ThirdParty/xdmf3/CMakeLists.txt declares the same number for the separate xdmf3 copy, "
-        'and libsrc/XdmfObject.h defines XDMF_VERSION_STRING "2.1", which XdmfDOM.cxx writes as '
-        "the Version attribute of the XML files; the upstream repository was not checked for a "
-        "release that holds the 2012 commit",
+        'and vtkxdmf2/libsrc/XdmfObject.h defines XDMF_VERSION_STRING "2.1", which XdmfDOM.cxx '
+        "uses by default as the Version attribute of the XML root element; the upstream "
+        "repository could not be reached to look for a release that holds the 2012 commit",
     ),
     VendoredLibrary(
         "zlib (vendored by VTK)",

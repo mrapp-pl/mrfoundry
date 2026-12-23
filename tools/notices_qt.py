@@ -1099,8 +1099,9 @@ OPENGL32SW_COMPONENTS: tuple[ThirdParty, ...] = (
             "page states no Mesa version, but the script that installs the DLL on Qt's CI machines "
             f"does: {MESA_PROVISIONING_URL} sets '$version = \"11_2_2\"' and downloads the "
             "prebuilt archive opengl32sw-64-mesa_11_2_2-signed_sha256.7z (SHA-1 "
-            "58f948746696b17a594b2f542e87b0e831b28dc3). That archive was not downloaded, so the "
-            "bundled DLL has not been compared with the one in it. The two texts differ "
+            "58f948746696b17a594b2f542e87b0e831b28dc3). The script does not say that "
+            "this is the DLL packaged with Qt, and the archive was not downloaded, so the bundled "
+            "DLL has not been compared with the one in it. The two texts differ "
             "in wording (Qt's MIT text names Brian Paul in the disclaimer; Mesa 11.2.2's "
             "docs/license.html says 'THE AUTHORS OR COPYRIGHT HOLDERS'), so both are included."
         ),
@@ -1132,11 +1133,11 @@ OPENGL32SW_COMPONENTS: tuple[ThirdParty, ...] = (
             "the OpenBSD regex code is linked in (the error table of lib/Support/regerror.c, "
             "e.g. 'llvm_regexec() failed to match'), and so is the md5 code (all 64 round "
             "constants of lib/Support/MD5.cpp, in code with the member layout of "
-            "llvm/Support/MD5.h). No sign of the ARM or Google Test code was found: no string "
-            "literal of 14 or more characters that occurs only in lib/Target/ARM, and none of "
-            "utils/unittest/googletest, is in the DLL, while 202 of those that occur only in "
-            "lib/Target/X86 are. The Autoconf and pyyaml parts are build scripts and test data, "
-            "not library code."
+            "llvm/Support/MD5.h). No sign of the ARM or Google Test code was found: of "
+            "the string literals of 14 or more characters in the C++ files of lib/Target/ARM that "
+            "occur nowhere else in lib or include, and of those in utils/unittest/googletest, "
+            "none is in the DLL as a complete string, while many from lib/Target/X86 are. "
+            "The Autoconf and pyyaml parts are build scripts and test data, not library code."
         ),
     ),
 )

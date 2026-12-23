@@ -4,6 +4,7 @@ import ast
 import dataclasses
 import hashlib
 import importlib.util
+import math
 import re
 import sys
 from importlib.metadata import PackageNotFoundError, distribution
@@ -174,10 +175,11 @@ def test_opengl32sw_is_the_inventoried_file_and_states_its_versions(qt: ModuleTy
     assert b"Mesa 11.2.2" in data
     assert b"llvm-mc (based on LLVM 3.6.2)" in data
     # The third-party parts of LLVM that the remark says are linked in: the OpenBSD regex code
-    # (lib/Support/regerror.c) and the md5 code (first and last constant of lib/Support/MD5.cpp).
+    # (lib/Support/regerror.c) and the md5 code (the round constants of lib/Support/MD5.cpp, which
+    # RFC 1321 section 3.4 defines as the integer part of 4294967296 * abs(sin(i)), i in radians).
     assert b"llvm_regexec() failed to match" in data
-    assert (0xD76AA478).to_bytes(4, "little") in data
-    assert (0xEB86D391).to_bytes(4, "little") in data
+    for i in range(1, 65):
+        assert int(2**32 * abs(math.sin(i))).to_bytes(4, "little") in data, i
     for unit in qt.UNITS:
         for name in unit.files:
             assert (folder.parent / name).is_file(), name
