@@ -218,6 +218,7 @@ def _assert_markers_match(picker: "IngatePicker") -> None:
         return
     assert picker._labels is not None
     assert props.IsItemPresent(picker._labels)
+    np.testing.assert_allclose(_label_points_m(picker), picker.points_m, rtol=0, atol=1e-6)
     assert _label_numbers(picker) == [str(n + 1) for n in range(len(picker.points_m))]
 
 
@@ -230,9 +231,33 @@ def _label_numbers(picker: "IngatePicker") -> list[str]:
     return [str(labels.GetValue(i)) for i in range(labels.GetNumberOfValues())]
 
 
+def _label_points_m(picker: "IngatePicker") -> Vector:
+    assert picker._labels is not None
+    hierarchy = picker._labels.GetMapper().GetInputAlgorithm()
+    hierarchy.Update()
+    points = hierarchy.GetInput().GetPoints()
+    return np.array([points.GetPoint(i) for i in range(points.GetNumberOfPoints())])
+
+
+def _show_plate(window: "MainWindow", corner_m: Vector, thickness_m: float) -> "IngatePicker":
+    """Show a square plate, 0.5 m wide, in the top view and start a picker on it."""
+    from mrfoundry.app.ingate_picking import IngatePicker
+    from mrfoundry.app.main_window_camera import StandardView, show_standard_view
+
+    mesh = t0.boxes_union_mesh((((0.0, 0.0, 0.0), (0.5, 0.5, thickness_m)),))
+    window.show_surface(SurfaceMesh.from_arrays(np.asarray(mesh.vertices) + corner_m, mesh.faces))
+    show_standard_view(window, StandardView.TOP)
+    assert window.plotter is not None
+    assert window._model_actor is not None
+    started = IngatePicker(window.plotter, window._model_actor)
+    started.start()
+    return started
+
+
 def test_a_click_returns_the_point_on_the_surface_in_model_coordinates(
     view: "View3D", picker: "IngatePicker", corner_m: Vector
 ) -> None:
+    assert view.hasFocus()
     changes: list[int] = []
     picker.points_changed.connect(lambda: changes.append(len(picker.points_m)))
 
@@ -376,10 +401,14 @@ def test_a_click_on_a_marker_selects_it_and_delete_renumbers_the_rest(
     _place_points(view, corner_m)
     top, back, right = picker.points_m
     assert picker.selected_index == 2
+    old = picker._spheres[0].prop.color
+    assert picker._spheres[2].prop.color != old
 
     _click(view, _pixel(view, np.array(top)))
     assert list(picker.points_m) == [top, back, right]
     assert picker.selected_index == 0
+    assert picker._spheres[0].prop.color != old
+    assert picker._spheres[2].prop.color == old
     _key(view, "Key_Delete")
     assert list(picker.points_m) == [back, right]
     assert picker.selected_index is None
@@ -420,7 +449,7 @@ def test_esc_leaves_the_mode_and_keeps_the_points(
 ) -> None:
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QLineEdit
+    from PySide6.QtWidgets import QApplication, QLineEdit
 
     states: list[bool] = []
     picker.active_changed.connect(states.append)
@@ -441,7 +470,9 @@ def test_esc_leaves_the_mode_and_keeps_the_points(
     picker.start()
     edit = QLineEdit(window)
     window.tool_bar.addWidget(edit)
+    QApplication.processEvents()  # a widget that is not shown yet gets no focus
     edit.setFocus()
+    assert edit.hasFocus()
     QTest.keyClick(edit, Qt.Key.Key_Escape)
     assert states == [False, True, False]
 
@@ -574,3 +605,143 @@ def test_the_model_must_be_shown(window: "MainWindow", view: "View3D") -> None:
 
     with pytest.raises(ValueError, match="must be shown"):
         IngatePicker(view, pv.Actor())
+
+
+@pytest.mark.parametrize("way", ["model", "remove"])
+def test_only_the_markers_go_with_the_model_or_the_picker(
+    window: "MainWindow", view: "View3D", picker: "IngatePicker", corner_m: Vector, way: str
+) -> None:
+    before = view.renderer.GetViewProps().GetNumberOfItems()
+    _place_points(view, corner_m)
+    _drag(
+        view,
+        _pixel(view, np.array(picker.points_m[1])),
+        _pixel(view, _place(corner_m, (0.2, 1.0, 0.7))),
+    )
+    # Three spheres and one actor for the numbers, also after they were drawn again.
+    assert view.renderer.GetViewProps().GetNumberOfItems() == before + 4
+    if way == "model":
+        assert window._model_actor is not None
+        view.remove_actor(window._model_actor)
+        before -= 1
+    else:
+        picker.remove()
+    assert view.renderer.GetViewProps().GetNumberOfItems() == before
+    assert not picker._props.HasObserver("ModifiedEvent")
+
+
+def test_other_actors_in_front_of_the_casting_are_ignored(
+    view: "View3D", picker: "IngatePicker", corner_m: Vector
+) -> None:
+    import pyvista as pv
+
+    place = _place(corner_m, _TOP)
+    cover = view.add_mesh(pv.Sphere(radius=0.01), reset_camera=False)
+    cover.SetPosition(*place)
+    _click(view, _pixel(view, place))
+    _assert_near(view, picker.points_m[0], place)
+
+
+@pytest.mark.usefixtures("picker")
+def test_a_marker_in_a_close_view_of_a_plate_is_not_cut_open(
+    window: "MainWindow", view: "View3D", corner_m: Vector
+) -> None:
+    from mrfoundry.app.main_window_camera import zoom_view
+
+    picker = _show_plate(window, corner_m, 0.01)
+    for _ in range(10):
+        zoom_view(window, zoom_in=True)
+    at = view.rect().center()
+    _click(view, at)
+    _click(view, at)  # through a hole in the marker this would add a second point
+    assert len(picker.points_m) == 1
+    camera = view.renderer.GetActiveCamera()
+    top_m = picker.points_m[0][2] + picker._radius_m
+    assert camera.GetClippingRange()[0] < camera.GetPosition()[2] - top_m
+
+
+@pytest.mark.usefixtures("picker")
+def test_a_marker_on_the_other_side_of_a_thin_wall_does_not_take_the_click(
+    window: "MainWindow", view: "View3D", corner_m: Vector
+) -> None:
+    from mrfoundry.app.main_window_camera import StandardView, show_standard_view
+
+    thickness_m = 0.004
+    picker = _show_plate(window, corner_m, thickness_m)
+    assert picker._radius_m > thickness_m
+    at = view.rect().center()
+    _click(view, at)
+    show_standard_view(window, StandardView.BOTTOM)
+    _click(view, at)
+    heights_m = [point_m[2] - corner_m[2] for point_m in picker.points_m]
+    assert heights_m == pytest.approx([thickness_m, 0.0], abs=_ON_SURFACE_M)
+    _click(view, at)  # this one is on the near side
+    assert len(picker.points_m) == 2
+    assert picker.selected_index == 1
+
+
+def test_a_press_after_a_lost_release_reports_the_moved_point(
+    view: "View3D", picker: "IngatePicker", corner_m: Vector
+) -> None:
+    from PySide6.QtCore import QPoint
+
+    _place_points(view, corner_m)
+    changes: list[tuple[object, ...]] = []
+    picker.points_changed.connect(lambda: changes.append(picker.points_m))
+    _press(view, _pixel(view, np.array(picker.points_m[1])))
+    _move(view, _pixel(view, _place(corner_m, (0.2, 1.0, 0.7))))
+    _press(view, QPoint(3, view.height() // 2))
+    assert changes == [picker.points_m]
+
+
+def test_a_release_far_from_the_press_is_no_click(
+    view: "View3D", picker: "IngatePicker", corner_m: Vector
+) -> None:
+    from PySide6.QtCore import QPoint
+
+    at = _pixel(view, _place(corner_m, _TOP))
+    _press(view, at)
+    _release(view, at + QPoint(100, 0))
+    assert picker.points_m == ()
+
+
+def test_a_click_while_the_middle_button_pans_adds_nothing(
+    view: "View3D", picker: "IngatePicker", corner_m: Vector
+) -> None:
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication
+
+    at = _pixel(view, _place(corner_m, _TOP))
+    left, middle = Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton
+    for kind, buttons in (
+        (QEvent.Type.MouseButtonPress, left | middle),
+        (QEvent.Type.MouseButtonRelease, middle),
+    ):
+        event = QMouseEvent(
+            kind,
+            QPointF(at),
+            QPointF(view.mapToGlobal(at)),
+            left,
+            buttons,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        QApplication.sendEvent(view, event)
+    assert picker.points_m == ()
+
+
+def test_a_click_on_a_scaled_display(
+    view: "View3D",
+    picker: "IngatePicker",
+    corner_m: Vector,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if view.isValid():
+        pytest.skip("with an OpenGL context Qt sets the size of the render window itself")
+    assert view.render_window is not None
+    scale = 2
+    monkeypatch.setattr(view, "devicePixelRatioF", lambda: float(scale))
+    view.render_window.SetSize(scale * view.width(), scale * view.height())
+    place = _place(corner_m, _TOP)
+    _click(view, _pixel(view, place))
+    _assert_near(view, picker.points_m[0], place)

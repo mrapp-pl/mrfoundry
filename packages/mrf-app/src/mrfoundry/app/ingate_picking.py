@@ -19,11 +19,14 @@ not turn the camera at all. A press with Shift, Ctrl or Alt goes to the camera a
 
 A picker belongs to one drawn model. When the actor of that model leaves the 3D view, also
 because the view closes, the picker removes its markers and everything it listens with
-(:meth:`IngatePicker.remove`). The points are never stored, and nothing is calculated here.
+(:meth:`IngatePicker.remove`). Only one picker of a view may be in the mode at a time: two
+would both answer Esc, and then Qt gives it to neither. The points are never stored, and
+nothing is calculated here.
 """
 
 from __future__ import annotations
 
+import math
 import weakref
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, cast
@@ -43,6 +46,8 @@ type Point = tuple[float, float, float]
 
 _RADIUS_PER_DIAGONAL: Final = 0.015
 """Radius of a marker sphere, as a multiple of the diagonal of the model."""
+_HIDDEN_GAP_PER_RADIUS: Final = 1e-3
+"""A surface this far in front of a point, in marker radii, hides it; less is rounding."""
 _COLOR: Final = "orange"
 _COLOR_SELECTED: Final = "red"
 _LABEL_FONT_SIZE: Final = 16
@@ -83,7 +88,7 @@ class IngatePicker(QObject):
             raise ValueError("the model must be shown in the 3D view before placing ingates on it")
         self._plotter = plotter
         self._model_actor = model_actor
-        self._radius_m = _RADIUS_PER_DIAGONAL * model_actor.GetLength()
+        self._radius_m: float = _RADIUS_PER_DIAGONAL * model_actor.GetLength()
         self._points: list[Point] = []
         self._spheres: list[pv.Actor] = []
         self._labels: pv.Actor | None = None
@@ -139,6 +144,7 @@ class IngatePicker(QObject):
         self._points.append(point_m)
         self._spheres.append(sphere)
         self._update_labels()
+        self._keep_markers_unclipped()
         self._select(len(self._points) - 1)
         self.points_changed.emit()
 
@@ -146,7 +152,12 @@ class IngatePicker(QObject):
         self._points[index] = point_m
         self._spheres[index].SetPosition(*point_m)
         self._update_labels()
+        self._keep_markers_unclipped()
         self._plotter.render()
+
+    def _keep_markers_unclipped(self) -> None:
+        """Make room for the markers in front of the casting, where the near plane may be."""
+        self._plotter.renderer.ResetCameraClippingRange()
 
     def _select(self, index: int | None) -> None:
         self._selected = index
@@ -252,8 +263,11 @@ class IngatePicker(QObject):
         if event.button() != Qt.MouseButton.LeftButton:
             self._give_press_to_camera()
             return False
+        self._end_press()  # the release of the press before went elsewhere
         if event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier:
             return False
+        if event.buttons() != Qt.MouseButton.LeftButton:
+            return False  # another button is already moving the camera
         marker, _point = self._pick(event.position(), with_markers=True)
         self._press = _Press(event.clone(), marker)
         return True
@@ -266,8 +280,7 @@ class IngatePicker(QObject):
             self._end_press()  # the release went elsewhere, for example to a dialog
             return False
         if not press.dragging:
-            way = event.position() - press.event.position()
-            if way.manhattanLength() < QApplication.startDragDistance():
+            if not _is_drag(press, event):
                 return True
             if press.marker is None:
                 self._give_press_to_camera()
@@ -287,6 +300,9 @@ class IngatePicker(QObject):
         if press.dragging:
             self._end_press()
             return True
+        if press.marker is None and _is_drag(press, event):
+            self._give_press_to_camera()
+            return False
         self._press = None
         if press.marker is not None:
             self._select(press.marker)
@@ -312,21 +328,22 @@ class IngatePicker(QObject):
     def _pick(self, position: QPointF, *, with_markers: bool) -> tuple[int | None, Point | None]:
         """Return the marker or the point of the casting that is seen at ``position``.
 
-        At most one of the two is given: the nearer one. Everything else in the 3D view is
-        ignored. In a wireframe the space between the lines counts as the casting.
+        At most one of the two is given: the nearer one. A marker whose point is on the far side
+        does not count, even where its sphere reaches through a thin wall. Everything else in
+        the 3D view is ignored. In a wireframe the space between the lines counts as the casting.
         """
         plotter = self._plotter
-        picker = vtkCellPicker()
-        picker.PickFromListOn()
-        picker.AddPickList(self._model_actor)
-        if with_markers:
-            for sphere in self._spheres:
-                picker.AddPickList(sphere)
         # VTK counts device pixels from the bottom left corner of the view.
         scale = plotter.devicePixelRatioF()
         x_px = position.x() * scale
         y_px = (plotter.height() - position.y() - 1) * scale
-        if not picker.Pick(x_px, y_px, 0.0, plotter.renderer):
+        spheres = (
+            [sphere for index, sphere in enumerate(self._spheres) if not self._is_hidden(index)]
+            if with_markers
+            else []
+        )
+        picker = self._picked(x_px, y_px, self._model_actor, *spheres)
+        if picker is None:
             return None, None
         actor = picker.GetActor()
         for index, sphere in enumerate(self._spheres):
@@ -334,3 +351,29 @@ class IngatePicker(QObject):
                 return index, None
         x_m, y_m, z_m = picker.GetPickPosition()
         return None, (x_m, y_m, z_m)
+
+    def _is_hidden(self, index: int) -> bool:
+        """Whether the casting is in front of the point at ``index``."""
+        renderer = self._plotter.renderer
+        renderer.SetWorldPoint(*self._points[index], 1.0)
+        renderer.WorldToDisplay()
+        x_px, y_px, _depth = renderer.GetDisplayPoint()
+        picker = self._picked(x_px, y_px, self._model_actor)
+        if picker is None:
+            return False
+        gap_m = math.dist(picker.GetPickPosition(), self._points[index])
+        return gap_m > _HIDDEN_GAP_PER_RADIUS * self._radius_m
+
+    def _picked(self, x_px: float, y_px: float, *actors: pv.Actor) -> vtkCellPicker | None:
+        """Return the picker that hit the nearest of ``actors`` at a pixel of VTK, if any."""
+        picker = vtkCellPicker()
+        picker.PickFromListOn()
+        for actor in actors:
+            picker.AddPickList(actor)
+        return picker if picker.Pick(x_px, y_px, 0.0, self._plotter.renderer) else None
+
+
+def _is_drag(press: _Press, event: QMouseEvent) -> bool:
+    """Whether the mouse has moved too far since ``press`` for a click."""
+    way = event.position() - press.event.position()
+    return way.manhattanLength() >= QApplication.startDragDistance()
