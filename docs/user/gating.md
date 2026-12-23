@@ -72,6 +72,19 @@ With an empty field and no parting plane the gate level is a missing value. Choo
 removes the parting plane, so set it again then. The panel with the result says which of the two
 levels was used.
 
+### The levels and the mold top
+
+The reference gate level and the metal level are heights along the mold top, from the origin of the
+model. The line above the two fields says where the casting lies along it: "The bottom of the casting
+is at \<low> mm, its top at \<high> mm."
+
+With another mold top the same numbers mean other heights in the casting. If a level is entered when
+you change the mold top, "Calculate" therefore waits until you edit a level, or press "The levels are
+right" to confirm both. The program never changes a level by itself.
+
+The input file does not say for which mold top its levels were entered. Compare them with the line
+above the fields after you load a file, and before you use the file with `mrf gating`.
+
 ### Ingates in the 3D view
 
 An ingate is the point where the metal enters the casting. Type its coordinates into "X (mm)",
@@ -125,11 +138,12 @@ A result never stands next to inputs that it does not belong to. It is removed a
 these changes:
 
 - any input in the panel, also a source key or an ingate moved in the 3D view;
-- the mold top;
+- the mold top. With an entered level you also have to check the levels before you calculate again (see
+  [The levels and the mold top](#the-levels-and-the-mold-top));
 - the parting plane, if the gate level is taken from it.
 
 The panel then says "The result was removed: an input, the model, the mold top or the parting plane
-has changed since. Calculate again." Typing the old value again does not bring the result back.
+has changed since." and "Calculate again." Typing the old value again does not bring the result back.
 
 Another casting model or project empties both panels. The program asks about unsaved inputs first.
 
@@ -143,7 +157,8 @@ shows the name of the file and whether there are unsaved changes.
 - An empty gate level is not written, so the file takes that of the parting plane of the project it is
   used with. Any other value that is missing or wrong has to be corrected before the file can be
   saved.
-- The mold top, the parting plane and the casting model are in the project, not in this file.
+- The mold top, the parting plane and the casting model are in the project, not in this file. Check
+  that the levels fit the mold top of the project you use the file with.
 - You can also write the file by hand. Saving from the panel does not keep comments.
 
 ## Worked example
@@ -189,7 +204,8 @@ Then press "Add an ingate" and enter the second one:
 | "Ingate 2" | "Y (mm)" | 40 | |
 | "Ingate 2" | "Z (mm)" | 20 | |
 
-Below the empty gate level the panel names the 20 mm of the parting plane. Press "Calculate". Both
+Above the two levels the panel says "The bottom of the casting is at 0 mm, its top at 40 mm.", and
+below the empty gate level it names the 20 mm of the parting plane. Press "Calculate". Both
 ingates are above the velocity limit, and there is one warning for each: "Ingate 1: the velocity of
 0.4254 m/s is above the limit of 0.4 m/s."
 

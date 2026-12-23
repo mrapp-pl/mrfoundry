@@ -200,6 +200,9 @@ def test_the_example_shows_what_the_program_calculates(
     _enter_table(session, second)
     assert inputs.gate_level.is_blank
     assert "parting plane of the project, 20 mm" in inputs.gate_level_note.text()
+    casting = "The bottom of the casting is at 0 mm, its top at 40 mm."
+    assert casting in inputs.levels_note.text()
+    assert f'the panel says "{casting}"' in page
 
     session.calculate()
     _check_results(session, 1)
@@ -210,7 +213,8 @@ def test_the_example_shows_what_the_program_calculates(
 
     session.enter("All ingates in total (relative area)", "3")
     assert results.result is None
-    assert f'"{results.note_label.text()}"' in page
+    removed = results.note_label.text().removesuffix(" Calculate again.")
+    assert f'"{removed}" and "Calculate again."' in page
     session.calculate()
     _check_results(session, 2)
     assert results.warnings_text() == "No warnings."
@@ -281,3 +285,31 @@ def test_the_page_says_what_the_calculation_is_not() -> None:
     # A key with this prefix names no source, as in the tests of the calculation.
     keys = {row[3] for table in _tables() if table[0] == _INPUT_HEADER for row in table[1:]}
     assert all(key.startswith("Fake") for key in keys - {""})
+
+
+def test_a_changed_mold_top_makes_the_calculation_wait(session: _Session) -> None:
+    """The section about the levels and the mold top, with the inputs of the example."""
+    window = session.window
+    inputs = window.gating_input_panel
+    first, second = [table[1:] for table in _tables() if table[0] == _INPUT_HEADER]
+    window.gating_inputs_action.trigger()
+    _enter_table(session, first)
+    inputs.ingates.add_button.click()
+    session.settle()
+    _enter_table(session, second)
+    session.enter("Reference gate level (mm)", "20")
+    session.calculate()
+    assert window.gating_result_panel.result is not None
+
+    assert window.set_mold_top("-z")
+    assert window.gating_result_panel.result is None
+    assert not inputs.calculate_button.isEnabled()
+    assert inputs.metal_level.edit.text() == "170", "the program never changes a level by itself"
+    session.enter("Metal level in the pouring basin (mm)", "160")
+    assert inputs.calculate_button.isEnabled()
+
+    assert window.set_mold_top("+z")
+    assert not inputs.calculate_button.isEnabled()
+    assert inputs.confirm_levels_button.text() == "The levels are right"
+    inputs.confirm_levels_button.click()
+    assert inputs.calculate_button.isEnabled()
