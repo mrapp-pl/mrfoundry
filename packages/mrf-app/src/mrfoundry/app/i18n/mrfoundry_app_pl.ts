@@ -2010,6 +2010,14 @@ wall [mm]</source>
         <source>No key on this system</source>
         <translation>Brak skrótu w tym systemie</translation>
     </message>
+    <message>
+        <source>Condition</source>
+        <translation>Warunek</translation>
+    </message>
+    <message>
+        <source>Only while the 3D view has the focus</source>
+        <translation>Tylko gdy widok 3D ma fokus</translation>
+    </message>
 </context>
 <context>
     <name>TimeSeriesView</name>
