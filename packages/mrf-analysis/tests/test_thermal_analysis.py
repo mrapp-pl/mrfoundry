@@ -1032,7 +1032,24 @@ def test_an_ordinal_mark_before_a_word_is_not_a_degree_sign(header: str) -> None
 
 
 @pytest.mark.parametrize(
-    "header", ["T\u00baC", "T_\u00b0C_1", "T\u00b0C1", "T [\u00b0 centigrade]", "T1 \u00b0Cavg"]
+    "header",
+    [
+        "T\u00baC",
+        "T_\u00b0C_1",
+        "T\u00b0C1",
+        "T [\u00b0 centigrade]",
+        "T1 \u00b0Cavg",
+        "T\u00b0Cmax",
+        "T1\u00b0Cmax",
+        "T_\u00b0Cavg",
+        "T\u2103max",
+        "T1\u2103mean",
+        "T\u00baCmax",
+        "T1\u00baCmax",
+        "T\u00ba Cmax",
+        "1\u00ba C",
+        "1\u00b0 canal",
+    ],
 )
 def test_a_degree_sign_next_to_other_text_is_still_degc(header: str) -> None:
     with pytest.raises(CsvFormatError, match="says degC, but temperature_unit is 'K'"):

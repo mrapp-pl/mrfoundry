@@ -68,15 +68,7 @@ _MIN_POINTS: Final = 2
 """Fewest points a curve may have: a derivative needs two. Not a physical constant."""
 
 _TEMPERATURE_HEADER_HINTS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
-    # An ordinal mark is not a degree sign: a "°" right after a letter or digit does not count
-    # when the C after it starts a word ("1º canal", "Nº canal").
-    (
-        "degC",
-        re.compile(
-            r"(?<!\w)°\s*C|°\s*C(?![^\W\d_])|deg\s*C|\[\s*C\s*\]|\(\s*C\s*\)|\bcelsius\b",
-            re.IGNORECASE,
-        ),
-    ),
+    ("degC", re.compile(r"°\s*C|deg\s*C|\[\s*C\s*\]|\(\s*C\s*\)|\bcelsius\b", re.IGNORECASE)),
     # Only a bracketed, slashed or spelled-out K counts here: a bare K is too often the
     # thermocouple type ("TC type K", "K-type") in a header that is in degC. A K written as
     # the last word of the header ("T_K", "temp K") is handled by the suffix table below.
@@ -100,6 +92,10 @@ _DEGREE_SIGNS: Final = str.maketrans({"\u00ba": "°", "\u2103": "°C", "\u2109":
 """Characters that look like or contain a degree sign: the ordinal indicator and the single
 characters for degree Celsius and degree Fahrenheit. Replaced only for the unit check of a
 header; a column name must match the header as it is in the file."""
+
+_ORDINAL_MARK: Final = re.compile(r"(?<=[\dN])\u00ba(?=\s+C[^\W\d_])", re.IGNORECASE)
+"""An ordinal indicator used as one, not as a degree sign: right after a digit or an N and
+separated by a space from a word that starts with C (``1º canal``, ``Nº canal``)."""
 
 _TIME_HEADER_HINTS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
     (
@@ -569,7 +565,7 @@ def _integer_or_none(value: object) -> int | None:
 def _header_unit(
     name: str, hints: tuple[tuple[str, re.Pattern[str]], ...], suffixes: dict[str, str]
 ) -> str | None:
-    name = name.translate(_DEGREE_SIGNS)
+    name = _ORDINAL_MARK.sub("", name).translate(_DEGREE_SIGNS)
     found = {unit for unit, pattern in hints if pattern.search(name)}
     words = [word.casefold() for word in _HEADER_WORD.findall(name)]
     if len(words) >= 2 and words[-1] in suffixes and words[-2] not in _THERMOCOUPLE_WORDS:
