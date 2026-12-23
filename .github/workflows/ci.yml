@@ -20,7 +20,9 @@ jobs:
   checks:
     name: checks (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # The Windows run needs up to 28 minutes (successful runs measured on 2026-12-23), so a limit
+    # of 30 minutes cancelled a run whose tests had passed.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
