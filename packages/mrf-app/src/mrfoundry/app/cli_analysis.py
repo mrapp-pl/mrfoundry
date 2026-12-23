@@ -7,6 +7,8 @@ Usage::
 
 Both commands run :func:`mrfoundry.workflow.run_distance_analysis` with the same options and
 differ only in their output; the module docstring of :mod:`mrfoundry.app.cli` describes them.
+While they work, they name each stage on stderr when stderr is a terminal
+(:func:`print_progress`).
 This module also prints a stored analysis record (:func:`_print_analysis`), which ``mrf info``
 uses for every analysis of a project. Exit codes as for the other commands: 0 success
 (warnings allowed), 1 error, 2 invalid command line. This module does not import Qt.
@@ -15,6 +17,7 @@ uses for every analysis of a project. Exit codes as for the other commands: 0 su
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 from collections.abc import Iterable
 from pathlib import Path
@@ -31,7 +34,13 @@ if TYPE_CHECKING:
     # trimesh and SciPy, which ``mrf --help`` and the commands without a model do not need.
     from mrfoundry.mesh.errors import CellLimitError
 
-__all__ = ["add_analysis_parsers", "add_grid_options", "analysis_threads", "positive_length"]
+__all__ = [
+    "add_analysis_parsers",
+    "add_grid_options",
+    "analysis_threads",
+    "positive_length",
+    "print_progress",
+]
 
 
 def add_analysis_parsers(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -107,8 +116,66 @@ def add_grid_options(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _run_analysis_step(args: argparse.Namespace) -> tuple[Path, AnalysisRecord]:
-    """Run the distance-field analysis on ``args.project`` and store it in the project."""
+def print_progress(message: str, err: TextIO | None) -> None:
+    """Print ``message`` on stderr at once, if stderr is a terminal.
+
+    Logs and scripts that capture stderr get no progress lines. The terminal is checked for
+    every line, because it can go away during a long run. A line that cannot be written is
+    dropped: unlike a warning, it carries no result, so it does not stop the command.
+    ``err`` is ``None`` when ``mrf`` runs without a console (``pythonw``).
+    """
+    if err is None:
+        return
+    try:
+        if err.isatty():
+            print(message, file=err, flush=True)
+    except (OSError, ValueError):  # a closed or broken stderr
+        with contextlib.suppress(OSError, ValueError):  # no file descriptor: nothing to drop
+            _drop_unwritten(err)
+
+
+def _drop_unwritten(stream: TextIO) -> None:
+    """Empty the buffer of ``stream`` after a failed write; the stream itself is unchanged.
+
+    Python flushes stderr again at shutdown. A line left in the buffer would fail once more
+    there and turn the exit code of a finished command into 120. The buffer is flushed to the
+    null device, and then the file descriptor is put back, so a later warning that cannot be
+    written is still an error.
+    """
+    fd = stream.fileno()
+    saved = os.dup(fd)
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull, fd)
+        finally:
+            os.close(devnull)
+        stream.flush()
+    finally:
+        os.dup2(saved, fd)
+        os.close(saved)
+
+
+def _stage_text(stage: str) -> str:
+    """The progress line of an analysis stage (a workflow ``STAGE_*`` key)."""
+    from mrfoundry.workflow import distance_analysis as stages
+
+    texts = {
+        stages.STAGE_MODEL_IMPORT: "reading the casting model of the project...",
+        stages.STAGE_GRID_GENERATION: "generating the voxel grid...",
+        stages.STAGE_DISTANCE_FIELD: "computing the distance field...",
+        stages.STAGE_MODULUS: "computing the solidification modulus...",
+        stages.STAGE_RESULTS_FILE: "saving the results in the project...",
+    }
+    # A stage added to the workflow later is still named, by its key.
+    return texts.get(stage, f"{stage.replace('_', ' ')}...")
+
+
+def _run_analysis_step(args: argparse.Namespace, err: TextIO | None) -> tuple[Path, AnalysisRecord]:
+    """Run the distance-field analysis on ``args.project`` and store it in the project.
+
+    Each stage is named on ``err`` when it starts (:func:`print_progress`).
+    """
     from mrfoundry.app.model_readers import build_reader_registry
     from mrfoundry.mesh.errors import CellLimitError
     from mrfoundry.workflow import run_distance_analysis
@@ -128,6 +195,7 @@ def _run_analysis_step(args: argparse.Namespace) -> tuple[Path, AnalysisRecord]:
             registry=build_reader_registry(),
             thinnest_wall_m=None if wall_mm is None else mm_to_m(wall_mm),
             parallel=analysis_threads(),
+            report_stage=lambda stage: print_progress(_stage_text(stage), err),
         )
     except CellLimitError as exc:
         raise ValueError(_cell_limit_text(exc, spacing_given=spacing_mm is not None)) from exc
@@ -149,7 +217,7 @@ def _cell_limit_text(error: CellLimitError, *, spacing_given: bool) -> str:
 def _run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     from mrfoundry.workflow import ANALYSIS_STEP_NAME
 
-    project, record = _run_analysis_step(args)
+    project, record = _run_analysis_step(args, err)
     print(f"pipeline: {ANALYSIS_STEP_NAME}", file=out)
     print(f"ran {project}", file=out)
     _print_analysis(record, out, "")
@@ -159,7 +227,7 @@ def _run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 
 def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    project, record = _run_analysis_step(args)
+    project, record = _run_analysis_step(args, err)
     print(f"analyzed {project}", file=out)
     _print_analysis(record, out, "")
     timings = ", ".join(
