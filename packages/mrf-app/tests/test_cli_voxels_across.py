@@ -77,7 +77,7 @@ def _analyze_output(
 ) -> str:
     project = tmp_path / "block.mrcast"
     monkeypatch.setattr(
-        cli_analysis, "_run_analysis_step", lambda args: (project, _record(voxels, flagged))
+        cli_analysis, "_run_analysis_step", lambda args, err: (project, _record(voxels, flagged))
     )
     assert cli.main(["analyze", str(project)]) == cli.EXIT_OK
     return capsys.readouterr().out

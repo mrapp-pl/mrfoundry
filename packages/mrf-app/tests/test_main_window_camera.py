@@ -479,6 +479,52 @@ def test_the_whole_parting_plane_is_within_the_clipping_range(
 
 
 @pytest.mark.gui
+def test_another_mold_top_does_not_fit_the_view_to_the_removed_plane(
+    make_window: Callable[..., "MainWindow"], tmp_path: Path
+) -> None:
+    """The camera is the same with and without a parting plane before (issue #2001)."""
+    window = make_window()
+    _show_box(window, tmp_path, _BOX_MM)
+    assert window.set_mold_top("-z")
+    assert window.set_mold_top("+x")
+    without_plane = _camera(window)
+
+    assert window.set_mold_top("-z")
+    assert window.set_parting_plane(-0.005)  # 20 mm above the bottom
+    assert window.set_mold_top("+x")
+
+    assert window.parting_plane_actor is None
+    with_plane = _camera(window)
+    _close(with_plane.position_m, without_plane.position_m)
+    _close(with_plane.focal_point_m, without_plane.focal_point_m)
+    _close(with_plane.up, without_plane.up)
+    window.reset_view()  # the view was fitted to the model already
+    _close(_camera(window).position_m, with_plane.position_m)
+
+
+@pytest.mark.gui
+def test_the_same_mold_top_keeps_the_plane_in_the_fitted_view(
+    make_window: Callable[..., "MainWindow"], tmp_path: Path
+) -> None:
+    window = make_window()
+    _show_box(window, tmp_path, _BOX_MM)
+    assert window.set_mold_top("-z")
+    model_only = _camera(window)
+    assert window.set_parting_plane(-0.005)
+
+    assert window.set_mold_top("-z")
+
+    assert window.parting_plane is not None
+    assert window.parting_plane_actor is not None
+    fitted = _camera(window)
+    assert np.linalg.norm(fitted.position_m - fitted.focal_point_m) > np.linalg.norm(
+        model_only.position_m - model_only.focal_point_m
+    )
+    window.reset_view()  # the view was fitted to the model and the plane already
+    _close(_camera(window).position_m, fitted.position_m)
+
+
+@pytest.mark.gui
 def test_the_camera_texts_are_translated(make_window: Callable[..., "MainWindow"]) -> None:
     window = make_window(view_3d=False)
     assert window.standard_views_menu.title() == "&Standard views"

@@ -282,6 +282,74 @@ def test_key_steps_from_outside_the_model_move_the_handle_by_one_step(
     assert m_to_mm(parting_panel.offset_m or 0.0) == pytest.approx(189.8)
 
 
+def test_the_arrows_move_the_plane_of_a_small_model_by_a_small_step(
+    parting_panel: PartingPlanePanel,
+) -> None:
+    # A part 0.9 mm high: one click used to jump from 0.3 mm to the end of the model.
+    parting_panel.set_state((0.0, 0.0009), 0.0003, has_orientation=True, editable=True)
+    chosen: list[object] = []
+    parting_panel.offset_chosen.connect(chosen.append)
+
+    parting_panel.offset_spin.stepUp()
+    parting_panel.offset_spin.stepDown()
+    parting_panel.offset_spin.stepDown()
+
+    assert chosen == [pytest.approx(0.00031), pytest.approx(0.0003), pytest.approx(0.00029)]
+
+
+@pytest.mark.parametrize(
+    ("low_mm", "high_mm", "step_mm"),
+    [
+        (0.0, 200.0, 1.0),
+        (-5.0, 5.0, 1.0),
+        (0.0, 9.9999997, 1.0),  # a 10 mm part with float32 vertices
+        (0.0, 9.99, 0.1),
+        (100.0, 101.0, 0.1),  # the height counts, not the distance from the origin
+        (0.0, 0.99, 0.01),
+        (0.0, 0.05, 0.01),  # never below the smallest height the field shows
+        (3.0, 3.0, 0.01),
+    ],
+)
+def test_the_step_of_the_arrows_follows_the_height_of_the_model(
+    parting_panel: PartingPlanePanel, low_mm: float, high_mm: float, step_mm: float
+) -> None:
+    range_m = (low_mm / 1000.0, high_mm / 1000.0)
+    parting_panel.set_state(range_m, mid_height_m(range_m), has_orientation=True, editable=True)
+
+    assert parting_panel.offset_spin.singleStep() == pytest.approx(step_mm)
+
+
+def test_the_step_of_the_arrows_is_set_again_when_the_model_range_changes(
+    parting_panel: PartingPlanePanel,
+) -> None:
+    spin = parting_panel.offset_spin
+    steps = []
+    # Another project, another mold top of it, no model, and an ordinary model again; the
+    # plane is off in the second one.
+    states = [((0.0, 0.0009), 0.0003), ((0.0, 0.0015), None), (None, None), ((0.0, 0.2), 0.1)]
+    for range_m, offset_m in states:
+        parting_panel.set_state(
+            range_m, offset_m, has_orientation=range_m is not None, editable=True
+        )
+        steps.append(spin.singleStep())
+
+    assert steps == [
+        pytest.approx(0.01),
+        pytest.approx(0.1),
+        pytest.approx(1.0),
+        pytest.approx(1.0),
+    ]
+
+
+def test_a_plane_stored_outside_a_small_model_keeps_the_small_step(
+    parting_panel: PartingPlanePanel,
+) -> None:
+    parting_panel.set_state((0.0, 0.0009), 0.05, has_orientation=True, editable=True)
+
+    assert parting_panel.offset_spin.maximum() == pytest.approx(50.0)
+    assert parting_panel.offset_spin.singleStep() == pytest.approx(0.01)
+
+
 def test_a_new_state_with_another_model_range_recomputes_the_controls(
     parting_panel: PartingPlanePanel,
 ) -> None:
