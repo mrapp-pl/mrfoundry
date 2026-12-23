@@ -26,8 +26,10 @@ Chvorinov's rule missing on the ``time`` basis or given on the ``modulus`` basis
 key for a value that is not given are invalid command lines (exit code 2).
 
 The modulus is entered in millimeters and the fed volume in cm3; lengths are printed in
-millimeters and volumes in cm3, as the other commands do, with up to six significant digits. The
-results go to stdout and the warnings to stderr. The rules write the text of a warning, with
+millimeters and volumes in cm3, as the other commands do, with up to six significant digits. Every
+value the rules got has a line that starts with ``input``, with up to 12 significant digits and,
+for a value that can have a source, its own source keys: a value in the wrong unit can then be seen.
+The results go to stdout and the warnings to stderr. The rules write the text of a warning, with
 volumes in m3. Exit codes: 0 success (warnings allowed, so also when the riser holds too little
 metal), 1 error, 2 invalid command line. This module does not import Qt.
 """
@@ -36,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import math
+from collections.abc import Iterable
 from typing import Final, TextIO, get_args
 
 from mrfoundry.app.cli_args import EXIT_OK, EXIT_USAGE, positive_length
@@ -62,6 +65,13 @@ _COOLING_FACES: Final[dict[str, tuple[bool, bool]]] = {
 
 _CHECK_OPTIONS: Final = ("--fed-volume-cm3", "--feed-efficiency", "--shrinkage")
 """The inputs of the feed volume check: all of them or none."""
+
+_RESULT_DIGITS: Final = 6
+"""Significant digits of a result."""
+
+_INPUT_DIGITS: Final = 12
+"""Significant digits of an input: enough to show it as it was entered, few enough to hide the
+rounding of a unit conversion."""
 
 
 def add_size_riser_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -179,8 +189,9 @@ def run_size_riser(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         print(f"error: {problem}", file=err)
         return EXIT_USAGE
 
+    zone_modulus_m = mm_to_m(args.zone_modulus_mm)
     required = required_riser_modulus_m(
-        mm_to_m(args.zone_modulus_mm),
+        zone_modulus_m,
         margin=args.margin,
         basis=args.margin_basis,
         source_keys=tuple(args.margin_source),
@@ -195,19 +206,44 @@ def run_size_riser(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         top_cools=top_cools,
         bottom_cools=bottom_cools,
     )
+    inputs = [
+        f"zone modulus: {_mm(zone_modulus_m, _INPUT_DIGITS)}",
+        _sourced("margin", args.margin, args.margin_source),
+        f"margin basis: {args.margin_basis}",
+    ]
+    if args.chvorinov_exponent is not None:
+        inputs.append(
+            _sourced("Chvorinov exponent", args.chvorinov_exponent, args.chvorinov_exponent_source)
+        )
+    inputs += [
+        _sourced(
+            "height-to-diameter ratio", args.height_to_diameter, args.height_to_diameter_source
+        ),
+        f"cooling end faces: {args.cooling_faces}",
+    ]
     check: Result[FeedVolumeCheck] | None = None
     if args.fed_volume_cm3 is not None:  # then the other two are given, see _usage_problem
+        fed_volume_m3 = cm3_to_m3(args.fed_volume_cm3)
         check = riser_feed_volume_check(
             sized.value.volume_m3,
-            cm3_to_m3(args.fed_volume_cm3),
+            fed_volume_m3,
             feed_efficiency=args.feed_efficiency,
             feed_efficiency_source_keys=tuple(args.feed_efficiency_source),
             shrinkage=args.shrinkage,
             shrinkage_source_keys=tuple(args.shrinkage_source),
         )
+        inputs += [
+            f"fed volume: {_cm3(fed_volume_m3, _INPUT_DIGITS)}",
+            _sourced("feed efficiency", args.feed_efficiency, args.feed_efficiency_source),
+            _sourced("shrinkage", args.shrinkage, args.shrinkage_source),
+        ]
 
     # Every text is made before the first one is printed, so an error leaves no partial output.
-    lines = [f"required riser modulus: {_mm(required.value)}", *_riser_lines(sized.value)]
+    lines = [
+        *(f"input {text}" for text in inputs),
+        f"required riser modulus: {_mm(required.value)}",
+        *_riser_lines(sized.value),
+    ]
     warnings = [*required.warnings, *sized.warnings]
     keys = [*required.source_keys, *sized.source_keys]
     if check is None:
@@ -216,7 +252,7 @@ def run_size_riser(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         lines.extend(_check_lines(check.value))
         warnings.extend(check.warnings)
         keys.extend(check.source_keys)
-    lines.append(f"source keys: {', '.join(dict.fromkeys(keys)) or 'none'}")
+    lines.append(_source_keys(keys))
     for line in lines:
         print(line, file=out)
     for warning in warnings:
@@ -269,16 +305,26 @@ def _check_lines(check: FeedVolumeCheck) -> list[str]:
     ]
 
 
-def _mm(length_m: float) -> str:
-    return f"{_shown(m_to_mm(length_m))} mm"
+def _sourced(label: str, value: float, keys: Iterable[str]) -> str:
+    """A dimensionless input with the source keys of that input alone."""
+    return f"{label}: {_shown(value, _INPUT_DIGITS)}, {_source_keys(keys)}"
 
 
-def _cm3(volume_m3: float) -> str:
-    return f"{_shown(m3_to_cm3(volume_m3))} cm3"
+def _source_keys(keys: Iterable[str]) -> str:
+    # The text for no key is not a valid BibTeX key; "none" is one.
+    return f"source keys: {', '.join(dict.fromkeys(keys)) or '(no key given)'}"
 
 
-def _shown(value: float) -> str:
+def _mm(length_m: float, digits: int = _RESULT_DIGITS) -> str:
+    return f"{_shown(m_to_mm(length_m), digits)} mm"
+
+
+def _cm3(volume_m3: float, digits: int = _RESULT_DIGITS) -> str:
+    return f"{_shown(m3_to_cm3(volume_m3), digits)} cm3"
+
+
+def _shown(value: float, digits: int) -> str:
     # The rules return finite SI values; only the conversion of a huge one can overflow.
     if not math.isfinite(value):
         raise ValueError("a result is too large to show; the inputs are too large")
-    return format_significant(value)
+    return format_significant(value, digits)
