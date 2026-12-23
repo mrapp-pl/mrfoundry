@@ -1,0 +1,57 @@
+# Temporary measurement for #2065; removed before the pull request.
+name: measure-tmp
+on:
+  push:
+    branches: [ci/faster-windows-checks, claude/ci/faster-windows-checks]
+permissions:
+  contents: read
+jobs:
+  m:
+    name: ${{ matrix.name }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: full, a: "packages tools"}
+          - {name: app, a: "packages/mrf-app"}
+          - {name: rest, a: "packages tools --ignore=packages/mrf-app"}
+          - {name: three-processes, a: "packages/mrf-app", b: "packages --ignore=packages/mrf-app", c: "tools"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-uv-qt
+      - run: uv sync --all-packages --locked
+      - run: uv run python -m mrfoundry.app.translation_build
+      - name: pytest
+        shell: bash
+        env:
+          A: ${{ matrix.a }}
+          B: ${{ matrix.b }}
+          C: ${{ matrix.c }}
+        run: |
+          nproc
+          n=0; pids=()
+          for args in "$A" "$B" "$C"; do
+            [ -n "$args" ] || continue
+            n=$((n+1))
+            uv run pytest -m "not slow" --durations=50 --junitxml="j$n.xml" $args > "out$n.txt" 2>&1 & pids+=($!)
+          done
+          rc=0
+          for p in "${pids[@]}"; do wait "$p" || rc=1; done
+          for i in $(seq $n); do sed -n '/slowest/,$p' "out$i.txt" | grep -v SKIPPED; grep -E "^(FAILED|ERROR)" "out$i.txt" || true; done
+          uv run python - <<'PY'
+          import glob, collections, xml.etree.ElementTree as E
+          pkg = collections.Counter(); cnt = collections.Counter(); fil = collections.Counter()
+          for f in glob.glob("j*.xml"):
+              for c in E.parse(f).iter("testcase"):
+                  p = c.get("classname").split(".")
+                  k = p[1] if p[0] == "packages" else p[0]
+                  t = float(c.get("time")); pkg[k] += t; cnt[k] += 1
+                  fil[k + "/" + p[-1]] += t
+          for k, v in pkg.most_common(): print(f"PKG {k} {cnt[k]} {v:.1f}")
+          for k, v in fil.most_common(): print(f"FILE {k} {v:.1f}")
+          PY
+          exit $rc
