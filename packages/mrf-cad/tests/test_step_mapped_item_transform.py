@@ -504,20 +504,99 @@ def test_a_relationship_that_places_no_component_is_accepted(
     _assert_bounds(path, _ASSEMBLY_BOUNDS_M)
 
 
+def _with_second_relationship(tmp_path: Path, relationship: str) -> Path:
+    """The assembly with a second relationship for the component that is already placed."""
+    path = _assembly(tmp_path, "assembly.step")
+    source = path.read_text()
+    match = _RELATIONSHIP.search(source)
+    use = re.search(r"CONTEXT_DEPENDENT_SHAPE_REPRESENTATION\(#\d+,(#\d+)\)", source)
+    assert match is not None, "write_step changed the layout this test edits"
+    assert use is not None, "write_step changed the layout this test edits"
+    _append(
+        path,
+        f"#9100 = {match.expand(relationship)};\n"
+        f"#9101 = CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#9100,{use.group(1)});\n",
+    )
+    return path
+
+
+def test_a_second_unresolved_relationship_of_a_placed_component_is_accepted(
+    tmp_path: Path,
+) -> None:
+    path = _with_second_relationship(tmp_path, _GEOMETRIC_RELATIONSHIP)
+    assert volume_m3(read_step(path)) == pytest.approx(2 * BOX_VOLUME_M3)
+    _assert_bounds(path, _ASSEMBLY_BOUNDS_M)
+
+
+def test_a_second_simple_relationship_of_a_placed_component_is_rejected(tmp_path: Path) -> None:
+    """OCCT replaces the right placement by none when the simple relationship comes last."""
+    path = _with_second_relationship(tmp_path, _SIMPLE_RELATIONSHIP)
+    _assert_rejected(path, r".*the relationship that places the component is a simple")
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        pytest.param("GEOMETRIC_REPRESENTATION_CONTEXT('','',2)", id="2d"),
+        pytest.param(
+            "( GEOMETRIC_REPRESENTATION_CONTEXT(2) REPRESENTATION_CONTEXT('','') )",
+            id="2d-not-resolved",
+        ),
+    ],
+)
+@pytest.mark.parametrize("nested", [False, True])
+def test_a_solid_mapped_from_a_2d_context_with_a_2d_operator_is_rejected(
+    tmp_path: Path, context: str, nested: bool
+) -> None:
+    """OCCT builds the solid whatever the context says, and leaves the 2D operator out."""
+    path = _mapped_with_target(tmp_path, _OPERATOR_2D)
+    solid = "ADVANCED_BREP_SHAPE_REPRESENTATION('',(#11,#15),"
+    if nested:
+        _replace(path, f"{solid}#345)", "SHAPE_REPRESENTATION('',(#11,#9080),#9060)")
+        _append(
+            path,
+            "#9080 = MAPPED_ITEM('',#9081,#11);\n#9081 = REPRESENTATION_MAP(#11,#9082);\n"
+            f"#9082 = {solid}#9060);\n",
+        )
+    else:
+        _replace(path, f"{solid}#345)", f"{solid}#9060)")
+    _append(path, f"#9060 = {context};\n")
+    _assert_rejected(path, r".*the mapping target is a StepGeom_CartesianTransformationOperator2d")
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        pytest.param("PARAMETRIC_REPRESENTATION_CONTEXT() ", id="parametric"),
+        pytest.param("", id="plain"),
+        pytest.param(
+            "GLOBAL_UNIT_ASSIGNED_CONTEXT((#9070,#9071,#9072)) "
+            "PARAMETRIC_REPRESENTATION_CONTEXT() ",
+            id="units-and-parametric",
+        ),
+    ],
+)
 @pytest.mark.parametrize(
     "representation",
     ["GEOMETRICALLY_BOUNDED_2D_WIREFRAME_REPRESENTATION", "SHAPE_REPRESENTATION"],
 )
 def test_a_scaled_2d_wireframe_next_to_the_model_is_accepted(
-    tmp_path: Path, representation: str
+    tmp_path: Path, representation: str, context: str
 ) -> None:
-    """A mapped item in a 2D shape representation may use a scaled 2D operator."""
+    """A mapped item in a 2D shape representation may use a scaled 2D operator.
+
+    OCCT resolves only the first of the contexts.
+    """
     path = tmp_path / "wireframe.step"
     write_step(BRepPrimAPI_MakeBox(*BOX_M).Shape(), path)
     _append(
         path,
-        _ENTITIES_2D + "#9060 = ( GEOMETRIC_REPRESENTATION_CONTEXT(2) "
-        "PARAMETRIC_REPRESENTATION_CONTEXT() REPRESENTATION_CONTEXT('2D SPACE','') );\n"
+        _ENTITIES_2D
+        + f"#9060 = ( GEOMETRIC_REPRESENTATION_CONTEXT(2) {context}"
+        + "REPRESENTATION_CONTEXT('2D SPACE','') );\n"
+        "#9070 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );\n"
+        "#9071 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );\n"
+        "#9072 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );\n"
         f"#9061 = {representation}('',(#9062,#9068),#9060);\n"
         "#9062 = MAPPED_ITEM('',#9063,#9064);\n"
         "#9063 = REPRESENTATION_MAP(#9068,#9065);\n"

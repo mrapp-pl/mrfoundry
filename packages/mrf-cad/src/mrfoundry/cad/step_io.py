@@ -75,8 +75,11 @@ from OCP.StepRepr import (
 from OCP.StepShape import (
     StepShape_ContextDependentShapeRepresentation,
     StepShape_Edge,
+    StepShape_FaceBasedSurfaceModel,
     StepShape_OrientedEdge,
     StepShape_ShapeRepresentation,
+    StepShape_ShellBasedSurfaceModel,
+    StepShape_SolidModel,
     StepShape_TopologicalRepresentationItem,
     StepShape_VertexPoint,
 )
@@ -161,6 +164,15 @@ _GEOMETRIC_CONTEXT_TYPES = (
     *_UNIT_CONTEXT_TYPES,
     StepGeom_GeometricRepresentationContext,
     StepGeom_GeometricRepresentationContextAndParametricRepresentationContext,
+)
+
+# The OCCT classes of the items of a representation that hold solids or faces, which are 3D
+# whatever the context says.
+_SOLID_ITEM_TYPES = (
+    StepShape_SolidModel,
+    StepShape_ShellBasedSurfaceModel,
+    StepShape_FaceBasedSurfaceModel,
+    StepShape_TopologicalRepresentationItem,
 )
 
 # The OCCT classes of the entities a shape is built from: points, curves, surfaces and solids
@@ -1120,11 +1132,12 @@ def _placement_operator_problems(model: StepData_StepModel) -> list[str]:
 
     Every placement of the file is checked, also one no shape uses, for example in a drawing
     next to the model. A mapped item with another resolved target is reported only if it
-    places a shape: a 2D operator, for example, is valid in a drawing. The transformation is
-    not corrected, because OCCT builds the shape.
+    places a 3D shape (:func:`_shape_placing_items`): a 2D operator, for example, is
+    valid in a drawing. The transformation is not corrected, because OCCT builds the shape.
     """
     problems: list[str] = []
     placing = _shape_placing_items(model)
+    placed = _placed_components(model)
     for index in range(1, model.NbEntities() + 1):
         entity = model.Value(index)
         found: list[str] = []
@@ -1142,18 +1155,18 @@ def _placement_operator_problems(model: StepData_StepModel) -> list[str]:
         elif isinstance(entity, StepRepr_RepresentationRelationshipWithTransformation):
             found = _relationship_problems(entity)
         elif isinstance(entity, StepShape_ContextDependentShapeRepresentation):
-            found = _component_problems(entity)
+            found = _component_problems(entity, placed)
         problems.extend(f"{_entity_name(index, entity)}: {problem}" for problem in found)
     return problems
 
 
 def _shape_placing_items(model: StepData_StepModel) -> dict[int, StepRepr_MappedItem]:
-    """The mapped items of ``model`` that place a shape, by the ``id`` of the Python object.
+    """The mapped items of ``model`` that place a 3D shape, by the ``id`` of the Python object.
 
     OCCT builds a shape only from a mapped item in a shape representation that maps another
     shape representation. One in a drawing (``DRAUGHTING_MODEL``) or in a presentation view is
-    left out, and so is one that maps a representation in a 2D space (for example a
-    ``GEOMETRICALLY_BOUNDED_2D_WIREFRAME_REPRESENTATION``), which may use a 2D operator.
+    left out, and so is one that maps a 2D drawing (:func:`_is_3d`), which may use a 2D
+    operator. Whether a product of the file uses the representation is not checked.
 
     OCP returns the same Python object for the same OCCT entity while it is alive; the values
     of the result keep the items alive.
@@ -1163,21 +1176,47 @@ def _shape_placing_items(model: StepData_StepModel) -> dict[int, StepRepr_Mapped
         entity = model.Value(index)
         if not isinstance(entity, StepShape_ShapeRepresentation):
             continue
-        for number in range(1, entity.NbItems() + 1):
-            item = entity.ItemsValue(number)
-            if not isinstance(item, StepRepr_MappedItem):
-                continue
-            source = item.MappingSource()
-            mapped = source.MappedRepresentation() if source is not None else None
-            if isinstance(mapped, StepShape_ShapeRepresentation) and not _is_2d(mapped):
+        for item, mapped in _mapped_items(entity):
+            if isinstance(mapped, StepShape_ShapeRepresentation) and _is_3d(mapped):
                 placing[id(item)] = item
     return placing
 
 
-def _is_2d(representation: StepRepr_Representation) -> bool:
-    """Whether the context of ``representation`` is a 2D space."""
-    context = representation.ContextOfItems()
-    return isinstance(context, _GEOMETRIC_CONTEXT_TYPES) and context.CoordinateSpaceDimension() == 2
+def _mapped_items(
+    representation: StepRepr_Representation,
+) -> Iterator[tuple[StepRepr_MappedItem, StepRepr_Representation | None]]:
+    """The mapped items of ``representation``, each with the representation it maps."""
+    for number in range(1, representation.NbItems() + 1):
+        item = representation.ItemsValue(number)
+        if isinstance(item, StepRepr_MappedItem):
+            source = item.MappingSource()
+            yield item, source.MappedRepresentation() if source is not None else None
+
+
+def _is_3d(representation: StepRepr_Representation) -> bool:
+    """Whether ``representation`` holds 3D geometry: by its context, or by a solid or a face.
+
+    The context alone does not decide: OCCT does not resolve some contexts of a 2D drawing
+    (for example one with both units and ``PARAMETRIC_REPRESENTATION_CONTEXT``), and it builds
+    a solid also in a 2D context. A solid can be in a representation mapped by this one.
+    """
+    pending = [representation]
+    seen: list[StepRepr_Representation] = []
+    while pending:
+        current = pending.pop()
+        if any(current is other for other in seen):
+            continue
+        seen.append(current)
+        context = current.ContextOfItems()
+        if isinstance(context, _GEOMETRIC_CONTEXT_TYPES) and context.CoordinateSpaceDimension() > 2:
+            return True
+        if any(
+            isinstance(current.ItemsValue(number), _SOLID_ITEM_TYPES)
+            for number in range(1, current.NbItems() + 1)
+        ):
+            return True
+        pending.extend(mapped for _item, mapped in _mapped_items(current) if mapped is not None)
+    return False
 
 
 def _mapped_shape_problems(item: StepRepr_MappedItem) -> list[str]:
@@ -1202,8 +1241,27 @@ def _mapped_shape_problems(item: StepRepr_MappedItem) -> list[str]:
     return []
 
 
+def _placed_components(model: StepData_StepModel) -> dict[int, object]:
+    """The product relations of ``model`` that a relationship OCCT reads places, by ``id``.
+
+    A second relationship for the same component that OCCT does not resolve then changes
+    nothing. The values keep the Python objects alive, as in :func:`_shape_placing_items`.
+    """
+    placed: dict[int, object] = {}
+    for index in range(1, model.NbEntities() + 1):
+        entity = model.Value(index)
+        if isinstance(entity, StepShape_ContextDependentShapeRepresentation) and isinstance(
+            entity.RepresentationRelation(),
+            StepRepr_ShapeRepresentationRelationshipWithTransformation,
+        ):
+            relation = entity.RepresentedProductRelation()
+            if relation is not None:
+                placed[id(relation)] = relation
+    return placed
+
+
 def _component_problems(
-    component: StepShape_ContextDependentShapeRepresentation,
+    component: StepShape_ContextDependentShapeRepresentation, placed: dict[int, object]
 ) -> list[str]:
     """Why OCCT does not place a component of an assembly with its relationship (#1896).
 
@@ -1213,10 +1271,14 @@ def _component_problems(
     ``GEOMETRIC_REPRESENTATION_RELATIONSHIP``, it drops the component; from a simple
     ``REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION`` it leaves the transformation out. A
     relationship that places no component does not change the shape and is not reported, and
-    neither is one without a transformation.
+    neither is one without a transformation. ``placed`` holds the components that another
+    relationship places (:func:`_placed_components`): OCCT skips an unresolved relationship of
+    such a component, but a simple one can replace the right placement.
     """
     relationship = component.RepresentationRelation()
     if relationship is None:
+        if id(component.RepresentedProductRelation()) in placed:
+            return []
         return [
             "the relationship that places the component is missing or OCCT does not resolve it "
             "(for example a complex entity with an extra part), so OCCT drops the component"
