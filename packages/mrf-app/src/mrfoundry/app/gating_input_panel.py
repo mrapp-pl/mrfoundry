@@ -18,6 +18,15 @@ cannot be one. The panel does not repeat the checks that belong to the calculati
 the flow split adds up to 1, whether the gating ratio agrees with its system type, and everything
 that needs the casting. The caller shows those errors.
 
+What the window does
+--------------------
+
+The window calculates (:attr:`GatingInputPanel.calculation_requested`) and tells the panel whether
+it can (:meth:`GatingInputPanel.set_calculation_state`). It offers the height of the parting plane
+for an empty gate level (:meth:`GatingInputPanel.set_offered_gate_level`); the panel then says below
+the field that this height is taken. It also places the ingates in the 3D view
+(:attr:`GatingInputPanel.placing_requested`) and keeps their markers and the rows here the same.
+
 Exact values
 ------------
 
@@ -527,6 +536,16 @@ class _RowList[RowT: _Row](QWidget):
         for row in self.rows:
             row.remove_button.setEnabled(len(self.rows) > self._at_least)
 
+    def remove(self, index: int) -> None:
+        """Remove the row at ``index``, or only its inputs when the list needs the row."""
+        row = self.rows[index]
+        if len(self.rows) > self._at_least:
+            self._remove(row)
+            self._update_remove_buttons()
+            return
+        for entry in row.entries:
+            entry.set_value(None, C_DECIMAL_POINT)
+
     def _add_by_user(self) -> None:
         self.set_count(len(self.rows) + 1)
         self.count_changed.emit()
@@ -589,7 +608,11 @@ class GatingInputPanel(QDockWidget):
     """
 
     inputs_changed = Signal()
-    """The user changed an input, or a file was loaded."""
+    """An input changed: the user or the window changed it, or a file was loaded."""
+    calculation_requested = Signal()
+    """The user pressed the button that calculates."""
+    placing_requested = Signal(bool)
+    """The user wants to start or to stop placing the ingates in the 3D view."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -599,6 +622,7 @@ class GatingInputPanel(QDockWidget):
         )
         self._path: Path | None = None
         self._loading = False
+        self._offered_gate_level_m: float | None = None
         # The widths depend on the font, which the fields get after the panel.
         self._font_timer = QTimer(self)
         self._font_timer.setSingleShot(True)
@@ -623,6 +647,11 @@ class GatingInputPanel(QDockWidget):
         self._body_layout.addWidget(self.load_button)
         self._body_layout.addWidget(self.save_button)
         self.status_label = self._wrapped_label(body)
+        self.calculate_button = QPushButton(body)
+        self.calculate_button.setEnabled(False)
+        self._body_layout.addWidget(self.calculate_button)
+        self.calculate_label = self._wrapped_label(body)
+        self.calculate_label.hide()
 
         self.levels_heading = self._section(body)
         self.gate_level = _NumberEntry(
@@ -630,7 +659,9 @@ class GatingInputPanel(QDockWidget):
         )
         self.metal_level = _NumberEntry(body, to_si=mm_to_m, from_si=m_to_mm, allowed=_Allowed.ANY)
         self.mold_class = _ChoiceEntry(body, get_args(MoldClass))
-        self._add(self.gate_level, self.metal_level, self.mold_class)
+        self._add(self.gate_level)
+        self.gate_level_note = self._wrapped_label(body)
+        self._add(self.metal_level, self.mold_class)
 
         self.metal_heading = self._section(body)
         self.density_liquid = _SourcedEntries(body)
@@ -674,6 +705,12 @@ class GatingInputPanel(QDockWidget):
 
         self.ingates_heading = self._section(body)
         self.ingates_note = self._wrapped_label(body)
+        self.place_button = QPushButton(body)
+        self.place_button.setCheckable(True)
+        self.place_button.hide()
+        self._body_layout.addWidget(self.place_button)
+        self.place_note = self._wrapped_label(body)
+        self.place_note.hide()
         self.ingates = _RowList(body, _IngateRow, _MIN_INGATES)
         self._body_layout.addWidget(self.ingates)
 
@@ -694,6 +731,8 @@ class GatingInputPanel(QDockWidget):
         self.scroll_area = set_scrollable_body(self, body)
         self.load_button.clicked.connect(self.load_dialog)
         self.save_button.clicked.connect(self.save_dialog)
+        self.calculate_button.clicked.connect(lambda: self.calculation_requested.emit())
+        self.place_button.clicked.connect(self.placing_requested)
         self.filters_check.toggled.connect(self._on_changed)
         for entry in self._fixed_entries():
             entry.changed.connect(self._on_changed)
@@ -837,6 +876,8 @@ class GatingInputPanel(QDockWidget):
             entry.setVisible(entry not in unused)
         self.chart_points.setVisible(self.pour_time_method.choice == PourTimeMethod.CHART)
         self._check_entries()
+        self.gate_level_note.setText(self.gate_level_note_text())
+        self.gate_level_note.setVisible(self.takes_offered_gate_level)
         self.file_label.set_full_text(self.file_text())
         self.status_label.setText(self.status_text())
         self._fit_width()
@@ -884,6 +925,8 @@ class GatingInputPanel(QDockWidget):
             raise TypeError(f"unknown entry {entry!r}")
         if entry.is_blank:
             if entry is self.gate_level:
+                if self.takes_offered_gate_level:
+                    return ""
                 return self.tr("Missing. The file can be saved without it, but not calculated.")
             return self._missing_text() if entry.required else ""
         value = entry.value
@@ -909,6 +952,8 @@ class GatingInputPanel(QDockWidget):
     def _relation_problems(self) -> Iterator[tuple[_Entry, str]]:
         """What is wrong with an entry because of what another one holds."""
         gate, metal = self.gate_level.value, self.metal_level.value
+        if self.takes_offered_gate_level:
+            gate = self._offered_gate_level_m
         if gate is not None and metal is not None and metal <= gate:
             yield self.metal_level, self.tr("Must be above the reference gate level.")
 
@@ -978,10 +1023,113 @@ class GatingInputPanel(QDockWidget):
         return self.is_modified and self._state(in_file=True) == self._saved_state
 
     def inputs(self) -> GatingInputs | None:
-        """The inputs of the calculation, or ``None`` while a value is missing or wrong."""
+        """The inputs of the calculation, or ``None`` while a value is missing or wrong.
+
+        :attr:`takes_offered_gate_level` tells where their gate level comes from.
+        """
         if self._problems():
             return None
-        return self._content(self._path or Path()).to_inputs()
+        return self._content(self._path or Path()).to_inputs(
+            gate_level_if_absent_m=self._offered_gate_level_m
+        )
+
+    @property
+    def takes_offered_gate_level(self) -> bool:
+        """Whether the gate level is empty and the offered one is taken for it."""
+        return self.gate_level.is_blank and self._offered_gate_level_m is not None
+
+    def set_offered_gate_level(self, level_m: float | None) -> None:
+        """Take ``level_m``, the height of the parting plane, while the gate level is empty.
+
+        It is never written into the field or a file. ``None`` offers nothing: an empty gate level
+        is then a missing value.
+        """
+        if level_m != self._offered_gate_level_m:
+            self._offered_gate_level_m = level_m
+            self._refresh()
+
+    def set_calculation_state(self, enabled: bool, reason: str) -> None:
+        """Enable the button that calculates, and show ``reason`` why it cannot (or no text)."""
+        self.calculate_button.setEnabled(enabled)
+        self.calculate_label.setText(reason)
+        self.calculate_label.setVisible(bool(reason))
+
+    def set_placing_state(self, *, available: bool, active: bool) -> None:
+        """Show whether ingates can be placed in the 3D view, and whether that is going on."""
+        self.place_button.setVisible(available)
+        self.place_button.setChecked(active)
+        self.place_note.setVisible(available and active)
+
+    # -- ingate points -----------------------------------------------------------------
+
+    @property
+    def ingate_points_m(self) -> tuple[tuple[float, float, float] | None, ...]:
+        """The point of every ingate in model coordinates, ``None`` where one is not complete."""
+        points: list[tuple[float, float, float] | None] = []
+        for row in self.ingates.rows:
+            x_m, y_m, z_m = (entry.value for entry in row.point)
+            if x_m is None or y_m is None or z_m is None:
+                points.append(None)
+            else:
+                points.append((x_m, y_m, z_m))
+        return tuple(points)
+
+    def set_ingate_point(self, number: int, point_m: tuple[float, float, float]) -> None:
+        """Give the ingate ``number`` (from 1) the point ``point_m``; add it if there is none yet.
+
+        The fields give back exactly these coordinates, although they show fewer digits. The other
+        inputs of the ingate stay.
+        """
+        added = number > len(self.ingates.rows)
+        self._loading = True
+        try:
+            if added:
+                self.ingates.set_count(number)
+            for entry, value_m in zip(self.ingates.rows[number - 1].point, point_m, strict=True):
+                entry.set_value(value_m, self.decimal_point())
+        finally:
+            self._loading = False
+        self._after_rows_changed_outside(relabel=added)
+
+    def remove_ingate(self, number: int) -> None:
+        """Remove the ingate ``number`` (from 1); the only one stays, without its inputs."""
+        self._loading = True
+        try:
+            self.ingates.remove(number - 1)
+        finally:
+            self._loading = False
+        self._after_rows_changed_outside(relabel=True)
+
+    def _after_rows_changed_outside(self, *, relabel: bool) -> None:
+        if relabel:
+            self._retranslate_rows()
+            self._set_tab_order()
+        self._on_changed()
+
+    def clear(self) -> None:
+        """Empty every field and forget the file, without a question about unsaved changes."""
+        self._loading = True
+        try:
+            for rows in (self.chart_points, self.ingates, self.risers):
+                rows.set_count(0)  # keeps the rows that the list needs
+            for entry in (*self._fixed_entries(), *self._row_entries()):
+                match entry:
+                    case _NumberEntry():
+                        entry.set_value(None, C_DECIMAL_POINT)
+                    case _CountEntry():
+                        entry.set_value(None)
+                    case _SourceEntry():
+                        entry.set_keys(())
+                    case _ChoiceEntry():
+                        entry.set_choice(None)
+            self.filters_check.setChecked(False)
+        finally:
+            self._loading = False
+        self._path = None
+        self._saved_state = self._state()
+        self._set_tab_order()
+        self.scroll_area.verticalScrollBar().setValue(0)
+        self._on_changed()
 
     def _save_problems(self) -> list[_Entry]:
         """The entries that keep the inputs from being saved, from top to bottom.
@@ -1372,6 +1520,7 @@ class GatingInputPanel(QDockWidget):
         )
         self.load_button.setText(self.tr("Load from a file..."))
         self.save_button.setText(self.tr("Save to a file..."))
+        self.calculate_button.setText(self.tr("Calculate"))
         self._retranslate_sections()
         self._retranslate_choices()
         self._retranslate_rows()
@@ -1438,6 +1587,13 @@ class GatingInputPanel(QDockWidget):
                 "The point where the ingate meets the casting, in model coordinates. Give the "
                 "areas for every ingate, or for none to take them from the gating ratio. Give the "
                 "fractions of the flow for every ingate, or for none to split it by the areas."
+            )
+        )
+        self.place_button.setText(self.tr("Place in the 3D view"))
+        self.place_note.setText(
+            self.tr(
+                "Click on the casting to place an ingate. Drag its marker to move it, or click the "
+                "marker and press Delete to remove the ingate. Esc ends the placing."
             )
         )
         self.ingates.add_button.setText(self.tr("Add an ingate"))
@@ -1539,6 +1695,17 @@ class GatingInputPanel(QDockWidget):
             ingate.split.set_label(self.tr("Fraction of the flow, 0 to 1 (optional)"), of=name)
         for riser in self.risers.rows:
             riser.volume.set_label(self.tr("Volume (cm³)"), of=riser.heading.text())
+
+    def gate_level_note_text(self) -> str:
+        """Return which level the calculation takes for the empty field."""
+        level_m = self._offered_gate_level_m
+        if level_m is None:
+            return ""
+        shown = format_significant(display_zero(m_to_mm(level_m)), _SHOWN_DIGITS)
+        return self.tr(
+            "Empty: the calculation takes the height of the parting plane of the project, "
+            "{level} mm. The file is saved without a gate level."
+        ).format(level=localize_number(shown, self.decimal_point()))
 
     def file_text(self) -> str:
         """Return the file of the inputs and whether something is not saved."""

@@ -213,6 +213,9 @@ class GatingResultPanel(QDockWidget):
         layout.addWidget(self.validation_label)
         self.stored_label = self._label(body)
         layout.addWidget(self.stored_label)
+        self.note_label = self._label(body)
+        self.note_label.hide()
+        layout.addWidget(self.note_label)
         self.summary_label = self._label(body)
         layout.addWidget(self.summary_label)
         self.value_table = _FullHeightTable(_VALUE_COLUMNS, body)
@@ -250,6 +253,15 @@ class GatingResultPanel(QDockWidget):
         """Show ``result`` of a gating calculation with its warnings (or clear the panel)."""
         self._result = result
         self.retranslate_ui()
+
+    def set_note(self, text: str) -> None:
+        """Show ``text`` of the window above the result, such as where an input came from.
+
+        The window sets it again after a language switch; an empty text hides the line.
+        """
+        if text != self.note_label.text():
+            self.note_label.setText(text)
+            self.note_label.setVisible(bool(text))
 
     def _show_current_item(self, item: QTableWidgetItem | None) -> None:
         """Scroll the panel to the row the keyboard moved to: the tables do not scroll."""
