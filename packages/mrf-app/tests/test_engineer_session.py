@@ -51,7 +51,7 @@ if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 
     from mrfoundry.app.main_window import MainWindow
-    from mrfoundry.workflow import GatingInputs
+    from mrfoundry.workflow import GatingCalculation, GatingInputs
 
 pytestmark = pytest.mark.gui
 
@@ -80,7 +80,7 @@ _GATING_SOURCES = ("FakeLiquid2000", "FakeGravity2000", "FakeMu2000", "FakeTime2
 
 _DATA_WORDS = (
     *("mrFOUNDRY Cast Design", "mrFOUNDRY", "English", "Polski", "mm", "cm"),
-    *("kg", "cm²", "cm³/s", "m/s"),
+    *("kg", "cm²", "cm³/s"),
 )
 """Words that are the same in both languages: the product, the language names and units."""
 _QT_TEXTS = {
@@ -103,6 +103,10 @@ _ALLOY_TEXTS = (
 """What the alloy dialog shows as the material files hold it, on purpose untranslated
 (``AlloyDialog._row``): the description, family, confidence, layer and origin of the alloy.
 Only a cell or tool tip that is one of them as a whole is let through."""
+_LIMIT_TEXTS = {
+    "en": ["above the limit", "within the limit"],
+    "pl": ["powyżej limitu", "w granicach limitu"],
+}
 _INPUTS_QUESTION = {
     "en": "The gating inputs have unsaved changes.",
     "pl": "Dane układu wlewowego",
@@ -752,6 +756,32 @@ def _gating_of(window: "MainWindow") -> dict[str, object]:
     }
 
 
+def _assert_shows(watch: SessionWatch, expected: "GatingCalculation", warnings: int) -> None:
+    """The result panel shows the numbers of ``expected`` in the units and the language."""
+    from mrfoundry.core.units import format_significant, m2_to_cm2
+
+    window = watch.window
+    assert window is not None
+
+    def text(value: float) -> str:
+        return format_significant(value, 4).replace(".", window.decimal_point())
+
+    panel, sizing = window.gating_result_panel, expected.sizing
+    assert sizing is not None
+    values = [row[1:] for row in _table(panel.value_table)]
+    assert [text(m2_to_cm2(sizing.choke_area_m2)), "cm²"] in values
+    assert [text(sizing.pour_time_s), "s"] in values
+    velocities = [text(ingate.velocity_m_per_s) for ingate in sizing.velocities.ingates]
+    rows = _table(panel.ingate_table)
+    assert [row[4] for row in rows] == velocities
+    # The first ingate gets three quarters of the flow, which is too fast; the second does not.
+    assert [row[6] for row in rows] == _LIMIT_TEXTS[watch.language]
+    heading, *lines = panel.warnings_text().splitlines()
+    assert heading
+    assert len(lines) == warnings
+    assert any(velocities[0] in line for line in lines)
+
+
 def _all_digits(value: object) -> str:
     """``value`` with every number in full: a result holds arrays, which ``==`` cannot compare."""
     with np.printoptions(threshold=sys.maxsize, floatmode="unique"):
@@ -790,8 +820,15 @@ def _run_gating_steps(watch: SessionWatch, project: Path) -> None:
         watch.finish_step("placing the ingates started")
         assert not panel.place_note.isHidden()
         panel.place_button.click()
+        assert panel.place_note.isHidden()
     _type_gating_inputs(window)
     watch.finish_step("gating inputs typed")
+    inputs = _gating_inputs(plane.offset_m)
+    assert panel.inputs() == inputs
+    picker = window._gating.picker
+    if window.plotter is not None:
+        assert picker is not None
+        assert list(picker.points_m) == [ingate.point_m for ingate in inputs.ingates]
     assert panel.gate_level.edit.text() == ""
     assert not panel.gate_level_note.isHidden()
 
@@ -799,11 +836,9 @@ def _run_gating_steps(watch: SessionWatch, project: Path) -> None:
     watch.finish_step("gating calculation")
     assert not shown.isHidden()
     results = _gating_of(window)
-    expected = calculate_gating(mesh, (0.0, 0.0, 1.0), _gating_inputs(plane.offset_m))
+    expected = calculate_gating(mesh, (0.0, 0.0, 1.0), inputs)
     assert results["result"] == _all_digits(expected)
-    assert expected.value.sizing is not None
-    assert shown.ingate_table.rowCount() == len(expected.value.ingates)
-    assert expected.warnings
+    _assert_shows(watch, expected.value, len(expected.warnings))
     assert not window.is_modified
 
     gating_file = project.with_name(_GATING_FILE)
@@ -831,6 +866,7 @@ def _run_gating_steps(watch: SessionWatch, project: Path) -> None:
     panel.load_button.click()
     watch.finish_step("gating inputs loaded")
     assert not panel.is_modified
+    assert panel.inputs() == inputs
     panel.calculate_button.click()
     watch.finish_step("gating calculation with the loaded inputs")
     assert _gating_of(window) == results
