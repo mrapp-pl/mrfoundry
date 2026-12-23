@@ -63,7 +63,8 @@ def parting_height_in_range(offset_m: float, low_m: float, high_m: float) -> boo
     millimeters, so the exact edge of a model with float32 vertices (e.g. 119.99999731 mm
     for a 120 mm block) is accepted; the same comparison is used here, without an epsilon.
     The rounding is that of :func:`parting_height_text`, so a refused height never reads the
-    same as the end of the range it lies beyond. A value that is not finite is refused.
+    same as the end of the range it lies beyond (below ``PLAIN_DECIMAL_MAX``). A value that
+    is not finite is refused.
     """
     if not all(math.isfinite(m_to_mm(value)) for value in (offset_m, low_m, high_m)):
         return False

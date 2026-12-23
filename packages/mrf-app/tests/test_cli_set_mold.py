@@ -305,3 +305,29 @@ def test_a_height_that_reads_as_the_edge_on_the_panel_gets_no_note(
     captured = capsys.readouterr()
     assert "note:" not in captured.err
     assert "parting plane: 12345.65 mm along the mold top (flat)" in captured.out
+
+
+def test_the_note_also_gives_the_edge_as_the_parting_plane_line_prints_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _box_project(tmp_path, capsys, top_mm=119.9951)
+    args = ["set-mold", str(path), "--top", "+z", "--parting-height", "120"]
+    assert cli.main(args) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert captured.err.splitlines() == [
+        "note: the parting height 120 mm was adjusted to the model edge, 119.995 mm "
+        "(shown as 120 mm)"
+    ]
+    assert "parting plane: 120 mm along the mold top (flat)" in captured.out
+
+
+@pytest.mark.parametrize("height_mm", ["-0", "-1e-10"])
+def test_a_negative_zero_height_gets_no_note(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], height_mm: str
+) -> None:
+    path = _box_project(tmp_path, capsys, top_mm=40.0)
+    args = ["set-mold", str(path), "--top", "+z", f"--parting-height={height_mm}"]
+    assert cli.main(args) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert "note:" not in captured.err
+    assert "parting plane: 0 mm along the mold top (flat)" in captured.out

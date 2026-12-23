@@ -290,7 +290,8 @@ def _check_parting_range(
     a model with float32 vertices is accepted and then stored as the true edge. A note on
     ``err`` says so when the stored height differs from the given one at six significant
     digits. Where those are no finer than the panel's decimals (from 1 m up) there is no note:
-    the two heights read the same on the panel.
+    the two heights read the same on the panel. The note also gives the edge as the panel
+    shows it where that differs, because the ``parting plane:`` line prints it that way.
     """
     from mrfoundry.app.model_readers import build_reader_registry
     from mrfoundry.app.parting_range import (
@@ -308,11 +309,14 @@ def _check_parting_range(
             f"the mold top: {parting_height_text(low_m)} to {parting_height_text(high_m)} mm"
         )
     stored_m = min(max(offset_m, low_m), high_m)
-    given = format_significant(m_to_mm(offset_m))
+    given = format_significant(m_to_mm(display_zero(offset_m, LENGTH_ZERO_BELOW_M)))
     stored = format_significant(m_to_mm(display_zero(stored_m, LENGTH_ZERO_BELOW_M)))
     if given != stored and abs(m_to_mm(offset_m)) < _NOTE_BELOW_MM:
+        shown = parting_height_text(stored_m)
+        rounded = "" if shown == stored else f" (shown as {shown} mm)"
         print(
-            f"note: the parting height {given} mm was adjusted to the model edge, {stored} mm",
+            f"note: the parting height {given} mm was adjusted to the model edge, "
+            f"{stored} mm{rounded}",
             file=err,
         )
     return stored_m
