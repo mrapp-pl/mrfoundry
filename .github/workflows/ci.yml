@@ -64,31 +64,6 @@ jobs:
           --out-dir "${{ runner.temp }}/mrf-native-warnings"
           --config-setting cmake.define.MRF_NATIVE_WARNINGS=ON
 
-      - name: TEMPORARY probe, warnings of PR 1885 (listed, not errors)
-        shell: bash
-        run: |
-          git fetch --depth 1 origin feat/native-bvh-distance
-          git worktree add --detach ../p1885 FETCH_HEAD
-          sed -n '/^# Compiler warnings of our own/,/^endif()/p' packages/mrf-native/CMakeLists.txt \
-            | sed '/COMPILE_WARNING_AS_ERROR/d' >> ../p1885/packages/mrf-native/CMakeLists.txt
-          tail -20 ../p1885/packages/mrf-native/CMakeLists.txt
-          cd ../p1885
-          uv build --wheel --package mrf-native --out-dir ../p1885-out \
-            --config-setting cmake.define.MRF_NATIVE_WARNINGS=ON --config-setting build.verbose=true
-
-      - name: TEMPORARY probe, a planted warning must fail the build
-        shell: bash
-        run: |
-          git worktree add --detach ../pbad HEAD
-          cd ../pbad
-          sed -i 's/^std::int64_t add(/int planted(int unused_probe) { return 0; }\n&/' packages/mrf-native/src/native.cpp
-          git diff
-          if uv build --wheel --package mrf-native --out-dir ../pbad-out \
-            --config-setting cmake.define.MRF_NATIVE_WARNINGS=ON --config-setting build.verbose=true; then
-            echo "::error::the planted warning was not caught"
-            exit 1
-          fi
-
       - name: pytest (not slow)
         run: uv run pytest -m "not slow"
 
