@@ -41,9 +41,11 @@ memory and time a step takes: [model-size-and-memory.md](model-size-and-memory.m
 
 ### The app does not start because it has no folder it can write to
 
-- **You see:** a message box, and in a console start one line on stderr, that begins with
+- **You see:** a message box, and in a console start the last line on stderr (after `error:`),
+  that begins with
   `mrFOUNDRY Cast Design cannot start because it has no folder it can write to.` and ends with the
-  error `<error>` of the library. The text is always in English.
+  error `<error>` of the library. The text is always in English. The library may print a line of
+  its own before it.
 - **Cause:** a library of the 3D view (Matplotlib) needs a folder for its cache, and neither its
   own folder, which `<error>` names, nor a temporary folder is writable.
 - **What to do:** make one of the two folders writable, or set the environment variable

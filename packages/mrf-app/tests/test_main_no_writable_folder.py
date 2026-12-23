@@ -35,10 +35,12 @@ _ERROR = OSError("no folder /ro/matplotlib; set the MPLCONFIGDIR environment var
 
 
 @pytest.mark.gui
-@pytest.mark.parametrize("args", [[], ["--smoke-test"]])
+@pytest.mark.parametrize("smoke_test", [False, True])
 def test_start_without_a_writable_folder_ends_with_one_line(
-    tmp_path: Path, args: list[str]
+    tmp_path: Path, smoke_test: bool
 ) -> None:
+    log = tmp_path / "smoke.log"
+    args = ["--smoke-test", "--smoke-test-log", str(log)] if smoke_test else []
     blocker = tmp_path / "file"
     blocker.touch()
     folder = blocker / "matplotlib"  # below a file: cannot be created, not even by root
@@ -58,6 +60,22 @@ def test_start_without_a_writable_folder_ends_with_one_line(
     last_line = result.stderr.splitlines()[-1]
     assert last_line.startswith(f"error: {APP_NAME} cannot start because it has no folder")
     assert str(folder) in last_line
+    if smoke_test:
+        assert log.read_text(encoding="utf-8").splitlines() == [last_line]
+
+
+def test_the_smoke_test_log_says_it_when_there_is_no_stderr(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(sys, "stderr", None)
+    log = tmp_path / "smoke.log"
+
+    for path in (log, tmp_path / "missing" / "smoke.log"):  # the second cannot be written
+        main_module._report_no_writable_folder(
+            _ERROR, ["mrf-app"], message_box=False, log_path=path
+        )
+
+    assert str(_ERROR) in log.read_text(encoding="utf-8")
 
 
 def _boxes(monkeypatch: pytest.MonkeyPatch, platform: str) -> list[tuple[str, str]]:

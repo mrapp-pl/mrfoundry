@@ -19,6 +19,7 @@ cache. :func:`main` reports that failure in words instead of a traceback.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import logging
 import os
 import sys
@@ -246,12 +247,15 @@ def _can_show_message_box() -> bool:
     )
 
 
-def _report_no_writable_folder(error: OSError, qt_argv: list[str], *, message_box: bool) -> None:
+def _report_no_writable_folder(
+    error: OSError, qt_argv: list[str], *, message_box: bool, log_path: Path | None = None
+) -> None:
     """Say that the app cannot start without a writable folder, and which folder that is.
 
     The text goes to stderr (if there is one) as one line and, with ``message_box``, to a
-    message box where Qt can show one: the windowed installer build has no stderr. It is in
-    English: the translations are not loaded yet.
+    message box where Qt can show one: the windowed installer build has no stderr. It also goes
+    to ``log_path``, the smoke test log, when given. It is in English: the translations are not
+    loaded yet.
     """
     text = (
         "mrFOUNDRY Cast Design cannot start because it has no folder it can write to. Make the "
@@ -260,6 +264,10 @@ def _report_no_writable_folder(error: OSError, qt_argv: list[str], *, message_bo
     )
     if sys.stderr is not None:
         print(f"error: {text}", file=sys.stderr)
+    if log_path is not None:
+        # The log may be in a folder that is not writable either; stderr is all there is then.
+        with contextlib.suppress(OSError):
+            log_path.write_text(f"error: {text}\n", encoding="utf-8")
     if not message_box or not _can_show_message_box():
         return
     app = QApplication.instance() or QApplication(qt_argv)
@@ -277,7 +285,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     except OSError as error:
         if not _is_no_writable_folder(error):
             raise
-        _report_no_writable_folder(error, qt_argv, message_box=not args.smoke_test)
+        _report_no_writable_folder(
+            error,
+            qt_argv,
+            message_box=not args.smoke_test,
+            log_path=args.smoke_test_log if args.smoke_test else None,
+        )
         return 1
     if args.smoke_test:
         return run_smoke_test(qt_argv, args.smoke_test_log)
