@@ -344,8 +344,6 @@ def run_distance_analysis(
             be over the size limit; the project file is unchanged.
         mrfoundry.project.ProjectFileError: The project file cannot be read.
         mrfoundry.geometry.model_readers.ModelImportError: The stored model cannot be read.
-        TemporaryFolderError: The stored model cannot be read because of the folder for
-            temporary files, for example because its disk is full.
     """
     _check_positive("spacing_m", spacing_m)
     _check_positive("thinnest_wall_m", thinnest_wall_m)
