@@ -181,11 +181,9 @@ def show_refreshed_mold(
     """
     if shown == (window.mold_orientation, window.parting_plane):
         return
-    if window.parting_plane_actor is not None:
-        # Drawn again below; hidden, the old plane does not count when the view is fitted.
-        window.parting_plane_actor.SetVisibility(False)
-    show_mold_top(window, turn_view=window.mold_orientation != shown[0])
+    # The plane first, as in set_mold_top: turning the view fits it to the plane as well.
     show_parting_plane(window)
+    show_mold_top(window, turn_view=window.mold_orientation != shown[0])
 
 
 def show_parting_plane(window: "MainWindow") -> None:
@@ -228,6 +226,7 @@ def show_mold_top(window: "MainWindow", *, turn_view: bool) -> None:
         window._mold_top_actor = None
     orientation, surface = window.mold_orientation, window._surface_mesh
     if orientation is None or surface is None:
+        window.plotter.render()  # without the arrow that was removed
         return
     up = np.asarray(orientation.up, dtype=np.float64)
     center = surface.bounds_m.mean(axis=0)
