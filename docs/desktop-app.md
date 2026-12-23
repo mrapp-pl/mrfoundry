@@ -266,6 +266,21 @@ When it ends, the status bar says "Distance field ready. Voxel spacing \<spacing
 \<count>." If it fails, a dialog "Analysis failed" gives the reason. To keep results, use File >
 New project from model first.
 
+### Computation settings
+
+**Analysis > Computation settings** opens the dialog "Computation settings". It shows the
+processor cores, the memory and the OpenCL devices of the computer, and asks how many threads the
+analysis uses: "All available threads" (the default) or "Number of threads:" with a whole number
+from 1 to the number available. Fewer threads leave more of the processor to other programs; the
+result is the same. OK keeps the choice for the next analyses and the next start of the app;
+Cancel changes nothing.
+
+The number applies to **Analysis > Analyze** only: Find hot spots and the `mrf` commands do not
+read it. If the stored number is above the number available (for example after the settings were
+moved from another computer), the analysis uses the available threads and writes a warning to the
+log; the dialog says so too. The menu item is disabled while the app works, because a running
+analysis keeps the number it started with.
+
 ### Find hot spots
 
 **Analysis > Find hot spots** finds the hot spots (prominent local maxima of the distance field)
@@ -676,8 +691,8 @@ was not changed gets no second question. Declining writes nothing.
 Opening, creating, saving and exporting, importing a model, the analysis, Find hot spots,
 Check convergence (h/2) and Feeding routes run in the background, one at a time. While one
 runs, the progress bar is shown and the actions that would conflict (New project, Open project,
-Open recent, Open model, Analyze, Find hot spots, Save, Save as, Export report, Export STEP,
-Quit, the mold-top choices of the Orientation menu, Material > Alloy, the Parting plane panel,
+Open recent, Open model, Analyze, Find hot spots, Computation settings, Save, Save as,
+Export report, Export STEP, Quit, the mold-top choices of the Orientation menu, Material > Alloy, the Parting plane panel,
 the analyses list and the "Check convergence (h/2)" and "Feeding routes" buttons of the Feeding
 zones panel) are disabled, and files dropped on the window are refused. A job cannot be
 interrupted.

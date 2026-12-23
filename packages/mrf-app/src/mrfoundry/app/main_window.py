@@ -32,6 +32,9 @@ Material > Alloy sets the alloy of the project (workflow step 4) from the alloys
 foundry profile (:mod:`mrfoundry.app.alloy_dialog`). Like the mold top it is kept in the open
 project until File > Save.
 
+Analysis > Computation settings chooses how many threads the analysis uses
+(:mod:`mrfoundry.app.compute_settings_dialog`); the choice is kept in ``QSettings``.
+
 The menus, the tool bar and the keyboard shortcuts are built in
 :mod:`mrfoundry.app.main_window_menus`.
 
@@ -84,6 +87,7 @@ from vtkmodules.vtkRenderingCore import vtkTextActor
 from mrfoundry.app import (
     alloy_dialog,
     background_jobs,
+    compute_settings_dialog,
     main_window_analysis,
     main_window_camera,
     main_window_drop,
@@ -299,6 +303,7 @@ class MainWindow(QMainWindow):
     quit_action: QAction
     analysis_menu: QMenu
     analyze_action: QAction
+    compute_settings_action: QAction
     tool_bar: QToolBar
     orientation_menu: QMenu
     _mold_top_group: QActionGroup
@@ -571,6 +576,10 @@ class MainWindow(QMainWindow):
                 "Find the hot spots and feeding zones of the shown distance field; "
                 "the result is not saved in the project"
             )
+        )
+        self.compute_settings_action.setText(self.tr("&Computation settings..."))
+        self.compute_settings_action.setStatusTip(
+            self.tr("Choose how many processor threads the analysis uses")
         )
         self.tool_bar.setWindowTitle(self.tr("Tool bar"))
         self.progress_bar.setAccessibleName(self.tr("Job progress"))
@@ -1387,6 +1396,10 @@ class MainWindow(QMainWindow):
         """
         return main_window_analysis.start_analysis(self, resolution)
 
+    def choose_compute_settings_dialog(self) -> bool:
+        """Show the computation settings and store the choice for the next analyses."""
+        return compute_settings_dialog.choose_compute_settings_dialog(self)
+
     # -- hot spots and feeding zones ---------------------------------------------------
 
     @property
@@ -1651,6 +1664,9 @@ class MainWindow(QMainWindow):
         idle = not self.is_busy
         self.analyze_action.setEnabled(idle and self._surface_mesh is not None)
         self._update_hot_spot_action()
+        # A running analysis keeps the threads it started with: with the entry disabled, a new
+        # choice cannot look as if it changed that analysis.
+        self.compute_settings_action.setEnabled(idle)
         for action in (
             self.new_project_action,
             self.open_project_action,
