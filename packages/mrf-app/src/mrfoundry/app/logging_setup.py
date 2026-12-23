@@ -9,7 +9,8 @@ replaces the handler it added earlier instead of adding a second one.
   is the only place a traceback survives; :func:`install_excepthooks` sends uncaught
   exceptions (also those of Qt slots and threads) there too. A failed rotation (on Windows,
   another app instance holding the file open) never loses records: the handler keeps
-  appending to the current file and tries to rotate again later.
+  appending to the current file and tries to rotate again later. A file that cannot be
+  written (full disk) gives one line on stderr, not a traceback per record.
 * The CLI keeps stderr to one line per message (:func:`configure_cli_logging`): warnings
   and errors logged without a traceback are shown; tracebacks go to stderr only with
   ``--verbose``.
@@ -19,6 +20,8 @@ This module does not import Qt, so the CLI can use it without a display.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import logging
 import logging.handlers
 import sys
@@ -26,7 +29,7 @@ import threading
 import time
 from pathlib import Path
 from types import TracebackType
-from typing import Final
+from typing import Final, cast
 
 __all__ = [
     "LOG_FILE_NAME",
@@ -71,7 +74,7 @@ def _add_own_handler(logger: logging.Logger, handler: logging.Handler) -> None:
 
 
 class _RetryingRotatingFileHandler(logging.handlers.RotatingFileHandler):
-    """A rotating file handler that keeps writing when the rotation fails.
+    """A rotating file handler that survives a failed rotation and a full disk.
 
     On Windows a file that another process holds open cannot be renamed, so a second app
     instance makes :meth:`doRollover` raise :class:`PermissionError`. The stock handler
@@ -83,10 +86,77 @@ class _RetryingRotatingFileHandler(logging.handlers.RotatingFileHandler):
     and so on), as the stock rotation does before it renames the current file, so repeated
     failures can drop old backups earlier than successful rotations would (with three
     backups, one more). The current file, which holds the newest records, is never lost.
+
+    When the file cannot be written (for example a full disk), the stock handler prints a
+    traceback on stderr for every record. This handler prints one line, drops the record and
+    tries again with the next one. The first record that can be written follows a note with
+    the number of lost records. An error in the log call itself (for example wrong format
+    arguments) is reported as by the stock handler.
     """
+
+    _lost_records: int = 0
+    """Number of records dropped since the file was last written."""
 
     _next_rollover_attempt_s: float = float("-inf")
     """:func:`time.monotonic` value before which no rotation is attempted."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            # Formatted outside the inner try: an OSError raised by an argument of the log
+            # call is an error of that call, not of the file.
+            text = self.format(record) + self.terminator
+            try:
+                if self.shouldRollover(record):
+                    self.doRollover()
+                self._write(text)
+            except OSError as error:
+                self._drop_record(error)
+        except Exception:
+            self.handleError(record)
+
+    def _write(self, text: str) -> None:
+        """Write ``text`` to the file, after a note if records were lost before it."""
+        if self.stream is None:
+            self.stream = self._open()
+        if self._lost_records:
+            note = self._note(
+                "%d log record(s) lost here: the log file could not be written", self._lost_records
+            )
+            # The failed write may have left part of a line, so start a new one.
+            text = self.terminator + note + text
+        self.stream.write(text)
+        self.stream.flush()
+        self._lost_records = 0
+
+    def _drop_record(self, error: OSError) -> None:
+        """Count a record that could not be written; say so on stderr for the first one."""
+        stream, self.stream = self.stream, None
+        if stream is not None:
+            # Close the file below its buffers: closing the stream itself would try to write
+            # the buffered record once more and could add a record that is counted as lost.
+            with contextlib.suppress(OSError):
+                cast(io.BufferedWriter, stream.buffer).raw.close()
+        self._lost_records += 1
+        if self._lost_records == 1 and sys.stderr is not None:
+            with contextlib.suppress(OSError, ValueError):  # stderr is closed or full too
+                print(
+                    f"warning: cannot write to the log file {self.baseFilename}: "
+                    f"{error.strerror or error}",
+                    file=sys.stderr,
+                )
+
+    def _note(self, message: str, *args: object) -> str:
+        """Return a warning of this handler itself as a line for the log file."""
+        record = logging.makeLogRecord(
+            {
+                "name": __name__,
+                "levelno": logging.WARNING,
+                "levelname": logging.getLevelName(logging.WARNING),
+                "msg": message,
+                "args": args,
+            }
+        )
+        return self.format(record) + self.terminator
 
     def shouldRollover(self, record: logging.LogRecord) -> bool:
         if time.monotonic() < self._next_rollover_attempt_s:
@@ -101,24 +171,23 @@ class _RetryingRotatingFileHandler(logging.handlers.RotatingFileHandler):
             if self.stream is None:  # closed by the failed rotation
                 self.stream = self._open()
             # Say in the file itself why it grows past its size limit.
-            note = logging.makeLogRecord(
-                {
-                    "name": __name__,
-                    "levelno": logging.WARNING,
-                    "levelname": logging.getLevelName(logging.WARNING),
-                    "msg": "log rotation failed (%s); appending to this file, next try in %g s",
-                    "args": (error, _ROLLOVER_RETRY_INTERVAL_S),
-                }
+            self.stream.write(
+                self._note(
+                    "log rotation failed (%s); appending to this file, next try in %g s",
+                    error,
+                    _ROLLOVER_RETRY_INTERVAL_S,
+                )
             )
-            self.stream.write(self.format(note) + self.terminator)
 
 
 def configure_file_logging(folder: Path, level: int = logging.INFO) -> Path:
     """Log the project's records to a rotating file in ``folder`` and return its path.
 
     Creates ``folder`` if needed. If the file cannot be rotated (another app instance holds
-    it open on Windows), records are still appended to it. Safe to call repeatedly: the
-    handler of an earlier call is replaced, so records are never written twice.
+    it open on Windows), records are still appended to it. While it cannot be written (full
+    disk), records are lost; one line on stderr and, later, a note in the file say so. Safe to
+    call repeatedly: the handler of an earlier call is replaced, so records are never written
+    twice.
     """
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / LOG_FILE_NAME
