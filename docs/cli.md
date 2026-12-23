@@ -214,11 +214,33 @@ Spacing, wall thickness and distances are printed in millimeters. The solidifica
 of the whole casting is printed in millimeters with its volume and cooling area; the
 shape-factor values `r/k` are only a comparison, not the modulus. The thinnest wall is either
 the value given with `--thinnest-wall-mm`, or an estimate that the grid generation refines
-until it settles; when the grid does not resolve the whole solid it prints
-`not determined`. Warnings are printed on stderr as `warning: ...`, with a `hint:` line when
-a finer `--spacing-mm` or a given `--thinnest-wall-mm` would help (for a closed gap only a
-finer `--spacing-mm` helps). Warnings do not change the
-exit code.
+until it settles. Instead of an estimate it prints `not determined` when the grid does not
+resolve the whole solid, and `not found` when no voxel center lies inside the solid.
+
+Warnings are printed on stderr as `warning: ...` and do not change the exit code. One `hint:`
+line that names the options to use follows them, for the first of these cases that applies:
+
+- a gap narrower than a voxel is closed on the grid (only a finer `--spacing-mm` helps),
+- part of the solid is missing from the grid (a finer `--spacing-mm` or a given
+  `--thinnest-wall-mm`),
+- the *estimated* thinnest wall is unreliable, for example with too few voxels across it (a
+  given `--thinnest-wall-mm` or `--spacing-mm`).
+
+Other warnings come without a hint, even when a finer spacing would help; many of them name the
+remedy themselves. A *given* thinnest wall with too few voxels across it, for example, gives
+only a warning: use a finer `--spacing-mm`. Two 10 mm cubes 90 mm apart with a far too coarse
+spacing give four warnings and no hint:
+
+```text
+$ mrf analyze gap.mrcast --spacing-mm 1000
+...
+thinnest wall: not found
+...
+warning: only 0.09 voxels across the model, whose smallest bounding-box extent is 0.01 m (voxel 0.11 m); at least 4 voxels are needed across the model, so the distance field is unreliable; give a finer voxel spacing
+warning: no voxel center lies inside the solid; the spacing is too coarse
+warning: region 1 has no voxel; its modulus is undefined
+warning: the modulus may be too large: 100.0% of the casting surface has no voxel of a region within one voxel (at most 1% allowed), so its cooling area is not counted; give a finer voxel spacing
+```
 
 ### `mrf run`
 
@@ -622,6 +644,7 @@ necks: 1
 neck: zones 1-2, radius 4 mm
 k = r / M is a number for comparison only, not a classification
 total time: 0.016 s
+warning: only about 2.00 voxels across the thinnest wall of the casting (estimated 0.008 m, voxel 0.004 m; at least 4 are needed): the distance field in that wall is unreliable, so the hot spots, feeding zones and necks in it and next to it depend on the grid; give a finer voxel spacing
 ```
 
 `--convergence` also runs the hot-spot search at the voxel spacing h of the analysis and at h/2
@@ -644,7 +667,7 @@ voxels at h and more; fewer voxels took less". The convergence check rebuilds th
 the casting model, so the zone numbers in its
 `match:` lines refer to that grid, not necessarily to the zone table above. Both
 parts print after the zone table, on stdout; their warnings go to stderr. Nothing is stored.
-For the dumbbell above:
+For the dumbbell above (only stdout is shown; the run also prints warnings):
 
 ```text
 $ mrf hot-spots dumbbell.mrcast --convergence --riser-zone 1
@@ -670,8 +693,8 @@ holds for `M` and `k` when they cannot be determined. `k = r / M` is a number fo
 only, not a classification of the shape. A neck line gives the two zones it joins and the neck radius.
 Warnings of the analysis are printed on stderr as
 `warning: ...` and do not change the exit code. The coarse spacing of the example is for
-speed; the analysis run before it warned that only about 2 voxels cross the thinnest wall, so
-use a finer `--spacing-mm` for real work.
+speed: both the analysis run before it and `mrf hot-spots` itself warn that only about 2 voxels
+cross the thinnest wall, so use a finer `--spacing-mm` for real work.
 
 Exit codes are the ones of the other commands: 0 success (warnings allowed), 1 error, 2 invalid
 command line, 130 interrupted with Ctrl-C.
@@ -689,8 +712,16 @@ mrf hot-spots: error: argument --min-prominence-mm: must be 0 or more and finite
 (exit 2)
 ```
 
-The other errors with exit code 1 are a project file that does not exist, a project without any
-analysis (`run 'mrf analyze' first`) and a project whose analyses stored no distance field.
+Other errors with exit code 1 include a project file that does not exist, a project without any
+analysis (`run 'mrf analyze' first`), a project whose analyses stored no distance field, and a
+stored field without any voxel inside the solid, as after the run of `gap.mrcast` under
+[`mrf analyze`](#mrf-analyze):
+
+```text
+$ mrf hot-spots gap.mrcast
+error: the grid has no voxel inside the solid
+(exit 1)
+```
 
 ### `mrf report`
 
@@ -805,7 +836,7 @@ validity check: passed
 read-back check: passed
 volume: 0.000384 m3
 
-$ mrf export-step block.mrcast -o out.step       # imported from an STL file
+$ mrf export-step block.mrcast -o block.step     # imported from an STL file
 error: the project has no STEP solid in 'cad/': its model 'input/block.stl' is not a STEP file, so it has only a surface mesh
 (exit 1)
 ```
