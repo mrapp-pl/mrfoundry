@@ -784,6 +784,8 @@ def test_the_buttons_stay_on_a_screen_too_low_for_the_texts(
     dialog.resize(1, 1)  # narrower: the texts need even more height
     qapp.processEvents()
 
+    # On Windows, Qt would else force the full height of the texts at every resize.
+    assert not dialog.hasHeightForWidth()
     assert dialog.frameGeometry().top() >= 0
     assert dialog.frameGeometry().bottom() < screen_px
     for widget in (dialog.error_label, dialog.buttons):

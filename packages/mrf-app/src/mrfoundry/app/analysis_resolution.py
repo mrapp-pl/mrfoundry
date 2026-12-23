@@ -389,6 +389,14 @@ class AnalysisResolutionDialog(QDialog):
             self._fit_to_another_screen()
         return handled
 
+    def hasHeightForWidth(self) -> bool:
+        """``False``: the dialog itself keeps its height, see :meth:`_keep_texts_visible`.
+
+        On Windows, Qt makes a window with height for width as high as all its texts at every
+        change of its size, also where the screen is lower than that.
+        """
+        return False
+
     def paintEvent(self, event: QPaintEvent) -> None:
         super().paintEvent(event)
         if self.scroll_area.hasFocus():  # it has no frame of its own to show that
