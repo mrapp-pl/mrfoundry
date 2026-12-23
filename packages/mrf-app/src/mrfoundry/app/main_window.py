@@ -282,7 +282,8 @@ class MainWindow(QMainWindow):
     job_finished = Signal(str, bool)
     """A background job ended: its kind (a ``JOB_*`` constant) and whether it succeeded.
 
-    Emitted after the window has shown the result or the error and enabled its actions."""
+    Emitted after the window has shown the result or the error and enabled its actions. A save
+    that runs again after the user answered a question about it is one job here."""
 
     # Created by main_window_menus.build_menus, in the order of the menus.
     file_menu: QMenu
@@ -380,9 +381,15 @@ class MainWindow(QMainWindow):
         self._analysis_failed = False
         self._project_path: Path | None = None
         self._loaded_project: LoadedProject | None = None
+        # The open project as the window last read it from its file or wrote it, without the
+        # unsaved changes. Saving compares both with the file to see who changed a setting.
+        self._saved_project: LoadedProject | None = None
         self._modified = False
         # Called after the running save job has succeeded (see save_current_project).
         self._after_save: Callable[[], object] | None = None
+        # Starts the failed job again, with the user's answer to a question its failure handler
+        # asked; called when the failed job has ended (see main_window_jobs.finish_job).
+        self._retry_job: Callable[[], bool] | None = None
         self._mold_top_actor: pv.Actor | None = None
         self._parting_plane_actor: pv.Actor | None = None
 
@@ -894,7 +901,7 @@ class MainWindow(QMainWindow):
 
     @property
     def loaded_project(self) -> LoadedProject | None:
-        """The open project as last read or saved, or ``None`` without a project."""
+        """The open project with its unsaved changes, or ``None`` without a project."""
         return self._loaded_project
 
     def load_model(self, path: Path, source_unit: str | None = None) -> bool:
@@ -1157,6 +1164,7 @@ class MainWindow(QMainWindow):
     def _set_project(self, path: Path | None, loaded: LoadedProject | None) -> None:
         self._project_path = path
         self._loaded_project = loaded
+        self._saved_project = loaded
         self._modified = False
         self.project_panel.set_project(loaded.project if loaded is not None else None, path)
         self.project_panel.setVisible(loaded is not None)

@@ -63,7 +63,12 @@ from mrfoundry.workflow.model_import import (
 )
 from mrfoundry.workflow.project_merge import (
     MODEL_IDENTITY_FIELDS,
+    MoldSetting,
     ProjectMismatchError,
+    ProjectSetting,
+    SettingConflict,
+    SettingConflictError,
+    SettingValue,
     check_same_model,
     merge_stored_analyses,
 )
@@ -104,9 +109,14 @@ __all__ = [
     "IngatePlacement",
     "LossCoefficientInput",
     "ManualPourTime",
+    "MoldSetting",
     "PourTimeInput",
     "PourTimeMethod",
     "ProjectMismatchError",
+    "ProjectSetting",
+    "SettingConflict",
+    "SettingConflictError",
+    "SettingValue",
     "SourcedValue",
     "SqrtMassPourTime",
     "StageReporter",
