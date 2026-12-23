@@ -29,7 +29,14 @@ from mrfoundry.core.constants import (
     TODO_SOURCE,
     Confidence,
     SourceRef,
-    missing_directory_message,
+)
+from mrfoundry.core.path_checks import (
+    PathReadError,
+    PathReadErrorHandler,
+    directory_problem,
+    is_directory,
+    list_directory,
+    walk_directory,
 )
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.tomlfile import load_toml_file
@@ -1045,23 +1052,43 @@ UNLOADED_PATH_MESSAGE: Final = (
 )
 
 
-def material_files(directory: Path) -> tuple[Path, ...]:
-    """The material files of a layer directory: ``*.toml`` directly in it, sorted."""
-    return tuple(sorted(directory.glob(f"*{MATERIAL_FILE_SUFFIX}")))
+def material_files(
+    directory: Path, *, on_error: PathReadErrorHandler | None = None
+) -> tuple[Path, ...]:
+    """The material files of a layer directory: ``*.toml`` directly in it, sorted.
+
+    Raises:
+        mrfoundry.core.path_checks.PathReadError: if the directory cannot be listed. With
+            ``on_error`` the error goes there instead, and there are no files.
+    """
+    # Like Path.glob, Path.match ignores case on Windows only.
+    return tuple(
+        path
+        for path in list_directory(directory, on_error=on_error)
+        if path.match(f"*{MATERIAL_FILE_SUFFIX}")
+    )
 
 
-def unloaded_layer_paths(directory: Path) -> tuple[Path, ...]:
+def unloaded_layer_paths(
+    directory: Path, *, on_error: PathReadErrorHandler | None = None
+) -> tuple[Path, ...]:
     """Paths in a layer directory that look like material data but would not be loaded.
 
     These are files whose suffix is ``.toml`` in another letter case (``STEEL.TOML``) and
     subdirectories that hold a ``.toml`` file at any depth. Skipping them silently would leave
     the public values in use while the foundry believes its own are, so they are errors
     (rule 11).
+
+    Raises:
+        mrfoundry.core.path_checks.PathReadError: if the directory or a directory below it
+            cannot be listed, or an entry cannot be checked, so that such a file could be missed.
+            With ``on_error`` the error goes there instead, and the rest is still searched.
     """
     unloaded: list[Path] = []
-    for path in sorted(directory.iterdir()):
-        if path.is_dir():
-            if any(item.suffix.lower() == MATERIAL_FILE_SUFFIX for item in path.rglob("*")):
+    for path in list_directory(directory, on_error=on_error):
+        if is_directory(path, on_error=on_error):
+            below = walk_directory(path, on_error=on_error)
+            if any(item.suffix.lower() == MATERIAL_FILE_SUFFIX for item in below):
                 unloaded.append(path)
         elif path.suffix.lower() == MATERIAL_FILE_SUFFIX and path.suffix != MATERIAL_FILE_SUFFIX:
             unloaded.append(path)
@@ -1069,12 +1096,18 @@ def unloaded_layer_paths(directory: Path) -> tuple[Path, ...]:
 
 
 def _load_layer(directory: Path) -> dict[str, tuple[Material, Path]]:
-    if not directory.is_dir():
-        raise MaterialLoadError(directory, missing_directory_message(directory, "materials"))
-    for path in unloaded_layer_paths(directory):
+    problem = directory_problem(directory, "materials")
+    if problem is not None:
+        raise MaterialLoadError(directory, problem)
+    try:
+        unloaded = unloaded_layer_paths(directory)
+        files = material_files(directory)
+    except PathReadError as error:
+        raise MaterialLoadError(error.path, error.message) from error
+    for path in unloaded:
         raise MaterialLoadError(path, UNLOADED_PATH_MESSAGE)
     found: dict[str, tuple[Material, Path]] = {}
-    for path in material_files(directory):
+    for path in files:
         material = load_material_file(path)
         # File names are unique in a directory, so this also makes ids unique within a layer.
         if path.name != material_file_name(material.id):
@@ -1310,9 +1343,10 @@ def load_materials(public_dir: Path, user_dir: Path | None = None) -> MaterialRe
     ``sub/steel.toml``) is an error, never skipped silently.
 
     Raises:
-        MaterialLoadError: if a directory does not exist, is not a directory or holds such a
-            file, a file fails to load, a file is not named after its material id, the layers
-            are inconsistent, or an interface names an alloy or mold that is not loaded.
+        MaterialLoadError: if a directory does not exist, is not a directory, cannot be listed
+            (also a subdirectory) or holds such a file, a file fails to load, a file is not named
+            after its material id, the layers are inconsistent, or an interface names an alloy or
+            mold that is not loaded.
     """
     public = _load_layer(public_dir)
     user = _load_layer(user_dir) if user_dir is not None else {}
