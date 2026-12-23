@@ -95,15 +95,23 @@ def _open_project(window: "MainWindow", model: Path, unit: str | None) -> Path:
     return project
 
 
-def _refuse_checks(monkeypatch: pytest.MonkeyPatch, target: Path, *, hide_errors: bool) -> None:
+def _refuse_checks(
+    monkeypatch: pytest.MonkeyPatch, target: Path, *, hide_errors: bool, allowed: int = 0
+) -> None:
     """Refuse the status of ``target``; with ``hide_errors`` as ``pathlib`` of Python 3.14 does.
 
-    Raised by a patch: the superuser and Windows do not follow chmod.
+    The first ``allowed`` checks still succeed, as when the access is lost in between. The
+    error is raised by a patch: the superuser and Windows do not follow chmod.
     """
     path_stat, path_exists, path_is_dir = Path.stat, Path.exists, Path.is_dir
+    left = allowed
 
     def stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        nonlocal left
         if path == target:
+            if left > 0:
+                left -= 1
+                return path_stat(path, follow_symlinks=follow_symlinks)
             raise PermissionError(13, "Permission denied", str(target))
         return path_stat(path, follow_symlinks=follow_symlinks)
 
@@ -139,20 +147,25 @@ def _record_dialogs(monkeypatch: pytest.MonkeyPatch, chosen: Path) -> list[tuple
     return shown
 
 
-@pytest.mark.parametrize("chosen_name", ["copy", "copy.mrcast"])
+@pytest.mark.parametrize(
+    ("chosen_name", "allowed"),
+    # With one allowed check the target is no folder, and whether it exists cannot be told.
+    [("copy", 0), ("copy.mrcast", 0), ("copy", 1)],
+)
 def test_save_as(
     window: "MainWindow",
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     uncaught: list[BaseException],
     chosen_name: str,
+    allowed: int,
     hide_errors: bool,
 ) -> None:
     project = _open_project(window, _stl_model(tmp_path), "mm")
     target = tmp_path / "copy.mrcast"
     target.write_bytes(b"old")
     shown = _record_dialogs(monkeypatch, tmp_path / chosen_name)
-    _refuse_checks(monkeypatch, target, hide_errors=hide_errors)
+    _refuse_checks(monkeypatch, target, hide_errors=hide_errors, allowed=allowed)
 
     window.save_project_as_action.trigger()
     job_started = window.is_busy

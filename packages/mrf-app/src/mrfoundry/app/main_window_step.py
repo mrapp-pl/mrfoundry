@@ -72,7 +72,7 @@ def export_step_dialog(window: "MainWindow") -> bool:
     """Ask for a STEP file and write the solid of the open project to it.
 
     Returns whether the export job started: ``False`` without a solid, when the dialog
-    is cancelled or while another job runs.
+    gives no file to write (``MainWindow._ask_save_path``) or while another job runs.
     """
     path = window._project_path
     if path is None or not window.has_step_solid or window.is_busy:

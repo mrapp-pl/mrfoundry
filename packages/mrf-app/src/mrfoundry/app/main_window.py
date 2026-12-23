@@ -777,7 +777,7 @@ class MainWindow(QMainWindow):
         """Ask where to save the new project of ``model``; return the path or ``None``.
 
         ``.mrcast`` is added to a name without it (:meth:`project_output_path`), and the user
-        is asked before an existing file is replaced.
+        is asked before an existing file is replaced. ``None`` as for :meth:`_ask_save_path`.
         """
         return self._ask_save_path(
             self.tr("Save the new project"),

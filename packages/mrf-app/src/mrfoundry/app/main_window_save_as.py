@@ -47,7 +47,7 @@ def save_as_dialog(window: "MainWindow") -> bool:
     The dialog starts at the open project's file, or at the model's name with ``.mrcast``.
     ``.mrcast`` is added to a name without it, and the user is asked before an existing file
     is replaced (``MainWindow._ask_save_path``). Returns whether the save started: ``False``
-    when there is nothing to save, the dialog is cancelled or another job runs.
+    when there is nothing to save, the dialog gives no file to write or another job runs.
     """
     window.parting_plane_panel.commit_pending_input()
     if window.is_busy or not can_save_as(window):
