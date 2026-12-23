@@ -8,6 +8,7 @@ import pytest
 
 from mrfoundry.app import field_panel as field_panel_module
 from mrfoundry.app.field_panel import FieldPanel, format_mm
+from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.project_panel import ProjectPanel
 from mrfoundry.mesh.resolution import (
     GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
@@ -69,6 +70,36 @@ def test_parting_plane_line_shows_zero(qapp: "QApplication", offset_m: float, po
     panel.decimal_point = lambda: point
     panel.set_project(_project(offset_m), None)
     assert "Parting plane: 0 mm along the mold top" in panel.info_text()
+
+
+@pytest.mark.parametrize(
+    ("offset_m", "text"),
+    [
+        (2.5123456, "2512.35"),  # four significant digits would read 2512
+        (0.1234, "123.4"),
+        (0.12, "120"),
+        (12.0, "12000"),
+        # Exact ties: Qt rounds them away from zero, Python's format to even.
+        (2.512125, "2512.13"),
+        (-2.512125, "-2512.13"),
+        (-0.000001, "0"),  # rounds to zero: no minus sign
+    ],
+)
+@pytest.mark.parametrize(("language", "point"), [("en", "."), ("pl", ",")])
+def test_parting_plane_line_agrees_with_the_parting_plane_panel(
+    qapp: "QApplication", offset_m: float, text: str, language: str, point: str
+) -> None:
+    text = text.replace(".", point)
+    panel = ProjectPanel()
+    panel.decimal_point = lambda: point
+    panel.set_project(_project(offset_m), None)
+    assert f"Parting plane: {text} mm along the mold top" in panel.info_text()
+
+    parting_panel = PartingPlanePanel()
+    parting_panel.set_ui_language(language)
+    parting_panel.set_state((-20.0, 20.0), offset_m, has_orientation=True, editable=True)
+    shown = parting_panel.offset_spin.cleanText()
+    assert shown.rstrip("0").rstrip(point) == text
 
 
 @pytest.mark.parametrize(("point", "count"), [(".", "3.996"), (",", "3,996")])
