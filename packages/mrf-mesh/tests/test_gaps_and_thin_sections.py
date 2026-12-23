@@ -631,7 +631,8 @@ def test_the_normal_error_of_a_triangle_without_area_is_a_right_angle() -> None:
 @pytest.mark.parametrize("angle_deg", [30.0, 44.9, 45.0, 45.1])
 @pytest.mark.parametrize("float32", [False, True], ids=["float64", "float32"])
 def test_the_search_on_a_wedge_is_the_definition(angle_deg: float, float32: bool) -> None:
-    prism = _moved(_rotated(_prism(math.radians(angle_deg), 0.08, 0.1), *ROTATIONS[2]), (1, 2, 3))
+    prism = _rotated(_prism(math.radians(angle_deg), 0.08, 0.1), 0.6, (1.0, 1.0, 0.3))
+    prism = _moved(prism, (1.0, 2.0, 3.0))
     if float32:
         prism = _as_float32_stl(prism)
     points, index = fill_check._surface_samples(prism.triangles_m, 3_000)
