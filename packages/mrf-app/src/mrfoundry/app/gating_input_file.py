@@ -32,6 +32,7 @@ number: this module holds no example value, so that none is copied into a calcul
     value = ...
     source_keys = ["AuthorYear"]
     valid_range = { min = ..., max = ... }  # optional; both bounds are needed
+    effective_head_method = "fill_profile"  # optional; or "two_heights", "other"
 
     [pour_time.sqrt_mass]               # exactly one of the three pour time tables
     coefficient_s_per_sqrt_kg = { value = ..., source_keys = ["AuthorYear"] }
@@ -71,8 +72,10 @@ gives its ``missing_source`` warning. Whether a key is in a bibliography is not 
 The gate level is the one missing value that is not an error:
 :attr:`GatingInputFile.gate_level_m` is then ``None``, and the caller has to give a level to
 :meth:`GatingInputFile.to_inputs`. No other value is filled in. ``riser_volumes_m3``,
-``flow_split``, ``filters``, ``valid_range`` and ``area_m2`` may be left out because
-``GatingInputs`` itself does not require them.
+``flow_split``, ``filters``, ``valid_range``, ``effective_head_method`` and ``area_m2`` may be
+left out because ``GatingInputs`` itself does not require them. ``effective_head_method`` says how
+the effective heads behind ``mu`` were obtained; without it, or with another method than
+``fill_profile``, the calculation gives a warning.
 
 What is checked where
 ---------------------
@@ -99,10 +102,16 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, get_args
+from typing import Final, cast, get_args
 
 from mrfoundry.core.constants import BIBTEX_KEY_PATTERN, TODO_SOURCE
-from mrfoundry.core.profile import POUR_TIME_UNIT, MassBasis, MoldClass, SystemType
+from mrfoundry.core.profile import (
+    POUR_TIME_UNIT,
+    EffectiveHeadMethod,
+    MassBasis,
+    MoldClass,
+    SystemType,
+)
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.tomlfile import load_toml_file
 from mrfoundry.core.validity import ValidityRange
@@ -264,7 +273,7 @@ def read_gating_input_file(path: Path) -> GatingInputFile:
 
 
 def _loss_coefficient(table: _Table) -> LossCoefficientInput:
-    table.only_keys("value", "source_keys", "valid_range")
+    table.only_keys("value", "source_keys", "valid_range", "effective_head_method")
     valid_range = None
     if table.has("valid_range"):
         bounds = table.table("valid_range")
@@ -273,8 +282,17 @@ def _loss_coefficient(table: _Table) -> LossCoefficientInput:
         if low > high:
             raise bounds.error("min", f"{low} is greater than max, {high}")
         valid_range = ValidityRange(min=low, max=high, unit="1")
+    head_method = None
+    if table.has("effective_head_method"):
+        head_method = cast(
+            EffectiveHeadMethod,
+            table.choice("effective_head_method", get_args(EffectiveHeadMethod)),
+        )
     return LossCoefficientInput(
-        value=table.number("value"), source_keys=table.source_keys(), valid_range=valid_range
+        value=table.number("value"),
+        source_keys=table.source_keys(),
+        valid_range=valid_range,
+        effective_head_method=head_method,
     )
 
 

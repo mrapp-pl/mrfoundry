@@ -25,6 +25,7 @@ from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.t0 import boxes_union_mesh
 from mrfoundry.rules import gating as rules
 from mrfoundry.workflow import (
+    LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY,
     ChartPourTime,
     FilterInput,
     GatingInputs,
@@ -78,6 +79,7 @@ source_keys = ["FakeSolid2000", "profile:fake_foundry@r1#density"]
 value = 0.5
 source_keys = ["FakeMu2000"]
 valid_range = {{ min = 0.4, max = 0.6 }}
+effective_head_method = "fill_profile"
 
 [gravity_m_per_s2]
 value = 10.0
@@ -118,6 +120,7 @@ EXAMPLE_INPUTS = GatingInputs(
         value=0.5,
         source_keys=("FakeMu2000",),
         valid_range=ValidityRange(min=0.4, max=0.6, unit="1"),
+        effective_head_method="fill_profile",
     ),
     gravity_m_per_s2=SourcedValue(10.0, ("FakeGravity2000",)),
     mold_class="sand",
@@ -203,7 +206,10 @@ def test_every_field_of_the_inputs_is_read() -> None:
     ("kind", "names"),
     [
         (SourcedValue, {"value", "source_keys"}),
-        (LossCoefficientInput, {"value", "source_keys", "valid_range"}),
+        (
+            LossCoefficientInput,
+            {"value", "source_keys", "valid_range", "effective_head_method"},
+        ),
         (SqrtMassPourTime, {"coefficient_s_per_sqrt_kg", "mass_basis"}),
         (ChartPourTime, {"chart", "mass_basis", "source_keys"}),
         (ManualPourTime, {"pour_time_s"}),
@@ -225,11 +231,29 @@ def test_a_validity_range_can_be_one_value(tmp_path: Path) -> None:
     )
 
 
+def test_the_head_method_of_mu_reaches_the_calculation(tmp_path: Path) -> None:
+    line = 'effective_head_method = "fill_profile"\n'
+
+    def head_method_warnings(text: str) -> int:
+        result = calculate_gating(_box(), (0.0, 0.0, 1.0), _read(tmp_path, text).to_inputs())
+        quantities = [warning.quantity for warning in result.warnings]
+        return quantities.count(LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY)
+
+    assert head_method_warnings(EXAMPLE) == 0
+    assert head_method_warnings(_changed((line, ""))) == 1
+    assert head_method_warnings(_changed(("fill_profile", "two_heights"))) == 1
+    assert _problem(tmp_path, _changed(("fill_profile", "fill"))) == (
+        "loss_coefficient.effective_head_method: must be one of two_heights, fill_profile, other, "
+        "not 'fill'"
+    )
+
+
 def test_the_optional_parts_can_be_left_out(tmp_path: Path) -> None:
     text = _changed(
         ("riser_volumes_m3 = [0.0005]\n", ""),
         ("flow_split = [0.25, 0.75]\n", ""),
         ("valid_range = { min = 0.4, max = 0.6 }\n", ""),
+        ('effective_head_method = "fill_profile"\n', ""),
         ("area_m2 = 0.0005\n", ""),
         ("area_m2 = 0.0006\n", ""),
     )
@@ -238,7 +262,9 @@ def test_the_optional_parts_can_be_left_out(tmp_path: Path) -> None:
         EXAMPLE_INPUTS,
         riser_volumes_m3=(),
         flow_split=None,
-        loss_coefficient=dataclasses.replace(EXAMPLE_INPUTS.loss_coefficient, valid_range=None),
+        loss_coefficient=dataclasses.replace(
+            EXAMPLE_INPUTS.loss_coefficient, valid_range=None, effective_head_method=None
+        ),
         ingates=(IngateInput((0.0, 0.05, 0.0)), IngateInput((0.2, 0.05, 0.0))),
         filters=None,
     )
