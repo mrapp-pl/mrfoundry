@@ -469,10 +469,13 @@ def test_junction_inscribed_radius_matches_a_fine_distance_field(
 
     The section is resolved finely in x and y; the deep extrusion (z) can stay coarse.
 
-    The radius does not depend on the length of the legs. The fast check uses short legs with
-    the same wall, x/y voxel and tolerance as the slow cases (issue #1431), and a z voxel
-    small enough that the wall is not a thin section for the fill check of the grid
-    (``mrfoundry.mesh.fill_check``): on a thin section that check takes most of the time.
+    The radius does not depend on the length of the legs as long as the inscribed circle fits
+    between their ends (the ``t0`` solids give no closed form otherwise). The fast check uses
+    short legs with the same wall, x/y voxel and tolerance as the slow cases (issue #1431).
+    Its 5 mm z voxel is the largest one that keeps the 20 mm wall from counting as a thin
+    section in the fill check of the grid (``mrfoundry.mesh.fill_check``): exactly the required
+    ``MIN_VOXELS_ACROSS_WALL`` = 4 voxels across it. On a thin section that check takes most
+    of the time.
     """
     radius = _radius(solid)
     voxel_xy_m = 0.02 / 100
