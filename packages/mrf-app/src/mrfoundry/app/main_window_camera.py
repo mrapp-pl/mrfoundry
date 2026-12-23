@@ -21,8 +21,8 @@ mouse in that direction. Only the camera moves; the model keeps its coordinates.
 the camera comes nearer; the viewing direction stays (:func:`zoom_to_cursor`).
 
 **Fitting again.** :class:`FittedCamera` remembers where the app put the camera when it last fitted
-the view. After a panel has narrowed the view, :func:`refit_untouched_view` fits it again, unless
-the user has moved the camera since.
+the view. After a panel or a language switch has narrowed the view, :func:`refit_untouched_view`
+fits it again, unless the user has moved the camera since.
 
 The keys come from :data:`~mrfoundry.app.shortcuts.WINDOW_SHORTCUTS`. The arrow keys, ``+``, ``-``
 and ``F`` act only while the 3D view has the focus (:func:`limit_keys_to_view`).
@@ -286,8 +286,9 @@ class FittedCamera:
 def refit_untouched_view(window: "MainWindow") -> None:
     """Show the whole model again in the same direction, unless the user has moved the camera.
 
-    Call it when a panel that narrows the 3D view is shown. Qt may give the 3D view its new
-    size only in a later pass of the event loop, so the dock layout is brought up to date first.
+    Call it when a panel that narrows the 3D view is shown, or when new texts may have made the
+    panels wider. Qt may give the 3D view its new size only in a later pass of the event loop, so
+    the dock layout is brought up to date first.
     """
     fitted = window._fitted_camera
     if window.plotter is None or fitted is None or not window.has_shown_model:
