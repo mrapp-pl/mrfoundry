@@ -1,4 +1,7 @@
-"""A failed ``write_step`` names the caller's path and the reason of the system (#1873)."""
+"""A failed ``write_step`` names the caller's path and the reason of the system (#1873).
+
+The file is synced before it is moved into place (#2019).
+"""
 
 from __future__ import annotations
 
@@ -13,6 +16,7 @@ from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from OCP.TopoDS import TopoDS_Shape
 
 from mrfoundry.cad import StepError, StepVerificationError, step_io, write_step
+from mrfoundry.project.archive import keep_owner_and_mode
 
 EDGE_M = 0.1  # edge of the test box; any positive length works
 
@@ -123,5 +127,81 @@ def test_a_failed_read_back_names_the_target(
 
     assert f"no STEP file: {target}" in str(caught.value)
     assert "Errno None" not in str(caught.value)
+    assert ".tmp" not in str(caught.value)
+    _assert_untouched(target)
+
+
+@pytest.mark.parametrize("exists", [False, True])
+def test_the_temporary_file_is_synced_before_the_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exists: bool
+) -> None:
+    target = tmp_path / "part.step"
+    if exists:
+        target.write_bytes(b"old")
+    calls: list[tuple[str, int, int]] = []
+    real_fsync = os.fsync
+    real_replace = os.replace
+
+    def recording_keep_mode(fd: int, existing: os.stat_result) -> None:
+        info = os.fstat(fd)
+        calls.append(("mode", info.st_ino, info.st_size))
+        keep_owner_and_mode(fd, existing)
+
+    def recording_fsync(fd: int) -> None:
+        os.write(fd, b"")  # fails on a read-only descriptor, which Windows cannot sync
+        info = os.fstat(fd)
+        # The size shows that the whole content was written before the sync.
+        calls.append(("fsync", info.st_ino, info.st_size))
+        real_fsync(fd)
+
+    def recording_replace(source: str, destination: Path) -> None:
+        info = os.stat(source)
+        calls.append(("replace", info.st_ino, info.st_size))
+        real_replace(source, destination)
+
+    monkeypatch.setattr(step_io, "keep_owner_and_mode", recording_keep_mode)
+    monkeypatch.setattr(os, "fsync", recording_fsync)
+    monkeypatch.setattr(os, "replace", recording_replace)
+    write_step(_box(), target)
+
+    # The final mode is set before the sync, so the sync covers it too. Windows copies no mode.
+    keeps_mode = exists and sys.platform != "win32"
+    expected = ["mode", "fsync", "replace"] if keeps_mode else ["fsync", "replace"]
+    assert [name for name, _inode, _size in calls] == expected
+    (_, synced_inode, synced_size), (_, moved_inode, _) = calls[-2:]
+    assert synced_inode == moved_inode
+    assert synced_size == target.stat().st_size > 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no umask for reading")
+def test_a_umask_without_owner_read_does_not_stop_the_write(tmp_path: Path) -> None:
+    # Root may read any file, so this can only fail for an ordinary user (as on CI).
+    target = tmp_path / "part.step"
+    old_umask = os.umask(0o477)
+    try:
+        write_step(_box(), target)
+    finally:
+        os.umask(old_umask)
+    assert target.stat().st_mode & 0o777 == 0o200
+    assert target.stat().st_size > 0
+
+
+def test_a_failed_sync_names_the_target_and_keeps_the_old_file(
+    target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken_fsync(_fd: int) -> None:
+        raise OSError(errno.EIO, os.strerror(errno.EIO))  # a sync error names no file
+
+    def forbidden_replace(_source: object, _destination: object) -> None:
+        raise AssertionError("os.replace must not run after a failed fsync")
+
+    monkeypatch.setattr(os, "fsync", broken_fsync)
+    monkeypatch.setattr(os, "replace", forbidden_replace)
+    with pytest.raises(OSError, match="cannot write the STEP file") as caught:
+        write_step(_box(), target)
+
+    assert caught.value.errno == errno.EIO
+    assert caught.value.filename == str(target)
+    assert os.strerror(errno.EIO) in str(caught.value)
     assert ".tmp" not in str(caught.value)
     _assert_untouched(target)

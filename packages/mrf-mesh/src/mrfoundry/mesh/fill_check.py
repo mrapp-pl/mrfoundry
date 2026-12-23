@@ -33,8 +33,8 @@ was filled from:
   ``N`` voxels (``N`` = the required voxels across the thinnest wall, given by the caller
   as :attr:`FillCheck.thin_section_m`, ``N`` times the largest voxel edge). A surface point
   lies on such a section when another part of the surface faces it from inside the
-  material closer than that: a point of the surface, with its inward normal within
-  :data:`OPPOSITE_FACE_ANGLE_RAD` of the opposite of the point's own, inside the ball of
+  material closer than that: a point of the surface, with its inward normal less than
+  :data:`OPPOSITE_FACE_ANGLE_RAD` from the opposite of the point's own, inside the ball of
   diameter ``thin_section_m`` that touches the surface at the point from the material
   side. This is a property of the surface mesh, not of the grid, so it also sees a short
   thin web between two thick sections, which the ridge test of the thinnest-wall estimate
@@ -44,8 +44,18 @@ was filled from:
   next to a sharp edge were hardly counted). It is measured only where the caller gives
   the threshold and the triangles are consistently oriented (otherwise the material side
   of a triangle is not known). Two faces meeting at a convex edge are not taken for a
-  section unless their included angle is at most :data:`OPPOSITE_FACE_ANGLE_RAD` (a knife
-  edge, which is thin); the 90 degree edges of a box are far from it.
+  section unless their included angle is below :data:`OPPOSITE_FACE_ANGLE_RAD` (a knife
+  edge, which is thin); the 90 degree edges of a box are far from it. An edge of exactly
+  that angle is not thin (issue #1991: the automatic spacing refined a 50 mm wedge with
+  edges of 45 degrees from under 3,000 to almost 5 million cells). The coordinates of a
+  binary STL file are rounded to float32, which tilts each triangle a little, so an edge
+  counts only where its angle is below the limit by more than that rounding can explain:
+  :func:`_normal_error_rad` bounds the tilt of each triangle, and the bounds of the two
+  facing triangles are taken off the limit. For a triangle with a smallest altitude of
+  50 mm and coordinates up to 0.1 m this is about 4e-7 rad (2e-5 degrees); it grows with
+  the largest coordinate and as the triangle gets narrower. Coordinates written with fewer
+  digits than float32 holds (some ASCII STL files) are rounded more than that and can still
+  put an edge of 45 degrees on the thin side.
 
 The surface is sampled deterministically: points spread over the triangles in proportion to
 their area (systematic sampling of the cumulative area) with barycentric coordinates from
@@ -101,6 +111,7 @@ from numpy.typing import NDArray
 
 from mrfoundry.core.limit_text import percent_above_limit_text
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
+from mrfoundry.mesh.alignment import FLOAT32_EPS, max_abs_coordinate_m
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = [
@@ -135,12 +146,13 @@ section thinner than the required voxels (see the module docstring). A numerical
 criterion, not a physical constant."""
 
 OPPOSITE_FACE_ANGLE_RAD = math.pi / 4.0
-"""Largest angle between the inward normal of a surface point and the opposite of the
-inward normal at another surface point for the two to face each other across a section
+"""Angle between the inward normal of a surface point and the opposite of the
+inward normal at another surface point below which the two face each other across a section
 (see the module docstring): 45 degrees, half way between parallel faces (0, a section) and
 the faces of a box edge (90 degrees, not a section). A draft of a few degrees on both faces
-of a wall keeps it a section; a wedge counts as one where its included angle is at most
-this angle, up to the rounding of the normals. A numerical parameter, not a physical
+of a wall keeps it a section; a wedge counts as one where its included angle is below this
+angle by more than the rounding of the coordinates can explain (see the module docstring),
+so a wedge of exactly 45 degrees does not. A numerical parameter, not a physical
 constant."""
 
 SAMPLES_PER_VOXEL_FACE = 2.0
@@ -169,9 +181,7 @@ FINER_INPUT_ADVICE = "give a finer voxel spacing or the thinnest wall thickness 
 _MIN_SAMPLES = 20_000
 _MAX_SAMPLES = 2_000_000
 # Relative tolerance on the thin-section threshold: a section exactly as thick as the
-# threshold (N voxels across a face-aligned wall) is not thinner than it. Also on the
-# cosine of the largest facing angle: faces at exactly that angle face each other in any
-# orientation of the model.
+# threshold (N voxels across a face-aligned wall) is not thinner than it.
 _THIN_SECTION_RTOL = 1e-9
 # Largest number of surface points queried by the thin-section measure: enough for a share
 # of a small fraction of the tolerance, at a bounded cost near the cell limit. A software
@@ -310,6 +320,32 @@ def _surface_samples(
     return points, index.astype(np.int64)
 
 
+def _normal_error_rad(triangles_m: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Largest angle by which rounding the coordinates to float32 can tilt each triangle.
+
+    Whether a model was stored as float32 (an STL file) is not known once it is read, so
+    every model is taken to be, as for the coordinate band of the grid
+    (:func:`~mrfoundry.mesh.alignment.coordinate_band_voxels`). Rounding moves a coordinate
+    by at most ``FLOAT32_EPS / 2 * M``, with ``M`` the largest absolute coordinate, so a
+    corner by at most ``e = sqrt(3) / 2 * FLOAT32_EPS * M``. The signed distance to the plane
+    of the exact triangle is then at most ``e`` at each corner of the given one. Over the
+    given triangle it is a linear function with slope ``sin(tilt)``, and any linear function
+    changes by at least its slope times the smallest altitude ``w`` of the triangle, so
+    ``sin(tilt) <= 2 e / w``. The rounding of the float64 arithmetic is smaller by eight
+    orders of magnitude and grows in the same way with ``M / w``. A right angle where the
+    bound says nothing (a triangle about as narrow as the rounding, or without area).
+    """
+    edges = np.roll(triangles_m, -1, axis=1) - triangles_m
+    longest = np.sqrt(np.einsum("ijk,ijk->ij", edges, edges).max(axis=1))
+    # Twice the area; the smallest altitude is this over the longest edge.
+    doubled = np.linalg.norm(np.cross(edges[:, 0], edges[:, 1]), axis=1)
+    rise = math.sqrt(3.0) * FLOAT32_EPS * max_abs_coordinate_m(triangles_m) * longest
+    sine = np.ones(len(triangles_m))
+    np.divide(rise, doubled, out=sine, where=doubled > rise)
+    error: NDArray[np.float64] = np.arcsin(sine)
+    return error
+
+
 class _Boundary:
     """Which surface samples lie on the boundary of the material, tested on demand.
 
@@ -408,6 +444,7 @@ class _ThinSections:
 def _thin_sections(
     points: NDArray[np.float64],
     inward: NDArray[np.float64],
+    normal_error_rad: NDArray[np.float64],
     boundary: _Boundary,
     thin_section_m: float,
     stride: int,
@@ -419,7 +456,10 @@ def _thin_sections(
 
     * lies in the ball of diameter ``d = thin_section_m`` that touches the surface at ``p``
       from the material side, ``|q - c| < d / 2`` with ``c = p + m_p d / 2``, and
-    * faces ``p``: ``-m_q . m_p >= cos(OPPOSITE_FACE_ANGLE_RAD)``.
+    * faces ``p``: the angle between ``-m_q`` and ``m_p`` is below
+      ``OPPOSITE_FACE_ANGLE_RAD - t_p - t_q``, with ``t`` the ``normal_error_rad`` of each
+      point (:func:`_normal_error_rad` of its triangle). Where that limit is not positive
+      (triangles about as narrow as the rounding), ``q`` does not face ``p``.
 
     The measure uses every ``stride``-th sample, about :data:`SAMPLES_PER_VOXEL_FACE` per
     voxel face (the other measures use at least ``_MIN_SAMPLES``, far denser on a coarse
@@ -438,20 +478,24 @@ def _thin_sections(
     farther from the edge than ``p``: closer to the edge than the distance between the
     samples the thickness is too large (the second value alone would not do: it can vanish
     where the plane at ``q`` extends past its face). With a threshold far above it, the
-    section at the tolerated share of wedges of 10 to 45 degrees came out up to about twice
-    too thick, so a grid chosen from it has to be measured again.
+    section at the tolerated share of a wedge usually comes out too thick, by a factor that
+    jumps with the sampling: usually below 3, but up to about 8 on a prism 50 mm deep and
+    12.5 mm long (measured in steps of 0.1 degrees from 10 to 44.9 degrees, with a threshold
+    20 times the section). So a grid chosen from it has to be measured again.
     """
     used = np.arange(0, len(points), stride)
     queried = used[:: max(1, math.ceil(len(used) / _MAX_THIN_SECTION_QUERIES))]
     # Leaving the points off the boundary out only removes facing points and queries, so
     # when no queried point lies on a thin section with them in, none does without them:
     # the boundary test is needed only when some does.
-    thin, thickness = _section_thicknesses(points, inward, used, queried, thin_section_m)
+    thin, thickness = _section_thicknesses(
+        points, inward, normal_error_rad, used, queried, thin_section_m
+    )
     if len(thickness):
         on = used[boundary.of(used)]
         on_boundary = boundary.of(queried)
         asked_thin, thickness = _section_thicknesses(
-            points, inward, on, queried[on_boundary], thin_section_m
+            points, inward, normal_error_rad, on, queried[on_boundary], thin_section_m
         )
         thin = np.zeros(len(queried), dtype=bool)
         thin[np.flatnonzero(on_boundary)[asked_thin]] = True
@@ -463,6 +507,7 @@ def _thin_sections(
 def _section_thicknesses(
     points: NDArray[np.float64],
     inward: NDArray[np.float64],
+    normal_error_rad: NDArray[np.float64],
     facing: NDArray[np.int64],
     asked: NDArray[np.int64],
     thin_section_m: float,
@@ -475,14 +520,14 @@ def _section_thicknesses(
         return np.zeros(len(asked), dtype=bool), thickness[:0]
     from scipy.spatial import cKDTree  # heavy: keep it off the import path of the CLI
 
-    min_cosine = math.cos(OPPOSITE_FACE_ANGLE_RAD) * (1.0 - _THIN_SECTION_RTOL)
     ball_radius_m = 0.5 * thin_section_m
     at, normals = points[asked], inward[asked]
+    limit_rad = OPPOSITE_FACE_ANGLE_RAD - normal_error_rad[asked]
     # The facing point each asked point meets first so far, and the diameter of the ball
     # through it.
     met = np.full(len(asked), -1, dtype=np.int64)
     met_diameter = np.full(len(asked), np.inf)
-    groups = _facing_groups(inward, facing, normals, math.acos(min_cosine))
+    groups = _facing_groups(inward, facing, normals, OPPOSITE_FACE_ANGLE_RAD)
     for stride, (members, queries) in itertools.product(_SEARCH_STRIDES, groups):
         candidates = members[::stride]
         tree = cKDTree(points[candidates])
@@ -501,12 +546,16 @@ def _section_thicknesses(
             found = candidates[np.fromiter(itertools.chain.from_iterable(near), np.int64, pairs)]
             query = np.repeat(queries[chunk], counts[chunk])
             cosine = -np.einsum("ij,ij->i", inward[found], normals[query])
+            # The limit has to be positive on its own: the cosine of two rounded unit normals
+            # can exceed 1, the cosine of a limit of 0.
+            facing_rad = limit_rad[query] - normal_error_rad[found]
             offset = points[found] - at[query]
             from_center = offset - ball_radius_m * normals[query]
-            counted = (cosine >= min_cosine) & (
+            in_ball = (
                 np.einsum("ij,ij->i", from_center, from_center)
                 <= (ball_radius_m * (1.0 - _THIN_SECTION_RTOL)) ** 2
             )
+            counted = (facing_rad > 0.0) & (cosine > np.cos(facing_rad)) & in_ball
             found, query, cosine = found[counted], query[counted], cosine[counted]
             offset = offset[counted]
             along = np.einsum("ij,ij->i", offset, normals[query])
@@ -640,6 +689,7 @@ def check_fill(
         thin = _thin_sections(
             samples.points,
             inward_normals[samples.index],
+            _normal_error_rad(triangles_m)[samples.index],
             boundary,
             thin_section_m,
             samples.stride,
@@ -798,6 +848,7 @@ def locate_fill_check(
         thin = _thin_sections(
             samples.points,
             inward_normals[index],
+            _normal_error_rad(triangles_m)[index],
             boundary,
             thin_section_m,
             samples.stride,
@@ -870,6 +921,7 @@ def sections_thinner_than(
     thin = _thin_sections(
         samples.points,
         inward_normals[samples.index],
+        _normal_error_rad(triangles_m)[samples.index],
         _Boundary(samples.points, samples.index, on_boundary),
         thickness_m,
         samples.stride,
