@@ -208,7 +208,7 @@ whatever ``parallel`` a caller gives. A software setting; the values do not depe
 
 ``edt`` hands every scan line to its thread pool as one task, which on most grids costs more
 than it saves: up to 16 times the time of one thread, on flat grids. The measurements,
-their limits and the exception (cubes of 256 and 512 voxels) are in
+their limits and the exceptions (solid blocks on grids of 256³ and 512³ voxels) are in
 ``docs/measurements/edt-threads.md``."""
 
 DISTANCE_FIELD_RTOL = 1e-6

@@ -32,7 +32,8 @@ the analysis). The values of the field were bit-identical for every number of th
 
 On all of these grids one thread is the fastest. On the flat grids 4 threads take 13 to 16 times as long.
 
-The exception is a block on a cube grid whose axes are exactly a power of two:
+The exceptions are the blocks at 256³ and 512³. Their axis lengths are powers of two, but that alone is not enough: the
+block at 64³ and the ball at 256³ do not gain.
 
 | Grid | Voxels | Runs | 1 thread | 2 threads | 3 threads | 4 threads |
 |---|---:|---:|---:|---:|---:|---:|
