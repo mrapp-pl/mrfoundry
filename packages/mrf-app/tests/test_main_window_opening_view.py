@@ -430,12 +430,18 @@ def _drag_mouse(
 ) -> None:
     """Drag with the left mouse button from (200, 200) to ``to_px``, through VTK's own style."""
     assert window.plotter is not None
+    render_window = window.plotter.render_window
+    assert render_window is not None
+    if 0 in render_window.GetSize():  # a window that is not shown (Windows, see make_window)
+        # VTK divides the mouse movement by the size.
+        render_window.SetSize(window.plotter.width(), window.plotter.height())
     interactor = window.plotter.iren.interactor
     interactor.SetEventInformation(200, 200, int(ctrl), 0, "\0", 0, None)
     interactor.LeftButtonPressEvent()
     interactor.SetEventInformation(*to_px, int(ctrl), 0, "\0", 0, None)
     interactor.MouseMoveEvent()
     interactor.LeftButtonReleaseEvent()
+    assert np.isfinite(_camera(window)).all()
 
 
 def _spin_with_mouse(window: "MainWindow") -> None:
