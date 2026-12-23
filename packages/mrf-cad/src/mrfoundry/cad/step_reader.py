@@ -17,11 +17,14 @@ import math
 from pathlib import Path
 from typing import Final
 
+import numpy as np
 from OCP.Bnd import Bnd_Box
+from OCP.BRep import BRep_Builder
 from OCP.BRepBndLib import BRepBndLib
 from OCP.Precision import Precision
-from OCP.TopAbs import TopAbs_FACE
+from OCP.TopAbs import TopAbs_FACE, TopAbs_SOLID
 from OCP.TopExp import TopExp_Explorer
+from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape
 
 from mrfoundry.cad.step_io import StepError, read_step_with_unit
 from mrfoundry.cad.tessellation import TessellationError, tessellate
@@ -87,6 +90,12 @@ class StepReader:
     that collapse to a line (at the pole of a sphere, for example) are then removed, and
     solids that touch along shared edges get their own vertices again, so that each solid is
     checked for watertightness on its own (see :mod:`mrfoundry.geometry.mesh_cleanup`).
+
+    Solids that touch along a curved face can be meshed differently there: some of their edges
+    coincide while the triangles do not, and the solids cannot be told apart again (a ball in a
+    matching socket, issue #2258). When the surface is not watertight after these steps, equal
+    vertices are therefore merged within each solid only, so that no solid can make another one
+    look open. A solid that is open itself stays open.
     """
 
     name = "step"
@@ -206,6 +215,12 @@ class StepReader:
                     "model again"
                 )
             mesh, separated = separate_touching_bodies(mesh)
+            if not mesh.is_watertight:
+                parts = _solids_and_loose_faces(shape)
+                if len(parts) > 1:
+                    mesh, collapsed, separated = self._mesh_part_by_part(
+                        parts, linear_deflection_m, unit.name
+                    )
         except ModelImportError:
             raise  # already names the file and the cause
         except (TessellationError, ValueError) as exc:
@@ -228,6 +243,44 @@ class StepReader:
             },
         )
 
+    def _mesh_part_by_part(
+        self, parts: list[TopoDS_Shape], linear_deflection_m: float, unit_name: str
+    ) -> tuple[SurfaceMesh, int, int]:
+        """The surface of ``parts`` with equal vertices merged within each part only.
+
+        The parts were tessellated together before, with the same deflections, and OCCT keeps
+        that triangulation: the triangles are the same, only their vertices are not shared
+        between parts.
+
+        Returns:
+            The surface, the number of collapsed triangles removed, and the number of edges
+            separated because bodies *within* a part touch there. Edges where two parts touch
+            are never shared, so they are not counted.
+        """
+        vertex_blocks = []
+        face_blocks = []
+        offset = 0
+        collapsed = 0
+        for part in parts:
+            triangles = tessellate(part, linear_deflection_m, self.angular_deflection_rad)
+            mesh = SurfaceMesh.from_arrays(triangles.vertices_m, triangles.faces)
+            facets = len(mesh.faces)
+            mesh, dropped = drop_collapsed_triangles(mesh)
+            collapsed += dropped
+            if dropped == facets:
+                continue  # nothing of this part has an area
+            vertex_blocks.append(mesh.vertices_m)
+            face_blocks.append(mesh.faces + offset)
+            offset += len(mesh.vertices_m)
+        joined = SurfaceMesh.from_arrays(
+            np.concatenate(vertex_blocks),
+            np.concatenate(face_blocks),
+            merge_vertices=False,
+            source_unit=unit_name,
+        )
+        joined, separated = separate_touching_bodies(joined)
+        return joined, collapsed, separated
+
 
 def register_step_reader(registry: ReaderRegistry, reader: StepReader | None = None) -> None:
     """Add a STEP reader (the default one when ``reader`` is ``None``) to ``registry``.
@@ -236,6 +289,30 @@ def register_step_reader(registry: ReaderRegistry, reader: StepReader | None = N
         ValueError: ``registry`` already has a reader for ``.step`` or ``.stp``.
     """
     registry.register(reader if reader is not None else StepReader())
+
+
+def _solids_and_loose_faces(shape: TopoDS_Shape) -> list[TopoDS_Shape]:
+    """The solids of ``shape``, then one compound of the faces outside every solid, if any.
+
+    The loose faces stay together, because nothing says which of them form one body.
+    """
+    parts: list[TopoDS_Shape] = []
+    solids = TopExp_Explorer(shape, TopAbs_SOLID)
+    while solids.More():
+        # A solid without faces has nothing to tessellate.
+        if TopExp_Explorer(solids.Current(), TopAbs_FACE).More():
+            parts.append(solids.Current())
+        solids.Next()
+    faces = TopExp_Explorer(shape, TopAbs_FACE, TopAbs_SOLID)
+    if faces.More():
+        loose = TopoDS_Compound()
+        builder = BRep_Builder()
+        builder.MakeCompound(loose)
+        while faces.More():
+            builder.Add(loose, faces.Current())
+            faces.Next()
+        parts.append(loose)
+    return parts
 
 
 def _same_unit(source_unit: str, scale_to_m: float) -> bool:
