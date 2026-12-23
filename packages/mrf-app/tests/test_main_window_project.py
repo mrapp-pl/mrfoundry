@@ -2,10 +2,12 @@
 
 What the operations do is tested with their features, for example in ``test_app_projects.py``
 and ``test_background_jobs.py``; these tests check that the ``MainWindow`` members delegate to
-the module, that the module calls back through them, and in which order.
+the module, that the module starts its jobs and handles
+their results through the window members, in the same order as before.
 """
 
 from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -89,8 +91,15 @@ def test_every_project_method_delegates_to_the_module(
     assert result is (None if method.startswith("_") else True)
 
 
+def _handler(handler: Any) -> tuple[object, ...]:
+    """Return the function of a job handler, its bound arguments and its keywords."""
+    if isinstance(handler, partial):
+        return handler.func, handler.args, handler.keywords
+    return handler, (), {}
+
+
 @pytest.mark.parametrize(
-    ("start", "kind", "job", "job_args", "job_kwargs"),
+    ("start", "kind", "job", "job_args", "job_kwargs", "success", "failure", "failure_args"),
     [
         (
             lambda window: window.load_model(_MODEL, "mm"),
@@ -98,6 +107,9 @@ def test_every_project_method_delegates_to_the_module(
             "import_model",
             (_MODEL, "mm"),
             {},
+            "_on_model_imported",
+            "_show_import_error",
+            (_MODEL,),
         ),
         (
             lambda window: window.create_project(_MODEL, "mm", _PROJECT, overwrite=True),
@@ -105,6 +117,9 @@ def test_every_project_method_delegates_to_the_module(
             "create_project",
             (_MODEL, "mm", _PROJECT),
             {"overwrite": True},
+            "_on_project_created",
+            "_on_create_project_failed",
+            (_MODEL, _PROJECT),
         ),
         (
             # The confirmation was given for the name without the suffix, so it is dropped.
@@ -113,6 +128,9 @@ def test_every_project_method_delegates_to_the_module(
             "create_project",
             (_MODEL, "mm", _PROJECT),
             {"overwrite": False},
+            "_on_project_created",
+            "_on_create_project_failed",
+            (_MODEL, _PROJECT),
         ),
         (
             lambda window: window.open_project(_PROJECT),
@@ -120,6 +138,9 @@ def test_every_project_method_delegates_to_the_module(
             "open_project",
             (_PROJECT,),
             {},
+            "_on_project_opened",
+            "_show_project_error",
+            (_PROJECT,),
         ),
     ],
     ids=["load", "create", "create-without-suffix", "open"],
@@ -132,23 +153,28 @@ def test_an_operation_starts_its_background_job_through_the_window(
     job: str,
     job_args: tuple[object, ...],
     job_kwargs: dict[str, object],
+    success: str,
+    failure: str,
+    failure_args: tuple[object, ...],
 ) -> None:
     from mrfoundry.app import background_jobs
 
-    started: list[tuple[str, Any]] = []
+    started: list[tuple[str, Any, object, object]] = []
 
-    def start_job(kind: str, job: object, **_handlers: object) -> bool:
-        started.append((kind, job))
+    def start_job(kind: str, job: object, *, on_success: object, on_failure: object) -> bool:
+        started.append((kind, job, on_success, on_failure))
         return True
 
     with monkeypatch.context() as patch:
         patch.setattr(window, "_start_job", start_job)
         assert start(window)
-    [(started_kind, started_job)] = started
+    [(started_kind, started_job, on_success, on_failure)] = started
     assert started_kind == kind
     assert started_job.func is getattr(background_jobs, job)
     assert started_job.args == (*job_args, window._reader_registry)
     assert started_job.keywords == job_kwargs
+    assert _handler(on_success) == (getattr(window, success), (), {})
+    assert _handler(on_failure) == (getattr(window, failure), failure_args, {})
 
 
 @pytest.mark.parametrize("starts", [True, False])
@@ -158,25 +184,33 @@ def test_a_save_keeps_the_work_after_it_only_when_its_job_starts(
     from mrfoundry.app import background_jobs
     from mrfoundry.app.main_window import JOB_SAVE_PROJECT
 
-    held = object()
-    started: list[tuple[str, Any]] = []
+    committed = object()
+    started: list[tuple[str, Any, object, object]] = []
 
-    def start_job(kind: str, job: object, **_handlers: object) -> bool:
-        started.append((kind, job))
+    def start_job(kind: str, job: object, *, on_success: object, on_failure: object) -> bool:
+        started.append((kind, job, on_success, on_failure))
         return starts
 
     assert not window.save_current_project(_then)  # no project is open
     with monkeypatch.context() as patch:
         patch.setattr(window, "_start_job", start_job)
-        patch.setattr(window, "_loaded_project", held)
+        patch.setattr(window, "_loaded_project", object())
         patch.setattr(window, "_project_path", _PROJECT)
         patch.setattr(window, "_after_save", None)
+        # A typed but not yet accepted offset changes the held project before it is read.
+        patch.setattr(
+            window.parting_plane_panel,
+            "commit_pending_input",
+            lambda: setattr(window, "_loaded_project", committed),
+        )
         assert window.save_current_project(_then) is starts
         assert window._after_save is (_then if starts else None)
-    [(kind, job)] = started
+    [(kind, job, on_success, on_failure)] = started
     assert kind == JOB_SAVE_PROJECT
     assert job.func is background_jobs.save_project
-    assert job.args == (_PROJECT, held)
+    assert job.args == (_PROJECT, committed)
+    assert _handler(on_success) == (window._on_project_saved, (_PROJECT,), {})
+    assert _handler(on_failure) == (window._show_project_error, (_PROJECT,), {"saving": True})
 
 
 def test_no_operation_starts_while_a_job_runs(
@@ -211,6 +245,88 @@ def test_an_opened_project_is_held_then_shown_then_remembered(
         patch.setattr(window, "_remember_project", lambda *args: calls.append(("recent", *args)))
         window._on_project_created(opened)  # a created project is opened the same way
     assert calls == [("set", _PROJECT, "loaded"), ("show", "result"), ("recent", _PROJECT)]
+
+
+def test_a_created_project_without_its_solid_is_opened_then_explained(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app import background_jobs, main_window_project
+
+    calls: list[tuple[object, ...]] = []
+    opened = SimpleNamespace(path=_PROJECT, solid_not_stored=SimpleNamespace(error=_ERROR))
+    with monkeypatch.context() as patch:
+        patch.setattr(background_jobs, "OpenedProject", SimpleNamespace)
+        patch.setattr(window, "_on_project_opened", lambda *args: calls.append(("open", *args)))
+        patch.setattr(
+            main_window_project, "show_error_dialog", lambda *args: calls.append(("dialog", *args))
+        )
+        window._on_project_created(opened)
+    [first, (name, parent, title, text, error)] = calls
+    assert first == ("open", opened)
+    assert (name, parent, title, error) == ("dialog", window, "Solid not stored", _ERROR)
+    assert isinstance(text, str)
+    assert "casting.mrcast was created, but the solid" in text
+
+
+def test_an_imported_model_closes_the_project_before_it_is_shown(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app import main_window_project
+
+    calls: list[tuple[object, ...]] = []
+    result = SimpleNamespace()
+    with monkeypatch.context() as patch:
+        patch.setattr(main_window_project, "ImportResult", SimpleNamespace)
+        patch.setattr(window, "_set_project", lambda *args: calls.append(("set", *args)))
+        patch.setattr(window, "_show_import", lambda *args: calls.append(("show", *args)))
+        window._on_model_imported(result)
+    assert calls == [("set", None, None), ("show", result)]
+
+
+def test_a_saved_project_is_refreshed_then_unmodified_then_remembered(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app import main_window_project
+
+    calls: list[tuple[object, ...]] = []
+    loaded = SimpleNamespace()
+    with monkeypatch.context() as patch:
+        patch.setattr(main_window_project, "LoadedProject", SimpleNamespace)
+        patch.setattr(window, "_refresh_project", lambda *args: calls.append(("refresh", *args)))
+        patch.setattr(window, "_set_modified", lambda *args: calls.append(("modified", *args)))
+        patch.setattr(window, "_remember_project", lambda *args: calls.append(("recent", *args)))
+        patch.setattr(window, "_job_done_message", None)
+        window._on_project_saved(_PROJECT, loaded)
+        assert window._job_done_message == "Project saved: casting.mrcast"
+    assert calls == [("refresh", loaded), ("modified", False), ("recent", _PROJECT)]
+
+
+@pytest.mark.parametrize(
+    ("shown", "index"),
+    [(None, None), ("second", 1), ("gone", None)],
+    ids=["nothing-shown", "still-stored", "no-longer-stored"],
+)
+def test_a_refresh_updates_the_panels_and_keeps_the_selection_silently(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, shown: str | None, index: int | None
+) -> None:
+    calls: list[tuple[object, ...]] = []
+    project = SimpleNamespace(analyses=("first", "second"))
+    loaded: Any = SimpleNamespace(project=project)
+    with monkeypatch.context() as patch:
+        patch.setattr(window, "_loaded_project", None)
+        patch.setattr(window, "_project_path", _PROJECT)
+        patch.setattr(window, "_shown", None if shown is None else SimpleNamespace(record=shown))
+        panel, steps = window.project_panel, window.workflow_steps_panel
+        patch.setattr(panel, "set_project", lambda *args: calls.append(("panel", *args)))
+        patch.setattr(steps, "set_project", lambda *args: calls.append(("steps", *args)))
+        patch.setattr(panel, "select", lambda row, *, notify: calls.append(("select", row, notify)))
+        window._refresh_project(loaded)
+        assert window._loaded_project is loaded
+    assert calls == [
+        ("panel", project, _PROJECT),
+        ("steps", loaded),
+        ("select", index, False),
+    ]
 
 
 def test_a_failed_creation_shows_the_error_of_the_step_that_failed(
