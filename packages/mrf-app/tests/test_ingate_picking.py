@@ -936,3 +936,23 @@ def test_a_removed_picker_leaves_the_camera_alone(
     assert camera.GetCommand(tag) is not None
     picker.remove()
     assert camera.GetCommand(tag) is None
+
+
+def test_a_view_of_the_whole_model_does_not_depend_on_the_zoom_before_it(
+    window: "MainWindow", view: "View3D", picker: "IngatePicker", corner_m: Vector
+) -> None:
+    from mrfoundry.app.main_window_camera import refit_untouched_view
+
+    corners = [(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)]
+    picker.set_points([_point(_place(corner_m, corner)) for corner in corners])
+    window.reset_view()
+    before = _camera(view)
+    _wheel_in(view, view.rect().center(), 10)
+    assert _camera(view) != before
+    window.reset_view()
+    np.testing.assert_allclose(np.array(_camera(view)), np.array(before), rtol=0, atol=1e-6)
+    # The window still knows this view as one that the user has not moved.
+    assert window._fitted_camera is not None
+    assert window._fitted_camera.is_untouched(view.renderer)
+    refit_untouched_view(window)
+    np.testing.assert_allclose(np.array(_camera(view)), np.array(before), rtol=0, atol=1e-6)

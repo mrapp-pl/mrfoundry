@@ -59,7 +59,7 @@ _RADIUS_PER_CAMERA_DISTANCE: Final = 0.0105
 size on the screen when the camera comes closer, and the camera never gets into a marker.
 
 A view fitted to the whole model has the camera 1 / (2 sin 15 deg) = 1.93 diagonals from the center
-(the view angle of the camera is 30 deg), so no point is closer than 1.43 diagonals. There the
+(the view angle of the camera is 30 deg), so no point on the casting is closer than 1.43. There the
 radius is still that of :data:`_RADIUS_PER_DIAGONAL`: 0.0105 * 1.43 = 0.015."""
 _SHOWN_WITHIN_DIAGONALS: Final = 1.0
 """A point farther than this from the center of the model, in diagonals of the model, has no marker:
@@ -142,6 +142,14 @@ class IngatePicker(QObject):
         self._camera = plotter.renderer.GetActiveCamera()
         self._camera_observer_tag = self._camera.AddObserver("ModifiedEvent", on_camera_modified)
 
+        def on_fitted(_caller: object, _event: str) -> None:
+            picker = reference()
+            if picker is not None:
+                picker._fit_again()
+
+        self._refitting = False
+        self._fit_observer_tag = plotter.renderer.AddObserver("ResetCameraEvent", on_fitted)
+
     # -- points --------------------------------------------------------------------------
 
     @property
@@ -215,6 +223,19 @@ class IngatePicker(QObject):
         """Fit the markers to the current camera, without rendering."""
         for sphere, point_m in zip(self._spheres, self._points, strict=True):
             sphere.SetScale(self._radius_m(point_m) / self._largest_radius_m)
+
+    def _fit_again(self) -> None:
+        """Repeat a fit of the view to everything shown, now that the markers have their full size.
+
+        VTK measured them before it moved the camera, so they were still small after zooming in.
+        """
+        if self._refitting or not self._spheres:
+            return
+        self._refitting = True
+        try:
+            self._plotter.renderer.ResetCamera()
+        finally:
+            self._refitting = False
 
     def _is_near(self, point_m: Point) -> bool:
         """Whether ``point_m`` is close enough to the model to get a marker."""
@@ -326,6 +347,7 @@ class IngatePicker(QObject):
         self._removed = True
         self._props.RemoveObserver(self._observer_tag)
         self._camera.RemoveObserver(self._camera_observer_tag)
+        self._plotter.renderer.RemoveObserver(self._fit_observer_tag)
         had_points = bool(self._points)
         self._press = None
         self._points.clear()
