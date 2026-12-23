@@ -7,6 +7,7 @@ Qt) is imported only when a PDF is written.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import hashlib
 import os
@@ -191,7 +192,8 @@ def write_report_bytes(
 ) -> None:
     """Write ``content`` to ``output`` through a temporary file in the same directory.
 
-    ``error_prefix`` starts the text (``strerror``) of the errors this module words itself.
+    ``error_prefix`` starts the text (``strerror``) of every error listed below except the
+    link loop.
     A caller that writes another kind of file and prints its own "cannot write ..." passes
     ``""``, so the text is the reason only.
 
@@ -228,10 +230,11 @@ def write_report_bytes(
             ``filename`` is ``output``.
         OSError: ``output`` is a symbolic link that loops (``errno.ELOOP``), the folder
             cannot be used for another reason, or the temporary file cannot be created for
-            another reason; the ``filename`` is ``output``. Or a later step fails: reading
-            the status of the replaced file, setting the mode, or writing, syncing or
-            moving the temporary file. That error may name the temporary file, the link
-            target or no file; the temporary file is removed and ``output`` is unchanged.
+            another reason. Or a later step fails, for example on a full disk
+            (``errno.ENOSPC``): reading the status of the replaced file, setting the mode, or
+            writing, syncing or moving the temporary file. That error keeps its class and
+            ``errno``; the temporary file is removed if possible and ``output`` is unchanged.
+            The ``filename`` is always ``output``, never the temporary file.
     """
     target = _resolve_write_target(output)
     link_target = target != output
@@ -251,8 +254,14 @@ def write_report_bytes(
             file.flush()
             os.fsync(file.fileno())
         os.replace(temporary, target)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
+    except BaseException as error:
+        # A failed cleanup must not hide why the write failed.
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        if isinstance(error, OSError):
+            # The system's error names no file (a failed write) or the temporary file.
+            reason = error.strerror or str(error)
+            raise type(error)(error.errno, f"{error_prefix}{reason}", os.fspath(output)) from error
         raise
 
 

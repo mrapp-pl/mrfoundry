@@ -275,6 +275,8 @@ class FieldPanel(QDockWidget):
         layout.addWidget(self.warnings_label)
         layout.addStretch(1)
         self.scroll_area = set_scrollable_body(self, body)
+        # The texts wrap, so the panel leaves the width to the 3D view when it appears.
+        self.scroll_area.prefers_minimum_width = True
 
         self.axis_combo.currentIndexChanged.connect(self._on_axis_changed)
         self.slider.valueChanged.connect(self._on_slider_changed)
