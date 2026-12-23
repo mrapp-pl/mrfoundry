@@ -65,6 +65,17 @@ settings, next to the chosen language. Whether a panel is shown still depends on
 a new window starts with its panels hidden and the tool bar shown. A stored layout that cannot be
 read is ignored and the window opens at its default size.
 
+The heights of the Project, Parting plane and Workflow steps panels are handled separately. The
+app sets them when opening a project brings back at least one of the three. Until you choose
+heights yourself, the Parting plane panel gets at least the height of its content, as far as the
+column has room, and the other two give way. You choose heights by dragging a line between two of
+these panels: the app remembers the heights of all three at once and uses them the next time it
+sets the heights, also after a restart. When the column is then higher than it was when you
+dragged the line, the Parting plane panel still gets at least the height of its content. Heights
+you drag while one of the three panels is closed are not remembered. The app neither sets nor
+remembers these heights while the panels are not docked in one column, for example when one of
+them floats, is in a tab or is on another side.
+
 **Help > User guide** (F1) opens the user guide ([docs/user/](user/README.md)) in a window of its
 own. The first time after the app starts, it opens at the contents page of the guide. After that
 it comes back at the page you left open, even if you closed the window; **Contents** leads to the

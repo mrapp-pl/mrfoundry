@@ -468,9 +468,11 @@ reason. The words are fixed identifiers, not translated:
 - `<step>`: `import`, `orientation`, `parting`, `alloy_and_mold`, `mesh`,
   `modulus_analysis`, `risers`, `gating`, `yield`, `step_export`, `report` (steps 1 to 11).
 - `<state>`: `done` (the project stores the result of the step), `not_set` (the program can
-  do the step, but the project does not hold its result yet), `not_available_yet` (the
-  program cannot do the step yet) or `not_tracked` (the project file does not store the
-  step, so its state is unknown).
+  do the step, but the project does not hold its result yet), `not_available_yet` (steps 7,
+  8 and 9, whatever the project holds: the program does not design risers or a gating system in
+  a project yet, and the project file stores none; `mrf size-riser` and `mrf gating` calculate,
+  but store nothing in the project) or `not_tracked` (the project file does not store the step,
+  so its state is unknown).
 - `<reason>`: `mold_top_not_set` (step 3: the parting plane is measured along the mold top,
   which is not set), `alloy_not_set` (step 4), `mesh_not_stored` (step 5: a generated mesh
   is not stored in the project), `analysis_needs_rerun` (step 6: analyses are
