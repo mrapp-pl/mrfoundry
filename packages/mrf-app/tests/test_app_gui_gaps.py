@@ -331,10 +331,10 @@ def test_closing_during_an_analysis_is_refused_until_the_job_finishes(
     in_job = threading.Event()
     release = threading.Event()
 
-    def gated(*args: Any) -> ProjectAnalysis:
+    def gated(*args: Any, **kwargs: Any) -> ProjectAnalysis:
         in_job.set()
         assert release.wait(timeout=_WAIT_TIMEOUT_S)
-        return real_job(*args)
+        return real_job(*args, **kwargs)
 
     # ``start_analysis`` builds the job with ``partial(analyze_project, ...)``: gate it.
     monkeypatch.setattr("mrfoundry.app.main_window_analysis.analyze_project", gated)

@@ -1139,6 +1139,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Znajdź gorące węzły i strefy zasilania pokazanego pola odległości; wyniku nie zapisuje się w projekcie</translation>
     </message>
     <message>
+        <source>&amp;Computation settings...</source>
+        <translation>&amp;Ustawienia obliczeń...</translation>
+    </message>
+    <message>
+        <source>Choose how many processor threads the analysis uses</source>
+        <translation>Wybierz, ilu wątków procesora używa analiza</translation>
+    </message>
+    <message>
         <source>&amp;Orientation</source>
         <translation>&amp;Orientacja</translation>
     </message>
