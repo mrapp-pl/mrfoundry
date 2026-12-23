@@ -228,6 +228,33 @@ def test_every_row_warning_and_source_key_is_printed(
     assert "not calculated" not in printed
 
 
+def test_an_ingate_above_the_metal_is_left_out_of_every_output(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = _changed(
+        ("metal_level_m = 0.17", "metal_level_m = 0.03"),
+        (POINT, "point_m = [0.0, 0.04, 0.035]\n\n[[ingates]]\npoint_m = [0.12, 0.04, 0.0]\n"),
+    )
+    output, page = project.with_name("out.json"), project.with_name("out.html")
+    options = ("--inputs", _write(project, text), "--json", output, "--html", page)
+    code, out, err = _main(capsys, "gating", project, *options)
+    assert code == cli.EXIT_OK, err
+    printed = _lines(out)
+    assert printed["ingate 1"] == (
+        "moved 0 mm to the casting surface, level above the reference gate level 35 mm"
+    )
+    assert f"mean flow {printed['flow']}" in printed["ingate 2"]
+    (warning,) = [line for line in err.splitlines() if "left out" in line]
+    assert warning.startswith("warning: ingate 1 of 2 lies ")
+
+    left_out, kept = json.loads(output.read_text("utf-8"))["ingates"]
+    for key, unit in (("area", "m2"), ("flow", "m3/s"), ("velocity", "m/s")):
+        assert left_out[key] == {"value": None, "unit": unit}
+        assert kept[key]["value"] > 0.0
+    assert left_out["exceeds_limit"] is None
+    assert "<strong>left out</strong>" in page.read_text("utf-8")
+
+
 def _input_labels(printed: dict[str, str]) -> dict[str, str]:
     return {key: value for key, value in printed.items() if key.startswith("input ")}
 
@@ -721,6 +748,7 @@ def test_the_json_file_has_every_value_in_si_the_warnings_and_the_sources(
     assert sizing is not None
     assert values["choke_area_m2"] == (sizing.choke_area_m2, "m2")
     assert values["metal_level_m"] == (0.17, "m")
+    assert sizing.velocities is not None
     (velocity,) = sizing.velocities.ingates
     (ingate,) = document["ingates"]
     assert ingate["velocity"] == {"value": velocity.velocity_m_per_s, "unit": "m/s"}

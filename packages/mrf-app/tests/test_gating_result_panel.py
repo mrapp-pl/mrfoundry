@@ -478,15 +478,20 @@ def test_the_warnings_of_the_loss_coefficient_are_not_those_of_a_calibration(
 
 
 def test_each_ingate_of_a_warning_is_named(panel: GatingResultPanel) -> None:
-    # Two equal velocities above the limit, and the second ingate above the metal level.
-    panel.set_result(_low_metal())
+    # Two equal velocities above the limit, and an ingate above the metal level between them.
+    first, last = _SMALL_INGATES
+    above = IngateInput((0.2, 0.05, 0.09), 1.0e-4)
+    panel.set_result(_result(metal_level_m=0.08, ingates=(first, above, last)))
     lines = _warning_lines(panel)
     assert [line[:11] for line in lines if "is above the limit" in line] == [
         "• Ingate 1:",
-        "• Ingate 2:",
+        "• Ingate 3:",
     ]
-    (above,) = [line for line in lines if "at the metal level or above it" in line]
-    assert above.startswith("• Ingate 2:")
+    (line,) = [line for line in lines if "at the metal level or above it" in line]
+    assert line.startswith("• Ingate 2:")
+    assert "left out" in line
+    # Its row stays, with its level only.
+    assert _cells(panel.ingate_table)[1] == ["2", "90", *[MISSING] * 5]
 
 
 def test_a_head_next_to_the_top_does_not_read_as_the_top(panel: GatingResultPanel) -> None:
