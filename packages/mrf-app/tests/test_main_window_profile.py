@@ -202,15 +202,96 @@ def test_a_missing_directory_shows_the_problem(
     assert window.forget_profile_action.isEnabled()
 
 
-def test_a_directory_that_is_not_utf8_is_not_shown_under_another_name(
-    make_window: Callable[[], "MainWindow"], tmp_path: Path
+# ``os.fsdecode`` makes the lone surrogate U+DCFF of the byte 0xFF, which UTF-8 never holds.
+# The directory is not created, as not every file system accepts such a name. The angle
+# brackets look like markup, which the message must show as they are.
+_NON_UTF8_NAME = "<b>prof\udcff</b>"
+_PRINTED_NAME = "<b>prof\\udcff</b>"
+
+
+def _patch_message_box(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """Answer every message box at once; return the title and the plain text of each."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QMessageBox
+
+    shown: list[tuple[str, str]] = []
+
+    def fake_exec(box: QMessageBox) -> int:
+        assert box.textFormat() == Qt.TextFormat.PlainText
+        shown.append((box.windowTitle(), box.text()))
+        return int(QMessageBox.StandardButton.Ok)
+
+    monkeypatch.setattr(QMessageBox, "exec", fake_exec)
+    return shown
+
+
+def test_a_directory_that_is_not_utf8_without_a_stored_one_says_that_none_is_set(
+    make_window: Callable[[], "MainWindow"], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     window = make_window()
-    check = window.set_profile_dir(tmp_path / "prof\udcff")
+    shown = _patch_message_box(monkeypatch)
+    check = window.set_profile_dir(tmp_path / _NON_UTF8_NAME)
     assert check is not None
     assert check.directory is None
     assert _label_text(window) == "No foundry profile"
     assert not window.forget_profile_action.isEnabled()
+    printed = tmp_path / _PRINTED_NAME
+    assert shown == [
+        (
+            "Foundry profile not changed",
+            f"The foundry profile directory {printed} was not stored: its path contains "
+            "characters that are not valid UTF-8.\n\nNo foundry profile is set.",
+        )
+    ]
+    window.set_language("pl")
+    window.set_profile_dir(tmp_path / _NON_UTF8_NAME)
+    assert shown[1:] == [
+        (
+            "Profil odlewni nie został zmieniony",
+            f"Katalog profilu odlewni {printed} nie został zapamiętany: jego ścieżka zawiera "
+            "znaki, które nie są poprawnym UTF-8.\n\nNie jest ustawiony żaden profil odlewni.",
+        )
+    ]
+
+
+def test_a_directory_that_is_not_utf8_leaves_the_stored_one_and_names_it(
+    make_window: Callable[[], "MainWindow"], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from mrfoundry.app.profile_setting import load_profile_dir
+
+    window = make_window()
+    shown = _patch_message_box(monkeypatch)
+    window.set_profile_dir(PROFILE_A)
+    assert shown == []  # a directory that is stored needs no message
+    kept = PROFILE_A.resolve()
+    status = f"Foundry profile: {NAME_A} (r2)"
+    tool_tip = _shown_tool_tip(window)
+
+    _patch_dialog(monkeypatch, str(tmp_path / _NON_UTF8_NAME))
+    assert window.choose_profile_dialog()
+
+    assert load_profile_dir(_settings(tmp_path)) == kept
+    assert _label_text(window) == status
+    assert _shown_tool_tip(window) == tool_tip
+    printed = tmp_path / _PRINTED_NAME
+    assert shown == [
+        (
+            "Foundry profile not changed",
+            f"The foundry profile directory {printed} was not stored: its path contains "
+            "characters that are not valid UTF-8.\n\nThe directory chosen before stays in use: "
+            f"{kept}\n{status}",
+        )
+    ]
+    window.set_language("pl")
+    window.choose_profile_dialog()
+    assert shown[1:] == [
+        (
+            "Profil odlewni nie został zmieniony",
+            f"Katalog profilu odlewni {printed} nie został zapamiętany: jego ścieżka zawiera "
+            "znaki, które nie są poprawnym UTF-8.\n\nNadal używany jest katalog wybrany "
+            f"wcześniej: {kept}\nProfil odlewni: {NAME_A} (r2)",
+        )
+    ]
 
 
 def test_a_file_instead_of_a_directory_shows_the_problem(
