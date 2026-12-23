@@ -139,6 +139,7 @@ from mrfoundry.app.languages import (
     save_language,
 )
 from mrfoundry.app.main_window_analysis import JOB_ANALYSIS as JOB_ANALYSIS
+from mrfoundry.app.main_window_left_panels import LeftPanelHeights
 from mrfoundry.app.main_window_mold import oblique_view_vector as oblique_view_vector
 from mrfoundry.app.main_window_project import JOB_CREATE_PROJECT as JOB_CREATE_PROJECT
 from mrfoundry.app.main_window_project import JOB_IMPORT as JOB_IMPORT
@@ -475,6 +476,7 @@ class MainWindow(QMainWindow):
         main_window_drop.forward_floating_dock_drops(self)
         self.resize(*_DEFAULT_WINDOW_SIZE_PX)
         restore_window_layout(settings, self)  # after the default size and all docks
+        self._left_panel_heights = LeftPanelHeights(self, settings)
         self._update_recent_menu()
         self._update_actions()
         self.check_profile()
@@ -1168,6 +1170,7 @@ class MainWindow(QMainWindow):
         self._loaded_project = loaded
         self._saved_project = loaded
         self._modified = False
+        panels_appear = loaded is not None and self._left_panel_heights.any_hidden()
         self.project_panel.set_project(loaded.project if loaded is not None else None, path)
         self.project_panel.setVisible(loaded is not None)
         self.parting_plane_panel.forget_controls_range()
@@ -1176,6 +1179,8 @@ class MainWindow(QMainWindow):
         self.workflow_steps_panel.setVisible(loaded is not None)
         self.setWindowTitle(self.window_title())
         self._update_actions()
+        if panels_appear:  # after the note of the Parting plane panel is up to date
+            self._left_panel_heights.panels_shown()
 
     def _show_import(self, result: ImportResult) -> None:
         self.show_surface(result.mesh)
