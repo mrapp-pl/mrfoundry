@@ -461,9 +461,9 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **Voxels inside the solid**: how many voxels lie inside the casting.
 - **Thinnest wall**: shown as "(estimate)" with a plus-minus uncertainty when the app estimated
   it, or "(given)" when a thickness was supplied (in the dialog "Analysis resolution", or with
-  `mrf analyze`). It reads "not
+  `mrf analyze`). Without a given thickness, it reads "not
   determined (part of the solid is not resolved)" when the grid does not capture the whole
-  solid or closes a gap between two parts of it, because then no reliable figure exists. It reads
+  solid or closes a gap between two parts of it, because then no reliable figure exists, and
   "not found" when no voxel center lies inside the solid, because the voxels are too large. The
   uncertainty is rounded to one or two significant digits and the value to the same decimal place.
 - **Voxels across the thinnest wall**: how many voxels fit across the thinnest wall, with the

@@ -330,7 +330,9 @@ def test_the_not_found_wall_is_translated_as_in_the_project_panel(
     from mrfoundry.app.field_panel import FieldPanel
     from mrfoundry.app.project_panel import ProjectPanel
 
-    record = _record(thinnest_wall_m=None, voxels_across_thinnest_wall=None)
+    record = _record(
+        thinnest_wall_m=None, thinnest_wall_source=None, voxels_across_thinnest_wall=None
+    )
     panel, table = FieldPanel(), ProjectPanel()
     panel.set_result(_shown(record))
     text = _translated("FieldPanel", _NOT_FOUND)
