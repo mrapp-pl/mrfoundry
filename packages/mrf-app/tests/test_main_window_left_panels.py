@@ -10,6 +10,7 @@ from PySide6.QtCore import QPoint, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDockWidget, QWidget
 
+from mrfoundry.app import main_window_gating
 from mrfoundry.app.main import create_main_window
 from mrfoundry.app.main_window import MainWindow
 from mrfoundry.app.main_window_left_panels import PANEL_HEIGHT_SETTINGS_PREFIX
@@ -22,6 +23,8 @@ _SETTLE_PASSES = 10
 """Event-loop passes after which the dock layout has its final sizes."""
 _DRAG_PX = 40
 """How far the tests drag a line between two panels."""
+_PLANE_ABOVE_THE_BLOCK_M = 0.045
+"""Parting plane outside the 30 mm high block of the tests."""
 
 
 class _Sessions:
@@ -148,6 +151,45 @@ def test_all_of_the_parting_plane_panel_is_visible_with_a_project_open(
     assert window.parting_plane is not None
     _assert_all_content_visible(window)
     window._set_modified(False)
+
+
+def test_the_panel_has_room_for_the_warning_about_the_opened_model(sessions: _Sessions) -> None:
+    """The stored plane is outside the opened model, but inside the demo solid shown before."""
+    window = sessions.start()
+    sessions.open_project(window)
+    assert window.set_mold_top("+z")
+    assert window.set_parting_plane(_PLANE_ABOVE_THE_BLOCK_M)
+    assert window.save_current_project()
+    sessions.finish_job(window)
+    sessions.quit(window)
+    sessions.settings_file.unlink()
+
+    window = sessions.start()
+    shown_before = window.surface_mesh
+    assert shown_before is not None
+    low_m, high_m = shown_before.bounds_m[:, 2]
+    assert low_m < _PLANE_ABOVE_THE_BLOCK_M < high_m
+    sessions.open_project(window)
+    assert window.parting_plane is not None
+    assert "outside" in window.parting_plane_panel.hint_label.text()
+    _assert_all_content_visible(window)
+
+
+def test_the_heights_are_set_before_the_gating_panel_closes_the_workflow_steps(
+    sessions: _Sessions,
+) -> None:
+    window = sessions.start()
+    sessions.open_project(window)
+    assert window.load_model(sessions.model, "mm")
+    sessions.finish_job(window)
+    main_window_gating.show_gating_inputs(window)
+    sessions.settle()
+    sessions.open_project(window)
+    if not window.workflow_steps_panel.isHidden():
+        pytest.skip("the 3D view is wide enough here to keep the Workflow steps panel")
+    window.workflow_steps_panel.show()
+    sessions.settle()
+    _assert_all_content_visible(window)
 
 
 def test_the_panel_is_still_high_enough_in_later_sessions(sessions: _Sessions) -> None:
