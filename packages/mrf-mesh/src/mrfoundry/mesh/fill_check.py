@@ -478,11 +478,10 @@ def _thin_sections(
     farther from the edge than ``p``: closer to the edge than the distance between the
     samples the thickness is too large (the second value alone would not do: it can vanish
     where the plane at ``q`` extends past its face). With a threshold far above it, the
-    section at the tolerated share of a wedge comes out too thick, by a factor that jumps
-    with the sampling. Measured for wedges of 10 to 44.9 degrees with a threshold 20 times
-    the section: 1.2 to 2.2 on a prism 80 mm deep and 100 mm long; on one 50 mm deep and
-    12.5 mm long 1.2 to 2.8 up to 42 degrees, 3.6 at 43 and 6.5 at 44.9 degrees. So a grid
-    chosen from it has to be measured again.
+    section at the tolerated share of a wedge usually comes out too thick, by a factor that
+    jumps with the sampling: usually below 3, but up to about 8 on a prism 50 mm deep and
+    12.5 mm long (measured in steps of 0.1 degrees from 10 to 44.9 degrees, with a threshold
+    20 times the section). So a grid chosen from it has to be measured again.
     """
     used = np.arange(0, len(points), stride)
     queried = used[:: max(1, math.ceil(len(used) / _MAX_THIN_SECTION_QUERIES))]
