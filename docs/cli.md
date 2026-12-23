@@ -82,12 +82,12 @@ options:
   --force              overwrite the project file if it exists
 ```
 
-`--name` must be a non-blank, single-line text without Unicode format characters
-(category `Cf`, such as U+200B ZERO WIDTH SPACE or U+202E RIGHT-TO-LEFT OVERRIDE); a usage error
-names what is wrong otherwise. Without `--name`, the project name is the model file name without
-its suffix, with format characters dropped and line breaks and tabs turned into spaces. The `-o`
-file must differ from the model file; `mrf import` stops with `error:` and leaves the model
-untouched otherwise.
+`--name` must be a non-blank, single-line text that is valid UTF-8 and has no Unicode format
+characters (category `Cf`, such as U+200B ZERO WIDTH SPACE or U+202E RIGHT-TO-LEFT OVERRIDE); a
+usage error names what is wrong otherwise. Without `--name`, the project name is the model file
+name without its suffix, with format characters dropped and line breaks and tabs turned into
+spaces. The `-o` file must differ from the model file; `mrf import` stops with `error:` and leaves
+the model untouched otherwise.
 
 The `-o` file name gets the suffix `.mrcast` when it does not end in it, as the desktop app's
 Save as does: `-o project` writes `project.mrcast`, and `-o project.zip` writes
@@ -684,8 +684,14 @@ neck: zones 1-2, radius 4 mm, far peak zone 2 r = 20 mm, deficit 16 mm
 unfed zones: none
 ```
 
-Lengths are printed in millimeters, volumes in cm3 and areas in cm2 (the project stores SI), with four significant digits and no exponent, as in the zone table of the desktop app. Per
-zone: the position of the hot spot, the inscribed radius `r`, the prominence, the volume `V` and
+Lengths are printed in millimeters, volumes in cm3 and areas in cm2 (the project stores SI), with
+four significant digits and no exponent, as in the zone table of the desktop app. The coordinates
+of a position (in the `zone`, `match:` and `unmatched:` lines) are the exception: each is rounded
+to at most half the voxel spacing of its axis, like the layer position in the Distance field panel.
+Four digits stay where they are fine enough for that; far from the origin, as in a part exported
+in assembly coordinates, a position takes more (`12021`, not `12020`).
+
+Per zone: the position of the hot spot, the inscribed radius `r`, the prominence, the volume `V` and
 modulus `M` of the zone, the cooling area and the contact area, the
 shape factor `k` and the number of warnings of the zone. A value that is missing is printed as
 `-`: zone 1 above has no prominence, and the same
