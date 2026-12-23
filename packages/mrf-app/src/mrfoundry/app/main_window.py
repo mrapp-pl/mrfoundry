@@ -50,6 +50,9 @@ meanwhile. Each kind of job has a ``JOB_*`` constant in the module that starts i
   spots, and the feeding routes;
 - :mod:`mrfoundry.app.main_window_report`: the report export;
 - :mod:`mrfoundry.app.main_window_step`: the STEP export.
+
+Starting a job and handling its progress, its result and its end is in
+:mod:`mrfoundry.app.main_window_jobs`.
 """
 
 import logging
@@ -69,7 +72,6 @@ from PySide6.QtGui import (
     QKeyEvent,
 )
 from PySide6.QtWidgets import (
-    QApplication,
     QDockWidget,
     QFileDialog,
     QInputDialog,
@@ -91,6 +93,7 @@ from mrfoundry.app import (
     main_window_camera,
     main_window_drop,
     main_window_help,
+    main_window_jobs,
     main_window_menus,
     main_window_mold,
     main_window_profile,
@@ -113,7 +116,6 @@ from mrfoundry.app.background_jobs import (
     JobWorker,
     ProgressJob,
     StepSchema,
-    is_progress_fraction,
 )
 from mrfoundry.app.demo_model import DEMO_COLOR
 from mrfoundry.app.demo_model import demo_solid as demo_solid
@@ -1327,198 +1329,62 @@ class MainWindow(QMainWindow):
         on_failure: Callable[[BaseException], None],
         first_stage: str | None = None,
     ) -> bool:
-        """Run ``job`` in the background thread; return ``False`` when a job already runs.
-
-        ``job`` gets everything it needs as arguments, read here on the GUI thread; it must
-        not touch the window. While it runs the conflicting actions are disabled, the
-        progress bar is shown and the status bar tells what is going on. ``on_success`` gets
-        the job's result and ``on_failure`` the exception it raised, both on the GUI thread;
-        then the actions are enabled again and :attr:`job_finished` is emitted. The progress
-        bar is a busy indicator, except while a :class:`ProgressJob` reports a fraction.
-        """
-        if self.is_busy:
-            return False
-        worker = JobWorker(job)
-        # Bound methods of the window: the signals come from the worker thread and must be
-        # queued to the GUI thread.
-        worker.stage_changed.connect(self._on_job_stage)
-        worker.progress_changed.connect(self._on_job_progress)
-        worker.succeeded.connect(self._on_job_succeeded)
-        worker.failed.connect(self._on_job_failed)
-        worker.finished.connect(self._on_worker_finished)
-        self._worker = worker
-        self._worker_kind = kind
-        self._job_status_kind = kind
-        self._job_stage = first_stage
-        self._job_succeeded = False
-        self._job_handler_failed = False
-        self._job_done_message = None
-        self._finish_pending = False
-        self._job_success_handler = on_success
-        self._job_failure_handler = on_failure
-        self._job_started_s = self._clock()
-        self._elapsed_timer.start()
-        self._update_actions()
-        self._show_busy_progress()
-        self._update_progress_bar_texts()
-        self.progress_bar.show()
-        self.statusBar().showMessage(self.status_text())
-        worker.start()
-        return True
+        """Run ``job`` in the background thread; return ``False`` when a job already runs."""
+        return main_window_jobs.start_job(
+            self,
+            kind,
+            job,
+            on_success=on_success,
+            on_failure=on_failure,
+            first_stage=first_stage,
+        )
 
     def _job_is_current(self) -> bool:
-        """Whether a signal of the job worker should still be handled.
-
-        Not after the window has closed (the 3D view is gone by then). A window never
-        closes while a job runs, so this is only a guard.
-        """
-        return not self._closed and self._worker is not None
+        """Whether a signal of the job worker should still be handled."""
+        return main_window_jobs.job_is_current(self)
 
     def _on_job_stage(self, stage: str) -> None:
-        if not self._job_is_current() or self._job_status_kind is None:
-            return
-        self._job_stage = stage
-        # A new stage starts without a fraction until the job reports one.
-        self._show_busy_progress()
-        self._update_progress_bar_texts()
-        self.statusBar().showMessage(self.status_text())
+        main_window_jobs.on_job_stage(self, stage)
 
     def _on_elapsed_tick(self) -> None:
         """Show the job's message with its new elapsed time (the timer of _start_job)."""
-        # Not once the job's result has arrived: its handler sets the status bar itself.
-        if not self._job_is_current():
-            return
-        job_message = self._job_message()
-        if job_message is None:
-            return
-        # Another message (a refused drop or close) stays until the job's next stage; an
-        # empty bar (a status tip was cleared) shows the job's message again.
-        shown = self.statusBar().currentMessage()
-        if shown and not shown.startswith(job_message):
-            return
-        self.statusBar().showMessage(self.status_text())
+        main_window_jobs.on_elapsed_tick(self)
 
     def _drop_elapsed_time(self) -> None:
-        """Show the job's message without its elapsed time: the job's result has arrived.
-
-        Its handler may keep the status bar as it is while a dialog is open; the time must
-        not stay there frozen. Another message shown during the job is left alone.
-        """
-        job_message = self._job_message()
-        if job_message is not None and self.statusBar().currentMessage().startswith(job_message):
-            self.statusBar().showMessage(job_message)
+        """Show the job's message without its elapsed time: the job's result has arrived."""
+        main_window_jobs.drop_elapsed_time(self)
 
     def _on_job_progress(self, done: int, total: int) -> None:
         """Show ``done`` of ``total`` in the progress bar; ignore a report that is no fraction."""
-        if not self._job_is_current() or self._job_status_kind is None:
-            return
-        if not is_progress_fraction(done, total):
-            return
-        self.progress_bar.setRange(0, total)
-        self.progress_bar.setValue(done)
+        main_window_jobs.on_job_progress(self, done, total)
 
     def _update_progress_bar_texts(self) -> None:
-        """Give the progress bar the running job's message as tool tip and description.
-
-        The message is the one the status bar shows, without the elapsed time, so a screen
-        reader can tell what runs even while the bar is a busy indicator. It is empty when no
-        job runs.
-        """
-        job_message = self._job_message()
-        text = job_message if job_message is not None else ""
-        self.progress_bar.setToolTip(text)
-        self.progress_bar.setAccessibleDescription(text)
+        """Give the progress bar the running job's message as tool tip and description."""
+        main_window_jobs.update_progress_bar_texts(self)
 
     def _show_busy_progress(self) -> None:
         """Turn the progress bar back into a busy indicator (no fraction)."""
-        self.progress_bar.setRange(0, 0)
+        main_window_jobs.show_busy_progress(self)
 
     def _on_job_succeeded(self, result: object) -> None:
-        if not self._job_is_current():
-            return
-        self._drop_elapsed_time()
-        self._job_status_kind = None
-        self._show_busy_progress()
-        handler, self._job_success_handler = self._job_success_handler, None
-        self._alert_if_inactive()
-        self._in_job_handler = True
-        try:
-            if handler is not None:
-                handler(result)
-            self._job_succeeded = not self._job_handler_failed
-        finally:
-            self._after_job_handler()
+        main_window_jobs.on_job_succeeded(self, result)
 
     def _on_job_failed(self, error: BaseException) -> None:
-        if not self._job_is_current():
-            return
-        self._drop_elapsed_time()
-        self._job_status_kind = None
-        self._show_busy_progress()
-        handler, self._job_failure_handler = self._job_failure_handler, None
-        self._alert_if_inactive()
-        self._in_job_handler = True
-        try:
-            if handler is not None:
-                handler(error)  # may show a modal dialog with its own event loop
-        finally:
-            self._after_job_handler()
+        main_window_jobs.on_job_failed(self, error)
 
     def _after_job_handler(self) -> None:
-        # The thread may have ended while the handler ran (for example while its error
-        # dialog was open): the job is finished only now, after the user saw the result.
-        self._in_job_handler = False
-        if self._finish_pending:
-            self._finish_pending = False
-            self._finish_job()
+        main_window_jobs.after_job_handler(self)
 
     def _on_worker_finished(self) -> None:
-        if not self._job_is_current():
-            return
-        if self._in_job_handler:
-            self._finish_pending = True
-            return
-        self._finish_job()
+        main_window_jobs.on_worker_finished(self)
 
     def _finish_job(self) -> None:
         """Enable the actions again and emit :attr:`job_finished`; the job's thread ended."""
-        worker, kind = self._worker, self._worker_kind
-        self._worker = None
-        self._worker_kind = None
-        self._elapsed_timer.stop()
-        self._job_started_s = None
-        self._job_status_kind = None
-        self._job_stage = None
-        self._job_success_handler = None
-        self._job_failure_handler = None
-        message, self._job_done_message = self._job_done_message, None
-        self._update_actions()
-        self._show_busy_progress()
-        self._update_progress_bar_texts()
-        self.progress_bar.hide()
-        self.statusBar().showMessage(message if message is not None else self.status_text())
-        if worker is not None:
-            worker.deleteLater()
-        then, self._after_save = self._after_save, None
-        if kind == JOB_ANALYSIS:
-            self.analysis_finished.emit(self._job_succeeded)
-        if kind is not None:
-            self.job_finished.emit(kind, self._job_succeeded)
-        if then is not None and kind == JOB_SAVE_PROJECT and self._job_succeeded:
-            then()
+        main_window_jobs.finish_job(self)
 
     def _alert_if_inactive(self) -> None:
-        """Flash the taskbar entry when a job ended while the window is not active.
-
-        A long job (analysis, hot spots, import) may end while the user works in another
-        program. The result handlers call this when the job's result or error arrives,
-        before the handler runs: a failure handler shows a modal error dialog, and the
-        user should be told before it, not after it was dismissed. The alert lasts until
-        the user activates the window (duration 0). Nothing happens while the window is
-        active.
-        """
-        if not self.isActiveWindow():
-            QApplication.alert(self, 0)
+        """Flash the taskbar entry when a job ended while the window is not active."""
+        main_window_jobs.alert_if_inactive(self)
 
     # -- analysis results --------------------------------------------------------------
 

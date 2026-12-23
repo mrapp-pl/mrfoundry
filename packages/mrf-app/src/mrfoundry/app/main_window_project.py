@@ -9,9 +9,10 @@ translated texts in the ``MainWindow`` context as literal
 
 Each operation is a function that starts a background job and the handler of its result. The
 functions reach each other through the ``MainWindow`` members, as the other modules do. The
-file dialogs, the question about unsaved changes, the error dialogs of a failed job and the
-job handling itself stay in ``MainWindow``. File > Save as is in
-:mod:`mrfoundry.app.main_window_save_as`.
+file dialogs, the question about unsaved changes and the error dialogs of a failed job stay in
+``MainWindow``. The job handling itself is in :mod:`mrfoundry.app.main_window_jobs`;
+``MainWindow`` keeps a method for each of its names (``_start_job`` and the others). File > Save
+as is in :mod:`mrfoundry.app.main_window_save_as`.
 """
 
 from collections.abc import Callable
