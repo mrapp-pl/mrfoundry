@@ -86,3 +86,13 @@ def test_the_recent_projects_property_delegates_to_the_module(
     monkeypatch.setattr(main_window_recent, "recent_projects", record)
     assert window.recent_projects == [_PROJECT]
     assert calls == [window]
+
+
+def test_a_project_that_is_not_utf8_is_not_listed_under_another_name(
+    window: "MainWindow", tmp_path: Path
+) -> None:
+    listed = tmp_path.resolve() / "a.mrcast"
+    window._remember_project(listed)
+    window._remember_project(tmp_path / "pro\udcff.mrcast")
+    assert window.recent_projects == [listed]
+    assert [action.text() for action in window.recent_project_actions] == ["&1 a.mrcast"]

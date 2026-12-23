@@ -96,9 +96,10 @@ def load_recent_projects(settings: QSettings) -> list[Path]:
 def add_recent_project(settings: QSettings, path: Path) -> list[Path]:
     """Put ``path`` at the top of the recent projects in ``settings``; return the new list.
 
-    The path is stored resolved. An earlier entry for the same file is removed, and the
-    oldest entries beyond :data:`MAX_RECENT_PROJECTS` are dropped. A path that cannot be stored
-    unchanged is left out with a warning, and the other entries stay.
+    The path is stored resolved (see :func:`_resolved` for the exceptions). An earlier entry
+    for the same file is removed, and the oldest entries beyond :data:`MAX_RECENT_PROJECTS` are
+    dropped. A path that cannot be stored unchanged is left out with a warning, and the other
+    entries stay.
     """
     entries = _storable([_resolved(path), *load_recent_projects(settings)])
     paths = _unique(entries)[:MAX_RECENT_PROJECTS]
@@ -200,15 +201,18 @@ def _unique(paths: list[Path]) -> list[Path]:
 
 
 def _resolved(path: Path) -> Path:
-    """Return ``path`` resolved, or only made absolute when it cannot be resolved.
+    """Return ``path`` resolved, or only made absolute when it cannot be resolved or stored.
 
     Resolving fails, for example, on a symlink loop (``OSError`` or ``RuntimeError``) and on
     a path with a NUL character (``ValueError``), which a hand-edited settings file can hold.
+    A symlink can resolve to a path that is not valid UTF-8 (see :func:`is_storable_path`); its
+    own path names the same file and can be stored.
     """
     try:
-        return path.resolve()
+        resolved = path.resolve()
     except (OSError, RuntimeError, ValueError):
         return path.absolute()
+    return resolved if is_storable_path(resolved) else path.absolute()
 
 
 def _key(path: Path) -> str:

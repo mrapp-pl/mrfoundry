@@ -335,6 +335,30 @@ def test_a_path_that_is_not_utf8_leaves_an_empty_list_empty(tmp_path: Path) -> N
     assert load_recent_projects(settings) == []
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="needs a file name that is not UTF-8")
+def test_a_symlink_to_a_path_that_is_not_utf8_is_stored_as_given(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from mrfoundry.app.recent_projects import (
+        add_recent_project,
+        load_recent_projects,
+        remove_recent_project,
+    )
+
+    path = tmp_path / "settings.ini"
+    link = tmp_path.resolve() / "link.mrcast"
+    link.symlink_to(_project_file(tmp_path / _NON_UTF8_NAME))
+
+    with caplog.at_level("WARNING", logger="mrfoundry.app.recent_projects"):
+        assert add_recent_project(_settings(path), link) == [link]
+        assert add_recent_project(_settings(path), link) == [link]
+
+    assert load_recent_projects(_settings(path)) == [link]
+    assert link.exists()
+    assert caplog.records == []
+    assert remove_recent_project(_settings(path), link) == []
+
+
 def test_a_path_with_characters_outside_ascii_is_stored(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

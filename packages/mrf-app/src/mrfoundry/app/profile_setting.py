@@ -110,10 +110,10 @@ def load_profile_dir(settings: QSettings) -> Path | None:
 def save_profile_dir(settings: QSettings, path: Path) -> Path | None:
     """Store ``path`` as the chosen profile directory in ``settings``; return what was stored.
 
-    The path is stored resolved (absolute when it cannot be resolved). It is not checked to be
-    a profile: :func:`check_profile_setting` does that. A path that cannot be stored unchanged
-    is not stored: a warning is logged, the directory stored before stays, and the result is
-    ``None``.
+    The path is stored resolved (absolute when it cannot be resolved or stored that way). It is
+    not checked to be a profile: :func:`check_profile_setting` does that. A path that cannot be
+    stored unchanged is not stored: a warning is logged, the directory stored before stays, and
+    the result is ``None``.
     """
     stored = _resolved(path)
     if not is_storable_path(stored):
@@ -218,12 +218,14 @@ def _exists(path: Path) -> bool:
 
 
 def _resolved(path: Path) -> Path:
-    """Return ``path`` resolved, or only made absolute when it cannot be resolved.
+    """Return ``path`` resolved, or only made absolute when it cannot be resolved or stored.
 
     Resolving fails, for example, on a symlink loop (``OSError`` or ``RuntimeError``) and on
-    a path with a NUL character (``ValueError`` on POSIX).
+    a path with a NUL character (``ValueError`` on POSIX). A symlink can resolve to a path that
+    is not valid UTF-8; its own path names the same directory and can be stored.
     """
     try:
-        return path.resolve()
+        resolved = path.resolve()
     except (OSError, RuntimeError, ValueError):
         return path.absolute()
+    return resolved if is_storable_path(resolved) else path.absolute()
