@@ -18,8 +18,8 @@ translated in the app (:mod:`mrfoundry.app.field_panel`, :mod:`mrfoundry.app.pro
   ``VOXELS_ACROSS_WALL_QUANTITY``) are never shown as the minimum: :func:`voxel_count_below`
   adds decimals until the shown count is smaller than the minimum (3.996 against 4 is
   ``3.996``, not ``4``), so the line says why the grid is too coarse. Nor is a count above zero
-  shown as zero: below 0.01 it has three significant digits (``0.0002``, not ``0.00``), as the
-  ``mrf`` command prints it. A count that passed the
+  shown as zero: below 0.01 it has three significant digits (``0.0002``, not ``0.00``), as in the
+  thinnest-wall line of ``mrf analyze`` and ``mrf info``. A count that passed the
   check is rounded as usual: the grid generator asks for exactly the minimum across a given
   wall, the layout rounding may leave a hair less (3.9999999), and the voxel-count check
   accepts that as rounding (:func:`mrfoundry.mesh.resolution.voxels_across_wall`), so such a
@@ -187,12 +187,13 @@ def voxel_count_below(value: float, minimum: float | None) -> str:
     """Return a voxel count with two decimals, or more where two would mislead.
 
     A count above zero but below 0.01 would round to "0.00" or to a single digit, so it has
-    three significant digits instead (``0.0002``, ``0.00346``), the text of the ``mrf`` command
-    (:func:`mrfoundry.core.units.format_significant`).
+    three significant digits instead (``0.0002``, ``0.00346``), as in the
+    thinnest-wall line of ``mrf analyze`` (:func:`mrfoundry.core.units.format_significant`).
 
     A count just below the ``minimum`` of a warning would round to the minimum itself
     (3.996 against 4 is "4.00"), so the warning would not say why it fires; decimals are
-    added until the shown number is smaller than ``minimum``. This always ends: with enough
+    added until the shown number is smaller than ``minimum`` (and not zero, which a minimum far
+    below 0.01 would allow). This always ends: with enough
     decimals the text is the exact value of the float, which is below ``minimum`` (a count
     one ulp below 4 reads ``3.9999999999999996``).
     """
@@ -203,7 +204,7 @@ def voxel_count_below(value: float, minimum: float | None) -> str:
         text = f"{value:.{decimals}f}"
     if minimum is None or not value < minimum:
         return text
-    while not float(text) < minimum:
+    while not float(text) < minimum or (value > 0.0 and float(text) == 0.0):
         decimals += 1
         text = f"{value:.{decimals}f}"
     return text

@@ -216,5 +216,12 @@ def test_a_voxel_count_above_zero_never_reads_as_zero(
     assert (float(text) > 0.0) == (value > 0.0)
 
 
-def test_a_small_voxel_count_never_reads_as_a_small_minimum() -> None:
-    assert voxel_count_below(0.009999, 0.01) == "0.009999"
+@pytest.mark.parametrize(
+    ("value", "minimum", "shown"),
+    # Two or three decimals of the second count are below its minimum too, but read as zero.
+    [(0.009999, 0.01, "0.009999"), (0.00039999, 0.0004, "0.00039999")],
+)
+def test_a_small_voxel_count_never_reads_as_a_small_minimum(
+    value: float, minimum: float, shown: str
+) -> None:
+    assert voxel_count_below(value, minimum) == shown
