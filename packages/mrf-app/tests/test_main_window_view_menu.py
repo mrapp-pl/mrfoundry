@@ -118,10 +118,13 @@ def test_the_view_menu_ends_with_the_camera_commands_below_a_separator(
     window: "MainWindow",
 ) -> None:
     actions = window.view_menu.actions()
-    assert len(actions) == len(_panels(window)) + 4
-    assert actions[-4].isSeparator()
-    assert actions[-3] is window.standard_views_menu.menuAction()
-    assert actions[-2] is window.move_view_menu.menuAction()
+    assert len(actions) == len(_panels(window)) + 9
+    assert actions[-9].isSeparator()
+    assert actions[-8:-5] == list(window.display_actions.values())
+    assert actions[-5].isSeparator()
+    assert actions[-4] is window.standard_views_menu.menuAction()
+    assert actions[-3] is window.move_view_menu.menuAction()
+    assert actions[-2] is window.camera_actions["zoom_to_point_action"]
     # The same action as in the Orientation menu, not a copy: one key, one enabled state.
     assert actions[-1] is window.reset_view_action
     assert window.reset_view_action in window.orientation_menu.actions()
