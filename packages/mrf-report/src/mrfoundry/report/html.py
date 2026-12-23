@@ -25,6 +25,7 @@ import os
 import unicodedata
 from collections.abc import Iterable, Mapping
 from contextvars import ContextVar
+from decimal import ROUND_HALF_UP, Context, Decimal
 from importlib import metadata
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
@@ -97,7 +98,9 @@ _BROWSER_PRINT_CSS = (
 # Print only: Qt's QTextDocument reads a ``rem`` length as zero, so the ``th,td`` padding of
 # ``_CSS`` would leave the PDF cells without padding (and override the ``cellpadding`` of
 # ``_table_open``). The same padding in ``em``, which Qt understands, keeps the columns apart.
-_PRINT_CSS = "th,td{padding:.25em .6em}\n"
+# The ``body`` margin and padding of ``_CSS`` would move the tables, but not the paragraphs, in
+# from the page margins that the PDF renderer sets.
+_PRINT_CSS = "body{margin:0;padding:0}\nth,td{padding:.25em .6em}\n"
 
 # True while a print rendering (``render_html(for_print=True)``) is being built; read by the
 # small formatting helpers so the flag need not be threaded through every section.
@@ -971,16 +974,21 @@ def _table(rows: list[tuple[str, str]]) -> str:
     return f"<table>{body}</table>"
 
 
-def _scaled(value_si: float, shown: float, unit_si: str, unit: str) -> str:
+def _scaled(
+    value_si: float, shown: float, unit_si: str, unit: str, *, number: str | None = None
+) -> str:
     """A converted value with its exact stored SI value.
 
     Normally in ``data-si`` and the tooltip; for print, inline in parentheses. When the
     conversion overflows (a huge stored value becomes ``inf``) or is not a number, the stored SI
     value is shown instead of the converted one, so a finite stored value never reads ``inf``.
     A stored ``-0.0`` is shown as ``0``; ``data-si`` and the tooltip keep the stored value.
+    ``number`` is the text of ``shown`` when it is not rounded to six significant digits.
     """
     si = f"{value_si!r} {unit_si}"
-    text = f"{format_significant(display_zero(shown))} {unit}" if math.isfinite(shown) else si
+    if number is None:
+        number = format_significant(display_zero(shown))
+    text = f"{number} {unit}" if math.isfinite(shown) else si
     if _FOR_PRINT.get():
         return _e(text) if text == si else f"{_e(text)} ({_e(si)})"
     return f'<span data-si="{_e(si)}" title="{_e(si)}">{_e(text)}</span>'
@@ -1042,17 +1050,42 @@ def _orientation(reference: CastingModelRef) -> str:
     return f"{_e(prefix)}unit vector ({_e(vector)}) in model coordinates"
 
 
+# Decimals (mm) of the parting height. Mirrors mrfoundry.app.parting_range (this package must not
+# import the app); a test in mrf-app compares the two texts.
+_PARTING_HEIGHT_STEP: Final = Decimal("0.01")
+# Enough digits for every finite float (at most 309 before the decimal point).
+_EXACT: Final = Context(prec=400)
+
+
+def _parting_height_text(offset_m: float) -> str:
+    """The height of the parting plane in millimeters (no unit), as the app and the CLI show it.
+
+    Two decimals without trailing zeros, a tie rounded away from zero, and no minus sign on
+    zero. A height of ``PLAIN_DECIMAL_MAX`` millimeters or more, or one that is not finite, has
+    the text of :func:`format_significant`.
+    """
+    height_mm = m_to_mm(display_zero(offset_m, LENGTH_ZERO_BELOW_M))
+    if not abs(height_mm) < PLAIN_DECIMAL_MAX:
+        return format_significant(height_mm)
+    rounded = Decimal(height_mm).quantize(
+        _PARTING_HEIGHT_STEP, rounding=ROUND_HALF_UP, context=_EXACT
+    )
+    text = format(rounded, "f").rstrip("0").rstrip(".")
+    return "0" if text == "-0" else text
+
+
 def _parting_plane(reference: CastingModelRef) -> str:
     """The stored flat parting plane: offset along the mold-top direction, or "not set".
 
-    The shown offset is 0 for a float residue below ``LENGTH_ZERO_BELOW_M``; ``data-si``, the
-    tooltip and the print parentheses keep the stored value.
+    The offset is rounded as in the app and ``mrf info``; ``data-si``, the tooltip and the print
+    parentheses keep the stored value.
     """
     plane = reference.parting_plane
     if plane is None:
         return "not set"
-    shown_m = display_zero(plane.offset_m, LENGTH_ZERO_BELOW_M)
-    offset = _scaled(plane.offset_m, m_to_mm(shown_m), "m", "mm")
+    offset_m = plane.offset_m
+    number = _parting_height_text(offset_m)
+    offset = _scaled(offset_m, m_to_mm(offset_m), "m", "mm", number=number)
     return f"flat, {offset} from the model origin along the mold top direction"
 
 

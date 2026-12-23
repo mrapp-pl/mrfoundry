@@ -91,6 +91,7 @@ from mrfoundry.app import (
     compute_settings_dialog,
     main_window_analysis,
     main_window_camera,
+    main_window_display,
     main_window_drop,
     main_window_help,
     main_window_jobs,
@@ -313,6 +314,7 @@ class MainWindow(QMainWindow):
     panel_view_actions: dict[QDockWidget, QAction]
     standard_views_menu: QMenu
     move_view_menu: QMenu
+    display_actions: dict[str, QAction]
     camera_actions: dict[str, QAction]
     language_menu: QMenu
     _language_group: QActionGroup
@@ -343,6 +345,7 @@ class MainWindow(QMainWindow):
         # Built by the first job that reads a model, in its thread (it loads OCP).
         self._reader_registry = ReaderRegistryProvider()
         self._model_actor: pv.Actor | None = None
+        self._outline_actor: pv.Actor | None = None
         self._slice_actor: pv.Actor | None = None
         self._legend_label_actors: list[vtkTextActor] = []
         self._shown: ShownAnalysis | None = None
@@ -603,6 +606,7 @@ class MainWindow(QMainWindow):
             self.tr("Choose the alloy of the open project from the alloys of the foundry profile")
         )
         self.view_menu.setTitle(self.tr("&View"))
+        main_window_display.retranslate_display_actions(self)
         main_window_camera.retranslate_camera_actions(self)
         for dock in self.panel_view_actions:
             side_panel.retranslate_title_bar_buttons(dock)
@@ -1203,11 +1207,16 @@ class MainWindow(QMainWindow):
         """Make ``surface`` (in meters) the analyzed model and show it in the 3D view.
 
         A distance field of the previous model is discarded. Without a 3D view the model
-        is still kept, so it can be analyzed; only the drawing is skipped.
+        is still kept, so it can be analyzed; only the drawing is skipped. The model is
+        drawn like the one before it: as a wireframe or a surface, with or without its outline.
+        The viewing direction of the model before is not kept: every model is shown in the
+        isometric view, with the mold top of the open project up, or +Z without one.
         """
+        display = main_window_display.model_display(self)
         self._clear_field()
         self._surface_mesh = surface
         self._model_actor = None
+        self._outline_actor = None
         self._mold_top_actor = None
         self._parting_plane_actor = None
         if self.plotter is None:
@@ -1220,7 +1229,8 @@ class MainWindow(QMainWindow):
             smooth_shading=True,
             split_sharp_edges=True,
         )
-        self.reset_view()
+        main_window_display.apply_model_display(self, display)
+        main_window_camera.show_standard_view(self, main_window_camera.StandardView.ISOMETRIC)
 
     @property
     def has_shown_model(self) -> bool:
@@ -1230,7 +1240,8 @@ class MainWindow(QMainWindow):
     def reset_view(self) -> None:
         """Move the 3D view camera so that the whole model is shown, as after loading it.
 
-        The viewing direction is kept. Without a shown model nothing happens.
+        The viewing direction is kept, unlike after loading a model. Without a shown model
+        nothing happens.
         """
         if self.plotter is None or self._model_actor is None:
             return
@@ -1434,6 +1445,7 @@ class MainWindow(QMainWindow):
         # Only the camera moves, so these actions stay available while a job runs.
         for action in (self.reset_view_action, *self.camera_actions.values()):
             action.setEnabled(self.has_shown_model)
+        main_window_display.update_display_actions(self)
         self.project_panel.analyses_list.setEnabled(idle)
         has_model = self._loaded_project is not None and (
             self._loaded_project.project.casting_model is not None

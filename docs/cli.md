@@ -466,9 +466,14 @@ Sets the mold top and the flat parting plane, the two choices the desktop app of
 Orientation menu and parting plane panel, and saves them in the project. It replaces the
 casting model's `mold_orientation` and `parting_plane` (validated like the app does),
 updates the modification date and leaves the files, the provenance and the stored analyses
-as they are. Right before saving it reads the file again, so an analysis that `mrf analyze` or
-the desktop app stored while the command ran is kept; if the file then holds another casting
-model, the command stops with `error:` (exit 1) and leaves the file as it is.
+as they are. Right before saving it reads the file again and applies only its own change to
+that copy, so an analysis or a setting (for example the alloy) that another command or the
+desktop app stored while the command ran is kept. In two cases it stops with `error:` (exit 1)
+and leaves the file as it is: the file then holds another casting model, or
+`--parting-height` was given without `--top` and the mold top in the file changed meanwhile
+(the height was checked along the earlier one). There is no file lock: a change written
+between that second read and the end of the save is still lost. That takes milliseconds for a
+small project and can take seconds for one with a large model.
 
 - `--top AXIS`: the model axis that points to the mold top, one of `+x -x +y -y +z -z`. A
   negative axis must be written with an equals sign: `--top=-z`. Another mold top removes
@@ -519,7 +524,8 @@ available, and the project is left as it is. The command adds, guesses or comput
 data: it only checks the id and stores it.
 
 It updates the modification date and changes nothing else in the project. Right before saving
-it reads the file again, as `mrf set-mold` does, so an analysis stored meanwhile is kept.
+it reads the file again, as `mrf set-mold` does, so an analysis, a mold top or a parting plane
+stored meanwhile is kept, and another casting model in the file is an error (exit 1).
 Setting the stored alloy again changes nothing, and the command prints `unchanged`.
 
 With a draft profile (`status = "draft"`) the alloy is set as usual (exit 0), and stderr gets
