@@ -979,6 +979,15 @@ plane of the project is used, and the line `reference gate level from:` says so.
 command stops and names both ways to give it. No other input has a default, and the program does
 not suggest any value.
 
+`gate_level_m` and `metal_level_m` are heights along the mold top. The optional key `mold_top` of the
+input file is the direction they were entered for, as a unit vector in model coordinates:
+`mold_top = [0.0, 0.0, 1.0]` is +Z. The app writes it when it saves the inputs and a mold top is
+chosen. When the project has another mold top, the same numbers mean other heights in the casting:
+the command then stops with an `error:` line that names both directions (exit code 1). Correct the
+levels and the key; the program never converts a level. Directions that differ only by rounding are
+the same. A file without the key is calculated with the mold top of the project, and nothing is
+compared.
+
 All values in the input file are in SI units (meters, kilograms, seconds), and points and levels are
 in the coordinates of the model. The module docstring of
 [`mrfoundry.app.gating_input_file`](../packages/mrf-app/src/mrfoundry/app/gating_input_file.py)

@@ -33,6 +33,7 @@ from mrfoundry.app.main_window import MainWindow
 from mrfoundry.app.main_window_gating import JOB_GATING, gating_error_text
 from mrfoundry.app.window_geometry import WINDOW_STATE_SETTINGS_KEY, WINDOW_STATE_VERSION
 from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.project import MoldOrientation
 from mrfoundry.workflow import (
     FilterInput,
     GatingInputs,
@@ -712,6 +713,105 @@ def test_the_same_level_written_in_another_way_is_no_answer(
     dialogs.answers = [QMessageBox.StandardButton.Discard]
     session.load(metal_level_m=0.1048)
     _assert_waits(window)
+
+
+_UP = MoldOrientation.from_axis("+z")
+_DOWN = MoldOrientation.from_axis("-z")
+
+
+def test_a_file_saved_for_another_mold_top_waits_in_a_new_session(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    session.load()
+    saved = session.folder / "saved.toml"
+    assert window.gating_input_panel.save_file(saved)
+    assert read_gating_input_file(saved).mold_top == _UP
+    window.gating_input_panel.clear()  # forgets every level, as a new session does
+
+    window.set_mold_top("-z")
+    panel = window.gating_input_panel
+    assert panel.load_file(saved)
+    _assert_waits(window)
+    assert "was +Z when the levels were entered" in panel.levels_check_label.text()
+    assert (panel.gate_level.value, panel.metal_level.value) == (0.0, 0.2)
+    assert not panel.is_modified
+
+    panel.confirm_levels_button.click()
+    _assert_does_not_wait(window)
+    assert panel.is_modified, "the file still names the other mold top"
+    assert "Unsaved changes" in panel.file_label.full_text()
+    assert panel.save_file(saved)
+    assert not panel.is_modified
+    assert read_gating_input_file(saved).mold_top == _DOWN
+    assert panel.load_file(saved)
+    _assert_does_not_wait(window)
+    session.calculate()
+    _assert_same(_shown(session), _expected(session, _INPUTS, _Z_DOWN))
+
+
+def test_a_file_for_the_present_mold_top_asks_nothing(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    session.load(mold_top=MoldOrientation(up=(6.1e-17, 0.0, 1.0)))
+    _assert_does_not_wait(window)
+    assert not window.gating_input_panel.is_modified
+    # The file knows better than the panel, which has seen these levels for +Z.
+    window.set_mold_top("-z")
+    _assert_waits(window)
+    session.load(mold_top=_DOWN)
+    _assert_does_not_wait(window)
+
+
+def test_unchecked_levels_are_saved_for_the_mold_top_they_were_entered_for(
+    session: _Session,
+) -> None:
+    window = session.start()
+    session.new_project()
+    session.load()
+    window.set_mold_top("-z")
+    saved = session.folder / "saved.toml"
+    assert window.gating_input_panel.save_file(saved)
+    assert read_gating_input_file(saved).mold_top == _UP
+    _assert_waits(window)
+
+
+def test_a_file_loaded_before_the_mold_top_is_chosen_waits_for_another_one(
+    session: _Session, dialogs: _Dialogs
+) -> None:
+    window = session.start()
+    session.new_project(mold_top=False)
+    session.load(mold_top=_UP)
+    panel = window.gating_input_panel
+    assert panel.levels_check_label.isHidden()
+    panel.metal_level.edit.setText("210")  # says nothing about the gate level
+    window.set_mold_top("-z")
+    _assert_waits(window)
+    window.set_mold_top("+z")
+    _assert_does_not_wait(window)
+
+
+def test_a_file_saved_without_a_mold_top_names_none(session: _Session) -> None:
+    window = session.start()
+    session.new_project(mold_top=False)
+    session.load()
+    saved = session.folder / "saved.toml"
+    assert window.gating_input_panel.save_file(saved)
+    assert read_gating_input_file(saved).mold_top is None
+    window.set_mold_top("-z")
+    _assert_does_not_wait(window)
+    assert not window.gating_input_panel.is_modified
+
+
+def test_a_confirmed_mold_top_is_offered_for_saving(session: _Session, dialogs: _Dialogs) -> None:
+    window = session.start()
+    session.new_project()
+    session.load(mold_top=_DOWN)
+    _assert_waits(window)
+    panel = window.gating_input_panel
+    panel.confirm_levels_button.click()
+    dialogs.answers = [QMessageBox.StandardButton.Cancel]
+    assert not panel.maybe_save_changes()
+    assert dialogs.questions[-1] == "The gating inputs have unsaved changes. Save them?"
 
 
 def test_a_mold_top_changed_in_the_file_asks_for_the_levels(session: _Session) -> None:

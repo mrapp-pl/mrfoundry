@@ -17,6 +17,7 @@ from mrfoundry.app.gating_input_file import (
     GatingInputFile,
     GatingInputFileError,
     read_gating_input_file,
+    same_mold_top,
     write_gating_input_file,
 )
 from mrfoundry.core import profile
@@ -24,6 +25,7 @@ from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.validity import ValidityRange, WarningCode
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.t0 import boxes_union_mesh
+from mrfoundry.project import UNIT_LENGTH_TOLERANCE, MoldOrientation
 from mrfoundry.rules import gating as rules
 from mrfoundry.workflow import (
     LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY,
@@ -200,7 +202,10 @@ def test_the_example_gives_its_inputs_and_is_calculated(tmp_path: Path) -> None:
 
 def test_every_field_of_the_inputs_is_read() -> None:
     names = {field.name for field in dataclasses.fields(GatingInputs)}
-    assert {field.name for field in dataclasses.fields(GatingInputFile)} == names | {"path"}
+    assert {field.name for field in dataclasses.fields(GatingInputFile)} == names | {
+        "path",
+        "mold_top",
+    }
 
 
 @pytest.mark.parametrize(
@@ -703,6 +708,48 @@ def test_a_file_that_cannot_be_read_is_named(tmp_path: Path) -> None:
         assert isinstance(caught.value.__cause__, OSError)
 
 
+# -- the mold top of the levels --------------------------------------------------------
+
+_METAL_LEVEL = "metal_level_m = 0.2\n"
+
+
+def test_the_mold_top_of_the_levels_is_read_and_changes_no_input(tmp_path: Path) -> None:
+    assert _read(tmp_path, EXAMPLE).mold_top is None
+    read = _read(tmp_path, _changed((_METAL_LEVEL, f"{_METAL_LEVEL}mold_top = [0, 0.6, -0.8]\n")))
+    assert read.mold_top == MoldOrientation(up=(0.0, 0.6, -0.8))
+    assert read.to_inputs() == EXAMPLE_INPUTS
+
+
+@pytest.mark.parametrize(
+    ("value", "problem"),
+    [
+        ('"+z"', "mold_top: must be an array of numbers, not a string"),
+        ("[0.0, 1.0]", "mold_top: must have 3 numbers, not 2"),
+        ("[0.0, 0.0, true]", "mold_top[3]: must be a number, not a boolean"),
+        ("[0.0, 0.0, nan]", "mold_top[3]: must be a finite number, not nan"),
+        ("[0.0, 0.0, 0.0]", "mold_top: the mold-top direction must not be the zero vector"),
+        (
+            "[0.0, 0.0, 2.0]",
+            "mold_top: the mold-top direction must be a unit vector, got length 2",
+        ),
+    ],
+)
+def test_an_unusable_mold_top_is_named(tmp_path: Path, value: str, problem: str) -> None:
+    text = _changed((_METAL_LEVEL, f"{_METAL_LEVEL}mold_top = {value}\n"))
+    assert _problem(tmp_path, text) == problem
+
+
+def test_mold_tops_that_differ_by_rounding_are_the_same() -> None:
+    up = MoldOrientation.from_axis("+z")
+    residue = MoldOrientation(up=(6.1e-17, -0.0, 1.0))
+    assert residue != up
+    assert same_mold_top(residue, up)
+    assert same_mold_top(up, residue)
+    tilted = MoldOrientation(up=(2 * UNIT_LENGTH_TOLERANCE, 0.0, 1.0))
+    assert not same_mold_top(tilted, up)
+    assert not same_mold_top(MoldOrientation.from_axis("-z"), up)
+
+
 # -- writing ---------------------------------------------------------------------------
 
 
@@ -716,6 +763,13 @@ def test_a_written_file_reads_back_to_the_same_content(tmp_path: Path, pour_time
     content = dataclasses.replace(
         _read(tmp_path, _changed((SQRT_MASS, pour_time))), path=tmp_path / "out.toml"
     )
+    write_gating_input_file(content)
+    assert read_gating_input_file(content.path) == content
+
+
+def test_a_mold_top_is_written_with_all_its_digits(tmp_path: Path) -> None:
+    third = 1 / 3**0.5
+    content = _content(tmp_path, mold_top=MoldOrientation(up=(third, -third, third)))
     write_gating_input_file(content)
     assert read_gating_input_file(content.path) == content
 
@@ -734,6 +788,7 @@ def test_the_optional_parts_are_left_out_of_a_written_file(tmp_path: Path) -> No
     text = content.path.read_text(encoding="utf-8")
     for key in (
         "gate_level_m",
+        "mold_top",
         "riser_volumes_m3",
         "flow_split",
         "filters",
