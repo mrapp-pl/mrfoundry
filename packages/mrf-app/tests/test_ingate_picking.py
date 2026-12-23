@@ -178,6 +178,25 @@ def _drag(view: "View3D", start: "QPoint", *stops: "QPoint") -> None:
     _release(view, stops[-1])
 
 
+def _wheel_in(view: "View3D", at: "QPoint", notches: int) -> None:
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QApplication
+
+    for _ in range(notches):
+        event = QWheelEvent(
+            QPointF(at),
+            QPointF(view.mapToGlobal(at)),
+            QPoint(),
+            QPoint(0, 120),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+        QApplication.sendEvent(view, event)
+
+
 def _key(view: "View3D", name: str) -> None:
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
@@ -239,12 +258,14 @@ def _label_points_m(picker: "IngatePicker") -> Vector:
     return np.array([points.GetPoint(i) for i in range(points.GetNumberOfPoints())])
 
 
-def _show_plate(window: "MainWindow", corner_m: Vector, thickness_m: float) -> "IngatePicker":
-    """Show a square plate, 0.5 m wide, in the top view and start a picker on it."""
+def _show_plate(
+    window: "MainWindow", corner_m: Vector, thickness_m: float, width_m: float = 0.5
+) -> "IngatePicker":
+    """Show a square plate in the top view and start a picker on it."""
     from mrfoundry.app.ingate_picking import IngatePicker
     from mrfoundry.app.main_window_camera import StandardView, show_standard_view
 
-    mesh = t0.boxes_union_mesh((((0.0, 0.0, 0.0), (0.5, 0.5, thickness_m)),))
+    mesh = t0.boxes_union_mesh((((0.0, 0.0, 0.0), (width_m, width_m, thickness_m)),))
     window.show_surface(SurfaceMesh.from_arrays(np.asarray(mesh.vertices) + corner_m, mesh.faces))
     show_standard_view(window, StandardView.TOP)
     assert window.plotter is not None
@@ -656,7 +677,7 @@ def test_a_marker_in_a_close_view_of_a_plate_is_not_cut_open(
     _click(view, at)  # through a hole in the marker this would add a second point
     assert len(picker.points_m) == 1
     camera = view.renderer.GetActiveCamera()
-    top_m = picker.points_m[0][2] + picker._radius_m
+    top_m = picker.points_m[0][2] + picker._radius_m(picker.points_m[0])
     assert camera.GetClippingRange()[0] < camera.GetPosition()[2] - top_m
 
 
@@ -668,9 +689,9 @@ def test_a_marker_on_the_other_side_of_a_thin_wall_does_not_take_the_click(
 
     thickness_m = 0.004
     picker = _show_plate(window, corner_m, thickness_m)
-    assert picker._radius_m > thickness_m
     at = view.rect().center()
     _click(view, at)
+    assert picker._radius_m(picker.points_m[0]) > thickness_m
     show_standard_view(window, StandardView.BOTTOM)
     _click(view, at)
     heights_m = [point_m[2] - corner_m[2] for point_m in picker.points_m]
@@ -823,3 +844,95 @@ def test_a_removed_picker_takes_no_points(
     assert picker.is_removed
     picker.set_points([_point(_place(corner_m, _TOP))])
     assert picker.points_m == ()
+
+
+@pytest.mark.usefixtures("picker")
+@pytest.mark.parametrize("view_name", ["TOP", "ISOMETRIC"])
+def test_a_second_click_selects_the_marker_at_every_zoom_of_the_wheel(
+    window: "MainWindow", view: "View3D", corner_m: Vector, view_name: str
+) -> None:
+    from mrfoundry.app.main_window_camera import StandardView, show_standard_view
+
+    picker = _show_plate(window, corner_m, 0.02, width_m=1.0)
+    show_standard_view(window, StandardView[view_name])
+    at = view.rect().center()
+    camera = view.renderer.GetActiveCamera()
+    closest_m = math.inf
+    for notch in range(40):
+        _click(view, at)
+        assert len(picker.points_m) == 1, notch
+        point_m = picker.points_m[0]
+        closest_m = min(closest_m, math.dist(point_m, camera.GetPosition()))
+        _click(view, at)
+        assert picker.points_m == (point_m,), notch
+        assert picker.selected_index == 0
+        picker.delete_point(0)
+        _wheel_in(view, at, 1)
+    # A marker has a radius of 21 mm in the view of the whole plate.
+    assert closest_m < 0.01
+
+
+@pytest.mark.usefixtures("picker")
+def test_two_close_ingates_can_be_placed_selected_and_dragged_after_zooming_in(
+    window: "MainWindow", view: "View3D", corner_m: Vector
+) -> None:
+    picker = _show_plate(window, corner_m, 0.02, width_m=1.0)
+    _wheel_in(view, view.rect().center(), 14)
+    first = corner_m + np.array((0.5, 0.5, 0.02))
+    second = first + np.array((0.005, 0.0, 0.0))
+    _click(view, _pixel(view, first))
+    _click(view, _pixel(view, second))
+    assert len(picker.points_m) == 2
+    for index, place in enumerate((first, second)):
+        _assert_near(view, picker.points_m[index], place)
+        _click(view, _pixel(view, place))
+        assert len(picker.points_m) == 2
+        assert picker.selected_index == index
+    for index, place in enumerate((first, second)):
+        target = place + np.array((0.0, 0.01, 0.0))
+        _drag(view, _pixel(view, place), _pixel(view, target))
+        assert len(picker.points_m) == 2
+        _assert_near(view, picker.points_m[index], target)
+
+
+def test_a_place_seen_through_a_cut_marker_belongs_to_it(
+    view: "View3D", picker: "IngatePicker", corner_m: Vector
+) -> None:
+    at = _pixel(view, _place(corner_m, _TOP))
+    _click(view, at)
+    point_m = picker.points_m[0]
+    camera = view.renderer.GetActiveCamera()
+    # The near plane between the front of the marker and its point.
+    forward = np.array(camera.GetDirectionOfProjection())
+    depth_m = float((np.array(point_m) - camera.GetPosition()) @ forward)
+    near_m = depth_m - 0.1 * float(np.ptp(picker._spheres[0].bounds[4:]))
+    camera.SetClippingRange(near_m, 2 * depth_m)
+    _click(view, at)
+    assert picker.points_m == (point_m,)
+
+
+@pytest.mark.parametrize("view_name", ["FRONT", "RIGHT", "TOP", "ISOMETRIC"])
+def test_the_markers_have_their_full_size_in_a_view_of_the_whole_model(
+    window: "MainWindow", view: "View3D", picker: "IngatePicker", corner_m: Vector, view_name: str
+) -> None:
+    from mrfoundry.app.main_window_camera import StandardView, show_standard_view
+
+    diagonal_m = float(np.linalg.norm(_SIZE_M))
+    picker.set_points([_point(_place(corner_m, (x, y, 1.0))) for x in (0, 1) for y in (0, 1)])
+    _wheel_in(view, view.rect().center(), 10)
+    heights_m = [np.ptp(sphere.bounds[4:]) for sphere in picker._spheres]
+    assert max(heights_m) < 0.015 * diagonal_m, "zoomed in they are smaller"
+    show_standard_view(window, StandardView[view_name])
+    fitted_m = [np.ptp(sphere.bounds[4:]) for sphere in picker._spheres]
+    # The diameter: 3 % of the diagonal of the box, for each marker.
+    assert fitted_m == pytest.approx([0.03 * diagonal_m] * 4, rel=1e-6)
+
+
+def test_a_removed_picker_leaves_the_camera_alone(
+    view: "View3D", picker: "IngatePicker", corner_m: Vector
+) -> None:
+    camera = view.renderer.GetActiveCamera()
+    tag = picker._camera_observer_tag
+    assert camera.GetCommand(tag) is not None
+    picker.remove()
+    assert camera.GetCommand(tag) is None
