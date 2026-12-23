@@ -82,8 +82,8 @@ right when the code around them moves.
    the mass is a `TODO(source)` in `app/model_panel.py::ModelPanel.info_text`; `mrf import`
    `app/cli.py::_import`.
 2. **Orientation:** menu `app/main_window.py::MainWindow.retranslate_ui`; no proposals, see the
-   `TODO(orientation-proposal)` in `app/main_window.py::MainWindow.__init__`; `mrf set-mold --top`
-   `app/cli_project_edit.py::add_project_edit_parsers` and
+   `TODO(orientation-proposal)` in `app/main_window_menus.py::_add_orientation_menu`;
+   `mrf set-mold --top` `app/cli_project_edit.py::add_project_edit_parsers` and
    `app/cli_project_edit.py::_set_mold`.
 3. **Parting:** panel `app/parting_plane_panel.py::PartingPlanePanel.retranslate_ui`; undercut
    note `app/parting_plane_panel.py::PartingPlanePanel.hint_text`;

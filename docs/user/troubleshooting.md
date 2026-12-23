@@ -85,11 +85,19 @@ does not show the English reason from the table below. That reason is under **Sh
 the dialog (as `<exception type>: <reason>`; `error_texts.py`, `technical_detail`) and in the log
 file. For most reasons in the table, including the messages about truncated STL files, the exception
 type is `ModelImportError` and the sentence is "The casting model could not be imported. See the
-details." Two reasons differ: `no reader for '.xyz' files; ...` is an `UnsupportedFormatError` and
-the dialog says "This file format is not supported."; `casting model file not found: <path>` is a
-`FileNotFoundError` and the dialog says "The file was not found." The folder reason is printed only
-by `mrf import`; the app refuses a dropped folder. The command line prints the reason itself after
-`error:`. The reason is one of:
+details." Four reasons differ:
+
+- `no reader for '.xyz' files; ...` is an `UnsupportedFormatError` and the dialog says "This file
+  format is not supported."
+- `casting model file not found: <path>` is a `FileNotFoundError` and the dialog says "The file was
+  not found."
+- `casting model path is not a regular file: <path>` is an `OSError` and the dialog says "A file
+  operation failed (disk, permissions, or the file is in use)."
+- `[Errno 13] Permission denied: '<path>'` is a `PermissionError` and the dialog says "Access to the
+  file was denied."
+
+The folder reason is printed only by `mrf import`; the app refuses a dropped folder. The command
+line prints the reason itself after `error:`. The reason is one of:
 
 | Reason (from the code) | Cause and what to do | Code |
 | --- | --- | --- |
@@ -112,6 +120,8 @@ by `mrf import`; the app refuses a dropped folder. The command line prints the r
 | `the STEP geometry of <path> is degenerate (collapsed below the OCCT tolerance or unbounded), so it has no measurable size; ...` | The geometry is so small that OCCT cannot measure it (for example coordinates written with a wrong exponent, or a length unit with a conversion factor that is far too small), or it is unbounded. Check the length unit of the file and the model in CAD. | `mrf-cad/src/mrfoundry/cad/step_reader.py` (`_bounding_box_diagonal_m`) |
 | `casting model file not found: <path>` | The file was moved or deleted. | `model_readers.py`, `mrf-workflow/src/mrfoundry/workflow/model_import.py`, `mrf-app/src/mrfoundry/app/cli.py` |
 | `casting model path is a folder, not a file: <path>` | `mrf import` was given a folder. Give the path of the model file inside it, not the folder. | `mrf-app/src/mrfoundry/app/cli.py` (`_import`) |
+| `casting model path is not a regular file: <path>` | The path is not an ordinary file, for example a named pipe or a device. Copy the model to an ordinary file and open that file. | `mrf-workflow/src/mrfoundry/workflow/model_import.py` (`require_casting_model_file`) |
+| `[Errno 13] Permission denied: '<path>'` | Your user may not read the STL or STEP file. Get read permission for the file (from its owner or an administrator), then open it again. The text after `[Errno 13]` comes from the operating system. | `mrf-workflow/src/mrfoundry/workflow/model_import.py` (`import_casting_model`) |
 
 ### The model is 1000 times too large or too small
 
@@ -296,8 +306,8 @@ again to get the modulus; the old entry stays in the list. In the report the sam
 saved before the mold top and parting plane existed shows them as "not set" (`mrf info`: `mold
 top: not set`).
 
-The modulus shows a warning sign (⚠), or the note "Computed with an older modulus method (v1,
-current v2); run the analysis again": the analysis was computed with an earlier version of the
+The modulus shows a warning sign (⚠), or the note "Computed with an older modulus method (v2,
+current v3); run the analysis again": the analysis was computed with an earlier version of the
 modulus method. Run **Analysis > Analyze** again (or `mrf analyze`) to compute it with the current
 method. The stored result is not changed until you do.
 
@@ -359,6 +369,10 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "The solidification modulus is undefined: ..." The region has no voxel or touches no casting
   surface.
 - "No voxel center lies inside the solid; the spacing is too coarse."
+- "The model lies far from the origin compared with the voxel spacing: ..." The
+  coordinates of the model are so large compared with the voxel spacing that rounding them, as an
+  STL file does, may change which voxels lie inside the solid. Move the model nearer the origin in
+  CAD, export it again and create the project again.
 - "A section of about T mm next to a thicker one is not counted as a wall ..." Give the thinnest
   wall if that section matters.
 
@@ -388,16 +402,28 @@ reason means the results file in the project is damaged (see above).
 
 ## Report
 
-"Cannot export report" says "The report \<name> could not be written:\n\<reason>". The reason in
-the dialog is a short translated sentence (`error_texts.py`, `describe_error`). The English
-message (from `mrf-app/src/mrfoundry/app/report_export.py`, given here in parentheses after the
-dialog text where the command has the same case) is under **Show Details...** in the dialog and
+"Cannot export report" shows one of two sentences:
+
+- "The project \<name> could not be opened:\n\<reason>" when the app cannot read the project file it
+  makes the report from, for example because the file was deleted or damaged after you opened the
+  project.
+- "The report \<name> could not be written:\n\<reason>" for every other error, for example when the
+  report file cannot be written.
+
+The reason in the dialog is a short translated sentence (`error_texts.py`, `describe_error`). The
+English message (from `mrf-app/src/mrfoundry/app/report_export.py`, given here in parentheses after
+the dialog text where the command has the same case) is under **Show Details...** in the dialog and
 in the log file; `mrf report` prints it after `error:`.
 
 - "The output file must differ from the project file." (`the report file must differ from the
   project file: <path>`). Choose another name.
-- "The file was not found." (`project file not found: <path>`). The report is made from the saved
-  file; save the project first.
+- "The file was not found." after "The project \<name> could not be opened:" (`project file not
+  found: <path>`). The report is made from the saved file; save the project first. After "The report
+  \<name> could not be written:" the same reason means that the folder of the report does not exist.
+- "The file is damaged or is not a valid mrFOUNDRY project." after "The project \<name> could not be
+  opened:". The window still holds the project: use **File > Save as...** to write it to a new file
+  (see [Save as](../desktop-app.md#save-as)), then export again. See also [The project file is
+  damaged](#the-project-file-is-damaged).
 - "The project file was replaced by another program. Reopen it, then export again." The file
   now holds another casting model than the window (`ProjectReplacedError`, app only; its details
   carry the message of [Save says the file holds another casting model](#save-says-the-file-holds-another-casting-model)).
@@ -488,8 +514,11 @@ code 2; success (warnings allowed) is 0 ([cli.md](../cli.md#exit-codes-and-error
 reads `error: unexpected <ExceptionType>: ...`; run `mrf --verbose <command>` for the traceback.
 The desktop app exports the same solid with **File > Export STEP...**; from a terminal use `mrf export-step`
 ([cli.md](../cli.md#mrf-export-step)). The messages below are those of the command. The app does
-not show them in the dialog: "Cannot export STEP" says "The STEP file \<name> could not be
-written:\n\<reason>", and the reason is a short translated sentence (`error_texts.py`,
+not show them in the dialog. "Cannot export STEP" says "The project \<name> could not be
+opened:\n\<reason>" when the app cannot read the project file, for example because it was deleted
+("The file was not found.") or damaged ("The file is damaged or is not a valid mrFOUNDRY project.")
+after you opened the project. For every other error it says "The STEP file \<name> could not be
+written:\n\<reason>". The reason is a short translated sentence (`error_texts.py`,
 `describe_error`), for example "The solid fails the geometry validity check." for an invalid
 solid, "The exported STEP file failed the read-back check, so it was discarded and an existing
 file was kept." for the read-back check, "The model is not a closed solid (an open shell or a

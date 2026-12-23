@@ -4,7 +4,7 @@
 to the platform's standard key (a ``QKeySequence.StandardKey`` member, named as text) and,
 where Qt defines no such key on some platform, a fallback. An action that has no standard
 key at all gets a custom key: an entry with only a fallback, bound on every platform. The
-window sets every shortcut from this table (:func:`key_sequences`), so a later list of the
+window sets every shortcut from this table (:func:`key_sequences`), so the list of the
 shortcuts and new shortcuts have one place to look at.
 
 Help > Keyboard shortcuts lists the table (:mod:`mrfoundry.app.shortcuts_dialog`) with each

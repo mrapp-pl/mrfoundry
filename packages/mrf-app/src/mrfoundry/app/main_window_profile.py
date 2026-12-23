@@ -14,8 +14,9 @@ checks it at start and after every change with
 has no ``data/``) a stored profile is not loaded and the status bar says why.
 
 The result is a permanent label in the status bar: the profile name and revision when it
-loads, a draft warning when it is a draft, and the problem when it does not load. Nothing else
-in the app uses the profile yet.
+loads, a draft warning when it is a draft, and the problem when it does not load.
+Material > Alloy (:mod:`mrfoundry.app.alloy_dialog`) offers the alloys of this profile; nothing
+else in the app uses it yet.
 """
 
 from pathlib import Path
