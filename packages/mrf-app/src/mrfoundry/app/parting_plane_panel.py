@@ -42,7 +42,10 @@ _SPIN_STEPS_MM = (1.0, 0.1, 0.01)
 The last one is the smallest height the field shows at ``_SPIN_DECIMALS``.
 """
 _MIN_STEPS_PER_MODEL = 10
-"""One step is at most the height of the model divided by this (display only)."""
+"""Steps that must fit into the height of the model, unless the smallest step is too large.
+
+For display only, like the steps themselves.
+"""
 _NO_HEIGHT_TEXT = "\u2013"
 """U+2013 EN DASH: what the spin box shows while no plane is on, instead of a height.
 
