@@ -125,7 +125,7 @@ standard Save As or Quit key, so there Save as uses Ctrl+Shift+S and Quit uses C
 Quit shortcut is disabled together with Quit while the app is working. Export STEP has the key
 Ctrl+Shift+E and Open model the key Ctrl+Shift+O, the same on every platform; Export report has
 no key. A key does nothing while its entry is disabled. Find hot spots (Shift+F5), Reset view
-(Ctrl+0), the camera commands of the [View menu](#view-menu) and Help > Keyboard shortcuts
+(Ctrl+0), the display and camera commands of the [View menu](#view-menu) and Help > Keyboard shortcuts
 (Ctrl+F1) have keys too; [Keyboard shortcuts](user/keyboard-shortcuts.md) lists them all.
 
 The file dialogs filter for "Casting models (*.stl *.STL *.step *.STEP *.stp *.STP)" (also

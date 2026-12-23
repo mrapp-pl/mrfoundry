@@ -345,7 +345,8 @@ def add_camera_actions(window: "MainWindow") -> dict[str, QAction]:
     menu.addSeparator()
     menu.addAction(add("zoom_in_action", partial(zoom_view, window, zoom_in=True)))
     menu.addAction(add("zoom_out_action", partial(zoom_view, window, zoom_in=False)))
-    add("zoom_to_point_action", partial(zoom_to_cursor, window))
+    # A held key must not repeat it: after the first step another point is under the cursor.
+    add("zoom_to_point_action", partial(zoom_to_cursor, window)).setAutoRepeat(False)
     return actions
 
 

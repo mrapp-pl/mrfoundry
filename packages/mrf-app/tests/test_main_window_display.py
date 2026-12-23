@@ -146,6 +146,15 @@ def test_the_actions_are_checkable_entries_of_the_view_menu(
 
 
 @pytest.mark.gui
+def test_a_held_key_runs_its_action_once(make_window: Callable[..., "MainWindow"]) -> None:
+    window = make_window(view_3d=False)
+    assert not any(action.autoRepeat() for action in window.display_actions.values())
+    # A repeat would pick another point: the first step moves the chosen one to the center.
+    assert not window.camera_actions["zoom_to_point_action"].autoRepeat()
+    assert window.camera_actions["zoom_in_action"].autoRepeat()  # the moves do repeat
+
+
+@pytest.mark.gui
 def test_the_actions_are_disabled_without_a_shown_model(
     make_window: Callable[..., "MainWindow"],
 ) -> None:

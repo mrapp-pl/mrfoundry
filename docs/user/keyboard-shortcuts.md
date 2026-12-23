@@ -59,11 +59,12 @@ and Ctrl+E moves to the end of a line on Linux, so the app uses neither.
 
 Some desktops use Ctrl+F1 themselves: KDE Plasma switches to desktop 1, and on macOS, where the key
 is Command+F1, it switches display mirroring. There the app may not receive the key; Help >
-Keyboard shortcuts in the menu still works.
+Keyboard shortcuts in the menu still works. On macOS, Ctrl+Shift+3 is Command+Shift+3, the key of
+the system for a picture of the screen, so the app may not receive it either.
 
 On a keyboard where the digits need Shift, for example a French or Czech one, pressing Ctrl, Shift
 and the 3 key is Ctrl+3 for the app, so it turns to the left view. There, use **View > Stereo
-red/blue** in the menu.
+red/blue** in the menu. On macOS, use the menu entry too if the key does not work.
 
 An action keeps its key when it is disabled, and the key does nothing then. For example, Quit,
 Open model and Export STEP are disabled while the app is working on a background job. Export STEP
@@ -129,7 +130,7 @@ very near the center of the view and very far from it.
 
 F zooms to the point of the model under the mouse cursor: the point moves to the center of the view,
 and the camera comes nearer by two zoom steps. When the cursor is not over the model, nothing
-happens. Use the key and not the menu entry for this: when you click the entry, the cursor is where
+happens. Holding F zooms only once. Use the key and not the menu entry for this: when you click the entry, the cursor is where
 the entry was.
 
 ### Mouse

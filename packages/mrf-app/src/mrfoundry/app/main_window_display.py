@@ -123,6 +123,7 @@ def add_display_actions(window: "MainWindow") -> dict[str, QAction]:
     for name, setter in setters.items():
         action = QAction(window)
         action.setCheckable(True)
+        action.setAutoRepeat(False)  # a held key switches once and does not flicker
         # Not a partial: PySide would call it without the checked state.
         action.triggered.connect(lambda checked, setter=setter: setter(window, checked))
         setattr(window, name, action)
