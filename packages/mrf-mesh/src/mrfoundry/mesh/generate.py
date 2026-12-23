@@ -371,6 +371,12 @@ class GeneratedVoxelGrid:
             :func:`generate_voxel_grid` was asked for it (``locate_quality=True``). Not part
             of the provenance, and left out of equality, hash and ``repr``: a result
             compares as its grid and parameters alone.
+        denser_spacing_m: Largest voxel edge of the denser grid that the thin-section
+            warning in :attr:`warnings` proposes, exactly as its message states it (rounded
+            down to six significant digits); ``None`` when no denser grid is proposed.
+        denser_spacing_confirmed: Whether the thin-section measure was taken for the grid of
+            ``denser_spacing_m`` and is within its tolerance there; ``False`` when that grid
+            may need a further refinement, ``None`` without a proposal.
     """
 
     grid: VoxelGrid
@@ -390,6 +396,8 @@ class GeneratedVoxelGrid:
     located_fill_check: LocatedFillCheck | None = dataclasses.field(
         default=None, compare=False, repr=False
     )
+    denser_spacing_m: float | None = None
+    denser_spacing_confirmed: bool | None = None
 
     @property
     def has_warnings(self) -> bool:
@@ -411,6 +419,8 @@ class GeneratedVoxelGrid:
             "estimate_stable": self.estimate_stable,
             "estimate_passes": [p.to_provenance() for p in self.estimate_passes],
             "fill_check": None if self.fill_check is None else self.fill_check.to_provenance(),
+            "denser_spacing_m": self.denser_spacing_m,
+            "denser_spacing_confirmed": self.denser_spacing_confirmed,
             "warnings": [
                 {
                     "code": w.code.value,
@@ -1107,6 +1117,8 @@ def generate_voxel_grid(
                 band_voxels=band_voxels,
             )
         )
+    denser: float | None = None
+    confirmed: bool | None = None
     if grid.mask.any():
         warnings.extend(fill_check_warnings(fill))
         # A section thinner than the required voxels that the estimate did not see; when
@@ -1156,6 +1168,8 @@ def generate_voxel_grid(
         fill_check=fill,
         thinnest_wall_uncertainty_m=uncertainty,
         located_fill_check=located,
+        denser_spacing_m=denser,
+        denser_spacing_confirmed=confirmed,
     )
 
 
