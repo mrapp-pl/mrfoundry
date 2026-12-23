@@ -22,6 +22,7 @@ from mrfoundry.app.model_panel import ModelPanel, format_quantity
 from mrfoundry.app.numeric_input import DecimalSpinBox
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel, mid_height_m
 from mrfoundry.app.project_panel import ProjectPanel
+from mrfoundry.app.touching_faces import TouchingFaces
 from mrfoundry.core.units import m_to_mm
 from mrfoundry.project import AnalysisInputRef, AnalysisRecord, Project
 
@@ -60,7 +61,9 @@ def _import_result(volume_m3: float) -> Any:
 @pytest.fixture(autouse=True)
 def _fake_meshes_are_one_body(monkeypatch: pytest.MonkeyPatch) -> None:
     """The fake meshes of these tests carry no triangles; they stand for a single body."""
-    monkeypatch.setattr(model_panel_module, "faces_touch", lambda mesh: False)
+    monkeypatch.setattr(
+        model_panel_module, "kept_touching_faces", lambda mesh: TouchingFaces.NOT_FOUND
+    )
 
 
 @pytest.fixture

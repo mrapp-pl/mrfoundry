@@ -10,8 +10,9 @@ of the mesh but not of the casting, and the modulus leaves them out of its cooli
 a note, as it withholds the volume after an overlap warning, instead of showing the larger
 mesh area. Overlapping bodies are known from the import warning ``OVERLAPPING_SHELLS``;
 bodies that touch on flat faces are found by
-:func:`~mrfoundry.app.touching_faces.has_touching_faces` (its docstring states what it
-misses). The panel does not show the area of the material boundary instead: a triangle that a
+:func:`~mrfoundry.app.touching_faces.check_touching_faces` (its docstring states what it
+misses). When that check stops at its work limit, the area is withheld too, with a note that
+says so. The panel does not show the area of the material boundary instead: a triangle that a
 neighboring body covers only in part would have to be split along the contact, which the
 modulus does per voxel, with the voxel grid, and the panel has no grid.
 """
@@ -34,7 +35,11 @@ from mrfoundry.app.side_panel import (
     plain_tool_tip,
     set_scrollable_body,
 )
-from mrfoundry.app.touching_faces import faces_touch, warnings_settle_the_area
+from mrfoundry.app.touching_faces import (
+    TouchingFaces,
+    kept_touching_faces,
+    warnings_settle_the_area,
+)
 from mrfoundry.core.units import m2_to_cm2, m3_to_cm3
 from mrfoundry.geometry import (
     VOLUME_UNRELIABLE_CODES,
@@ -81,11 +86,13 @@ class _MeshNumbers:
     ``volume_m3`` is ``None`` when the panel does not show a volume (a surface that is not
     watertight, or an import warning that makes the volume unreliable), so it is not read.
     ``area_m2`` is ``None`` when separate bodies touch or overlap (module docstring), so the
-    mesh area would count surface inside the material.
+    mesh area would count surface inside the material, and when the touching-face test stopped
+    at its work limit (``touching_check_stopped``), so the mesh area may count such surface.
     """
 
     is_watertight: bool
     area_m2: float | None
+    touching_check_stopped: bool
     volume_m3: float | None
 
     @classmethod
@@ -97,12 +104,14 @@ class _MeshNumbers:
             w.code in VOLUME_UNRELIABLE_CODES for w in result.warnings
         )
         overlapping = any(w.code is ImportWarningCode.OVERLAPPING_SHELLS for w in result.warnings)
-        area_reliable = not overlapping and not (
-            is_watertight and not warnings_settle_the_area(result) and faces_touch(mesh)
-        )
+        touching = TouchingFaces.NOT_FOUND
+        if is_watertight and not warnings_settle_the_area(result):
+            touching = kept_touching_faces(mesh)
+        area_reliable = not overlapping and touching is TouchingFaces.NOT_FOUND
         return cls(
             is_watertight=is_watertight,
             area_m2=mesh.area_m2 if area_reliable else None,
+            touching_check_stopped=touching is TouchingFaces.STOPPED,
             volume_m3=mesh.volume_m3 if volume_reliable else None,
         )
 
@@ -207,12 +216,17 @@ class ModelPanel(QDockWidget):
         return "\n".join(lines)
 
     def area_line(self) -> str:
-        """Return the surface area in cm², or a note when separate bodies touch or overlap.
+        """Return the surface area in cm², or a note that says why it is withheld.
 
         The area of a model whose separate bodies touch or overlap is withheld: the mesh
-        area counts the faces inside the material (module docstring).
+        area counts the faces inside the material (module docstring). It is withheld with its
+        own note when the check for touching bodies stopped before it had an answer.
         """
         numbers = self._mesh_numbers()
+        if numbers is not None and numbers.touching_check_stopped:
+            return self.tr(
+                "Surface area: not available (could not check whether separate bodies touch)"
+            )
         if numbers is None or numbers.area_m2 is None:
             return self.tr("Surface area: not available (separate bodies touch or overlap)")
         return self.tr("Surface area: {area} cm²").format(

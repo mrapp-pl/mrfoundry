@@ -1784,6 +1784,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Pole powierzchni: niedostępne (oddzielne bryły stykają się lub nachodzą na siebie)</translation>
     </message>
     <message>
+        <source>Surface area: not available (could not check whether separate bodies touch)</source>
+        <translation>Pole powierzchni: niedostępne (nie udało się sprawdzić, czy oddzielne bryły się stykają)</translation>
+    </message>
+    <message>
         <source>Volume: {volume} cm³</source>
         <translation>Objętość: {volume} cm³</translation>
     </message>
@@ -2005,6 +2009,14 @@ wall [mm]</source>
     <message>
         <source>No key on this system</source>
         <translation>Brak skrótu w tym systemie</translation>
+    </message>
+    <message>
+        <source>Condition</source>
+        <translation>Warunek</translation>
+    </message>
+    <message>
+        <source>Only while the 3D view has the focus</source>
+        <translation>Tylko gdy widok 3D ma fokus</translation>
     </message>
 </context>
 <context>
