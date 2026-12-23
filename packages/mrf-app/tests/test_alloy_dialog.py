@@ -21,7 +21,7 @@ from mrfoundry.app.workflow_status import WorkflowStep
 
 if TYPE_CHECKING:
     from PySide6.QtCore import QSettings
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QWidget
 
     from mrfoundry.app.alloy_dialog import AlloyDialog
     from mrfoundry.app.main_window import MainWindow
@@ -628,17 +628,15 @@ def test_the_current_alloy_line_without_materials_or_with_a_blank_id(
 # -- the width of the dialog -------------------------------------------------------------
 
 
-def _set_screen(monkeypatch: pytest.MonkeyPatch, width_px: int) -> None:
-    """Let the dialog see a screen ``width_px`` wide, whatever screen the test runs on."""
+def _set_screen(monkeypatch: pytest.MonkeyPatch, widget: "QWidget", width_px: int) -> None:
+    """Let ``widget`` be on a screen ``width_px`` wide, whatever screen the test runs on."""
     from PySide6.QtCore import QRect
-
-    from mrfoundry.app.alloy_dialog import AlloyDialog
 
     class Screen:
         def availableGeometry(self) -> QRect:
             return QRect(0, 0, width_px, 800)
 
-    monkeypatch.setattr(AlloyDialog, "screen", lambda _dialog: Screen())
+    monkeypatch.setattr(widget, "screen", Screen)
 
 
 def _columns_width(dialog: "AlloyDialog") -> int:
@@ -661,8 +659,8 @@ def test_the_dialog_opens_wide_enough_for_all_columns_and_can_be_made_smaller(
 
     from mrfoundry.app.alloy_dialog import AlloyDialog, alloy_offer
 
-    _set_screen(monkeypatch, 100_000)
     window = make_window()
+    _set_screen(monkeypatch, window, 100_000)
     window.set_language(language)
     offer = alloy_offer(_profile_check(PROFILE_A), has_public_materials=True)
     dialog = AlloyDialog(
@@ -703,7 +701,6 @@ def test_the_dialog_stays_within_the_screen_for_long_texts(
     from mrfoundry.app.alloy_dialog import AlloyDialog, AlloyOffer, AlloyProblem, alloy_offer
 
     screen_px = 640
-    _set_screen(monkeypatch, screen_px)
     word = "w" * 1000  # no place to wrap; wider than the screen in any readable font
     offer = alloy_offer(_profile_check(PROFILE_A), has_public_materials=True)
     choice = offer.choices[0]
@@ -719,6 +716,7 @@ def test_the_dialog_stays_within_the_screen_for_long_texts(
         if long_text == "profile, no alloys":
             offer = AlloyOffer((), AlloyProblem.NO_ALLOYS, is_draft=False)
     dialog = AlloyDialog(offer, profile_text=lambda: profile, current_alloy_id=current)
+    _set_screen(monkeypatch, dialog, screen_px)
     try:
         dialog.show()
         qapp.processEvents()
@@ -728,3 +726,37 @@ def test_the_dialog_stays_within_the_screen_for_long_texts(
     finally:
         dialog.close()
         dialog.deleteLater()
+
+
+def test_the_dialog_opens_centered_on_its_parent_within_the_screen_of_the_parent(
+    monkeypatch: pytest.MonkeyPatch, qapp: "QApplication"
+) -> None:
+    from PySide6.QtWidgets import QWidget
+
+    from mrfoundry.app.alloy_dialog import AlloyDialog, alloy_offer
+
+    offer = alloy_offer(_profile_check(PROFILE_A), has_public_materials=True)
+    offer = replace(offer, choices=(replace(offer.choices[0], source_keys=("w" * 1000,)),))
+    parent = QWidget()
+    parent.resize(300, 200)
+    parent.move(parent.screen().availableGeometry().center() - parent.rect().center())
+    parent.show()
+    qapp.processEvents()
+    dialog = AlloyDialog(
+        offer, profile_text=lambda: "profile", current_alloy_id=None, parent=parent
+    )
+    # The parent is on the narrower of two screens; before it is shown, the dialog still
+    # reports the primary one.
+    _set_screen(monkeypatch, parent, 640)
+    _set_screen(monkeypatch, dialog, 100_000)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        assert 640 * 0.9 < dialog.width() <= 640
+        # Centered by the width it opens with, not by the default width before the fit.
+        offset_px = dialog.geometry().center().x() - parent.geometry().center().x()
+        assert abs(offset_px) <= 20  # Qt allows for a window frame
+    finally:
+        dialog.close()
+        parent.close()
+        parent.deleteLater()

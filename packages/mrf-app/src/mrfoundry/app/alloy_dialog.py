@@ -248,7 +248,10 @@ class AlloyDialog(QDialog):
                 tree.resizeColumnToContents(column)
                 columns += max(tree.sizeHintForColumn(column), header.sectionSizeHint(column))
             width = max(width, columns)
-        limit = self.screen().availableGeometry().width() - _SCREEN_MARGIN_PX
+        # The dialog opens over its parent, but until it is shown Qt may still report the
+        # primary screen for it.
+        screen = (self.parentWidget() or self).screen()
+        limit = screen.availableGeometry().width() - _SCREEN_MARGIN_PX
         if self.minimumSizeHint().width() > limit:
             # A label cannot wrap inside a word, so a long alloy id or profile path would
             # keep the dialog wider than the screen. Let the labels cut such a word off.
