@@ -483,9 +483,11 @@ def test_any_alloy_keeps_the_heat_and_inverts_exactly(
         return
     enthalpy = curve.enthalpy_j_per_m3(temperature)
 
-    # Rounding of H: a few steps of the largest |H|; over dH/dT it is the error of T.
-    largest = float(np.max(np.abs(curve.enthalpy_range_j_per_m3)))
-    enthalpy_error = 32.0 * EPS * largest
+    # Rounding of H: a few steps of the largest |H| and, as f_s is rounded relative to 1, of the
+    # whole latent heat. Over dH/dT it is the error of T. 5000 random alloys needed a factor
+    # between 1 and 2; 8 leaves a margin.
+    largest = float(np.max(np.abs(curve.enthalpy_range_j_per_m3))) + 1000.0 * 40000.0
+    enthalpy_error = 8.0 * EPS * largest
     slope = float(np.min(curve.segment_heat_capacity_j_per_m3_k))
     temperature_error = enthalpy_error / slope + 4.0 * EPS * high_k
 
