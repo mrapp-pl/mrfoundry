@@ -13,6 +13,7 @@ calls so the ``.ts`` files do not change. The Help menu itself is built by
 the first two there, and ``bring_to_front`` is defined there.
 """
 
+import logging
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QCoreApplication, QUrl
@@ -21,12 +22,16 @@ from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app.help_viewer import USER_GUIDE_INDEX_NAME, HelpViewer
 from mrfoundry.app.logging_setup import current_log_file
+from mrfoundry.app.notices import NOTICES_NAME
+from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS
 from mrfoundry.app.shortcuts_dialog import ShortcutsDialog
 from mrfoundry.app.version import app_version
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
+
+_log = logging.getLogger(__name__)
 
 
 def about_title(window: "MainWindow") -> str:
@@ -75,12 +80,21 @@ def show_about(window: "MainWindow") -> None:
 
 
 def show_user_guide(window: "MainWindow") -> None:
-    """Open the offline user guide at its first page, or say that it is missing."""
+    """Open the offline user guide at its first page, or say why it is not shown."""
     from mrfoundry.app import main_window  # imported here: it imports this module
 
     guide_dir = main_window.user_guide_dir()
     if window.help_viewer is None or window.help_viewer.guide_dir != guide_dir:
-        if not (guide_dir / USER_GUIDE_INDEX_NAME).is_file():
+        index = guide_dir / USER_GUIDE_INDEX_NAME
+        try:
+            found = path_is_file(index)
+        except OSError as error:  # for example no access to the folder
+            _log.warning("the user guide cannot be checked: %s", error)
+            _show_not_opened(
+                window, QCoreApplication.translate("MainWindow", "User guide"), str(index)
+            )
+            return
+        if not found:
             QMessageBox.warning(
                 window,
                 QCoreApplication.translate("MainWindow", "User guide"),
@@ -111,11 +125,17 @@ def show_third_party_notices(window: "MainWindow") -> None:
     """Open the installed third-party notices file, or say that this run has none."""
     from mrfoundry.app import main_window  # imported here: it imports this module
 
-    path = main_window.notices_file()
+    title = QCoreApplication.translate("MainWindow", "Third-party licenses")
+    try:
+        path = main_window.notices_file()
+    except OSError as error:  # for example no access to the folder
+        _log.warning("the third-party notices cannot be checked: %s", error)
+        _show_not_opened(window, title, str(error.filename or NOTICES_NAME))
+        return
     if path is None:
         QMessageBox.information(
             window,
-            QCoreApplication.translate("MainWindow", "Third-party licenses"),
+            title,
             QCoreApplication.translate(
                 "MainWindow",
                 "The third-party license notices are installed with the {app} setup "
@@ -124,13 +144,18 @@ def show_third_party_notices(window: "MainWindow") -> None:
             ).format(app=main_window.APP_NAME),
         )
     elif not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
-        QMessageBox.warning(
-            window,
-            QCoreApplication.translate("MainWindow", "Third-party licenses"),
-            QCoreApplication.translate("MainWindow", "The file could not be opened: {path}").format(
-                path=path
-            ),
-        )
+        _show_not_opened(window, title, str(path))
+
+
+def _show_not_opened(window: "MainWindow", title: str, path: str) -> None:
+    """Say in a message box that the file ``path`` could not be opened."""
+    QMessageBox.warning(
+        window,
+        title,
+        QCoreApplication.translate("MainWindow", "The file could not be opened: {path}").format(
+            path=path
+        ),
+    )
 
 
 def show_about_qt(window: "MainWindow") -> None:

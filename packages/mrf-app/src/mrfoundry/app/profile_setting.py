@@ -36,6 +36,7 @@ from typing import Final
 
 from PySide6.QtCore import QSettings
 
+from mrfoundry.app.path_checks import path_exists, path_is_dir
 from mrfoundry.app.recent_projects import is_storable_path, printable_path, read_setting
 from mrfoundry.core.profile import Profile, ProfileLoadError, load_profile
 
@@ -149,13 +150,14 @@ def check_profile_setting(
             None, problem=ProfileProblem.NOT_SET, message="no profile directory is chosen"
         )
     try:
-        exists = directory.is_dir()
+        is_dir = path_is_dir(directory)
+        exists = is_dir or path_exists(directory)
     except OSError as error:  # for example no permission on a parent or an unreachable share
         return ProfileSettingCheck(
             directory, problem=ProfileProblem.MISSING_DIRECTORY, message=str(error)
         )
-    if not exists:
-        if _exists(directory):
+    if not is_dir:
+        if exists:
             return ProfileSettingCheck(
                 directory,
                 problem=ProfileProblem.NOT_A_DIRECTORY,
@@ -208,13 +210,6 @@ def _sync(settings: QSettings, stored: Path | None) -> None:
         status.name,
         PROFILE_DIR_SETTINGS_KEY,
     )
-
-
-def _exists(path: Path) -> bool:
-    try:
-        return path.exists()
-    except OSError:  # it cannot be told apart from a missing path, so it reads as missing
-        return False
 
 
 def _resolved(path: Path) -> Path:
