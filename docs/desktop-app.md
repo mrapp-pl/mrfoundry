@@ -319,8 +319,9 @@ replaced, the app asks "Unsaved changes" first.
 
 A model or project that is opened is shown in the isometric view, with its mold top up, or +Z
 without a mold top. The viewing direction of the model before is not kept. The whole model is
-shown, with its mold-top arrow and its parting plane. Resizing the window or the panels later does
-not move the camera; **Reset view** shows the whole model again.
+shown, with its mold-top arrow and its parting plane. When the 3D view
+changes its size later (the window or a panel is resized, or a panel opens, as after an analysis),
+the camera does not move; **Reset view** shows the whole model again.
 
 Below the six choices, **Reset view** moves the camera of the 3D view so that the whole model is
 shown, together with what is drawn with it (the mold-top arrow, the parting plane, the slice

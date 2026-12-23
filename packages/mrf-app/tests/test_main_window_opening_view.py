@@ -170,6 +170,10 @@ def make_sized_window(
     The camera is fitted to the size of the render window. ``QOpenGLWidget`` passes a resize on
     to it (``resizeGL``) only when it has an OpenGL context, which the ``offscreen`` platform
     does not give it; there an event filter passes the size on, in the same resize event.
+
+    A window that is not shown (Windows, see ``make_window``) gets no resize events, so its
+    render window keeps one size: there the tests of the panel width cannot catch a wrong fit,
+    and only the parting-plane test can.
     """
     from PySide6.QtCore import QEvent, QObject
     from PySide6.QtGui import QResizeEvent
@@ -214,9 +218,8 @@ def _picture_extent(window: "MainWindow", points_m: NDArray[np.float64]) -> floa
     """Return how far ``points_m`` reach from the center of the picture; its edges are at 1."""
     assert window.plotter is not None
     renderer = window.plotter.renderer
-    width_px, height_px = window.plotter.width(), window.plotter.height()
     matrix = renderer.GetActiveCamera().GetCompositeProjectionTransformMatrix(
-        width_px / height_px, -1.0, 1.0
+        renderer.GetTiledAspectRatio(), -1.0, 1.0
     )
     transform = np.array([[matrix.GetElement(i, j) for j in range(4)] for i in range(4)])
     points = np.column_stack([points_m, np.ones(len(points_m))]) @ transform.T
@@ -251,7 +254,7 @@ def test_the_first_opened_project_is_shown_whole_although_its_panels_narrow_the_
     _open_project(window, project)
 
     _assert_fitted(window)
-    if window.isVisible():  # otherwise Qt does not lay the window out
+    if window.isVisible():  # a hidden window is laid out only when the camera is fitted
         assert window.plotter.width() < width_before_px
 
     _open_project(window, project)  # the panels are shown already

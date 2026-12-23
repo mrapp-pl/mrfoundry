@@ -1191,7 +1191,7 @@ class MainWindow(QMainWindow):
         Call it when the panels are shown or hidden and the mold top and the parting plane are
         drawn. Qt gives the 3D view the width a hidden panel leaves only in a later pass of the
         event loop, so the dock layout is brought up to date first: the camera is then fitted
-        once, to the final size, and no later resize has to move it (issue #1970).
+        to the final size, and no later resize has to move it (issue #1970).
         """
         layout = self.layout()
         if layout is not None:
