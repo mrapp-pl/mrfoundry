@@ -12,9 +12,10 @@ Implemented:
   separator, the decimal mark and the time and temperature units are explicit arguments and are
   never guessed; a decimal comma is accepted only with the ``;`` separator. A unit written in
   the time or temperature header (``[ms]``, ``t/ms``, ``time_ms``, ``T_K``, ``temp C``, ...)
-  that contradicts the argument is an error, as are a missing header row and a data row whose
-  cell count differs from the header's. An optional plausible temperature
-  range is the caller's choice; there is no default bound until one has a source.
+  that contradicts the argument is an error, as are a missing header row, a data row whose
+  cell count differs from the header's and a row that spans more than one line. An optional
+  plausible temperature range is the caller's choice; there is no default bound until one has a
+  source.
 - :meth:`CoolingCurve.cooling_rate`: dT/dt by central differences on the (possibly non-uniform)
   time grid, one-sided at the ends, optionally after a centered moving average with an explicit
   odd window. The default is no smoothing, and the window used is recorded in the result,
@@ -86,6 +87,11 @@ _TEMPERATURE_HEADER_HINTS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
 """Unit hints recognized anywhere in the temperature header (``°C``, ``[K]``, ``T/K``,
 ``kelvin``, ...). ``degF`` is recognized so that a header in degF is an error rather than being
 read as degC or K; it is not an accepted unit."""
+
+_DEGREE_SIGNS: Final = str.maketrans({"\u00ba": "°", "\u2103": "°C", "\u2109": "°F"})
+"""Characters that look like or contain a degree sign: the ordinal indicator and the single
+characters for degree Celsius and degree Fahrenheit. Replaced only for the unit check of a
+header; a column name must match the header as it is in the file."""
 
 _TIME_HEADER_HINTS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
     (
@@ -555,6 +561,7 @@ def _integer_or_none(value: object) -> int | None:
 def _header_unit(
     name: str, hints: tuple[tuple[str, re.Pattern[str]], ...], suffixes: dict[str, str]
 ) -> str | None:
+    name = name.translate(_DEGREE_SIGNS)
     found = {unit for unit, pattern in hints if pattern.search(name)}
     words = [word.casefold() for word in _HEADER_WORD.findall(name)]
     if len(words) >= 2 and words[-1] in suffixes and words[-2] not in _THERMOCOUPLE_WORDS:
@@ -643,7 +650,9 @@ def parse_cooling_curve_csv(
 
     Args:
         text: the CSV content. The first non-blank row is the header; every data row must
-            have exactly as many cells as the header. Line endings may be LF, CRLF or CR.
+            have exactly as many cells as the header. Line endings may be LF, CRLF or CR. A
+            cell may be quoted, but multi-line cells are refused, in the header as well: a
+            stray quote would otherwise take in the rows below it.
         separator: ``";"`` or ``","``.
         decimal_mark: ``"."`` or ``","``, the decimal mark of every number in the file. A
             decimal comma needs ``separator=";"``. A cell that contains the other mark is an
@@ -665,8 +674,9 @@ def parse_cooling_curve_csv(
             temperature header states a unit that contradicts ``time_unit`` or
             ``temperature_unit``, a temperature is below absolute zero or outside
             ``plausible_temperature_k``, the time is not strictly increasing (a repeated
-            time is an error, not dropped), or the CSV itself is malformed (e.g. a field
-            longer than the ``csv`` module's field size limit).
+            time is an error, not dropped), a row spans more than one line (the message names
+            the line where the row starts), or the CSV itself is malformed (e.g. text after a
+            closing quote, or a field longer than the ``csv`` module's field size limit).
 
     Not detected: a file that is well formed but means something else. For example, a
     decimal-comma file with two columns read with ``separator=","`` under a header of four
@@ -685,7 +695,7 @@ def parse_cooling_curve_csv(
         raise CsvFormatError(f"time_unit must be one of {sorted(_TIME_FACTORS_S)}")
     _check_plausible_range(plausible_temperature_k)
     # newline="" lets the csv module split LF, CRLF and bare CR line endings itself.
-    rows = csv.reader(io.StringIO(text, newline=""), delimiter=separator)
+    rows = csv.reader(io.StringIO(text, newline=""), delimiter=separator, strict=True)
     header: list[str] | None = None
     header_line = 0
     times: list[float] = []
@@ -693,13 +703,22 @@ def parse_cooling_curve_csv(
     line_of_point: list[int] = []
     time_index = temperature_index = 0
     while True:
+        line = rows.line_num + 1
+        problem = ""
         try:
             row = next(rows)
         except StopIteration:
             break
         except csv.Error as error:
-            raise CsvFormatError(f"line {rows.line_num}: {error}") from None
-        line = rows.line_num
+            row, problem = [], str(error)
+        # A stray quote takes in the following lines, whether or not a later quote closes it.
+        if rows.line_num > line:
+            raise CsvFormatError(
+                f"line {line}: the row runs on to line {rows.line_num} because of an opening "
+                "quote; multi-line cells are refused"
+            )
+        if problem:
+            raise CsvFormatError(f"line {line}: {problem}")
         if not any(cell.strip() for cell in row):
             continue
         if header is None:
@@ -764,18 +783,15 @@ def parse_cooling_curve_csv(
             f"not later than the {time_s[index - 1]} s of line {line_of_point[index - 1]}; the "
             "times are too close to stay strictly increasing in s"
         )
-    try:
-        if temperature_unit == "degC":
-            temperature_k = np.array([degc_to_k(t) for t in temperatures], dtype=np.float64)
-        else:
-            temperature_k = np.array(temperatures, dtype=np.float64)
-            negative = np.flatnonzero(temperature_k < 0.0)
-            if negative.size:
-                raise ValueError(
-                    f"temperature {temperatures[negative[0]]} K is below absolute zero"
-                )
-    except ValueError as error:
-        raise CsvFormatError(str(error)) from None
+    kelvins: list[float] = []
+    for line, temperature in zip(line_of_point, temperatures, strict=True):
+        if temperature_unit == "K" and temperature < 0.0:
+            raise CsvFormatError(f"line {line}: temperature {temperature} K is below absolute zero")
+        try:
+            kelvins.append(degc_to_k(temperature) if temperature_unit == "degC" else temperature)
+        except ValueError as error:
+            raise CsvFormatError(f"line {line}: {error}") from None
+    temperature_k = np.array(kelvins, dtype=np.float64)
     if plausible_temperature_k is not None:
         low_k, high_k = plausible_temperature_k
         outside = np.flatnonzero((temperature_k < low_k) | (temperature_k > high_k))
