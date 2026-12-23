@@ -29,7 +29,7 @@ import zlib
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, BinaryIO, NoReturn
 
 from pydantic import ValidationError
 
@@ -150,9 +150,11 @@ def save_project(
     private (``0o600``) or group-shared (``0o660``) project stays so; set-user-ID,
     set-group-ID and sticky bits are not copied. Its owner and group are kept as far as
     the process may set them: a non-root process keeps the group if it is a member of it,
-    and root keeps both. Keeping the owner and group never stops a save: any error from
-    setting them (for example ``EPERM``, ``EINVAL`` for an ID the process's Linux user
-    namespace cannot map, or ``ENOSYS`` from a FUSE file system) leaves them as created,
+    and root keeps both. If the group is not kept, the new group gets no more than the
+    old bits for others (``0o660`` becomes ``0o600``). Keeping the owner and group never
+    stops a save: any error from setting them (for example ``EPERM``, ``EINVAL`` for an
+    ID the process's Linux user namespace cannot map, or ``ENOSYS`` from a FUSE file
+    system) leaves them as created,
     and an unmapped owner or group shown as the overflow ID is not copied. Where the
     process or the file system refuses to set the mode, the save still succeeds with the
     mode it was created with; any other error from setting the mode (for example ``EIO``)
@@ -262,6 +264,9 @@ def load_project(
         ValueError: ``max_uncompressed_bytes`` is zero or negative.
         FileNotFoundError: ``path`` does not exist.
         IsADirectoryError: ``path`` is a directory; its ``filename`` is ``path``.
+        OSError: The file cannot be opened (for example :class:`PermissionError`) or read
+            (for example ``errno.EIO`` from a disk or a network share); its ``filename``
+            is ``path``. The file itself may be intact.
         CorruptedProjectError: The file is not a ZIP archive, an entry is
             damaged, a required entry is missing, or the JSON is invalid.
         UnsafeArchiveError: An entry name could escape the project (zip slip), or
@@ -275,7 +280,17 @@ def load_project(
     _check_size_limit(max_uncompressed_bytes)
     source = Path(path)
     _reject_directory(source)
-    return _load(source, source, migrations, max_uncompressed_bytes)
+    with open(os.fspath(source), "rb") as handle:
+        file = _ProjectFile(handle)
+        try:
+            return _load(file, source, migrations, max_uncompressed_bytes)
+        except (OSError, CorruptedProjectError):
+            error = file.error
+            if error is None:
+                raise
+            # The file could not be read, which says nothing about its content.
+            reason = error.strerror or str(error)
+            raise OSError(error.errno, reason, str(source)) from error
 
 
 def load_project_bytes(
@@ -292,6 +307,47 @@ def load_project_bytes(
     """
     _check_size_limit(max_uncompressed_bytes)
     return _load(io.BytesIO(content), Path(name), migrations, max_uncompressed_bytes)
+
+
+class _ProjectFile:
+    """An open project file for ``zipfile`` that remembers an error of the file itself.
+
+    The stdlib reports some read errors as a damaged archive, and an :class:`OSError` can
+    also come from damaged data (a header offset that leads to a negative position, bad
+    bz2 data). ``error`` is set only when the operating system failed to read the file.
+    """
+
+    def __init__(self, handle: BinaryIO) -> None:
+        self._handle = handle
+        self.error: OSError | None = None
+
+    def read(self, size: int = -1) -> bytes:
+        try:
+            return self._handle.read(size)
+        except OSError as error:
+            self.error = error
+            raise
+
+    def seek(self, offset: int, whence: int = os.SEEK_SET) -> int:
+        try:
+            return self._handle.seek(offset, whence)
+        except OSError as error:
+            # EINVAL: the position is invalid, because the file is too short or an offset
+            # in it is damaged. No errno: the file is not seekable, such as a pipe.
+            if error.errno not in (None, errno.EINVAL):
+                self.error = error
+            raise
+
+    def tell(self) -> int:
+        try:
+            return self._handle.tell()
+        except OSError as error:
+            if error.errno is not None:  # none: not seekable, as in ``seek``
+                self.error = error
+            raise
+
+    def seekable(self) -> bool:
+        return self._handle.seekable()
 
 
 def _reject_directory(path: Path) -> None:
@@ -356,6 +412,10 @@ def keep_owner_and_mode(fd: int, existing: os.stat_result) -> None:
     owner, so it is not copied. A mode the process may not set, or the file system cannot
     store, is left as created too; any other error from setting the mode propagates. The
     owner goes first, because changing it can clear mode bits.
+
+    When the file does not end up with the group of ``existing``, its group bits are reduced
+    to at most the bits ``existing`` has for others: to the group it has now, the old file
+    gave no more than that.
     """
     if sys.platform == "win32":
         return
@@ -372,6 +432,10 @@ def keep_owner_and_mode(fd: int, existing: os.stat_result) -> None:
                 with contextlib.suppress(OSError):
                     os.fchown(fd, -1, gid)
     mode = stat.S_IMODE(existing.st_mode) & _PERMISSION_BITS
+    # An unmapped group (-1) is unknown, so the new file is not assumed to have it.
+    if gid == -1 or os.fstat(fd).st_gid != gid:
+        others_as_group = (mode & stat.S_IRWXO) << 3
+        mode &= ~stat.S_IRWXG | others_as_group
     try:
         os.fchmod(fd, mode)
     except OSError as error:
@@ -461,7 +525,7 @@ def _check_size_limit(max_uncompressed_bytes: int) -> None:
 
 
 def _load(
-    archive_file: Path | io.BytesIO,
+    archive_file: _ProjectFile | io.BytesIO,
     source: Path,
     migrations: MigrationRegistry,
     max_uncompressed_bytes: int,
@@ -587,6 +651,9 @@ def _read_entries(
     declared_bytes = 0
     for info in infos:
         with _naming_the_file(source):
+            # The stdlib cuts ``filename`` at a NUL and, on Windows, turns a backslash into
+            # "/"; ``orig_filename`` is the name stored in the archive.
+            validate_member_name(info.orig_filename)
             validate_member_name(info.filename)
         if info.filename in seen:
             msg = f"{source} is damaged: duplicate archive entry {info.filename!r}"
@@ -696,7 +763,8 @@ def _read_entry(
         OSError,
     ) as exc:
         # OSError: a damaged header offset makes the stdlib seek to a negative position
-        # (EINVAL); bz2 and LZMA entries raise OSError and LZMAError on bad data.
+        # (EINVAL); bz2 and LZMA entries raise OSError and LZMAError on bad data. An error of
+        # the file itself comes here too; ``load_project`` reports it as an OSError.
         msg = f"{source} is damaged: cannot read archive entry {info.filename!r} ({exc})"
         raise CorruptedProjectError(msg) from exc
     content = b"".join(chunks)

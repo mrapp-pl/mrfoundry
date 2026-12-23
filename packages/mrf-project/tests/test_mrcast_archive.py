@@ -442,15 +442,31 @@ def test_save_goes_on_when_owner_and_mode_cannot_be_set(
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX owners and file modes only")
-def test_save_sets_the_group_once_when_only_the_group_differs(
+@pytest.mark.parametrize(
+    ("old_mode", "new_mode"),
+    [
+        (0o660, 0o600),
+        (0o640, 0o600),
+        (0o664, 0o644),
+        (0o775, 0o755),
+        # Nothing to take away: the group had no more than others, or no access at all.
+        (0o600, 0o600),
+        (0o666, 0o666),
+        (0o604, 0o604),
+    ],
+    ids=lambda mode: f"{mode:o}",
+)
+def test_save_gives_a_group_it_could_not_keep_no_more_than_others_had(
     tmp_path: Path,
     project: Project,
     files: dict[str, bytes],
     monkeypatch: pytest.MonkeyPatch,
+    old_mode: int,
+    new_mode: int,
 ) -> None:
     path = tmp_path / "bracket.mrcast"
     save_project(project, path, files)
-    os.chmod(path, 0o640)
+    os.chmod(path, old_mode)
     created = os.stat(path)
     real_fstat = os.fstat
     chowns: list[tuple[int, ...]] = []
@@ -472,7 +488,7 @@ def test_save_sets_the_group_once_when_only_the_group_differs(
 
     # The first call already set only the group, so a refusal is not retried.
     assert chowns == [(created.st_uid, created.st_gid)]
-    assert stat.S_IMODE(path.stat().st_mode) == 0o640
+    assert stat.S_IMODE(path.stat().st_mode) == new_mode
     assert load_project(path).project.name == "Bracket T0 rev B"
 
 
@@ -509,7 +525,8 @@ def test_save_does_not_copy_an_unmapped_owner_shown_as_the_overflow_id(
     monkeypatch.undo()
 
     assert chowns == []
-    assert stat.S_IMODE(path.stat().st_mode) == 0o640
+    # The old group is unknown, so the saver's group gets no more than others had.
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert load_project(path).project.name == "Bracket T0 rev B"
 
 

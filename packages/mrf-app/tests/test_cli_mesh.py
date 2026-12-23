@@ -236,6 +236,60 @@ def test_a_surface_file_that_cannot_be_created_names_the_reason_once(
     assert not output.exists()
 
 
+def _import_cube(folder: Path, corner_mm: tuple[float, float, float]) -> Path:
+    """A project with a 1 mm cube; float32 holds its corners exactly at the offsets used."""
+    corner = np.array(corner_mm)
+    cube = trimesh.creation.box(bounds=np.stack([corner, corner + 1.0]))
+    return _import(folder, cube, "cube")
+
+
+@pytest.mark.parametrize(
+    ("corner_mm", "axes"), [((1e6, 1e6, 1e6), "x, y, z"), ((0.0, -1e6, 0.0), "y")]
+)
+@pytest.mark.parametrize("existing", [False, True])
+def test_an_stl_surface_with_merged_voxel_planes_is_refused(
+    tmp_path: Path, corner_mm: tuple[float, float, float], axes: str, existing: bool
+) -> None:
+    # At 1e6 mm neighboring float32 numbers are 0.0625 mm apart, more than a 0.05 mm voxel.
+    project = _import_cube(tmp_path, corner_mm)
+    output = tmp_path / "far.stl"
+    if existing:
+        output.write_bytes(b"keep me")
+    files = sorted(tmp_path.iterdir())
+    code, out, err = _run(
+        "mesh", project, "--spacing-mm", "0.05", "--surface-out", output, "--force"
+    )
+    assert code == 1
+    assert "inside voxels" in _rows(out)
+    assert "surface: " not in out
+    errors = [line for line in err.splitlines() if not line.startswith("warning: ")]
+    assert errors == [
+        "error: the surface cannot be written as STL: the model lies so far from the origin "
+        "that the float32 coordinates of an STL file would merge neighboring voxel planes "
+        f"along {axes}; move the model nearer the origin or use a .vtk file, which stores "
+        "more digits"
+    ]
+    assert sorted(tmp_path.iterdir()) == files
+    if existing:
+        assert output.read_bytes() == b"keep me"
+
+
+@pytest.mark.parametrize(("name", "spacing_mm"), [("far.vtk", 0.05), ("far.stl", 0.125)])
+def test_a_far_surface_that_keeps_every_voxel_plane_is_written(
+    tmp_path: Path, name: str, spacing_mm: float
+) -> None:
+    project = _import_cube(tmp_path, (1e6, 1e6, 1e6))
+    output = tmp_path / name
+    code, _, err = _run("mesh", project, "--spacing-mm", str(spacing_mm), "--surface-out", output)
+    assert code == 0, err
+    surface = pyvista.read(output)
+    assert isinstance(surface, pyvista.PolyData)
+    planes = round(1.0 / spacing_mm) + 1
+    points = np.asarray(surface.points)
+    assert [len(np.unique(axis)) for axis in points.T] == [planes] * 3
+    assert surface.n_cells == 6 * 2 * (planes - 1) ** 2
+
+
 def test_no_inside_voxel_writes_no_surface(tmp_path: Path) -> None:
     # One 500 mm voxel around an L: its center, the center of the bounding box, is outside.
     solid = t0.l_junction(_WALL_M, _SIZE_M, _SIZE_M).mesh
