@@ -1254,7 +1254,7 @@ class GatingInputPanel(QDockWidget):
         self.metal_level.set_label(self.tr("Metal level in the pouring basin (mm)"))
         self.mold_class.set_label(self.tr("Mold"))
 
-        self.metal_heading.setText(self.tr("Metal"))
+        self.metal_heading.setText(self.tr("Metal and gravity"))
         self._label_sourced(self.density_liquid, self.tr("Density of the liquid metal (kg/m³)"))
         self._label_sourced(self.density_solid, self.tr("Density of the solid metal (kg/m³)"))
         self._label_sourced(self.gravity, self.tr("Gravitational acceleration (m/s²)"))
@@ -1280,9 +1280,9 @@ class GatingInputPanel(QDockWidget):
         for entry, text in zip(
             self.ratio,
             (
-                self.tr("Share of the sprue bottom"),
-                self.tr("Share of the runner"),
-                self.tr("Share of all ingates in total"),
+                self.tr("Sprue bottom (relative area)"),
+                self.tr("Runner (relative area)"),
+                self.tr("All ingates in total (relative area)"),
             ),
             strict=True,
         ):
@@ -1328,7 +1328,7 @@ class GatingInputPanel(QDockWidget):
         entries.source.set_label(self._source_label())
 
     def _retranslate_choices(self) -> None:
-        basis = {"casting": self.tr("casting"), "gross_poured": self.tr("gross poured mass")}
+        basis = {"casting": self.tr("casting mass"), "gross_poured": self.tr("gross poured mass")}
         # What stands for no choice, and the text of every choice.
         none = self.tr("(not chosen)")
         texts: tuple[tuple[_ChoiceEntry, str, dict[str, str]], ...] = (
