@@ -6,7 +6,9 @@ made in ``tmp_path`` with ``mrf import`` called in-process. The dialog's ``exec`
 it selects an alloy (or none) and closes the dialog as the user would.
 """
 
+import errno
 import io
+import os
 import time
 from collections.abc import Callable, Iterator
 from contextlib import redirect_stdout
@@ -552,6 +554,45 @@ def test_a_change_of_a_project_created_ahead_of_the_clock_can_be_saved(
     copy = tmp_path / "copy.mrcast"
     save_project(held.project, copy, held.files, provenance=held.provenance)
     assert load_project(copy).project == held.project
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["no_profile", "stored_profile"])
+def test_public_materials_that_cannot_be_read_offer_no_alloy(
+    make_window: Callable[[], "MainWindow"],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    stored: bool,
+) -> None:
+    project = _block_project(tmp_path)
+    window = make_window()
+    if stored:
+        assert window.set_profile_dir(PROFILE_A) is not None
+    _open(window, project)
+    shown = _patch_exec(monkeypatch, None)
+    public = REPO_ROOT / "data"
+    path_stat = Path.stat
+
+    def refusing_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if path.is_relative_to(public):
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return path_stat(path, follow_symlinks=follow_symlinks)
+
+    caplog.clear()
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", refusing_stat)
+        assert not window.choose_alloy_dialog()
+    [dialog] = shown
+    assert dialog.offer.choices == ()
+    assert dialog.notice_label.text() == (
+        "There is no alloy to choose: this installation has no public materials, so no "
+        "foundry profile can be loaded."
+    )
+    records = [r for r in caplog.records if r.name == "mrfoundry.app.main_window_profile"]
+    assert len(records) == 1  # the reason, logged once
+    error = PermissionError(errno.EACCES, "Permission denied", str(PUBLIC_MATERIALS))
+    assert records[0].getMessage().endswith(f": {error}")
+    assert not window.is_modified
 
 
 def test_the_alloy_is_not_set_while_a_job_runs(

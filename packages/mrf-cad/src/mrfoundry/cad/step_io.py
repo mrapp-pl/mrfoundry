@@ -50,26 +50,36 @@ from OCP.Interface import Interface_Static
 from OCP.Message import Message, Message_Printer
 from OCP.STEPConstruct import STEPConstruct_UnitContext
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
-from OCP.StepData import StepData_StepModel
+from OCP.StepData import StepData_StepModel, StepData_UndefinedEntity
 from OCP.StepGeom import (
+    StepGeom_Axis2Placement3d,
     StepGeom_CartesianPoint,
     StepGeom_CartesianTransformationOperator3d,
     StepGeom_Direction,
+    StepGeom_GeometricRepresentationContext,
     StepGeom_GeometricRepresentationContextAndGlobalUnitAssignedContext,
+    StepGeom_GeometricRepresentationContextAndParametricRepresentationContext,
     StepGeom_GeometricRepresentationItem,
     StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx,
 )
 from OCP.StepRepr import (
     StepRepr_DefinitionalRepresentation,
+    StepRepr_ItemDefinedTransformation,
     StepRepr_MappedItem,
     StepRepr_Representation,
     StepRepr_RepresentationContext,
     StepRepr_RepresentationMap,
+    StepRepr_RepresentationRelationshipWithTransformation,
+    StepRepr_ShapeRepresentationRelationshipWithTransformation,
 )
 from OCP.StepShape import (
+    StepShape_ContextDependentShapeRepresentation,
     StepShape_Edge,
+    StepShape_FaceBasedSurfaceModel,
     StepShape_OrientedEdge,
     StepShape_ShapeRepresentation,
+    StepShape_ShellBasedSurfaceModel,
+    StepShape_SolidModel,
     StepShape_TopologicalRepresentationItem,
     StepShape_VertexPoint,
 )
@@ -129,10 +139,10 @@ _FILE_LENGTH_UNIT = "MM"
 # Relative tolerance for recognizing a declared unit as one of the known length units.
 _UNIT_MATCH_RTOL = 1e-9
 
-# Relative tolerance for a mapped-item transformation scale to count as 1 (no scaling). The
+# Relative tolerance for the scale of a transformation operator to count as 1 (no scaling). The
 # scale is a plain real in the file; the tolerance only absorbs a scale written with rounding
 # (for example ``0.9999999999``), the same relative tolerance as :data:`_UNIT_MATCH_RTOL`.
-_MAPPED_ITEM_SCALE_RTOL = 1e-9
+_OPERATOR_SCALE_RTOL = 1e-9
 
 # The default axes of a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` whose axis is omitted (ISO
 # 10303-42, ``base_axis``): x, y and z of the frame of the operator.
@@ -147,6 +157,22 @@ type _UnitContext = (
 _UNIT_CONTEXT_TYPES = (
     StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx,
     StepGeom_GeometricRepresentationContextAndGlobalUnitAssignedContext,
+)
+
+# The OCCT classes of a geometric context, which states the dimension of its coordinate space.
+_GEOMETRIC_CONTEXT_TYPES = (
+    *_UNIT_CONTEXT_TYPES,
+    StepGeom_GeometricRepresentationContext,
+    StepGeom_GeometricRepresentationContextAndParametricRepresentationContext,
+)
+
+# The OCCT classes of the items of a representation that hold solids or faces, which are 3D
+# whatever the context says.
+_SOLID_ITEM_TYPES = (
+    StepShape_SolidModel,
+    StepShape_ShellBasedSurfaceModel,
+    StepShape_FaceBasedSurfaceModel,
+    StepShape_TopologicalRepresentationItem,
 )
 
 # The OCCT classes of the entities a shape is built from: points, curves, surfaces and solids
@@ -261,7 +287,9 @@ there: at most 5e-14 relative). A numerical tolerance, not a physical constant.
 The same value is used for position and orientation, scaled to the size of the shape: the
 center of mass may differ by ``STEP_VERIFY_RTOL`` times the diagonal of the bounding box, and
 each entry of the inertia matrix (about the center of mass) by ``STEP_VERIFY_RTOL`` times
-volume times diagonal squared. The repository has no separate bound for these quantities.
+volume times diagonal squared. The box is that of the faces: an edge outside any face, such as
+an infinite construction line, does not count. The repository has no separate bound for these
+quantities.
 
 A shape without solids whose volume is at most ``STEP_VERIFY_RTOL`` times area times diagonal
 (for example a flat open shell) counts as a shape without volume: its volume in OCCT is zero or
@@ -323,11 +351,15 @@ def _part21_ascii(text: str) -> str:
     hex digits (UTF-16 code unit) per character plus ``\X0\``, or ``\X4\`` plus eight hex
     digits (ISO 10646 code point) for characters above U+FFFF. OCCT writes such escapes
     through unchanged and decodes them when it reads the header (checked with OCCT 8.0).
-    Backslashes and apostrophes in ``text`` are escaped by OCCT itself.
+    Backslashes and apostrophes in ``text`` are escaped by OCCT itself. A lone surrogate
+    (a byte of a file name that is not valid UTF-8) is no ISO 10646 character; it is written
+    as U+FFFD, the replacement character.
     """
     out: list[str] = []
     for char in text:
         code = ord(char)
+        if 0xD800 <= code <= 0xDFFF:
+            code = 0xFFFD
         if code < 0x80:
             out.append(char)
         elif code <= 0xFFFF:
@@ -391,9 +423,12 @@ def read_step(path: str | Path, *, timeout_s: float = STEP_READ_TIMEOUT_S) -> To
             has syntax errors in an entity, has geometry OCCT cannot read (for example a
             reference cycle), or contains no transferable shape, or its length unit has a
             conversion factor that is zero, negative or not finite. Also when a
-            ``MAPPED_ITEM`` places a shape with a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D``
-            that scales or whose axes form a left-handed frame (a mirror): OCCT would build
-            the shape with the wrong size or orientation (#1335). :class:`StepReadTimeoutError`
+            ``MAPPED_ITEM`` or an assembly placement
+            (``REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION``) places a shape with a
+            ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` that scales or whose axes form a
+            left-handed frame (a mirror), or with an operator OCCT does not resolve (for
+            example one written as a complex entity): OCCT would build the shape with the
+            wrong size, orientation or position (#1335, #1866). :class:`StepReadTimeoutError`
             when OCCT did not finish within ``timeout_s``, :class:`StepReadCrashError` when it
             crashed.
         ValueError: ``timeout_s`` is not a positive finite number (an ``int`` too large to
@@ -574,7 +609,7 @@ def _read_step_in_process(
     # in the transfer (#705).
     _reject_damaged_files(reader, file_path)
     with _occt_messages_silenced():
-        read_status = reader.ReadFile(str(file_path))
+        read_status = _read_by_name_or_stream(file_path, reader.ReadFile, reader.ReadStream)
     if read_status != IFSelect_RetDone:
         raise StepError(f"cannot parse STEP file: {file_path}")
     try:
@@ -606,6 +641,27 @@ def _read_step_in_process(
     return shape, unit
 
 
+def _read_by_name_or_stream[Status](
+    file_path: Path,
+    by_name: Callable[[str], Status],
+    by_stream: Callable[[str, io.BytesIO], Status],
+) -> Status:
+    """Let OCCT read ``file_path`` by its name, or from memory if OCCT cannot take the name.
+
+    OCP passes a path to OCCT as UTF-8 and raises ``TypeError`` for a string with a lone
+    surrogate, which is how Python spells a file name that is not valid UTF-8 (#1873). The
+    content of such a file is given to OCCT as a stream instead; the name OCCT gets with it
+    is only a label.
+    """
+    name = str(file_path)
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        label = name.encode("utf-8", "replace").decode("utf-8")
+        return by_stream(label, io.BytesIO(file_path.read_bytes()))
+    return by_name(name)
+
+
 def _brep_bytes(shape: TopoDS_Shape) -> bytes:
     """``shape`` in OCCT's binary BRep format (``BinTools::Write``), triangulations included."""
     stream = io.BytesIO()
@@ -631,22 +687,45 @@ def _picklable(error: BaseException) -> BaseException:
     return error
 
 
-def _silence_standard_streams() -> None:
+# The lowest descriptor on POSIX that is not stdin, stdout or stderr.
+_FIRST_FREE_DESCRIPTOR = 3
+
+
+def _duplicate_above_standard_streams(descriptor: int) -> int:
+    """A duplicate of ``descriptor`` from 3 up (POSIX only), whatever other threads open."""
+    if sys.platform == "win32":
+        raise NotImplementedError("descriptors are not inherited on Windows")
+    import fcntl
+
+    return fcntl.fcntl(descriptor, fcntl.F_DUPFD_CLOEXEC, _FIRST_FREE_DESCRIPTOR)
+
+
+def _silence_standard_streams(closed_at_start: tuple[int, ...] = ()) -> None:
     """Send this process's stdout and stderr (file descriptors 1 and 2) to the null device.
 
     Used in the reader process: OCCT may print there in spite of
     :func:`_occt_messages_silenced`, and so does a crash. The caller's output must stay clean.
+
+    ``closed_at_start`` holds those of the two that were closed when the caller started. Such
+    a descriptor can be a pipe of ``multiprocessing`` here: the caller sees the end of the one
+    this process holds open as the end of this process, and would then wait for it without
+    end (#1873). A duplicate, never closed, keeps the pipe open.
     """
+    if sys.platform != "win32":
+        for descriptor in closed_at_start:
+            with contextlib.suppress(OSError):  # still closed
+                _duplicate_above_standard_streams(descriptor)
     null = os.open(os.devnull, os.O_WRONLY)
     try:
         for descriptor in (1, 2):
             with contextlib.suppress(OSError):
                 os.dup2(null, descriptor)
     finally:
-        os.close(null)
+        if null not in (1, 2):  # with closed streams the null device itself can be 1 or 2
+            os.close(null)
 
 
-def _serve_step_reads(connection: Connection) -> None:
+def _serve_step_reads(connection: Connection, closed_at_start: tuple[int, ...]) -> None:
     """Main loop of a reader process: read the STEP files the parent sends, one at a time.
 
     Each request is ``(path, assumed_unit, working directory)``: the process changes to the
@@ -655,10 +734,11 @@ def _serve_step_reads(connection: Connection) -> None:
     answer is ``(BRep bytes, unit)`` or the
     exception :func:`_read_step_in_process` raised. The loop ends when the parent closes the
     pipe. Ctrl+C is left to the parent, which stops this process if it is interrupted.
+    ``closed_at_start``: see :func:`_silence_standard_streams`.
     """
     with contextlib.suppress(ValueError, OSError):  # no SIGINT outside the main thread
         signal.signal(signal.SIGINT, signal.SIG_IGN)
-    _silence_standard_streams()
+    _silence_standard_streams(closed_at_start)
     while True:
         try:
             path, assumed_unit, working_directory = connection.recv()
@@ -684,6 +764,68 @@ def _serve_step_reads(connection: Connection) -> None:
 _STEP_READ_CONTEXT = multiprocessing.get_context("spawn")
 
 
+def _above_standard_streams(connection: Connection) -> Connection:
+    """``connection``, moved to another descriptor if it has that of a standard stream.
+
+    A program started with closed standard streams (``>&- 2>&-``) has the descriptors 0 to 2
+    free, and the system gives the lowest free one to the next pipe. The reader process
+    inherits its end of the pipe under the same number, and :func:`_silence_standard_streams`
+    would replace it with the null device (#1873). POSIX only.
+    """
+    if connection.fileno() >= _FIRST_FREE_DESCRIPTOR:
+        return connection
+    try:
+        moved = _duplicate_above_standard_streams(connection.fileno())
+    finally:
+        connection.close()
+    return Connection(moved)
+
+
+def _output_descriptors_closed_at_start() -> tuple[int, ...]:
+    """Which of the descriptors 1 and 2 were closed when this program started.
+
+    Python then sets ``sys.__stdout__`` or ``sys.__stderr__`` to ``None``. The descriptors
+    themselves do not tell it: a file or pipe opened later can have the number.
+    """
+    streams = ((1, sys.__stdout__), (2, sys.__stderr__))
+    return tuple(descriptor for descriptor, stream in streams if stream is None)
+
+
+# One thread at a time fills the closed standard descriptors: a second one would see them open
+# and lose them when the first one closes them again.
+_STANDARD_DESCRIPTORS_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def _standard_descriptors_filled() -> Iterator[None]:
+    """Keep closed standard descriptors on the null device while the block runs.
+
+    So the pipes ``multiprocessing`` opens for a reader process do not stay on the closed
+    standard streams of the program (#1873). It cannot be relied on alone: another thread can
+    hold one of the descriptors while they are filled and close it right after. The reader
+    works then too, see :func:`_above_standard_streams` and :func:`_silence_standard_streams`.
+
+    Nothing to do on Windows, where ``multiprocessing`` passes handles, not descriptors.
+    """
+    if sys.platform == "win32":
+        yield
+        return
+    with _STANDARD_DESCRIPTORS_LOCK:
+        filled: list[int] = []
+        try:
+            while True:
+                descriptor = os.open(os.devnull, os.O_RDWR)
+                if descriptor >= _FIRST_FREE_DESCRIPTOR:
+                    os.close(descriptor)
+                    break
+                filled.append(descriptor)
+                os.set_inheritable(descriptor, True)
+            yield
+        finally:
+            for descriptor in filled:
+                os.close(descriptor)
+
+
 class _StepReader:
     """A reader process (:func:`_serve_step_reads`) and the parent's end of its pipe.
 
@@ -692,11 +834,17 @@ class _StepReader:
     """
 
     def __init__(self) -> None:
-        here, there = _STEP_READ_CONTEXT.Pipe()
-        self._process = _STEP_READ_CONTEXT.Process(
-            target=_serve_step_reads, args=(there,), name="mrfoundry-step-reader", daemon=True
-        )
-        self._process.start()
+        with _standard_descriptors_filled():
+            here, there = _STEP_READ_CONTEXT.Pipe()
+            if sys.platform != "win32":  # Windows passes handles to the process, not descriptors
+                here, there = _above_standard_streams(here), _above_standard_streams(there)
+            self._process = _STEP_READ_CONTEXT.Process(
+                target=_serve_step_reads,
+                args=(there, _output_descriptors_closed_at_start()),
+                name="mrfoundry-step-reader",
+                daemon=True,
+            )
+            self._process.start()
         there.close()
         self._connection = here
 
@@ -807,8 +955,9 @@ def _scaled(shape: TopoDS_Shape, factor: float) -> TopoDS_Shape:
 def _reject_damaged_files(reader: STEPControl_Reader, file_path: Path) -> None:
     """Reject a file with syntax errors or with geometry OCCT crashes on, before ``ReadFile``.
 
-    A file whose mapped item scales or mirrors is rejected here too: OCCT reads it without a
-    warning but with the wrong geometry (:func:`_mapped_item_transformation_problems`).
+    A file with a placement (a mapped item or an assembly placement) that OCCT applies wrong is
+    rejected here too: OCCT reads it without a warning but with the wrong geometry
+    (:func:`_placement_operator_problems`).
 
     ``ReadFile`` returns ``IFSelect_RetDone`` even when an entity has a syntax error (for
     example ``NaN`` as a coordinate); OCCT then drops the entity and the shape comes out
@@ -871,7 +1020,7 @@ def _reject_damaged_files(reader: STEPControl_Reader, file_path: Path) -> None:
             f"STEP file has invalid geometry ({len(problems)} found, first: {problems[0]}); "
             f"OCCT cannot read it: {file_path}"
         )
-    transformations = _mapped_item_transformation_problems(model)
+    transformations = _placement_operator_problems(model)
     if transformations:
         raise StepError(
             f"STEP file places a shape with a transformation OCCT does not apply correctly "
@@ -888,8 +1037,13 @@ def _parsed_model(reader: STEPControl_Reader, file_path: Path) -> StepData_StepM
     """
     model = StepData_StepModel()
     workspace = reader.WS()
+    library, protocol = workspace.WorkLibrary(), workspace.Protocol()
     with _occt_messages_silenced():
-        status = workspace.WorkLibrary().ReadFile(str(file_path), model, workspace.Protocol())
+        status = _read_by_name_or_stream(
+            file_path,
+            lambda name: library.ReadFile(name, model, protocol),
+            lambda name, stream: library.ReadStream(name, stream, model, protocol),
+        )
     return model if status == _WORK_LIBRARY_READ_OK else None
 
 
@@ -954,17 +1108,226 @@ def _vertex_problems(model: StepData_StepModel) -> list[str]:
     return problems
 
 
-def _mapped_item_transformation_problems(model: StepData_StepModel) -> list[str]:
-    """Mapped items of ``model`` whose transformation OCCT reads wrong (#1335).
+def _placement_operator_problems(model: StepData_StepModel) -> list[str]:
+    """Placements of ``model`` whose transformation OCCT reads wrong (#1335, #1866, #1896).
 
-    A ``MAPPED_ITEM`` places a representation with a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D``
-    target. OCCT builds the shape with the wrong transformation, and without a warning, when
-    the operator scales (OCCT applies the inverse scale, to the translation too) or when its
-    axes form a left-handed frame (OCCT turns the mirror into a rotation or drops it). Such a
-    mapped item is reported here; the transformation is not corrected, because OCCT builds
-    the shape.
+    A ``MAPPED_ITEM`` places a representation with its mapping target, and a
+    ``REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION`` places a component of an assembly with
+    its transformation operator. A ``CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`` ties that
+    relationship to the component. OCCT builds the shape with the wrong transformation, or
+    drops the component, and gives no warning, when:
 
-    The scale counts as 1 within :data:`_MAPPED_ITEM_SCALE_RTOL`; an omitted scale is 1. The
+    - the target or operator is a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` that scales or
+      mirrors, or whose origin is not a 3D point (:func:`_operator_problems`);
+    - OCCT does not resolve the target of the mapped item (it is ``None``), for example an
+      operator written as a complex entity: OCCT leaves the whole transformation out;
+    - the target of a mapped item that places a shape is of another type, or its origin is not
+      one OCCT reads (:func:`_mapped_shape_problems`);
+    - the operator of the relationship is something else than a
+      ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` or an ``ITEM_DEFINED_TRANSFORMATION`` between
+      two ``AXIS2_PLACEMENT_3D`` that OCCT resolved: OCCT leaves it out too
+      (:func:`_relationship_problems`);
+    - the relationship that places a component is itself not in the form OCCT reads
+      (:func:`_component_problems`).
+
+    Every placement of the file is checked, also one no shape uses, for example in a drawing
+    next to the model. A mapped item with another resolved target is reported only if it
+    places a 3D shape (:func:`_shape_placing_items`): a 2D operator, for example, is
+    valid in a drawing. The transformation is not corrected, because OCCT builds the shape.
+    """
+    problems: list[str] = []
+    placing = _shape_placing_items(model)
+    placed = _placed_components(model)
+    for index in range(1, model.NbEntities() + 1):
+        entity = model.Value(index)
+        found: list[str] = []
+        if isinstance(entity, StepRepr_MappedItem):
+            target = entity.MappingTarget()
+            if target is None:
+                found = [
+                    "the transformation is missing or OCCT does not resolve it (for example an "
+                    "operator written as a complex entity), so OCCT leaves it out"
+                ]
+            elif isinstance(target, StepGeom_CartesianTransformationOperator3d):
+                found = _operator_problems(target)
+            elif id(entity) in placing:
+                found = _mapped_shape_problems(entity)
+        elif isinstance(entity, StepRepr_RepresentationRelationshipWithTransformation):
+            found = _relationship_problems(entity)
+        elif isinstance(entity, StepShape_ContextDependentShapeRepresentation):
+            found = _component_problems(entity, placed)
+        problems.extend(f"{_entity_name(index, entity)}: {problem}" for problem in found)
+    return problems
+
+
+def _shape_placing_items(model: StepData_StepModel) -> dict[int, StepRepr_MappedItem]:
+    """The mapped items of ``model`` that place a 3D shape, by the ``id`` of the Python object.
+
+    OCCT builds a shape only from a mapped item in a shape representation that maps another
+    shape representation. One in a drawing (``DRAUGHTING_MODEL``) or in a presentation view is
+    left out, and so is one that maps a 2D drawing (:func:`_is_3d`), which may use a 2D
+    operator. Whether a product of the file uses the representation is not checked.
+
+    OCP returns the same Python object for the same OCCT entity while it is alive; the values
+    of the result keep the items alive.
+    """
+    placing: dict[int, StepRepr_MappedItem] = {}
+    for index in range(1, model.NbEntities() + 1):
+        entity = model.Value(index)
+        if not isinstance(entity, StepShape_ShapeRepresentation):
+            continue
+        for item, mapped in _mapped_items(entity):
+            if isinstance(mapped, StepShape_ShapeRepresentation) and _is_3d(mapped):
+                placing[id(item)] = item
+    return placing
+
+
+def _mapped_items(
+    representation: StepRepr_Representation,
+) -> Iterator[tuple[StepRepr_MappedItem, StepRepr_Representation | None]]:
+    """The mapped items of ``representation``, each with the representation it maps."""
+    for number in range(1, representation.NbItems() + 1):
+        item = representation.ItemsValue(number)
+        if isinstance(item, StepRepr_MappedItem):
+            source = item.MappingSource()
+            yield item, source.MappedRepresentation() if source is not None else None
+
+
+def _is_3d(representation: StepRepr_Representation) -> bool:
+    """Whether ``representation`` holds 3D geometry: by its context, or by a solid or a face.
+
+    The context alone does not decide: OCCT does not resolve some contexts of a 2D drawing
+    (for example one with both units and ``PARAMETRIC_REPRESENTATION_CONTEXT``), and it builds
+    a solid also in a 2D context. A solid can be in a representation mapped by this one.
+    """
+    pending = [representation]
+    seen: list[StepRepr_Representation] = []
+    while pending:
+        current = pending.pop()
+        if any(current is other for other in seen):
+            continue
+        seen.append(current)
+        context = current.ContextOfItems()
+        if isinstance(context, _GEOMETRIC_CONTEXT_TYPES) and context.CoordinateSpaceDimension() > 2:
+            return True
+        if any(
+            isinstance(current.ItemsValue(number), _SOLID_ITEM_TYPES)
+            for number in range(1, current.NbItems() + 1)
+        ):
+            return True
+        pending.extend(mapped for _item, mapped in _mapped_items(current) if mapped is not None)
+    return False
+
+
+def _mapped_shape_problems(item: StepRepr_MappedItem) -> list[str]:
+    """Why OCCT leaves out the transformation of a mapped item that places a shape (#1896).
+
+    For a target that is not a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D``. OCCT then reads only
+    an ``AXIS2_PLACEMENT_3D``, which it combines with the mapping origin. (With an operator,
+    OCCT does not use the mapping origin.)
+    """
+    target = item.MappingTarget()
+    if not isinstance(target, StepGeom_Axis2Placement3d):
+        return [
+            f"the mapping target is {_kind(target)}, not a CARTESIAN_TRANSFORMATION_OPERATOR_3D "
+            f"or an AXIS2_PLACEMENT_3D, so OCCT leaves the transformation out"
+        ]
+    origin = item.MappingSource().MappingOrigin()
+    if not isinstance(origin, StepGeom_Axis2Placement3d):
+        return [
+            f"the mapping origin is {_kind(origin)}, not an AXIS2_PLACEMENT_3D, so OCCT leaves "
+            f"the transformation out"
+        ]
+    return []
+
+
+def _placed_components(model: StepData_StepModel) -> dict[int, object]:
+    """The product relations of ``model`` that a relationship OCCT reads places, by ``id``.
+
+    A second relationship for the same component that OCCT does not resolve then changes
+    nothing. The values keep the Python objects alive, as in :func:`_shape_placing_items`.
+    """
+    placed: dict[int, object] = {}
+    for index in range(1, model.NbEntities() + 1):
+        entity = model.Value(index)
+        if isinstance(entity, StepShape_ContextDependentShapeRepresentation) and isinstance(
+            entity.RepresentationRelation(),
+            StepRepr_ShapeRepresentationRelationshipWithTransformation,
+        ):
+            relation = entity.RepresentedProductRelation()
+            if relation is not None:
+                placed[id(relation)] = relation
+    return placed
+
+
+def _component_problems(
+    component: StepShape_ContextDependentShapeRepresentation, placed: dict[int, object]
+) -> list[str]:
+    """Why OCCT does not place a component of an assembly with its relationship (#1896).
+
+    OCCT resolves the relationship only as a complex entity of exactly the parts
+    ``REPRESENTATION_RELATIONSHIP``, ``REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION`` and
+    ``SHAPE_REPRESENTATION_RELATIONSHIP``. With another part, for example
+    ``GEOMETRIC_REPRESENTATION_RELATIONSHIP``, it drops the component; from a simple
+    ``REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION`` it leaves the transformation out. A
+    relationship that places no component does not change the shape and is not reported, and
+    neither is one without a transformation. ``placed`` holds the components that another
+    relationship places (:func:`_placed_components`): OCCT skips an unresolved relationship of
+    such a component, but a simple one can replace the right placement.
+    """
+    relationship = component.RepresentationRelation()
+    if relationship is None:
+        if id(component.RepresentedProductRelation()) in placed:
+            return []
+        return [
+            "the relationship that places the component is missing or OCCT does not resolve it "
+            "(for example a complex entity with an extra part), so OCCT drops the component"
+        ]
+    if isinstance(
+        relationship, StepRepr_RepresentationRelationshipWithTransformation
+    ) and not isinstance(relationship, StepRepr_ShapeRepresentationRelationshipWithTransformation):
+        return [
+            "the relationship that places the component is a simple "
+            "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION, not one that is also a "
+            "SHAPE_REPRESENTATION_RELATIONSHIP, so OCCT leaves the transformation out"
+        ]
+    return []
+
+
+def _relationship_problems(
+    relationship: StepRepr_RepresentationRelationshipWithTransformation,
+) -> list[str]:
+    """What OCCT applies wrong in the transformation of an assembly placement (#1866)."""
+    operator = relationship.TransformationOperator().Value()
+    if isinstance(operator, StepGeom_CartesianTransformationOperator3d):
+        return _operator_problems(operator)
+    if isinstance(operator, StepRepr_ItemDefinedTransformation):
+        return [
+            f"item {number} of the transformation is {_kind(item)}, not an AXIS2_PLACEMENT_3D, "
+            f"so OCCT leaves the transformation out"
+            for number, item in ((1, operator.TransformItem1()), (2, operator.TransformItem2()))
+            if not isinstance(item, StepGeom_Axis2Placement3d)
+        ]
+    return [f"the transformation is {_kind(operator)}, which OCCT leaves out"]
+
+
+def _kind(entity: object) -> str:
+    """What ``entity`` is, for a message; OCCT returns ``None`` for one it does not resolve."""
+    if entity is None:
+        return "missing or not resolved by OCCT"
+    if isinstance(entity, StepData_UndefinedEntity):
+        return "an entity OCCT does not know (for example one written as a complex entity)"
+    return f"a {type(entity).__name__}"
+
+
+def _operator_problems(operator: StepGeom_CartesianTransformationOperator3d) -> list[str]:
+    """What OCCT applies wrong in a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` (#1335, #1896).
+
+    OCCT applies the inverse of a scale, to the translation too, and turns a mirror (axes that
+    form a left-handed frame) into a rotation or drops it. When the ``local_origin`` does not
+    have three coordinates, it leaves the whole transformation out.
+
+    The scale counts as 1 within :data:`_OPERATOR_SCALE_RTOL`; an omitted scale is 1. The
     frame is left-handed when the determinant of its three axes is negative, an omitted axis
     taking its default from :data:`_DEFAULT_OPERATOR_AXES`. ISO 10303-42 (``base_axis``)
     builds the frame from axis3, then axis1, then axis2 by projection, and projection in that
@@ -974,30 +1337,31 @@ def _mapped_item_transformation_problems(model: StepData_StepModel) -> list[str]
     0 here, and OCCT finds no transferable shape in such a file.
     """
     problems: list[str] = []
-    for index in range(1, model.NbEntities() + 1):
-        entity = model.Value(index)
-        if not isinstance(entity, StepRepr_MappedItem):
-            continue
-        target = entity.MappingTarget()
-        if not isinstance(target, StepGeom_CartesianTransformationOperator3d):
-            continue
-        if target.HasScale() and not math.isclose(
-            target.Scale(), 1.0, rel_tol=_MAPPED_ITEM_SCALE_RTOL
-        ):
-            problems.append(
-                f"{_entity_name(index, entity)}: the transformation scales by "
-                f"{target.Scale()!r}, which OCCT applies inverted"
-            )
-        axes = (
-            _operator_axis(target.Axis1() if target.HasAxis1() else None, 0),
-            _operator_axis(target.Axis2() if target.HasAxis2() else None, 1),
-            _operator_axis(target.Axis3() if target.HasAxis3() else None, 2),
+    origin = operator.LocalOrigin()
+    if origin is None or origin.NbCoordinates() != 3:
+        kind = (
+            _kind(None) if origin is None else f"a point with {origin.NbCoordinates()} coordinates"
         )
-        if _determinant(*axes) < 0.0:
-            problems.append(
-                f"{_entity_name(index, entity)}: the axes of the transformation form a "
-                f"left-handed frame (a mirror), which OCCT does not apply"
-            )
+        problems.append(
+            f"the origin of the transformation is {kind}, not a 3D point, so OCCT leaves the "
+            f"transformation out"
+        )
+    if operator.HasScale() and not math.isclose(
+        operator.Scale(), 1.0, rel_tol=_OPERATOR_SCALE_RTOL
+    ):
+        problems.append(
+            f"the transformation scales by {operator.Scale()!r}, which OCCT applies inverted"
+        )
+    axes = (
+        _operator_axis(operator.Axis1() if operator.HasAxis1() else None, 0),
+        _operator_axis(operator.Axis2() if operator.HasAxis2() else None, 1),
+        _operator_axis(operator.Axis3() if operator.HasAxis3() else None, 2),
+    )
+    if _determinant(*axes) < 0.0:
+        problems.append(
+            "the axes of the transformation form a left-handed frame (a mirror), which OCCT "
+            "does not apply"
+        )
     return problems
 
 
@@ -1287,9 +1651,11 @@ def write_step(
         NotADirectoryError: the parent of ``path`` exists but is not a directory, or
             ``path`` is a symbolic link whose target's parent is not a directory (the error
             names ``path``). Nothing is written.
-        OSError: ``path`` is a symbolic link that loops (``errno.ELOOP``, naming ``path``),
-            or the temporary file cannot be created or moved into place (for example no
-            permission).
+        OSError: ``path`` is a symbolic link that loops (``errno.ELOOP``), or the temporary
+            file cannot be created, written or moved into place (for example no permission or
+            a full disk). The class and ``errno`` are those of the operating system's error,
+            and ``filename`` is ``path``, never the temporary file. An error without
+            ``errno`` has ``path`` in its text only.
     """
     if schema not in _OCCT_SCHEMA:
         raise ValueError(f"unsupported STEP schema {schema!r}; use one of {sorted(_OCCT_SCHEMA)}")
@@ -1316,20 +1682,42 @@ def write_step(
     file_path = Path(path)
     _check_target_path(file_path)
     target = _resolve_write_target(file_path)
-    fd, temp_name = create_temp_file(
-        target.parent, prefix=_temp_prefix(target.name), suffix=_TEMP_SUFFIX
-    )
-    os.close(fd)
+    name = file_path.name if header_file_name is None else header_file_name
+    # Created before the translation, which can take seconds: a folder that cannot be written
+    # is reported at once.
     try:
-        name = file_path.name if header_file_name is None else header_file_name
-        _write_step_file(shape, Path(temp_name), schema, timestamp, name)
+        fd, temp_name = create_temp_file(
+            target.parent, prefix=_temp_prefix(target.name), suffix=_TEMP_SUFFIX
+        )
+    except OSError as error:
+        raise _write_error(error, file_path) from error
+    try:
+        os.close(fd)
+        content = _step_file_bytes(shape, file_path, schema, timestamp, name)
+        Path(temp_name).write_bytes(content)
         if verify:
             verify_step_file(shape, temp_name)
         os.replace(temp_name, target)
-    except BaseException:
+    except BaseException as error:
         with contextlib.suppress(OSError):
             os.unlink(temp_name)
+        if isinstance(error, StepVerificationError):
+            message = str(error).replace(temp_name, str(file_path))
+            raise StepVerificationError(message) from error
+        if isinstance(error, OSError):
+            raise _write_error(error, file_path, temp_name) from error
         raise
+
+
+def _write_error(error: OSError, file_path: Path, temp_name: str | None = None) -> OSError:
+    """An error like ``error`` that names ``file_path`` instead of the temporary file."""
+    reason = error.strerror or str(error)  # some errors have only a text
+    if temp_name is not None:
+        reason = reason.replace(temp_name, str(file_path))
+    if error.errno is None:
+        # Only a text: with a ``filename``, ``OSError`` would print "[Errno None]" before it.
+        return type(error)(f"cannot write the STEP file {file_path}: {reason}")
+    return type(error)(error.errno, f"cannot write the STEP file: {reason}", str(file_path))
 
 
 def _resolve_write_target(file_path: Path) -> Path:
@@ -1375,10 +1763,9 @@ def _resolve_write_target(file_path: Path) -> Path:
 def _check_target_path(file_path: Path) -> None:
     """Reject a STEP target that cannot be written, before any temporary file is created.
 
-    Without this check the error would name the hidden temporary file in the target
-    directory instead of ``file_path``. The check is not atomic: if the file system changes
-    between it and the write, the later OS error may still name the temporary file, which
-    is removed all the same.
+    The error says what is wrong with ``file_path`` itself. The check is not atomic: if the
+    file system changes between it and the write, :func:`write_step` reports the later error
+    of the operating system.
 
     Raises:
         IsADirectoryError: ``file_path`` is an existing directory.
@@ -1449,8 +1836,21 @@ def _mass_properties(
 
 
 def _bounding_box_diagonal_m(shape: TopoDS_Shape) -> float:
+    """The diagonal of the bounding box of the faces of ``shape`` in meters.
+
+    Only the faces have the volume, area, center of mass and inertia matrix that the
+    tolerances scaled with this size are for, so only they are measured: an infinite
+    construction line next to a solid would open the box, and OCCT puts the corners of an open
+    box at its own "infinite" value, which made the tolerances too large to fail (#1866). A
+    shape without faces is measured whole.
+    """
     box = Bnd_Box()
-    BRepBndLib.Add_s(shape, box)
+    faces = TopExp_Explorer(shape, TopAbs_FACE)
+    while faces.More():
+        BRepBndLib.Add_s(faces.Current(), box)
+        faces.Next()
+    if box.IsVoid():
+        BRepBndLib.Add_s(shape, box)
     return float(box.CornerMin().Distance(box.CornerMax()))
 
 
@@ -1512,7 +1912,8 @@ def verify_step_file(shape: TopoDS_Shape, path: str | Path) -> ShapeSignature:
     ``passed`` does not mean the geometry is identical. Not reliably checked: the position of
     edges and vertices outside any face (a shape with no faces passes wherever it is), and the
     position of a flat open shell in a shape that also has a volume, because the shell may add
-    nothing to the volume properties.
+    nothing to the volume properties. The tolerances scale with the box of all faces, so a small
+    move of one part passes when another face is far away.
 
     Returns:
         The signature of the shape read back.
@@ -1636,7 +2037,7 @@ def _renumber_products(text: str, base: str) -> str:
     return pattern.sub(replace, text)
 
 
-def _normalize_product_index(file_path: Path) -> None:
+def _normalize_product_index(content: bytes) -> bytes:
     """Make the product counters in PRODUCT names independent of earlier exports.
 
     OCCT appends a counter (``Open CASCADE STEP translator 8.0 7``) to the product name
@@ -1644,17 +2045,22 @@ def _normalize_product_index(file_path: Path) -> None:
     (``STEPConstruct_ContextTool::NextIndex``); the public API has no way to reset it.
     Without this step the second export in a process differs from the first. The leading
     counters are renumbered 1..n in order of first appearance (see
-    :func:`_renumber_products`). The file is read and written as Latin-1, so every other
-    byte is preserved exactly.
+    :func:`_renumber_products`). The content is decoded and encoded as Latin-1, so every
+    other byte is preserved exactly.
     """
     base = Interface_Static.CVal_s("write.step.product.name")
-    text = file_path.read_text(encoding="latin-1")
-    file_path.write_text(_renumber_products(text, base), encoding="latin-1", newline="")
+    return _renumber_products(content.decode("latin-1"), base).encode("latin-1")
 
 
-def _write_step_file(
+def _step_file_bytes(
     shape: TopoDS_Shape, file_path: Path, schema: StepSchema, timestamp: str, file_name: str
-) -> None:
+) -> bytes:
+    """The content of the STEP file of ``shape``; ``file_path`` only names it in errors.
+
+    OCCT writes to memory and not to the file: when OCCT cannot write a file it returns a
+    status without the reason (a full disk, for example), while Python's own write raises
+    the error of the operating system (#1873).
+    """
     with _WRITER_LOCK:
         writer = STEPControl_Writer()
         saved = {
@@ -1670,11 +2076,12 @@ def _write_step_file(
             if transfer_status != IFSelect_RetDone:
                 raise StepError(f"cannot translate shape to STEP {schema}")
             _set_header(writer, timestamp, file_name)
+            stream = io.BytesIO()
             with _occt_messages_silenced():
-                write_status = writer.Write(str(file_path))
+                write_status = writer.WriteStream(stream)
             if write_status != IFSelect_RetDone:
                 raise StepError(f"cannot write STEP file: {file_path}")
-            _normalize_product_index(file_path)
+            return _normalize_product_index(stream.getvalue())
         finally:
             for name, value in saved.items():
                 Interface_Static.SetCVal_s(name, value)

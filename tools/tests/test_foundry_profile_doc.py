@@ -146,8 +146,8 @@ def test_doc_cites_point_at_the_named_code(doc_text: str) -> None:
         ("`load_profile` (`profile.py:1`)", "['load_profile'] not at profile.py:1"),
         ("`Origin` in `materials.py:1`", "['Origin'] not at materials.py:1"),
         (
-            "`MANIFEST_FILE`, `REFS_FILE` and `Origin` (`profile.py:166-168`)",
-            "['Origin'] not at profile.py:166-168",
+            "`MANIFEST_FILE`, `REFS_FILE` and `Origin` (`profile.py:172-174`)",
+            "['Origin'] not at profile.py:172-174",
         ),
         ("`SECTIONS` (`profile.py:999999`)", "profile.py:999999 is not a line range of the file"),
         ("`SECTIONS` (`profile.py:5-2`)", "profile.py:5-2 is not a line range of the file"),

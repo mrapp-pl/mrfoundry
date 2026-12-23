@@ -368,7 +368,11 @@ def choose_alloy_dialog(window: MainWindow) -> bool:
     # back) since the last check, and the offer must match what `mrf set-alloy --profile`
     # would load now. This also updates the status bar.
     check = window.check_profile()
-    offer = alloy_offer(check, has_public_materials=public_layer() is not None)
+    try:
+        has_public_materials = public_layer() is not None
+    except OSError:  # cannot be read: check_profile() above has logged the reason
+        has_public_materials = False
+    offer = alloy_offer(check, has_public_materials=has_public_materials)
     dialog = AlloyDialog(
         offer,
         profile_text=lambda: profile_status_text(window),

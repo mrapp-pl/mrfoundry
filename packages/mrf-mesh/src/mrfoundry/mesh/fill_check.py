@@ -99,6 +99,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from mrfoundry.core.limit_text import percent_above_limit_text
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 
@@ -881,6 +882,9 @@ def fill_check_warnings(check: FillCheck) -> list[RuleWarning]:
     warnings: list[RuleWarning] = []
     prefix = "part of the solid is not resolved by the voxel grid"
     if not check.volume_resolved:
+        deviation_text = percent_above_limit_text(
+            check.volume_deviation, VOLUME_DEVIATION_RTOL, sign="+"
+        )
         warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
@@ -891,13 +895,16 @@ def fill_check_warnings(check: FillCheck) -> list[RuleWarning]:
                 ),
                 message=(
                     f"{prefix}: the voxel volume differs from the volume enclosed by the "
-                    f"surface mesh by {check.volume_deviation:+.1%} (at most "
+                    f"surface mesh by {deviation_text} (at most "
                     f"{VOLUME_DEVIATION_RTOL:.0%} allowed), so walls thinner than a voxel "
                     f"may be missing; {FINER_INPUT_ADVICE}"
                 ),
             )
         )
     if not check.surface_resolved:
+        surface_text = percent_above_limit_text(
+            check.unresolved_surface_fraction, UNRESOLVED_SURFACE_TOLERANCE
+        )
         warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
@@ -905,7 +912,7 @@ def fill_check_warnings(check: FillCheck) -> list[RuleWarning]:
                 value=check.unresolved_surface_fraction,
                 valid_range=ValidityRange(min=0.0, max=UNRESOLVED_SURFACE_TOLERANCE, unit="1"),
                 message=(
-                    f"{prefix}: {check.unresolved_surface_fraction:.1%} of its surface has no "
+                    f"{prefix}: {surface_text} of its surface has no "
                     f"voxel inside the solid within one voxel (at most "
                     f"{UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed), so walls thinner than a "
                     f"voxel are missing from the grid; {FINER_INPUT_ADVICE}"
@@ -913,6 +920,9 @@ def fill_check_warnings(check: FillCheck) -> list[RuleWarning]:
             )
         )
     if not check.gaps_resolved:
+        gap_text = percent_above_limit_text(
+            check.unresolved_gap_fraction, UNRESOLVED_SURFACE_TOLERANCE
+        )
         warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
@@ -920,7 +930,7 @@ def fill_check_warnings(check: FillCheck) -> list[RuleWarning]:
                 value=check.unresolved_gap_fraction,
                 valid_range=ValidityRange(min=0.0, max=UNRESOLVED_SURFACE_TOLERANCE, unit="1"),
                 message=(
-                    f"{prefix}: {check.unresolved_gap_fraction:.1%} of its surface has no "
+                    f"{prefix}: {gap_text} of its surface has no "
                     f"voxel outside the solid within one voxel (at most "
                     f"{UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed), so gaps narrower than a "
                     "voxel are closed on the grid and the distance field is too large next "
@@ -967,6 +977,7 @@ def thin_section_warnings(
     if share is None or check.sections_resolved:
         return []
     assert check.thin_section_m is not None  # measured together with the share
+    share_text = percent_above_limit_text(share, UNRESOLVED_SURFACE_TOLERANCE)
     proposal = ""
     if denser_spacing_m is not None:
         proposal = f"; a denser grid with voxel edges of at most {denser_spacing_m:.6g} m "
@@ -978,7 +989,7 @@ def thin_section_warnings(
             value=share,
             valid_range=ValidityRange(min=0.0, max=UNRESOLVED_SURFACE_TOLERANCE, unit="1"),
             message=(
-                f"{share:.1%} of the surface lies on sections thinner than "
+                f"{share_text} of the surface lies on sections thinner than "
                 f"{check.thin_section_m:.6g} m, which get fewer voxels across them than "
                 f"required (at most {UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed), so the "
                 "distance field there and the thinnest-wall estimate are unreliable; "

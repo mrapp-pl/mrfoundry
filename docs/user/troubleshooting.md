@@ -113,7 +113,7 @@ line prints the reason itself after `error:`. The reason is one of:
 | `the length unit of STEP file <path> has an invalid conversion factor (... mm per file unit); it must be positive and finite` | The file declares its own length unit with a conversion factor that is zero, negative or not finite, so the size of the model is unknown. The message gives the factor. `--unit` does not help: for a STEP file it applies only when the file declares no unit. Check the length unit in CAD and export the file again. | `mrf-cad/src/mrfoundry/cad/step_io.py` (`_declared_length_unit`) |
 | `STEP file has syntax errors (... first: ...); the geometry would be incomplete: <path>` | An entity in the file is damaged, for example a coordinate written as `NaN`. The message gives the line. Export the file again from CAD. | `mrf-cad/src/mrfoundry/cad/step_io.py` (`_reject_damaged_files`) |
 | `STEP file has invalid geometry (N found, first: ...); OCCT cannot read it: <path>` | The file has no syntax error, but OCCT would crash on its geometry: an edge does not end in a `VERTEX_POINT`, the point of a `VERTEX_POINT` is not a 3D point, or entities refer to each other in a circle (`reference cycle`). The message names the first entity or the cycle. Export the file again from CAD. | `mrf-cad/src/mrfoundry/cad/step_io.py` (`_reject_damaged_files`, `_vertex_problems`, `_shape_reference_cycle`) |
-| `STEP file places a shape with a transformation OCCT does not apply correctly (N found, first: ...); the geometry would be wrong: <path>` | The file places a shape with a `MAPPED_ITEM` that scales or mirrors it. OCCT would build the shape with the wrong size or orientation, so the file is refused. The file itself need not be damaged. Export the model from CAD without a scaled or mirrored placement, or export it as STL instead. An STL file has no length unit, so choose it in "STL unit" or with `--unit`; see [The model is 1000 times too large or too small](#the-model-is-1000-times-too-large-or-too-small). | `mrf-cad/src/mrfoundry/cad/step_io.py` (`_reject_damaged_files`, `_mapped_item_transformation_problems`) |
+| `STEP file places a shape with a transformation OCCT does not apply correctly (N found, first: ...); the geometry would be wrong: <path>` | The file places a shape with a `MAPPED_ITEM` or an assembly placement (`REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION`) that scales or mirrors it, or whose transformation is written in a form OCCT does not read (for example as a complex entity, with a 2D operator or a 2D origin, or as a relationship that is not exactly the kind OCCT expects). OCCT would build the shape with the wrong size, orientation or position, or leave a part of the assembly out, so the file is refused. The file itself need not be damaged. Export the model from CAD without a scaled or mirrored placement, or as one part instead of an assembly, or export it as STL instead. An STL file has no length unit, so choose it in "STL unit" or with `--unit`; see [The model is 1000 times too large or too small](#the-model-is-1000-times-too-large-or-too-small). | `mrf-cad/src/mrfoundry/cad/step_io.py` (`_reject_damaged_files`, `_placement_operator_problems`, `_operator_problems`, `_mapped_shape_problems`, `_component_problems`) |
 | `STEP file could not be read within N s; the reader was stopped ...: <path>` | OCCT did not finish reading the file within the time limit (`STEP_READ_TIMEOUT_S`, 300 s). On some damaged files OCCT never finishes. The app and `mrf` cannot set a longer limit. Export the file again from CAD, or export the model as STL instead (the STL reader has no time limit). An STL file has no length unit, so choose it in "STL unit" or with `--unit`; see [The model is 1000 times too large or too small](#the-model-is-1000-times-too-large-or-too-small). | `mrf-cad/src/mrfoundry/cad/step_io.py` (`StepReadTimeoutError`) |
 | `the STEP reader stopped unexpectedly (exit code N); OCCT cannot read the file: <path>` | OCCT crashed while reading the file, which is usually damaged. The program itself keeps running. Export the file again from CAD. | `mrf-cad/src/mrfoundry/cad/step_io.py` (`StepReadCrashError`) |
 | `cannot tessellate <path>: ...` or `the STEP shape has an empty bounding box` | The STEP geometry cannot be turned into a surface. Check the model in CAD. When the message adds `the model's bounding-box diagonal is ... m when read in '...', outside the plausible range ...`, the model is far too small or too large: check the length unit of the file (for example a part drawn in meters in a file that declares millimeters), or the file holds no faces at all (only points or curves). | `mrf-cad/src/mrfoundry/cad/step_reader.py` |
@@ -229,9 +229,25 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   damaged: results file '...' of a stored analysis referenced in project.json is missing`;
   `<file> is damaged: project.json is not valid JSON (...)`; `<file> is damaged: project.json has
   no schema_version`; `<file>: encrypted archive entry '...' is not supported`.
-- **Cause:** an incomplete copy, a `.mrcast` edited with a ZIP tool, or a disk problem
-  (`CorruptedProjectError`).
+- **Cause:** the content of the file is wrong, for example an incomplete copy or a `.mrcast` edited
+  with a ZIP tool (`CorruptedProjectError`). An error while reading the file is reported
+  differently, see [The project file cannot be read](#the-project-file-cannot-be-read).
 - **What to do:** restore the file from a copy.
+
+### The project file cannot be read
+
+- **The dialog shows:** "A file operation failed (disk, permissions, or the file is in use)."
+- **Details** (example): `OSError: [Errno 5] Input/output error: '<file>'` (Linux). The number
+  and the text before the file name come from the operating system. What Windows reports for such an
+  error is **not verified**; if it reports that access is denied, the dialog shows "Access to the
+  file was denied." instead.
+- **Cause:** the disk or the network share failed while the app read the file (`OSError`). This says
+  nothing about the content: the file itself may be intact.
+- **What to do:** do not replace the file yet. Check the connection to the share or the disk, then
+  try again. If it fails again, copy the file to another disk (from a share: to a local disk) and
+  open the copy. Restore an older copy only if the file cannot be copied either. If the project is
+  still open in the window, first use **File > Save as...** to write it to a new file: the copy does
+  not hold your unsaved changes.
 
 ### The project is too large, or has an unsafe entry
 
@@ -424,6 +440,13 @@ in the log file; `mrf report` prints it after `error:`.
   opened:". The window still holds the project: use **File > Save as...** to write it to a new file
   (see [Save as](../desktop-app.md#save-as)), then export again. See also [The project file is
   damaged](#the-project-file-is-damaged).
+- "A file operation failed (disk, permissions, or the file is in use)." after "The project \<name>
+  could not be opened:" (`[Errno 5] Input/output error: '<project>'`, for example). The disk or the
+  network share failed while the project file was read; the file itself may be intact, so try
+  again. The window still holds the project: if it fails again, use **File > Save as...** to write it
+  to a new file on another disk, then export again. Save as then warns "Analyses not merged", because
+  it cannot read the old file either. See [The project file cannot be
+  read](#the-project-file-cannot-be-read).
 - "The project file was replaced by another program. Reopen it, then export again." The file
   now holds another casting model than the window (`ProjectReplacedError`, app only; its details
   carry the message of [Save says the file holds another casting model](#save-says-the-file-holds-another-casting-model)).
@@ -440,7 +463,7 @@ in the log file; `mrf report` prints it after `error:`.
   `<reason>` names, or write the HTML report instead (`-o x.html`), which does not need Qt.
 
 The report shows the project as saved in its file. If it lacks something you just did (the mold
-top, the parting plane), save first.
+top, the parting plane, the alloy), save first.
 
 ## Hot spots (`mrf hot-spots`)
 

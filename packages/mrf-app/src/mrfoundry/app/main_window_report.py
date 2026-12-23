@@ -38,6 +38,7 @@ from PySide6.QtWidgets import QMessageBox
 from mrfoundry.app import background_jobs
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.file_suffix import file_stem, file_suffix
+from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.app.report_export import report_format, write_report_bytes
 from mrfoundry.project.errors import ProjectFileError
 
@@ -92,7 +93,7 @@ def export_report_dialog(window: "MainWindow") -> bool:
 
     The report is rendered from the project file as saved (analyses are stored when they
     finish, so the file matches the window). Edits that are not saved yet (mold top,
-    parting plane) would be missing from it, so with unsaved changes the user is asked
+    parting plane, alloy) would be missing from it, so with unsaved changes the user is asked
     first: save and export, export the saved version, or cancel (see
     :func:`_ask_export_with_unsaved_changes`). Saving runs as a background job and the
     export starts once it has succeeded (``then`` of ``MainWindow.save_current_project``);
@@ -121,6 +122,7 @@ def export_report_dialog(window: "MainWindow") -> bool:
         lambda chosen, selected_filter: window.report_output_path(
             chosen, selected_filter, suggested.name
         ),
+        partial(_show_export_error, window),
     )
     if output is None:
         return False
@@ -240,7 +242,9 @@ def is_project_read_error(project: Path, error: BaseException) -> bool:
     - a :class:`FileNotFoundError` without a ``filename`` while ``project`` is no file:
       ``check_report_arguments`` and ``check_step_arguments`` raise it for a missing
       project. A missing output folder gives an error that names the output
-      (``write_report_bytes``), so it stays an output error.
+      (``write_report_bytes``), so it stays an output error. A project that cannot be
+      checked is no file here either: this function is called while an error is being
+      reported, so it must not raise another one.
     """
     if isinstance(error, (ProjectFileError, BadZipFile)):
         return True
@@ -248,7 +252,12 @@ def is_project_read_error(project: Path, error: BaseException) -> bool:
         if not isinstance(error.filename, (str, bytes, os.PathLike)):
             return False
         return Path(os.fsdecode(error.filename)) == project
-    return isinstance(error, FileNotFoundError) and not project.is_file()
+    if not isinstance(error, FileNotFoundError):
+        return False
+    try:
+        return not path_is_file(project)
+    except OSError:
+        return True
 
 
 def _show_export_error(

@@ -164,7 +164,8 @@ separate settings menu.
 
 The profile is loaded at start, after every change and when **Material > Alloy...** opens, and the
 right corner of the status bar shows the result. It stays there while other messages come and go,
-and needs no dialog:
+and needs no dialog. Only a chosen directory whose path is not valid UTF-8 (possible on Linux)
+opens a message: it is not stored, and the directory chosen before stays set. The status bar shows:
 
 | Status bar | When |
 | --- | --- |
@@ -173,7 +174,7 @@ and needs no dialog:
 | "Foundry profile directory not found: \<directory>" | The chosen directory was moved, deleted or cannot be reached. |
 | "Foundry profile path is not a directory: \<directory>" | The stored path exists but is a file, not a directory, for example the profile's `profile.toml` instead of the directory that holds it. |
 | "Foundry profile cannot be loaded: \<message>" | The directory is not a valid profile. The first line of the error is shown; the tool tip has all of it. |
-| "Foundry profile not loaded: this installation has no public materials" | The profile's materials load on top of the public materials of the source checkout, as for `mrf profile check` without `--public-materials`. The Windows installation and an installed package do not include them; the directory is then not checked either. |
+| "Foundry profile not loaded: this installation has no public materials" | The profile's materials load on top of the public materials of the source checkout, as for `mrf profile check` without `--public-materials`. The Windows installation and an installed package do not include them; the directory is then not checked either. The message also appears when the app has no access to `data/` of a source checkout; the log then has the reason. |
 | "No foundry profile" | No directory is chosen. |
 
 A long text is cut in the middle so the other status bar messages keep their room; the tool tip
@@ -265,6 +266,22 @@ The analysis runs in the background, so the window stays responsive.
 When it ends, the status bar says "Distance field ready. Voxel spacing \<spacing> mm, warnings:
 \<count>." If it fails, a dialog "Analysis failed" gives the reason. To keep results, use File >
 New project from model first.
+
+### Computation settings
+
+**Analysis > Computation settings** opens the dialog "Computation settings". It shows the
+processor cores, the memory and the OpenCL devices of the computer, and asks how many threads the
+analysis uses: "All available threads" (the default) or "Number of threads:" with a whole number
+from 1 to the number available. Fewer threads leave more of the processor to other programs; the
+result is the same. OK keeps the choice for the next analyses and the next start of the app;
+Cancel changes nothing.
+
+The number applies to **Analysis > Analyze** only: Find hot spots, Check convergence (h/2),
+Feeding routes and the `mrf` commands do not read it. If the stored number is above the number
+available (for example after the settings were moved from another computer), the analysis uses the
+available threads and writes a warning to the log; the dialog says so too and shows the reduced
+number, which OK then stores. The menu item is disabled while the app works, because a running
+analysis keeps the number it started with.
 
 ### Find hot spots
 
@@ -361,7 +378,7 @@ disabled and the dialog says why:
 | Dialog | When |
 | --- | --- |
 | "There is no alloy to choose: no foundry profile is loaded. Choose one with File > Foundry profile." | No profile directory is chosen, or the chosen one does not load. |
-| "There is no alloy to choose: this installation has no public materials, so no foundry profile can be loaded." | The Windows installation and an installed package (see [Foundry profile](#foundry-profile)). |
+| "There is no alloy to choose: this installation has no public materials, so no foundry profile can be loaded." | The Windows installation and an installed package (see [Foundry profile](#foundry-profile)). Also a source checkout when the app has no access to its `data/`; in that case the log has the reason. |
 | "There is no alloy to choose: the loaded materials hold no alloy." | The profile loaded, but neither it nor the public materials define an alloy. |
 
 Choosing an alloy changes only the alloy of the project: the Project panel shows "Alloy:
@@ -415,12 +432,12 @@ Describes the imported file, one item per line:
   "Surface area: not available (separate bodies touch or overlap)" when the import warnings say
   that separate bodies overlap, or when flat faces of separate bodies are found to touch: the
   area would then count surface that lies inside the metal.
-  It reads the same when the search for touching faces would take too much work for this model
-  and stops before it has checked everything. No contact was found then, and the bodies may
-  well be apart, but the area is withheld because it could be too large; the panel does not
-  tell this case from a real contact. It can happen when very many triangles that face opposite
-  ways lie close together in the same planes, for example between many neighboring bodies with
-  small gaps, and more easily when the triangles are long and thin.
+  It reads "Surface area: not available (could not check whether separate bodies touch)" when
+  the search for touching faces would take too much work for this model and stops before it has
+  checked everything. No contact was found then, and the bodies may well be apart, but the area
+  is withheld because it could be too large. It can happen when very many triangles that face
+  opposite ways lie close together in the same planes, for example between many neighboring
+  bodies with small gaps, and more easily when the triangles are long and thin.
 - "Volume: \<volume> cm³": the enclosed volume, in cubic centimeters. It reads "Volume: not
   available (the surface is not watertight)" for an open surface, and "Volume: not available
   (see the import warnings)" when the volume would be wrong, for example after an inconsistent
@@ -676,11 +693,11 @@ was not changed gets no second question. Declining writes nothing.
 Opening, creating, saving and exporting, importing a model, the analysis, Find hot spots,
 Check convergence (h/2) and Feeding routes run in the background, one at a time. While one
 runs, the progress bar is shown and the actions that would conflict (New project, Open project,
-Open recent, Open model, Analyze, Find hot spots, Save, Save as, Export report, Export STEP,
-Quit, the mold-top choices of the Orientation menu, Material > Alloy, the Parting plane panel,
-the analyses list and the "Check convergence (h/2)" and "Feeding routes" buttons of the Feeding
-zones panel) are disabled, and files dropped on the window are refused. A job cannot be
-interrupted.
+Open recent, Open model, Analyze, Find hot spots, Computation settings, Save, Save as,
+Export report, Export STEP, Quit, the mold-top choices of the Orientation menu,
+Material > Alloy, the Parting plane panel, the analyses list and the "Check convergence (h/2)"
+and "Feeding routes" buttons of the Feeding zones panel) are disabled, and files dropped on the
+window are refused. A job cannot be interrupted.
 
 If you close the window with its close button during a job, the app does not close; the status
 bar says "Please wait until the current operation has finished, then close." This holds for

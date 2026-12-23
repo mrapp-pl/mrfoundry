@@ -11,20 +11,25 @@ checks it at start and after every change with
 :func:`~mrfoundry.app.profile_setting.check_profile_setting`, against the public materials that
 ``mrf profile check`` uses when ``--public-materials`` is not given
 (:func:`mrfoundry.app.cli_profile.public_layer`). Without that public layer (the Windows bundle
-has no ``data/``) a stored profile is not loaded and the status bar says why.
+has no ``data/``) a stored profile is not loaded and the status bar says why. A public layer that
+cannot be read counts as not there, and the log has the reason.
 
 The result is a permanent label in the status bar: the profile name and revision when it
-loads, a draft warning when it is a draft, and the problem when it does not load.
+loads, a draft warning when it is a draft, and the problem when it does not load. Only a chosen
+directory that cannot be stored (its path is not valid UTF-8) gets a message box, because the
+status bar goes on showing the profile stored before.
 Material > Alloy (:mod:`mrfoundry.app.alloy_dialog`) offers the alloys of this profile; nothing
 else in the app uses it yet.
 """
 
+import logging
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtGui import QFontMetrics
-from PySide6.QtWidgets import QFileDialog
+from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from mrfoundry.app.cli_profile import public_layer
 from mrfoundry.app.profile_setting import (
@@ -40,6 +45,8 @@ from mrfoundry.app.side_panel import plain_tool_tip
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
 
+_log = logging.getLogger(__name__)
+
 PROFILE_LABEL_OBJECT_NAME: Final = "profileStatusLabel"
 """Object name of the status bar label that shows the foundry profile."""
 
@@ -47,16 +54,24 @@ PROFILE_LABEL_MAX_WIDTH_PX: Final = 480
 """Widest the status bar label gets; a longer text is cut in the middle (the tool tip has all
 of it), so a long path or error leaves room for the other status bar messages."""
 
+_REPLACEMENT_CHARACTER: Final = "\ufffd"
+"""What Qt puts in a path it decodes for each byte that is not valid UTF-8. The result names
+another file, unless a file name really holds this character."""
+
 
 def check_profile(window: "MainWindow") -> ProfileSettingCheck | None:
     """Check the stored profile directory again and show the result in the status bar.
 
     Returns the check, or ``None`` when a directory is stored but the public materials it
-    loads on top of are not there (:func:`~mrfoundry.app.cli_profile.public_layer`). Never
-    raises for a profile that cannot be loaded.
+    loads on top of are not there (:func:`~mrfoundry.app.cli_profile.public_layer`) or cannot
+    be read, which is logged. Never raises for a profile or a public layer that cannot be loaded.
     """
     settings = window._settings
-    layer = public_layer()
+    try:
+        layer = public_layer()
+    except OSError as error:  # for example no access to data/ of the source checkout
+        _log.warning("the public materials cannot be read, no foundry profile is loaded: %s", error)
+        layer = None
     check: ProfileSettingCheck | None
     if layer is not None:
         check = check_profile_setting(settings, public_materials_dir=layer.materials_dir)
@@ -82,14 +97,64 @@ def choose_profile_dialog(window: "MainWindow") -> bool:
     )
     if not path:
         return False
-    set_profile_dir(window, Path(path))
+    directory = Path(path)
+    if _REPLACEMENT_CHARACTER in path and not os.path.exists(directory):
+        # Storing it would replace the stored directory with one that does not exist.
+        check_profile(window)
+        _show_not_stored(window, directory)
+    else:
+        set_profile_dir(window, directory)
     return True
 
 
 def set_profile_dir(window: "MainWindow", directory: Path) -> ProfileSettingCheck | None:
-    """Store ``directory`` as the foundry profile directory and check it."""
-    save_profile_dir(window._settings, directory)
-    return check_profile(window)
+    """Store ``directory`` as the foundry profile directory and check it.
+
+    When the directory cannot be stored, the one stored before stays and is checked, and a
+    message box says so.
+    """
+    stored = save_profile_dir(window._settings, directory)
+    check = check_profile(window)
+    if stored is None:
+        _show_not_stored(window, directory)
+    return check
+
+
+def _show_not_stored(window: "MainWindow", directory: Path) -> None:
+    """Tell the user that ``directory`` was not stored and which profile stays in use.
+
+    The text holds paths, so the box shows it as plain text: Qt would read a name that looks
+    like markup as rich text. A lone surrogate, which Qt would drop, is written as an escape.
+    """
+    kept = load_profile_dir(window._settings)
+    if kept is None:
+        text = QCoreApplication.translate(
+            "MainWindow",
+            "The foundry profile directory {directory} was not stored: its path contains "
+            "characters that are not valid UTF-8.\n\nNo foundry profile is set.",
+        ).format(directory=directory)
+    else:
+        text = QCoreApplication.translate(
+            "MainWindow",
+            "The foundry profile directory {directory} was not stored: its path contains "
+            "characters that are not valid UTF-8.\n\nThe directory chosen before stays set: "
+            "{kept}\n{status}",
+        ).format(
+            directory=directory,
+            kept=kept,
+            status=profile_status_text(window),
+        )
+    box = QMessageBox(
+        QMessageBox.Icon.Warning,
+        QCoreApplication.translate("MainWindow", "Foundry profile not changed"),
+        "",
+        QMessageBox.StandardButton.Ok,
+        window,
+    )
+    box.setTextFormat(Qt.TextFormat.PlainText)
+    box.setText(text.encode("utf-8", "backslashreplace").decode("utf-8"))
+    box.exec()
+    box.deleteLater()
 
 
 def forget_profile_dir(window: "MainWindow") -> None:

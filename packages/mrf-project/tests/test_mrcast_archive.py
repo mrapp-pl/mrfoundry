@@ -367,6 +367,66 @@ def test_save_as_root_keeps_the_owner_and_group_of_the_file(
     assert stat.S_IMODE(status.st_mode) == 0o600
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX owners and file modes only")
+@pytest.mark.parametrize("may_give_away", [True, False], ids=["owner-and-group", "group-only"])
+def test_save_does_not_swap_the_owner_and_the_group_of_the_file(
+    tmp_path: Path,
+    project: Project,
+    files: dict[str, bytes],
+    monkeypatch: pytest.MonkeyPatch,
+    may_give_away: bool,
+) -> None:
+    # Setting a foreign owner needs root, which CI does not have, so the owners are simulated.
+    # The two IDs differ from each other even where the test user's own IDs are the same number.
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files)
+    path.chmod(0o660)
+    created = path.stat()
+    owner = max(created.st_uid, created.st_gid) + 1
+    group = owner + 1
+    saved_ids = {stat.ST_UID: created.st_uid, stat.ST_GID: created.st_gid}
+    chowns: list[tuple[int, int]] = []
+    real_existing = archive.existing_regular_file
+    real_fstat = os.fstat
+
+    def with_ids(status: os.stat_result, ids: dict[int, int]) -> os.stat_result:
+        values = list(status)
+        for index, value in ids.items():
+            values[index] = value
+        return os.stat_result(values)
+
+    def foreign_file(target: Path) -> os.stat_result | None:
+        status = real_existing(target)
+        assert status is not None
+        return with_ids(status, {stat.ST_UID: owner, stat.ST_GID: group})
+
+    def fchown(_fd: int, uid: int, gid: int) -> None:
+        chowns.append((uid, gid))
+        if uid != -1 and not may_give_away:
+            raise OSError(errno.EPERM, os.strerror(errno.EPERM))
+        for index, value in ((stat.ST_UID, uid), (stat.ST_GID, gid)):
+            if value != -1:
+                saved_ids[index] = value
+
+    monkeypatch.setattr(archive, "existing_regular_file", foreign_file)
+    monkeypatch.setattr(archive, "_overflow_id", lambda _kind: None)
+    monkeypatch.setattr(os, "fstat", lambda fd: with_ids(real_fstat(fd), saved_ids))
+    monkeypatch.setattr(os, "fchown", fchown)
+    save_project(project.model_copy(update={"name": "Bracket T0 rev B"}), path, files)
+    monkeypatch.undo()
+
+    if may_give_away:
+        assert chowns == [(owner, group)]
+        assert saved_ids == {stat.ST_UID: owner, stat.ST_GID: group}
+    else:
+        # Only the group is set by the second call; the owner stays the saver.
+        assert chowns == [(owner, group), (-1, group)]
+        assert saved_ids == {stat.ST_UID: created.st_uid, stat.ST_GID: group}
+    # The file has its old group, so the group keeps its access.
+    assert stat.S_IMODE(path.stat().st_mode) == 0o660
+    assert load_project(path).project.name == "Bracket T0 rev B"
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX owners only")
 def test_save_keeps_a_group_the_process_is_a_member_of(
     tmp_path: Path, project: Project, files: dict[str, bytes]

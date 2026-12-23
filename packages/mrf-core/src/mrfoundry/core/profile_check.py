@@ -56,6 +56,10 @@ checks the profile, requires a changelog entry for its revision, then writes ``c
 A revision whose changelog entry already records another hash is not released again: changed
 content needs a new revision.
 
+A loss coefficient mu whose ``effective_head_method`` is that of fewer than ``sample_count``
+agreeing pours of its dataset passes with a warning. One that states no method is not reported
+here: every value resolved from it carries a warning.
+
 Exit code 0 means the profile passed (and, with ``--release``, was released). Exit code 2 means
 wrong command-line arguments.
 """
@@ -557,6 +561,7 @@ def _check_dataset(context: _Context, where: str, parameter: Parameter) -> None:
             f"{_FITTED_ON_EVERY_POUR}"
         )
     _check_input_domain(context, where, parameter, agreeing)
+    _check_head_method(context, where, parameter, agreeing)
 
 
 _FITTED_ON_EVERY_POUR: Final = (
@@ -745,6 +750,33 @@ def _check_input_domain(
             f"{problem}; only {inside} of the {len(pours)} pour(s) that agree with the parameter "
             f"lie inside it, fewer than sample_count {required}"
             for problem in outside
+        )
+
+
+def _check_head_method(
+    context: _Context, where: str, parameter: Parameter, pours: Sequence[PourRecord]
+) -> None:
+    """Warn when the agreeing pours do not support the ``effective_head_method`` mu states.
+
+    Like :func:`_check_input_domain` for mu: its fit may have left pours out, so only fewer than
+    ``sample_count`` agreeing pours with the stated method are reported.
+    """
+    stated, dataset = parameter.effective_head_method, parameter.dataset
+    if stated is None or dataset is None:
+        return
+    others = [
+        f"pour {pour.id} uses {pour.effective_head_method!r}"
+        for pour in pours
+        if pour.effective_head_method != stated
+    ]
+    required = len(pours) if parameter.sample_count is None else parameter.sample_count
+    using = len(pours) - len(others)
+    if others and using < required:
+        context.report.warnings.append(
+            f"{where}: effective_head_method is {stated!r}, but {' and '.join(others)}; only "
+            f"{using} of the {len(pours)} pour(s) of dataset {dataset.file!r} that agree with "
+            f"the parameter use it, fewer than sample_count {required} (mu belongs to the method "
+            "of the effective head it was calibrated with)"
         )
 
 

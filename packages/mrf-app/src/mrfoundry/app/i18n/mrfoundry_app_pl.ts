@@ -791,6 +791,10 @@
         <translation>Bryły lub pustki modelu nachodzą na siebie, więc objętości w profilu objętości wypełniania i obliczona z nich efektywna wysokość ciśnienia metalostatycznego nie są wartościami dla odlewu. Połącz bryły w programie CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
+        <source>The fill profile does not resolve all the flat or nearly flat parts of the casting, so an effective head computed from it can be too high by up to {percent} %, and the choke too small.</source>
+        <translation>Profil objętości wypełniania nie odwzorowuje wszystkich płaskich lub prawie płaskich części odlewu, więc obliczona z niego efektywna wysokość ciśnienia metalostatycznego może być zawyżona nawet o {percent} %, a przekrój zwężki za mały.</translation>
+    </message>
+    <message>
         <source>The effective head leaves out the risers: only their volume is known, not their shape. Their mass is in the poured mass.</source>
         <translation>Efektywna wysokość ciśnienia metalostatycznego nie uwzględnia nadlewów: znana jest tylko ich objętość, a nie kształt. Ich masa jest wliczona w masę zalewaną.</translation>
     </message>
@@ -1137,6 +1141,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Find the hot spots and feeding zones of the shown distance field; the result is not saved in the project</source>
         <translation>Znajdź gorące węzły i strefy zasilania pokazanego pola odległości; wyniku nie zapisuje się w projekcie</translation>
+    </message>
+    <message>
+        <source>&amp;Computation settings...</source>
+        <translation>&amp;Ustawienia obliczeń...</translation>
+    </message>
+    <message>
+        <source>Choose how many processor threads the analysis uses</source>
+        <translation>Wybierz, ilu wątków procesora używa analiza</translation>
     </message>
     <message>
         <source>&amp;Orientation</source>
@@ -1663,6 +1675,28 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Wybierz katalog profilu odlewni</translation>
     </message>
     <message>
+        <source>The foundry profile directory {directory} was not stored: its path contains characters that are not valid UTF-8.
+
+No foundry profile is set.</source>
+        <translation>Katalog profilu odlewni {directory} nie został zapamiętany: jego ścieżka zawiera znaki, które nie są poprawnym UTF-8.
+
+Nie jest ustawiony żaden profil odlewni.</translation>
+    </message>
+    <message>
+        <source>The foundry profile directory {directory} was not stored: its path contains characters that are not valid UTF-8.
+
+The directory chosen before stays set: {kept}
+{status}</source>
+        <translation>Katalog profilu odlewni {directory} nie został zapamiętany: jego ścieżka zawiera znaki, które nie są poprawnym UTF-8.
+
+Nadal ustawiony jest katalog wybrany wcześniej: {kept}
+{status}</translation>
+    </message>
+    <message>
+        <source>Foundry profile not changed</source>
+        <translation>Profil odlewni nie został zmieniony</translation>
+    </message>
+    <message>
         <source>Foundry profile not loaded: this installation has no public materials</source>
         <translation>Profil odlewni nie został wczytany: ta instalacja nie zawiera publicznych materiałów</translation>
     </message>
@@ -1748,6 +1782,10 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
     <message>
         <source>Surface area: not available (separate bodies touch or overlap)</source>
         <translation>Pole powierzchni: niedostępne (oddzielne bryły stykają się lub nachodzą na siebie)</translation>
+    </message>
+    <message>
+        <source>Surface area: not available (could not check whether separate bodies touch)</source>
+        <translation>Pole powierzchni: niedostępne (nie udało się sprawdzić, czy oddzielne bryły się stykają)</translation>
     </message>
     <message>
         <source>Volume: {volume} cm³</source>
@@ -1971,6 +2009,14 @@ wall [mm]</source>
     <message>
         <source>No key on this system</source>
         <translation>Brak skrótu w tym systemie</translation>
+    </message>
+    <message>
+        <source>Condition</source>
+        <translation>Warunek</translation>
+    </message>
+    <message>
+        <source>Only while the 3D view has the focus</source>
+        <translation>Tylko gdy widok 3D ma fokus</translation>
     </message>
 </context>
 <context>

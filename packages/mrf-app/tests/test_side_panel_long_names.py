@@ -21,6 +21,7 @@ from mrfoundry.app import model_panel as model_panel_module
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.project_panel import ProjectPanel
 from mrfoundry.app.side_panel import BREAK_OPPORTUNITY, WrapAnywhereLabel, break_long_words
+from mrfoundry.app.touching_faces import TouchingFaces
 from mrfoundry.project import Project
 
 pytestmark = pytest.mark.gui
@@ -62,7 +63,9 @@ def _tool_tip_text(tool_tip: str) -> str:
 @pytest.fixture(autouse=True)
 def _fake_meshes_are_one_body(monkeypatch: pytest.MonkeyPatch) -> None:
     """The fake meshes of these tests carry no triangles; they stand for a single body."""
-    monkeypatch.setattr(model_panel_module, "_faces_touch", lambda mesh: False)
+    monkeypatch.setattr(
+        model_panel_module, "kept_touching_faces", lambda mesh: TouchingFaces.NOT_FOUND
+    )
 
 
 @pytest.fixture

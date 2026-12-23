@@ -4,6 +4,8 @@ The windows use a temporary INI ``QSettings`` and the fictitious profiles of
 ``tests/fixtures/profiles`` (``a`` released, ``b`` draft). The directory dialog is patched.
 """
 
+import errno
+import os
 import shutil
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -31,6 +33,20 @@ def _settings(tmp_path: Path) -> "QSettings":
     from PySide6.QtCore import QSettings
 
     return QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+
+
+def _deny_public_layer(monkeypatch: pytest.MonkeyPatch) -> PermissionError:
+    """Let the system refuse every check below ``data/``; return the error of the materials."""
+    public = REPO_ROOT / "data"
+    path_stat = Path.stat
+
+    def refusing_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if path.is_relative_to(public):
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return path_stat(path, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", refusing_stat)
+    return PermissionError(errno.EACCES, "Permission denied", str(public / "materials"))
 
 
 @pytest.fixture
@@ -186,6 +202,140 @@ def test_a_missing_directory_shows_the_problem(
     assert window.forget_profile_action.isEnabled()
 
 
+# ``os.fsdecode`` makes the lone surrogate U+DCFF of the byte 0xFF, which UTF-8 never holds.
+# The directory is not created, as not every file system accepts such a name. The angle
+# brackets look like markup, which the message must show as they are.
+_NON_UTF8_NAME = "<b>prof\udcff</b>"
+_PRINTED_NAME = "<b>prof\\udcff</b>"
+
+
+def _patch_message_box(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """Answer every message box at once; return the title and the plain text of each."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QMessageBox
+
+    shown: list[tuple[str, str]] = []
+
+    def fake_exec(box: QMessageBox) -> int:
+        assert box.textFormat() == Qt.TextFormat.PlainText
+        shown.append((box.windowTitle(), box.text()))
+        return int(QMessageBox.StandardButton.Ok)
+
+    monkeypatch.setattr(QMessageBox, "exec", fake_exec)
+    return shown
+
+
+def test_a_directory_that_is_not_utf8_without_a_stored_one_says_that_none_is_set(
+    make_window: Callable[[], "MainWindow"], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    window = make_window()
+    shown = _patch_message_box(monkeypatch)
+    check = window.set_profile_dir(tmp_path / _NON_UTF8_NAME)
+    assert check is not None
+    assert check.directory is None
+    assert _label_text(window) == "No foundry profile"
+    assert not window.forget_profile_action.isEnabled()
+    printed = tmp_path / _PRINTED_NAME
+    assert shown == [
+        (
+            "Foundry profile not changed",
+            f"The foundry profile directory {printed} was not stored: its path contains "
+            "characters that are not valid UTF-8.\n\nNo foundry profile is set.",
+        )
+    ]
+    window.set_language("pl")
+    window.set_profile_dir(tmp_path / _NON_UTF8_NAME)
+    assert shown[1:] == [
+        (
+            "Profil odlewni nie został zmieniony",
+            f"Katalog profilu odlewni {printed} nie został zapamiętany: jego ścieżka zawiera "
+            "znaki, które nie są poprawnym UTF-8.\n\nNie jest ustawiony żaden profil odlewni.",
+        )
+    ]
+
+
+def test_a_directory_that_is_not_utf8_leaves_the_stored_one_and_names_it(
+    make_window: Callable[[], "MainWindow"], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from mrfoundry.app.profile_setting import load_profile_dir
+
+    window = make_window()
+    shown = _patch_message_box(monkeypatch)
+    window.set_profile_dir(PROFILE_A)
+    assert shown == []  # a directory that is stored needs no message
+    kept = PROFILE_A.resolve()
+    status = f"Foundry profile: {NAME_A} (r2)"
+    tool_tip = _shown_tool_tip(window)
+
+    _patch_dialog(monkeypatch, str(tmp_path / _NON_UTF8_NAME))
+    assert window.choose_profile_dialog()
+
+    assert load_profile_dir(_settings(tmp_path)) == kept
+    assert _label_text(window) == status
+    assert _shown_tool_tip(window) == tool_tip
+    printed = tmp_path / _PRINTED_NAME
+    assert shown == [
+        (
+            "Foundry profile not changed",
+            f"The foundry profile directory {printed} was not stored: its path contains "
+            "characters that are not valid UTF-8.\n\nThe directory chosen before stays set: "
+            f"{kept}\n{status}",
+        )
+    ]
+    window.set_language("pl")
+    window.choose_profile_dialog()
+    assert shown[1:] == [
+        (
+            "Profil odlewni nie został zmieniony",
+            f"Katalog profilu odlewni {printed} nie został zapamiętany: jego ścieżka zawiera "
+            "znaki, które nie są poprawnym UTF-8.\n\nNadal ustawiony jest katalog wybrany "
+            f"wcześniej: {kept}\nProfil odlewni: {NAME_A} (r2)",
+        )
+    ]
+
+
+def test_a_path_that_qt_decoded_with_a_replacement_character_is_not_stored(
+    make_window: Callable[[], "MainWindow"], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from mrfoundry.app.profile_setting import load_profile_dir
+
+    window = make_window()
+    shown = _patch_message_box(monkeypatch)
+    window.set_profile_dir(PROFILE_A)
+    decoded = tmp_path / "prof\ufffd"
+    _patch_dialog(monkeypatch, str(decoded))
+    assert window.choose_profile_dialog()
+    assert load_profile_dir(_settings(tmp_path)) == PROFILE_A.resolve()
+    assert _label_text(window) == f"Foundry profile: {NAME_A} (r2)"
+    [(_title, text)] = shown
+    assert f"{decoded} was not stored" in text
+
+    # A directory that really has this character in its name is stored.
+    shutil.copytree(PROFILE_B, decoded)
+    assert window.choose_profile_dialog()
+    assert load_profile_dir(_settings(tmp_path)) == decoded.resolve()
+    assert len(shown) == 1
+
+
+def test_the_message_names_a_kept_profile_that_does_not_load_in_a_printable_form(
+    make_window: Callable[[], "MainWindow"], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from mrfoundry.app import main_window_profile
+
+    window = make_window()
+    shown = _patch_message_box(monkeypatch)
+    missing = tmp_path.resolve() / "no_such_profile"
+    window.set_profile_dir(missing)
+    problem = f"Foundry profile directory not found: {missing}"
+    window.set_profile_dir(tmp_path / _NON_UTF8_NAME)
+    assert shown[0][1].endswith(f"stays set: {missing}\n{problem}")
+
+    # The status can name a file of the profile, whose name need not be valid UTF-8 either.
+    monkeypatch.setattr(main_window_profile, "profile_status_text", lambda _window: "m\udcff.toml")
+    window.set_profile_dir(tmp_path / _NON_UTF8_NAME)
+    assert shown[1][1].endswith("\nm\\udcff.toml")
+
+
 def test_a_file_instead_of_a_directory_shows_the_problem(
     make_window: Callable[[], "MainWindow"], tmp_path: Path
 ) -> None:
@@ -237,15 +387,15 @@ def test_a_directory_that_cannot_be_checked_keeps_the_error_in_the_tool_tip(
 ) -> None:
     share = tmp_path / "share"
     error = PermissionError(13, "Permission denied", str(share))
-    is_dir = Path.is_dir
+    path_stat = Path.stat
 
-    def no_access(self: Path) -> bool:
+    def no_access(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
         if self == share.resolve():
             raise error
-        return is_dir(self)
+        return path_stat(self, follow_symlinks=follow_symlinks)
 
     window = make_window()
-    monkeypatch.setattr(Path, "is_dir", no_access)
+    monkeypatch.setattr(Path, "stat", no_access)
     window.set_profile_dir(share)
     tool_tip = _shown_tool_tip(window)
     monkeypatch.undo()
@@ -315,16 +465,16 @@ def test_the_tool_tip_shows_a_directory_and_error_with_markup_literally(
 ) -> None:
     share = tmp_path / "<b>share"
     error = PermissionError(13, "Permission <i>denied</i>", str(share))
-    is_dir = Path.is_dir
+    path_stat = Path.stat
 
-    def no_access(self: Path) -> bool:
+    def no_access(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
         if self == share.resolve():
             raise error
-        return is_dir(self)
+        return path_stat(self, follow_symlinks=follow_symlinks)
 
     window = make_window()
     with monkeypatch.context() as patch:
-        patch.setattr(Path, "is_dir", no_access)
+        patch.setattr(Path, "stat", no_access)
         window.set_profile_dir(share)
     window.set_language(language)
     lines = [
@@ -399,6 +549,38 @@ def test_without_the_public_layer_a_stored_profile_is_not_loaded(
     assert _label_text(window) == (
         "Foundry profile not loaded: this installation has no public materials"
     )
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["no_profile", "stored_profile"])
+def test_the_window_opens_when_the_public_layer_cannot_be_read(
+    make_window: Callable[[], "MainWindow"],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    stored: bool,
+) -> None:
+    """Python 3.13 raises for ``data/`` without access, which kept the app from starting (#1882)."""
+    from mrfoundry.app.profile_setting import load_profile_dir, save_profile_dir
+
+    if stored:
+        save_profile_dir(_settings(tmp_path), PROFILE_A)
+    with monkeypatch.context() as patch:
+        error = _deny_public_layer(patch)
+        with caplog.at_level("WARNING", logger="mrfoundry.app.main_window_profile"):
+            window = make_window()
+    assert _label_text(window) == (
+        "Foundry profile not loaded: this installation has no public materials"
+        if stored
+        else "No foundry profile"
+    )
+    [record] = [r for r in caplog.records if r.name == "mrfoundry.app.main_window_profile"]
+    assert record.getMessage().endswith(f": {error}")
+
+    assert window.check_profile() is not None  # readable again: checked as usual
+    assert _label_text(window) == (
+        f"Foundry profile: {NAME_A} (r2)" if stored else "No foundry profile"
+    )
+    assert load_profile_dir(_settings(tmp_path)) == (PROFILE_A.resolve() if stored else None)
 
 
 def test_the_profile_text_follows_the_language(

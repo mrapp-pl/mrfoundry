@@ -6,9 +6,14 @@ from pathlib import Path
 
 import pytest
 from OCP.BRep import BRep_Builder
-from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_Transform
-from OCP.gp import gp_Ax1, gp_Dir, gp_Pln, gp_Pnt, gp_Trsf, gp_Vec
-from OCP.TopoDS import TopoDS_Shape, TopoDS_Shell
+from OCP.BRepBuilderAPI import (
+    BRepBuilderAPI_MakeEdge,
+    BRepBuilderAPI_MakeFace,
+    BRepBuilderAPI_Transform,
+)
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCP.gp import gp_Ax1, gp_Dir, gp_Lin, gp_Pln, gp_Pnt, gp_Trsf, gp_Vec
+from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape, TopoDS_Shell
 
 from mrfoundry.cad import (
     StepVerificationError,
@@ -88,5 +93,50 @@ def test_open_shell_turned_about_its_own_center_fails(tmp_path: Path) -> None:
 
     with pytest.raises(StepVerificationError, match="inertia matrix differs") as error:
         verify_step_file(turned, path)
+
+    assert "center of mass" not in str(error.value)
+
+
+def _next_to_an_infinite_line(shape: TopoDS_Shape) -> TopoDS_Compound:
+    """``shape`` and an unbounded construction line along x, which opens the bounding box."""
+    line = BRepBuilderAPI_MakeEdge(gp_Lin(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(1.0, 0.0, 0.0))).Edge()
+    compound = TopoDS_Compound()
+    builder = BRep_Builder()
+    builder.MakeCompound(compound)
+    builder.Add(compound, shape)
+    builder.Add(compound, line)
+    return compound
+
+
+@pytest.mark.parametrize("make_shape", [make_box_with_cylinder, _flat_open_shell])
+def test_a_shape_moved_next_to_an_infinite_line_fails(
+    tmp_path: Path, make_shape: Callable[[], TopoDS_Shape]
+) -> None:
+    """The line does not widen the position tolerance (#1866); the unmoved shape passes."""
+    shape = make_shape()
+    path = tmp_path / "part.step"
+
+    write_step(_next_to_an_infinite_line(shape), path, verify=True)
+
+    moved = _next_to_an_infinite_line(_moved(shape, (5.0, 5.0, 5.0)))
+    with pytest.raises(StepVerificationError, match=r"center of mass moved by 8\.66 m"):
+        verify_step_file(moved, path)
+
+
+def test_a_solid_turned_next_to_an_infinite_line_fails(tmp_path: Path) -> None:
+    """Same center of mass; only the inertia matrix differs, with a tolerance of its own."""
+    path = tmp_path / "part.step"
+    write_step(
+        _next_to_an_infinite_line(BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape()), path, verify=True
+    )
+    turned = _rotated(
+        BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape(),
+        math.pi / 2,
+        center_m=(0.05, 0.1, 0.15),
+        axis=(0.0, 0.0, 1.0),
+    )
+
+    with pytest.raises(StepVerificationError, match="inertia matrix differs") as error:
+        verify_step_file(_next_to_an_infinite_line(turned), path)
 
     assert "center of mass" not in str(error.value)

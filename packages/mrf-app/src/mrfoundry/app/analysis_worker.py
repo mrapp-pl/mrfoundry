@@ -74,12 +74,16 @@ def analyze_project(
     registry: RegistrySource,
     resolution: AnalysisResolution,
     report_stage: StageReporter,
+    *,
+    threads: int | None = None,
 ) -> ProjectAnalysis:
     """Run and store the analysis of a project's casting model, then read the project back.
 
     ``resolution`` carries ``--spacing-mm`` and ``--thinnest-wall-mm`` of ``mrf analyze``;
     :data:`~mrfoundry.app.analysis_resolution.AUTOMATIC` is the call without options. The
     distance field is stored. ``registry`` is called here, in the background thread.
+    ``threads`` is the number of threads, ``None`` for all available
+    (:func:`~mrfoundry.app.cli_analysis.analysis_threads`); the result does not depend on it.
 
     ``held`` is the project the window shows; the file must hold the same casting model
     (:class:`~mrfoundry.app.report_export.ProjectReplacedError` otherwise), checked before
@@ -91,7 +95,7 @@ def analyze_project(
         resolution.spacing_m,
         registry=registry(),
         thinnest_wall_m=resolution.thinnest_wall_m,
-        parallel=analysis_threads(),
+        parallel=analysis_threads() if threads is None else threads,
         report_stage=report_stage,
     )
     loaded = load_project(project)
@@ -100,13 +104,20 @@ def analyze_project(
 
 
 def analyze_model(
-    mesh: SurfaceMesh, resolution: AnalysisResolution, report_stage: StageReporter
+    mesh: SurfaceMesh,
+    resolution: AnalysisResolution,
+    report_stage: StageReporter,
+    *,
+    threads: int | None = None,
 ) -> CastingModelAnalysis:
-    """Analyze a surface mesh without a project; nothing is stored."""
+    """Analyze a surface mesh without a project; nothing is stored.
+
+    ``threads`` is as in :func:`analyze_project`.
+    """
     return analyze_casting_model(
         mesh,
         resolution.spacing_m,
         thinnest_wall_m=resolution.thinnest_wall_m,
-        parallel=analysis_threads(),
+        parallel=analysis_threads() if threads is None else threads,
         report_stage=report_stage,
     )

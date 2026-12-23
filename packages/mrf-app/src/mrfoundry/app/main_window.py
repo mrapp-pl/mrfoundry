@@ -32,6 +32,9 @@ Material > Alloy sets the alloy of the project (workflow step 4) from the alloys
 foundry profile (:mod:`mrfoundry.app.alloy_dialog`). Like the mold top it is kept in the open
 project until File > Save.
 
+Analysis > Computation settings chooses how many threads the analysis uses
+(:mod:`mrfoundry.app.compute_settings_dialog`); the choice is kept in ``QSettings``.
+
 The menus, the tool bar and the keyboard shortcuts are built in
 :mod:`mrfoundry.app.main_window_menus`.
 
@@ -39,7 +42,8 @@ The long operations run as background jobs (:mod:`mrfoundry.app.background_jobs`
 time, so the window stays responsive; the actions that would conflict are disabled
 meanwhile. Each kind of job has a ``JOB_*`` constant in the module that starts it:
 
-- this module: the model import, and creating, opening and saving a project;
+- :mod:`mrfoundry.app.main_window_project`: the model import, and creating, opening and
+  saving a project;
 - :mod:`mrfoundry.app.main_window_save_as`: Save as;
 - :mod:`mrfoundry.app.main_window_analysis`: the analysis;
 - :mod:`mrfoundry.app.main_window_zones`: Find hot spots, the convergence check of the hot
@@ -53,7 +57,6 @@ import time
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
-from typing import Final
 
 import pyvista as pv
 from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, Signal
@@ -83,7 +86,7 @@ from vtkmodules.vtkRenderingCore import vtkTextActor
 
 from mrfoundry.app import (
     alloy_dialog,
-    background_jobs,
+    compute_settings_dialog,
     main_window_analysis,
     main_window_camera,
     main_window_drop,
@@ -91,6 +94,7 @@ from mrfoundry.app import (
     main_window_menus,
     main_window_mold,
     main_window_profile,
+    main_window_project,
     main_window_recent,
     main_window_report,
     main_window_save_as,
@@ -133,6 +137,10 @@ from mrfoundry.app.languages import (
 )
 from mrfoundry.app.main_window_analysis import JOB_ANALYSIS as JOB_ANALYSIS
 from mrfoundry.app.main_window_mold import oblique_view_vector as oblique_view_vector
+from mrfoundry.app.main_window_project import JOB_CREATE_PROJECT as JOB_CREATE_PROJECT
+from mrfoundry.app.main_window_project import JOB_IMPORT as JOB_IMPORT
+from mrfoundry.app.main_window_project import JOB_OPEN_PROJECT as JOB_OPEN_PROJECT
+from mrfoundry.app.main_window_project import JOB_SAVE_PROJECT as JOB_SAVE_PROJECT
 from mrfoundry.app.main_window_report import JOB_EXPORT_REPORT as JOB_EXPORT_REPORT
 from mrfoundry.app.main_window_report import REPORT_HTM_SUFFIX as REPORT_HTM_SUFFIX
 from mrfoundry.app.main_window_report import REPORT_PDF_SUFFIX as REPORT_PDF_SUFFIX
@@ -148,6 +156,7 @@ from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import ReaderRegistryProvider, model_format_for
 from mrfoundry.app.notices import notices_file as notices_file
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
+from mrfoundry.app.path_checks import path_exists, path_is_dir
 from mrfoundry.app.profile_setting import ProfileSettingCheck
 from mrfoundry.app.project_file_name import PROJECT_SUFFIX as PROJECT_SUFFIX
 from mrfoundry.app.project_file_name import project_output_path
@@ -183,15 +192,6 @@ STL_UNITS: tuple[str, ...] = LENGTH_UNITS
 The same units as the command line (:data:`mrfoundry.core.units.LENGTH_UNITS`). STL files
 carry no unit, so the user states it when opening one; the first, millimeters, is
 preselected."""
-
-JOB_IMPORT: Final = "import"
-"""File > Open model: import a casting model without a project."""
-JOB_CREATE_PROJECT: Final = "create_project"
-"""File > New project from model: import a casting model and create a project."""
-JOB_OPEN_PROJECT: Final = "open_project"
-"""File > Open project."""
-JOB_SAVE_PROJECT: Final = "save_project"
-"""File > Save."""
 
 _DEFAULT_WINDOW_SIZE_PX = (1280, 800)
 _PROGRESS_BAR_WIDTH_PX = 160
@@ -299,6 +299,7 @@ class MainWindow(QMainWindow):
     quit_action: QAction
     analysis_menu: QMenu
     analyze_action: QAction
+    compute_settings_action: QAction
     tool_bar: QToolBar
     orientation_menu: QMenu
     _mold_top_group: QActionGroup
@@ -572,6 +573,10 @@ class MainWindow(QMainWindow):
                 "the result is not saved in the project"
             )
         )
+        self.compute_settings_action.setText(self.tr("&Computation settings..."))
+        self.compute_settings_action.setStatusTip(
+            self.tr("Choose how many processor threads the analysis uses")
+        )
         self.tool_bar.setWindowTitle(self.tr("Tool bar"))
         self.progress_bar.setAccessibleName(self.tr("Job progress"))
         self._update_progress_bar_texts()  # the running job's message in the new language
@@ -767,13 +772,14 @@ class MainWindow(QMainWindow):
         """Ask where to save the new project of ``model``; return the path or ``None``.
 
         ``.mrcast`` is added to a name without it (:meth:`project_output_path`), and the user
-        is asked before an existing file is replaced.
+        is asked before an existing file is replaced. ``None`` as for :meth:`_ask_save_path`.
         """
         return self._ask_save_path(
             self.tr("Save the new project"),
             model.with_name(file_stem(model) + PROJECT_SUFFIX),
             self.project_file_filters(),
             lambda chosen, _selected_filter: self.project_output_path(chosen),
+            partial(self._show_project_error, saving=True),
         )
 
     @staticmethod
@@ -886,147 +892,36 @@ class MainWindow(QMainWindow):
         return self._loaded_project
 
     def load_model(self, path: Path, source_unit: str | None = None) -> bool:
-        """Import the casting model at ``path`` and show it without a project.
-
-        The file goes through ``mrfoundry.workflow.import_casting_model``, the same import as
-        the ``mrf`` CLI: STL needs ``source_unit``, STEP declares its own unit. Import
-        warnings are listed in the Casting model panel and counted in the status bar. An
-        open project is closed; analysis results of the model are not saved, as the status
-        bar says.
-
-        The import runs as a background job; the model is shown when it ends, and
-        :attr:`job_finished` is emitted. When the file cannot be imported, a warning dialog
-        tells the user and the view keeps its current content. Returns whether the job
-        started: ``False`` while another job runs.
-        """
-        if self.is_busy:
-            return False
-        return self._start_job(
-            JOB_IMPORT,
-            partial(background_jobs.import_model, path, source_unit, self._reader_registry),
-            on_success=self._on_model_imported,
-            on_failure=partial(self._show_import_error, path),
-        )
+        """Import the casting model at ``path`` and show it without a project."""
+        return main_window_project.load_model(self, path, source_unit)
 
     def _on_model_imported(self, result: object) -> None:
-        assert isinstance(result, ImportResult)
-        self._set_project(None, None)
-        self._show_import(result)
+        main_window_project.on_model_imported(self, result)
 
     def create_project(
         self, model: Path, source_unit: str | None, project: Path, *, overwrite: bool = False
     ) -> bool:
-        """Import the casting model ``model`` and create the project ``project`` from it.
-
-        The model is imported as by :meth:`load_model` and stored in a new ``.mrcast`` file
-        by ``mrfoundry.workflow.create_project_from_import``. The suffix ``.mrcast`` is added
-        when missing. An existing file is replaced only when ``overwrite`` is true, which the
-        caller may set only for a path the user confirmed (the save dialog's own overwrite
-        question). Adding the suffix drops that confirmation, as it was given for another
-        name, so then an existing file is never replaced. The new project is then open.
-
-        Both steps run as one background job. A warning dialog tells when the model cannot
-        be imported or the project cannot be written (also when the file exists and is not
-        to be replaced). Returns whether the job started: ``False`` while another job runs.
-        """
-        if self.is_busy:
-            return False
-        target = project_output_path(project)
-        if target != project:
-            project, overwrite = target, False
-        return self._start_job(
-            JOB_CREATE_PROJECT,
-            partial(
-                background_jobs.create_project,
-                model,
-                source_unit,
-                project,
-                self._reader_registry,
-                overwrite=overwrite,
-            ),
-            on_success=self._on_project_created,
-            on_failure=partial(self._on_create_project_failed, model, project),
+        """Import the casting model ``model`` and create the project ``project`` from it."""
+        return main_window_project.create_project(
+            self, model, source_unit, project, overwrite=overwrite
         )
 
     def _on_project_created(self, opened: object) -> None:
-        assert isinstance(opened, background_jobs.OpenedProject)
-        self._on_project_opened(opened)
-        not_stored = opened.solid_not_stored
-        if not_stored is not None:
-            # The project is usable; only STEP export is missing. Tell the user, as
-            # ``mrf import`` prints a warning. The technical detail of the error goes under
-            # "Show Details...", as in the other error dialogs (``error_texts``).
-            show_error_dialog(
-                self,
-                self.tr("Solid not stored"),
-                self.tr(
-                    "The project {name} was created, but the solid of the STEP model could "
-                    "not be stored in it, so the project cannot be exported to a STEP "
-                    "file:\n{reason}"
-                ).format(name=opened.path.name, reason=describe_error(not_stored.error)),
-                not_stored.error,
-            )
+        main_window_project.on_project_created(self, opened)
 
     def _on_create_project_failed(self, model: Path, project: Path, error: BaseException) -> None:
-        # The last stage the job reported tells which step failed: writing the new project
-        # is a save (for example the file exists and was not to be replaced).
-        if self._job_stage == background_jobs.STAGE_PROJECT_FILE:
-            self._show_project_error(project, error, saving=True)
-        else:
-            self._show_import_error(model, error)
+        main_window_project.on_create_project_failed(self, model, project, error)
 
     def open_project(self, path: Path) -> bool:
-        """Open the project ``path``: show its casting model and list its analyses.
-
-        The stored model is imported again through
-        ``mrfoundry.workflow.import_casting_model_from_project``, as ``mrf info`` does, in a
-        background job. A warning dialog tells when the project cannot be opened. Returns
-        whether the job started: ``False`` while another job runs.
-        """
-        if self.is_busy:
-            return False
-        return self._start_job(
-            JOB_OPEN_PROJECT,
-            partial(background_jobs.open_project, path, self._reader_registry),
-            on_success=self._on_project_opened,
-            on_failure=partial(self._show_project_error, path),
-        )
+        """Open the project ``path``: show its casting model and list its analyses."""
+        return main_window_project.open_project(self, path)
 
     def _on_project_opened(self, opened: object) -> None:
-        assert isinstance(opened, background_jobs.OpenedProject)
-        self._set_project(opened.path, opened.loaded)
-        self._show_import(opened.result)
-        self._remember_project(opened.path)
+        main_window_project.on_project_opened(self, opened)
 
     def save_current_project(self, then: Callable[[], object] | None = None) -> bool:
-        """Write the open project to its file in a background job; return whether it started.
-
-        Analyses are stored when they finish, so the file is normally up to date already.
-        Another program (for example ``mrf analyze``) may have added analyses to the file
-        since the window read it, so saving reads the file again and merges with
-        ``mrfoundry.workflow.merge_stored_analyses``: every analysis in the file is kept,
-        and one the window holds but the file lacks is added back. When the file is gone
-        (for example moved away), the state the window holds is written. The project panel
-        then lists the saved analyses. A warning dialog tells when the file cannot be read,
-        holds another casting model, or cannot be written. Returns ``False`` without a
-        project or while another job runs.
-
-        ``then``, if given, is called on the GUI thread once the save has succeeded and the
-        job has ended (so it may start another job); not when the save fails.
-        """
-        self.parting_plane_panel.commit_pending_input()
-        loaded, path = self._loaded_project, self._project_path
-        if loaded is None or path is None or self.is_busy:
-            return False
-        started = self._start_job(
-            JOB_SAVE_PROJECT,
-            partial(background_jobs.save_project, path, loaded),
-            on_success=partial(self._on_project_saved, path),
-            on_failure=partial(self._show_project_error, path, saving=True),
-        )
-        if started:
-            self._after_save = then
-        return started
+        """Write the open project to its file; call ``then`` once the save has succeeded."""
+        return main_window_project.save_current_project(self, then)
 
     def save_as_dialog(self) -> bool:
         """Ask for a new project file and save the project or the opened model to it."""
@@ -1065,21 +960,11 @@ class MainWindow(QMainWindow):
         return alloy_dialog.set_alloy(self, choice)
 
     def _on_project_saved(self, path: Path, loaded: object) -> None:
-        assert isinstance(loaded, LoadedProject)
-        self._refresh_project(loaded)
-        self._set_modified(False)
-        self._remember_project(path)
-        self._job_done_message = self.tr("Project saved: {file}").format(file=path.name)
+        main_window_project.on_project_saved(self, path, loaded)
 
     def _refresh_project(self, loaded: LoadedProject) -> None:
         """Hold ``loaded`` as the open project and list its analyses, keeping the selection."""
-        self._loaded_project = loaded
-        self.project_panel.set_project(loaded.project, self._project_path)
-        self.workflow_steps_panel.set_project(loaded)
-        record = self._shown.record if self._shown is not None else None
-        analyses = loaded.project.analyses
-        index = analyses.index(record) if record is not None and record in analyses else None
-        self.project_panel.select(index, notify=False)
+        main_window_project.refresh_project(self, loaded)
 
     @property
     def is_modified(self) -> bool:
@@ -1171,6 +1056,7 @@ class MainWindow(QMainWindow):
         start: Path,
         filters: list[str],
         finalize: Callable[[Path, str], Path],
+        show_error: Callable[[Path, OSError], None],
     ) -> Path | None:
         """Ask for a file to write and return the path that will really be written.
 
@@ -1180,7 +1066,9 @@ class MainWindow(QMainWindow):
         final path, adding a suffix when the name has none. Returns ``None`` when the dialog
         is cancelled, the final path is an existing folder, or the user declines to replace
         an existing file that the added suffix led to (see
-        :meth:`_confirm_added_suffix_overwrite`).
+        :meth:`_confirm_added_suffix_overwrite`). Also when the system cannot tell whether
+        the final path exists, for example in a folder without access: then
+        ``show_error(final, error)`` tells the user that the file was not written.
         """
         target, selected_filter = QFileDialog.getSaveFileName(
             self, title, str(start), ";;".join(filters)
@@ -1189,7 +1077,12 @@ class MainWindow(QMainWindow):
             return None
         chosen = Path(target)
         final = finalize(chosen, selected_filter)
-        return final if self._confirm_added_suffix_overwrite(chosen, final) else None
+        try:
+            confirmed = self._confirm_added_suffix_overwrite(chosen, final)
+        except OSError as error:
+            show_error(final, error)
+            return None
+        return final if confirmed else None
 
     def _confirm_added_suffix_overwrite(self, chosen: Path, final: Path) -> bool:
         """Return whether writing ``final`` may go on after the file dialog returned ``chosen``.
@@ -1198,9 +1091,9 @@ class MainWindow(QMainWindow):
         afterwards (``final`` differs from ``chosen``) and that file exists, the user is asked
         here; a name that was not changed needs no second question. When ``final`` is an
         existing folder, nothing is offered for replacement: the user is told and the save
-        does not start.
+        does not start. Raises ``OSError`` when ``final`` cannot be checked.
         """
-        if final.is_dir():
+        if path_is_dir(final):
             QMessageBox.warning(
                 self,
                 self.tr("Folder exists"),
@@ -1209,7 +1102,7 @@ class MainWindow(QMainWindow):
                 ),
             )
             return False
-        if final == chosen or not final.exists():
+        if final == chosen or not path_exists(final):
             return True
         answer = QMessageBox.question(
             self,
@@ -1386,6 +1279,10 @@ class MainWindow(QMainWindow):
         See :func:`mrfoundry.app.main_window_analysis.start_analysis`.
         """
         return main_window_analysis.start_analysis(self, resolution)
+
+    def choose_compute_settings_dialog(self) -> bool:
+        """Show the computation settings and store the choice for the next analyses."""
+        return compute_settings_dialog.choose_compute_settings_dialog(self)
 
     # -- hot spots and feeding zones ---------------------------------------------------
 
@@ -1651,6 +1548,9 @@ class MainWindow(QMainWindow):
         idle = not self.is_busy
         self.analyze_action.setEnabled(idle and self._surface_mesh is not None)
         self._update_hot_spot_action()
+        # A running analysis keeps the threads it started with: with the entry disabled, a new
+        # choice cannot look as if it changed that analysis.
+        self.compute_settings_action.setEnabled(idle)
         for action in (
             self.new_project_action,
             self.open_project_action,

@@ -196,6 +196,9 @@ def show_parting_plane(window: "MainWindow") -> None:
             render=False,
             reset_camera=False,
         )
+        # The square reaches beyond the model: without this, only the part of it within the
+        # clipping range of the scene before is drawn (issue #1927). The camera does not move.
+        window.plotter.renderer.ResetCameraClippingRange()
     window.plotter.render()
 
 

@@ -4,8 +4,10 @@
 and the memory mode of :mod:`mrfoundry.app.compute_budget`. :func:`load_compute_settings` and
 :func:`save_compute_settings` read and write it in a ``QSettings`` the caller gives, and
 :func:`threads_to_use` turns the stored number into the threads to use on this computer.
-:mod:`mrfoundry.app.compute_settings_dialog` lets the user edit a :class:`ComputeSettings`;
-nothing in the app loads or saves the settings yet, and no analysis uses them.
+:mod:`mrfoundry.app.compute_settings_dialog` lets the user edit a :class:`ComputeSettings`
+(Analysis > Computation settings of the desktop app). The window's distance-field analysis uses
+the number of threads (:func:`mrfoundry.app.main_window_analysis.start_analysis`); the ``mrf``
+commands do not read the settings, and nothing uses the memory mode yet.
 
 Each field is stored as text under one key: a decimal number, or a word for "all available"
 and for the maximum mode. Text reads back the same from an INI file and from the Windows

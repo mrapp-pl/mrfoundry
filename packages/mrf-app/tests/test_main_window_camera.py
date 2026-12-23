@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
 
 _BOX_MM = (100.0, 80.0, 50.0)
+_LONG_BOX_MM = (400.0, 40.0, 40.0)
 _VIEW_ANGLE_DEG = 30.0
 _DIAGONAL_M = 0.2
 _TOLERANCE = 1e-9
@@ -411,24 +412,29 @@ def test_the_moves_reach_the_camera(make_window: Callable[..., "MainWindow"]) ->
     _close(_camera(window).position_m, front.position_m)
 
 
-@pytest.mark.gui
-def test_the_mold_top_is_up_in_the_standard_views(
-    make_window: Callable[..., "MainWindow"], tmp_path: Path
-) -> None:
+def _show_box(window: "MainWindow", tmp_path: Path, extents_mm: tuple[float, ...]) -> None:
+    """Make a new project from a box and wait until its model is shown."""
     import time
 
     import trimesh
     from PySide6.QtWidgets import QApplication
 
     model = tmp_path / "block.stl"
-    trimesh.creation.box(extents=list(_BOX_MM)).export(model, file_type="stl")
-    window = make_window()
+    trimesh.creation.box(extents=list(extents_mm)).export(model, file_type="stl")
     assert window.create_project(model, "mm", tmp_path / "block.mrcast")
     deadline = time.monotonic() + 120.0
     while window.is_busy:
         assert time.monotonic() < deadline, "the background job did not finish"
         QApplication.processEvents()
         time.sleep(0.001)
+
+
+@pytest.mark.gui
+def test_the_mold_top_is_up_in_the_standard_views(
+    make_window: Callable[..., "MainWindow"], tmp_path: Path
+) -> None:
+    window = make_window()
+    _show_box(window, tmp_path, _BOX_MM)
 
     assert window.set_mold_top("+y")
     chosen = _camera(window)
@@ -440,6 +446,34 @@ def test_the_mold_top_is_up_in_the_standard_views(
     window.camera_actions["isometric_view_action"].trigger()
     _close(_camera(window).position_m, chosen.position_m)
     _close(_camera(window).up, chosen.up)
+
+
+@pytest.mark.gui
+def test_the_whole_parting_plane_is_within_the_clipping_range(
+    make_window: Callable[..., "MainWindow"], tmp_path: Path
+) -> None:
+    """A long model from the side: the plane reaches in front of and behind it (issue #1927)."""
+    window = make_window()
+    _show_box(window, tmp_path, _LONG_BOX_MM)
+    assert window.set_mold_top("+z")
+    window.camera_actions["front_view_action"].trigger()
+    for _ in range(2):
+        window.camera_actions["rotate_down_15_action"].trigger()
+    before = _camera(window)
+
+    assert window.set_parting_plane(0.0)
+
+    after = _camera(window)
+    _close(after.position_m, before.position_m)
+    _close(after.focal_point_m, before.focal_point_m)
+    _close(after.up, before.up)
+    assert window.plotter is not None
+    assert window.parting_plane_actor is not None
+    corners = np.asarray(window.parting_plane_actor.GetMapper().GetInput().points)
+    depths_m = (corners - after.position_m) @ -_direction(after)
+    near_m, far_m = window.plotter.renderer.GetActiveCamera().GetClippingRange()
+    assert near_m < depths_m.min()
+    assert depths_m.max() < far_m
 
 
 @pytest.mark.gui

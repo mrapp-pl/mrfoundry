@@ -5,6 +5,7 @@ Also: a replaced report keeps its mode and owner, through a link and for a plain
 
 import errno
 import os
+import re
 import stat
 import sys
 from collections.abc import Iterator
@@ -118,21 +119,32 @@ def test_a_dangling_link_into_a_missing_folder_names_the_output(
     assert sorted(p.name for p in real.iterdir()) == []
 
 
-def test_a_link_loop_raises_eloop_naming_the_output(dirs: tuple[Path, Path]) -> None:
+@pytest.mark.parametrize("leads_into_loop", [False, True], ids=["in-loop", "into-loop"])
+def test_a_link_loop_raises_eloop_naming_the_output(
+    dirs: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, leads_into_loop: bool
+) -> None:
     _, links = dirs
-    first = links / "a.html"
-    second = links / "b.html"
-    _symlink("b.html", first)
-    _symlink("a.html", second)
+    _symlink("b.html", links / "a.html")
+    _symlink("a.html", links / "b.html")
+    output = links / "a.html"
+    if leads_into_loop:
+        # Only an output outside the loop differs from the path ``realpath`` stops at, so
+        # only this case shows that the error names the output, not a link in the loop.
+        output = links / "report.html"
+        _symlink("a.html", output)
+    before = {p.name: os.readlink(p) for p in links.iterdir()}
 
-    with pytest.raises(OSError, match=os.strerror(errno.ELOOP)) as caught:
-        write_report_bytes(first, b"new")
+    def no_temp_file(*args: object, **kwargs: object) -> None:
+        raise AssertionError("write_report_bytes created a temp file for a link loop")
+
+    monkeypatch.setattr(report_export, "create_temp_file", no_temp_file)
+
+    with pytest.raises(OSError, match=re.escape(os.strerror(errno.ELOOP))) as caught:
+        write_report_bytes(output, b"new")
 
     assert caught.value.errno == errno.ELOOP
-    assert caught.value.filename == str(first)
-    assert first.is_symlink()
-    assert second.is_symlink()
-    assert sorted(p.name for p in links.iterdir()) == ["a.html", "b.html"]
+    assert caught.value.filename == str(output)
+    assert {p.name: os.readlink(p) for p in links.iterdir()} == before
 
 
 def test_a_link_to_the_project_file_is_still_refused(dirs: tuple[Path, Path]) -> None:
@@ -153,7 +165,8 @@ def test_write_project_report_through_a_link_updates_the_target(
     dirs: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     real, links = dirs
-    monkeypatch.setattr(report_export, "render_project_file", lambda _p, **_kw: "<html>new</html>")
+    monkeypatch.setattr(report_export, "read_project_once", lambda _p: (None, ""))
+    monkeypatch.setattr(report_export, "render_loaded_report_html", lambda *_a: "<html>new</html>")
     project = real / "p.mrcast"
     project.write_bytes(b"project")
     target = real / "report.html"

@@ -1455,6 +1455,101 @@ def test_a_pour_outside_mass_range_kg_is_left_out(
     )
 
 
+def head_method_warning(profile: Path, stated: str, pours: str, agreeing: int) -> str:
+    return (
+        f"{calibrated_where(profile)}: effective_head_method is {stated!r}, but {pours}; only "
+        f"{agreeing} of the 2 pour(s) of dataset {POURS.as_posix()!r} that agree with the "
+        "parameter use it, fewer than sample_count 2 (mu belongs to the method of the effective "
+        "head it was calibrated with)"
+    )
+
+
+@pytest.mark.parametrize(
+    ("stated", "pour_method", "pours", "agreeing"),
+    [
+        # Pour 1 gives its heights, pour 2 an effective head with this h_eff_method.
+        ("two_heights", "two_heights", None, 2),
+        ("two_heights", "fill_profile", "pour a_pour_002 uses 'fill_profile'", 1),
+        (
+            "fill_profile",
+            "FICTITIOUS: read from the drawing",
+            "pour a_pour_001 uses 'two_heights' and pour a_pour_002 uses 'other'",
+            0,
+        ),
+        # A mu that states nothing is reported when it is resolved.
+        (None, "fill_profile", None, 1),
+    ],
+)
+def test_the_effective_head_method_of_mu_against_its_pours_is_a_warning(
+    tmp_path: Path, stated: str | None, pour_method: str, pours: str | None, agreeing: int
+) -> None:
+    # Issue #1696: never an error, so an existing profile stays valid.
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    edit_pour(profile, "a_pour_002", "FICTITIOUS: read from the drawing", pour_method)
+    if stated is not None:
+        edit(
+            profile / LOSS,
+            f'entry_id = "{CALIBRATED}"\n',
+            f'entry_id = "{CALIBRATED}"\neffective_head_method = "{stated}"\n',
+        )
+    report = check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    assert report.errors == []
+    found = [warning for warning in report.warnings if "effective_head_method is" in warning]
+    if pours is None:
+        assert found == []
+    else:
+        assert stated is not None
+        assert found == [head_method_warning(profile, stated, pours, agreeing)]
+
+
+def test_a_fill_profile_calibration_uses_a_new_file_with_the_heads_of_its_pours(
+    tmp_path: Path,
+) -> None:
+    # The route in docs/foundry-profile.md: a pour with H, P and C is 'two_heights', so pours
+    # used again with the fill-profile head are new records in a new file; the old file stays.
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    heights = "sprue_height_m = 0.25\nheight_above_ingate_m = 0.05\ncasting_height_m = 0.1\n"
+    text = (profile / POURS).read_text(encoding="utf-8")
+    assert heights in text
+    text = text.replace(heights, 'h_eff_m = 0.222\nh_eff_method = "fill_profile"\n')
+    text = text.replace("FICTITIOUS: read from the drawing", "fill_profile")
+    text = text.replace('id = "a_pour_', 'id = "a_fill_profile_pour_')
+    new_pours = profile / "measurements" / "a_pours_fill_profile_fictitious.toml"
+    new_pours.write_text(text, encoding="utf-8")
+    loss = profile / LOSS
+    old_hash = canonical_file_hash(profile / POURS)
+    edit(loss, POURS.as_posix(), new_pours.relative_to(profile).as_posix())
+    edit(loss, old_hash, canonical_file_hash(new_pours))
+    edit(
+        loss,
+        f'entry_id = "{CALIBRATED}"\n',
+        f'entry_id = "{CALIBRATED}"\neffective_head_method = "fill_profile"\n',
+    )
+    report = check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    assert report.errors == []
+    assert not [warning for warning in report.warnings if "effective_head_method is" in warning]
+
+
+def test_enough_pours_of_the_stated_effective_head_method_give_no_warning(tmp_path: Path) -> None:
+    # The calibration of mu may leave a pour out (mu_i outside (0, 1]), so a third pour of
+    # another method need not be in the fit.
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    pours = profile / POURS
+    text = pours.read_text(encoding="utf-8")
+    first = text.split("[[records]]")[1]
+    third = first.replace("a_pour_001", "a_pour_003")
+    pours.write_text(f"{text}\n[[records]]{third}", encoding="utf-8")
+    rehash_dataset(profile)
+    edit(
+        profile / LOSS,
+        f'entry_id = "{CALIBRATED}"\n',
+        f'entry_id = "{CALIBRATED}"\neffective_head_method = "two_heights"\n',
+    )
+    report = check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    assert report.errors == []
+    assert not [warning for warning in report.warnings if "effective_head_method is" in warning]
+
+
 @pytest.mark.parametrize(("steps", "fails"), [(1, False), (8, False), (100, True)])
 def test_the_spread_allows_a_few_float_steps(tmp_path: Path, steps: int, fails: bool) -> None:
     # A least-squares s can round a float step or two beyond the per-pour s_i it lies between.

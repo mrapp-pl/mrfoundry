@@ -66,7 +66,8 @@ def test_dumbbell_lists_two_zones_in_mm(dumbbell: Path, capsys: pytest.CaptureFi
         "neck: zones 1-2, radius 4 mm",
         "k = r / M is a number for comparison only, not a classification",
     ]
-    assert out.isascii()  # safe for the Windows console code pages
+    # safe for the Windows console code pages; the folder of the project can have any name
+    assert out.replace(str(dumbbell), "").isascii()
     assert dumbbell.read_bytes() == before  # nothing is stored
 
 
@@ -228,7 +229,7 @@ def test_riser_zone_prints_routes(dumbbell: Path, capsys: pytest.CaptureFixture[
     ]
     assert not any(line.startswith("convergence") for line in out)
     assert "Heuvers criterion" in captured.err  # the warning of the route goes to stderr
-    assert captured.out.isascii()
+    assert captured.out.replace(str(dumbbell), "").isascii()  # the folder can have any name
 
 
 def test_both_riser_zones_leave_no_route(
