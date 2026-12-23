@@ -26,7 +26,7 @@ Get-Content smoke.log; "exit code: $($p.ExitCode)"
 
 `mrfoundry.exe` is a GUI program, and PowerShell does not wait for one that is started with a plain
 call. `Start-Process -Wait -PassThru` waits for the smoke test, so the log is complete and the exit
-code is known. The test passed if the last line of the log is `PASSED` and the exit code is 0.
+code is known. The test passed if the last line of the log ends with `PASSED` and the exit code is 0.
 
 `--no-dev` keeps the `dev` group (pytest, jsonschema, ...) out of the environment, so PyInstaller
 cannot bundle it through an optional import; `--no-sync` stops `uv run` from installing it again.
