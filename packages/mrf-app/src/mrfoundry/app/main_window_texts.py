@@ -24,6 +24,7 @@ from mrfoundry.app.feeding_zone_extras_job import (
 )
 from mrfoundry.app.field_panel import format_spacing_mm
 from mrfoundry.app.main_window_analysis import JOB_ANALYSIS
+from mrfoundry.app.main_window_gating import JOB_GATING
 from mrfoundry.app.main_window_report import JOB_EXPORT_REPORT
 from mrfoundry.app.main_window_save_as import JOB_SAVE_PROJECT_AS
 from mrfoundry.app.main_window_step import JOB_EXPORT_STEP
@@ -111,6 +112,7 @@ def job_text(window: "MainWindow", kind: str) -> str:
             "MainWindow", "Saving the project..."
         ),
         JOB_SAVE_PROJECT_AS: QCoreApplication.translate("MainWindow", "Saving the project..."),
+        JOB_GATING: QCoreApplication.translate("MainWindow", "Calculating the gating system..."),
         JOB_EXPORT_REPORT: QCoreApplication.translate("MainWindow", "Exporting the report..."),
         JOB_EXPORT_STEP: QCoreApplication.translate("MainWindow", "Exporting the STEP file..."),
     }

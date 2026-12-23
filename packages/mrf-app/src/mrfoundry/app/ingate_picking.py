@@ -2,7 +2,11 @@
 
 :class:`IngatePicker` holds the points where the metal enters one shown casting, in model
 coordinates in meters: the ``point_m`` of :class:`~mrfoundry.workflow.gating.IngateInput`.
-Each point has a marker with its number, which is its position in the list plus one.
+Each point has a marker with its number. The caller may keep a list with the same numbers, such
+as the ingates of :class:`~mrfoundry.app.gating_input_panel.GatingInputPanel`: it hands its points
+over with :meth:`IngatePicker.set_points` and follows :attr:`IngatePicker.point_placed` and
+:attr:`IngatePicker.point_deleted`. An entry of that list without a point keeps its number, and the
+next click fills it in. Without such a list the numbers count from 1 without a gap.
 
 While the pick mode is on (:meth:`IngatePicker.start`):
 
@@ -26,8 +30,10 @@ nothing is calculated here.
 
 from __future__ import annotations
 
+import bisect
 import math
 import weakref
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, cast
 
@@ -46,6 +52,10 @@ type Point = tuple[float, float, float]
 
 _RADIUS_PER_DIAGONAL: Final = 0.015
 """Radius of a marker sphere, as a multiple of the diagonal of the model."""
+_SHOWN_WITHIN_DIAGONALS: Final = 1.0
+"""A point farther than this from the center of the model, in diagonals of the model, has no marker:
+it is a typing error, and the view would have to show the empty space up to it. A point on the
+casting is at most half a diagonal away."""
 _HIDDEN_GAP_PER_RADIUS: Final = 1e-3
 """A surface this far in front of a point, in marker radii, hides it; less is rounding."""
 _COLOR: Final = "orange"
@@ -71,6 +81,10 @@ class IngatePicker(QObject):
     points_changed = Signal()
     """A point was added, moved (sent once, at the end of the drag) or deleted, or the model
     was removed and its points with it."""
+    point_placed = Signal(int, object)
+    """The user added a point or moved it to another place: its number and the :data:`Point`."""
+    point_deleted = Signal(int)
+    """The user deleted the point with this number; the later numbers moved up."""
     active_changed = Signal(bool)
     """The pick mode was switched on or off."""
 
@@ -89,7 +103,9 @@ class IngatePicker(QObject):
         self._plotter = plotter
         self._model_actor = model_actor
         self._radius_m: float = _RADIUS_PER_DIAGONAL * model_actor.GetLength()
+        self._center_m: Point = model_actor.GetCenter()
         self._points: list[Point] = []
+        self._numbers: list[int] = []
         self._spheres: list[pv.Actor] = []
         self._labels: pv.Actor | None = None
         self._selected: int | None = None
@@ -116,9 +132,33 @@ class IngatePicker(QObject):
         return tuple(self._points)
 
     @property
+    def numbers(self) -> tuple[int, ...]:
+        """The numbers of :attr:`points_m`, in the same order."""
+        return tuple(self._numbers)
+
+    @property
     def selected_index(self) -> int | None:
         """Index of the selected point in :attr:`points_m`, or ``None``."""
         return self._selected
+
+    def set_points(self, points_m: Sequence[Point | None]) -> None:
+        """Show ``points_m``, the first with the number 1; ``None`` has a number but no point.
+
+        No signal is sent. The point that was selected stays selected if its number still has
+        one. Nothing happens once the model of this picker is no longer shown.
+        """
+        placed = {number: point for number, point in enumerate(points_m, start=1) if point}
+        if self._removed or placed == dict(zip(self._numbers, self._points, strict=True)):
+            return
+        selected = None if self._selected is None else self._numbers[self._selected]
+        self._press = None  # its marker index may no longer hold
+        for sphere in self._spheres:
+            self._plotter.remove_actor(sphere, render=False)
+        self._numbers, self._points = list(placed), list(placed.values())
+        self._spheres = [self._new_sphere(point) for point in self._points]
+        self._update_labels()
+        self._keep_markers_unclipped()
+        self._select(self._numbers.index(selected) if selected in placed else None)
 
     def delete_point(self, index: int) -> None:
         """Delete the point at ``index`` of :attr:`points_m`; the later numbers move up.
@@ -130,27 +170,48 @@ class IngatePicker(QObject):
             raise IndexError(f"no ingate point at index {index} of {len(self._points)}")
         self._press = None  # its marker index may no longer hold
         del self._points[index]
+        number = self._numbers.pop(index)
+        self._numbers[index:] = [later - 1 for later in self._numbers[index:]]
         self._plotter.remove_actor(self._spheres.pop(index), render=False)
         self._update_labels()
         self._select(None)
         self.points_changed.emit()
+        self.point_deleted.emit(number)
 
-    def _add_point(self, point_m: Point) -> None:
+    def _new_sphere(self, point_m: Point) -> pv.Actor:
         sphere = self._plotter.add_mesh(
             pv.Sphere(radius=self._radius_m), render=False, reset_camera=False
         )
         # The place is in the actor and not in the vertices, which are single precision.
         sphere.SetPosition(*point_m)
-        self._points.append(point_m)
-        self._spheres.append(sphere)
+        sphere.SetVisibility(self._is_near(point_m))
+        return sphere
+
+    def _is_near(self, point_m: Point) -> bool:
+        """Whether ``point_m`` is close enough to the model to get a marker."""
+        diagonal_m: float = self._model_actor.GetLength()
+        return math.dist(point_m, self._center_m) <= _SHOWN_WITHIN_DIAGONALS * diagonal_m
+
+    def _add_point(self, point_m: Point) -> None:
+        # The lowest number without a point: the first gap, or the one after the last.
+        number = next(
+            (free for free, taken in enumerate(self._numbers, start=1) if free != taken),
+            len(self._numbers) + 1,
+        )
+        index = bisect.bisect(self._numbers, number)
+        self._numbers.insert(index, number)
+        self._points.insert(index, point_m)
+        self._spheres.insert(index, self._new_sphere(point_m))
         self._update_labels()
         self._keep_markers_unclipped()
-        self._select(len(self._points) - 1)
+        self._select(index)
         self.points_changed.emit()
+        self.point_placed.emit(number, point_m)
 
     def _move_point(self, index: int, point_m: Point) -> None:
         self._points[index] = point_m
         self._spheres[index].SetPosition(*point_m)
+        self._spheres[index].SetVisibility(True)  # a drag never leaves the casting
         self._update_labels()
         self._keep_markers_unclipped()
         self._plotter.render()
@@ -170,10 +231,15 @@ class IngatePicker(QObject):
         if self._labels is not None:
             self._plotter.remove_actor(self._labels, render=False)
             self._labels = None
-        if self._points:
+        shown = {
+            number: point
+            for number, point in zip(self._numbers, self._points, strict=True)
+            if self._is_near(point)
+        }
+        if shown:
             self._labels = self._plotter.add_point_labels(
-                self._points,
-                [str(number) for number in range(1, len(self._points) + 1)],
+                list(shown.values()),
+                [str(number) for number in shown],
                 font_size=_LABEL_FONT_SIZE,
                 show_points=False,
                 shape=None,
@@ -184,6 +250,11 @@ class IngatePicker(QObject):
             )
 
     # -- the pick mode -------------------------------------------------------------------
+
+    @property
+    def is_removed(self) -> bool:
+        """Whether the model of this picker is no longer shown: a new model needs a new picker."""
+        return self._removed
 
     @property
     def is_active(self) -> bool:
@@ -227,6 +298,7 @@ class IngatePicker(QObject):
         had_points = bool(self._points)
         self._press = None
         self._points.clear()
+        self._numbers.clear()
         self._selected = None
         for sphere in self._spheres:
             self._plotter.remove_actor(sphere, render=False)
@@ -322,8 +394,9 @@ class IngatePicker(QObject):
 
     def _end_press(self) -> None:
         press, self._press = self._press, None
-        if press is not None and press.dragging:
+        if press is not None and press.dragging and press.marker is not None:
             self.points_changed.emit()
+            self.point_placed.emit(self._numbers[press.marker], self._points[press.marker])
 
     def _pick(self, position: QPointF, *, with_markers: bool) -> tuple[int | None, Point | None]:
         """Return the marker or the point of the casting that is seen at ``position``.

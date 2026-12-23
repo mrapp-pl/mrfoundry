@@ -48,6 +48,7 @@ meanwhile. Each kind of job has a ``JOB_*`` constant in the module that starts i
 - :mod:`mrfoundry.app.main_window_analysis`: the analysis;
 - :mod:`mrfoundry.app.main_window_zones`: Find hot spots, the convergence check of the hot
   spots, and the feeding routes;
+- :mod:`mrfoundry.app.main_window_gating`: the gating calculation;
 - :mod:`mrfoundry.app.main_window_report`: the report export;
 - :mod:`mrfoundry.app.main_window_step`: the STEP export.
 
@@ -93,6 +94,7 @@ from mrfoundry.app import (
     main_window_camera,
     main_window_display,
     main_window_drop,
+    main_window_gating,
     main_window_help,
     main_window_jobs,
     main_window_menus,
@@ -130,6 +132,8 @@ from mrfoundry.app.field_analysis import (
 )
 from mrfoundry.app.field_panel import FieldPanel
 from mrfoundry.app.file_suffix import file_stem
+from mrfoundry.app.gating_input_panel import GatingInputPanel
+from mrfoundry.app.gating_result_panel import GatingResultPanel
 from mrfoundry.app.help_viewer import HelpViewer
 from mrfoundry.app.help_viewer import user_guide_dir as user_guide_dir
 from mrfoundry.app.languages import (
@@ -139,6 +143,7 @@ from mrfoundry.app.languages import (
     save_language,
 )
 from mrfoundry.app.main_window_analysis import JOB_ANALYSIS as JOB_ANALYSIS
+from mrfoundry.app.main_window_gating import JOB_GATING as JOB_GATING
 from mrfoundry.app.main_window_left_panels import LeftPanelHeights
 from mrfoundry.app.main_window_mold import oblique_view_vector as oblique_view_vector
 from mrfoundry.app.main_window_project import JOB_CREATE_PROJECT as JOB_CREATE_PROJECT
@@ -286,6 +291,11 @@ class MainWindow(QMainWindow):
     Emitted after the window has shown the result or the error and enabled its actions. A save
     that runs again after the user answered a question about it is one job here."""
 
+    # Created by main_window_gating.add_gating_panels.
+    gating_input_panel: GatingInputPanel
+    gating_result_panel: GatingResultPanel
+    gating_inputs_action: QAction
+    calculate_gating_action: QAction
     # Created by main_window_menus.build_menus, in the order of the menus.
     file_menu: QMenu
     new_project_action: QAction
@@ -420,6 +430,8 @@ class MainWindow(QMainWindow):
         self.feeding_zone_panel.convergence_requested.connect(self.check_hot_spot_convergence)
         self.feeding_zone_panel.routes_requested.connect(self.find_feeding_routes)
         self._zone_markers: ZoneMarkerView | None = None
+        self._gating = main_window_gating.GatingState()
+        main_window_gating.add_gating_panels(self)
         self.find_hot_spots_action = QAction(self)
         self.field_panel.slice_changed.connect(self._on_slice_changed)
         self.field_panel.import_warning_text = self.model_panel.message_for_code
@@ -476,6 +488,7 @@ class MainWindow(QMainWindow):
         main_window_drop.forward_floating_dock_drops(self)
         self.resize(*_DEFAULT_WINDOW_SIZE_PX)
         restore_window_layout(settings, self)  # after the default size and all docks
+        main_window_gating.place_panels_after_restore(self, settings)
         self._left_panel_heights = LeftPanelHeights(self, settings)
         self._update_recent_menu()
         self._update_actions()
@@ -510,6 +523,8 @@ class MainWindow(QMainWindow):
         self.feeding_zone_panel.retranslate_ui()
         self.project_panel.retranslate_ui()
         self.workflow_steps_panel.retranslate_ui()
+        self.gating_input_panel.retranslate_ui()
+        self.gating_result_panel.retranslate_ui()
         self.parting_plane_panel.set_ui_language(language)
 
     def decimal_point(self) -> str:
@@ -589,6 +604,7 @@ class MainWindow(QMainWindow):
                 "the result is not saved in the project"
             )
         )
+        main_window_gating.retranslate_gating_actions(self)
         self.compute_settings_action.setText(self.tr("&Computation settings..."))
         self.compute_settings_action.setStatusTip(
             self.tr("Choose how many processor threads the analysis uses")
@@ -997,7 +1013,11 @@ class MainWindow(QMainWindow):
         when it fails, the error dialog shows and nothing goes on. Discard calls ``then`` at
         once. Returns whether ``then`` was called or will be after the save: ``False`` when
         the user cancels or the save cannot start.
+
+        Unsaved gating inputs, which are in no project, are offered for saving before that.
         """
+        if not self.gating_input_panel.maybe_save_changes():
+            return False
         self.parting_plane_panel.commit_pending_input()
         if not self._modified or self._project_path is None:
             then()
@@ -1030,6 +1050,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(self.window_title())
         # Every change of the open project ends here (mold top, parting plane, alloy).
         self.workflow_steps_panel.set_project(self._loaded_project)
+        self._update_gating()
 
     @property
     def mold_orientation(self) -> MoldOrientation | None:
@@ -1183,6 +1204,7 @@ class MainWindow(QMainWindow):
             self._left_panel_heights.panels_shown()
 
     def _show_import(self, result: ImportResult) -> None:
+        main_window_gating.model_replaced(self, result)
         self.show_surface(result.mesh)
         self._import_result = result
         self.model_panel.set_result(result)
@@ -1359,6 +1381,39 @@ class MainWindow(QMainWindow):
     def _on_markers_visible(self, visible: bool) -> None:
         main_window_zones.on_markers_visible(self, visible)
 
+    # -- gating calculation ------------------------------------------------------------
+
+    def show_gating_inputs(self) -> None:
+        """Show the panel for the inputs of the gating calculation."""
+        main_window_gating.show_gating_inputs(self)
+
+    def calculate_gating(self) -> bool:
+        """Calculate the gating system with the inputs of the panel, in the background."""
+        return main_window_gating.calculate(self)
+
+    def _update_gating(self) -> None:
+        main_window_gating.update_gating(self)
+
+    def _place_ingates(self, on: bool) -> None:
+        main_window_gating.place_ingates(self, on)
+
+    def _on_ingate_placed(self, number: int, point_m: object) -> None:
+        main_window_gating.on_ingate_placed(self, number, point_m)
+
+    def _on_gating_inputs_toggled(self, shown: bool) -> None:
+        if shown:
+            main_window_gating.show_gating_inputs(self)
+
+    def _on_gating_result_toggled(self, shown: bool) -> None:
+        if shown:
+            main_window_gating.show_gating_result(self)
+
+    def _stop_placing_without_panel(self) -> None:
+        main_window_gating.stop_placing_without_panel(self)
+
+    def _on_placing_changed(self, _active: bool) -> None:
+        main_window_gating.on_placing_changed(self)
+
     # -- background jobs ---------------------------------------------------------------
 
     def _start_job(
@@ -1499,6 +1554,7 @@ class MainWindow(QMainWindow):
             has_orientation=orientation is not None,
             editable=idle,
         )
+        self._update_gating()
 
     def _panel_has_content(self, panel: QDockWidget) -> bool:
         """Return whether ``panel`` has something to show (see :meth:`_update_view_actions`)."""
@@ -1508,6 +1564,10 @@ class MainWindow(QMainWindow):
             return self._shown is not None
         if panel is self.feeding_zone_panel:
             return self.feeding_zone_panel.analysis is not None
+        if panel is self.gating_input_panel:
+            return self._import_result is not None
+        if panel is self.gating_result_panel:
+            return self.gating_result_panel.result is not None
         # The project, parting plane and workflow steps panels.
         return self._loaded_project is not None
 
@@ -1522,6 +1582,7 @@ class MainWindow(QMainWindow):
 
     def _on_panel_visibility_changed(self, _visible: bool) -> None:
         self._update_view_actions()
+        QTimer.singleShot(0, self, self._stop_placing_without_panel)
 
     def createPopupMenu(self) -> QMenu | None:
         """Return the right-click menu of the panels and the tool bar.
@@ -1586,7 +1647,8 @@ class MainWindow(QMainWindow):
 
         Without a job, unsaved changes of the project are offered for saving first. When
         the user saves, the window closes once the save has succeeded; when it fails, the
-        window stays open.
+        window stays open. Unsaved gating inputs are asked about last, so that closing again
+        after the save does not ask twice.
         """
         if self._worker is not None:
             event.ignore()
@@ -1602,6 +1664,10 @@ class MainWindow(QMainWindow):
             if answer != QMessageBox.StandardButton.Discard:
                 event.ignore()
                 return
+        if not self.gating_input_panel.maybe_save_changes():
+            event.ignore()
+            return
+        main_window_gating.close_gating(self)
         save_window_layout(self._settings, self)
         self._closed = True
         self._job_success_handler = None
