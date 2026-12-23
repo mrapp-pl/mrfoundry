@@ -20,7 +20,14 @@ import trimesh
 from PySide6.QtCore import QEvent, QPoint, QPointF, QSettings, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDockWidget, QFileDialog, QMainWindow, QMessageBox
+from PySide6.QtWidgets import (
+    QApplication,
+    QDockWidget,
+    QFileDialog,
+    QMainWindow,
+    QMessageBox,
+    QWidget,
+)
 
 from mrfoundry.app.cli import main
 from mrfoundry.app.gating_input_file import (
@@ -929,6 +936,230 @@ def test_an_unknown_reason_is_never_left_out(session: _Session) -> None:
     text = gating_error_text(ValueError("a reason nobody expected"), ".")
     assert "a reason nobody expected" in text
     assert "Not enough memory" in gating_error_text(MemoryError(), ".")
+
+
+# -- keyboard focus --------------------------------------------------------------------
+
+
+def _focused(window: QWidget) -> QWidget:
+    # Not QApplication.focusWidget(), which also needs the window to be active: not guaranteed on
+    # Windows CI. The keys below go to the same widget as those of the user.
+    focused = window.focusWidget()
+    assert focused is not None
+    return focused
+
+
+def _is_in_front(panel: QDockWidget) -> bool:
+    return not panel.visibleRegion().isEmpty()
+
+
+def _press_calculate(session: _Session, how: str) -> None:
+    """Start the calculation as the user does, with the focus where that puts it."""
+    window = session.window
+    panel = window.gating_input_panel
+    if how == "mouse":
+        panel.calculate_button.setFocus()  # as the click does, but not on macOS
+        QTest.mouseClick(panel.calculate_button, Qt.MouseButton.LeftButton)
+    elif how == "keyboard":
+        panel.calculate_button.setFocus()
+        QTest.keyClick(panel.calculate_button, Qt.Key.Key_Space)
+    else:
+        panel.gate_level.edit.setFocus()
+        window.calculate_gating_action.trigger()
+    assert window.is_busy
+
+
+def _start_with_empty_gate_level(session: _Session) -> MainWindow:
+    window = session.start()
+    session.new_project()
+    window.set_parting_plane(0.02)
+    window.gating_inputs_action.trigger()
+    session.load(gate_level_m=None)
+    session.settle()
+    return window
+
+
+@pytest.mark.parametrize("how", ["mouse", "keyboard", "menu"])
+def test_after_a_calculation_the_keys_go_to_the_result(session: _Session, how: str) -> None:
+    window = _start_with_empty_gate_level(session)
+    panel, results = window.gating_input_panel, window.gating_result_panel
+    _press_calculate(session, how)
+    session.finish_job()
+    assert _is_in_front(results)
+    assert not _is_in_front(panel)
+
+    QTest.keyClicks(_focused(window), "7")
+    session.settle()
+    assert panel.gate_level.edit.text() == ""
+    assert results.result is not None
+
+    bar = results.scroll_area.verticalScrollBar()
+    assert bar.maximum() > 0
+    QTest.keyClick(_focused(window), Qt.Key.Key_Down)
+    assert bar.value() > 0
+    QTest.keyClick(_focused(window), Qt.Key.Key_PageDown)
+    assert bar.value() > bar.singleStep()
+
+    reached = []
+    for _ in range(10):
+        QTest.keyClick(_focused(window), Qt.Key.Key_Tab)
+        if not results.isAncestorOf(_focused(window)):
+            break
+        reached.append(_focused(window))
+    assert reached[0] is results.validation_label
+    assert results.value_table in reached
+    assert reached[-1] in (results.ingate_table, results.warnings_label)
+
+
+@pytest.mark.parametrize("how", ["mouse", "keyboard"])
+def test_the_disabled_button_does_not_pass_the_focus_to_a_field(
+    session: _Session, how: str
+) -> None:
+    window = _start_with_empty_gate_level(session)
+    panel = window.gating_input_panel
+    _press_calculate(session, how)
+    QTest.keyClicks(_focused(window), "7")
+    assert panel.gate_level.edit.text() == ""
+    session.finish_job()
+    assert window.gating_result_panel.result is not None
+
+
+def test_text_typed_during_the_calculation_goes_on_in_its_field(session: _Session) -> None:
+    window = _start_with_empty_gate_level(session)
+    panel, results = window.gating_input_panel, window.gating_result_panel
+    field = panel.manual_time.edit
+    _press_calculate(session, "mouse")
+    field.setFocus()
+    field.selectAll()
+    QTest.keyClicks(_focused(window), "1")
+    session.finish_job()
+    assert _is_in_front(panel)
+    assert results.result is None
+    assert "Calculate again." in window.statusBar().currentMessage()
+    QTest.keyClicks(_focused(window), "2")
+    assert field.text() == "12"
+
+    # The panel that stayed behind says the same, and the next result comes to the front.
+    assert "Calculate again." in results.note_label.text()
+    _press_calculate(session, "mouse")
+    session.finish_job()
+    assert _is_in_front(results)
+
+
+def test_a_failed_calculation_of_changed_inputs_does_not_cover_the_field(
+    session: _Session, dialogs: _Dialogs
+) -> None:
+    window = session.start()
+    session.new_project()
+    window.gating_inputs_action.trigger()
+    session.load(flow_split=(0.25, 0.5))
+    session.settle()
+    panel = window.gating_input_panel
+    field = panel.ingates.rows[0].split.edit
+    _press_calculate(session, "mouse")
+    field.setFocus()
+    field.selectAll()
+    QTest.keyClicks(_focused(window), "0.5")
+    session.finish_job()
+    assert not dialogs.errors
+    assert _is_in_front(panel)
+    assert _focused(window) is field
+    assert "Calculate again." in window.statusBar().currentMessage()
+
+
+def test_a_field_behind_another_tab_gets_no_keys_from_the_calculation_on(
+    session: _Session,
+) -> None:
+    window = _start_with_empty_gate_level(session)
+    panel, results = window.gating_input_panel, window.gating_result_panel
+    panel.gate_level.edit.setFocus()
+    window.model_panel.raise_()
+    session.settle()
+    assert window.focusWidget() is panel.gate_level.edit, "Qt leaves the focus there"
+    window.calculate_gating_action.trigger()
+    assert window.is_busy
+    focused = window.focusWidget()
+    assert focused is None or not panel.isAncestorOf(focused)
+    session.finish_job()
+    assert results.result is not None
+    assert results.isAncestorOf(_focused(window))
+
+
+@pytest.mark.parametrize("how", ["mouse", "keyboard"])
+def test_a_floating_input_panel_keeps_the_focus_on_the_button(session: _Session, how: str) -> None:
+    window = _start_with_empty_gate_level(session)
+    panel = window.gating_input_panel
+    panel.setFloating(True)
+    session.settle()
+    _press_calculate(session, how)
+    session.finish_job()
+    assert _is_in_front(window.gating_result_panel)
+    assert _is_in_front(panel)
+    assert _focused(panel) is panel.calculate_button
+    QTest.keyClicks(_focused(panel), "7")
+    assert panel.gate_level.edit.text() == ""
+
+
+def test_a_floating_result_leaves_the_focus_in_the_visible_inputs(session: _Session) -> None:
+    window = _start_with_empty_gate_level(session)
+    panel, results = window.gating_input_panel, window.gating_result_panel
+    results.setFloating(True)
+    _press_calculate(session, "mouse")
+    session.finish_job()
+    assert _is_in_front(panel)
+    assert _focused(window) is panel.calculate_button
+
+
+@pytest.mark.parametrize("floating", [False, True])
+@pytest.mark.parametrize("how", ["mouse", "menu"])
+def test_after_an_error_the_focus_is_in_the_inputs(
+    session: _Session, dialogs: _Dialogs, how: str, floating: bool
+) -> None:
+    window = session.start()
+    session.new_project()
+    window.gating_inputs_action.trigger()
+    session.load(flow_split=(0.25, 0.5))
+    panel = window.gating_input_panel
+    panel.setFloating(floating)
+    session.settle()
+    _press_calculate(session, how)
+    session.finish_job()
+    assert dialogs.errors
+    assert _is_in_front(panel)
+    expected = panel.calculate_button if how == "mouse" else panel.gate_level.edit
+    assert _focused(panel.window()) is expected
+
+
+def test_an_error_brings_the_inputs_back_to_the_front(session: _Session, dialogs: _Dialogs) -> None:
+    window = session.start()
+    session.new_project()
+    session.load()
+    session.calculate()
+    panel, results = window.gating_input_panel, window.gating_result_panel
+    session.load(flow_split=(0.25, 0.5))
+    results.scroll_area.setFocus()
+    assert _is_in_front(results)
+    window.calculate_gating_action.trigger()
+    session.finish_job()
+    assert dialogs.errors
+    assert _is_in_front(panel)
+    assert _focused(window) is panel.calculate_button
+
+
+def test_tab_goes_from_the_scroll_area_of_the_inputs_to_their_first_field(
+    session: _Session,
+) -> None:
+    window = _start_with_empty_gate_level(session)
+    panel = window.gating_input_panel
+    panel.ingates.add_button.click()  # sets the Tab order of the panel again
+    panel.scroll_area.setFocus()
+    reached: list[QWidget] = []
+    while _focused(window) is not panel.gate_level.edit:
+        assert len(reached) < 10
+        QTest.keyClick(_focused(window), Qt.Key.Key_Tab)
+        reached.append(_focused(window))
+        assert panel.isAncestorOf(reached[-1])
+    assert panel.load_button in reached
 
 
 # -- ingates in the 3D view ------------------------------------------------------------
