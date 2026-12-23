@@ -22,7 +22,7 @@ from mrfoundry.app.hot_spot_cost import convergence_check_cost
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.position_text import format_position_mm
 from mrfoundry.geometry.t0 import boxes_union_mesh
-from mrfoundry.project import load_project
+from mrfoundry.project import load_project, save_project
 from mrfoundry.workflow import (
     analyze_hot_spots,
     import_casting_model_from_project,
@@ -36,6 +36,13 @@ DUMBBELL = [
     ((0.04, 0.015, 0.015), (0.08, 0.025, 0.025)),
 ]
 CUBE = [((0.0, 0.0, 0.0), (0.04, 0.04, 0.04))]
+# The example of issue #2206: two separate cubes with a 1 mm gap, which the grid closes.
+TWO_CUBES = [
+    ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
+    ((0.041, 0.0, 0.0), (0.081, 0.04, 0.04)),
+]
+# A 0.4 mm cube: its size suggests a wrong length unit, which the import warns about.
+TINY_CUBE = [((0.0, 0.0, 0.0), (0.0004, 0.0004, 0.0004))]
 
 
 # The examples of issue #1942: solids far from the origin, as in assembly coordinates.
@@ -97,10 +104,113 @@ def test_dumbbell_lists_two_zones_in_mm(dumbbell: Path, capsys: pytest.CaptureFi
         "necks: 1",
         "neck: zones 1-2, radius 4 mm",
         "k = r / M is a number for comparison only, not a classification",
+        "warnings: 2",
     ]
     # safe for the Windows console code pages; the folder of the project can have any name
     assert out.replace(str(dumbbell), "").isascii()
     assert dumbbell.read_bytes() == before  # nothing is stored
+
+
+def _warning_lines(err: str) -> list[str]:
+    return [line for line in err.splitlines() if line.startswith("warning: ")]
+
+
+def _warning_total(out: str) -> int:
+    (line,) = [line for line in out.splitlines() if line.startswith("warnings: ")]
+    return int(line.removeprefix("warnings: "))
+
+
+def _stored_warning_lines(project: Path, number: int) -> list[str]:
+    record = load_project(project).project.analyses[number - 1]
+    return [f"warning: {warning.message}" for warning in record.warnings]
+
+
+def test_stored_warning_about_a_closed_gap_is_printed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issue #2206: the table looked clean although the grid had closed the gap."""
+    project = _project(tmp_path, TWO_CUBES, "two", spacing_mm="4.5")
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    (line,) = _warning_lines(captured.err)
+    assert "gaps narrower than a voxel are closed on the grid" in line
+    assert [line] == _stored_warning_lines(project, 1)
+    assert "zones: 1" in captured.out  # the two cubes became one
+    assert _warning_total(captured.out) == 1
+
+
+def test_stored_warnings_come_before_those_of_the_hot_spot_step(
+    dumbbell: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["hot-spots", str(dumbbell)]) == cli.EXIT_OK
+    lines = _warning_lines(capsys.readouterr().err)
+    stored = _stored_warning_lines(dumbbell, 1)
+    assert len(stored) == 1
+    assert lines[:1] == stored
+    assert len(lines) == 2
+    assert "so the hot spots, feeding zones and necks in it" in lines[1]
+
+
+def test_import_warning_stored_and_read_again_is_printed_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = _project(tmp_path, TINY_CUBE, "tiny", spacing_mm="0.05")
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    (line,) = _warning_lines(captured.err)
+    assert "check the length unit of the file" in line
+    assert _warning_total(captured.out) == 1
+
+
+def test_import_warning_missing_from_the_analysis_is_printed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The model is read again, so a warning of this reading counts even if none is stored."""
+    project = _project(tmp_path, TINY_CUBE, "tiny", spacing_mm="0.05")
+    loaded = load_project(project)
+    (record,) = loaded.project.analyses
+    cleared = record.model_copy(update={"warnings": []})
+    save_project(
+        loaded.project.model_copy(update={"analyses": [cleared]}),
+        project,
+        loaded.files,
+        provenance=loaded.provenance,
+    )
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    (line,) = _warning_lines(captured.err)
+    assert "check the length unit of the file" in line
+    assert _warning_total(captured.out) == 1
+
+
+def test_warnings_are_those_of_the_chosen_analysis(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = _project(tmp_path, TWO_CUBES, "two", spacing_mm="4.5")
+    assert cli.main(["analyze", str(project), "--spacing-mm", "0.9"]) == cli.EXIT_OK
+    assert _stored_warning_lines(project, 2) == []
+    for number, expected in (("1", 1), ("2", 0)):
+        capsys.readouterr()
+        assert cli.main(["hot-spots", str(project), "--analysis", number]) == cli.EXIT_OK
+        captured = capsys.readouterr()
+        assert len(_warning_lines(captured.err)) == expected
+        assert _warning_total(captured.out) == expected
+
+
+def test_the_total_counts_the_warnings_of_the_checks_too(
+    dumbbell: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The check at h repeats the warning of the hot spot step; it is printed once."""
+    code = cli.main(["hot-spots", str(dumbbell), "--convergence", "--riser-zone", "1"])
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_OK
+    lines = _warning_lines(captured.err)
+    assert len(lines) == len(set(lines)) == 3
+    assert "Heuvers criterion" in lines[-1]
+    assert _warning_total(captured.out) == 3
 
 
 def test_numbers_are_the_ones_of_the_zone_table(dumbbell: Path) -> None:
@@ -395,7 +505,7 @@ def test_unmatched_positions_use_the_spacing_of_their_own_grid() -> None:
         warnings=(),
     )
     out = io.StringIO()
-    _print_convergence(result, out, io.StringIO())  # type: ignore[arg-type]
+    _print_convergence(result, out)  # type: ignore[arg-type]
     assert [line for line in out.getvalue().splitlines() if line.startswith("unmatched")] == [
         "unmatched: zone 1 at h: position (12021, 0, 0) mm, r = 20 mm",
         "unmatched: zone 1 at h/2: position (12021.3, 0, 0) mm, r = 20 mm",
