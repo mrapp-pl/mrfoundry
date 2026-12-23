@@ -263,6 +263,7 @@ from mrfoundry.analysis.modulus import (
     _region_moduli,
     volume_deviation_warning,
 )
+from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import checked_total_volume_m3
 from mrfoundry.mesh.resolution import (
@@ -682,6 +683,29 @@ def _diameters_across_ridge_m(
     return result
 
 
+def _too_few_voxels_texts(count: float) -> tuple[str, str]:
+    """A voxel count below :data:`MIN_VOXELS_ACROSS_WALL` and that minimum, for a message."""
+    return outside_limit_texts(count, MIN_VOXELS_ACROSS_WALL, side="below", value_spec=".2f")
+
+
+def _prominence_texts_mm(
+    prominence_m: float, unresolved_above_m: float, min_prominence_m: float
+) -> tuple[str, str, str]:
+    """The largest unresolved prominence, the value it is above and the hot spot threshold, in
+    millimeters, for a message: two decimals, or more where these would write the prominence
+    or the threshold as the value they are above."""
+    above_mm = unresolved_above_m * 1e3
+    # The conversion can round a prominence just above the limit onto it.
+    prominence_mm = max(prominence_m * 1e3, math.nextafter(above_mm, math.inf))
+    prominence_text, above_text = outside_limit_texts(
+        prominence_mm, above_mm, side="above", value_spec=".2f", limit_spec=".2f"
+    )
+    threshold_text, _ = outside_limit_texts(
+        min_prominence_m * 1e3, above_mm, side="above", value_spec=".2f", limit_spec=".2f"
+    )
+    return prominence_text, above_text, threshold_text
+
+
 def _thin_wall_warnings(
     field: DistanceField, inside_values_m: NDArray[np.float64]
 ) -> list[RuleWarning]:
@@ -711,6 +735,7 @@ def _thin_wall_warnings(
     if not check.warnings:
         return []
     count = check.value
+    count_text, min_text = _too_few_voxels_texts(count)
     return [
         RuleWarning(
             code=WarningCode.OUT_OF_RANGE,
@@ -718,9 +743,9 @@ def _thin_wall_warnings(
             value=count,
             valid_range=voxels_across_wall_range(MIN_VOXELS_ACROSS_WALL),
             message=(
-                f"only about {count:.2f} voxels across the thinnest wall of the casting "
+                f"only about {count_text} voxels across the thinnest wall of the casting "
                 f"(estimated {estimate.thickness_m:.6g} m, voxel {grid.max_spacing_m:.6g} m; "
-                f"at least {MIN_VOXELS_ACROSS_WALL:g} are needed): the distance field in "
+                f"at least {min_text} are needed): the distance field in "
                 "that wall is unreliable, so the hot spots, feeding zones and necks in it "
                 "and next to it depend on the grid; give a finer voxel spacing"
             ),
@@ -789,9 +814,12 @@ def find_hot_spots(
         sum((size * step) ** 2 for size, step in zip(grid.shape, grid.spacing_m, strict=True))
     )
     if float(values.max()) > grid_diagonal_m:
+        largest_text, diagonal_text = outside_limit_texts(
+            float(values.max()), grid_diagonal_m, side="above"
+        )
         raise ValueError(
-            f"the distance field exceeds the grid diagonal ({float(values.max()):.6g} m > "
-            f"{grid_diagonal_m:.6g} m), so it is not a distance field of this grid"
+            f"the distance field exceeds the grid diagonal ({largest_text} m > "
+            f"{diagonal_text} m), so it is not a distance field of this grid"
         )
     spacing = np.asarray(grid.spacing_m, dtype=np.float64)
     # Before the steps below, so its working memory does not add to theirs.
@@ -1023,6 +1051,7 @@ def find_hot_spots(
         # A diameter of exactly MIN_VOXELS_ACROSS_WALL voxels is resolved, also when the
         # single-precision field puts it a rounding error below.
         if across * (1.0 + field.rounding_rtol(radius)) < MIN_VOXELS_ACROSS_WALL:
+            across_text, min_text = _too_few_voxels_texts(across)
             warnings.append(
                 RuleWarning(
                     code=WarningCode.OUT_OF_RANGE,
@@ -1030,8 +1059,8 @@ def find_hot_spots(
                     value=across,
                     valid_range=voxels_across_wall_range(MIN_VOXELS_ACROSS_WALL),
                     message=(
-                        f"hot spot {z + 1} has an inscribed diameter of only {across:.2f} "
-                        f"voxels (fewer than {MIN_VOXELS_ACROSS_WALL:g}); its position and "
+                        f"hot spot {z + 1} has an inscribed diameter of only {across_text} "
+                        f"voxels (fewer than {min_text}); its position and "
                         "its existence depend on the grid"
                     ),
                 )
@@ -1041,6 +1070,9 @@ def find_hot_spots(
             worst = max(mine, key=lambda i: (absorbed[i][1], -i))
             worst_prominence = absorbed[worst][1]
             where = _triple(absorbed_index[worst])
+            worst_text, above_text, threshold_text = _prominence_texts_mm(
+                worst_prominence, unresolved_above, min_prominence_m
+            )
             warnings.append(
                 RuleWarning(
                     code=WarningCode.OUT_OF_RANGE,
@@ -1049,9 +1081,9 @@ def find_hot_spots(
                     valid_range=ValidityRange(min=0.0, max=unresolved_above, unit="m"),
                     message=(
                         f"the zone of hot spot {z + 1} holds {len(mine)} maxima with a "
-                        f"prominence between {unresolved_above * 1e3:.2f} mm and the "
-                        f"threshold {min_prominence_m * 1e3:.2f} mm (the largest, "
-                        f"{worst_prominence * 1e3:.2f} mm, at voxel {where}); they may be "
+                        f"prominence between {above_text} mm and the "
+                        f"threshold {threshold_text} mm (the largest, "
+                        f"{worst_text} mm, at voxel {where}); they may be "
                         "separate hot spots that the grid does not resolve: repeat with a "
                         "finer grid"
                     ),

@@ -1,13 +1,20 @@
-"""A voxel count below the minimum never reads as the minimum in a warning (issue #965)."""
+"""A value outside its limit never reads as the limit in a warning (issues #965 and #1765)."""
 
 import re
+from decimal import Decimal
 
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
 from mrfoundry.mesh import MIN_VOXELS_ACROSS_WALL, voxels_across_wall
-from mrfoundry.mesh.resolution import model_extent_warnings, wall_resolution_check
+from mrfoundry.mesh.resolution import (
+    WallEstimate,
+    hidden_section_warnings,
+    model_extent_warnings,
+    thinner_section_warning,
+    wall_resolution_check,
+)
 
 VOXEL_M = 0.001
 
@@ -91,3 +98,75 @@ def test_the_count_always_reads_below_the_minimum(min_voxels: float, shortfall: 
     for message in messages:
         count, minimum = _count_and_minimum(message)
         assert float(count) < float(minimum)
+
+
+def _wall_and_extent(given_wall_m: float, min_extent_m: float, spacing_m: float) -> tuple[str, str]:
+    """The given wall and the smaller model extent as the message writes them."""
+    (warning,) = model_extent_warnings(min_extent_m, spacing_m, given_wall_m=given_wall_m)
+    wall = re.search(r"given thinnest wall of (\S+) m is thicker than the model", warning.message)
+    extent = re.search(r"smallest bounding-box extent is (\S+) m", warning.message)
+    assert wall is not None, warning.message
+    assert extent is not None, warning.message
+    return wall[1], extent[1]
+
+
+@pytest.mark.parametrize("voxels", [8.0, 2.0])  # enough voxels, too few voxels
+@pytest.mark.parametrize(
+    ("given_wall_m", "min_extent_m", "texts"),
+    [
+        (0.4, 0.04, ("0.4", "0.04")),
+        (0.0400001, 0.04, ("0.0400001", "0.04")),
+        (0.04000004, 0.04, ("0.04000004", "0.04")),
+        # Six digits write this extent above the given wall.
+        (0.12345691, 0.12345678, ("0.123457", "0.1234568")),
+    ],
+)
+def test_a_given_wall_above_the_extent_reads_above_it(
+    given_wall_m: float, min_extent_m: float, voxels: float, texts: tuple[str, str]
+) -> None:
+    assert _wall_and_extent(given_wall_m, min_extent_m, min_extent_m / voxels) == texts
+
+
+@given(
+    min_extent_m=st.floats(min_value=1e-3, max_value=10.0),
+    excess=st.floats(min_value=1.1e-9, max_value=1.0),
+)
+def test_the_given_wall_always_reads_above_the_extent(min_extent_m: float, excess: float) -> None:
+    wall, extent = _wall_and_extent(min_extent_m * (1.0 + excess), min_extent_m, min_extent_m / 8.0)
+    assert Decimal(wall) > Decimal(extent)
+
+
+def test_a_given_wall_within_the_rounding_of_the_extent_keeps_its_text() -> None:
+    # The wall is not reported as thicker, only the voxel count is.
+    (warning,) = model_extent_warnings(0.04, 0.02, given_wall_m=0.04 * (1.0 + 1e-12))
+    assert "the given thinnest wall is 0.04 m" in warning.message
+    assert "extent is 0.04 m" in warning.message
+
+
+@pytest.mark.parametrize(
+    ("section_m", "thickness_m", "texts"),
+    [
+        (0.008, 0.02, ("0.008", "0.02")),
+        (0.01999996, 0.02, ("0.01999996", "0.02")),
+        # Six digits write this estimate below the section.
+        (0.12345725, 0.12345749, ("0.123457", "0.1234575")),
+        # Not thinner than the estimate: the usual digits.
+        (0.02, 0.02, ("0.02", "0.02")),
+        (0.02000004, 0.02, ("0.02", "0.02")),
+    ],
+)
+def test_a_section_thinner_than_the_estimate_reads_thinner(
+    section_m: float, thickness_m: float, texts: tuple[str, str]
+) -> None:
+    estimate = WallEstimate(
+        max_distance_m=thickness_m / 2.0,
+        spacing_m=0.002,
+        thickness_m=thickness_m,
+        hidden_max_distance_m=section_m / 2.0,
+        hidden_thickness_m=section_m,
+    )
+    warning = thinner_section_warning(section_m, estimate)
+    assert warning.value == section_m
+    assert hidden_section_warnings(estimate) == [warning]
+    assert f"a section of about {texts[0]} m next to a thicker one" in warning.message
+    assert f"thinnest-wall estimate ({texts[1]} m) may be" in warning.message
