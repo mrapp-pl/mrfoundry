@@ -1073,7 +1073,8 @@ warning: the volume profile covers the casting alone: the risers fill together w
   the exit code is 0. The inputs of the steps left out are marked `(not used)`: they had no effect
   and were not checked.
 - An input that the calculation refuses is an `error:` line that names the input file, with exit
-  code 1. When one key is wrong, it is named as in the file, with list entries counted from 1:
+  code 1. An error about the value of one key names it as in the file where
+  possible, with list entries counted from 1:
   `riser_volumes_m3[2]` is the second riser volume and `ingates[1].area_m2` the area of the first
   ingate.
 - `--json` also writes the result to a file. Every value is there in SI, not rounded, as `value` and

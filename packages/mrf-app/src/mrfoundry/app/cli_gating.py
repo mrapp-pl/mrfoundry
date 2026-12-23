@@ -181,7 +181,7 @@ not here has the same name in both."""
 
 _FILE_ENTRIES: Final[Mapping[str, str]] = {
     "riser_volumes_m3[{}]": "riser_volumes_m3[{}]",
-    "riser_masses_kg[{}]": "the mass of the riser riser_volumes_m3[{}]",
+    "riser_masses_kg[{}]": "the calculated mass of riser_volumes_m3[{}]",
     "flow_split[{}]": "flow_split[{}]",
     "ingate point {}": "ingates[{}].point_m",
 }
@@ -314,6 +314,7 @@ def _with_file_keys(message: str) -> str:
     # The calculation has one name for an entered and a calculated pour time or ingate area. An
     # input is never "outside the normal range", so that text marks the calculated one.
     if _NOT_REPRESENTABLE in message:
+        keys["pour_time_s"] = "the calculated pour time"
         entries["ingate_areas_m2[{}]"] = "the calculated area of ingate {}"
     else:
         keys["pour_time_s"] = "pour_time.manual.pour_time_s"

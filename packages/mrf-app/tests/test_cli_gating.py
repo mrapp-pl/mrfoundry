@@ -1051,11 +1051,13 @@ def test_an_error_of_the_calculation_names_the_key_of_the_file(
     ("change", "start"),
     [
         pytest.param(
-            (MANUAL, SQRT_MASS.replace("2.0,", "1e308,")), "pour_time_s = inf", id="pour_time"
+            (MANUAL, SQRT_MASS.replace("2.0,", "1e308,")),
+            "the calculated pour time = inf",
+            id="pour_time",
         ),
         pytest.param(
             (GATE_LEVEL, GATE_LEVEL + "riser_volumes_m3 = [1e-4, 1e305]\n"),
-            "the mass of the riser riser_volumes_m3[2] = inf",
+            "the calculated mass of riser_volumes_m3[2] = inf",
             id="riser_mass",
         ),
     ],
