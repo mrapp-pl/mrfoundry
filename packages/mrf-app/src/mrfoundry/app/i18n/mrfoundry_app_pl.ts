@@ -368,6 +368,26 @@
         <translation>Ostrzeżenia:</translation>
     </message>
     <message>
+        <source>Zone {zone}</source>
+        <translation>Strefa {zone}</translation>
+    </message>
+    <message>
+        <source>Grid at {grid}</source>
+        <translation>Siatka przy {grid}</translation>
+    </message>
+    <message>
+        <source>Hot spot {zone} at {grid}, position {position} mm</source>
+        <translation>Gorący węzeł {zone} przy {grid}, położenie {position} mm</translation>
+    </message>
+    <message>
+        <source>Hot spot {zone} at h, position {position} mm, matched with hot spot {fine_zone} at h/2</source>
+        <translation>Gorący węzeł {zone} przy h, położenie {position} mm, dopasowany do gorącego węzła {fine_zone} przy h/2</translation>
+    </message>
+    <message>
+        <source>Zone {zone}, worst neck between zones {far} and {near}, position {position} mm</source>
+        <translation>Strefa {zone}, najgorsze przewężenie między strefami {far} i {near}, położenie {position} mm</translation>
+    </message>
+    <message>
         <source>Feeding routes: select the zones that carry a riser in the zone table (Ctrl+click for more than one); there is no default.</source>
         <translation>Drogi zasilania: zaznacz w tabeli stref strefy, na których stoi nadlew (Ctrl+klik, aby zaznaczyć więcej niż jedną); nie ma wartości domyślnej.</translation>
     </message>
@@ -871,6 +891,38 @@
     <message>
         <source>Show the whole model in the 3D view</source>
         <translation>Pokaż cały model w widoku 3D</translation>
+    </message>
+    <message>
+        <source>&amp;Transparent model (wireframe)</source>
+        <translation>Model prze&amp;zroczysty (siatka)</translation>
+    </message>
+    <message>
+        <source>Draw the model as a wireframe that you can see through</source>
+        <translation>Rysuj model jako siatkę, przez którą widać wnętrze</translation>
+    </message>
+    <message>
+        <source>Show &amp;outline</source>
+        <translation>Pokaż &amp;obrys</translation>
+    </message>
+    <message>
+        <source>Draw the edges of the box around the model</source>
+        <translation>Rysuj krawędzie prostopadłościanu wokół modelu</translation>
+    </message>
+    <message>
+        <source>Stereo re&amp;d/blue</source>
+        <translation>Stereo &amp;czerwono-niebieskie</translation>
+    </message>
+    <message>
+        <source>Draw the 3D view in stereo for red and blue glasses</source>
+        <translation>Rysuj widok 3D w trybie stereo do okularów czerwono-niebieskich</translation>
+    </message>
+    <message>
+        <source>&amp;Zoom to the point under the cursor</source>
+        <translation>Przy&amp;bliż do punktu pod kursorem</translation>
+    </message>
+    <message>
+        <source>Center the 3D view on the point of the model under the cursor and zoom in</source>
+        <translation>Ustaw punkt modelu pod kursorem na środku widoku 3D i przybliż widok</translation>
     </message>
     <message>
         <source>&amp;Standard views</source>

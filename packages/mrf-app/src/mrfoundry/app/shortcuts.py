@@ -105,6 +105,11 @@ WINDOW_SHORTCUTS: Final[Mapping[str, Shortcut]] = MappingProxyType(
         "pan_down_action": Shortcut(fallback="Ctrl+Down", view_3d_only=True),
         "zoom_in_action": Shortcut(fallback="+", view_3d_only=True),
         "zoom_out_action": Shortcut(fallback="-", view_3d_only=True),
+        # The effects of default keys of the 3D library that came back as actions (issue #1911).
+        "wireframe_action": Shortcut(fallback="Ctrl+Shift+W"),
+        "outline_action": Shortcut(fallback="Ctrl+Shift+B"),
+        "stereo_action": Shortcut(fallback="Ctrl+Shift+3"),
+        "zoom_to_point_action": Shortcut(fallback="F", view_3d_only=True),
         "user_guide_action": Shortcut("HelpContents"),
         "keyboard_shortcuts_action": Shortcut(fallback="Ctrl+F1"),
     }

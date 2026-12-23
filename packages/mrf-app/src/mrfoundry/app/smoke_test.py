@@ -77,7 +77,8 @@ SMOKE_TEST_TIMEOUT_S = 120.0
 _LOG_START_S = time.perf_counter()
 """Reference time of the log: when this module was imported.
 
-That is after Python, Qt and VTK are loaded; the CI job times the whole process from outside.
+That is after Python and Qt are loaded and before the main window module, which loads VTK; the CI
+job times the whole process from outside.
 """
 
 _SMOKE_TEST_LANGUAGE = "pl"

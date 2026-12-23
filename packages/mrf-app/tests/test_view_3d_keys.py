@@ -33,15 +33,14 @@ pytestmark = [
 
 # The default keys of pyvista and of the VTK interactor style, as measured on Windows in
 # #766, plus "i" (VTK's key that toggles interactor widgets) and "C" (pyvista's cell
-# picking, sent with Shift). Each is pressed with the 3D view focused. The Up, Down, plus and
-# minus keys are not here: they are camera keys of the app now (see _CAMERA_KEYS).
+# picking, sent with Shift). Each is pressed with the 3D view focused. The Up, Down, plus,
+# minus and F keys are not here: they are camera keys of the app now (see _CAMERA_KEYS).
 _DEFAULT_VIEW_KEYS = (
     "Key_W",
     "Key_S",
     "Key_V",
     "Key_R",
     "Key_B",
-    "Key_F",
     "Key_P",
     "Key_J",
     "Key_T",
@@ -68,6 +67,7 @@ _CAMERA_KEYS = (
     ("Key_Plus", "KeypadModifier", "zoom_in_action"),
     ("Key_Minus", "NoModifier", "zoom_out_action"),
     ("Key_Minus", "KeypadModifier", "zoom_out_action"),
+    ("Key_F", "NoModifier", "zoom_to_point_action"),
 )
 _KEY_EVENTS = ("KeyPressEvent", "KeyReleaseEvent", "CharEvent")
 # A turn of the camera before the keys, so the reset-camera key "r" would show as a change.
@@ -236,7 +236,7 @@ def test_the_camera_keys_do_nothing_without_the_focus_in_the_3d_view(
         pressed = _press_camera_keys(qapp, window, widget)
         assert [fired for _key, _modifier, fired in pressed] == [[]] * len(_CAMERA_KEYS)
     assert _camera(window) == before
-    assert edit.text() == "++--"
+    assert edit.text() == "++--f"
 
 
 def test_a_standard_view_key_works_without_the_focus_in_the_3d_view(

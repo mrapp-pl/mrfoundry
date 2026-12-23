@@ -262,6 +262,7 @@ def test_the_table_is_in_the_order_of_the_window_menus(window: "MainWindow") -> 
         window.orientation_menu,
         window.standard_views_menu,
         window.move_view_menu,
+        window.view_menu,
         window.help_menu,
     )
     menu_order = [action for menu in menus for action in menu.actions()]
