@@ -195,7 +195,8 @@ def save_project(
             or moved into place, for example because the disk is full
             (``errno.ENOSPC``): the error keeps its class and ``errno``, its
             ``filename`` is ``path`` and it does not name the temporary file, which
-            is removed.
+            is removed if the system allows it. An error without an ``errno`` (never
+            one from the system) names ``path`` in its text only.
     """
     _check_size_limit(max_uncompressed_bytes)
     if project.schema_version != CURRENT_SCHEMA_VERSION:
@@ -531,6 +532,9 @@ def _save_write_error(error: OSError, tmp_name: str, path: str | os.PathLike[str
     """
     # An ``OSError`` raised with only a text has no ``strerror``.
     reason = (error.strerror or str(error)).replace(tmp_name, os.fspath(path))
+    if error.errno is None:
+        # With a ``filename``, ``OSError`` would print "[Errno None]" before the text.
+        return type(error)(f"cannot save the project {os.fspath(path)}: {reason}")
     return type(error)(error.errno, f"cannot save the project: {reason}", os.fspath(path))
 
 

@@ -154,8 +154,11 @@ def test_failed_replace_keeps_the_existing_file_and_leaves_no_temp_files(
         raise OSError("disk full")
 
     monkeypatch.setattr(os, "replace", failing_replace)
-    with pytest.raises(OSError, match="disk full"):
+    with pytest.raises(OSError, match="disk full") as excinfo:
         save_project(project.model_copy(update={"name": "Bracket rev B"}), path, files)
+
+    # An error with only a text has no errno to print.
+    assert str(excinfo.value) == f"cannot save the project {path}: disk full"
 
     assert path.read_bytes() == before
     assert [p.name for p in tmp_path.iterdir()] == ["bracket.mrcast"]
