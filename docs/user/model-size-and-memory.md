@@ -216,8 +216,8 @@ changes #377 and #378; [hot-spots.md](../measurements/hot-spots.md#windows-step-
   the block at 3.0 x 10^6 took 12.73 s and added 1435 MiB. The question in the app gives 4.5 to
   16.4 s and 934 bytes per inside voxel at h (the highest value at 1 x 10^6 and above in the
   same table, 933.6, rounded up), from 625 000 inside voxels at h. How busy that PC was is not
-  recorded; another PC, or a busy one, can need more: an earlier run on a loaded machine took up
-  to 22.59 s. Tilted shapes were measured up to
+  recorded; another PC, or a busy one, can need more: an earlier run on a loaded machine had
+  medians up to 22.59 s, its slowest single run took 31.18 s. Tilted shapes were measured up to
   1.0 x 10^6 at h only, the block up to 3.0 x 10^6; beyond that the figures are an extrapolation.
 - The step loads the stored distance field and imports the model again first, so a run of
   `mrf hot-spots` takes longer than the step alone. That extra time was not measured.

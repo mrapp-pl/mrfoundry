@@ -56,8 +56,11 @@ voxel ranges and the threshold. The time range (:data:`CONVERGENCE_TIME_RANGE_S`
 memory per voxel (:data:`CONVERGENCE_MEMORY_BYTES_PER_VOXEL`) both come from the table of the
 section "Convergence step on one Windows PC (2026-12-23)" of the same page: one machine and
 one checkout. The load of the machine during that run was not recorded. The older run on a
-loaded Windows machine ("Windows, ``--step convergence``", 2026-12-08) took up to 22.59 s, so
-another PC, or a busy one, can need more than the range given here. The memory figure holds
+loaded Windows machine ("Windows, ``--step convergence``", 2026-12-08) had medians up to
+22.59 s (slowest single run 31.18 s), and the Linux run of the same date read up to 977 B per
+voxel, so another PC, or a busy one, can need more than the figures given here. As above, they
+are indicative: test shapes, not real castings, and polled memory peaks, which are lower
+bounds of the true peak. The memory figure holds
 from 1.0e6 inside voxels at h: below that the tilted shapes used more per voxel (up to
 1182.7 B at 1.0e5, where the peak itself is 115.5 MiB).
 """

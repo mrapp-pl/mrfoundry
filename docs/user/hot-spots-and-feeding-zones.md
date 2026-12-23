@@ -309,8 +309,8 @@ measurement on one Windows PC of 2026-12-23,
 [hot-spots.md](../measurements/hot-spots.md#convergence-step-on-one-windows-pc-2026-12-23): block 4.50 s,
 tilted plate 14.98 s, tilted cylinder 16.35 s, block at 3 x 10^6 12.73 s; they added 475 to
 899 MiB at 1 x 10^6 and 1435 MiB for the block at 3 x 10^6. How busy that PC was is not
-recorded; another PC, or a busy one, can need more: an earlier run on a loaded machine took up
-to 22.59 s); the memory estimate, "The
+recorded; another PC, or a busy one, can need more: an earlier run on a loaded machine had
+medians up to 22.59 s, its slowest single run took 31.18 s); the memory estimate, "The
 memory estimate for the whole check is about G GiB (the highest measured use per voxel at h,
 for 1 million voxels and more)." (934 bytes per inside voxel at h, the highest figure from
 1.0 x 10^6 inside voxels at h in the same table, 933.6, rounded up: tilted cylinder at
