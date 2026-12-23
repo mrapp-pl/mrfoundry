@@ -318,7 +318,10 @@ choice marks the project as modified; it is written by **File > Save** (see
 replaced, the app asks "Unsaved changes" first.
 
 A model or project that is opened is shown in the isometric view, with its mold top up, or +Z
-without a mold top. The viewing direction of the model before is not kept.
+without a mold top. The viewing direction of the model before is not kept. The whole model is
+shown, with its mold-top arrow and its parting plane. When the 3D view
+changes its size later (the window or a panel is resized, or a panel opens, as after an analysis),
+the camera does not move; **Reset view** shows the whole model again.
 
 Below the six choices, **Reset view** moves the camera of the 3D view so that the whole model is
 shown, together with what is drawn with it (the mold-top arrow, the parting plane, the slice
@@ -534,7 +537,8 @@ Appears at the bottom after Analysis > Find hot spots. It shows a note that the 
 geometric (overheating at corners, cores and chills are not modeled), the label "Not stored in
 the project yet", a summary line ("Feeding zones: N. Minimum prominence of a hot spot: T mm.
 Computed in S s."), the check box "Show markers in the 3D view" (a semi-transparent sphere and
-the zone number at each hot spot; choosing a table row highlights its sphere), the zone table
+the zone number at each hot spot; choosing a table row makes its sphere opaque and puts its
+number, in white, on a black frame), the zone table
 (zone, hot spot position, r, prominence, V, M, cooling surface, contact area, k = r/M,
 warnings), the necks between touching zones and the warnings of the step.
 

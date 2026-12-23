@@ -161,6 +161,30 @@ def test_choosing_a_row_highlights_its_marker_and_the_switch_hides_them(
     assert all(actor.GetVisibility() for actor in markers._spheres.values())
 
 
+def test_the_frame_is_one_more_actor_and_survives_a_language_change(analyzed: MainWindow) -> None:
+    _find(analyzed)
+    panel = _panel(analyzed)
+    markers = analyzed.zone_markers
+    plotter = analyzed.plotter
+    assert markers is not None
+    assert plotter is not None
+    actors = set(plotter.renderer.actors.values())
+
+    panel.select_zone(2)
+    added = set(plotter.renderer.actors.values()) - actors
+    assert len(added) == 1
+    assert markers.chosen_zone == 2
+    assert actors < set(plotter.renderer.actors.values())  # the other numbers stay
+
+    panel.select_zone(0)
+    assert markers.chosen_zone is None
+    assert set(plotter.renderer.actors.values()) == actors
+
+    panel.select_zone(2)
+    analyzed.set_language("pl")
+    assert panel.selected_zone == markers.chosen_zone == 2
+
+
 def test_a_new_analysis_or_model_clears_panel_and_markers(analyzed: MainWindow) -> None:
     _find(analyzed)
     assert analyzed.zone_markers is not None

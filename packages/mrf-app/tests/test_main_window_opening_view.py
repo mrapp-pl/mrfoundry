@@ -1,4 +1,4 @@
-"""The viewing direction of a model or project that is opened after another one (issue #1969).
+"""The view of a model or project that is opened: its direction (issue #1969) and fit (#1970).
 
 As in test_main_window_camera.py, the tests read the camera of a 3D view that need not render.
 """
@@ -156,3 +156,164 @@ def test_a_view_turned_by_the_user_is_kept_by_reset_view_but_not_for_the_next_mo
 
     _open_model(window, model)
     _assert_view(window, _isometric_view("+z"))
+
+
+# -- the fit of the camera (issue #1970) --------------------------------------------------
+
+
+@pytest.fixture
+def make_sized_window(
+    make_window: Callable[[], "MainWindow"],
+) -> Callable[[tuple[int, int]], "MainWindow"]:
+    """Make a window of a given size whose render window has the size of the 3D view.
+
+    The camera is fitted to the size of the render window. ``QOpenGLWidget`` passes a resize on
+    to it (``resizeGL``) only when it has an OpenGL context, which the ``offscreen`` platform
+    does not give it; there an event filter passes the size on, in the same resize event.
+
+    A window that is not shown (Windows, see ``make_window``) gets no resize events, so its
+    render window keeps one size: there the tests of the panel width cannot catch a wrong fit,
+    and only the parting-plane test can.
+    """
+    from PySide6.QtCore import QEvent, QObject
+    from PySide6.QtGui import QResizeEvent
+    from pyvistaqt import QtInteractor
+
+    class SizeToRenderWindow(QObject):
+        def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+            if isinstance(watched, QtInteractor) and isinstance(event, QResizeEvent):
+                assert watched.render_window is not None
+                watched.render_window.SetSize(event.size().width(), event.size().height())
+            return False
+
+    def make(size: tuple[int, int]) -> "MainWindow":
+        window = make_window()
+        assert window.plotter is not None
+        if not window.plotter.isValid():  # no OpenGL context
+            window.plotter.installEventFilter(SizeToRenderWindow(window.plotter))
+        _settle(window, size)
+        return window
+
+    return make
+
+
+def _settle(window: "MainWindow", size: tuple[int, int] | None = None) -> None:
+    """Resize ``window`` if asked, and let Qt finish the layout of its panels and 3D view."""
+    from PySide6.QtWidgets import QApplication
+
+    if size is not None:
+        window.resize(*size)
+    for _ in range(10):
+        QApplication.processEvents()
+
+
+def _camera(window: "MainWindow") -> NDArray[np.float64]:
+    """Return the position, the focal point and the up vector of the camera."""
+    assert window.plotter is not None
+    camera = window.plotter.renderer.GetActiveCamera()
+    return np.array([camera.GetPosition(), camera.GetFocalPoint(), camera.GetViewUp()])
+
+
+def _picture_extent(window: "MainWindow", points_m: NDArray[np.float64]) -> float:
+    """Return how far ``points_m`` reach from the center of the picture; its edges are at 1."""
+    assert window.plotter is not None
+    renderer = window.plotter.renderer
+    matrix = renderer.GetActiveCamera().GetCompositeProjectionTransformMatrix(
+        renderer.GetTiledAspectRatio(), -1.0, 1.0
+    )
+    transform = np.array([[matrix.GetElement(i, j) for j in range(4)] for i in range(4)])
+    points = np.column_stack([points_m, np.ones(len(points_m))]) @ transform.T
+    return float(np.abs(points[:, :2] / points[:, 3:]).max())
+
+
+def _model_corners_m(window: "MainWindow") -> NDArray[np.float64]:
+    assert window.surface_mesh is not None
+    x_m, y_m, z_m = np.asarray(window.surface_mesh.bounds_m).T
+    return np.array([[x, y, z] for x in x_m for y in y_m for z in z_m])
+
+
+def _assert_fitted(window: "MainWindow") -> None:
+    """The whole model is in the picture, exactly as Reset view would show it."""
+    _settle(window)
+    assert _picture_extent(window, _model_corners_m(window)) < 1.0
+    fitted = _camera(window)
+    window.reset_view()
+    np.testing.assert_allclose(fitted, _camera(window), atol=1e-9)
+
+
+@pytest.mark.parametrize("size", [(1280, 800), (1600, 1000), (1920, 1080)])
+def test_the_first_opened_project_is_shown_whole_although_its_panels_narrow_the_view(
+    make_sized_window: Callable[[tuple[int, int]], "MainWindow"], model: Path, size: tuple[int, int]
+) -> None:
+    project = _create_project(make_sized_window(size), model, "plain.mrcast", None)
+    window = make_sized_window(size)
+    assert window.plotter is not None
+    assert window.model_panel.isHidden()
+    width_before_px = window.plotter.width()
+
+    _open_project(window, project)
+
+    _assert_fitted(window)
+    if window.isVisible():  # a hidden window is laid out only when the camera is fitted
+        assert window.plotter.width() < width_before_px
+
+    _open_project(window, project)  # the panels are shown already
+    _assert_fitted(window)
+
+
+def test_a_model_after_a_project_fills_the_view_that_the_hidden_panels_leave(
+    make_sized_window: Callable[[tuple[int, int]], "MainWindow"], model: Path
+) -> None:
+    window = make_sized_window((1600, 1000))
+    _open_model(window, model)
+    _assert_fitted(window)
+    _create_project(window, model, "plain.mrcast", None)
+    _assert_fitted(window)
+    assert window.plotter is not None
+    width_before_px = window.plotter.width()
+
+    _open_model(window, model)
+
+    _assert_fitted(window)
+    if window.isVisible():
+        assert window.plotter.width() > width_before_px
+
+
+def test_a_project_with_a_parting_plane_is_opened_with_the_whole_plane_in_the_view(
+    make_sized_window: Callable[[tuple[int, int]], "MainWindow"], model: Path
+) -> None:
+    window = make_sized_window((1600, 1000))
+    project = _create_project(window, model, "plane.mrcast", "+z")
+    assert window.set_parting_plane(0.0)
+    window.save_project_action.trigger()
+    _finish_job(window)
+    assert not window.is_modified
+
+    _open_project(window, project)
+
+    assert window.mold_top_actor is not None
+    assert window.parting_plane_actor is not None
+    _assert_view(window, _isometric_view("+z"))
+    _assert_fitted(window)
+    plane_m = np.asarray(window.parting_plane_actor.GetMapper().GetInput().points)
+    assert _picture_extent(window, plane_m) < 1.0
+
+
+def test_a_later_resize_does_not_move_the_camera_the_user_has_set(
+    make_sized_window: Callable[[tuple[int, int]], "MainWindow"], model: Path
+) -> None:
+    window = make_sized_window((1600, 1000))
+    project = _create_project(window, model, "plain.mrcast", None)
+    _open_project(window, project)
+    # At once, before Qt has run the event loop again.
+    window.camera_actions["zoom_in_action"].trigger()
+    window.camera_actions["rotate_left_15_action"].trigger()
+    chosen = _camera(window)
+
+    _settle(window)
+    np.testing.assert_array_equal(_camera(window), chosen)
+    _settle(window, (1280, 800))
+    np.testing.assert_array_equal(_camera(window), chosen)
+    window.model_panel.hide()
+    _settle(window)
+    np.testing.assert_array_equal(_camera(window), chosen)

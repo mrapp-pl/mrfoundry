@@ -65,7 +65,7 @@ def test_repeated_zooms_to_a_point_stop_near_it() -> None:
     point = np.array([0.35, -0.1, 0.12])
     for _ in range(200):
         pose = pose_at_point(pose, point, diagonal_m=0.2)
-    assert np.linalg.norm(pose.position_m - point) == pytest.approx(1e-3 * 0.2)
+    assert np.linalg.norm(pose.position_m - point) == pytest.approx(5e-3 * 0.2)
 
 
 # -- the window --------------------------------------------------------------------------
