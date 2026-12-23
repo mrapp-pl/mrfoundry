@@ -759,6 +759,63 @@ def test_valid_parameter_forms() -> None:
     assert vendor.source_keys == ("FictitiousKey",)
 
 
+OTHER_S_SPELLINGS = (
+    "s*kg^-0.5",
+    "s·kg^-0.5",
+    "kg^-0.5*s",
+    "s1/kg^0.5",
+    "s^1/kg^0.5",
+    "kg^-0.5/s^-1",
+    "1/(s^-1*kg^0.5)",
+    "s*kg^0.5/kg",
+    "s2/(s*kg^0.5)",
+)
+"""Unit strings that are s/kg^0.5 written another way (issue #2218)."""
+
+OTHER_UNITS_THAN_S = (
+    "1",
+    "s",
+    "s/kg",
+    "s2/kg",
+    "s^1.5/kg^0.5",
+    "s/kg^1.5",
+    "s*kg^0.5",
+    "kg^0.5/s",
+    "m*s/kg^0.5",
+)
+
+
+def s_spelling_message(unit: str) -> str:
+    return f"unit {unit!r} is 's/kg^0.5' in another spelling; write it as 's/kg^0.5'"
+
+
+@pytest.mark.parametrize("mass_basis", [None, "gross_poured"])
+@pytest.mark.parametrize("unit", OTHER_S_SPELLINGS)
+def test_a_parameter_refuses_another_spelling_of_the_unit_of_s(
+    unit: str, mass_basis: str | None
+) -> None:
+    with pytest.raises(ValidationError) as caught:
+        Parameter.model_validate(
+            parameter(
+                id="my_s",
+                unit=unit,
+                valid_range={"min": 0.0, "max": 1.0, "unit": unit},
+                mass_basis=mass_basis,
+            )
+        )
+    (error,) = caught.value.errors()
+    assert error["loc"] == ("unit",)
+    assert str(error["ctx"]["error"]) == s_spelling_message(unit)
+
+
+@pytest.mark.parametrize("unit", OTHER_UNITS_THAN_S)
+def test_a_parameter_in_another_unit_than_s_still_loads(unit: str) -> None:
+    loaded = Parameter.model_validate(
+        parameter(id="my_value", unit=unit, valid_range={"min": 0.0, "max": 1.0, "unit": unit})
+    )
+    assert loaded.unit == unit
+
+
 def test_applies_to_keys_are_the_closed_list() -> None:
     assert set(AppliesTo.model_fields) == set(APPLIES_TO_KEYS)
     full = AppliesTo.model_validate(
@@ -1634,6 +1691,25 @@ def s_override(**changes: object) -> ProjectOverride:
     }
     data.update(changes)
     return ProjectOverride.model_validate(data)
+
+
+@pytest.mark.parametrize(
+    "basis", [{}, {"mass_basis": "gross_poured", "pour_time_definition": METHOD_A}]
+)
+@pytest.mark.parametrize("unit", OTHER_S_SPELLINGS)
+def test_an_override_refuses_another_spelling_of_the_unit_of_s(
+    unit: str, basis: dict[str, object]
+) -> None:
+    with pytest.raises(ValidationError) as caught:
+        s_override(unit=unit, **basis)
+    (error,) = caught.value.errors()
+    assert error["loc"] == ("unit",)
+    assert str(error["ctx"]["error"]) == s_spelling_message(unit)
+
+
+@pytest.mark.parametrize("unit", OTHER_UNITS_THAN_S)
+def test_an_override_in_another_unit_than_s_still_loads(unit: str) -> None:
+    assert s_override(parameter_id="my_value", unit=unit).unit == unit
 
 
 def test_an_override_of_s_or_mu_is_checked_like_the_value_it_replaces(
