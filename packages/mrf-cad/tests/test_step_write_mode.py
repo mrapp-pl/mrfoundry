@@ -128,6 +128,21 @@ def test_the_temporary_file_is_private_while_it_is_checked(
     assert _mode(target) == 0o600
 
 
+def test_a_mode_set_during_the_export_is_kept(
+    target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target.chmod(0o644)
+
+    def make_target_private(shape: TopoDS_Shape, path: str) -> None:
+        target.chmod(0o600)
+
+    monkeypatch.setattr(step_io, "verify_step_file", make_target_private)
+    write_step(_box(), target, verify=True)
+
+    assert _mode(target) == 0o600
+    assert target.read_bytes().startswith(STEP_MAGIC)
+
+
 def test_an_error_from_setting_the_mode_names_the_target(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

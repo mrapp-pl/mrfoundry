@@ -1638,9 +1638,11 @@ def write_step(
     far as the process may set them, as ``save_project`` does (see
     :func:`~mrfoundry.project.archive.keep_owner_and_mode`). If the group is not kept, the new
     group gets no more than the old bits for others (``0o660`` becomes ``0o600``). A read-only
-    file is replaced and stays read-only. Until the new file is complete, and with ``verify``
-    read back, only its owner may read the temporary file. A new file follows the umask. On
-    Windows nothing is copied.
+    file is replaced and stays read-only. A process that may not keep the owner and replaces
+    another user's ``0o600`` file leaves a ``0o600`` file of its own, which the original owner
+    cannot read. The temporary file is set to ``0o600`` right after it is created, where the
+    file system allows it, and gets its final mode just before it is moved into place. A new
+    file follows the umask. On Windows nothing is copied.
 
     The OCCT writer is configured through process-wide parameters. They are restored
     after the call; access to them is serialized with a module-level lock.
@@ -1708,8 +1710,9 @@ def write_step(
         try:
             if existing is not None:
                 # The final mode comes last, because it may stop the owner from reading the
-                # file back. Until then nobody else may read what can be a private file.
-                with contextlib.suppress(OSError):  # a file system without modes
+                # file back. Until then the file is private, because the replaced one can be.
+                # Best effort: ``keep_owner_and_mode`` reports an error that must stop the export.
+                with contextlib.suppress(OSError):
                     os.fchmod(fd, _PRIVATE_MODE)
         finally:
             os.close(fd)
@@ -1718,6 +1721,8 @@ def write_step(
         if verify:
             verify_step_file(shape, temp_name)
         if existing is not None:
+            # Read again: the user may have changed the mode during the translation.
+            existing = existing_regular_file(target) or existing
             with open(temp_name, "rb") as file:
                 keep_owner_and_mode(file.fileno(), existing)
         os.replace(temp_name, target)
