@@ -844,6 +844,391 @@
     </message>
 </context>
 <context>
+    <name>GatingResultPanel</name>
+    <message>
+        <source>Gating calculation</source>
+        <translation>Obliczenie układu wlewowego</translation>
+    </message>
+    <message>
+        <source>Values of the gating calculation</source>
+        <translation>Wartości z obliczenia układu wlewowego</translation>
+    </message>
+    <message>
+        <source>Ingates</source>
+        <translation>Wlewy doprowadzające</translation>
+    </message>
+    <message>
+        <source>This model is not validated against measured pours. It is a quasi-steady hydraulic calculation, not a filling simulation.</source>
+        <translation>Ten model nie został zweryfikowany pomiarami rzeczywistych zalewań. To quasi-ustalone obliczenie hydrauliczne, a nie symulacja wypełniania formy.</translation>
+    </message>
+    <message>
+        <source>Not stored in the project: saving the project does not save this result.</source>
+        <translation>Wynik nie jest przechowywany w projekcie: zapisanie projektu go nie zapisuje.</translation>
+    </message>
+    <message>
+        <source>No gating calculation yet.</source>
+        <translation>Nie ma jeszcze obliczenia układu wlewowego.</translation>
+    </message>
+    <message>
+        <source>Pour time: {method}.</source>
+        <translation>Czas zalewania: {method}.</translation>
+    </message>
+    <message>
+        <source>Choke by the gating ratio: {element}.</source>
+        <translation>Zwężka według przełożenia układu: {element}.</translation>
+    </message>
+    <message>
+        <source>The entered ingate areas change this: another element can be the smallest, or the choke has another size. {warning}</source>
+        <translation>Podane pola wlewów doprowadzających to zmieniają: najmniejszy może być inny element albo zwężka ma inną wielkość. {warning}</translation>
+    </message>
+    <message>
+        <source>The filter area follows from {criterion}.</source>
+        <translation>Pole filtra wynika z: {criterion}.</translation>
+    </message>
+    <message>
+        <source>Number of warnings, listed below: {count}</source>
+        <translation>Liczba ostrzeżeń, wymienionych poniżej: {count}</translation>
+    </message>
+    <message>
+        <source>The pour time chart does not cover the mass, and a chart is never extrapolated. Without a pour time there is no flow, no choke, no areas, no ingate velocities and no filter areas.</source>
+        <translation>Wykres czasu zalewania nie obejmuje tej masy, a wykresu nigdy się nie ekstrapoluje. Bez czasu zalewania nie ma przepływu, zwężki, pól przekroju, prędkości we wlewach doprowadzających ani pól filtrów.</translation>
+    </message>
+    <message>
+        <source>from the square root of the mass</source>
+        <translation>z pierwiastka z masy</translation>
+    </message>
+    <message>
+        <source>from the pour time chart of the foundry</source>
+        <translation>z wykresu czasu zalewania odlewni</translation>
+    </message>
+    <message>
+        <source>entered by the engineer</source>
+        <translation>podany przez inżyniera</translation>
+    </message>
+    <message>
+        <source>sprue bottom</source>
+        <translation>dół wlewu głównego</translation>
+    </message>
+    <message>
+        <source>runner</source>
+        <translation>belka wlewowa</translation>
+    </message>
+    <message>
+        <source>ingates (their total area)</source>
+        <translation>wlewy doprowadzające (ich łączne pole)</translation>
+    </message>
+    <message>
+        <source>the filter capacity</source>
+        <translation>wydajności filtra</translation>
+    </message>
+    <message>
+        <source>the ratio of the filter area to the choke area</source>
+        <translation>stosunku pola filtra do pola przekroju zwężki</translation>
+    </message>
+    <message>
+        <source>Levels and heights</source>
+        <translation>Poziomy i wysokości</translation>
+    </message>
+    <message>
+        <source>Effective head</source>
+        <translation>Efektywna wysokość ciśnienia metalostatycznego</translation>
+    </message>
+    <message>
+        <source>Masses</source>
+        <translation>Masy</translation>
+    </message>
+    <message>
+        <source>Pour</source>
+        <translation>Zalewanie</translation>
+    </message>
+    <message>
+        <source>Choke</source>
+        <translation>Zwężka</translation>
+    </message>
+    <message>
+        <source>Areas by the gating ratio</source>
+        <translation>Pola przekroju według przełożenia układu</translation>
+    </message>
+    <message>
+        <source>Filters</source>
+        <translation>Filtry</translation>
+    </message>
+    <message>
+        <source>Casting height</source>
+        <translation>Wysokość odlewu</translation>
+    </message>
+    <message>
+        <source>Casting height above the reference gate level</source>
+        <translation>Wysokość odlewu nad poziomem odniesienia wlewów doprowadzających</translation>
+    </message>
+    <message>
+        <source>Level of the casting bottom</source>
+        <translation>Poziom spodu odlewu</translation>
+    </message>
+    <message>
+        <source>Level of the casting top</source>
+        <translation>Poziom wierzchu odlewu</translation>
+    </message>
+    <message>
+        <source>Reference gate level</source>
+        <translation>Poziom odniesienia wlewów doprowadzających</translation>
+    </message>
+    <message>
+        <source>Metal level</source>
+        <translation>Poziom metalu</translation>
+    </message>
+    <message>
+        <source>Metal head</source>
+        <translation>Wysokość ciśnienia metalostatycznego</translation>
+    </message>
+    <message>
+        <source>Effective head from the real shape</source>
+        <translation>Efektywna wysokość ciśnienia z rzeczywistego kształtu</translation>
+    </message>
+    <message>
+        <source>Literature effective head</source>
+        <translation>Efektywna wysokość ciśnienia z literatury</translation>
+    </message>
+    <message>
+        <source>Filled volume fraction</source>
+        <translation>Udział wypełnionej objętości</translation>
+    </message>
+    <message>
+        <source>Level the metal reaches in the casting, above the reference gate level</source>
+        <translation>Poziom, do którego metal sięga w odlewie, nad poziomem odniesienia wlewów doprowadzających</translation>
+    </message>
+    <message>
+        <source>Peak-to-mean flow ratio</source>
+        <translation>Stosunek przepływu największego do średniego</translation>
+    </message>
+    <message>
+        <source>Casting mass</source>
+        <translation>Masa odlewu</translation>
+    </message>
+    <message>
+        <source>Riser mass</source>
+        <translation>Masa nadlewu</translation>
+    </message>
+    <message>
+        <source>Gating system mass</source>
+        <translation>Masa układu wlewowego</translation>
+    </message>
+    <message>
+        <source>Gross poured mass</source>
+        <translation>Masa zalewana brutto</translation>
+    </message>
+    <message>
+        <source>Yield</source>
+        <translation>Uzysk</translation>
+    </message>
+    <message>
+        <source>Pour time</source>
+        <translation>Czas zalewania</translation>
+    </message>
+    <message>
+        <source>Mean volume flow</source>
+        <translation>Średni przepływ objętościowy</translation>
+    </message>
+    <message>
+        <source>Choke area</source>
+        <translation>Pole przekroju zwężki</translation>
+    </message>
+    <message>
+        <source>Choke area from the literature effective head</source>
+        <translation>Pole przekroju zwężki z efektywnej wysokości ciśnienia z literatury</translation>
+    </message>
+    <message>
+        <source>Choke area over that from the literature effective head</source>
+        <translation>Stosunek pola przekroju zwężki do pola z efektywnej wysokości ciśnienia z literatury</translation>
+    </message>
+    <message>
+        <source>Sprue bottom area</source>
+        <translation>Pole przekroju dołu wlewu głównego</translation>
+    </message>
+    <message>
+        <source>Runner area</source>
+        <translation>Pole przekroju belki wlewowej</translation>
+    </message>
+    <message>
+        <source>Total ingate area by the gating ratio</source>
+        <translation>Łączne pole przekroju wlewów doprowadzających według przełożenia układu</translation>
+    </message>
+    <message>
+        <source>Area of one filter from its capacity</source>
+        <translation>Pole jednego filtra z jego wydajności</translation>
+    </message>
+    <message>
+        <source>Area of one filter from the choke area</source>
+        <translation>Pole jednego filtra z pola przekroju zwężki</translation>
+    </message>
+    <message>
+        <source>Required area of one filter</source>
+        <translation>Wymagane pole jednego filtra</translation>
+    </message>
+    <message>
+        <source>{quantity}, no. {number}</source>
+        <translation>{quantity}, nr {number}</translation>
+    </message>
+    <message>
+        <source>{quantity} (for comparison only)</source>
+        <translation>{quantity} (tylko do porównania)</translation>
+    </message>
+    <message>
+        <source>above the limit</source>
+        <translation>powyżej limitu</translation>
+    </message>
+    <message>
+        <source>within the limit</source>
+        <translation>w granicach limitu</translation>
+    </message>
+    <message>
+        <source>Ingates (the level is relative to the reference gate level, the flow and the velocity are means over the pour):</source>
+        <translation>Wlewy doprowadzające (poziom podano względem poziomu odniesienia wlewów doprowadzających, a przepływ i prędkość to średnie z całego zalewania):</translation>
+    </message>
+    <message>
+        <source>Quantity</source>
+        <translation>Wielkość</translation>
+    </message>
+    <message>
+        <source>Value</source>
+        <translation>Wartość</translation>
+    </message>
+    <message>
+        <source>Unit</source>
+        <translation>Jednostka</translation>
+    </message>
+    <message>
+        <source>Ingate</source>
+        <translation>Wlew</translation>
+    </message>
+    <message>
+        <source>Level
+(mm)</source>
+        <translation>Poziom
+(mm)</translation>
+    </message>
+    <message>
+        <source>Area
+(cm²)</source>
+        <translation>Pole
+(cm²)</translation>
+    </message>
+    <message>
+        <source>Flow
+(cm³/s)</source>
+        <translation>Przepływ
+(cm³/s)</translation>
+    </message>
+    <message>
+        <source>Velocity
+(m/s)</source>
+        <translation>Prędkość
+(m/s)</translation>
+    </message>
+    <message>
+        <source>Limit
+(m/s)</source>
+        <translation>Limit
+(m/s)</translation>
+    </message>
+    <message>
+        <source>Velocity check</source>
+        <translation>Ocena prędkości</translation>
+    </message>
+    <message>
+        <source>No warnings.</source>
+        <translation>Brak ostrzeżeń.</translation>
+    </message>
+    <message>
+        <source>Warnings:</source>
+        <translation>Ostrzeżenia:</translation>
+    </message>
+    <message>
+        <source>Ingate {number}: {warning}</source>
+        <translation>Wlew doprowadzający {number}: {warning}</translation>
+    </message>
+    <message>
+        <source>Given without a source: {parameter}. The result has low confidence.</source>
+        <translation>Podano bez źródła: {parameter}. Wynik ma niską wiarygodność.</translation>
+    </message>
+    <message>
+        <source>The ingate velocity limit of {limit} m/s has no verified source for this alloy family, so the velocity check has low confidence.</source>
+        <translation>Limit prędkości we wlewach doprowadzających, {limit} m/s, nie ma zweryfikowanego źródła dla tej rodziny stopów, więc ocena prędkości ma niską wiarygodność.</translation>
+    </message>
+    <message>
+        <source>the velocity of {velocity} m/s is above the limit of {limit} m/s.</source>
+        <translation>prędkość {velocity} m/s przekracza limit {limit} m/s.</translation>
+    </message>
+    <message>
+        <source>The gating system has a filter, but its smallest element is not the sprue bottom. With a filter the sprue bottom must remain the choke.</source>
+        <translation>Układ wlewowy ma filtr, ale jego najmniejszym elementem nie jest dół wlewu głównego. Przy filtrze zwężką musi pozostać dół wlewu głównego.</translation>
+    </message>
+    <message>
+        <source>For a permanent mold the choke area has low confidence.</source>
+        <translation>Dla formy trwałej pole przekroju zwężki ma niską wiarygodność.</translation>
+    </message>
+    <message>
+        <source>The choke formula is stated for gravity pouring into sand molds, but the mold is a permanent mold.</source>
+        <translation>Wzór na zwężkę podano dla zalewania grawitacyjnego do form piaskowych, a ta forma jest trwała.</translation>
+    </message>
+    <message>
+        <source>The metal level is below the top of the casting, so the casting cannot fill: the metal head is {head} mm, and the top is {top} mm above the reference gate level. The effective head is that of the part that fills.</source>
+        <translation>Poziom metalu leży poniżej wierzchu odlewu, więc odlew nie może się wypełnić: wysokość ciśnienia metalostatycznego wynosi {head} mm, a wierzch leży {top} mm nad poziomem odniesienia wlewów doprowadzających. Efektywna wysokość ciśnienia metalostatycznego dotyczy tej części, która się wypełnia.</translation>
+    </message>
+    <message>
+        <source>Literature effective head, for comparison only and not used for the choke: the metal head over the casting height above the reference gate level is {ratio}, below {minimum}. With a metal level this low the literature formula makes the choke of a casting with a constant cross-section too small.</source>
+        <translation>Efektywna wysokość ciśnienia z literatury, tylko do porównania i nieużywana do obliczenia zwężki: stosunek wysokości ciśnienia metalostatycznego do wysokości odlewu nad poziomem odniesienia wlewów doprowadzających wynosi {ratio}, poniżej {minimum}. Przy tak niskim poziomie metalu wzór z literatury daje za małą zwężkę dla odlewu o stałym przekroju.</translation>
+    </message>
+    <message>
+        <source>The mass of {mass} kg is outside the pour time chart, which covers {low} to {high} kg, and a chart is never extrapolated.</source>
+        <translation>Masa {mass} kg leży poza wykresem czasu zalewania, który obejmuje zakres od {low} do {high} kg, a wykresu nigdy się nie ekstrapoluje.</translation>
+    </message>
+    <message>
+        <source>The loss coefficient of {value} is outside the validity range stated with it, {low} to {high}.</source>
+        <translation>Współczynnik wydatku {value} leży poza podanym z nim zakresem ważności, od {low} do {high}.</translation>
+    </message>
+    <message>
+        <source>density of the liquid metal, {value} kg/m³</source>
+        <translation>gęstość ciekłego metalu, {value} kg/m³</translation>
+    </message>
+    <message>
+        <source>density of the solid metal, {value} kg/m³</source>
+        <translation>gęstość metalu w stanie stałym, {value} kg/m³</translation>
+    </message>
+    <message>
+        <source>pour time coefficient, {value} s/√kg</source>
+        <translation>współczynnik czasu zalewania, {value} s/√kg</translation>
+    </message>
+    <message>
+        <source>pour time chart</source>
+        <translation>wykres czasu zalewania</translation>
+    </message>
+    <message>
+        <source>loss coefficient, {value}</source>
+        <translation>współczynnik wydatku, {value}</translation>
+    </message>
+    <message>
+        <source>gravitational acceleration, {value} m/s²</source>
+        <translation>przyspieszenie ziemskie, {value} m/s²</translation>
+    </message>
+    <message>
+        <source>gating ratio</source>
+        <translation>przełożenie układu</translation>
+    </message>
+    <message>
+        <source>ingate velocity limit, {value} m/s</source>
+        <translation>limit prędkości we wlewach doprowadzających, {value} m/s</translation>
+    </message>
+    <message>
+        <source>filter capacity, {value} kg/m²</source>
+        <translation>wydajność filtra, {value} kg/m²</translation>
+    </message>
+    <message>
+        <source>ratio of the filter area to the choke area, {value}</source>
+        <translation>stosunek pola filtra do pola przekroju zwężki, {value}</translation>
+    </message>
+</context>
+<context>
     <name>HelpViewer</name>
     <message>
         <source>This link leads to {address}, which is not part of the offline user guide. The guide does not open it; copy the address into a web browser to see it.</source>
