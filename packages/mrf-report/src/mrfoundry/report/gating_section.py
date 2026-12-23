@@ -17,7 +17,7 @@ Every text from the inputs, the warnings and the source keys goes through
 """
 
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import Final
 
 from mrfoundry.core.units import (
@@ -58,6 +58,7 @@ _GIVEN: Final = "given for this casting"
 _NO_RANGE: Final = "none stated"
 _NOT_APPLICABLE: Final = "not applicable"
 _NOT_GIVEN: Final = "not given"
+_DASH: Final = "\N{EM DASH}"
 
 # Mirrors mrfoundry.rules.gating.POUR_TIME_CHART_MASS_QUANTITY (this package does not depend on
 # mrf-rules directly); a test compares the two.
@@ -111,11 +112,16 @@ def render_gating_section(inputs: GatingInputs, result: Result[GatingCalculation
             with its warnings and source keys.
 
     Raises:
-        ValueError: The result repeats an input with another value, so it was not calculated from
-            ``inputs``.
+        ValueError: The result was not calculated from ``inputs``: it repeats an input with another
+            value, or lacks a source key of a parameter it used. The result does not repeat every
+            input (for example ``mu``, ``g``, the liquid density and the gating ratio), so not every
+            mix-up is found: the caller must pass the inputs of the calculation.
+        TypeError: Source keys or the flow split are a one-shot iterator, which the calculation has
+            already used up.
     """
     calculation = result.value
     _check_same_calculation(inputs, calculation)
+    _check_source_keys(inputs, result)
     sizing = calculation.sizing
     parts = [
         "<section>",
@@ -129,6 +135,7 @@ def render_gating_section(inputs: GatingInputs, result: Result[GatingCalculation
         "<h3>Method</h3>",
         _method(inputs, calculation),
         "<h3>Heights and effective head</h3>",
+        _LEVELS_NOTE,
         _heads_table(calculation),
         "<h3>Masses</h3>",
         _masses_table(calculation),
@@ -141,7 +148,7 @@ def render_gating_section(inputs: GatingInputs, result: Result[GatingCalculation
     else:
         parts.extend(
             [
-                _sizing_table(sizing),
+                _sizing_table(sizing, areas_entered=_areas_entered(inputs)),
                 "<h3>Ingate areas and velocities</h3>",
                 _velocities_table(inputs, sizing),
                 "<h3>Filters</h3>",
@@ -164,18 +171,18 @@ def _check_same_calculation(inputs: GatingInputs, calculation: GatingCalculation
     """Raise when the result repeats an input with another value."""
     masses = calculation.masses
     pairs: list[tuple[str, object, object]] = [
-        ("gate_level_m", inputs.gate_level_m, calculation.heights.reference_level_m),
-        ("metal_level_m", inputs.metal_level_m, calculation.metal_level_m),
+        ("gate_level_m", float(inputs.gate_level_m), calculation.heights.reference_level_m),
+        ("metal_level_m", float(inputs.metal_level_m), calculation.metal_level_m),
         (
             "density_solid_kg_per_m3",
-            inputs.density_solid_kg_per_m3.value,
+            float(inputs.density_solid_kg_per_m3.value),
             masses.density_solid_kg_per_m3,
         ),
-        ("gating_mass_kg", inputs.gating_mass_kg, masses.gating_mass_kg),
-        ("riser_volumes_m3", tuple(inputs.riser_volumes_m3), masses.riser_volumes_m3),
+        ("gating_mass_kg", float(inputs.gating_mass_kg), masses.gating_mass_kg),
+        ("riser_volumes_m3", tuple(map(float, inputs.riser_volumes_m3)), masses.riser_volumes_m3),
         (
             "ingates",
-            [tuple(ingate.point_m) for ingate in inputs.ingates],
+            [tuple(map(float, ingate.point_m)) for ingate in inputs.ingates],
             [placement.snapped.given_point_m for placement in calculation.ingates],
         ),
         ("pour_time", _pour_time_method(inputs.pour_time), calculation.pour_time_method),
@@ -186,7 +193,7 @@ def _check_same_calculation(inputs: GatingInputs, calculation: GatingCalculation
         pairs.append(
             (
                 "velocity_limit",
-                inputs.velocity_limit.velocity_limit_m_per_s.value,
+                float(inputs.velocity_limit.velocity_limit_m_per_s.value),
                 velocities.velocity_limit_m_per_s,
             )
         )
@@ -194,16 +201,64 @@ def _check_same_calculation(inputs: GatingInputs, calculation: GatingCalculation
             pairs.append(
                 (
                     "ingate areas",
-                    [ingate.area_m2 for ingate in inputs.ingates],
+                    [
+                        None if ingate.area_m2 is None else float(ingate.area_m2)
+                        for ingate in inputs.ingates
+                    ],
                     [ingate.area_m2 for ingate in velocities.ingates],
                 )
             )
         if isinstance(inputs.pour_time, ManualPourTime):
-            pairs.append(("pour_time_s", inputs.pour_time.pour_time_s, sizing.pour_time_s))
+            pairs.append(("pour_time_s", float(inputs.pour_time.pour_time_s), sizing.pour_time_s))
         pairs.append(("filters", inputs.filters is None, sizing.filters is None))
     for name, given, repeated in pairs:
         if given != repeated:
             raise ValueError(f"the result was not calculated from these inputs: {name} differs")
+
+
+def _check_source_keys(inputs: GatingInputs, result: Result[GatingCalculation]) -> None:
+    """Raise when the result lacks a source key of a parameter that it used.
+
+    A one-shot iterator would be empty by now, and the section would call a parameter with a
+    source one without, so it is refused.
+    """
+    used: list[tuple[str, Sequence[str]]] = [
+        ("density_solid_kg_per_m3", inputs.density_solid_kg_per_m3.source_keys)
+    ]
+    unused: list[tuple[str, Sequence[str]]] = []
+    pour_time = inputs.pour_time
+    if isinstance(pour_time, SqrtMassPourTime):
+        used.append(("pour_time", pour_time.coefficient_s_per_sqrt_kg.source_keys))
+    elif isinstance(pour_time, ChartPourTime):
+        used.append(("pour_time", pour_time.source_keys))
+    for_sizing: list[tuple[str, Sequence[str]]] = [
+        ("density_liquid_kg_per_m3", inputs.density_liquid_kg_per_m3.source_keys),
+        ("loss_coefficient", inputs.loss_coefficient.source_keys),
+        ("gravity_m_per_s2", inputs.gravity_m_per_s2.source_keys),
+        ("gating_ratio", inputs.gating_ratio.source_keys),
+        ("velocity_limit", inputs.velocity_limit.velocity_limit_m_per_s.source_keys),
+    ]
+    if inputs.filters is not None:
+        for_sizing.extend(
+            ("filters", parameter.source_keys)
+            for parameter in (
+                inputs.filters.capacity_kg_per_m2,
+                inputs.filters.filter_to_choke_ratio,
+            )
+            if parameter is not None
+        )
+    (unused if result.value.sizing is None else used).extend(for_sizing)
+    for name, keys in used + unused:
+        if not isinstance(keys, Sequence):
+            raise TypeError(f"the source keys of {name} must be a tuple of keys")
+    if inputs.flow_split is not None and not isinstance(inputs.flow_split, Sequence):
+        raise TypeError("flow_split must be a sequence of fractions")
+    for name, keys in used:
+        if not set(keys) <= set(result.source_keys):
+            raise ValueError(
+                f"the result was not calculated from these inputs: a source key of {name} is "
+                "not in it"
+            )
 
 
 def _pour_time_method(pour_time: PourTimeInput) -> PourTimeMethod:
@@ -265,9 +320,10 @@ def _inputs_table(inputs: GatingInputs, *, used: bool) -> str:
         _given("Metal level in the pouring basin", _length(inputs.metal_level_m)),
         _sourced("Solid density", inputs.density_solid_kg_per_m3, "kg/m3"),
         _given("Gating system mass", _number(inputs.gating_mass_kg, "kg")),
-        _given(
+        _optional(
             "Riser volumes",
-            ", ".join(_volume(float(volume)) for volume in inputs.riser_volumes_m3) or "no risers",
+            ", ".join(_volume(float(volume)) for volume in inputs.riser_volumes_m3),
+            "no risers",
         ),
         *_pour_time_rows(inputs.pour_time),
         _given("Number of ingates", _exact(len(inputs.ingates))),
@@ -293,20 +349,20 @@ def _inputs_table(inputs: GatingInputs, *, used: bool) -> str:
             _NO_RANGE,
         ),
         ("System type", _e(ratio.system_type), _keys(ratio.source_keys), _NOT_APPLICABLE),
-        _given(
+        _optional(
             "Ingate areas",
             ", ".join(
-                _NOT_GIVEN if ingate.area_m2 is None else _area(float(ingate.area_m2))
+                _NOT_GIVEN if ingate.area_m2 is None else _shown(ingate.area_m2, _area)
                 for ingate in inputs.ingates
             )
             if _areas_entered(inputs)
-            else "not given: taken from the gating ratio, split evenly",
+            else "",
+            "not given: taken from the gating ratio, split evenly",
         ),
-        _given(
+        _optional(
             "Flow split",
-            "not given: in proportion to the ingate areas"
-            if split is None
-            else ", ".join(_number(fraction) for fraction in split),
+            ", ".join(_number(fraction) for fraction in split or ()),
+            "not given: in proportion to the ingate areas" if split is None else "empty",
         ),
         _sourced("Ingate velocity limit", limit.velocity_limit_m_per_s, "m/s"),
         _given(
@@ -327,8 +383,8 @@ def _inputs_table(inputs: GatingInputs, *, used: bool) -> str:
     note = (
         ""
         if used
-        else '<p class="note">The inputs marked "not used" need a pour time. They were neither '
-        "used nor checked, and a missing source of one of them gave no warning.</p>"
+        else '<p class="note">The inputs marked "not used" need a pour time. Their values were '
+        "not used or checked, and a missing source of one of them gave no warning.</p>"
     )
     return (
         f"{_table_open()}<tr><th>Input</th><th>Value</th><th>Source</th><th>Validity range</th>"
@@ -339,6 +395,11 @@ def _inputs_table(inputs: GatingInputs, *, used: bool) -> str:
 def _given(label: str, value: str) -> _InputRow:
     """A row of an input that belongs to this casting, not to the literature or a foundry."""
     return (label, value, _GIVEN, _NOT_APPLICABLE)
+
+
+def _optional(label: str, value: str, otherwise: str) -> _InputRow:
+    """A row of an input of this casting that may be left out (``value`` is then empty)."""
+    return _given(label, value) if value else (label, otherwise, _DASH, _NOT_APPLICABLE)
 
 
 def _sourced(label: str, parameter: SourcedValue, unit: str = "") -> _InputRow:
@@ -371,14 +432,14 @@ def _pour_time_rows(pour_time: PourTimeInput) -> list[_InputRow]:
 def _filter_rows(inputs: GatingInputs) -> list[_InputRow]:
     filters = inputs.filters
     if filters is None:
-        return [_given("Filters", "no filter data")]
-    rows = [_given("Number of filters", _exact(int(filters.count)))]
+        return [_optional("Filters", "", "no filter data")]
+    rows = [_given("Number of filters", _e(filters.count))]
     for label, parameter, unit in (
         ("Filter capacity", filters.capacity_kg_per_m2, "kg/m2"),
         ("Filter face area over choke area", filters.filter_to_choke_ratio, ""),
     ):
         rows.append(
-            (label, _NOT_GIVEN, _NOT_APPLICABLE, _NOT_APPLICABLE)
+            (label, _NOT_GIVEN, _DASH, _NOT_APPLICABLE)
             if parameter is None
             else _sourced(label, parameter, unit)
         )
@@ -391,8 +452,8 @@ def _filter_rows(inputs: GatingInputs) -> list[_InputRow]:
 def _method(inputs: GatingInputs, calculation: GatingCalculation) -> str:
     steps = [
         "The effective head comes from the real shape of the casting, from its volume below a "
-        "series of levels. It sets the choke and everything after it. The loss coefficient must "
-        "have been calibrated with this definition of the effective head; one calibrated with "
+        "series of levels. It sets the choke, and with it the element areas. The loss coefficient "
+        "must have been calibrated with this definition of the effective head; one calibrated with "
         "another definition does not belong to this calculation.",
         "The literature effective head (G1), and the choke it would give, are shown for comparison "
         "only.",
@@ -420,6 +481,13 @@ def _method(inputs: GatingInputs, calculation: GatingCalculation) -> str:
         '<p class="note">G1 to G7 are the equation numbers of the module '
         "<code>mrfoundry.rules.gating</code>.</p>"
     )
+
+
+_LEVELS_NOTE: Final = (
+    '<p class="note">Levels are heights along the mold-top direction in model coordinates, and '
+    "points are in model coordinates. The calculation does not record that direction, so it is not "
+    "shown here.</p>"
+)
 
 
 def _heads_table(calculation: GatingCalculation) -> str:
@@ -487,13 +555,19 @@ def _positions_table(calculation: GatingCalculation) -> str:
     )
 
 
-def _sizing_table(sizing: GatingSizing) -> str:
+def _sizing_table(sizing: GatingSizing, *, areas_entered: bool) -> str:
     areas = sizing.areas
-    return _table(
+    note = (
+        '<p class="note">The choke and the element areas are those of the gating ratio. The ingate '
+        "areas were entered; a warning says so when they move or resize the choke.</p>"
+        if areas_entered
+        else ""
+    )
+    table = _table(
         [
             ("Pour time", _rounded(sizing.pour_time_s, "s")),
             ("Choke area", _area(sizing.choke_area_m2)),
-            ("Choke element", _e(areas.choke.value)),
+            ("Choke element from the gating ratio", _e(areas.choke.value)),
             (
                 "Choke area from the literature head, for comparison only",
                 _area(sizing.literature_choke_area_m2),
@@ -508,6 +582,7 @@ def _sizing_table(sizing: GatingSizing) -> str:
             ("Mean flow", _rounded(sizing.flow_m3_per_s, "m3/s")),
         ]
     )
+    return table + note
 
 
 def _velocities_table(inputs: GatingInputs, sizing: GatingSizing) -> str:
@@ -576,12 +651,27 @@ def _columns(names: Iterable[str], rows: Iterable[Iterable[str]]) -> str:
 
 
 def _keys(keys: Sequence[str]) -> str:
-    return ", ".join(f"<code>{_e(key)}</code>" for key in keys) or _NO_SOURCE
+    """The keys, or that there is no source. The keys of an unused input are not checked, so a
+    single string counts as one key and a blank key as none."""
+    given = (keys,) if isinstance(keys, str) else keys
+    return ", ".join(f"<code>{_e(key)}</code>" for key in given if str(key).strip()) or _NO_SOURCE
 
 
 def _number(value: float, unit: str = "") -> str:
-    """An input, shown exactly. ``float`` because an input may be a NumPy scalar."""
-    return _exact(float(value), unit)
+    """An input, shown exactly."""
+    return _shown(value, lambda number: _exact(number, unit))
+
+
+def _shown(value: float, show: Callable[[float], str]) -> str:
+    """An input as ``show`` writes it; ``float`` because it may be a NumPy scalar.
+
+    An input that was not used was not checked either: what is not a number is shown as text.
+    """
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return _e(value)
+    return show(number)
 
 
 def _rounded(value: float, unit: str = "") -> str:

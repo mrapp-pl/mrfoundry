@@ -9,6 +9,7 @@ import dataclasses
 import html
 import inspect
 import re
+from fractions import Fraction
 from html.parser import HTMLParser
 from typing import Any
 
@@ -106,6 +107,7 @@ class _Rows(HTMLParser):
         super().__init__()
         self.rows: list[list[str]] = []
         self.exact: list[str] = []
+        self.exact_rows: list[list[str]] = []
         self.tags: set[str] = set()
         self.open: list[str] = []
 
@@ -115,9 +117,13 @@ class _Rows(HTMLParser):
             self.open.append(tag)
         if tag == "tr":
             self.rows.append([])
+            self.exact_rows.append([])
         if tag in ("td", "th"):
             self.rows[-1].append("")
-        self.exact.extend(value or "" for name, value in attrs if name == "data-si")
+        exact = [value or "" for name, value in attrs if name == "data-si"]
+        self.exact.extend(exact)
+        if "td" in self.open:
+            self.exact_rows[-1].extend(exact)
 
     def handle_endtag(self, tag: str) -> None:
         assert self.open.pop() == tag
@@ -307,7 +313,7 @@ def test_results_are_labeled() -> None:
     assert _row(out, "Metal head above the gate") == ["200 mm"]
     assert _row(out, "Literature effective head (G1), for comparison only") == ["150 mm"]
     assert _row(out, "Pour time") == ["8 s"]
-    assert _row(out, "Choke element") == ["sprue_bottom"]
+    assert _row(out, "Choke element from the gating ratio") == ["sprue_bottom"]
     assert _row(out, "Governing criterion") == ["capacity"]
     levels = len(result.value.volume_profile.levels_above_gate_m)
     assert _row(out, "Levels of the volume profile") == [str(levels)]
@@ -342,6 +348,117 @@ def test_a_rounding_residue_of_a_level_reads_zero() -> None:
     value = dataclasses.replace(result.value, ingates=(moved, second))
     out = render_gating_section(inputs, result.model_copy(update={"value": value}))
     assert '<span data-si="-1e-17 m" title="-1e-17 m">0 mm</span>' in out
+
+
+def _exact_row(fragment: str, label: str) -> list[str]:
+    parsed = _parsed(fragment)
+    (index,) = [i for i, row in enumerate(parsed.rows) if row and row[0] == label]
+    return parsed.exact_rows[index]
+
+
+@pytest.mark.parametrize("gate_level_m", [-0.05, 0.02], ids=["gate_below", "gate_inside"])
+@pytest.mark.parametrize("capacity", [1000.0, 100_000.0], ids=["by_capacity", "by_choke"])
+def test_every_result_stands_at_its_label_with_its_unit(
+    gate_level_m: float, capacity: float
+) -> None:
+    ingates = (
+        IngateInput((-0.01, 0.05, 0.03), 0.0004),
+        IngateInput((0.23, 0.04, 0.05), 0.0009),
+    )
+    inputs = _inputs(
+        gate_level_m=gate_level_m,
+        metal_level_m=0.09,
+        ingates=ingates,
+        flow_split=(0.3, 0.7),
+        filters=FilterInput(
+            count=3,
+            capacity_kg_per_m2=SourcedValue(capacity, ("FakeFilter2000",)),
+            filter_to_choke_ratio=SourcedValue(4.0, ("FakeFilter2001",)),
+        ),
+    )
+    result = _calculate(inputs)
+    out = render_gating_section(inputs, result)
+    value, heights, fill = result.value, result.value.heights, result.value.fill_head
+    masses, sizing = value.masses, value.sizing
+    assert sizing is not None
+    assert sizing.filters is not None
+    areas = sizing.areas
+    for label, number, unit in (
+        ("Casting height", heights.casting_height_m, "m"),
+        ("Lowest level of the casting", heights.bottom_level_m, "m"),
+        ("Highest level of the casting", heights.top_level_m, "m"),
+        ("Casting height above the gate", heights.casting_height_above_gate_m, "m"),
+        (
+            "Casting top above the gate, not limited to the casting height",
+            heights.unclamped_height_above_gate_m,
+            "m",
+        ),
+        ("Metal head above the gate", value.head_m, "m"),
+        ("Effective head from the real shape", fill.effective_head_m, "m"),
+        ("Share of the casting volume that fills", fill.filled_volume_fraction, ""),
+        ("Highest level reached above the gate", fill.level_reached_above_gate_m, "m"),
+        ("Peak flow over mean flow", fill.peak_to_mean_flow_ratio, ""),
+        (
+            "Literature effective head (G1), for comparison only",
+            value.literature_effective_head_m,
+            "m",
+        ),
+        ("Casting volume", masses.casting_volume_m3, "m3"),
+        ("Casting mass", masses.casting_mass_kg, "kg"),
+        ("Riser masses", masses.riser_masses_kg[0], "kg"),
+        ("Gross poured mass", masses.gross_poured_mass_kg, "kg"),
+        ("Yield (casting mass over gross poured mass)", masses.yield_fraction, ""),
+        ("Pour time", sizing.pour_time_s, "s"),
+        ("Choke area", sizing.choke_area_m2, "m2"),
+        (
+            "Choke area from the literature head, for comparison only",
+            sizing.literature_choke_area_m2,
+            "m2",
+        ),
+        (
+            "Choke area over that from the literature head",
+            sizing.choke_to_literature_choke_ratio,
+            "",
+        ),
+        ("Sprue bottom area", areas.sprue_bottom_m2, "m2"),
+        ("Runner area", areas.runner_m2, "m2"),
+        ("Total ingate area from the gating ratio", areas.ingate_total_m2, "m2"),
+        ("Mean flow", sizing.flow_m3_per_s, "m3/s"),
+        ("Face area per filter from the capacity", sizing.filters.from_capacity_m2, "m2"),
+        ("Face area per filter from the choke", sizing.filters.from_choke_m2, "m2"),
+        ("Face area needed per filter", sizing.filters.required_m2, "m2"),
+    ):
+        assert _exact_row(out, label) == [f"{number!r} {unit}".strip()], label
+
+    parsed = _parsed(out)
+    by_ingate = (
+        [(i, parsed.rows[i]) for i, row in enumerate(parsed.rows) if row[0] == number]
+        for number in ("1", "2")
+    )
+    for number, found in enumerate(by_ingate):
+        assert len(found) == 2
+        placed, flow = value.ingates[number], sizing.velocities.ingates[number]
+        lengths = (
+            *placed.snapped.given_point_m,
+            *placed.snapped.snapped_point_m,
+            placed.snapped.snap_distance_m,
+            placed.level_above_gate_m,
+        )
+        assert parsed.exact_rows[found[0][0]] == [
+            str(number + 1),
+            *(f"{length!r} m" for length in lengths),
+        ]
+        assert parsed.exact_rows[found[1][0]] == [
+            str(number + 1),
+            f"{areas.ingate_areas_m2[number]!r} m2",
+            f"{flow.area_m2!r} m2",
+            f"{flow.flow_m3_per_s!r} m3/s",
+            f"{flow.velocity_m_per_s!r} m/s",
+        ]
+        assert found[1][1][3].endswith(" m3/s")
+        assert found[1][1][4].endswith(" m/s")
+    assert _row(out, "Mean flow")[0].endswith(" m3/s")
+    assert "The ingate areas were entered" in out
 
 
 # --- warnings, limits, no pour time -------------------------------------------------------
@@ -445,7 +562,7 @@ def test_without_a_pour_time_the_reason_stands_for_the_missing_part() -> None:
     assert _row(out, "Liquid density (not used)")[:2] == ["7000.0 kg/m3", TODO]
     assert _row(out, "Loss coefficient mu (not used)")[0] == "0.5"
     assert _row(out, "Solid density")[0] == "8000.0 kg/m3"
-    assert "neither used nor checked" in out
+    assert "not used or checked" in out
 
 
 def test_the_chart_mass_quantity_is_that_of_the_rules() -> None:
@@ -511,6 +628,38 @@ def test_hostile_names_are_escaped() -> None:
     assert out.count(f"<td>{html.escape(HOSTILE_NAME)}{PDF}</td>") == 2
 
 
+def test_the_reason_without_a_pour_time_is_escaped() -> None:
+    inputs = _inputs(pour_time=_chart(30.0, 40.0))
+    warning = RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=POUR_TIME_CHART_MASS_QUANTITY,
+        message=HOSTILE_NAME,
+    )
+    out = render_gating_section(inputs, _calculate(inputs).with_warnings(warning))
+    _assert_harmless(out, _render(inputs))
+    assert out.count(html.escape(HOSTILE_NAME)) == 2
+
+
+def test_unchecked_inputs_are_shown_as_they_are() -> None:
+    bad: Any = "<abc>"
+    text_keys: Any = "Fake2000"
+    count: Any = 2.7
+    inputs = _inputs(
+        pour_time=_chart(30.0, 40.0),
+        loss_coefficient=LossCoefficientInput(value=bad, source_keys=text_keys),
+        gravity_m_per_s2=SourcedValue(10**400, ("",)),
+        ingates=(IngateInput((0.0, 0.05, 0.0), bad), IngateInput((0.2, 0.05, 0.0), 1e-4)),
+        flow_split=(),
+        filters=FilterInput(count=count),
+    )
+    out = _render(inputs)
+    assert _row(out, "Loss coefficient mu (not used)")[:2] == ["<abc>", "Fake2000"]
+    assert _row(out, "Gravity g (not used)")[1] == TODO
+    assert _row(out, "Ingate areas (not used)")[0] == "<abc>, 1 cm2"
+    assert _row(out, "Flow split (not used)")[0] == "empty"
+    assert _row(out, "Number of filters (not used)")[0] == "2.7"
+
+
 def test_a_hostile_mass_basis_is_escaped() -> None:
     inputs = _inputs()
     pour_time = SqrtMassPourTime(
@@ -548,6 +697,35 @@ def test_the_same_input_gives_the_same_bytes() -> None:
 def test_a_result_of_other_inputs_is_refused(changes: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="not calculated from these inputs"):
         render_gating_section(_inputs(**changes), _calculate(_inputs()))
+
+
+def test_a_result_without_a_key_of_the_inputs_is_refused() -> None:
+    other = _inputs(density_liquid_kg_per_m3=SourcedValue(7000.0, ("FakeOther2000",)))
+    with pytest.raises(ValueError, match="a source key of density_liquid_kg_per_m3"):
+        render_gating_section(other, _calculate(_inputs()))
+
+
+def test_one_shot_iterators_are_refused() -> None:
+    keys: Any = iter(("FakeSolid2000",))
+    split: Any = iter((0.5, 0.5))
+    with pytest.raises(TypeError, match="source keys of density_solid_kg_per_m3"):
+        _render(_inputs(density_solid_kg_per_m3=SourcedValue(8000.0, keys)))
+    with pytest.raises(TypeError, match="flow_split"):
+        _render(_inputs(flow_split=split))
+
+
+def test_inputs_that_are_not_floats_match_their_result() -> None:
+    time: Any = Fraction(81, 10)
+    limit: Any = Fraction(1, 3)
+    area: Any = Fraction(1, 3000)
+    inputs = _inputs(
+        pour_time=ManualPourTime(pour_time_s=time),
+        velocity_limit=VelocityLimitInput(
+            velocity_limit_m_per_s=SourcedValue(limit, ("FakeLimit2000",)), verified=True
+        ),
+        ingates=(IngateInput((0.0, 0.05, 0.0), area), IngateInput((0.2, 0.05, 0.0), area)),
+    )
+    assert _row(_render(inputs), "Pour time (entered)")[0] == "8.1 s"
 
 
 def test_a_result_of_another_manual_pour_time_is_refused() -> None:
