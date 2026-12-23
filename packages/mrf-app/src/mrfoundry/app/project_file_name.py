@@ -3,6 +3,8 @@
 from pathlib import Path
 from typing import Final
 
+from mrfoundry.app.file_suffix import file_suffix
+
 PROJECT_SUFFIX: Final = ".mrcast"
 """File name suffix of a project."""
 
@@ -13,9 +15,9 @@ def project_output_path(target: Path) -> Path:
     The suffix is compared without regard to case. Another suffix is kept and ``.mrcast`` is
     added after it (``project.zip`` becomes ``project.zip.mrcast``). A name that is just the
     suffix (``.mrcast``, in any case, also in a folder) is kept as it is, although
-    :attr:`pathlib.PurePath.suffix` of such a dot-file name is empty. The desktop app's New
-    project and Save as dialogs and ``mrf import -o`` all use this rule.
+    :func:`~mrfoundry.app.file_suffix.file_suffix` of such a dot-file name is empty. The
+    desktop app's New project and Save as dialogs and ``mrf import -o`` all use this rule.
     """
-    if target.suffix.lower() == PROJECT_SUFFIX or target.name.lower() == PROJECT_SUFFIX:
+    if file_suffix(target).lower() == PROJECT_SUFFIX or target.name.lower() == PROJECT_SUFFIX:
         return target
     return target.with_name(target.name + PROJECT_SUFFIX)
