@@ -35,6 +35,7 @@ from mrfoundry.app.profile_setting import (
     load_profile_dir,
     save_profile_dir,
 )
+from mrfoundry.app.side_panel import plain_tool_tip
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
@@ -106,7 +107,7 @@ def update_profile_status(window: "MainWindow") -> None:
             text, Qt.TextElideMode.ElideMiddle, PROFILE_LABEL_MAX_WIDTH_PX
         )
     )
-    label.setToolTip("\n".join((text, profile_tool_tip(window))))
+    label.setToolTip(plain_tool_tip("\n".join((text, profile_tool_tip(window)))))
     window.forget_profile_action.setEnabled(load_profile_dir(window._settings) is not None)
 
 
@@ -143,7 +144,10 @@ def profile_status_text(window: "MainWindow") -> str:
 
 
 def profile_tool_tip(window: "MainWindow") -> str:
-    """Return the tool tip of the status bar label: the directory and the whole problem."""
+    """Return the tool tip lines below the status text: the directory and the whole problem.
+
+    This is plain text; :func:`update_profile_status` escapes it for Qt.
+    """
     directory = load_profile_dir(window._settings)
     if directory is None:
         return QCoreApplication.translate(

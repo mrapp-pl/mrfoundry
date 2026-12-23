@@ -68,6 +68,18 @@ def _patch_dialog(monkeypatch: pytest.MonkeyPatch, answer: str) -> list[tuple[ob
     return calls
 
 
+def _shown_tool_tip(window: "MainWindow") -> str:
+    """The text Qt shows for the label's tool tip: it reads what looks like markup as rich text."""
+    from PySide6.QtGui import Qt, QTextDocument
+
+    tool_tip = window.profile_label.toolTip()
+    if not Qt.mightBeRichText(tool_tip):
+        return tool_tip
+    document = QTextDocument()
+    document.setHtml(tool_tip)
+    return document.toPlainText()
+
+
 def _label_text(window: "MainWindow") -> str:
     """The label text, checked to be the whole status text (short texts are not cut)."""
     from mrfoundry.app.main_window_profile import profile_status_text
@@ -75,7 +87,7 @@ def _label_text(window: "MainWindow") -> str:
     text = profile_status_text(window)
     if len(text) < _SHORT_TEXT_CHARS:
         assert window.profile_label.text() == text
-    assert window.profile_label.toolTip().startswith(text)
+    assert _shown_tool_tip(window).startswith(text)
     return text
 
 
@@ -108,7 +120,7 @@ def test_choosing_a_directory_stores_it_and_shows_the_released_profile(
     assert load_profile_dir(_settings(tmp_path)) == PROFILE_A.resolve()
     assert _label_text(window) == f"Foundry profile: {NAME_A} (r2)"
     assert "draft" not in _label_text(window).lower()
-    assert str(PROFILE_A.resolve()) in window.profile_label.toolTip()
+    assert str(PROFILE_A.resolve()) in _shown_tool_tip(window)
     assert window.forget_profile_action.isEnabled()
 
 
@@ -159,7 +171,7 @@ def test_a_draft_profile_shows_the_draft_warning(
     text = _label_text(window)
     assert text == f"DRAFT foundry profile: {NAME_B} (r1), not released"
     assert not text.startswith("Foundry profile:")
-    assert "draft" in window.profile_label.toolTip()
+    assert "draft" in _shown_tool_tip(window)
 
 
 def test_a_missing_directory_shows_the_problem(
@@ -186,7 +198,7 @@ def test_a_file_instead_of_a_directory_shows_the_problem(
     text = _label_text(window)
     assert text == f"Foundry profile path is not a directory: {file.resolve()}"
     assert "not found" not in text
-    assert window.profile_label.toolTip() == "\n".join((text, f"Directory: {file.resolve()}"))
+    assert _shown_tool_tip(window) == "\n".join((text, f"Directory: {file.resolve()}"))
     assert window.forget_profile_action.isEnabled()
     window.set_language("pl")
     try:
@@ -213,7 +225,7 @@ def test_the_polish_tool_tip_of_a_bad_directory_has_no_english_line(
             if as_file
             else "Nie znaleziono katalogu profilu odlewni"
         )
-        assert window.profile_label.toolTip() == "\n".join(
+        assert _shown_tool_tip(window) == "\n".join(
             (f"{first}: {path.resolve()}", f"Katalog: {path.resolve()}")
         )
     finally:
@@ -235,9 +247,84 @@ def test_a_directory_that_cannot_be_checked_keeps_the_error_in_the_tool_tip(
     window = make_window()
     monkeypatch.setattr(Path, "is_dir", no_access)
     window.set_profile_dir(share)
-    tool_tip = window.profile_label.toolTip()
+    tool_tip = _shown_tool_tip(window)
     monkeypatch.undo()
     assert tool_tip.splitlines()[-1] == str(error)
+
+
+@pytest.mark.parametrize(
+    ("language", "first", "directory", "last"),
+    [
+        (
+            "en",
+            "DRAFT foundry profile: {name} (r1), not released",
+            "Directory: {directory}",
+            "This profile is a draft: it has not been released.",
+        ),
+        (
+            "pl",
+            "WERSJA ROBOCZA profilu odlewni: {name} (r1), niewydana",
+            "Katalog: {directory}",
+            "Ten profil jest wersją roboczą: nie został wydany.",
+        ),
+    ],
+    ids=["en", "pl"],
+)
+def test_the_tool_tip_shows_a_profile_name_with_markup_literally(
+    make_window: Callable[[], "MainWindow"],
+    tmp_path: Path,
+    language: str,
+    first: str,
+    directory: str,
+    last: str,
+) -> None:
+    from mrfoundry.core.profile import MANIFEST_FILE
+
+    name = "Foundry <b>North</b> & Co"
+    profile = tmp_path / "profile"
+    shutil.copytree(PROFILE_B, profile)
+    manifest = profile / MANIFEST_FILE
+    text = manifest.read_text(encoding="utf-8")
+    assert NAME_B in text
+    manifest.write_text(text.replace(NAME_B, name), encoding="utf-8")
+    window = make_window()
+    window.set_profile_dir(profile)
+    window.set_language(language)
+    assert _shown_tool_tip(window).splitlines() == [
+        first.format(name=name),
+        directory.format(directory=profile.resolve()),
+        last,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("language", "directory"),
+    [("en", "Directory: {directory}"), ("pl", "Katalog: {directory}")],
+    ids=["en", "pl"],
+)
+def test_the_tool_tip_shows_a_directory_and_error_with_markup_literally(
+    make_window: Callable[[], "MainWindow"],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+    directory: str,
+) -> None:
+    share = tmp_path / "<b>share"
+    error = PermissionError(13, "Permission <i>denied</i>", str(share))
+    is_dir = Path.is_dir
+
+    def no_access(self: Path) -> bool:
+        if self == share.resolve():
+            raise error
+        return is_dir(self)
+
+    window = make_window()
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "is_dir", no_access)
+        window.set_profile_dir(share)
+    window.set_language(language)
+    lines = _shown_tool_tip(window).splitlines()
+    assert lines[1:] == [directory.format(directory=share.resolve()), str(error)]
 
 
 def test_a_broken_profile_shows_the_problem(
@@ -255,7 +342,7 @@ def test_a_broken_profile_shows_the_problem(
     text = _label_text(window)
     assert text.startswith("Foundry profile cannot be loaded: ")
     assert text != "Foundry profile cannot be loaded: "
-    assert check.message in window.profile_label.toolTip()
+    assert check.message in _shown_tool_tip(window)
 
 
 def test_a_deeply_nested_profile_does_not_stop_the_window_from_starting(
@@ -332,4 +419,4 @@ def test_a_long_text_is_cut_and_never_read_as_rich_text(
     assert label.fontMetrics().horizontalAdvance(label.text()) <= PROFILE_LABEL_MAX_WIDTH_PX
     assert label.text() != _label_text(window)
     assert "\u2026" in label.text()
-    assert str(missing.resolve()) in label.toolTip()
+    assert str(missing.resolve()) in _shown_tool_tip(window)
