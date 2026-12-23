@@ -199,6 +199,32 @@ def test_every_field_of_the_inputs_is_read() -> None:
     assert {field.name for field in dataclasses.fields(GatingInputFile)} == names | {"path"}
 
 
+@pytest.mark.parametrize(
+    ("kind", "names"),
+    [
+        (SourcedValue, {"value", "source_keys"}),
+        (LossCoefficientInput, {"value", "source_keys", "valid_range"}),
+        (SqrtMassPourTime, {"coefficient_s_per_sqrt_kg", "mass_basis"}),
+        (ChartPourTime, {"chart", "mass_basis", "source_keys"}),
+        (ManualPourTime, {"pour_time_s"}),
+        (GatingRatioInput, {"ratio", "system_type", "source_keys"}),
+        (VelocityLimitInput, {"velocity_limit_m_per_s", "verified"}),
+        (IngateInput, {"point_m", "area_m2"}),
+        (FilterInput, {"count", "capacity_kg_per_m2", "filter_to_choke_ratio"}),
+    ],
+)
+def test_no_nested_input_has_a_field_the_reader_does_not_know(kind: type, names: set[str]) -> None:
+    # A field added to the calculation needs a key in the file: add it to the reader, then here.
+    assert {field.name for field in dataclasses.fields(kind)} == names
+
+
+def test_a_validity_range_can_be_one_value(tmp_path: Path) -> None:
+    text = _changed(("min = 0.4, max = 0.6", "min = 0.5, max = 0.5"))
+    assert _read(tmp_path, text).loss_coefficient.valid_range == ValidityRange(
+        min=0.5, max=0.5, unit="1"
+    )
+
+
 def test_the_optional_parts_can_be_left_out(tmp_path: Path) -> None:
     text = _changed(
         ("riser_volumes_m3 = [0.0005]\n", ""),
@@ -618,6 +644,7 @@ def test_a_validity_range_in_the_wrong_order_is_refused(tmp_path: Path) -> None:
         ("TODO(source)", "leave source_keys empty instead of TODO(source)"),
         ("Fake 2000", "'Fake 2000' is not a valid source key"),
         ("", "'' is not a valid source key"),
+        ("Fake2000\\n", "'Fake2000\\n' is not a valid source key"),
     ],
 )
 def test_a_text_that_is_not_a_source_key_is_refused(tmp_path: Path, key: str, problem: str) -> None:

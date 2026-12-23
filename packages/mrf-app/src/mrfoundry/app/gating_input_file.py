@@ -85,7 +85,10 @@ points of the chart and the order of the validity range. It stops at the first p
 
 The calculation checks what the numbers mean, for example that a density is positive, that the
 ratio agrees with its system type or that the flow split has one fraction per ingate. This module
-has no formula and does not repeat those checks. It does not import Qt.
+has no formula and does not repeat those checks. An error of the calculation is a ``ValueError``
+that does not name the file, so the caller adds it. When a pour time chart does not cover the mass,
+the calculation stops before the choke and does not check the inputs of the steps that are left out
+(:mod:`mrfoundry.workflow.gating` lists them). This module does not import Qt.
 """
 
 from __future__ import annotations
