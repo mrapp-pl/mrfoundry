@@ -1026,6 +1026,19 @@ def test_look_alike_degree_signs_are_checked(header: str, temperature_unit: str,
         parse_k(f"t;{header}\n0;700\n1;699\n", temperature_unit=temperature_unit)
 
 
+@pytest.mark.parametrize("header", ["1\u00ba canal", "N\u00ba Canal 2", "1\u00ba canal [K]"])
+def test_an_ordinal_mark_before_a_word_is_not_a_degree_sign(header: str) -> None:
+    assert parse_k(f"t;{header}\n0;700\n1;699\n").temperature_k[0] == 700.0
+
+
+@pytest.mark.parametrize(
+    "header", ["T\u00baC", "T_\u00b0C_1", "T\u00b0C1", "T [\u00b0 centigrade]", "T1 \u00b0Cavg"]
+)
+def test_a_degree_sign_next_to_other_text_is_still_degc(header: str) -> None:
+    with pytest.raises(CsvFormatError, match="says degC, but temperature_unit is 'K'"):
+        parse_k(f"t;{header}\n0;700\n1;699\n")
+
+
 @pytest.mark.parametrize("header", ["Temp [\u00baC]", "Temp [\u2103]", "\u00baC", "\u2103"])
 def test_a_column_name_matches_the_original_degree_sign(header: str) -> None:
     text = f"t;{header}\n0;700\n1;699\n"

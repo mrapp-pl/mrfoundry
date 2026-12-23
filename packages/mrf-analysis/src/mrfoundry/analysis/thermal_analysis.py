@@ -68,7 +68,15 @@ _MIN_POINTS: Final = 2
 """Fewest points a curve may have: a derivative needs two. Not a physical constant."""
 
 _TEMPERATURE_HEADER_HINTS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
-    ("degC", re.compile(r"°\s*C|deg\s*C|\[\s*C\s*\]|\(\s*C\s*\)|\bcelsius\b", re.IGNORECASE)),
+    # An ordinal mark is not a degree sign: a "°" right after a letter or digit does not count
+    # when the C after it starts a word ("1º canal", "Nº canal").
+    (
+        "degC",
+        re.compile(
+            r"(?<!\w)°\s*C|°\s*C(?![^\W\d_])|deg\s*C|\[\s*C\s*\]|\(\s*C\s*\)|\bcelsius\b",
+            re.IGNORECASE,
+        ),
+    ),
     # Only a bracketed, slashed or spelled-out K counts here: a bare K is too often the
     # thermocouple type ("TC type K", "K-type") in a header that is in degC. A K written as
     # the last word of the header ("T_K", "temp K") is handled by the suffix table below.
