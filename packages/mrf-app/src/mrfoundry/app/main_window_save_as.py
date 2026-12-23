@@ -25,6 +25,7 @@ from PySide6.QtCore import QCoreApplication
 
 from mrfoundry.app import background_jobs
 from mrfoundry.app.error_texts import describe_error, show_error_dialog
+from mrfoundry.app.file_suffix import file_stem
 from mrfoundry.app.project_file_name import PROJECT_SUFFIX
 from mrfoundry.workflow import ProjectMismatchError
 
@@ -57,8 +58,8 @@ def save_as_dialog(window: "MainWindow") -> bool:
     else:
         assert result is not None  # can_save_as
         # As for New project (``MainWindow.ask_project_target``): the model's suffix replaced
-        # by ``.mrcast``. Not ``with_suffix("")``, which raises for a model named ``..stl``.
-        start = result.source_path.with_suffix(PROJECT_SUFFIX)
+        # by ``.mrcast``, so a model named ``..stl`` gives ``..mrcast``.
+        start = result.source_path.with_name(file_stem(result.source_path) + PROJECT_SUFFIX)
     target = window._ask_save_path(
         QCoreApplication.translate("MainWindow", "Save project as"),
         start,
