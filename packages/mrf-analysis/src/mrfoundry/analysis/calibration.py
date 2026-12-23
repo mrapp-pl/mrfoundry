@@ -20,6 +20,12 @@ normal float) has lost precision: the pour is excluded, listed in
 (rule 11 in AGENTS.md), never dropped silently. The calibrated ``mu`` is the mean of the
 remaining ``mu_i``; their spread is the sample standard deviation, minimum and maximum.
 
+``mu_i = m / (rho A t sqrt(2 g H_eff))`` belongs to the method its effective head was obtained
+with. The caller may give the method of each pour
+(:attr:`mrfoundry.core.profile.PourRecord.effective_head_method`); the calibration records the
+one method of the kept pours, for ``effective_head_method`` of the profile parameter. Kept pours
+that mix methods are all used, but no method is recorded and an ``out_of_range`` warning says so.
+
 Pour time coefficient
 ---------------------
 
@@ -70,12 +76,17 @@ from __future__ import annotations
 import math
 import statistics
 import sys
+from collections import Counter
 from collections.abc import Sequence
 from typing import Final, get_args
 
 from pydantic import BaseModel, ConfigDict
 
-from mrfoundry.core.profile import SQRT_MASS_COEFFICIENT_UNIT, MassBasis
+from mrfoundry.core.profile import (
+    SQRT_MASS_COEFFICIENT_UNIT,
+    EffectiveHeadMethod,
+    MassBasis,
+)
 from mrfoundry.core.validity import (
     Result,
     RuleWarning,
@@ -197,6 +208,8 @@ class LossCoefficientCalibration(BaseModel):
         input_domain: Span of the gross poured masses and effective heads of the kept pours.
         excluded: The pours whose ``mu_i`` is outside ``(0, 1]`` or subnormal, in input
             order.
+        effective_head_method: The method the effective heads of the kept pours were obtained
+            with; ``None`` when the caller did not give the methods or the pours mix them.
     """
 
     model_config = _MODEL_CONFIG
@@ -205,6 +218,7 @@ class LossCoefficientCalibration(BaseModel):
     spread: SampleSummary
     input_domain: InputDomain
     excluded: tuple[ExcludedPour, ...]
+    effective_head_method: EffectiveHeadMethod | None = None
 
 
 class PourTimeCoefficientCalibration(BaseModel):
@@ -281,7 +295,7 @@ def _positives(values: Sequence[float], *, name: str) -> list[float]:
     ]
 
 
-def _same_length(count: int, values: Sequence[float], *, name: str, reference: str) -> None:
+def _same_length(count: int, values: Sequence[object], *, name: str, reference: str) -> None:
     if len(values) != count:
         raise ValueError(
             f"{name} has {len(values)} values, but {reference} has {count}: give one per pour"
@@ -294,6 +308,37 @@ def _enough(count: int, *, name: str, excluded: int = 0) -> None:
         raise ValueError(
             f"{name} has {count} pour(s){detail}; a calibration needs at least {MIN_SAMPLE_COUNT}"
         )
+
+
+def _head_methods(values: Sequence[EffectiveHeadMethod]) -> Sequence[EffectiveHeadMethod]:
+    name, known = "effective_head_methods", get_args(EffectiveHeadMethod)
+    if isinstance(values, str | bytes | bytearray | memoryview) or not isinstance(values, Sequence):
+        raise TypeError(f"{name} must be a sequence of methods, got {type(values).__name__}")
+    for index, value in enumerate(values):
+        if value not in known:
+            raise ValueError(f"{name}[{index}] = {value!r} is not one of {', '.join(known)}")
+    return values
+
+
+def _head_method_warning(methods: Sequence[EffectiveHeadMethod]) -> RuleWarning | None:
+    """The warning about kept pours that do not share one known effective-head method."""
+    counts = Counter(methods)
+    if len(counts) > 1:
+        listed = ", ".join(f"{method}: {count} pour(s)" for method, count in counts.items())
+        message = (
+            f"the pours of {LOSS_COEFFICIENT_QUANTITY} mix effective-head methods ({listed}); a "
+            "loss coefficient belongs to one method, so none is recorded"
+        )
+    elif "other" in counts:
+        message = (
+            f"the pours of {LOSS_COEFFICIENT_QUANTITY} have the effective-head method 'other', "
+            "which does not say which method it is, so it was not checked that they share one"
+        )
+    else:
+        return None
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE, quantity=LOSS_COEFFICIENT_QUANTITY, message=message
+    )
 
 
 def _computed(value: float, *, name: str) -> float:
@@ -365,6 +410,7 @@ def calibrate_loss_coefficient(
     *,
     poured_masses_kg: Sequence[float],
     effective_heads_m: Sequence[float],
+    effective_head_methods: Sequence[EffectiveHeadMethod] | None = None,
 ) -> Result[LossCoefficientCalibration]:
     """Return the loss coefficient ``mu`` calibrated from the ``mu_i`` of measured pours.
 
@@ -377,6 +423,9 @@ def calibrate_loss_coefficient(
         loss_coefficients: ``mu_i`` of each pour, from the choke formula solved for ``mu``.
         poured_masses_kg: Gross poured mass of each pour, in kg.
         effective_heads_m: Effective head ``H_eff`` of each pour, in m.
+        effective_head_methods: The method each effective head was obtained with
+            (:data:`mrfoundry.core.profile.EffectiveHeadMethod`), recorded in the result;
+            ``None`` when it is not known, so that the result states none.
 
     Returns:
         The calibration in unit ``"1"`` (the unit of ``mu``; see
@@ -385,15 +434,17 @@ def calibrate_loss_coefficient(
         The ``valid_range`` of a warning never contains its value: it is
         :data:`LOSS_COEFFICIENT_BOUNDS` for a ``mu_i`` above 1 and the normal range
         ``[sys.float_info.min, 1]`` for a ``mu_i`` that is not positive or is subnormal.
+        One more ``out_of_range`` warning, last and without a value, when the kept pours mix
+        effective-head methods or all have ``"other"``, which does not name one.
         No source keys: a calibrated value is sourced by its dataset, which the caller
         records.
 
     Raises:
         ValueError: if a value is not finite, a mass or head is not positive or is
             subnormal, the sequences differ in length, fewer than
-            :data:`MIN_SAMPLE_COUNT` pours remain, or the sample standard deviation of the
-            kept ``mu_i`` is a subnormal float.
-        TypeError: if an argument is not a sequence of numbers.
+            :data:`MIN_SAMPLE_COUNT` pours remain, the sample standard deviation of the
+            kept ``mu_i`` is a subnormal float, or an effective-head method is unknown.
+        TypeError: if an argument is not a sequence (of numbers, except the methods).
     """
     name = "loss_coefficients"
     mus = [
@@ -404,6 +455,10 @@ def calibrate_loss_coefficient(
     heads = _positives(effective_heads_m, name="effective_heads_m")
     _same_length(len(mus), masses, name="poured_masses_kg", reference=name)
     _same_length(len(mus), heads, name="effective_heads_m", reference=name)
+    methods = None
+    if effective_head_methods is not None:
+        methods = _head_methods(effective_head_methods)
+        _same_length(len(mus), methods, name="effective_head_methods", reference=name)
 
     bounds = LOSS_COEFFICIENT_BOUNDS
 
@@ -452,6 +507,14 @@ def calibrate_loss_coefficient(
         )
         for pour in excluded
     )
+    head_method = None
+    if methods is not None:
+        kept_methods = [methods[index] for index in kept]
+        if len(set(kept_methods)) == 1:
+            head_method = kept_methods[0]
+        method_warning = _head_method_warning(kept_methods)
+        if method_warning is not None:
+            warnings = (*warnings, method_warning)
     spread = _summary([mus[index] for index in kept])
     calibration = LossCoefficientCalibration(
         loss_coefficient=spread.mean,
@@ -461,6 +524,7 @@ def calibrate_loss_coefficient(
             h_eff_m=_span([heads[index] for index in kept], unit="m"),
         ),
         excluded=excluded,
+        effective_head_method=head_method,
     )
     return Result[LossCoefficientCalibration](value=calibration, unit="1", warnings=warnings)
 

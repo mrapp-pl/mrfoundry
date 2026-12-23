@@ -112,6 +112,14 @@ def edit(path: Path, old: str, new: str) -> None:
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
 
 
+def no_head_method(entry_key: str) -> str:
+    """The warning of a mu that does not state its effective-head method (#1696)."""
+    return (
+        f"loss_coefficient ({entry_key}) states no effective_head_method, so it was not checked "
+        "that the effective head of the query comes from the method mu was calibrated with"
+    )
+
+
 def steel_query(**inputs: float) -> ProfileQuery:
     """The query of a filtered unpressurized pour of steel A into green sand, timed with
     profile A's sqrt_mass method."""
@@ -678,6 +686,11 @@ CALIBRATION = {
             "needs mass_basis",
         ),
         ({"mass_basis": "casting"}, "mass_basis is accepted only"),
+        ({"effective_head_method": "drawing"}, "effective_head_method"),
+        (
+            {"id": "riser_modulus_margin", "effective_head_method": "two_heights"},
+            "effective_head_method is accepted only for the loss coefficient mu",
+        ),
         ({"sample_count": 3}, "accepted only with origin 'foundry_calibration'"),
         ({"input_domain": {}}, "at least one input"),
         ({"input_domain": {"length_m": {"min": 0.0, "max": 1.0}}}, "unknown input_domain"),
@@ -938,6 +951,29 @@ def test_pour_with_effective_head() -> None:
                 h_eff_m=0.2,
             )
         )
+
+
+@pytest.mark.parametrize(
+    ("text", "method"),
+    [
+        ("two_heights", "two_heights"),
+        ("fill_profile", "fill_profile"),
+        ("other", "other"),
+        # Free text, as every pour written before the closed list has it.
+        ("FICTITIOUS: read from the drawing", "other"),
+        ("H - P^2 / (2 C)", "other"),
+    ],
+)
+def test_the_effective_head_method_of_a_pour(text: str, method: str) -> None:
+    heights = ("sprue_height_m", "height_above_ingate_m", "casting_height_m")
+    given = {key: value for key, value in POUR.items() if key not in heights}
+    pour = PourRecord.model_validate({**given, "h_eff_m": 0.2, "h_eff_method": text})
+    assert pour.h_eff_method == text
+    assert pour.effective_head_method == method
+
+
+def test_a_pour_with_heights_uses_the_two_heights_method() -> None:
+    assert PourRecord.model_validate(POUR).effective_head_method == "two_heights"
 
 
 RECORD_BASE = {"description": "FICTITIOUS.", "confidence": "medium", **PRACTICE}
@@ -1224,11 +1260,13 @@ def test_most_specific_entry_wins(profile_a: Profile) -> None:
     )
     assert resolved is not None
     assert resolved.result.value == 0.122
-    # Only that the query does not say which mass it gives: the mass of mu is the gross poured
-    # mass, also for the r2 fixture entry that states no mass_basis (#719).
+    # That the query does not say which mass it gives: the mass of mu is the gross poured
+    # mass, also for the r2 fixture entry that states no mass_basis (#719). And that the entry
+    # does not state its effective-head method (#1696).
     assert [w.message for w in resolved.result.warnings] == [
         "loss_coefficient is valid only with mass_basis 'gross_poured'; mass_basis was not "
-        "given, so this was not checked"
+        "given, so this was not checked",
+        no_head_method(CALIBRATED),
     ]
     assert resolved.result.source_keys == (profile_a.source_key(CALIBRATED),)
     assert resolved.layer is ResolutionLayer.PROFILE
@@ -1295,13 +1333,14 @@ def test_input_domain_gives_out_of_range(profile_a: Profile) -> None:
     )
     assert outside is not None
     assert outside.result.value == 0.122
-    # The second warning: the query does not give the mass basis of mu (#719).
-    assert [w.code for w in outside.result.warnings] == [WarningCode.OUT_OF_RANGE] * 2
+    # The second warning: the query does not give the mass basis of mu (#719). The third: the
+    # entry does not state its effective-head method (#1696).
+    assert [w.code for w in outside.result.warnings] == [WarningCode.OUT_OF_RANGE] * 3
     assert outside.result.warnings[0].value == 90.0
     assert "input_domain" in outside.result.warnings[0].message
     unknown = resolver.parameter("loss_coefficient", steel_query(mass_kg=60.0), unit="1")
     assert unknown is not None
-    assert [w.code for w in unknown.result.warnings] == [WarningCode.OUT_OF_RANGE] * 2
+    assert [w.code for w in unknown.result.warnings] == [WarningCode.OUT_OF_RANGE] * 3
     assert unknown.result.warnings[0].message == (
         "loss_coefficient is valid for h_eff_m in [0.2, 0.3] m; "
         "h_eff_m was not given, so this was not checked"
@@ -1464,7 +1503,7 @@ def test_an_r2_entry_without_mass_basis_loads_and_warns(profile_a: Profile) -> N
     )
     assert mu is not None
     assert mu.result.value == 0.122
-    assert mu.result.warnings == ()
+    assert [w.message for w in mu.result.warnings] == [no_head_method(CALIBRATED)]
     with pytest.raises(
         ProfileResolutionError,
         match=re.escape(
@@ -1662,7 +1701,8 @@ def test_an_override_of_s_or_mu_is_checked_like_the_value_it_replaces(
     assert unchecked is not None
     assert [w.message for w in unchecked.result.warnings] == [
         "loss_coefficient is valid only with mass_basis 'gross_poured'; mass_basis was not "
-        "given, so this was not checked"
+        "given, so this was not checked",
+        no_head_method("project override"),
     ]
     # The pour time definition of an override is a pour time method record of the profile, as
     # that of a query is.
@@ -1687,6 +1727,119 @@ def test_an_override_of_s_or_mu_is_checked_like_the_value_it_replaces(
     )
     assert plain is not None
     assert plain.result.warnings == ()
+
+
+OTHER_METHOD = (
+    "loss_coefficient ({key}) is valid only with effective_head_method 'other', which does not "
+    "say which method it is, so it was not checked against the effective head of the query"
+)
+OTHER_THAN_STATED = (
+    "loss_coefficient ({key}) is valid only with effective_head_method '{stated}', but the query "
+    "has '{given}': the difference between the two methods goes into the choke area"
+)
+
+
+@pytest.mark.parametrize("layer", ["profile", "override"])
+@pytest.mark.parametrize(
+    ("stated", "given", "message"),
+    [
+        ("two_heights", "two_heights", None),
+        ("fill_profile", "fill_profile", None),
+        ("two_heights", "fill_profile", OTHER_THAN_STATED),
+        ("fill_profile", "two_heights", OTHER_THAN_STATED),
+        ("fill_profile", "other", OTHER_THAN_STATED),
+        # Two methods called "other" need not be the same one.
+        ("other", "other", OTHER_METHOD),
+        ("other", "two_heights", OTHER_METHOD),
+        ("other", None, OTHER_METHOD),
+        (
+            "two_heights",
+            None,
+            "loss_coefficient is valid only with effective_head_method 'two_heights'; "
+            "effective_head_method was not given, so this was not checked",
+        ),
+        (None, None, no_head_method("{key}")),
+        (None, "two_heights", no_head_method("{key}")),
+    ],
+)
+def test_the_effective_head_method_of_mu_is_checked_with_a_warning(
+    tmp_path: Path, layer: str, stated: str | None, given: str | None, message: str | None
+) -> None:
+    # Issue #1696: mu = m / (rho A t sqrt(2 g H_eff)) belongs to the method of its H_eff.
+    directory = copy_profile(PROFILE_A, tmp_path / "a", draft=False)
+    overrides = []
+    key = CALIBRATED
+    if layer == "override":
+        key = "project override"
+        overrides = [
+            s_override(
+                parameter_id="loss_coefficient",
+                unit="1",
+                value=0.122,
+                mass_basis="gross_poured",
+                pour_time_definition=METHOD_A,
+                effective_head_method=stated,
+            )
+        ]
+    elif stated is not None:
+        directory = copy_profile(PROFILE_A, tmp_path / "stated")
+        edit(
+            directory / "process" / "loss_coefficient.toml",
+            f'entry_id = "{CALIBRATED}"\n',
+            f'entry_id = "{CALIBRATED}"\neffective_head_method = "{stated}"\n',
+        )
+    query = ProfileQuery.model_validate(
+        {
+            **steel_query(mass_kg=60.0, h_eff_m=0.25).model_dump(),
+            "mass_basis": "gross_poured",
+            "effective_head_method": given,
+        }
+    )
+    resolved = ProfileResolver(load(directory), overrides=overrides).parameter(
+        "loss_coefficient", query, unit="1"
+    )
+    assert resolved is not None
+    assert resolved.result.value == 0.122
+    warnings = [w for w in resolved.result.warnings if "is a draft" not in w.message]
+    expected = [] if message is None else [message.format(key=key, stated=stated, given=given)]
+    assert [w.message for w in warnings] == expected
+    assert {w.code for w in warnings} <= {WarningCode.OUT_OF_RANGE}
+    assert {w.quantity for w in warnings} <= {"loss_coefficient"}
+
+
+def test_a_public_mu_does_not_state_its_effective_head_method() -> None:
+    constant = FICTITIOUS_CONSTANT.model_copy(update={"id": "loss_coefficient"})
+    resolved = ProfileResolver(None, constants={"loss_coefficient": constant}).parameter(
+        "loss_coefficient", ProfileQuery(effective_head_method="two_heights"), unit="1"
+    )
+    assert resolved is not None
+    assert resolved.result.warnings[-1].message == no_head_method("public constant")
+
+
+def test_only_mu_is_checked_for_its_effective_head_method(profile_a: Profile) -> None:
+    query = ProfileQuery(
+        alloy_id=STEEL_A,
+        mass_basis="gross_poured",
+        pour_time_definition=METHOD_A,
+        effective_head_method="fill_profile",
+    )
+    resolved = ProfileResolver(profile_a).parameter(S_ID, query, unit=S_UNIT)
+    assert resolved is not None
+    assert resolved.result.warnings == ()
+    with pytest.raises(ValueError, match="effective_head_method is accepted only for the loss"):
+        s_override(
+            mass_basis="gross_poured",
+            pour_time_definition=METHOD_A,
+            effective_head_method="two_heights",
+        )
+
+
+def test_the_effective_head_method_leaves_the_content_hash_of_other_profiles() -> None:
+    # Issue #1696: the field is additive. The hash is over the TOML as written, so a profile
+    # that does not state the method keeps the hash it was released with.
+    manifest = load_manifest(PROFILE_A)
+    assert manifest.status == "released"
+    assert profile_content_hash(PROFILE_A) == manifest.content_hash
 
 
 def test_an_override_of_s_names_a_sqrt_mass_method_with_its_mass_basis(
@@ -1774,14 +1927,16 @@ def test_override_with_source_and_duplicate_overrides() -> None:
         source={"bibtex_key": "Fixture2000", "page": "2"},  # type: ignore[arg-type]
         mass_basis="gross_poured",
         pour_time_definition=METHOD_A,
+        effective_head_method="two_heights",
     )
     resolved = ProfileResolver(None, overrides=[override]).parameter(
         "loss_coefficient", ProfileQuery(), unit="1"
     )
     assert resolved is not None
     # No missing_source; the query gives neither the mass basis nor the pour time definition
-    # the override of mu states, so they were not checked (#719).
-    assert [w.code for w in resolved.result.warnings] == [WarningCode.OUT_OF_RANGE] * 2
+    # (#719) nor the effective-head method (#1696) the override of mu states, so they were not
+    # checked.
+    assert [w.code for w in resolved.result.warnings] == [WarningCode.OUT_OF_RANGE] * 3
     assert all("was not checked" in w.message for w in resolved.result.warnings)
     assert resolved.result.source_keys == ("Fixture2000",)
     with pytest.raises(ProfileResolutionError, match="overridden more than once"):
@@ -1801,9 +1956,15 @@ def test_override_outside_the_overridden_range_warns(profile_a: Profile) -> None
             source={"bibtex_key": "Fixture2000", "page": "2"},  # type: ignore[arg-type]
             mass_basis="gross_poured",
             pour_time_definition=METHOD_A,
+            effective_head_method="two_heights",
         )
 
-    query = ProfileQuery(alloy_id=STEEL_A, mass_basis="gross_poured", pour_time_definition=METHOD_A)
+    query = ProfileQuery(
+        alloy_id=STEEL_A,
+        mass_basis="gross_poured",
+        pour_time_definition=METHOD_A,
+        effective_head_method="two_heights",
+    )
     for value in (5.0, -1.0):
         resolved = ProfileResolver(profile_a, overrides=[override(value)]).parameter(
             "loss_coefficient", query, unit="1"
