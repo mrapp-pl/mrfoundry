@@ -358,13 +358,17 @@ def test_positions_far_from_the_origin_are_fine_enough_for_the_spacing(
     assert shown[0][0] != shown[1][0]
 
     study = ShownAnalysis.from_record(loaded.project.analyses[-1], field)
-    matches = run_hot_spot_convergence(study, mesh, None, lambda _stage: None).comparison.matches
+    result = run_hot_spot_convergence(study, mesh, None, lambda _stage: None)
+    matches = result.comparison.matches
+    fine_spacing_m = result.fine.field.grid.spacing_m
     match_lines = [line for line in lines if line.startswith("match: ")]
     assert len(match_lines) == len(matches) == 2
     for line, match in zip(match_lines, matches, strict=True):
         coarse, fine = _shown_positions(line)
         _assert_near(coarse, match.coarse_position_m, spacing_mm)
         _assert_near(fine, match.fine_position_m, spacing_mm / 2)
+        # rounded for the spacing at h/2, not for the one at h
+        assert fine == tuple(map(format_position_mm, match.fine_position_m, fine_spacing_m))
 
 
 def test_unmatched_positions_use_the_spacing_of_their_own_grid() -> None:

@@ -688,8 +688,8 @@ Lengths are printed in millimeters, volumes in cm3 and areas in cm2 (the project
 four significant digits and no exponent, as in the zone table of the desktop app. The coordinates
 of a position (in the `zone`, `match:` and `unmatched:` lines) are the exception: each is rounded
 to at most half the voxel spacing of its axis, like the layer position in the Distance field panel.
-Near the origin that gives the same four digits; far from it, as in a part exported in assembly
-coordinates, it takes more (`12021`, not `12020`).
+Four digits stay where they are fine enough for that; far from the origin, as in a part exported
+in assembly coordinates, a position takes more (`12021`, not `12020`).
 
 Per zone: the position of the hot spot, the inscribed radius `r`, the prominence, the volume `V` and
 modulus `M` of the zone, the cooling area and the contact area, the
