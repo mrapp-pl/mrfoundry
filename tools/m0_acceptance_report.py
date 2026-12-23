@@ -86,7 +86,7 @@ EDT_TOLERANCE_VOXELS = 0.5
 (ADR 0005, ADR 0007). An acceptance criterion, not a physical constant."""
 
 FLOAT32_RTOL = 1e-6
-"""Relative rounding allowance of the single-precision distance transform on top of the
+"""Relative rounding allowance of the single-precision distance field on top of the
 +-1/2 voxel, as in ``packages/mrf-analysis/tests/test_edt_field.py``. A numerical tolerance,
 not a physical constant."""
 
