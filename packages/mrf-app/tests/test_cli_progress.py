@@ -202,9 +202,10 @@ def test_a_line_that_cannot_be_written_does_not_change_the_exit_code(
     assert b"warnings: 0" in result.stdout
 
 
-@pytest.mark.skipif(os.name != "posix", reason="uses a pseudo-terminal")
 def test_the_lines_reach_a_real_terminal(project: Path) -> None:
     """End to end: stderr is a pseudo-terminal and stdout a pipe."""
+    if sys.platform == "win32":  # not a skipif mark: mypy reads this form
+        pytest.skip("uses a pseudo-terminal")
     controller, terminal = os.openpty()
     try:
         try:
