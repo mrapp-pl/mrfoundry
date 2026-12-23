@@ -7,15 +7,17 @@ from direct calls of :mod:`mrfoundry.rules.riser`, so the command cannot have it
 from __future__ import annotations
 
 import io
+import re
 import shlex
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from mrfoundry.app import cli, cli_size_riser
 from mrfoundry.core.units import format_significant
-from mrfoundry.core.validity import RuleWarning
+from mrfoundry.core.validity import Result, RuleWarning
 from mrfoundry.rules.riser import (
     MarginBasis,
     required_riser_modulus_m,
@@ -109,14 +111,23 @@ def test_the_dimensions_are_those_of_the_rules(
         bottom_cools=bottom,
     )
     assert code == cli.EXIT_OK
+    exponent_line = (
+        {} if exponent is None else {"input Chvorinov exponent": "1.9, source keys: (no key given)"}
+    )
     assert _values(captured.out) == {
+        "input zone modulus": "17 mm",
+        "input margin": "1.3, source keys: (no key given)",
+        "input margin basis": basis,
+        **exponent_line,
+        "input height-to-diameter ratio": "1.7, source keys: (no key given)",
+        "input cooling end faces": faces,
         "required riser modulus": _mm(required.value),
         "riser diameter": _mm(sized.value.diameter_m),
         "riser height": _mm(sized.value.height_m),
         "riser modulus": _mm(sized.value.modulus_m),
         "riser volume": _cm3(sized.value.volume_m3),
         "feed volume check": "not run (needs --fed-volume-cm3, --feed-efficiency, --shrinkage)",
-        "source keys": "none",
+        "source keys": "(no key given)",
     }
     assert captured.err.splitlines() == _warning_lines(required.warnings, sized.warnings)
 
@@ -209,6 +220,79 @@ def test_with_every_source_no_warning_is_printed_and_the_keys_are_listed(
     assert _values(captured.out)["source keys"] == (
         "key_margin, key_second, key_ratio, key_efficiency, key_shrinkage"
     )
+
+
+def _input_lines(text: str) -> list[str]:
+    return [line for line in text.splitlines() if line.startswith("input ")]
+
+
+def test_every_input_is_shown_with_its_unit_and_its_own_source_keys(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    basis = {"--margin-basis": "time", "--chvorinov-exponent": "1.9"}
+    sources = {**SOURCES, "--chvorinov-exponent-source": "key_exponent"}
+    argv = _argv(SIZING, basis, CHECK, sources)
+    argv += ["--margin-source", "key_second", "--margin-source", "key_margin"]  # listed once
+    assert cli.main(argv) == cli.EXIT_OK
+    assert _input_lines(capsys.readouterr().out) == [
+        "input zone modulus: 17 mm",
+        "input margin: 1.3, source keys: key_margin, key_second",
+        "input margin basis: time",
+        "input Chvorinov exponent: 1.9, source keys: key_exponent",
+        "input height-to-diameter ratio: 1.7, source keys: key_ratio",
+        "input cooling end faces: top",
+        "input fed volume: 900 cm3",
+        "input feed efficiency: 0.23, source keys: key_efficiency",
+        "input shrinkage: 0.04, source keys: key_shrinkage",
+    ]
+
+
+def test_the_inputs_shown_are_those_the_rules_got(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The last of two values counts, and an input has more digits than a result."""
+    seen: list[float] = []
+
+    def required(zone_modulus_m: float, **kwargs: Any) -> Result[float]:
+        seen.extend((zone_modulus_m, kwargs["margin"]))
+        return required_riser_modulus_m(zone_modulus_m, **kwargs)
+
+    monkeypatch.setattr(cli_size_riser, "required_riser_modulus_m", required)
+    options = {"--zone-modulus-mm": "17.0012345"}
+    assert cli.main([*_argv(SIZING, options), "--margin", "12"]) == cli.EXIT_OK
+    values = _values(capsys.readouterr().out)
+    assert seen == [pytest.approx(0.0170012345, rel=1e-12), 12.0]
+    assert values["input zone modulus"] == "17.0012345 mm"
+    assert values["input margin"].startswith("12, ")
+
+
+def test_every_input_has_up_to_12_significant_digits(capsys: pytest.CaptureFixture[str]) -> None:
+    given = {
+        "--zone-modulus-mm": "17.0123456789",
+        "--margin": "1.30123456789",
+        "--margin-basis": "time",
+        "--chvorinov-exponent": "1.90123456789",
+        "--height-to-diameter": "1.70123456789",
+        "--fed-volume-cm3": "900.123456789",
+        "--feed-efficiency": "0.230123456789",
+        "--shrinkage": "0.0401234567891",
+    }
+    assert cli.main(_argv(SIZING, given)) == cli.EXIT_OK
+    lines = _input_lines(capsys.readouterr().out)
+    shown = [re.split("[ ,]", line.split(": ")[1])[0] for line in lines]
+    assert shown == [*list(given.values())[:5], "top", *list(given.values())[5:]]
+
+
+def test_a_key_named_none_differs_from_no_key(capsys: pytest.CaptureFixture[str]) -> None:
+    """``none`` has the form of a BibTeX key, so the rules accept it."""
+    named = {"--margin-source": "none", "--height-to-diameter-source": "none"}
+    shown = []
+    for sources in ({}, named):
+        assert cli.main(_argv(SIZING, sources)) == cli.EXIT_OK
+        shown.append(_values(capsys.readouterr().out))
+    for label in ("input margin", "input height-to-diameter ratio", "source keys"):
+        assert shown[0][label].endswith("(no key given)")
+        assert shown[1][label].endswith("none")
 
 
 @pytest.mark.parametrize(
