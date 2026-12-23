@@ -998,7 +998,6 @@ class MainWindow(QMainWindow):
     def _refresh_project(self, loaded: LoadedProject) -> None:
         """Hold ``loaded`` as the open project and list its analyses, keeping the selection."""
         main_window_project.refresh_project(self, loaded)
-        self._update_gating()  # the file may hold another mold top or parting plane
 
     @property
     def is_modified(self) -> bool:
@@ -1051,6 +1050,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(self.window_title())
         # Every change of the open project ends here (mold top, parting plane, alloy).
         self.workflow_steps_panel.set_project(self._loaded_project)
+        self._update_gating()
 
     @property
     def mold_orientation(self) -> MoldOrientation | None:
