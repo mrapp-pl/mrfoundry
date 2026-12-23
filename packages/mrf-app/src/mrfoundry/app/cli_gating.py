@@ -17,14 +17,18 @@ The calculation moves every ingate point to the nearest point of the casting sur
 warning about it, so the output has the distance for every ingate: a point given in millimeters
 instead of meters shows there.
 
-The results go to stdout and the warnings, each in full, to stderr. A pour time chart that does not
-cover the mass gives an incomplete result: what exists is printed with the reason, and the exit
-code is still 0.
+An input that is not among the rows of the result (the densities, ``mu``, ``g``, the gating ratio,
+the filter data and others) has a line that starts with ``input``, so a value in the wrong unit
+shows there. These are the values passed to the calculation; none of them is judged here.
 
-``--json`` also writes the result to a file: every value in SI with its unit, the warnings and the
-source keys (:func:`gating_json`). The file is written before anything is printed, through a
-temporary file as the other outputs of ``mrf``; an existing one is replaced only with ``--force``,
-and the project and the input file never.
+The results go to stdout and the warnings, each in full, to stderr. A pour time chart that does not
+cover the mass gives an incomplete result: what exists is printed with the reason, the inputs of the
+steps left out are marked ``(not used)``, and the exit code is still 0.
+
+``--json`` also writes the result to a file: every value in SI with its unit, the inputs, the
+warnings and the source keys (:func:`gating_json`). The file is written before anything is printed,
+through a temporary file as the other outputs of ``mrf``; an existing one is replaced only with
+``--force``, and the project and the input file never.
 
 Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line. ``cli.py`` registers
 the command with :func:`add_gating_parser`. This module does not import Qt.
@@ -42,14 +46,29 @@ from typing import TYPE_CHECKING, Final, TextIO
 from mrfoundry.app.cli_analysis import print_progress
 from mrfoundry.app.cli_args import EXIT_OK, require_output_folder
 from mrfoundry.app.path_checks import path_exists, path_is_file
-from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, format_significant, m_to_mm
+from mrfoundry.core.profile import SQRT_MASS_COEFFICIENT_UNIT
+from mrfoundry.core.units import (
+    LENGTH_ZERO_BELOW_M,
+    display_zero,
+    format_significant,
+    m2_to_cm2,
+    m3_to_cm3,
+    m_to_mm,
+)
 from mrfoundry.project import load_project
 
 if TYPE_CHECKING:
     # Imported in the functions that use them: they load trimesh and SciPy, which
     # ``mrf --help`` and the commands without a model do not need.
     from mrfoundry.app.gating_rows import GatingCell, GatingRow, GatingRows, IngateRow
-    from mrfoundry.core.validity import RuleWarning
+    from mrfoundry.core.validity import RuleWarning, ValidityRange
+    from mrfoundry.workflow import (
+        FilterInput,
+        GatingInputs,
+        IngateInput,
+        PourTimeInput,
+        SourcedValue,
+    )
 
 __all__ = ["add_gating_parser", "gating_json", "gating_lines", "run_gating"]
 
@@ -114,6 +133,20 @@ _FILTER_CRITERIA: Final[Mapping[str, str]] = {
     "choke": "the ratio of the filter area to the choke area",
 }
 
+_MASS_BASES: Final[Mapping[str, str]] = {
+    "casting": "casting mass",
+    "gross_poured": "gross poured mass",
+}
+
+_INPUT_DIGITS: Final = 12
+"""Significant digits of an input: enough to show it as it was entered, few enough to hide the
+rounding of a unit conversion."""
+
+_DENSITY_UNIT: Final = "kg/m3"
+_GRAVITY_UNIT: Final = "m/s2"
+_VELOCITY_UNIT: Final = "m/s"
+_CAPACITY_UNIT: Final = "kg/m2"
+
 _MISSING_SIZING: Final[Mapping[str, str]] = {
     "mass_outside_pour_time_chart": (
         "the pour time chart does not cover the mass, and a chart is never extrapolated"
@@ -141,7 +174,10 @@ def add_gating_parser(commands: argparse._SubParsersAction[argparse.ArgumentPars
     parser.add_argument(
         "--json",
         metavar="PATH",
-        help="also write the result as JSON, in SI units, with the warnings and the source keys",
+        help=(
+            "also write the result as JSON, in SI units, with the inputs, the warnings and the "
+            "source keys"
+        ),
     )
     parser.add_argument("--force", action="store_true", help="overwrite the JSON file if it exists")
     parser.set_defaults(handler=run_gating)
@@ -200,6 +236,7 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     # Every text is made before the first one is printed, so an error leaves no partial output.
     lines = gating_lines(
         rows,
+        inputs=inputs,
         snap_distances_m=snap_distances_m,
         gate_level_source=gate_level_source,
         source_keys=result.source_keys,
@@ -208,6 +245,7 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     if json_path is not None:
         content = gating_json(
             rows,
+            inputs=inputs,
             snap_distances_m=snap_distances_m,
             gate_level_source=gate_level_source,
             mold_top=reference.mold_orientation.up,
@@ -249,6 +287,7 @@ def _require_replaceable(
 def gating_lines(
     rows: GatingRows,
     *,
+    inputs: GatingInputs,
     snap_distances_m: Sequence[float],
     gate_level_source: str,
     source_keys: Iterable[str],
@@ -256,7 +295,8 @@ def gating_lines(
 ) -> list[str]:
     """The printed lines of a result, one per row, without its warnings (only counted).
 
-    ``snap_distances_m`` has the distance every ingate point was moved, in the order of the ingates.
+    ``inputs`` are those the result was calculated with. ``snap_distances_m`` has the distance every
+    ingate point was moved, in the order of the ingates.
     """
     lines = [
         f"model: {NOT_VALIDATED}",
@@ -269,6 +309,7 @@ def gating_lines(
     if rows.governing_filter_criterion is not None:
         criterion = _FILTER_CRITERIA[rows.governing_filter_criterion]
         lines.append(f"required filter area from: {criterion}")
+    lines += _input_lines(inputs, sizing_used=rows.missing_sizing is None)
     lines += [f"{_label(row)}: {_shown(row.cell)}" for row in rows.rows]
     lines += [
         f"ingate {ingate.number}: {_ingate_text(ingate, distance_m)}"
@@ -313,6 +354,106 @@ def _ingate_text(ingate: IngateRow, snap_distance_m: float) -> str:
     return ", ".join(parts)
 
 
+def _input_lines(inputs: GatingInputs, *, sizing_used: bool) -> list[str]:
+    """The inputs that are not among the rows of the result: those have the levels, the gating mass
+    and an entered pour time.
+
+    Without ``sizing_used`` the steps after the pour time did not run, so their inputs are marked.
+    """
+    mu, ratio, limit = inputs.loss_coefficient, inputs.gating_ratio, inputs.velocity_limit
+    head_method = (
+        "effective-head method not stated"
+        if mu.effective_head_method is None
+        else f"effective-head method {mu.effective_head_method}"
+    )
+    mu_range = "" if mu.valid_range is None else f", valid range {mu.valid_range.format_bounds()}"
+    verified = "verified" if limit.verified else "not verified"
+    for_sizing = [
+        ("liquid density", _number(inputs.density_liquid_kg_per_m3.value, _DENSITY_UNIT)),
+        ("loss coefficient mu", f"{_number(mu.value)}{mu_range}, {head_method}"),
+        ("gravity g", _number(inputs.gravity_m_per_s2.value, _GRAVITY_UNIT)),
+        ("mold class", str(inputs.mold_class)),
+        (
+            "gating ratio",
+            f"{' : '.join(_number(part) for part in ratio.ratio)} "
+            f"(sprue bottom : runner : ingates), {ratio.system_type}",
+        ),
+        (
+            "ingate velocity limit",
+            f"{_number(limit.velocity_limit_m_per_s.value, _VELOCITY_UNIT)}, {verified}",
+        ),
+    ]
+    if inputs.flow_split is not None:
+        for_sizing.append(("flow split", ", ".join(_number(part) for part in inputs.flow_split)))
+    elif sizing_used:
+        for_sizing.append(("flow split", "not given, in proportion to the ingate areas"))
+    for_sizing += _filter_texts(inputs.filters)
+    always = [
+        ("solid density", _number(inputs.density_solid_kg_per_m3.value, _DENSITY_UNIT)),
+        *(
+            (f"riser volume {number}", _number(m3_to_cm3(volume_m3), "cm3"))
+            for number, volume_m3 in enumerate(inputs.riser_volumes_m3, start=1)
+        ),
+        *_pour_time_texts(inputs.pour_time),
+        *(
+            (f"ingate {number}", _ingate_input_text(ingate, sizing_used=sizing_used))
+            for number, ingate in enumerate(inputs.ingates, start=1)
+        ),
+    ]
+    mark = "" if sizing_used else " (not used)"
+    return [f"input {label}{mark}: {text}" for label, text in for_sizing] + [
+        f"input {label}: {text}" for label, text in always
+    ]
+
+
+def _number(value: float, unit: str = "") -> str:
+    """An input in ``unit``, as entered."""
+    return f"{format_significant(display_zero(value), _INPUT_DIGITS)} {unit}".rstrip()
+
+
+def _filter_texts(filters: FilterInput | None) -> list[tuple[str, str]]:
+    if filters is None:
+        return []
+    texts = [("number of filters", str(filters.count))]
+    if filters.capacity_kg_per_m2 is not None:
+        capacity = _number(filters.capacity_kg_per_m2.value, _CAPACITY_UNIT)
+        texts.append(("filter capacity", capacity))
+    if filters.filter_to_choke_ratio is not None:
+        ratio = _number(filters.filter_to_choke_ratio.value)
+        texts.append(("filter area over the choke area", ratio))
+    return texts
+
+
+def _pour_time_texts(pour_time: PourTimeInput) -> list[tuple[str, str]]:
+    """The parameter of the pour time method; an entered pour time is a row of the result."""
+    from mrfoundry.workflow import ChartPourTime, SqrtMassPourTime
+
+    if isinstance(pour_time, SqrtMassPourTime):
+        coefficient = _number(pour_time.coefficient_s_per_sqrt_kg.value, SQRT_MASS_COEFFICIENT_UNIT)
+        basis = _MASS_BASES[pour_time.mass_basis]
+        return [("pour time coefficient s", f"{coefficient}, for the {basis}")]
+    if isinstance(pour_time, ChartPourTime):
+        chart = pour_time.chart
+        points = ", ".join(
+            f"{_number(time, chart.y_unit)} at {_number(mass, chart.x_unit)}"
+            for mass, time in zip(chart.x, chart.y, strict=True)
+        )
+        return [("pour time chart", f"{points}, for the {_MASS_BASES[pour_time.mass_basis]}")]
+    return []
+
+
+def _ingate_input_text(ingate: IngateInput, *, sizing_used: bool) -> str:
+    point = ", ".join(
+        _number(m_to_mm(display_zero(coordinate_m, LENGTH_ZERO_BELOW_M)))
+        for coordinate_m in ingate.point_m
+    )
+    text = f"point ({point}) mm"
+    if ingate.area_m2 is not None:
+        mark = "" if sizing_used else " (not used)"
+        return f"{text}, area {_number(m2_to_cm2(ingate.area_m2), 'cm2')}{mark}"
+    return f"{text}, area from the gating ratio" if sizing_used else text
+
+
 # ---------------------------------------------------------------------------
 # JSON
 # ---------------------------------------------------------------------------
@@ -321,6 +462,7 @@ def _ingate_text(ingate: IngateRow, snap_distance_m: float) -> str:
 def gating_json(
     rows: GatingRows,
     *,
+    inputs: GatingInputs,
     snap_distances_m: Sequence[float],
     gate_level_source: str,
     mold_top: Iterable[float],
@@ -333,7 +475,8 @@ def gating_json(
     A value is ``{"value": ..., "unit": ...}`` in SI and not rounded; unit ``"1"`` is a number
     without a unit, and ``null`` a value that does not exist or is not finite. In the
     ``valid_range`` of a warning, ``null`` is an open end. ``snap_distance`` is the distance the
-    point of an ingate was moved to the casting surface.
+    point of an ingate was moved to the casting surface. ``inputs`` has the inputs that are
+    not in ``values`` (:func:`_json_inputs`).
     """
     document = {
         "model": NOT_VALIDATED,
@@ -345,6 +488,7 @@ def gating_json(
         "choke_element_by_gating_ratio": rows.choke_element,
         "governing_filter_criterion": rows.governing_filter_criterion,
         "missing_sizing": None if rows.missing_sizing is None else rows.missing_sizing.value,
+        "inputs": _json_inputs(inputs, sizing_used=rows.missing_sizing is None),
         "values": [
             {
                 "group": row.group.value,
@@ -379,20 +523,121 @@ def _json_cell(cell: GatingCell) -> dict[str, object]:
     return {"value": _finite_or_none(cell.value_si), "unit": cell.si_unit}
 
 
+def _json_inputs(inputs: GatingInputs, *, sizing_used: bool) -> dict[str, object]:
+    """The inputs of :func:`_input_lines` and an entered pour time, in SI and not rounded, with
+    their source keys.
+
+    ``used`` is ``false`` for an input of the steps that did not run. ``null`` is an input that was
+    not given.
+    """
+    mu, ratio, limit = inputs.loss_coefficient, inputs.gating_ratio, inputs.velocity_limit
+    filters = inputs.filters
+    return {
+        "density_liquid": _json_sourced(
+            inputs.density_liquid_kg_per_m3, _DENSITY_UNIT, used=sizing_used
+        ),
+        "loss_coefficient": {
+            "value": mu.value,
+            "unit": "1",
+            "valid_range": _json_range(mu.valid_range),
+            "effective_head_method": mu.effective_head_method,
+            "source_keys": list(mu.source_keys),
+            "used": sizing_used,
+        },
+        "gravity": _json_sourced(inputs.gravity_m_per_s2, _GRAVITY_UNIT, used=sizing_used),
+        "mold_class": {"value": str(inputs.mold_class), "used": sizing_used},
+        "gating_ratio": {
+            "value": list(ratio.ratio),
+            "unit": "1",
+            "system_type": str(ratio.system_type),
+            "source_keys": list(ratio.source_keys),
+            "used": sizing_used,
+        },
+        "velocity_limit": {
+            **_json_sourced(limit.velocity_limit_m_per_s, _VELOCITY_UNIT, used=sizing_used),
+            "verified": limit.verified,
+        },
+        "flow_split": None
+        if inputs.flow_split is None
+        else {"value": list(inputs.flow_split), "unit": "1", "used": sizing_used},
+        "filters": None
+        if filters is None
+        else {
+            "count": filters.count,
+            "capacity": None
+            if filters.capacity_kg_per_m2 is None
+            else _json_sourced(filters.capacity_kg_per_m2, _CAPACITY_UNIT, used=sizing_used),
+            "filter_to_choke_ratio": None
+            if filters.filter_to_choke_ratio is None
+            else _json_sourced(filters.filter_to_choke_ratio, "1", used=sizing_used),
+            "used": sizing_used,
+        },
+        "density_solid": _json_sourced(inputs.density_solid_kg_per_m3, _DENSITY_UNIT, used=True),
+        "riser_volumes": {"value": list(inputs.riser_volumes_m3), "unit": "m3", "used": True},
+        "pour_time": _json_pour_time(inputs.pour_time),
+        "ingates": [
+            {
+                "number": number,
+                "point": {"value": list(ingate.point_m), "unit": "m", "used": True},
+                "area": None
+                if ingate.area_m2 is None
+                else {"value": ingate.area_m2, "unit": "m2", "used": sizing_used},
+            }
+            for number, ingate in enumerate(inputs.ingates, start=1)
+        ],
+    }
+
+
+def _json_sourced(parameter: SourcedValue, unit: str, *, used: bool) -> dict[str, object]:
+    return {
+        "value": parameter.value,
+        "unit": unit,
+        "source_keys": list(parameter.source_keys),
+        "used": used,
+    }
+
+
+def _json_pour_time(pour_time: PourTimeInput) -> dict[str, object]:
+    """The parameter of the pour time method, which ``pour_time_method`` names."""
+    from mrfoundry.workflow import ChartPourTime, SqrtMassPourTime
+
+    if isinstance(pour_time, SqrtMassPourTime):
+        coefficient = pour_time.coefficient_s_per_sqrt_kg
+        return {
+            "coefficient": _json_sourced(coefficient, SQRT_MASS_COEFFICIENT_UNIT, used=True),
+            "mass_basis": str(pour_time.mass_basis),
+        }
+    if isinstance(pour_time, ChartPourTime):
+        chart = pour_time.chart
+        return {
+            "chart": {
+                "mass": {"value": list(chart.x), "unit": chart.x_unit},
+                "pour_time": {"value": list(chart.y), "unit": chart.y_unit},
+                "source_keys": list(pour_time.source_keys),
+                "used": True,
+            },
+            "mass_basis": str(pour_time.mass_basis),
+        }
+    return {"entered": {"value": pour_time.pour_time_s, "unit": "s", "used": True}}
+
+
+def _json_range(valid: ValidityRange | None) -> dict[str, object] | None:
+    if valid is None:
+        return None
+    return {
+        "min": _finite_or_none(valid.min),
+        "max": _finite_or_none(valid.max),
+        "unit": valid.unit,
+    }
+
+
 def _json_warning(warning: RuleWarning) -> dict[str, object]:
-    valid = warning.valid_range
     return {
         "code": warning.code.value,
         "message": warning.message,
         "quantity": warning.quantity,
         "value": _finite_or_none(warning.value),
-        "valid_range": None
-        if valid is None
-        else {
-            "min": _finite_or_none(valid.min),
-            "max": _finite_or_none(valid.max),
-            "unit": valid.unit,
-        },
+        "valid_range": _json_range(warning.valid_range),
     }
 
 

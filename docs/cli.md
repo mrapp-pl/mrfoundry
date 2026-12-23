@@ -926,8 +926,8 @@ positional arguments:
 options:
   -h, --help     show this help message and exit
   --inputs FILE  the TOML file with the inputs, in SI units
-  --json PATH    also write the result as JSON, in SI units, with the warnings
-                 and the source keys
+  --json PATH    also write the result as JSON, in SI units, with the inputs,
+                 the warnings and the source keys
   --force        overwrite the JSON file if it exists
 ```
 
@@ -1002,6 +1002,20 @@ reference gate level from: the parting plane of the project (the input file give
 pour time method: from the square root of the mass
 choke by the gating ratio: sprue bottom
 required filter area from: the filter capacity
+input liquid density: 7000 kg/m3
+input loss coefficient mu: 0.5, effective-head method fill_profile
+input gravity g: 10 m/s2
+input mold class: sand
+input gating ratio: 1 : 2 : 2 (sprue bottom : runner : ingates), unpressurized
+input ingate velocity limit: 0.5 m/s, verified
+input flow split: not given, in proportion to the ingate areas
+input number of filters: 1
+input filter capacity: 10000 kg/m2
+input solid density: 8000 kg/m3
+input riser volume 1: 100 cm3
+input pour time coefficient s: 2 s/kg^0.5, for the gross poured mass
+input ingate 1: point (0, 40, 20) mm, area from the gating ratio
+input ingate 2: point (120, 40, 20) mm, area from the gating ratio
 casting height: 40 mm
 casting height above the reference gate level: 20 mm
 level of the casting bottom: 0 mm
@@ -1037,9 +1051,13 @@ wrote gating.json
 warning: the volume profile covers the casting alone: the risers fill together with it, but only their volume is known, not their shape, so the effective head leaves them out; their mass is in the poured mass
 ```
 
+- The lines that start with `input` show the inputs that are not among the values of the result, as
+  the calculation got them, with up to 12 significant digits. Check them first: a density, `mu` or
+  `g` in the wrong unit changes the choke, and no warning judges whether a value is plausible. The
+  levels, the gating system mass and an entered pour time are among the values below them.
 - Lengths are printed in millimeters, areas in cm2, flows in cm3/s, and the yield and the filled
-  volume fraction in percent, with four significant digits. A line marked `(for comparison only)`
-  comes from the literature effective head; nothing is sized with it.
+  volume fraction in percent; the values of the result have four significant digits. A line marked
+  `(for comparison only)` comes from the literature effective head; nothing is sized with it.
 - The calculation moves every ingate point to the nearest point of the casting surface. The distance
   is in the `ingate` line, and no warning judges it: check it, because a point given in millimeters
   instead of meters is moved too.
@@ -1050,14 +1068,17 @@ warning: the volume profile covers the casting alone: the risers fill together w
   them, with those of reading the casting model.
 - When the pour time chart does not cover the mass, the result is incomplete: a chart is never
   extrapolated. What needs no pour time is printed, a line `not calculated:` gives the reason, and
-  the exit code is 0.
+  the exit code is 0. The inputs of the steps left out are marked `(not used)`: they had no effect
+  and were not checked.
 - An input that the calculation refuses is an `error:` line that names the input file, with exit
   code 1.
 - `--json` also writes the result to a file. Every value is there in SI, not rounded, as `value` and
   `unit` (`"1"` for a number without a unit); `null` is a value that does not exist. It also has the
-  warnings and the source keys; `null` in a `valid_range` is an open end. An existing file is
-  replaced only with `--force`, and the project and the input file never. When the file cannot be
-  written, nothing is printed but the `error:` line (exit code 1).
+  warnings and the source keys; `null` in a `valid_range` is an open end. `inputs` has the inputs
+  of the `input` lines and an entered pour time, with their source keys: `used` is `false` for one
+  marked `(not used)`, and `null` is an input that was not given. An existing file is replaced only
+  with `--force`, and the project and the input file never. When the file cannot be written, nothing
+  is printed but the `error:` line (exit code 1).
 
 ### `mrf report`
 
