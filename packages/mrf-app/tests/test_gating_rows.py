@@ -268,6 +268,84 @@ def test_a_velocity_at_its_limit_does_not_exceed_it() -> None:
     assert ingate.velocity.text == ingate.velocity_limit.text == "0.4268"
 
 
+def _levels(rows: GatingRows) -> list[str]:
+    """The texts of the casting bottom, the casting top, the gate level and the metal level."""
+    quantities = (_Q.BOTTOM_LEVEL, _Q.TOP_LEVEL, _Q.GATE_LEVEL, _Q.METAL_LEVEL)
+    return [_row(rows, quantity).cell.text for quantity in quantities]
+
+
+def _far_calculation(
+    bottom_m: float, gate_m: float = 0.0, metal_m: float = 0.2
+) -> GatingCalculation:
+    """The box with its bottom at ``bottom_m``; the two levels are above that bottom."""
+    ingates = tuple(IngateInput((x, y, bottom_m + gate_m)) for x, y, _ in (_LEFT, _RIGHT))
+    return _calculation(
+        bottom_m,
+        gate_level_m=bottom_m + gate_m,
+        metal_level_m=bottom_m + metal_m,
+        ingates=ingates,
+    )
+
+
+@pytest.mark.parametrize(
+    ("bottom_m", "levels"),
+    [
+        (12.3456, ["12345.6", "12445.6", "12375.6", "12545.6"]),
+        (1234.5678, ["1234567.8", "1234667.8", "1234597.8", "1234767.8"]),
+        (-1234.5678, ["-1234567.8", "-1234467.8", "-1234537.8", "-1234367.8"]),
+        (1.2345, ["1234.5", "1334.5", "1264.5", "1434.5"]),
+    ],
+)
+def test_the_levels_far_from_the_origin_are_as_fine_as_the_casting_height(
+    bottom_m: float, levels: list[str]
+) -> None:
+    calculation = _far_calculation(bottom_m, gate_m=0.03)
+    rows = gating_rows(calculation)
+    assert _levels(rows) == levels
+    assert _row(rows, _Q.CASTING_HEIGHT).cell.text == "100"
+    assert _row(rows, _Q.HEAD).cell.text == "170"
+    assert _row(rows, _Q.BOTTOM_LEVEL).cell.value_si == calculation.heights.bottom_level_m
+
+
+@pytest.mark.parametrize("offset_m", [0.0, 0.3, 12.0, 1000.0])
+def test_levels_one_step_of_the_casting_height_apart_do_not_read_the_same(offset_m: float) -> None:
+    # The casting height, 100 mm, is shown in steps of 0.1 mm; the levels are at ties of it.
+    for tie in range(10):
+        bottom_m = offset_m + 0.1 + 1e-4 * tie + 5e-5
+        texts = _levels(gating_rows(_far_calculation(bottom_m, gate_m=1e-4)))
+        assert texts[0] != texts[2], bottom_m
+
+
+def test_the_levels_near_the_origin_keep_four_digits() -> None:
+    rows = gating_rows(_far_calculation(0.312345, gate_m=0.03))
+    assert _levels(rows) == ["312.3", "412.3", "342.3", "512.3"]
+    # A level smaller than the casting height does not get fewer digits.
+    rows = gating_rows(_far_calculation(0.0, gate_m=0.012345))
+    assert _levels(rows) == ["0", "100", "12.35", "200"]
+
+
+def test_the_levels_of_a_low_casting_near_the_origin_are_as_fine_as_its_height() -> None:
+    # A height of 50.12 mm is shown in steps of 0.01 mm, so the metal level is as well.
+    calculation = _calculation()
+    heights = calculation.heights.model_copy(
+        update={"casting_height_m": 0.05012, "top_level_m": 0.05012}
+    )
+    rows = gating_rows(dataclasses.replace(calculation, heights=heights, metal_level_m=0.25123))
+    assert _row(rows, _Q.CASTING_HEIGHT).cell.text == "50.12"
+    assert _levels(rows) == ["0", "50.12", "0", "251.23"]
+
+
+def test_the_digits_of_a_level_follow_the_casting_height() -> None:
+    # A casting 12345.6 mm high reads 12350 mm, and its levels are no finer than that.
+    calculation = _calculation()
+    heights = calculation.heights.model_copy(
+        update={"casting_height_m": 12.3456, "bottom_level_m": 0.0, "top_level_m": 12.3456}
+    )
+    rows = gating_rows(dataclasses.replace(calculation, heights=heights, metal_level_m=13.4567))
+    assert _row(rows, _Q.CASTING_HEIGHT).cell.text == "12350"
+    assert _levels(rows) == ["0", "12350", "0", "13460"]
+
+
 def test_a_float_residue_of_a_level_is_zero() -> None:
     calculation = dataclasses.replace(_calculation(), metal_level_m=-1e-14)
     cell = _row(gating_rows(calculation), _Q.METAL_LEVEL).cell
