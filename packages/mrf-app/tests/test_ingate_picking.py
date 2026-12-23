@@ -745,3 +745,81 @@ def test_a_click_on_a_scaled_display(
     place = _place(corner_m, _TOP)
     _click(view, _pixel(view, place))
     _assert_near(view, picker.points_m[0], place)
+
+
+def _point(place: Vector) -> tuple[float, float, float]:
+    x_m, y_m, z_m = map(float, place)
+    return x_m, y_m, z_m
+
+
+def test_points_of_a_list_get_its_numbers(
+    view: "View3D", picker: "IngatePicker", corner_m: Vector
+) -> None:
+    top, back, right = (_point(_place(corner_m, fractions)) for fractions in (_TOP, _BACK, _RIGHT))
+    changes: list[object] = []
+    picker.points_changed.connect(lambda: changes.append("changed"))
+    picker.point_placed.connect(lambda *placed: changes.append(placed))
+    picker.point_deleted.connect(changes.append)
+
+    picker.set_points([None, back, None, right])
+    assert list(picker.numbers) == [2, 4]
+    assert picker.points_m == (back, right)
+    assert not changes, "the caller knows its own points"
+
+    # A click fills in the first number without a point.
+    _click(view, _pixel(view, _place(corner_m, _TOP)))
+    assert list(picker.numbers) == [1, 2, 4]
+    assert picker.points_m[0] == pytest.approx(top, abs=_pixel_size_m(view))
+    assert picker.selected_index == 0
+    assert changes == ["changed", (1, picker.points_m[0])]
+
+    # The selection follows the number, also when the points before it change.
+    picker.set_points([top, back, None, right])
+    assert picker.selected_index == 0
+    picker.set_points([None, back, top, right])
+    assert picker.selected_index is None
+
+    changes.clear()
+    picker.delete_point(0)
+    assert list(picker.numbers) == [2, 3]
+    assert picker.points_m == (top, right)
+    assert changes == ["changed", 2]
+
+
+def test_a_dragged_point_is_sent_with_its_number(
+    view: "View3D", picker: "IngatePicker", corner_m: Vector
+) -> None:
+    placed: list[tuple[int, object]] = []
+    picker.point_placed.connect(lambda number, point: placed.append((number, point)))
+    x_m, y_m, z_m = map(float, _place(corner_m, _TOP))
+    picker.set_points([None, (x_m, y_m, z_m)])
+    _drag(view, _pixel(view, _place(corner_m, _TOP)), _pixel(view, _place(corner_m, (0.6, 0.5, 1))))
+    assert placed == [(2, picker.points_m[0])]
+    assert picker.points_m[0] != (x_m, y_m, z_m)
+
+
+def test_a_point_far_from_the_casting_has_no_marker_and_does_not_move_the_view(
+    window: "MainWindow", view: "View3D", picker: "IngatePicker", corner_m: Vector
+) -> None:
+    top = _point(_place(corner_m, _TOP))
+    window.reset_view()
+    before = _camera(view)
+    picker.set_points([(1e300, 0.0, 0.0), top])
+    window.reset_view()
+    clipping = view.renderer.GetActiveCamera().GetClippingRange()
+    assert all(map(math.isfinite, clipping))
+    for now, was in zip(_camera(view), before, strict=True):
+        assert now == pytest.approx(was, abs=0.02)
+    # It keeps its number: a click goes on with the next one.
+    _click(view, _pixel(view, _place(corner_m, _BACK)))
+    assert list(picker.numbers) == [1, 2, 3]
+
+
+def test_a_removed_picker_takes_no_points(
+    window: "MainWindow", picker: "IngatePicker", corner_m: Vector
+) -> None:
+    assert not picker.is_removed
+    window.show_surface(_box(corner_m))
+    assert picker.is_removed
+    picker.set_points([_point(_place(corner_m, _TOP))])
+    assert picker.points_m == ()

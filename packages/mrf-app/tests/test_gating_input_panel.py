@@ -946,3 +946,86 @@ def test_no_two_fields_share_a_name(shown: _Window, tmp_path: Path, language: st
     shown.set_language(language)
     names = [entry.name for entry in (*panel._fixed_entries(), *panel._row_entries())]
     assert len(set(names)) == len(names)
+
+
+def test_an_offered_gate_level_stands_in_for_an_empty_field_only(
+    shown: _Window, tmp_path: Path
+) -> None:
+    panel = shown.panel
+    panel.load_file(_write(tmp_path / "inputs.toml", _FULL, gate_level_m=None))
+    assert not panel.takes_offered_gate_level
+    assert panel.gate_level_note.isHidden()
+    panel.set_offered_gate_level(0.0125)
+    assert panel.takes_offered_gate_level
+    assert panel.inputs() == dataclasses.replace(_FULL, gate_level_m=0.0125)
+    assert "12.5 mm" in panel.gate_level_note.text()
+    assert panel.status_label.text() == "No value is missing or wrong."
+    assert not panel.is_modified
+    shown.set_language("pl")
+    assert "12,5 mm" in panel.gate_level_note.text()
+
+    panel.gate_level.edit.setText("abc")
+    assert panel.inputs() is None
+    panel.gate_level.edit.setText("-10")
+    assert not panel.takes_offered_gate_level
+    assert panel.gate_level_note.isHidden()
+    assert panel.inputs() == _FULL
+    panel.gate_level.edit.setText("")
+    panel.set_offered_gate_level(None)
+    assert panel.inputs() is None
+
+
+def test_ingate_points_come_and_go_from_outside(panel: GatingInputPanel, tmp_path: Path) -> None:
+    panel.load_file(_write(tmp_path / "inputs.toml", _FULL))
+    first, second = (ingate.point_m for ingate in _FULL.ingates)
+    assert list(panel.ingate_points_m) == [first, second]
+    changes: list[int] = []
+    panel.inputs_changed.connect(lambda: changes.append(1))
+
+    third = (_NOISE, 1 / 3, -1 / 7)
+    panel.set_ingate_point(3, third)
+    assert list(panel.ingate_points_m) == [first, second, third], "every digit is kept"
+    assert panel.ingates.rows[2].heading.text() == "Ingate 3"
+    assert panel.is_modified
+    panel.set_ingate_point(1, third)
+    assert list(panel.ingate_points_m) == [third, second, third]
+    assert panel.ingates.rows[0].area.value == pytest.approx(0.0005)
+    panel.remove_ingate(1)
+    assert list(panel.ingate_points_m) == [second, third]
+    assert panel.ingates.rows[0].heading.text() == "Ingate 1"
+    assert panel.ingates.rows[0].area.value == pytest.approx(0.0006)
+    panel.remove_ingate(2)
+    panel.remove_ingate(1)
+    assert list(panel.ingate_points_m) == [None]
+    assert panel.ingates.rows[0].area.is_blank
+    assert len(changes) == 5
+
+
+@pytest.mark.parametrize("case", ["full", "chart"])
+def test_clear_empties_every_field(panel: GatingInputPanel, tmp_path: Path, case: str) -> None:
+    empty = panel._state()
+    panel.load_file(_write(tmp_path / "inputs.toml", _CASES[case]))
+    panel.gating_mass.edit.setText("7")
+    panel.clear()
+    assert panel._state() == empty
+    assert not panel.is_modified
+    assert panel.path is None
+    assert panel.file_text() == "File: none yet"
+
+
+def test_the_buttons_only_ask_the_window(panel: GatingInputPanel) -> None:
+    asked: list[object] = []
+    panel.calculation_requested.connect(lambda: asked.append("calculate"))
+    panel.placing_requested.connect(asked.append)
+    panel.calculate_button.click()
+    assert not asked, "disabled until the window can calculate"
+    assert panel.place_button.isHidden()
+    panel.set_calculation_state(True, "")
+    panel.set_placing_state(available=True, active=False)
+    panel.calculate_button.click()
+    panel.place_button.click()
+    assert asked == ["calculate", True]
+    panel.set_placing_state(available=True, active=True)
+    assert not panel.place_note.isHidden()
+    panel.set_calculation_state(False, "a reason")
+    assert panel.calculate_label.text() == "a reason"
