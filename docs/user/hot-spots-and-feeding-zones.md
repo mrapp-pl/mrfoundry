@@ -68,12 +68,15 @@ plate, a bar or a block: a finite cylinder has a larger `k` than an infinite one
 end faces add cooling area, and a cube has `k = 3` like a sphere. No threshold is applied to
 `k` anywhere in the code, and none is offered here.
 
-`k` also carries the errors of the voxel grid. The inscribed radius `r` is a voxel value and
-lies within one voxel diagonal of the true radius; the sign of the error depends on where the
-grid falls. The modulus carries the voxel-volume error of its zone. The errors shrink in
-proportion to the voxel size. Examples measured by the code's authors at 10 voxels per
-inscribed radius: a sphere of radius 50 mm gave `k = 2.76` against 3.0, and a plate 20 mm
-thick gave `k` exact.
+`k` also carries the errors of the voxel grid. The inscribed radius `r` is the distance to the
+surface at a voxel center, so it is never above the true radius and at most half a voxel diagonal
+below it, depending on where the grid falls. The modulus carries the voxel-volume error of its
+zone. The errors shrink in proportion to the voxel size. Examples measured by the code's authors:
+with 20 voxels across, a sphere of radius 50 mm gave `k = 2.71` against 3.0 and a plate 20 mm
+thick gave `k = 1.14` against 1.2; with 19 voxels across, the plate gave `k` exact and the sphere
+2.91. An analysis stored by a version of mrFOUNDRY before analysis version 5 measured the distance
+to the nearest voxel center outside the casting instead, so its `r` can also be too high, by up
+to one voxel diagonal; run **Analyze** again to replace it.
 
 ## Settings
 
