@@ -631,6 +631,10 @@
         <translation>Najcieńsza ścianka: nie wyznaczono (część bryły nie jest odwzorowana)</translation>
     </message>
     <message>
+        <source>Thinnest wall: not found</source>
+        <translation>Najcieńsza ścianka: nie znaleziono</translation>
+    </message>
+    <message>
         <source>Maximum distance: {distance} mm</source>
         <translation>Największa odległość: {distance} mm</translation>
     </message>
