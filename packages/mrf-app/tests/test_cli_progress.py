@@ -7,6 +7,7 @@ not change. ``_Terminal`` stands in for the terminal; one test uses a real pseud
 import errno
 import io
 import os
+import select
 import subprocess
 import sys
 from collections.abc import Callable
@@ -170,6 +171,37 @@ def test_a_stage_without_a_text_is_named_by_its_key() -> None:
     assert cli_analysis._stage_text("some_new_stage") == "some new stage..."
 
 
+_RUN_MRF_WITH_A_FULL_TERMINAL = """
+import io, sys
+from mrfoundry.app import cli
+
+class Terminal(io.TextIOWrapper):
+    def isatty(self):
+        return True
+
+sys.stderr = Terminal(open("/dev/full", "wb"), line_buffering=True)
+sys.exit(cli.main(sys.argv[1:]))
+"""
+
+
+@pytest.mark.skipif(not os.path.exists("/dev/full"), reason="needs /dev/full")
+@pytest.mark.parametrize("command", ["analyze", "run", "mesh"])
+def test_a_line_that_cannot_be_written_does_not_change_the_exit_code(
+    command: str, project: Path
+) -> None:
+    """The line must not stay in the buffer of stderr: the flush at shutdown would exit with 120."""
+    result = subprocess.run(
+        [sys.executable, "-c", _RUN_MRF_WITH_A_FULL_TERMINAL, command, str(project)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        env={**os.environ, "PYTHONUNBUFFERED": ""},
+        timeout=CLI_TIMEOUT_S,
+        check=False,
+    )
+    assert result.returncode == cli.EXIT_OK
+    assert b"warnings: 0" in result.stdout
+
+
 @pytest.mark.skipif(os.name != "posix", reason="uses a pseudo-terminal")
 def test_the_lines_reach_a_real_terminal(project: Path) -> None:
     """End to end: stderr is a pseudo-terminal and stdout a pipe."""
@@ -184,7 +216,9 @@ def test_the_lines_reach_a_real_terminal(project: Path) -> None:
                 timeout=CLI_TIMEOUT_S,
                 check=False,
             )
-            shown = os.read(controller, 4096).decode()
+            # Without a line to read, ``os.read`` would wait forever.
+            ready, _, _ = select.select([controller], [], [], 0)
+            shown = os.read(controller, 4096).decode() if ready else ""
         finally:
             os.close(terminal)
     finally:

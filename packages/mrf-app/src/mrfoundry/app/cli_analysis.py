@@ -126,9 +126,34 @@ def print_progress(message: str, err: TextIO | None) -> None:
     """
     if err is None:
         return
-    with contextlib.suppress(OSError, ValueError):  # a closed or broken stderr
+    try:
         if err.isatty():
             print(message, file=err, flush=True)
+    except (OSError, ValueError):  # a closed or broken stderr
+        with contextlib.suppress(OSError, ValueError):  # no file descriptor: nothing to drop
+            _drop_unwritten(err)
+
+
+def _drop_unwritten(stream: TextIO) -> None:
+    """Empty the buffer of ``stream`` after a failed write; the stream itself is unchanged.
+
+    Python flushes stderr again at shutdown. A line left in the buffer would fail once more
+    there and turn the exit code of a finished command into 120. The buffer is flushed to the
+    null device, and then the file descriptor is put back, so a later warning that cannot be
+    written is still an error.
+    """
+    fd = stream.fileno()
+    saved = os.dup(fd)
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull, fd)
+        finally:
+            os.close(devnull)
+        stream.flush()
+    finally:
+        os.dup2(saved, fd)
+        os.close(saved)
 
 
 def _stage_text(stage: str) -> str:
