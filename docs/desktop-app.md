@@ -174,7 +174,7 @@ opens a message: it is not stored, and the directory chosen before stays set. Th
 | "Foundry profile directory not found: \<directory>" | The chosen directory was moved, deleted or cannot be reached. |
 | "Foundry profile path is not a directory: \<directory>" | The stored path exists but is a file, not a directory, for example the profile's `profile.toml` instead of the directory that holds it. |
 | "Foundry profile cannot be loaded: \<message>" | The directory is not a valid profile. The first line of the error is shown; the tool tip has all of it. |
-| "Foundry profile not loaded: this installation has no public materials" | The profile's materials load on top of the public materials of the source checkout, as for `mrf profile check` without `--public-materials`. The Windows installation and an installed package do not include them; the directory is then not checked either. |
+| "Foundry profile not loaded: this installation has no public materials" | The profile's materials load on top of the public materials of the source checkout, as for `mrf profile check` without `--public-materials`. The Windows installation and an installed package do not include them; the directory is then not checked either. The message also appears when the app has no access to `data/` of a source checkout; the log then has the reason. |
 | "No foundry profile" | No directory is chosen. |
 
 A long text is cut in the middle so the other status bar messages keep their room; the tool tip
@@ -277,9 +277,10 @@ result is the same. OK keeps the choice for the next analyses and the next start
 Cancel changes nothing.
 
 The number applies to **Analysis > Analyze** only: Find hot spots, Check convergence (h/2),
-Feeding routes and the `mrf` commands do not read it. If the stored number is above the number available (for example after the settings were
-moved from another computer), the analysis uses the available threads and writes a warning to the
-log; the dialog says so too and shows the reduced number, which OK then stores. The menu item is disabled while the app works, because a running
+Feeding routes and the `mrf` commands do not read it. If the stored number is above the number
+available (for example after the settings were moved from another computer), the analysis uses the
+available threads and writes a warning to the log; the dialog says so too and shows the reduced
+number, which OK then stores. The menu item is disabled while the app works, because a running
 analysis keeps the number it started with.
 
 ### Find hot spots
@@ -377,7 +378,7 @@ disabled and the dialog says why:
 | Dialog | When |
 | --- | --- |
 | "There is no alloy to choose: no foundry profile is loaded. Choose one with File > Foundry profile." | No profile directory is chosen, or the chosen one does not load. |
-| "There is no alloy to choose: this installation has no public materials, so no foundry profile can be loaded." | The Windows installation and an installed package (see [Foundry profile](#foundry-profile)). |
+| "There is no alloy to choose: this installation has no public materials, so no foundry profile can be loaded." | The Windows installation and an installed package (see [Foundry profile](#foundry-profile)). Also a source checkout when the app has no access to its `data/`; in that case the log has the reason. |
 | "There is no alloy to choose: the loaded materials hold no alloy." | The profile loaded, but neither it nor the public materials define an alloy. |
 
 Choosing an alloy changes only the alloy of the project: the Project panel shows "Alloy:
