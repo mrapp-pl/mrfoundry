@@ -21,7 +21,23 @@ if(MSVC)
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
 endif()
 
+# The numeric code is a library of its own, without Python: nanobind_add_module compiles the
+# sources given to it for size (-Os, /Os), which made the distance query about 2.5 times slower
+# with GCC 13. This library keeps CMake's Release options.
+find_package(Threads REQUIRED)
+add_library(mrf_native_bvh STATIC src/triangle_bvh.cpp)
+set_target_properties(mrf_native_bvh PROPERTIES
+  POSITION_INDEPENDENT_CODE ON
+  CXX_VISIBILITY_PRESET hidden
+  VISIBILITY_INLINES_HIDDEN ON)
+target_link_libraries(mrf_native_bvh PUBLIC Threads::Threads)
+# No fused multiply-add: see "Rounding" in triangle_bvh.cpp, which has the pragma for MSVC.
+if(NOT MSVC)
+  target_compile_options(mrf_native_bvh PRIVATE -ffp-contract=off)
+endif()
+
 nanobind_add_module(_native NB_STATIC src/native.cpp)
+target_link_libraries(_native PRIVATE mrf_native_bvh)
 
 # The Universal CRT stays a DLL: it is part of Windows 10 and later. The module then shares the
 # C heap, errno and the locale with Python, which a static copy would keep separate.

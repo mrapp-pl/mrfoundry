@@ -4,17 +4,43 @@ Native (C++20) extensions of mrFOUNDRY, bound to Python with
 [nanobind](https://github.com/wjakob/nanobind) and built with
 [scikit-build-core](https://github.com/scikit-build/scikit-build-core).
 
-The package is a uv workspace member: `uv sync --all-packages --locked` compiles it. For
-now the module exposes only `add(a, b)` and `cpp_standard`, which prove that the build and
-the binding work. Native code is added only where a measurement shows that a Python
-implementation is a bottleneck.
+The package is a uv workspace member: `uv sync --all-packages --locked` compiles it. Native
+code is added only where a measurement shows that a Python implementation is a bottleneck. The
+module exposes:
+
+- `TriangleBvh(vertices_m, faces)`, a bounding box tree over the triangles of a mesh. Its
+  method `nearest(points_m, threads=1)` returns the exact unsigned distance from every point to
+  the mesh and the nearest triangle (see below);
+- `add(a, b)` and `cpp_standard`, which prove that the build and the binding work.
+
+## The exact distance query
+
+```python
+bvh = TriangleBvh(vertices_m, faces)  # float64 (v, 3) and int32 or int64 (t, 3)
+distance_m, triangle = bvh.nearest(points_m, threads=4)  # float64 (n,) and int32 (n,)
+```
+
+- **Exact up to rounding.** The distance is the minimum over all triangles, computed in float64;
+  the tree only skips triangles that cannot win. The proof is in `src/triangle_bvh.cpp`. The
+  result is float64: whoever stores float32 rounds it once.
+- **Ties** go to the triangle with the lowest row in `faces`. The result does not depend on the
+  number of threads or on the shape of the tree.
+- **Any list of triangles** is accepted, open or closed. A triangle without an area counts as the
+  segment or the point it is. Bad arguments raise `ValueError` or `TypeError`; nothing is
+  converted silently.
+- **Memory** is proportional to the number of triangles, plus 12 bytes per point for the result.
+- The arguments and results are NumPy arrays, so NumPy is a runtime dependency. The C++ code is
+  not compiled against it.
+
+No other package uses the query yet. `tools/bench_bvh_distance.py` measures its time and memory.
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `CMakeLists.txt` | Builds the nanobind module `_native` as C++20. |
-| `src/native.cpp` | The C++ source of the module. |
+| `src/native.cpp` | The bindings: argument checks and arrays. |
+| `src/triangle_bvh.hpp`, `src/triangle_bvh.cpp` | The exact distance query, plain C++ without Python. |
 | `src/mrfoundry/native/__init__.py` | Re-exports the public names of `mrfoundry.native._native`. |
 | `src/mrfoundry/native/_native.pyi` | Hand-written type stub for mypy. Update it with every change to the bindings. |
 | `tests/` | pytest tests run against the compiled module. |
@@ -111,8 +137,8 @@ distribute it.
 
 Some nanobind files refer to other projects and carry nanobind's own license header. For
 example, `stl/detail/traits.h`, `eval.h` and `make_iterator.h` were adapted or ported from
-pybind11 (`src/native.cpp` includes none of them today), and the data structures in
-`ndarray.h` are "based on the DLPack project".
+pybind11 (`src/native.cpp` includes none of them today). `src/native.cpp` does include
+`ndarray.h`, whose API is "based on the DLPack project".
 
 `src/nb_datetime.cpp`, one of the sources of nanobind's static library, names a second
 copyright holder next to Wenzel Jakob: Hudson River Trading LLC
