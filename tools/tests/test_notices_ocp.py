@@ -327,7 +327,7 @@ def test_jxrlib_has_an_entry_with_the_notice_of_its_source(
     # The tarball is identified by the checksum in the conda-forge recipe.
     tarball = "c7287b86780befa0914f2eeb8be2ac83e672ebd4bd16dc5574a36a59d9708303"
     assert tarball in jxrlib.version_source
-    assert "archive.ubuntu.com" in (jxrlib.remark or "")
+    assert "the tarball was downloaded from archive.ubuntu.com;" in (jxrlib.remark or "")
     entry = next(
         n
         for n in ocp.ocp_notices(tool, installed=ocp.WHEEL_VERSION)
@@ -366,8 +366,8 @@ def test_libraw_entry_has_the_dcb_fbdd_and_x3f_notices(ocp: ModuleType) -> None:
     remark = libraw.remark or ""
     assert remark.count("TODO(source)") == 3
     assert "DNGLab" in remark
-    assert "www.dechifro.org" in remark
-    assert "download.adobe.com" in remark
+    assert "www.dechifro.org and www.cybercom.net could not be reached" in remark
+    assert "download.adobe.com, which has the SDK archive, could not be reached" in remark
 
 
 def test_binding_entry_has_the_cctbx_notice_of_pystreambuf(ocp: ModuleType) -> None:
