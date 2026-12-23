@@ -23,7 +23,6 @@ from mrfoundry.project import (
     save_project,
 )
 from mrfoundry.report import render_project_file
-from mrfoundry.report.html import _parting_height_text
 
 
 @pytest.mark.parametrize(
@@ -58,6 +57,8 @@ def test_the_report_shows_the_parting_height_of_mrf_info(
 
 
 def test_the_two_roundings_of_the_parting_height_agree() -> None:
+    from mrfoundry.report.html import _parting_height_text
+
     rng = random.Random(2003)
     offsets_m = [rng.uniform(-1.0, 1.0) * 10.0 ** rng.randint(-14, 16) for _ in range(5000)]
     # Ties and near ties: odd multiples of 0.005 mm.

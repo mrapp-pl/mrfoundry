@@ -75,8 +75,9 @@ Shown when the project has a casting model; otherwise it reads "No casting model
 - **Parting plane**: the stored flat parting plane, as its signed offset along the mold top
   direction from the model origin, for example `flat, 12.5 mm from the model origin along the
   mold top direction`. The offset is in millimeters with at most two decimals, the same digits as
-  in the app and `mrf info`, and the exact meters are in the `data-si` attribute. `not set` when the project has no parting plane. A parting plane is only stored
-  together with a mold orientation.
+  in the app and `mrf info`, and the exact meters are in the `data-si` attribute. `not set` when
+  the project has no parting plane. A parting plane is only stored together with a mold
+  orientation.
 - **CAD solid**: one row for every STEP file (`.step` or `.stp`, in any letter case) in the `cad/`
   folder of the project (the solid stored by a STEP import), with its archive path and the SHA-256
   of the stored bytes. There is no such row when the project has no solid, for example after an
