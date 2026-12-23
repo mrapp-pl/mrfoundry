@@ -33,6 +33,7 @@ from mrfoundry.app.gating_input_panel import GatingInputPanel
 from mrfoundry.app.languages import LanguageSwitcher, language_decimal_point
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.validity import ValidityRange
+from mrfoundry.project import MoldOrientation
 from mrfoundry.workflow import (
     ChartPourTime,
     FilterInput,
@@ -915,6 +916,20 @@ def test_the_window_is_told_about_changes(panel: GatingInputPanel, tmp_path: Pat
     assert len(told) == 2
 
 
+@pytest.mark.parametrize(
+    ("range_m", "low", "high"),
+    [
+        ((-1e-9, 0.1), "0", "100"),  # below the shown digits: no minus sign
+        ((-0.0123456, 2.512125), "-12.35", "2512.13"),  # as in the Parting plane panel
+    ],
+)
+def test_the_range_of_the_casting_is_rounded(
+    panel: GatingInputPanel, range_m: tuple[float, float], low: str, high: str
+) -> None:
+    panel.set_mold_top(MoldOrientation.from_axis("+z"), range_m)
+    assert f"is at {low} mm, its top at {high} mm." in panel.levels_note.text()
+
+
 # -- language and layout ---------------------------------------------------------------
 
 
@@ -931,6 +946,7 @@ def _texts(panel: GatingInputPanel) -> list[str]:
         panel.chart_points.add_button.text(),
         panel.ingates.rows[0].remove_button.text(),
         panel.filters_check.text(),
+        panel.confirm_levels_button.text(),
     ]
 
 
@@ -942,6 +958,9 @@ def test_the_language_changes_while_the_panel_is_open(shown: _Window, tmp_path: 
     panel.load_file(_write(tmp_path / "in.toml", _ROUNDED))
     panel.gating_mass.edit.setText("5.25")
     panel.metal_level.edit.setText("1 2.5")
+    panel.set_mold_top(MoldOrientation.from_axis("+z"), (0.0, 0.1125))
+    panel.set_mold_top(MoldOrientation.from_axis("-z"), (-0.1125, 0.0))
+    assert panel.levels_check_label.text()
     state = panel._state()
     english = _texts(panel)
     shown.set_language("pl")
@@ -970,6 +989,9 @@ def test_nothing_is_cut_off_in_a_small_window(
         panel.gating_mass.edit.setText("-1")
         panel.density_liquid.number.edit.setText("123,456")
         assert panel.density_liquid.number.note
+        panel.set_mold_top(MoldOrientation(up=(0.6, 0.0, 0.8)), (-1.2345, 12.345))
+        panel.set_mold_top(MoldOrientation(up=(0.0, -0.6, 0.8)), (-12.345, 1.2345))
+        assert panel.levels_need_check
         for row in panel.chart_points.rows if case == "chart" else ():
             row.mass.edit.setText("123,456")
             assert row.mass.note
