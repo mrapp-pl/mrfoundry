@@ -20,8 +20,9 @@ jobs:
   checks:
     name: checks (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # The Windows run needs up to 28 minutes (successful runs measured on 2026-12-23), so a limit
-    # of 30 minutes cancelled a run whose tests had passed.
+    # The Windows run needed up to 28 minutes (successful runs measured on 2026-12-23) before the
+    # fast tests ran in parallel (#2065); a limit of 30 minutes cancelled a run whose tests had
+    # passed.
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -68,11 +69,11 @@ jobs:
 
       # `pytest -m "not slow"` in three processes at once, because one process uses one of the
       # runner's cores and no single test is slow enough to be worth tuning (#2065). The parts
-      # took about the same time on Windows on 2026-12-23; mrf-app alone was two thirds of the
-      # run. Parts 1 and 2 share one pattern and part 3 is everything else, so a new test file
-      # always belongs to a part. The last check compares the number of tests in the parts with
-      # the number that an undivided run selects, so a wrong pattern fails the job.
-      # Every output line starts with the name of its part. The step fails if any part fails.
+      # were chosen to take about the same time on Windows on 2026-12-23; mrf-app alone was two
+      # thirds of the run. Parts 1 and 2 share one pattern and part 3 is everything else, so a new
+      # test file directly in a tests folder needs no change here. The step fails if a part fails
+      # or does not reach its summary line, or if the parts together do not select as many tests
+      # as an undivided run. Every output line starts with the name of its part.
       - name: pytest (not slow)
         shell: bash
         run: |
@@ -86,11 +87,14 @@ jobs:
             shift
             uv run pytest -m "not slow" "$@" 2>&1 | tee "$logs/$name.log" | sed -u "s/^/[$name] /"
           }
-          # The number of tests that the pytest run with this log selected.
+          # The number of tests that the pytest run with this log selected (0 if it has no count).
           selected() {
-            grep -m1 '^collected ' "$1" | grep -oE '[0-9]+ (items?|selected)' | tail -n 1 | cut -d ' ' -f 1
+            local line
+            line=$(grep -m1 '^collected ' "$1" | grep -oE '[0-9]+ (items?|selected)' | tail -n 1) || true
+            echo "${line:-0}" | cut -d ' ' -f 1
           }
 
+          names=(app-1 app-2 others all)
           # shellcheck disable=SC2086  # the shell expands the pattern to the files
           run_part app-1 $app_1 &
           pids=($!)
@@ -98,25 +102,37 @@ jobs:
           pids+=($!)
           run_part others packages tools --ignore=packages/mrf-app &
           pids+=($!)
+          uv run pytest -m "not slow" --collect-only > "$logs/all.log" 2>&1 &
+          pids+=($!)
 
           rc=0
-          for pid in "${pids[@]}"; do
-            wait "$pid" || rc=1
+          for i in "${!pids[@]}"; do
+            code=0
+            wait "${pids[$i]}" || code=$?
+            name="${names[$i]}"
+            if [ "$code" -ne 0 ]; then
+              rc=1
+              if [ "$name" = all ]; then
+                tail -n 50 "$logs/all.log"
+                echo "::error::pytest --collect-only failed with exit code $code, see the lines above."
+              else
+                echo "::error::pytest part $name failed with exit code $code. Search the log for '[$name] FAILED', '[$name] ERROR' and '[$name] ='."
+              fi
+            elif [ "$name" != all ] && ! grep -qE '^=+ .*[0-9]+ passed.* in [0-9.]+s' "$logs/$name.log"; then
+              rc=1
+              echo "::error::pytest part $name ended without its summary line, so not all of its tests ran."
+            fi
           done
 
-          uv run pytest -m "not slow" --collect-only > "$logs/all.txt"
-          all=$(selected "$logs/all.txt")
+          all=$(selected "$logs/all.log")
           parts=0
-          for log in "$logs"/*.log; do
-            parts=$((parts + $(selected "$log")))
+          for name in app-1 app-2 others; do
+            parts=$((parts + $(selected "$logs/$name.log")))
           done
           echo "Tests selected: $parts in the three parts, $all in an undivided run."
-          if [ "$parts" -ne "$all" ]; then
-            echo "::error::The three parts of the pytest step do not hold the same tests as pytest -m \"not slow\"."
+          if [ "$parts" -ne "$all" ] || [ "$all" -eq 0 ]; then
             rc=1
-          fi
-          if [ "$rc" -ne 0 ]; then
-            echo "::error::pytest failed. Search the log above for 'FAILED', 'ERROR' and '[app-1] =', '[app-2] =' or '[others] ='."
+            echo "::error::The three parts do not hold the same number of tests as an undivided run (see the line above)."
           fi
           exit "$rc"
 
