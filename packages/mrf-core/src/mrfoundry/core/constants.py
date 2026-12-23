@@ -26,6 +26,12 @@ from typing import Any, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from mrfoundry.core.path_checks import (
+    PathReadError,
+    directory_problem,
+    list_directory,
+    missing_directory_message,
+)
 from mrfoundry.core.units import is_si_unit
 from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
 
@@ -218,18 +224,24 @@ def load_constants_file(path: Path) -> tuple[Constant, ...]:
 
     Raises:
         ConstantsLoadError: if the file cannot be read, is not valid UTF-8, starts with a UTF-8
-            byte order mark, is not valid TOML, an entry fails the schema, or an id repeats
-            inside the file.
+            byte order mark, is not valid TOML, holds an integer with more digits than Python
+            converts, an entry fails the schema, or an id repeats inside the file.
     """
     # A local import leaves the module's import block as it is (another open change edits it).
     # tomlfile imports nothing of mrFOUNDRY, so the import can move to the top later.
-    from mrfoundry.core.tomlfile import NESTED_TOO_DEEPLY_MESSAGE, read_toml_text
+    from mrfoundry.core.tomlfile import (
+        NESTED_TOO_DEEPLY_MESSAGE,
+        invalid_value_message,
+        read_toml_text,
+    )
 
     text = read_toml_text(path, ConstantsLoadError)
     try:
         raw: dict[str, Any] = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise ConstantsLoadError(path, f"invalid TOML: {error}") from error
+    except ValueError as error:  # after TOMLDecodeError, which is a ValueError too
+        raise ConstantsLoadError(path, invalid_value_message(error)) from error
     except RecursionError as error:
         raise ConstantsLoadError(path, NESTED_TOO_DEEPLY_MESSAGE) from error
     try:
@@ -269,30 +281,26 @@ class ConstantsRegistry(Mapping[str, Constant]):
         return tuple(constant for constant in self._constants.values() if constant.needs_source)
 
 
-def missing_directory_message(path: Path, kind: str) -> str:
-    """Say why ``path``, which is not a directory, cannot be used as the ``kind`` directory.
-
-    ``kind`` names the data the directory should hold (``"constants"``, ``"materials"`` or
-    ``"profile"``). A path that exists, for example a regular file, is told apart from a
-    missing one (also a dangling or looping symbolic link).
-    """
-    if path.exists():
-        return f"{kind} path is not a directory"
-    return f"{kind} directory does not exist"
-
-
 def load_constants(directory: Path) -> ConstantsRegistry:
     """Load every ``*.toml`` file in ``directory`` (not recursive), in file name order.
 
     Raises:
-        ConstantsLoadError: if the directory does not exist or is not a directory, any file
-            fails to load, or a constant id appears in more than one file.
+        ConstantsLoadError: if the directory does not exist, is not a directory or cannot be
+            checked or listed, any file fails to load, or a constant id appears in more than
+            one file.
     """
-    if not directory.is_dir():
-        raise ConstantsLoadError(directory, missing_directory_message(directory, "constants"))
+    problem = directory_problem(directory, "constants")
+    if problem is not None:
+        raise ConstantsLoadError(directory, problem)
+    try:
+        entries = list_directory(directory)
+    except PathReadError as error:
+        raise ConstantsLoadError(error.path, error.message) from error
     constants: dict[str, Constant] = {}
     origins: dict[str, Path] = {}
-    for path in sorted(directory.glob("*.toml")):
+    for path in entries:
+        if not path.match("*.toml"):  # like Path.glob, ignores case on Windows only
+            continue
         for constant in load_constants_file(path):
             if constant.id in constants:
                 raise ConstantsLoadError(
