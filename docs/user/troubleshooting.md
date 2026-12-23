@@ -39,6 +39,20 @@ memory and time a step takes: [model-size-and-memory.md](model-size-and-memory.m
   app; it then starts without the 3D view (`opengl.py`, `DISABLE_3D_VIEW_ENV`). Update the
   driver, then remove the variable.
 
+### The app does not start because it has no folder it can write to
+
+- **You see:** a message box, and in a console start the last line on stderr (after `error:`),
+  that begins with
+  `mrFOUNDRY Cast Design cannot start because it has no folder it can write to.` and ends with the
+  error `<error>` of the library. The text is always in English. The library may print a line of
+  its own before it.
+- **Cause:** a library of the 3D view (Matplotlib) needs a folder for its cache, and neither its
+  own folder, which `<error>` names, nor a temporary folder is writable.
+- **What to do:** make one of the two folders writable, or set the environment variable
+  `MPLCONFIGDIR` to a folder that is writable for your user.
+- **Code:** `mrf-app/src/mrfoundry/app/main.py` (`main`, `_report_no_writable_folder`).
+- **Not verified:** the message box on a real Windows PC.
+
 ### Windows shows "Windows protected your PC", or Defender slows the first start
 
 - **Cause:** the setup program and `mrfoundry.exe` are not code-signed.
