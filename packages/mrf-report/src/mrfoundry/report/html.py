@@ -97,7 +97,9 @@ _BROWSER_PRINT_CSS = (
 # Print only: Qt's QTextDocument reads a ``rem`` length as zero, so the ``th,td`` padding of
 # ``_CSS`` would leave the PDF cells without padding (and override the ``cellpadding`` of
 # ``_table_open``). The same padding in ``em``, which Qt understands, keeps the columns apart.
-_PRINT_CSS = "th,td{padding:.25em .6em}\n"
+# The ``body`` margin and padding of ``_CSS`` would move the tables, but not the paragraphs, in
+# from the page margins that the PDF renderer sets.
+_PRINT_CSS = "body{margin:0;padding:0}\nth,td{padding:.25em .6em}\n"
 
 # True while a print rendering (``render_html(for_print=True)``) is being built; read by the
 # small formatting helpers so the flag need not be threaded through every section.

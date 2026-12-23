@@ -18,11 +18,25 @@ from __future__ import annotations
 import os
 import sys
 
-from PySide6.QtCore import QBuffer, QByteArray, QCoreApplication, QIODevice, QMarginsF
+from PySide6.QtCore import (
+    QBuffer,
+    QByteArray,
+    QCoreApplication,
+    QIODevice,
+    QMarginsF,
+    QPointF,
+    QRectF,
+    QSizeF,
+)
 from PySide6.QtGui import (
+    QAbstractTextDocumentLayout,
     QFontDatabase,
+    QFontMetricsF,
+    QGuiApplication,
     QPageLayout,
     QPageSize,
+    QPainter,
+    QPalette,
     QPdfWriter,
     QTextDocument,
 )
@@ -33,6 +47,11 @@ from mrfoundry.app.report_export import PdfFontsMissingError
 __all__ = ["html_to_pdf_bytes"]
 
 _MARGIN_MM = 15.0
+"""Margin on all four sides of a page: the text and the tables start here."""
+_PAGE_NUMBER_GAP_PT = 5.0
+"""Gap between the text area and the top of the page number in the bottom margin."""
+_POINTS_PER_INCH = 72.0
+_MM_PER_INCH = 25.4
 _DEFAULT_TITLE = "mrFOUNDRY report"
 
 
@@ -58,7 +77,8 @@ def html_to_pdf_bytes(html: str, *, title: str | None = None) -> bytes:
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
     writer = QPdfWriter(buffer)
     writer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
-    writer.setPageMargins(QMarginsF(*(_MARGIN_MM,) * 4), QPageLayout.Unit.Millimeter)
+    # The document has the margins, not the writer: see _paint_pages.
+    writer.setPageMargins(QMarginsF(0, 0, 0, 0), QPageLayout.Unit.Millimeter)
     document = QTextDocument()
     document.setHtml(html)
     if title is None:
@@ -66,10 +86,60 @@ def html_to_pdf_bytes(html: str, *, title: str | None = None) -> bytes:
         title = title or _DEFAULT_TITLE
     writer.setTitle(title)
     writer.setCreator("mrFOUNDRY")
-    document.print_(writer)
+    _paint_pages(document, writer)
     buffer.close()
     data: QByteArray = buffer.data()
     return bytes(data.data())
+
+
+def _paint_pages(document: QTextDocument, writer: QPdfWriter) -> None:
+    """Paint every page of ``document`` on the whole sheet of ``writer``, with its number.
+
+    Not ``QTextDocument.print_``: without a page size it adds a 2 cm margin of its own, and
+    with a page size it prints no page numbers.
+
+    The margins are those of the document. At a page break Qt also draws the nearest line of
+    the neighboring page, clipped: invisible, but still in the text of the PDF. With both
+    margins inside the page of the document that line lies outside the sheet.
+    """
+    page = QSizeF(writer.width(), writer.height())  # the whole sheet, in dots
+    margin = _MARGIN_MM / _MM_PER_INCH * writer.logicalDpiY()
+    document.documentLayout().setPaintDevice(writer)
+    # Qt takes the document margin in pixels of the screen and scales it to the writer.
+    screen_dpi = round(QGuiApplication.primaryScreen().logicalDotsPerInchY())
+    document.setDocumentMargin(_MARGIN_MM / _MM_PER_INCH * screen_dpi)
+    document.setPageSize(page)
+    font = document.defaultFont()
+    metrics = QFontMetricsF(font, writer)
+    gap = _PAGE_NUMBER_GAP_PT * writer.logicalDpiY() / _POINTS_PER_INCH
+    context = QAbstractTextDocumentLayout.PaintContext()
+    # Black text whatever the color theme of the desktop is.
+    palette = context.palette
+    palette.setColor(QPalette.ColorRole.Text, "black")
+    context.palette = palette
+    painter = QPainter(writer)
+    try:
+        for index in range(document.pageCount()):
+            if index:
+                writer.newPage()
+            view = QRectF(QPointF(0, index * page.height()), page)
+            painter.save()
+            painter.translate(0, -view.top())
+            painter.setClipRect(view)
+            context.clip = view
+            document.documentLayout().draw(painter, context)
+            painter.restore()
+            number = str(index + 1)
+            painter.setFont(font)
+            painter.drawText(
+                QPointF(
+                    page.width() - margin - metrics.horizontalAdvance(number),
+                    page.height() - margin + gap + metrics.ascent(),
+                ),
+                number,
+            )
+    finally:
+        painter.end()
 
 
 _keep_alive: list[QApplication] = []
