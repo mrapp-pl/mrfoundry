@@ -320,8 +320,10 @@ replaced, the app asks "Unsaved changes" first.
 A model or project that is opened is shown in the isometric view, with its mold top up, or +Z
 without a mold top. The viewing direction of the model before is not kept. The whole model is
 shown, with its mold-top arrow and its parting plane. When the 3D view
-changes its size later (the window or a panel is resized, or a panel opens, as after an analysis),
-the camera does not move; **Reset view** shows the whole model again.
+changes its size later (the window or a panel is resized, or a panel opens),
+the camera does not move; **Reset view** shows the whole model again. Only when the result of an
+analysis is shown is the whole model shown again in the same viewing direction, and only if you
+have not turned, moved or zoomed the view since the app last fitted it.
 
 Below the six choices, **Reset view** moves the camera of the 3D view so that the whole model is
 shown, together with what is drawn with it (the mold-top arrow, the parting plane, the slice
@@ -687,7 +689,9 @@ nothing is written.
 
 The report file must differ from the project file. The file is
 written to a temporary file and then moved into place, so a failed export leaves an existing
-report unchanged. Errors show "Cannot export report". The same report comes from `mrf report`
+report unchanged. If the app is killed during a write, the temporary file stays (see
+[troubleshooting](user/troubleshooting.md#temporary-files-that-a-stopped-program-leaves-behind)).
+Errors show "Cannot export report". The same report comes from `mrf report`
 (see [cli.md](cli.md)). What each section of the report means is explained in
 [report.md](report.md).
 

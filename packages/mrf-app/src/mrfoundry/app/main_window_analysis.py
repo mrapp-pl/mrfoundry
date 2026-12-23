@@ -29,7 +29,7 @@ from zipfile import BadZipFile
 from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer
 from PySide6.QtWidgets import QMessageBox
 
-from mrfoundry.app import main_window_mold
+from mrfoundry.app import main_window_camera, main_window_mold
 from mrfoundry.app.analysis_resolution import (
     AUTOMATIC,
     AnalysisResolution,
@@ -177,6 +177,8 @@ def on_analysis_succeeded(window: "MainWindow", result: object) -> None:
         window.project_panel.set_shown(analyses.index(record) if record in analyses else None)
     elif isinstance(result, CastingModelAnalysis):
         window._show_analysis(ShownAnalysis.from_model_analysis(result), stored=False)
+    # Last, so that the view is fitted to the mold settings of the file as well.
+    main_window_camera.refit_untouched_view(window)
 
 
 def show_stored_analysis(window: "MainWindow", index: int) -> bool:
@@ -220,6 +222,7 @@ def show_stored_analysis(window: "MainWindow", index: int) -> bool:
         return False
     window._show_analysis(ShownAnalysis.from_record(record, field), stored=True)
     window.project_panel.set_shown(index)
+    main_window_camera.refit_untouched_view(window)
     return True
 
 
