@@ -30,6 +30,7 @@ from mrfoundry.core.constants import (
     Confidence,
     SourceRef,
 )
+from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.path_checks import (
     PathReadError,
     PathReadErrorHandler,
@@ -38,7 +39,6 @@ from mrfoundry.core.path_checks import (
     list_directory,
     walk_directory,
 )
-from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.tomlfile import load_toml_file
 from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
