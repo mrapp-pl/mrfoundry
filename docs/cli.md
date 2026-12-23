@@ -217,6 +217,19 @@ the value given with `--thinnest-wall-mm`, or an estimate that the grid generati
 until it settles. Instead of an estimate it prints `not determined` when the grid does not
 resolve the whole solid, and `not found` when no voxel center lies inside the solid.
 
+While it works, `mrf analyze` names each stage on stderr when the stage starts:
+
+```text
+reading the casting model of the project...
+generating the voxel grid...
+computing the distance field...
+computing the solidification modulus...
+saving the results in the project...
+```
+
+These lines appear only when stderr is a terminal. When stderr goes to a file or a pipe, they are
+left out, so logs and scripts that capture it do not change. Stdout is the same in both cases.
+
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. One `hint:`
 line that names the options to use follows them, for the first of these cases that applies:
 
@@ -291,7 +304,8 @@ results file: results/distance_field_001.npz
 total time: 0.092 s
 ```
 
-Warnings and hints go to stderr and do not change the exit code, as with `mrf analyze`.
+Warnings and hints go to stderr and do not change the exit code, as with `mrf analyze`. The
+stages are named on stderr as with `mrf analyze`, only when stderr is a terminal.
 
 ### `mrf mesh`
 
@@ -352,6 +366,9 @@ automatic-spacing passes: 3, estimate settled
 warnings: 0
 surface: plate_voxels.stl (5580 triangles, vertices in mm)
 ```
+
+When stderr is a terminal, `mrf mesh` says there that it is reading the casting model, generating
+the voxel grid and, with `--surface-out`, writing the surface, before each of these steps starts.
 
 * The memory figure is an upper bound on the working memory of one grid generation pass that
   grows with the grid: the number of cells times `PEAK_BYTES_PER_CELL`. It is derived from
@@ -466,9 +483,14 @@ Sets the mold top and the flat parting plane, the two choices the desktop app of
 Orientation menu and parting plane panel, and saves them in the project. It replaces the
 casting model's `mold_orientation` and `parting_plane` (validated like the app does),
 updates the modification date and leaves the files, the provenance and the stored analyses
-as they are. Right before saving it reads the file again, so an analysis that `mrf analyze` or
-the desktop app stored while the command ran is kept; if the file then holds another casting
-model, the command stops with `error:` (exit 1) and leaves the file as it is.
+as they are. Right before saving it reads the file again and applies only its own change to
+that copy, so an analysis or a setting (for example the alloy) that another command or the
+desktop app stored while the command ran is kept. In two cases it stops with `error:` (exit 1)
+and leaves the file as it is: the file then holds another casting model, or
+`--parting-height` was given without `--top` and the mold top in the file changed meanwhile
+(the height was checked along the earlier one). There is no file lock: a change written
+between that second read and the end of the save is still lost. That takes milliseconds for a
+small project and can take seconds for one with a large model.
 
 - `--top AXIS`: the model axis that points to the mold top, one of `+x -x +y -y +z -z`. A
   negative axis must be written with an equals sign: `--top=-z`. Another mold top removes
@@ -519,7 +541,8 @@ available, and the project is left as it is. The command adds, guesses or comput
 data: it only checks the id and stores it.
 
 It updates the modification date and changes nothing else in the project. Right before saving
-it reads the file again, as `mrf set-mold` does, so an analysis stored meanwhile is kept.
+it reads the file again, as `mrf set-mold` does, so an analysis, a mold top or a parting plane
+stored meanwhile is kept, and another casting model in the file is an error (exit 1).
 Setting the stored alloy again changes nothing, and the command prints `unchanged`.
 
 With a draft profile (`status = "draft"`) the alloy is set as usual (exit 0), and stderr gets
@@ -782,7 +805,10 @@ not a proof that the geometry is identical: it compares these integral quantitie
 every surface. It also adds one STEP parse and some integrations per export. The check
 runs on a temporary file before it is moved into place, so if it fails the command prints an
 error and exits with status 1, and no output file is created (an existing file that `--force`
-would have replaced is left unchanged).
+would have replaced is left unchanged). On Linux and macOS, a file that `--force` replaces keeps
+its permission bits, owner and group as far as the process may set them, by the same rule as a
+saved project ("File mode and owner" in [mrcast-format.md](mrcast-format.md)); if the group cannot
+be kept, the group bits may be reduced.
 
 ```text
 $ mrf export-step --help
@@ -858,10 +884,11 @@ error. The error says which case applies.
 Shows or checks a foundry profile directory (ADR 0017). `mrf profile show` prints the identity
 of the profile (`id`, `revision`, `status`), its content hash as computed now, and the number of
 entries per section (`materials/` counts files: one material per file). It only checks that the
-manifest and the section files load, that every `materials/*.toml` is valid UTF-8 and valid TOML
-(it parses them for the content hash but does not check what they contain), and that `refs.bib`,
-if there is one, can be read (a directory or a file that is not valid UTF-8 in its place is an
-error, with the same message as `mrf profile check`). `mrf profile check` runs the full check of
+manifest and the section files load, that every `materials/*.toml` is valid UTF-8 without a byte
+order mark and valid TOML (it parses them for the content hash but does not check what they
+contain), and that `refs.bib`, if there is one, can be read and has no entry that is never closed
+(a directory or a file that is not valid UTF-8 in its place, or an entry that is never closed, is
+an error, with the same message as `mrf profile check`). `mrf profile check` runs the full check of
 `tools/check_profile.py`: schema, units, origins, sources, references, `applies_to` conflicts and
 the content hash, against the public materials and constants. Releasing a profile
 (`tools/check_profile.py --release`) writes into the profile and stays in the tool. Besides
@@ -1069,7 +1096,8 @@ when `mrf` starts (`2>&-`): the command stops at its first `warning:`, `hint:` o
 so what it would have done after that line is not done (for example, `mrf import` of an STL file
 without `--unit` stops at its `note:` and creates no project). No line meant for stderr, the
 `error:` line included, goes to stdout. A command that has nothing to write on stderr runs as
-usual.
+usual. The lines that name the running stage do not count: one that cannot be written is dropped,
+and the command goes on.
 
 When a command is interrupted with Ctrl-C, `mrf` prints the one line `error: interrupted` on
 stderr, without a Python traceback, and exits with code 130 (128 plus the number of SIGINT, the

@@ -317,7 +317,7 @@ def test_analyses_use_the_cpus_the_process_may_run_on(
         project=str(opened.path), spacing_mm=None, thinnest_wall_mm=None, no_field=False
     )
     with pytest.raises(_Parallel) as command_line:
-        cli_analysis._run_analysis_step(args)
+        cli_analysis._run_analysis_step(args, None)
 
     assert in_project.value.parallel == threads
     assert in_memory.value.parallel == threads

@@ -348,7 +348,8 @@ def test_save_as_rescues_unsaved_changes_when_the_open_file_cannot_be_read(
     assert stored.mold_orientation == orientation
     could_not_read = (
         "The project was saved as rescue.mrcast, but the open file block.mrcast could not be "
-        "read, so analyses another program may have added to it are not in rescue.mrcast:\n"
+        "read, so analyses and settings another program may have changed in it are not in "
+        "rescue.mrcast:\n"
     )
     if damage == "garbage":
         expected = could_not_read + "The file is damaged or is not a valid mrFOUNDRY project."
@@ -412,7 +413,8 @@ def test_save_as_rescues_unsaved_changes_when_the_open_file_cannot_be_checked(
         (
             "Analyses not merged",
             "The project was saved as rescue.mrcast, but the open file block.mrcast could not be "
-            "read, so analyses another program may have added to it are not in rescue.mrcast:\n"
+            "read, so analyses and settings another program may have changed in it are not in "
+            "rescue.mrcast:\n"
             "Access to the file was denied.",
         )
     ]

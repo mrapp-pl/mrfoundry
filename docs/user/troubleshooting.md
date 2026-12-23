@@ -308,6 +308,19 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 - **What to do:** do not overwrite the other file. Restore it, and keep your work in a new
   project.
 
+### Save says that another program changed the project file
+
+- **The dialog shows:** "Project file changed" after **File > Save**, **File > Save as...** or an
+  action that saves first (for example **Analyze**), with one or more settings and their values
+  in the window and in the file.
+- **Cause:** the mold top, the parting plane, the alloy or the project name was changed in the
+  file while the window had it open (for example by `mrf set-mold`, `mrf set-alloy` or a second
+  window), and you changed the same setting in the window to another value. Nothing is written
+  before you answer.
+- **What to do:** "Save this window's version" saves your values. To keep both versions, press
+  Cancel and use **File > Save as...** with a new file name; the open file then keeps its values.
+  See [Saving](../desktop-app.md#saving-and-the-mrcast-file).
+
 ### Save as says the casting model could not be imported
 
 - **The dialog shows:** "Cannot save project" after **File > Save as...** of a model opened with

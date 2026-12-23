@@ -63,7 +63,7 @@ def test_analyze_and_run_print_the_spacing_with_four_digits(
 ) -> None:
     project = tmp_path / "block.mrcast"
     monkeypatch.setattr(
-        cli_analysis, "_run_analysis_step", lambda args: (project, _record(spacing_m))
+        cli_analysis, "_run_analysis_step", lambda args, err: (project, _record(spacing_m))
     )
     assert cli.main([command, str(project)]) == cli.EXIT_OK
     assert _spacing_lines(capsys.readouterr().out) == [expected]
