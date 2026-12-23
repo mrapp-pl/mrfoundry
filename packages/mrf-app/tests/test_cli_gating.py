@@ -1,0 +1,644 @@
+"""``mrf gating``: the printed and written numbers are those of ``calculate_gating``.
+
+Every input is fictitious: round numbers, not values of a real alloy, foundry or filter, and
+source keys that name no real source.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import shlex
+import subprocess
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+import trimesh
+
+from mrfoundry.app import cli, cli_gating
+from mrfoundry.app.feeding_zone_rows import MISSING_ASCII
+from mrfoundry.app.gating_input_file import read_gating_input_file
+from mrfoundry.app.gating_rows import GatingQuantity, GatingRows, MissingSizing, gating_rows
+from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.core.validity import Result
+from mrfoundry.project import Project, load_project, save_project
+from mrfoundry.rules.gating import FilterCriterion, GatingElement
+from mrfoundry.workflow import (
+    ENTERED_INGATE_AREA_QUANTITY,
+    GatingCalculation,
+    PourTimeMethod,
+    calculate_gating,
+    import_casting_model_from_project,
+)
+
+CLI_DOC = Path(__file__).resolve().parents[3] / "docs" / "cli.md"
+
+INPUTS = """
+gate_level_m = 0.0
+metal_level_m = 0.17
+gating_mass_kg = 1.0
+mold_class = "sand"
+
+[density_liquid_kg_per_m3]
+value = 7000.0
+source_keys = ["FakeLiquid2000"]
+
+[density_solid_kg_per_m3]
+value = 8000.0
+source_keys = ["FakeSolid2000"]
+
+[loss_coefficient]
+value = 0.5
+source_keys = ["FakeMu2000"]
+effective_head_method = "fill_profile"
+
+[gravity_m_per_s2]
+value = 10.0
+source_keys = ["FakeGravity2000"]
+
+[pour_time.manual]
+pour_time_s = 4.0
+
+[gating_ratio]
+ratio = [1, 2, 2]
+system_type = "unpressurized"
+source_keys = ["FakeRatio2000"]
+
+[velocity_limit]
+velocity_limit_m_per_s = { value = 0.5, source_keys = ["FakeLimit2000"] }
+verified = true
+
+[[ingates]]
+point_m = [0.0, 0.04, 0.0]
+"""
+"""The 120 x 80 x 40 mm block has 3.072 kg of this fictitious metal."""
+
+FILTERS = """
+[filters]
+count = 1
+filter_to_choke_ratio = { value = 4.0, source_keys = ["FakeFilter2000"] }
+"""
+
+CHART = """[pour_time.chart]
+mass_kg = [10.0, 20.0]
+pour_time_s = [4.0, 6.0]
+mass_basis = "gross_poured"
+source_keys = ["FakeChart2000"]
+"""
+"""Fictitious chart that starts above the poured mass."""
+
+MANUAL = "[pour_time.manual]\npour_time_s = 4.0\n"
+GATE_LEVEL = "gate_level_m = 0.0\n"
+POINT = "point_m = [0.0, 0.04, 0.0]\n"
+
+
+def _main(capsys: pytest.CaptureFixture[str], *args: str | Path) -> tuple[int, str, str]:
+    capsys.readouterr()
+    code = cli.main([str(arg) for arg in args])
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def _set_mold(capsys: pytest.CaptureFixture[str], project: Path, *options: str) -> None:
+    code, _, err = _main(capsys, "set-mold", project, *options)
+    assert code == cli.EXIT_OK, err
+
+
+@pytest.fixture
+def bare_project(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Path:
+    """The block of docs/cli.md, without a mold top."""
+    mesh = trimesh.creation.box((120.0, 80.0, 40.0))
+    mesh.apply_translation((60.0, 40.0, 20.0))
+    model, project = tmp_path / "block.stl", tmp_path / "block.mrcast"
+    mesh.export(model)
+    code, _, err = _main(capsys, "import", model, "-o", project, "--unit", "mm")
+    assert code == cli.EXIT_OK, err
+    return project
+
+
+@pytest.fixture
+def project(bare_project: Path, capsys: pytest.CaptureFixture[str]) -> Path:
+    _set_mold(capsys, bare_project, "--top", "+z")
+    return bare_project
+
+
+def _changed(*changes: tuple[str, str]) -> str:
+    """:data:`INPUTS` with every first text, found exactly once, replaced by the second."""
+    text = INPUTS
+    for old, new in changes:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    return text
+
+
+def _write(project: Path, text: str = INPUTS) -> Path:
+    path = project.with_name("inputs.toml")
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _expected(
+    project: Path, inputs: Path, gate_level_m: float | None = None
+) -> Result[GatingCalculation]:
+    """A direct call of the calculation, so the command cannot have a formula of its own."""
+    loaded = load_project(project)
+    reference = loaded.project.casting_model
+    assert reference is not None
+    assert reference.mold_orientation is not None
+    return calculate_gating(
+        import_casting_model_from_project(loaded, build_reader_registry()).mesh,
+        reference.mold_orientation.up,
+        read_gating_input_file(inputs).to_inputs(gate_level_if_absent_m=gate_level_m),
+    )
+
+
+def _lines(stdout: str) -> dict[str, str]:
+    """The printed values by label, without the last line ``wrote <JSON file>``."""
+    lines = [line for line in stdout.splitlines() if not line.startswith("wrote ")]
+    pairs = [line.split(": ", 1) for line in lines]
+    assert len({key for key, _ in pairs}) == len(pairs), "two lines have the same label"
+    return {key: value for key, value in pairs}
+
+
+def _assert_every_row_is_printed(rows: GatingRows, printed: dict[str, str]) -> None:
+    assert rows.rows
+    for row in rows.rows:
+        label = cli_gating._LABELS[row.quantity]
+        label += "" if row.number is None else f" {row.number}"
+        label += " (for comparison only)" if row.comparison else ""
+        assert printed[label] == f"{row.cell.text} {row.cell.unit}".strip()
+
+
+def test_every_row_warning_and_source_key_is_printed(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = _changed(
+        ('mold_class = "sand"\n', 'mold_class = "sand"\nriser_volumes_m3 = [1e-4, 5e-5]\n'),
+        ('["FakeRatio2000"]', "[]"),
+        (POINT, "point_m = [0.0, 0.04, 0.01]\n\n[[ingates]]\npoint_m = [0.12, 0.04, 0.0]\n"),
+    )
+    inputs = _write(project, text + FILTERS)
+    before = project.read_bytes()
+    code, out, err = _main(capsys, "gating", project, "--inputs", inputs)
+    assert code == cli.EXIT_OK
+    assert project.read_bytes() == before
+
+    result = _expected(project, inputs)
+    rows = gating_rows(result.value, missing=MISSING_ASCII)
+    printed = _lines(out)
+    _assert_every_row_is_printed(rows, printed)
+    assert {row.quantity for row in rows.rows} == set(GatingQuantity) - {
+        GatingQuantity.FILTER_AREA_FROM_CAPACITY  # the file gives no capacity
+    }
+    first, second = rows.ingates
+    assert first.level_above_gate.text == "10"
+    for ingate in (first, second):
+        assert printed[f"ingate {ingate.number}"] == (
+            "moved 0 mm to the casting surface, "
+            f"level above the reference gate level {ingate.level_above_gate.text} mm, "
+            f"area {ingate.area.text} cm2, mean flow {ingate.flow.text} cm3/s, "
+            f"mean velocity {ingate.velocity.text} m/s, velocity limit 0.5 m/s, within the limit"
+        )
+    assert printed["source keys"] == ", ".join(result.source_keys)
+    assert "FakeFilter2000" in result.source_keys
+    # The riser volumes, the ingate level and the missing source each give a warning.
+    assert len(result.warnings) >= 3
+    assert err.splitlines() == [f"warning: {warning.message}" for warning in result.warnings]
+    assert printed["warnings"] == str(len(result.warnings))
+    assert "not validated against measured pours" in printed["model"]
+    assert printed["stored"] == "nothing is stored in the project"
+    assert printed["choke by the gating ratio"] == "sprue bottom"
+    assert printed["required filter area from"] == "the ratio of the filter area to the choke area"
+    assert "not calculated" not in printed
+
+
+def test_the_warnings_of_the_model_import_are_printed_and_written(
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import mrfoundry.workflow as workflow
+    from mrfoundry.workflow import ImportResult
+
+    real = workflow.import_casting_model_from_project
+
+    class _Warning:
+        message = "fictitious import warning"
+
+    class _Imported:
+        def __init__(self, imported: ImportResult) -> None:
+            self.mesh, self.warnings = imported.mesh, (_Warning(),)
+
+    monkeypatch.setattr(
+        workflow,
+        "import_casting_model_from_project",
+        lambda *args, **kwargs: _Imported(real(*args, **kwargs)),
+    )
+    output = project.with_name("out.json")
+    code, out, err = _main(capsys, "gating", project, "--inputs", _write(project), "--json", output)
+    assert code == cli.EXIT_OK
+    assert err.splitlines()[0] == "warning: fictitious import warning"
+    assert _lines(out)["warnings"] == str(len(err.splitlines()))
+    document = json.loads(output.read_text("utf-8"))
+    assert document["import_warnings"] == ["fictitious import warning"]
+
+
+def test_the_distance_an_ingate_point_was_moved_is_printed_and_written(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 0.25 m beside the block: the calculation moves it to the side face without a warning.
+    inputs = _write(project, _changed((POINT, "point_m = [-0.25, 0.04, 0.0]\n")))
+    output = project.with_name("out.json")
+    code, out, _ = _main(capsys, "gating", project, "--inputs", inputs, "--json", output)
+    assert code == cli.EXIT_OK
+    assert _lines(out)["ingate 1"].startswith("moved 250 mm to the casting surface, ")
+    (ingate,) = json.loads(output.read_text("utf-8"))["ingates"]
+    assert ingate["snap_distance"] == {"value": pytest.approx(0.25), "unit": "m"}
+
+
+@pytest.mark.parametrize(
+    ("ratio", "system_type", "text"),
+    [
+        ("[1, 1, 1]", "naturally_pressurized", "sprue bottom"),
+        ("[2, 2, 1]", "pressurized", "ingates (their total area)"),
+    ],
+)
+def test_the_choke_element_is_named(
+    project: Path,
+    capsys: pytest.CaptureFixture[str],
+    ratio: str,
+    system_type: str,
+    text: str,
+) -> None:
+    inputs = _write(
+        project, _changed(("[1, 2, 2]", ratio), ('"unpressurized"', f'"{system_type}"'))
+    )
+    code, out, err = _main(capsys, "gating", project, "--inputs", inputs)
+    assert code == cli.EXIT_OK, err
+    assert _lines(out)["choke by the gating ratio"] == text
+
+
+def test_a_project_without_a_casting_model_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = tmp_path / "empty.mrcast"
+    now = datetime.now(UTC)
+    save_project(Project(name="empty", created_at=now, modified_at=now), project, {})
+    code, out, err = _main(capsys, "gating", project, "--inputs", _write(project))
+    assert (code, out) == (cli.EXIT_ERROR, "")
+    assert err == "error: project 'empty' has no casting model\n"
+
+
+def test_a_velocity_above_the_limit_is_marked(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    inputs = _write(project, _changed(("{ value = 0.5, ", "{ value = 0.1, ")))
+    code, out, err = _main(capsys, "gating", project, "--inputs", inputs)
+    assert code == cli.EXIT_OK
+    assert _lines(out)["ingate 1"].endswith("velocity limit 0.1 m/s, above the limit")
+    assert err.startswith("warning: ")
+
+
+def test_the_warning_about_the_smallest_element_is_shown_with_entered_areas(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 0.1 cm2 is far below the calculated choke, so the ingate is the smallest element.
+    inputs = _write(project, _changed((POINT, POINT + "area_m2 = 1e-5\n")))
+    code, out, err = _main(capsys, "gating", project, "--inputs", inputs)
+    assert code == cli.EXIT_OK
+    (warning,) = [
+        warning
+        for warning in _expected(project, inputs).warnings
+        if warning.quantity == ENTERED_INGATE_AREA_QUANTITY
+    ]
+    assert f"warning: {warning.message}" in err.splitlines()
+    assert "area 0.1 cm2" in _lines(out)["ingate 1"]
+
+
+def test_an_incomplete_result_prints_what_exists_and_the_reason(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    inputs = _write(project, _changed((MANUAL, CHART)))
+    output = project.with_name("out.json")
+    code, out, err = _main(capsys, "gating", project, "--inputs", inputs, "--json", output)
+    assert code == cli.EXIT_OK
+    result = _expected(project, inputs)
+    assert result.value.sizing is None
+    printed = _lines(out)
+    _assert_every_row_is_printed(gating_rows(result.value, missing=MISSING_ASCII), printed)
+    assert printed["not calculated"] == (
+        "pour time, flow, choke, areas, ingate velocities and filters (the pour time chart does "
+        "not cover the mass, and a chart is never extrapolated; see the warnings)"
+    )
+    assert printed["ingate 1"] == (
+        "moved 0 mm to the casting surface, level above the reference gate level 0 mm"
+    )
+    assert printed["pour time method"] == "from the pour time chart"
+    assert "choke area" not in printed
+    assert "choke by the gating ratio" not in printed
+    assert err.splitlines() == [f"warning: {warning.message}" for warning in result.warnings]
+    assert result.warnings
+    document = json.loads(output.read_text("utf-8"))
+    assert document["missing_sizing"] == "mass_outside_pour_time_chart"
+    assert document["choke_element_by_gating_ratio"] is None
+    assert document["ingates"][0]["area"] == {"value": None, "unit": "m2"}
+    assert document["ingates"][0]["exceeds_limit"] is None
+
+
+# ---------------------------------------------------------------------------
+# Mold top and gate level
+# ---------------------------------------------------------------------------
+
+
+def test_without_a_mold_top_the_command_says_how_to_set_it(
+    bare_project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out, err = _main(capsys, "gating", bare_project, "--inputs", _write(bare_project))
+    assert (code, out) == (cli.EXIT_ERROR, "")
+    assert err == (
+        "error: the project has no mold top, which the levels are measured along: set it with "
+        f"mrf set-mold {bare_project} --top AXIS\n"
+    )
+
+
+def test_the_mold_top_of_the_project_is_used(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _set_mold(capsys, project, "--top", "+x")
+    code, out, _ = _main(capsys, "gating", project, "--inputs", _write(project))
+    assert code == cli.EXIT_OK
+    assert _lines(out)["casting height"] == "120 mm"
+
+
+def test_the_gate_level_of_the_file_wins_over_the_parting_plane(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _set_mold(capsys, project, "--parting-height", "20")
+    code, out, _ = _main(capsys, "gating", project, "--inputs", _write(project))
+    assert code == cli.EXIT_OK
+    printed = _lines(out)
+    assert printed["reference gate level"] == "0 mm"
+    assert printed["reference gate level from"] == "the input file"
+
+
+def test_the_parting_plane_gives_the_gate_level_the_file_leaves_out(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _set_mold(capsys, project, "--parting-height", "15")
+    inputs = _write(project, _changed((GATE_LEVEL, "")))
+    output = project.with_name("out.json")
+    code, out, _ = _main(capsys, "gating", project, "--inputs", inputs, "--json", output)
+    assert code == cli.EXIT_OK
+    printed = _lines(out)
+    assert printed["reference gate level"] == "15 mm"
+    assert printed["reference gate level from"] == (
+        "the parting plane of the project (the input file gives no gate_level_m)"
+    )
+    rows = gating_rows(_expected(project, inputs, 0.015).value, missing=MISSING_ASCII)
+    _assert_every_row_is_printed(rows, printed)
+    assert json.loads(output.read_text("utf-8"))["gate_level_source"] == "parting_plane"
+
+
+def test_without_any_gate_level_the_error_names_both_ways(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    inputs = _write(project, _changed((GATE_LEVEL, "")))
+    code, out, err = _main(capsys, "gating", project, "--inputs", inputs)
+    assert (code, out) == (cli.EXIT_ERROR, "")
+    assert err == (
+        f"error: no gate level: give gate_level_m in {inputs}, or set the parting plane of the "
+        f"project with mrf set-mold {project} --parting-height MM\n"
+    )
+
+
+# ---------------------------------------------------------------------------
+# JSON
+# ---------------------------------------------------------------------------
+
+
+def test_the_json_file_has_every_value_in_si_the_warnings_and_the_sources(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    inputs = _write(project, _changed((POINT, POINT + "area_m2 = 1e-5\n")) + FILTERS)
+    output = project.with_name("out.json")
+    before = project.read_bytes()
+    code, out, _ = _main(capsys, "gating", project, "--inputs", inputs, "--json", output)
+    assert code == cli.EXIT_OK
+    assert project.read_bytes() == before
+    assert out.splitlines()[-1] == f"wrote {output}"
+
+    result = _expected(project, inputs)
+    rows = gating_rows(result.value, missing=MISSING_ASCII)
+    document = json.loads(output.read_text("utf-8"))
+    assert document["values"] == [
+        {
+            "group": row.group,
+            "quantity": row.quantity,
+            "number": row.number,
+            "comparison_only": row.comparison,
+            "value": row.cell.value_si,
+            "unit": row.cell.si_unit,
+        }
+        for row in rows.rows
+    ]
+    values = {value["quantity"]: (value["value"], value["unit"]) for value in document["values"]}
+    sizing = result.value.sizing
+    assert sizing is not None
+    assert values["choke_area_m2"] == (sizing.choke_area_m2, "m2")
+    assert values["metal_level_m"] == (0.17, "m")
+    (velocity,) = sizing.velocities.ingates
+    (ingate,) = document["ingates"]
+    assert ingate["velocity"] == {"value": velocity.velocity_m_per_s, "unit": "m/s"}
+    assert ingate["flow"] == {"value": velocity.flow_m3_per_s, "unit": "m3/s"}
+    assert ingate["area"] == {"value": 1e-5, "unit": "m2"}
+    assert ingate["velocity_limit"] == {"value": 0.5, "unit": "m/s"}
+    assert ingate["level_above_gate"] == {"value": 0.0, "unit": "m"}
+    assert ingate["exceeds_limit"] is velocity.exceeds_limit
+    assert document["source_keys"] == list(result.source_keys)
+    assert [w["message"] for w in document["warnings"]] == [w.message for w in result.warnings]
+    (entered,) = [w for w in document["warnings"] if w["quantity"] == ENTERED_INGATE_AREA_QUANTITY]
+    assert entered["code"] == "out_of_range"
+    assert entered["value"] == 1e-5
+    # The range is open upward, which JSON has no number for.
+    choke = sizing.choke_area_m2
+    assert entered["valid_range"] == {"min": choke, "max": None, "unit": "m2"}
+    assert document["validated_against_measured_pours"] is False
+    assert document["stored_in_project"] is False
+    assert document["mold_top"] == [0.0, 0.0, 1.0]
+    assert document["gate_level_source"] == "input_file"
+
+
+def test_an_existing_json_file_is_replaced_only_with_force(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    output = project.with_name("out.json")
+    output.write_text("old", encoding="utf-8")
+    argv: list[str | Path] = ["gating", project, "--inputs", _write(project), "--json", output]
+    code, out, err = _main(capsys, *argv)
+    assert (code, out) == (cli.EXIT_ERROR, "")
+    assert err == f"error: JSON file already exists: {output} (use --force)\n"
+    assert output.read_text("utf-8") == "old"
+    code, _, _ = _main(capsys, *argv, "--force")
+    assert code == cli.EXIT_OK
+    assert json.loads(output.read_text("utf-8"))["values"]
+
+
+@pytest.mark.parametrize("name", ["project", "input"])
+def test_the_json_file_never_replaces_a_file_the_command_reads(
+    project: Path, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    inputs = _write(project)
+    target = project if name == "project" else inputs
+    alias = project.with_name("alias.json")
+    os.link(target, alias)  # another name of the same file
+    before = target.read_bytes()
+    for output in (target, alias):
+        code, out, err = _main(
+            capsys, "gating", project, "--inputs", inputs, "--json", output, "--force"
+        )
+        assert (code, out) == (cli.EXIT_ERROR, "")
+        assert err == f"error: the JSON file must differ from the {name} file: {output}\n"
+        assert target.read_bytes() == before
+
+
+def test_a_json_file_in_a_missing_folder_is_an_error(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = project.with_name("missing")
+    code, out, err = _main(
+        capsys, "gating", project, "--inputs", _write(project), "--json", folder / "out.json"
+    )
+    assert (code, out) == (cli.EXIT_ERROR, "")
+    assert err == f"error: output folder not found: {folder}\n"
+
+
+def test_a_failed_write_prints_no_result_and_keeps_the_old_file(
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full_disk(_fd: int) -> None:
+        raise OSError(28, "No space left on device")
+
+    output = project.with_name("out.json")
+    output.write_text("old", encoding="utf-8")
+    monkeypatch.setattr(os, "fsync", full_disk)
+    code, out, err = _main(
+        capsys, "gating", project, "--inputs", _write(project), "--json", output, "--force"
+    )
+    assert (code, out) == (cli.EXIT_ERROR, "")
+    assert "cannot write the JSON file: No space left on device" in err
+    assert output.read_text("utf-8") == "old"
+
+
+# ---------------------------------------------------------------------------
+# Errors
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (("metal_level_m = 0.17", "metal_level_m = -1.0"), "the metal level, -1.0 m, must be"),
+        (("value = 7000.0", "value = -7000.0"), "liquid_density_kg_per_m3 = -7000.0"),
+    ],
+)
+def test_an_error_of_the_calculation_names_the_input_file(
+    project: Path,
+    capsys: pytest.CaptureFixture[str],
+    change: tuple[str, str],
+    message: str,
+) -> None:
+    inputs = _write(project, _changed(change))
+    output = project.with_name("out.json")
+    code, out, err = _main(capsys, "gating", project, "--inputs", inputs, "--json", output)
+    assert (code, out) == (cli.EXIT_ERROR, "")
+    (line,) = err.splitlines()
+    assert line.startswith(f"error: gating calculation with {inputs}: {message}")
+    assert not output.exists()
+
+
+def test_an_error_of_the_input_file_names_the_file_and_the_key(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    inputs = _write(project, _changed(("metal_level_m = 0.17\n", "")))
+    code, out, err = _main(capsys, "gating", project, "--inputs", inputs)
+    assert (code, out) == (cli.EXIT_ERROR, "")
+    assert err == f"error: {inputs}: metal_level_m: missing\n"
+
+
+def test_missing_files_are_errors(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    gone, inputs = project.with_name("gone"), _write(project)
+    code, out, err = _main(capsys, "gating", gone, "--inputs", inputs)
+    assert (code, out, err) == (cli.EXIT_ERROR, "", f"error: project file not found: {gone}\n")
+    code, out, err = _main(capsys, "gating", project, "--inputs", gone)
+    assert (code, out) == (cli.EXIT_ERROR, "")
+    assert err.startswith(f"error: {gone}: cannot read file")
+    with pytest.raises(SystemExit) as caught:
+        cli.main(["gating", str(project)])
+    assert caught.value.code == cli.EXIT_USAGE
+
+
+# ---------------------------------------------------------------------------
+# Texts, help and documentation
+# ---------------------------------------------------------------------------
+
+
+def test_every_word_of_a_result_has_a_text() -> None:
+    assert set(cli_gating._LABELS) == set(GatingQuantity)
+    assert len(set(cli_gating._LABELS.values())) == len(cli_gating._LABELS)
+    assert set(cli_gating._POUR_TIME_METHODS) == set(PourTimeMethod)
+    assert set(cli_gating._CHOKE_ELEMENTS) == set(GatingElement)
+    assert cli_gating._CHOKE_ELEMENTS[GatingElement.RUNNER] == "runner"
+    assert set(cli_gating._FILTER_CRITERIA) == set(FilterCriterion)
+    assert set(cli_gating._MISSING_SIZING) == set(MissingSizing)
+
+
+def test_the_help_loads_no_model_libraries() -> None:
+    code = (
+        "import contextlib, io, sys\n"
+        "from mrfoundry.app import cli\n"
+        "with contextlib.redirect_stdout(io.StringIO()), contextlib.suppress(SystemExit):\n"
+        "    cli.main(['gating', '--help'])\n"
+        "print([name for name in ('trimesh', 'scipy', 'PySide6') if name in sys.modules])\n"
+    )
+    run = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=120
+    )
+    assert run.stdout.strip() == "[]"
+
+
+def _section() -> str:
+    text = CLI_DOC.read_text(encoding="utf-8").split("### `mrf gating`")[1]
+    return text.split("\n### ")[0]
+
+
+def test_docs_show_the_help_of_the_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("COLUMNS", "80")
+    out: Any = io.StringIO()
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "stdout", out)
+        with pytest.raises(SystemExit):
+            cli._parser().parse_args(["gating", "--help"])
+    assert f"$ mrf gating --help\n{out.getvalue()}```" in _section()
+
+
+def test_the_docs_example_prints_what_the_command_prints(
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    section = _section()
+    assert "**Every value in this example is fictitious**" in section
+    assert "mrf set-mold block.mrcast --top +z --parting-height 20" in section
+    _set_mold(capsys, project, "--parting-height", "20")
+    (toml,) = [block.split("```")[0] for block in section.split("```toml\n")[1:]]
+    monkeypatch.chdir(project.parent)
+    Path("gating.toml").write_text(toml, encoding="utf-8")
+    (example,) = [
+        block.split("```")[0]
+        for block in section.split("```text\n$ ")[1:]
+        if not block.startswith("mrf gating --help")
+    ]
+    command, shown = example.split("\n", 1)
+    code, out, err = _main(capsys, *shlex.split(command)[1:])
+    assert code == cli.EXIT_OK
+    assert shown == out + err
