@@ -65,6 +65,7 @@ def detection(monkeypatch: pytest.MonkeyPatch) -> _Detection:
     from mrfoundry.app import analysis_worker, compute_settings_dialog, main_window_analysis
 
     counter = _Detection()
+    monkeypatch.setattr("mrfoundry.app.hardware.detect_hardware", counter)
     monkeypatch.setattr(compute_settings_dialog, "detect_hardware", counter)
     for module in (compute_settings_dialog, main_window_analysis, analysis_worker):
         monkeypatch.setattr(module, "analysis_threads", lambda: _AVAILABLE)
@@ -192,6 +193,26 @@ def test_cancel_stores_nothing(
     assert not window.choose_compute_settings_dialog()
     assert not settings.contains(THREADS_SETTINGS_KEY)
     assert not settings.contains(MEMORY_SETTINGS_KEY)
+
+
+def test_a_failed_save_logs_a_warning(
+    window: "MainWindow",
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from PySide6.QtCore import QSettings
+
+    # A regular file in place of the folder makes the write fail for every user, root included.
+    (tmp_path / "config").write_bytes(b"")
+    broken = QSettings(str(tmp_path / "config" / "settings.ini"), QSettings.Format.IniFormat)
+    _use_dialog(monkeypatch, lambda dialog: _click(dialog, ok=True))
+    with monkeypatch.context() as patch:
+        patch.setattr(window, "_settings", broken)
+        with caplog.at_level("WARNING", logger="mrfoundry.app.compute_settings"):
+            assert window.choose_compute_settings_dialog()
+    [record] = [r for r in caplog.records if r.name == "mrfoundry.app.compute_settings"]
+    assert THREADS_SETTINGS_KEY in record.getMessage()
 
 
 def test_the_dialog_accepts_at_most_the_threads_this_process_may_use(

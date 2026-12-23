@@ -275,10 +275,10 @@ from 1 to the number available. Fewer threads leave more of the processor to oth
 result is the same. OK keeps the choice for the next analyses and the next start of the app;
 Cancel changes nothing.
 
-The number applies to **Analysis > Analyze** only: Find hot spots and the `mrf` commands do not
-read it. If the stored number is above the number available (for example after the settings were
+The number applies to **Analysis > Analyze** only: Find hot spots, Check convergence (h/2),
+Feeding routes and the `mrf` commands do not read it. If the stored number is above the number available (for example after the settings were
 moved from another computer), the analysis uses the available threads and writes a warning to the
-log; the dialog says so too. The menu item is disabled while the app works, because a running
+log; the dialog says so too and shows the reduced number, which OK then stores. The menu item is disabled while the app works, because a running
 analysis keeps the number it started with.
 
 ### Find hot spots
@@ -692,10 +692,10 @@ Opening, creating, saving and exporting, importing a model, the analysis, Find h
 Check convergence (h/2) and Feeding routes run in the background, one at a time. While one
 runs, the progress bar is shown and the actions that would conflict (New project, Open project,
 Open recent, Open model, Analyze, Find hot spots, Computation settings, Save, Save as,
-Export report, Export STEP, Quit, the mold-top choices of the Orientation menu, Material > Alloy, the Parting plane panel,
-the analyses list and the "Check convergence (h/2)" and "Feeding routes" buttons of the Feeding
-zones panel) are disabled, and files dropped on the window are refused. A job cannot be
-interrupted.
+Export report, Export STEP, Quit, the mold-top choices of the Orientation menu,
+Material > Alloy, the Parting plane panel, the analyses list and the "Check convergence (h/2)"
+and "Feeding routes" buttons of the Feeding zones panel) are disabled, and files dropped on the
+window are refused. A job cannot be interrupted.
 
 If you close the window with its close button during a job, the app does not close; the status
 bar says "Please wait until the current operation has finished, then close." This holds for
