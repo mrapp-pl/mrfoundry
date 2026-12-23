@@ -5,6 +5,7 @@ STL and STEP files are generated in ``tmp_path``; no CAD files are committed.
 
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -754,6 +755,22 @@ def test_absurd_spacing_hint_does_not_mention_max_cells(tmp_path: Path) -> None:
     assert "max_cells=" in result.stderr  # the reason is kept
     assert result.stderr.count("max_cells") == 1  # but not the advice to raise it
     assert result.stderr.strip().endswith("use a coarser --spacing-mm")
+
+
+def test_huge_cell_count_is_printed_in_short_form(tmp_path: Path) -> None:
+    # Issue #2204: the count was written in full, about 900 digits.
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+
+    result = _mrf("analyze", project, "--spacing-mm", "1e-300")
+
+    assert result.returncode == 1
+    assert re.fullmatch(
+        r"error: the grid would have \d\.\d{5}e\+\d+ cells, more than max_cells=100000000; "
+        r"use a coarser --spacing-mm",
+        result.stderr.strip(),
+    ), result.stderr
 
 
 def test_absurd_thinnest_wall_is_printed_in_exponent_form(tmp_path: Path) -> None:

@@ -2,7 +2,9 @@
 
 import itertools
 import math
+import re
 import warnings
+from decimal import Decimal
 
 import edt
 import numpy as np
@@ -30,9 +32,12 @@ from mrfoundry.mesh.alignment import (
     COORDINATE_BAND_ULPS,
     FLOAT32_EPS,
     MAX_COORDINATE_BAND_VOXELS,
+    layout_voxel_grid,
 )
 from mrfoundry.mesh.generate import (
+    DEFAULT_ALIGNMENT,
     ESTIMATE_STABILITY_VOXELS,
+    MAX_CELLS,
     WALL_ESTIMATE_QUANTITY,
     GeneratedVoxelGrid,
 )
@@ -303,6 +308,70 @@ def test_explicit_spacing_over_the_cell_limit_is_an_error() -> None:
     with pytest.raises(CellLimitError, match="max_cells"):
         generate_voxel_grid(t0.cube(0.1).mesh, 0.001, max_cells=10_000)
     assert issubclass(CellLimitError, ValueError)
+
+
+def _cell_limit_message(
+    spacing_m: float | tuple[float, float, float], max_cells: int = MAX_CELLS
+) -> str:
+    """The message of the cell-limit error for a 0.1 m cube at ``spacing_m``."""
+    with pytest.raises(CellLimitError) as excinfo:
+        generate_voxel_grid(t0.cube(0.1).mesh, spacing_m, max_cells=max_cells)
+    return str(excinfo.value)
+
+
+def _cube_cell_count(spacing_m: float) -> int:
+    """The exact number of cells of the grid of a 0.1 m cube at ``spacing_m``."""
+    corners = t0.cube(0.1).mesh.triangles_m.reshape(-1, 3)
+    bounds = np.stack([corners.min(axis=0), corners.max(axis=0)])
+    return layout_voxel_grid(bounds, (spacing_m,) * 3, DEFAULT_ALIGNMENT).cell_count
+
+
+@pytest.mark.parametrize(
+    ("spacing_m", "count_text"),
+    [
+        (1e-303, "1.00000e+906"),  # --spacing-mm 1e-300 of the command line (issue #2204)
+        (1e-300, "1.00000e+897"),
+        (1e-308, "1.00000e+921"),
+        ((1e-308, 0.05, 0.05), None),
+        ((0.05, 1e-308, 0.05), None),
+        ((0.05, 0.05, 1e-308), None),
+    ],
+)
+def test_huge_cell_count_is_written_in_short_form(
+    spacing_m: float | tuple[float, float, float], count_text: str | None
+) -> None:
+    message = _cell_limit_message(spacing_m)
+    match = re.fullmatch(
+        r"the grid would have (\d\.\d{5}e\+\d+) cells, more than max_cells=100000000; "
+        r"use a coarser spacing or raise max_cells",
+        message,
+    )
+    assert match is not None, message
+    if count_text is not None:
+        assert match[1] == count_text
+
+
+def test_ordinary_cell_count_is_written_in_full() -> None:
+    for spacing_m in (0.001, 1.1e-6):
+        count = _cube_cell_count(spacing_m)
+        assert count < 10**15
+        assert _cell_limit_message(spacing_m, max_cells=10_000) == (
+            f"the grid would have {count} cells, more than max_cells=10000; "
+            "use a coarser spacing or raise max_cells"
+        )
+
+
+@pytest.mark.parametrize("spacing_m", [1e-6, 3e-7, 1e-20, 1e-303])
+def test_shortened_cell_count_reads_above_a_limit_just_below_it(spacing_m: float) -> None:
+    # Six digits could round the count down to the limit or below it.
+    count = _cube_cell_count(spacing_m)
+    assert count >= 10**15
+    for max_cells in (count - 1, count - count // 10**9):
+        message = _cell_limit_message(spacing_m, max_cells=max_cells)
+        match = re.match(r"the grid would have (\S+) cells, more than max_cells=(\d+);", message)
+        assert match is not None, message
+        assert int(match[2]) == max_cells
+        assert Decimal(match[1]) > max_cells
 
 
 def test_absurdly_fine_spacing_is_a_cell_limit_error() -> None:

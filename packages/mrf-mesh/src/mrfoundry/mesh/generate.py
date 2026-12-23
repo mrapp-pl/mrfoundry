@@ -166,11 +166,13 @@ from __future__ import annotations
 import dataclasses
 import math
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from mrfoundry.core.units import PLAIN_DECIMAL_MAX
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.shells import find_shells, on_material_boundary
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
@@ -465,6 +467,23 @@ def _cube_root_of_ratio(cells: int, max_cells: int) -> float:
         return float((cells / max_cells) ** (1.0 / 3.0))
     except OverflowError:
         return math.exp((math.log(cells) - math.log(max_cells)) / 3.0)
+
+
+def _count_above_limit_text(cells: int, max_cells: int) -> str:
+    """The cell count ``cells``, which is above ``max_cells``, as written in a message.
+
+    In full below :data:`~mrfoundry.core.units.PLAIN_DECIMAL_MAX`, from there on with six
+    significant digits in exponent notation: a spacing of 1e-303 m gives a count of about 900
+    digits (issue #2204). Such a count can be beyond the float range, so it is formatted as a
+    ``Decimal`` and not with ``format_significant``. It gets more digits only where six would
+    round it to the limit or below it.
+    """
+    if cells < PLAIN_DECIMAL_MAX:
+        return str(cells)
+    digits = 6
+    while Decimal(text := f"{Decimal(cells):.{digits}g}") <= max_cells:
+        digits += 1
+    return text
 
 
 @dataclass(frozen=True)
@@ -1005,8 +1024,8 @@ def generate_voxel_grid(
         layout = layout_voxel_grid(bounds, requested, alignment, padding_voxels=padding_voxels)
         if layout.cell_count > max_cells:
             raise CellLimitError(
-                f"the grid would have {layout.cell_count} cells, more than max_cells="
-                f"{max_cells}; use a coarser spacing or raise max_cells"
+                f"the grid would have {_count_above_limit_text(layout.cell_count, max_cells)} "
+                f"cells, more than max_cells={max_cells}; use a coarser spacing or raise max_cells"
             )
         filled = fill_source.fill(layout)
         grid = filled.grid
