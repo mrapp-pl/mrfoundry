@@ -1,6 +1,6 @@
 """The touching-face test of the model panel runs in the import jobs, not on the GUI thread.
 
-``has_touching_faces`` takes seconds for a million triangles (#1867). The tests drive the main
+``check_touching_faces`` takes seconds for a million triangles (#1867). The tests drive the main
 window with small models and record the thread of every call, so they need no clock. The model
 files are generated in ``tmp_path`` (no CAD files are committed).
 """
@@ -43,15 +43,15 @@ def window(
 
 @pytest.fixture
 def on_gui_thread(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
-    """One entry per call of ``has_touching_faces``: whether it ran on the GUI thread."""
+    """One entry per call of ``check_touching_faces``: whether it ran on the GUI thread."""
     calls: list[bool] = []
-    original = touching_faces_module.has_touching_faces
+    original = touching_faces_module.check_touching_faces
 
-    def recorded(mesh: SurfaceMesh) -> bool:
+    def recorded(mesh: SurfaceMesh) -> touching_faces_module.TouchingFaces:
         calls.append(threading.current_thread() is threading.main_thread())
         return original(mesh)
 
-    monkeypatch.setattr(touching_faces_module, "has_touching_faces", recorded)
+    monkeypatch.setattr(touching_faces_module, "check_touching_faces", recorded)
     return calls
 
 
