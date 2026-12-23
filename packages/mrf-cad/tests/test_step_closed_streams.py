@@ -16,6 +16,10 @@ pytestmark = pytest.mark.skipif(
 )
 
 # The scripts write their result to a file, because the streams are closed.
+#
+# Imports can leave files open for good: with Python 3.14, ``random`` can keep ``/dev/urandom``
+# open and ``ctypes`` the interpreter (#2076). They would take the closed standard descriptors
+# before the first read, so the null device holds these descriptors during the imports.
 _COMMON = """
 import os, sys
 from types import SimpleNamespace
@@ -29,7 +33,13 @@ def open_descriptors():
         found.append(descriptor)
     return found
 before = open_descriptors()
+filled = []
+while (descriptor := os.open(os.devnull, os.O_RDWR)) < 3:
+    filled.append(descriptor)
+os.close(descriptor)
 from mrfoundry.cad import read_step, shape_signature, step_io
+for descriptor in filled:
+    os.close(descriptor)
 def faces_read():
     try:
         return shape_signature(read_step(sys.argv[1])).faces

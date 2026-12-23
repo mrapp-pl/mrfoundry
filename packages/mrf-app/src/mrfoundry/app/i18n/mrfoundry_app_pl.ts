@@ -835,6 +835,10 @@
         <translation>Wlew doprowadzający leży na poziomie metalu lub powyżej niego, więc metal przez niego nie płynie. Przepływ i prędkości we wlewach doprowadzających obliczono tak, jakby płynął.</translation>
     </message>
     <message>
+        <source>The loss coefficient was calibrated with another method of the effective head than the one that sizes the choke, or its method is not stated. The choke area is right only if the two methods give the same effective head.</source>
+        <translation>Współczynnik wydatku skalibrowano inną metodą wyznaczania efektywnej wysokości ciśnienia metalostatycznego niż ta, z której obliczono zwężkę, albo metody nie podano. Pole przekroju zwężki jest poprawne tylko wtedy, gdy obie metody dają tę samą wysokość.</translation>
+    </message>
+    <message>
         <source>With the entered ingate areas the smallest element of the gating system is not the calculated choke, so the pour does not take the requested pour time.</source>
         <translation>Przy podanych polach przekroju wlewów doprowadzających najmniejszy element układu wlewowego nie odpowiada obliczonej zwężce, więc zalewanie nie potrwa tyle, ile wynosi zadany czas zalewania.</translation>
     </message>
@@ -1677,6 +1681,22 @@ Pozostaje na liście ostatnich projektów.</translation>
     <message>
         <source>Analysis could not be stored</source>
         <translation>Nie udało się zapisać analizy</translation>
+    </message>
+    <message>
+        <source>The analysis finished, but it could not be stored in the project {name}:
+{reason}
+The result is lost.</source>
+        <translation>Analiza zakończyła się, ale nie udało się jej zapisać w projekcie {name}:
+{reason}
+Wynik przepadł.</translation>
+    </message>
+    <message>
+        <source>The analysis finished and was stored in the project {name}, but the project could not be read back:
+{reason}
+Open the project again to see the result.</source>
+        <translation>Analiza zakończyła się i została zapisana w projekcie {name}, ale nie udało się ponownie odczytać projektu:
+{reason}
+Otwórz projekt ponownie, aby zobaczyć wynik.</translation>
     </message>
     <message>
         <source>The analysis finished, but its result is too large to store in the project file: the project would hold {size} MB, over the limit of {limit} MB. The project file is unchanged and the result is lost.

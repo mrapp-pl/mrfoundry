@@ -15,7 +15,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Final
 
-from PySide6.QtCore import QEvent, Qt, QUrl, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QKeySequence, QShortcut, QTextCharFormat, QTextCursor, QTextDocument
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -51,6 +51,10 @@ _LOCAL_SCHEMES: Final = frozenset({"", "file"})
 # This file is packages/mrf-app/src/mrfoundry/app/help_viewer.py: parents[5] is the repo root.
 _REPO_ROOT_PARENT_INDEX: Final = 5
 _DEFAULT_SIZE_PX: Final = (820, 640)
+# Room for the window frame when the size is limited to the screen: the borders left and right,
+# and the title bar with the lower border. The frame's own size is not known until the window
+# is shown.
+_FRAME_SIZE_PX: Final = (16, 40)
 # Heading anchors as GitHub makes them: lower case, punctuation dropped, spaces to hyphens.
 _SLUG_DROP_RE: Final = re.compile(r"[^\w\- ]")
 _FENCE_RE: Final = re.compile(r"^ {0,3}(`{3,}|~{3,})")
@@ -340,8 +344,29 @@ class HelpViewer(QWidget):
         layout.addLayout(buttons)
         layout.addWidget(self.browser, 1)
         layout.addWidget(self.link_notice)
-        self.resize(*_DEFAULT_SIZE_PX)
+        self._fit_to_screen()
         self.retranslate_ui()
+
+    def _fit_to_screen(self) -> None:
+        """Set the default size, or less where the screen has no room, and center on the parent.
+
+        Qt centers only dialogs on their parent. Without a position of its own this window could
+        open on another screen than the one it was fitted to, or reach below its lower edge.
+        """
+        parent = self.parentWidget()
+        available = (parent or self).screen().availableGeometry()
+        frame = QSize(*_FRAME_SIZE_PX)
+        size = QSize(*_DEFAULT_SIZE_PX).boundedTo(available.size() - frame)
+        self.resize(size)
+        if parent is None:
+            return
+        outer = QRect(QPoint(0, 0), size + frame)
+        outer.moveCenter(parent.window().frameGeometry().center())
+        outer.moveRight(min(outer.right(), available.right()))
+        outer.moveBottom(min(outer.bottom(), available.bottom()))
+        outer.moveLeft(max(outer.left(), available.left()))
+        outer.moveTop(max(outer.top(), available.top()))
+        self.move(outer.topLeft())
 
     def _window_shortcut(self, keys: QKeySequence, slot: Callable[[], object]) -> QShortcut:
         shortcut = QShortcut(keys, self)

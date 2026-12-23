@@ -290,6 +290,21 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   `--no-field`, which stores only the provenance and no distance field. The limit is not raised
   by the app.
 
+### The analysis finished, but it could not be stored in the project
+
+- **The dialog shows:** "Analysis could not be stored": "The analysis finished, but it could not be
+  stored in the project \<name>:\n\<reason>\nThe result is lost." The reason is for example "Access
+  to the file was denied." or "A file operation failed (disk, permissions, or the file is in use)."
+- **Cause:** the distance field was computed, but the project file could not be written, for example
+  because its folder is read-only, the disk is full or, on Windows, the project file itself is
+  read-only. With the reason "Not enough memory. ..." the memory ran out while the result was being
+  stored (`on_analysis_failed` in `mrf-app/src/mrfoundry/app/main_window_analysis.py`).
+- **What to do:** remove the cause (make the folder or the file writable, free some disk space or
+  memory), then run the analysis again.
+- **If the dialog is "Cannot show analysis"** and says "The analysis finished and was stored in the
+  project \<name>, but the project could not be read back", the result is not lost. Do not run the
+  analysis again: open the project again to see it.
+
 ### Save says the file holds another casting model
 
 - **The dialog shows:** "Cannot save project" after **File > Save**, with the reason "The file on
@@ -365,6 +380,9 @@ cell-limit messages: they keep the text before the first `;` and replace the hin
 `; try giving the voxel spacing with --spacing-mm` when it was not
 (`mrf-app/src/mrfoundry/app/cli_analysis.py`, `_cell_limit_text`). For example:
 `error: the grid would have N cells, more than max_cells=100000000; use a coarser --spacing-mm`.
+When the field was computed but the project could not be written, the dialog is "Analysis could not
+be stored" instead; see
+[the entry above](#the-analysis-finished-but-it-could-not-be-stored-in-the-project).
 
 | The dialog shows | English message (details, log) | Cause and what to do | Code |
 | --- | --- | --- | --- |
