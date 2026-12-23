@@ -58,6 +58,7 @@ mrf-workflow = { workspace = true }
 mrf-report = { workspace = true }
 mrf-assistant = { workspace = true }
 mrf-app = { workspace = true }
+mrf-native = { workspace = true }
 
 # ---------------------------------------------------------------------------
 # ruff
