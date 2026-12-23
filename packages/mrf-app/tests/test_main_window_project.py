@@ -181,10 +181,10 @@ def test_an_operation_starts_its_background_job_through_the_window(
 def test_a_save_keeps_the_work_after_it_only_when_its_job_starts(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch, starts: bool
 ) -> None:
-    from mrfoundry.app import background_jobs
+    from mrfoundry.app import background_jobs, main_window_project
     from mrfoundry.app.main_window import JOB_SAVE_PROJECT
 
-    committed = object()
+    committed, saved = object(), object()
     started: list[tuple[str, Any, object, object]] = []
 
     def start_job(kind: str, job: object, *, on_success: object, on_failure: object) -> bool:
@@ -195,6 +195,7 @@ def test_a_save_keeps_the_work_after_it_only_when_its_job_starts(
     with monkeypatch.context() as patch:
         patch.setattr(window, "_start_job", start_job)
         patch.setattr(window, "_loaded_project", object())
+        patch.setattr(window, "_saved_project", saved)
         patch.setattr(window, "_project_path", _PROJECT)
         patch.setattr(window, "_after_save", None)
         # A typed but not yet accepted offset changes the held project before it is read.
@@ -209,8 +210,20 @@ def test_a_save_keeps_the_work_after_it_only_when_its_job_starts(
     assert kind == JOB_SAVE_PROJECT
     assert job.func is background_jobs.save_project
     assert job.args == (_PROJECT, committed)
+    assert job.keywords == {"base": saved, "accepted": ()}
     assert _handler(on_success) == (window._on_project_saved, (_PROJECT,), {})
-    assert _handler(on_failure) == (window._show_project_error, (_PROJECT,), {"saving": True})
+    assert _handler(on_failure) == (
+        main_window_project._on_save_failed,
+        (window, _PROJECT, _then),
+        {},
+    )
+    shown: list[tuple[object, ...]] = []
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            window, "_show_project_error", lambda *args, saving: shown.append((*args, saving))
+        )
+        _handler(on_failure)[0](window, _PROJECT, _then, _ERROR)  # type: ignore[operator]
+    assert shown == [(_PROJECT, _ERROR, True)]
 
 
 def test_no_operation_starts_while_a_job_runs(
@@ -314,6 +327,7 @@ def test_a_refresh_updates_the_panels_and_keeps_the_selection_silently(
     loaded: Any = SimpleNamespace(project=project)
     with monkeypatch.context() as patch:
         patch.setattr(window, "_loaded_project", None)
+        patch.setattr(window, "_saved_project", None)
         patch.setattr(window, "_project_path", _PROJECT)
         patch.setattr(window, "_shown", None if shown is None else SimpleNamespace(record=shown))
         panel, steps = window.project_panel, window.workflow_steps_panel
@@ -322,6 +336,7 @@ def test_a_refresh_updates_the_panels_and_keeps_the_selection_silently(
         patch.setattr(panel, "select", lambda row, *, notify: calls.append(("select", row, notify)))
         window._refresh_project(loaded)
         assert window._loaded_project is loaded
+        assert window._saved_project is loaded
     assert calls == [
         ("panel", project, _PROJECT),
         ("steps", loaded),

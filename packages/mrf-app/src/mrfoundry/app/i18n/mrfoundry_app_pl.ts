@@ -1697,9 +1697,9 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Analizy nie zostały scalone</translation>
     </message>
     <message>
-        <source>The project was saved as {new}, but the open file {old} could not be read, so analyses another program may have added to it are not in {new}:
+        <source>The project was saved as {new}, but the open file {old} could not be read, so analyses and settings another program may have changed in it are not in {new}:
 {reason}</source>
-        <translation>Projekt zapisano jako {new}, ale nie udało się odczytać otwartego pliku {old}, więc analiz, które mógł do niego dodać inny program, nie ma w {new}:
+        <translation>Projekt zapisano jako {new}, ale nie udało się odczytać otwartego pliku {old}, więc analiz i ustawień, które mógł w nim zmienić inny program, nie ma w {new}:
 {reason}</translation>
     </message>
     <message>
@@ -1791,6 +1791,58 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>This profile is a draft: it has not been released.</source>
         <translation>Ten profil jest wersją roboczą: nie został wydany.</translation>
+    </message>
+    <message>
+        <source>Saving this window&apos;s version replaces the values in the file. Cancel writes nothing and keeps your changes in the window; File &gt; Save as can write them to another file.</source>
+        <translation>Zapisanie wersji z tego okna zastąpi wartości w pliku. Anuluj niczego nie zapisuje i zostawia zmiany w oknie; Plik &gt; Zapisz jako może je zapisać do innego pliku.</translation>
+    </message>
+    <message>
+        <source>Saving this window&apos;s version writes its values to {new}; {old} keeps its own. Cancel writes nothing and keeps your changes in the window.</source>
+        <translation>Zapisanie wersji z tego okna zapisze jej wartości do {new}; {old} zachowa swoje. Anuluj niczego nie zapisuje i zostawia zmiany w oknie.</translation>
+    </message>
+    <message>
+        <source>Another program changed the project file {name} while it was open here. These settings were changed both in this window and in the file:</source>
+        <translation>Inny program zmienił plik projektu {name}, gdy był tu otwarty. Te ustawienia zmieniono zarówno w tym oknie, jak i w pliku:</translation>
+    </message>
+    <message>
+        <source>Project file changed</source>
+        <translation>Plik projektu się zmienił</translation>
+    </message>
+    <message>
+        <source>Save this window&apos;s version</source>
+        <translation>Zapisz wersję z tego okna</translation>
+    </message>
+    <message>
+        <source>Mold top and parting plane</source>
+        <translation>Góra formy i płaszczyzna podziału</translation>
+    </message>
+    <message>
+        <source>Alloy</source>
+        <translation>Stop</translation>
+    </message>
+    <message>
+        <source>Project name</source>
+        <translation>Nazwa projektu</translation>
+    </message>
+    <message>
+        <source>{setting}
+- in this window: {window}
+- in the file: {file}</source>
+        <translation>{setting}
+- w tym oknie: {window}
+- w pliku: {file}</translation>
+    </message>
+    <message>
+        <source>mold top {direction}, no parting plane</source>
+        <translation>góra formy {direction}, bez płaszczyzny podziału</translation>
+    </message>
+    <message>
+        <source>mold top {direction}, parting plane at {offset} mm</source>
+        <translation>góra formy {direction}, płaszczyzna podziału na {offset} mm</translation>
+    </message>
+    <message>
+        <source>not set</source>
+        <translation>nie ustawiono</translation>
     </message>
 </context>
 <context>

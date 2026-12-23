@@ -23,7 +23,7 @@ it closes: it refuses to close while any job runs (see ``MainWindow.closeEvent``
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -46,6 +46,7 @@ from mrfoundry.workflow import (
     STAGE_MODEL_IMPORT,
     ImportResult,
     ProjectMismatchError,
+    SettingConflict,
     StageReporter,
     check_same_model,
     create_project_from_import,
@@ -244,15 +245,26 @@ def open_project(
     )
 
 
-def save_project(path: Path, held: LoadedProject, report_stage: StageReporter) -> LoadedProject:
+def save_project(
+    path: Path,
+    held: LoadedProject,
+    report_stage: StageReporter,
+    *,
+    base: LoadedProject | None = None,
+    accepted: Collection[SettingConflict] = (),
+) -> LoadedProject:
     """Write the project the window holds to ``path``; return the project as written.
 
     An existing file is read again first and merged with
     ``mrfoundry.workflow.merge_stored_analyses``, so analyses another program stored in it
-    are kept.
+    are kept, and so are the settings it changed since the window read the file (``base``).
+    Raises ``mrfoundry.workflow.SettingConflictError``, and writes nothing, when the window
+    changed the same setting to another value and the user has not ``accepted`` that yet.
     """
     report_stage(STAGE_PROJECT_FILE)
-    loaded = merge_stored_analyses(load_project(path), held) if path_exists(path) else held
+    loaded = held
+    if path_exists(path):
+        loaded = merge_stored_analyses(load_project(path), held, base, accepted=accepted)
     write_project(loaded.project, path, loaded.files, provenance=loaded.provenance)
     return loaded
 
@@ -268,14 +280,22 @@ class SavedAs:
 
 
 def save_project_as(
-    source: Path, target: Path, held: LoadedProject, report_stage: StageReporter
+    source: Path,
+    target: Path,
+    held: LoadedProject,
+    report_stage: StageReporter,
+    *,
+    base: LoadedProject | None = None,
+    accepted: Collection[SettingConflict] = (),
 ) -> SavedAs:
     """Write the project the window holds, opened from ``source``, to the new file ``target``.
 
-    As :func:`save_project` does for ``source``, the analyses stored in ``source`` (when it
-    still exists) are merged with ``held`` by ``mrfoundry.workflow.merge_stored_analyses``,
-    so analyses another program added to the open file are kept. ``source`` is only read,
-    never written. ``target`` is replaced if it exists: the save dialog asked first.
+    As :func:`save_project` does for ``source``, the project stored in ``source`` (when it
+    still exists) is merged with ``held`` by ``mrfoundry.workflow.merge_stored_analyses``,
+    so analyses another program added to the open file and settings it changed there are in
+    the new file, and a setting changed on both sides raises ``SettingConflictError`` until it
+    is ``accepted``. ``source`` is only read, never written. ``target`` is replaced if it
+    exists: the save dialog asked first.
 
     Save as is also the way to rescue unsaved changes when the open file is damaged, gone
     unreadable or replaced by a project of another model, so then ``held`` alone is written
@@ -287,7 +307,7 @@ def save_project_as(
         # Inside the try: path_exists() raises OSError when the file cannot be checked (for
         # example, no access to its folder).
         if path_exists(source):
-            loaded = merge_stored_analyses(load_project(source), held)
+            loaded = merge_stored_analyses(load_project(source), held, base, accepted=accepted)
     except (ProjectFileError, ProjectMismatchError, OSError) as error:
         _log.warning("Analyses of %s not merged: %s: %s", source.name, type(error).__name__, error)
         not_merged = error
