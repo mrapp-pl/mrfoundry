@@ -1,0 +1,400 @@
+"""``mrf gating``: calculate the gating system of a project from an input file.
+
+Usage::
+
+    mrf gating <project.mrcast> --inputs FILE [--json PATH] [--force]
+
+It runs :func:`mrfoundry.workflow.calculate_gating` (ADR 0016) on the casting model and the mold
+top of the project with the inputs of a TOML file, whose format is in
+:mod:`mrfoundry.app.gating_input_file`, and prints the rows of :mod:`mrfoundry.app.gating_rows`.
+This module has no formula and no default for a physical or foundry value: every number is a
+field of the calculation. Nothing is stored in the project; the file is only read.
+
+The gate level is the one input the project can give: when the file has no ``gate_level_m``, the
+offset of the parting plane of the project is used, and the output says which of the two it was.
+
+The calculation moves every ingate point to the nearest point of the casting surface and gives no
+warning about it, so the output has the distance for every ingate: a point given in millimeters
+instead of meters shows there.
+
+The results go to stdout and the warnings, each in full, to stderr. A pour time chart that does not
+cover the mass gives an incomplete result: what exists is printed with the reason, and the exit
+code is still 0.
+
+``--json`` also writes the result to a file: every value in SI with its unit, the warnings and the
+source keys (:func:`gating_json`). The file is written before anything is printed, through a
+temporary file as the other outputs of ``mrf``; an existing one is replaced only with ``--force``,
+and the project and the input file never.
+
+Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line. ``cli.py`` registers
+the command with :func:`add_gating_parser`. This module does not import Qt.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Final, TextIO
+
+from mrfoundry.app.cli_analysis import print_progress
+from mrfoundry.app.cli_args import EXIT_OK, require_output_folder
+from mrfoundry.app.path_checks import path_exists, path_is_file
+from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, format_significant, m_to_mm
+from mrfoundry.project import load_project
+
+if TYPE_CHECKING:
+    # Imported in the functions that use them: they load trimesh and SciPy, which
+    # ``mrf --help`` and the commands without a model do not need.
+    from mrfoundry.app.gating_rows import GatingCell, GatingRow, GatingRows, IngateRow
+    from mrfoundry.core.validity import RuleWarning
+
+__all__ = ["add_gating_parser", "gating_json", "gating_lines", "run_gating"]
+
+NOT_VALIDATED: Final = (
+    "quasi-steady hydraulic calculation, not validated against measured pours and not a filling "
+    "simulation"
+)
+NOT_STORED: Final = "nothing is stored in the project"
+
+_GATE_LEVEL_SOURCES: Final[Mapping[str, str]] = {
+    "input_file": "the input file",
+    "parting_plane": "the parting plane of the project (the input file gives no gate_level_m)",
+}
+"""Where the reference gate level comes from: the word in the JSON file and the printed text."""
+
+_LABELS: Final[Mapping[str, str]] = {
+    "casting_height_m": "casting height",
+    "casting_height_above_gate_m": "casting height above the reference gate level",
+    "bottom_level_m": "level of the casting bottom",
+    "top_level_m": "level of the casting top",
+    "gate_level_m": "reference gate level",
+    "metal_level_m": "metal level",
+    "head_m": "metal head",
+    "effective_head_m": "effective head from the real shape",
+    "literature_effective_head_m": "literature effective head",
+    "filled_volume_fraction": "filled volume fraction",
+    "level_reached_above_gate_m": "level the metal reaches above the reference gate level",
+    "peak_to_mean_flow_ratio": "peak-to-mean flow ratio",
+    "casting_mass_kg": "casting mass",
+    "riser_mass_kg": "riser mass",
+    "gating_mass_kg": "gating system mass",
+    "gross_poured_mass_kg": "gross poured mass",
+    "yield_fraction": "yield",
+    "pour_time_s": "pour time",
+    "flow_m3_per_s": "mean volume flow",
+    "choke_area_m2": "choke area",
+    "literature_choke_area_m2": "choke area from the literature effective head",
+    "choke_to_literature_choke_ratio": "choke area over that from the literature effective head",
+    "sprue_bottom_area_m2": "sprue bottom area",
+    "runner_area_m2": "runner area",
+    "ingate_total_area_m2": "total ingate area by the gating ratio",
+    "filter_area_from_capacity_m2": "area of one filter from its capacity",
+    "filter_area_from_choke_m2": "area of one filter from the choke area",
+    "filter_area_required_m2": "required area of one filter",
+}
+"""Label of every ``GatingQuantity``, by its value: the enum is in a module that loads SciPy."""
+
+_POUR_TIME_METHODS: Final[Mapping[str, str]] = {
+    "sqrt_mass": "from the square root of the mass",
+    "chart": "from the pour time chart",
+    "manual": "entered in the input file",
+}
+
+_CHOKE_ELEMENTS: Final[Mapping[str, str]] = {
+    "sprue_bottom": "sprue bottom",
+    "runner": "runner",
+    "ingate": "ingates (their total area)",
+}
+
+_FILTER_CRITERIA: Final[Mapping[str, str]] = {
+    "capacity": "the filter capacity",
+    "choke": "the ratio of the filter area to the choke area",
+}
+
+_MISSING_SIZING: Final[Mapping[str, str]] = {
+    "mass_outside_pour_time_chart": (
+        "the pour time chart does not cover the mass, and a chart is never extrapolated"
+    ),
+}
+
+
+def add_gating_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Register ``gating`` on the subparsers of the ``mrf`` parser."""
+    parser = commands.add_parser(
+        "gating",
+        help="calculate the gating system of a project from an input file (nothing is stored)",
+        description=(
+            "Calculate the choke, the areas of the gating system and the ingate velocities for "
+            "the casting model and the mold top of the project, with the inputs of a TOML file. "
+            "No input has a default, except that the gate level is that of the parting plane "
+            "of the project when the file gives none. The model is not validated against "
+            "measured pours. The project file is not changed."
+        ),
+    )
+    parser.add_argument("project", help="the .mrcast project file (not changed)")
+    parser.add_argument(
+        "--inputs", required=True, metavar="FILE", help="the TOML file with the inputs, in SI units"
+    )
+    parser.add_argument(
+        "--json",
+        metavar="PATH",
+        help="also write the result as JSON, in SI units, with the warnings and the source keys",
+    )
+    parser.add_argument("--force", action="store_true", help="overwrite the JSON file if it exists")
+    parser.set_defaults(handler=run_gating)
+
+
+def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    """Run ``mrf gating``; errors are raised as the exceptions ``cli.main`` reports."""
+    from mrfoundry.app.feeding_zone_rows import MISSING_ASCII
+    from mrfoundry.app.gating_input_file import GatingInputFileError, read_gating_input_file
+    from mrfoundry.app.gating_rows import gating_rows
+    from mrfoundry.app.model_readers import build_reader_registry
+    from mrfoundry.app.report_export import write_report_bytes
+    from mrfoundry.workflow import calculate_gating, import_casting_model_from_project
+
+    # The check and its text are the ones of cli._require_project_file (``cli`` imports this
+    # module, so it cannot be imported from there).
+    project, inputs_path = Path(args.project), Path(args.inputs)
+    if not path_is_file(project):
+        raise FileNotFoundError(f"project file not found: {project}")
+    json_path = None if args.json is None else Path(args.json)
+    if json_path is not None:
+        _require_replaceable(json_path, project, inputs_path, overwrite=args.force)
+
+    try:
+        given = read_gating_input_file(inputs_path)
+    except GatingInputFileError as exc:
+        raise ValueError(str(exc)) from exc  # reported like any other error, see cli.main()
+    loaded = load_project(project)
+    reference = loaded.project.casting_model
+    if reference is None:
+        raise ValueError(f"project {loaded.project.name!r} has no casting model")
+    if reference.mold_orientation is None:
+        raise ValueError(
+            "the project has no mold top, which the levels are measured along: set it with "
+            f"mrf set-mold {project} --top AXIS"
+        )
+    plane = reference.parting_plane
+    if given.gate_level_m is None and plane is None:
+        raise ValueError(
+            f"no gate level: give gate_level_m in {inputs_path}, or set the parting plane of the "
+            f"project with mrf set-mold {project} --parting-height MM"
+        )
+    inputs = given.to_inputs(gate_level_if_absent_m=None if plane is None else plane.offset_m)
+    gate_level_source = "parting_plane" if given.gate_level_m is None else "input_file"
+
+    print_progress("reading the casting model of the project...", err)
+    imported = import_casting_model_from_project(loaded, build_reader_registry())
+    print_progress("calculating the gating system...", err)
+    try:
+        result = calculate_gating(imported.mesh, reference.mold_orientation.up, inputs)
+    except ValueError as exc:
+        raise ValueError(f"gating calculation with {inputs_path}: {exc}") from exc
+
+    rows = gating_rows(result.value, missing=MISSING_ASCII)
+    snap_distances_m = [ingate.snapped.snap_distance_m for ingate in result.value.ingates]
+    # Every text is made before the first one is printed, so an error leaves no partial output.
+    lines = gating_lines(
+        rows,
+        snap_distances_m=snap_distances_m,
+        gate_level_source=gate_level_source,
+        source_keys=result.source_keys,
+        warning_count=len(imported.warnings) + len(result.warnings),
+    )
+    if json_path is not None:
+        content = gating_json(
+            rows,
+            snap_distances_m=snap_distances_m,
+            gate_level_source=gate_level_source,
+            mold_top=reference.mold_orientation.up,
+            source_keys=result.source_keys,
+            import_warnings=[warning.message for warning in imported.warnings],
+            warnings=result.warnings,
+        )
+        write_report_bytes(
+            json_path, content.encode("utf-8"), error_prefix="cannot write the JSON file: "
+        )
+        lines.append(f"wrote {json_path}")
+    for line in lines:
+        print(line, file=out)
+    for message in (w.message for source in (imported, result) for w in source.warnings):
+        print(f"warning: {message}", file=err)
+    return EXIT_OK
+
+
+def _require_replaceable(
+    output: Path, project: Path, inputs_path: Path, *, overwrite: bool
+) -> None:
+    """Refuse a path that cannot be written, a file the command reads, and an existing file
+    without ``overwrite``."""
+    require_output_folder(output)
+    if not path_exists(output):
+        return
+    for name, path in (("project", project), ("input", inputs_path)):
+        if path_exists(path) and output.samefile(path):
+            raise ValueError(f"the JSON file must differ from the {name} file: {output}")
+    if not overwrite:
+        raise FileExistsError(f"JSON file already exists: {output} (use --force)")
+
+
+# ---------------------------------------------------------------------------
+# Text
+# ---------------------------------------------------------------------------
+
+
+def gating_lines(
+    rows: GatingRows,
+    *,
+    snap_distances_m: Sequence[float],
+    gate_level_source: str,
+    source_keys: Iterable[str],
+    warning_count: int,
+) -> list[str]:
+    """The printed lines of a result, one per row, without its warnings (only counted).
+
+    ``snap_distances_m`` has the distance every ingate point was moved, in the order of the ingates.
+    """
+    lines = [
+        f"model: {NOT_VALIDATED}",
+        f"stored: {NOT_STORED}",
+        f"reference gate level from: {_GATE_LEVEL_SOURCES[gate_level_source]}",
+        f"pour time method: {_POUR_TIME_METHODS[rows.pour_time_method]}",
+    ]
+    if rows.choke_element is not None:
+        lines.append(f"choke by the gating ratio: {_CHOKE_ELEMENTS[rows.choke_element]}")
+    if rows.governing_filter_criterion is not None:
+        criterion = _FILTER_CRITERIA[rows.governing_filter_criterion]
+        lines.append(f"required filter area from: {criterion}")
+    lines += [f"{_label(row)}: {_shown(row.cell)}" for row in rows.rows]
+    lines += [
+        f"ingate {ingate.number}: {_ingate_text(ingate, distance_m)}"
+        for ingate, distance_m in zip(rows.ingates, snap_distances_m, strict=True)
+    ]
+    if rows.missing_sizing is not None:
+        lines.append(
+            "not calculated: pour time, flow, choke, areas, ingate velocities and filters "
+            f"({_MISSING_SIZING[rows.missing_sizing]}; see the warnings)"
+        )
+    lines.append(f"source keys: {', '.join(source_keys) or 'none'}")
+    lines.append(f"warnings: {warning_count}")
+    return lines
+
+
+def _label(row: GatingRow) -> str:
+    number = "" if row.number is None else f" {row.number}"
+    comparison = " (for comparison only)" if row.comparison else ""
+    return f"{_LABELS[row.quantity]}{number}{comparison}"
+
+
+def _shown(cell: GatingCell) -> str:
+    return f"{cell.text} {cell.unit}".rstrip()
+
+
+def _ingate_text(ingate: IngateRow, snap_distance_m: float) -> str:
+    moved_mm = m_to_mm(display_zero(snap_distance_m, LENGTH_ZERO_BELOW_M))
+    parts = [f"moved {format_significant(moved_mm, 4)} mm to the casting surface"]
+    parts += [
+        f"{name} {_shown(cell)}"
+        for name, cell in (
+            ("level above the reference gate level", ingate.level_above_gate),
+            ("area", ingate.area),
+            ("mean flow", ingate.flow),
+            ("mean velocity", ingate.velocity),
+            ("velocity limit", ingate.velocity_limit),
+        )
+        if cell.value_si is not None
+    ]
+    if ingate.exceeds_limit is not None:
+        parts.append("above the limit" if ingate.exceeds_limit else "within the limit")
+    return ", ".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# JSON
+# ---------------------------------------------------------------------------
+
+
+def gating_json(
+    rows: GatingRows,
+    *,
+    snap_distances_m: Sequence[float],
+    gate_level_source: str,
+    mold_top: Iterable[float],
+    source_keys: Iterable[str],
+    import_warnings: Iterable[str],
+    warnings: Iterable[RuleWarning],
+) -> str:
+    """The result as a JSON object (ASCII) and a newline.
+
+    A value is ``{"value": ..., "unit": ...}`` in SI and not rounded; unit ``"1"`` is a number
+    without a unit, and ``null`` a value that does not exist or is not finite. In the
+    ``valid_range`` of a warning, ``null`` is an open end. ``snap_distance`` is the distance the
+    point of an ingate was moved to the casting surface.
+    """
+    document = {
+        "model": NOT_VALIDATED,
+        "validated_against_measured_pours": False,
+        "stored_in_project": False,
+        "mold_top": list(mold_top),
+        "gate_level_source": gate_level_source,
+        "pour_time_method": rows.pour_time_method.value,
+        "choke_element_by_gating_ratio": rows.choke_element,
+        "governing_filter_criterion": rows.governing_filter_criterion,
+        "missing_sizing": None if rows.missing_sizing is None else rows.missing_sizing.value,
+        "values": [
+            {
+                "group": row.group.value,
+                "quantity": row.quantity.value,
+                "number": row.number,
+                "comparison_only": row.comparison,
+                **_json_cell(row.cell),
+            }
+            for row in rows.rows
+        ],
+        "ingates": [
+            {
+                "number": ingate.number,
+                "snap_distance": {"value": _finite_or_none(distance_m), "unit": "m"},
+                "level_above_gate": _json_cell(ingate.level_above_gate),
+                "area": _json_cell(ingate.area),
+                "flow": _json_cell(ingate.flow),
+                "velocity": _json_cell(ingate.velocity),
+                "velocity_limit": _json_cell(ingate.velocity_limit),
+                "exceeds_limit": ingate.exceeds_limit,
+            }
+            for ingate, distance_m in zip(rows.ingates, snap_distances_m, strict=True)
+        ],
+        "import_warnings": list(import_warnings),
+        "warnings": [_json_warning(warning) for warning in warnings],
+        "source_keys": list(source_keys),
+    }
+    return json.dumps(document, indent=2, allow_nan=False) + "\n"
+
+
+def _json_cell(cell: GatingCell) -> dict[str, object]:
+    return {"value": _finite_or_none(cell.value_si), "unit": cell.si_unit}
+
+
+def _json_warning(warning: RuleWarning) -> dict[str, object]:
+    valid = warning.valid_range
+    return {
+        "code": warning.code.value,
+        "message": warning.message,
+        "quantity": warning.quantity,
+        "value": _finite_or_none(warning.value),
+        "valid_range": None
+        if valid is None
+        else {
+            "min": _finite_or_none(valid.min),
+            "max": _finite_or_none(valid.max),
+            "unit": valid.unit,
+        },
+    }
+
+
+def _finite_or_none(value: float | None) -> float | None:
+    return value if value is not None and math.isfinite(value) else None

@@ -448,6 +448,7 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.profile_label)
 
         self.plotter: QtInteractor | None = None
+        self._fitted_camera: main_window_camera.FittedCamera | None = None
         self.view_unavailable_label: QLabel | None = None
         if view_3d:
             self.plotter = View3D(self)
@@ -457,6 +458,7 @@ class MainWindow(QMainWindow):
             self.plotter.setAcceptDrops(False)
             self.setCentralWidget(self.plotter)
             self.plotter.renderer.add_axes()
+            self._fitted_camera = main_window_camera.FittedCamera(self.plotter.renderer)
         else:
             self.view_unavailable_label = QLabel(self)
             self.view_unavailable_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
