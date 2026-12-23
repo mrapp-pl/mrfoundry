@@ -719,7 +719,12 @@ def test_no_thread_is_left_behind() -> None:
         bvh.nearest(points, threads=8)
         with pytest.raises(ValueError, match="row 49999"):
             bvh.nearest(_with(points, 49_999, math.nan), threads=8)
-    assert native_threads() == before
+    # A joined thread can stay in /proc for some milliseconds while the kernel removes it, so the
+    # test waits. A thread that was not joined and still runs stays past the deadline.
+    deadline_s = time.monotonic() + 10.0
+    while native_threads() > before and time.monotonic() < deadline_s:
+        time.sleep(0.01)
+    assert native_threads() <= before
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="limits the address space with RLIMIT_AS")
