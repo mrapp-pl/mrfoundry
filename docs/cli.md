@@ -37,6 +37,8 @@ positional arguments:
                  (nothing is stored)
     size-riser   size a cylindrical riser for an entered zone modulus (nothing
                  is stored)
+    gating       calculate the gating system of a project from an input file
+                 (nothing is stored)
     report       write a report of a .mrcast project (HTML; PDF is a draft)
     export-step  write a solid stored in a .mrcast project to a STEP file
     profile      show or check a foundry profile directory
@@ -896,6 +898,163 @@ $ mrf size-riser --zone-modulus-mm 20 --margin 1.1 --margin-basis modulus \
 error: the feed volume check needs --fed-volume-cm3, --feed-efficiency, --shrinkage together; missing: --feed-efficiency, --shrinkage
 (exit 2)
 ```
+
+### `mrf gating`
+
+Calculates the gating system of a project: the effective head, the masses and the yield, the pour
+time, the choke, the areas of the sprue bottom, the runner and the ingates, the ingate velocities
+and, with filter data, the filter areas. The casting model and the mold top come from the project,
+everything else from a TOML file (`--inputs`). Nothing is stored in the project.
+
+The calculation is a quasi-steady hydraulic model. It is **not validated against measured pours**
+and is not a filling simulation. What it leaves out is listed in the module docstring of
+[`mrfoundry.workflow.gating`](../packages/mrf-workflow/src/mrfoundry/workflow/gating.py).
+
+```text
+$ mrf gating --help
+usage: mrf gating [-h] --inputs FILE [--json PATH] [--force] project
+
+Calculate the choke, the areas of the gating system and the ingate velocities
+for the casting model and the mold top of the project, with the inputs of a
+TOML file. No input has a default, except that the gate level is that of the
+parting plane of the project when the file gives none. The model is not
+validated against measured pours. The project file is not changed.
+
+positional arguments:
+  project        the .mrcast project file (not changed)
+
+options:
+  -h, --help     show this help message and exit
+  --inputs FILE  the TOML file with the inputs, in SI units
+  --json PATH    also write the result as JSON, in SI units, with the warnings
+                 and the source keys
+  --force        overwrite the JSON file if it exists
+```
+
+The project needs a mold top; without one the command stops and names `mrf set-mold`. The gate
+level is `gate_level_m` of the input file. When the file leaves it out, the height of the parting
+plane of the project is used, and the line `reference gate level from:` says so. With neither, the
+command stops and names both ways to give it. No other input has a default, and the program does
+not suggest any value.
+
+All values in the input file are in SI units (meters, kilograms, seconds), and points and levels are
+in the coordinates of the model. The module docstring of
+[`mrfoundry.app.gating_input_file`](../packages/mrf-app/src/mrfoundry/app/gating_input_file.py)
+lists every key. A value without source keys is used and gives a warning.
+
+**Every value in this example is fictitious**: none is a value of a real alloy, foundry or filter,
+and the source keys name no real source. Do not copy them. The project is the 120 x 80 x 40 mm
+block after `mrf set-mold block.mrcast --top +z --parting-height 20`, and `gating.toml` is:
+
+```toml
+# Fictitious values: not those of a real alloy, foundry or filter.
+metal_level_m = 0.17
+gating_mass_kg = 1.0
+mold_class = "sand"
+riser_volumes_m3 = [0.0001]
+
+[density_liquid_kg_per_m3]
+value = 7000.0
+source_keys = ["FakeLiquid2000"]
+
+[density_solid_kg_per_m3]
+value = 8000.0
+source_keys = ["FakeSolid2000"]
+
+[loss_coefficient]
+value = 0.5
+source_keys = ["FakeMu2000"]
+effective_head_method = "fill_profile"
+
+[gravity_m_per_s2]
+value = 10.0
+source_keys = ["FakeGravity2000"]
+
+[pour_time.sqrt_mass]
+coefficient_s_per_sqrt_kg = { value = 2.0, source_keys = ["FakeS2000"] }
+mass_basis = "gross_poured"
+
+[gating_ratio]
+ratio = [1, 2, 2]
+system_type = "unpressurized"
+source_keys = ["FakeRatio2000"]
+
+[velocity_limit]
+velocity_limit_m_per_s = { value = 0.5, source_keys = ["FakeLimit2000"] }
+verified = true
+
+[[ingates]]
+point_m = [0.0, 0.04, 0.02]
+
+[[ingates]]
+point_m = [0.12, 0.04, 0.02]
+
+[filters]
+count = 1
+capacity_kg_per_m2 = { value = 10000.0, source_keys = ["FakeFilter2000"] }
+```
+
+```text
+$ mrf gating block.mrcast --inputs gating.toml --json gating.json
+model: quasi-steady hydraulic calculation, not validated against measured pours and not a filling simulation
+stored: nothing is stored in the project
+reference gate level from: the parting plane of the project (the input file gives no gate_level_m)
+pour time method: from the square root of the mass
+choke by the gating ratio: sprue bottom
+required filter area from: the filter capacity
+casting height: 40 mm
+casting height above the reference gate level: 20 mm
+level of the casting bottom: 0 mm
+level of the casting top: 40 mm
+reference gate level: 20 mm
+metal level: 170 mm
+metal head: 150 mm
+effective head from the real shape: 144.8 mm
+literature effective head (for comparison only): 145 mm
+filled volume fraction: 100 %
+level the metal reaches above the reference gate level: 20 mm
+peak-to-mean flow ratio: 1.018
+casting mass: 3.072 kg
+riser mass 1: 0.8 kg
+gating system mass: 1 kg
+gross poured mass: 4.872 kg
+yield: 63.05 %
+pour time: 4.415 s
+mean volume flow: 157.7 cm3/s
+choke area: 1.853 cm2
+choke area from the literature effective head (for comparison only): 1.852 cm2
+choke area over that from the literature effective head (for comparison only): 1.001
+sprue bottom area: 1.853 cm2
+runner area: 3.706 cm2
+total ingate area by the gating ratio: 3.706 cm2
+area of one filter from its capacity: 4.872 cm2
+required area of one filter: 4.872 cm2
+ingate 1: level above the reference gate level 0 mm, area 1.853 cm2, mean flow 78.83 cm3/s, mean velocity 0.4254 m/s, velocity limit 0.5 m/s, within the limit
+ingate 2: level above the reference gate level 0 mm, area 1.853 cm2, mean flow 78.83 cm3/s, mean velocity 0.4254 m/s, velocity limit 0.5 m/s, within the limit
+source keys: FakeSolid2000, FakeS2000, FakeMu2000, FakeGravity2000, FakeLiquid2000, FakeRatio2000, FakeLimit2000, FakeFilter2000
+warnings: 1
+wrote gating.json
+warning: the volume profile covers the casting alone: the risers fill together with it, but only their volume is known, not their shape, so the effective head leaves them out; their mass is in the poured mass
+```
+
+- Lengths are printed in millimeters, areas in cm2, flows in cm3/s, and the yield and the filled
+  volume fraction in percent, with four significant digits. A line marked `(for comparison only)`
+  comes from the literature effective head; nothing is sized with it.
+- `choke by the gating ratio` is the smallest element when the ingates have the areas of the ratio.
+  With entered ingate areas (`area_m2`) another element can be the smallest: a warning then says so
+  with its area.
+- The warnings go to stderr in full and do not change the exit code. The `warnings:` line counts
+  them, with those of reading the casting model.
+- When the pour time chart does not cover the mass, the result is incomplete: a chart is never
+  extrapolated. What needs no pour time is printed, a line `not calculated:` gives the reason, and
+  the exit code is 0.
+- An input that the calculation refuses is an `error:` line that names the input file, with exit
+  code 1.
+- `--json` also writes the result to a file. Every value is there in SI, not rounded, as `value` and
+  `unit` (`"1"` for a number without a unit); `null` is a value that does not exist. It also has the
+  warnings and the source keys; `null` in a `valid_range` is an open end. An existing file is
+  replaced only with `--force`, and the project and the input file never. When the file cannot be
+  written, nothing is printed but the `error:` line (exit code 1).
 
 ### `mrf report`
 
