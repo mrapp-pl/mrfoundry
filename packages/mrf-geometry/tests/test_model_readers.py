@@ -2,7 +2,7 @@
 
 import codecs
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePath
 
 import numpy as np
 import pytest
@@ -16,6 +16,7 @@ from mrfoundry.geometry.model_readers import (
     SurfaceMeshReader,
     SurfaceMeshReadResult,
     UnsupportedFormatError,
+    split_model_file_name,
 )
 from mrfoundry.geometry.surface_mesh import (
     PLAUSIBLE_DIAGONAL_RANGE_M,
@@ -482,6 +483,58 @@ def test_registry_dispatches_by_suffix_and_reports_unsupported(tmp_path: Path) -
         registry.reader_for(tmp_path / "part.step")
     with pytest.raises(FileNotFoundError):
         registry.read(tmp_path / "missing.stl", "mm")
+
+
+@pytest.mark.parametrize(
+    ("name", "wanted"),
+    [
+        ("part.OBJ", "'.obj' files"),  # a suffix that no reader handles
+        ("part", "files without a suffix"),
+        (".stl", "files without a suffix"),  # just the suffix is a name
+        ("part.stl.", "files without a suffix"),
+    ],
+)
+def test_the_no_reader_message_says_which_suffix_is_missing(name: str, wanted: str) -> None:
+    with pytest.raises(UnsupportedFormatError) as caught:
+        ReaderRegistry([StlReader()]).reader_for(Path("models", name))
+    assert str(caught.value) == f"no reader for {wanted}; supported: .stl"
+
+
+def _suffix_on_3_14(path: PurePath) -> str:
+    """The suffix as Python 3.14 documents it: leading dots are ignored."""
+    _, dot, last = path.name.lstrip(".").rpartition(".")
+    return dot + last if dot else ""
+
+
+@pytest.mark.parametrize("pathlib_rules", ["as installed", "as on 3.14"])
+@pytest.mark.parametrize("name", ["..stl", "...stl", "..STL", ".a.stl", "a..stl"])
+def test_a_name_with_leading_dots_has_a_reader_on_every_python_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, pathlib_rules: str
+) -> None:
+    path = _write_stl(_block_m(), tmp_path / name)
+    if pathlib_rules == "as on 3.14":
+        monkeypatch.setattr(PurePath, "suffix", property(_suffix_on_3_14))
+    registry = ReaderRegistry([StlReader()])
+
+    assert registry.reader_for(path).name == "stl"
+    assert registry.reader_for(str(path)).name == "stl"
+    assert registry.read(path, "m").reader == "stl"
+
+
+@pytest.mark.parametrize(
+    ("name", "stem", "suffix"),
+    [
+        ("..stl", ".", ".stl"),
+        ("...STL", "..", ".STL"),
+        ("a.tar.gz", "a.tar", ".gz"),
+        (".stl", ".stl", ""),
+        ("stl", "stl", ""),
+        ("a.", "a.", ""),
+        ("..", "..", ""),
+    ],
+)
+def test_split_model_file_name_follows_python_3_13(name: str, stem: str, suffix: str) -> None:
+    assert split_model_file_name(Path("a.b", name)) == (stem, suffix)
 
 
 def test_registry_refuses_duplicate_suffix_unless_replacing() -> None:

@@ -21,7 +21,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Protocol, runtime_checkable
 
 import numpy as np
@@ -37,6 +37,7 @@ __all__ = [
     "SurfaceMeshReadResult",
     "SurfaceMeshReader",
     "UnsupportedFormatError",
+    "split_model_file_name",
 ]
 
 ParameterValue = str | int | float | bool | None
@@ -49,6 +50,20 @@ class ModelImportError(ValueError):
 
 class UnsupportedFormatError(ModelImportError):
     """No registered reader handles the file's suffix."""
+
+
+def split_model_file_name(path: str | PurePath) -> tuple[str, str]:
+    """Return the stem and the last suffix of the name of ``path``, e.g. ``("part", ".stl")``.
+
+    The two parts joined are the file name. The suffix keeps its dot and its case. It is
+    empty for a name whose only dot is its first character (``.stl``) and for a name that ends
+    in a dot. These are the rules of ``pathlib`` in Python 3.13, applied on every version: from
+    Python 3.14 on, ``PurePath.suffix`` ignores all leading dots, so ``..stl`` has no suffix
+    there.
+    """
+    name = PurePath(path).name
+    dot = name.rfind(".")
+    return (name[:dot], name[dot:]) if 0 < dot < len(name) - 1 else (name, "")
 
 
 @dataclass(frozen=True)
@@ -136,16 +151,17 @@ class ReaderRegistry:
     def reader_for(self, path: str | Path) -> SurfaceMeshReader:
         """Return the reader for ``path``, chosen by its suffix (case-insensitive).
 
+        The suffix is that of :func:`split_model_file_name`, the same on every Python version.
+
         Raises:
             UnsupportedFormatError: No reader handles the suffix.
         """
-        suffix = Path(path).suffix.lower()
+        suffix = split_model_file_name(path)[1].lower()
         reader = self._by_suffix.get(suffix)
         if reader is None:
             known = ", ".join(sorted(self._by_suffix)) or "none"
-            raise UnsupportedFormatError(
-                f"no reader for {suffix or 'files without a suffix'!r} files; supported: {known}"
-            )
+            wanted = f"{suffix!r} files" if suffix else "files without a suffix"
+            raise UnsupportedFormatError(f"no reader for {wanted}; supported: {known}")
         return reader
 
     def read(self, path: str | Path, source_unit: str | None = None) -> SurfaceMeshReadResult:
