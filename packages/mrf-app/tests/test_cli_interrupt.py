@@ -454,6 +454,51 @@ def test_ctrl_c_lost_by_an_import_ends_a_command_called_from_python(
 
 
 @pytest.mark.usefixtures("default_sigint")
+@pytest.mark.parametrize("swallowed", [False, True], ids=["ctrl-c", "error-after-ctrl-c"])
+def test_clean_up_code_with_an_import_runs_to_its_end(
+    swallowed: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only an import of the command itself raises a lost Ctrl-C, not one in its clean-up."""
+    cleaned_up: list[str] = []
+
+    def cleaning_up(args: object, out: object) -> int:
+        try:
+            with contextlib.suppress(*([KeyboardInterrupt] if swallowed else [])):
+                signal.raise_signal(signal.SIGINT)
+            raise NameError("name '_ndimage_api' is not defined")
+        finally:
+            import json
+
+            cleaned_up.append(json.__name__)
+
+    monkeypatch.setattr(cli, "_dispatch", cleaning_up)
+    assert cli.main(["info", "unused.mrcast"]) == 130
+    assert cleaned_up == ["json"]
+
+
+@pytest.mark.usefixtures("default_sigint")
+def test_a_ctrl_c_lost_earlier_is_raised_by_the_next_import(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    went_on: list[str] = []
+
+    def importing(args: object, out: object) -> int:
+        with contextlib.suppress(KeyboardInterrupt):
+            signal.raise_signal(signal.SIGINT)
+        import json
+
+        went_on.append(json.__name__)
+        return cli.EXIT_OK
+
+    monkeypatch.setattr(cli, "_dispatch", importing)
+    try:
+        raise ValueError("handled by the caller")
+    except ValueError:  # an exception that the caller handles is not clean-up of the command
+        assert cli.main(["info", "unused.mrcast"]) == 130
+    assert went_on == []
+
+
+@pytest.mark.usefixtures("default_sigint")
 def test_an_error_after_a_swallowed_ctrl_c_is_reported_as_interrupted(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

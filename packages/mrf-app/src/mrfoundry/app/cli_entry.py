@@ -46,8 +46,11 @@ def run_noting_sigint[T](function: Callable[[SigintNote], T]) -> T:
     SIGINT raises ``KeyboardInterrupt`` at once, as with Python's default handler, and is
     noted in ``note``. When code that runs during an import swallows that exception or raises
     another one in its place, the outermost ``import`` statement raises ``KeyboardInterrupt``
-    once it ends, so the code after it does not run. A ``KeyboardInterrupt`` that Python cannot
-    raise during an import (in a callback or finalizer) is not printed.
+    once it ends, so the code after it does not run. A SIGINT lost elsewhere, also in
+    ``importlib.import_module()``, is raised by the next ``import`` statement, but not by one
+    that runs while an exception is handled: clean-up code must run to its end. A
+    ``KeyboardInterrupt`` that Python cannot raise during an import (in a callback or
+    finalizer) is not printed.
 
     Only Python's default handler is replaced: a SIGINT that the parent made ignored stays so,
     and so does a handler of the caller. Outside the main thread no handler can be set, and
@@ -58,6 +61,7 @@ def run_noting_sigint[T](function: Callable[[SigintNote], T]) -> T:
     active = True
     importing = False  # inside an import statement of this thread
     this_thread = _thread.get_ident()  # not ``threading``, to keep the startup imports few
+    handled_by_caller = sys.exception()  # not None when called from an ``except`` block
     previous_import = builtins.__import__
     previous_hook = sys.unraisablehook
 
@@ -77,6 +81,9 @@ def run_noting_sigint[T](function: Callable[[SigintNote], T]) -> T:
         nonlocal importing
         # ``active``: a library may have kept this function to call it from its own.
         if not active or importing or _thread.get_ident() != this_thread:
+            return previous_import(name, globals, locals, fromlist, level)
+        if note.came and sys.exception() is not handled_by_caller:
+            # Clean-up (``finally``, ``except``, ``__exit__``) after the interrupt.
             return previous_import(name, globals, locals, fromlist, level)
         importing = True
         try:
@@ -100,9 +107,10 @@ def run_noting_sigint[T](function: Callable[[SigintNote], T]) -> T:
     if signal.getsignal(signal.SIGINT) is not signal.default_int_handler:
         return function(note)
     try:
-        try:
+        # A ValueError means that this is not the main thread: nothing to replace.
+        with contextlib.suppress(ValueError):
             signal.signal(signal.SIGINT, note_sigint)
-        except ValueError:  # not in the main thread
+        if signal.getsignal(signal.SIGINT) is not note_sigint:
             return function(note)
         builtins.__import__ = import_and_check
         sys.unraisablehook = quiet_about_the_interrupt
