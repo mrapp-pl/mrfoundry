@@ -777,22 +777,21 @@ def test_the_buttons_stay_on_a_screen_too_low_for_the_texts(
     dialog.resize(dialog.width(), 1)
     qapp.processEvents()
     dialog.move(0, screen_px - dialog.frameGeometry().height())  # at the bottom of the screen
+    _reject_a_spacing(qapp, dialog)
+    dialog.resize(1, 1)  # narrower: the texts need even more height
+    qapp.processEvents()
+
+    assert dialog.frameGeometry().top() >= 0
+    assert dialog.frameGeometry().bottom() < screen_px
+    for widget in (dialog.error_label, dialog.buttons):
+        assert dialog.rect().contains(widget.geometry())
     area = dialog.scroll_area
 
     def rejected_field_is_in_view() -> bool:
         top_left = dialog.spacing_edit.mapTo(area.viewport(), QPoint(0, 0))
         return area.viewport().rect().contains(dialog.spacing_edit.rect().translated(top_left))
 
-    _reject_a_spacing(qapp, dialog)
     assert rejected_field_is_in_view()
-    dialog.resize(1, 1)  # narrower: the texts need even more height
-    qapp.processEvents()
-    assert rejected_field_is_in_view()
-
-    assert dialog.frameGeometry().top() >= 0
-    assert dialog.frameGeometry().bottom() < screen_px
-    for widget in (dialog.error_label, dialog.buttons):
-        assert dialog.rect().contains(widget.geometry())
     # The texts are whole and scroll, also with the keyboard.
     assert _clipped_texts(dialog) == []
     assert area.verticalScrollBar().maximum() > 0
@@ -823,6 +822,107 @@ def test_a_dialog_that_grows_at_the_bottom_of_the_screen_moves_up(
     _reject_a_spacing(qapp, dialog)
     assert dialog.height() > height_before
     assert dialog.frameGeometry().bottom() < screen_px
+    dialog.close()
+
+
+def test_a_dialog_put_partly_below_the_screen_stays_there_when_made_narrower(
+    window: "MainWindow", qapp: "QApplication", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app.analysis_resolution import AnalysisResolutionDialog
+
+    dialog = AnalysisResolutionDialog(window)
+    _set_screen(monkeypatch, window, 2000)
+    _set_screen(monkeypatch, dialog, 2000)
+    dialog.show()
+    dialog.move(0, 1950)
+    qapp.processEvents()
+    top, height_before = dialog.y(), dialog.height()
+    dialog.resize(1, dialog.height())
+    qapp.processEvents()
+    assert dialog.height() > height_before
+    assert dialog.y() == top
+    dialog.close()
+
+
+def test_the_dialog_fits_a_lower_screen_it_is_moved_to(
+    window: "MainWindow", qapp: "QApplication", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app.analysis_resolution import AnalysisResolutionDialog
+
+    dialog = AnalysisResolutionDialog(window)
+    _set_screen(monkeypatch, window, 2000)
+    _set_screen(monkeypatch, dialog, 2000)
+    dialog.show()
+    qapp.processEvents()
+    height_before = dialog.height()
+    _set_screen(monkeypatch, dialog, 240)
+    dialog.move(dialog.x() + 10, 0)
+    qapp.processEvents()
+    assert dialog.frameGeometry().height() <= 240
+    assert dialog.rect().contains(dialog.buttons.geometry())
+    _set_screen(monkeypatch, dialog, 2000)
+    dialog.move(dialog.x() + 10, 0)
+    qapp.processEvents()
+    assert dialog.height() == height_before
+    dialog.close()
+
+
+def test_no_text_is_clipped_after_a_language_change_in_the_open_dialog(
+    window: "MainWindow",
+    qapp: "QApplication",
+    monkeypatch: pytest.MonkeyPatch,
+    wait_until: WaitUntil,
+) -> None:
+    from mrfoundry.app.analysis_resolution import AnalysisResolutionDialog
+
+    dialog = AnalysisResolutionDialog(window)
+    _set_screen(monkeypatch, window, 2000)
+    _set_screen(monkeypatch, dialog, 2000)
+    dialog.show()
+    dialog.resize(299, 1)  # here the Polish texts need more lines than the English ones
+    qapp.processEvents()
+    height_before = dialog.height()
+    window.set_language("pl")
+    # The new texts pass through the layouts in several rounds of the event loop.
+    assert wait_until(lambda: dialog.height() > height_before)
+    assert _clipped_texts(dialog) == []
+    assert dialog.scroll_area.verticalScrollBar().maximum() == 0
+    needed_px = dialog.scroll_area.heightForWidth(dialog.scroll_area.width())
+    assert dialog.scroll_area.height() >= needed_px
+    dialog.close()
+
+
+def test_on_a_low_screen_focus_starts_on_the_first_checkbox_and_shows_on_the_texts(
+    window: "MainWindow", qapp: "QApplication", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from mrfoundry.app.analysis_resolution import AnalysisResolutionDialog
+
+    dialog = AnalysisResolutionDialog(window)
+    _set_screen(monkeypatch, window, 240)
+    _set_screen(monkeypatch, dialog, 240)
+    dialog.resize(dialog.width(), 1)
+    if not _show_active(qapp, dialog):
+        pytest.skip("no window can be active here")
+    area = dialog.scroll_area
+    assert area.verticalScrollBar().maximum() > 0
+    assert _focused(qapp, dialog) is dialog.wall_check
+    assert area.accessibleName() == dialog.windowTitle()
+
+    QTest.keyClick(dialog.wall_check, Qt.Key.Key_Tab)
+    QTest.keyClick(dialog.spacing_check, Qt.Key.Key_Tab)
+    assert _focused(qapp, dialog) is area
+    with_focus = dialog.grab().toImage()
+    dialog.wall_check.setFocus()
+    area.verticalScrollBar().setValue(0)
+    margin = area.geometry().adjusted(-3, -3, 3, 3)
+    without_focus = dialog.grab().toImage()
+    row = [with_focus.pixel(x, margin.top()) for x in range(margin.left(), margin.right())]
+    assert row != [
+        without_focus.pixel(x, margin.top()) for x in range(margin.left(), margin.right())
+    ]
     dialog.close()
 
 

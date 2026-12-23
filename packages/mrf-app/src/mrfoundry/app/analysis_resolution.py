@@ -35,8 +35,8 @@ import math
 from dataclasses import dataclass
 from typing import Final
 
-from PySide6.QtCore import QEvent, QObject, QSize, Qt
-from PySide6.QtGui import QResizeEvent
+from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt
+from PySide6.QtGui import QFocusEvent, QPainter, QPaintEvent, QResizeEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -45,6 +45,8 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QScrollArea,
+    QStyle,
+    QStyleOptionFocusRect,
     QVBoxLayout,
     QWidget,
 )
@@ -62,6 +64,8 @@ _log = logging.getLogger(__name__)
 _FRAME_HEIGHT_PX: Final = 40
 """Height kept free on the screen for the title bar and the window frame, whose size is not
 known until the dialog is shown. ``QDialog`` assumes the same when it places a dialog."""
+_FOCUS_MARGIN_PX: Final = 3
+"""Distance of the focus rectangle from the scroll area, inside the margin of the dialog."""
 
 __all__ = [
     "AUTOMATIC",
@@ -168,7 +172,6 @@ class _ScrollArea(QScrollArea):
         super().__init__()
         self._body = body
         self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         policy = self.sizePolicy()
         policy.setHeightForWidth(True)
@@ -186,6 +189,14 @@ class _ScrollArea(QScrollArea):
         width = self._body.minimumSizeHint().width()
         width += self.verticalScrollBar().sizeHint().width()
         return QSize(width, super().minimumSizeHint().height())
+
+    def focusInEvent(self, event: QFocusEvent) -> None:
+        super().focusInEvent(event)
+        self.window().update()  # the dialog draws the focus rectangle around this area
+
+    def focusOutEvent(self, event: QFocusEvent) -> None:
+        super().focusOutEvent(event)
+        self.window().update()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         self._sync_scroll_bar()
@@ -280,6 +291,11 @@ class AnalysisResolutionDialog(QDialog):
         layout.addWidget(self.scroll_area)
         layout.addWidget(self.error_label)
         layout.addWidget(self.buttons)
+        # After its fields, so that the dialog opens with focus on the first checkbox. Qt skips
+        # a widget that is no tab stop here; the area stops being one when it is laid out.
+        QWidget.setTabOrder(self.spacing_edit, self.scroll_area)
+        self._limit_px = 0
+        """The greatest height for the screen the dialog was last fitted to."""
         for value_mm, check, edit in (
             (initial.thinnest_wall_mm, self.wall_check, self.wall_edit),
             (initial.spacing_mm, self.spacing_check, self.spacing_edit),
@@ -365,27 +381,65 @@ class AnalysisResolutionDialog(QDialog):
         handled = super().event(event)
         # Qt sends LayoutRequest after a text changed or the message appeared. It does not count
         # the lines of word-wrapped text in the minimum height, so texts could be clipped.
-        if event.type() in (QEvent.Type.LayoutRequest, QEvent.Type.Resize):
-            self._keep_texts_visible()
+        if event.type() == QEvent.Type.LayoutRequest:
+            self._keep_texts_visible(keep_place=False)
+        elif event.type() == QEvent.Type.Resize:
+            self._keep_texts_visible(keep_place=True)
+        elif event.type() == QEvent.Type.Move and self.isVisible():
+            self._fit_to_another_screen()
         return handled
 
-    def _keep_texts_visible(self) -> None:
-        """Keep the dialog as high as its texts need at its width, but within the screen."""
+    def paintEvent(self, event: QPaintEvent) -> None:
+        super().paintEvent(event)
+        if self.scroll_area.hasFocus():  # it has no frame of its own to show that
+            option = QStyleOptionFocusRect()
+            option.initFrom(self)
+            margin = _FOCUS_MARGIN_PX
+            option.rect = self.scroll_area.geometry().adjusted(-margin, -margin, margin, margin)
+            painter = QPainter(self)
+            self.style().drawPrimitive(
+                QStyle.PrimitiveElement.PE_FrameFocusRect, option, painter, self
+            )
+            painter.end()
+
+    def _available(self) -> QRect:
+        """The part of the dialog's screen that windows can use."""
+        # Until the dialog is shown, Qt may report the primary screen and not its parent's.
+        widget = self if self.isVisible() else (self.parentWidget() or self)
+        return widget.screen().availableGeometry()
+
+    def _height_limit(self) -> int:
+        """The greatest height with which the dialog and its frame fit the screen."""
+        frame_px = max(_FRAME_HEIGHT_PX, self.frameGeometry().height() - self.height())
+        return self._available().height() - frame_px
+
+    def _fit_to_another_screen(self) -> None:
+        """After a move to a screen of another height, fit the dialog to that screen."""
+        limit_px = self._height_limit()
+        if limit_px != self._limit_px:
+            self._keep_texts_visible(keep_place=True)
+            if self.height() > limit_px:
+                self.resize(self.width(), limit_px)
+
+    def _keep_texts_visible(self, *, keep_place: bool) -> None:
+        """Keep the dialog as high as its texts need at its width, but within the screen.
+
+        The dialog grows downwards. It then moves up to stay on the screen, but with
+        ``keep_place`` not when the user had put it partly below the screen before.
+        """
         layout = self.layout()
         if layout is None:
             return
-        # Until the dialog is shown, Qt may report the primary screen and not its parent's.
-        widget = self if self.isVisible() else (self.parentWidget() or self)
-        available = widget.screen().availableGeometry()
-        frame_px = max(_FRAME_HEIGHT_PX, self.frameGeometry().height() - self.height())
+        self._limit_px = self._height_limit()
+        available = self._available()
         height_before = self.height()
-        self.setMinimumHeight(
-            min(layout.totalHeightForWidth(self.width()), available.height() - frame_px)
-        )
+        was_below = self.frameGeometry().bottom() > available.bottom()
+        self.setMinimumHeight(min(layout.totalHeightForWidth(self.width()), self._limit_px))
         layout.activate()
-        # The dialog grows downwards. Only then move it: the user may have put it anywhere.
         below_px = self.frameGeometry().bottom() - available.bottom()
-        if self.isVisible() and self.height() > height_before and below_px > 0:
+        if not self.isVisible() or self.height() <= height_before or below_px <= 0:
+            return
+        if not (keep_place and was_below):
             self.move(self.x(), max(available.top(), self.y() - below_px))
 
     def changeEvent(self, event: QEvent) -> None:
@@ -396,6 +450,7 @@ class AnalysisResolutionDialog(QDialog):
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
         self.setWindowTitle(self.tr("Analysis resolution"))
+        self.scroll_area.setAccessibleName(self.windowTitle())
         self.hint_label.setText(
             self.tr(
                 "With neither value given, the voxel spacing is chosen automatically from the "
