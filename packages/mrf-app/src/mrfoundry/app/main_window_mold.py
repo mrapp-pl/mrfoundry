@@ -96,8 +96,9 @@ def set_mold_top(window: "MainWindow", axis: MoldUpAxis) -> bool:
             else window.status_text()
         )
     window._update_actions()
-    show_mold_top(window, turn_view=True)
+    # The plane first: turning the view fits it to everything drawn, a removed plane included.
     show_parting_plane(window)
+    show_mold_top(window, turn_view=True)
     return True
 
 
