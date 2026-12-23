@@ -5,6 +5,7 @@ Tested on a temporary ``QSettings`` INI file with the fictitious profiles of
 """
 
 import shutil
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -73,6 +74,52 @@ def test_a_path_with_a_nul_character_is_stored_absolute(tmp_path: Path) -> None:
     assert save_profile_dir(settings, nul_dir) == nul_dir
     assert settings.value(PROFILE_DIR_SETTINGS_KEY) == str(nul_dir)
     assert load_profile_dir(_settings(tmp_path)) == nul_dir
+
+
+def test_a_path_that_is_not_utf8_is_not_stored_and_logs_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # ``os.fsdecode`` makes the lone surrogate U+DCFF of the byte 0xFF, which UTF-8 never
+    # holds. The directory is not created, as not every file system accepts such a name.
+    directory = tmp_path / "prof\udcff"
+    settings = _settings(tmp_path)
+
+    with caplog.at_level("WARNING", logger="mrfoundry.app.profile_setting"):
+        assert save_profile_dir(settings, directory) is None
+
+    assert load_profile_dir(settings) is None
+    [record] = caplog.records
+    message = record.getMessage()
+    assert record.levelname == "WARNING"
+    assert "prof\\udcff" in message  # the escape, so that a UTF-8 log can hold it
+    assert PROFILE_DIR_SETTINGS_KEY in message
+    message.encode("utf-8")
+
+    # A directory stored before stays.
+    assert save_profile_dir(settings, PROFILE_A) == PROFILE_A.resolve()
+    assert save_profile_dir(settings, directory) is None
+    assert load_profile_dir(settings) == PROFILE_A.resolve()
+    assert load_profile_dir(_settings(tmp_path)) == PROFILE_A.resolve()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs a file name that is not UTF-8")
+def test_a_symlink_to_a_path_that_is_not_utf8_is_stored_as_given(tmp_path: Path) -> None:
+    directory = tmp_path.resolve() / "prof\udcff"
+    shutil.copytree(PROFILE_A, directory)
+    link = tmp_path.resolve() / "link"
+    link.symlink_to(directory, target_is_directory=True)
+
+    assert save_profile_dir(_settings(tmp_path), link) == link
+
+    settings = _settings(tmp_path)
+    assert load_profile_dir(settings) == link
+    assert check_profile_setting(settings, public_materials_dir=PUBLIC_MATERIALS).ok
+
+
+def test_a_path_with_characters_outside_ascii_is_stored(tmp_path: Path) -> None:
+    directory = (tmp_path / "wa\u0142 \U0001f600").resolve()
+    assert save_profile_dir(_settings(tmp_path), directory) == directory
+    assert load_profile_dir(_settings(tmp_path)) == directory
 
 
 def test_a_stored_valid_profile_loads(tmp_path: Path) -> None:

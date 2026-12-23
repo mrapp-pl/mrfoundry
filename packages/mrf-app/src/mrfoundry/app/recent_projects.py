@@ -16,6 +16,9 @@ A stored value that is not a list of paths (for example written by hand or by an
 version) is ignored: the list then reads as empty or keeps only its valid entries, and never
 raises, not even for a damaged entry that PySide cannot read (see :func:`read_setting`).
 
+A path that is not valid UTF-8 (possible on Linux) is not stored, and a warning names it:
+``QSettings`` would silently store the path of another file (see :func:`is_storable_path`).
+
 When a change cannot be written to the settings file (for example a read-only configuration
 folder or a full disk), a warning names the file and the key. The functions still return
 normally: ``QSettings`` keeps the change in memory for the rest of the session, but it is lost
@@ -56,6 +59,24 @@ def read_setting(settings: QSettings, key: str) -> object:
             return None
 
 
+def is_storable_path(path: Path) -> bool:
+    """Tell whether ``QSettings`` keeps ``path`` as it is.
+
+    Python holds each byte of a file name that is not valid UTF-8 as a lone surrogate. Qt
+    drops or replaces it without an error, so the stored text would name another file.
+    """
+    try:
+        str(path).encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def printable_path(path: Path) -> str:
+    """Return ``path`` for a log message, with each lone surrogate written as an escape."""
+    return str(path).encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 def load_recent_projects(settings: QSettings) -> list[Path]:
     """Return the recent projects stored in ``settings``, newest first.
 
@@ -75,10 +96,13 @@ def load_recent_projects(settings: QSettings) -> list[Path]:
 def add_recent_project(settings: QSettings, path: Path) -> list[Path]:
     """Put ``path`` at the top of the recent projects in ``settings``; return the new list.
 
-    The path is stored resolved. An earlier entry for the same file is removed, and the
-    oldest entries beyond :data:`MAX_RECENT_PROJECTS` are dropped.
+    The path is stored resolved (see :func:`_resolved` for the exceptions). An earlier entry
+    for the same file is removed, and the oldest entries beyond :data:`MAX_RECENT_PROJECTS` are
+    dropped. A path that cannot be stored unchanged is left out with a warning, and the other
+    entries stay.
     """
-    paths = _unique([_resolved(path), *load_recent_projects(settings)])[:MAX_RECENT_PROJECTS]
+    entries = _storable([_resolved(path), *load_recent_projects(settings)])
+    paths = _unique(entries)[:MAX_RECENT_PROJECTS]
     _store(settings, paths)
     return paths
 
@@ -93,7 +117,8 @@ def remove_recent_project(settings: QSettings, path: Path) -> list[Path]:
     resolves to itself.
     """
     keys = {_key(path.absolute()), _key(_resolved(path))}
-    paths = [entry for entry in load_recent_projects(settings) if _key(entry) not in keys]
+    entries = [entry for entry in load_recent_projects(settings) if _key(entry) not in keys]
+    paths = _storable(entries)
     _store(settings, paths)
     return paths
 
@@ -102,6 +127,26 @@ def clear_recent_projects(settings: QSettings) -> None:
     """Empty the list of recent projects in ``settings``."""
     settings.remove(RECENT_PROJECTS_SETTINGS_KEY)
     _sync(settings, [])
+
+
+def _storable(paths: list[Path]) -> list[Path]:
+    """Return ``paths`` without those that cannot be stored unchanged; warn about each.
+
+    A stored entry can be one of them too: a relative entry (only written by hand) is made
+    absolute with the current directory, whose name need not be valid UTF-8.
+    """
+    storable: list[Path] = []
+    for path in paths:
+        if is_storable_path(path):
+            storable.append(path)
+        else:
+            _log.warning(
+                "the project %s is not stored in the recent projects (%s): "
+                "its path is not valid UTF-8",
+                printable_path(path),
+                RECENT_PROJECTS_SETTINGS_KEY,
+            )
+    return storable
 
 
 def _store(settings: QSettings, paths: list[Path]) -> None:
@@ -156,15 +201,18 @@ def _unique(paths: list[Path]) -> list[Path]:
 
 
 def _resolved(path: Path) -> Path:
-    """Return ``path`` resolved, or only made absolute when it cannot be resolved.
+    """Return ``path`` resolved, or only made absolute when it cannot be resolved or stored.
 
     Resolving fails, for example, on a symlink loop (``OSError`` or ``RuntimeError``) and on
     a path with a NUL character (``ValueError``), which a hand-edited settings file can hold.
+    A symlink can resolve to a path that is not valid UTF-8 (see :func:`is_storable_path`); its
+    own path names the same file and can be stored.
     """
     try:
-        return path.resolve()
+        resolved = path.resolve()
     except (OSError, RuntimeError, ValueError):
         return path.absolute()
+    return resolved if is_storable_path(resolved) else path.absolute()
 
 
 def _key(path: Path) -> str:

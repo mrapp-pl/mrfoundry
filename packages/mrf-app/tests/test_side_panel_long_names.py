@@ -28,6 +28,11 @@ pytestmark = pytest.mark.gui
 _LONG_NAME = "x" * 120
 """A name of 120 characters without a space, as in the issue."""
 
+_NOT_UTF8_NAME = b"gearbox_housing_upper_half_casting_revision_\xb3_final_version".decode(
+    "utf-8", "surrogateescape"
+)
+"""A long file name that is not valid UTF-8, with the lone surrogate Python puts in it."""
+
 
 def _import_result(name: str) -> Any:
     """A stand-in with the attributes ``ModelPanel`` reads from an ``ImportResult``."""
@@ -57,7 +62,7 @@ def _tool_tip_text(tool_tip: str) -> str:
 @pytest.fixture(autouse=True)
 def _fake_meshes_are_one_body(monkeypatch: pytest.MonkeyPatch) -> None:
     """The fake meshes of these tests carry no triangles; they stand for a single body."""
-    monkeypatch.setattr(model_panel_module, "has_touching_faces", lambda mesh: False)
+    monkeypatch.setattr(model_panel_module, "_faces_touch", lambda mesh: False)
 
 
 @pytest.fixture
@@ -115,6 +120,22 @@ def test_breaks_go_between_whole_characters_after_an_emoji(metrics: QFontMetrics
     assert shown.split(BREAK_OPPORTUNITY) == clusters
 
 
+def test_a_long_word_with_lone_surrogates_gets_a_break_between_every_character(
+    metrics: QFontMetrics,
+) -> None:
+    clusters = [
+        "\udcb3",
+        "a",
+        "\U0001f600",
+        "\udcff",
+        "\udcb3",
+        "e\N{COMBINING ACUTE ACCENT}",
+        "\ud83d",
+    ]
+    shown = break_long_words("".join(clusters), metrics, 1)
+    assert shown.split(BREAK_OPPORTUNITY) == clusters
+
+
 # -- the panels ------------------------------------------------------------------------
 
 
@@ -157,6 +178,29 @@ def test_the_project_panel_wraps_a_long_name_and_shows_it_in_full_in_the_tool_ti
     lines = _tool_tip_text(label.toolTip()).split("\n")
     assert f"Project: {_LONG_NAME}" in lines
     assert f"File: {_LONG_NAME}.mrcast" in lines
+
+
+def test_the_panels_show_and_wrap_a_long_name_that_is_not_utf8(
+    model_panel: ModelPanel, project_panel: ProjectPanel
+) -> None:
+    model_panel.set_result(_import_result("block.stl"))
+    project_panel.set_project(_project("housing"), Path("housing.mrcast"))
+    areas = (model_panel.scroll_area, project_panel.scroll_area)
+    normal = [area.minimumWidth() for area in areas]
+    model_panel.set_result(_import_result(f"{_NOT_UTF8_NAME}.stl"))
+    project_panel.set_project(_project("housing"), Path(f"{_NOT_UTF8_NAME}.mrcast"))
+    assert [area.minimumWidth() for area in areas] == normal
+    # Qt hands a text back to Python without its lone surrogates.
+    visible_name = _NOT_UTF8_NAME.replace("\udcb3", "")
+    for label, file_name in (
+        (model_panel.info_label, f"{_NOT_UTF8_NAME}.stl"),
+        (project_panel.info_label, f"{_NOT_UTF8_NAME}.mrcast"),
+    ):
+        assert f"File: {file_name}" in label.full_text().split("\n")
+        assert BREAK_OPPORTUNITY in label.text()
+        visible_line = "File: " + file_name.replace(_NOT_UTF8_NAME, visible_name)
+        assert visible_line in label.text().replace(BREAK_OPPORTUNITY, "").split("\n")
+        assert visible_line in _tool_tip_text(label.toolTip()).split("\n")
 
 
 def test_normal_names_look_as_before(model_panel: ModelPanel, project_panel: ProjectPanel) -> None:
@@ -275,6 +319,20 @@ def test_select_all_and_copy_copy_a_name_with_emoji_in_full(
     menu.actions()[0].trigger()
     assert QGuiApplication.clipboard().text() == text
     menu.deleteLater()
+    label.deleteLater()
+
+
+@pytest.mark.parametrize("wrap_width_px", [10_000, 100], ids=["fits", "broken-word"])
+def test_select_all_reaches_the_end_of_a_name_that_is_not_utf8(
+    qapp: QApplication, wrap_width_px: int
+) -> None:
+    # The label counts a lone surrogate as a position, but text() leaves it out.
+    label = WrapAnywhereLabel()
+    label.wrap_width_px = wrap_width_px
+    label.set_full_text(f"File: {_NOT_UTF8_NAME}.stl")
+    label.select_all()
+    assert label.selectedText() == label.text()
+    assert label.copyable_text().endswith("_final_version.stl")
     label.deleteLater()
 
 
