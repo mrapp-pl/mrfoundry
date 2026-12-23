@@ -392,6 +392,146 @@ def test_a_wrong_value_is_named_next_to_its_field(
     assert ": 1." in panel.status_text()
 
 
+@pytest.mark.parametrize(
+    ("language", "field", "text", "note"),
+    [
+        ("en", "density_liquid.number", "7,000", ("7", "7000")),
+        ("en", "density_liquid.number", " 7.000 ", ("7", "7000")),
+        ("pl", "density_liquid.number", "7,000", ("7", "7000")),
+        ("pl", "density_liquid.number", "7.000", ("7", "7000")),
+        ("en", "density_liquid.number", "12,345", ("12.345", "12345")),
+        ("pl", "density_liquid.number", "12.345", ("12,345", "12345")),
+        ("en", "filter_capacity.number", "100,500", ("100.5", "100500")),
+        ("en", "gate_level", "+1,250", ("1.25", "1250")),
+        ("en", "gate_level", "-1,250", ("-1.25", "-1250")),
+        ("en", "gate_level", "\N{MINUS SIGN}1,250", ("-1.25", "-1250")),
+        ("en", "density_liquid.number", "7000", None),
+        ("en", "density_liquid.number", "0,125", None),
+        ("en", "density_liquid.number", "7,5", None),
+        ("en", "density_liquid.number", "7,0000", None),
+        ("en", "density_liquid.number", "7000,125", None),
+        ("en", "density_liquid.number", "7,000.0", None),
+        ("en", "loss.number", "1,000", None),  # 1000 is no loss coefficient
+    ],
+)
+def test_a_number_that_could_be_grouped_says_what_it_was_read_as(
+    shown: _Window,
+    tmp_path: Path,
+    language: str,
+    field: str,
+    text: str,
+    note: tuple[str, str] | None,
+) -> None:
+    panel = shown.panel
+    shown.set_language(language)
+    panel.load_file(_write(tmp_path / "in.toml", _FULL))
+    shown.show(640, 400)
+    entry: Any = panel
+    for name in field.split("."):
+        entry = getattr(entry, name)
+    entry.edit.selectAll()
+    entry.edit.insert(text)  # as pasted: QTest types no U+2212
+    expected = ""
+    if note is not None:
+        expected = {
+            "en": "Read as {}. Type {} without a separator if that is meant.",
+            "pl": "Odczytano jako {}. Jeśli chodziło o {}, wpisz tę liczbę bez separatora.",
+        }[language].format(*note)
+        assert entry.problem == ""
+        assert panel.inputs() is not None
+        assert entry.editor.accessibleDescription() == expected
+    assert entry.note == expected
+    assert entry.note_label.isVisible() == (note is not None)
+    entry.edit.setText("0.5")
+    assert entry.note == entry.editor.accessibleDescription() == ""
+    assert entry.note_label.isHidden()
+
+
+def test_a_message_below_the_field_is_scrolled_into_view(shown: _Window, tmp_path: Path) -> None:
+    panel = shown.panel
+    panel.load_file(_write(tmp_path / "in.toml", _FULL))
+    shown.show(640, 400)
+    shown.window.activateWindow()
+    viewport = panel.scroll_area.viewport()
+    bar = panel.scroll_area.verticalScrollBar()
+    fields = (panel.density_liquid.number, panel.gate_level, panel.ingates.rows[0].point[0])
+    for entry in fields:
+        for text in ("7,000", "abc"):
+            entry.edit.setText("7")
+            entry.edit.setFocus()
+            shown.settle()
+            # The field stands at the lower edge, as after Tab, so there is no room below it.
+            bottom = entry.edit.mapTo(viewport, QPoint(0, entry.edit.height())).y()
+            bar.setValue(bar.value() + bottom - viewport.height())
+            entry.edit.selectAll()
+            QTest.keyClicks(entry.edit, text)
+            shown.settle()
+            label = entry.note_label if entry.note else entry.problem_label
+            assert label.isVisible()
+            end = label.mapTo(viewport, QPoint(0, label.height())).y()
+            assert end <= viewport.height()
+            _assert_focus_in_view(shown, entry.edit)
+
+
+def test_the_note_about_a_reading_changes_no_value_and_blocks_nothing(
+    shown: _Window, tmp_path: Path
+) -> None:
+    panel = shown.panel
+    path = _write(tmp_path / "in.toml", _FULL)
+    panel.load_file(path)
+    panel.density_liquid.number.edit.setText("7,000")
+    typed = dataclasses.replace(
+        _FULL, density_liquid_kg_per_m3=SourcedValue(7.0, ("FakeLiquid2000",))
+    )
+    assert panel.density_liquid.number.note
+    assert panel.inputs() == typed
+    assert panel.status_label.text() == "No value is missing or wrong."
+
+    shown.set_language("pl")
+    assert panel.density_liquid.number.note.startswith("Odczytano jako 7. ")
+    shown.set_language("en")
+    assert panel.save_file(path)
+    assert panel.load_file(path)
+    assert panel.inputs() == typed
+    assert panel.density_liquid.number.note == ""
+
+
+def test_a_value_from_a_file_or_the_window_has_no_note(shown: _Window, tmp_path: Path) -> None:
+    panel = shown.panel
+    density = SourcedValue(12.345, ())
+    path = _write(tmp_path / "in.toml", _FULL, density_liquid_kg_per_m3=density)
+    panel.load_file(path)
+    panel.set_ingate_point(1, (0.012345, 0.0, 0.0))
+    for language in ("pl", "en"):
+        shown.set_language(language)
+        entries = (*panel._fixed_entries(), *panel._row_entries())
+        assert [entry.name for entry in entries if entry.note] == []
+    assert panel.density_liquid.number.edit.text() == "12.345"
+    assert panel.ingates.rows[0].point[0].edit.text() == "12.345"
+
+
+def test_a_problem_and_the_note_about_a_reading_stand_together(
+    shown: _Window, tmp_path: Path
+) -> None:
+    panel = shown.panel
+    panel.load_file(_write(tmp_path / "in.toml", _FULL))
+    panel.gate_level.edit.setText("100")
+    entry = panel.metal_level
+    entry.edit.setText("1,200")
+    assert entry.problem == "Must be above the reference gate level."
+    assert entry.note.startswith("Read as 1.2. Type 1200 ")
+    assert entry.editor.accessibleDescription() == f"{entry.problem} {entry.note}"
+    assert ": 1." in panel.status_text()
+
+
+def test_a_field_that_is_not_used_has_no_note(panel: GatingInputPanel) -> None:
+    _enter_full(panel)
+    panel.filter_capacity.number.edit.setText("10,000")
+    assert panel.filter_capacity.number.note
+    panel.filters_check.setChecked(False)
+    assert panel.filter_capacity.number.note == ""
+
+
 def test_values_that_do_not_fit_together_are_named(panel: GatingInputPanel) -> None:
     _enter_full(panel)
     first, second = panel.ingates.rows
@@ -828,6 +968,11 @@ def test_nothing_is_cut_off_in_a_small_window(
     if case is not None:
         panel.load_file(_write(tmp_path / "in.toml", _CASES[case]))
         panel.gating_mass.edit.setText("-1")
+        panel.density_liquid.number.edit.setText("123,456")
+        assert panel.density_liquid.number.note
+        for row in panel.chart_points.rows if case == "chart" else ():
+            row.mass.edit.setText("123,456")
+            assert row.mass.note
     shown.show(640, 400)
     body = panel.scroll_area.widget()
     assert body is not None
