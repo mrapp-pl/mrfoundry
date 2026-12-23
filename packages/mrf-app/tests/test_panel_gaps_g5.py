@@ -5,7 +5,8 @@ Every expectation below was first run against the code; none states a wish.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,10 +14,12 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QLocale
+import trimesh
+from PySide6.QtCore import QCoreApplication, QLocale, QSettings
 from PySide6.QtGui import QValidator
-from PySide6.QtWidgets import QSlider
+from PySide6.QtWidgets import QMessageBox, QSlider
 
+from mrfoundry.app import cli
 from mrfoundry.app import model_panel as model_panel_module
 from mrfoundry.app.model_panel import ModelPanel, format_quantity
 from mrfoundry.app.numeric_input import DecimalSpinBox
@@ -24,10 +27,19 @@ from mrfoundry.app.parting_plane_panel import PartingPlanePanel, mid_height_m
 from mrfoundry.app.project_panel import ProjectPanel
 from mrfoundry.app.touching_faces import TouchingFaces
 from mrfoundry.core.units import m_to_mm
-from mrfoundry.project import AnalysisInputRef, AnalysisRecord, Project
+from mrfoundry.project import (
+    AnalysisInputRef,
+    AnalysisRecord,
+    PartingPlane,
+    Project,
+    load_project,
+    save_project,
+)
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
+
+    from mrfoundry.app.main_window import MainWindow
 
 pytestmark = pytest.mark.gui
 
@@ -370,6 +382,83 @@ def test_another_offset_with_the_same_model_range_recomputes_the_controls(
     parting_panel.set_state((0.0, 0.12), 0.06, has_orientation=True, editable=True)
     assert parting_panel.offset_spin.maximum() == pytest.approx(120.0)
     assert parting_panel.offset_slider.value() == 500
+
+
+def _controls(panel: PartingPlanePanel) -> tuple[float, float, int]:
+    """The range of the height field in mm and the position of the slider."""
+    spin = panel.offset_spin
+    return spin.minimum(), spin.maximum(), panel.offset_slider.value()
+
+
+def _finish_job(window: MainWindow) -> None:
+    """Process events until the window's background job (open, save) has ended."""
+    deadline = time.monotonic() + 120.0
+    while window.is_busy:
+        assert time.monotonic() < deadline, "the background job did not finish"
+        QCoreApplication.processEvents()
+        time.sleep(0.001)
+
+
+def test_an_opened_project_does_not_keep_the_widened_range_of_the_one_before(
+    qapp: QApplication,
+    tmp_path: Path,
+    dispose_window: Callable[[QApplication, MainWindow], None],
+) -> None:
+    # Issue #1972: a 90 mm high box below the origin, its plane stored at 100 mm.
+    from mrfoundry.app.main import create_main_window
+
+    box = trimesh.creation.box(extents=(0.1, 0.08, 0.09))
+    box.apply_translation((0.0, 0.0, -0.045))
+    model = tmp_path / "box.stl"
+    box.export(model, file_type="stl")
+    outside, inside = tmp_path / "outside.mrcast", tmp_path / "inside.mrcast"
+    for path, height_mm in ((outside, "-10"), (inside, "-45")):
+        assert cli.main(["import", str(model), "--unit", "m", "-o", str(path)]) == cli.EXIT_OK
+        command = ["set-mold", str(path), "--top", "+z", f"--parting-height={height_mm}"]
+        assert cli.main(command) == cli.EXIT_OK
+    # ``mrf set-mold`` refuses a plane outside the model, so it is stored directly.
+    loaded = load_project(outside)
+    casting = loaded.project.casting_model
+    assert casting is not None
+    casting = casting.model_copy(update={"parting_plane": PartingPlane(offset_m=0.1)})
+    project = loaded.project.model_copy(update={"casting_model": casting})
+    save_project(project, outside, loaded.files, provenance=loaded.provenance)
+
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    window = create_main_window(qapp, settings, language="en")
+    try:
+        panel = window.parting_plane_panel
+
+        def open_project(path: Path) -> None:
+            assert window.open_project(path)
+            _finish_job(window)
+
+        open_project(outside)
+        assert _controls(panel) == pytest.approx((-90.0, 100.0, 1000))
+
+        # The range stays while the user moves the plane, and when the project is saved.
+        panel.mid_height_button.click()
+        assert _controls(panel) == pytest.approx((-90.0, 100.0, 237))
+        assert window.save_current_project()
+        _finish_job(window)
+        assert _controls(panel) == pytest.approx((-90.0, 100.0, 237))
+
+        # The same project opened again: its plane now lies inside the model.
+        open_project(outside)
+        assert _controls(panel) == pytest.approx((-90.0, 0.0, 500))
+
+        # Another project of this model with its plane at the height shown before.
+        assert window.set_parting_plane(0.1)
+        panel.mid_height_button.click()
+        assert _controls(panel) == pytest.approx((-90.0, 100.0, 237))
+        open_project(inside)
+        assert _controls(panel) == pytest.approx((-90.0, 0.0, 500))
+    finally:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(
+                QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard
+            )
+            dispose_window(qapp, window)
 
 
 def test_switching_the_plane_off_drops_the_widened_range(
