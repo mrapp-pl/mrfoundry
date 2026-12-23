@@ -207,7 +207,8 @@ def dialogs(monkeypatch: pytest.MonkeyPatch) -> _Dialogs:
 
 
 def _assert_focus_in_view(shown: _Window, widget: QWidget) -> None:
-    assert widget.hasFocus()
+    # Not hasFocus(), which also needs the window to be active: not guaranteed on Windows CI.
+    assert shown.window.focusWidget() is widget
     viewport = shown.panel.scroll_area.viewport()
     # Qt scrolls to the text line, so the frame around it may touch the edge.
     middle = widget.mapTo(viewport, widget.rect().center()).y()
@@ -747,7 +748,7 @@ def test_incomplete_inputs_are_not_saved(shown: _Window, tmp_path: Path, dialogs
     panel.save_button.click()
     assert dialogs.file_dialogs == 0
     assert "The first is: Metal level in the pouring basin (mm)" in dialogs.errors[0]
-    assert panel.metal_level.edit.hasFocus()
+    assert shown.window.focusWidget() is panel.metal_level.edit
     assert not target.exists()
 
     # The first one is the uppermost one, and the panel scrolls to it.
@@ -1059,7 +1060,7 @@ def test_tab_goes_down_the_panel(shown: _Window, tmp_path: Path) -> None:
     panel.scroll_area.verticalScrollBar().setValue(0)
     places = []
     while True:
-        widget = QApplication.focusWidget()
+        widget = shown.window.focusWidget()
         assert widget is not None
         place = widget.mapTo(body, QPoint(0, 0))
         places.append((place.y(), place.x()))
