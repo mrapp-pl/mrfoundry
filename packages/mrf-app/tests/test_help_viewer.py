@@ -118,6 +118,48 @@ def test_the_window_opens_no_larger_than_the_screen_of_its_parent(
         qapp.processEvents()
 
 
+@pytest.mark.parametrize(
+    ("parent_px", "expected_px"),
+    [
+        ((2100, 150, 900, 600), (2132, 110)),  # centered
+        ((2300, 500, 900, 600), (2184, 160)),  # beyond the right and the lower edge
+        ((1900, 50, 400, 300), (2000, 100)),  # beyond the left and the upper edge
+        ((2200, 700, 600, 100), (2082, 160)),  # below the lower edge
+        ((2200, 350, 600, 100), (2082, 100)),  # above the upper edge
+    ],
+)
+def test_the_window_opens_over_its_parent_and_within_the_screen(
+    qapp: "QApplication",
+    monkeypatch: pytest.MonkeyPatch,
+    parent_px: tuple[int, int, int, int],
+    expected_px: tuple[int, int],
+) -> None:
+    """The screen of the parent is right of another one, with a taskbar at its upper edge."""
+    from PySide6.QtCore import QPoint, QRect, QSize
+    from PySide6.QtWidgets import QWidget
+
+    from mrfoundry.app.help_viewer import HelpViewer
+
+    available = QRect(2000, 100, 1020, 740)
+
+    class Screen:
+        def availableGeometry(self) -> QRect:
+            return QRect(available)
+
+    parent = QWidget()
+    parent.setGeometry(*parent_px)
+    monkeypatch.setattr(parent, "screen", Screen)
+    help_viewer = HelpViewer(user_guide_dir(), parent)
+    try:
+        assert help_viewer.pos() == QPoint(*expected_px)
+        room_for_frame = QSize(16, 40)
+        assert available.contains(QRect(help_viewer.pos(), help_viewer.size() + room_for_frame))
+    finally:
+        help_viewer.deleteLater()
+        parent.deleteLater()
+        qapp.processEvents()
+
+
 def test_back_and_contents_return_to_the_index(viewer: "HelpViewer") -> None:
     _click(viewer, "troubleshooting.md")
     viewer.back_button.click()

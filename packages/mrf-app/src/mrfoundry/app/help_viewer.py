@@ -15,7 +15,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Final
 
-from PySide6.QtCore import QEvent, QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QKeySequence, QShortcut, QTextCharFormat, QTextCursor, QTextDocument
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -348,14 +348,25 @@ class HelpViewer(QWidget):
         self.retranslate_ui()
 
     def _fit_to_screen(self) -> None:
-        """Give the window its default size, or less where the screen has no room for it."""
-        # The window opens over its parent, but until it is shown Qt may still report the
-        # primary screen for it.
-        screen = (self.parentWidget() or self).screen()
-        available = screen.availableGeometry().size()
-        frame_width_px, frame_height_px = _FRAME_SIZE_PX
-        limit = available - QSize(frame_width_px, frame_height_px)
-        self.resize(QSize(*_DEFAULT_SIZE_PX).boundedTo(limit))
+        """Set the default size, or less where the screen has no room, and center on the parent.
+
+        Qt centers only dialogs on their parent. Without a position of its own this window could
+        open on another screen than the one it was fitted to, or reach below its lower edge.
+        """
+        parent = self.parentWidget()
+        available = (parent or self).screen().availableGeometry()
+        frame = QSize(*_FRAME_SIZE_PX)
+        size = QSize(*_DEFAULT_SIZE_PX).boundedTo(available.size() - frame)
+        self.resize(size)
+        if parent is None:
+            return
+        outer = QRect(QPoint(0, 0), size + frame)
+        outer.moveCenter(parent.window().frameGeometry().center())
+        outer.moveRight(min(outer.right(), available.right()))
+        outer.moveBottom(min(outer.bottom(), available.bottom()))
+        outer.moveLeft(max(outer.left(), available.left()))
+        outer.moveTop(max(outer.top(), available.top()))
+        self.move(outer.topLeft())
 
     def _window_shortcut(self, keys: QKeySequence, slot: Callable[[], object]) -> QShortcut:
         shortcut = QShortcut(keys, self)
