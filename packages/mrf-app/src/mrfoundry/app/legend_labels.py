@@ -290,8 +290,9 @@ def legend_title_fitted(
     measured with the title font of ``bar`` in ``renderer``'s window at its current size and
     DPI. The title is kept on one line if it fits, else broken between words into at most
     ``max_lines`` lines. If that is not enough, the quantity is shortened with an ellipsis;
-    the bracketed unit at the end always stays. In a view with no room even for the unit,
-    the unit is returned (or the title, if it has none).
+    the bracketed unit at the end always stays. In a view with no room even for the unit
+    (narrower than about 47 px at 72 dpi), the unit is returned and the view cuts it off (or
+    the title, if it has none).
     """
     view_width_px, view_height_px = renderer.GetSize()
     center_px = (position[0] + size[0] / 2) * view_width_px

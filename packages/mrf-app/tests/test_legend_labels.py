@@ -429,10 +429,12 @@ def _fitted_title(title: str, view_size: tuple[int, int], dpi: int) -> str:
 
 @pytest.mark.parametrize("scale", [1, 1.5, 2])
 @pytest.mark.parametrize("title", _TITLES)
-def test_the_title_and_its_unit_fit_every_view_width(title: str, scale: float) -> None:
+def test_the_title_and_its_unit_fit_every_view_wider_than_the_unit(
+    title: str, scale: float
+) -> None:
     height = round(400 * scale)
     bar = _title_bar()
-    # From a view just wider than the unit to one with room for the whole title.
+    # The unit alone needs about 47 px at scale 1; no text fits a narrower view.
     for view_width in range(60, 400, 10):
         width = round(view_width * scale)
         dpi = round(72 * scale)
