@@ -895,7 +895,7 @@ def test_the_html_page_has_the_section_of_the_printed_result(
     assert all(html.escape(warning.message) in page for warning in result.warnings)
     name = load_project(project).project.name
     assert f"<title>{name} - mrFOUNDRY gating calculation</title>" in page
-    assert "<td>+z</td>" in page
+    assert "<td>+z (the direction the levels were measured along" in page
     assert "<td>the input file</td>" in page
     assert "not validated against measured pours" in page
     assert "not stored in the project" in page

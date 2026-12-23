@@ -1065,7 +1065,9 @@ warning: the volume profile covers the casting alone: the risers fill together w
   levels, the gating system mass and an entered pour time are among the values below them, and
   `mold top:` is the direction of the project that the levels are measured along.
 - Lengths are printed in millimeters, areas in cm2, flows in cm3/s, and the yield and the filled
-  volume fraction in percent; the values of the result have four significant digits. A line marked
+  volume fraction in percent; the values of the result have four significant digits, or more where four
+  are not enough: the levels of the casting bottom, the casting top, the gate and the metal are at
+  least as fine as the casting height, however far the casting is from the origin. A line marked
   `(for comparison only)` comes from the literature effective head; nothing is sized with it.
 - The calculation moves every ingate point to the nearest point of the casting surface. The distance
   is in the `ingate` line, and no warning judges it: check it, because a point given in millimeters
@@ -1097,8 +1099,9 @@ warning: the volume profile covers the casting alone: the risers fill together w
   that the calculation is not stored in the project. A result without a pour time gives a page too.
   The file is written by the rules of the JSON file, and the two must be different files. The
   content is HTML whatever the suffix of the file; a PDF is not written.
-- With `--json` and `--html` in one call, both paths are checked and both texts are made before
-  anything is written. The JSON file is written first. When it fails, the HTML file is not written.
+- With `--json` and `--html` in one call, both texts are made before anything is written, and
+  a path that is refused (an existing file without `--force`, a missing folder, the project or the
+  input file) stops the command before that. The JSON file is written first. When it fails, the HTML file is not written.
   When the HTML file fails after it, the JSON file is complete and stays, and the `error:` line says
   so (exit code 1, no result printed). An HTML file from before is then unchanged.
 

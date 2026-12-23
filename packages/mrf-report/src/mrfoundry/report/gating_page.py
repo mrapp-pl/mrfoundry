@@ -9,6 +9,7 @@ No number is calculated here. Every text from the caller goes through
 """
 
 from collections.abc import Iterable
+from typing import Final
 
 from mrfoundry.core.validity import Result
 from mrfoundry.report.gating_section import render_gating_section
@@ -17,6 +18,11 @@ from mrfoundry.report.html import escape_bidi_closed as _e
 from mrfoundry.workflow.gating import GatingCalculation, GatingInputs
 
 __all__ = ["render_gating_page"]
+
+# The section says that it cannot show the direction, because the calculation does not record it.
+_MOLD_TOP_NOTE: Final = (
+    "the direction the levels were measured along, which the calculation itself does not record"
+)
 
 
 def render_gating_page(
@@ -56,7 +62,7 @@ def render_gating_page(
         _table(
             [
                 ("Project name", _e(project_name)),
-                ("Mold top", _e(mold_top)),
+                ("Mold top of the project", f"{_e(mold_top)} ({_MOLD_TOP_NOTE})"),
                 ("Reference gate level from", _e(gate_level_source)),
             ]
         ),
