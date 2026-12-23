@@ -168,6 +168,53 @@ def test_auto_spacing_on_the_compact_t0_solids(solid: t0.T0Solid, voxels_across:
         assert -AUTO_CURVED_ERROR_VOXELS <= error_voxels <= 0.0
 
 
+CUBE_EDGES_M = [
+    *(1e-3 * edge_mm for edge_mm in (1, 2, 5, 10, 20, 25, 33, 47, 50, 80, 100, 125, 200)),
+    1.0,
+    3.0,
+]
+"""Edges on both sides of the rounding of issue #2203: 5 voxels across some, 6 across others."""
+
+
+@pytest.mark.parametrize("edge_m", CUBE_EDGES_M)
+def test_auto_grid_of_a_cube_does_not_depend_on_its_size(edge_m: float) -> None:
+    generated = generate_voxel_grid(t0.cube(edge_m).mesh)
+    assert edge_m / generated.grid.max_spacing_m == pytest.approx(6.0, rel=1e-9)
+    assert not generated.warnings
+
+
+SCALES_M = (0.01, 0.013, 0.0037, 0.05, 0.002)
+"""Meters per unit of length of the solids below."""
+
+
+@pytest.mark.parametrize(
+    ("solid", "min_voxels"),
+    [
+        pytest.param(t0.plate(3.0, 6.0, 9.0), 4.0, id="spacing-meets-s"),
+        pytest.param(t0.x_junction(7.0, 21.0, 8.0), 5.0, id="change-of-one-voxel"),
+        pytest.param(t0.x_junction(8.0, 17.0, 24.0), 4.0, id="hidden-ridge-8-voxels-deep"),
+        pytest.param(t0.l_junction(7.0, 16.0, 16.0), 3.0, id="overresolution-limit"),
+        pytest.param(t0.l_junction(6.0, 13.0, 12.0), 4.0, id="coarser-try-one-voxel-off"),
+        pytest.param(t0.t_junction(4.0, 6.0, 16.0, 7.0), 3.0, id="next-spacing-limit"),
+    ],
+)
+def test_auto_grid_does_not_depend_on_the_size_of_the_model(
+    solid: t0.T0Solid, min_voxels: float
+) -> None:
+    # Each solid meets one limit of the automatic spacing exactly (its id): rounding of the
+    # single-precision distance field must not decide there (issue #2203).
+    outcomes = set()
+    for scale_m in SCALES_M:
+        mesh = SurfaceMesh.from_arrays(
+            solid.mesh.vertices_m * scale_m, solid.mesh.faces, merge_vertices=False
+        )
+        generated = generate_voxel_grid(mesh, min_voxels_across_wall=min_voxels, max_cells=300_000)
+        shapes = tuple(p.shape for p in generated.estimate_passes)
+        quantities = tuple(w.quantity for w in generated.warnings)
+        outcomes.add((generated.grid.shape, shapes, quantities))
+    assert len(outcomes) == 1
+
+
 @pytest.mark.parametrize("min_voxels", [4.0, 6.0, 8.0])
 def test_auto_spacing_follows_the_required_voxel_count(min_voxels: float) -> None:
     plate = t0.plate(PLATE_THICKNESS_M, 0.2, 0.15)

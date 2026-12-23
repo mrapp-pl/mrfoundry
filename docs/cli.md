@@ -200,18 +200,18 @@ Without `--spacing-mm` the spacing is chosen from the thinnest wall:
 $ mrf analyze block.mrcast
 analyzed block.mrcast
 analysis: mrfoundry.analysis.distance_field v4
-created: 2026-12-05T20:31:53.362745+00:00
-grid: 21 x 15 x 9 voxels
-spacing: 6.316 x 6.154 x 5.714 mm
-thinnest wall: 40 mm ± 13 mm (estimated, settled after 3 grid passes, 6.33 voxels across; at least 4 needed)
-max distance: 22.86 mm
+created: 2026-12-23T22:36:19.097712+00:00
+grid: 20 x 14 x 8 voxels
+spacing: 6.667 mm
+thinnest wall: 40 mm ± 13 mm (estimated, settled after 2 grid passes, 6 voxels across; at least 4 needed)
+max distance: 20 mm
 modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
 modulus voxel volume deviation: +0.0 % from the model volume (the modulus carries this error; tolerance 8 %)
-shape-factor comparison, r = max distance (not the modulus): r/1 = 22.86 mm (plate), r/2 = 11.43 mm (cylinder), r/3 = 7.619 mm (sphere)
+shape-factor comparison, r = max distance (not the modulus): r/1 = 20 mm (plate), r/2 = 10 mm (cylinder), r/3 = 6.667 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
-timings: model_import 0.041 s, grid_generation 0.367 s, distance_field 0.015 s, modulus 0.003 s, results_file 0.000 s
-total time: 0.428 s
+timings: model_import 0.371 s, grid_generation 0.038 s, distance_field 0.001 s, modulus 0.005 s, results_file 0.000 s
+total time: 0.416 s
 ```
 
 Spacing, wall thickness and distances are printed in millimeters. The solidification modulus
@@ -295,17 +295,17 @@ $ mrf run block.mrcast
 pipeline: analysis
 ran block.mrcast
 analysis: mrfoundry.analysis.distance_field v4
-created: 2026-12-05T20:58:23.278141+00:00
-grid: 21 x 15 x 9 voxels
-spacing: 6.316 x 6.154 x 5.714 mm
-thinnest wall: 40 mm ± 13 mm (estimated, settled after 3 grid passes, 6.33 voxels across; at least 4 needed)
-max distance: 22.86 mm
+created: 2026-12-23T22:36:20.744587+00:00
+grid: 20 x 14 x 8 voxels
+spacing: 6.667 mm
+thinnest wall: 40 mm ± 13 mm (estimated, settled after 2 grid passes, 6 voxels across; at least 4 needed)
+max distance: 20 mm
 modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
 modulus voxel volume deviation: +0.0 % from the model volume (the modulus carries this error; tolerance 8 %)
-shape-factor comparison, r = max distance (not the modulus): r/1 = 22.86 mm (plate), r/2 = 11.43 mm (cylinder), r/3 = 7.619 mm (sphere)
+shape-factor comparison, r = max distance (not the modulus): r/1 = 20 mm (plate), r/2 = 10 mm (cylinder), r/3 = 6.667 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
-total time: 0.092 s
+total time: 0.403 s
 ```
 
 Warnings and hints go to stderr and do not change the exit code, as with `mrf analyze`. The
