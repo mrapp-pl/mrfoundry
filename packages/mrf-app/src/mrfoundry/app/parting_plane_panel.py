@@ -185,9 +185,9 @@ class PartingPlanePanel(QDockWidget):
     def forget_controls_range(self) -> None:
         """Make the next :meth:`set_state` compute the range of the controls anew.
 
-        The window calls this for a newly opened project. Its model range and offset can equal
-        those of the project before, whose controls may have been widened for a plane stored
-        outside the model.
+        The window calls this when it opens or closes a project. The model range and offset of
+        a newly opened project can equal those of the one before, whose controls may have been
+        widened for a plane stored outside the model.
         """
         self._controls_mm = None
 

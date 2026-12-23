@@ -5,6 +5,7 @@ Every expectation below was first run against the code; none states a wish.
 
 from __future__ import annotations
 
+import shutil
 import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
@@ -412,10 +413,8 @@ def test_an_opened_project_does_not_keep_the_widened_range_of_the_one_before(
     model = tmp_path / "box.stl"
     box.export(model, file_type="stl")
     outside, inside = tmp_path / "outside.mrcast", tmp_path / "inside.mrcast"
-    for path, height_mm in ((outside, "-10"), (inside, "-45")):
-        assert cli.main(["import", str(model), "--unit", "m", "-o", str(path)]) == cli.EXIT_OK
-        command = ["set-mold", str(path), "--top", "+z", f"--parting-height={height_mm}"]
-        assert cli.main(command) == cli.EXIT_OK
+    assert cli.main(["import", str(model), "--unit", "m", "-o", str(outside)]) == cli.EXIT_OK
+    assert cli.main(["set-mold", str(outside), "--top", "+z"]) == cli.EXIT_OK
     # ``mrf set-mold`` refuses a plane outside the model, so it is stored directly.
     loaded = load_project(outside)
     casting = loaded.project.casting_model
@@ -443,6 +442,10 @@ def test_an_opened_project_does_not_keep_the_widened_range_of_the_one_before(
         _finish_job(window)
         assert _controls(panel) == pytest.approx((-90.0, 100.0, 237))
 
+        # Another project with exactly this plane height; -45 mm typed in ``mrf set-mold``
+        # differs from the button's height in the last digits (float32 vertices).
+        shutil.copy(outside, inside)
+
         # The same project opened again: its plane now lies inside the model.
         open_project(outside)
         assert _controls(panel) == pytest.approx((-90.0, 0.0, 500))
@@ -451,7 +454,9 @@ def test_an_opened_project_does_not_keep_the_widened_range_of_the_one_before(
         assert window.set_parting_plane(0.1)
         panel.mid_height_button.click()
         assert _controls(panel) == pytest.approx((-90.0, 100.0, 237))
+        shown_m = panel.offset_m
         open_project(inside)
+        assert panel.offset_m == shown_m
         assert _controls(panel) == pytest.approx((-90.0, 0.0, 500))
     finally:
         with pytest.MonkeyPatch.context() as patch:
