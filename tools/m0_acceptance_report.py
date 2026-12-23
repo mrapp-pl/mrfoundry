@@ -123,9 +123,10 @@ STL_RTOL = 1e-6
 single-precision coordinates. A numerical tolerance, not a physical constant."""
 
 PENDING_DECISIONS: dict[tuple[str, str], str] = {
-    ("2", "l_junction"): (
-        "issue #22 (pending decision): at the reentrant corner the distance to the nearest "
-        "outside voxel center exceeds the inscribed radius by more than half a voxel"
+    ("2", "x_junction"): (
+        "issue #1068: the center of the inscribed sphere lies on a voxel edge, so the sampled "
+        "maximum is 0.707 voxel below the radius; within the half voxel diagonal of ADR 0015, "
+        "which replaces the half voxel of this criterion"
     ),
     ("5-default", "cylinder"): (
         "issue #91 (pending decision, default placement): at h/2 the axis lies on voxel "
@@ -138,13 +139,32 @@ PENDING_DECISIONS: dict[tuple[str, str], str] = {
     ),
     ("5-default", "x_junction"): (
         "issue #91 (pending decision, default placement): the inner wall faces are off the "
-        "voxel faces at h and h/2 (same voxel volume error), and the overshoot of the maximum "
-        "at the reentrant corners (criterion 2) adds to it"
+        "voxel faces at h and h/2, so the error of the voxel volume is the same on both grids"
+    ),
+    ("5-default", "plate"): (
+        "issue #1068 (as issue #91): the mid-plane lies on voxel centers at h, where the maximum "
+        "is exact, and on voxel faces at h/2, where it is sampled half a voxel off"
+    ),
+    ("5-controlled", "cylinder"): (
+        "issue #1068: the maximum is exact for the triangles on both grids; the constant "
+        "difference between the triangles and the round solid is left"
+    ),
+    ("5-controlled", "sphere"): (
+        "issue #1068: the maximum is exact for the triangles on both grids; the constant "
+        "difference between the triangles and the round solid is left"
+    ),
+    ("5-controlled", "t_junction"): (
+        "issue #1068: the center of the inscribed sphere lies on no symmetry plane along y; it "
+        "is on a voxel center at h, where the maximum is exact, and not at h/2"
     ),
 }
-"""Known gaps on the default path, keyed by (criterion, T0 solid): they wait for a decision
-of the owner and are strict xfails in the test suite. A gap that passes is a failure, so
-this list cannot go stale."""
+"""Known gaps, keyed by (criterion, T0 solid): they wait for a decision of the owner or for the
+issue named in the reason, and are strict xfails in the test suite. A gap that passes is a
+failure, so this list cannot go stale.
+
+Issue #1068: criteria 2 and 5 are still stated for the sampled maximum of the distance field
+against the analytic radius. ADR 0015 restates them for the refined inscribed radius against the
+radius of the surface mesh, and the issue implements that."""
 
 
 class Status(StrEnum):

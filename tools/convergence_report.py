@@ -42,8 +42,11 @@ convergence.
 
 ``--check`` exits with status 1 when an error against a given reference did not decrease
 from h to h/2. An error within the rounding error of its grid counts as zero, so a result
-that is exact on both grids (for example an even number of voxels across a flat wall, where
-only the float32 rounding of the distance transform remains) passes. Lengths are shown in
+that is exact on both grids (for example an odd number of voxels across a flat wall, where
+only the float32 rounding of the distance field remains) passes. The maximum of the T0 solids
+in :data:`PENDING_MAXIMUM` is a known gap: ``--check`` names it when its error does not
+decrease, but does not fail on it; their voxel volume is checked like that of the others.
+Lengths are shown in
 millimeters and volumes in cubic centimeters; the conversion happens only here, on output
 (rule 1). ``--out`` writes the full provenance of every study (grid parameters, warnings,
 timings) as JSON in SI units. Its folder is checked before any study runs: a missing folder,
@@ -79,6 +82,22 @@ DEFAULT_T0_WALL_MM = 20.0
 
 T0_SOLIDS = ("cube", "cylinder", "sphere", "plate", "l_junction", "t_junction", "x_junction")
 
+_TESSELLATION = (
+    "issue #1068: the maximum is exact for the triangles on both grids, so only the constant "
+    "difference between the triangles and the round solid is left"
+)
+PENDING_MAXIMUM = {
+    "cylinder": _TESSELLATION,
+    "sphere": _TESSELLATION,
+    "t_junction": (
+        "issue #1068: the center of the inscribed sphere lies on no symmetry plane along y, so "
+        "the maximum is sampled at another distance from it on each grid"
+    ),
+}
+"""T0 solids whose sampled maximum of the distance field need not come closer to the analytic
+radius from h to h/2. ADR 0015 states this criterion for the refined inscribed radius against the
+radius of the surface mesh, which issue #1068 adds."""
+
 
 @dataclass(frozen=True)
 class Case:
@@ -90,6 +109,7 @@ class Case:
     reference_max_distance_m: float | None
     reference_volume_m3: float | None
     reference_label: str
+    pending_maximum: str | None = None
 
 
 def _centered(**planes: float) -> Any:
@@ -135,6 +155,7 @@ def t0_cases(names: Sequence[str], size_m: float, wall_m: float) -> list[Case]:
                 reference_max_distance_m=solid.inscribed_radius_m,
                 reference_volume_m3=solid.volume_m3,
                 reference_label="analytic",
+                pending_maximum=PENDING_MAXIMUM.get(name),
             )
         )
     return cases
@@ -335,7 +356,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--mesh-unit", choices=LENGTH_UNITS, default="mm", help="length unit of STL files"
     )
-    parser.add_argument("--threads", type=int, default=1, help="threads for the edt package")
+    parser.add_argument("--threads", type=int, default=1, help="threads for the distance field")
     parser.add_argument("--out", type=Path, help="write the provenance of all studies as JSON")
     parser.add_argument(
         "--check",
@@ -426,7 +447,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             for case, study in results
             for q in study.quantities
             if q.error_decreased is False
+            and not (case.pending_maximum is not None and q is study.max_distance)
         ]
+        for case, study in results:
+            if case.pending_maximum is not None and study.max_distance.error_decreased is False:
+                print(
+                    f"pending: {case.label}: {study.max_distance.name}: {case.pending_maximum}",
+                    file=sys.stderr,
+                )
         if failed:
             print(f"error did not decrease: {', '.join(failed)}", file=sys.stderr)
             return 1

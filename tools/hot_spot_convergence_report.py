@@ -124,7 +124,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--t0-size-mm", type=_positive, default=DEFAULT_T0_SIZE_MM)
     parser.add_argument("--t0-wall-mm", type=_positive, default=DEFAULT_T0_WALL_MM)
     parser.add_argument("--voxel-mm", type=_positive, default=DEFAULT_VOXEL_MM, help="spacing h")
-    parser.add_argument("--threads", type=int, default=1, help="threads for the edt package")
+    parser.add_argument("--threads", type=int, default=1, help="threads for the distance field")
     parser.add_argument("--out", type=Path, help="write the provenance of all studies as JSON")
     return parser
 
