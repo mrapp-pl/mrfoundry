@@ -12,8 +12,9 @@ pattern set by :mod:`mrfoundry.app.main_window_report`, :mod:`mrfoundry.app.main
   ``eventFilter`` stays a method of the class (it is a Qt virtual) and calls
   :func:`schedule_legend_refit`.
 - Inside the functions the window's own methods are still called through the window
-  (``window._start_job(...)``). ``_start_job`` and the other background-job code stay in
-  ``MainWindow``, because every job uses them.
+  (``window._start_job(...)``). The background job handling, which every job uses, is in
+  :mod:`mrfoundry.app.main_window_jobs`; ``MainWindow`` keeps a method for each of its names,
+  ``_start_job`` among them.
 - Translated texts keep the ``MainWindow`` translation context: every text is a literal
   ``QCoreApplication.translate("MainWindow", "...")`` call, which ``pyside6-lupdate`` reads, so
   the ``.ts`` files do not change.

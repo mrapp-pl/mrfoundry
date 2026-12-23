@@ -7,8 +7,9 @@ only for type checking, one-line members in ``MainWindow`` that call the functio
 translated texts in the ``MainWindow`` context as literal
 ``QCoreApplication.translate("MainWindow", "...")`` calls.
 
-The window creates the submenu (``MainWindow.recent_menu``) and its "Clear list" action; the
-functions here fill the submenu and handle its entries. The stored list itself is kept by
+The submenu (``MainWindow.recent_menu``) and its "Clear list" action are created by
+:func:`mrfoundry.app.main_window_menus.build_menus`; the functions here fill the submenu and
+handle its entries. The stored list itself is kept by
 :mod:`mrfoundry.app.recent_projects`.
 """
 
