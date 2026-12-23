@@ -61,6 +61,7 @@ from mrfoundry.workflow import (
     CastingModelAnalysis,
     format_megabytes,
     load_distance_field,
+    run_distance_analysis,
 )
 
 if TYPE_CHECKING:
@@ -272,9 +273,25 @@ def fit_field_panel_height(window: "MainWindow") -> None:
     )
 
 
+def _raised_while_analyzing(error: BaseException) -> bool:
+    """Whether ``run_distance_analysis`` raised ``error``, and not the job's code after it.
+
+    The job reads the project back after ``run_distance_analysis`` has saved it, without
+    reporting a new stage. The traceback tells the two apart, so this must be called before
+    ``log_error`` releases it.
+    """
+    traceback = error.__traceback__
+    while traceback is not None:
+        if traceback.tb_frame.f_code is run_distance_analysis.__code__:
+            return True
+        traceback = traceback.tb_next
+    return False
+
+
 def on_analysis_failed(
     window: "MainWindow", error: BaseException, *, automatic_spacing: bool
 ) -> None:
+    raised_while_analyzing = _raised_while_analyzing(error)
     log_error(_log, "analysis", error)
     window._analysis_failed = True
     window.statusBar().showMessage(window.status_text())
@@ -308,9 +325,24 @@ def on_analysis_failed(
             error,
         )
         return
-    # The last stage the job reported tells which step failed: at this one the distance field
-    # is already computed, and only an analysis of a project (which has a path) reaches it.
+    # At this stage the distance field is already computed, and only an analysis of a project
+    # (which has a path) reaches it.
     if window._job_stage == STAGE_RESULTS_FILE and window._project_path is not None:
+        name = window._project_path.name
+        reason = describe_error(error)
+        if not raised_while_analyzing:
+            show_error_dialog(
+                window,
+                QCoreApplication.translate("MainWindow", "Cannot show analysis"),
+                QCoreApplication.translate(
+                    "MainWindow",
+                    "The analysis finished and was stored in the project {name}, but the project "
+                    "could not be read back:\n{reason}\n"
+                    "Open the project again to see the result.",
+                ).format(name=name, reason=reason),
+                error,
+            )
+            return
         show_error_dialog(
             window,
             QCoreApplication.translate("MainWindow", "Analysis could not be stored"),
@@ -318,8 +350,8 @@ def on_analysis_failed(
                 "MainWindow",
                 "The analysis finished, but it could not be stored in the project {name}:\n"
                 "{reason}\n"
-                "The result is lost. Run the analysis again when the project can be saved.",
-            ).format(name=window._project_path.name, reason=describe_error(error)),
+                "The result is lost.",
+            ).format(name=name, reason=reason),
             error,
         )
         return

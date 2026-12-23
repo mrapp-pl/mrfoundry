@@ -938,7 +938,7 @@ def test_analysis_whose_project_cannot_be_written_says_the_result_is_lost(
     expected_title = "Analysis could not be stored"
     expected_text = (
         "The analysis finished, but it could not be stored in the project {name}:\n{reason}\n"
-        "The result is lost. Run the analysis again when the project can be saved."
+        "The result is lost."
     )
     if language != "en":
         expected_title = ui_translation(language, "MainWindow", expected_title)
@@ -949,6 +949,44 @@ def test_analysis_whose_project_cannot_be_written_says_the_result_is_lost(
     assert os.strerror(error_number) in details
     assert project.read_bytes() == before
     assert sorted(project.parent.iterdir()) == files_before
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_failed_read_back_of_a_stored_analysis_does_not_say_the_result_is_lost(
+    window: "MainWindow",
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+    ui_translation: Translate,
+    language: str,
+) -> None:
+    from mrfoundry.app import analysis_worker
+    from mrfoundry.project import load_project
+
+    project = _new_project(window, step_file, tmp_path)
+    window.language_actions[language].trigger()
+
+    def failing_load(_path: Path) -> None:
+        raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    # Only the read-back after the save uses this name.
+    monkeypatch.setattr(analysis_worker, "load_project", failing_load)
+    title, text, _details = _failed_analysis(window, wait_until, monkeypatch)
+
+    expected_title = "Cannot show analysis"
+    expected_text = (
+        "The analysis finished and was stored in the project {name}, but the project could not "
+        "be read back:\n{reason}\nOpen the project again to see the result."
+    )
+    reason = "A file operation failed (disk, permissions, or the file is in use)."
+    if language != "en":
+        expected_title = ui_translation(language, "MainWindow", expected_title)
+        expected_text = ui_translation(language, "MainWindow", expected_text)
+        reason = ui_translation(language, "ErrorTexts", reason)
+    assert title == expected_title
+    assert text == expected_text.format(name=project.name, reason=reason)
+    assert len(load_project(project).project.analyses) == 1
 
 
 def test_file_error_before_the_result_is_stored_keeps_the_analysis_failed_text(

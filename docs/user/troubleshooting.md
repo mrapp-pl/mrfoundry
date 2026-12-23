@@ -293,15 +293,17 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 ### The analysis finished, but it could not be stored in the project
 
 - **The dialog shows:** "Analysis could not be stored": "The analysis finished, but it could not be
-  stored in the project \<name>:\n\<reason>\nThe result is lost. Run the analysis again when the
-  project can be saved." The reason is for example "Access to the file was denied." or "A file
-  operation failed (disk, permissions, or the file is in use)."
-- **Details** (example): `OSError: [Errno 28] No space left on device` (a full disk on Linux).
-- **Cause:** the distance field was computed, but the project file could not be written: the
-  project's folder is read-only, or the disk is full. The fault is not in the model or in the
-  analysis resolution (`on_analysis_failed` in
-  `mrf-app/src/mrfoundry/app/main_window_analysis.py`).
-- **What to do:** make the folder writable or free some disk space, then run the analysis again.
+  stored in the project \<name>:\n\<reason>\nThe result is lost." The reason is for example "Access
+  to the file was denied." or "A file operation failed (disk, permissions, or the file is in use)."
+- **Cause:** the distance field was computed, but the project file could not be written, for example
+  because its folder is read-only, the disk is full or, on Windows, the project file itself is
+  read-only. With the reason "Not enough memory. ..." the memory ran out while the result was being
+  stored (`on_analysis_failed` in `mrf-app/src/mrfoundry/app/main_window_analysis.py`).
+- **What to do:** remove the cause (make the folder or the file writable, free some disk space or
+  memory), then run the analysis again.
+- **If the dialog is "Cannot show analysis"** and says "The analysis finished and was stored in the
+  project \<name>, but the project could not be read back", the result is not lost. Do not run the
+  analysis again: open the project again to see it.
 
 ### Save says the file holds another casting model
 

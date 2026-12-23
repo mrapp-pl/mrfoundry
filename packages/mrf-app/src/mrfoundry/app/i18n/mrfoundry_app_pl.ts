@@ -1681,10 +1681,18 @@ Pozostaje na liście ostatnich projektów.</translation>
     <message>
         <source>The analysis finished, but it could not be stored in the project {name}:
 {reason}
-The result is lost. Run the analysis again when the project can be saved.</source>
+The result is lost.</source>
         <translation>Analiza zakończyła się, ale nie udało się jej zapisać w projekcie {name}:
 {reason}
-Wynik przepadł. Uruchom analizę ponownie, gdy będzie można zapisać projekt.</translation>
+Wynik przepadł.</translation>
+    </message>
+    <message>
+        <source>The analysis finished and was stored in the project {name}, but the project could not be read back:
+{reason}
+Open the project again to see the result.</source>
+        <translation>Analiza zakończyła się i została zapisana w projekcie {name}, ale nie udało się ponownie odczytać projektu:
+{reason}
+Otwórz projekt ponownie, aby zobaczyć wynik.</translation>
     </message>
     <message>
         <source>The analysis finished, but its result is too large to store in the project file: the project would hold {size} MB, over the limit of {limit} MB. The project file is unchanged and the result is lost.
