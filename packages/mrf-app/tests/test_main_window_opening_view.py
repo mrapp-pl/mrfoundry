@@ -331,15 +331,24 @@ def _analyze(window: "MainWindow") -> None:
     assert not window.field_panel.isHidden()
 
 
-def _drag_mouse(window: "MainWindow") -> None:
-    """Turn the camera as a drag with the left mouse button does, through VTK's own style."""
+def _drag_mouse(
+    window: "MainWindow", to_px: tuple[int, int] = (230, 215), *, ctrl: bool = False
+) -> None:
+    """Drag with the left mouse button from (200, 200) to ``to_px``, through VTK's own style."""
     assert window.plotter is not None
     interactor = window.plotter.iren.interactor
-    interactor.SetEventInformation(200, 200, 0, 0, "\0", 0, None)
+    interactor.SetEventInformation(200, 200, int(ctrl), 0, "\0", 0, None)
     interactor.LeftButtonPressEvent()
-    interactor.SetEventInformation(230, 215, 0, 0, "\0", 0, None)
+    interactor.SetEventInformation(*to_px, int(ctrl), 0, "\0", 0, None)
     interactor.MouseMoveEvent()
     interactor.LeftButtonReleaseEvent()
+
+
+def _spin_with_mouse(window: "MainWindow") -> None:
+    """Turn the picture around the line of sight (Ctrl and drag): only the up vector changes."""
+    before = _camera(window)
+    _drag_mouse(window, ctrl=True)
+    np.testing.assert_array_equal(_camera(window)[:2], before[:2])
 
 
 def _turn_mouse_wheel(window: "MainWindow") -> None:
@@ -390,9 +399,10 @@ def test_the_whole_model_stays_in_the_view_when_an_analysis_opens_its_panel(
     _assert_fitted(window)
     _assert_view(window, direction)
 
-    # The camera that this fit has set still counts as untouched.
+    # A stored analysis opens the panel in the same way.
     window.field_panel.hide()
     _settle(window)
+    window.reset_view()
     assert window.show_stored_analysis(0)
     _assert_fitted(window)
     _assert_view(window, direction)
@@ -410,6 +420,25 @@ def test_an_analysis_of_a_project_just_opened_shows_the_whole_model(
     _assert_view(window, _isometric_view("+z"))
 
 
+def test_a_click_that_does_not_move_the_camera_does_not_keep_the_model_cropped(
+    make_sized_window: Callable[[tuple[int, int]], "MainWindow"], model: Path
+) -> None:
+    window = make_sized_window((1600, 1000))
+    _open_project(window, _create_project(window, model, "plain.mrcast", None))
+    window.model_panel.hide()
+    _settle(window)
+    window.reset_view()
+    fitted = _camera(window)
+    _drag_mouse(window, (200, 200))
+    clicked = _camera(window)
+    np.testing.assert_array_equal(clicked[:2], fitted[:2])
+    assert not np.allclose(clicked[2], fitted[2])  # VTK made it perpendicular to the view
+
+    _analyze(window)
+
+    _assert_fitted(window)
+
+
 @pytest.mark.parametrize(
     "move",
     [
@@ -417,10 +446,11 @@ def test_an_analysis_of_a_project_just_opened_shows_the_whole_model(
         lambda window: window.camera_actions["pan_left_action"].trigger(),
         lambda window: window.camera_actions["rotate_up_15_action"].trigger(),
         _drag_mouse,
+        _spin_with_mouse,
         _turn_mouse_wheel,
         _zoom_to_corner,
     ],
-    ids=["zoom", "pan", "rotate", "mouse drag", "mouse wheel", "zoom to point"],
+    ids=["zoom", "pan", "rotate", "mouse drag", "mouse spin", "mouse wheel", "zoom to point"],
 )
 def test_an_analysis_does_not_move_the_camera_the_user_has_set(
     make_sized_window: Callable[[tuple[int, int]], "MainWindow"],

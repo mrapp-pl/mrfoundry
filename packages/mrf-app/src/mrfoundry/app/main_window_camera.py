@@ -74,6 +74,8 @@ _ZOOM_STEPS_TO_POINT: Final = 2
 # along an axis, and at up to 0.0037 for an oblique one.
 _MIN_DISTANCE_PER_DIAGONAL: Final = 5e-3
 _MAX_DISTANCE_PER_DIAGONAL: Final = 1e2
+_UP_ROUNDING: Final = 1e-12
+"""Rounding of the unit vector that is up in the picture; a turn of the view is far larger."""
 
 
 class StandardView(Enum):
@@ -263,21 +265,28 @@ class FittedCamera:
         self._pose = _camera_pose(renderer)
 
     def is_untouched(self, renderer: vtkRenderer) -> bool:
-        """Whether the camera of ``renderer`` is still exactly where the last fit put it."""
+        """Whether the camera of ``renderer`` is still exactly where the last fit put it.
+
+        The up vectors are compared as seen in the picture. A click with the left mouse button
+        may make VTK set the camera's own up vector perpendicular to the viewing direction,
+        which does not change the picture.
+        """
         if self._pose is None:
             return False
         pose = _camera_pose(renderer)
         return (
             np.array_equal(pose.position_m, self._pose.position_m)
             and np.array_equal(pose.focal_point_m, self._pose.focal_point_m)
-            and np.array_equal(pose.up, self._pose.up)
+            and np.allclose(
+                _picture_axes(pose)[1], _picture_axes(self._pose)[1], rtol=0.0, atol=_UP_ROUNDING
+            )
         )
 
 
 def refit_untouched_view(window: "MainWindow") -> None:
     """Show the whole model again in the same direction, unless the user has moved the camera.
 
-    Call it when a panel that narrows the 3D view is shown. Qt would give the 3D view its new
+    Call it when a panel that narrows the 3D view is shown. Qt may give the 3D view its new
     size only in a later pass of the event loop, so the dock layout is brought up to date first.
     """
     fitted = window._fitted_camera
