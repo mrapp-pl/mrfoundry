@@ -16,9 +16,9 @@ and :mod:`mrfoundry.app.main_window_mold`:
   (``window._start_job(...)``). The background job handling, which every job uses, is in
   :mod:`mrfoundry.app.main_window_jobs`; ``MainWindow`` keeps a method for each of its names,
   ``_start_job`` among them.
-- Each of the three jobs first commits a parting height that is typed but not confirmed yet.
-  A shortcut or a button's mnemonic starts them without taking the focus from the field, and
-  starting a job writes the stored height back into it.
+- Each of the three functions that start a job first commits a parting height that is typed but
+  not confirmed yet, also when no job starts then. A shortcut or a button's mnemonic calls them
+  without taking the focus from the field, and a height committed once the job runs is refused.
 - Translated texts keep the ``MainWindow`` translation context: every text is a literal
   ``QCoreApplication.translate("MainWindow", "...")`` call, which ``pyside6-lupdate`` reads, so
   the ``.ts`` files do not change.
