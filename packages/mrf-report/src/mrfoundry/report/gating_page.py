@@ -38,7 +38,8 @@ _EXACT_VALUE_NOTE: Final = (
     "and the tooltip of the value."
 )
 _EXACT_VALUE_NOTE_PRINT: Final = (
-    "The exact SI value of a converted or rounded number is printed in parentheses after it."
+    "The exact SI value of a converted or rounded number is printed in parentheses after it. "
+    "The numbers in the warnings can be rounded, without the exact value."
 )
 
 

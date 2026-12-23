@@ -143,7 +143,7 @@ def test_the_print_variant_has_every_exact_si_value_in_the_text(
     assert "data-si" not in page
     assert "title=" not in page
     assert "tooltip" not in page
-    assert "is printed in parentheses after it" in page
+    assert "is printed in parentheses after it. The numbers in the warnings can be rounded" in page
     assert f"<style>{_CSS}{_PRINT_CSS}</style>" in page
     assert page == _page(result, for_print=True)
 
@@ -190,3 +190,30 @@ def test_the_ingate_tables_are_split_for_print_without_losing_a_column(
         assert max(len(row) for row in first + second) <= 4
     # One coordinate per line.
     assert split[0][1][1] == "0 mm (0.0 m),<br>50 mm (0.05 m),<br>0 mm (0.0 m)"
+
+
+def test_several_values_of_a_cell_are_on_separate_lines_only_for_print() -> None:
+    inputs = dataclasses.replace(
+        INPUTS,
+        riser_volumes_m3=(0.0001, 0.0002),
+        ingates=(IngateInput((0.0, 0.05, 0.0), 0.0004), IngateInput((0.2, 0.05, 0.0), 0.0008)),
+    )
+    mesh = boxes_union_mesh([((0.0, 0.0, 0.0), (0.2, 0.1, 0.1))])
+    box = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces)
+    result = calculate_gating(box, (0.0, 0.0, 1.0), inputs, layer_count=50)
+    screen, page = (
+        render_gating_page(
+            inputs, result, project_name="", mold_top="", gate_level_source="", for_print=for_print
+        )
+        for for_print in (False, True)
+    )
+    for cell in (
+        "100 cm3 (0.0001 m3),<br>200 cm3",
+        "4 cm2 (0.0004 m2),<br>8 cm2",
+        "0.8 kg,<br>1.6 kg",
+    ):
+        assert cell in page, cell
+    assert ",<br>" not in screen
+    # The header rows are repeated after a page break of the PDF.
+    assert page.count("<thead><tr><th>") == 5  # the inputs and the four ingate tables
+    assert "<thead>" not in screen

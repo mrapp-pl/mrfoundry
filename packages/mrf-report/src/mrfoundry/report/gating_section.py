@@ -336,7 +336,7 @@ def _inputs_table(inputs: GatingInputs, *, used: bool) -> str:
         _given("Gating system mass", _number(inputs.gating_mass_kg, "kg")),
         _optional(
             "Riser volumes",
-            ", ".join(_volume(float(volume)) for volume in inputs.riser_volumes_m3),
+            _listed(_volume(float(volume)) for volume in inputs.riser_volumes_m3),
             "no risers",
         ),
         *_pour_time_rows(inputs.pour_time),
@@ -373,7 +373,7 @@ def _inputs_table(inputs: GatingInputs, *, used: bool) -> str:
         ("System type", _e(ratio.system_type), _keys(ratio.source_keys), _NOT_APPLICABLE),
         _optional(
             "Ingate areas",
-            ", ".join(
+            _listed(
                 _NOT_GIVEN if ingate.area_m2 is None else _shown(ingate.area_m2, _area)
                 for ingate in inputs.ingates
             )
@@ -409,8 +409,8 @@ def _inputs_table(inputs: GatingInputs, *, used: bool) -> str:
         "not used or checked, and a missing source of one of them gave no warning.</p>"
     )
     return (
-        f"{_table_open()}<tr><th>Input</th><th>Value</th><th>Source</th><th>Validity range</th>"
-        f"</tr>{body}</table>{note}"
+        f"{_table_open()}{_header_row(('Input', 'Value', 'Source', 'Validity range'))}"
+        f"{body}</table>{note}"
     )
 
 
@@ -542,7 +542,7 @@ def _heads_table(calculation: GatingCalculation) -> str:
 
 def _masses_table(calculation: GatingCalculation) -> str:
     masses = calculation.masses
-    risers = ", ".join(_rounded(mass, "kg") for mass in masses.riser_masses_kg)
+    risers = _listed(_rounded(mass, "kg") for mass in masses.riser_masses_kg)
     return _table(
         [
             ("Casting volume", _volume(masses.casting_volume_m3)),
@@ -685,9 +685,14 @@ def _columns(names: Sequence[str], rows: Iterable[Sequence[str]], *, print_split
 
 
 def _header_table(names: Iterable[str], rows: Iterable[Iterable[str]]) -> str:
-    head = "".join(f"<th>{_e(name)}</th>" for name in names)
     body = "".join("<tr>" + "".join(f"<td>{cell}</td>" for cell in row) + "</tr>" for row in rows)
-    return f"{_table_open()}<tr>{head}</tr>{body}</table>"
+    return f"{_table_open()}{_header_row(names)}{body}</table>"
+
+
+def _header_row(names: Iterable[str]) -> str:
+    """The header row; for print in a ``<thead>``, which the PDF repeats after a page break."""
+    row = "<tr>" + "".join(f"<th>{_e(name)}</th>" for name in names) + "</tr>"
+    return f"<thead>{row}</thead>" if _FOR_PRINT.get() else row
 
 
 def _keys(keys: Sequence[str]) -> str:
@@ -744,6 +749,10 @@ def _length(length_m: float) -> str:
 
 
 def _point(point_m: Iterable[float]) -> str:
-    """The coordinates; for print one per line, so that no line breaks inside a value."""
-    separator = ",<br>" if _FOR_PRINT.get() else ", "
-    return separator.join(_length(coordinate) for coordinate in point_m)
+    return _listed(_length(coordinate) for coordinate in point_m)
+
+
+def _listed(values: Iterable[str]) -> str:
+    """Several values (HTML) in one cell; for print one per line, so that a unit at the start of a
+    line does not read as part of the next value."""
+    return (",<br>" if _FOR_PRINT.get() else ", ").join(values)

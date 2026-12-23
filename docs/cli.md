@@ -1122,12 +1122,13 @@ warning: the volume profile covers the casting alone: the risers fill together w
   that the calculation is not stored in the project. A result without a pour time gives a page too.
   The file is written by the rules of the JSON file. The content is HTML whatever the suffix of the
   file.
-- `--pdf` also writes the content of that page as a **draft PDF** (A4), with the PDF writer of
-  `mrf report`; what the writer cannot do is in [report.md](report.md#pdf-draft). A PDF has no
-  tooltips, so the exact SI value of a converted or rounded number is printed in parentheses after
-  it, and the two tables with a row for every ingate are each split into two, so that these numbers
-  fit. The file is written by the rules of the JSON file. The content is a PDF whatever the suffix of
-  the file. `--html` is not needed for it.
+- `--pdf` also writes the content of that page as a **draft PDF** (A4), with the PDF writer of `mrf
+  report`; what the writer cannot do is in [report.md](report.md#pdf-draft). A PDF has no tooltips,
+  so the exact SI value of a converted or rounded number is printed in parentheses after it, and the
+  two tables with a row for every ingate are each split into two, so that these numbers fit. The
+  numbers in the warnings can be rounded, without the exact value. The file is written by the rules
+  of the JSON file. The content is a PDF whatever the suffix of the file. `--html` is not needed for
+  it.
 - With more than one of `--json`, `--html` and `--pdf` in one call, the outputs must be different
   files. The content of every file is made before anything is written, and what is refused (an
   existing file without `--force`, a missing folder, the project or the input file, a PDF on a
