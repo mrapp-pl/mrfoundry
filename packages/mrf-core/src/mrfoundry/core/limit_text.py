@@ -1,0 +1,111 @@
+"""Texts of a value outside its limit, for the messages of warnings and errors.
+
+A message that rounds the value onto its limit contradicts itself: "only 4.00 voxels; at
+least 4 are needed" (issues #965 and #1765). The functions here write a value with the usual
+number of digits and add digits only where the usual ones would write it as the limit or on
+its other side. They only make texts: the caller decides whether the limit is exceeded.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from decimal import Decimal
+from typing import Final, Literal
+
+__all__ = ["outside_limit_texts", "percent_above_limit_text"]
+
+_SPEC: Final = re.compile(r"\.(\d+)([fg])")
+"""The format specs the functions can extend: a precision and the type ``f`` or ``g``."""
+
+
+def _with_digits(number: float, spec: str, extra: int) -> str:
+    """``number`` in ``spec`` with ``extra`` more decimals (``f``) or digits (``g``)."""
+    match = _SPEC.fullmatch(spec)
+    if match is None:
+        raise ValueError(f"the format spec must be like '.2f' or '.6g', got {spec!r}")
+    return f"{number:.{int(match[1]) + extra}{match[2]}}"
+
+
+def outside_limit_texts(
+    value: float,
+    limit: float,
+    *,
+    side: Literal["above", "below"],
+    value_spec: str = ".6g",
+    limit_spec: str = ".6g",
+    limit_in_full: bool = False,
+) -> tuple[str, str]:
+    """A ``value`` outside ``limit`` and that limit, as written in a message.
+
+    Both are written in their usual format as long as the value then reads outside the
+    limit. Otherwise the value gets more digits: 3.996 below 4 with two decimals reads
+    ``3.996``, not ``4.00``. The limit gets more digits only where its usual ones put it at
+    the value or beyond it, so that no number of digits of the value could help.
+
+    Args:
+        value: The value, e.g. a voxel count.
+        limit: The limit, in the unit of the value.
+        side: The side of the limit that is outside.
+        value_spec: Usual format of the value: a precision and ``f`` or ``g``.
+        limit_spec: Usual format of the limit, likewise.
+        limit_in_full: Write a limit that needs more digits with all its digits (for a
+            limit that is a setting) instead of as few as are enough (for a measured one).
+
+    Returns:
+        The texts of the value and of the limit. They are the usual ones for a value that is
+        not outside the limit (e.g. equal to it), and when one of the two is not finite.
+
+    Raises:
+        ValueError: For a format spec that is not a precision and ``f`` or ``g``.
+    """
+    value, limit = float(value), float(limit)  # Decimal and repr need no NumPy scalars
+    value_text = _with_digits(value, value_spec, 0)
+    limit_text = _with_digits(limit, limit_spec, 0)
+    sign = 1 if side == "above" else -1
+    if not (math.isfinite(value) and math.isfinite(limit) and sign * value > sign * limit):
+        return value_text, limit_text
+
+    def reads_outside() -> bool:
+        # Compared as decimals, not floats: every float has a finite decimal expansion, so
+        # the loop over the digits of the value ends.
+        return sign * Decimal(value_text) > sign * Decimal(limit_text)
+
+    extra = 0
+    while not reads_outside() and sign * value <= sign * float(limit_text):
+        extra += 1
+        limit_text = repr(limit) if limit_in_full else _with_digits(limit, limit_spec, extra)
+    extra = 0
+    while not reads_outside():
+        extra += 1
+        value_text = _with_digits(value, value_spec, extra)
+    return value_text, limit_text
+
+
+def percent_above_limit_text(fraction: float, limit: float, *, sign: Literal["", "+"] = "") -> str:
+    """A ``fraction`` whose magnitude is above ``limit``, in percent for a message.
+
+    One decimal, or more where one would round the magnitude down to the limit: a deviation
+    of 8.04 % above a limit of 8 % reads ``+8.04%``, not ``+8.0%``.
+
+    Args:
+        fraction: The fraction (0.0804 for 8.04 %), of either sign.
+        limit: The largest magnitude allowed, as a fraction.
+        sign: ``"+"`` to write the sign of a positive fraction too.
+
+    Returns:
+        The percentage with its ``%``. One decimal is kept for a fraction that is not above
+        the limit or not finite.
+    """
+    fraction = float(fraction)  # Decimal rejects a NumPy float32, e.g. of a float32 volume
+    limit = float(limit)
+    text = f"{fraction:{sign}.1%}"
+    if not (math.isfinite(fraction) and abs(fraction) > limit):
+        return text
+    decimals = 1
+    # In decimals, not floats: scaling by 100 in floats can round the fraction to the limit.
+    limit_percent = 100 * Decimal(repr(limit))
+    while abs(Decimal(text.rstrip("%"))) <= limit_percent:
+        decimals += 1
+        text = f"{100 * Decimal(fraction):{sign}.{decimals}f}%"
+    return text
