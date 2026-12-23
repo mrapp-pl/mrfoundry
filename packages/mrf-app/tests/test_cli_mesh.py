@@ -4,6 +4,7 @@ The model is the T0 plate (20 mm wall, 100 mm square), imported from an STL gene
 ``tmp_path``; no CAD files are committed.
 """
 
+import errno
 import io
 import os
 import subprocess
@@ -234,6 +235,21 @@ def test_a_surface_file_that_cannot_be_created_names_the_reason_once(
         f"its folder {str(project.parent)!r}: Permission denied\n"
     )
     assert not output.exists()
+
+
+def test_a_full_disk_names_the_surface_once_and_no_report(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(_fd: int) -> None:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    monkeypatch.setattr(os, "fsync", full)
+    output = project.parent / "s.stl"
+    before = sorted(project.parent.iterdir())
+    code, _, err = _run("mesh", project, "--surface-out", output)
+    assert code == 2
+    assert err == f"error: cannot write the surface to {output}: {os.strerror(errno.ENOSPC)}\n"
+    assert sorted(project.parent.iterdir()) == before
 
 
 def _import_cube(folder: Path, corner_mm: tuple[float, float, float]) -> Path:

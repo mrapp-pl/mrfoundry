@@ -85,7 +85,6 @@ from mrfoundry.core.constants import (
     TODO_SOURCE,
     ConstantsLoadError,
     load_constants,
-    missing_directory_message,
 )
 from mrfoundry.core.materials import (
     AlloyFamily,
@@ -98,6 +97,7 @@ from mrfoundry.core.materials import (
     material_files,
 )
 from mrfoundry.core.materials_check import check_materials_with_keys
+from mrfoundry.core.path_checks import PathReadError, directory_problem, path_exists
 from mrfoundry.core.profile import (
     MANIFEST_FILE,
     MATERIALS_DIR,
@@ -119,6 +119,7 @@ from mrfoundry.core.profile import (
     SleeveRecord,
     applies_to_conflicts,
     canonical_file_hash,
+    has_materials,
     load_manifest,
     pour_time_method_mismatches,
     profile_content_hash,
@@ -214,7 +215,9 @@ def check_profile(
     """Check a profile directory; every file is checked and every problem listed.
 
     Without ``profile.toml`` the directory is most likely not a profile: that is the only
-    error, and nothing below the directory is read.
+    error, and nothing below the directory is read. A directory of the profile that cannot be
+    listed is one error; the checks that need every entry (references, ``applies_to`` conflicts,
+    the content hash) are then left out, since the entries in it would look missing.
 
     Args:
         profile_dir: the profile directory.
@@ -225,14 +228,19 @@ def check_profile(
         allow_todo: report ``TODO(source)`` as a warning instead of an error.
     """
     report = CheckReport()
-    if not profile_dir.is_dir():
-        report.errors.append(f"{profile_dir}: {missing_directory_message(profile_dir, 'profile')}")
+    problem = directory_problem(profile_dir, "profile")
+    if problem is not None:
+        report.errors.append(f"{profile_dir}: {problem}")
         return report
     try:
         report.manifest = load_manifest(profile_dir)
     except ProfileLoadError as error:
         report.errors.append(str(error))
-        if not (profile_dir / MANIFEST_FILE).exists():
+        try:
+            manifest_exists = path_exists(profile_dir / MANIFEST_FILE)
+        except OSError:
+            return report  # nothing below the directory can be looked up; reported above
+        if not manifest_exists:
             # Most likely not a profile directory at all (a wrong --path): walking it could
             # take minutes and bury this one error under many others.
             return report
@@ -245,11 +253,26 @@ def check_profile(
         public_keys = public_bibtex.keys
         report.errors.extend(bibtex_problem_error(bibtex_path, p) for p in public_bibtex.problems)
     profile_keys = _read_profile_keys(report, profile_dir)
-    for path in unexpected_profile_paths(profile_dir):
+    unread: set[Path] = set()
+
+    def add_unread(error: PathReadError) -> None:
+        # One error for a directory that cannot be listed: it is looked up more than once, and
+        # everything below it is reported with it.
+        if unread.isdisjoint((error.path, *error.path.parents)):
+            report.errors.append(str(error))
+        unread.add(error.path)
+
+    for path in unexpected_profile_paths(profile_dir, on_error=add_unread):
         report.errors.append(f"{path}: {unexpected_profile_path_message(profile_dir, path)}")
 
     files: list[tuple[Path, ProfileFile]] = []
-    for section, path in profile_data_files(profile_dir):
+    unread_sections: list[Path] = []
+
+    def add_unread_section(error: PathReadError) -> None:
+        unread_sections.append(error.path)
+        add_unread(error)
+
+    for section, path in profile_data_files(profile_dir, on_error=add_unread_section):
         report.file_count += 1
         try:
             files.append((path, read_profile_file(path, section)))
@@ -268,9 +291,11 @@ def check_profile(
     context = _Context(profile_dir, report, public_keys, profile_keys, materials, files, allow_todo)
     _check_entries(context)
     _check_units(context, constants_dir)
-    _check_references(context)
-    _check_conflicts(context)
-    _check_manifest(context)
+    if not unread_sections:
+        # With a section missing, a record or table that is there would be reported as unknown.
+        _check_references(context)
+        _check_conflicts(context)
+    _check_manifest(context, compare_hash=not unread)
     return report
 
 
@@ -301,7 +326,12 @@ def _check_materials(
     allow_todo: bool,
 ) -> MaterialRegistry | None:
     materials_dir = profile_dir / MATERIALS_DIR
-    if materials_dir.is_dir():
+    try:
+        layered = has_materials(profile_dir)
+    except ProfileLoadError as error:
+        report.errors.append(str(error))
+        return None
+    if layered:
         # The public BibTeX file was read once above, and a read error reported once. A key
         # missing from it may be in the profile's refs.bib, so no key is checked when that
         # file could not be read (also reported once).
@@ -321,7 +351,7 @@ def _check_materials(
         if profile_keys is not None:
             _check_material_vendor_keys(report, materials_dir, profile_keys)
     try:
-        if materials_dir.is_dir():
+        if layered:
             return load_materials(public_materials_dir, materials_dir)
         return load_materials(public_materials_dir)
     except MaterialLoadError as error:
@@ -335,7 +365,8 @@ def _check_material_vendor_keys(
     report: CheckReport, materials_dir: Path, profile_keys: frozenset[str]
 ) -> None:
     """A ``vendor_document`` in ``materials/`` cites the profile's ``refs.bib``, as in entries."""
-    for path in material_files(materials_dir):
+    # A directory that cannot be listed has been reported by the materials checker.
+    for path in material_files(materials_dir, on_error=lambda _: None):
         try:
             material = load_material_file(path)
         except MaterialLoadError:
@@ -504,7 +535,11 @@ def _check_dataset(context: _Context, where: str, parameter: Parameter) -> None:
         )
         return
     path = context.directory / relative
-    if not path.exists() and not path.is_symlink():
+    try:
+        exists = path_exists(path, follow_symlinks=False)
+    except OSError:
+        exists = True  # it cannot be looked up; reading it below reports the reason
+    if not exists:
         context.report.errors.append(f"{where}: dataset file {dataset.file!r} does not exist")
         return
     try:
@@ -893,7 +928,12 @@ def _check_conflicts(context: _Context) -> None:
         )
 
 
-def _check_manifest(context: _Context) -> None:
+def _check_manifest(context: _Context, *, compare_hash: bool) -> None:
+    """Report a ``content_hash`` that does not match, and warn about a draft.
+
+    ``compare_hash`` is false when a directory of the profile could not be read: its files are
+    then missing from the hash, so only the draft is checked.
+    """
     manifest = context.report.manifest
     if manifest is None:
         return
@@ -901,7 +941,8 @@ def _check_manifest(context: _Context) -> None:
     actual: str | None = None
     try:
         # A refs.bib that is not a regular file is left out of the hash, as if it were absent.
-        actual = profile_content_hash(context.directory, omit_refs_not_a_regular_file=True)
+        if compare_hash:
+            actual = profile_content_hash(context.directory, omit_refs_not_a_regular_file=True)
     except ProfileLoadError as error:
         if error.path != context.directory / REFS_FILE:
             # The hash reads every TOML file again: a file the checks above have already
