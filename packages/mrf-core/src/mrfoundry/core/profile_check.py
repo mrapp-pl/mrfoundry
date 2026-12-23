@@ -929,7 +929,11 @@ def _check_conflicts(context: _Context) -> None:
 
 
 def _check_manifest(context: _Context, *, compare_hash: bool) -> None:
-    """The content hash of the manifest, unless a directory could not be read, and a draft."""
+    """Report a ``content_hash`` that does not match, and warn about a draft.
+
+    ``compare_hash`` is false when a directory of the profile could not be read: its files are
+    then missing from the hash, so only the draft is checked.
+    """
     manifest = context.report.manifest
     if manifest is None:
         return

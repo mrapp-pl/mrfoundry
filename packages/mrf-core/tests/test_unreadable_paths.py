@@ -21,6 +21,7 @@ import pytest
 
 from mrfoundry.core.constants import ConstantsLoadError, load_constants, load_constants_file
 from mrfoundry.core.materials import (
+    UNLOADED_PATH_MESSAGE,
     MaterialLoadError,
     load_material_file,
     load_materials,
@@ -294,6 +295,31 @@ def test_a_refs_bib_that_cannot_be_checked_is_not_left_out(
             profile_content_hash(released, omit_refs_not_a_regular_file=omit)
         assert str(info.value) == expected
     assert check(released).errors == [expected]
+
+
+def test_a_material_file_that_cannot_be_checked_is_one_error(
+    draft: Path, refuse_check: Refuse
+) -> None:
+    # As in a materials folder that can be listed but not entered (chmod 444).
+    materials = draft / "materials"
+    (loaded, *_) = sorted(materials.glob("*.toml"))
+    misnamed = materials / "STEEL.TOML"
+    misnamed.write_text("", encoding="utf-8")
+    refuse_check(loaded)
+    refuse_check(misnamed)
+    expected = [
+        f"{misnamed}: {UNLOADED_PATH_MESSAGE}",
+        denied(loaded, "cannot read file: "),
+    ]
+    assert check(draft).errors == expected
+    report = check_materials(
+        materials, PUBLIC_REFS, public_layer=False, public_dir=PUBLIC_MATERIALS
+    )
+    assert report.errors == expected
+    misnamed.unlink()
+    with pytest.raises(MaterialLoadError) as info:
+        load_materials(PUBLIC_MATERIALS, materials)
+    assert str(info.value) == expected[1]
 
 
 def test_a_dataset_that_cannot_be_checked_does_not_look_missing(

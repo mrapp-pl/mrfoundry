@@ -1069,6 +1069,10 @@ def material_files(
     )
 
 
+def _ignore_unread(error: PathReadError) -> None:
+    """Go on: the path is reported in another way."""
+
+
 def unloaded_layer_paths(
     directory: Path, *, on_error: PathReadErrorHandler | None = None
 ) -> tuple[Path, ...]:
@@ -1083,10 +1087,14 @@ def unloaded_layer_paths(
         mrfoundry.core.path_checks.PathReadError: if the directory or a directory below it
             cannot be listed, or an entry cannot be checked, so that such a file could be missed.
             With ``on_error`` the error goes there instead, and the rest is still searched.
+            An entry with the suffix ``.toml`` in any letter case that cannot be checked is not
+            reported as such: in lowercase, loading it reports the reason; otherwise it is
+            returned here.
     """
     unloaded: list[Path] = []
     for path in list_directory(directory, on_error=on_error):
-        if is_directory(path, on_error=on_error):
+        found_anyway = path.suffix.lower() == MATERIAL_FILE_SUFFIX
+        if is_directory(path, on_error=_ignore_unread if found_anyway else on_error):
             below = walk_directory(path, on_error=on_error)
             if any(item.suffix.lower() == MATERIAL_FILE_SUFFIX for item in below):
                 unloaded.append(path)
