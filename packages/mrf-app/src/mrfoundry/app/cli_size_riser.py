@@ -84,7 +84,9 @@ def add_size_riser_parser(commands: argparse._SubParsersAction[argparse.Argument
             "enter, and check its feed volume when --fed-volume-cm3, --feed-efficiency and "
             "--shrinkage are given. No value has a default: enter the ones of your alloy, "
             "riser type and foundry practice, with the BibTeX keys of their sources. A value "
-            "without a source key is used with a warning. No project is read or written."
+            "without a source key is used with a warning. The exponent, the height-to-diameter "
+            "ratio and a margin above 1 have no validity range: a mistyped one gives a wrong "
+            "riser without a warning about it. No project is read or written."
         ),
     )
     parser.add_argument(
