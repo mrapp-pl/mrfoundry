@@ -106,7 +106,8 @@ def project_window(
     """A shown window with an open project and no analysis yet, in English and in Polish.
 
     It has no 3D view, so it can be shown on every CI runner; the docks are laid out the
-    same way. The project panel is hidden, which leaves the right dock area room to grow.
+    same way. The left docks are hidden, which leaves the right dock area room to grow, also
+    on a small screen or with a large font.
     """
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
     window = create_main_window(qapp, settings, language=request.param, view_3d=False)
@@ -117,6 +118,8 @@ def project_window(
         assert window.create_project(model, "mm", tmp_path / "block.mrcast")
         _finish_job(qapp, window)
         window.project_panel.hide()
+        window.parting_plane_panel.hide()
+        window.workflow_steps_panel.hide()
         _settle(qapp)
         yield window
     finally:
