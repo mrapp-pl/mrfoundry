@@ -463,22 +463,36 @@ def test_scaling_the_solid_scales_the_edt_max(solid: t0.T0Solid, scale: float) -
 
 
 @pytest.mark.parametrize(
-    "solid",
+    ("solid", "voxel_z_m"),
     [
-        t0.l_junction(0.02, 0.1, 0.2),
-        t0.t_junction(0.02, 0.12, 0.08, 0.2),
-        t0.x_junction(0.02, 0.12, 0.2),
+        pytest.param(t0.l_junction(0.02, 0.04, 0.06), 0.005, id="l_junction-short_legs"),
+        pytest.param(t0.t_junction(0.02, 0.05, 0.03, 0.06), 0.005, id="t_junction-short_legs"),
+        pytest.param(t0.x_junction(0.02, 0.05, 0.06), 0.005, id="x_junction-short_legs"),
+        pytest.param(t0.l_junction(0.02, 0.1, 0.2), 0.02, id="l_junction", marks=pytest.mark.slow),
+        pytest.param(
+            t0.t_junction(0.02, 0.12, 0.08, 0.2), 0.02, id="t_junction", marks=pytest.mark.slow
+        ),
+        pytest.param(t0.x_junction(0.02, 0.12, 0.2), 0.02, id="x_junction", marks=pytest.mark.slow),
     ],
-    ids=lambda s: s.name,
 )
-def test_junction_inscribed_radius_matches_a_fine_distance_field(solid: t0.T0Solid) -> None:
+def test_junction_inscribed_radius_matches_a_fine_distance_field(
+    solid: t0.T0Solid, voxel_z_m: float
+) -> None:
     """Check the closed-form junction radii against a fine, anisotropic voxel grid.
 
     The section is resolved finely in x and y; the deep extrusion (z) can stay coarse.
+
+    The radius does not depend on the length of the legs as long as the inscribed circle fits
+    between their ends (the ``t0`` solids give no closed form otherwise). The fast check uses
+    short legs with the same wall, x/y voxel and tolerance as the slow cases (issue #1431).
+    Its 5 mm z voxel is the largest one that keeps the 20 mm wall from counting as a thin
+    section in the fill check of the grid (``mrfoundry.mesh.fill_check``): exactly the required
+    ``MIN_VOXELS_ACROSS_WALL`` = 4 voxels across it. On a thin section that check takes most
+    of the time.
     """
     radius = _radius(solid)
     voxel_xy_m = 0.02 / 100
-    field = _field(solid.mesh, (voxel_xy_m, voxel_xy_m, 0.02), Alignment.none())
+    field = _field(solid.mesh, (voxel_xy_m, voxel_xy_m, voxel_z_m), Alignment.none())
     assert abs(field.max_m - radius) <= voxel_xy_m
 
 
