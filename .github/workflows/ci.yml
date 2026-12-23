@@ -214,12 +214,14 @@ jobs:
             done < "$plan"
             if debs_match_plan; then
               echo "save=true" >> "$GITHUB_OUTPUT"
+            elif [ -s "$plan" ]; then
+              echo "::warning::The downloaded PoCL packages do not match the plan, so they are not cached. If this repeats, check the step 'Plan the PoCL packages'."
             fi
           fi
           sudo apt-get install -y --no-install-recommends --no-download "${pkgs[@]}"
 
-      # Runs on main fill the cache for every branch and for the merge queue; a pull request can
-      # read the cache of main, but what it saves is visible to that pull request only.
+      # Every run can read what a run on main saved. What another run saves (pull request, merge
+      # queue, integration/**) does not reach main, so only a run on main warms the cache for all.
       - name: Save the PoCL packages to the cache
         if: runner.os == 'Linux' && steps.pocl-install.outputs.save == 'true'
         continue-on-error: true
