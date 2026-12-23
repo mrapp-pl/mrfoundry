@@ -384,7 +384,8 @@ def existing_regular_file(target: Path) -> os.stat_result | None:
     """Return the status of ``target`` if a save over it must keep its owner and mode.
 
     Public, with :func:`keep_owner_and_mode`, so that other writers that replace a file
-    through a temporary one (the report export of ``mrf-app``) follow the same rule.
+    through a temporary one (the report export of ``mrf-app`` and the STEP export of
+    ``mrf-cad``) follow the same rule.
 
     ``None`` means the saved file keeps the owner, group and mode it was created with:
     ``target`` does not exist or is not a regular file, or the platform is Windows, where
