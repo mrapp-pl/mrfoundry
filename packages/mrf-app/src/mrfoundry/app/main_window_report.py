@@ -37,6 +37,7 @@ from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app import background_jobs
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
+from mrfoundry.app.file_suffix import file_stem, file_suffix
 from mrfoundry.app.report_export import report_format, write_report_bytes
 from mrfoundry.project.errors import ProjectFileError
 
@@ -78,10 +79,10 @@ def report_output_path(
     """
     pdf = selected_filter == window.report_file_filters()[1]
     wanted = REPORT_PDF_SUFFIX if pdf else REPORT_SUFFIX
-    suffix = target.suffix.lower()
+    suffix = file_suffix(target).lower()
     if suffix in (REPORT_SUFFIX, REPORT_HTM_SUFFIX, REPORT_PDF_SUFFIX):
         if pdf and suffix == REPORT_SUFFIX and target.name == suggested_name:
-            return target.with_suffix(wanted)
+            return target.with_name(file_stem(target) + wanted)
         return target
     return target.with_name(target.name + wanted)
 
@@ -112,7 +113,7 @@ def export_report_dialog(window: "MainWindow") -> bool:
         if answer is None:
             return False
         save_first = answer
-    suggested = path.with_suffix(REPORT_SUFFIX)
+    suggested = path.with_name(file_stem(path) + REPORT_SUFFIX)
     output = window._ask_save_path(
         QCoreApplication.translate("MainWindow", "Export report"),
         suggested,

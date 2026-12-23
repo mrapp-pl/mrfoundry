@@ -122,6 +122,7 @@ from mrfoundry.app.field_analysis import (
     surface_mesh_from_polydata,
 )
 from mrfoundry.app.field_panel import FieldPanel
+from mrfoundry.app.file_suffix import file_stem
 from mrfoundry.app.help_viewer import HelpViewer
 from mrfoundry.app.help_viewer import user_guide_dir as user_guide_dir
 from mrfoundry.app.languages import (
@@ -770,7 +771,7 @@ class MainWindow(QMainWindow):
         """
         return self._ask_save_path(
             self.tr("Save the new project"),
-            model.with_suffix(PROJECT_SUFFIX),
+            model.with_name(file_stem(model) + PROJECT_SUFFIX),
             self.project_file_filters(),
             lambda chosen, _selected_filter: self.project_output_path(chosen),
         )
