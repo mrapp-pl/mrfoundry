@@ -150,6 +150,8 @@ def test_analyze_moves_only_the_plane_for_another_height(
     window = make_window()
     _open(window, project)
     window.camera_actions["front_view_action"].trigger()
+    # The user's own camera: a view that is still as the app fitted it is fitted again.
+    window.camera_actions["zoom_in_action"].trigger()
     camera = _camera(window)
     arrow = _bounds_m(window.mold_top_actor)
     _set_mold(project, "--parting-height=-30")
