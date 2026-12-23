@@ -47,13 +47,15 @@ was filled from:
   section unless their included angle is below :data:`OPPOSITE_FACE_ANGLE_RAD` (a knife
   edge, which is thin); the 90 degree edges of a box are far from it. An edge of exactly
   that angle is not thin (issue #1991: the automatic spacing refined a 50 mm wedge with
-  edges of 45 degrees from under 3,000 to almost 5 million cells). The coordinates of an
-  STL file are rounded to float32, which tilts each triangle a little, so an edge counts
-  only where its angle is below the limit by more than that rounding can explain:
+  edges of 45 degrees from under 3,000 to almost 5 million cells). The coordinates of a
+  binary STL file are rounded to float32, which tilts each triangle a little, so an edge
+  counts only where its angle is below the limit by more than that rounding can explain:
   :func:`_normal_error_rad` bounds the tilt of each triangle, and the bounds of the two
-  facing triangles are taken off the limit. For a face 50 mm wide and coordinates up to
-  0.1 m this is about 4e-7 rad per face (2e-5 degrees); it grows with the largest
-  coordinate and as the triangle gets narrower.
+  facing triangles are taken off the limit. For a triangle with a smallest altitude of
+  50 mm and coordinates up to 0.1 m this is about 4e-7 rad (2e-5 degrees); it grows with
+  the largest coordinate and as the triangle gets narrower. Coordinates written with fewer
+  digits than float32 holds (some ASCII STL files) are rounded more than that and can still
+  put an edge of 45 degrees on the thin side.
 
 The surface is sampled deterministically: points spread over the triangles in proportion to
 their area (systematic sampling of the cumulative area) with barycentric coordinates from
@@ -456,7 +458,8 @@ def _thin_sections(
       from the material side, ``|q - c| < d / 2`` with ``c = p + m_p d / 2``, and
     * faces ``p``: the angle between ``-m_q`` and ``m_p`` is below
       ``OPPOSITE_FACE_ANGLE_RAD - t_p - t_q``, with ``t`` the ``normal_error_rad`` of each
-      point (:func:`_normal_error_rad` of its triangle).
+      point (:func:`_normal_error_rad` of its triangle). Where that limit is not positive
+      (triangles about as narrow as the rounding), ``q`` does not face ``p``.
 
     The measure uses every ``stride``-th sample, about :data:`SAMPLES_PER_VOXEL_FACE` per
     voxel face (the other measures use at least ``_MIN_SAMPLES``, far denser on a coarse
@@ -475,8 +478,11 @@ def _thin_sections(
     farther from the edge than ``p``: closer to the edge than the distance between the
     samples the thickness is too large (the second value alone would not do: it can vanish
     where the plane at ``q`` extends past its face). With a threshold far above it, the
-    section at the tolerated share of wedges of 10 to 44 degrees came out up to about twice
-    too thick, so a grid chosen from it has to be measured again.
+    section at the tolerated share of a wedge comes out too thick, by a factor that jumps
+    with the sampling. Measured for wedges of 10 to 44.9 degrees with a threshold 20 times
+    the section: 1.2 to 2.2 on a prism 80 mm deep and 100 mm long; on one 50 mm deep and
+    12.5 mm long 1.2 to 2.8 up to 42 degrees, 3.6 at 43 and 6.5 at 44.9 degrees. So a grid
+    chosen from it has to be measured again.
     """
     used = np.arange(0, len(points), stride)
     queried = used[:: max(1, math.ceil(len(used) / _MAX_THIN_SECTION_QUERIES))]
@@ -541,14 +547,16 @@ def _section_thicknesses(
             found = candidates[np.fromiter(itertools.chain.from_iterable(near), np.int64, pairs)]
             query = np.repeat(queries[chunk], counts[chunk])
             cosine = -np.einsum("ij,ij->i", inward[found], normals[query])
-            # At a limit of 0 or less (triangles as narrow as the rounding) nothing faces.
-            facing_rad = np.maximum(limit_rad[query] - normal_error_rad[found], 0.0)
+            # The limit has to be positive on its own: the cosine of two rounded unit normals
+            # can exceed 1, the cosine of a limit of 0.
+            facing_rad = limit_rad[query] - normal_error_rad[found]
             offset = points[found] - at[query]
             from_center = offset - ball_radius_m * normals[query]
-            counted = (cosine > np.cos(facing_rad)) & (
+            in_ball = (
                 np.einsum("ij,ij->i", from_center, from_center)
                 <= (ball_radius_m * (1.0 - _THIN_SECTION_RTOL)) ** 2
             )
+            counted = (facing_rad > 0.0) & (cosine > np.cos(facing_rad)) & in_ball
             found, query, cosine = found[counted], query[counted], cosine[counted]
             offset = offset[counted]
             along = np.einsum("ij,ij->i", offset, normals[query])

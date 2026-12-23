@@ -628,6 +628,21 @@ def test_the_normal_error_of_a_triangle_without_area_is_a_right_angle() -> None:
         assert fill_check._normal_error_rad(triangles).tolist() == [math.pi / 2.0]
 
 
+def test_normals_that_may_be_a_right_angle_off_face_nothing() -> None:
+    # Two points with exactly opposite normals, on triangles whose direction is lost in the
+    # rounding. The dot product of two rounded unit normals can exceed 1, so comparing it
+    # with the cosine of 0 still counted them in some orientations.
+    pair = np.arange(2)
+    lost = np.full(2, math.pi / 2.0)
+    for direction in np.random.default_rng(1991).normal(size=(200, 3)):
+        normal = direction / np.linalg.norm(direction)
+        points = np.array([np.zeros(3), 0.001 * normal])
+        normals = np.array([normal, -normal])
+        for error_rad, faces in ((np.zeros(2), True), (lost, False)):
+            thin, _ = fill_check._section_thicknesses(points, normals, error_rad, pair, pair, 0.006)
+            assert thin.tolist() == [faces, faces]
+
+
 @pytest.mark.parametrize("angle_deg", [30.0, 44.9, 45.0, 45.1])
 @pytest.mark.parametrize("float32", [False, True], ids=["float64", "float32"])
 def test_the_search_on_a_wedge_is_the_definition(angle_deg: float, float32: bool) -> None:
@@ -819,7 +834,7 @@ def test_the_search_on_a_solid_is_the_definition(solid: t0.T0Solid) -> None:
 
 @pytest.mark.parametrize("coarse", [2.0, 5.0, 20.0])
 @pytest.mark.parametrize(("depth_m", "length_m"), [(0.08, 0.1), (0.05, 0.0125)])
-@pytest.mark.parametrize("angle_deg", [20.0, 40.0, 44.0])
+@pytest.mark.parametrize("angle_deg", [20.0, 40.0, 44.0, 44.9])
 def test_the_section_at_the_tolerated_share_follows_the_wedge(
     angle_deg: float, depth_m: float, length_m: float, coarse: float
 ) -> None:
@@ -830,10 +845,13 @@ def test_the_section_at_the_tolerated_share_follows_the_wedge(
     d = coarse * expected
     share = sections_thinner_than(prism.triangles_m, _inward_normals(prism), d, (d / 4,) * 3)
     # It rests on some fifty samples, and next to the edge, below the distance between the
-    # samples, it is the depth of the nearest facing one: up to about twice too thick with
-    # a threshold far above it, which is why the proposed grid is measured again.
+    # samples, it is the depth of the nearest facing one: too thick with a threshold far
+    # above it, which is why the proposed grid is measured again. The error jumps with the
+    # sampling; the largest one measured is 6.5 times, at 44.9 degrees on the short prism
+    # with a threshold 20 times the section.
+    largest = 1.25 if coarse == 2.0 else 7.0 if (coarse, angle_deg) == (20.0, 44.9) else 2.5
     assert share.section_m is not None
-    assert 0.85 * expected < share.section_m < (1.25 if coarse == 2.0 else 2.5) * expected
+    assert 0.85 * expected < share.section_m < largest * expected
 
 
 @pytest.mark.parametrize("solid", [t0.sphere(0.05), t0.cylinder(0.05, 0.3)], ids=lambda s: s.name)
