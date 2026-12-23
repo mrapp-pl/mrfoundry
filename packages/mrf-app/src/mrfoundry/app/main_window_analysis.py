@@ -44,11 +44,13 @@ from mrfoundry.app.error_texts import describe_error, log_error, show_error_dial
 from mrfoundry.app.field_analysis import DISTANCE_MM_ARRAY, ShownAnalysis, distance_slice
 from mrfoundry.app.legend_labels import (
     LEGEND_LABEL_COUNT,
-    LEGEND_LABEL_COUNTS,
     LEGEND_POSITION,
     LEGEND_SIZE,
     legend_label_format,
+    legend_tick_actors,
     legend_tick_actors_fitted,
+    legend_tick_texts,
+    legend_title_fitted,
 )
 from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.report_export import ProjectReplacedError
@@ -433,7 +435,7 @@ def show_slice(window: "MainWindow") -> None:
 
 
 def add_legend_labels(window: "MainWindow") -> None:
-    """Label the legend's ticks with the decimal separator of the UI language.
+    """Fit the legend's title to the view and label its ticks in the UI language.
 
     VTK would print them with a dot (its label format is printf-style), so its own
     tick labels are replaced by text actors with the same values and rounding.
@@ -443,14 +445,14 @@ def add_legend_labels(window: "MainWindow") -> None:
     for label in window._legend_label_actors:
         window.plotter.renderer.remove_actor(label, render=False)
     window._legend_label_actors = []
-    # The label sizes are measured in the render window, which only learns the size
+    # The text sizes are measured in the render window, which only learns the size
     # of the widget at its first render or resize: give it the current one. A view
-    # that is not shown has no size yet; it gets all labels and is refitted when it
-    # is shown (a resize event).
-    counts: tuple[int, ...] = (LEGEND_LABEL_COUNT,)
+    # that is not shown has no size yet; it gets the whole title and all labels and is
+    # refitted when it is shown (a resize event).
+    fitted = False
     render_window = window.plotter.render_window
     if render_window is not None and window.plotter.isVisible() and not window._closed:
-        counts = LEGEND_LABEL_COUNTS
+        fitted = True
         ratio = window.plotter.devicePixelRatioF()
         size = (round(window.plotter.width() * ratio), round(window.plotter.height() * ratio))
         if tuple(render_window.GetSize()) != size:
@@ -460,18 +462,29 @@ def add_legend_labels(window: "MainWindow") -> None:
         # Enough decimals that neighboring ticks never read the same, for every count.
         number_format = legend_label_format(low, high)
         bar.SetLabelFormat(number_format)
-        # In a narrow view fewer ticks are labeled, so the labels never touch.
-        labels = legend_tick_actors_fitted(
-            bar,
-            low,
-            high,
-            number_format,
-            window.decimal_point(),
-            LEGEND_POSITION,
-            LEGEND_SIZE,
-            window.plotter.renderer,
-            counts,
-        )
+        title = window.legend_title()
+        if fitted:
+            # In a narrow view the title is wrapped or shortened, so its unit is always
+            # shown, and fewer ticks or none are labeled, so the labels never touch.
+            title = legend_title_fitted(
+                bar, title, LEGEND_POSITION, LEGEND_SIZE, window.plotter.renderer
+            )
+            labels = legend_tick_actors_fitted(
+                bar,
+                low,
+                high,
+                number_format,
+                window.decimal_point(),
+                LEGEND_POSITION,
+                LEGEND_SIZE,
+                window.plotter.renderer,
+            )
+        else:
+            texts = legend_tick_texts(
+                low, high, LEGEND_LABEL_COUNT, number_format, window.decimal_point()
+            )
+            labels = legend_tick_actors(bar, texts, LEGEND_POSITION, LEGEND_SIZE)
+        bar.SetTitle(title)
         for label in labels:
             window.plotter.renderer.add_actor(
                 label, reset_camera=False, pickable=False, render=False
@@ -481,19 +494,25 @@ def add_legend_labels(window: "MainWindow") -> None:
 
 def refit_legend_labels(window: "MainWindow") -> None:
     window._legend_refit_pending = False
-    if window._closed or window.plotter is None or not window._legend_label_actors:
+    if window._closed or window.plotter is None or window._slice_actor is None:
         return
     window._add_legend_labels()
     window.plotter.render()
 
 
 def shown_legend_labels(window: "MainWindow") -> list[str]:
-    """Return the tick labels drawn on the color legend (empty without a legend)."""
+    """Return the tick labels drawn on the color legend.
+
+    The list is empty without a legend, and when the view is too narrow for two labels.
+    """
     return [str(label.GetInput()) for label in window._legend_label_actors]
 
 
 def shown_legend_title(window: "MainWindow") -> str | None:
-    """Return the title drawn on the color legend, or ``None`` without a legend."""
+    """Return the title drawn on the color legend, or ``None`` without a legend.
+
+    In a narrow view it has line breaks or is shortened (:func:`legend_title_fitted`).
+    """
     if window.plotter is None:
         return None
     bars = list(window.plotter.scalar_bars.values())
@@ -501,11 +520,12 @@ def shown_legend_title(window: "MainWindow") -> str | None:
 
 
 def schedule_legend_refit(window: "MainWindow", watched: object, event: QEvent) -> None:
-    """Refit the legend labels once the 3D view has been resized (``eventFilter``)."""
+    """Refit the legend title and labels once the 3D view has been resized (``eventFilter``)."""
     if (
         watched is window.plotter
         and event.type() == QEvent.Type.Resize
-        and window._legend_label_actors
+        # Not the labels: a very narrow view has none, and must get them back when widened.
+        and window._slice_actor is not None
         and not window._legend_refit_pending
     ):
         window._legend_refit_pending = True

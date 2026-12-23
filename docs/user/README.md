@@ -8,4 +8,4 @@
 - [Keyboard shortcuts](keyboard-shortcuts.md): the keys of the window's menu actions, on Windows and on other systems.
 - [Troubleshooting](troubleshooting.md): problems the code itself reports, with their cause and what to do.
 
-Reference pages: [desktop-app.md](../desktop-app.md) describes the window and its menus, and [cli.md](../cli.md) describes the `mrf` command.
+Reference pages: [desktop-app.md](../desktop-app.md) describes the window and its menus, and [cli.md](../cli.md) describes the `mrf` command. They are not part of the guide inside the app (**Help > User guide**), so links to them do not open there; read them in a web browser at `https://github.com/mrapp-pl/mrfoundry/tree/main/docs`.
