@@ -1396,6 +1396,20 @@ def test_composition_above_one_gives_a_warning_with_the_sum(tmp_path: Path) -> N
     assert not alloy.scalar("liquidus_temperature_k").has_warnings
 
 
+@pytest.mark.parametrize(
+    ("iron", "text"),
+    [("0.9981", "1.0001"), ("0.9980000000000003", "1.0000000000000002")],
+)
+def test_a_composition_sum_just_above_one_reads_above_one(
+    tmp_path: Path, iron: str, text: str
+) -> None:
+    # Issue #1765: "sum to 1, above 1" contradicts itself.
+    write(tmp_path, ALLOY_FILE, ALLOY + composition("Fe", float(iron)))
+    warning = composition_sum_warning(load_materials(tmp_path)["example_fictitious_alloy"].material)
+    assert warning is not None
+    assert f"sum to {text}, above 1;" in warning.message
+
+
 def test_composition_up_to_one_gives_no_warning(tmp_path: Path) -> None:
     text = ALLOY + composition("Fe", 0.998)
     write(tmp_path, ALLOY_FILE, text)
