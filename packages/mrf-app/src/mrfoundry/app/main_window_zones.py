@@ -179,6 +179,7 @@ def _on_convergence_succeeded(
     if not _extras_are_current(window, shown, analysis):
         return
     if isinstance(result, HotSpotConvergence):
+        window._analysis_failed = False  # as in _on_hot_spots_succeeded
         window.feeding_zone_panel.set_convergence(result)
 
 
@@ -237,6 +238,7 @@ def _on_routes_succeeded(
     if not _extras_are_current(window, shown, analysis):
         return
     if isinstance(result, FeedingAnalysis):
+        window._analysis_failed = False  # as in _on_hot_spots_succeeded
         window.feeding_zone_panel.set_routes(result)
 
 
