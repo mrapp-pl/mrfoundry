@@ -4,6 +4,8 @@ The windows use a temporary INI ``QSettings`` and the fictitious profiles of
 ``tests/fixtures/profiles`` (``a`` released, ``b`` draft). The directory dialog is patched.
 """
 
+import errno
+import os
 import shutil
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -31,6 +33,20 @@ def _settings(tmp_path: Path) -> "QSettings":
     from PySide6.QtCore import QSettings
 
     return QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+
+
+def _deny_public_layer(monkeypatch: pytest.MonkeyPatch) -> PermissionError:
+    """Let the system refuse every check below ``data/``; return the error of the materials."""
+    public = REPO_ROOT / "data"
+    path_stat = Path.stat
+
+    def refusing_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if path.is_relative_to(public):
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return path_stat(path, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", refusing_stat)
+    return PermissionError(errno.EACCES, "Permission denied", str(public / "materials"))
 
 
 @pytest.fixture
@@ -410,6 +426,38 @@ def test_without_the_public_layer_a_stored_profile_is_not_loaded(
     assert _label_text(window) == (
         "Foundry profile not loaded: this installation has no public materials"
     )
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["no_profile", "stored_profile"])
+def test_the_window_opens_when_the_public_layer_cannot_be_read(
+    make_window: Callable[[], "MainWindow"],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    stored: bool,
+) -> None:
+    """Python 3.13 raises for ``data/`` without access, which kept the app from starting (#1882)."""
+    from mrfoundry.app.profile_setting import load_profile_dir, save_profile_dir
+
+    if stored:
+        save_profile_dir(_settings(tmp_path), PROFILE_A)
+    with monkeypatch.context() as patch:
+        error = _deny_public_layer(patch)
+        with caplog.at_level("WARNING", logger="mrfoundry.app.main_window_profile"):
+            window = make_window()
+    assert _label_text(window) == (
+        "Foundry profile not loaded: this installation has no public materials"
+        if stored
+        else "No foundry profile"
+    )
+    [record] = [r for r in caplog.records if r.name == "mrfoundry.app.main_window_profile"]
+    assert record.getMessage().endswith(f": {error}")
+
+    assert window.check_profile() is not None  # readable again: checked as usual
+    assert _label_text(window) == (
+        f"Foundry profile: {NAME_A} (r2)" if stored else "No foundry profile"
+    )
+    assert load_profile_dir(_settings(tmp_path)) == (PROFILE_A.resolve() if stored else None)
 
 
 def test_the_profile_text_follows_the_language(

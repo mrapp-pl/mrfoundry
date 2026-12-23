@@ -279,6 +279,42 @@ def test_a_public_folder_that_cannot_be_checked_is_reported_with_its_reason(
     assert capsys.readouterr().err == _denied_line(folder)
 
 
+_CHECKOUT = Path(__file__).resolve().parents[3]
+_PROFILE = _CHECKOUT / "tests" / "fixtures" / "profiles" / "fictitious_foundry_a"
+
+
+@pytest.mark.parametrize(
+    "refused",
+    [
+        _CHECKOUT / "packages" / "mrf-app" / "pyproject.toml",
+        _CHECKOUT / "data" / "materials",
+        _CHECKOUT / "data" / "constants",
+    ],
+    ids=["checkout_marker", "materials", "constants"],
+)
+def test_a_public_layer_that_cannot_be_checked_is_not_reported_as_not_bundled(
+    project: Path, capsys: pytest.CaptureFixture[str], deny: Deny, refused: Path
+) -> None:
+    before = project.read_bytes()
+    deny(refused)
+    profile = str(_PROFILE)
+
+    assert cli.main(["profile", "check", profile]) == cli.EXIT_ERROR
+    captured = capsys.readouterr()
+    assert captured.err == _denied_line(refused)
+    assert captured.out == ""
+
+    command = ["set-alloy", str(project), "--alloy", "fictitious_steel_a", "--profile", profile]
+    assert cli.main(command) == cli.EXIT_ERROR
+    captured = capsys.readouterr()
+    assert captured.err == _denied_line(refused)
+    assert captured.out == ""
+    assert project.read_bytes() == before
+
+    assert cli.main(["profile", "show", profile]) == cli.EXIT_OK  # needs no public layer
+    assert capsys.readouterr().err == ""
+
+
 def test_a_materials_folder_that_cannot_be_checked_is_not_left_out_of_the_counts(
     tmp_path: Path, deny: Deny
 ) -> None:

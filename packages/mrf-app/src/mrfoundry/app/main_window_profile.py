@@ -11,7 +11,8 @@ checks it at start and after every change with
 :func:`~mrfoundry.app.profile_setting.check_profile_setting`, against the public materials that
 ``mrf profile check`` uses when ``--public-materials`` is not given
 (:func:`mrfoundry.app.cli_profile.public_layer`). Without that public layer (the Windows bundle
-has no ``data/``) a stored profile is not loaded and the status bar says why.
+has no ``data/``) a stored profile is not loaded and the status bar says why. A public layer that
+cannot be read counts as not there, and the log has the reason.
 
 The result is a permanent label in the status bar: the profile name and revision when it
 loads, a draft warning when it is a draft, and the problem when it does not load.
@@ -19,6 +20,7 @@ Material > Alloy (:mod:`mrfoundry.app.alloy_dialog`) offers the alloys of this p
 else in the app uses it yet.
 """
 
+import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -40,6 +42,8 @@ from mrfoundry.app.side_panel import plain_tool_tip
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
 
+_log = logging.getLogger(__name__)
+
 PROFILE_LABEL_OBJECT_NAME: Final = "profileStatusLabel"
 """Object name of the status bar label that shows the foundry profile."""
 
@@ -52,11 +56,15 @@ def check_profile(window: "MainWindow") -> ProfileSettingCheck | None:
     """Check the stored profile directory again and show the result in the status bar.
 
     Returns the check, or ``None`` when a directory is stored but the public materials it
-    loads on top of are not there (:func:`~mrfoundry.app.cli_profile.public_layer`). Never
-    raises for a profile that cannot be loaded.
+    loads on top of are not there (:func:`~mrfoundry.app.cli_profile.public_layer`) or cannot
+    be read, which is logged. Never raises for a profile or a public layer that cannot be loaded.
     """
     settings = window._settings
-    layer = public_layer()
+    try:
+        layer = public_layer()
+    except OSError as error:  # for example no access to data/ of the source checkout
+        _log.warning("the public materials cannot be read, no foundry profile is loaded: %s", error)
+        layer = None
     check: ProfileSettingCheck | None
     if layer is not None:
         check = check_profile_setting(settings, public_materials_dir=layer.materials_dir)

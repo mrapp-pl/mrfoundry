@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Final, TextIO
 
 from mrfoundry.app.cli_args import EXIT_ERROR, EXIT_OK
-from mrfoundry.app.path_checks import path_exists, path_is_dir
+from mrfoundry.app.path_checks import path_exists, path_is_dir, path_is_file
 from mrfoundry.app.source_keys import refs_bib_path
 from mrfoundry.core.constants import TODO_SOURCE
 from mrfoundry.core.materials import material_files
@@ -143,15 +143,16 @@ def public_layer() -> PublicLayer | None:
     """The public layer of the source checkout, or ``None`` when it is not there.
 
     A frozen bundle has no ``data/`` (``installer/mrfoundry.spec``), and an installed wheel has
-    no checkout around it; both give ``None``, never a guessed path.
+    no checkout around it; both give ``None``, never a guessed path. Raises ``OSError`` when the
+    system cannot tell whether it is there, for example without access to ``data/``.
     """
     if getattr(sys, "frozen", False):
         return None
     root = Path(__file__).resolve().parents[_REPO_ROOT_PARENT_INDEX]
-    if not (root / _CHECKOUT_MARKER).is_file():
+    if not path_is_file(root / _CHECKOUT_MARKER):
         return None
     layer = PublicLayer(root / MATERIALS_DIR_RELATIVE, root / CONSTANTS_DIR_RELATIVE)
-    if layer.materials_dir.is_dir() and layer.constants_dir.is_dir():
+    if path_is_dir(layer.materials_dir) and path_is_dir(layer.constants_dir):
         return layer
     return None
 
