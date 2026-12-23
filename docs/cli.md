@@ -998,6 +998,7 @@ capacity_kg_per_m2 = { value = 10000.0, source_keys = ["FakeFilter2000"] }
 $ mrf gating block.mrcast --inputs gating.toml --json gating.json
 model: quasi-steady hydraulic calculation, not validated against measured pours and not a filling simulation
 stored: nothing is stored in the project
+mold top: +z
 reference gate level from: the parting plane of the project (the input file gives no gate_level_m)
 pour time method: from the square root of the mass
 choke by the gating ratio: sprue bottom
@@ -1054,7 +1055,8 @@ warning: the volume profile covers the casting alone: the risers fill together w
 - The lines that start with `input` show the inputs that are not among the values of the result, as
   the calculation got them, with up to 12 significant digits. Check them first: a density, `mu` or
   `g` in the wrong unit changes the choke, and no warning judges whether a value is plausible. The
-  levels, the gating system mass and an entered pour time are among the values below them.
+  levels, the gating system mass and an entered pour time are among the values below them, and
+  `mold top:` is the direction of the project that the levels are measured along.
 - Lengths are printed in millimeters, areas in cm2, flows in cm3/s, and the yield and the filled
   volume fraction in percent; the values of the result have four significant digits. A line marked
   `(for comparison only)` comes from the literature effective head; nothing is sized with it.

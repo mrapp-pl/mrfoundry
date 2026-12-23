@@ -558,6 +558,42 @@ def test_the_inputs_of_the_steps_left_out_are_marked_as_not_used(
     ]
 
 
+def test_the_filter_capacity_is_marked_as_not_used(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    inputs = _write(project, _changed((MANUAL, CHART)) + FILTERS + CAPACITY)
+    output = project.with_name("out.json")
+    code, out, err = _main(capsys, "gating", project, "--inputs", inputs, "--json", output)
+    assert code == cli.EXIT_OK, err
+    assert _lines(out)["input filter capacity (not used)"] == "10000 kg/m2"
+    filters = json.loads(output.read_text("utf-8"))["inputs"]["filters"]
+    assert filters["capacity"]["used"] is False
+
+
+def test_the_casting_mass_basis_is_printed_and_written(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = _changed((MANUAL, SQRT_MASS.replace("gross_poured", "casting")))
+    output = project.with_name("out.json")
+    code, out, err = _main(
+        capsys, "gating", project, "--inputs", _write(project, text), "--json", output
+    )
+    assert code == cli.EXIT_OK, err
+    shown = _lines(out)["input pour time coefficient s"]
+    assert shown == "2 s/kg^0.5, for the casting mass"
+    pour_time = json.loads(output.read_text("utf-8"))["inputs"]["pour_time"]
+    assert pour_time["mass_basis"] == "casting"
+
+
+def test_a_rounding_residue_of_an_ingate_point_reads_zero(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    inputs = _write(project, _changed((POINT, "point_m = [-0.0, 0.04, 1e-17]\n")))
+    code, out, err = _main(capsys, "gating", project, "--inputs", inputs)
+    assert code == cli.EXIT_OK, err
+    assert _lines(out)["input ingate 1"].startswith("point (0, 40, 0) mm")
+
+
 def test_a_flow_split_that_was_not_given_is_not_shown_when_no_flow_is_calculated(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -592,6 +628,7 @@ def test_the_mold_top_of_the_project_is_used(
     code, out, _ = _main(capsys, "gating", project, "--inputs", _write(project))
     assert code == cli.EXIT_OK
     assert _lines(out)["casting height"] == "120 mm"
+    assert _lines(out)["mold top"] == "+x"
 
 
 def test_the_gate_level_of_the_file_wins_over_the_parting_plane(

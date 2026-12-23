@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING, Final, TextIO
 
 from mrfoundry.app.cli_analysis import print_progress
 from mrfoundry.app.cli_args import EXIT_OK, require_output_folder
+from mrfoundry.app.cli_project_edit import _mold_top_text
 from mrfoundry.app.path_checks import path_exists, path_is_file
 from mrfoundry.core.profile import SQRT_MASS_COEFFICIENT_UNIT
 from mrfoundry.core.units import (
@@ -238,6 +239,7 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         rows,
         inputs=inputs,
         snap_distances_m=snap_distances_m,
+        mold_top_text=_mold_top_text(reference.mold_orientation),
         gate_level_source=gate_level_source,
         source_keys=result.source_keys,
         warning_count=len(imported.warnings) + len(result.warnings),
@@ -289,6 +291,7 @@ def gating_lines(
     *,
     inputs: GatingInputs,
     snap_distances_m: Sequence[float],
+    mold_top_text: str,
     gate_level_source: str,
     source_keys: Iterable[str],
     warning_count: int,
@@ -301,6 +304,7 @@ def gating_lines(
     lines = [
         f"model: {NOT_VALIDATED}",
         f"stored: {NOT_STORED}",
+        f"mold top: {mold_top_text}",
         f"reference gate level from: {_GATE_LEVEL_SOURCES[gate_level_source]}",
         f"pour time method: {_POUR_TIME_METHODS[rows.pour_time_method]}",
     ]
