@@ -22,6 +22,7 @@ from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningC
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.t0 import boxes_union_mesh
 from mrfoundry.report import gating_section
+from mrfoundry.report import html as report_html
 from mrfoundry.report.gating_section import render_gating_section
 from mrfoundry.rules.gating import POUR_TIME_CHART_MASS_QUANTITY
 from mrfoundry.workflow import gating
@@ -356,6 +357,20 @@ def test_a_casting_that_does_not_fill_never_reads_filled() -> None:
     out = render_gating_section(inputs, result)
     assert _row(out, _FILLED) == ["99.999999 %"]
     assert _exact_row(out, _FILLED) == [repr(fraction)]
+
+
+def test_print_shows_the_exact_si_value_after_the_converted_one() -> None:
+    inputs = _inputs()
+    result = _calculate(inputs)
+    assert result.value.sizing is not None
+    flow = result.value.sizing.flow_m3_per_s
+    token = report_html._FOR_PRINT.set(True)
+    try:
+        out = render_gating_section(inputs, result)
+    finally:
+        report_html._FOR_PRINT.reset(token)
+    assert _row(out, _YIELD) == ["64 % (0.64)"]
+    assert _row(out, "Mean flow") == [f"446.429 cm3/s ({flow!r} m3/s)"]
 
 
 @pytest.mark.parametrize(
