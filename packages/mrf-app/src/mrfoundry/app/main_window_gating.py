@@ -73,6 +73,7 @@ from typing import TYPE_CHECKING, Final, cast
 from PySide6.QtCore import QByteArray, QCoreApplication, QObject, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication, QComboBox, QDockWidget, QLineEdit, QWidget
+from shiboken6 import isValid
 
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.gating_input_panel import GatingInputPanel
@@ -210,7 +211,7 @@ class _FocusKeeper(QObject):
         self._tab_timer.start()
 
     def _on_tab_changed(self) -> None:
-        if self._window._closed or self._covered_panel() is None:
+        if self._window_is_gone() or self._covered_panel() is None:
             return
         for panel in self._panels:
             if not panel.isFloating() and not panel.visibleRegion().isEmpty():
@@ -218,7 +219,7 @@ class _FocusKeeper(QObject):
         _drop_covered_focus(self._window)
 
     def _on_focus_changed(self, _old: QWidget | None, _new: QWidget | None) -> None:
-        if self._window._closed:
+        if self._window_is_gone():
             return
         panel = self._covered_panel()
         if panel is None:
@@ -227,6 +228,10 @@ class _FocusKeeper(QObject):
             _drop_covered_focus(self._window)
         else:
             panel.raise_()
+
+    def _window_is_gone(self) -> bool:
+        # Qt also reports the focus that a window loses while it is destroyed without closing.
+        return not isValid(self._window) or self._window._closed
 
     def _covered_panel(self) -> QDockWidget | None:
         """The gating panel that has the focus behind another tab."""
