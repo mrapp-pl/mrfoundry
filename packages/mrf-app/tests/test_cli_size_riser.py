@@ -325,6 +325,27 @@ def test_a_margin_below_1_prints_the_warning_of_the_rule(
     assert "solidifies before the zone it should feed" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    "mistyped",
+    [{"--chvorinov-exponent": "0.19"}, {"--height-to-diameter": "17"}, {"--margin": "130"}],
+    ids=lambda options: next(iter(options)),
+)
+def test_a_value_without_a_validity_range_changes_the_riser_without_a_warning(
+    mistyped: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The help and docs/cli.md say so: change them when a rule gets a range for the value."""
+    options = {**SIZING, "--margin-basis": "time", "--chvorinov-exponent": "1.9", **SOURCES}
+    options = _without(options, "--feed-efficiency-source", "--shrinkage-source")
+    options["--chvorinov-exponent-source"] = "key_exponent"
+    diameters = []
+    for argv in (_argv(options), _argv(options, mistyped)):
+        assert cli.main(argv) == cli.EXIT_OK
+        captured = capsys.readouterr()
+        assert captured.err == ""
+        diameters.append(_values(captured.out)["riser diameter"])
+    assert diameters[0] != diameters[1]
+
+
 @pytest.mark.parametrize("option", list(SIZING))
 def test_a_missing_required_option_is_a_usage_error_that_names_it(
     option: str, capsys: pytest.CaptureFixture[str]
@@ -451,6 +472,24 @@ def test_the_help_suggests_no_value(monkeypatch: pytest.MonkeyPatch) -> None:
     help_text = " ".join(_help(["size-riser", "--help"], monkeypatch).split())
     assert "(default" not in help_text
     assert "e.g." not in help_text
+
+
+def test_the_help_and_the_docs_say_which_values_have_no_validity_range(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    help_text = " ".join(_help(["size-riser", "--help"], monkeypatch).split())
+    help_text = help_text.replace("- ", "-")  # argparse also breaks a line after a hyphen
+    assert (
+        "The exponent, the height-to-diameter ratio and a margin above 1 have no validity range: "
+        "a mistyped one gives a wrong riser without a warning about it."
+    ) in help_text
+    section = CLI_DOC.read_text(encoding="utf-8").split("### `mrf size-riser`")[1]
+    prose = " ".join(section.split("\n### ")[0].split("```")[2].split())
+    assert "A margin below 1 gives a `warning:`" in prose
+    assert (
+        "The exponent of Chvorinov's rule, the height-to-diameter ratio and a margin above 1 have "
+        "no validity range"
+    ) in prose
 
 
 def test_docs_examples_print_what_the_command_prints(capsys: pytest.CaptureFixture[str]) -> None:

@@ -13,6 +13,8 @@ While the pick mode is on (:meth:`IngatePicker.start`):
 - a click on the casting adds a point there, and a click beside it adds nothing;
 - a click on a marker selects its point, and dragging a marker moves the point over the
   surface; beside the casting the point stays at the last place on it;
+- the markers get smaller in the model as the camera comes closer, so zooming in separates two
+  points that are close together;
 - Delete or Backspace, with the 3D view focused, deletes the selected point;
 - any other mouse movement controls the camera as always, also a drag that starts on the
   casting, and never places a point;
@@ -51,13 +53,20 @@ __all__ = ["IngatePicker", "Point"]
 type Point = tuple[float, float, float]
 
 _RADIUS_PER_DIAGONAL: Final = 0.015
-"""Radius of a marker sphere, as a multiple of the diagonal of the model."""
+"""Largest radius of a marker sphere, as a multiple of the diagonal of the model."""
+_RADIUS_PER_CAMERA_DISTANCE: Final = 0.0105
+"""Largest radius of a marker sphere, as a multiple of its distance from the camera. It keeps the
+size on the screen when the camera comes closer, and the camera never gets into a marker.
+
+A view fitted to the whole model has the camera 1 / (2 sin 15 deg) = 1.93 diagonals from the center
+(the view angle of the camera is 30 deg), so no point on the casting is closer than 1.43. There the
+radius is still that of :data:`_RADIUS_PER_DIAGONAL`: 0.0105 * 1.43 = 0.015."""
 _SHOWN_WITHIN_DIAGONALS: Final = 1.0
 """A point farther than this from the center of the model, in diagonals of the model, has no marker:
 it is a typing error, and the view would have to show the empty space up to it. A point on the
 casting is at most half a diagonal away."""
 _HIDDEN_GAP_PER_RADIUS: Final = 1e-3
-"""A surface this far in front of a point, in marker radii, hides it; less is rounding."""
+"""A surface this far in front of a point, in largest marker radii, hides it; less is rounding."""
 _COLOR: Final = "orange"
 _COLOR_SELECTED: Final = "red"
 _LABEL_FONT_SIZE: Final = 16
@@ -102,7 +111,7 @@ class IngatePicker(QObject):
             raise ValueError("the model must be shown in the 3D view before placing ingates on it")
         self._plotter = plotter
         self._model_actor = model_actor
-        self._radius_m: float = _RADIUS_PER_DIAGONAL * model_actor.GetLength()
+        self._largest_radius_m: float = _RADIUS_PER_DIAGONAL * model_actor.GetLength()
         self._center_m: Point = model_actor.GetCenter()
         self._points: list[Point] = []
         self._numbers: list[int] = []
@@ -123,6 +132,23 @@ class IngatePicker(QObject):
                 picker._remove_without_model()
 
         self._observer_tag = self._props.AddObserver("ModifiedEvent", on_props_modified)
+
+        def on_camera_modified(_caller: object, _event: str) -> None:
+            picker = reference()
+            if picker is not None:
+                picker._resize_spheres()
+
+        # Whoever moves the camera sets the clipping range and renders after it.
+        self._camera = plotter.renderer.GetActiveCamera()
+        self._camera_observer_tag = self._camera.AddObserver("ModifiedEvent", on_camera_modified)
+
+        def on_fitted(_caller: object, _event: str) -> None:
+            picker = reference()
+            if picker is not None:
+                picker._fit_again()
+
+        self._refitting = False
+        self._fit_observer_tag = plotter.renderer.AddObserver("ResetCameraEvent", on_fitted)
 
     # -- points --------------------------------------------------------------------------
 
@@ -180,12 +206,36 @@ class IngatePicker(QObject):
 
     def _new_sphere(self, point_m: Point) -> pv.Actor:
         sphere = self._plotter.add_mesh(
-            pv.Sphere(radius=self._radius_m), render=False, reset_camera=False
+            pv.Sphere(radius=self._largest_radius_m), render=False, reset_camera=False
         )
         # The place is in the actor and not in the vertices, which are single precision.
         sphere.SetPosition(*point_m)
+        sphere.SetScale(self._radius_m(point_m) / self._largest_radius_m)
         sphere.SetVisibility(self._is_near(point_m))
         return sphere
+
+    def _radius_m(self, point_m: Point) -> float:
+        """Return the radius of the marker at ``point_m`` for the current camera."""
+        distance_m = math.dist(point_m, self._camera.GetPosition())
+        return min(self._largest_radius_m, _RADIUS_PER_CAMERA_DISTANCE * distance_m)
+
+    def _resize_spheres(self) -> None:
+        """Fit the markers to the current camera, without rendering."""
+        for sphere, point_m in zip(self._spheres, self._points, strict=True):
+            sphere.SetScale(self._radius_m(point_m) / self._largest_radius_m)
+
+    def _fit_again(self) -> None:
+        """Repeat a fit of the view to everything shown, now that the markers have their full size.
+
+        VTK measured them before it moved the camera, so they were still small after zooming in.
+        """
+        if self._refitting or not self._spheres:
+            return
+        self._refitting = True
+        try:
+            self._plotter.renderer.ResetCamera()
+        finally:
+            self._refitting = False
 
     def _is_near(self, point_m: Point) -> bool:
         """Whether ``point_m`` is close enough to the model to get a marker."""
@@ -211,6 +261,7 @@ class IngatePicker(QObject):
     def _move_point(self, index: int, point_m: Point) -> None:
         self._points[index] = point_m
         self._spheres[index].SetPosition(*point_m)
+        self._resize_spheres()
         self._spheres[index].SetVisibility(True)  # a drag never leaves the casting
         self._update_labels()
         self._keep_markers_unclipped()
@@ -295,6 +346,8 @@ class IngatePicker(QObject):
             return
         self._removed = True
         self._props.RemoveObserver(self._observer_tag)
+        self._camera.RemoveObserver(self._camera_observer_tag)
+        self._plotter.renderer.RemoveObserver(self._fit_observer_tag)
         had_points = bool(self._points)
         self._press = None
         self._points.clear()
@@ -410,12 +463,14 @@ class IngatePicker(QObject):
         scale = plotter.devicePixelRatioF()
         x_px = position.x() * scale
         y_px = (plotter.height() - position.y() - 1) * scale
-        spheres = (
-            [sphere for index, sphere in enumerate(self._spheres) if not self._is_hidden(index)]
+        seen = (
+            [index for index in range(len(self._points)) if not self._is_hidden(index)]
             if with_markers
             else []
         )
-        picker = self._picked(x_px, y_px, self._model_actor, *spheres)
+        picker = self._picked(
+            x_px, y_px, self._model_actor, *(self._spheres[index] for index in seen)
+        )
         if picker is None:
             return None, None
         actor = picker.GetActor()
@@ -423,7 +478,13 @@ class IngatePicker(QObject):
             if actor is sphere:
                 return index, None
         x_m, y_m, z_m = picker.GetPickPosition()
-        return None, (x_m, y_m, z_m)
+        point_m = (x_m, y_m, z_m)
+        # A place inside a marker was seen through it: the near plane of the camera, which stays
+        # a little in front of the camera, can cut the front of the marker off.
+        for index in sorted(seen, key=lambda index: math.dist(self._points[index], point_m)):
+            if math.dist(self._points[index], point_m) <= self._radius_m(self._points[index]):
+                return index, None
+        return None, point_m
 
     def _is_hidden(self, index: int) -> bool:
         """Whether the casting is in front of the point at ``index``."""
@@ -435,7 +496,7 @@ class IngatePicker(QObject):
         if picker is None:
             return False
         gap_m = math.dist(picker.GetPickPosition(), self._points[index])
-        return gap_m > _HIDDEN_GAP_PER_RADIUS * self._radius_m
+        return gap_m > _HIDDEN_GAP_PER_RADIUS * self._largest_radius_m
 
     def _picked(self, x_px: float, y_px: float, *actors: pv.Actor) -> vtkCellPicker | None:
         """Return the picker that hit the nearest of ``actors`` at a pixel of VTK, if any."""
