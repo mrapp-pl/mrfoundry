@@ -20,13 +20,20 @@ is :attr:`~mrfoundry.analysis.hot_spot_convergence.HotSpotComparison.agrees`, an
 deficits of the routes are shown as values, as :mod:`mrfoundry.analysis.feeding` defines them
 (not a pass/fail check); the panel adds no threshold of its own.
 
+The translated sentence of a warning does not say which zone it is about, so the panel puts
+the zone or the hot spot in front of it. The link comes from the results, never from the
+English message: :attr:`FeedingZone.warnings <mrfoundry.workflow.FeedingZone.warnings>`,
+the warnings of the hot spots, pairs and unmatched hot spots of the convergence check, and
+:attr:`FeedingRoute.warnings <mrfoundry.analysis.feeding.FeedingRoute.warnings>`. A warning
+about the whole casting stands without a name, or with its grid in the convergence check.
+
 Every user-visible string is set in :meth:`FeedingZonePanel.retranslate_ui`.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QColor
@@ -45,12 +52,18 @@ from PySide6.QtWidgets import (
 
 from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
+from mrfoundry.analysis.modulus import (
+    MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_VOLUME_DEVIATION_QUANTITY,
+)
 from mrfoundry.app.feeding_zone_rows import (
     MISSING,
+    POSITION_SEPARATOR,
     NeckRow,
     ZoneRow,
     length_mm_text,
     neck_rows,
+    position_mm_texts,
     zone_rows,
 )
 from mrfoundry.app.field_panel import format_spacing_mm
@@ -66,6 +79,7 @@ from mrfoundry.app.side_panel import (
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow import FeedingZoneAnalysis
+from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
 __all__ = ["NO_ZONE", "FeedingZonePanel", "analysis_warning", "convergence_voxel_estimate"]
 
@@ -80,6 +94,17 @@ _ROUTE_COLUMNS = 6
 _ROUTE_TABLE_ROWS_SHOWN = 4
 _ROUTE_ARROW = " → "
 _ZONE_LIST_SEPARATOR = ", "
+_GRID_H = "h"
+_GRID_H_HALF = "h/2"
+_CASTING_QUANTITIES = frozenset(
+    {
+        MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        MODULUS_VOLUME_DEVIATION_QUANTITY,
+        ZONE_REFERENCE_VOLUME_QUANTITY,
+    }
+)
+"""Warnings every zone carries although they are about the whole casting
+(:mod:`mrfoundry.workflow.hot_spots`), so the panel does not name a zone for them."""
 
 
 def convergence_voxel_estimate(inside_voxels: int) -> int:
@@ -434,16 +459,90 @@ class FeedingZonePanel(QDockWidget):
         analysis = self._analysis
         if analysis is None:
             return ""
-        return self._warning_lines(analysis.warnings)
+        return self._warning_lines(
+            (warning, self._zone_subject(analysis, warning)) for warning in analysis.warnings
+        )
 
-    def _warning_lines(self, warnings: tuple[AnalysisWarning, ...]) -> str:
-        if not warnings:
-            return self.tr("No warnings.")
-        lines = [self.tr("Warnings:")]
-        for warning in warnings:
+    def _warning_lines(self, warnings: Iterable[tuple[AnalysisWarning, str | None]]) -> str:
+        """The list of ``warnings``, each with the zone or hot spot it is about (or ``None``)."""
+        lines = []
+        for warning, subject in warnings:
             text = self.warning_text(warning) if self.warning_text is not None else None
-            lines.append(f"• {text or warning.message}")
-        return "\n".join(lines)
+            sentence = text or warning.message
+            lines.append(f"• {subject}: {sentence}" if subject else f"• {sentence}")
+        if not lines:
+            return self.tr("No warnings.")
+        return "\n".join([self.tr("Warnings:"), *lines])
+
+    def _zone_subject(self, analysis: FeedingZoneAnalysis, warning: AnalysisWarning) -> str | None:
+        """The zone ``warning`` of the zones is about; ``None`` for the whole casting."""
+        if warning.quantity in _CASTING_QUANTITIES:
+            return None
+        for zone in analysis.zones:
+            if warning in zone.warnings:
+                return self.tr("Zone {zone}").format(zone=zone.zone)
+        return None
+
+    def _position(
+        self, position_m: tuple[float, float, float], spacing_m: tuple[float, float, float]
+    ) -> str:
+        return POSITION_SEPARATOR.join(
+            position_mm_texts(position_m, spacing_m, self.decimal_point())
+        )
+
+    def _convergence_subjects(self, result: HotSpotConvergence) -> dict[int, str]:
+        """The hot spot, or else the grid, each warning of the check is about, by its ``id``.
+
+        :attr:`HotSpotConvergence.warnings` lists the warning objects of the hot spots, the
+        unmatched hot spots and the pairs themselves, so the identity tells them apart even
+        when two are equal. A hot spot is named with its grid and position: the zone table
+        shows only the zones at h.
+        """
+        subjects: dict[int, str] = {}
+        comparison = result.comparison
+        for grid, study, analysis, unmatched in (
+            (_GRID_H, result.study.coarse, result.coarse, comparison.unmatched_coarse),
+            (_GRID_H_HALF, result.study.fine, result.fine, comparison.unmatched_fine),
+        ):
+            # Warnings about the whole casting on one grid; those of a hot spot follow.
+            for warning in (*study.warnings, *analysis.warnings):
+                subjects[id(warning)] = self.tr("Grid at {grid}").format(grid=grid)
+            spacing_m = analysis.field.grid.spacing_m
+            about = [(s.zone, s.position_m, s.warnings) for s in analysis.hot_spots]
+            about += [(u.zone, u.position_m, (u.warning,)) for u in unmatched]
+            for zone, position_m, warnings in about:
+                for warning in warnings:
+                    subjects[id(warning)] = self.tr(
+                        "Hot spot {zone} at {grid}, position {position} mm"
+                    ).format(zone=zone, grid=grid, position=self._position(position_m, spacing_m))
+        for match in comparison.matches:
+            if match.warning is not None:
+                subjects[id(match.warning)] = self.tr(
+                    "Hot spot {zone} at h, position {position} mm, matched with hot spot "
+                    "{fine_zone} at h/2"
+                ).format(
+                    zone=match.coarse_zone,
+                    position=self._position(
+                        match.coarse_position_m, result.coarse.field.grid.spacing_m
+                    ),
+                    fine_zone=match.fine_zone,
+                )
+        return subjects
+
+    def _route_subject(self, result: FeedingAnalysis, route: FeedingRoute) -> str:
+        """The zone of ``route`` and, for a fed zone, the neck with the largest deficit."""
+        if not route.necks:
+            return self.tr("Zone {zone}").format(zone=route.zone)
+        # The first of equal deficits, as in the message of mrfoundry.analysis.feeding.
+        worst = max(route.necks, key=lambda neck: neck.deficit_m)
+        return self.tr(
+            "Zone {zone}, worst neck between zones {far} and {near}, position {position} mm"
+        ).format(
+            zone=route.zone,
+            far=worst.far_zone,
+            near=worst.near_zone,
+            position=self._position(worst.position_m, result.analysis.field.grid.spacing_m),
+        )
 
     def risers_text(self) -> str:
         """Return the note on how to choose the riser zones of the feeding routes."""
@@ -501,7 +600,10 @@ class FeedingZonePanel(QDockWidget):
         else:
             lines.append(self.tr("Result: the hot spots depend on the grid."))
         lines.append(self.stored_text())
-        lines.append(self._warning_lines(tuple(analysis_warning(w) for w in result.warnings)))
+        subjects = self._convergence_subjects(result)
+        lines.append(
+            self._warning_lines((analysis_warning(w), subjects.get(id(w))) for w in result.warnings)
+        )
         return "\n".join(lines)
 
     def routes_text(self) -> str:
@@ -534,7 +636,11 @@ class FeedingZonePanel(QDockWidget):
         result = self._routes
         if result is None:
             return ""
-        return self._warning_lines(tuple(analysis_warning(w) for w in result.warnings))
+        return self._warning_lines(
+            (analysis_warning(warning), self._route_subject(result, route))
+            for route in result.routes
+            for warning in route.warnings
+        )
 
     def cost_warning_title(self) -> str:
         """Return the title of the question asked before a large step."""
