@@ -402,6 +402,7 @@ def test_a_wrong_value_is_named_next_to_its_field(
         ("en", "density_liquid.number", "12,345", ("12.345", "12345")),
         ("pl", "density_liquid.number", "12.345", ("12,345", "12345")),
         ("en", "filter_capacity.number", "100,500", ("100.5", "100500")),
+        ("en", "gate_level", "+1,250", ("1.25", "1250")),
         ("en", "gate_level", "-1,250", ("-1.25", "-1250")),
         ("en", "gate_level", "\N{MINUS SIGN}1,250", ("-1.25", "-1250")),
         ("en", "density_liquid.number", "7000", None),
@@ -444,6 +445,32 @@ def test_a_number_that_could_be_grouped_says_what_it_was_read_as(
     entry.edit.setText("0.5")
     assert entry.note == entry.editor.accessibleDescription() == ""
     assert entry.note_label.isHidden()
+
+
+def test_a_message_below_the_field_is_scrolled_into_view(shown: _Window, tmp_path: Path) -> None:
+    panel = shown.panel
+    panel.load_file(_write(tmp_path / "in.toml", _FULL))
+    shown.show(640, 400)
+    shown.window.activateWindow()
+    viewport = panel.scroll_area.viewport()
+    bar = panel.scroll_area.verticalScrollBar()
+    fields = (panel.density_liquid.number, panel.gate_level, panel.ingates.rows[0].point[0])
+    for entry in fields:
+        for text in ("7,000", "abc"):
+            entry.edit.setText("7")
+            entry.edit.setFocus()
+            shown.settle()
+            # The field stands at the lower edge, as after Tab, so there is no room below it.
+            bottom = entry.edit.mapTo(viewport, QPoint(0, entry.edit.height())).y()
+            bar.setValue(bar.value() + bottom - viewport.height())
+            entry.edit.selectAll()
+            QTest.keyClicks(entry.edit, text)
+            shown.settle()
+            label = entry.note_label if entry.note else entry.problem_label
+            assert label.isVisible()
+            end = label.mapTo(viewport, QPoint(0, label.height())).y()
+            assert end <= viewport.height()
+            _assert_focus_in_view(shown, entry.edit)
 
 
 def test_the_note_about_a_reading_changes_no_value_and_blocks_nothing(

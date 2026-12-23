@@ -293,10 +293,14 @@ class _Entry(QWidget):
 class _TextEntry(_Entry):
     """An input typed into a line edit."""
 
+    edited = Signal()
+    """The user changed the text, not the program."""
+
     def __init__(self, parent: QWidget) -> None:
         self.edit = _LineEdit(parent)
         super().__init__(parent, self.edit)
         self.edit.textChanged.connect(self.changed)
+        self.edit.textEdited.connect(lambda: self.edited.emit())
 
     @property
     def is_blank(self) -> bool:
@@ -537,6 +541,8 @@ class _RowList[RowT: _Row](QWidget):
     """The rows of a list with a button to add one; it never has fewer than ``at_least``."""
 
     changed = Signal()
+    edited = Signal()
+    """The user changed the text of a field."""
     count_changed = Signal()
     """The user added or removed a row."""
 
@@ -566,6 +572,7 @@ class _RowList[RowT: _Row](QWidget):
         self.rows.append(row)
         for entry in row.entries:
             entry.changed.connect(self.changed)
+            entry.edited.connect(self.edited)
         row.remove_button.clicked.connect(lambda: self._remove_by_user(row))
 
     def _remove(self, row: RowT) -> None:
@@ -778,8 +785,11 @@ class GatingInputPanel(QDockWidget):
         self.filters_check.toggled.connect(self._on_changed)
         for entry in self._fixed_entries():
             entry.changed.connect(self._on_changed)
+            if isinstance(entry, _TextEntry):
+                entry.edited.connect(self._focus_timer.start)
         for rows in (self.chart_points, self.ingates, self.risers):
             rows.changed.connect(self._on_changed)
+            rows.edited.connect(self._focus_timer.start)
             rows.count_changed.connect(self._on_rows_changed)
         self._set_tab_order()
         self._saved_state = self._state()
@@ -897,12 +907,15 @@ class GatingInputPanel(QDockWidget):
             QWidget.setTabOrder(before, after)
 
     def _show_focused(self) -> None:
-        """Scroll to the field that has the focus."""
+        """Scroll to the field that has the focus, with what stands below it."""
         # A widget that was added or shown just now gets its place first.
         QCoreApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
         focused = self.focusWidget()
         body = self.scroll_area.widget()
         if focused is not None and body is not None and body.isAncestorOf(focused):
+            entry = focused.parentWidget()
+            if isinstance(entry, _Entry):
+                self.scroll_area.ensureWidgetVisible(entry)
             self.scroll_area.ensureWidgetVisible(focused)
 
     def _on_changed(self) -> None:
