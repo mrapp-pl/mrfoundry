@@ -1168,6 +1168,7 @@ class MainWindow(QMainWindow):
         self._modified = False
         self.project_panel.set_project(loaded.project if loaded is not None else None, path)
         self.project_panel.setVisible(loaded is not None)
+        self.parting_plane_panel.forget_controls_range()
         self.parting_plane_panel.setVisible(loaded is not None)
         self.workflow_steps_panel.set_project(loaded)
         self.workflow_steps_panel.setVisible(loaded is not None)
