@@ -689,7 +689,9 @@ nothing is written.
 
 The report file must differ from the project file. The file is
 written to a temporary file and then moved into place, so a failed export leaves an existing
-report unchanged. Errors show "Cannot export report". The same report comes from `mrf report`
+report unchanged. If the app is killed during a write, the temporary file stays (see
+[troubleshooting](user/troubleshooting.md#temporary-files-that-a-stopped-program-leaves-behind)).
+Errors show "Cannot export report". The same report comes from `mrf report`
 (see [cli.md](cli.md)). What each section of the report means is explained in
 [report.md](report.md).
 
