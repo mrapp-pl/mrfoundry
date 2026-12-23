@@ -15,7 +15,9 @@ the text, so that a JSON output does not parse text. The unit names are ASCII (`
 
 Numbers have four significant digits, as in :mod:`mrfoundry.app.feeding_zone_rows`, and the
 decimal separator is a parameter. A velocity next to its limit, and a share that fills next to
-100 %, get more digits where four would write the two as the same number.
+100 %, get more digits where four would write the two as the same number. A level is a position
+in model coordinates, so it gets as many digits as it needs to be as fine as the casting height,
+however far the casting is from the origin.
 
 When the pour time chart does not cover the mass, the calculation has no ``sizing``. Then
 :attr:`GatingRows.missing_sizing` gives the reason, the rows that need a pour time are left
@@ -28,6 +30,7 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
+from itertools import combinations
 from typing import Final
 
 from mrfoundry.app.feeding_zone_rows import MISSING
@@ -54,10 +57,15 @@ __all__ = [
 ]
 
 _SIGNIFICANT_DIGITS: Final = 4
-"""Significant digits of every number, as in :mod:`mrfoundry.app.feeding_zone_rows`."""
+"""Significant digits of a number, as in :mod:`mrfoundry.app.feeding_zone_rows`, except where
+:meth:`_Cells.levels` and :meth:`_Cells.pair` need more."""
 
 _EXACT_DIGITS: Final = 17
 """Significant digits that tell any two different floats apart."""
+
+_STEP_RTOL: Final = 1e-6
+"""Relative tolerance of a difference of one step of the casting height, for the float residue
+of two levels far from the origin."""
 
 
 class GatingRowGroup(StrEnum):
@@ -227,6 +235,14 @@ def _percent(fraction: float) -> float:
     return 100.0 * fraction
 
 
+def _decimal_exponent(value: float, digits: int) -> int:
+    """The power of ten of the first digit of ``value`` rounded to ``digits`` significant digits;
+    0 for zero and for a value that is not finite."""
+    if not math.isfinite(value):
+        return 0
+    return int(f"{value:.{digits - 1}e}".partition("e")[2])
+
+
 @dataclass(frozen=True)
 class _Unit:
     """An SI unit with the unit it is shown in; a magnitude below ``zero_below`` (SI) is 0."""
@@ -263,6 +279,32 @@ class _Cells:
             if math.isfinite(shown):
                 text = localize_number(format_significant(shown, digits), self.decimal_point)
         return GatingCell(value, unit.si, text, unit.shown)
+
+    def levels(self, values: tuple[float, ...], height: float) -> tuple[GatingCell, ...]:
+        """Levels in model coordinates, each at least as fine as the usual digits of ``height``.
+
+        Two levels that differ by a step of the last digit of ``height`` or more never read the
+        same: where rounding would write them so, all levels get one more digit.
+        """
+        height_exponent = _decimal_exponent(height, _SIGNIFICANT_DIGITS)
+        digits = [
+            _SIGNIFICANT_DIGITS + max(0, _decimal_exponent(value, _EXACT_DIGITS) - height_exponent)
+            for value in values
+        ]
+        cells = self._level_cells(values, digits)
+        step = 10.0 ** (height_exponent - _SIGNIFICANT_DIGITS + 1) * (1.0 - _STEP_RTOL)
+        if any(
+            first.text == second.text and abs(value - other) >= step
+            for (value, first), (other, second) in combinations(zip(values, cells, strict=True), 2)
+        ):
+            cells = self._level_cells(values, [count + 1 for count in digits])
+        return cells
+
+    def _level_cells(self, values: tuple[float, ...], digits: list[int]) -> tuple[GatingCell, ...]:
+        return tuple(
+            self.cell(value, _LENGTH, min(count, _EXACT_DIGITS))
+            for value, count in zip(values, digits, strict=True)
+        )
 
     def pair(self, value: float, limit: float, unit: _Unit) -> tuple[GatingCell, GatingCell]:
         """``value`` and ``limit``, with more digits where the usual ones would write two
@@ -306,17 +348,26 @@ def _rows_before_the_pour_time(calculation: GatingCalculation, cells: _Cells) ->
     group, quantity, cell = GatingRowGroup, GatingQuantity, cells.cell
     heights, fill, masses = calculation.heights, calculation.fill_head, calculation.masses
     filled, _whole = cells.pair(fill.filled_volume_fraction, 1.0, _FRACTION)
-    levels = (
-        (quantity.CASTING_HEIGHT, heights.casting_height_m),
-        (quantity.CASTING_HEIGHT_ABOVE_GATE, heights.casting_height_above_gate_m),
-        (quantity.BOTTOM_LEVEL, heights.bottom_level_m),
-        (quantity.TOP_LEVEL, heights.top_level_m),
-        (quantity.GATE_LEVEL, heights.reference_level_m),
-        (quantity.METAL_LEVEL, calculation.metal_level_m),
-        (quantity.HEAD, calculation.head_m),
+    bottom, top, gate, metal = cells.levels(
+        (
+            heights.bottom_level_m,
+            heights.top_level_m,
+            heights.reference_level_m,
+            calculation.metal_level_m,
+        ),
+        heights.casting_height_m,
+    )
+    height_rows = (
+        (quantity.CASTING_HEIGHT, cell(heights.casting_height_m, _LENGTH)),
+        (quantity.CASTING_HEIGHT_ABOVE_GATE, cell(heights.casting_height_above_gate_m, _LENGTH)),
+        (quantity.BOTTOM_LEVEL, bottom),
+        (quantity.TOP_LEVEL, top),
+        (quantity.GATE_LEVEL, gate),
+        (quantity.METAL_LEVEL, metal),
+        (quantity.HEAD, cell(calculation.head_m, _LENGTH)),
     )
     return [
-        *(GatingRow(group.HEIGHTS, name, cell(value, _LENGTH)) for name, value in levels),
+        *(GatingRow(group.HEIGHTS, name, shown) for name, shown in height_rows),
         GatingRow(
             group.EFFECTIVE_HEAD, quantity.EFFECTIVE_HEAD, cell(fill.effective_head_m, _LENGTH)
         ),
