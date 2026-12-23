@@ -36,7 +36,16 @@ _PANEL_MIN_WIDTH_PX = 260
 _SLIDER_STEPS = 1000
 """Positions of the slider between the ends of the range (display resolution only)."""
 _SPIN_DECIMALS = PARTING_HEIGHT_DECIMALS
-_SPIN_STEP_MM = 1.0
+_SPIN_STEPS_MM = (1.0, 0.1, 0.01)
+"""Steps of the arrows of the height field, the ordinary one first (see _spin_step_mm).
+
+The last one is the smallest height the field shows at ``_SPIN_DECIMALS``.
+"""
+_MIN_STEPS_PER_MODEL = 10
+"""Steps that must fit into the height of the model, unless the smallest step is too large.
+
+For display only, like the steps themselves.
+"""
 _NO_HEIGHT_TEXT = "\u2013"
 """U+2013 EN DASH: what the spin box shows while no plane is on, instead of a height.
 
@@ -49,6 +58,24 @@ def mid_height_m(range_m: tuple[float, float]) -> float:
     """Return the middle of ``range_m``, the lowest and highest offset of the model."""
     low_m, high_m = range_m
     return 0.5 * (low_m + high_m)
+
+
+def _spin_step_mm(range_m: tuple[float, float] | None) -> float:
+    """Return the step of the arrows for a model that spans ``range_m`` along the mold top.
+
+    It is the largest of ``_SPIN_STEPS_MM`` that fits ``_MIN_STEPS_PER_MODEL`` times into the
+    height of the model: 1 mm from a height of 10 mm on. A model too low for all of them gets
+    the smallest one, and without a known range the step is the ordinary one. The height is
+    rounded as the field shows it, so float32 noise on a 10 mm part does not change the step.
+    """
+    if range_m is None:
+        return _SPIN_STEPS_MM[0]
+    low_m, high_m = range_m
+    height_mm = round(m_to_mm(high_m - low_m), _SPIN_DECIMALS)
+    for step_mm in _SPIN_STEPS_MM:
+        if step_mm * _MIN_STEPS_PER_MODEL <= height_mm:
+            return step_mm
+    return _SPIN_STEPS_MM[-1]
 
 
 class PartingPlanePanel(QDockWidget):
@@ -90,7 +117,6 @@ class PartingPlanePanel(QDockWidget):
         layout.addWidget(self.offset_slider)
         self.offset_spin = DecimalSpinBox(body)
         self.offset_spin.setDecimals(_SPIN_DECIMALS)
-        self.offset_spin.setSingleStep(_SPIN_STEP_MM)
         self.offset_spin.setKeyboardTracking(False)
         self.offset_label.setBuddy(self.offset_spin)
         layout.addWidget(self.offset_spin)
@@ -205,6 +231,9 @@ class PartingPlanePanel(QDockWidget):
             # Without a known range (no model or no mold top) the box keeps no range of a
             # previous project either.
             self.offset_spin.setRange(*(controls if controls is not None else (0.0, 0.0)))
+            # The step follows the model, not the controls: a plane stored far outside a
+            # small model widens the controls but does not make the model any higher.
+            self.offset_spin.setSingleStep(_spin_step_mm(self._range_m))
             if on and self._offset_m is not None:
                 self.offset_spin.setSpecialValueText("")
                 self.offset_spin.setValue(
