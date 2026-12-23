@@ -266,8 +266,25 @@ The analysis runs in the background, so the window stays responsive.
   results are not saved."
 
 When it ends, the status bar says "Distance field ready. Voxel spacing \<spacing> mm, warnings:
-\<count>." If it fails, a dialog "Analysis failed" gives the reason. To keep results, use File >
-New project from model first.
+\<count>." To keep results, use File > New project from model first.
+
+If something goes wrong, the title of the dialog says what happened to the result:
+
+- **"Analysis failed":** the calculation did not finish, so there is no result. The dialog gives
+  the reason; see [the reasons](user/troubleshooting.md#analysis).
+- **"Analysis could not be stored"** (with a project only): the calculation finished, but its
+  result did not get into the project file and is lost. Either the result is
+  [too large to store](user/troubleshooting.md#the-analysis-finished-but-its-result-is-too-large-to-store),
+  or storing it failed for
+  [another reason](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project),
+  for example because the file could not be written.
+- **"Cannot show analysis"** (with a project only): the result is stored in the project file, but
+  the app could not read the project back. Open the project again to see the result; the
+  [same entry](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project)
+  covers this case.
+- **"Analysis not run"** (with a project only): the project file now holds another casting model
+  than the one shown. The app normally finds this before the calculation starts, so there is no
+  result. Reopen the project, then analyze again.
 
 ### Computation settings
 
