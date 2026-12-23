@@ -46,7 +46,8 @@ def _read() -> object:
 
 
 def _assert_no_temporary_path(message: str, temp_folder: Path) -> None:
-    assert f"{temp_folder}{os.sep}" not in message
+    message = message.replace(repr(str(temp_folder)), "")  # the folder itself may be named
+    assert str(temp_folder) not in message
     assert "solid.step" not in message
     assert ".tmp" not in message
     assert list(temp_folder.iterdir()) == []
@@ -69,8 +70,8 @@ def test_a_full_disk_names_the_solid_and_the_folder_for_temporary_files(
     message = str(caught.value)
     assert type(caught.value) is OSError
     assert caught.value.errno == errno.ENOSPC
-    assert f"the STEP file '{name}' failed" in message
-    assert f"the folder for temporary files {str(temp_folder)!r}" in message
+    assert f"the STEP file '{name}' failed in the folder for temporary files: " in message
+    assert caught.value.filename == str(temp_folder)
     _assert_no_temporary_path(message, temp_folder)
 
 
@@ -148,4 +149,41 @@ def test_bytes_without_a_name_are_called_a_step_file(
     monkeypatch.setattr(Path, "write_bytes", full)
     with pytest.raises(OSError, match="reading a STEP file failed") as caught:
         shape_from_step_bytes(content)
+    _assert_no_temporary_path(str(caught.value), temp_folder)
+
+
+def _fail_read(monkeypatch: pytest.MonkeyPatch, error: OSError) -> None:
+    """Make every read of a STEP file by the reader process fail with ``error``."""
+
+    def fail(*_: object, **__: object) -> object:
+        raise error
+
+    monkeypatch.setattr(step_io._StepReader, "read", fail)
+
+
+@pytest.mark.parametrize("action", [_make, _read])
+def test_an_error_that_is_not_of_the_disk_does_not_blame_the_folder(
+    temp_folder: Path, monkeypatch: pytest.MonkeyPatch, action: Callable[[], object]
+) -> None:
+    _fail_read(monkeypatch, OSError(errno.EMFILE, os.strerror(errno.EMFILE)))
+    with pytest.raises(OSError, match=os.strerror(errno.EMFILE)) as caught:
+        action()
+
+    assert caught.value.errno == errno.EMFILE
+    assert caught.value.filename is None
+    assert "the STEP file" in str(caught.value)
+    assert "folder for temporary files" not in str(caught.value)
+    _assert_no_temporary_path(str(caught.value), temp_folder)
+
+
+@pytest.mark.parametrize("action", [_make, _read])
+def test_another_file_the_error_names_is_kept(
+    temp_folder: Path, monkeypatch: pytest.MonkeyPatch, action: Callable[[], object]
+) -> None:
+    _fail_read(monkeypatch, FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), "locked"))
+    with pytest.raises(FileNotFoundError, match="the STEP file") as caught:
+        action()
+
+    assert caught.value.filename == "locked"
+    assert "folder for temporary files" not in str(caught.value)
     _assert_no_temporary_path(str(caught.value), temp_folder)

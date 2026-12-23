@@ -18,6 +18,8 @@ FILE_NAME header of a stored file names the file itself, e.g. ``'casting.step'``
 
 from __future__ import annotations
 
+import errno
+import os
 import tempfile
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -52,6 +54,13 @@ The name given to :func:`shape_to_step_bytes` goes only into the header, never o
 disk, so a long or unusual archive member name cannot fail as a file name.
 """
 
+_DISK_ERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EFBIG, errno.EIO, errno.EROFS})
+"""Errors of reading or writing a file that blame the disk it is on.
+
+Python names no file in an error of ``read`` or ``write``. Any other error without a file, such
+as too many open files when the STEP reader process starts, is not blamed on the disk.
+"""
+
 
 class NotClosedSolidError(StepError):
     """The shape is not a closed solid.
@@ -79,25 +88,52 @@ def _temporary_step_path(task: str) -> Iterator[Path]:
 
     An error of the operating system in the ``with`` block, or while the directory is made or
     removed, is raised again with its class, ``errno`` and reason. It says that ``task``, e.g.
-    ``"making the STEP file 'casting.step'"``, failed in the folder for temporary files, where
-    the user can free space. It never names the temporary file, which the user did not choose.
+    ``"making the STEP file 'casting.step'"``, failed, and never names the temporary file, which
+    the user did not choose. When the folder for temporary files is the cause, for example
+    because its disk is full, the message says so and ``filename`` is that folder. Any other
+    file the error names, e.g. a working directory the STEP reader cannot enter, is kept.
     """
-    place = "the folder for temporary files"
+    folder: str | None = None
     directory: str | None = None
     try:
         folder = tempfile.gettempdir()
-        place += f" {folder!r}"
-        with tempfile.TemporaryDirectory(dir=folder) as directory:
+        # ``write_step`` names the resolved path in some errors, so use that spelling here too.
+        with tempfile.TemporaryDirectory(dir=os.path.realpath(folder)) as directory:
             yield Path(directory) / _TEMP_STEP_NAME
     except OSError as error:
-        reason = error.strerror or str(error)  # some errors have only a text
-        if directory is not None:
-            reason = _without_temporary_path(reason, directory)
-        message = f"{task} failed in {place}: {reason}"
-        # Without a ``filename``: no file on the disk that the user knows is to blame.
-        if error.errno is None:
-            raise type(error)(message) from error
-        raise type(error)(error.errno, message) from error
+        raise _temporary_step_error(error, task, folder, directory) from error
+
+
+def _temporary_step_error(
+    error: OSError, task: str, folder: str | None, directory: str | None
+) -> OSError:
+    """The error :func:`_temporary_step_path` raises for ``error``.
+
+    ``folder`` is the folder for temporary files and ``directory`` the new one in it; ``None``
+    when the error came before they were known.
+    """
+    # ``write_step`` puts its target in every error; the system's own error is the cause.
+    original = error.__cause__ if isinstance(error.__cause__, OSError) else error
+    named = original.filename
+    named = os.fsdecode(named) if isinstance(named, (str, bytes)) else None
+    reason = error.strerror or str(error)  # some errors have only a text
+    if directory is None:
+        folder_failed = True
+    elif named is not None:
+        folder_failed = named.startswith(directory)
+    else:
+        folder_failed = original.errno in _DISK_ERRNOS or directory in reason
+    if directory is not None:
+        reason = _without_temporary_path(reason, directory)
+    place = " in the folder for temporary files" if folder_failed else ""
+    culprit = folder if folder_failed else named
+    message = f"{task} failed{place}: {reason}"
+    if error.errno is None:
+        # Only a text: with a ``filename``, ``OSError`` would print "[Errno None]" before it.
+        return type(error)(message if culprit is None else f"{message}: {culprit!r}")
+    if culprit is None:
+        return type(error)(error.errno, message)
+    return type(error)(error.errno, message, culprit)
 
 
 def _without_temporary_path(text: str, directory: str) -> str:
@@ -128,8 +164,9 @@ def shape_to_step_bytes(
             or the file cannot be read back or differs from ``shape``
             (:class:`~mrfoundry.cad.StepVerificationError`). The message names ``file_name``.
         OSError: the temporary file cannot be created, written or read, for example because
-            the disk is full. The class and ``errno`` are those of the operating system's
-            error; the message names ``file_name`` and the folder for temporary files.
+            the disk is full, or the process that reads STEP files cannot be started. The class
+            and ``errno`` are those of the operating system's error. The message names
+            ``file_name``, and the folder for temporary files if that is the cause.
     """
     if file_name in {"", ".", ".."} or "/" in file_name or "\\" in file_name:
         msg = f"STEP file name {file_name!r} must be a plain file name without a directory"
@@ -161,8 +198,9 @@ def shape_from_step_bytes(
         ValueError: the file declares no length unit and ``assumed_unit`` is not a known
             length unit.
         OSError: the temporary file cannot be created, written or read, for example because
-            the disk is full. The class and ``errno`` are those of the operating system's
-            error; the message names ``source`` and the folder for temporary files.
+            the disk is full, or the process that reads STEP files cannot be started. The class
+            and ``errno`` are those of the operating system's error. The message names
+            ``source``, and the folder for temporary files if that is the cause.
     """
     name = "a STEP file" if source is None else f"the STEP file {source!r}"
     with _temporary_step_path(f"reading {name}") as path:

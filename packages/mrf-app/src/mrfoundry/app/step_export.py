@@ -123,8 +123,7 @@ def export_loaded_solid(
     checked here, see :func:`check_step_arguments`.
 
     Raises:
-        ValueError: the project has no (or no such, or several) solid, or the solid has a face
-            that is not in a shell.
+        ValueError: the project has no (or no such, or several) solid.
         InvalidShapeError, StepError, OSError: as in :func:`export_project_solid`.
     """
     model = loaded.project.casting_model
@@ -180,8 +179,8 @@ def export_project_solid(
         OSError: ``project`` cannot be read, ``output`` cannot be written (for example no
             permission or a full disk; the error names ``output``, which is left as it was, see
             :func:`mrfoundry.cad.write_step`), or the temporary file the solid is read through
-            cannot be written (the message names the solid and the folder for temporary files,
-            see :func:`mrfoundry.cad.read_cad_solid`).
+            cannot be written (the message names the solid, and the folder for temporary files
+            if that is the cause, see :func:`mrfoundry.cad.read_cad_solid`).
     """
     check_step_arguments(project, output, overwrite=overwrite)
     return export_loaded_solid(load_project(project), output, schema, solid)
@@ -218,7 +217,8 @@ def store_casting_solid(project: Path) -> str | None:
             :class:`~mrfoundry.project.ArchiveTooLargeError` with the solid added).
         OSError: the project cannot be read or written, or a temporary file for the model or
             the solid cannot be created, written or read (for example a full disk; the message
-            names the folder for temporary files, see :func:`mrfoundry.cad.casting_model_to_cad`).
+            then names the folder for temporary files, see
+            :func:`mrfoundry.cad.casting_model_to_cad`).
     """
     loaded = load_project(project)
     model = loaded.project.casting_model
