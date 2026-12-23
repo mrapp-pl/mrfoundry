@@ -1,12 +1,15 @@
 """``mrf`` interrupted with Ctrl-C: one ``error: interrupted`` line and exit code 130."""
 
+import builtins
+import contextlib
 import os
 import shutil
 import signal
 import subprocess
 import sys
 import textwrap
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import cast
 
@@ -301,6 +304,224 @@ def test_an_import_error_from_ctrl_c_ends_the_program_by_sigint() -> None:
     result = _run([sys.executable, "-c", _INTERRUPTED_IMPORT_MRF])
     assert result.stderr == "error: interrupted\n"
     assert result.returncode == -signal.SIGINT
+
+
+# Started as a program: ``mrf`` with one SIGINT sent when the module named by the first argument
+# is first imported; the other arguments are those of ``mrf``.
+_INTERRUPTED_AT_MODULE = textwrap.dedent(
+    """
+    import os, signal, sys
+
+    target = sys.argv.pop(1)
+
+    class InterruptTheImport:
+        def find_spec(self, name, path=None, spec=None):
+            if name == target and self in sys.meta_path:
+                sys.meta_path.remove(self)
+                print(f"importing {name}", flush=True)
+                os.kill(os.getpid(), signal.SIGINT)
+            return None
+
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    if target.startswith("ignored:"):
+        target = target.removeprefix("ignored:")
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+    sys.meta_path.insert(0, InterruptTheImport())
+    from mrfoundry.app.cli_entry import main
+
+    sys.exit(main())
+    """
+)
+
+
+def _imported_tetrahedron(folder: Path) -> Path:
+    """Return a new project with the tetrahedron as its casting model."""
+    model = folder / "tetrahedron.stl"
+    model.write_text(_TETRAHEDRON_STL, encoding="ascii")
+    project = folder / "tetrahedron.mrcast"
+    assert cli.main(["import", str(model), "--unit", "mm", "-o", str(project)]) == cli.EXIT_OK
+    return project
+
+
+@posix_only
+@pytest.mark.parametrize("module", ["networkx", "scipy.sparse", "shapely"])
+def test_ctrl_c_swallowed_by_trimesh_ends_the_command(module: str, tmp_path: Path) -> None:
+    """trimesh imports these in ``try: ... except BaseException``, which catches Ctrl-C too."""
+    project = _imported_tetrahedron(tmp_path)
+    before = project.read_bytes()
+    args = ["analyze", str(project), "--spacing-mm", "1"]
+    result = _run([sys.executable, "-c", _INTERRUPTED_AT_MODULE, module, *args])
+    assert result.stdout == f"importing {module}\n"
+    assert result.stderr == "error: interrupted\n"
+    assert result.returncode == -signal.SIGINT
+    assert project.read_bytes() == before
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "tetrahedron.mrcast",
+        "tetrahedron.stl",
+    ]
+
+
+@posix_only
+def test_an_ignored_sigint_during_the_imports_of_a_command_stays_ignored(tmp_path: Path) -> None:
+    project = _imported_tetrahedron(tmp_path)
+    args = [sys.executable, "-c", _INTERRUPTED_AT_MODULE, "ignored:networkx", "info", str(project)]
+    result = _run(args)
+    assert result.returncode == 0, result.stderr
+    assert "importing networkx\n" in result.stdout
+    assert "analyses: 0\n" in result.stdout
+    assert "interrupted" not in result.stderr
+
+
+def _import_a_module_that_loses_ctrl_c(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, body: str
+) -> None:
+    """Import a new module with ``body``, in which ``interrupt()`` sends this process SIGINT."""
+    name = "mrf_test_module_that_loses_ctrl_c"
+    header = "import signal\ndef interrupt(): signal.raise_signal(signal.SIGINT)\n"
+    (folder / f"{name}.py").write_text(header + textwrap.dedent(body), encoding="utf-8")
+    monkeypatch.syspath_prepend(str(folder))
+    monkeypatch.delitem(sys.modules, name, raising=False)
+    import mrf_test_module_that_loses_ctrl_c  # type: ignore[import-not-found]  # noqa: F401
+
+
+_SWALLOWED = """
+try:
+    interrupt()
+except BaseException:
+    pass
+"""
+_CONVERTED = """
+try:
+    interrupt()
+except BaseException:
+    raise ValueError("a library error raised in place of the interrupt") from None
+"""
+_CONVERTED_TO_A_BASE_EXCEPTION = """
+try:
+    interrupt()
+except BaseException:
+    raise SystemExit("a library error raised in place of the interrupt") from None
+"""
+_IN_A_FINALIZER = """
+class Interrupted:
+    def __del__(self):
+        interrupt()
+Interrupted()
+"""
+
+
+@pytest.fixture
+def default_sigint() -> Iterator[None]:
+    """Give the test Python's default SIGINT handler, also when pytest runs with it ignored."""
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
+@pytest.mark.usefixtures("default_sigint")
+@pytest.mark.parametrize(
+    "body",
+    [_SWALLOWED, _CONVERTED, _CONVERTED_TO_A_BASE_EXCEPTION, _IN_A_FINALIZER],
+    ids=["swallowed", "converted", "converted-to-base-exception", "finalizer"],
+)
+def test_ctrl_c_lost_by_an_import_ends_a_command_called_from_python(
+    body: str,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    went_on: list[bool] = []
+
+    def importing(args: object, out: object) -> int:
+        _import_a_module_that_loses_ctrl_c(tmp_path, monkeypatch, body)
+        went_on.append(True)
+        return cli.EXIT_OK
+
+    monkeypatch.setattr(cli, "_dispatch", importing)
+    state = (signal.getsignal(signal.SIGINT), builtins.__import__, sys.unraisablehook)
+    try:
+        code = cli.main(["info", "unused.mrcast"])
+    except KeyboardInterrupt:  # would stop the whole test session, not just fail this test
+        pytest.fail("KeyboardInterrupt escaped mrf's main()")
+    assert code == 130
+    assert went_on == []
+    captured = capsys.readouterr()
+    assert captured.err == "error: interrupted\n"
+    assert captured.out == ""
+    assert (signal.getsignal(signal.SIGINT), builtins.__import__, sys.unraisablehook) == state
+
+
+@pytest.mark.usefixtures("default_sigint")
+def test_an_error_after_a_swallowed_ctrl_c_is_reported_as_interrupted(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def failing(args: object, out: object) -> int:
+        with contextlib.suppress(KeyboardInterrupt):
+            signal.raise_signal(signal.SIGINT)
+        raise NameError("name '_ndimage_api' is not defined")
+
+    monkeypatch.setattr(cli, "_dispatch", failing)
+    assert cli.main(["info", "unused.mrcast"]) == 130
+    assert capsys.readouterr().err == "error: interrupted\n"
+
+
+@pytest.mark.usefixtures("default_sigint")
+def test_a_command_that_finished_after_a_swallowed_ctrl_c_is_not_interrupted(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def finishing(args: object, out: object) -> int:
+        with contextlib.suppress(KeyboardInterrupt):
+            signal.raise_signal(signal.SIGINT)
+        return cli.EXIT_OK
+
+    monkeypatch.setattr(cli, "_dispatch", finishing)
+    assert cli.main(["info", "unused.mrcast"]) == cli.EXIT_OK
+    assert capsys.readouterr().err == ""
+
+
+def _own_handler(signum: int, frame: object) -> None:
+    """Stand for a SIGINT handler of the program that calls ``cli.main``."""
+
+
+@pytest.mark.parametrize("handler", [signal.default_int_handler, signal.SIG_IGN, _own_handler])
+def test_the_cli_leaves_the_sigint_handler_of_its_caller(
+    handler: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    during: list[object] = []
+
+    def record_handler(args: object, out: object) -> int:
+        during.append(signal.getsignal(signal.SIGINT))
+        return cli.EXIT_OK
+
+    monkeypatch.setattr(cli, "_dispatch", record_handler)
+    previous = signal.signal(signal.SIGINT, handler)  # type: ignore[arg-type]
+    try:
+        assert cli.main(["info", "unused.mrcast"]) == cli.EXIT_OK
+        assert signal.getsignal(signal.SIGINT) is handler
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    # Only Python's default handler is replaced while the command runs.
+    assert (during == [handler]) is (handler is not signal.default_int_handler)
+
+
+@pytest.mark.usefixtures("default_sigint")
+def test_the_cli_runs_outside_the_main_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No SIGINT handler can be set there; the command runs with everything as it was."""
+    state = (signal.default_int_handler, builtins.__import__, sys.unraisablehook)
+    during: list[object] = []
+
+    def record_state(args: object, out: object) -> int:
+        during.append((signal.getsignal(signal.SIGINT), builtins.__import__, sys.unraisablehook))
+        return cli.EXIT_OK
+
+    monkeypatch.setattr(cli, "_dispatch", record_state)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        code = pool.submit(cli.main, ["info", "unused.mrcast"]).result(timeout=CLI_TIMEOUT_S)
+    assert code == cli.EXIT_OK
+    assert during == [state]
+    assert (signal.getsignal(signal.SIGINT), builtins.__import__, sys.unraisablehook) == state
 
 
 def test_the_entry_returns_the_exit_code_of_the_cli(monkeypatch: pytest.MonkeyPatch) -> None:
