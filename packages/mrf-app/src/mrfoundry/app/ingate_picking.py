@@ -80,8 +80,14 @@ class _Press:
     event: QMouseEvent
     marker: int | None
     """Index of the pressed marker, or ``None`` for a press anywhere else."""
-    dragging: bool = False
-    """Whether the marker is being moved."""
+    dragged_from_m: Point | None = None
+    """Where the marker was before it was moved, or ``None`` while it is not being moved. A list of
+    the caller keeps this point until :attr:`IngatePicker.point_placed` at the end of the drag."""
+
+    @property
+    def dragging(self) -> bool:
+        """Whether the marker is being moved."""
+        return self.dragged_from_m is not None
 
 
 class IngatePicker(QObject):
@@ -175,9 +181,13 @@ class IngatePicker(QObject):
         or was edited, or when several numbers had or have it: the caller may have removed any of
         them, and Delete must not hit an ingate that the user did not select. Nothing happens
         once the model of this picker is no longer shown.
+
+        A marker that is being dragged stays under the mouse while ``points_m`` still has the
+        points from before the drag. Any other change of the points ends the drag, and the dragged
+        point is lost.
         """
         placed = {number: point for number, point in enumerate(points_m, start=1) if point}
-        if self._removed or placed == dict(zip(self._numbers, self._points, strict=True)):
+        if self._removed or placed == self._listed_points():
             return
         selected = None if self._selected is None else self._points[self._selected]
         was_alone = selected is not None and self._points.count(selected) == 1
@@ -192,6 +202,14 @@ class IngatePicker(QObject):
             self._select(self._points.index(selected))
         else:
             self._select(None)
+
+    def _listed_points(self) -> dict[int, Point]:
+        """Return the points by number as a list of the caller has them: without a running drag."""
+        listed = dict(zip(self._numbers, self._points, strict=True))
+        press = self._press
+        if press is not None and press.marker is not None and press.dragged_from_m is not None:
+            listed[self._numbers[press.marker]] = press.dragged_from_m
+        return listed
 
     def delete_point(self, index: int) -> None:
         """Delete the point at ``index`` of :attr:`points_m`; the later numbers move up.
@@ -417,7 +435,7 @@ class IngatePicker(QObject):
             if press.marker is None:
                 self._give_press_to_camera()
                 return False
-            press.dragging = True
+            press.dragged_from_m = self._points[press.marker]
             self._select(press.marker)
         assert press.marker is not None
         _marker, point_m = self._pick(event.position(), with_markers=False)

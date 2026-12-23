@@ -230,21 +230,36 @@ def _click(window: MainWindow, at: QPoint) -> None:
     QTest.mouseClick(window.plotter, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, at)
 
 
-def _drag(window: MainWindow, start: QPoint, end: QPoint) -> None:
+def _press(window: MainWindow, at: QPoint) -> None:
+    assert window.plotter is not None
+    QTest.mousePress(window.plotter, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, at)
+
+
+def _move(window: MainWindow, to: QPoint) -> None:
+    """Move the mouse with the left button held."""
     view = window.plotter
     assert view is not None
-    left, none = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
-    QTest.mousePress(view, left, none, start)
     move = QMouseEvent(
         QEvent.Type.MouseMove,
-        QPointF(end),
-        QPointF(view.mapToGlobal(end)),
+        QPointF(to),
+        QPointF(view.mapToGlobal(to)),
         Qt.MouseButton.NoButton,
-        left,
-        none,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
     )
     QApplication.sendEvent(view, move)
-    QTest.mouseRelease(view, left, none, end)
+
+
+def _release(window: MainWindow, at: QPoint) -> None:
+    view = window.plotter
+    assert view is not None
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, at)
+
+
+def _drag(window: MainWindow, start: QPoint, end: QPoint) -> None:
+    _press(window, start)
+    _move(window, end)
+    _release(window, end)
 
 
 def _markers(window: MainWindow) -> dict[int, tuple[float, float, float]]:
@@ -1054,6 +1069,76 @@ def test_a_file_with_other_ingates_ends_the_selection(session: _Session) -> None
     assert _selected_point_m(window) is None
     _press_delete(window)
     assert window.gating_input_panel.ingate_points_m == tuple(others)
+
+
+@needs_3d
+@pytest.mark.parametrize("job", ["save", "analysis", "gating calculation"])
+def test_a_drag_during_which_a_job_ends_puts_the_released_point_into_the_row(
+    session: _Session, job: str
+) -> None:
+    left, right = (ingate.point_m for ingate in _INPUTS.ingates)
+    start, half_way, target = (0.12, 0.05, 0.1), (0.09, 0.05, 0.1), (0.05, 0.05, 0.1)
+    _select_ingate(session, [left, right, start])
+    window = session.window
+    panel = window.gating_input_panel
+    jobs: dict[str, Callable[[], object]] = {
+        "save": window.save_current_project,
+        "analysis": window.start_analysis,
+        "gating calculation": panel.calculate_button.click,
+    }
+
+    jobs[job]()
+    assert window.is_busy
+    _press(window, _pixel(window, start))
+    _move(window, _pixel(window, half_way))
+    dragged = _markers(window)
+    assert dragged[3] == pytest.approx(half_way, abs=2e-3)
+    assert window.is_busy, "the job must end during the drag"
+    session.finish_job()
+    assert _markers(window) == dragged
+    assert panel.ingate_points_m == (left, right, start)
+
+    _fit_view(session)  # the result panel of the calculation may have changed the size
+    end = _pixel(window, target)
+    _move(window, end)
+    _release(window, end)
+    moved = panel.ingate_points_m[2]
+    assert moved is not None
+    assert moved == pytest.approx(target, abs=2e-3)
+    assert _markers(window) == {1: left, 2: right, 3: moved}
+
+
+@needs_3d
+@pytest.mark.parametrize("change", ["row removed", "file loaded", "another model"])
+def test_a_change_of_the_rows_ends_a_drag_and_leaves_no_marker_without_a_row(
+    session: _Session, dialogs: _Dialogs, change: str
+) -> None:
+    left, right = (ingate.point_m for ingate in _INPUTS.ingates)
+    start = (0.12, 0.05, 0.1)
+    _select_ingate(session, [left, right, start])
+    window = session.window
+    panel = window.gating_input_panel
+    _press(window, _pixel(window, start))
+    _move(window, _pixel(window, (0.09, 0.05, 0.1)))
+    assert _markers(window)[3] != start
+
+    if change == "row removed":
+        panel.ingates.rows[0].remove_button.click()
+        expected: tuple[object, ...] = (right, start)
+    elif change == "file loaded":
+        dialogs.answers = [QMessageBox.StandardButton.Discard]
+        session.load(ingates=_INPUTS.ingates)
+        expected = (left, right)
+    else:
+        dialogs.answers = [QMessageBox.StandardButton.Discard]
+        session.new_project("other")
+        expected = (None,)
+    end = _pixel(window, (0.05, 0.05, 0.1))
+    _move(window, end)
+    _release(window, end)
+    assert panel.ingate_points_m == expected
+    points = enumerate(expected, start=1)
+    assert _markers(window) == {number: point for number, point in points if point is not None}
 
 
 @needs_3d
