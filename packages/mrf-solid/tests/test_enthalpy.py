@@ -14,6 +14,7 @@ and it melts between 400 and 500 K, with f_s falling linearly from 1 to 0.
 """
 
 import math
+import tracemalloc
 from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
@@ -322,6 +323,25 @@ def test_the_table_covers_only_the_common_range() -> None:
     assert float(curve.enthalpy_j_per_m3(400.0)) == pytest.approx(175.0 * 50.0 * 1000.0)
 
 
+def test_the_error_names_the_property_that_ends_the_range() -> None:
+    """The specific heat covers 350 K, so the message must say what does not."""
+    heat, fraction = "specific_heat_j_per_kg_k", "solid_fraction"
+    cases = [
+        (mushy({400.0: 1.0, 500.0: 0.0}), (fraction, fraction)),
+        (mushy({400.0: 1.0, 700.0: 0.0}), (fraction, heat)),
+        (mushy(), (f"{heat} and {fraction}", f"{heat} and {fraction}")),
+        (isothermal(), (heat, heat)),
+        (sand(), (heat, heat)),
+        (enthalpy_model(), ("enthalpy_j_per_kg", "enthalpy_j_per_kg")),
+    ]
+    for curve, (low, high) in cases:
+        assert curve.range_set_by == (low, high)
+        with pytest.raises(ValueError, match=f"ends at .* K by {low} and at .* K by {high}$"):
+            curve.enthalpy_j_per_m3(200.0)
+        with pytest.raises(ValueError, match=f"ends at .* K by {low} and at .* K by {high}$"):
+            curve.temperature_k(1e12)
+
+
 @pytest.mark.parametrize("build", [mushy, isothermal, enthalpy_model])
 def test_outside_the_table_is_an_error(build: Any) -> None:
     curve: EnthalpyTable = build()
@@ -330,17 +350,84 @@ def test_outside_the_table_is_an_error(build: Any) -> None:
     for bad in (np.nextafter(low_k, 0.0), np.nextafter(high_k, np.inf), math.nan, math.inf):
         with pytest.raises(ValueError, match=r"temperature .* is outside the table .*1 of 2"):
             curve.enthalpy_j_per_m3([low_k, bad])
-    for bad in (np.nextafter(low, -np.inf), np.nextafter(high, np.inf), math.nan, -math.inf):
+    tolerance = curve.enthalpy_rounding_j_per_m3
+    for bad in (low - 1.1 * tolerance, high + 1.1 * tolerance, math.nan, -math.inf):
         with pytest.raises(ValueError, match=r"enthalpy .* is outside the table .*1 of 2"):
             curve.temperature_k([low, bad])
 
 
-@pytest.mark.parametrize("build", [mushy, isothermal, enthalpy_model, sand])
+def awkward_sand() -> EnthalpyTable:
+    """Fictitious numbers whose products round: without care the table ends 1e-13 K too high."""
+    return sand({300.0: 2047.1, 982.6: 285.7}, 5360.8)
+
+
+ALL_KINDS = [mushy, isothermal, enthalpy_model, sand, awkward_sand]
+
+
+@pytest.mark.parametrize("build", ALL_KINDS)
 def test_the_ends_of_the_table_are_exact(build: Any) -> None:
     curve: EnthalpyTable = build()
     ends_k, ends = curve.temperature_range_k, curve.enthalpy_range_j_per_m3
     np.testing.assert_array_equal(curve.enthalpy_j_per_m3(ends_k), ends)
     np.testing.assert_array_equal(curve.temperature_k(ends), ends_k)
+
+
+def test_just_below_the_end_the_temperature_does_not_pass_the_end() -> None:
+    """One rounding step below the last enthalpy of a fictitious table whose numbers round up."""
+    curve = sand({300.0: 2670.6, 1089.5: 452.3}, 3220.5)
+    high = curve.enthalpy_range_j_per_m3[1]
+    assert float(curve.temperature_k(np.nextafter(high, 0.0))) <= 1089.5
+
+
+def test_a_specific_heat_that_almost_vanishes_leaves_no_root_of_a_negative_number() -> None:
+    """At the end of such a segment dH/dT is almost zero, and rounding can make it negative."""
+    curve = sand({300.0: 1779.6, 1180.2: 860.4, 1295.4: 1e-7}, 3182.8)
+    with np.errstate(invalid="raise"):
+        assert float(curve.temperature_k(curve.enthalpy_range_j_per_m3[1])) == 1295.4
+
+
+@pytest.mark.parametrize("build", ALL_KINDS)
+def test_an_enthalpy_outside_by_rounding_only_is_at_the_end(build: Any) -> None:
+    curve: EnthalpyTable = build()
+    low, high = curve.enthalpy_range_j_per_m3
+    tolerance = curve.enthalpy_rounding_j_per_m3
+    beyond = [low - 0.9 * tolerance, high + 0.9 * tolerance]
+    np.testing.assert_array_equal(curve.temperature_k(beyond), curve.temperature_range_k)
+    if curve.node_solid_fraction is not None:
+        np.testing.assert_array_equal(curve.solid_fraction(beyond), [1.0, 0.0])
+    # The tolerance is far below any enthalpy that matters: less than 1e-10 K of sensible heat.
+    assert tolerance < 1e-10 * float(np.min(curve.segment_heat_capacity_j_per_m3_k))
+
+
+@pytest.mark.parametrize("build", ALL_KINDS)
+@pytest.mark.parametrize("cooling", [True, False])
+@pytest.mark.parametrize("share", [1.0, 0.9])
+def test_a_body_may_relax_to_a_wall_at_the_end_of_the_table(
+    build: Any, cooling: bool, share: float
+) -> None:
+    """Seven cells from one end of the table to a wall held at the other (ADR 0014, step limit).
+
+    The step is ``share`` of the limit. In exact arithmetic no cell can pass the wall's
+    temperature; the stored enthalpies may pass it by rounding, and only by that. The heat that
+    left the body is the heat that crossed its two walls.
+    """
+    curve: EnthalpyTable = build()
+    low_k, high_k = curve.temperature_range_k
+    start_k, wall_k = (high_k, low_k) if cooling else (low_k, high_k)
+    # Conductance 1 between cells and 2 from a wall to the center of its cell, so 3 at most.
+    step = share * curve.minimum_heat_capacity_j_per_m3_k(low_k, high_k) / 3.0
+    enthalpy = np.full(7, float(curve.enthalpy_j_per_m3(start_k)))
+    total = float(np.sum(enthalpy))
+    crossed = 0.0
+    for _ in range(6000):
+        temperature = curve.temperature_k(enthalpy)
+        flux = np.diff(np.concatenate([[wall_k], temperature, [wall_k]]))
+        flux[[0, -1]] *= 2.0
+        enthalpy = enthalpy + step * np.diff(flux)
+        crossed += step * float(flux[-1] - flux[0])
+    np.testing.assert_allclose(curve.temperature_k(enthalpy), wall_k, rtol=1e-14)
+    largest = float(np.max(np.abs(curve.enthalpy_range_j_per_m3)))
+    assert float(np.sum(enthalpy)) - total == pytest.approx(crossed, rel=0.0, abs=1e-10 * largest)
 
 
 def test_shapes_are_kept() -> None:
@@ -357,6 +444,39 @@ def test_values_that_are_not_real_numbers_are_an_error(values: Any) -> None:
         mushy().enthalpy_j_per_m3(values)
     with pytest.raises(TypeError, match="enthalpy_j_per_m3 must be real numbers"):
         mushy().temperature_k(values)
+
+
+def test_large_arrays_give_the_same_values_as_small_ones() -> None:
+    """The work is done in blocks; neither their borders nor the memory order may show."""
+    curve = mushy()
+    temperature = np.linspace(300.0, 600.0, 150_000).reshape(300, 500)
+    enthalpy = curve.enthalpy_j_per_m3(temperature)
+    for method, values in (
+        (curve.enthalpy_j_per_m3, temperature),
+        (curve.temperature_k, enthalpy),
+        (curve.solid_fraction, enthalpy),
+    ):
+        whole = method(values)
+        np.testing.assert_array_equal(whole, np.stack([method(row) for row in values]))
+        np.testing.assert_array_equal(method(values.T), whole.T)
+
+
+def test_the_memory_per_cell_is_little_more_than_the_result() -> None:
+    """The solver looks up every cell in every step, so full-size work arrays would add up."""
+    curve = mushy()
+    temperature = np.linspace(300.0, 600.0, 2_000_000)
+    enthalpy = curve.enthalpy_j_per_m3(temperature)
+    for method, values in (
+        (curve.enthalpy_j_per_m3, temperature),
+        (curve.temperature_k, enthalpy),
+        (curve.solid_fraction, enthalpy),
+    ):
+        tracemalloc.start()
+        method(values)
+        _, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        # The result is 8 bytes per cell; the rest is the work arrays of one block.
+        assert peak / values.size < 12.0
 
 
 def test_the_arrays_are_read_only() -> None:
@@ -381,6 +501,15 @@ def test_the_arrays_are_read_only() -> None:
         # The smallest value is at a point inside the range.
         (sand({300.0: 900.0, 500.0: 700.0, 900.0: 1100.0}, 1000.0), 350.0, 900.0, 700.0e3),
         (sand({300.0: 1200.0, 900.0: 800.0}, 1000.0), 300.0, 600.0, 1000.0e3),
+        # One temperature, as in a run where nothing changes. At a corner of the enthalpy table
+        # the smaller of the two slopes counts, and at the plateau the sensible heat alone.
+        (mushy(), 350.0, 350.0, 150.0e3),
+        (mushy(), 300.0, 300.0, 100.0e3),
+        (mushy(), 600.0, 600.0, 300.0e3),
+        (isothermal(), 450.0, 450.0, 250.0e3),
+        (enthalpy_model(), 400.0, 400.0, 150.0e3),
+        (enthalpy_model(), 500.0, 500.0, 300.0e3),
+        (enthalpy_model(), 450.0, 450.0, 650.0e3),
     ],
 )
 def test_minimum_heat_capacity_by_hand(
@@ -392,8 +521,9 @@ def test_minimum_heat_capacity_by_hand(
 
 
 def test_minimum_heat_capacity_needs_a_range_inside_the_table() -> None:
-    with pytest.raises(ValueError, match="must be below"):
-        mushy().minimum_heat_capacity_j_per_m3_k(400.0, 400.0)
+    for low_k, high_k in ((400.0, 399.0), (math.nan, 400.0), (400.0, math.nan)):
+        with pytest.raises(ValueError, match="must not be above"):
+            mushy().minimum_heat_capacity_j_per_m3_k(low_k, high_k)
     with pytest.raises(ValueError, match="outside the table"):
         mushy().minimum_heat_capacity_j_per_m3_k(299.0, 400.0)
 
@@ -477,6 +607,9 @@ def test_any_alloy_keeps_the_heat_and_inverts_exactly(
     else:
         curve = mushy(freezing, specific_heat)
     low_k, high_k = curve.temperature_range_k
+    np.testing.assert_array_equal(
+        curve.temperature_k(curve.enthalpy_range_j_per_m3), curve.temperature_range_k
+    )
     temperature = np.unique(np.clip(low_k + (high_k - low_k) * np.array(positions), low_k, high_k))
     temperature = temperature[temperature != curve.plateau_temperature_k]
     if temperature.size == 0:

@@ -60,12 +60,34 @@ Range
 
 Nothing is extrapolated (rule 11): the curve exists only where every table it needs has data,
 that is on the common part of the c_p and f_s tables. A temperature or an enthalpy outside it,
-or a NaN, is an error. Because H is rounded, a cell held at the very end of a table can leave it
-by one rounding step, so tables should reach beyond the temperatures of a run.
+or a NaN, is an error, which names the property that ends the range.
+
+The table may end exactly at the lowest or the highest temperature of a run. With a step within
+the limit of ADR 0014 no cell passes that temperature in exact arithmetic, but a cell that
+approaches it can pass it by rounding, typically when it is already within rounding of the end.
+The lookups from an enthalpy therefore take a value outside by no more than
+:attr:`EnthalpyTable.enthalpy_rounding_j_per_m3` as the end of the table. The enthalpy itself is
+not changed, so the solver keeps the energy balance by storing it as it is.
+
+The size of that rounding for one explicit step in float64, with ``eps`` the spacing of floats
+at 1, has two sources:
+
+* The step adds the heat through the faces to H. Those are about a dozen operations on numbers
+  no larger than the span of H, so each contributes up to about ``eps * max|H|``.
+* The temperatures it uses are rounded by about ``eps * T``. The step limit keeps the step
+  times the sum of the conductances over the cell volume at or below the smallest heat capacity
+  of the run, which is not above the heat capacity ``C`` at the end of the table. This error of
+  T therefore moves H by about ``eps * C * T``. Next to ``H = 0`` it is the larger part, and in
+  a narrow table at a high temperature it exceeds ``eps * max|H|``.
+
+Together: ``16 * eps * (max|H| + C * T_max)``, where 16 covers the dozen operations. The excess
+does not grow over the steps: a cell beyond the end counts as being at the end, so its
+neighbors, which are not beyond it, no longer push it further.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -86,6 +108,12 @@ from mrfoundry.solid.solid_fraction import mass_from_volume_solid_fraction
 __all__ = ["EnthalpyTable", "build_enthalpy_table"]
 
 type FloatArray = NDArray[np.float64]
+
+_ROUNDING_OPERATIONS = 16.0
+"""Operations of one explicit step whose rounding may add up (module docstring, "Range")."""
+
+_BLOCK_SIZE = 1 << 14
+"""Values looked up at once. It does not change a result, only the memory for work arrays."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -113,6 +141,8 @@ class EnthalpyTable:
         fully_liquid_enthalpy_j_per_m3: the alloy is fully liquid at and above this enthalpy:
             the lowest temperature with a solid fraction of 0, the end of the plateau, or
             ``H(liquidus)``. ``None`` as above.
+        range_set_by: the property that ends the range at its lowest and at its highest
+            temperature; two of them, joined by "and", where both end there.
         warnings: warnings of every property the table was built from (low confidence, missing
             source). A result computed with the table must carry them (rule 11).
         source_keys: BibTeX keys of those properties, each once.
@@ -125,6 +155,7 @@ class EnthalpyTable:
     segment_heat_capacity_j_per_m3_k: FloatArray
     fully_solid_enthalpy_j_per_m3: float | None
     fully_liquid_enthalpy_j_per_m3: float | None
+    range_set_by: tuple[str, str]
     warnings: tuple[RuleWarning, ...]
     source_keys: tuple[str, ...]
     _linear_j_per_m3: FloatArray
@@ -143,6 +174,18 @@ class EnthalpyTable:
         return float(self.node_enthalpy_j_per_m3[0]), float(self.node_enthalpy_j_per_m3[-1])
 
     @property
+    def enthalpy_rounding_j_per_m3(self) -> float:
+        """How far outside the table an enthalpy may lie and still count as its end.
+
+        It covers the rounding of one explicit step in float64 (module docstring, "Range").
+        """
+        largest = float(np.max(np.abs(self.node_enthalpy_j_per_m3[[0, -1]])))
+        capacity = float(np.max(self.segment_heat_capacity_j_per_m3_k[[0, -1], [0, 1]]))
+        highest_k = float(self.node_temperature_k[-1])
+        eps = float(np.finfo(np.float64).eps)
+        return _ROUNDING_OPERATIONS * eps * (largest + capacity * highest_k)
+
+    @property
     def plateau_temperature_k(self) -> float | None:
         """The temperature at which all latent heat is released, or ``None`` without a plateau."""
         plateaus = np.flatnonzero(np.diff(self.node_temperature_k) == 0.0)
@@ -157,68 +200,78 @@ class EnthalpyTable:
                 temperature of an alloy with a plateau, where H is not unique.
         """
         temperature = float64_array(temperature_k, "temperature_k")
-        self._require_inside(temperature, self.temperature_range_k, "temperature", "K")
+        self._require_inside(temperature, self.temperature_range_k, 0.0, "temperature", "K")
         plateau_k = self.plateau_temperature_k
-        if plateau_k is not None and np.any(temperature == plateau_k):
-            raise ValueError(
-                f"{self.material_id}: the enthalpy at the melting temperature {plateau_k} K is "
-                "not unique; it depends on the solid fraction"
-            )
         nodes = self.node_temperature_k
-        segment = self._segments(nodes, temperature)
-        start = nodes[segment]
-        # The width is above zero: only a temperature equal to the plateau's lies in it.
-        s = (temperature - start) / (nodes[segment + 1] - start)
-        rise = s * (self._linear_j_per_m3[segment] + self._quadratic_j_per_m3[segment] * s)
-        return np.asarray(self.node_enthalpy_j_per_m3[segment] + rise, dtype=np.float64)
+
+        def evaluate(at: FloatArray) -> FloatArray:
+            if plateau_k is not None and np.any(at == plateau_k):
+                raise ValueError(
+                    f"{self.material_id}: the enthalpy at the melting temperature {plateau_k} K "
+                    "is not unique; it depends on the solid fraction"
+                )
+            segment = self._segments(nodes, at)
+            start = nodes[segment]
+            # The width is above zero: only a temperature equal to the plateau's lies in it.
+            s = (at - start) / (nodes[segment + 1] - start)
+            rise = s * (self._linear_j_per_m3[segment] + self._quadratic_j_per_m3[segment] * s)
+            return np.asarray(self.node_enthalpy_j_per_m3[segment] + rise, dtype=np.float64)
+
+        return _in_blocks(evaluate, temperature)
 
     def temperature_k(self, enthalpy_j_per_m3: ArrayLike) -> FloatArray:
         """The temperature at ``enthalpy_j_per_m3``, in the same shape.
 
         Raises:
             TypeError: if the enthalpies are not real numbers.
-            ValueError: if an enthalpy is NaN or outside the table.
+            ValueError: if an enthalpy is NaN or outside the table by more than
+                ``enthalpy_rounding_j_per_m3``.
         """
-        segment, s = self._locate(enthalpy_j_per_m3)
-        return self._between(self.node_temperature_k, segment, s)
+        return self._at_enthalpy(self.node_temperature_k, enthalpy_j_per_m3)
 
     def solid_fraction(self, enthalpy_j_per_m3: ArrayLike) -> FloatArray:
         """The solid fraction by mass at ``enthalpy_j_per_m3``, in the same shape.
 
         Raises:
             TypeError: if the enthalpies are not real numbers.
-            ValueError: if an enthalpy is NaN or outside the table, or the material has no
-                solid fraction (a mold material, or ``thermal_model = "enthalpy"``).
+            ValueError: if an enthalpy is NaN or outside the table by more than
+                ``enthalpy_rounding_j_per_m3``, or the material has no solid fraction (a mold
+                material, or ``thermal_model = "enthalpy"``).
         """
         if self.node_solid_fraction is None:
             raise ValueError(
                 f"{self.material_id} has no solid fraction: only an alloy with thermal_model "
                 "'cp_latent' has one"
             )
-        segment, s = self._locate(enthalpy_j_per_m3)
-        return self._between(self.node_solid_fraction, segment, s)
+        return self._at_enthalpy(self.node_solid_fraction, enthalpy_j_per_m3)
 
     def minimum_heat_capacity_j_per_m3_k(self, low_k: float, high_k: float) -> float:
         """A lower bound of dH/dT from ``low_k`` to ``high_k``, as the step limit needs.
 
         It is the smallest volumetric heat capacity in that range, without the latent heat for
         ``cp_latent`` (which only adds to dH/dT). For ``thermal_model = "enthalpy"`` it is the
-        smallest slope of the table there.
+        smallest slope of the table there. Both temperatures may be the same, as in a run where
+        nothing changes; at a corner of the table the smaller of the two slopes counts then.
 
         Raises:
-            ValueError: if ``low_k`` is not below ``high_k``, or the range leaves the table.
+            ValueError: if ``low_k`` is above ``high_k`` or one is NaN, or the range leaves the
+                table.
         """
-        if not low_k < high_k:
-            raise ValueError(f"low_k {low_k} must be below high_k {high_k}")
+        if not low_k <= high_k:
+            raise ValueError(f"low_k {low_k} must not be above high_k {high_k}")
         self._require_inside(
             np.array([low_k, high_k], dtype=np.float64),
             self.temperature_range_k,
+            0.0,
             "temperature",
             "K",
         )
         start, end = self.node_temperature_k[:-1], self.node_temperature_k[1:]
-        # Segments that share more than a point with the range; never a plateau.
-        used = (np.maximum(start, low_k) < np.minimum(end, high_k)) & (start < end)
+        if low_k < high_k:  # segments that share more than a point with the range
+            used = np.maximum(start, low_k) < np.minimum(end, high_k)
+        else:  # segments that contain the point
+            used = (start <= low_k) & (low_k <= end)
+        used &= start < end  # never a plateau
         start, end = start[used], end[used]
         left, right = self.segment_heat_capacity_j_per_m3_k[used].T
         # Linear within a segment, so the smallest value is at an end of the used part.
@@ -228,10 +281,18 @@ class EnthalpyTable:
         ]
         return float(np.min(ends))
 
-    def _locate(self, enthalpy_j_per_m3: ArrayLike) -> tuple[NDArray[np.intp], FloatArray]:
-        """The segment of each enthalpy and its position ``s`` from 0 to 1 in the segment."""
+    def _at_enthalpy(self, values_at_nodes: FloatArray, enthalpy_j_per_m3: ArrayLike) -> FloatArray:
+        """Temperature or solid fraction, both linear in ``s`` along a segment."""
         enthalpy = float64_array(enthalpy_j_per_m3, "enthalpy_j_per_m3")
-        self._require_inside(enthalpy, self.enthalpy_range_j_per_m3, "enthalpy", "J/m3")
+        bounds = self.enthalpy_range_j_per_m3
+        self._require_inside(enthalpy, bounds, self.enthalpy_rounding_j_per_m3, "enthalpy", "J/m3")
+        return _in_blocks(
+            lambda at: self._between(values_at_nodes, *self._locate(np.clip(at, *bounds))),
+            enthalpy,
+        )
+
+    def _locate(self, enthalpy: FloatArray) -> tuple[NDArray[np.intp], FloatArray]:
+        """The segment of each enthalpy and its position ``s`` from 0 to 1 in the segment."""
         nodes = self.node_enthalpy_j_per_m3
         segment = self._segments(nodes, enthalpy)
         linear = self._linear_j_per_m3[segment]
@@ -254,17 +315,41 @@ class EnthalpyTable:
         return np.asarray(np.where(s == 1.0, right, left + (right - left) * s), dtype=np.float64)
 
     def _require_inside(
-        self, values: FloatArray, bounds: tuple[float, float], name: str, unit: str
+        self,
+        values: FloatArray,
+        bounds: tuple[float, float],
+        tolerance: float,
+        name: str,
+        unit: str,
     ) -> None:
         low, high = bounds
-        outside = ~((values >= low) & (values <= high))  # also true for NaN
-        if np.any(outside):
-            first = float(values[outside].flat[0])
-            raise ValueError(
-                f"{self.material_id}: {name} {first} {unit} is outside the table "
-                f"({low} to {high} {unit}) and it is not extrapolated "
-                f"({int(np.count_nonzero(outside))} of {values.size} values)"
-            )
+        accepted_low, accepted_high = low - tolerance, high + tolerance
+        # The smallest and the largest value need no work array; both are NaN if one value is.
+        if not values.size or (np.min(values) >= accepted_low and np.max(values) <= accepted_high):
+            return
+        outside = ~((values >= accepted_low) & (values <= accepted_high))  # also true for NaN
+        first = float(values[outside].flat[0])
+        low_k, high_k = self.temperature_range_k
+        low_set_by, high_set_by = self.range_set_by
+        raise ValueError(
+            f"{self.material_id}: {name} {first} {unit} is outside the table "
+            f"({low} to {high} {unit}) and it is not extrapolated "
+            f"({int(np.count_nonzero(outside))} of {values.size} values); the table ends at "
+            f"{low_k} K by {low_set_by} and at {high_k} K by {high_set_by}"
+        )
+
+
+def _in_blocks(evaluate: Callable[[FloatArray], FloatArray], values: FloatArray) -> FloatArray:
+    """``evaluate`` applied to one block of values after the other, in the shape of ``values``.
+
+    The work arrays then have the size of a block and not of the whole grid.
+    """
+    result = np.empty(values.shape, dtype=np.float64)
+    flat, flat_result = values.reshape(-1), result.reshape(-1)
+    for first in range(0, flat.size, _BLOCK_SIZE):
+        block = slice(first, first + _BLOCK_SIZE)
+        flat_result[block] = evaluate(flat[block])
+    return result
 
 
 def build_enthalpy_table(material: ResolvedMaterial) -> EnthalpyTable:
@@ -393,17 +478,17 @@ def _sensible_and_latent(
     latent_heat: float,
 ) -> EnthalpyTable:
     """The curve from c_p and, for an alloy, a solid fraction table or a melting temperature."""
-    tables = [specific_heat]
+    tables = {"specific_heat_j_per_kg_k": specific_heat}
     if isinstance(freezing, PiecewiseLinearTable):
-        tables.append(freezing)
-    low = max(table.x_min for table in tables)
-    high = min(table.x_max for table in tables)
+        tables["solid_fraction"] = freezing
+    low = max(table.x_min for table in tables.values())
+    high = min(table.x_max for table in tables.values())
     if not low < high:
         raise ValueError(
             f"{properties.material_id}: the specific heat table ({specific_heat.x_min} to "
             f"{specific_heat.x_max} K) and the solid fraction table have no common range"
         )
-    points = {at for table in tables for at in table.x if low <= at <= high}
+    points = {at for table in tables.values() for at in table.x if low <= at <= high}
     if isinstance(freezing, float):
         points.add(freezing)
     temperature = sorted(points)
@@ -425,6 +510,10 @@ def _sensible_and_latent(
         latent_j_per_m3=np.zeros(capacity.size - 1) if solid is None else -latent * np.diff(solid),
         first_enthalpy=0.0 if solid is None else latent * (1.0 - float(solid[0])),
         solid_fraction=solid,
+        range_set_by=(
+            " and ".join(name for name, table in tables.items() if table.x_min == low),
+            " and ".join(name for name, table in tables.items() if table.x_max == high),
+        ),
     )
 
 
@@ -439,6 +528,7 @@ def _enthalpy_model(properties: _Properties, density: float) -> EnthalpyTable:
         latent_j_per_m3=np.zeros(slope.size),
         first_enthalpy=density * table.y[0],
         solid_fraction=None,
+        range_set_by=("enthalpy_j_per_kg", "enthalpy_j_per_kg"),
     )
     # The solidification times need these two, because this model has no solid fraction.
     limits = []
@@ -467,6 +557,7 @@ def _curve(
     latent_j_per_m3: FloatArray,
     first_enthalpy: float,
     solid_fraction: FloatArray | None,
+    range_set_by: tuple[str, str],
 ) -> EnthalpyTable:
     """Integrate the segments into the nodes of the table."""
     width = np.diff(temperature_k)
@@ -497,6 +588,7 @@ def _curve(
         segment_heat_capacity_j_per_m3_k=capacity,
         fully_solid_enthalpy_j_per_m3=limits[0],
         fully_liquid_enthalpy_j_per_m3=limits[1],
+        range_set_by=range_set_by,
         warnings=properties.warnings(),
         source_keys=properties.source_keys(),
         _linear_j_per_m3=linear,
