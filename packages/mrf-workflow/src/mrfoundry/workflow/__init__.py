@@ -55,6 +55,7 @@ from mrfoundry.workflow.hot_spots import (
 from mrfoundry.workflow.model_import import (
     IMPORT_STEP_NAME,
     ImportResult,
+    TemporaryFolderError,
     create_project_from_import,
     import_casting_model,
     import_casting_model_from_project,
@@ -109,6 +110,7 @@ __all__ = [
     "SourcedValue",
     "SqrtMassPourTime",
     "StageReporter",
+    "TemporaryFolderError",
     "VelocityLimitInput",
     "analyze_casting_model",
     "analyze_hot_spots",

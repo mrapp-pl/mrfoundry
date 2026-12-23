@@ -23,6 +23,20 @@ def test_importing_the_cli_does_not_load_vtk() -> None:
     assert run.stdout.strip() == ""
 
 
+def test_the_modules_of_hot_spots_do_not_load_qt() -> None:
+    probe = (
+        "import sys\n"
+        "import mrfoundry.app.cli_hot_spots\n"
+        "import mrfoundry.app.feeding_zone_rows\n"  # imported when the command runs
+        "import mrfoundry.app.position_text\n"
+        "print(sorted(m for m in sys.modules if m.split('.')[0] in ('PySide6', 'shiboken6')))\n"
+    )
+    run = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True, check=True, timeout=120
+    )
+    assert run.stdout.strip() == "[]"
+
+
 def test_cubic_spacing_is_one_number() -> None:
     assert _spacing((0.004, 0.004, 0.004)) == "4"
 

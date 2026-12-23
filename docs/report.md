@@ -290,6 +290,8 @@ HTML report; the look is plainer. Known limitations:
   "10.9091 mm (0.010909090909089954 m)"), the grid provenance has a normal heading instead of
   `<details>`, and the tables use cell padding and a label column width that `QTextDocument`
   honors, so labels do not touch their values.
+- The text and the tables start 15 mm from every edge of the page. The page number is in the
+  bottom margin, at the right.
 - `max-width`, `word-break` and the report font are ignored; the default system font is used.
   Very long hashes and file names wrap at fixed points, not at a chosen one.
 - The page background and the tooltips (`title`, `data-si`) of the HTML do not exist in a PDF;

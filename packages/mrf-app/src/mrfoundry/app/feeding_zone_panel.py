@@ -738,7 +738,8 @@ class FeedingZonePanel(QDockWidget):
         zones: tuple[ZoneRow, ...] = ()
         necks: tuple[NeckRow, ...] = ()
         if analysis is not None:
-            zones = zone_rows(analysis.zones, decimal_point)
+            spacing_m = analysis.hot_spots.field.grid.spacing_m
+            zones = zone_rows(analysis.zones, spacing_m, decimal_point)
             necks = neck_rows(analysis.necks, decimal_point)
         self.zone_table.setRowCount(len(zones))
         for row, zone_row in enumerate(zones):
