@@ -147,7 +147,7 @@ and when the project has no casting model. The "Project" table counts these anal
 | Modulus cooling area A | The cooling surface used, in cm2. |
 | Modulus contact area | Surface in contact with neighboring regions, not counted as cooling, in cm2 (0 for a single region). |
 | Modulus unattributed area | Casting surface with no region voxel near it, in cm2. |
-| Model volume (reference) | The volume enclosed by the surface mesh, in cm3, or `not stored`. Compare it with V: the voxel volume approximates the mesh volume, and the difference is an error the modulus carries. |
+| Model volume (reference) | The volume enclosed by the surface mesh, in cm3, or `not stored`. Where separate bodies overlap, the overlap counts once, as in V. Compare it with V: the voxel volume approximates the mesh volume, and the difference is an error the modulus carries. |
 | Voxels required across the wall | The minimum number of voxels across the thinnest wall that the analysis asked for (4 in the example). Below it the out-of-range warning above is raised. |
 | Timings | Seconds per stage (`model_import`, `grid_generation`, ...), or `none recorded`. |
 | Results file | The path of the stored distance field (`results/distance_field_001.npz`) and its SHA-256, or `none` (for example when the analysis was run with `--no-field`). |

@@ -16,7 +16,10 @@ command and by the desktop app when a project is open. It chains the layers:
    whole casting as one region (ADR 0005, option 1; feeding zones come with M1): the
    voxel volume over the area of the surface mesh, with a warning when the voxel volume
    deviates from the volume enclosed by the surface mesh by more than
-   :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_RTOL` (8 %);
+   :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_RTOL` (8 %). Where bodies
+   overlap, both volumes count the overlap once
+   (:func:`~mrfoundry.analysis.modulus.union_reference_volume_m3`); a mesh that gives no such
+   volume gets a warning that the check was not possible;
 5. optionally the distance field is written as a compressed ``.npz`` file under
    ``results/``;
 6. an :class:`~mrfoundry.project.AnalysisRecord` with the full provenance (the modulus in
@@ -43,7 +46,7 @@ import os
 import time
 import zipfile
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -65,9 +68,12 @@ from mrfoundry.analysis.modulus import (
     MODULUS_METHOD_VERSION,
     RegionModulus,
     casting_modulus,
+    reference_volume_warning,
+    union_reference_volume_m3,
 )
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.geometry.model_readers import ReaderRegistry
+from mrfoundry.geometry.shells import count_shells
 from mrfoundry.geometry.surface_mesh import ImportWarning, SurfaceMesh
 from mrfoundry.mesh import GeneratedVoxelGrid, VoxelGrid, generate_voxel_grid
 from mrfoundry.project import (
@@ -205,11 +211,12 @@ def analyze_casting_model(
     if report_stage is not None:
         report_stage(STAGE_MODULUS)
     start = time.perf_counter()
+    reference_volume_m3, reference_warnings = _reference_volume(generated, mesh)
     modulus = casting_modulus(
-        generated.grid,
-        mesh.triangles_m,
-        reference_volume_m3=_reference_volume_m3(generated, mesh),
+        generated.grid, mesh.triangles_m, reference_volume_m3=reference_volume_m3
     )
+    if reference_warnings:
+        modulus = replace(modulus, warnings=(*modulus.warnings, *reference_warnings))
     timings = {**analysis.timings_s, STAGE_MODULUS: time.perf_counter() - start}
     return CastingModelAnalysis(
         analysis=analysis,
@@ -219,12 +226,52 @@ def analyze_casting_model(
     )
 
 
-def _reference_volume_m3(generated: GeneratedVoxelGrid, mesh: SurfaceMesh) -> float | None:
-    """The volume enclosed by the surface mesh, as the grid's fill check counts it."""
-    if generated.fill_check is not None:
-        return generated.fill_check.mesh_volume_m3
-    volume = mesh.volume_m3
-    return volume if math.isfinite(volume) and volume > 0.0 else None
+def _reference_volume(
+    generated: GeneratedVoxelGrid, mesh: SurfaceMesh
+) -> tuple[float | None, tuple[RuleWarning, ...]]:
+    """The reference volume of the modulus check, or ``None`` with the warning that the mesh
+    gives none. The stacked voxel volume is the one of the grid's fill check."""
+    fill = generated.fill_check
+    if fill is None:
+        volume = mesh.volume_m3
+        return (volume if math.isfinite(volume) and volume > 0.0 else None), ()
+    # Without a consistent orientation the fill cannot tell an overlap (parity rule).
+    if count_shells(mesh) > 1 and not mesh.to_trimesh().is_winding_consistent:
+        return None, (unknown_overlap_warning("the modulus"),)
+    return union_reference_volume(
+        fill.mesh_volume_m3, fill.voxel_volume_m3, generated.grid, subject="the modulus"
+    )
+
+
+def unknown_overlap_warning(subject: str) -> RuleWarning:
+    """The warning that ``subject`` has no reference volume, as the overlap is not known."""
+    return reference_volume_warning(
+        subject=subject,
+        reason=(
+            "the triangles of the surface mesh are not consistently oriented, so the volume "
+            "of its bodies and of their overlap is not known"
+        ),
+    )
+
+
+def union_reference_volume(
+    enclosed_volume_m3: float, stacked_volume_m3: float, grid: VoxelGrid, *, subject: str
+) -> tuple[float | None, tuple[RuleWarning, ...]]:
+    """:func:`~mrfoundry.analysis.modulus.union_reference_volume_m3`, or ``None`` with a
+    warning about ``subject`` where the result is not a positive volume."""
+    volume = union_reference_volume_m3(enclosed_volume_m3, stacked_volume_m3, grid)
+    if volume > 0.0:
+        return volume, ()
+    return None, (
+        reference_volume_warning(
+            subject=subject,
+            reason=(
+                "the bodies of the model overlap, and the voxel grid counts more overlap than "
+                "the bodies have volume"
+            ),
+            value_m3=volume,
+        ),
+    )
 
 
 def modulus_record(modulus: RegionModulus) -> ModulusRecord:
