@@ -191,9 +191,11 @@ def save_project(
         OSError: The temporary file cannot be created for another reason, or
             ``path`` itself, or that folder, is a symbolic link that loops
             (``errno.ELOOP``, raised before any temporary file is created); the
-            ``filename`` is ``path``. Or the temporary file cannot be written or
-            moved into place: that error may name the temporary file, which is
-            removed all the same.
+            ``filename`` is ``path``. Or the temporary file cannot be written, synced
+            or moved into place, for example because the disk is full
+            (``errno.ENOSPC``): the error keeps its class and ``errno``, its
+            ``filename`` is ``path`` and it does not name the temporary file, which
+            is removed.
     """
     _check_size_limit(max_uncompressed_bytes)
     if project.schema_version != CURRENT_SCHEMA_VERSION:
@@ -247,8 +249,12 @@ def save_project(
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp_name, target)
-    except BaseException:
-        Path(tmp_name).unlink(missing_ok=True)
+    except BaseException as error:
+        # A failed removal must not hide the error that stopped the save.
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_name)
+        if isinstance(error, OSError):
+            raise _save_write_error(error, tmp_name, path) from error
         raise
 
 
@@ -515,6 +521,17 @@ def _create_save_temp_file(target: Path, path: str | os.PathLike[str]) -> tuple[
             f"{reason}"
         )
         raise type(error)(error.errno, msg, os.fspath(path)) from error
+
+
+def _save_write_error(error: OSError, tmp_name: str, path: str | os.PathLike[str]) -> OSError:
+    """Return an error like ``error`` that names ``path`` instead of the temporary file.
+
+    A failed write names no file and a failed ``os.replace`` names the temporary file, so
+    neither says which project was not saved. The class and ``errno`` stay the same.
+    """
+    # An ``OSError`` raised with only a text has no ``strerror``.
+    reason = (error.strerror or str(error)).replace(tmp_name, os.fspath(path))
+    return type(error)(error.errno, f"cannot save the project: {reason}", os.fspath(path))
 
 
 def _check_size_limit(max_uncompressed_bytes: int) -> None:

@@ -161,6 +161,89 @@ def test_failed_replace_keeps_the_existing_file_and_leaves_no_temp_files(
     assert [p.name for p in tmp_path.iterdir()] == ["bracket.mrcast"]
 
 
+def _fail_write(monkeypatch: pytest.MonkeyPatch) -> tuple[int, type[OSError]]:
+    """Simulate a disk that fills up after the first 100 bytes of the temporary file."""
+
+    class FullDisk(io.FileIO):
+        def write(self, data: Any, /) -> int:
+            if self.tell() >= 100:
+                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))  # names no file
+            return super().write(memoryview(data)[:100])
+
+    def full_fdopen(fd: int, mode: str) -> io.BufferedWriter:
+        return io.BufferedWriter(FullDisk(fd, mode))
+
+    monkeypatch.setattr(os, "fdopen", full_fdopen)
+    return errno.ENOSPC, OSError
+
+
+def _fail_fsync(monkeypatch: pytest.MonkeyPatch) -> tuple[int, type[OSError]]:
+    def failing_fsync(fd: int) -> None:
+        raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    monkeypatch.setattr(os, "fsync", failing_fsync)
+    return errno.EIO, OSError
+
+
+def _fail_replace(monkeypatch: pytest.MonkeyPatch) -> tuple[int, type[OSError]]:
+    def failing_replace(src: str, dst: Path) -> None:
+        # As the system raises it: with the temporary file as the first file name.
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), src, None, str(dst))
+
+    monkeypatch.setattr(os, "replace", failing_replace)
+    return errno.EACCES, PermissionError
+
+
+@pytest.mark.parametrize("existing", [False, True], ids=["new", "existing"])
+@pytest.mark.parametrize("fail", [_fail_write, _fail_fsync, _fail_replace])
+def test_save_that_cannot_write_its_temp_file_names_the_target(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fail: Callable[[pytest.MonkeyPatch], tuple[int, type[OSError]]],
+    existing: bool,
+) -> None:
+    project, files = _small_project()
+    path = tmp_path / "bracket.mrcast"
+    if existing:
+        save_project(project, path, files)
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+
+    with monkeypatch.context() as patch:
+        code, error_type = fail(patch)
+        with pytest.raises(error_type, match="cannot save the project") as excinfo:
+            save_project(project.model_copy(update={"name": "Bracket rev B"}), path, files)
+
+    assert type(excinfo.value) is error_type
+    assert excinfo.value.errno == code
+    assert excinfo.value.filename == str(path)
+    assert excinfo.value.filename2 is None
+    message = str(excinfo.value)
+    assert os.strerror(code) in message
+    assert message.count(path.name) == 1  # named once, and no temporary file
+    assert ".tmp" not in message
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
+
+
+def test_a_temp_file_that_cannot_be_removed_does_not_hide_the_save_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, files = _small_project()
+    path = tmp_path / "bracket.mrcast"
+
+    def failing_unlink(name: Any, *args: object, **kwargs: object) -> NoReturn:
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), os.fspath(name))
+
+    with monkeypatch.context() as patch:
+        code, _ = _fail_write(patch)
+        patch.setattr(os, "unlink", failing_unlink)
+        with pytest.raises(OSError, match="cannot save the project") as excinfo:
+            save_project(project, path, files)
+
+    assert excinfo.value.errno == code
+    assert excinfo.value.filename == str(path)
+    assert ".tmp" not in str(excinfo.value)
+
+
 def test_interrupted_write_leaves_no_temp_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
