@@ -38,7 +38,8 @@ numbers and hands back the points that the user places, moves or deletes in the 
 belongs to one drawn model, so a new one is made when the model is drawn anew.
 
 The inputs belong to a casting: when the window shows another one, they are emptied. The user was
-asked about unsaved inputs before (``MainWindow.maybe_save_changes``).
+asked about unsaved inputs before (``MainWindow.maybe_save_changes``), and cannot enter new ones
+until the other casting is there.
 """
 
 from __future__ import annotations
@@ -58,6 +59,7 @@ from mrfoundry.app.error_texts import describe_error, log_error, show_error_dial
 from mrfoundry.app.gating_input_panel import GatingInputPanel
 from mrfoundry.app.gating_result_panel import GatingResultPanel
 from mrfoundry.app.ingate_picking import IngatePicker, Point
+from mrfoundry.app.main_window_project import JOB_CREATE_PROJECT, JOB_IMPORT, JOB_OPEN_PROJECT
 from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.recent_projects import read_setting
 from mrfoundry.app.window_geometry import WINDOW_STATE_SETTINGS_KEY
@@ -85,12 +87,13 @@ __all__ = [
     "gating_error_text",
     "model_replaced",
     "on_ingate_placed",
-    "on_panel_toggled",
     "on_placing_changed",
     "place_ingates",
     "place_panels_after_restore",
     "retranslate_gating_actions",
     "show_gating_inputs",
+    "show_gating_result",
+    "stop_placing_without_panel",
     "update_gating",
 ]
 
@@ -99,6 +102,8 @@ _log = logging.getLogger(__name__)
 JOB_GATING: Final = "gating"
 """Analysis > Calculate gating system: the gating calculation, which stores nothing."""
 
+_LOADING_JOBS: Final = (JOB_IMPORT, JOB_CREATE_PROJECT, JOB_OPEN_PROJECT)
+"""The jobs that end with another casting, which empties the input panel."""
 _MIN_VIEW_WIDTH_PX: Final = 400
 """With a narrower 3D view the Workflow steps panel is closed, to have room to place ingates."""
 _DISTANCE_DIGITS: Final = 4
@@ -149,7 +154,10 @@ def add_gating_panels(window: MainWindow) -> None:
     window.gating_input_panel.inputs_changed.connect(window._update_gating)
     window.gating_input_panel.calculation_requested.connect(window.calculate_gating)
     window.gating_input_panel.placing_requested.connect(window._place_ingates)
-    window.gating_input_panel.toggleViewAction().triggered.connect(window._on_gating_panel_toggled)
+    window.gating_input_panel.toggleViewAction().triggered.connect(window._on_gating_inputs_toggled)
+    window.gating_result_panel.toggleViewAction().triggered.connect(
+        window._on_gating_result_toggled
+    )
 
 
 def _stack_panels(window: MainWindow) -> None:
@@ -198,30 +206,32 @@ def show_gating_inputs(window: MainWindow) -> None:
     _make_room_for_the_view(window)
 
 
-def _make_room_for_the_view(window: MainWindow) -> None:
+def show_gating_result(window: MainWindow) -> str:
+    """Show the result panel in front, with room for the 3D view; return what was closed for it."""
+    window.gating_result_panel.show()
+    window.gating_result_panel.raise_()
+    return _make_room_for_the_view(window)
+
+
+def _make_room_for_the_view(window: MainWindow) -> str:
+    """Close the Workflow steps panel if the 3D view is too narrow; return the message about it."""
     layout, view, steps = window.layout(), window.centralWidget(), window.workflow_steps_panel
     if layout is None or view is None or not window.isVisible():
-        return
+        return ""
     layout.activate()  # the widths are those from before the show until then
     if view.width() >= _MIN_VIEW_WIDTH_PX or steps.isHidden() or steps.isFloating():
-        return
+        return ""
     steps.hide()
     layout.activate()
     left = window.project_panel
     window.resizeDocks([left], [left.minimumSizeHint().width()], Qt.Orientation.Horizontal)
-    window.statusBar().showMessage(
-        QCoreApplication.translate(
-            "MainWindow",
-            "The panel Workflow steps was closed to make room for the 3D view. The View menu shows "
-            "it again.",
-        )
+    message = QCoreApplication.translate(
+        "MainWindow",
+        "The panel Workflow steps was closed to make room for the 3D view. The View menu shows it "
+        "again.",
     )
-
-
-def on_panel_toggled(window: MainWindow, shown: bool) -> None:
-    """Treat the entry of the input panel in the View menu like the one in the Analysis menu."""
-    if shown:
-        show_gating_inputs(window)
+    window.statusBar().showMessage(message)
+    return message
 
 
 # -- state -----------------------------------------------------------------------------
@@ -239,6 +249,11 @@ def _request(window: MainWindow) -> GatingRequest | None:
         inputs=inputs,
         from_parting_plane=window.gating_input_panel.takes_offered_gate_level,
     )
+
+
+def _is_loading(window: MainWindow) -> bool:
+    """Whether a job runs that ends with another casting."""
+    return window.is_busy and window._worker_kind in _LOADING_JOBS
 
 
 def _missing_text(window: MainWindow, request: GatingRequest | None) -> str:
@@ -284,6 +299,10 @@ def update_gating(window: MainWindow) -> None:
     missing = _missing_text(window, request)
     can_calculate = request is not None and not window.is_busy
     panel.set_calculation_state(can_calculate, missing)
+    loading = _is_loading(window)
+    panel.set_editable(not loading)
+    if loading and state.picker is not None:
+        state.picker.stop()
     window.gating_inputs_action.setEnabled(window._import_result is not None)
     window.calculate_gating_action.setEnabled(can_calculate)
     window.calculate_gating_action.setStatusTip(
@@ -344,7 +363,7 @@ def calculate(window: MainWindow) -> bool:
         JOB_GATING,
         partial(_run, request),
         on_success=partial(_on_succeeded, window, request),
-        on_failure=partial(_on_failed, window),
+        on_failure=partial(_on_failed, window, request),
     )
 
 
@@ -357,12 +376,12 @@ def _on_succeeded(window: MainWindow, request: GatingRequest, result: object) ->
     state.outdated = not current
     panel.set_result(cast("Result[GatingCalculation]", result) if current else None)
     panel.set_note(_note(window))
-    panel.show()
-    panel.raise_()
+    closed = show_gating_result(window)
     if current:
-        window._job_done_message = QCoreApplication.translate(
+        done = QCoreApplication.translate(
             "MainWindow", "Gating system calculated. Warnings: {count}."
         ).format(count=len(result.warnings))
+        window._job_done_message = f"{done} {closed}".rstrip()
 
 
 def _note(window: MainWindow) -> str:
@@ -409,8 +428,13 @@ def _distance_text(distance_m: float, decimal_point: str) -> str:
 # -- errors ----------------------------------------------------------------------------
 
 
-def _on_failed(window: MainWindow, error: BaseException) -> None:
+def _on_failed(window: MainWindow, request: GatingRequest, error: BaseException) -> None:
     log_error(_log, "calculating the gating system", error)
+    window._gating.outdated = request != _request(window)
+    window.gating_result_panel.set_note(_note(window))
+    if window._gating.outdated:  # the reason may be corrected already
+        show_gating_result(window)
+        return
     show_error_dialog(
         window,
         QCoreApplication.translate("MainWindow", "Gating calculation failed"),
@@ -455,6 +479,8 @@ def _known_reasons() -> tuple[tuple[str, _Text], ...]:
         (r"^the gating ratio \S+ does not grow downstream", _not_growing_text),
         (r"does not reach the bottom of the casting|reaches no part", _no_metal_text),
         (r"surface mesh does not (enclose|bound)|does not bound a casting", _open_mesh_text),
+        (r"^filter_count = \d+ is above (?P<limit>\d+)", _count_text),
+        (r"^the number of ingates, \d+, must be from 1 to (?P<limit>\d+)", _count_text),
         (r"floating-point range|must be a normal float|float range|float type", _range_text),
     )
 
@@ -504,6 +530,13 @@ def _open_mesh_text(_found: dict[str, str], _decimal_point: str) -> str:
     )
 
 
+def _count_text(found: dict[str, str], _decimal_point: str) -> str:
+    return QCoreApplication.translate(
+        "MainWindow",
+        "There are too many ingates or filters: the calculation takes at most {limit} of each.",
+    ).format(limit=found["limit"])
+
+
 def _range_text(_found: dict[str, str], _decimal_point: str) -> str:
     return QCoreApplication.translate(
         "MainWindow",
@@ -536,7 +569,8 @@ def _show_placing(window: MainWindow) -> None:
 
 
 def _can_place(window: MainWindow) -> bool:
-    return window.has_shown_model and window._import_result is not None
+    shows_casting = window.has_shown_model and window._import_result is not None
+    return shows_casting and not _is_loading(window)
 
 
 def _current_picker(window: MainWindow, *, create: bool) -> IngatePicker | None:
@@ -568,11 +602,19 @@ def on_placing_changed(window: MainWindow) -> None:
 
 
 def _show_markers(window: MainWindow) -> None:
-    """Show the points of the input panel as markers, and end the placing when it is closed."""
+    """Show the points of the input panel as markers."""
     points = window.gating_input_panel.ingate_points_m
     picker = _current_picker(window, create=any(point is not None for point in points))
     if picker is not None:
         picker.set_points(points)
-        if picker.is_active and window.gating_input_panel.isHidden():
-            picker.stop()
     _show_placing(window)
+
+
+def stop_placing_without_panel(window: MainWindow) -> None:
+    """End the placing when the input panel was closed.
+
+    Call it after the events of the change: Qt hides a panel for a moment when it is undocked.
+    """
+    picker = window._gating.picker
+    if picker is not None and window.gating_input_panel.isHidden():
+        picker.stop()

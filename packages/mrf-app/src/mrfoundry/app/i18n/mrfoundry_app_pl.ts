@@ -2816,7 +2816,7 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     </message>
     <message>
         <source>The gating ratio does not agree with the system type: its smallest area is {element}. In a pressurized system it must be the ingates, in the other two the sprue bottom.</source>
-        <translation>Przełożenie układu nie zgadza się z typem układu: najmniejsze pole ma {element}. W układzie ciśnieniowym muszą to być wlewy doprowadzające, w dwóch pozostałych dół wlewu głównego.</translation>
+        <translation>Przełożenie układu nie zgadza się z typem układu: najmniejsze jest pole: {element}. W układzie ciśnieniowym muszą to być wlewy doprowadzające, w dwóch pozostałych dół wlewu głównego.</translation>
     </message>
     <message>
         <source>The gating ratio does not agree with the system type: in an unpressurized system the areas of the runner and of the ingates must both be larger than that of the sprue bottom.</source>
@@ -2829,6 +2829,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>The surface of the model does not enclose the volume of a casting. Repair the model in CAD first.</source>
         <translation>Powierzchnia modelu nie zamyka objętości odlewu. Najpierw napraw model w programie CAD.</translation>
+    </message>
+    <message>
+        <source>There are too many ingates or filters: the calculation takes at most {limit} of each.</source>
+        <translation>Za dużo wlewów doprowadzających albo filtrów: obliczenie przyjmuje najwyżej {limit} jednych i drugich.</translation>
     </message>
     <message>
         <source>An input is far too large or too small to calculate with. Check the numbers and their units.</source>

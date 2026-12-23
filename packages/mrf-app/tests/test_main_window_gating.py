@@ -330,6 +330,31 @@ def test_the_panels_leave_a_usable_3d_view_at_the_default_size(
     assert view.width() >= _USABLE_VIEW_PX
 
 
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_the_result_alone_leaves_a_usable_3d_view(session: _Session, language: str) -> None:
+    window = session.start(language=language)
+    session.new_project()
+    window.gating_inputs_action.trigger()
+    session.load()
+    window.gating_input_panel.close()
+    view = window.centralWidget()
+    assert view is not None
+
+    window.workflow_steps_panel.show()
+    session.settle()
+    window.calculate_gating_action.trigger()
+    session.finish_job()
+    assert window.gating_result_panel.isVisible()
+    assert view.width() >= _USABLE_VIEW_PX
+
+    window.gating_result_panel.close()
+    window.workflow_steps_panel.show()
+    session.settle()
+    window.gating_result_panel.toggleViewAction().trigger()
+    session.settle()
+    assert view.width() >= _USABLE_VIEW_PX
+
+
 def test_a_wide_window_keeps_the_workflow_steps(session: _Session) -> None:
     window = session.start()
     window.resize(3000, 1000)
@@ -472,6 +497,19 @@ def test_an_entered_gate_level_does_not_follow_the_parting_plane(session: _Sessi
     assert window.gating_result_panel.result is not None
 
 
+def test_a_parting_height_still_being_typed_is_used(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    window.set_parting_plane(0.01)
+    session.load(gate_level_m=None)
+    window.parting_plane_panel.offset_spin.lineEdit().setText("20.00")
+    assert window.calculate_gating()
+    session.finish_job()
+    _assert_same(
+        _shown(session), _expected(session, dataclasses.replace(_INPUTS, gate_level_m=0.02))
+    )
+
+
 def test_the_offered_level_is_checked_against_the_metal_level(session: _Session) -> None:
     window = session.start()
     session.new_project()
@@ -565,17 +603,17 @@ _ERRORS: dict[str, tuple[dict[str, Any], str, str]] = {
     "ratio of a pressurized system": (
         {"gating_ratio": _ratio((1.0, 2.0, 2.0), "pressurized")},
         "its smallest area is the sprue bottom",
-        "najmniejsze pole ma dół wlewu głównego",
+        "najmniejsze jest pole: dół wlewu głównego",
     ),
     "ratio with the choke at the runner": (
         {"gating_ratio": _ratio((3.0, 1.0, 2.0), "unpressurized")},
         "its smallest area is the runner",
-        "najmniejsze pole ma belka wlewowa",
+        "najmniejsze jest pole: belka wlewowa",
     ),
     "ratio with the choke at the ingates": (
         {"gating_ratio": _ratio((3.0, 2.0, 1.0), "unpressurized")},
         "its smallest area is the ingates",
-        "najmniejsze pole ma wlewy doprowadzające",
+        "najmniejsze jest pole: wlewy doprowadzające",
     ),
     "ratio that does not grow": (
         {"gating_ratio": _ratio((1.0, 1.0, 2.0), "unpressurized")},
@@ -586,6 +624,11 @@ _ERRORS: dict[str, tuple[dict[str, Any], str, str]] = {
         {"gate_level_m": -0.3, "metal_level_m": -0.1},
         "The metal level does not reach the casting",
         "Poziom metalu nie sięga odlewu",
+    ),
+    "too many filters": (
+        {"filters": FilterInput(count=1001, filter_to_choke_ratio=SourcedValue(4.0, ()))},
+        "at most 1000 of each",
+        "najwyżej 1000",
     ),
     "a number far too large": (
         {"pour_time": ManualPourTime(pour_time_s=1e307), "gating_mass_kg": 1e-300},
@@ -609,6 +652,30 @@ def test_an_error_of_the_calculation_is_shown_with_its_reason(
     assert {"en": english, "pl": polish}[language] in text
     assert window.gating_result_panel.result is None
     assert window.gating_input_panel.calculate_button.isEnabled()
+
+
+def test_too_many_ingates_are_named_as_the_reason(session: _Session) -> None:
+    session.start()
+    box = trimesh.creation.box(extents=[0.2, 0.1, 0.1])
+    mesh = SurfaceMesh.from_arrays(box.vertices, box.faces)
+    many = dataclasses.replace(_INPUTS, ingates=(_INPUTS.ingates[0],) * 1001)
+    with pytest.raises(ValueError, match="number of ingates") as raised:
+        calculate_gating(mesh, _Z_UP, many)
+    assert "at most 1000 of each" in gating_error_text(raised.value, ".")
+
+
+def test_an_error_of_inputs_corrected_meanwhile_is_not_shown(
+    session: _Session, dialogs: _Dialogs
+) -> None:
+    window = session.start()
+    session.new_project()
+    session.load(flow_split=(0.25, 0.5))
+    assert window.calculate_gating()
+    window.gating_input_panel.ingates.rows[0].split.edit.setText("0.5")
+    session.finish_job()
+    assert not dialogs.errors
+    assert window.gating_result_panel.isVisible()
+    assert "Calculate again" in window.gating_result_panel.note_label.text()
 
 
 def test_an_open_model_is_named_as_the_reason(session: _Session) -> None:
@@ -711,6 +778,61 @@ def test_placing_ends_with_the_panel_and_with_the_model(session: _Session) -> No
     assert _markers(window) == {}
     panel.place_button.click()
     assert panel.place_button.isChecked()
+
+
+@needs_3d
+def test_placing_goes_on_in_an_undocked_panel(session: _Session) -> None:
+    window = session.start(view_3d=True)
+    session.new_project()
+    window.gating_inputs_action.trigger()
+    panel = window.gating_input_panel
+    panel.place_button.click()
+    panel.setFloating(True)
+    session.settle()
+    assert panel.isFloating()
+    assert panel.place_button.isChecked()
+    picker = window._gating.picker
+    assert picker is not None
+    assert picker.is_active
+
+
+@needs_3d
+def test_no_input_can_be_entered_while_another_casting_loads(session: _Session) -> None:
+    window = session.start(view_3d=True)
+    session.new_project("second")
+    session.new_project("first")
+    assert window.save_current_project()
+    session.finish_job()
+    window.gating_inputs_action.trigger()
+    panel = window.gating_input_panel
+    panel.place_button.click()
+    assert window.open_recent_project(session.folder / "second.mrcast")
+    assert not panel.metal_level.edit.isEnabled()
+    assert not panel.load_button.isEnabled()
+    picker = window._gating.picker
+    assert picker is not None
+    assert not picker.is_active
+    assert panel.place_button.isHidden()
+    session.finish_job()
+    assert panel.metal_level.edit.isEnabled()
+    assert not panel.place_button.isHidden()
+
+    assert window.save_current_project()
+    assert panel.metal_level.edit.isEnabled(), "a save keeps the casting"
+    session.finish_job()
+
+
+@needs_3d
+def test_closing_the_window_removes_the_markers(session: _Session) -> None:
+    window = session.start(view_3d=True)
+    assert window.load_model(session.model, "mm")
+    session.finish_job()
+    session.load()
+    picker = window._gating.picker
+    assert picker is not None
+    assert window.close()
+    assert picker.is_removed
+    assert window._gating.picker is None
 
 
 def test_without_a_3d_view_no_ingate_can_be_placed_in_it(session: _Session) -> None:

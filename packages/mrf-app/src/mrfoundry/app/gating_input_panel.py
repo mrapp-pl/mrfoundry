@@ -1054,6 +1054,12 @@ class GatingInputPanel(QDockWidget):
         self.calculate_label.setText(reason)
         self.calculate_label.setVisible(bool(reason))
 
+    def set_editable(self, editable: bool) -> None:
+        """Let the user change the inputs, or not while the window loads another casting."""
+        body = self.scroll_area.widget()
+        if body is not None:
+            body.setEnabled(editable)
+
     def set_placing_state(self, *, available: bool, active: bool) -> None:
         """Show whether ingates can be placed in the 3D view, and whether that is going on."""
         self.place_button.setVisible(available)

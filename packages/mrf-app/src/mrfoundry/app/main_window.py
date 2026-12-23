@@ -1400,8 +1400,16 @@ class MainWindow(QMainWindow):
     def _on_ingate_placed(self, number: int, point_m: object) -> None:
         main_window_gating.on_ingate_placed(self, number, point_m)
 
-    def _on_gating_panel_toggled(self, shown: bool) -> None:
-        main_window_gating.on_panel_toggled(self, shown)
+    def _on_gating_inputs_toggled(self, shown: bool) -> None:
+        if shown:
+            main_window_gating.show_gating_inputs(self)
+
+    def _on_gating_result_toggled(self, shown: bool) -> None:
+        if shown:
+            main_window_gating.show_gating_result(self)
+
+    def _stop_placing_without_panel(self) -> None:
+        main_window_gating.stop_placing_without_panel(self)
 
     def _on_placing_changed(self, _active: bool) -> None:
         main_window_gating.on_placing_changed(self)
@@ -1574,7 +1582,7 @@ class MainWindow(QMainWindow):
 
     def _on_panel_visibility_changed(self, _visible: bool) -> None:
         self._update_view_actions()
-        self._update_gating()  # placing the ingates ends with the input panel
+        QTimer.singleShot(0, self, self._stop_placing_without_panel)
 
     def createPopupMenu(self) -> QMenu | None:
         """Return the right-click menu of the panels and the tool bar.
