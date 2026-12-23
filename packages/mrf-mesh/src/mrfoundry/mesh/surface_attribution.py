@@ -44,10 +44,15 @@ the voxel grid generation uses for its unresolved-surface check); its area is ot
 *internal* (``internal_area_m2``) and enters neither ``A`` nor the unattributed area. For
 this the triangles are joined into a surface mesh again (equal vertices merged, touching
 bodies separated as on import, :mod:`mrfoundry.geometry.mesh_cleanup`) and split into
-closed shells. A surface with one shell has no internal surface, and only the sample points
-of triangles near another shell are tested. Example: a 100 mm cube with a riser of the same
-footprint, 50 mm high, as a second body: ``A`` is 800 cm2, as for the fused
-100 x 100 x 150 mm block, not the 1000 cm2 of both surfaces.
+closed shells. Two bodies that share a whole triangle cannot be told apart after that: the
+surface then has no usable shells, and all of it counts as casting surface. A caller that
+knows the bodies gives a surface mesh in which each of them has vertices of its own
+(:func:`attribute_surface_mesh`); its shells are taken as they are.
+
+A surface with one shell has no internal surface, and only the sample points of triangles
+near another shell are tested. Example: a 100 mm cube with a riser of the same footprint,
+50 mm high, as a second body: ``A`` is 800 cm2, as for the fused 100 x 100 x 150 mm block,
+not the 1000 cm2 of both surfaces.
 
 Where the faces of two overlapping bodies coincide with the material on the same side (a
 riser flush with a side of the casting it reaches into), both copies lie on the boundary of
@@ -98,6 +103,7 @@ __all__ = [
     "SurfaceAttribution",
     "attribute_labels",
     "attribute_surface",
+    "attribute_surface_mesh",
     "checked_labels",
     "checked_triangles",
 ]
@@ -347,15 +353,26 @@ class _MaterialBoundary:
     """Distance within which a point lies on a triangle of another shell."""
 
     @classmethod
-    def of(cls, triangles: NDArray[np.float64]) -> _MaterialBoundary | None:
-        """The test for these triangles; ``None`` when every point lies on the boundary
-        (no triangle with area, one shell, or a mesh not consistently oriented)."""
+    def of_triangles(cls, triangles: NDArray[np.float64]) -> _MaterialBoundary | None:
+        """The test for these triangles, joined where their corners are equal; ``None`` as
+        in :meth:`of_mesh`."""
         if len(triangles) == 0:
             return None
         mesh = SurfaceMesh.from_arrays(
             triangles.reshape(-1, 3), np.arange(3 * len(triangles)).reshape(-1, 3)
         )
+        return cls.of_mesh(mesh, separate=True)
+
+    @classmethod
+    def of_mesh(cls, mesh: SurfaceMesh, *, separate: bool = False) -> _MaterialBoundary | None:
+        """The test for the triangles of a surface mesh; ``None`` when every point lies on
+        the boundary (no triangle with area, one shell, or a mesh not consistently oriented).
+
+        Triangles belong to one shell when they share the vertices of an edge, not only
+        their coordinates. ``separate`` gives touching bodies vertices of their own first.
+        """
         faces = mesh.faces
+        face_count = len(faces)
         # Triangles whose corners coincide carry no area, and the separation needs them
         # gone.
         kept = (
@@ -367,7 +384,8 @@ class _MaterialBoundary:
             return None
         if not kept.all():
             mesh = SurfaceMesh.from_arrays(mesh.vertices_m, faces[kept], merge_vertices=False)
-        mesh, _ = separate_touching_bodies(mesh)
+        if separate:
+            mesh, _ = separate_touching_bodies(mesh)
         structure = find_shells(mesh)
         shells = structure.shells
         weights = structure.face_weights
@@ -390,7 +408,7 @@ class _MaterialBoundary:
             axis=2,
         )
         np.fill_diagonal(meeting, False)
-        face_map = np.full(len(triangles), -1, dtype=np.int64)
+        face_map = np.full(face_count, -1, dtype=np.int64)
         face_map[np.flatnonzero(kept)] = np.arange(len(corners))
         normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
         lengths = np.linalg.norm(normals, axis=1)
@@ -693,13 +711,44 @@ def attribute_surface(
         triangles_m: Triangles of the closed surface mesh of the casting, shape
             ``(n, 3, 3)``, in meters.
     """
-    return attribute_labels(grid, checked_labels(grid, labels), checked_triangles(triangles_m))
+    triangles = checked_triangles(triangles_m)
+    return attribute_labels(grid, checked_labels(grid, labels), triangles)
+
+
+def attribute_surface_mesh(
+    grid: VoxelGrid, labels: ArrayLike, surface_mesh: SurfaceMesh
+) -> SurfaceAttribution:
+    """:func:`attribute_surface` of a surface mesh whose bodies are kept apart.
+
+    Args:
+        grid: The voxel grid the labels live on.
+        labels: As in :func:`attribute_surface`.
+        surface_mesh: The closed surface of the casting. Triangles belong to one shell when
+            they share the vertices of an edge, so bodies that touch, or share whole
+            triangles, need vertices of their own.
+    """
+    return _attribute(
+        grid,
+        checked_labels(grid, labels),
+        checked_triangles(surface_mesh.triangles_m),
+        _MaterialBoundary.of_mesh(surface_mesh),
+    )
 
 
 def attribute_labels(
     grid: VoxelGrid, label_array: NDArray[np.integer[Any]], triangles: NDArray[np.float64]
 ) -> SurfaceAttribution:
     """:func:`attribute_surface` of labels and triangles already validated."""
+    return _attribute(grid, label_array, triangles, _MaterialBoundary.of_triangles(triangles))
+
+
+def _attribute(
+    grid: VoxelGrid,
+    label_array: NDArray[np.integer[Any]],
+    triangles: NDArray[np.float64],
+    boundary: _MaterialBoundary | None,
+) -> SurfaceAttribution:
+    """The attribution, given the test for internal surface."""
     spacing = np.asarray(grid.spacing_m)
     origin = np.asarray(grid.origin_m)
     shape = np.asarray(grid.shape)
@@ -707,7 +756,6 @@ def attribute_labels(
     weights = samples.weights
     total_area = float(math.fsum(weights)) if len(weights) else 0.0
     owner = np.zeros(len(weights), dtype=np.int64)
-    boundary = _MaterialBoundary.of(triangles)
     # A group of points shares one boundary test: the points of one triangle in one voxel,
     # cells beyond the grid clipped to one layer around it.
     padded = shape + 2

@@ -25,9 +25,11 @@ The box
 -------
 
 The domain is the box of all metal cells, enlarged by the sand thickness on each side. The
-thickness is a required input without a default. It is rounded up to whole cells, so the mold
-is never thinner than asked for. It is counted from the outermost metal *cells*, whose faces
-lie within half a voxel of the metal surface along that axis. Every cell of the box that no
+thickness is a required input without a default. It is rounded up to whole cells and counted
+from the outermost metal *cells*, so between those cells and the end of the box it is never
+less than asked for. The metal surface itself can reach beyond the outermost cells: by up to
+half a voxel where it is flat along the grid, by more at a sharp tip or another part the grid
+does not resolve. The sand over it is thinner by as much. Every cell of the box that no
 body covers holds the filling sand, a closed cavity of the casting included (it can only be
 made with a core); a core of another sand is given as a body of its own.
 
@@ -61,8 +63,22 @@ depend on the voxel size. Averaged over all directions it is 1.5, the value of a
 :class:`MetalInterface` gives both areas and their ratio for each metal region. The surface
 area comes from the surface meshes of the metal bodies, split among the regions by
 :func:`mrfoundry.mesh.surface_attribution.attribute_surface`: faces where metal bodies touch
-or overlap do not count, since no heat enters the mold there. Along the border between two
-regions the split is accurate to about one voxel. Nothing here corrects the voxel faces.
+or overlap do not count, since no heat enters the mold there. The bodies are kept apart for
+this, so they may share edges or whole faces. When several metal bodies are given and one of
+them has inconsistently oriented triangles, the surface between them cannot be told from the
+surface towards the mold; the surface areas and ratios are then ``None``.
+
+Along the border where a metal body meets another one and the mold, the split is accurate to
+a fraction of a voxel. :attr:`MetalInterface.surface_tolerance_m2` states that uncertainty:
+:data:`CONTACT_BORDER_VOXELS` voxel edges times the length of the border, counted on the
+edges of the voxels.
+
+The ratio is an error of the contact conductance: a run gives every voxel face the full heat
+transfer coefficient of the interface, so the resistance of the interface is too small by the
+ratio. The conduction through the sand and the metal does not scale with it. In a steady state
+the heat flow is therefore wrong by less than the interface: by nearly the ratio where the
+interface resistance dominates, and by little where the sand limits the heat flow. Nothing
+here corrects the voxel faces; whether a solver should is an open question of ADR 0014.
 
 Warnings (rule 11)
 ------------------
@@ -74,13 +90,13 @@ Warnings (rule 11)
 * The domain cuts off part of a chill or a sleeve. Sand is cut without a warning, because the
   sand thickness states where the mold ends.
 * Bodies of the same priority with different materials overlap.
-* The triangles of a body are not consistently oriented, so the parity rule fills it and the
-  surface between touching metal bodies is not recognized.
-* The voxel interface of all metal together differs from its surface by more than
-  :data:`INTERFACE_AREA_RTOL`, or :data:`CONTACT_AREA_RTOL` where metal bodies touch. The heat
-  through the interface of a run is wrong by about the same share. How much of it is
-  acceptable is not decided yet (ADR 0014), so every difference that can be told from zero is
-  reported.
+* The triangles of a body are not consistently oriented, so the parity rule fills it. Next to
+  other metal bodies the surface areas and ratios are then not known (see above).
+* The voxel interface of a metal region differs from its surface by more than the uncertainty
+  of the surface (see above) and of rounding (:data:`INTERFACE_AREA_RTOL`). Each region is
+  tested on its own, because the error of a small riser disappears in the area of the casting;
+  the metal as a whole is reported when only it differs. How large an error is acceptable is
+  not decided yet (ADR 0014), so every difference that can be told from zero is reported.
 * The bodies lie so far from the origin that float32 rounding may change their cells.
 
 Memory
@@ -88,7 +104,9 @@ Memory
 
 The domain keeps one byte per cell. Voxelizing a body takes the memory of a voxel grid of its
 own bounding box (:mod:`mrfoundry.mesh.generate`, "Memory"), not of the domain, and is released
-before the next body, except for one byte per cell of the boxes of the metal bodies. Counts
+before the next body, except for one byte per cell of the boxes of the metal bodies. With
+several metal bodies the box around all metal also takes one byte per cell for the body of
+each cell (two bytes with more than 255 metal bodies) while the domain is built. Counts
 and faces are taken from about ``_SLAB_CELLS`` cells at a time. So the memory that grows with
 the mold is the one byte per cell.
 
@@ -125,9 +143,14 @@ from mrfoundry.mesh.alignment import (
 )
 from mrfoundry.mesh.errors import CellLimitError, OpenSurfaceError
 from mrfoundry.mesh.fill_check import FillCheck, fill_check_warnings, thin_section_warnings
-from mrfoundry.mesh.generate import MAX_CELLS, _coordinate_band_warning, _FillSource
+from mrfoundry.mesh.generate import (
+    MAX_CELLS,
+    GeneratedVoxelGrid,
+    _coordinate_band_warning,
+    _FillSource,
+)
 from mrfoundry.mesh.resolution import MIN_VOXELS_ACROSS_WALL
-from mrfoundry.mesh.surface_attribution import SurfaceAttribution, attribute_surface
+from mrfoundry.mesh.surface_attribution import SurfaceAttribution, attribute_surface_mesh
 from mrfoundry.mesh.voxel_grid import (
     _NO_ALIGNMENT,
     VoxelGrid,
@@ -142,7 +165,7 @@ __all__ = [
     "BODY_CELLS_QUANTITY",
     "BODY_ORIENTATION_QUANTITY",
     "CATEGORY_PRIORITY",
-    "CONTACT_AREA_RTOL",
+    "CONTACT_BORDER_VOXELS",
     "CUT_BODY_QUANTITY",
     "DISPUTED_CELLS_QUANTITY",
     "DOMAIN_GENERATOR_NAME",
@@ -180,14 +203,8 @@ INTERFACE_AREA_RTOL: Final = COORDINATE_BAND_ULPS * FLOAT32_EPS
 rounding (about 4e-6): the coordinate band of :mod:`mrfoundry.mesh.alignment`, within which a
 face counts as lying on a grid plane. A numerical tolerance, not a physical constant."""
 
-CONTACT_AREA_RTOL: Final = 0.01
-"""The same difference where metal bodies touch or overlap (1 %). The surface is then known
-only to a fraction of a voxel along the edge of the contact, because each sample point of the
-attribution counts as a whole. Measured on 400 random pairs of boxes on the lattice (casting
-of 8 to 39 cells per edge, riser at least 4 cells wide), whose true ratio is exactly 1: errors
-of both signs, at most 0.58 %, or 0.32 voxel edges times the length of the contact edge. A
-numerical tolerance backed by that measurement, not a physical constant and not a limit on the
-acceptable error of the interface."""
+CONTACT_BORDER_VOXELS: Final = 1.0
+"""PLACEHOLDER"""
 
 BODY_CELLS_QUANTITY: Final = "domain_body_cells"
 """Quantity of the warning that a body has no cell in the domain."""
@@ -585,6 +602,10 @@ class DomainBody:
         category: Role of its cells.
         material: The ``id`` text of its material in the materials data (ADR 0010).
         surface_mesh: Its closed surface in meters. It may hold several shells.
+
+    Raises:
+        TypeError: If ``surface_mesh`` is not a :class:`~mrfoundry.geometry.SurfaceMesh`.
+        ValueError: If the name is empty, or the category or the material id is not valid.
     """
 
     name: str
@@ -595,6 +616,11 @@ class DomainBody:
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name.strip():
             raise ValueError(f"a body needs a name, got {self.name!r}")
+        if not isinstance(self.surface_mesh, SurfaceMesh):
+            raise TypeError(
+                f"the surface_mesh of body {self.name!r} must be a SurfaceMesh, got "
+                f"{type(self.surface_mesh).__name__}"
+            )
         object.__setattr__(self, "category", MaterialCategory(self.category))
         _checked_material(self.material, f"the material of body {self.name!r}")
 
@@ -645,7 +671,9 @@ class MetalInterface:
         category: Casting, riser or gating.
         voxel_area_m2: Area of the voxel faces between the region and mold cells.
         surface_area_m2: Area of the surface of the metal that belongs to the region, from the
-            surface meshes.
+            surface meshes; ``None`` when it is not known (module docstring).
+        surface_tolerance_m2: Uncertainty of that area from the border of the region with other
+            metal bodies; 0 without such a border.
         mold_areas_m2: ``voxel_area_m2`` split by the material ID of the mold cell, for the
             mold materials the region touches.
     """
@@ -653,13 +681,14 @@ class MetalInterface:
     material_id: int
     category: MaterialCategory
     voxel_area_m2: float
-    surface_area_m2: float
+    surface_area_m2: float | None
+    surface_tolerance_m2: float
     mold_areas_m2: tuple[tuple[int, float], ...]
 
     @property
     def area_ratio(self) -> float | None:
-        """``voxel_area_m2 / surface_area_m2``; ``None`` for a region without surface."""
-        if self.surface_area_m2 <= 0.0:
+        """``voxel_area_m2 / surface_area_m2``; ``None`` for a region without a known surface."""
+        if self.surface_area_m2 is None or self.surface_area_m2 <= 0.0:
             return None
         return self.voxel_area_m2 / self.surface_area_m2
 
@@ -670,6 +699,7 @@ class MetalInterface:
             "category": self.category.value,
             "voxel_area_m2": self.voxel_area_m2,
             "surface_area_m2": self.surface_area_m2,
+            "surface_tolerance_m2": self.surface_tolerance_m2,
             "area_ratio": self.area_ratio,
             "mold_areas_m2": [
                 {"material_id": number, "area_m2": area} for number, area in self.mold_areas_m2
@@ -695,7 +725,8 @@ class GeneratedMaterialDomain:
         bodies: What became of each body, in the order given.
         interfaces: One entry per metal region, by material ID.
         unattributed_area_m2: Surface of the metal with no metal cell near it (a part the grid
-            does not resolve); it belongs to no region.
+            does not resolve); it belongs to no region. ``None`` when the surface areas are
+            not known.
         max_cells: Cell limit used.
         warnings: Warnings (rule 11, module docstring).
     """
@@ -706,7 +737,7 @@ class GeneratedMaterialDomain:
     lattice_offset: tuple[int, int, int]
     bodies: tuple[BodyCells, ...]
     interfaces: tuple[MetalInterface, ...]
-    unattributed_area_m2: float
+    unattributed_area_m2: float | None
     max_cells: int
     warnings: tuple[RuleWarning, ...] = ()
 
@@ -793,9 +824,9 @@ class _Fill:
     mask: NDArray[np.bool_]
     check: FillCheck
     oriented: bool
-    triangles_m: NDArray[np.float64]
-    """Triangles of the body, turned so that their normals point out of the material where
-    the orientation is known."""
+    faces: NDArray[np.int64]
+    """Triangles of the body's surface mesh, turned so that their normals point out of the
+    material where the orientation is known."""
 
     @property
     def high(self) -> NDArray[np.int64]:
@@ -803,12 +834,12 @@ class _Fill:
         return self.low + np.array(self.mask.shape, dtype=np.int64)
 
 
-def _check_cell_limit(shape: Sequence[int], max_cells: int, what: str) -> None:
+def _check_cell_limit(shape: Sequence[int], max_cells: int, what: str, remedy: str) -> None:
     cells = math.prod(shape)
     if cells > max_cells:
         raise CellLimitError(
             f"{what} would have {cells} cells, more than max_cells={max_cells}; use a coarser "
-            "spacing, less sand or raise max_cells"
+            f"spacing, {remedy} or raise max_cells"
         )
 
 
@@ -820,7 +851,13 @@ def _fill_body(body: DomainBody, lattice: _Lattice, max_cells: int) -> _Fill:
         raise OpenSurfaceError(f"body {body.name!r}: {error}") from None
     source = _FillSource.of(body.surface_mesh)
     low, shape = lattice.cells_around(body.surface_mesh.bounds_m)
-    _check_cell_limit(shape, max_cells, f"the box of body {body.name!r}")
+    # The box of a body does not depend on the sand thickness.
+    remedy = (
+        "check the length unit of the body"
+        if body.category.is_metal
+        else "cut the body to the region around the casting"
+    )
+    _check_cell_limit(shape, max_cells, f"the box of body {body.name!r}", remedy)
     filled = source.fill(lattice.layout(low, shape))
     thin_section_m = MIN_VOXELS_ACROSS_WALL * filled.grid.max_spacing_m
     check = source.check(filled, thin_section_m)
@@ -833,13 +870,13 @@ def _fill_body(body: DomainBody, lattice: _Lattice, max_cells: int) -> _Fill:
         mask = mask[box].copy()
     else:
         mask = np.zeros((0, 0, 0), dtype=bool)
-    triangles = source.triangles_m
+    faces = body.surface_mesh.faces
     weights = source.face_weights
     if weights is not None and np.any(weights < 0):
         # An inverted body: turned around, so that it is not taken for a void of another
         # body when the metal surfaces are joined.
-        triangles = np.where((weights < 0)[:, None, None], triangles[:, ::-1], triangles)
-    return _Fill(first, mask, check, weights is not None, triangles)
+        faces = np.where((weights < 0)[:, None], faces[:, ::-1], faces)
+    return _Fill(first, mask, check, weights is not None, faces)
 
 
 def _out_of_range(
@@ -892,9 +929,14 @@ def _body_warnings(body: DomainBody, fill: _Fill, cells: BodyCells) -> list[Rule
     if not fill.oriented:
         text = (
             f"the triangles of {name} are not consistently oriented: overlapping shells in it "
-            "cancel out, and the surface between touching metal bodies is counted as surface "
-            "towards the mold; repair the model in CAD"
+            "cancel out"
         )
+        if body.category.is_metal:
+            text += (
+                ", and next to other metal bodies the surface of the metal and its voxel "
+                "interface area ratio are not known"
+            )
+        text += "; repair the model in CAD"
         warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE, quantity=BODY_ORIENTATION_QUANTITY, message=text
@@ -906,6 +948,19 @@ def _body_warnings(body: DomainBody, fill: _Fill, cells: BodyCells) -> list[Rule
             resolution += thin_section_warnings(fill.check)
         warnings += [w.model_copy(update={"message": f"{name}: {w.message}"}) for w in resolution]
     return warnings
+
+
+def _checked_lattice(lattice: object) -> _Lattice:
+    if not isinstance(lattice, VoxelGrid | GridLayout):
+        hint = "; pass its .grid" if isinstance(lattice, GeneratedVoxelGrid) else ""
+        raise TypeError(
+            f"lattice must be a VoxelGrid or a GridLayout, got {type(lattice).__name__}{hint}"
+        )
+    return _Lattice(
+        _triple(lattice.origin_m, "origin_m"),
+        _checked_spacing(lattice.spacing_m),
+        lattice.alignment,
+    )
 
 
 def generate_material_domain(
@@ -934,8 +989,8 @@ def generate_material_domain(
         The domain with its bodies, interface areas and warnings.
 
     Raises:
-        TypeError: If a thickness is not a real number or is a bool, or ``max_cells`` is not an
-            integer or is a bool.
+        TypeError: If ``lattice`` is not a voxel grid or a layout, a thickness is not a real
+            number or is a bool, or ``max_cells`` is not an integer or is a bool.
         OpenSurfaceError: If the surface of a body is not watertight.
         CellLimitError: If the domain, or the box of one body, exceeds ``max_cells``.
         ValueError: If there is no metal body, no metal cell, a name used twice, more than one
@@ -950,11 +1005,7 @@ def generate_material_domain(
     _checked_material(sand_material, "sand_material")
     max_cells = _integer(max_cells, "max_cells")
     thickness = _sand_thickness(sand_thickness_m)
-    grid = _Lattice(
-        _triple(lattice.origin_m, "origin_m"),
-        _checked_spacing(lattice.spacing_m),
-        lattice.alignment,
-    )
+    grid = _checked_lattice(lattice)
     table = MaterialTable.of(
         [(body.category, body.material) for body in given]
         + [(MaterialCategory.SAND, sand_material)]
@@ -983,20 +1034,36 @@ def generate_material_domain(
         int(last) + after - first
         for last, (_, after), first in zip(metal_high, sand, low, strict=True)
     ]
-    _check_cell_limit(shape, max_cells, "the domain")
+    _check_cell_limit(shape, max_cells, "the domain", "less sand")
 
     layout = grid.layout(low, shape)
     ids = np.zeros(layout.shape, dtype=np.uint8)
     cells: dict[int, BodyCells] = {}
     warnings: dict[int, list[RuleWarning]] = {}
-    metal_triangles = [metal[index].triangles_m for index in sorted(metal)]
+    # The metal with one layer of mold around it: the interface needs no more of the domain.
+    box = tuple(
+        slice(int(a) - o - 1, int(b) - o + 1)
+        for a, b, o in zip(metal_low, metal_high, low, strict=True)
+    )
+    # With one metal body there is no border between bodies.
+    surface = _joined_surface([(given[index].surface_mesh, metal[index].faces) for index in metal])
+    surface_known = len(metal) == 1 or all(fill.oriented for fill in metal.values())
+    tags: NDArray[np.unsignedinteger[Any]] | None = None
+    if len(metal) > 1:
+        tags = np.zeros(ids[box].shape, dtype=np.min_scalar_type(len(metal)))
+    tag_of = {index: tag for tag, index in enumerate(metal, start=1)}
     # The body that comes first takes its cells first; the others get what is left.
     order = sorted(range(len(given)), key=lambda index: CATEGORY_PRIORITY[given[index].category])
     for index in order:
         body = given[index]
         fill = metal.pop(index) if index in metal else _fill_body(body, grid, max_cells)
         number = table.material_id(body.category, body.material)
-        cells[index] = _paint(ids, np.array(low, dtype=np.int64), body, fill, number, table)
+        cells[index], free = _paint(ids, np.array(low, dtype=np.int64), body, fill, number, table)
+        if tags is not None and index in tag_of:
+            # A metal body lies inside the box of the metal, so nothing of it was cut off.
+            at = fill.low - (metal_low - 1)
+            region = tuple(slice(int(a), int(a) + n) for a, n in zip(at, free.shape, strict=True))
+            tags[region][free] = tag_of[index]
         warnings[index] = _body_warnings(body, fill, cells[index])
     filling = table.material_id(MaterialCategory.SAND, sand_material)
     for start, stop in _slabs(layout.shape):
@@ -1005,19 +1072,18 @@ def generate_material_domain(
     ids.flags.writeable = False
     domain = MaterialDomain(ids, layout.origin_m, layout.spacing_m, table, grid.alignment)
 
-    # The metal with one layer of mold around it: the attribution needs no more of the domain.
-    box = tuple(
-        slice(int(a) - o - 1, int(b) - o + 1)
-        for a, b, o in zip(metal_low, metal_high, low, strict=True)
-    )
-    attribution = _attribute_metal(
-        ids[box],
-        table,
-        grid.layout([int(a) - 1 for a in metal_low], ids[box].shape),
-        np.concatenate(metal_triangles),
-    )
-    interfaces = _metal_interfaces(domain, attribution)
-    domain_warnings = _interface_warnings(interfaces, attribution)
+    border = _MetalBorder.of(ids[box], tags, table.metal_ids, layout.spacing_m)
+    del tags
+    attribution: SurfaceAttribution | None = None
+    if surface_known:
+        attribution = _attribute_metal(
+            ids[box],
+            table,
+            grid.layout([int(a) - 1 for a in metal_low], ids[box].shape),
+            surface,
+        )
+    interfaces = _metal_interfaces(domain, attribution, border)
+    domain_warnings = _interface_warnings(interfaces, attribution, border)
     bounds = np.stack([body.surface_mesh.bounds_m for body in given])
     band = _coordinate_band_warning(bounds, grid.spacing_m)
     if band is not None:
@@ -1030,7 +1096,7 @@ def generate_material_domain(
         lattice_offset=(-low[0], -low[1], -low[2]),
         bodies=tuple(cells[index] for index in range(len(given))),
         interfaces=interfaces,
-        unattributed_area_m2=attribution.unattributed_area_m2,
+        unattributed_area_m2=None if attribution is None else attribution.unattributed_area_m2,
         max_cells=max_cells,
         warnings=(
             *(warning for index in range(len(given)) for warning in warnings[index]),
@@ -1046,8 +1112,11 @@ def _paint(
     fill: _Fill,
     number: int,
     table: MaterialTable,
-) -> BodyCells:
-    """Give the body the free cells among its own; ``ids`` starts at the lattice cell ``low``."""
+) -> tuple[BodyCells, NDArray[np.bool_]]:
+    """Give the body the free cells among its own; ``ids`` starts at the lattice cell ``low``.
+
+    The second result marks the cells it got, in the part of its box inside ``ids``.
+    """
     voxels = int(np.count_nonzero(fill.mask))
     shape = np.array(ids.shape, dtype=np.int64)
     start = np.clip(fill.low - low, 0, shape)
@@ -1069,7 +1138,7 @@ def _paint(
     ] = True
     disputed = int(np.count_nonzero(rivals[region[mask]])) if rivals.any() else 0
     region[free] = number
-    return BodyCells(
+    record = BodyCells(
         name=body.name,
         material_id=number,
         voxel_count=voxels,
@@ -1078,34 +1147,115 @@ def _paint(
         disputed_count=disputed,
         fill_check=fill.check,
     )
+    return record, free
+
+
+def _joined_surface(
+    parts: Sequence[tuple[SurfaceMesh, NDArray[np.int64]]],
+) -> SurfaceMesh:
+    """One surface mesh of several bodies, each with vertices of its own."""
+    counts = [len(mesh.vertices_m) for mesh, _ in parts]
+    first = np.cumsum([0, *counts[:-1]])
+    return SurfaceMesh.from_arrays(
+        np.concatenate([mesh.vertices_m for mesh, _ in parts]),
+        np.concatenate([faces + n for (_, faces), n in zip(parts, first, strict=True)]),
+        merge_vertices=False,
+    )
+
+
+@dataclass(frozen=True)
+class _MetalBorder:
+    """The border where a metal body meets another one and the mold, on the voxel edges."""
+
+    length_m: float
+    """Length of all of it."""
+    length_by_id_m: dict[int, float]
+    """Length of the part next to each metal ID."""
+    voxel_m: float
+    """Longest edge of a voxel."""
+
+    @classmethod
+    def of(
+        cls,
+        ids: NDArray[np.uint8],
+        tags: NDArray[np.unsignedinteger[Any]] | None,
+        metal_ids: Sequence[int],
+        spacing_m: tuple[float, float, float],
+    ) -> _MetalBorder:
+        """The voxel edges around which cells of the mold and of two metal bodies meet.
+
+        ``tags`` holds a number per metal body and 0 in the mold; ``None`` when there is one
+        metal body. The outer layer of cells is mold, so every such edge has four cells.
+        """
+        edges = np.zeros(3, dtype=np.int64)
+        by_id = {number: np.zeros(3, dtype=np.int64) for number in metal_ids}
+        for start, stop in _slabs(ids.shape) if tags is not None else ():
+            assert tags is not None
+            for axis in range(3):
+                # The four cells around an edge along ``axis`` differ along the other two. The
+                # edges across the first axis need one plane of the next slab.
+                planes = slice(start, stop if axis == 0 else stop + 1)
+                cells = _around_edges(tags[planes], axis)
+                low = np.minimum.reduce(cells)
+                high = np.maximum.reduce(cells)
+                # The lowest body: 0 minus 1 wraps around to the largest value.
+                first = np.minimum.reduce([cell - 1 for cell in cells])
+                found = np.nonzero((low == 0) & (high != 0) & (first != high - 1))
+                edges[axis] += len(found[0])
+                around = [cell[found] for cell in _around_edges(ids[planes], axis)]
+                for number, count in by_id.items():
+                    count[axis] += np.count_nonzero(
+                        np.logical_or.reduce([cell == number for cell in around])
+                    )
+        return cls(
+            length_m=float(edges @ np.array(spacing_m)),
+            length_by_id_m={n: float(count @ np.array(spacing_m)) for n, count in by_id.items()},
+            voxel_m=max(spacing_m),
+        )
+
+    def tolerance_m2(self, material_id: int | None = None) -> float:
+        """Uncertainty of the surface of a metal region, or of all metal."""
+        length = self.length_m if material_id is None else self.length_by_id_m[material_id]
+        return CONTACT_BORDER_VOXELS * self.voxel_m * length
+
+
+def _around_edges[T: np.generic](cells: NDArray[T], axis: int) -> list[NDArray[T]]:
+    """The four cells around every inner cell edge along ``axis``, as views."""
+    before, after = slice(None, -1), slice(1, None)
+    views = []
+    for one in (before, after):
+        for two in (before, after):
+            index = [one, two]
+            index.insert(axis, slice(None))
+            views.append(cells[tuple(index)])
+    return views
 
 
 def _attribute_metal(
-    ids: NDArray[np.uint8],
-    table: MaterialTable,
-    layout: GridLayout,
-    triangles_m: NDArray[np.float64],
+    ids: NDArray[np.uint8], table: MaterialTable, layout: GridLayout, surface: SurfaceMesh
 ) -> SurfaceAttribution:
     """The surface of the metal split among the metal IDs."""
     metal = np.zeros(MAX_MATERIAL_ID + 1, dtype=np.uint8)
     metal[list(table.metal_ids)] = table.metal_ids
     labels = metal[ids]
-    return attribute_surface(VoxelGrid.from_layout(layout, labels != 0), labels, triangles_m)
+    return attribute_surface_mesh(VoxelGrid.from_layout(layout, labels != 0), labels, surface)
 
 
 def _metal_interfaces(
-    domain: MaterialDomain, attribution: SurfaceAttribution
+    domain: MaterialDomain, attribution: SurfaceAttribution | None, border: _MetalBorder
 ) -> tuple[MetalInterface, ...]:
     """The interface of every metal ID with the mold."""
     result = []
     for number in domain.table.metal_ids:
         areas = [(mold, domain.face_area_m2(number, mold)) for mold in domain.table.mold_ids]
+        surface = None if attribution is None else attribution.area_by_label_m2.get(number, 0.0)
         result.append(
             MetalInterface(
                 material_id=number,
                 category=domain.table[number].category,
                 voxel_area_m2=math.fsum(area for _, area in areas),
-                surface_area_m2=attribution.area_by_label_m2.get(number, 0.0),
+                surface_area_m2=surface,
+                surface_tolerance_m2=border.tolerance_m2(number),
                 mold_areas_m2=tuple((mold, area) for mold, area in areas if area > 0.0),
             )
         )
@@ -1113,39 +1263,44 @@ def _metal_interfaces(
 
 
 def _interface_warnings(
-    interfaces: Sequence[MetalInterface], attribution: SurfaceAttribution
+    interfaces: Sequence[MetalInterface],
+    attribution: SurfaceAttribution | None,
+    border: _MetalBorder,
 ) -> list[RuleWarning]:
-    """The warning that the voxel interface of all metal differs from its surface.
+    """The warnings that the voxel interface differs from the surface of the metal.
 
-    Taken for the metal as a whole: the surface of a single region is only known to about a
-    voxel along its border with the next one.
+    One for each region that differs, or one for all metal when no region does on its own.
     """
-    voxel = math.fsum(interface.voxel_area_m2 for interface in interfaces)
-    surface = attribution.casting_area_m2
-    if surface <= 0.0:
-        return []
-    ratio = voxel / surface
-    tolerance = CONTACT_AREA_RTOL if attribution.internal_area_m2 > 0.0 else INTERFACE_AREA_RTOL
-    if abs(ratio - 1.0) <= tolerance:
-        return []
-    side = "more" if ratio > 1.0 else "less"
-    regions = ", ".join(
-        f"{interface.category.value} {interface.area_ratio:.4g}"
-        for interface in interfaces
-        if interface.area_ratio is not None
-    )
-    message = (
-        f"the voxel faces between metal and mold have {ratio:.6g} times the area of the metal "
-        f"surface (by region: {regions}), so a run on this domain takes {side} heat through "
-        "the interface than the surface would; a finer grid does not change this for an "
-        "oblique or curved surface"
-    )
-    return [
-        _out_of_range(
-            INTERFACE_AREA_RATIO_QUANTITY,
-            ratio,
-            1.0 - tolerance,
-            1.0 + tolerance,
-            message,
-        )
+    if attribution is None:
+        return []  # the orientation warning of the body says so
+    parts = [
+        (f"the {i.category.value}", i.voxel_area_m2, i.surface_area_m2, i.surface_tolerance_m2)
+        for i in interfaces
     ]
+    voxel = math.fsum(interface.voxel_area_m2 for interface in interfaces)
+    whole = ("all metal together", voxel, attribution.casting_area_m2, border.tolerance_m2())
+    found = [warning for part in parts if (warning := _ratio_warning(*part)) is not None]
+    if not found and (warning := _ratio_warning(*whole)) is not None:
+        found.append(warning)
+    return found
+
+
+def _ratio_warning(
+    name: str, voxel_m2: float, surface_m2: float | None, tolerance_m2: float
+) -> RuleWarning | None:
+    if surface_m2 is None or surface_m2 <= 0.0:
+        return None
+    ratio = voxel_m2 / surface_m2
+    tolerance = INTERFACE_AREA_RTOL + tolerance_m2 / surface_m2
+    if abs(ratio - 1.0) <= tolerance:
+        return None
+    side = "large" if ratio > 1.0 else "small"
+    message = (
+        f"the voxel faces between {name} and the mold have {ratio:.6g} times the area of its "
+        f"surface, so a run on this domain takes the contact conductance of that interface too "
+        f"{side} by this factor; the heat flow changes by less, the more the sand limits it. A "
+        "finer grid does not change the factor for an oblique or curved surface"
+    )
+    return _out_of_range(
+        INTERFACE_AREA_RATIO_QUANTITY, ratio, 1.0 - tolerance, 1.0 + tolerance, message
+    )

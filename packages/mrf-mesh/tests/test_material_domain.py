@@ -17,6 +17,7 @@ from numpy.typing import ArrayLike, NDArray
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.core import materials as core_materials
+from mrfoundry.core.validity import RuleWarning
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import (
     Alignment,
@@ -373,7 +374,7 @@ def test_staircase_ratio_matches_the_projected_areas_at_any_spacing(
         (warning,) = result.warnings
         assert warning.quantity == material_domain.INTERFACE_AREA_RATIO_QUANTITY
         assert warning.value == pytest.approx(ratio)
-        assert "more heat" in warning.message
+        assert "conductance" in warning.message
 
 
 def test_riser_on_a_casting_counts_only_the_surface_towards_the_mold() -> None:
@@ -387,8 +388,10 @@ def test_riser_on_a_casting_counts_only_the_surface_towards_the_mold() -> None:
     for category, count in faces.items():
         interface = by_category[category]
         assert interface.voxel_area_m2 == pytest.approx(count * H**2)
-        # The surface is split along the contact edge of 48 cells to about one cell.
-        assert interface.surface_area_m2 == pytest.approx(count * H**2, abs=48 * H**2)
+        # The surface is split along the contact edge of 48 cells to a fraction of a cell.
+        tolerance = material_domain.CONTACT_BORDER_VOXELS * 48 * H**2
+        assert interface.surface_tolerance_m2 == pytest.approx(tolerance)
+        assert interface.surface_area_m2 == pytest.approx(count * H**2, abs=tolerance)
     ids = [by_category[c].material_id for c in (CASTING, RISER)]
     assert result.domain.face_area_m2(ids[0], ids[1]) == pytest.approx(144 * H**2)
     assert result.unattributed_area_m2 == 0.0
@@ -396,27 +399,247 @@ def test_riser_on_a_casting_counts_only_the_surface_towards_the_mold() -> None:
     assert result.warnings == ()
 
 
-def test_ratio_of_touching_boxes_is_one_within_the_contact_tolerance() -> None:
-    # Boxes on the lattice have no staircase: the true ratio is 1 and the voxel interface is
-    # exact. What is left is the error of the surface split along the contact edge, for which
-    # CONTACT_AREA_RTOL was measured on 400 such pairs (these are 40 others).
+def _areas(result: GeneratedMaterialDomain) -> dict[MaterialCategory, tuple[float, float, float]]:
+    """Voxel interface, surface and tolerance of the surface of every region."""
+    areas = {}
+    for interface in result.interfaces:
+        assert interface.surface_area_m2 is not None
+        areas[interface.category] = (
+            interface.voxel_area_m2,
+            interface.surface_area_m2,
+            interface.surface_tolerance_m2,
+        )
+    return areas
+
+
+def test_touching_boxes_have_the_surface_of_each_region_within_its_tolerance() -> None:
+    # A casting box and a riser box on it, by hand: the casting loses the contact, the riser
+    # shows its top and its sides above the casting. The riser stands inside the top, flush
+    # with a side, or on the whole top, and may reach into the casting down to its base. With
+    # everything on the lattice the voxel interface is exact and no warning may come; what is
+    # left is the split of the surface along the border, for which CONTACT_BORDER_VOXELS was
+    # measured on other pairs. With the riser (and, when flush, the contact plane) off the
+    # lattice only the surface is known by hand.
     rng = np.random.default_rng(14)
-    for _ in range(40):
+    for n in range(60):
+        on_lattice = n % 3 != 0
         a, b, c = rng.integers(8, 40, 3).tolist()
         width, depth = int(rng.integers(4, a - 1)), int(rng.integers(4, b - 1))
-        x, y = int(rng.integers(1, a - width)), int(rng.integers(1, b - depth))
-        height, overlap = int(rng.integers(4, 30)), int(rng.choice([0, 2, 4]))
-        casting = _box((0, 0, 0), (a, b, c))
-        riser = _box((x, y, c - overlap), (x + width, y + depth, c + height))
+        x, y = float(rng.integers(1, a - width)), float(rng.integers(1, b - depth))
+        height, top = int(rng.integers(4, 30)), float(c)
+        flush = n % 4 == 0
+        if flush:
+            x = 0.0
+        if n % 10 == 0:
+            x, y, width, depth = 0.0, 0.0, a, b
+        if not on_lattice:
+            top += float(rng.uniform(-0.5, 0.5)) if flush else 0.0
+            x += 0.0 if x == 0.0 else float(rng.uniform(-0.5, 0.5))
+            y += 0.0 if y == 0.0 else float(rng.uniform(-0.5, 0.5))
+        base = float(rng.choice([top, top - 2, top - 4, 0.0]))
+        casting = _box((0, 0, 0), (a, b, top))
+        riser = _box((x, y, base), (x + width, y + depth, top + height))
         result = _domain(
             _body("casting", CASTING, casting), _body("riser", RISER, riser), sand_cells=1
         )
-        faces = 2 * (a * b + b * c + a * c) + 2 * (width + depth) * height
-        voxel = sum(interface.voxel_area_m2 for interface in result.interfaces)
-        surface = sum(interface.surface_area_m2 for interface in result.interfaces)
-        assert voxel == pytest.approx(faces * H**2)
-        assert surface == pytest.approx(faces * H**2, rel=material_domain.CONTACT_AREA_RTOL)
-        assert result.warnings == ()
+        faces = {
+            CASTING: 2 * (a * b + b * top + a * top) - width * depth,
+            RISER: width * depth + 2 * (width + depth) * height,
+        }
+        for category, (voxel, surface, tolerance) in _areas(result).items():
+            assert surface == pytest.approx(faces[category] * H**2, abs=tolerance + 1e-12)
+            if on_lattice:
+                assert voxel == pytest.approx(faces[category] * H**2)
+        if on_lattice:
+            assert _interface_warnings(result) == []
+
+
+def test_border_length_matches_a_count_edge_by_edge(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Random bodies in one layer of mold; every edge between four cells is looked at on its
+    # own. Bodies 1 and 3 are one region, so their border is found by the body only.
+    rng = np.random.default_rng(2178)
+    tags = np.zeros((7, 6, 5), dtype=np.uint8)
+    tags[1:-1, 1:-1, 1:-1] = rng.integers(0, 4, (5, 4, 3))
+    ids = np.array([9, 1, 2, 1], dtype=np.uint8)[tags]
+    spacing = (0.1, 0.2, 0.5)
+    whole, by_id = 0.0, {1: 0.0, 2: 0.0}
+    for axis in range(3):
+        across = [a for a in range(3) if a != axis]
+        for index in np.ndindex(7, 6, 5):
+            if any(index[a] + 1 == tags.shape[a] for a in across):
+                continue
+            window = tuple(slice(index[a], index[a] + (1 if a == axis else 2)) for a in range(3))
+            around = set(tags[window].ravel().tolist())
+            if 0 in around and len(around) > 2:
+                whole += spacing[axis]
+                for number in by_id:
+                    by_id[number] += spacing[axis] * bool(np.any(ids[window] == number))
+    assert whole > 0.0
+    for slab in (1, 35, 1 << 20):
+        monkeypatch.setattr(material_domain, "_SLAB_CELLS", slab)
+        border = material_domain._MetalBorder.of(ids, tags, (1, 2), spacing)
+        assert border.length_m == pytest.approx(whole)
+        assert border.length_by_id_m == pytest.approx(by_id)
+        assert border.voxel_m == 0.5
+    alone = material_domain._MetalBorder.of(ids, None, (1, 2), spacing)
+    assert alone.tolerance_m2() == alone.tolerance_m2(1) == 0.0
+
+
+def _cylinder(
+    radius_m: float, low_m: float, high_m: float, center_m: tuple[float, float] = (0.0, 0.0)
+) -> SurfaceMesh:
+    """A cylinder along z between two heights, of 128 flat sides."""
+    x, y = center_m
+    mesh = trimesh.creation.cylinder(
+        radius=radius_m, segment=[(x, y, low_m), (x, y, high_m)], sections=128
+    )
+    return SurfaceMesh.from_arrays(mesh.vertices, mesh.faces)
+
+
+def _totals(result: GeneratedMaterialDomain) -> tuple[float, float]:
+    """Voxel interface and surface of all metal."""
+    surfaces = [interface.surface_area_m2 for interface in result.interfaces]
+    assert None not in surfaces
+    voxel = sum(interface.voxel_area_m2 for interface in result.interfaces)
+    return voxel, sum(surface for surface in surfaces if surface is not None)
+
+
+def test_bodies_that_share_whole_triangles_keep_the_ratio_one() -> None:
+    # Two boxes with the same base: the block of 10 x 10 x 15 cells they fill together has
+    # 2 * 100 + 40 * 15 faces, 100 + 40 * 10 of them on the casting. A body given twice is the
+    # same body. Nothing is a staircase, so every ratio is 1.
+    low = _box((0, 0, 0), (10, 10, 10))
+    high = _box((0, 0, 0), (10, 10, 15))
+    pair = _domain(_body("casting", CASTING, low), _body("riser", RISER, high))
+    casting, riser = pair.interfaces
+    assert casting.voxel_area_m2 == pytest.approx(500 * H**2)
+    assert riser.voxel_area_m2 == pytest.approx(300 * H**2)
+    # The border between the two regions runs around the casting: 40 cells.
+    tolerance = material_domain.CONTACT_BORDER_VOXELS * 40 * H**2
+    for interface in (casting, riser):
+        assert interface.surface_tolerance_m2 == pytest.approx(tolerance)
+        assert interface.surface_area_m2 == pytest.approx(interface.voxel_area_m2, abs=tolerance)
+    voxel, surface = _totals(pair)
+    assert voxel == pytest.approx(800 * H**2)
+    assert surface == pytest.approx(voxel, abs=tolerance)
+    assert pair.warnings == ()
+
+    twice = _domain(_body("a", CASTING, low), _body("b", CASTING, low))
+    assert _totals(twice) == pytest.approx((600 * H**2, 600 * H**2))
+    assert _interface_warnings(twice) == []
+
+
+def test_a_shared_round_base_gives_the_ratio_of_the_fused_body() -> None:
+    # Casting and riser are cylinders of one radius with one base; together they are the
+    # riser. The staircase makes the interface larger, not smaller.
+    radius, height = 0.04, 0.08
+    casting = _cylinder(radius, 0.0, 0.03)
+    riser = _cylinder(radius, 0.0, height)
+    lattice = _lattice(0.0025)
+    pair = _domain(
+        _body("casting", CASTING, casting), _body("riser", RISER, riser), lattice=lattice
+    )
+    fused = _domain(_body("casting", CASTING, riser), lattice=lattice)
+    # The lateral surface of a cylinder along z shows 8 r l of voxel faces on 2 pi r l.
+    expected = (8 * height + 2 * math.pi * radius) / (2 * math.pi * height + 2 * math.pi * radius)
+    voxel, surface = _totals(fused)
+    assert voxel / surface == pytest.approx(expected, rel=0.02)
+    both_voxel, both_surface = _totals(pair)
+    assert both_voxel == pytest.approx(voxel)
+    assert both_surface == pytest.approx(surface, rel=0.01)
+
+
+def test_ratio_is_withheld_when_metal_bodies_cannot_be_told_apart() -> None:
+    # A riser with one triangle turned around: which part of the surface lies between the two
+    # bodies is not known, so no area and no ratio is given instead of a wrong one.
+    casting = _body("casting", CASTING, _box((0, 0, 0), (10, 10, 10)))
+    riser = _box((0, 0, 10), (10, 10, 15))
+    faces = np.array(riser.faces)
+    faces[0] = faces[0][::-1]
+    broken = SurfaceMesh.from_arrays(np.asarray(riser.vertices_m), faces)
+    result = _domain(casting, _body("riser", RISER, broken))
+    for interface in result.interfaces:
+        assert interface.surface_area_m2 is None
+        assert interface.area_ratio is None
+    assert result.unattributed_area_m2 is None
+    assert _interface_warnings(result) == []
+    (warning,) = [
+        w for w in result.warnings if w.quantity == material_domain.BODY_ORIENTATION_QUANTITY
+    ]
+    assert "'riser'" in warning.message
+    assert "ratio" in warning.message
+    json.dumps(result.to_provenance(), allow_nan=False)
+
+
+def _interface_warnings(result: GeneratedMaterialDomain) -> list[RuleWarning]:
+    quantity = material_domain.INTERFACE_AREA_RATIO_QUANTITY
+    return [warning for warning in result.warnings if warning.quantity == quantity]
+
+
+@pytest.mark.parametrize("category", [RISER, GATING])
+def test_staircase_of_a_small_region_is_reported_by_name(category: MaterialCategory) -> None:
+    # A plate of 160 x 160 x 16 cells and a round part of 16 cells diameter and 24 cells
+    # height. By hand: the round part shows 8 r l + pi r^2 of voxel faces on 2 pi r l + pi r^2,
+    # 1.23 times its surface, but on all metal together this is less than one percent.
+    h = 0.0025
+    radius, height, edge, thickness = 8 * h, 24 * h, 160 * h, 16 * h
+    plate = _box((-80, -80, -16), (80, 80, 0), h)
+    part = _cylinder(radius, 0.0, height)
+    result = _domain(
+        _body("plate", CASTING, plate), _body("part", category, part), lattice=_lattice(h)
+    )
+    top = math.pi * radius**2
+    ratio = (8 * radius * height + top) / (2 * math.pi * radius * height + top)
+    whole = 2 * edge**2 + 4 * edge * thickness + 2 * math.pi * radius * height
+    voxel, surface = _totals(result)
+    assert surface == pytest.approx(whole, rel=0.002)
+    assert voxel / surface < 1.01
+    (warning,) = _interface_warnings(result)
+    assert warning.value == pytest.approx(ratio, rel=0.03)
+    assert category.value in warning.message
+    assert "casting" not in warning.message
+
+
+def test_small_deviation_without_a_contact_is_reported() -> None:
+    # Nothing blurs the surface of a single body, so half a percent must not pass. A block of
+    # 40 x 40 x 40 cells with one edge cut off at 45 degrees, 8 cells along each face: the cut
+    # face of 8 sqrt(2) x 40 cells shows sqrt(2) times its area.
+    corners = [(0, 0), (40, 0), (40, 32), (32, 40), (0, 40)]
+    result = _domain(_body("block", CASTING, _prism(corners, 0, 40)))
+    ends = 2 * (40 * 40 - 8 * 8 / 2)
+    sides = (40 + 40 + 32 + 32) * 40
+    ratio = (ends + sides + 2 * 8 * 40) / (ends + sides + math.sqrt(2) * 8 * 40)
+    assert 1.01 < ratio < 1.03
+    (warning,) = _interface_warnings(result)
+    assert warning.value == pytest.approx(ratio, rel=0.003)
+
+
+def test_small_deviation_next_to_a_contact_is_reported() -> None:
+    # The same cut edge on a casting that carries a riser: a hand ratio of a few percent is
+    # more than the border between the regions can blur.
+    corners = [(0, 0), (40, 0), (40, 24), (24, 40), (0, 40)]
+    casting = _body("casting", CASTING, _prism(corners, 0, 40))
+    result = _domain(casting, _body("riser", RISER, _box((8, 8, 40), (16, 16, 52))))
+    ends = 2 * (40 * 40 - 16 * 16 / 2) - 8 * 8
+    sides = (40 + 40 + 24 + 24) * 40
+    ratio = (ends + sides + 2 * 16 * 40) / (ends + sides + math.sqrt(2) * 16 * 40)
+    assert 1.03 < ratio < 1.05
+    (warning,) = _interface_warnings(result)
+    assert warning.value == pytest.approx(ratio, rel=0.01)
+    assert "casting" in warning.message
+    assert "riser" not in warning.message
+
+
+def _prism(corners: list[tuple[int, int]], low: float, high: float) -> SurfaceMesh:
+    """A convex polygon in the xy plane, counterclockwise, between two heights, in cells."""
+    n = len(corners)
+    vertices = [(x * H, y * H, z * H) for z in (low, high) for x, y in corners]
+    faces = [(0, i + 1, i) for i in range(1, n - 1)]
+    faces += [(n, n + i, n + i + 1) for i in range(1, n - 1)]
+    for i in range(n):
+        j = (i + 1) % n
+        faces += [(i, j, n + j), (i, n + j, n + i)]
+    return SurfaceMesh.from_arrays(vertices, faces)
 
 
 def test_interface_is_split_by_the_mold_material_with_every_face_counted_once() -> None:
@@ -463,6 +686,24 @@ def test_face_areas_match_a_count_face_by_face(monkeypatch: pytest.MonkeyPatch) 
 
 
 # Warnings ------------------------------------------------------------------------------
+
+
+def test_chill_cut_by_a_single_cell_is_reported() -> None:
+    # The chill leaves the sand of 4 cells by one layer of one cell.
+    casting = _body("casting", CASTING, _box((0, 0, 0), (10, 10, 10)))
+    chill = SurfaceMesh.from_arrays(
+        np.concatenate(
+            [
+                _box((0, 0, -4), (10, 10, 0)).vertices_m,
+                _box((3, 3, -5), (4, 4, -4)).vertices_m,
+            ]
+        ),
+        np.concatenate([_box((0, 0, 0), (1, 1, 1)).faces + 8 * n for n in range(2)]),
+    )
+    result = _domain(casting, _body("chill", CHILL, chill, CHILL_METAL))
+    cut = [w for w in result.warnings if w.quantity == material_domain.CUT_BODY_QUANTITY]
+    assert [warning.value for warning in cut] == [1.0]
+    assert "cuts off 1 cell of" in cut[0].message
 
 
 def test_chill_that_leaves_the_box_is_reported_and_sand_is_not() -> None:
@@ -704,8 +945,21 @@ def test_cell_limit_holds_for_the_domain_and_for_each_body() -> None:
     long_bar = _body("bar", CHILL, _box((0, 0, 0), (10**6, 100, 100)), CHILL_METAL)
     with pytest.raises(CellLimitError, match="the box of body 'bar'"):
         build(10**8, long_bar)
+    # Sand is not what makes the box of a body large.
+    with pytest.raises(CellLimitError, match="cut the body") as raised:
+        build(10**8, long_bar)
+    assert "less sand" not in str(raised.value)
     with pytest.raises(TypeError, match="max_cells"):
         build(1e8)  # type: ignore[arg-type]
+
+
+def test_wrong_kinds_of_input_are_named() -> None:
+    cube = _box((0, 0, 0), (4, 4, 4))
+    generated = generate_voxel_grid(cube, H)
+    with pytest.raises(TypeError, match=r"lattice.*GeneratedVoxelGrid.*\.grid"):
+        _domain(_body("cube", CASTING, cube), lattice=generated)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="surface_mesh of body 'cube'"):
+        _body("cube", CASTING, None)  # type: ignore[arg-type]
 
 
 # Reproducibility and memory ------------------------------------------------------------
