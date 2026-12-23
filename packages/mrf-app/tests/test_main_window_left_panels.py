@@ -176,8 +176,10 @@ def test_the_panel_has_room_for_the_warning_about_the_opened_model(sessions: _Se
 
 
 def test_the_heights_are_set_before_the_gating_panel_closes_the_workflow_steps(
-    sessions: _Sessions,
+    sessions: _Sessions, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The 3D view always counts as too narrow, whatever the fonts and the size of the screen.
+    monkeypatch.setattr(main_window_gating, "_MIN_VIEW_WIDTH_PX", 10**6)
     window = sessions.start()
     sessions.open_project(window)
     assert window.load_model(sessions.model, "mm")
@@ -185,8 +187,7 @@ def test_the_heights_are_set_before_the_gating_panel_closes_the_workflow_steps(
     main_window_gating.show_gating_inputs(window)
     sessions.settle()
     sessions.open_project(window)
-    if not window.workflow_steps_panel.isHidden():
-        pytest.skip("the 3D view is wide enough here to keep the Workflow steps panel")
+    assert window.workflow_steps_panel.isHidden()
     window.workflow_steps_panel.show()
     sessions.settle()
     _assert_all_content_visible(window)
