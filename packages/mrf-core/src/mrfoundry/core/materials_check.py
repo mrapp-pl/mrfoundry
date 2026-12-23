@@ -6,7 +6,7 @@ it checks a user/foundry directory on the user's own computer, layered on top of
 
 The check fails (exit code 1) when:
 
-- the directory or the BibTeX file is missing,
+- the directory or the BibTeX file is missing, or the directory or one below it cannot be listed,
 - an entry of the BibTeX file is never closed (it hides every entry after it),
 - a file is not valid UTF-8, starts with a UTF-8 byte order mark, is not valid TOML or fails
   the schema in :mod:`mrfoundry.core.materials` (unknown property, non-SI or wrong unit,
@@ -45,7 +45,7 @@ from mrfoundry.core.bibtex import (
     bibtex_read_error,
     load_bibtex,
 )
-from mrfoundry.core.constants import TODO_SOURCE, missing_directory_message
+from mrfoundry.core.constants import TODO_SOURCE
 from mrfoundry.core.materials import (
     UNLOADED_PATH_MESSAGE,
     Layer,
@@ -59,6 +59,7 @@ from mrfoundry.core.materials import (
     material_files,
     unloaded_layer_paths,
 )
+from mrfoundry.core.path_checks import PathReadError, directory_problem
 
 __all__ = [
     "PUBLIC_LAYER_LICENSES",
@@ -123,8 +124,9 @@ def check_materials(
         extra_bibtex_keys: further keys a source may cite, e.g. those of a foundry profile's
             own ``refs.bib`` (ADR 0017).
     """
-    if not materials_dir.is_dir():
-        return _missing_directory_report(materials_dir)
+    problem = directory_problem(materials_dir, "materials")
+    if problem is not None:
+        return CheckReport(errors=[f"{materials_dir}: {problem}"])
     errors: list[str] = []
     bibtex_keys: frozenset[str] | None = None
     try:
@@ -172,13 +174,19 @@ def check_materials_with_keys(
         public_dir: as in :func:`check_materials`.
         extra_bibtex_keys: as in :func:`check_materials`.
     """
-    if not materials_dir.is_dir():
-        return _missing_directory_report(materials_dir)
+    problem = directory_problem(materials_dir, "materials")
+    if problem is not None:
+        return CheckReport(errors=[f"{materials_dir}: {problem}"])
     report = CheckReport()
-    for path in unloaded_layer_paths(materials_dir):
+
+    def add_unread(error: PathReadError) -> None:
+        if str(error) not in report.errors:  # the directory is listed twice below
+            report.errors.append(str(error))
+
+    for path in unloaded_layer_paths(materials_dir, on_error=add_unread):
         report.errors.append(f"{path}: {UNLOADED_PATH_MESSAGE}")
     origins: dict[str, Path] = {}
-    for path in material_files(materials_dir):
+    for path in material_files(materials_dir, on_error=add_unread):
         report.file_count += 1
         try:
             material = load_material_file(path)
@@ -238,11 +246,6 @@ def _origin_kind(origin: Origin) -> str:
     if origin is Origin.CALPHAD:
         return "a CALPHAD calculation, kept out until the license question is settled"
     return "foundry data"
-
-
-def _missing_directory_report(materials_dir: Path) -> CheckReport:
-    message = missing_directory_message(materials_dir, "materials")
-    return CheckReport(errors=[f"{materials_dir}: {message}"])
 
 
 def _check_layering(
