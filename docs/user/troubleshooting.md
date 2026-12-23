@@ -1,12 +1,16 @@
 # Troubleshooting
 
-This page lists only problems that the code itself reports. Each entry gives the text you see
-(quoted from the code), the cause, what to do, and where it comes from. Code paths are relative
-to `packages/`. Items that nobody has tried on a real Windows PC are marked **not verified**.
-For a first walk through the app see [getting-started.md](getting-started.md).
+This page lists only problems that the code itself reports, and the [temporary
+files](#temporary-files-that-a-stopped-program-leaves-behind) that a stopped program leaves
+behind. Each entry gives the text you see (quoted from the code), the cause, what to do, and where
+it comes from. Code paths are relative to `packages/`. Items that nobody has tried on a real
+Windows PC are marked **not verified**. For a first walk through the app see
+[getting-started.md](getting-started.md).
 
 Contents: [Start-up and the 3D view](#start-up-and-the-3d-view),
-[Where the log file is](#where-the-log-file-is), [Opening a model](#opening-a-model),
+[Where the log file is](#where-the-log-file-is),
+[Temporary files that a stopped program leaves behind](#temporary-files-that-a-stopped-program-leaves-behind),
+[Opening a model](#opening-a-model),
 [Opening and saving a project](#opening-and-saving-a-project), [Analysis](#analysis),
 [Report](#report), [Hot spots (`mrf hot-spots`)](#hot-spots-mrf-hot-spots),
 [Hot spots in the desktop app](#hot-spots-in-the-desktop-app),
@@ -90,6 +94,54 @@ prints the traceback on the terminal ([cli.md](../cli.md#exit-codes-and-errors))
   report.
 - **Code:** `mrf-app/src/mrfoundry/app/main.py` (`setup_logging`, `file_logging_off`),
   `main_window_help.py` (`about_text`).
+
+## Temporary files that a stopped program leaves behind
+
+- **You see:** no message, but files or folders you did not make:
+
+  | Name | Where | What it is |
+  | --- | --- | --- |
+  | `.<file name>.<16 characters, 0-9 and a-f>.tmp`, for example `.plate.mrcast.4a4448ce331bf810.tmp` (a very long file name is cut) | In the folder of the file that was being written: a project, a report, a STEP file or the surface of `mrf mesh --surface-out`. If you wrote through a symbolic link, in the folder of the file it points to. | The new content of that file, often incomplete or empty |
+  | A folder `mrfoundry-model-<random characters>` | In the [folder for temporary files](#where-the-folder-for-temporary-files-is) | A copy of the casting model of a project, made to read it |
+  | A folder `tmp<random characters>` that is empty or holds `solid.step` or `.solid.step.<16 characters>.tmp` | In the folder for temporary files | A copy of the STEP model or solid of a project, made to store or read it |
+
+  Linux and macOS hide names that start with a dot: use `ls -a` in a terminal, or show hidden files
+  in the file manager.
+- **Cause:** `mrf` or the app was killed, or the computer stopped, while it worked with the file.
+  Normally the program removes these files itself, also when a write fails. After a kill it cannot,
+  and the next run neither uses nor removes them, because they could belong to another mrFOUNDRY
+  program that is still running.
+- **Is my file damaged?** No. The new content is written to the temporary file first and then
+  moved into place in one step. So the project, report, STEP or surface file is the complete old one
+  or the complete new one, or does not exist if there was none before. If it is the old one, or there
+  is none, run the command or save again. One case is special: `mrf import` of a STEP
+  file, and a new project made from a STEP file in the app, write the project twice, first without
+  and then with its solid. Killed in between, they leave a complete project that has no solid to
+  export. Create the project again from the STEP file (`mrf import` with `--force`, or
+  **File > New project from model...** in the app). This replaces the whole project, with any
+  settings and analyses you added since.
+- **What to do:** close the app and wait until every `mrf` command has ended, also on other computers
+  that use the same folder. Then you can delete the files and folders in the table. Other programs
+  also make folders that start with `tmp`: delete one only if it holds `solid.step` or
+  `.solid.step.<16 characters>.tmp`, and leave an empty one.
+  The leftovers can hold a full copy of a casting model, so delete them if the model is confidential.
+- **Code:** `mrf-core/src/mrfoundry/core/tempfiles.py` (`create_temp_file`), used by
+  `mrf-project/src/mrfoundry/project/archive.py`, `mrf-app/src/mrfoundry/app/report_export.py` and
+  `mrf-cad/src/mrfoundry/cad/step_io.py`; the folders come from
+  `mrf-workflow/src/mrfoundry/workflow/model_import.py` (`import_casting_model_from_project`) and
+  `mrf-cad/src/mrfoundry/cad/project_solids.py` (`_temporary_step_path`).
+- **Not verified:** the names were checked by killing `mrf` commands on Linux, not on Windows or macOS.
+
+### Where the folder for temporary files is
+
+mrFOUNDRY uses the folder that Python chooses (`tempfile.gettempdir`): the first one it can write
+to of those named by the environment variables `TMPDIR`, `TEMP` and `TMP`, then the usual folders
+of the system, and last the current folder.
+
+- **Windows:** usually `%LOCALAPPDATA%\Temp`. Type `%TEMP%` in the address bar of File Explorer to
+  open it.
+- **Linux:** usually `/tmp`, unless `TMPDIR` is set (`echo "$TMPDIR"` in a terminal shows it).
+- **macOS:** a folder of your user under `/var/folders/`. Run `open "$TMPDIR"` in Terminal to open it.
 
 ## Opening a model
 
@@ -290,6 +342,21 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   `--no-field`, which stores only the provenance and no distance field. The limit is not raised
   by the app.
 
+### The analysis finished, but it could not be stored in the project
+
+- **The dialog shows:** "Analysis could not be stored": "The analysis finished, but it could not be
+  stored in the project \<name>:\n\<reason>\nThe result is lost." The reason is for example "Access
+  to the file was denied." or "A file operation failed (disk, permissions, or the file is in use)."
+- **Cause:** the distance field was computed, but the project file could not be written, for example
+  because its folder is read-only, the disk is full or, on Windows, the project file itself is
+  read-only. With the reason "Not enough memory. ..." the memory ran out while the result was being
+  stored (`on_analysis_failed` in `mrf-app/src/mrfoundry/app/main_window_analysis.py`).
+- **What to do:** remove the cause (make the folder or the file writable, free some disk space or
+  memory), then run the analysis again.
+- **If the dialog is "Cannot show analysis"** and says "The analysis finished and was stored in the
+  project \<name>, but the project could not be read back", the result is not lost. Do not run the
+  analysis again: open the project again to see it.
+
 ### Save says the file holds another casting model
 
 - **The dialog shows:** "Cannot save project" after **File > Save**, with the reason "The file on
@@ -365,6 +432,9 @@ cell-limit messages: they keep the text before the first `;` and replace the hin
 `; try giving the voxel spacing with --spacing-mm` when it was not
 (`mrf-app/src/mrfoundry/app/cli_analysis.py`, `_cell_limit_text`). For example:
 `error: the grid would have N cells, more than max_cells=100000000; use a coarser --spacing-mm`.
+When the field was computed but the project could not be written, the dialog is "Analysis could not
+be stored" instead; see
+[the entry above](#the-analysis-finished-but-it-could-not-be-stored-in-the-project).
 
 | The dialog shows | English message (details, log) | Cause and what to do | Code |
 | --- | --- | --- | --- |

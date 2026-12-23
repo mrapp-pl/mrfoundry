@@ -16,6 +16,9 @@ separate tables), then **completely in one cloud session**. The cloud tables are
 each comes from one machine and one checkout. The number of regional maxima per case equals the 2026-12-07 run and the
 Windows run (1, 1, 1; 157, 51, 2 015; 27, 44, 47), so the models are the same.
 
+`--step convergence` was measured once more on 2026-12-23, with time and memory from one Windows PC: see "Convergence
+step on one Windows PC (2026-12-23)" below. That run is an additional measurement; the tables of this section are unchanged.
+
 ### Cloud session (current figures)
 
 Machine (raw: [`cloud_machine.txt`](data/after-377-378-2026-12-08/cloud_machine.txt)): Linux container,
@@ -166,6 +169,48 @@ at h: 6.13 to 22.59 s and at most 934 B per inside voxel at h (tilted cylinder 1
 and `--step zones` rows of the section "Convergence step h vs h/2 and feeding routes (G2)" on `bulbs_row` and the
 `routes` rows of the three shapes (they time sub-second calls and were not changed by #377/#378 in the part measured; this is
 not verified, so their figures stay as of 2026-12-07).
+
+## Convergence step on one Windows PC (2026-12-23)
+
+Time and memory of `--step convergence` from one machine and one checkout (#1128). The app's cost
+note (`hot_spot_cost.py`) takes both its time range (4.50 to 16.35 s) and its bytes per voxel (933.6, rounded up to
+934) from the rows of this table at 1.0e6 inside voxels at h and more (#2090).
+
+Machine: one Windows PC, machine not published. Repository at acb2b61
+(`acb2b614464f410a0d63f02bea87234578b67d62`). The figures are copied from the
+[measurement comment in #1128](https://github.com/mrapp-pl/mrfoundry/issues/1128#issuecomment-7997191115), which holds
+no raw JSON files, no library versions and no machine load, so none is given here. The machine
+descriptions elsewhere on this page belong to the other runs; do not apply them to this one.
+
+Commands:
+
+```
+uv run --no-sync python tools/bench_hot_spots.py --step convergence --shape block tilted_plate tilted_cylinder --voxels 1e5 3e5 1e6 --min-free-gb 3 --limit-gb 6 --out hs1.json
+uv run --no-sync python tools/bench_hot_spots.py --step convergence --shape block --voxels 3e6 --min-free-gb 3 --limit-gb 6 --out hs2.json
+```
+
+Time and memory are the median of 3 runs, with the three runs in parentheses. What is
+timed and what the memory includes (both grids and both distance fields) is described in the section "Convergence step
+h vs h/2 and feeding routes (G2)". The memory is a polled working set, so it is a lower bound of the true peak.
+
+| Shape | Inside voxels at h | Inside voxels at h/2 | Total s (runs) | Peak +MiB (runs) | B/voxel at h | Process peak MiB |
+|---|---:|---:|---|---|---:|---:|
+| block | 105 105 | 813 345 | 0.66 (0.66, 0.67, 0.65) | 45.9 (43.5, 45.9, 47.0) | 457.7 | 148 |
+| block | 305 970 | 2 421 720 | 1.56 (1.58, 1.56, 1.55) | 137.5 (149.0, 134.8, 137.5) | 471.3 | 244 |
+| block | 1 021 650 | 8 076 178 | 4.50 (4.50, 4.49, 4.50) | 475.3 (485.9, 472.7, 475.3) | 487.8 | 581 |
+| block | 3 000 000 | 24 000 000 | 12.73 (12.73, 12.73, 12.49) | 1434.8 (1442.3, 1431.6, 1434.8) | 501.5 | 1538 |
+| tilted_plate | 102 383 | 807 648 | 1.85 (1.85, 1.85, 1.85) | 115.5 (117.5, 114.3, 115.5) | 1182.7 | 211 |
+| tilted_plate | 304 249 | 2 404 430 | 4.68 (4.72, 4.68, 4.62) | 270.1 (268.7, 270.1, 272.7) | 930.8 | 376 |
+| tilted_plate | 1 009 714 | 8 052 394 | 14.98 (14.98, 14.82, 16.04) | 892.7 (894.5, 884.3, 892.7) | 927.1 | 995 |
+| tilted_cylinder | 101 913 | 809 839 | 1.95 (1.95, 1.95, 1.96) | 103.7 (103.8, 103.7, 99.0) | 1067.0 | 198 |
+| tilted_cylinder | 306 621 | 2 420 132 | 4.78 (4.80, 4.78, 4.74) | 275.8 (272.2, 276.3, 275.8) | 943.1 | 375 |
+| tilted_cylinder | 1 010 137 | 8 028 595 | 16.35 (16.57, 16.35, 16.33) | 899.3 (897.6, 899.3, 905.7) | 933.6 | 1011 |
+
+- All 10 cases ended with `ok`: 1 hot spot at h and at h/2, 1 matched, 0 warnings.
+- From 1.0e6 inside voxels at h: 4.50 s (block 1.0e6) to 16.35 s (tilted cylinder 1.0e6), and at most 933.6 B per
+  inside voxel at h (tilted cylinder 1.0e6).
+- Below 1.0e6 the B/voxel of the tilted shapes is higher: up to 943.1 at 3e5 (tilted cylinder) and up to 1182.7 at
+  1e5 (tilted plate), where the peak itself is 115.5 MiB.
 
 ## How to read it
 

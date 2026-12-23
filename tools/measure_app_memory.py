@@ -270,12 +270,23 @@ def _prepare(model: Path | None, unit: str, directory: Path) -> int:
 
 
 def _stdin_lines() -> queue.Queue[str]:
-    """Read stdin lines in a thread, so the Qt event loop keeps running while waiting."""
+    """Read stdin lines in a thread, so the Qt event loop keeps running while waiting.
+
+    The thread reads a private duplicate of stdin, and descriptor 0 becomes the null device.
+    A process started later (the STEP reader of ``mrfoundry.cad``) gets the standard input of
+    this one. On Windows such a process would hang in its start-up if that were the pipe the
+    thread is waiting on (#2072). Call this before anything can start a process.
+    """
     lines: queue.Queue[str] = queue.Queue()
+    commands = os.dup(0)  # not inheritable
+    null = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(null, 0)  # on Windows this also sets the standard input handle of the process
+    os.close(null)
 
     def read() -> None:
-        for line in sys.stdin:
-            lines.put(line.strip())
+        with open(commands, encoding="utf-8") as stream:
+            for line in stream:
+                lines.put(line.strip())
         lines.put(_QUIT)
 
     threading.Thread(target=read, daemon=True).start()
@@ -312,6 +323,7 @@ def _app_worker(project: Path, settings_dir: Path, timeout_s: float) -> int:
     It waits for commands without a time limit: when the parent goes away, stdin closes and
     the worker ends. Only opening the project has the limit ``timeout_s``.
     """
+    commands = _stdin_lines()  # first: nothing has started a process yet
     if (
         sys.platform.startswith("linux")
         and not os.environ.get("QT_QPA_PLATFORM")
@@ -333,7 +345,6 @@ def _app_worker(project: Path, settings_dir: Path, timeout_s: float) -> int:
     window = create_main_window(app, settings, language="en", view_3d=view_3d)
     window.show()
     app.processEvents()
-    commands = _stdin_lines()
 
     def next_command() -> str:
         while True:

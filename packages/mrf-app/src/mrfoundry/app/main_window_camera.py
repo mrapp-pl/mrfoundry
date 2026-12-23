@@ -20,6 +20,10 @@ mouse in that direction. Only the camera moves; the model keeps its coordinates.
 **Zoom to a point.** The point of the model under the cursor moves to the center of the view and
 the camera comes nearer; the viewing direction stays (:func:`zoom_to_cursor`).
 
+**Fitting again.** :class:`FittedCamera` remembers where the app put the camera when it last fitted
+the view. After a panel has narrowed the view, :func:`refit_untouched_view` fits it again, unless
+the user has moved the camera since.
+
 The keys come from :data:`~mrfoundry.app.shortcuts.WINDOW_SHORTCUTS`. The arrow keys, ``+``, ``-``
 and ``F`` act only while the 3D view has the focus (:func:`limit_keys_to_view`).
 """
@@ -35,7 +39,8 @@ import numpy as np
 from numpy.typing import NDArray
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt
 from PySide6.QtGui import QAction, QCursor, QKeyEvent
-from vtkmodules.vtkRenderingCore import vtkCellPicker
+from vtkmodules.vtkCommonCore import vtkCommand
+from vtkmodules.vtkRenderingCore import vtkCellPicker, vtkRenderer
 
 from mrfoundry.app.main_window_mold import oblique_view_vector
 from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS, key_sequences, without_mnemonic
@@ -69,6 +74,8 @@ _ZOOM_STEPS_TO_POINT: Final = 2
 # along an axis, and at up to 0.0037 for an oblique one.
 _MIN_DISTANCE_PER_DIAGONAL: Final = 5e-3
 _MAX_DISTANCE_PER_DIAGONAL: Final = 1e2
+_UP_ROUNDING: Final = 1e-12
+"""Rounding of the unit vector that is up in the picture; a turn of the view is far larger."""
 
 
 class StandardView(Enum):
@@ -233,6 +240,66 @@ def pose_at_point(pose: CameraPose, point_m: Vector, *, diagonal_m: float) -> Ca
 # -- the 3D view of the window -----------------------------------------------------------
 
 
+def _camera_pose(renderer: vtkRenderer) -> CameraPose:
+    camera = renderer.GetActiveCamera()
+    return CameraPose(
+        position_m=np.array(camera.GetPosition(), dtype=np.float64),
+        focal_point_m=np.array(camera.GetFocalPoint(), dtype=np.float64),
+        up=np.array(camera.GetViewUp(), dtype=np.float64),
+    )
+
+
+class FittedCamera:
+    """Where the camera of the 3D view was put when the view was last fitted.
+
+    VTK sends ``ResetCameraEvent`` at the end of every fit (``ResetCamera``): on opening a model,
+    on a standard view, on Reset view and on turning to a mold top. The keys and the mouse move
+    the camera without it.
+    """
+
+    def __init__(self, renderer: vtkRenderer) -> None:
+        self._pose: CameraPose | None = None
+        renderer.AddObserver(vtkCommand.ResetCameraEvent, self._on_fitted)
+
+    def _on_fitted(self, renderer: vtkRenderer, _event: str) -> None:
+        self._pose = _camera_pose(renderer)
+
+    def is_untouched(self, renderer: vtkRenderer) -> bool:
+        """Whether the camera of ``renderer`` is still exactly where the last fit put it.
+
+        The up vectors are compared as seen in the picture. A click with the left mouse button
+        may make VTK set the camera's own up vector perpendicular to the viewing direction,
+        which does not change the picture.
+        """
+        if self._pose is None:
+            return False
+        pose = _camera_pose(renderer)
+        return (
+            np.array_equal(pose.position_m, self._pose.position_m)
+            and np.array_equal(pose.focal_point_m, self._pose.focal_point_m)
+            and np.allclose(
+                _picture_axes(pose)[1], _picture_axes(self._pose)[1], rtol=0.0, atol=_UP_ROUNDING
+            )
+        )
+
+
+def refit_untouched_view(window: "MainWindow") -> None:
+    """Show the whole model again in the same direction, unless the user has moved the camera.
+
+    Call it when a panel that narrows the 3D view is shown. Qt may give the 3D view its new
+    size only in a later pass of the event loop, so the dock layout is brought up to date first.
+    """
+    fitted = window._fitted_camera
+    if window.plotter is None or fitted is None or not window.has_shown_model:
+        return
+    if not fitted.is_untouched(window.plotter.renderer):
+        return
+    layout = window.layout()
+    if layout is not None:
+        layout.activate()
+    window.reset_view()
+
+
 def show_standard_view(window: "MainWindow", view: StandardView) -> None:
     """Turn the 3D view to ``view`` and show the whole model; nothing without a shown model."""
     if window.plotter is None or not window.has_shown_model:
@@ -250,13 +317,7 @@ def _move_camera(window: "MainWindow", move: Callable[[CameraPose], CameraPose])
         return
     renderer = window.plotter.renderer
     camera = renderer.GetActiveCamera()
-    pose = move(
-        CameraPose(
-            position_m=np.array(camera.GetPosition(), dtype=np.float64),
-            focal_point_m=np.array(camera.GetFocalPoint(), dtype=np.float64),
-            up=np.array(camera.GetViewUp(), dtype=np.float64),
-        )
-    )
+    pose = move(_camera_pose(renderer))
     camera.SetPosition(*pose.position_m)
     camera.SetFocalPoint(*pose.focal_point_m)
     camera.SetViewUp(*pose.up)

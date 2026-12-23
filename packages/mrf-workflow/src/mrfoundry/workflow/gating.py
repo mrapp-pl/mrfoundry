@@ -25,8 +25,11 @@ The effective head from the real shape sets the choke, and everything after it. 
 head knows only two heights of the casting; its error depends on the shape and can have either
 sign. It is in the result for comparison only, and its own warnings say so in their message.
 A loss coefficient ``mu`` calibrated with one definition of the effective head belongs to that
-definition: the ``mu`` given here must belong to the head from the real shape. The function
-cannot check this.
+definition: the ``mu`` given here must belong to the head from the real shape, the method
+``fill_profile`` of :data:`~mrfoundry.core.profile.EffectiveHeadMethod`. The input states its
+method (:attr:`LossCoefficientInput.effective_head_method`); another method, or none, gives an
+``out_of_range`` warning and changes no number. A caller that resolves ``mu`` from a foundry
+profile copies the method the profile states.
 
 Inputs without a default
 ------------------------
@@ -84,7 +87,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Final
+from typing import Final, get_args
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -102,6 +105,7 @@ from mrfoundry.analysis.gating_inputs import (
     mass_balance,
     snap_ingates,
 )
+from mrfoundry.core.profile import EffectiveHeadMethod
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.units import format_significant
 from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
@@ -142,6 +146,7 @@ __all__ = [
     "ENTERED_INGATE_AREA_QUANTITY",
     "INGATE_ABOVE_METAL_QUANTITY",
     "INGATE_LEVEL_QUANTITY",
+    "LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY",
     "POURED_MASS_QUANTITY",
     "RISER_VOLUME_QUANTITY",
     "ChartPourTime",
@@ -184,6 +189,13 @@ INGATE_ABOVE_METAL_QUANTITY: Final = "ingate_level_above_metal_m"
 ENTERED_INGATE_AREA_QUANTITY: Final = "entered_ingate_area_m2"
 """Quantity of the warning that the entered ingate areas change the choke."""
 
+LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY: Final = "loss_coefficient_effective_head_method"
+"""Quantity of the warning that ``mu`` was not calibrated with the effective head that sizes the
+choke, or does not say so."""
+
+_SIZING_HEAD_METHOD: Final[EffectiveHeadMethod] = "fill_profile"
+"""The method of the effective head that sizes the choke: the head from the real shape."""
+
 _LEVEL_FRACTION: Final = 1e-6
 """Largest difference between two levels, as a fraction of the largest coordinate of the casting,
 that is taken as rounding (the coordinates of an STL file are single precision, so their rounding
@@ -216,17 +228,21 @@ class SourcedValue:
 
 @dataclass(frozen=True, kw_only=True)
 class LossCoefficientInput:
-    """The loss coefficient ``mu``, calibrated with the effective head from the real shape.
+    """The loss coefficient ``mu`` with the method of the effective heads it belongs to.
 
     Attributes:
         value: ``mu``, dimensionless, in ``(0, 1]``.
         source_keys: As in :class:`SourcedValue`.
         valid_range: The validity range stated with ``mu`` (unit ``"1"``), if any.
+        effective_head_method: How the effective heads ``mu`` was calibrated with were obtained,
+            or ``None`` when that is not known. The choke uses the head from the real shape,
+            ``fill_profile``; everything else gives an ``out_of_range`` warning.
     """
 
     value: float
     source_keys: SourceKeys
     valid_range: ValidityRange | None = None
+    effective_head_method: EffectiveHeadMethod | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -417,6 +433,8 @@ class GatingSizing:
         velocities: Flow and mean velocity at every ingate, for the entered ingate areas, or
             for those of ``areas`` when none were entered.
         filters: Filter areas; ``None`` without filter data.
+        loss_coefficient_head_method: The effective-head method that the ``mu`` used here
+            states; ``None`` when it states none.
     """
 
     pour_time_s: float
@@ -427,6 +445,7 @@ class GatingSizing:
     flow_m3_per_s: float
     velocities: IngateVelocities
     filters: FilterAreas | None
+    loss_coefficient_head_method: EffectiveHeadMethod | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -539,6 +558,8 @@ def calculate_gating(
           reference gate level; the value is the largest offset, with its sign;
         * ``out_of_range`` on :data:`INGATE_ABOVE_METAL_QUANTITY` for every ingate at the metal
           level or above it: no metal flows through it;
+        * ``out_of_range`` on :data:`LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY` when ``mu`` states
+          another effective-head method than ``fill_profile``, or none;
         * ``out_of_range`` on :data:`ENTERED_INGATE_AREA_QUANTITY` when, with the entered ingate
           areas, the smallest element of the system is not the calculated choke. The check that
           a filter needs the choke at the sprue bottom takes this smallest element.
@@ -789,6 +810,42 @@ def _pour_time(
     )
 
 
+def _head_method_warnings(method: EffectiveHeadMethod | None) -> list[RuleWarning]:
+    """Warn unless ``mu`` was calibrated with the effective head that sizes the choke."""
+    methods = get_args(EffectiveHeadMethod)
+    if method is not None and method not in methods:
+        raise ValueError(
+            f"effective_head_method of the loss coefficient must be one of {', '.join(methods)}, "
+            f"or None, got {method!r}"
+        )
+    if method == _SIZING_HEAD_METHOD:
+        return []
+    if method is None:
+        message = (
+            "the loss coefficient states no effective_head_method, so it was not checked that it "
+            f"belongs to the effective head that sizes the choke, {_SIZING_HEAD_METHOD!r}"
+        )
+    elif method == "other":
+        message = (
+            "the loss coefficient has effective_head_method 'other', which does not say which "
+            "method it is, so it was not checked that it belongs to the effective head that "
+            f"sizes the choke, {_SIZING_HEAD_METHOD!r}"
+        )
+    else:
+        message = (
+            f"the loss coefficient was calibrated with effective_head_method {method!r}, but the "
+            f"effective head that sizes the choke is {_SIZING_HEAD_METHOD!r}: the difference "
+            "between the two methods goes into the choke area"
+        )
+    return [
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY,
+            message=message,
+        )
+    ]
+
+
 def _sizing(
     steps: _Steps,
     inputs: GatingInputs,
@@ -818,6 +875,8 @@ def _sizing(
 
     choke = steps.take(choke_for(head_m))
     literature_choke = steps.take(choke_for(literature_head_m))
+    head_method = inputs.loss_coefficient.effective_head_method
+    steps.warn(*_head_method_warnings(head_method))
     steps.source(inputs.density_liquid_kg_per_m3, quantity=DENSITY_LIQUID_QUANTITY)
 
     areas = steps.take(
@@ -878,6 +937,7 @@ def _sizing(
         flow_m3_per_s=flow,
         velocities=velocities,
         filters=filters,
+        loss_coefficient_head_method=head_method,
     )
 
 
