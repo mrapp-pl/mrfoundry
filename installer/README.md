@@ -19,9 +19,14 @@ From the repository root, on Windows (PowerShell):
 uv sync --all-packages --locked --no-dev --group installer
 uv run --no-sync python -m mrfoundry.app.translation_build
 uv run --no-sync pyinstaller installer/mrfoundry.spec --noconfirm
-dist\mrfoundry\mrfoundry.exe --smoke-test --smoke-test-log smoke.log; Get-Content smoke.log
+$p = Start-Process dist\mrfoundry\mrfoundry.exe -ArgumentList '--smoke-test','--smoke-test-log','smoke.log' -Wait -PassThru
+Get-Content smoke.log; "exit code: $($p.ExitCode)"
 & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=0.0.0 installer\mrfoundry.iss
 ```
+
+`mrfoundry.exe` is a GUI program, and PowerShell does not wait for one that is started with a plain
+call. `Start-Process -Wait -PassThru` waits for the smoke test, so the log is complete and the exit
+code is known. The test passed if the last line of the log ends with `PASSED` and the exit code is 0.
 
 `--no-dev` keeps the `dev` group (pytest, jsonschema, ...) out of the environment, so PyInstaller
 cannot bundle it through an optional import; `--no-sync` stops `uv run` from installing it again.

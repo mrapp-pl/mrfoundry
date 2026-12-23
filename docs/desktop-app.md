@@ -65,6 +65,18 @@ settings, next to the chosen language. Whether a panel is shown still depends on
 a new window starts with its panels hidden and the tool bar shown. A stored layout that cannot be
 read is ignored and the window opens at its default size.
 
+The heights of the Project, Parting plane and Workflow steps panels are handled separately. The
+app sets them when opening or creating a project brings back at least one of the three. Until you
+choose heights yourself, the Parting plane panel gets at least the height of its content, as far
+as the column has room, and the other two give way. You choose heights by dragging a line between
+two of these panels: the app remembers the heights of all three at once and uses them the next
+time it sets the heights, also after a restart. When the height of the column has changed since
+then, the Project panel takes up the difference first, and in a higher column the Parting plane
+panel also gets at least the height of its content. Heights you drag while one of the three panels
+is closed are not remembered. The app neither sets nor remembers these heights while the panels
+are not docked in one column, for example when one of them floats, is in a tab or is on another
+side.
+
 **Help > User guide** (F1) opens the user guide ([docs/user/](user/README.md)) in a window of its
 own. The first time after the app starts, it opens at the contents page of the guide. After that
 it comes back at the page you left open, even if you closed the window; **Contents** leads to the
@@ -266,8 +278,25 @@ The analysis runs in the background, so the window stays responsive.
   results are not saved."
 
 When it ends, the status bar says "Distance field ready. Voxel spacing \<spacing> mm, warnings:
-\<count>." If it fails, a dialog "Analysis failed" gives the reason. To keep results, use File >
-New project from model first.
+\<count>." To keep results, use File > New project from model first.
+
+If the analysis itself goes wrong, the title of the dialog says what happened to the result:
+
+- **"Analysis failed":** the calculation did not finish, so there is no result. The dialog gives
+  the reason; see [the common reasons](user/troubleshooting.md#analysis).
+- **"Analysis could not be stored"** (with a project only): the calculation finished, but its
+  result did not get into the project file and is lost. Either the result is
+  [too large to store](user/troubleshooting.md#the-analysis-finished-but-its-result-is-too-large-to-store),
+  or storing it failed for
+  [another reason](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project),
+  for example because the file could not be written.
+- **"Cannot show analysis"** (with a project only): the result is stored in the project file, but
+  the app could not read the project back. Open the project again to see the result; the
+  [same entry](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project)
+  covers this case.
+- **"Analysis not run"** (with a project only): the project file now holds another casting model
+  than the one shown. The app normally finds this before the calculation starts, so there is no
+  result. Reopen the project, then analyze again.
 
 ### Computation settings
 
@@ -320,8 +349,10 @@ replaced, the app asks "Unsaved changes" first.
 A model or project that is opened is shown in the isometric view, with its mold top up, or +Z
 without a mold top. The viewing direction of the model before is not kept. The whole model is
 shown, with its mold-top arrow and its parting plane. When the 3D view
-changes its size later (the window or a panel is resized, or a panel opens, as after an analysis),
-the camera does not move; **Reset view** shows the whole model again.
+changes its size later (the window or a panel is resized, or a panel opens),
+the camera does not move; **Reset view** shows the whole model again. Only when the result of an
+analysis is shown is the whole model shown again in the same viewing direction, and only if you
+have not turned, moved or zoomed the view since the app last fitted it.
 
 Below the six choices, **Reset view** moves the camera of the 3D view so that the whole model is
 shown, together with what is drawn with it (the mold-top arrow, the parting plane, the slice
@@ -537,7 +568,8 @@ Appears at the bottom after Analysis > Find hot spots. It shows a note that the 
 geometric (overheating at corners, cores and chills are not modeled), the label "Not stored in
 the project yet", a summary line ("Feeding zones: N. Minimum prominence of a hot spot: T mm.
 Computed in S s."), the check box "Show markers in the 3D view" (a semi-transparent sphere and
-the zone number at each hot spot; choosing a table row highlights its sphere), the zone table
+the zone number at each hot spot; choosing a table row makes its sphere opaque and puts its
+number, in white, on a black frame), the zone table
 (zone, hot spot position, r, prominence, V, M, cooling surface, contact area, k = r/M,
 warnings), the necks between touching zones and the warnings of the step.
 
@@ -686,7 +718,9 @@ nothing is written.
 
 The report file must differ from the project file. The file is
 written to a temporary file and then moved into place, so a failed export leaves an existing
-report unchanged. Errors show "Cannot export report". The same report comes from `mrf report`
+report unchanged. If the app is killed during a write, the temporary file stays (see
+[troubleshooting](user/troubleshooting.md#temporary-files-that-a-stopped-program-leaves-behind)).
+Errors show "Cannot export report". The same report comes from `mrf report`
 (see [cli.md](cli.md)). What each section of the report means is explained in
 [report.md](report.md).
 

@@ -1,16 +1,21 @@
 # Getting started: your first session
 
-This page walks through one session from the installer to a report and a STEP file. It only
-points you to the reference pages for details, so read those when a step raises a question:
-[desktop-app.md](../desktop-app.md) (the window and its menus), [cli.md](../cli.md) (the `mrf`
-command) and [report.md](../report.md) (what each part of the report means). If something goes
-wrong, see [troubleshooting.md](troubleshooting.md). The hot spot and feeding zone analysis
+This page walks through one session from the installer to a report and a STEP file. The details
+are in the reference pages: [desktop-app.md](../desktop-app.md) (the window and its menus),
+[cli.md](../cli.md) (the `mrf` command) and [report.md](../report.md) (what each part of the
+report means). They are not part of the guide inside the app (**Help > User guide**), so links to
+them do not open there; read them in a web browser at
+`https://github.com/mrapp-pl/mrfoundry/tree/main/docs`. If something goes wrong, see
+[troubleshooting.md](troubleshooting.md). The hot spot and feeding zone analysis
 (**Analysis > Find hot spots**, after **Analyze**) is not part of this session; what it computes
 and how to read its panel is in [hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md).
 
 The names of menus, buttons and dialogs below are the English texts of the app, checked against
 the `tr()` calls in `packages/mrf-app/src/mrfoundry/app/`. The app starts in Polish on a Polish
-system; **Language** switches it ([Language](../desktop-app.md#language)).
+system. To see the names used here, choose **Język > English** in the Polish app (the same menu is
+**Language > English** in the English app); **Język > Polski** or **Language > Polski** switches
+back. The switch takes effect at once and is kept for the next start
+([Language](../desktop-app.md#language)).
 
 ## 1. Install and start
 
@@ -53,8 +58,24 @@ still depends on what is open, so each panel stays hidden until it has something
    tracked", and for some steps a reason, such as "No alloy is set in the project." It is read
    only and appears when a project is opened or created. What each step means and what the program does
    for it: [The workflow steps panel](workflow-steps.md#the-workflow-steps-panel).
-   The alloy is chosen with **Material > Alloy...** ([Alloy](../desktop-app.md#alloy)) or with
-   [`mrf set-alloy`](../cli.md#mrf-set-alloy).
+
+   Choosing an alloy is optional in this session: the report shows it, but nothing else uses it
+   yet (row 4 of [the workflow steps](workflow-steps.md)). In the Windows installation, skip it:
+   that installation cannot load a foundry profile today, because it does not include the public
+   materials a profile builds on, and the dialog says "There is no alloy to choose: this
+   installation has no public materials, so no foundry profile can be loaded."
+
+   When you run the app from the source code, the alloys come from a foundry profile: a directory
+   with a foundry's own parameters, presets, records, tables and materials. The program comes
+   without one. Choose the directory first with **File > Foundry profile > Choose directory...**,
+   then the alloy with **Material > Alloy...** ([Alloy](../desktop-app.md#alloy)). Without a
+   profile the dialog says "There is no alloy to choose: no foundry profile is loaded. Choose one
+   with File > Foundry profile."
+
+   On the command line, [`mrf set-alloy`](../cli.md#mrf-set-alloy) needs `--alloy` (the alloy id)
+   and either `--profile` (a foundry profile directory) or `--materials` (a materials directory).
+   In the Windows installation it also needs `--public-materials` (the `data/materials` directory
+   of the source code).
 
 ## 3. Mold top and parting plane (optional)
 
@@ -79,6 +100,10 @@ Details: [Mold top and parting plane](../desktop-app.md#mold-top-and-parting-pla
 
 ## 4. Choose the analysis resolution and run the analysis
 
+The analysis cuts the model into a grid of small cells, called voxels. The *voxel spacing* is the
+edge length of one cell along x, y and z. For each voxel inside the casting the analysis computes the distance to
+the surface of the casting; these distances together are the *distance field*.
+
 1. **Analysis > Analyze** (or the **Analyze** button on the tool bar) opens the dialog "Analysis
    resolution". With both options unticked, the voxel spacing is chosen automatically from the
    estimated thinnest wall, which is what `mrf analyze` does without options. Tick "Given
@@ -101,7 +126,26 @@ The **Distance field** panel has the numbers, and its slider moves the slice thr
 Read every warning there before you trust a number: the analysis warnings are explained in
 [troubleshooting.md](troubleshooting.md#analysis-warnings). The import warnings of the
 model, explained in step 2, are listed there too.
-The meaning of each number is in [The panels](../desktop-app.md#the-panels).
+
+The numbers a first session needs:
+
+- "Voxel spacing": the edge lengths of one voxel along x, y and z.
+- "Thinnest wall": the thickness of the thinnest wall, marked "(estimate)" when the app estimated
+  it (with its uncertainty after ±) or "(given)" when you entered it. "not found" or "not
+  determined (part of the solid is not resolved)" means that the voxel grid gives no reliable
+  figure.
+- "Voxels across the thinnest wall": how many voxels fit across that wall, with the required
+  minimum in brackets. Fewer voxels than the minimum give a warning.
+- "Maximum distance": the largest distance from a point inside the casting to its surface. The
+  colors of the slice run from 0 at the surface to this value.
+- "Solidification modulus": the main result, M = V/A of the whole casting. V is the volume of the
+  voxels inside the casting and A is its cooling area: the surface of the model without the faces
+  where its separate bodies touch or overlap.
+- "Voxel volume vs model volume": how far the volume of the voxels is from the volume of the
+  model, in percent. The modulus carries this error.
+
+The other lines of the panel are explained in
+[Distance field](../desktop-app.md#distance-field).
 
 ## 6. Save
 
@@ -168,6 +212,12 @@ The next time, open the project in one of these ways:
   ([Drag and drop](../desktop-app.md#drag-and-drop)).
 - Double-click the `.mrcast` file: the installer registers the file type
   ([Starting the app](../desktop-app.md#starting-the-app)).
+
+Opening a project shows its casting model but no analysis, so the **Distance field** panel stays
+hidden and **Analysis > Find hot spots** is disabled. The results are not lost: click a row of the
+list "Stored analyses" in the **Project** panel, or press Enter on the selected row. This shows
+the stored distance field and its numbers without computing them again, and enables **Analysis >
+Find hot spots** ([Project](../desktop-app.md#project)).
 
 The window takes one file at a time, and only a project or an STL or STEP model. Anything else
 is not taken, and if it is dropped all the same the status bar says why, for example "Drop one

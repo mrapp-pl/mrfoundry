@@ -82,7 +82,7 @@ def test_the_title_bar_buttons_follow_the_language(
 ) -> None:
     from PySide6.QtCore import QCoreApplication
 
-    assert len(window.panel_view_actions) == 6
+    assert len(window.panel_view_actions) == 8
     english = _texts(window)
     assert english == _expected(window)
     assert {(name, description) for _, _, name, description in english} == {
