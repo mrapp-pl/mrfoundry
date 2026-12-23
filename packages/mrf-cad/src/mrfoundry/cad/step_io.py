@@ -1728,8 +1728,9 @@ def write_step(
         if existing is not None:
             # Read again: the user may have changed the mode during the translation.
             existing = existing_regular_file(target) or existing
-        # Open for writing, because Windows does not sync a read-only descriptor.
-        with open(temp_name, "r+b") as file:
+        # Open for writing, because Windows does not sync a read-only descriptor. "ab" keeps
+        # the content and, unlike "r+b", works when the umask removes the owner's read bit.
+        with open(temp_name, "ab") as file:
             if existing is not None:
                 keep_owner_and_mode(file.fileno(), existing)
             # The bytes must be on disk before the rename makes them the STEP file.
