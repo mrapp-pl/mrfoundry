@@ -170,13 +170,17 @@ class IngatePicker(QObject):
     def set_points(self, points_m: Sequence[Point | None]) -> None:
         """Show ``points_m``, the first with the number 1; ``None`` has a number but no point.
 
-        No signal is sent. The point that was selected stays selected if its number still has
-        one. Nothing happens once the model of this picker is no longer shown.
+        No signal is sent. If the points changed, the selection follows the selected point to
+        its new number. It ends when that point is gone, or when several numbers had or have it:
+        the caller may have removed any of them, or taken its points from another file, and
+        Delete must not hit an ingate that the user did not select. Nothing happens once the
+        model of this picker is no longer shown.
         """
         placed = {number: point for number, point in enumerate(points_m, start=1) if point}
         if self._removed or placed == dict(zip(self._numbers, self._points, strict=True)):
             return
-        selected = None if self._selected is None else self._numbers[self._selected]
+        selected = None if self._selected is None else self._points[self._selected]
+        was_alone = selected is not None and self._points.count(selected) == 1
         self._press = None  # its marker index may no longer hold
         for sphere in self._spheres:
             self._plotter.remove_actor(sphere, render=False)
@@ -184,7 +188,10 @@ class IngatePicker(QObject):
         self._spheres = [self._new_sphere(point) for point in self._points]
         self._update_labels()
         self._keep_markers_unclipped()
-        self._select(self._numbers.index(selected) if selected in placed else None)
+        if selected is not None and was_alone and self._points.count(selected) == 1:
+            self._select(self._points.index(selected))
+        else:
+            self._select(None)
 
     def delete_point(self, index: int) -> None:
         """Delete the point at ``index`` of :attr:`points_m`; the later numbers move up.
