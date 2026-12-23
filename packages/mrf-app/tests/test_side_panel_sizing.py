@@ -9,8 +9,10 @@ import trimesh
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QApplication, QDockWidget, QLabel, QScrollArea, QVBoxLayout, QWidget
 
+from mrfoundry.app.analysis_resolution import AUTOMATIC, AnalysisResolution
 from mrfoundry.app.main import create_main_window
 from mrfoundry.app.main_window import MainWindow
+from mrfoundry.app.main_window_gating import show_gating_inputs, show_gating_result
 from mrfoundry.app.side_panel import BodyScrollArea, fit_width_to_body, set_scrollable_body
 
 pytestmark = pytest.mark.gui
@@ -19,6 +21,10 @@ _JOB_TIMEOUT_S = 120.0
 _POLL_INTERVAL_S = 0.001
 _SETTLE_PASSES = 10
 """Event-loop passes after which the dock layout has its final sizes."""
+_WINDOW_SIZE_PX = (1280, 800)
+"""Width and height of a window with room for all lines of the Distance field panel."""
+_COARSE_SPACING_MM = 10.0
+"""Voxel spacing that leaves only three voxels across the 30 mm of the block."""
 
 
 @pytest.fixture(autouse=True)
@@ -128,8 +134,10 @@ def project_window(
         dispose_window(qapp, window)
 
 
-def _show_an_analysis(qapp: QApplication, window: MainWindow) -> None:
-    assert window.start_analysis()
+def _show_an_analysis(
+    qapp: QApplication, window: MainWindow, resolution: AnalysisResolution = AUTOMATIC
+) -> None:
+    assert window.start_analysis(resolution)
     _finish_job(qapp, window)
     _settle(qapp)
     assert window.shown_analysis is not None
@@ -182,3 +190,47 @@ def test_the_feeding_zones_panel_gets_the_full_width_of_the_bottom_dock(
     window.feeding_zone_panel.show()
     _settle(qapp)
     assert window.feeding_zone_panel.width() == window.width()
+
+
+@pytest.mark.parametrize(
+    "in_front",
+    [
+        "model",
+        "inputs",
+        "result",
+        "inputs, model closed",
+        "inputs, model floating",
+        "inputs, model on the left",
+    ],
+)
+def test_a_new_field_panel_shows_all_its_lines_below_the_tab_in_front(
+    qapp: QApplication, project_window: MainWindow, in_front: str
+) -> None:
+    """A panel behind another tab keeps an old height, which is not that of the column."""
+    window = project_window
+    window.resize(*_WINDOW_SIZE_PX)
+    _settle(qapp)
+    above: QDockWidget = window.model_panel
+    if in_front.startswith("inputs"):
+        show_gating_inputs(window)
+        above = window.gating_input_panel
+    elif in_front == "result":
+        show_gating_result(window)
+        above = window.gating_result_panel
+    if in_front.endswith("model closed"):
+        window.model_panel.hide()
+    elif in_front.endswith("model floating"):
+        window.model_panel.setFloating(True)
+        window.model_panel.move(0, 0)  # its position on the screen is also one in the window
+    elif in_front.endswith("model on the left"):
+        window.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, window.model_panel)
+    _settle(qapp)
+    # Too coarse for the block, so the panel also has the warning about too few voxels.
+    _show_an_analysis(qapp, window, AnalysisResolution(spacing_mm=_COARSE_SPACING_MM))
+
+    panel = window.field_panel
+    assert window.shown_analysis is not None
+    assert window.shown_analysis.warnings
+    assert above.geometry().bottom() < panel.geometry().top()
+    assert panel.height() >= panel.sizeHint().height()
+    assert panel.scroll_area.verticalScrollBar().maximum() == 0
