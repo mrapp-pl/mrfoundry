@@ -105,6 +105,11 @@ def _drag_line_below(sessions: _Sessions, panel: QDockWidget, by_px: int) -> Non
     sessions.settle()
 
 
+def _stored_height_keys(sessions: _Sessions) -> list[str]:
+    settings = QSettings(str(sessions.settings_file), QSettings.Format.IniFormat)
+    return [key for key in settings.allKeys() if key.startswith(PANEL_HEIGHT_SETTINGS_PREFIX)]
+
+
 def _heights_px(window: MainWindow) -> tuple[int, int]:
     """The heights the window keeps; the Project panel gets the rest of the column."""
     return window.parting_plane_panel.height(), window.workflow_steps_panel.height()
@@ -186,6 +191,57 @@ def test_the_heights_the_user_has_dragged_are_kept(sessions: _Sessions, by_px: i
         sessions.quit(window)
 
 
+def test_dragging_the_line_of_another_panel_is_no_choice(sessions: _Sessions) -> None:
+    """The line above the Feeding zones panel squeezes the whole left column."""
+    window = sessions.start()
+    sessions.open_project(window)
+    window.feeding_zone_panel.show()
+    sessions.settle()
+    before = window.parting_plane_panel.height()
+    _drag_line_below(sessions, window.workflow_steps_panel, -_DRAG_PX)
+    assert window.parting_plane_panel.height() < before
+    sessions.quit(window)
+
+    window = sessions.start()
+    sessions.open_project(window)
+    _assert_all_content_visible(window)
+
+
+def test_a_low_height_chosen_in_a_squeezed_column_does_not_hide_the_content_later(
+    sessions: _Sessions,
+) -> None:
+    window = sessions.start()
+    sessions.open_project(window)
+    window.feeding_zone_panel.show()
+    sessions.settle()
+    before = window.project_panel.height()
+    _drag_line_below(sessions, window.project_panel, -_DRAG_PX // 2)
+    assert window.project_panel.height() < before
+    assert window.parting_plane_panel.scroll_area.verticalScrollBar().maximum() > 0
+    sessions.quit(window)
+
+    window = sessions.start()
+    sessions.open_project(window)
+    _assert_all_content_visible(window)
+
+
+def test_heights_dragged_with_a_panel_closed_are_not_used_for_all_three(
+    sessions: _Sessions,
+) -> None:
+    window = sessions.start()
+    sessions.open_project(window)
+    window.project_panel.hide()
+    sessions.settle()
+    before = window.parting_plane_panel.height()
+    _drag_line_below(sessions, window.parting_plane_panel, _DRAG_PX)
+    assert window.parting_plane_panel.height() == before + _DRAG_PX
+    assert not _stored_height_keys(sessions)
+    sessions.quit(window)
+    window = sessions.start()
+    sessions.open_project(window)
+    _assert_all_content_visible(window)
+
+
 def test_opening_another_project_does_not_touch_the_shown_panels(sessions: _Sessions) -> None:
     window = sessions.start()
     sessions.open_project(window)
@@ -204,13 +260,14 @@ def test_a_click_that_moves_nothing_stores_no_height(sessions: _Sessions) -> Non
     sessions.open_project(window)
     _drag_line_below(sessions, window.parting_plane_panel, 0)
     sessions.quit(window)
-    settings = QSettings(str(sessions.settings_file), QSettings.Format.IniFormat)
-    assert not [key for key in settings.allKeys() if key.startswith(PANEL_HEIGHT_SETTINGS_PREFIX)]
+    assert not _stored_height_keys(sessions)
 
 
 @pytest.mark.parametrize("stored", ["high", "0", "-5", "", ["1", "2"]])
 def test_an_unusable_stored_height_is_ignored(sessions: _Sessions, stored: object) -> None:
     settings = QSettings(str(sessions.settings_file), QSettings.Format.IniFormat)
+    for name in ("projectPanel", "workflowStepsPanel"):
+        settings.setValue(f"{PANEL_HEIGHT_SETTINGS_PREFIX}{name}", 200)
     settings.setValue(f"{PANEL_HEIGHT_SETTINGS_PREFIX}partingPlanePanel", stored)
     settings.sync()
     window = sessions.start()
@@ -222,7 +279,8 @@ def test_a_stored_height_larger_than_the_window_leaves_the_other_panels_visible(
     sessions: _Sessions,
 ) -> None:
     settings = QSettings(str(sessions.settings_file), QSettings.Format.IniFormat)
-    settings.setValue(f"{PANEL_HEIGHT_SETTINGS_PREFIX}partingPlanePanel", 10**12)
+    for name in ("projectPanel", "partingPlanePanel", "workflowStepsPanel"):
+        settings.setValue(f"{PANEL_HEIGHT_SETTINGS_PREFIX}{name}", 10**12)
     settings.sync()
     window = sessions.start()
     size = window.size()

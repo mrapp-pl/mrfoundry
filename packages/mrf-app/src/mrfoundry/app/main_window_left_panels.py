@@ -51,6 +51,8 @@ class LeftPanelHeights(QObject):
             height_px = _stored_height_px(settings, _key(panel))
             if height_px is not None:
                 self._chosen_px[panel] = height_px
+        if len(self._chosen_px) < len(self._panels):  # they only make sense together
+            self._chosen_px.clear()
         self._pressed_px: dict[QDockWidget, int] | None = None
         window.installEventFilter(self)
 
@@ -72,11 +74,14 @@ class LeftPanelHeights(QObject):
             layout.activate()  # the heights and widths are those from before the show until then
         project, parting, steps = self._panels
         total = sum(panel.height() for panel in self._panels)
-        parting_px = self._chosen_px.get(parting)
-        if parting_px is None:
-            scroll_area = window.parting_plane_panel.scroll_area
-            title_px = parting.height() - scroll_area.height()
-            parting_px = max(parting.height(), title_px + scroll_area.sizeHint().height())
+        scroll_area = window.parting_plane_panel.scroll_area
+        title_px = parting.height() - scroll_area.height()
+        content_px = title_px + scroll_area.sizeHint().height()
+        parting_px = self._chosen_px.get(parting, max(parting.height(), content_px))
+        if total > sum(self._chosen_px.values()):
+            # A low height chosen in a lower column (a smaller window, or another panel below)
+            # is no choice to hide the content where there is more room.
+            parting_px = max(parting_px, content_px)
         project_min, parting_min, steps_min = (
             panel.minimumSizeHint().height() for panel in self._panels
         )
@@ -90,7 +95,7 @@ class LeftPanelHeights(QObject):
         )
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        """Notice when the user drags a line between panels.
+        """Notice when the user drags a line between two of the panels.
 
         The window itself gets the mouse button events only there: everywhere else they go to
         a child widget. The panels have their new heights once Qt has handled the release.
@@ -106,7 +111,11 @@ class LeftPanelHeights(QObject):
         now = self._shown_heights_px()
         if before is None or now == before or not self._in_one_column():
             return
-        self._chosen_px.update(now)
+        # Another line, such as the one above the Feeding zones panel, changes the height of
+        # the whole column, and with a panel closed the heights do not suit all three.
+        if len(now) < len(self._panels) or sum(now.values()) != sum(before.values()):
+            return
+        self._chosen_px = now
         for panel, height_px in now.items():
             self._settings.setValue(_key(panel), height_px)
 
