@@ -209,7 +209,6 @@ def _chosen_labels(plotter: _StubPlotter) -> list[tuple[Any, list[str], dict[str
 def test_highlight_frames_the_number_of_the_chosen_zone_only(markers: HotSpotMarkers) -> None:
     view, plotter = _view()
     view.show(markers)
-    assert view.chosen_zone is None
     assert _chosen_labels(plotter) == []
 
     for marker in markers.markers:
@@ -218,7 +217,9 @@ def test_highlight_frames_the_number_of_the_chosen_zone_only(markers: HotSpotMar
         [(points, texts, kwargs)] = _chosen_labels(plotter)
         assert [tuple(point) for point in points] == [marker.center_m]
         assert texts == [marker.label]
-        assert kwargs["text_color"] != kwargs["shape_color"]
+        assert (kwargs["text_color"], kwargs["shape_color"]) == ("white", "black")  # readable
+        # Without a name of its own the frame could replace the actor of the other numbers.
+        assert kwargs["name"] == feeding_zone_view._CHOSEN_LABEL_NAME
         assert kwargs["always_visible"] is True
         assert kwargs["render"] is False
         assert kwargs["reset_camera"] is False
@@ -234,6 +235,7 @@ def test_highlight_of_no_zone_removes_the_frame(markers: HotSpotMarkers, unknown
     view, plotter = _view()
     view.show(markers)
     view.highlight(view.zones[0])
+    assert len(_chosen_labels(plotter)) == 1
 
     view.highlight(max(view.zones) + 1 if unknown else None)
 
@@ -254,14 +256,15 @@ def test_the_frame_follows_the_visibility_of_the_markers(markers: HotSpotMarkers
 
     view.set_visible(True)
     assert all(actor.visible for actor in plotter.live)
-    assert view.chosen_zone == view.zones[1]
     assert len(_chosen_labels(plotter)) == 1
+    assert view.chosen_zone == view.zones[1]
 
 
 def test_show_and_clear_drop_the_frame(markers: HotSpotMarkers) -> None:
     view, plotter = _view()
     view.show(markers)
     view.highlight(view.zones[0])
+    assert len(_chosen_labels(plotter)) == 1
 
     view.show(markers)
 

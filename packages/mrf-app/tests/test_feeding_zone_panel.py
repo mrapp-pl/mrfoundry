@@ -171,9 +171,9 @@ def test_the_frame_is_one_more_actor_and_survives_a_language_change(analyzed: Ma
     actors = set(plotter.renderer.actors.values())
 
     panel.select_zone(2)
-    assert markers.chosen_zone == 2
     added = set(plotter.renderer.actors.values()) - actors
     assert len(added) == 1
+    assert markers.chosen_zone == 2
     assert actors < set(plotter.renderer.actors.values())  # the other numbers stay
 
     panel.select_zone(0)
