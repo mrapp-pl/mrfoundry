@@ -1,20 +1,28 @@
-"""A mapped item whose transformation operator scales or mirrors is rejected (#1335).
+"""A placement whose transformation OCCT applies wrong is rejected (#1335, #1866).
 
 OCCT reads a ``MAPPED_ITEM`` with a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` target wrong and
 without a warning when the operator scales (it applies the inverse scale) or when its axes
 form a left-handed frame (it turns the mirror into a rotation or drops it). ``read_step``
-rejects such a file instead. The STEP files here are a box written by :func:`write_step` to
-``tmp_path``, its solid wrapped in a mapped item; no CAD files are committed.
+rejects such a file instead. The same holds for an assembly placement (a
+``REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION``) with such an operator, and for an operator
+OCCT does not resolve, for example one written as a complex entity: OCCT leaves it out. The
+STEP files here are a box written by :func:`write_step` to ``tmp_path``, its solid wrapped in a
+mapped item, or an assembly of two boxes; no CAD files are committed.
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
 from OCP.Bnd import Bnd_Box
+from OCP.BRep import BRep_Builder
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCP.gp import gp_Trsf, gp_Vec
+from OCP.TopLoc import TopLoc_Location
+from OCP.TopoDS import TopoDS_Compound
 
 from mrfoundry.cad import StepError, StepReader, read_step, write_step
 from mrfoundry.cad.solids import volume_m3
@@ -175,3 +183,122 @@ def test_a_mirror_through_an_omitted_axis_is_rejected(tmp_path: Path) -> None:
     path.write_text(source)
     with pytest.raises(StepError, match="left-handed frame"):
         read_step(path)
+
+
+# The operator of the tests below as a complex entity; OCCT does not resolve it.
+_COMPLEX_OPERATOR = (
+    "( CARTESIAN_TRANSFORMATION_OPERATOR(#9011,#9012,#9014,1.) "
+    "CARTESIAN_TRANSFORMATION_OPERATOR_3D(#9013) FUNCTIONALLY_DEFINED_TRANSFORMATION('','') "
+    "GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('') )"
+)
+
+
+def _simple_operator(scale: str) -> str:
+    return f"CARTESIAN_TRANSFORMATION_OPERATOR_3D('','','',#9011,#9012,#9014,{scale},#9013)"
+
+
+def _assembly(
+    tmp_path: Path,
+    name: str,
+    operator: str | None = None,
+    axes: tuple[str, str, str] = IDENTITY,
+) -> Path:
+    """Two boxes in an assembly, at x = 0.5 m and x = 5 m.
+
+    ``operator`` replaces the ``ITEM_DEFINED_TRANSFORMATION`` that places the first box;
+    ``None`` leaves the file as :func:`write_step` wrote it. The operator can use the axes
+    #9011 to #9013 and the point #9014 at (500, 0, 0) mm.
+    """
+    box = BRepPrimAPI_MakeBox(*BOX_M).Shape()
+    builder, compound = BRep_Builder(), TopoDS_Compound()
+    builder.MakeCompound(compound)
+    for x_m in (0.5, 5.0):
+        trsf = gp_Trsf()
+        trsf.SetTranslation(gp_Vec(x_m, 0.0, 0.0))
+        builder.Add(compound, box.Moved(TopLoc_Location(trsf)))
+    path = tmp_path / name
+    write_step(compound, path)
+    if operator is None:
+        return path
+    source, replaced = re.subn(
+        r"= ITEM_DEFINED_TRANSFORMATION\([^;]*;",
+        lambda _match: f"= {operator};",
+        path.read_text(),
+        count=1,
+    )
+    assert replaced == 1, "write_step changed the layout this test edits"
+    extra = "".join(
+        f"#{number} = DIRECTION('',({axis}));\n"
+        for number, axis in zip((9011, 9012, 9013), axes, strict=True)
+    )
+    extra += "#9014 = CARTESIAN_POINT('',(500.,0.,0.));\n"
+    path.write_text(source.replace("ENDSEC;\nEND-ISO", extra + "ENDSEC;\nEND-ISO"))
+    return path
+
+
+# Both boxes of the assembly: the first at x = 0.5 m, the second at x = 5 m.
+_ASSEMBLY_BOUNDS_M = (0.5, 0.0, 0.0, 5.0 + BOX_M[0], BOX_M[1], BOX_M[2])
+
+
+@pytest.mark.parametrize("operator", [None, _simple_operator("1."), _simple_operator("$")])
+def test_an_assembly_placement_without_scale_or_mirror_is_accepted(
+    tmp_path: Path, operator: str | None
+) -> None:
+    path = _assembly(tmp_path, "assembly.step", operator)
+    assert volume_m3(read_step(path)) == pytest.approx(2 * BOX_VOLUME_M3)
+    _assert_bounds(path, _ASSEMBLY_BOUNDS_M)
+
+
+@pytest.mark.parametrize(
+    ("operator", "axes", "reason"),
+    [
+        pytest.param(_simple_operator("2."), IDENTITY, r"scales by 2\.0", id="scale"),
+        pytest.param(_simple_operator("1."), MIRROR_X, "left-handed frame", id="mirror-x"),
+        pytest.param(_simple_operator("1."), MIRROR_Y, "left-handed frame", id="mirror-y"),
+        pytest.param(_COMPLEX_OPERATOR, IDENTITY, "a StepData_UndefinedEntity", id="complex"),
+        pytest.param(
+            "FUNCTIONALLY_DEFINED_TRANSFORMATION('','')",
+            IDENTITY,
+            "a StepRepr_FunctionallyDefinedTransformation",
+            id="functional",
+        ),
+    ],
+)
+def test_an_assembly_placement_occt_applies_wrong_is_rejected(
+    tmp_path: Path, operator: str, axes: tuple[str, str, str], reason: str
+) -> None:
+    path = _assembly(tmp_path, "assembly.step", operator, axes)
+    # One placement of the two is wrong; the ITEM_DEFINED_TRANSFORMATION is not reported.
+    with pytest.raises(StepError, match=rf"\(1 found, first: .*{reason}") as error:
+        read_step(path)
+    assert str(path) in str(error.value)
+    with pytest.raises(ModelImportError, match=reason) as import_error:
+        StepReader().read(path, None)
+    assert str(path) in str(import_error.value)
+
+
+def test_an_assembly_placement_without_an_operator_is_rejected(tmp_path: Path) -> None:
+    path = _assembly(tmp_path, "assembly.step")
+    source, replaced = re.subn(
+        r"RELATIONSHIP_WITH_TRANSFORMATION\(#\d+\)",
+        "RELATIONSHIP_WITH_TRANSFORMATION($)",
+        path.read_text(),
+        count=1,
+    )
+    assert replaced == 1, "write_step changed the layout this test edits"
+    path.write_text(source)
+    with pytest.raises(StepError, match="the transformation is missing"):
+        read_step(path)
+
+
+def test_a_mapped_item_with_a_complex_entity_operator_is_rejected(tmp_path: Path) -> None:
+    path = _mapped_box(tmp_path, "complex.step", IDENTITY, "1.", origin="500.,0.,0.")
+    source = path.read_text()
+    simple = _simple_operator("1.")
+    assert simple in source
+    path.write_text(source.replace(simple, _COMPLEX_OPERATOR))
+    with pytest.raises(StepError, match="does not resolve the transformation") as error:
+        read_step(path)
+    assert str(path) in str(error.value)
+    with pytest.raises(ModelImportError, match="does not resolve the transformation"):
+        StepReader().read(path, None)

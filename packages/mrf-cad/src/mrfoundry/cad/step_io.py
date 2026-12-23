@@ -61,10 +61,12 @@ from OCP.StepGeom import (
 )
 from OCP.StepRepr import (
     StepRepr_DefinitionalRepresentation,
+    StepRepr_ItemDefinedTransformation,
     StepRepr_MappedItem,
     StepRepr_Representation,
     StepRepr_RepresentationContext,
     StepRepr_RepresentationMap,
+    StepRepr_RepresentationRelationshipWithTransformation,
 )
 from OCP.StepShape import (
     StepShape_Edge,
@@ -129,10 +131,10 @@ _FILE_LENGTH_UNIT = "MM"
 # Relative tolerance for recognizing a declared unit as one of the known length units.
 _UNIT_MATCH_RTOL = 1e-9
 
-# Relative tolerance for a mapped-item transformation scale to count as 1 (no scaling). The
+# Relative tolerance for the scale of a transformation operator to count as 1 (no scaling). The
 # scale is a plain real in the file; the tolerance only absorbs a scale written with rounding
 # (for example ``0.9999999999``), the same relative tolerance as :data:`_UNIT_MATCH_RTOL`.
-_MAPPED_ITEM_SCALE_RTOL = 1e-9
+_OPERATOR_SCALE_RTOL = 1e-9
 
 # The default axes of a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` whose axis is omitted (ISO
 # 10303-42, ``base_axis``): x, y and z of the frame of the operator.
@@ -391,9 +393,12 @@ def read_step(path: str | Path, *, timeout_s: float = STEP_READ_TIMEOUT_S) -> To
             has syntax errors in an entity, has geometry OCCT cannot read (for example a
             reference cycle), or contains no transferable shape, or its length unit has a
             conversion factor that is zero, negative or not finite. Also when a
-            ``MAPPED_ITEM`` places a shape with a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D``
-            that scales or whose axes form a left-handed frame (a mirror): OCCT would build
-            the shape with the wrong size or orientation (#1335). :class:`StepReadTimeoutError`
+            ``MAPPED_ITEM`` or an assembly placement
+            (``REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION``) places a shape with a
+            ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` that scales or whose axes form a
+            left-handed frame (a mirror), or with an operator OCCT does not resolve (for
+            example one written as a complex entity): OCCT would build the shape with the
+            wrong size, orientation or position (#1335, #1866). :class:`StepReadTimeoutError`
             when OCCT did not finish within ``timeout_s``, :class:`StepReadCrashError` when it
             crashed.
         ValueError: ``timeout_s`` is not a positive finite number (an ``int`` too large to
@@ -807,8 +812,9 @@ def _scaled(shape: TopoDS_Shape, factor: float) -> TopoDS_Shape:
 def _reject_damaged_files(reader: STEPControl_Reader, file_path: Path) -> None:
     """Reject a file with syntax errors or with geometry OCCT crashes on, before ``ReadFile``.
 
-    A file whose mapped item scales or mirrors is rejected here too: OCCT reads it without a
-    warning but with the wrong geometry (:func:`_mapped_item_transformation_problems`).
+    A file with a placement (a mapped item or an assembly placement) that OCCT applies wrong is
+    rejected here too: OCCT reads it without a warning but with the wrong geometry
+    (:func:`_placement_operator_problems`).
 
     ``ReadFile`` returns ``IFSelect_RetDone`` even when an entity has a syntax error (for
     example ``NaN`` as a coordinate); OCCT then drops the entity and the shape comes out
@@ -871,7 +877,7 @@ def _reject_damaged_files(reader: STEPControl_Reader, file_path: Path) -> None:
             f"STEP file has invalid geometry ({len(problems)} found, first: {problems[0]}); "
             f"OCCT cannot read it: {file_path}"
         )
-    transformations = _mapped_item_transformation_problems(model)
+    transformations = _placement_operator_problems(model)
     if transformations:
         raise StepError(
             f"STEP file places a shape with a transformation OCCT does not apply correctly "
@@ -954,17 +960,61 @@ def _vertex_problems(model: StepData_StepModel) -> list[str]:
     return problems
 
 
-def _mapped_item_transformation_problems(model: StepData_StepModel) -> list[str]:
-    """Mapped items of ``model`` whose transformation OCCT reads wrong (#1335).
+def _placement_operator_problems(model: StepData_StepModel) -> list[str]:
+    """Placements of ``model`` whose transformation OCCT reads wrong (#1335, #1866).
 
-    A ``MAPPED_ITEM`` places a representation with a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D``
-    target. OCCT builds the shape with the wrong transformation, and without a warning, when
-    the operator scales (OCCT applies the inverse scale, to the translation too) or when its
-    axes form a left-handed frame (OCCT turns the mirror into a rotation or drops it). Such a
-    mapped item is reported here; the transformation is not corrected, because OCCT builds
-    the shape.
+    A ``MAPPED_ITEM`` places a representation with its mapping target, and a
+    ``REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION`` places a component of an assembly with
+    its transformation operator. OCCT builds the shape with the wrong transformation, and
+    without a warning, when:
 
-    The scale counts as 1 within :data:`_MAPPED_ITEM_SCALE_RTOL`; an omitted scale is 1. The
+    - the target or operator is a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` that scales or
+      mirrors (:func:`_operator_problems`);
+    - OCCT does not resolve the target of the mapped item (it is ``None``), for example an
+      operator written as a complex entity: OCCT leaves the whole transformation out;
+    - the operator of the relationship is neither an ``ITEM_DEFINED_TRANSFORMATION`` nor a
+      ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` that OCCT resolved: OCCT leaves it out too. A
+      complex entity is a ``StepData_UndefinedEntity`` here.
+
+    A mapped item with another resolved target is not reported: a placement or a 2D operator
+    is valid there, for example in a drawing. The transformation is not corrected, because
+    OCCT builds the shape.
+    """
+    problems: list[str] = []
+    for index in range(1, model.NbEntities() + 1):
+        entity = model.Value(index)
+        found: list[str] = []
+        if isinstance(entity, StepRepr_MappedItem):
+            target = entity.MappingTarget()
+            if target is None:
+                found = [
+                    "OCCT does not resolve the transformation (for example an operator written "
+                    "as a complex entity) and leaves it out"
+                ]
+            elif isinstance(target, StepGeom_CartesianTransformationOperator3d):
+                found = _operator_problems(target)
+        elif isinstance(entity, StepRepr_RepresentationRelationshipWithTransformation):
+            operator = entity.TransformationOperator().Value()
+            if isinstance(operator, StepGeom_CartesianTransformationOperator3d):
+                found = _operator_problems(operator)
+            elif not isinstance(operator, StepRepr_ItemDefinedTransformation):
+                found = [
+                    "the transformation is missing"
+                    if operator is None
+                    else f"the transformation is a {type(operator).__name__} (for example an "
+                    f"operator written as a complex entity), which OCCT leaves out"
+                ]
+        problems.extend(f"{_entity_name(index, entity)}: {problem}" for problem in found)
+    return problems
+
+
+def _operator_problems(operator: StepGeom_CartesianTransformationOperator3d) -> list[str]:
+    """What OCCT applies wrong in a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` (#1335).
+
+    OCCT applies the inverse of a scale, to the translation too, and turns a mirror (axes that
+    form a left-handed frame) into a rotation or drops it.
+
+    The scale counts as 1 within :data:`_OPERATOR_SCALE_RTOL`; an omitted scale is 1. The
     frame is left-handed when the determinant of its three axes is negative, an omitted axis
     taking its default from :data:`_DEFAULT_OPERATOR_AXES`. ISO 10303-42 (``base_axis``)
     builds the frame from axis3, then axis1, then axis2 by projection, and projection in that
@@ -974,30 +1024,22 @@ def _mapped_item_transformation_problems(model: StepData_StepModel) -> list[str]
     0 here, and OCCT finds no transferable shape in such a file.
     """
     problems: list[str] = []
-    for index in range(1, model.NbEntities() + 1):
-        entity = model.Value(index)
-        if not isinstance(entity, StepRepr_MappedItem):
-            continue
-        target = entity.MappingTarget()
-        if not isinstance(target, StepGeom_CartesianTransformationOperator3d):
-            continue
-        if target.HasScale() and not math.isclose(
-            target.Scale(), 1.0, rel_tol=_MAPPED_ITEM_SCALE_RTOL
-        ):
-            problems.append(
-                f"{_entity_name(index, entity)}: the transformation scales by "
-                f"{target.Scale()!r}, which OCCT applies inverted"
-            )
-        axes = (
-            _operator_axis(target.Axis1() if target.HasAxis1() else None, 0),
-            _operator_axis(target.Axis2() if target.HasAxis2() else None, 1),
-            _operator_axis(target.Axis3() if target.HasAxis3() else None, 2),
+    if operator.HasScale() and not math.isclose(
+        operator.Scale(), 1.0, rel_tol=_OPERATOR_SCALE_RTOL
+    ):
+        problems.append(
+            f"the transformation scales by {operator.Scale()!r}, which OCCT applies inverted"
         )
-        if _determinant(*axes) < 0.0:
-            problems.append(
-                f"{_entity_name(index, entity)}: the axes of the transformation form a "
-                f"left-handed frame (a mirror), which OCCT does not apply"
-            )
+    axes = (
+        _operator_axis(operator.Axis1() if operator.HasAxis1() else None, 0),
+        _operator_axis(operator.Axis2() if operator.HasAxis2() else None, 1),
+        _operator_axis(operator.Axis3() if operator.HasAxis3() else None, 2),
+    )
+    if _determinant(*axes) < 0.0:
+        problems.append(
+            "the axes of the transformation form a left-handed frame (a mirror), which OCCT "
+            "does not apply"
+        )
     return problems
 
 
