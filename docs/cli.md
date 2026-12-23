@@ -850,7 +850,9 @@ Which values are checked against a range:
 
 - A margin below 1 gives a `warning:`, on either basis: the riser then solidifies before the zone it
   should feed. The riser is still printed and the exit code is 0.
-- A feed efficiency above 1 and a shrinkage of 1 or more are errors (exit code 1).
+- A feed efficiency above 1 and a shrinkage of 1 or more are errors (exit code 1). These are only the
+  limits of what is possible: a mistyped value inside them gives no warning about it, and it can
+  change the result of the feed volume check.
 - The exponent of Chvorinov's rule, the height-to-diameter ratio and a margin above 1 have no
   validity range, because no source for one is known yet. They only have to be positive numbers. A
   mistyped one, for example a margin in percent, gives a wrong riser without a warning about it,
