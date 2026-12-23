@@ -52,13 +52,13 @@ _CHART_TOO_SMALL = ChartPourTime(
 """Fictitious chart that ends below the poured mass of 25 kg."""
 
 
-def _box() -> SurfaceMesh:
+def _box(bottom_m: float = 0.0) -> SurfaceMesh:
     """Fictitious casting of 2 liters: a box 0.1 m high."""
-    mesh = boxes_union_mesh([((0.0, 0.0, 0.0), (0.2, 0.1, 0.1))])
+    mesh = boxes_union_mesh([((0.0, 0.0, bottom_m), (0.2, 0.1, bottom_m + 0.1))])
     return SurfaceMesh.from_arrays(mesh.vertices, mesh.faces)
 
 
-def _calculation(**changes: Any) -> GatingCalculation:
+def _calculation(bottom_m: float = 0.0, **changes: Any) -> GatingCalculation:
     inputs = GatingInputs(
         gate_level_m=0.0,
         metal_level_m=0.2,
@@ -87,7 +87,7 @@ def _calculation(**changes: Any) -> GatingCalculation:
         ),
     )
     changed = dataclasses.replace(inputs, **changes)
-    return calculate_gating(_box(), (0.0, 0.0, 1.0), changed).value
+    return calculate_gating(_box(bottom_m), (0.0, 0.0, 1.0), changed).value
 
 
 def _sizing(calculation: GatingCalculation) -> GatingSizing:
@@ -215,6 +215,63 @@ def test_the_rows_keep_the_si_values_of_the_calculation() -> None:
         (_Q.FILTER_AREA_FROM_CHOKE, sizing.filters.from_choke_m2, "m2"),
         (_Q.FILTER_AREA_REQUIRED, sizing.filters.required_m2, "m2"),
     ]
+
+
+def test_heights_and_areas_that_all_differ_are_not_mixed_up() -> None:
+    # Bottom 300 mm, gate 330 mm, metal level 380 mm, top 400 mm: the casting does not fill.
+    calculation = _calculation(
+        bottom_m=0.3,
+        gate_level_m=0.33,
+        metal_level_m=0.38,
+        gating_ratio=GatingRatioInput(
+            ratio=(2.0, 1.5, 1.0), system_type="pressurized", source_keys=("FakeRatio2000",)
+        ),
+    )
+    rows = gating_rows(calculation)
+    assert [text for _, text, _ in _shown(rows, GatingRowGroup.HEIGHTS)] == [
+        "100",
+        "70",
+        "300",
+        "400",
+        "330",
+        "380",
+        "50",
+    ]
+    assert _row(rows, _Q.LEVEL_REACHED_ABOVE_GATE).cell.text == "50"
+    assert _row(rows, _Q.FILLED_VOLUME_FRACTION).cell.text == "80"
+    # The choke is the total ingate area; the sprue bottom is twice as large.
+    assert rows.choke_element == "ingate"
+    choke = _row(rows, _Q.CHOKE_AREA).cell.value_si
+    assert choke is not None
+    areas = [row.cell.value_si for row in rows.group(GatingRowGroup.AREAS)]
+    assert areas == pytest.approx([2.0 * choke, 1.5 * choke, choke])
+
+
+def test_the_height_above_a_gate_below_the_casting_is_the_casting_height() -> None:
+    rows = gating_rows(_calculation(bottom_m=0.3, gate_level_m=0.28, metal_level_m=0.5))
+    assert _row(rows, _Q.CASTING_HEIGHT_ABOVE_GATE).cell.text == "100"
+    assert _row(rows, _Q.LEVEL_REACHED_ABOVE_GATE).cell.text == "120"
+
+
+def test_the_choke_element_is_that_of_the_ratio_with_entered_areas() -> None:
+    ingates = (IngateInput(_LEFT, 1.0e-4), IngateInput(_RIGHT, 1.0e-4))
+    assert gating_rows(_calculation(ingates=ingates)).choke_element == "sprue_bottom"
+
+
+def test_a_velocity_at_its_limit_does_not_exceed_it() -> None:
+    velocity = _sizing(_calculation()).velocities.ingates[0].velocity_m_per_s
+    limit = VelocityLimitInput(
+        velocity_limit_m_per_s=SourcedValue(velocity, ("FakeLimit2000",)), verified=True
+    )
+    ingate = gating_rows(_calculation(velocity_limit=limit)).ingates[0]
+    assert ingate.exceeds_limit is False
+    assert ingate.velocity.text == ingate.velocity_limit.text == "0.4268"
+
+
+def test_a_float_residue_of_a_level_is_zero() -> None:
+    calculation = dataclasses.replace(_calculation(), metal_level_m=-1e-14)
+    cell = _row(gating_rows(calculation), _Q.METAL_LEVEL).cell
+    assert (cell.value_si, cell.text) == (-1e-14, "0")
 
 
 def test_the_rows_can_be_written_as_json() -> None:

@@ -77,6 +77,8 @@ class GatingQuantity(StrEnum):
 
     CASTING_HEIGHT = "casting_height_m"
     CASTING_HEIGHT_ABOVE_GATE = "casting_height_above_gate_m"
+    """Limited to the range from 0 to the casting height, so with a gate level outside the
+    casting it is not the distance from the gate level to the top."""
     BOTTOM_LEVEL = "bottom_level_m"
     TOP_LEVEL = "top_level_m"
     GATE_LEVEL = "gate_level_m"
@@ -108,7 +110,7 @@ class GatingQuantity(StrEnum):
     RUNNER_AREA = "runner_area_m2"
     INGATE_TOTAL_AREA = "ingate_total_area_m2"
     """The total ingate area of the gating ratio, also when the engineer entered other areas;
-    those are in the ingate rows."""
+    those are in the ingate rows (the calculation has them only with a sizing)."""
 
     FILTER_AREA_FROM_CAPACITY = "filter_area_from_capacity_m2"
     FILTER_AREA_FROM_CHOKE = "filter_area_from_choke_m2"
@@ -194,9 +196,11 @@ class GatingRows:
         rows: The rows that exist, in display order (the order of :class:`GatingRowGroup`).
         ingates: One row per ingate.
         pour_time_method: The method the pour time came from, or was asked from.
-        choke_element: The element of the gating system that is the choke, a value of
+        choke_element: The element that is the choke by the gating ratio, a value of
             ``mrfoundry.rules.gating.GatingElement`` (``"sprue_bottom"``, ``"runner"``,
-            ``"ingate"``); ``None`` without a sizing.
+            ``"ingate"``); ``None`` without a sizing. With entered ingate areas another element
+            can be the smallest: the warning of the calculation on
+            ``ENTERED_INGATE_AREA_QUANTITY`` says so, and the caller must show it.
         governing_filter_criterion: The criterion that gives the required filter area, a value
             of ``mrfoundry.rules.gating.FilterCriterion`` (``"capacity"``, ``"choke"``);
             ``None`` without filters or without a sizing.
