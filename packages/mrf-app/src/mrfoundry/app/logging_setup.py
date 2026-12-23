@@ -89,13 +89,14 @@ class _RetryingRotatingFileHandler(logging.handlers.RotatingFileHandler):
 
     When the file cannot be written (for example a full disk), the stock handler prints a
     traceback on stderr for every record. This handler prints one line, drops the record and
-    tries again with the next one. The first record that can be written follows a note with
-    the number of lost records. An error in the log call itself (for example wrong format
-    arguments) is reported as by the stock handler.
+    tries again with the next one. As soon as the file can be written, at the latest when the
+    handler is closed, a note in it says how many records were lost. If the file still cannot
+    be written then, no note is left. An error in the log call itself (for example wrong
+    format arguments) is reported as by the stock handler.
     """
 
     _lost_records: int = 0
-    """Number of records dropped since the file was last written."""
+    """Number of dropped records that no note in the file tells about yet."""
 
     _next_rollover_attempt_s: float = float("-inf")
     """:func:`time.monotonic` value before which no rotation is attempted."""
@@ -106,6 +107,8 @@ class _RetryingRotatingFileHandler(logging.handlers.RotatingFileHandler):
             # call is an error of that call, not of the file.
             text = self.format(record) + self.terminator
             try:
+                if self._lost_records:
+                    self._write_loss_note()
                 if self.shouldRollover(record):
                     self.doRollover()
                 self._write(text)
@@ -114,28 +117,48 @@ class _RetryingRotatingFileHandler(logging.handlers.RotatingFileHandler):
         except Exception:
             self.handleError(record)
 
+    def close(self) -> None:
+        self.acquire()
+        try:
+            if self._lost_records:  # the last chance to say so
+                try:
+                    self._write_loss_note()
+                except OSError:
+                    self._discard_stream()
+            super().close()
+        finally:
+            self.release()
+
     def _write(self, text: str) -> None:
-        """Write ``text`` to the file, after a note if records were lost before it."""
         if self.stream is None:
             self.stream = self._open()
-        if self._lost_records:
-            note = self._note(
-                "%d log record(s) lost here: the log file could not be written", self._lost_records
-            )
-            # The failed write may have left part of a line, so start a new one.
-            text = self.terminator + note + text
         self.stream.write(text)
         self.stream.flush()
+
+    def _write_loss_note(self) -> None:
+        """Say in the file how many records were lost, and start the count anew."""
+        note = self._note(
+            "%d log record(s) lost here: the log file could not be written", self._lost_records
+        )
+        # The failed write may have left part of a line, so start a new one. Without such a
+        # part this leaves an empty line.
+        self._write(self.terminator + note)
         self._lost_records = 0
+
+    def _discard_stream(self) -> None:
+        """Close the file without writing what is still in the buffers of the stream.
+
+        Closing the stream itself would try to write the buffered record once more and could
+        add a record that is counted as lost.
+        """
+        stream, self.stream = self.stream, None
+        if stream is not None:
+            with contextlib.suppress(OSError):
+                cast(io.BufferedWriter, stream.buffer).raw.close()
 
     def _drop_record(self, error: OSError) -> None:
         """Count a record that could not be written; say so on stderr for the first one."""
-        stream, self.stream = self.stream, None
-        if stream is not None:
-            # Close the file below its buffers: closing the stream itself would try to write
-            # the buffered record once more and could add a record that is counted as lost.
-            with contextlib.suppress(OSError):
-                cast(io.BufferedWriter, stream.buffer).raw.close()
+        self._discard_stream()
         self._lost_records += 1
         if self._lost_records == 1 and sys.stderr is not None:
             with contextlib.suppress(OSError, ValueError):  # stderr is closed or full too
@@ -185,9 +208,9 @@ def configure_file_logging(folder: Path, level: int = logging.INFO) -> Path:
 
     Creates ``folder`` if needed. If the file cannot be rotated (another app instance holds
     it open on Windows), records are still appended to it. While it cannot be written (full
-    disk), records are lost; one line on stderr and, later, a note in the file say so. Safe to
-    call repeatedly: the handler of an earlier call is replaced, so records are never written
-    twice.
+    disk), records are lost: one line on stderr says so, and a note in the file once it can be
+    written again. Safe to call repeatedly: the handler of an earlier call is replaced, so
+    records are never written twice.
     """
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / LOG_FILE_NAME

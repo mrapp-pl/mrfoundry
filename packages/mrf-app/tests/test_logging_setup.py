@@ -451,6 +451,67 @@ def test_a_record_cut_off_by_a_full_disk_does_not_run_into_the_next_line(
     assert len(capsys.readouterr().err.splitlines()) == 1
 
 
+def test_lost_records_are_noted_when_the_log_is_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Space is freed, but nothing is logged before the app exits or logging is set up again."""
+    path, disk = _file_logging_on_fake_disk(tmp_path, monkeypatch)
+    disk.free = 10
+    logging.getLogger("mrfoundry.demo").warning("cut off")
+    disk.free = None
+    configure_file_logging(tmp_path)  # closes the handler of the first call
+    logging.getLogger("mrfoundry.demo").warning("next session")
+    _, note, following = path.read_text("utf-8").splitlines()
+    assert "1 log record(s) lost here" in note
+    assert following.endswith("mrfoundry.demo: next session")
+
+
+def test_the_log_can_be_closed_while_the_disk_is_full(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path, disk = _file_logging_on_fake_disk(tmp_path, monkeypatch)
+    disk.free = 0
+    logging.getLogger("mrfoundry.demo").warning("lost")
+    configure_file_logging(tmp_path)  # closes the handler of the first call; must not raise
+    assert path.read_text("utf-8") == ""
+
+
+def test_lost_records_are_counted_once_when_only_the_note_fits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path, disk = _file_logging_on_fake_disk(tmp_path, monkeypatch)
+    logger = logging.getLogger("mrfoundry.demo")
+    disk.free = 0
+    for _ in range(5):
+        logger.warning("lost")
+    disk.free = 500  # enough for the note, not for the next record
+    logger.warning("x" * 1000)
+    disk.free = None
+    logger.warning("after")
+    text = path.read_text("utf-8")
+    assert text.count("lost here") == 2
+    assert "5 log record(s) lost here" in text
+    assert "1 log record(s) lost here" in text
+
+
+def test_a_failed_rotation_after_a_full_disk_keeps_its_note_on_a_line_of_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(logging_setup, "_MAX_LOG_BYTES", 200)
+    path, disk = _file_logging_on_fake_disk(tmp_path, monkeypatch)
+    _lock_like_windows(monkeypatch, path)
+    logger = logging.getLogger("mrfoundry.demo")
+    disk.free = 10
+    logger.warning("cut off")
+    disk.free = None
+    logger.warning("after %s", "x" * 200)
+    cut_off, lost, rotation, after = path.read_text("utf-8").splitlines()
+    assert len(cut_off) == 10
+    assert "1 log record(s) lost here" in lost
+    assert "WARNING mrfoundry.app.logging_setup: log rotation failed" in rotation
+    assert "mrfoundry.demo: after" in after
+
+
 def test_a_full_disk_without_stderr_prints_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
