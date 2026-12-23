@@ -1,9 +1,10 @@
-"""Side panel with the ten workflow steps of the open project and their state.
+"""Side panel with the eleven workflow steps of the open project and their state.
 
-The panel is read only. It lists the steps of PLAN.md section 8 in table order, one row
-each: the step number and name, its state (done, not set, not available yet, not tracked)
-and, where :func:`~mrfoundry.app.workflow_status.workflow_status` gives one, the reason.
-The states and reasons come from what the ``.mrcast`` project stores (see
+The panel is read only. It lists the steps of
+:class:`~mrfoundry.app.workflow_status.WorkflowStep` in order, one row each: the step number
+and name, its state (done, not set, not available yet, not tracked) and, where
+:func:`~mrfoundry.app.workflow_status.workflow_status` gives one, the reason. The states and
+reasons come from what the ``.mrcast`` project stores (see
 :mod:`mrfoundry.app.workflow_status`); this module only maps them to translated words.
 
 The window calls :meth:`WorkflowStepsPanel.set_project` whenever the open project
@@ -42,7 +43,7 @@ _REASON_COLUMN = 2
 
 
 class WorkflowStepsPanel(QDockWidget):
-    """Dock widget with the state of the ten workflow steps of the open project.
+    """Dock widget with the state of the eleven workflow steps of the open project.
 
     Every user-visible string is set in :meth:`retranslate_ui`.
     """
@@ -83,7 +84,7 @@ class WorkflowStepsPanel(QDockWidget):
 
     @property
     def statuses(self) -> list[StepStatus]:
-        """The shown state of each step, in table order."""
+        """The shown state of each step, in step order."""
         return list(self._statuses)
 
     def row_texts(self, step: WorkflowStep) -> list[str]:
@@ -139,6 +140,7 @@ class WorkflowStepsPanel(QDockWidget):
             WorkflowStep.ORIENTATION: self.tr("Orientation"),
             WorkflowStep.PARTING: self.tr("Parting"),
             WorkflowStep.ALLOY_AND_MOLD: self.tr("Alloy and mold"),
+            WorkflowStep.MESH: self.tr("Mesh"),
             WorkflowStep.MODULUS_ANALYSIS: self.tr("Modulus analysis"),
             WorkflowStep.RISERS: self.tr("Risers"),
             WorkflowStep.GATING: self.tr("Gating system"),
@@ -165,6 +167,9 @@ class WorkflowStepsPanel(QDockWidget):
                 "The parting plane needs the mold top of step 2 first."
             ),
             StepReason.ALLOY_NOT_SET: self.tr("No alloy is set in the project."),
+            StepReason.MESH_NOT_STORED: self.tr(
+                "A generated mesh is not saved in the project file, so its state is unknown."
+            ),
             StepReason.ANALYSIS_NEEDS_RERUN: self.tr(
                 "No stored analysis fits the current model and modulus method; "
                 "run the analysis again."

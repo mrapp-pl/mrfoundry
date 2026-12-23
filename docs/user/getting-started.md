@@ -45,8 +45,8 @@ still depends on what is open, so each panel stays hidden until it has something
 4. Look at the **Casting model** panel: "Size" must be the size you expect, and "Watertight"
    should read yes. The import warnings are listed under it
    ([The panels](../desktop-app.md#the-panels), [Warnings](../desktop-app.md#warnings)).
-5. The "Workflow steps" panel (on the left by default) lists the ten steps of the casting engineer's workflow
-   with the state of each in the open project: "Done", "Not set", "Not available yet" or "Not
+5. The "Workflow steps" panel (on the left by default) lists the eleven steps of the casting engineer's
+   workflow with the state of each in the open project: "Done", "Not set", "Not available yet" or "Not
    tracked", and for some steps a reason, such as "No alloy is set in the project." It is read
    only and appears when a project is opened or created. What each step means and what the program does
    for it: [The workflow steps panel](workflow-steps.md#the-workflow-steps-panel).
