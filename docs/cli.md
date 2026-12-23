@@ -783,8 +783,9 @@ Size a cylindrical riser by the modulus method for a zone whose modulus you
 enter, and check its feed volume when --fed-volume-cm3, --feed-efficiency and
 --shrinkage are given. No value has a default: enter the ones of your alloy,
 riser type and foundry practice, with the BibTeX keys of their sources. A
-value without a source key is used with a warning. No project is read or
-written.
+value without a source key is used with a warning. The exponent, the height-
+to-diameter ratio and a margin above 1 have no validity range: a mistyped one
+gives a wrong riser without a warning about it. No project is read or written.
 
 options:
   -h, --help            show this help message and exit
@@ -844,6 +845,19 @@ has low confidence. A source key for a value that is not given is a usage error.
   `--chvorinov-exponent`, which is a usage error on the `modulus` basis.
 - `--cooling-faces`: the end faces of the riser that count as cooling surface, `none`, `top`,
   `bottom` or `both`. The side always counts.
+
+Which values are checked against a range:
+
+- A margin below 1 gives a `warning:`, on either basis: the riser then solidifies before the zone it
+  should feed. The riser is still printed and the exit code is 0.
+- A feed efficiency above 1 and a shrinkage of 1 or more are errors (exit code 1). These are only the
+  limits of what is possible: a mistyped value inside them gives no warning about it, and it can
+  change the result of the feed volume check.
+- The exponent of Chvorinov's rule, the height-to-diameter ratio and a margin above 1 have no
+  validity range, because no source for one is known yet. They only have to be positive numbers. A
+  mistyped one, for example a margin in percent, gives a wrong riser without a warning about it,
+  also when the value has a source key. A run without warnings does not mean that these values are
+  right.
 
 The lines that start with `input` show every value the calculation used, as the rules got it, with
 up to 12 significant digits. Check them first: a value in the wrong unit can change the riser or the
@@ -933,7 +947,8 @@ and is not a filling simulation. What it leaves out is listed in the module docs
 
 ```text
 $ mrf gating --help
-usage: mrf gating [-h] --inputs FILE [--json PATH] [--html PATH] [--force]
+usage: mrf gating [-h] --inputs FILE [--json PATH] [--html PATH] [--pdf PATH]
+                  [--force]
                   project
 
 Calculate the choke, the areas of the gating system and the ingate velocities
@@ -953,7 +968,9 @@ options:
   --html PATH    also write the calculation as one self-contained HTML page,
                  with the inputs, the warnings, the sources and the limits of
                  the model
-  --force        overwrite the JSON or HTML file if it exists
+  --pdf PATH     also write the content of that page as a draft PDF, with the
+                 exact SI values in the text
+  --force        overwrite the JSON, HTML or PDF file if it exists
 ```
 
 The project needs a mold top; without one the command stops and names `mrf set-mold`. The gate
@@ -1020,7 +1037,7 @@ capacity_kg_per_m2 = { value = 10000.0, source_keys = ["FakeFilter2000"] }
 ```
 
 ```text
-$ mrf gating block.mrcast --inputs gating.toml --json gating.json --html gating.html
+$ mrf gating block.mrcast --inputs gating.toml --json gating.json --html gating.html --pdf gating.pdf
 model: quasi-steady hydraulic calculation, not validated against measured pours and not a filling simulation
 stored: nothing is stored in the project
 mold top: +z
@@ -1075,6 +1092,7 @@ source keys: FakeSolid2000, FakeS2000, FakeMu2000, FakeGravity2000, FakeLiquid20
 warnings: 1
 wrote gating.json
 wrote gating.html
+wrote gating.pdf
 warning: the volume profile covers the casting alone: the risers fill together with it, but only their volume is known, not their shape, so the effective head leaves them out; their mass is in the poured mass
 ```
 
@@ -1116,13 +1134,22 @@ warning: the volume profile covers the casting alone: the risers fill together w
   as the terminal, with the project name, the inputs with their sources and validity ranges, and
   the limits of the model. The page says that the model is not validated against measured pours and
   that the calculation is not stored in the project. A result without a pour time gives a page too.
-  The file is written by the rules of the JSON file, and the two must be different files. The
-  content is HTML whatever the suffix of the file; a PDF is not written.
-- With `--json` and `--html` in one call, both texts are made before anything is written, and
-  a path that is refused (an existing file without `--force`, a missing folder, the project or the
-  input file) stops the command before that. The JSON file is written first. When it fails, the HTML file is not written.
-  When the HTML file fails after it, the JSON file is complete and stays, and the `error:` line says
-  so (exit code 1, no result printed). An HTML file from before is then unchanged.
+  The file is written by the rules of the JSON file. The content is HTML whatever the suffix of the
+  file.
+- `--pdf` also writes the content of that page as a **draft PDF** (A4), with the PDF writer of `mrf
+  report`; what the writer cannot do is in [report.md](report.md#pdf-draft). A PDF has no tooltips,
+  so the exact SI value of a converted or rounded number is printed in parentheses after it, and the
+  two tables with a row for every ingate are each split into two, so that these numbers fit. The
+  numbers in the warnings can be rounded, without the exact value. The file is written by the rules
+  of the JSON file. The content is a PDF whatever the suffix of the file. `--html` is not needed for
+  it.
+- With more than one of `--json`, `--html` and `--pdf` in one call, the outputs must be different
+  files. The content of every file is made before anything is written, and what is refused (an
+  existing file without `--force`, a missing folder, the project or the input file, a PDF on a
+  computer without fonts) stops the command before that. The files are written in the order JSON,
+  HTML, PDF. When one of them fails, the files written before it are complete and stay, and the
+  `error:` line names them (exit code 1, no result printed). The failed file and those after it are
+  not written: a file from before is then unchanged.
 
 ### `mrf report`
 

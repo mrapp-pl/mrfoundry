@@ -12,6 +12,9 @@ the casting volume that fills and the yield in percent. Inputs without a convers
 exactly, results are rounded to six significant digits; a share or a yield below 100 % gets more
 digits where six would round it to 100 %.
 
+In the print variant (:func:`~mrfoundry.report.gating_page.render_gating_page` with
+``for_print=True``) the exact SI value is in the text, and the tables of the ingates are split.
+
 A parameter without a source key reads ``TODO(source)``, as in the rest of the report. The limits
 repeat those of the module docstring of :mod:`mrfoundry.workflow.gating`; a test compares the two.
 Every text from the inputs, the warnings and the source keys goes through
@@ -32,6 +35,7 @@ from mrfoundry.core.units import (
 from mrfoundry.core.validity import Result, RuleWarning
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.report.html import (
+    _FOR_PRINT,
     _area,
     _exact,
     _notice_block,
@@ -348,7 +352,7 @@ def _inputs_table(inputs: GatingInputs, *, used: bool) -> str:
         _given("Gating system mass", _number(inputs.gating_mass_kg, "kg")),
         _optional(
             "Riser volumes",
-            ", ".join(_volume(float(volume)) for volume in inputs.riser_volumes_m3),
+            _listed(_volume(float(volume)) for volume in inputs.riser_volumes_m3),
             "no risers",
         ),
         *_pour_time_rows(inputs.pour_time),
@@ -385,7 +389,7 @@ def _inputs_table(inputs: GatingInputs, *, used: bool) -> str:
         ("System type", _e(ratio.system_type), _keys(ratio.source_keys), _NOT_APPLICABLE),
         _optional(
             "Ingate areas",
-            ", ".join(
+            _listed(
                 _NOT_GIVEN if ingate.area_m2 is None else _shown(ingate.area_m2, _area)
                 for ingate in inputs.ingates
             )
@@ -421,8 +425,8 @@ def _inputs_table(inputs: GatingInputs, *, used: bool) -> str:
         "not used or checked, and a missing source of one of them gave no warning.</p>"
     )
     return (
-        f"{_table_open()}<tr><th>Input</th><th>Value</th><th>Source</th><th>Validity range</th>"
-        f"</tr>{body}</table>{note}"
+        f"{_table_open()}{_header_row(('Input', 'Value', 'Source', 'Validity range'))}"
+        f"{body}</table>{note}"
     )
 
 
@@ -554,7 +558,7 @@ def _heads_table(calculation: GatingCalculation) -> str:
 
 def _masses_table(calculation: GatingCalculation) -> str:
     masses = calculation.masses
-    risers = ", ".join(_rounded(mass, "kg") for mass in masses.riser_masses_kg)
+    risers = _listed(_rounded(mass, "kg") for mass in masses.riser_masses_kg)
     return _table(
         [
             ("Casting volume", _volume(masses.casting_volume_m3)),
@@ -586,6 +590,7 @@ def _positions_table(calculation: GatingCalculation) -> str:
             )
             for number, placement in enumerate(calculation.ingates, start=1)
         ),
+        print_split=3,
     )
 
 
@@ -657,6 +662,7 @@ def _velocities_table(
                 zip(sizing.areas.ingate_areas_m2, cells, strict=True), start=1
             )
         ),
+        print_split=3,
     )
     if sizing.velocities is None:
         return (
@@ -695,11 +701,32 @@ def _filters(sizing: GatingSizing) -> str:
 # --- helpers ----------------------------------------------------------------------------
 
 
-def _columns(names: Iterable[str], rows: Iterable[Iterable[str]]) -> str:
-    """A table with a header row; the names are plain text, the cells are HTML."""
-    head = "".join(f"<th>{_e(name)}</th>" for name in names)
+def _columns(names: Sequence[str], rows: Iterable[Sequence[str]], *, print_split: int) -> str:
+    """A table with a header row; the names are plain text, the cells are HTML.
+
+    For print the exact values are in the cells, and all columns side by side would be so narrow
+    that numbers break in the middle. The columns from ``print_split`` on are then a second table,
+    which repeats the first column.
+    """
+    if not _FOR_PRINT.get():
+        return _header_table(names, rows)
+    kept = list(rows)
+    first = _header_table(names[:print_split], [row[:print_split] for row in kept])
+    second = _header_table(
+        (names[0], *names[print_split:]), [(row[0], *row[print_split:]) for row in kept]
+    )
+    return f"{first}<p>&nbsp;</p>{second}"
+
+
+def _header_table(names: Iterable[str], rows: Iterable[Iterable[str]]) -> str:
     body = "".join("<tr>" + "".join(f"<td>{cell}</td>" for cell in row) + "</tr>" for row in rows)
-    return f"{_table_open()}<tr>{head}</tr>{body}</table>"
+    return f"{_table_open()}{_header_row(names)}{body}</table>"
+
+
+def _header_row(names: Iterable[str]) -> str:
+    """The header row; for print in a ``<thead>``, which the PDF repeats after a page break."""
+    row = "<tr>" + "".join(f"<th>{_e(name)}</th>" for name in names) + "</tr>"
+    return f"<thead>{row}</thead>" if _FOR_PRINT.get() else row
 
 
 def _keys(keys: Sequence[str]) -> str:
@@ -756,4 +783,10 @@ def _length(length_m: float) -> str:
 
 
 def _point(point_m: Iterable[float]) -> str:
-    return ", ".join(_length(coordinate) for coordinate in point_m)
+    return _listed(_length(coordinate) for coordinate in point_m)
+
+
+def _listed(values: Iterable[str]) -> str:
+    """Several values (HTML) in one cell; for print one per line, so that a unit at the start of a
+    line does not read as part of the next value."""
+    return (",<br>" if _FOR_PRINT.get() else ", ").join(values)

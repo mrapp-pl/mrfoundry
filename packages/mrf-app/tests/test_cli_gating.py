@@ -14,7 +14,9 @@ import shlex
 import subprocess
 import sys
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, get_args
 
 import pytest
@@ -28,6 +30,7 @@ from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.core.profile import MassBasis
 from mrfoundry.core.validity import Result
 from mrfoundry.project import Project, load_project, save_project
+from mrfoundry.report.gating_page import render_gating_page
 from mrfoundry.report.gating_section import render_gating_section
 from mrfoundry.rules.gating import FilterCriterion, GatingElement
 from mrfoundry.workflow import (
@@ -1057,6 +1060,203 @@ def test_when_the_html_file_fails_the_json_file_stays_and_the_error_says_so(
     assert sorted(project.parent.iterdir()) == files  # no temporary file
 
 
+@pytest.fixture
+def pages(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Replace the PDF renderer, which needs Qt and fonts, by one that keeps the page it gets."""
+    given: list[str] = []
+
+    def render(page: str) -> bytes:
+        given.append(page)
+        return b"%PDF fake"
+
+    renderer = SimpleNamespace(html_to_pdf_bytes=render)
+    monkeypatch.setitem(sys.modules, "mrfoundry.app.report_pdf", renderer)
+    return given
+
+
+def test_the_pdf_file_is_made_from_the_print_variant_of_the_page(
+    project: Path,
+    capsys: pytest.CaptureFixture[str],
+    pages: list[str],
+) -> None:
+    inputs = _write(project, _changed() + FILTERS)
+    plain = _main(capsys, "gating", project, "--inputs", inputs)
+    output, html_output = project.with_name("out.pdf"), project.with_name("out.html")
+    before = project.read_bytes()
+    argv: list[str | Path] = ["gating", project, "--inputs", inputs]
+    code, out, err = _main(capsys, *argv, "--pdf", output, "--html", html_output)
+    assert code == cli.EXIT_OK, err
+    assert (out, err) == (plain[1] + f"wrote {html_output}\nwrote {output}\n", plain[2])
+    assert project.read_bytes() == before
+    assert output.read_bytes() == b"%PDF fake"
+
+    (page,) = pages
+    result = _expected(project, inputs)
+    render = partial(
+        render_gating_page,
+        read_gating_input_file(inputs).to_inputs(),
+        result,
+        project_name=load_project(project).project.name,
+        mold_top="+z",
+        gate_level_source="the input file",
+    )
+    assert page == render(for_print=True)
+    assert html_output.read_text("utf-8") == render()
+    assert "170 mm (0.17 m)" in page
+
+
+@pytest.mark.usefixtures("pdf_fonts")
+@pytest.mark.parametrize("sized", [True, False])
+def test_the_pdf_file_has_pages_and_the_title_of_the_calculation(
+    project: Path, capsys: pytest.CaptureFixture[str], sized: bool
+) -> None:
+    from PySide6.QtPdf import QPdfDocument
+
+    inputs = _write(project, _changed() + FILTERS if sized else _changed((MANUAL, CHART)))
+    output = project.with_name("out")  # a PDF whatever the suffix is
+    code, _, err = _main(capsys, "gating", project, "--inputs", inputs, "--pdf", output)
+    assert code == cli.EXIT_OK, err
+    assert output.read_bytes().startswith(b"%PDF")
+    document = QPdfDocument()
+    assert document.load(str(output)) == QPdfDocument.Error.None_
+    assert document.pageCount() >= 2
+    title = document.metaData(QPdfDocument.MetaDataField.Title)
+    name = load_project(project).project.name
+    assert title == f"{name} - mrFOUNDRY gating calculation"
+    document.close()
+
+
+def test_an_existing_pdf_file_is_replaced_only_with_force(
+    project: Path, capsys: pytest.CaptureFixture[str], pages: list[str]
+) -> None:
+    output, json_output = project.with_name("out.pdf"), project.with_name("out.json")
+    output.write_text("old", encoding="utf-8")
+    argv: list[str | Path] = ["gating", project, "--inputs", _write(project)]
+    argv += ["--json", json_output, "--pdf", output]
+    code, out, err = _main(capsys, *argv)
+    assert (code, out) == (cli.EXIT_ERROR, "")
+    assert err == f"error: PDF file already exists: {output} (use --force)\n"
+    assert output.read_text("utf-8") == "old"
+    assert not json_output.exists()
+    assert pages == []
+    code, _, err = _main(capsys, *argv, "--force")
+    assert code == cli.EXIT_OK, err
+    assert output.read_bytes() == b"%PDF fake"
+
+
+@pytest.mark.usefixtures("pages")
+@pytest.mark.parametrize("name", ["project", "input"])
+def test_the_pdf_file_never_replaces_a_file_the_command_reads(
+    project: Path, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    inputs = _write(project)
+    target = project if name == "project" else inputs
+    before = target.read_bytes()
+    code, out, err = _main(
+        capsys, "gating", project, "--inputs", inputs, "--pdf", target, "--force"
+    )
+    assert (code, out) == (cli.EXIT_ERROR, "")
+    assert err == f"error: the PDF file must differ from the {name} file: {target}\n"
+    assert target.read_bytes() == before
+
+
+@pytest.mark.usefixtures("pages")
+@pytest.mark.parametrize("other", ["json", "html"])
+def test_the_pdf_file_must_differ_from_the_other_outputs(
+    project: Path, capsys: pytest.CaptureFixture[str], other: str
+) -> None:
+    output = project.with_name("out")
+    argv: list[str | Path] = ["gating", project, "--inputs", _write(project), "--force"]
+    code, out, err = _main(capsys, *argv, f"--{other}", output, "--pdf", output)
+    assert (code, out) == (cli.EXIT_ERROR, "")
+    assert err == f"error: the PDF file must differ from the {other.upper()} file: {output}\n"
+    assert not output.exists()
+
+
+@pytest.mark.usefixtures("pages")
+@pytest.mark.parametrize("failing", [2, 3])
+def test_when_a_later_file_fails_the_files_before_it_stay_and_the_error_names_them(
+    project: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    failing: int,
+) -> None:
+    real, calls = os.fsync, []
+
+    def full_disk(fd: int) -> None:
+        calls.append(fd)
+        if len(calls) == failing:
+            raise OSError(28, "No space left on device")
+        real(fd)
+
+    outputs = [project.with_name(f"out.{kind}") for kind in ("json", "html", "pdf")]
+    for output in outputs:
+        output.write_text("old", encoding="utf-8")
+    argv: list[str | Path] = ["gating", project, "--inputs", _write(project), "--force"]
+    for output in reversed(outputs):  # the order of the options does not matter
+        argv += [f"--{output.suffix[1:]}", output]
+    files = sorted(project.parent.iterdir())
+    monkeypatch.setattr(os, "fsync", full_disk)
+    code, out, err = _main(capsys, *argv)
+    assert (code, out) == (cli.EXIT_ERROR, "")
+    (line,) = err.splitlines()
+    kinds = ("JSON", "HTML", "PDF")
+    assert f"cannot write the {kinds[failing - 1]} file: No space left on device" in line
+    written = [f"the {kinds[i]} file was written: {outputs[i]}" for i in range(failing - 1)]
+    assert f"({'; '.join(written)})" in line
+    assert [output.read_bytes() == b"old" for output in outputs] == [
+        index >= failing - 1 for index in range(3)
+    ]
+    assert sorted(project.parent.iterdir()) == files  # no temporary file
+
+
+def test_without_fonts_no_file_is_written(
+    project: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    qapp: object,
+) -> None:
+    from PySide6.QtGui import QFontDatabase
+
+    monkeypatch.setattr(QFontDatabase, "families", staticmethod(lambda *_a, **_k: []))
+    output, json_output = project.with_name("out.pdf"), project.with_name("out.json")
+    argv: list[str | Path] = ["gating", project, "--inputs", _write(project)]
+    code, out, err = _main(capsys, *argv, "--json", json_output, "--pdf", output)
+    assert (code, out) == (cli.EXIT_ERROR, "")
+    (line,) = err.splitlines()
+    assert line.startswith("error: ")
+    assert "needs fonts" in line
+    assert not output.exists()
+    assert not json_output.exists()
+
+
+@pytest.mark.parametrize("module", ["QtGui", "mrfoundry.app.report_export"])
+def test_a_pdf_without_the_qt_libraries_is_an_error_and_our_own_broken_import_is_not_hidden(
+    project: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    module: str,
+) -> None:
+    real = __import__
+
+    def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name == "mrfoundry.app.report_pdf":
+            raise ImportError("libEGL.so.1: cannot open\nshared object file", name=module)
+        return real(name, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.__import__", fake_import)
+    output, json_output = project.with_name("out.pdf"), project.with_name("out.json")
+    argv: list[str | Path] = ["gating", project, "--inputs", _write(project)]
+    code, out, err = _main(capsys, *argv, "--json", json_output, "--pdf", output)
+    assert (code, out) == (cli.EXIT_ERROR, "")
+    ours = module.startswith("mrfoundry")
+    assert ("unexpected" in err) is ours
+    needed = "the PDF file needs the Qt libraries, and one could not be loaded: libEGL.so.1: "
+    assert (f"error: {needed}cannot open shared object file\n" == err) is not ours
+    assert not output.exists()
+    assert not json_output.exists()
+
+
 def test_when_the_json_file_fails_the_html_file_is_not_written(
     project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1374,6 +1574,14 @@ def test_docs_show_the_help_of_the_command(monkeypatch: pytest.MonkeyPatch) -> N
     assert f"$ mrf gating --help\n{out.getvalue()}```" in _section()
 
 
+def test_docs_say_that_the_pdf_is_a_draft_and_what_a_failed_file_leaves() -> None:
+    section = " ".join(_section().split())
+    assert "writes the content of that page as a **draft PDF**" in section
+    assert "The files are written in the order JSON, HTML, PDF." in section
+    assert "the files written before it are complete and stay" in section
+
+
+@pytest.mark.usefixtures("pdf_fonts")
 def test_the_docs_example_prints_what_the_command_prints(
     project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
