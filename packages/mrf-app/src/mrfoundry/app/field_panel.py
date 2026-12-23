@@ -447,7 +447,9 @@ class FieldPanel(QDockWidget):
             lines.append(
                 self.tr("Thinnest wall: not determined (part of the solid is not resolved)")
             )
-        elif analysis.thinnest_wall_m is not None:
+        elif analysis.thinnest_wall_m is None:
+            lines.append(self.tr("Thinnest wall: not found"))
+        else:
             lines.append(self.wall_text(analysis))
         if analysis.voxels_across_thinnest_wall is not None and not undetermined:
             lines.append(
