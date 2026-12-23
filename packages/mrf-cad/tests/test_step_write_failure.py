@@ -1,4 +1,7 @@
-"""A failed ``write_step`` names the caller's path and the reason of the system (#1873)."""
+"""A failed ``write_step`` names the caller's path and the reason of the system (#1873).
+
+The file is synced before it is moved into place (#2019).
+"""
 
 from __future__ import annotations
 
@@ -123,5 +126,59 @@ def test_a_failed_read_back_names_the_target(
 
     assert f"no STEP file: {target}" in str(caught.value)
     assert "Errno None" not in str(caught.value)
+    assert ".tmp" not in str(caught.value)
+    _assert_untouched(target)
+
+
+@pytest.mark.parametrize("exists", [False, True])
+def test_the_temporary_file_is_synced_before_the_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exists: bool
+) -> None:
+    target = tmp_path / "part.step"
+    if exists:
+        target.write_bytes(b"old")
+    calls: list[tuple[str, int, int]] = []
+    real_fsync = os.fsync
+    real_replace = os.replace
+
+    def recording_fsync(fd: int) -> None:
+        os.write(fd, b"")  # fails on a read-only descriptor, which Windows cannot sync
+        info = os.fstat(fd)
+        # The size shows that the whole content was written before the sync.
+        calls.append(("fsync", info.st_ino, info.st_size))
+        real_fsync(fd)
+
+    def recording_replace(source: str, destination: Path) -> None:
+        info = os.stat(source)
+        calls.append(("replace", info.st_ino, info.st_size))
+        real_replace(source, destination)
+
+    monkeypatch.setattr(os, "fsync", recording_fsync)
+    monkeypatch.setattr(os, "replace", recording_replace)
+    write_step(_box(), target)
+
+    assert [name for name, _inode, _size in calls] == ["fsync", "replace"]
+    (_, synced_inode, synced_size), (_, moved_inode, _) = calls
+    assert synced_inode == moved_inode
+    assert synced_size == target.stat().st_size > 0
+
+
+def test_a_failed_sync_names_the_target_and_keeps_the_old_file(
+    target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken_fsync(_fd: int) -> None:
+        raise OSError(errno.EIO, os.strerror(errno.EIO))  # a sync error names no file
+
+    def forbidden_replace(_source: object, _destination: object) -> None:
+        raise AssertionError("os.replace must not run after a failed fsync")
+
+    monkeypatch.setattr(os, "fsync", broken_fsync)
+    monkeypatch.setattr(os, "replace", forbidden_replace)
+    with pytest.raises(OSError, match="cannot write the STEP file") as caught:
+        write_step(_box(), target)
+
+    assert caught.value.errno == errno.EIO
+    assert caught.value.filename == str(target)
+    assert os.strerror(errno.EIO) in str(caught.value)
     assert ".tmp" not in str(caught.value)
     _assert_untouched(target)
