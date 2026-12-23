@@ -5,7 +5,8 @@ those modules, so they take the shared names from here, not from ``cli``. The de
 uses :func:`positive_length` too (:mod:`mrfoundry.app.analysis_resolution`), and importing
 it from here does not load the CLI and its command modules.
 
-This module imports only the standard library and does not import Qt.
+This module imports only the standard library and :mod:`mrfoundry.app.path_checks` (standard
+library only as well), and does not import Qt.
 """
 
 from __future__ import annotations
@@ -16,6 +17,8 @@ import sys
 import unicodedata
 from pathlib import Path
 from typing import Final
+
+from mrfoundry.app.path_checks import path_is_dir
 
 __all__ = [
     "EXIT_ERROR",
@@ -106,8 +109,8 @@ def require_output_folder(output: Path) -> None:
     """
     if output == Path("."):
         raise ValueError("no output file given")
-    if output.is_dir():
+    if path_is_dir(output):
         raise ValueError(f"output path is a folder: {output}")
     folder = output.parent
-    if not folder.is_dir():
+    if not path_is_dir(folder):
         raise FileNotFoundError(f"output folder not found: {folder}")

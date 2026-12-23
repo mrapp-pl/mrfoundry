@@ -22,8 +22,8 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app import recent_projects as stored_projects
-from mrfoundry.app.background_jobs import path_exists
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
+from mrfoundry.app.path_checks import path_exists
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
