@@ -18,6 +18,10 @@ cannot be one. The panel does not repeat the checks that belong to the calculati
 the flow split adds up to 1, whether the gating ratio agrees with its system type, and everything
 that needs the casting. The caller shows those errors.
 
+A comma and a dot are both the decimal separator, so ``7,000`` is 7. A typed number that could also
+have a thousands separator is accepted, and a note below the field says what it was read as. The
+note is no problem: the inputs can be saved and calculated.
+
 What the window does
 --------------------
 
@@ -138,6 +142,8 @@ _FRACTION_DECIMALS = 6
 _KEY_RE: Final = re.compile(BIBTEX_KEY_PATTERN)
 _KEY_SEPARATOR_RE: Final = re.compile(r"[\s,]+")
 """What separates two source keys: neither a comma nor white space can be part of one."""
+_GROUPED_RE: Final = re.compile(r"[-+\u2212]?[1-9][0-9]{0,2}[.,][0-9]{3}")
+"""A number whose decimal separator could be meant as a thousands separator, such as ``7,000``."""
 _COUNT_RE: Final = re.compile(r"[0-9]{1,9}")
 _MAX_COUNT = 999_999_999
 """The largest count that :data:`_COUNT_RE` reads, far above what a calculation accepts."""
@@ -216,7 +222,7 @@ class _ChoiceBox(QComboBox):
 
 
 class _Entry(QWidget):
-    """One input: its label, the widget to enter it, and below it what is wrong with it."""
+    """One input: its label, the widget to enter it, and below it a problem or a note."""
 
     changed = Signal()
 
@@ -234,11 +240,16 @@ class _Entry(QWidget):
         font.setBold(True)
         self.problem_label.setFont(font)
         self.problem_label.hide()
+        self.note_label = QLabel(self)
+        self.note_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.note_label.setWordWrap(True)
+        self.note_label.hide()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.label)
         layout.addWidget(editor)
         layout.addWidget(self.problem_label)
+        layout.addWidget(self.note_label)
         layout.addStretch(1)
 
     def set_label(self, text: str, of: str = "") -> None:
@@ -256,11 +267,19 @@ class _Entry(QWidget):
         """What is wrong with the input, or an empty text."""
         return self.problem_label.text()
 
-    def set_problem(self, text: str) -> None:
-        if text != self.problem_label.text():
-            self.problem_label.setText(text)
-            self.editor.setAccessibleDescription(text)
-        self.problem_label.setVisible(bool(text))
+    @property
+    def note(self) -> str:
+        """What the user should know about an accepted input, or an empty text."""
+        return self.note_label.text()
+
+    def set_messages(self, problem: str, note: str) -> None:
+        """Show ``problem`` and ``note`` below the input, and give both to a screen reader."""
+        if (problem, note) != (self.problem, self.note):
+            self.problem_label.setText(problem)
+            self.note_label.setText(note)
+            self.editor.setAccessibleDescription(" ".join(filter(None, (problem, note))))
+        self.problem_label.setVisible(bool(problem))
+        self.note_label.setVisible(bool(note))
 
     @property
     def is_blank(self) -> bool:
@@ -326,10 +345,33 @@ class _NumberEntry(_TextEntry):
         return self._plain_text()
 
     @property
+    def _shows_set_value(self) -> bool:
+        """Whether the text is the one that stands for the value of :meth:`set_value`."""
+        return self._set_value is not None and self._plain_text() == self._set_text
+
+    @property
+    def other_reading(self) -> tuple[str, str] | None:
+        """The typed number as it was read, and as it reads with a thousands separator.
+
+        Both are in the display unit, with a dot as the decimal separator. ``None`` when the text
+        has one reading only, stands for a value that was not typed, or when the field would not
+        accept the other reading.
+        """
+        text = self.edit.text().strip()
+        entered = parse_decimal(text)
+        if entered is None or self._shows_set_value or _GROUPED_RE.fullmatch(text) is None:
+            return None
+        grouped = parse_decimal(text.replace(",", "").replace(C_DECIMAL_POINT, ""))
+        if grouped is None or not self.allowed.holds(grouped):
+            return None
+        return format_significant(entered, _SHOWN_DIGITS), format_significant(
+            grouped, _SHOWN_DIGITS
+        )
+
+    @property
     def value(self) -> float | None:
         """The SI value, or ``None`` for an empty field or a text that is not a number."""
-        text = self._plain_text()
-        if self._set_value is not None and text == self._set_text:
+        if self._shows_set_value:
             return self._set_value
         entered = parse_decimal(self.edit.text())
         return None if entered is None else self._to_si(entered)
@@ -604,7 +646,7 @@ class GatingInputPanel(QDockWidget):
 
     The window asks :meth:`maybe_save_changes` before it closes: closing the panel only hides it,
     and the inputs stay. Every user-visible string is set in :meth:`retranslate_ui`, except the
-    problems of the fields, which :meth:`_check_entries` sets.
+    problems and notes of the fields, which :meth:`_check_entries` sets.
     """
 
     inputs_changed = Signal()
@@ -888,10 +930,22 @@ class GatingInputPanel(QDockWidget):
     # -- checks ------------------------------------------------------------------------
 
     def _check_entries(self) -> None:
-        """Write next to every entry in use what is missing or wrong."""
+        """Write next to every entry in use what is missing or wrong, and how it was read."""
         problems = self._problems()
+        unused = self._unused_entries()
         for entry in (*self._fixed_entries(), *self._row_entries()):
-            entry.set_problem(problems.get(entry, ""))
+            note = "" if entry in unused else self._reading_note(entry)
+            entry.set_messages(problems.get(entry, ""), note)
+
+    def _reading_note(self, entry: _Entry) -> str:
+        """What a typed number was read as, if it could have a thousands separator."""
+        reading = entry.other_reading if isinstance(entry, _NumberEntry) else None
+        if reading is None:
+            return ""
+        value, grouped = reading
+        return self.tr(
+            "Read as {value}. Type {grouped} without a separator if that is meant."
+        ).format(value=localize_number(value, self.decimal_point()), grouped=grouped)
 
     def _problems(self) -> dict[_Entry, str]:
         """The entries in use that are missing or wrong, each with a sentence that says why."""

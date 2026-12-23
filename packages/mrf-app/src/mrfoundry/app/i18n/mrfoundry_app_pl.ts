@@ -858,6 +858,10 @@
         <translation>Musi to być liczba całkowita, co najmniej 1.</translation>
     </message>
     <message>
+        <source>Read as {value}. Type {grouped} without a separator if that is meant.</source>
+        <translation>Odczytano jako {value}. Jeśli chodziło o {grouped}, wpisz tę liczbę bez separatora.</translation>
+    </message>
+    <message>
         <source>Missing. The file can be saved without it, but not calculated.</source>
         <translation>Brak. Bez tej wartości plik można zapisać, ale nie można wykonać obliczenia.</translation>
     </message>
