@@ -1209,6 +1209,8 @@ class MainWindow(QMainWindow):
         A distance field of the previous model is discarded. Without a 3D view the model
         is still kept, so it can be analyzed; only the drawing is skipped. The model is
         drawn like the one before it: as a wireframe or a surface, with or without its outline.
+        The viewing direction of the model before is not kept: every model is shown in the
+        isometric view, with the mold top of the open project up, or +Z without one.
         """
         display = main_window_display.model_display(self)
         self._clear_field()
@@ -1228,7 +1230,7 @@ class MainWindow(QMainWindow):
             split_sharp_edges=True,
         )
         main_window_display.apply_model_display(self, display)
-        self.reset_view()
+        main_window_camera.show_standard_view(self, main_window_camera.StandardView.ISOMETRIC)
 
     @property
     def has_shown_model(self) -> bool:
@@ -1238,7 +1240,8 @@ class MainWindow(QMainWindow):
     def reset_view(self) -> None:
         """Move the 3D view camera so that the whole model is shown, as after loading it.
 
-        The viewing direction is kept. Without a shown model nothing happens.
+        The viewing direction is kept, unlike after loading a model. Without a shown model
+        nothing happens.
         """
         if self.plotter is None or self._model_actor is None:
             return

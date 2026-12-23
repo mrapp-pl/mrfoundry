@@ -87,16 +87,18 @@ def set_mold_top(window: "MainWindow", axis: MoldUpAxis) -> bool:
     if reference.mold_orientation != orientation:
         had_plane = reference.parting_plane is not None
         _store_casting_model(window, mold_orientation=orientation, parting_plane=None)
-        if had_plane:
-            window.statusBar().showMessage(
-                QCoreApplication.translate(
-                    "MainWindow",
-                    "The parting plane was removed: place it again for the new mold top.",
-                )
+        window.statusBar().showMessage(
+            QCoreApplication.translate(
+                "MainWindow",
+                "The parting plane was removed: place it again for the new mold top.",
             )
+            if had_plane
+            else window.status_text()
+        )
     window._update_actions()
-    show_mold_top(window, turn_view=True)
+    # The plane first: turning the view fits it to everything drawn, a removed plane included.
     show_parting_plane(window)
+    show_mold_top(window, turn_view=True)
     return True
 
 
@@ -161,6 +163,8 @@ def set_parting_plane(window: "MainWindow", offset_m: float | None) -> bool:
     plane = PartingPlane(offset_m=offset_m) if offset_m is not None else None
     if window.parting_plane != plane:
         _store_casting_model(window, parting_plane=plane)
+        # An earlier message ("Project saved", "The parting plane was removed") is now untrue.
+        window.statusBar().showMessage(window.status_text())
     window._update_actions()
     show_parting_plane(window)
     return True

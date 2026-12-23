@@ -8,7 +8,11 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from mrfoundry.app.parting_range import model_range_along_m, parting_height_in_range
+from mrfoundry.app.parting_range import (
+    model_range_along_m,
+    parting_height_in_range,
+    parting_height_text,
+)
 
 BLOCK_HEIGHT_M = 0.12
 """Height of the test block (120 mm)."""
@@ -111,3 +115,36 @@ def test_low_equal_to_high_accepts_only_that_height() -> None:
 )
 def test_nan_is_rejected(offset_m: float, low_m: float, high_m: float) -> None:
     assert not parting_height_in_range(offset_m, low_m, high_m)
+
+
+def test_a_tie_at_the_top_is_rounded_as_the_panel_rounds_it() -> None:
+    # Both ends of the comparison round to 2512.13 mm, as the spin box shows them.
+    assert parting_height_in_range(2.51212500001, 0.0, 2.512125)
+
+
+def test_a_height_too_large_for_millimeters_is_rejected() -> None:
+    assert not parting_height_in_range(1e306, 0.0, BLOCK_HEIGHT_M)
+
+
+# -- parting_height_text ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("offset_m", "text"),
+    [
+        (12.34567, "12345.67"),  # six significant digits would read 12345.7
+        (-12.34567, "-12345.67"),
+        (1234.56789, "1234567.89"),
+        (12.0, "12000"),
+        (0.1234, "123.4"),
+        (0.1200051, "120.01"),
+        # Exact ties: away from zero, as Qt rounds them.
+        (2.512125, "2512.13"),
+        (-2.512125, "-2512.13"),
+        (-0.000001, "0"),
+        (-0.0, "0"),
+        (1e297, "1e+300"),
+    ],
+)
+def test_the_height_text_has_the_decimals_of_the_panel(offset_m: float, text: str) -> None:
+    assert parting_height_text(offset_m) == text

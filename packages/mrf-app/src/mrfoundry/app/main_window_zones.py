@@ -105,6 +105,9 @@ def find_hot_spots(window: "MainWindow") -> bool:
 def _on_hot_spots_succeeded(window: "MainWindow", shown: ShownAnalysis, result: object) -> None:
     if shown is not window._shown or not isinstance(result, FeedingZoneAnalysis):
         return
+    # The hot spots come from the analysis shown, not from a later one that failed: the
+    # status bar, updated when the job finishes, must not start with that failure any more.
+    window._analysis_failed = False
     window.feeding_zone_panel.set_analysis(result)
     window.feeding_zone_panel.show()
     if window._zone_markers is not None:
@@ -176,6 +179,7 @@ def _on_convergence_succeeded(
     if not _extras_are_current(window, shown, analysis):
         return
     if isinstance(result, HotSpotConvergence):
+        window._analysis_failed = False  # as in _on_hot_spots_succeeded
         window.feeding_zone_panel.set_convergence(result)
 
 
@@ -234,6 +238,7 @@ def _on_routes_succeeded(
     if not _extras_are_current(window, shown, analysis):
         return
     if isinstance(result, FeedingAnalysis):
+        window._analysis_failed = False  # as in _on_hot_spots_succeeded
         window.feeding_zone_panel.set_routes(result)
 
 
