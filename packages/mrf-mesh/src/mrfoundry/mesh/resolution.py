@@ -126,6 +126,7 @@ __all__ = [
     "DISTANCE_FIELD_RTOL",
     "EDT_MAX_SQUARED_EXTENT_M2",
     "EDT_MIN_SQUARED_SPACING_M2",
+    "EDT_THREADS",
     "EXPLICIT_INPUT_ADVICE",
     "GIVEN_WALL_ABOVE_EXTENT_QUANTITY",
     "HIDDEN_RIDGE_MIN_VOXELS",
@@ -200,6 +201,15 @@ EDT_MAX_SQUARED_EXTENT_M2 = float(_EDT_FINFO.max)
 """Largest sum of the squared grid extents along the three axes, in square meters, that
 ``edt`` can compute with: the largest finite float32. Above it, the squared distances can
 overflow to inf."""
+
+EDT_THREADS = 1
+"""Threads that every distance transform of the ``edt`` package runs on, whatever the grid and
+whatever ``parallel`` a caller gives. A software setting; the values do not depend on it.
+
+``edt`` hands every scan line to its thread pool as one task, which on most grids costs more
+than it saves: up to 16 times the time of one thread, on flat grids. The measurements,
+their limits and the exception (cubes of 256 and 512 voxels) are in
+``docs/measurements/edt-threads.md``."""
 
 DISTANCE_FIELD_RTOL = 1e-6
 """Relative precision of the distance field, which the ``edt`` package computes in single
@@ -582,14 +592,14 @@ def check_edt_float32_range(grid: VoxelGrid) -> None:
         )
 
 
-def _distance_field(grid: VoxelGrid, parallel: int = 1) -> NDArray[np.float64]:
+def _distance_field(grid: VoxelGrid) -> NDArray[np.float64]:
     check_edt_float32_range(grid)
     # The edt package needs a writable buffer; the grid mask is read-only.
     field = edt.edt(
         np.array(grid.mask, order="C", copy=True),
         anisotropy=grid.spacing_m,
         black_border=True,
-        parallel=parallel,
+        parallel=EDT_THREADS,
     )
     return np.asarray(field, dtype=np.float64)
 
@@ -817,8 +827,9 @@ def estimate_thinnest_wall(
             voxel center to the nearest outside voxel center, grid border outside), when the
             caller has already computed it; ``None`` computes it here. It must be finite
             and not negative on the whole grid, and positive inside the solid.
-        parallel: Number of threads of the distance transform computed here. Its type is
-            checked for a given ``distance_m`` too.
+        parallel: Number of threads; only its type is checked, for a given ``distance_m``
+            too. The distance transform computed here does not use it: it runs on
+            :data:`EDT_THREADS`.
 
     Returns:
         The estimate, or ``None`` when the grid has no voxel inside the solid.
@@ -832,7 +843,7 @@ def estimate_thinnest_wall(
             ``None`` and the grid has a voxel inside the solid) and the grid is outside the
             float32 range of the distance transform (see :func:`check_edt_float32_range`).
     """
-    parallel = _integer(parallel, "parallel")
+    _integer(parallel, "parallel")
     given: NDArray[np.float64] | None = None
     if distance_m is not None:
         if np.shape(distance_m) != grid.shape:
@@ -844,7 +855,7 @@ def estimate_thinnest_wall(
         _check_given_field(given, grid)
     if not grid.mask.any():
         return None
-    field = _distance_field(grid, parallel) if given is None else given
+    field = _distance_field(grid) if given is None else given
     ridges = _ridges(field, grid)
     return WallEstimate(
         max_distance_m=ridges.ridge_m,

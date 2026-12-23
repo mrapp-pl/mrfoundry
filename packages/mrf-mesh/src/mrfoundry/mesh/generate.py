@@ -928,8 +928,9 @@ def generate_voxel_grid(
             is made.
         padding_voxels: Empty voxel layers on each side; an integer, at least 1.
         max_cells: Software limit on the number of cells; an integer.
-        parallel: Number of threads of the distance transforms of the thinnest-wall
-            estimate; an integer.
+        parallel: Number of threads, an integer, at least 1. The distance transforms of the
+            thinnest-wall estimate do not use it
+            (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
         locate_quality: Also locate the fill check on the triangles of the surface mesh
             (:attr:`GeneratedVoxelGrid.located_fill_check`). The result is that of
             :func:`locate_grid_quality` for ``surface_mesh`` and the returned grid, but

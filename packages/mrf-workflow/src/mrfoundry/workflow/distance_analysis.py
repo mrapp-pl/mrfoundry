@@ -182,7 +182,8 @@ def analyze_casting_model(
         spacing_m: Voxel edge length, or ``None`` to choose it from the thinnest wall.
         thinnest_wall_m: Known thickness of the thinnest relevant wall, used as given
             instead of the estimate.
-        parallel: Number of threads of the grid generation and the distance transforms.
+        parallel: Number of threads, at least 1. The distance transforms do not use it
+            (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
         report_stage: Called with :data:`STAGE_GRID_GENERATION`,
             :data:`STAGE_DISTANCE_FIELD` and :data:`STAGE_MODULUS` before each stage.
 
@@ -328,7 +329,8 @@ def run_distance_analysis(
         thinnest_wall_m: Known thickness of the thinnest relevant wall, used as given
             instead of the estimate (for the spacing, when it is chosen, and for the check).
         now: Time of the analysis; the current UTC time when ``None``. Stored in UTC.
-        parallel: Number of threads of the distance transforms.
+        parallel: Number of threads, at least 1. The distance transforms do not use it
+            (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
         report_stage: Called with a stage key before each stage: :data:`STAGE_MODEL_IMPORT`,
             then those of :func:`analyze_casting_model`, then :data:`STAGE_RESULTS_FILE`
             (writing the results and saving the project).

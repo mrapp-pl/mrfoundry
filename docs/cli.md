@@ -314,8 +314,8 @@ stages are named on stderr as with `mrf analyze`, only when stderr is a terminal
 ### `mrf mesh`
 
 Generates the voxel grid of the project's model and prints its figures, to see the grid an
-analysis would use before running one. It takes the grid options of `mrf analyze` and uses
-the same number of threads, and it stores nothing: the project file is not changed.
+analysis would use before running one. It takes the grid options of `mrf analyze`, and it stores
+nothing: the project file is not changed.
 
 ```text
 $ mrf mesh --help
