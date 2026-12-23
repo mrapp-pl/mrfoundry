@@ -243,7 +243,7 @@ def test_an_ingate_above_the_metal_is_left_out_of_every_output(
     assert printed["ingate 1"] == (
         "moved 0 mm to the casting surface, level above the reference gate level 35 mm"
     )
-    assert f"mean flow {printed['flow']}" in printed["ingate 2"]
+    assert f"mean flow {printed['mean volume flow']}" in printed["ingate 2"]
     (warning,) = [line for line in err.splitlines() if "left out" in line]
     assert warning.startswith("warning: ingate 1 of 2 lies ")
 
