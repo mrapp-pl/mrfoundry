@@ -164,8 +164,9 @@ def test_the_temporary_file_is_synced_before_the_rename(
     monkeypatch.setattr(os, "replace", recording_replace)
     write_step(_box(), target)
 
-    # The final mode is set before the sync, so the sync covers it too.
-    expected = ["mode", "fsync", "replace"] if exists else ["fsync", "replace"]
+    # The final mode is set before the sync, so the sync covers it too. Windows copies no mode.
+    keeps_mode = exists and sys.platform != "win32"
+    expected = ["mode", "fsync", "replace"] if keeps_mode else ["fsync", "replace"]
     assert [name for name, _inode, _size in calls] == expected
     (_, synced_inode, synced_size), (_, moved_inode, _) = calls[-2:]
     assert synced_inode == moved_inode
