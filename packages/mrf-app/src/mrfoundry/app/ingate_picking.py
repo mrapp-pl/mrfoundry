@@ -171,10 +171,10 @@ class IngatePicker(QObject):
         """Show ``points_m``, the first with the number 1; ``None`` has a number but no point.
 
         No signal is sent. If the points changed, the selection follows the selected point to
-        its new number. It ends when that point is gone, or when several numbers had or have it:
-        the caller may have removed any of them, or taken its points from another file, and
-        Delete must not hit an ingate that the user did not select. Nothing happens once the
-        model of this picker is no longer shown.
+        its new number, also when the list is from another file. It ends when that point is gone
+        or was edited, or when several numbers had or have it: the caller may have removed any of
+        them, and Delete must not hit an ingate that the user did not select. Nothing happens
+        once the model of this picker is no longer shown.
         """
         placed = {number: point for number, point in enumerate(points_m, start=1) if point}
         if self._removed or placed == dict(zip(self._numbers, self._points, strict=True)):

@@ -818,6 +818,8 @@ def test_points_of_a_list_get_its_numbers(
         pytest.param("ABC", 1, "-BC", 0, id="a point above being typed"),
         pytest.param("AB", 1, "CD", None, id="a file with other ingates"),
         pytest.param("A", 0, "B", None, id="a file with one other ingate"),
+        pytest.param("AB", 1, "CBD", 1, id="a file with an ingate at the selected point"),
+        pytest.param("AB", 1, "AD", None, id="the selected point edited"),
         pytest.param("AB", 1, "AB", 1, id="nothing changed"),
         # Which of two ingates at the same point is left cannot be seen from the points.
         pytest.param("ABB", 1, "BB", None, id="same point, the row above removed"),
