@@ -73,8 +73,10 @@ from OCP.StepRepr import (
     StepRepr_ShapeRepresentationRelationshipWithTransformation,
 )
 from OCP.StepShape import (
+    StepShape_ConnectedFaceSet,
     StepShape_ContextDependentShapeRepresentation,
     StepShape_Edge,
+    StepShape_Face,
     StepShape_FaceBasedSurfaceModel,
     StepShape_OrientedEdge,
     StepShape_ShapeRepresentation,
@@ -187,6 +189,21 @@ _SHAPE_ITEM_TYPES = (
     StepShape_TopologicalRepresentationItem,
     StepRepr_DefinitionalRepresentation,
 )
+
+# The OCCT classes of the entities that hold the faces of a shape: solids, surface models,
+# shells and the faces themselves. A message of the transfer about one of them can mean that
+# faces are missing from the shape; see :func:`_transfer_losses`.
+_FACE_HOLDER_TYPES = (
+    StepShape_SolidModel,
+    StepShape_ShellBasedSurfaceModel,
+    StepShape_FaceBasedSurfaceModel,
+    StepShape_ConnectedFaceSet,
+    StepShape_Face,
+)
+
+# What OCCT writes when it leaves a part out of the shape, for example "a Face from Shell not
+# mapped to TopoDS" or "OuterShell from ManifoldSolidBrep not mapped to TopoDS".
+_NOT_MAPPED = "not mapped"
 
 # The entities OCCT follows when it builds a shape: those above, every representation, and the
 # mapped items and representation maps that place one representation in another. A reference
@@ -423,7 +440,8 @@ def read_step(path: str | Path, *, timeout_s: float = STEP_READ_TIMEOUT_S) -> To
         StepError: ``path`` exists but is not a regular file (a device, a named pipe or a
             socket); checked before OCCT reads the file. Also when the file cannot be parsed,
             has syntax errors in an entity, has geometry OCCT cannot read (for example a
-            reference cycle), or contains no transferable shape, or its length unit has a
+            reference cycle) or leaves out of the shape (a solid or a face it cannot
+            build), or contains no transferable shape, or its length unit has a
             conversion factor that is zero, negative or not finite. Also when a
             ``MAPPED_ITEM`` or an assembly placement
             (``REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION``) places a shape with a
@@ -482,7 +500,8 @@ def read_step_with_unit(
         StepError: ``path`` exists but is not a regular file (a device, a named pipe or a
             socket); checked before OCCT reads the file. Also when the file cannot be parsed,
             has syntax errors in an entity, has geometry OCCT cannot read (for example a
-            reference cycle), or contains no transferable shape, or its length unit has a
+            reference cycle) or leaves out of the shape (a solid or a face it cannot
+            build), or contains no transferable shape, or its length unit has a
             conversion factor that is zero, negative or not finite, or a ``MAPPED_ITEM``
             places a shape with a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` that scales or
             whose axes form a left-handed frame (a mirror), which OCCT would build with the
@@ -630,6 +649,12 @@ def _read_step_in_process(
     shape = reader.OneShape()
     if shape.IsNull():
         raise StepError(f"STEP file produced an empty shape: {file_path}")
+    losses = _transfer_losses(reader)
+    if losses:
+        raise StepError(
+            f"STEP file has geometry OCCT could not transfer ({len(losses)} reported, "
+            f"first: {losses[0]}); the geometry would be incomplete: {file_path}"
+        )
     if not unit.declared:
         if assumed_unit is not None:
             unit = StepLengthUnit(
@@ -641,6 +666,40 @@ def _read_step_in_process(
         # in the assumed unit and must be converted to meters here.
         shape = _scaled(shape, unit.scale_to_m)
     return shape, unit
+
+
+def _transfer_losses(reader: STEPControl_Reader) -> list[str]:
+    """What OCCT left out of the shape in ``TransferRoots``, one message per loss.
+
+    ``TransferRoots`` counts a root as transferred even when a solid or a face of it is
+    missing, and says so only in the check list of the transfer (#2259). The list alone is no
+    sign of a loss: OCCT also records a fail for an edge of zero length, which it repairs, and
+    warnings for a missing length uncertainty or a wire it corrected. An entry is a loss when
+    it is on an entity that holds faces (:data:`_FACE_HOLDER_TYPES`) and is a fail (a solid
+    whose translation raised an exception) or says that a part was not mapped
+    (:data:`_NOT_MAPPED`; OCCT records a face it drops from a shell only as a warning).
+
+    An edge OCCT could not build is not reported here: its face stays in the shape.
+    """
+    session = reader.WS()
+    model = session.Model()
+    checks = session.TransferReader().TransientProcess().CheckList(False)
+    losses: list[str] = []
+    checks.Start()
+    while checks.More():
+        # The number of the entity in the model; 0 for a check of the whole transfer.
+        check, index = checks.Value(), checks.Number()
+        checks.Next()
+        if not 1 <= index <= model.NbEntities():
+            continue
+        entity = model.Value(index)
+        if not isinstance(entity, _FACE_HOLDER_TYPES):
+            continue
+        messages = [check.CFail(number, True) for number in range(1, check.NbFails() + 1)]
+        warnings = [check.CWarning(number, True) for number in range(1, check.NbWarnings() + 1)]
+        messages.extend(warning for warning in warnings if _NOT_MAPPED in warning)
+        losses.extend(f"{_entity_name(index, entity)}: {text.strip()}" for text in messages)
+    return losses
 
 
 def _read_by_name_or_stream[Status](
