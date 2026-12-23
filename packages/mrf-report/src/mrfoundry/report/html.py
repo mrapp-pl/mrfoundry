@@ -191,11 +191,7 @@ def render_html(
 def _render(loaded: LoadedProject, project_sha256: str) -> str:
     project = loaded.project
     parts = [
-        "<!DOCTYPE html>",
-        '<html lang="en"><head><meta charset="utf-8">',
-        f"<title>{_e(project.name)} - mrFOUNDRY report</title>",
-        f"<style>{_CSS}{_PRINT_CSS if _FOR_PRINT.get() else _SCREEN_CSS + _BROWSER_PRINT_CSS}"
-        "</style></head><body>",
+        _document_start(f"{_e(project.name)} - mrFOUNDRY report"),
         f"<h1>{_e(project.name)}</h1>",
         '<p class="note">mrFOUNDRY Cast Design - project report. All numbers are read from '
         "the stored records of the project and are not recomputed. " + _units_note() + "</p>",
@@ -217,8 +213,20 @@ def _render(loaded: LoadedProject, project_sha256: str) -> str:
             _hash_section(loaded, project_sha256),
         ]
     )
-    parts.append("</body></html>\n")
+    parts.append(_DOCUMENT_END)
     return "\n".join(parts)
+
+
+_DOCUMENT_END: Final = "</body></html>\n"
+
+
+def _document_start(title: str) -> str:
+    """The start of a self-contained page, up to ``<body>``; ``title`` is HTML."""
+    css = _PRINT_CSS if _FOR_PRINT.get() else _SCREEN_CSS + _BROWSER_PRINT_CSS
+    return (
+        '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">\n'
+        f"<title>{title}</title>\n<style>{_CSS}{css}</style></head><body>"
+    )
 
 
 # --- sections ---------------------------------------------------------------------------
