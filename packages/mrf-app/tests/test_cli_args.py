@@ -87,7 +87,12 @@ def test_the_resolution_dialog_does_not_import_the_cli() -> None:
     assert "mrfoundry.app.cli" not in loaded
 
 
-def test_cli_args_imports_no_other_project_module() -> None:
+def test_cli_args_imports_no_other_project_module_than_the_path_checks() -> None:
     loaded = _modules_loaded_by("mrfoundry.app.cli_args")
     ours = {name for name in loaded if name.split(".")[0] == "mrfoundry"}
-    assert ours == {"mrfoundry", "mrfoundry.app", "mrfoundry.app.cli_args"}
+    assert ours == {
+        "mrfoundry",
+        "mrfoundry.app",
+        "mrfoundry.app.cli_args",
+        "mrfoundry.app.path_checks",
+    }

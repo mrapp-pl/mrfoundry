@@ -14,6 +14,7 @@ import stat
 from pathlib import Path
 
 from mrfoundry.app.modulus_text import current_modulus_version
+from mrfoundry.app.path_checks import path_exists, path_is_file
 from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.project import LoadedProject, load_project_bytes
 from mrfoundry.project.archive import existing_regular_file, keep_owner_and_mode
@@ -139,15 +140,15 @@ def check_report_arguments(
     kind = report_format(output, fmt)
     if kind not in REPORT_FORMATS:
         raise ValueError(f"unknown report format: {kind!r}")
-    if not project.is_file():
+    if not path_is_file(project):
         raise FileNotFoundError(f"project file not found: {project}")
     if output.resolve() == project.resolve() or (
-        output.exists() and os.path.samefile(output, project)
+        path_exists(output) and os.path.samefile(output, project)
     ):
         raise OutputIsProjectFileError(
             f"the report file must differ from the project file: {output}"
         )
-    if output.exists() and not overwrite:
+    if path_exists(output) and not overwrite:
         raise FileExistsError(f"report file already exists: {output} (use --force)")
     return kind
 
