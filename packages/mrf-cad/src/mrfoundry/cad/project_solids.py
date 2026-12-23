@@ -19,7 +19,8 @@ FILE_NAME header of a stored file names the file itself, e.g. ``'casting.step'``
 from __future__ import annotations
 
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 
 from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID
@@ -72,6 +73,42 @@ def _has_faces_outside_solids(shape: TopoDS_Shape) -> bool:
     )
 
 
+@contextmanager
+def _temporary_step_path(task: str) -> Iterator[Path]:
+    """Give the path of a STEP file in a new temporary directory, removed afterwards.
+
+    An error of the operating system in the ``with`` block, or while the directory is made or
+    removed, is raised again with its class, ``errno`` and reason. It says that ``task``, e.g.
+    ``"making the STEP file 'casting.step'"``, failed in the folder for temporary files, where
+    the user can free space. It never names the temporary file, which the user did not choose.
+    """
+    place = "the folder for temporary files"
+    directory: str | None = None
+    try:
+        folder = tempfile.gettempdir()
+        place += f" {folder!r}"
+        with tempfile.TemporaryDirectory(dir=folder) as directory:
+            yield Path(directory) / _TEMP_STEP_NAME
+    except OSError as error:
+        reason = error.strerror or str(error)  # some errors have only a text
+        if directory is not None:
+            reason = _without_temporary_path(reason, directory)
+        message = f"{task} failed in {place}: {reason}"
+        # Without a ``filename``: no file on the disk that the user knows is to blame.
+        if error.errno is None:
+            raise type(error)(message) from error
+        raise type(error)(error.errno, message) from error
+
+
+def _without_temporary_path(text: str, directory: str) -> str:
+    """Return ``text`` without the path of the temporary ``directory`` and the file in it."""
+    text = text.replace(str(Path(directory) / _TEMP_STEP_NAME), "(temporary file)")
+    # Some messages hold the ``repr`` of the folder, which doubles the backslashes on Windows.
+    for spelling in (directory, repr(directory)[1:-1]):
+        text = text.replace(spelling, "(temporary folder)")
+    return text
+
+
 def shape_to_step_bytes(
     shape: TopoDS_Shape, schema: StepSchema = "AP214", *, file_name: str = _TEMP_STEP_NAME
 ) -> bytes:
@@ -84,17 +121,25 @@ def shape_to_step_bytes(
             directory, e.g. ``"casting.step"`` for the archive member ``cad/casting.step``.
 
     Raises:
-        ValueError: unsupported schema, empty shape, or ``file_name`` is not a plain file
-            name.
-        StepError: OCCT fails to translate or write the shape, or the file read back differs
-            from ``shape`` (:class:`~mrfoundry.cad.StepVerificationError`).
+        ValueError: unsupported schema, empty shape, a shape with a face that is not in a
+            shell, or ``file_name`` is not a plain file name.
+        StepError: the shape fails the OCCT validity check
+            (:class:`~mrfoundry.cad.InvalidShapeError`), OCCT fails to translate or write it,
+            or the file cannot be read back or differs from ``shape``
+            (:class:`~mrfoundry.cad.StepVerificationError`). The message names ``file_name``.
+        OSError: the temporary file cannot be created, written or read, for example because
+            the disk is full. The class and ``errno`` are those of the operating system's
+            error; the message names ``file_name`` and the folder for temporary files.
     """
     if file_name in {"", ".", ".."} or "/" in file_name or "\\" in file_name:
         msg = f"STEP file name {file_name!r} must be a plain file name without a directory"
         raise ValueError(msg)
-    with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory) / _TEMP_STEP_NAME
-        write_step(shape, path, schema, verify=True, header_file_name=file_name)
+    with _temporary_step_path(f"making the STEP file {file_name!r}") as path:
+        try:
+            write_step(shape, path, schema, verify=True, header_file_name=file_name)
+        except StepError as error:
+            reason = _without_temporary_path(str(error), str(path.parent))
+            raise type(error)(f"cannot make the STEP file {file_name!r}: {reason}") from error
         return path.read_bytes()
 
 
@@ -108,15 +153,19 @@ def shape_from_step_bytes(
         assumed_unit: the length unit the coordinates are taken in when the file declares
             none; ``None`` means millimeters (see :func:`~mrfoundry.cad.read_step_with_unit`).
         source: the name the error messages give the file, e.g. its archive path
-            ``"cad/casting.step"``; ``None`` keeps the path of the temporary file.
+            ``"cad/casting.step"``; ``None`` keeps the path of the temporary file in a
+            :class:`~mrfoundry.cad.StepError`.
 
     Raises:
         StepError: the content cannot be parsed or contains no transferable shape.
         ValueError: the file declares no length unit and ``assumed_unit`` is not a known
             length unit.
+        OSError: the temporary file cannot be created, written or read, for example because
+            the disk is full. The class and ``errno`` are those of the operating system's
+            error; the message names ``source`` and the folder for temporary files.
     """
-    with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory) / _TEMP_STEP_NAME
+    name = "a STEP file" if source is None else f"the STEP file {source!r}"
+    with _temporary_step_path(f"reading {name}") as path:
         path.write_bytes(content)
         try:
             return read_step_with_unit(path, assumed_unit=assumed_unit)[0]
@@ -160,8 +209,9 @@ def add_cad_solid(
     Raises:
         UnsafeArchiveError: ``name`` is unsafe (absolute, ``..`` and so on).
         ValueError: ``name`` is not a ``.step``/``.stp`` file under ``cad/``, a file
-            with that name is already in ``files``, or the shape is empty.
-        StepError: OCCT fails to translate or write the shape.
+            with that name is already in ``files``, or the shape is empty or has a face
+            that is not in a shell.
+        StepError, OSError: the STEP file cannot be made, see :func:`shape_to_step_bytes`.
     """
     _check_new_step_name(files, name)
     content = shape_to_step_bytes(shape, schema, file_name=PurePosixPath(name).name)
@@ -176,6 +226,8 @@ def read_cad_solid(files: Mapping[str, bytes], name: str) -> TopoDS_Shape:
         ValueError: ``name`` is not a ``.step``/``.stp`` file under ``cad/``.
         KeyError: ``files`` has no file ``name``.
         StepError: the file cannot be parsed or contains no transferable shape.
+        OSError: the temporary file the solid is read through cannot be created, written or
+            read, see :func:`shape_from_step_bytes`.
     """
     _check_step_name(name)
     if name not in files:
@@ -215,6 +267,9 @@ def casting_model_to_cad(
             (BRepCheck accepts those, so only a closed solid is stored), or it has faces or
             shells outside its closed solid. Nothing is written and nothing is dropped.
         StepError: the model cannot be read or the solid cannot be written.
+        OSError: a temporary file for the model or the solid cannot be created, written or
+            read (for example a full disk), see :func:`shape_from_step_bytes` and
+            :func:`shape_to_step_bytes`.
     """
     model = loaded.project.casting_model
     if model is None:
