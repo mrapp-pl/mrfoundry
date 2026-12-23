@@ -21,7 +21,6 @@ import pytest
 
 from mrfoundry.core.constants import ConstantsLoadError, load_constants, load_constants_file
 from mrfoundry.core.materials import (
-    UNLOADED_PATH_MESSAGE,
     MaterialLoadError,
     load_material_file,
     load_materials,
@@ -302,24 +301,28 @@ def test_a_material_file_that_cannot_be_checked_is_one_error(
 ) -> None:
     # As in a materials folder that can be listed but not entered (chmod 444).
     materials = draft / "materials"
-    (loaded, *_) = sorted(materials.glob("*.toml"))
-    misnamed = materials / "STEEL.TOML"
-    misnamed.write_text("", encoding="utf-8")
-    refuse_check(loaded)
-    refuse_check(misnamed)
-    expected = [
-        f"{misnamed}: {UNLOADED_PATH_MESSAGE}",
-        denied(loaded, "cannot read file: "),
-    ]
-    assert check(draft).errors == expected
+    path = min(materials.glob("*.toml"))
+    refuse_check(path)
+    expected = denied(path, "cannot read file: ")
+    assert check(draft).errors == [expected]
     report = check_materials(
         materials, PUBLIC_REFS, public_layer=False, public_dir=PUBLIC_MATERIALS
     )
-    assert report.errors == expected
-    misnamed.unlink()
+    assert report.errors == [expected]
     with pytest.raises(MaterialLoadError) as info:
         load_materials(PUBLIC_MATERIALS, materials)
-    assert str(info.value) == expected[1]
+    assert str(info.value) == expected
+
+
+def test_a_misnamed_material_file_that_cannot_be_checked_is_reported_as_misnamed(
+    draft: Path, refuse_check: Refuse
+) -> None:
+    path = draft / "materials" / "STEEL.TOML"
+    path.write_text("", encoding="utf-8")
+    refuse_check(path)
+    problems: list[PathReadError] = []
+    assert unloaded_layer_paths(draft / "materials", on_error=problems.append) == (path,)
+    assert problems == []
 
 
 def test_a_dataset_that_cannot_be_checked_does_not_look_missing(
@@ -356,7 +359,7 @@ def test_a_layer_that_cannot_be_checked_does_not_look_missing(
 @pytest.fixture
 def close() -> Iterator[Refuse]:
     """``chmod 0`` for a folder, undone at the end of the test."""
-    if os.name == "nt" or os.geteuid() == 0:
+    if sys.platform == "win32" or os.geteuid() == 0:  # mypy knows sys.platform, not os.name
         pytest.skip("Windows and the superuser do not follow chmod")
     closed: list[Path] = []
 
