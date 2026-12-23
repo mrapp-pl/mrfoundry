@@ -233,8 +233,8 @@ def write_report_bytes(
             another reason. Or a later step fails, for example on a full disk
             (``errno.ENOSPC``): reading the status of the replaced file, setting the mode, or
             writing, syncing or moving the temporary file. That error keeps its class and
-            ``errno``; the temporary file is removed and ``output`` is unchanged. The
-            ``filename`` is always ``output``, never the temporary file.
+            ``errno``; the temporary file is removed if possible and ``output`` is unchanged.
+            The ``filename`` is always ``output``, never the temporary file.
     """
     target = _resolve_write_target(output)
     link_target = target != output
