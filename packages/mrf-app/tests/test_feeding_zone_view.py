@@ -197,6 +197,88 @@ def test_highlight_makes_the_chosen_zone_opaque_and_the_others_default(
     assert view.opacity(chosen) == default
 
 
+def _chosen_labels(plotter: _StubPlotter) -> list[tuple[Any, list[str], dict[str, Any]]]:
+    """The live labels that have a frame."""
+    return [
+        (points, texts, kwargs)
+        for points, texts, kwargs, actor in plotter.labels
+        if kwargs["shape"] is not None and actor in plotter.live
+    ]
+
+
+def test_highlight_frames_the_number_of_the_chosen_zone_only(markers: HotSpotMarkers) -> None:
+    view, plotter = _view()
+    view.show(markers)
+    assert _chosen_labels(plotter) == []
+
+    for marker in markers.markers:
+        view.highlight(marker.zone)
+
+        [(points, texts, kwargs)] = _chosen_labels(plotter)
+        assert [tuple(point) for point in points] == [marker.center_m]
+        assert texts == [marker.label]
+        assert (kwargs["text_color"], kwargs["shape_color"]) == ("white", "black")  # readable
+        # Without a name of its own the frame could replace the actor of the other numbers.
+        assert kwargs["name"] == feeding_zone_view._CHOSEN_LABEL_NAME
+        assert kwargs["always_visible"] is True
+        assert kwargs["render"] is False
+        assert kwargs["reset_camera"] is False
+        assert view.chosen_zone == marker.zone
+        assert view.actor_count == len(plotter.live) == len(markers) + 2
+
+    # The spheres show the inscribed radius: highlighting adds none and replaces none.
+    assert len(plotter.meshes) == len(_spheres(plotter)) == len(markers)
+
+
+@pytest.mark.parametrize("unknown", [False, True])
+def test_highlight_of_no_zone_removes_the_frame(markers: HotSpotMarkers, unknown: bool) -> None:
+    view, plotter = _view()
+    view.show(markers)
+    view.highlight(view.zones[0])
+    assert len(_chosen_labels(plotter)) == 1
+
+    view.highlight(max(view.zones) + 1 if unknown else None)
+
+    assert _chosen_labels(plotter) == []
+    assert view.chosen_zone is None
+    assert view.actor_count == len(plotter.live) == len(markers) + 1
+
+
+def test_the_frame_follows_the_visibility_of_the_markers(markers: HotSpotMarkers) -> None:
+    view, plotter = _view()
+    view.show(markers)
+    view.highlight(view.zones[0])
+
+    view.set_visible(False)
+    assert not any(actor.visible for actor in plotter.live)
+    view.highlight(view.zones[1])  # chosen while the markers are hidden
+    assert not any(actor.visible for actor in plotter.live)
+
+    view.set_visible(True)
+    assert all(actor.visible for actor in plotter.live)
+    assert len(_chosen_labels(plotter)) == 1
+    assert view.chosen_zone == view.zones[1]
+
+
+def test_show_and_clear_drop_the_frame(markers: HotSpotMarkers) -> None:
+    view, plotter = _view()
+    view.show(markers)
+    view.highlight(view.zones[0])
+    assert len(_chosen_labels(plotter)) == 1
+
+    view.show(markers)
+
+    assert _chosen_labels(plotter) == []
+    assert view.chosen_zone is None
+    view.highlight(view.zones[0])
+
+    view.clear()
+
+    assert plotter.live == []
+    assert view.actor_count == 0
+    assert view.chosen_zone is None
+
+
 def test_highlight_none_resets_every_zone(markers: HotSpotMarkers) -> None:
     view, plotter = _view()
     view.show(markers)
