@@ -499,6 +499,8 @@ class MainWindow(QMainWindow):
 
     def set_language(self, language: str) -> None:
         """Switch the UI language at runtime and remember the choice."""
+        # First: setting the texts of the panel puts the last confirmed height into the field.
+        self.parting_plane_panel.commit_pending_input()
         try:
             self._switcher.set_language(language)
         except FileNotFoundError as error:
@@ -526,6 +528,8 @@ class MainWindow(QMainWindow):
         self.gating_input_panel.retranslate_ui()
         self.gating_result_panel.retranslate_ui()
         self.parting_plane_panel.set_ui_language(language)
+        # Last, because longer texts make the panels wider and the 3D view narrower.
+        main_window_camera.refit_untouched_view(self)
 
     def decimal_point(self) -> str:
         """Return the decimal separator of the current UI language (``","`` for Polish)."""
