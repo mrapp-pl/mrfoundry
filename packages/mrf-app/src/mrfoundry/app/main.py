@@ -10,21 +10,28 @@ such file is used. Options (other arguments go to Qt):
 * ``--smoke-test``: build the main window, render one frame and exit (see
   :mod:`mrfoundry.app.smoke_test`),
 * ``--smoke-test-log PATH``: write the smoke test log to ``PATH`` instead of stderr.
+
+:mod:`mrfoundry.app.main_window` is imported inside functions, not at the top of this module: it
+imports PyVista and with it Matplotlib, whose import fails when no folder is writable for its
+cache. :func:`main` reports that failure in words instead of a traceback.
 """
+
+from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QCoreApplication, QMimeData, QSettings, QStandardPaths, QUrl
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from mrfoundry.app.app_icon import app_icon
 from mrfoundry.app.languages import LanguageSwitcher, load_language
 from mrfoundry.app.logging_setup import configure_file_logging, install_excepthooks
-from mrfoundry.app.main_window import APP_NAME, MainWindow
 from mrfoundry.app.main_window_drop import (
     DropKind,
     DroppedFile,
@@ -36,9 +43,12 @@ from mrfoundry.app.main_window_drop import (
 )
 from mrfoundry.app.model_readers import model_format_for
 from mrfoundry.app.opengl import probe_opengl
-from mrfoundry.app.smoke_test import run_smoke_test
+from mrfoundry.app.smoke_test import _WINDOWLESS_QT_PLATFORMS, run_smoke_test
 from mrfoundry.app.version import app_version
 from mrfoundry.geometry.model_readers import UnsupportedFormatError
+
+if TYPE_CHECKING:
+    from mrfoundry.app.main_window import MainWindow
 
 ORGANIZATION_NAME = "mrapp"
 """Organization name used by QSettings to locate the settings store."""
@@ -48,6 +58,8 @@ _log = logging.getLogger(__name__)
 
 def configure_application() -> None:
     """Set the organization, application name and version used by Qt (and QSettings)."""
+    from mrfoundry.app.main_window import APP_NAME
+
     QCoreApplication.setOrganizationName(ORGANIZATION_NAME)
     QCoreApplication.setApplicationName(APP_NAME)
     QCoreApplication.setApplicationVersion(app_version())
@@ -118,6 +130,8 @@ def create_main_window(
         view_3d: Create the 3D view; ``False`` when OpenGL is not usable here
             (see :func:`mrfoundry.app.opengl.probe_opengl`).
     """
+    from mrfoundry.app.main_window import MainWindow
+
     if settings is None:
         settings = QSettings()
     app.setWindowIcon(app_icon())
@@ -216,9 +230,55 @@ def _parse_args(argv: Sequence[str]) -> tuple[argparse.Namespace, list[str]]:
     return args, [argv[0] if argv else "mrf-app", *rest]
 
 
+def _is_no_writable_folder(error: OSError) -> bool:
+    """Return whether ``error`` is Matplotlib's "no writable cache directory" error.
+
+    Matplotlib raises a plain ``OSError`` without an ``errno``; its text names the environment
+    variable that sets the folder.
+    """
+    return "MPLCONFIGDIR" in str(error)
+
+
+def _can_show_message_box() -> bool:
+    """Return whether creating a ``QApplication`` is safe: without a display Qt aborts."""
+    return sys.platform in ("win32", "darwin") or any(
+        os.environ.get(name) for name in ("DISPLAY", "WAYLAND_DISPLAY")
+    )
+
+
+def _report_no_writable_folder(error: OSError, qt_argv: list[str], *, message_box: bool) -> None:
+    """Say that the app cannot start without a writable folder, and which folder that is.
+
+    The text goes to stderr (if there is one) as one line and, with ``message_box``, to a
+    message box where Qt can show one: the windowed installer build has no stderr. It is in
+    English: the translations are not loaded yet.
+    """
+    text = (
+        "mrFOUNDRY Cast Design cannot start because it has no folder it can write to. Make the "
+        "folder named here, or the folder for temporary files, writable for your user, then "
+        f"start the app again: {error}"
+    )
+    if sys.stderr is not None:
+        print(f"error: {text}", file=sys.stderr)
+    if not message_box or not _can_show_message_box():
+        return
+    app = QApplication.instance() or QApplication(qt_argv)
+    # Without native windows nobody could close the box, and the process would never end.
+    if QApplication.platformName() not in _WINDOWLESS_QT_PLATFORMS:
+        QMessageBox.critical(None, "mrFOUNDRY Cast Design", text)
+    del app
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Start the GUI (or the smoke test) and return its exit code."""
     args, qt_argv = _parse_args(list(argv) if argv is not None else sys.argv)
+    try:
+        import mrfoundry.app.main_window  # noqa: F401 - only to report a failed import
+    except OSError as error:
+        if not _is_no_writable_folder(error):
+            raise
+        _report_no_writable_folder(error, qt_argv, message_box=not args.smoke_test)
+        return 1
     if args.smoke_test:
         return run_smoke_test(qt_argv, args.smoke_test_log)
     configure_application()
