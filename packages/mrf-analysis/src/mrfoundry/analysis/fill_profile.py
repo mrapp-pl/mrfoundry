@@ -40,51 +40,89 @@ that overlap (or lie inside one another) count more than once where they do, and
 carries a ``low_confidence`` warning; merge them in CAD. A void that reaches out of its body
 can make the volume fall with the level, which no casting does, and raises too.
 
-Number of layers
-----------------
+Levels
+------
 
-The rule takes the cross-section as constant between two levels, so the number of layers is a
-numerical parameter. The largest error of the effective head was measured on a sphere, a cone
-with the point up and one with the point down, with a bottom gate, against the integral in
-closed form. ``H`` is the metal level above the gate and ``P`` the top of the casting:
+The rule takes the cross-section as constant between two levels. So the profile has:
 
-======  ==================  ======================
-layers  H / P from 1.02 up  H / P from 0.5 to 1.02
-======  ==================  ======================
-50      0.12 %              1.2 %
-100     0.030 %             0.42 %
-200     0.008 %             0.15 %
-400     0.002 %             0.06 %
-800     0.0005 %            0.02 %
-======  ==================  ======================
+1. ``layer_count`` layers of equal height, and a level at the gate;
+2. more levels where the error bound below is above 1 %. A layer that needs it is cut at its
+   largest horizontal face when that makes at least half of the change of the cross-section in
+   it, and in the middle otherwise;
+3. levels at the other horizontal faces, those with the largest jump of the cross-section
+   first, as far as there is room.
 
-A box is exact with any number of layers. The error falls with the square of the number of
-layers, and with its power 1.5 when the metal level lies in the casting or at its top, where the
-flow stops. Only the layers below the metal level count, so the error grows as it falls: with
-400 layers and the cone with the point down it is 1.6 % at ``H / P = 0.05``. The default is 400
-layers.
+There are at most :data:`MAX_LAYER_COUNT` + 2 levels, whatever the shape. A face is horizontal
+when the levels of its corners differ by no more than rounding explains, and an upper and a
+lower face of equal area at the same level cancel. The largest error of the effective head was
+measured on a sphere, a cone with the point up and one with the point down, with a bottom gate,
+against the integral in closed form. ``H`` is the metal level above the gate and ``P`` the top
+of the casting:
 
-The layers must be thinner than the parts of the casting that hold much of its volume, above
-all a flat part just below the metal level. This function does not detect such a part and gives
-no warning. The next table shows the largest error of the effective head at the default of 400
-layers, for a stem that ends in a flat plate. The gate is at the bottom, ``C`` is the height of
-both together, and the plate has 4 to 100 times the area of the stem and is at least
-``C / 2000`` thick:
+===========  ==================  ======================
+layer_count  H / P from 1.02 up  H / P from 0.5 to 1.02
+===========  ==================  ======================
+50           0.08 %              0.7 %
+100          0.030 %             0.42 %
+200          0.008 %             0.15 %
+400          0.002 %             0.06 %
+800          0.0005 %            0.02 %
+===========  ==================  ======================
 
-==========  =================  =================  =================
-``H / P``   plate thinner      plate from 1 to 2  plate thicker
-            than one layer     layers thick       than 2 layers
-==========  =================  =================  =================
-1           161 %              2.6 %              0.9 %
-1.001       23 %               2.7 %              1.0 %
-1.01        2.3 %              0.9 %              0.5 %
-1.02        1.0 %              0.5 %              0.3 %
-1.1         0.13 %             0.09 %             0.07 %
-==========  =================  =================  =================
+These shapes need levels of step 2 only with less than 100 layers. A box is exact with any
+number of layers. The error of a smooth shape falls with the square of the number of layers, and
+with its power 1.5 when the metal level lies in the casting or at its top, where the flow stops.
+Only the layers below the metal level count, so the error grows as it falls: with 400 layers and
+the cone with the point down it is 1.6 % at ``H / P = 0.05``. The default is 400 layers.
 
-With 400 layers, one layer of a 0.2 m high casting is 0.5 mm. For a plate thinner than one layer
-the effective head is too high, so a choke sized with it is too small. When a thin flat part
-lies just below the metal level, compare the result with that of more layers.
+A flat part just below the metal level is the hard case. The next table shows the largest error
+at the default of 400 layers for a stem that ends in a plate with 2 to 100 times its area and
+``C / 2000`` to ``C / 100`` thick, with ``C`` the height of both together and the gate at the
+bottom. Nearly flat means that the underside, or the whole plate, rises by ``1e-9 C`` to
+``C / 100`` over its width. The last column is what equal layers alone would give:
+
+==========  ===============  ===================  ==================
+``H / P``   flat plate       nearly flat plate    equal layers only
+==========  ===============  ===================  ==================
+1           rounding         0.9 %                161 %
+1.001       rounding         0.11 %               23 %
+1.01        rounding         0.02 %               2.3 %
+1.02        rounding         0.009 %              1.0 %
+1.1         rounding         0.0011 %             0.13 %
+==========  ===============  ===================  ==================
+
+The nearly flat plates took up to 132 levels more.
+
+Error bound
+-----------
+
+Inside a layer the cross-section ``S`` varies by at most ``B``, the projected area of all the
+faces in it, both sides counted as positive; this is known from the mesh. With ``r_0 > r_1`` the
+square roots of the head at the bottom and at the top of the layer, the fill time of a layer
+with a constant cross-section and the same volume is wrong by at most::
+
+    B (r_0 - r_1)^2 / (2 (r_0 + r_1))
+
+up to the factor ``1 / (mu A_ch sqrt(2 g))`` that all the times share. That is the error for the
+worst shape: a cross-section that jumps by ``B`` at the level where the root of the head is
+``(r_0 + r_1) / 2``. A cross-section that changes evenly gives two thirds of it. With ``e`` the
+sum over the layers over the fill time of the profile, the effective head is too high by at most
+``(1 + e)^2 - 1``.
+
+The metal level is not an input of this function, so the bound is the largest over a series of
+them: the levels of the profile in the upper half of the casting above the gate, and as far above
+its top. A metal level inside the casting is not fully covered. One below the upper half is not
+checked, and just above a nearly flat plate the effective head can then be several times too
+high. One between two levels in the upper half is not checked separately, and the error can be a
+little above the limit there. The profile has no warning for these cases. The rule warns that the
+casting does not fill, but not that the head of the filled part can be this wrong.
+
+The limit of 1 % on the bound is a numerical parameter. On the nearly flat plates above, at
+``H / P = 1``, limits of 3 %, 1 % and 0.3 % leave errors of 2.7 %, 0.9 % and 0.3 % and take up
+to 464, 533 and 720 levels. When no more levels fit and the bound is still above the limit, the
+result carries a ``low_confidence`` warning with the bound (rule 11 in AGENTS.md). It is an upper
+bound, so the real error can be much smaller. A lower ``layer_count`` leaves more levels for the
+parts that need them.
 
 Limits
 ------
@@ -97,14 +135,21 @@ level and has not been validated against measured pours.
 from __future__ import annotations
 
 import operator
-from typing import Final
+from typing import Final, NamedTuple
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from pydantic import BaseModel, ConfigDict
 
 from mrfoundry.analysis.gating_inputs import casting_heights
-from mrfoundry.core.validity import Result, RuleWarning, WarningCode, is_normal_positive
+from mrfoundry.core.units import format_significant
+from mrfoundry.core.validity import (
+    Result,
+    RuleWarning,
+    ValidityRange,
+    WarningCode,
+    is_normal_positive,
+)
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.surface_mesh import (
     VOLUME_UNRELIABLE_CODES,
@@ -114,6 +159,7 @@ from mrfoundry.geometry.surface_mesh import (
 
 __all__ = [
     "DEFAULT_LAYER_COUNT",
+    "FILL_HEAD_ERROR_QUANTITY",
     "FILL_VOLUME_QUANTITY",
     "MAX_LAYER_COUNT",
     "FillVolumeProfile",
@@ -123,9 +169,12 @@ __all__ = [
 FILL_VOLUME_QUANTITY: Final = "cumulative_volumes_m3"
 """Quantity of the warning that overlapping bodies count more than once in the profile."""
 
+FILL_HEAD_ERROR_QUANTITY: Final = "effective_head_error_bound"
+"""Quantity of the warning that the levels do not resolve the shape of the casting."""
+
 DEFAULT_LAYER_COUNT: Final = 400
 """Default number of layers of equal height. A numerical parameter, not a physical value: see
-"Number of layers" in the module docstring for the measured error."""
+"Levels" in the module docstring for the measured error."""
 
 MAX_LAYER_COUNT: Final = 998
 """Largest number of layers. A software limit: with the bottom of the lowest layer and a level
@@ -139,6 +188,22 @@ that is taken as rounding and leveled out. A numerical tolerance, not a physical
 above the rounding error of the sums and far below any volume that matters."""
 
 
+_MAX_LEVELS: Final = MAX_LAYER_COUNT + 2
+"""Most levels of a profile, whatever the shape: what the gating rule accepts."""
+
+_HEAD_ERROR_LIMIT: Final = 0.01
+"""Bound on the relative error of the effective head above which levels are added, and above
+which the profile carries a warning when no more fit. A numerical parameter: see "Error bound"
+in the module docstring for its measured effect."""
+
+_FLAT_ROUNDING: Final = 16.0
+"""Height difference between the corners of a horizontal triangle that rounding explains, in
+units of the float epsilon times the largest coordinate ``s``. Derived with the unit roundoff
+``u = eps / 2``: the three products and sums of a level and the rounding of the coordinates
+themselves give ``(3 + 1) sqrt(3) u s < 7 u s`` per corner, as much again when the model was
+rotated before, so less than ``28 u s = 14 eps s`` for two corners, rounded up."""
+
+
 class FillVolumeProfile(BaseModel):
     """Volume of the casting below a series of levels (:func:`fill_volume_profile`).
 
@@ -149,6 +214,8 @@ class FillVolumeProfile(BaseModel):
             bottom of the casting to its top.
         cumulative_volumes_m3: The volume of the casting below each level, from 0 to the
             whole volume, never decreasing.
+
+    The levels are not evenly spaced: see "Levels" in the module docstring.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -197,42 +264,278 @@ def _overlap_warnings(mesh: SurfaceMesh) -> tuple[RuleWarning, ...]:
     )
 
 
-def _volumes_below(
-    corner_levels: NDArray[np.float64],
-    projected_areas: NDArray[np.float64],
-    levels: NDArray[np.float64],
-) -> NDArray[np.float64]:
-    """Return the volume of a closed mesh below each of the increasing ``levels``.
+class _Triangles(NamedTuple):
+    """What the profile needs to know of the triangles, with levels above the bottom.
 
-    Args:
-        corner_levels: Level of every triangle corner, shape ``(m, 3)``.
-        projected_areas: Triangle area times the component of the outward normal along up.
-        levels: The levels, increasing, in the same frame as ``corner_levels``.
+    Attributes:
+        low_m: Level of the lowest corner of each triangle.
+        middle_m: Level of its middle corner.
+        high_m: Level of its highest corner.
+        projected_m2: Its area times the component of the outward normal along up.
+        steep_m2: The absolute value of that, and 0 for a horizontal triangle.
     """
-    a, b, c = np.sort(corner_levels, axis=1).T
+
+    low_m: NDArray[np.float64]
+    middle_m: NDArray[np.float64]
+    high_m: NDArray[np.float64]
+    projected_m2: NDArray[np.float64]
+    steep_m2: NDArray[np.float64]
+
+
+class _Sections(NamedTuple):
+    """The casting at a series of increasing levels.
+
+    Attributes:
+        levels_m: The levels above the bottom of the casting.
+        volumes_m3: The volume below each level.
+        variations_m2: The projected area of the triangles that are not horizontal, both
+            sides counted as positive, below each level. Its growth over a layer is the most
+            that the cross-section can vary there without a horizontal face.
+    """
+
+    levels_m: NDArray[np.float64]
+    volumes_m3: NDArray[np.float64]
+    variations_m2: NDArray[np.float64]
+
+
+def _sections(triangles: _Triangles, levels: NDArray[np.float64]) -> _Sections:
+    """Return the volume and the area variation of a closed mesh below increasing ``levels``."""
+    a, b, c, projected_areas, steep_areas = triangles
     # The triangles wholly below a level, x >= c: sum of w (x - m) = x sum(w) - sum(w m). Each
-    # triangle enters both sums at the first level that is not below its highest corner.
+    # triangle enters the sums at the first level that is not below its highest corner.
     first = np.searchsorted(levels, c, side="left")
     size = len(levels) + 1
     area = np.cumsum(np.bincount(first, weights=projected_areas, minlength=size))[:-1]
     mean = (a + b + c) / 3.0
     moment = np.cumsum(np.bincount(first, weights=projected_areas * mean, minlength=size))[:-1]
     total: NDArray[np.float64] = area * levels - moment
+    variation = np.cumsum(np.bincount(first, weights=steep_areas, minlength=size))[:-1]
     for index, x in enumerate(levels):
         # The triangles the level cuts.
         cut = np.flatnonzero((a < x) & (x < c))
         if len(cut) == 0:
             continue
-        low, middle, high, weight = a[cut], b[cut], c[cut], projected_areas[cut]
+        low, middle, high = a[cut], b[cut], c[cut]
         lower = x <= middle
         depth = np.empty(len(cut))
+        # The share of the area below the level is the derivative of the depth.
+        share = np.empty(len(cut))
         p, q, r = low[lower], middle[lower], high[lower]
+        share[lower] = (x - p) ** 2 / ((q - p) * (r - p))
         depth[lower] = (x - p) ** 3 / (3.0 * (q - p) * (r - p))
         p, q, r = low[~lower], middle[~lower], high[~lower]
+        share[~lower] = 1.0 - (r - x) ** 2 / ((r - q) * (r - p))
         depth[~lower] = x - mean[cut][~lower] + (r - x) ** 3 / (3.0 * (r - q) * (r - p))
-        total[index] += np.sum(weight * depth)
+        total[index] += np.sum(projected_areas[cut] * depth)
+        variation[index] += np.sum(steep_areas[cut] * share)
     # The outward normals of the lower side of a body point down.
-    return -total
+    return _Sections(levels, -total, variation)
+
+
+def _leveled(volumes: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Return cumulative volumes that start at 0 and never fall; raise when they do."""
+    # Rounding can make the volume fall by a trace where the casting has none (a gap between
+    # two bodies); anything more is a surface that does not bound a casting. Adding 0.0 turns
+    # the -0.0 of an empty sum into 0.0.
+    leveled: NDArray[np.float64] = np.maximum.accumulate(np.maximum(volumes, 0.0)) + 0.0
+    if np.max(leveled - volumes) > _ROUNDING_FRACTION * volumes[-1]:
+        raise ValueError(
+            "the volume below a level falls as the level rises, so the surface mesh does not "
+            "bound a casting: a void reaches out of its body; repair the model in CAD"
+        )
+    return leveled
+
+
+def _checked_sections(triangles: _Triangles, levels: NDArray[np.float64]) -> _Sections:
+    """Return the sections; raise when the volume is not a normal float or falls."""
+    # Overflows only for coordinates near the edge of the float range; the result is checked.
+    with np.errstate(over="ignore", invalid="ignore"):
+        sections = _sections(triangles, levels)
+    volumes = sections.volumes_m3
+    volume = float(volumes[-1])
+    if not is_normal_positive(volume) or not np.all(np.isfinite(volumes)):
+        raise ValueError(
+            f"the volume of the casting, {volume} m3, is outside the normal floating-point range"
+        )
+    return sections._replace(volumes_m3=_leveled(volumes))
+
+
+class _Jumps(NamedTuple):
+    """Jumps of the cross-section at the horizontal faces, by increasing level.
+
+    Attributes:
+        levels_m: The levels of the faces above the bottom of the casting.
+        areas_m2: The absolute change of the cross-section at each level.
+    """
+
+    levels_m: NDArray[np.float64]
+    areas_m2: NDArray[np.float64]
+
+
+def _jumps(triangles: _Triangles, rounding_m: float) -> _Jumps:
+    """Return the jumps; ``rounding_m`` is the height that rounding gives a horizontal face."""
+    flat = np.flatnonzero(triangles.high_m - triangles.low_m <= rounding_m)
+    flat = flat[np.argsort(triangles.low_m[flat], kind="stable")]
+    levels, areas = triangles.low_m[flat], triangles.projected_m2[flat]
+    if len(flat) == 0:
+        return _Jumps(levels, areas)
+    starts = np.flatnonzero(np.diff(levels, prepend=-np.inf) > rounding_m)
+    # An upper face and a lower face at one level cancel: the cross-section does not jump.
+    jumps = np.abs(np.add.reduceat(areas, starts))
+    real = jumps > _ROUNDING_FRACTION * np.add.reduceat(np.abs(areas), starts)
+    return _Jumps(levels[starts][real], jumps[real])
+
+
+def _apart(
+    levels: NDArray[np.float64], from_levels: NDArray[np.float64], gap_m: float
+) -> NDArray[np.bool_]:
+    """Whether each of ``levels`` is more than ``gap_m`` from all the increasing others."""
+    after = np.searchsorted(from_levels, levels)
+    below = from_levels[np.maximum(after - 1, 0)]
+    above = from_levels[np.minimum(after, len(from_levels) - 1)]
+    apart: NDArray[np.bool_] = (np.abs(levels - below) > gap_m) & (np.abs(above - levels) > gap_m)
+    return apart
+
+
+def _head_errors(
+    levels_above_gate: NDArray[np.float64],
+    volumes: NDArray[np.float64],
+    variations: NDArray[np.float64],
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Return a series of metal levels and the relative time error of every layer at each.
+
+    Args:
+        levels_above_gate: The levels of the profile, increasing.
+        volumes: The volume below each level.
+        variations: The most that the cross-section varies inside each layer.
+
+    Returns:
+        The metal levels above the gate, and for each (rows) the bound on the error of the
+        fill time of each layer (columns) over the time of the whole pour, as in "Error
+        bound" in the module docstring. No rows when the casting lies below the gate.
+    """
+    above = np.maximum(levels_above_gate, 0.0)
+    top = above[-1]
+    filling = above[above >= (above[0] + top) / 2.0]
+    # Above the top the error falls in the end, but can rise first: the same heights over it.
+    heads = np.concatenate([filling, top + (top - filling[:-1][::-1])])
+    heads = heads[heads > 0.0]
+    roots = np.sqrt(np.maximum(heads[:, np.newaxis] - above, 0.0))
+    # A layer at or above the metal level has roots of zero and takes no part.
+    sums = roots[:, :-1] + roots[:, 1:]
+    inverse = np.divide(1.0, sums, out=np.zeros_like(sums), where=sums > 0.0)
+    times = 2.0 * (inverse @ np.diff(volumes))
+    errors = variations * (roots[:, :-1] - roots[:, 1:]) ** 2 * inverse / 2.0
+    # Where no volume fills yet there is no head either.
+    return heads[times > 0.0], errors[times > 0.0] / times[times > 0.0, np.newaxis]
+
+
+class _Refined(NamedTuple):
+    """Sections with enough levels for the shape, or as many as fit.
+
+    Attributes:
+        sections: The sections.
+        head_error: Bound on the relative error of the effective head, the largest of a
+            series of metal levels.
+        at_head_m: The metal level above the gate where it is the largest.
+    """
+
+    sections: _Sections
+    head_error: float
+    at_head_m: float
+
+
+def _refined(
+    triangles: _Triangles, sections: _Sections, *, gate_m: float, rounding_m: float
+) -> _Refined:
+    """Add levels where the cross-section changes too fast for the layers.
+
+    Args:
+        triangles: The triangles of the mesh.
+        sections: The sections at the levels to keep.
+        gate_m: The gate level above the bottom of the casting.
+        rounding_m: Levels are at least this far apart.
+    """
+    jumps = _jumps(triangles, rounding_m)
+    while True:
+        levels = sections.levels_m
+        count = len(levels) - 1
+        spare = _MAX_LEVELS - len(levels)
+        jumps = _Jumps(*(values[_apart(jumps.levels_m, levels, rounding_m)] for values in jumps))
+        layer_of_jump = np.searchsorted(levels, jumps.levels_m) - 1
+        variations = np.maximum(np.diff(sections.variations_m2), 0.0) + np.bincount(
+            layer_of_jump, weights=jumps.areas_m2, minlength=count
+        )
+        heads, errors = _head_errors(levels - gate_m, sections.volumes_m3, variations)
+        if len(heads) == 0:
+            return _Refined(sections, 0.0, 0.0)
+        # H_eff goes with the time to the power -2.
+        head_errors = (1.0 + np.sum(errors, axis=1)) ** 2 - 1.0
+        worst = int(np.argmax(head_errors))
+        refined = _Refined(sections, float(head_errors[worst]), float(heads[worst]))
+
+        # The layers with the largest errors, for every metal level that needs more levels:
+        # those with at least half of the largest, so that few rounds are needed.
+        need = errors[head_errors > _HEAD_ERROR_LIMIT]
+        largest = np.max(need, axis=1, keepdims=True)
+        shares = np.max(np.where(need >= largest / 2.0, need, 0.0), axis=0, initial=0.0)
+        # Too thin to halve.
+        shares[np.diff(levels) <= 4.0 * rounding_m] = 0.0
+        layers = np.argsort(-shares, kind="stable")[: min(spare, np.count_nonzero(shares))]
+        if len(layers) == 0:
+            break
+        # At the horizontal face that makes most of the change, otherwise in the middle.
+        added = (levels[layers] + levels[layers + 1]) / 2.0
+        for index, layer in enumerate(layers):
+            inside = np.flatnonzero(layer_of_jump == layer)
+            if len(inside) > 0:
+                jump = inside[np.argmax(jumps.areas_m2[inside])]
+                if jumps.areas_m2[jump] >= variations[layer] / 2.0:
+                    added[index] = jumps.levels_m[jump]
+        sections = _with_levels(triangles, sections, added)
+
+    # The other horizontal faces, the largest first, while there is room: the profile is then
+    # exact for a casting with vertical walls between them.
+    kept = np.argsort(-jumps.areas_m2, kind="stable")[:spare]
+    if len(kept) == 0:
+        return refined
+    return refined._replace(sections=_with_levels(triangles, sections, jumps.levels_m[kept]))
+
+
+def _with_levels(
+    triangles: _Triangles, sections: _Sections, added: NDArray[np.float64]
+) -> _Sections:
+    """Return the sections with more levels, none of them a level already."""
+    new = _sections(triangles, np.sort(added))
+    levels = np.concatenate([sections.levels_m, new.levels_m])
+    order = np.argsort(levels)
+    volumes = np.concatenate([sections.volumes_m3, new.volumes_m3])[order]
+    variations = np.concatenate([sections.variations_m2, new.variations_m2])[order]
+    return _Sections(levels[order], _leveled(volumes), variations)
+
+
+def _resolution_warning(refined: _Refined, *, layer_count: int) -> RuleWarning:
+    """Return the warning that the levels do not resolve the shape of the casting."""
+    error = format_significant(100.0 * refined.head_error, 2)
+    head = format_significant(refined.at_head_m)
+    advice = (
+        f"; fewer equal layers than {layer_count} would leave more levels for these parts"
+        if layer_count > 1
+        else ""
+    )
+    return RuleWarning(
+        code=WarningCode.LOW_CONFIDENCE,
+        quantity=FILL_HEAD_ERROR_QUANTITY,
+        value=refined.head_error,
+        valid_range=ValidityRange(min=0.0, max=_HEAD_ERROR_LIMIT, unit="1"),
+        message=(
+            "flat or nearly flat parts of the casting change its cross-section faster than the "
+            f"{len(refined.sections.levels_m)} levels of the fill volume profile resolve: an "
+            f"effective head from it can be too high by up to {error} %, and the choke too "
+            f"small, with the metal level {head} m above the gate, the worst of those checked"
+            f"{advice}"
+        ),
+    )
 
 
 def fill_volume_profile(
@@ -246,8 +549,9 @@ def fill_volume_profile(
     """Return the volume of the casting below a series of levels along ``up``.
 
     The levels divide the height of the casting evenly into ``layer_count`` layers, with one
-    more level at the reference gate level when that lies inside the casting. The volumes are
-    exact for the surface mesh (module docstring).
+    more level at the reference gate level when that lies inside the casting, and more at the
+    horizontal faces and wherever else the cross-section changes too fast for these layers. The
+    volumes are exact for the surface mesh (module docstring).
 
     The gate level may lie above or below the casting. Nothing is clamped then, and the
     profile is as good as any other, so there is no warning about it here;
@@ -263,12 +567,15 @@ def fill_volume_profile(
             reference gate level, used when ``gate_level_m`` is not given.
         gate_level_m: An explicit reference gate level along ``up``, in the same frame; it
             takes precedence over the parting plane offset.
-        layer_count: Number of layers, from 1 to :data:`MAX_LAYER_COUNT`.
+        layer_count: Number of layers of equal height, from 1 to :data:`MAX_LAYER_COUNT`. The
+            profile can have more levels than that, up to :data:`MAX_LAYER_COUNT` + 2.
 
     Returns:
         :class:`FillVolumeProfile` in ``"m3"``, the unit of the volumes. When bodies of the
         mesh overlap, a ``low_confidence`` warning on :data:`FILL_VOLUME_QUANTITY` says that
-        their overlap counts more than once.
+        their overlap counts more than once. When the levels do not resolve flat or nearly
+        flat parts, a ``low_confidence`` warning on :data:`FILL_HEAD_ERROR_QUANTITY` holds the
+        bound on the relative error of the effective head.
 
     Raises:
         ValueError: The surface is open, inconsistently oriented or has a body that faces
@@ -298,32 +605,38 @@ def fill_volume_profile(
             f"gate level {gate} m, are too thin for the float type"
         )
 
-    triangles = mesh.triangles_m
-    corners = triangles.reshape(-1, 3) @ direction - bottom
+    corners_m = mesh.triangles_m
+    corner_levels = (corners_m.reshape(-1, 3) @ direction - bottom).reshape(-1, 3)
+    # Levels closer together than this are one level; the gate can be far from the casting.
+    rounding_m = (
+        _FLAT_ROUNDING
+        * float(np.finfo(np.float64).eps)
+        * max(float(np.max(np.abs(corners_m))), abs(gate))
+    )
     # Overflows only for coordinates near the edge of the float range; the result is checked.
     with np.errstate(over="ignore", invalid="ignore"):
-        normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+        normals = np.cross(corners_m[:, 1] - corners_m[:, 0], corners_m[:, 2] - corners_m[:, 0])
         # Levels and projected areas both scale with the length of up, which is 1 to a small
         # tolerance and is not normalized in the levels: take it out of the volumes.
         projected = normals @ direction / 2.0 / float(direction @ direction)
-        volumes = _volumes_below(corners.reshape(-1, 3), projected, levels - bottom)
-    volume = float(volumes[-1])
-    if not is_normal_positive(volume) or not np.all(np.isfinite(volumes)):
-        raise ValueError(
-            f"the volume of the casting, {volume} m3, is outside the normal floating-point range"
-        )
-    # Rounding can make the volume fall by a trace where the casting has none (a gap between
-    # two bodies); anything more is a surface that does not bound a casting. Adding 0.0 turns
-    # the -0.0 of an empty sum into 0.0.
-    leveled = np.maximum.accumulate(np.maximum(volumes, 0.0)) + 0.0
-    if np.max(leveled - volumes) > _ROUNDING_FRACTION * volume:
-        raise ValueError(
-            "the volume below a level falls as the level rises, so the surface mesh does not "
-            "bound a casting: a void reaches out of its body; repair the model in CAD"
-        )
+    low, middle, high = np.sort(corner_levels, axis=1).T
+    steep = np.where(high - low > rounding_m, np.abs(projected), 0.0)
+    triangles = _Triangles(low, middle, high, projected, steep)
+    base = levels - bottom
+    refined = _refined(
+        triangles,
+        _checked_sections(triangles, base),
+        gate_m=gate - bottom,
+        rounding_m=rounding_m,
+    )
+    # The levels that were added; the others keep their digits.
+    added = np.setdiff1d(refined.sections.levels_m, base)
+    above_gate = np.union1d(above_gate, added - (gate - bottom))
+    if refined.head_error > _HEAD_ERROR_LIMIT:
+        warnings += (_resolution_warning(refined, layer_count=count),)
     profile = FillVolumeProfile(
         reference_level_m=gate,
         levels_above_gate_m=tuple(above_gate.tolist()),
-        cumulative_volumes_m3=tuple(leveled.tolist()),
+        cumulative_volumes_m3=tuple(refined.sections.volumes_m3.tolist()),
     )
     return Result[FillVolumeProfile](value=profile, unit="m3", warnings=warnings)
