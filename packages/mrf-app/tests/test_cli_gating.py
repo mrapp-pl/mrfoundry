@@ -856,7 +856,7 @@ def test_a_failed_write_prints_no_result_and_keeps_the_old_file(
     ("change", "message"),
     [
         (("metal_level_m = 0.17", "metal_level_m = -1.0"), "the metal level, -1.0 m, must be"),
-        (("value = 7000.0", "value = -7000.0"), "liquid_density_kg_per_m3 = -7000.0"),
+        (("value = 7000.0", "value = -7000.0"), "density_liquid_kg_per_m3.value = -7000.0"),
     ],
 )
 def test_an_error_of_the_calculation_names_the_input_file(
@@ -872,6 +872,213 @@ def test_an_error_of_the_calculation_names_the_input_file(
     (line,) = err.splitlines()
     assert line.startswith(f"error: gating calculation with {inputs}: {message}")
     assert not output.exists()
+
+
+TWO_INGATES = POINT + "\n[[ingates]]\npoint_m = [0.12, 0.04, 0.0]\n"
+SUBNORMAL = (
+    "must be a normal float, not subnormal (below the smallest normal float, so it has lost "
+)
+
+
+@pytest.mark.parametrize(
+    ("change", "added", "message"),
+    [
+        pytest.param(
+            (GATE_LEVEL, GATE_LEVEL + "riser_volumes_m3 = [1e-4, 0.0]\n"),
+            "",
+            "riser_volumes_m3[2] = 0.0 must be positive",
+            id="riser_volume",
+        ),
+        pytest.param(
+            (GATE_LEVEL, GATE_LEVEL + "flow_split = [1.0, 0.0]\n"),
+            "\n[[ingates]]\npoint_m = [0.12, 0.04, 0.0]\n",
+            "flow_split[2] = 0.0 must be positive",
+            id="flow_split",
+        ),
+        pytest.param(
+            (POINT, POINT + "area_m2 = 0.0\n"),
+            "",
+            "ingates[1].area_m2 = 0.0 must be positive",
+            id="ingate_area",
+        ),
+        pytest.param(
+            (POINT, POINT + "area_m2 = 1e-4\n\n[[ingates]]\n" + POINT + "area_m2 = -1.0\n"),
+            "",
+            "ingates[2].area_m2 = -1.0 must be positive",
+            id="second_ingate_area",
+        ),
+        pytest.param(
+            (POINT, TWO_INGATES.replace("0.12", "1e200")),
+            "",
+            "ingates[2].point_m = [1e+200, 0.04, 0.0] is too far from the surface mesh: its "
+            "squared distance to the mesh is beyond the float range",
+            id="ingate_point",
+        ),
+        pytest.param(
+            ("value = 7000.0", "value = 0.0"),
+            "",
+            "density_liquid_kg_per_m3.value = 0.0 must be positive",
+            id="liquid_density",
+        ),
+        pytest.param(
+            ("value = 8000.0", "value = 0.0"),
+            "",
+            "density_solid_kg_per_m3.value = 0.0 must be positive",
+            id="solid_density",
+        ),
+        pytest.param(
+            ("value = 0.5\nsource", "value = 1.5\nsource"),
+            "",
+            "loss_coefficient.value = 1.5 is outside (0, 1]: the flow cannot be faster than the "
+            "free fall from the effective head",
+            id="loss_coefficient",
+        ),
+        pytest.param(
+            ("value = 10.0", "value = 0.0"),
+            "",
+            "gravity_m_per_s2.value = 0.0 must be positive",
+            id="gravity",
+        ),
+        pytest.param(
+            ("pour_time_s = 4.0", "pour_time_s = 0.0"),
+            "",
+            "pour_time.manual.pour_time_s = 0.0 must be positive",
+            id="manual_pour_time",
+        ),
+        pytest.param(
+            (MANUAL, SQRT_MASS.replace("2.0,", "0.0,")),
+            "",
+            "pour_time.sqrt_mass.coefficient_s_per_sqrt_kg.value = 0.0 must be positive",
+            id="pour_time_coefficient",
+        ),
+        pytest.param(
+            (MANUAL, CHART.replace("[4.0,", "[0.0,")),
+            "",
+            "pour_time.chart.pour_time_s must have positive times, got 0.0 s",
+            id="chart",
+        ),
+        pytest.param(
+            (MANUAL, CHART.replace("[4.0,", "[1e-310,")),
+            "",
+            f"the smallest entry of pour_time.chart.pour_time_s = 1e-310 {SUBNORMAL}precision)",
+            id="subnormal_chart",
+        ),
+        pytest.param(
+            ("[1, 2, 2]", "[0, 2, 2]"),
+            "",
+            "gating_ratio.ratio[1] = 0.0 must be positive",
+            id="ratio_sprue_bottom",
+        ),
+        pytest.param(
+            ("[1, 2, 2]", "[1, 0, 2]"),
+            "",
+            "gating_ratio.ratio[2] = 0.0 must be positive",
+            id="ratio_runner",
+        ),
+        pytest.param(
+            ("[1, 2, 2]", "[1, 2, 0]"),
+            "",
+            "gating_ratio.ratio[3] = 0.0 must be positive",
+            id="ratio_ingate",
+        ),
+        pytest.param(
+            ("value = 0.5, source", "value = 0.0, source"),
+            "",
+            "velocity_limit.velocity_limit_m_per_s.value = 0.0 must be positive",
+            id="velocity_limit",
+        ),
+        pytest.param(
+            ('["FakeLimit2000"]', "[]"),
+            "",
+            "a verified velocity limit needs source keys: pass the keys of its source, or "
+            "velocity_limit.verified = false",
+            id="verified_without_source",
+        ),
+        pytest.param(
+            (GATE_LEVEL, GATE_LEVEL),
+            FILTERS.replace("count = 1", "count = 0"),
+            "filters.count = 0 must be at least 1",
+            id="filter_count",
+        ),
+        pytest.param(
+            (GATE_LEVEL, GATE_LEVEL),
+            FILTERS.replace("4.0", "0.0"),
+            "filters.filter_to_choke_ratio.value = 0.0 must be positive",
+            id="filter_ratio",
+        ),
+        pytest.param(
+            (GATE_LEVEL, GATE_LEVEL),
+            FILTERS + CAPACITY.replace("10000.0", "0.0"),
+            "filters.capacity_kg_per_m2.value = 0.0 must be positive",
+            id="filter_capacity",
+        ),
+        # The same name in the calculation and in the file, or no single key: nothing changes.
+        pytest.param(
+            ("gating_mass_kg = 1.0", "gating_mass_kg = -1.0"),
+            "",
+            "gating_mass_kg = -1.0 must not be negative",
+            id="gating_mass",
+        ),
+        pytest.param(
+            (GATE_LEVEL, GATE_LEVEL + "flow_split = [0.5, 0.5]\n"),
+            "",
+            "flow_split has 2 fractions for 1 ingates",
+            id="flow_split_length",
+        ),
+        pytest.param(
+            ("[1, 2, 2]", "[1, 2, 0.5]"),
+            "",
+            "the gating ratio 1.0:2.0:0.5 chokes at the ingate, but a unpressurized system chokes "
+            "at the sprue_bottom",
+            id="ratio_and_system_type",
+        ),
+    ],
+)
+def test_an_error_of_the_calculation_names_the_key_of_the_file(
+    project: Path,
+    capsys: pytest.CaptureFixture[str],
+    change: tuple[str, str],
+    added: str,
+    message: str,
+) -> None:
+    inputs = _write(project, _changed(change) + added)
+    code, out, err = _main(capsys, "gating", project, "--inputs", inputs)
+    assert (code, out) == (cli.EXIT_ERROR, "")
+    assert err == f"error: gating calculation with {inputs}: {message}\n"
+
+
+@pytest.mark.parametrize(
+    ("change", "start"),
+    [
+        pytest.param(
+            (MANUAL, SQRT_MASS.replace("2.0,", "1e308,")),
+            "the calculated pour time = inf",
+            id="pour_time",
+        ),
+        pytest.param(
+            (GATE_LEVEL, GATE_LEVEL + "riser_volumes_m3 = [1e-4, 1e305]\n"),
+            "the calculated mass of riser_volumes_m3[2] = inf",
+            id="riser_mass",
+        ),
+    ],
+)
+def test_an_error_about_a_calculated_value_does_not_name_it_as_an_input(
+    project: Path, capsys: pytest.CaptureFixture[str], change: tuple[str, str], start: str
+) -> None:
+    inputs = _write(project, _changed(change))
+    code, out, err = _main(capsys, "gating", project, "--inputs", inputs)
+    assert (code, out) == (cli.EXIT_ERROR, "")
+    assert err == (
+        f"error: gating calculation with {inputs}: {start} is outside the normal floating-point "
+        "range: the inputs are too large or too small to compute it\n"
+    )
+
+
+def test_a_calculated_ingate_area_is_not_named_as_an_entered_one() -> None:
+    message = "ingate_areas_m2[0] = 0.0 is outside the normal floating-point range: too small"
+    assert cli_gating._with_file_keys(message) == message.replace(
+        "ingate_areas_m2[0]", "the calculated area of ingate 1"
+    )
 
 
 def test_an_error_of_the_input_file_names_the_file_and_the_key(

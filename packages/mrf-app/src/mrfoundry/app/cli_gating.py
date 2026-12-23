@@ -30,6 +30,10 @@ warnings and the source keys (:func:`gating_json`). The file is written before a
 through a temporary file as the other outputs of ``mrf``; an existing one is replaced only with
 ``--force``, and the project and the input file never.
 
+An error of the calculation names the parameters of its functions and counts list entries from 0.
+It is printed with the keys of the input file, counted from 1 as the reader of the file does
+(:func:`_with_file_keys`).
+
 Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line. ``cli.py`` registers
 the command with :func:`add_gating_parser`. This module does not import Qt.
 """
@@ -39,6 +43,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO
@@ -154,6 +159,37 @@ _MISSING_SIZING: Final[Mapping[str, str]] = {
     ),
 }
 
+_FILE_KEYS: Final[Mapping[str, str]] = {
+    "liquid_density_kg_per_m3": "density_liquid_kg_per_m3.value",
+    "density_solid_kg_per_m3": "density_solid_kg_per_m3.value",
+    "loss_coefficient": "loss_coefficient.value",
+    "gravity_m_per_s2": "gravity_m_per_s2.value",
+    "coefficient_s_per_sqrt_kg": "pour_time.sqrt_mass.coefficient_s_per_sqrt_kg.value",
+    "a pour time chart": "pour_time.chart.pour_time_s",
+    "min(chart.y)": "the smallest entry of pour_time.chart.pour_time_s",
+    "gating ratio sprue_bottom": "gating_ratio.ratio[1]",
+    "gating ratio runner": "gating_ratio.ratio[2]",
+    "gating ratio ingate": "gating_ratio.ratio[3]",
+    "velocity_limit_m_per_s": "velocity_limit.velocity_limit_m_per_s.value",
+    "velocity_limit_verified=False": "velocity_limit.verified = false",
+    "filter_count": "filters.count",
+    "capacity_kg_per_m2": "filters.capacity_kg_per_m2.value",
+    "filter_to_choke_ratio": "filters.filter_to_choke_ratio.value",
+}
+"""What an error of the calculation calls an input, and its key in the input file. An input that is
+not here has the same name in both."""
+
+_FILE_ENTRIES: Final[Mapping[str, str]] = {
+    "riser_volumes_m3[{}]": "riser_volumes_m3[{}]",
+    "riser_masses_kg[{}]": "the calculated mass of riser_volumes_m3[{}]",
+    "flow_split[{}]": "flow_split[{}]",
+    "ingate point {}": "ingates[{}].point_m",
+}
+"""The same for the entry of a list, which the calculation counts from 0 and the file from 1."""
+
+_NOT_REPRESENTABLE: Final = "is outside the normal floating-point range"
+"""In the error about a calculated value that is too large or too small for a float."""
+
 
 def add_gating_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Register ``gating`` on the subparsers of the ``mrf`` parser."""
@@ -230,7 +266,9 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     try:
         result = calculate_gating(imported.mesh, reference.mold_orientation.up, inputs)
     except ValueError as exc:
-        raise ValueError(f"gating calculation with {inputs_path}: {exc}") from exc
+        raise ValueError(
+            f"gating calculation with {inputs_path}: {_with_file_keys(str(exc))}"
+        ) from exc
 
     rows = gating_rows(result.value, missing=MISSING_ASCII)
     snap_distances_m = [ingate.snapped.snap_distance_m for ingate in result.value.ingates]
@@ -264,6 +302,32 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     for message in (w.message for source in (imported, result) for w in source.warnings):
         print(f"warning: {message}", file=err)
     return EXIT_OK
+
+
+def _with_file_keys(message: str) -> str:
+    """An error of the calculation with the keys of the input file in place of its parameters.
+
+    Only names and entry numbers change; a message without a known name stays as it is. The checks
+    themselves are only in the calculation.
+    """
+    keys, entries = dict(_FILE_KEYS), dict(_FILE_ENTRIES)
+    # The calculation has one name for an entered and a calculated pour time or ingate area. An
+    # input is never "outside the normal range", so that text marks the calculated one.
+    if _NOT_REPRESENTABLE in message:
+        keys["pour_time_s"] = "the calculated pour time"
+        entries["ingate_areas_m2[{}]"] = "the calculated area of ingate {}"
+    else:
+        keys["pour_time_s"] = "pour_time.manual.pour_time_s"
+        entries["ingate_areas_m2[{}]"] = "ingates[{}].area_m2"
+    for name, key in entries.items():
+        before = re.escape(name).replace(re.escape("{}"), r"(\d+)")
+        # Every piece of the split is text, entry number, text, ...; the text stays.
+        pieces = re.split(rf"\b{before}", message)
+        pieces[1::2] = [key.format(int(index) + 1) for index in pieces[1::2]]
+        message = "".join(pieces)
+    # In one pass, so that a name inside a key that was just put in is not replaced again.
+    names = "|".join(re.escape(name) for name in keys)
+    return re.sub(rf"(?<!\w)(?:{names})(?!\w)", lambda found: keys[found[0]], message)
 
 
 def _require_replaceable(
