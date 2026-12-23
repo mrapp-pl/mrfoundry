@@ -25,7 +25,7 @@ the zone or the hot spot in front of it. The link comes from the results, never 
 English message: :attr:`FeedingZone.warnings <mrfoundry.workflow.FeedingZone.warnings>`,
 the warnings of the hot spots, pairs and unmatched hot spots of the convergence check, and
 :attr:`FeedingRoute.warnings <mrfoundry.analysis.feeding.FeedingRoute.warnings>`. A warning
-about the whole casting stands without a name.
+about the whole casting stands without a name, or with its grid in the convergence check.
 
 Every user-visible string is set in :meth:`FeedingZonePanel.retranslate_ui`.
 """
@@ -491,7 +491,7 @@ class FeedingZonePanel(QDockWidget):
         )
 
     def _convergence_subjects(self, result: HotSpotConvergence) -> dict[int, str]:
-        """The hot spot each warning of the check is about, by the ``id`` of the warning.
+        """The hot spot, or else the grid, each warning of the check is about, by its ``id``.
 
         :attr:`HotSpotConvergence.warnings` lists the warning objects of the hot spots, the
         unmatched hot spots and the pairs themselves, so the identity tells them apart even
@@ -500,10 +500,13 @@ class FeedingZonePanel(QDockWidget):
         """
         subjects: dict[int, str] = {}
         comparison = result.comparison
-        for grid, analysis, unmatched in (
-            (_GRID_H, result.coarse, comparison.unmatched_coarse),
-            (_GRID_H_HALF, result.fine, comparison.unmatched_fine),
+        for grid, study, analysis, unmatched in (
+            (_GRID_H, result.study.coarse, result.coarse, comparison.unmatched_coarse),
+            (_GRID_H_HALF, result.study.fine, result.fine, comparison.unmatched_fine),
         ):
+            # Warnings about the whole casting on one grid; those of a hot spot follow.
+            for warning in (*study.warnings, *analysis.warnings):
+                subjects[id(warning)] = self.tr("Grid at {grid}").format(grid=grid)
             spacing_m = analysis.field.grid.spacing_m
             about = [(s.zone, s.position_m, s.warnings) for s in analysis.hot_spots]
             about += [(u.zone, u.position_m, (u.warning,)) for u in unmatched]

@@ -17,7 +17,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.app.analysis_resolution import AnalysisResolution
-from mrfoundry.app.feeding_zone_rows import length_mm_text
+from mrfoundry.app.feeding_zone_rows import length_mm_text, position_mm_texts
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.workflow import STAGE_HOT_SPOTS, STAGE_ZONE_MODULI
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
@@ -839,6 +839,19 @@ def test_route_warnings_name_their_zone_and_worst_neck(window: MainWindow) -> No
         assert pl.startswith(f"Strefa {route.zone}, najgorsze przewężenie między strefami ")
 
 
+def test_the_worst_neck_of_a_route_need_not_be_its_first(window: MainWindow) -> None:
+    panel = _show_chain_zones(window, AnalysisResolution(thinnest_wall_mm=10.0))
+    panel.select_zone(3)
+    _wait_for_job(window, window.find_feeding_routes())
+    result = panel.routes
+    assert result is not None
+    route = result.route(4)
+    assert route is not None
+    assert route.zones == (4, 2, 1, 3)
+    item = _warning_items(panel.routes_warnings_label.text())[-1]
+    assert item.startswith("Zone 4, worst neck between zones 1 and 3, position ")
+
+
 def test_zone_and_convergence_warnings_name_their_hot_spot(window: MainWindow) -> None:
     # Issue #1957, example 2.
     panel = _show_chain_zones(window, AnalysisResolution(spacing_mm=9.0))
@@ -849,10 +862,22 @@ def test_zone_and_convergence_warnings_name_their_hot_spot(window: MainWindow) -
     assert result is not None
     assert [spot.zone for spot in result.comparison.unmatched_fine] == [3, 4]
 
-    for language, zone_word, spot_word, at in (
-        ("en", "Zone", "Hot spot", "at"),
-        ("pl", "Strefa", "Gorący węzeł", "przy"),
-    ):
+    spots = (
+        ("1", "h", "92.5; -4.375; -4.375"),
+        ("2", "h", "173.5; -4.375; -4.375"),
+        ("3", "h/2", "0.25; -2.188; -2.188"),
+        ("4", "h/2", "234.3; -2.188; -2.188"),
+    )
+    expected = {
+        "en": [f"Hot spot {z} at {grid}, position {xyz} mm" for z, grid, xyz in spots],
+        "pl": [
+            f"Gorący węzeł {z} przy {grid}, położenie {xyz.replace('.', ',')} mm"
+            for z, grid, xyz in spots
+        ],
+    }
+    expected["en"][2:2] = ["Grid at h", "Grid at h/2"]
+    expected["pl"][2:2] = ["Siatka przy h", "Siatka przy h/2"]
+    for language, zone_word in (("en", "Zone"), ("pl", "Strefa")):
         window.set_language(language)
         zone_items = _warning_items(panel.warnings_label.text())
         assert len(zone_items) == len(set(zone_items)) == len(analysis.warnings)
@@ -862,12 +887,10 @@ def test_zone_and_convergence_warnings_name_their_hot_spot(window: MainWindow) -
             assert len(named) == len(own)
 
         items = _warning_items(panel.convergence_label.text())
-        assert len(items) == len(result.warnings)
-        spot_items = [item for item in items if item.startswith(spot_word)]
-        assert len(spot_items) == len(set(spot_items))
-        for spot in result.comparison.unmatched_fine:
-            start = f"{spot_word} {spot.zone} {at} h/2, "
-            assert any(item.startswith(start) for item in spot_items)
+        assert len(items) == len(set(items)) == len(result.warnings) == 7
+        # The fifth is the changed number of hot spots, which belongs to both grids.
+        named_items = items[:4] + items[5:]
+        assert [item.split(": ")[0] for item in named_items] == expected[language]
 
 
 def _shared_warning(quantity: str) -> AnalysisWarning:
@@ -909,10 +932,13 @@ def test_a_moved_and_an_unfed_hot_spot_are_named(analyzed: MainWindow) -> None:
     result, analysis = panel.convergence, panel.analysis
     assert result is not None
     assert analysis is not None
-    # Two equal warnings: only the pair they belong to tells them apart.
+    # Two equal warnings: only the pair they belong to tells them apart. The labels and the
+    # positions at h/2 are made to differ from those at h.
     matches = tuple(
         replace(
             match,
+            fine_zone=3 - match.coarse_zone,
+            fine_position_m=(9.0, 9.0, 9.0),
             warning=RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
                 quantity=HOT_SPOT_POSITION_OFFSET_QUANTITY,
@@ -928,11 +954,15 @@ def test_a_moved_and_an_unfed_hot_spot_are_named(analyzed: MainWindow) -> None:
     panel.set_routes(feeding_routes(analysis.hot_spots, ()))
 
     moved = _warning_items(panel.convergence_label.text())
-    assert [item.split(", position")[0] for item in moved] == ["Hot spot 1 at h", "Hot spot 2 at h"]
-    assert "matched with hot spot 2 at h/2: When the voxel spacing is halved" in moved[1]
+    spacing_m = result.coarse.field.grid.spacing_m
+    positions = ["; ".join(position_mm_texts(m.coarse_position_m, spacing_m)) for m in matches]
+    assert [item.split(": ")[0] for item in moved] == [
+        f"Hot spot 1 at h, position {positions[0]} mm, matched with hot spot 2 at h/2",
+        f"Hot spot 2 at h, position {positions[1]} mm, matched with hot spot 1 at h/2",
+    ]
     unfed = _warning_items(panel.routes_warnings_label.text())
     assert [item.split(": ")[0] for item in unfed] == ["Zone 1", "Zone 2"]
     analyzed.set_language("pl")
     moved = _warning_items(panel.convergence_label.text())
     assert moved[1].startswith("Gorący węzeł 2 przy h, położenie ")
-    assert ", dopasowany do gorącego węzła 2 przy h/2: " in moved[1]
+    assert ", dopasowany do gorącego węzła 1 przy h/2: " in moved[1]

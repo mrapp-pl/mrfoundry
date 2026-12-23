@@ -372,6 +372,10 @@
         <translation>Strefa {zone}</translation>
     </message>
     <message>
+        <source>Grid at {grid}</source>
+        <translation>Siatka przy {grid}</translation>
+    </message>
+    <message>
         <source>Hot spot {zone} at {grid}, position {position} mm</source>
         <translation>Gorący węzeł {zone} przy {grid}, położenie {position} mm</translation>
     </message>
