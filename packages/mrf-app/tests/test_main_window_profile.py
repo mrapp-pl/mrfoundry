@@ -186,6 +186,17 @@ def test_a_missing_directory_shows_the_problem(
     assert window.forget_profile_action.isEnabled()
 
 
+def test_a_directory_that_is_not_utf8_is_not_shown_under_another_name(
+    make_window: Callable[[], "MainWindow"], tmp_path: Path
+) -> None:
+    window = make_window()
+    check = window.set_profile_dir(tmp_path / "prof\udcff")
+    assert check is not None
+    assert check.directory is None
+    assert _label_text(window) == "No foundry profile"
+    assert not window.forget_profile_action.isEnabled()
+
+
 def test_a_file_instead_of_a_directory_shows_the_problem(
     make_window: Callable[[], "MainWindow"], tmp_path: Path
 ) -> None:
