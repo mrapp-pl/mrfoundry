@@ -2,11 +2,15 @@
 
 ``test_a_whole_engineer_session`` goes through File > New project from model (a T junction, one
 of the T0 reference solids, written to STEP in ``tmp_path``), the mold top, the parting plane,
-the foundry profile and the alloy, Analysis > Analyze, Find hot spots, Save, Open project and
-both exports. It triggers the actions of the menus and answers the real dialogs, so the slots,
-the dialogs and the panels run as they do for a user. Two things are replaced: the native file
-dialogs, by the path the user would choose, and ``exec`` of a dialog, by showing the dialog and
-giving the user's answer.
+the foundry profile and the alloy, Analysis > Analyze, Find hot spots, Save, the gating inputs
+and the gating calculation, Open project, both exports and Quit. It triggers the actions of the
+menus and answers the real dialogs, so the slots, the dialogs and the panels run as they do for a
+user. Three things are replaced: the native file dialogs, by the path the user would choose,
+``exec`` of a dialog, by showing the dialog and giving the user's answer, and
+``QMessageBox.question``, by the user's answer.
+
+All inputs of the gating calculation are fictitious: round numbers, not values of a real alloy,
+foundry or filter, and source keys that name no real source.
 
 :class:`SessionWatch` watches the session and fails it, at the step where it happened, on:
 
@@ -24,6 +28,7 @@ The other tests of this module check that the watch really reports each of the t
 """
 
 import html
+import json
 import logging
 import math
 import re
@@ -31,6 +36,7 @@ import sys
 import threading
 import time
 import traceback
+import zipfile
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from functools import cache, partial
@@ -42,9 +48,10 @@ import numpy as np
 import pytest
 
 if TYPE_CHECKING:
-    from PySide6.QtWidgets import QApplication, QDialog, QWidget
+    from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 
     from mrfoundry.app.main_window import MainWindow
+    from mrfoundry.workflow import GatingInputs
 
 pytestmark = pytest.mark.gui
 
@@ -67,19 +74,28 @@ _PROFILE_NAME = "Fictitious Foundry A (test fixture)"
 _ALLOY = "fictitious_steel_a"
 _TRACEBACK = "Traceback (most recent call last)"
 
-_DATA_WORDS = ("mrFOUNDRY Cast Design", "mrFOUNDRY", "English", "Polski", "mm", "cm")
+_GATING_FILE = "gating.toml"
+_GATING_SOURCES = ("FakeLiquid2000", "FakeGravity2000", "FakeMu2000", "FakeTime2000")
+"""The source keys typed into the gating inputs; the other values are given without a source."""
+
+_DATA_WORDS = (
+    *("mrFOUNDRY Cast Design", "mrFOUNDRY", "English", "Polski", "mm", "cm"),
+    *("kg", "cm²", "cm³/s", "m/s"),
+)
 """Words that are the same in both languages: the product, the language names and units."""
 _QT_TEXTS = {
     "en": (
         *("OK", "Cancel", "Float", "Close"),
         *("Undocks and re-attaches the dock widget", "Closes the dock widget"),
+        *("Scroll Left", "Scroll Right"),
     ),
     "pl": (
         *("OK", "Anuluj", "Uwolnij", "Zamknij"),
-        *("Uwalnia i ponownie dokuje widżet",),
+        *("Uwalnia i ponownie dokuje widżet", "Przewiń w lewo", "Przewiń w prawo"),
     ),
 }
-"""Texts of Qt's own buttons; their translations are not in the app's translation file."""
+"""Texts of Qt's own buttons; their translations are not in the app's translation file. The two
+about scrolling belong to tabs that do not fit, as in the unshown window of the Windows CI."""
 _ALLOY_TEXTS = (
     *("FICTITIOUS cast steel A, not a real material.", "cast_steel", "medium"),
     *("foundry_measurement", "user"),
@@ -87,9 +103,21 @@ _ALLOY_TEXTS = (
 """What the alloy dialog shows as the material files hold it, on purpose untranslated
 (``AlloyDialog._row``): the description, family, confidence, layer and origin of the alloy.
 Only a cell or tool tip that is one of them as a whole is let through."""
-_KNOWN_UNTRANSLATED = {"en": frozenset[str](), "pl": frozenset({"Closes the dock widget"})}
-"""Texts that stay in the other language because of an open bug. The session fails when one of
-them is not there any more: remove it here with the fix. ``Closes the dock widget``: #2053."""
+_INPUTS_QUESTION = {
+    "en": "The gating inputs have unsaved changes.",
+    "pl": "Dane układu wlewowego",
+}
+_PROJECT_QUESTION = {
+    "en": "The project junction.mrcast has unsaved changes.",
+    "pl": "Projekt junction.mrcast",
+}
+_KNOWN_UNTRANSLATED = {
+    "en": frozenset({"All files (*)"}),
+    "pl": frozenset({"Closes the dock widget", "All files (*)"}),
+}
+"""Texts that are not in the translation file, or stay in the other language, because of an open
+bug. The session fails when one of them is not there any more: remove it here with the fix.
+``Closes the dock widget``: #2053; ``All files (*)``: #2156."""
 
 
 # -- the language of a text --------------------------------------------------------------
@@ -246,6 +274,7 @@ class SessionWatch:
     problems: list[str] = field(default_factory=list)
     _files: list[tuple[str, Path]] = field(default_factory=list)
     _dialogs: list[tuple[type, "Callable[[Any], None]"]] = field(default_factory=list)
+    _questions: list[tuple[str, "QMessageBox.StandardButton"]] = field(default_factory=list)
     known_untranslated_seen: set[str] = field(default_factory=set)
     _texts_seen: set[str] = field(default_factory=set)
     _records_seen: int = 0
@@ -274,8 +303,9 @@ class SessionWatch:
         for kind in ("getOpenFileName", "getSaveFileName", "getExistingDirectory"):
             monkeypatch.setattr(QFileDialog, kind, self._file_dialog(kind))
         no_button = QMessageBox.StandardButton.NoButton
-        for kind in ("warning", "critical", "information", "question", "about", "aboutQt"):
+        for kind in ("warning", "critical", "information", "about", "aboutQt"):
             monkeypatch.setattr(QMessageBox, kind, self._refuse(f"QMessageBox.{kind}", no_button))
+        monkeypatch.setattr(QMessageBox, "question", self._question)
         for kind in ("getText", "getMultiLineText", "getInt", "getDouble", "getItem"):
             refuse = self._refuse(f"QInputDialog.{kind}", ("", False))
             monkeypatch.setattr(QInputDialog, kind, refuse)
@@ -294,6 +324,25 @@ class SessionWatch:
     def expect_dialog(self, dialog_type: type, answer: "Callable[[Any], None]") -> None:
         """The next dialog is a ``dialog_type``; ``answer`` fills it in and closes it."""
         self._dialogs.append((dialog_type, answer))
+
+    def expect_question(self, start: str, answer: "QMessageBox.StandardButton") -> None:
+        """The next question begins with ``start``, and the user answers with ``answer``."""
+        self._questions.append((start, answer))
+
+    def _question(
+        self, _parent: object, title: str, text: str, buttons: Any = None, *_rest: object
+    ) -> "QMessageBox.StandardButton":
+        from PySide6.QtWidgets import QMessageBox
+
+        if not self._questions or not text.startswith(self._questions[0][0]):
+            self.problems.append(f"unexpected dialog: QMessageBox.question {title!r} {text!r}")
+            return QMessageBox.StandardButton.NoButton
+        _start, answer = self._questions.pop(0)
+        for shown in (title, text):
+            self.check_text(shown, "QMessageBox.question")
+        if buttons is None or answer not in buttons:
+            self.problems.append(f"the question {text!r} does not offer {answer.name}")
+        return answer
 
     def _file_dialog(self, kind: str) -> Callable[..., object]:
         def choose(
@@ -420,9 +469,16 @@ class SessionWatch:
         for text in window.shown_legend_labels():
             self.check_text(text, "color legend")
         self._check_tracebacks()
+        self._check_answers_given()
+        self._fail_on_problems(step)
+
+    def _check_answers_given(self) -> None:
+        """Report every announced dialog or question that did not come, and forget it."""
         self.problems += [f"the dialog did not open: {kind}" for kind, _path in self._files]
         self.problems += [f"the dialog did not open: {kind}" for kind, _answer in self._dialogs]
-        self._fail_on_problems(step)
+        self.problems += [f"not asked: {start}" for start, _answer in self._questions]
+        for announced in (self._files, self._dialogs, self._questions):
+            announced.clear()
 
     def start_closing(self) -> None:
         """Stop checking the texts: the teardown switches the window to English."""
@@ -432,6 +488,7 @@ class SessionWatch:
         """Fail when something went wrong after the last step or while the window closed."""
         self.check_open_dialogs()
         self._check_tracebacks()
+        self._check_answers_given()
         self._fail_on_problems("after the last step")
 
     def _fail_on_problems(self, step: str) -> None:
@@ -466,7 +523,8 @@ def start_session(
     def start(language: str) -> SessionWatch:
         data = (str(tmp_path), str(_PROFILE), _PROFILE_NAME, _ALLOY)
         names = ("junction.mrcast", "junction.step", "junction.html", "junction-export.step")
-        watch = SessionWatch(language, (*data, *names, "junction"), caplog, capfd)
+        gating = (_GATING_FILE, "*.toml", *_GATING_SOURCES)
+        watch = SessionWatch(language, (*data, *names, *gating, "junction"), caplog, capfd)
         caplog.set_level(logging.INFO)
         caplog.set_level(logging.INFO, logger="mrfoundry")
         watch.install(monkeypatch)
@@ -495,6 +553,12 @@ def start_session(
 
 
 # -- the session -----------------------------------------------------------------------------
+
+
+def _button(name: str) -> "QMessageBox.StandardButton":
+    from PySide6.QtWidgets import QMessageBox
+
+    return QMessageBox.StandardButton[name]
 
 
 def _choose_spacing(dialog: Any) -> None:
@@ -553,6 +617,228 @@ def _results_of(window: "MainWindow") -> dict[str, object]:
         "summary": re.sub(r"[\d.,]+ s\.$", "", panel.summary_text()),
         "warnings": panel.warnings_text(),
     }
+
+
+def _type(edit: Any, text: str) -> None:
+    """Replace what stands in the line edit ``edit`` by typing ``text``."""
+    from PySide6.QtTest import QTest
+
+    edit.selectAll()
+    QTest.keyClicks(edit, text)
+    assert edit.text() == text
+
+
+def _pick(entry: Any, choice: str) -> None:
+    """Choose ``choice`` in the combo box of ``entry`` with the arrow key."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    assert entry.choice is None
+    for _ in range(1 + entry.choices.index(choice)):
+        QTest.keyClick(entry.box, Qt.Key.Key_Down)
+    assert entry.choice == choice
+
+
+def _type_gating_inputs(window: "MainWindow") -> None:
+    """Type the inputs of :func:`_gating_inputs` into the panel, all but the gate level."""
+    panel = window.gating_input_panel
+    liquid, gravity, loss, pour_time = _GATING_SOURCES
+    panel.ingates.add_button.click()
+    panel.risers.add_button.click()
+    panel.filters_check.click()
+    _pick(panel.mold_class, "sand")
+    _pick(panel.head_method, "fill_profile")
+    _pick(panel.pour_time_method, "sqrt_mass")
+    _pick(panel.coefficient_basis, "gross_poured")
+    _pick(panel.system_type, "unpressurized")
+    _pick(panel.verified, "not_verified")
+
+    first, second = panel.ingates.rows
+    [riser] = panel.risers.rows
+    numbers = {
+        panel.metal_level: "162.5",
+        panel.density_liquid.number: "7000",
+        panel.density_solid.number: "8000",
+        panel.gravity.number: "10",
+        panel.gating_mass: "1.5",
+        panel.loss.number: "0.5",
+        panel.loss_min: "0.25",
+        panel.loss_max: "0.75",
+        panel.coefficient.number: "2.5",
+        **dict(zip(panel.ratio, ("1", "1.5", "2"), strict=True)),
+        panel.velocity_limit.number: "0.5",
+        **dict(zip(first.point, ("50", "10", "45"), strict=True)),
+        **dict(zip(second.point, ("-50", "10", "42.5"), strict=True)),
+        first.split: "0.75",
+        second.split: "0.25",
+        riser.volume: "12.5",
+        panel.filter_capacity.number: "2000",
+        panel.filter_ratio.number: "4.5",
+    }
+    for entry, number in numbers.items():
+        _type(entry.edit, number.replace(".", window.decimal_point()))
+    _type(panel.filter_count.edit, "2")
+    _type(panel.density_liquid.source.edit, liquid)
+    _type(panel.gravity.source.edit, gravity)
+    _type(panel.loss.source.edit, loss)
+    _type(panel.coefficient.source.edit, f"{pour_time}, {loss}")
+
+
+def _gating_inputs(gate_level_m: float) -> "GatingInputs":
+    """What :func:`_type_gating_inputs` types, in SI units."""
+    from mrfoundry.core.units import cm3_to_m3, mm_to_m
+    from mrfoundry.core.validity import ValidityRange
+    from mrfoundry.workflow import (
+        FilterInput,
+        GatingInputs,
+        GatingRatioInput,
+        IngateInput,
+        LossCoefficientInput,
+        SourcedValue,
+        SqrtMassPourTime,
+        VelocityLimitInput,
+    )
+
+    liquid, gravity, loss, pour_time = _GATING_SOURCES
+    return GatingInputs(
+        gate_level_m=gate_level_m,
+        metal_level_m=mm_to_m(162.5),
+        density_liquid_kg_per_m3=SourcedValue(7000.0, (liquid,)),
+        density_solid_kg_per_m3=SourcedValue(8000.0, ()),
+        gating_mass_kg=1.5,
+        loss_coefficient=LossCoefficientInput(
+            value=0.5,
+            source_keys=(loss,),
+            valid_range=ValidityRange(min=0.25, max=0.75, unit="1"),
+            effective_head_method="fill_profile",
+        ),
+        gravity_m_per_s2=SourcedValue(10.0, (gravity,)),
+        mold_class="sand",
+        pour_time=SqrtMassPourTime(
+            coefficient_s_per_sqrt_kg=SourcedValue(2.5, (pour_time, loss)),
+            mass_basis="gross_poured",
+        ),
+        gating_ratio=GatingRatioInput(
+            ratio=(1.0, 1.5, 2.0), system_type="unpressurized", source_keys=()
+        ),
+        velocity_limit=VelocityLimitInput(
+            velocity_limit_m_per_s=SourcedValue(0.5, ()), verified=False
+        ),
+        ingates=(
+            IngateInput((mm_to_m(50.0), mm_to_m(10.0), mm_to_m(45.0))),
+            IngateInput((mm_to_m(-50.0), mm_to_m(10.0), mm_to_m(42.5))),
+        ),
+        riser_volumes_m3=(cm3_to_m3(12.5),),
+        flow_split=(0.75, 0.25),
+        filters=FilterInput(
+            count=2,
+            capacity_kg_per_m2=SourcedValue(2000.0, ()),
+            filter_to_choke_ratio=SourcedValue(4.5, ()),
+        ),
+    )
+
+
+def _gating_of(window: "MainWindow") -> dict[str, object]:
+    """The gating result the window shows, as numbers and as texts."""
+    panel = window.gating_result_panel
+    assert panel.result is not None
+    return {
+        "result": _all_digits(panel.result),
+        "values": _table(panel.value_table),
+        "ingates": _table(panel.ingate_table),
+        "note": panel.note_label.text(),
+        "summary": panel.summary_text(),
+        "warnings": panel.warnings_text(),
+    }
+
+
+def _all_digits(value: object) -> str:
+    """``value`` with every number in full: a result holds arrays, which ``==`` cannot compare."""
+    with np.printoptions(threshold=sys.maxsize, floatmode="unique"):
+        return repr(value)
+
+
+def _project_content(project: Path) -> tuple[dict[str, bytes], dict[str, Any]]:
+    """The files in the project file, and its description without the time of the last change."""
+    with zipfile.ZipFile(project) as archive:
+        files = {name: archive.read(name) for name in archive.namelist()}
+    description = json.loads(files.pop("project.json"))
+    del description["modified_at"]
+    return files, description
+
+
+def _run_gating_steps(watch: SessionWatch, project: Path) -> None:
+    """Enter, calculate, save, change and load again; the project file ends as it was."""
+    from mrfoundry.app.gating_input_file import read_gating_input_file
+    from mrfoundry.workflow import calculate_gating
+
+    window = watch.window
+    assert window is not None
+    panel, shown = window.gating_input_panel, window.gating_result_panel
+    plane, mesh = window.parting_plane, window.surface_mesh
+    assert plane is not None
+    assert mesh is not None
+    stored = _project_content(project)
+    plane_mm = window.parting_plane_panel.offset_spin.value()
+
+    window.gating_inputs_action.trigger()
+    watch.finish_step("gating inputs opened")
+    assert not panel.isHidden()
+    assert not window.calculate_gating_action.isEnabled()
+    if not panel.place_button.isHidden():  # there is a 3D view
+        panel.place_button.click()
+        watch.finish_step("placing the ingates started")
+        assert not panel.place_note.isHidden()
+        panel.place_button.click()
+    _type_gating_inputs(window)
+    watch.finish_step("gating inputs typed")
+    assert panel.gate_level.edit.text() == ""
+    assert not panel.gate_level_note.isHidden()
+
+    window.calculate_gating_action.trigger()
+    watch.finish_step("gating calculation")
+    assert not shown.isHidden()
+    results = _gating_of(window)
+    expected = calculate_gating(mesh, (0.0, 0.0, 1.0), _gating_inputs(plane.offset_m))
+    assert results["result"] == _all_digits(expected)
+    assert expected.value.sizing is not None
+    assert shown.ingate_table.rowCount() == len(expected.value.ingates)
+    assert expected.warnings
+    assert not window.is_modified
+
+    gating_file = project.with_name(_GATING_FILE)
+    watch.expect_file("getSaveFileName", gating_file)
+    panel.save_button.click()
+    watch.finish_step("gating inputs saved")
+    assert not panel.is_modified
+    assert read_gating_input_file(gating_file).gate_level_m is None  # it is of the project
+
+    window.mold_top_actions["-z"].trigger()
+    watch.finish_step("mold top changed")
+    assert shown.result is None
+    assert not shown.note_label.isHidden()
+
+    # Back to the first settings: the other mold top has removed the parting plane.
+    window.mold_top_actions["+z"].trigger()
+    window.parting_plane_panel.enabled_check.click()
+    window.parting_plane_panel.offset_spin.setValue(plane_mm)
+    watch.finish_step("mold top and parting plane as before")
+    assert window.parting_plane == plane
+    assert shown.result is None
+    _type(panel.gating_mass.edit, "3")
+    watch.expect_file("getOpenFileName", gating_file)
+    watch.expect_question(_INPUTS_QUESTION[watch.language], _button("Discard"))
+    panel.load_button.click()
+    watch.finish_step("gating inputs loaded")
+    assert not panel.is_modified
+    panel.calculate_button.click()
+    watch.finish_step("gating calculation with the loaded inputs")
+    assert _gating_of(window) == results
+
+    window.save_project_action.trigger()
+    watch.finish_step("save after the gating calculation")
+    assert _gating_of(window) == results
+    assert _project_content(project) == stored
 
 
 @pytest.mark.parametrize("language", ["en", "pl"])
@@ -617,11 +903,40 @@ def test_a_whole_engineer_session(start_session: MakeWatch, tmp_path: Path, lang
     field_m = window.shown_analysis.field.values_m.copy()
     assert None not in settings.values()
     assert results["hot spots"]
+
+    _run_gating_steps(watch, project)
     held = window.loaded_project
 
+    # Neither change is saved, so opening asks about both: the inputs first, then the project.
+    panel = window.gating_input_panel
+    _type(panel.gating_mass.edit, "3")
+    spin.setValue(spin.value() + _PLANE_MOVE_MM)
+    watch.finish_step("unsaved changes")
+    assert window.gating_result_panel.result is None
+    inputs_question, project_question = _INPUTS_QUESTION[language], _PROJECT_QUESTION[language]
+    unsaved = window.loaded_project
     watch.expect_file("getOpenFileName", project)
+    watch.expect_question(inputs_question, _button("Cancel"))
+    window.open_project_action.trigger()
+    watch.finish_step("opening canceled at the inputs")
+    watch.expect_file("getOpenFileName", project)
+    watch.expect_question(inputs_question, _button("Discard"))
+    watch.expect_question(project_question, _button("Cancel"))
+    window.open_project_action.trigger()
+    watch.finish_step("opening canceled at the project")
+    assert window.loaded_project is unsaved
+    assert window.is_modified
+    assert panel.gating_mass.edit.text() == "3"
+
+    watch.expect_file("getOpenFileName", project)
+    watch.expect_question(inputs_question, _button("Discard"))
+    watch.expect_question(project_question, _button("Discard"))
     window.open_project_action.trigger()
     watch.finish_step("open the project again")
+    assert panel.path is None
+    assert panel.metal_level.is_blank
+    assert panel.ingate_points_m == (None,)
+    assert window.gating_result_panel.result is None
     assert window.loaded_project is not held  # read from the file
     assert window.shown_analysis is None
     assert _settings_of(window) == settings
@@ -652,6 +967,16 @@ def test_a_whole_engineer_session(start_session: MakeWatch, tmp_path: Path, lang
     assert not window.is_modified
     assert load_project(project).project.alloy_id == _ALLOY
     assert watch.known_untranslated_seen == _KNOWN_UNTRANSLATED[language]
+
+    # The gating inputs are asked about although the project has no change.
+    _type(panel.metal_level.edit, "200")
+    watch.expect_question(inputs_question, _button("Cancel"))
+    window.quit_action.trigger()
+    watch.finish_step("quit canceled")
+    assert panel.metal_level.edit.text() == "200"
+    watch.expect_question(inputs_question, _button("Discard"))
+    assert window.close()
+    watch.finish_session()
 
 
 # -- the watch reports what it is there for ----------------------------------------------------
@@ -713,6 +1038,25 @@ def test_the_watch_reports_an_unexpected_dialog(start_session: MakeWatch, tmp_pa
     watch.expect_file("getOpenFileName", tmp_path)
     with pytest.raises(pytest.fail.Exception, match="the dialog did not open: getOpenFileName"):
         watch.finish_step("no dialog")
+
+
+def test_the_watch_reports_a_question_with_another_text_or_answer(
+    start_session: MakeWatch,
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    watch = start_session("en")
+    yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
+
+    def ask(expected: str) -> None:
+        watch.expect_question(expected, yes)
+        QMessageBox.question(watch.window, "Unsaved changes", "Discard them?", no)
+
+    _assert_reported(watch, partial(ask, "Discard"), "'Discard them?' does not offer Yes")
+    _assert_reported(watch, partial(ask, "Save"), "unexpected dialog: QMessageBox.question")
+    watch.expect_question("Save", yes)
+    with pytest.raises(pytest.fail.Exception, match="not asked: Save"):
+        watch.finish_step("no question")
 
 
 def test_the_watch_reports_what_happens_after_the_last_step(start_session: MakeWatch) -> None:
