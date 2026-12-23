@@ -559,7 +559,8 @@ def test_public_materials_that_cannot_be_read_offer_no_alloy(
     )
     records = [r for r in caplog.records if r.name == "mrfoundry.app.main_window_profile"]
     assert len(records) == 1  # the reason, logged once
-    assert str(PUBLIC_MATERIALS) in records[0].getMessage()
+    error = PermissionError(errno.EACCES, "Permission denied", str(PUBLIC_MATERIALS))
+    assert records[0].getMessage().endswith(f": {error}")
     assert not window.is_modified
 
 
