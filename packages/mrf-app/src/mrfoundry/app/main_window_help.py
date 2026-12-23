@@ -4,8 +4,9 @@ This block of :mod:`mrfoundry.app.main_window` follows the pattern described in
 :mod:`mrfoundry.app.main_window_report`: module-level functions that take the window as
 their first argument, one-line methods of the same name on ``MainWindow`` that call them,
 and translated texts written as literal ``QCoreApplication.translate("MainWindow", ...)``
-calls so the ``.ts`` files do not change. The Help menu itself is still built in
-``MainWindow.__init__`` and translated in ``MainWindow.retranslate_ui``.
+calls so the ``.ts`` files do not change. The Help menu itself is built by
+:func:`mrfoundry.app.main_window_menus.build_menus` and translated in
+``MainWindow.retranslate_ui``.
 
 ``user_guide_dir``, ``notices_file`` and ``bring_to_front`` are looked up in
 :mod:`mrfoundry.app.main_window` when a function runs, not imported here: tests replace
