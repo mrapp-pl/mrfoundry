@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import QCoreApplication, QSettings
 
+from mrfoundry.app.compute_settings import MEMORY_SETTINGS_KEY, THREADS_SETTINGS_KEY
 from mrfoundry.app.languages import LANGUAGE_SETTINGS_KEY
 from mrfoundry.app.logging_setup import LOG_FILE_NAME
 from mrfoundry.app.main import ORGANIZATION_NAME, configure_application, default_log_folder
@@ -47,6 +48,8 @@ def _settings_row() -> str:
     [
         (LANGUAGE_SETTINGS_KEY, "LANGUAGE_SETTINGS_KEY"),
         (RECENT_PROJECTS_SETTINGS_KEY, "RECENT_PROJECTS_SETTINGS_KEY"),
+        (THREADS_SETTINGS_KEY, "THREADS_SETTINGS_KEY"),
+        (MEMORY_SETTINGS_KEY, "MEMORY_SETTINGS_KEY"),
     ],
 )
 def test_installer_readme_lists_each_settings_key(key: str, symbol: str) -> None:
