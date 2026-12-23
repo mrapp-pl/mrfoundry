@@ -664,22 +664,45 @@ def _picklable(error: BaseException) -> BaseException:
     return error
 
 
-def _silence_standard_streams() -> None:
+# The lowest descriptor on POSIX that is not stdin, stdout or stderr.
+_FIRST_FREE_DESCRIPTOR = 3
+
+
+def _duplicate_above_standard_streams(descriptor: int) -> int:
+    """A duplicate of ``descriptor`` from 3 up (POSIX only), whatever other threads open."""
+    if sys.platform == "win32":
+        raise NotImplementedError("descriptors are not inherited on Windows")
+    import fcntl
+
+    return fcntl.fcntl(descriptor, fcntl.F_DUPFD_CLOEXEC, _FIRST_FREE_DESCRIPTOR)
+
+
+def _silence_standard_streams(closed_at_start: tuple[int, ...] = ()) -> None:
     """Send this process's stdout and stderr (file descriptors 1 and 2) to the null device.
 
     Used in the reader process: OCCT may print there in spite of
     :func:`_occt_messages_silenced`, and so does a crash. The caller's output must stay clean.
+
+    ``closed_at_start`` holds those of the two that were closed when the caller started. Such
+    a descriptor can be a pipe of ``multiprocessing`` here: the caller sees the end of the one
+    this process holds open as the end of this process, and would then wait for it without
+    end (#1873). A duplicate, never closed, keeps the pipe open.
     """
+    if sys.platform != "win32":
+        for descriptor in closed_at_start:
+            with contextlib.suppress(OSError):  # still closed
+                _duplicate_above_standard_streams(descriptor)
     null = os.open(os.devnull, os.O_WRONLY)
     try:
         for descriptor in (1, 2):
             with contextlib.suppress(OSError):
                 os.dup2(null, descriptor)
     finally:
-        os.close(null)
+        if null not in (1, 2):  # with closed streams the null device itself can be 1 or 2
+            os.close(null)
 
 
-def _serve_step_reads(connection: Connection) -> None:
+def _serve_step_reads(connection: Connection, closed_at_start: tuple[int, ...]) -> None:
     """Main loop of a reader process: read the STEP files the parent sends, one at a time.
 
     Each request is ``(path, assumed_unit, working directory)``: the process changes to the
@@ -688,10 +711,11 @@ def _serve_step_reads(connection: Connection) -> None:
     answer is ``(BRep bytes, unit)`` or the
     exception :func:`_read_step_in_process` raised. The loop ends when the parent closes the
     pipe. Ctrl+C is left to the parent, which stops this process if it is interrupted.
+    ``closed_at_start``: see :func:`_silence_standard_streams`.
     """
     with contextlib.suppress(ValueError, OSError):  # no SIGINT outside the main thread
         signal.signal(signal.SIGINT, signal.SIG_IGN)
-    _silence_standard_streams()
+    _silence_standard_streams(closed_at_start)
     while True:
         try:
             path, assumed_unit, working_directory = connection.recv()
@@ -716,41 +740,66 @@ def _serve_step_reads(connection: Connection) -> None:
 
 _STEP_READ_CONTEXT = multiprocessing.get_context("spawn")
 
-# Descriptors of stdin, stdout and stderr on POSIX.
-_STANDARD_DESCRIPTORS = (0, 1, 2)
+
+def _above_standard_streams(connection: Connection) -> Connection:
+    """``connection``, moved to another descriptor if it has that of a standard stream.
+
+    A program started with closed standard streams (``>&- 2>&-``) has the descriptors 0 to 2
+    free, and the system gives the lowest free one to the next pipe. The reader process
+    inherits its end of the pipe under the same number, and :func:`_silence_standard_streams`
+    would replace it with the null device (#1873). POSIX only.
+    """
+    if connection.fileno() >= _FIRST_FREE_DESCRIPTOR:
+        return connection
+    try:
+        moved = _duplicate_above_standard_streams(connection.fileno())
+    finally:
+        connection.close()
+    return Connection(moved)
+
+
+def _output_descriptors_closed_at_start() -> tuple[int, ...]:
+    """Which of the descriptors 1 and 2 were closed when this program started.
+
+    Python then sets ``sys.__stdout__`` or ``sys.__stderr__`` to ``None``. The descriptors
+    themselves do not tell it: a file or pipe opened later can have the number.
+    """
+    streams = ((1, sys.__stdout__), (2, sys.__stderr__))
+    return tuple(descriptor for descriptor, stream in streams if stream is None)
+
+
 # One thread at a time fills the closed standard descriptors: a second one would see them open
 # and lose them when the first one closes them again.
 _STANDARD_DESCRIPTORS_LOCK = threading.Lock()
 
 
 @contextlib.contextmanager
-def _standard_descriptors_taken() -> Iterator[None]:
+def _standard_descriptors_filled() -> Iterator[None]:
     """Keep closed standard descriptors on the null device while the block runs.
 
-    A program started with closed standard streams (``>&- 2>&-``) has the descriptors 0 to 2
-    free, and the system gives the lowest free descriptor to the next file or pipe. The pipe
-    to a reader process would get them; the reader process inherits its end under the same
-    number and :func:`_silence_standard_streams` would then replace it (#1873). The null
-    device is inheritable, so the reader process has no closed standard stream either.
+    So the pipes ``multiprocessing`` opens for a reader process do not stay on the closed
+    standard streams of the program (#1873). It cannot be relied on alone: another thread can
+    hold one of the descriptors while they are filled and close it right after. The reader
+    works then too, see :func:`_above_standard_streams` and :func:`_silence_standard_streams`.
 
     Nothing to do on Windows, where ``multiprocessing`` passes handles, not descriptors.
     """
-    if os.name == "nt":
+    if sys.platform == "win32":
         yield
         return
     with _STANDARD_DESCRIPTORS_LOCK:
-        taken: list[int] = []
+        filled: list[int] = []
         try:
             while True:
                 descriptor = os.open(os.devnull, os.O_RDWR)
-                if descriptor not in _STANDARD_DESCRIPTORS:
+                if descriptor >= _FIRST_FREE_DESCRIPTOR:
                     os.close(descriptor)
                     break
-                taken.append(descriptor)
+                filled.append(descriptor)
                 os.set_inheritable(descriptor, True)
             yield
         finally:
-            for descriptor in taken:
+            for descriptor in filled:
                 os.close(descriptor)
 
 
@@ -762,10 +811,15 @@ class _StepReader:
     """
 
     def __init__(self) -> None:
-        with _standard_descriptors_taken():
+        with _standard_descriptors_filled():
             here, there = _STEP_READ_CONTEXT.Pipe()
+            if sys.platform != "win32":  # Windows passes handles to the process, not descriptors
+                here, there = _above_standard_streams(here), _above_standard_streams(there)
             self._process = _STEP_READ_CONTEXT.Process(
-                target=_serve_step_reads, args=(there,), name="mrfoundry-step-reader", daemon=True
+                target=_serve_step_reads,
+                args=(there, _output_descriptors_closed_at_start()),
+                name="mrfoundry-step-reader",
+                daemon=True,
             )
             self._process.start()
         there.close()
