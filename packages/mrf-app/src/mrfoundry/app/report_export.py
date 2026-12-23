@@ -13,6 +13,7 @@ import os
 import stat
 from pathlib import Path
 
+from mrfoundry.app.file_suffix import file_suffix
 from mrfoundry.app.modulus_text import current_modulus_version
 from mrfoundry.app.path_checks import path_exists, path_is_file
 from mrfoundry.core.tempfiles import create_temp_file
@@ -80,7 +81,7 @@ def report_format(output: Path, requested: str | None = None) -> str:
     """``requested`` if given, else ``pdf`` for a ``.pdf`` suffix, else ``html``."""
     if requested is not None:
         return requested
-    return "pdf" if output.suffix.lower() == ".pdf" else "html"
+    return "pdf" if file_suffix(output).lower() == ".pdf" else "html"
 
 
 def write_project_report(
