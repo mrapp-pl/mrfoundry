@@ -1,0 +1,948 @@
+"""The panel for the inputs of a gating calculation (needs Qt).
+
+Every input is fictitious: round numbers that make the conversions easy to follow, not values of
+a real alloy, foundry or filter, and source keys that name no real source.
+"""
+
+import dataclasses
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QWheelEvent
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QFileDialog,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QWidget,
+)
+
+from mrfoundry.app.gating_input_file import (
+    GatingInputFile,
+    read_gating_input_file,
+    write_gating_input_file,
+)
+from mrfoundry.app.gating_input_panel import GatingInputPanel
+from mrfoundry.app.languages import LanguageSwitcher, language_decimal_point
+from mrfoundry.core.tables import PiecewiseLinearTable
+from mrfoundry.core.validity import ValidityRange
+from mrfoundry.workflow import (
+    ChartPourTime,
+    FilterInput,
+    GatingInputs,
+    GatingRatioInput,
+    IngateInput,
+    LossCoefficientInput,
+    ManualPourTime,
+    SourcedValue,
+    SqrtMassPourTime,
+    VelocityLimitInput,
+)
+
+pytestmark = pytest.mark.gui
+
+_SETTLE_PASSES = 10
+"""Event-loop passes after which the layout has its final sizes."""
+_NOISE = 0.1 + 0.2
+"""0.30000000000000004: a value that 15 digits round."""
+
+_CHART = ChartPourTime(
+    chart=PiecewiseLinearTable(x=(10.0, 20.0, 40.0), y=(4.0, 6.0, 12.0), x_unit="kg", y_unit="s"),
+    mass_basis="casting",
+    source_keys=("FakeChart2000",),
+)
+_FULL = GatingInputs(
+    gate_level_m=-0.01,
+    metal_level_m=0.2,
+    density_liquid_kg_per_m3=SourcedValue(7000.0, ("FakeLiquid2000",)),
+    density_solid_kg_per_m3=SourcedValue(8000.0, ("FakeSolid2000", "profile:fake@r1#density")),
+    gating_mass_kg=5.0,
+    loss_coefficient=LossCoefficientInput(
+        value=0.5,
+        source_keys=("FakeMu2000",),
+        valid_range=ValidityRange(min=0.4, max=0.6, unit="1"),
+        effective_head_method="two_heights",
+    ),
+    gravity_m_per_s2=SourcedValue(10.0, ("FakeGravity2000",)),
+    mold_class="permanent",
+    pour_time=SqrtMassPourTime(
+        coefficient_s_per_sqrt_kg=SourcedValue(1.6, ("FakeS2000",)), mass_basis="gross_poured"
+    ),
+    gating_ratio=GatingRatioInput(
+        ratio=(1.0, 2.0, 3.0), system_type="unpressurized", source_keys=("FakeRatio2000",)
+    ),
+    velocity_limit=VelocityLimitInput(
+        velocity_limit_m_per_s=SourcedValue(0.9, ("FakeLimit2000",)), verified=True
+    ),
+    ingates=(IngateInput((0.0, 0.05, -0.02), 0.0005), IngateInput((0.2, 0.05, 0.0), 0.0006)),
+    riser_volumes_m3=(0.0003, 0.0002),
+    flow_split=(0.25, 0.75),
+    filters=FilterInput(
+        count=2,
+        capacity_kg_per_m2=SourcedValue(10_000.0, ("FakeFilter2000",)),
+        filter_to_choke_ratio=SourcedValue(4.0, ("FakeFilter2001",)),
+    ),
+)
+_SMALL = dataclasses.replace(
+    _FULL,
+    loss_coefficient=LossCoefficientInput(value=0.5, source_keys=()),
+    pour_time=ManualPourTime(pour_time_s=12.0),
+    velocity_limit=VelocityLimitInput(velocity_limit_m_per_s=SourcedValue(0.9, ()), verified=False),
+    ingates=(IngateInput((0.0, 0.05, 0.0)),),
+    riser_volumes_m3=(),
+    flow_split=None,
+    filters=None,
+)
+"""Every optional part left out."""
+_ROUNDED = dataclasses.replace(
+    _FULL,
+    gate_level_m=-_NOISE,
+    metal_level_m=1 / 3,
+    density_liquid_kg_per_m3=SourcedValue(7000 + 1e-12, ()),
+    gating_mass_kg=1e-20,
+    pour_time=dataclasses.replace(
+        _CHART,
+        chart=PiecewiseLinearTable(x=(_NOISE, 1.0), y=(1 / 3, 1e300), x_unit="kg", y_unit="s"),
+    ),
+    ingates=(IngateInput((_NOISE, 1 / 7, -1 / 3), 1 / 7e4), IngateInput((1e-19, 0.0, 0.0), 1e-9)),
+    riser_volumes_m3=(1 / 3e3,),
+    flow_split=(1 / 3, 1 - 1 / 3),
+)
+"""Values with more digits than a field shows."""
+_CASES = {
+    "full": _FULL,
+    "chart": dataclasses.replace(_FULL, pour_time=_CHART),
+    "small": _SMALL,
+    "rounded": _ROUNDED,
+}
+
+
+def _write(path: Path, inputs: GatingInputs, **changes: Any) -> Path:
+    values = {field.name: getattr(inputs, field.name) for field in dataclasses.fields(inputs)}
+    write_gating_input_file(GatingInputFile(path=path, **(values | changes)))
+    return path
+
+
+class _Window:
+    """A main window with only the panel, wired as the app wires its panels."""
+
+    def __init__(self, app: QApplication) -> None:
+        self._app = app
+        self.switcher = LanguageSwitcher(app)
+        self.window = QMainWindow()
+        self.window.setCentralWidget(QWidget())
+        self.panel = GatingInputPanel(self.window)
+        self.window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.panel)
+        self.panel.decimal_point = lambda: language_decimal_point(self.switcher.language)
+
+    def set_language(self, language: str) -> None:
+        self.switcher.set_language(language)
+        self.settle()
+
+    def show(self, width: int, height: int) -> None:
+        self.window.resize(width, height)
+        self.window.show()
+        self.settle()
+
+    def settle(self) -> None:
+        for _ in range(_SETTLE_PASSES):
+            self._app.processEvents()
+
+
+class _Dialogs:
+    """Answers the dialogs of the panel and records what they said."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.answer = QMessageBox.StandardButton.Cancel
+        self.chosen = ""
+        self.questions: list[str] = []
+        self.errors: list[str] = []
+        self.formats: list[Qt.TextFormat] = []
+        self.file_dialogs = 0
+        monkeypatch.setattr(QMessageBox, "question", self._question)
+        monkeypatch.setattr(QMessageBox, "exec", lambda box: self._error(box))
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", self._file)
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", self._file)
+
+    def _error(self, box: QMessageBox) -> None:
+        self.errors.append(box.text())
+        self.formats.append(box.textFormat())
+
+    def _question(self, *args: Any) -> QMessageBox.StandardButton:
+        self.questions.append(args[2])
+        return self.answer
+
+    def _file(self, *_args: Any) -> tuple[str, str]:
+        self.file_dialogs += 1
+        return self.chosen, ""
+
+
+@pytest.fixture
+def shown(qapp: QApplication) -> Iterator[_Window]:
+    window = _Window(qapp)
+    window.settle()
+    yield window
+    window.set_language("en")
+    window.window.close()
+    window.window.deleteLater()
+    window.settle()
+
+
+@pytest.fixture
+def panel(shown: _Window) -> GatingInputPanel:
+    return shown.panel
+
+
+@pytest.fixture(autouse=True)
+def dialogs(monkeypatch: pytest.MonkeyPatch) -> _Dialogs:
+    return _Dialogs(monkeypatch)
+
+
+def _assert_focus_in_view(shown: _Window, widget: QWidget) -> None:
+    assert widget.hasFocus()
+    viewport = shown.panel.scroll_area.viewport()
+    # Qt scrolls to the text line, so the frame around it may touch the edge.
+    middle = widget.mapTo(viewport, widget.rect().center()).y()
+    half_line = widget.fontMetrics().height() // 2
+    assert half_line <= middle <= viewport.height() - half_line
+
+
+def _enter_full(panel: GatingInputPanel) -> None:
+    """Type :data:`_FULL` into the fields, in the display units."""
+    texts = [
+        (panel.gate_level, "-10"),
+        (panel.metal_level, "200"),
+        (panel.density_liquid.number, "7000"),
+        (panel.density_liquid.source, "FakeLiquid2000"),
+        (panel.density_solid.number, "8000"),
+        (panel.density_solid.source, "FakeSolid2000, profile:fake@r1#density"),
+        (panel.gravity.number, "10"),
+        (panel.gravity.source, "FakeGravity2000"),
+        (panel.gating_mass, "5"),
+        (panel.loss.number, "0.5"),
+        (panel.loss.source, "FakeMu2000"),
+        (panel.loss_min, "0,4"),
+        (panel.loss_max, "0.6"),
+        (panel.coefficient.number, "1.6"),
+        (panel.coefficient.source, "FakeS2000"),
+        (panel.ratio[0], "1"),
+        (panel.ratio[1], "2"),
+        (panel.ratio[2], "3"),
+        (panel.ratio_source, "FakeRatio2000"),
+        (panel.velocity_limit.number, "0.9"),
+        (panel.velocity_limit.source, "FakeLimit2000"),
+        (panel.filter_count, "2"),
+        (panel.filter_capacity.number, "10000"),
+        (panel.filter_capacity.source, "FakeFilter2000"),
+        (panel.filter_ratio.number, "4"),
+        (panel.filter_ratio.source, "FakeFilter2001"),
+    ]
+    panel.ingates.add_button.click()
+    panel.risers.add_button.click()
+    panel.risers.add_button.click()
+    rows = [("0", "50", "-20", "5", "0.25"), ("200", "50", "0", "6", "0.75")]
+    for row, row_texts in zip(panel.ingates.rows, rows, strict=True):
+        texts += zip(row.entries, row_texts, strict=True)
+    for riser, volume in zip(panel.risers.rows, ("300", "200"), strict=True):
+        texts.append((riser.volume, volume))
+    for entry, text in texts:
+        QTest.keyClicks(entry.edit, text)
+    panel.mold_class.set_choice("permanent")
+    panel.head_method.set_choice("two_heights")
+    panel.pour_time_method.set_choice("sqrt_mass")
+    panel.coefficient_basis.set_choice("gross_poured")
+    panel.system_type.set_choice("unpressurized")
+    panel.verified.set_choice("verified")
+    panel.filters_check.setChecked(True)
+
+
+# -- entering --------------------------------------------------------------------------
+
+
+def test_every_field_can_be_entered_in_its_display_unit(panel: GatingInputPanel) -> None:
+    _enter_full(panel)
+    assert panel.inputs() == _FULL
+
+
+def test_the_example_leaves_no_field_of_the_inputs_at_its_default() -> None:
+    """So that the test above covers every field, also one that is added later."""
+    for value in (_FULL, _FULL.loss_coefficient, _FULL.filters, *_FULL.ingates):
+        assert dataclasses.is_dataclass(value)
+        for field in dataclasses.fields(value):
+            assert getattr(value, field.name) != field.default, field.name
+
+
+def test_the_chart_and_the_manual_pour_time_can_be_entered(panel: GatingInputPanel) -> None:
+    _enter_full(panel)
+    panel.pour_time_method.set_choice("chart")
+    panel.chart_points.add_button.click()
+    points = (("10", "4"), ("20", "6"), ("40", "12"))
+    for row, texts in zip(panel.chart_points.rows, points, strict=True):
+        for entry, text in zip(row.entries, texts, strict=True):
+            entry.edit.setText(text)
+    panel.chart_source.edit.setText("FakeChart2000")
+    panel.chart_basis.set_choice("casting")
+    assert panel.inputs() == dataclasses.replace(_FULL, pour_time=_CHART)
+
+    panel.pour_time_method.set_choice("manual")
+    assert panel.inputs() is None
+    panel.manual_time.edit.setText("12")
+    assert panel.inputs() == dataclasses.replace(_FULL, pour_time=ManualPourTime(pour_time_s=12.0))
+
+
+@pytest.mark.parametrize("method", ["fill_profile", "two_heights", "other", None])
+def test_the_head_method_of_mu_can_be_chosen_or_left_open(
+    panel: GatingInputPanel, method: str | None
+) -> None:
+    _enter_full(panel)
+    panel.head_method.set_choice(method)
+    inputs = panel.inputs()
+    assert inputs is not None
+    assert inputs.loss_coefficient.effective_head_method == method
+    assert panel.head_method.box.currentText() == {
+        "fill_profile": "from the real shape",
+        "two_heights": "from two heights",
+        "other": "by another method",
+        None: "not stated",
+    }.get(method)
+
+
+def test_every_field_starts_empty_and_a_needed_one_is_named_as_missing(
+    shown: _Window,
+) -> None:
+    panel = shown.panel
+    shown.show(640, 400)
+    assert panel.inputs() is None
+    assert not panel.is_modified
+    assert all(edit.text() == "" for edit in panel.findChildren(QLineEdit))
+    assert all(box.currentIndex() == 0 for box in panel.findChildren(QComboBox))
+    needed = (
+        panel.gate_level,
+        panel.metal_level,
+        panel.mold_class,
+        panel.density_liquid.number,
+        panel.density_solid.number,
+        panel.gravity.number,
+        panel.gating_mass,
+        panel.loss.number,
+        panel.pour_time_method,
+        *panel.ratio,
+        panel.system_type,
+        panel.velocity_limit.number,
+        panel.verified,
+        *panel.ingates.rows[0].point,
+    )
+    named = [
+        entry
+        for entry in (*panel._fixed_entries(), *panel._row_entries())
+        if entry.problem_label.isVisible()
+    ]
+    assert set(named) == set(needed)
+    assert all(entry.problem.startswith("Missing") for entry in named)
+    assert f": {len(needed)}." in panel.status_text()
+
+
+@pytest.mark.parametrize(
+    ("field", "text", "problem"),
+    [
+        ("metal_level", "1 234,5", "Not a number"),
+        ("metal_level", "1.234,5", "Not a number"),
+        ("metal_level", "2e1", "Not a number"),
+        ("metal_level", "nan", "Not a number"),
+        ("metal_level", "-10", "Must be above the reference gate level"),
+        ("gating_mass", "-1", "Must not be negative"),
+        ("manual_time", "0", "Must be greater than 0"),
+        ("loss.number", "0", "Must be greater than 0 and at most 1"),
+        ("loss.number", "1.01", "Must be greater than 0 and at most 1"),
+        ("loss_min", "0.7", "Missing: give both ends"),
+        ("density_liquid.number", "-7000", "Must be greater than 0"),
+        ("density_liquid.source", "TODO(source)", "TODO(source) is not a valid source key"),
+        ("filter_count", "1.5", "Must be a whole number"),
+        ("filter_count", "0", "Must be a whole number"),
+        ("filter_ratio.source", "FakeFilter2001", "Missing: a source is given"),
+    ],
+)
+def test_a_wrong_value_is_named_next_to_its_field(
+    shown: _Window, tmp_path: Path, field: str, text: str, problem: str
+) -> None:
+    panel = shown.panel
+    filters = FilterInput(count=1, capacity_kg_per_m2=SourcedValue(1.0, ()))
+    assert panel.load_file(_write(tmp_path / "a.toml", _SMALL, filters=filters))
+    shown.show(640, 400)
+    assert panel.inputs() is not None
+    entry: Any = panel
+    for name in field.split("."):
+        entry = getattr(entry, name)
+    entry.edit.setText(text)
+    assert panel.inputs() is None
+    if field == "loss_min":
+        entry = panel.loss_max
+    if field == "filter_ratio.source":
+        entry = panel.filter_ratio.number
+    assert entry.problem_label.isVisible()
+    assert entry.problem.startswith(problem)
+    assert entry.editor.accessibleDescription() == entry.problem
+    assert ": 1." in panel.status_text()
+
+
+def test_values_that_do_not_fit_together_are_named(panel: GatingInputPanel) -> None:
+    _enter_full(panel)
+    first, second = panel.ingates.rows
+    second.area.edit.clear()
+    assert second.area.problem == "Missing: give an area for every ingate or for none."
+    assert first.area.problem == ""
+    first.area.edit.clear()
+    assert second.area.problem == ""
+    first.split.edit.clear()
+    assert first.split.problem == "Missing: give a fraction for every ingate or for none."
+    second.split.edit.clear()
+    inputs = panel.inputs()
+    assert inputs is not None
+    assert inputs.flow_split is None
+    assert [ingate.area_m2 for ingate in inputs.ingates] == [None, None]
+
+    panel.loss_max.edit.setText("0.3")
+    assert panel.loss_max.problem == "Must not be below the start of the range."
+    panel.loss_max.edit.setText("0.4")
+    assert panel.loss_max.problem == ""
+
+    panel.velocity_limit.source.edit.clear()
+    assert panel.velocity_limit.source.problem.startswith("Missing: a verified limit")
+    panel.verified.set_choice("not_verified")
+    assert panel.velocity_limit.source.problem == ""
+
+    panel.filter_capacity.number.edit.clear()
+    panel.filter_capacity.source.edit.clear()
+    assert panel.inputs() is not None
+    panel.filter_ratio.number.edit.clear()
+    panel.filter_ratio.source.edit.clear()
+    assert panel.filter_capacity.number.problem.startswith("Missing: give the filter capacity")
+
+    panel.pour_time_method.set_choice("chart")
+    before, after = panel.chart_points.rows
+    before.mass.edit.setText("20")
+    after.mass.edit.setText("20")
+    assert after.mass.problem == "Must be above the mass of the point before it."
+
+
+def test_a_field_that_is_not_used_is_hidden_and_not_checked(shown: _Window) -> None:
+    panel = shown.panel
+    _enter_full(panel)
+    shown.show(640, 400)
+    assert panel.coefficient.number.isVisible()
+    assert not panel.chart_points.isVisible()
+    assert not panel.manual_time.isVisible()
+    panel.filter_count.edit.setText("x")
+    assert panel.inputs() is None
+    panel.filters_check.setChecked(False)
+    assert not panel.filter_count.isVisible()
+    assert panel.inputs() == dataclasses.replace(_FULL, filters=None)
+
+
+def test_rows_are_removed_and_numbered_anew(panel: GatingInputPanel) -> None:
+    _enter_full(panel)
+    panel.ingates.rows[0].remove_button.click()
+    (row,) = panel.ingates.rows
+    assert row.heading.text() == "Ingate 1"
+    assert row.point[0].edit.text() == "200"
+    # A calculation needs at least one ingate, and a chart two points.
+    assert not row.remove_button.isEnabled()
+    assert not any(point.remove_button.isEnabled() for point in panel.chart_points.rows)
+    for riser in tuple(panel.risers.rows):
+        riser.remove_button.click()
+    row.split.edit.setText("1")
+    inputs = panel.inputs()
+    assert inputs is not None
+    assert inputs.ingates == (_FULL.ingates[1],)
+    assert inputs.riser_volumes_m3 == ()
+
+
+def test_the_mouse_wheel_does_not_change_a_choice(shown: _Window) -> None:
+    panel = shown.panel
+    shown.show(640, 400)
+    box = panel.mold_class.box
+    box.setFocus()
+    center = QPointF(box.rect().center())
+    event = QWheelEvent(
+        center,
+        QPointF(box.mapToGlobal(box.rect().center())),
+        QPoint(),
+        QPoint(0, -120),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    QApplication.sendEvent(box, event)
+    assert panel.mold_class.choice is None
+
+
+# -- files -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+@pytest.mark.parametrize("case", _CASES)
+def test_a_file_comes_back_unchanged(
+    shown: _Window, tmp_path: Path, case: str, language: str
+) -> None:
+    shown.set_language(language)
+    panel, inputs = shown.panel, _CASES[case]
+    source, target = _write(tmp_path / "in.toml", inputs), tmp_path / "out.toml"
+    assert panel.load_file(source)
+    assert not panel.is_modified
+    assert panel.path == source
+    assert panel.inputs() == inputs
+    assert panel.save_file(target)
+    assert target.read_bytes() == source.read_bytes()
+    assert panel.path == target
+
+
+def test_a_long_number_is_shown_rounded_and_an_edit_replaces_it(
+    panel: GatingInputPanel, tmp_path: Path
+) -> None:
+    panel.load_file(_write(tmp_path / "in.toml", _ROUNDED))
+    assert panel.gate_level.edit.text() == "-300"
+    assert panel.gate_level.value == -_NOISE
+    panel.gate_level.edit.setText("-301")
+    assert panel.gate_level.value == -0.301
+
+
+def test_a_loaded_file_replaces_every_field(panel: GatingInputPanel, tmp_path: Path) -> None:
+    full = _write(tmp_path / "full.toml", _FULL)
+    chart = _write(tmp_path / "chart.toml", _CASES["chart"])
+    small = _write(tmp_path / "small.toml", _SMALL)
+    for path in (full, chart, small):
+        assert panel.load_file(path)
+    fresh = GatingInputPanel()
+    fresh.load_file(small)
+    assert panel._state() == fresh._state()
+    fresh.deleteLater()
+
+
+def test_a_missing_gate_level_is_the_only_gap_a_file_may_have(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    source = _write(tmp_path / "in.toml", _FULL, gate_level_m=None)
+    assert panel.load_file(source)
+    assert panel.inputs() is None
+    assert panel.gate_level.problem.startswith("Missing. The file can be saved without it")
+    target = tmp_path / "out.toml"
+    assert panel.save_file(target)
+    assert read_gating_input_file(target).gate_level_m is None
+    panel.gate_level.edit.setText("abc")
+    assert not panel.save_file(target)
+    assert dialogs.errors
+
+
+def test_a_file_with_an_error_shows_the_message_and_changes_nothing(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    path = _write(tmp_path / "in.toml", _FULL)
+    panel.load_file(path)
+    before = panel._state()
+    wrong = tmp_path / "a<b>.toml" if tmp_path.drive == "" else tmp_path / "wrong.toml"
+    wrong.write_text(path.read_text("utf-8").replace('"permanent"', '"clay"'), "utf-8")
+    assert not panel.load_file(wrong)
+    (message,) = dialogs.errors
+    assert "mold_class: must be one of sand, permanent, not 'clay'" in message
+    assert wrong.name in message
+    assert dialogs.formats == [Qt.TextFormat.PlainText]
+    assert (panel._state(), panel.path, panel.is_modified) == (before, path, False)
+    assert not panel.load_file(tmp_path / "missing.toml")
+    assert "cannot read file" in dialogs.errors[-1]
+
+
+@pytest.mark.parametrize("split", [(), (1.0,), (0.2, 0.3, 0.5)])
+def test_a_flow_split_that_does_not_fit_the_ingates_is_not_loaded(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs, split: tuple[float, ...]
+) -> None:
+    before = panel._state()
+    assert not panel.load_file(_write(tmp_path / "in.toml", _FULL, flow_split=split))
+    assert f"Fractions in the file: {len(split)}, ingates: 2." in dialogs.errors[0]
+    assert panel._state() == before
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "reason"),
+    [
+        ("count = 2", f"count = 0x{'f' * 4000}", "The number of filters is too large."),
+        ('"FakeMu2000"', ", ".join(['"FakeMu2000"'] * 4000), "The source keys of a value"),
+        ('"FakeMu2000"', '"\\ufeffFakeMu2000"', "The source keys of a value"),
+    ],
+    ids=["count", "many_keys", "byte_order_mark"],
+)
+def test_a_value_that_no_field_can_hold_is_not_loaded(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs, old: str, new: str, reason: str
+) -> None:
+    path = _write(tmp_path / "in.toml", _FULL)
+    path.write_text(path.read_text("utf-8").replace(old, new), "utf-8")
+    before = panel._state()
+    assert not panel.load_file(path)
+    assert reason in dialogs.errors[0]
+    assert panel._state() == before
+
+
+def test_a_flow_fraction_may_carry_rounding_noise(panel: GatingInputPanel, tmp_path: Path) -> None:
+    inputs = dataclasses.replace(_SMALL, flow_split=(1.0000000005,))
+    assert panel.load_file(_write(tmp_path / "in.toml", inputs))
+    assert panel.inputs() == inputs
+    panel.ingates.rows[0].split.edit.setText("75")
+    assert panel.ingates.rows[0].split.problem == "Must be greater than 0 and at most 1."
+
+
+def test_incomplete_inputs_are_not_saved(shown: _Window, tmp_path: Path, dialogs: _Dialogs) -> None:
+    panel = shown.panel
+    shown.show(640, 400)
+    shown.window.activateWindow()
+    target = tmp_path / "out.toml"
+    dialogs.chosen = str(target)
+    panel.save_button.click()
+    assert dialogs.file_dialogs == 0
+    assert "The first is: Metal level in the pouring basin (mm)" in dialogs.errors[0]
+    assert panel.metal_level.edit.hasFocus()
+    assert not target.exists()
+
+    # The first one is the uppermost one, and the panel scrolls to it.
+    panel.load_file(_write(tmp_path / "in.toml", _FULL))
+    panel.ingates.rows[1].area.edit.setText("x")
+    panel.filter_count.edit.setText("x")
+    panel.save_button.click()
+    shown.settle()
+    assert "The first is: Ingate 2: Area (cm², optional)" in dialogs.errors[-1]
+    _assert_focus_in_view(shown, panel.ingates.rows[1].area.edit)
+
+
+def test_a_file_that_cannot_be_written_is_reported(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    _enter_full(panel)
+    assert not panel.save_file(tmp_path / "missing" / "out.toml")
+    assert "cannot write file" in dialogs.errors[0]
+    assert panel.is_modified
+    assert panel.path is None
+
+
+def test_chart_points_too_far_apart_are_reported(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    panel.load_file(_write(tmp_path / "in.toml", _CASES["chart"]))
+    huge = "9" * 308
+    panel.chart_points.rows[0].mass.edit.setText(f"-{huge}")
+    panel.chart_points.rows[2].mass.edit.setText(huge)
+    panel.chart_points.rows[1].remove_button.click()
+    assert panel.chart_points.rows[1].mass.problem.startswith("Too far from")
+    assert panel.inputs() is None
+    assert not panel.save_file(tmp_path / "out.toml")
+    assert dialogs.errors
+
+
+def test_the_save_dialog_adds_the_suffix_and_asks_before_it_replaces(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    _enter_full(panel)
+    target = tmp_path / "out.toml"
+    assert not panel.save_dialog()  # canceled
+    assert panel.is_modified
+    for name, saved in (("v1.2", "v1.2.toml"), ("A.TOML", "A.TOML"), (".toml", ".toml")):
+        dialogs.chosen = str(tmp_path / name)
+        assert panel.save_dialog()
+        assert panel.path == tmp_path / saved
+    dialogs.chosen = str(tmp_path / "out")
+    assert panel.save_dialog()
+    assert dialogs.questions == []
+    assert target.exists()
+    target.write_text("other", "utf-8")
+    dialogs.answer = QMessageBox.StandardButton.No
+    assert not panel.save_dialog()
+    assert target.read_text("utf-8") == "other"
+    dialogs.answer = QMessageBox.StandardButton.Yes
+    assert panel.save_dialog()
+    assert read_gating_input_file(target).to_inputs() == _FULL
+
+
+# -- unsaved changes -------------------------------------------------------------------
+
+
+def test_changes_are_told_from_saved_inputs(panel: GatingInputPanel, tmp_path: Path) -> None:
+    panel.load_file(_write(tmp_path / "in.toml", _FULL))
+    assert panel.file_label.full_text() == "File: in.toml"
+    panel.metal_level.edit.setText("201")
+    assert panel.is_modified
+    assert panel.file_label.full_text() == "File: in.toml\nUnsaved changes"
+    panel.metal_level.edit.setText("200")
+    assert not panel.is_modified
+    panel.ingates.add_button.click()
+    assert panel.is_modified
+    panel.ingates.rows[-1].remove_button.click()
+    panel.filters_check.setChecked(False)
+    assert panel.is_modified
+    assert panel.save_file(tmp_path / "out.toml")
+    panel.filters_check.setChecked(True)
+    assert panel.is_modified
+
+
+def test_nothing_is_unsaved_after_a_save(panel: GatingInputPanel, tmp_path: Path) -> None:
+    _enter_full(panel)
+    assert panel.is_modified
+    assert panel.save_file(tmp_path / "out.toml")
+    assert not panel.is_modified
+    assert panel.file_label.full_text() == "File: out.toml"
+
+
+def test_values_that_the_file_leaves_out_are_not_lost_without_a_question(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    source, target = _write(tmp_path / "in.toml", _FULL), tmp_path / "out.toml"
+    panel.load_file(source)
+    panel.pour_time_method.set_choice("chart")
+    panel.chart_points.rows[0].mass.edit.setText("10")
+    panel.pour_time_method.set_choice("sqrt_mass")
+    panel.filters_check.setChecked(False)
+    assert panel.save_file(target)
+    assert panel.is_modified
+    assert "Not in the file: values of a pour time method" in panel.file_label.full_text()
+    assert not panel.load_file(source)
+    assert dialogs.questions[-1].endswith("Discard them?")
+    assert panel.chart_points.rows[0].mass.edit.text() == "10"
+    dialogs.answer = QMessageBox.StandardButton.Discard
+    assert panel.load_file(source)
+    assert not panel.is_modified
+
+
+def test_loading_asks_about_unsaved_changes(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    source = _write(tmp_path / "in.toml", _SMALL)
+    _enter_full(panel)
+    before = panel._state()
+    dialogs.chosen = str(source)
+
+    dialogs.answer = QMessageBox.StandardButton.Cancel
+    assert not panel.load_dialog()
+    assert panel._state() == before
+    assert dialogs.questions == ["The gating inputs have unsaved changes. Save them?"]
+
+    dialogs.answer = QMessageBox.StandardButton.Discard
+    assert panel.load_dialog()
+    assert panel.inputs() == _SMALL
+
+
+def test_saving_first_keeps_the_changes_in_a_file(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    source, target = _write(tmp_path / "in.toml", _SMALL), tmp_path / "out.toml"
+    _enter_full(panel)
+    dialogs.answer = QMessageBox.StandardButton.Save
+    assert not panel.load_file(source)  # the file dialog was canceled
+    assert panel.is_modified
+    dialogs.chosen = str(target)
+    assert panel.load_file(source)
+    assert read_gating_input_file(target).to_inputs() == _FULL
+    assert panel.inputs() == _SMALL
+
+
+def test_saving_first_to_the_file_to_load_gives_the_saved_inputs(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    source = _write(tmp_path / "in.toml", _SMALL)
+    _enter_full(panel)
+    dialogs.answer, dialogs.chosen = QMessageBox.StandardButton.Save, str(source)
+    assert panel.load_file(source)
+    assert panel.inputs() == _FULL
+
+
+def test_closing_the_panel_keeps_the_inputs(shown: _Window) -> None:
+    shown.show(640, 400)
+    _enter_full(shown.panel)
+    shown.panel.close()
+    shown.panel.show()
+    assert shown.panel.inputs() == _FULL
+
+
+def test_the_window_is_told_about_changes(panel: GatingInputPanel, tmp_path: Path) -> None:
+    told: list[bool] = []
+    panel.inputs_changed.connect(lambda: told.append(True))
+    panel.load_file(_write(tmp_path / "in.toml", _FULL))
+    assert len(told) == 1
+    panel.gating_mass.edit.setText("6")
+    assert len(told) == 2
+
+
+# -- language and layout ---------------------------------------------------------------
+
+
+def _texts(panel: GatingInputPanel) -> list[str]:
+    boxes = panel.findChildren(QComboBox)
+    return [
+        *(label.text() for label in panel.scroll_area.findChildren(QLabel)),
+        *(box.itemText(index) for box in boxes for index in range(box.count())),
+        panel.windowTitle(),
+        panel.load_button.text(),
+        panel.save_button.text(),
+        panel.ingates.add_button.text(),
+        panel.risers.add_button.text(),
+        panel.chart_points.add_button.text(),
+        panel.ingates.rows[0].remove_button.text(),
+        panel.filters_check.text(),
+    ]
+
+
+_SAME_IN_POLISH = {"", "X (mm)", "Y (mm)", "Z (mm)"}
+
+
+def test_the_language_changes_while_the_panel_is_open(shown: _Window, tmp_path: Path) -> None:
+    panel = shown.panel
+    panel.load_file(_write(tmp_path / "in.toml", _ROUNDED))
+    panel.gating_mass.edit.setText("5.25")
+    panel.metal_level.edit.setText("1 2.5")
+    state = panel._state()
+    english = _texts(panel)
+    shown.set_language("pl")
+    polish = _texts(panel)
+    same = {before for before, after in zip(english, polish, strict=True) if before == after}
+    assert same <= _SAME_IN_POLISH
+    assert panel.gating_mass.edit.text() == "5,25"
+    assert panel.metal_level.edit.text() == "1 2.5"  # no number: left as typed
+    assert panel.metal_level.problem.startswith("To nie jest liczba")
+    assert panel._state() == state
+    assert panel.gate_level.value == -_NOISE
+    shown.set_language("en")
+    assert _texts(panel) == english
+    assert panel.gating_mass.edit.text() == "5.25"
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+@pytest.mark.parametrize("case", [None, "full", "chart", "rounded"])
+def test_nothing_is_cut_off_in_a_small_window(
+    shown: _Window, tmp_path: Path, case: str | None, language: str
+) -> None:
+    panel = shown.panel
+    shown.set_language(language)
+    if case is not None:
+        panel.load_file(_write(tmp_path / "in.toml", _CASES[case]))
+        panel.gating_mass.edit.setText("-1")
+    shown.show(640, 400)
+    body = panel.scroll_area.widget()
+    assert body is not None
+    # The panel scrolls, and only down.
+    bar = panel.scroll_area.verticalScrollBar()
+    assert bar.maximum() > 0
+    assert body.width() <= panel.scroll_area.viewport().width()
+    labels = [label for label in body.findChildren(QLabel) if label.isVisible()]
+    assert len(labels) > 20
+    for label in labels:
+        assert label.height() >= label.heightForWidth(label.width()), label.text()
+        assert label.width() >= label.minimumSizeHint().width(), label.text()
+    for box in body.findChildren(QComboBox):
+        if box.isVisible():
+            assert box.width() >= box.minimumSizeHint().width()
+            widest = max(
+                box.fontMetrics().horizontalAdvance(box.itemText(index))
+                for index in range(box.count())
+            )
+            assert box.width() > widest
+    for edit in body.findChildren(QLineEdit):
+        if edit.isVisible():
+            fits = edit.fontMetrics().horizontalAdvance(edit.text()) < edit.width()
+            assert fits or edit.text() in edit.toolTip()
+    for widget in body.findChildren(QWidget):
+        parent = widget.parentWidget()
+        if widget.isVisible() and parent is not None:
+            assert widget.geometry().right() <= parent.width()
+    # The last field can be reached.
+    bar.setValue(bar.maximum())
+    shown.settle()
+    last = panel.filter_ratio.source if case is not None else panel.filters_note
+    bottom = last.mapTo(panel.scroll_area.viewport(), QPoint(0, last.height()))
+    assert 0 < bottom.y() <= panel.scroll_area.viewport().height()
+
+
+def test_the_fields_follow_a_font_change(shown: _Window, tmp_path: Path) -> None:
+    panel = shown.panel
+    panel.load_file(_write(tmp_path / "in.toml", _ROUNDED))
+    shown.show(640, 400)
+    before = panel.metal_level.edit.minimumWidth()
+    font = shown.window.font()
+    font.setPointSizeF(1.7 * font.pointSizeF())
+    shown.window.setFont(font)
+    shown.settle()
+    assert panel.metal_level.edit.minimumWidth() > before
+    body = panel.scroll_area.widget()
+    assert body is not None
+    assert body.width() <= panel.scroll_area.viewport().width()
+
+
+def test_tab_goes_down_the_panel(shown: _Window, tmp_path: Path) -> None:
+    panel = shown.panel
+    shown.show(640, 400)
+    shown.window.activateWindow()
+    panel.load_file(_write(tmp_path / "in.toml", _CASES["chart"]))
+    panel.ingates.add_button.click()
+    shown.settle()
+    body = panel.scroll_area.widget()
+    assert body is not None
+    panel.gate_level.edit.setFocus()
+    panel.scroll_area.verticalScrollBar().setValue(0)
+    places = []
+    while True:
+        widget = QApplication.focusWidget()
+        assert widget is not None
+        place = widget.mapTo(body, QPoint(0, 0))
+        places.append((place.y(), place.x()))
+        _assert_focus_in_view(shown, widget)
+        if widget is panel.filter_ratio.source.edit:
+            break
+        QTest.keyClick(widget, Qt.Key.Key_Tab)
+        shown.settle()
+        assert len(places) < 200
+    assert places == sorted(places)
+    fields = [edit for edit in body.findChildren(QLineEdit) if edit.isVisible()]
+    assert len(places) > len(fields)
+
+
+def test_the_focus_stays_in_view_when_rows_come_and_go(shown: _Window) -> None:
+    panel = shown.panel
+    shown.show(640, 400)
+    shown.window.activateWindow()
+    for rows in (panel.ingates, panel.risers):
+        for _ in range(4):
+            rows.add_button.click()
+            shown.settle()
+            _assert_focus_in_view(shown, rows.rows[-1].entries[0].edit)
+        first, second = rows.rows[:2]
+        first.remove_button.click()
+        shown.settle()
+        _assert_focus_in_view(shown, second.entries[0].edit)
+        rows.rows[-1].remove_button.click()
+        shown.settle()
+        _assert_focus_in_view(shown, rows.rows[-1].entries[0].edit)
+    while panel.risers.rows:
+        panel.risers.rows[0].remove_button.click()
+    shown.settle()
+    _assert_focus_in_view(shown, panel.risers.add_button)
+
+
+def test_a_loaded_file_is_shown_from_the_top(shown: _Window, tmp_path: Path) -> None:
+    panel = shown.panel
+    shown.show(640, 400)
+    bar = panel.scroll_area.verticalScrollBar()
+    bar.setValue(bar.maximum())
+    panel.load_file(_write(tmp_path / "in.toml", _FULL))
+    shown.settle()
+    assert bar.value() == 0
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_no_two_fields_share_a_name(shown: _Window, tmp_path: Path, language: str) -> None:
+    panel = shown.panel
+    panel.load_file(_write(tmp_path / "in.toml", _CASES["chart"]))
+    shown.set_language(language)
+    names = [entry.name for entry in (*panel._fixed_entries(), *panel._row_entries())]
+    assert len(set(names)) == len(names)
