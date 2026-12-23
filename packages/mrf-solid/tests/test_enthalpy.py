@@ -361,7 +361,12 @@ def awkward_sand() -> EnthalpyTable:
     return sand({300.0: 2047.1, 982.6: 285.7}, 5360.8)
 
 
-ALL_KINDS = [mushy, isothermal, enthalpy_model, sand, awkward_sand]
+def narrow_hot_sand() -> EnthalpyTable:
+    """A tenth of a kelvin at 1500 K: the rounding of T counts far more than that of H."""
+    return sand({1500.0: 900.0, 1500.1: 1000.0})
+
+
+ALL_KINDS = [mushy, isothermal, enthalpy_model, sand, awkward_sand, narrow_hot_sand]
 
 
 @pytest.mark.parametrize("build", ALL_KINDS)
