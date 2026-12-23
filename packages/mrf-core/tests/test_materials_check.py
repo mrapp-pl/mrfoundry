@@ -494,3 +494,69 @@ def test_user_layer_composition_sum_is_checked_merged(tmp_path: Path) -> None:
     assert report.ok, report.errors
     assert len(report.warnings) == 1, report.warnings
     assert "1.27" in report.warnings[0]
+
+
+# A fictitious alloy that freezes at one temperature (ADR 0014 section 1, issue #2177).
+MELTING_ALLOY = GOOD.replace(
+    'real material."', 'real material."\nthermal_model = "cp_latent"'
+).replace("liquidus_temperature_k", "melting_temperature_k")
+CP_LATENT_WITHOUT_RELEASE = MELTING_ALLOY.replace("melting_temperature_k", "liquidus_temperature_k")
+SOLID_FRACTION = """
+[[tables]]
+property = "solid_fraction"
+basis = "mass"
+unit = "1"
+temperature_k = [900.0, 1000.0]
+values = [1.0, 0.0]
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fixture2000", page = "1" }
+"""
+
+
+def test_a_melting_temperature_passes_and_is_not_combined_with_a_table(tmp_path: Path) -> None:
+    materials, bib = make_repo(tmp_path, named(MELTING_ALLOY))
+    report = check_materials(materials, bib)
+    assert (report.errors, report.warnings) == ([], [])
+
+    path = materials / "example_fictitious_alloy.toml"
+    path.write_text(MELTING_ALLOY + SOLID_FRACTION, encoding="utf-8")
+    report = check_materials(materials, bib)
+    assert len(report.errors) == 1, report.errors
+    assert "either melting_temperature_k or a solid_fraction table" in report.errors[0]
+
+
+def test_cp_latent_alloy_that_does_not_say_where_it_freezes_is_a_warning(tmp_path: Path) -> None:
+    materials, bib = make_repo(tmp_path, named(CP_LATENT_WITHOUT_RELEASE))
+    report = check_materials(materials, bib)
+    assert report.ok, report.errors
+    assert len(report.warnings) == 1, report.warnings
+    assert "example_fictitious_alloy" in report.warnings[0]
+    assert "neither melting_temperature_k nor a solid_fraction table" in report.warnings[0]
+
+    path = materials / "example_fictitious_alloy.toml"
+    path.write_text(CP_LATENT_WITHOUT_RELEASE + SOLID_FRACTION, encoding="utf-8")
+    assert check_materials(materials, bib).warnings == []
+
+
+def test_where_an_alloy_freezes_is_checked_after_merging_the_layers(tmp_path: Path) -> None:
+    materials, bib = make_repo(tmp_path, named(MELTING_ALLOY))
+    user = tmp_path / "user"
+    user.mkdir()
+    # The user layer adds only a liquidus; the public layer has the melting temperature.
+    path = user / "example_fictitious_alloy.toml"
+    path.write_text(CP_LATENT_WITHOUT_RELEASE, encoding="utf-8")
+    report = check_materials(user, bib, public_layer=False, public_dir=materials)
+    assert (report.errors, report.warnings) == ([], [])
+
+    # Neither layer says it: one warning for the merged alloy.
+    public_path = materials / "example_fictitious_alloy.toml"
+    public_path.write_text(CP_LATENT_WITHOUT_RELEASE, encoding="utf-8")
+    report = check_materials(user, bib, public_layer=False, public_dir=materials)
+    assert report.ok, report.errors
+    assert len(report.warnings) == 1, report.warnings
+
+    # A public alloy the user layer does not touch is not the user's to complete.
+    path.unlink()
+    assert check_materials(user, bib, public_layer=False, public_dir=materials).warnings == []
