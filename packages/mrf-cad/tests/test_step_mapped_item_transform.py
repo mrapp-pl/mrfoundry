@@ -255,7 +255,7 @@ def test_an_assembly_placement_without_scale_or_mirror_is_accepted(
         pytest.param(_simple_operator("2."), IDENTITY, r"scales by 2\.0", id="scale"),
         pytest.param(_simple_operator("1."), MIRROR_X, "left-handed frame", id="mirror-x"),
         pytest.param(_simple_operator("1."), MIRROR_Y, "left-handed frame", id="mirror-y"),
-        pytest.param(_COMPLEX_OPERATOR, IDENTITY, "a StepData_UndefinedEntity", id="complex"),
+        pytest.param(_COMPLEX_OPERATOR, IDENTITY, "an entity OCCT does not know", id="complex"),
         pytest.param(
             "FUNCTIONALLY_DEFINED_TRANSFORMATION('','')",
             IDENTITY,
@@ -287,7 +287,7 @@ def test_an_assembly_placement_without_an_operator_is_rejected(tmp_path: Path) -
     )
     assert replaced == 1, "write_step changed the layout this test edits"
     path.write_text(source)
-    with pytest.raises(StepError, match="the transformation is missing"):
+    with pytest.raises(StepError, match="the transformation is missing or not resolved"):
         read_step(path)
 
 
@@ -297,8 +297,51 @@ def test_a_mapped_item_with_a_complex_entity_operator_is_rejected(tmp_path: Path
     simple = _simple_operator("1.")
     assert simple in source
     path.write_text(source.replace(simple, _COMPLEX_OPERATOR))
-    with pytest.raises(StepError, match="does not resolve the transformation") as error:
+    with pytest.raises(StepError, match="OCCT does not resolve it") as error:
         read_step(path)
     assert str(path) in str(error.value)
-    with pytest.raises(ModelImportError, match="does not resolve the transformation"):
+    with pytest.raises(ModelImportError, match="OCCT does not resolve it"):
         StepReader().read(path, None)
+
+
+_COMPLEX_PLACEMENT = (
+    "( AXIS2_PLACEMENT_3D(#9013,#9011) GEOMETRIC_REPRESENTATION_ITEM() PLACEMENT(#9014) "
+    "REPRESENTATION_ITEM('') )"
+)
+
+
+@pytest.mark.parametrize("item", [1, 2])
+@pytest.mark.parametrize(
+    ("placement", "reason"),
+    [
+        pytest.param(_COMPLEX_PLACEMENT, "not an AXIS2_PLACEMENT_3D", id="complex"),
+        pytest.param(_simple_operator("1."), "a StepGeom_CartesianTransf", id="operator"),
+    ],
+)
+def test_an_item_defined_transformation_without_two_placements_is_rejected(
+    tmp_path: Path, item: int, placement: str, reason: str
+) -> None:
+    items = "#9020,#9021" if item == 1 else "#9021,#9020"
+    path = _assembly(tmp_path, "assembly.step", f"ITEM_DEFINED_TRANSFORMATION('','',{items})")
+    extra = (
+        f"#9020 = {placement};\n#9021 = AXIS2_PLACEMENT_3D('',#9014,#9013,#9011);\nENDSEC;\nEND-ISO"
+    )
+    path.write_text(path.read_text().replace("ENDSEC;\nEND-ISO", extra))
+    with pytest.raises(StepError, match=rf"item {item} of the transformation is .*{reason}"):
+        read_step(path)
+
+
+def test_a_scaled_2d_operator_in_a_drawing_next_to_the_model_is_accepted(tmp_path: Path) -> None:
+    """A drawing view may be scaled; it does not place the solid."""
+    path = tmp_path / "drawing.step"
+    write_step(BRepPrimAPI_MakeBox(*BOX_M).Shape(), path)
+    extra = (
+        "#9001 = MAPPED_ITEM('',#9002,#9010);\n"
+        "#9002 = REPRESENTATION_MAP(#11,#10);\n"
+        "#9004 = DRAUGHTING_MODEL('',(#9001),#345);\n"
+        "#9010 = CARTESIAN_TRANSFORMATION_OPERATOR_2D('','','',#9011,#9012,#9014,2.);\n"
+        "#9011 = DIRECTION('',(1.,0.));\n#9012 = DIRECTION('',(0.,1.));\n"
+        "#9014 = CARTESIAN_POINT('',(0.,0.));\n"
+    )
+    path.write_text(path.read_text().replace("ENDSEC;\nEND-ISO", extra + "ENDSEC;\nEND-ISO"))
+    _assert_bounds(path, (0.0, 0.0, 0.0, *BOX_M))

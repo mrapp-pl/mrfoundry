@@ -50,8 +50,9 @@ from OCP.Interface import Interface_Static
 from OCP.Message import Message, Message_Printer
 from OCP.STEPConstruct import STEPConstruct_UnitContext
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
-from OCP.StepData import StepData_StepModel
+from OCP.StepData import StepData_StepModel, StepData_UndefinedEntity
 from OCP.StepGeom import (
+    StepGeom_Axis2Placement3d,
     StepGeom_CartesianPoint,
     StepGeom_CartesianTransformationOperator3d,
     StepGeom_Direction,
@@ -974,12 +975,14 @@ def _placement_operator_problems(model: StepData_StepModel) -> list[str]:
       mirrors (:func:`_operator_problems`);
     - OCCT does not resolve the target of the mapped item (it is ``None``), for example an
       operator written as a complex entity: OCCT leaves the whole transformation out;
-    - the operator of the relationship is neither an ``ITEM_DEFINED_TRANSFORMATION`` nor a
-      ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` that OCCT resolved: OCCT leaves it out too. A
-      complex entity is a ``StepData_UndefinedEntity`` here.
+    - the operator of the relationship is something else than a
+      ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` or an ``ITEM_DEFINED_TRANSFORMATION`` between
+      two ``AXIS2_PLACEMENT_3D`` that OCCT resolved: OCCT leaves it out too
+      (:func:`_relationship_problems`).
 
-    A mapped item with another resolved target is not reported: a placement or a 2D operator
-    is valid there, for example in a drawing. The transformation is not corrected, because
+    Every placement of the file is checked, also one no shape uses, for example in a drawing
+    next to the model. A mapped item with another resolved target is not reported: a 2D
+    operator, for example, is valid in a drawing. The transformation is not corrected, because
     OCCT builds the shape.
     """
     problems: list[str] = []
@@ -990,24 +993,41 @@ def _placement_operator_problems(model: StepData_StepModel) -> list[str]:
             target = entity.MappingTarget()
             if target is None:
                 found = [
-                    "OCCT does not resolve the transformation (for example an operator written "
-                    "as a complex entity) and leaves it out"
+                    "the transformation is missing or OCCT does not resolve it (for example an "
+                    "operator written as a complex entity), so OCCT leaves it out"
                 ]
             elif isinstance(target, StepGeom_CartesianTransformationOperator3d):
                 found = _operator_problems(target)
         elif isinstance(entity, StepRepr_RepresentationRelationshipWithTransformation):
-            operator = entity.TransformationOperator().Value()
-            if isinstance(operator, StepGeom_CartesianTransformationOperator3d):
-                found = _operator_problems(operator)
-            elif not isinstance(operator, StepRepr_ItemDefinedTransformation):
-                found = [
-                    "the transformation is missing"
-                    if operator is None
-                    else f"the transformation is a {type(operator).__name__} (for example an "
-                    f"operator written as a complex entity), which OCCT leaves out"
-                ]
+            found = _relationship_problems(entity)
         problems.extend(f"{_entity_name(index, entity)}: {problem}" for problem in found)
     return problems
+
+
+def _relationship_problems(
+    relationship: StepRepr_RepresentationRelationshipWithTransformation,
+) -> list[str]:
+    """What OCCT applies wrong in the transformation of an assembly placement (#1866)."""
+    operator = relationship.TransformationOperator().Value()
+    if isinstance(operator, StepGeom_CartesianTransformationOperator3d):
+        return _operator_problems(operator)
+    if isinstance(operator, StepRepr_ItemDefinedTransformation):
+        return [
+            f"item {number} of the transformation is {_kind(item)}, not an AXIS2_PLACEMENT_3D, "
+            f"so OCCT leaves the transformation out"
+            for number, item in ((1, operator.TransformItem1()), (2, operator.TransformItem2()))
+            if not isinstance(item, StepGeom_Axis2Placement3d)
+        ]
+    return [f"the transformation is {_kind(operator)}, which OCCT leaves out"]
+
+
+def _kind(entity: object) -> str:
+    """What ``entity`` is, for a message; OCCT returns ``None`` for one it does not resolve."""
+    if entity is None:
+        return "missing or not resolved by OCCT"
+    if isinstance(entity, StepData_UndefinedEntity):
+        return "an entity OCCT does not know (for example one written as a complex entity)"
+    return f"a {type(entity).__name__}"
 
 
 def _operator_problems(operator: StepGeom_CartesianTransformationOperator3d) -> list[str]:
@@ -1569,7 +1589,8 @@ def verify_step_file(shape: TopoDS_Shape, path: str | Path) -> ShapeSignature:
     ``passed`` does not mean the geometry is identical. Not reliably checked: the position of
     edges and vertices outside any face (a shape with no faces passes wherever it is), and the
     position of a flat open shell in a shape that also has a volume, because the shell may add
-    nothing to the volume properties.
+    nothing to the volume properties. The tolerances scale with the box of all faces, so a small
+    move of one part passes when another face is far away.
 
     Returns:
         The signature of the shape read back.
