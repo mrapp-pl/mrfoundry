@@ -94,6 +94,8 @@ def test_a_refused_temporary_file_is_not_named(
         )
 
     if step == "create":
+        # Reported before OCCT translates the shape, which can take seconds.
+        monkeypatch.setattr(step_io, "STEPControl_Writer", None)
         monkeypatch.setattr(step_io, "create_temp_file", refuse_create)
     else:
         monkeypatch.setattr(os, "replace", refuse_replace)
@@ -120,5 +122,6 @@ def test_a_failed_read_back_names_the_target(
         write_step(_box(), target, verify=True)
 
     assert f"no STEP file: {target}" in str(caught.value)
+    assert "Errno None" not in str(caught.value)
     assert ".tmp" not in str(caught.value)
     _assert_untouched(target)

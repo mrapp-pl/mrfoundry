@@ -1422,7 +1422,8 @@ def write_step(
         OSError: ``path`` is a symbolic link that loops (``errno.ELOOP``), or the temporary
             file cannot be created, written or moved into place (for example no permission or
             a full disk). The class and ``errno`` are those of the operating system's error,
-            and ``filename`` is ``path``, never the temporary file.
+            and ``filename`` is ``path``, never the temporary file. An error without
+            ``errno`` has ``path`` in its text only.
     """
     if schema not in _OCCT_SCHEMA:
         raise ValueError(f"unsupported STEP schema {schema!r}; use one of {sorted(_OCCT_SCHEMA)}")
@@ -1450,7 +1451,8 @@ def write_step(
     _check_target_path(file_path)
     target = _resolve_write_target(file_path)
     name = file_path.name if header_file_name is None else header_file_name
-    content = _step_file_bytes(shape, file_path, schema, timestamp, name)
+    # Created before the translation, which can take seconds: a folder that cannot be written
+    # is reported at once.
     try:
         fd, temp_name = create_temp_file(
             target.parent, prefix=_temp_prefix(target.name), suffix=_TEMP_SUFFIX
@@ -1459,6 +1461,7 @@ def write_step(
         raise _write_error(error, file_path) from error
     try:
         os.close(fd)
+        content = _step_file_bytes(shape, file_path, schema, timestamp, name)
         Path(temp_name).write_bytes(content)
         if verify:
             verify_step_file(shape, temp_name)
@@ -1479,6 +1482,9 @@ def _write_error(error: OSError, file_path: Path, temp_name: str | None = None) 
     reason = error.strerror or str(error)  # some errors have only a text
     if temp_name is not None:
         reason = reason.replace(temp_name, str(file_path))
+    if error.errno is None:
+        # Only a text: with a ``filename``, ``OSError`` would print "[Errno None]" before it.
+        return type(error)(f"cannot write the STEP file {file_path}: {reason}")
     return type(error)(error.errno, f"cannot write the STEP file: {reason}", str(file_path))
 
 

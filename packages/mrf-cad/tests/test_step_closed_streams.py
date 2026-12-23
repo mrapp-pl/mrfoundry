@@ -16,10 +16,11 @@ pytestmark = pytest.mark.skipif(
 )
 
 # Writes its result to a file, because the streams are closed: which of the descriptors 0 to 2
-# are open before and after the read, and the number of faces or the error. The second read uses
-# the idle reader process.
+# are open before and after the reads, and the number of faces or the error. The first two reads
+# start a reader process each at the same time; the third uses the one that stays idle.
 _SCRIPT = """
 import os, sys
+from concurrent.futures import ThreadPoolExecutor
 def open_descriptors():
     found = []
     for descriptor in range(3):
@@ -31,8 +32,12 @@ def open_descriptors():
     return found
 before = open_descriptors()
 from mrfoundry.cad import read_step, shape_signature
+def faces_read(path):
+    return shape_signature(read_step(path)).faces
 try:
-    faces = [shape_signature(read_step(sys.argv[1])).faces for _ in range(2)]
+    with ThreadPoolExecutor(2) as pool:
+        faces = list(pool.map(faces_read, [sys.argv[1]] * 2))
+    faces.append(faces_read(sys.argv[1]))
 except Exception as error:
     faces = repr(error)
 after = open_descriptors()
@@ -61,4 +66,4 @@ def test_a_step_file_is_read(tmp_path: Path, closed: str, still_open: list[int])
         stdin=subprocess.DEVNULL,
     )
     # The standard descriptors are left as they were: closed ones stay closed.
-    assert result.read_text(encoding="utf-8") == f"{still_open} {still_open} [6, 6]"
+    assert result.read_text(encoding="utf-8") == f"{still_open} {still_open} [6, 6, 6]"
