@@ -2,7 +2,8 @@
 
 ``Path.is_file``, ``Path.is_dir`` and ``Path.exists`` raise on Python 3.13 when the system
 refuses the check, and return ``False`` from Python 3.14 on. Each test runs with the methods of
-the running Python and with the behavior of Python 3.14.
+the running Python and with the behavior of Python 3.14. The refusal is a patch of
+``Path.stat``, which these methods call on Python 3.13 but not on 3.14.
 """
 
 import errno
@@ -185,6 +186,9 @@ def test_license_notices_that_cannot_be_checked_are_reported(
     uncaught: list[BaseException],
     shown: list[tuple[str, str]],
 ) -> None:
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QDesktopServices
+
     from mrfoundry.app.notices import NOTICES_FOLDER, NOTICES_NAME
 
     notices = tmp_path.resolve() / NOTICES_FOLDER / NOTICES_NAME
@@ -192,11 +196,19 @@ def test_license_notices_that_cannot_be_checked_are_reported(
     notices.write_text("notices", encoding="utf-8")
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", str(tmp_path / "mrfoundry.exe"))
+    opened: list[QUrl] = []
+
+    def fake_open(url: QUrl) -> bool:
+        opened.append(url)
+        return True
+
+    monkeypatch.setattr(QDesktopServices, "openUrl", fake_open)
     refuse(notices)
 
     window.licenses_action.trigger()
 
     assert uncaught == []
+    assert opened == []
     assert shown == [("Third-party licenses", f"The file could not be opened: {notices}")]
 
 
