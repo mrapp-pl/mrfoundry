@@ -97,6 +97,7 @@ from mrfoundry.core.units import (
     m_to_mm,
     mm_to_m,
 )
+from mrfoundry.project.archive import existing_regular_file, keep_owner_and_mode
 
 __all__ = [
     "STEP_READ_TIMEOUT_S",
@@ -210,6 +211,7 @@ _WORK_LIBRARY_READ_OK = 0
 # a name never has fewer UTF-8 bytes than UTF-16 units, so 255 UTF-8 bytes fits both.
 _MAX_NAME_BYTES = 255
 _TEMP_RANDOM_BYTES = 16  # ``create_temp_file`` puts 16 hex digits between prefix and suffix
+_PRIVATE_MODE = 0o600  # of the temporary file while it replaces an existing file
 _TEMP_SUFFIX = ".tmp"
 
 
@@ -1631,6 +1633,15 @@ def write_step(
     then goes in that file's directory. The FILE_NAME header still holds the final name
     of ``path`` (the link), unless ``header_file_name`` is given.
 
+    An existing regular file that is replaced (through a symbolic link, the link target)
+    keeps its permission bits (not set-user-ID, set-group-ID or sticky), owner and group as
+    far as the process may set them, as ``save_project`` does (see
+    :func:`~mrfoundry.project.archive.keep_owner_and_mode`). If the group is not kept, the new
+    group gets no more than the old bits for others (``0o660`` becomes ``0o600``). A read-only
+    file is replaced and stays read-only. Until the new file is complete, and with ``verify``
+    read back, only its owner may read the temporary file. A new file follows the umask. On
+    Windows nothing is copied.
+
     The OCCT writer is configured through process-wide parameters. They are restored
     after the call; access to them is serialized with a module-level lock.
 
@@ -1651,11 +1662,12 @@ def write_step(
         NotADirectoryError: the parent of ``path`` exists but is not a directory, or
             ``path`` is a symbolic link whose target's parent is not a directory (the error
             names ``path``). Nothing is written.
-        OSError: ``path`` is a symbolic link that loops (``errno.ELOOP``), or the temporary
-            file cannot be created, written or moved into place (for example no permission or
-            a full disk). The class and ``errno`` are those of the operating system's error,
-            and ``filename`` is ``path``, never the temporary file. An error without
-            ``errno`` has ``path`` in its text only.
+        OSError: ``path`` is a symbolic link that loops (``errno.ELOOP``), the status of the
+            file to replace cannot be read, or the temporary file cannot be created, written,
+            given the mode of the replaced file or moved into place (for example no
+            permission or a full disk). The class and ``errno`` are those of the operating
+            system's error, and ``filename`` is ``path``, never the temporary file. An error
+            without ``errno`` has ``path`` in its text only.
     """
     if schema not in _OCCT_SCHEMA:
         raise ValueError(f"unsupported STEP schema {schema!r}; use one of {sorted(_OCCT_SCHEMA)}")
@@ -1686,17 +1698,28 @@ def write_step(
     # Created before the translation, which can take seconds: a folder that cannot be written
     # is reported at once.
     try:
+        existing = existing_regular_file(target)
         fd, temp_name = create_temp_file(
             target.parent, prefix=_temp_prefix(target.name), suffix=_TEMP_SUFFIX
         )
     except OSError as error:
         raise _write_error(error, file_path) from error
     try:
-        os.close(fd)
+        try:
+            if existing is not None:
+                # The final mode comes last, because it may stop the owner from reading the
+                # file back. Until then nobody else may read what can be a private file.
+                with contextlib.suppress(OSError):  # a file system without modes
+                    os.fchmod(fd, _PRIVATE_MODE)
+        finally:
+            os.close(fd)
         content = _step_file_bytes(shape, file_path, schema, timestamp, name)
         Path(temp_name).write_bytes(content)
         if verify:
             verify_step_file(shape, temp_name)
+        if existing is not None:
+            with open(temp_name, "rb") as file:
+                keep_owner_and_mode(file.fileno(), existing)
         os.replace(temp_name, target)
     except BaseException as error:
         with contextlib.suppress(OSError):
