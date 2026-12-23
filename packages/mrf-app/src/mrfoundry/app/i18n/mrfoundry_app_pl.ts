@@ -747,6 +747,14 @@
         <translation>{share} % powierzchni leży na przekrojach, w poprzek których jest mniej wokseli niż wymagane, więc pole odległości w nich i szacunek najcieńszej ścianki są niepewne. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
     </message>
     <message>
+        <source>A voxel spacing of at most {spacing} mm is within the tolerance of this check.</source>
+        <translation>Rozmiar woksela najwyżej {spacing} mm mieści się w tolerancji tego sprawdzenia.</translation>
+    </message>
+    <message>
+        <source>Try a voxel spacing of at most {spacing} mm; it may need a further refinement.</source>
+        <translation>Spróbuj rozmiaru woksela najwyżej {spacing} mm; może być potrzebne dalsze zagęszczenie siatki.</translation>
+    </message>
+    <message>
         <source>A section of about {thickness} mm next to a thicker one is not counted as a wall, so the thinnest-wall estimate may be too large. If that section matters, give the thinnest wall thickness explicitly.</source>
         <translation>Przekrój o grubości około {thickness} mm przy grubszym nie jest liczony jako ścianka, więc szacunek najcieńszej ścianki może być za duży. Jeśli ten przekrój jest istotny, podaj jawnie grubość najcieńszej ścianki.</translation>
     </message>
