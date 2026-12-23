@@ -966,3 +966,116 @@ def test_a_moved_and_an_unfed_hot_spot_are_named(analyzed: MainWindow) -> None:
     moved = _warning_items(panel.convergence_label.text())
     assert moved[1].startswith("Gorący węzeł 2 przy h, położenie ")
     assert ", dopasowany do gorącego węzła 1 przy h/2: " in moved[1]
+
+
+@pytest.fixture
+def sized_window(
+    qapp: QApplication,
+    tmp_path: Path,
+    dispose_window: Callable[[QApplication, MainWindow], None],
+) -> Iterator[Callable[[tuple[int, int] | None], MainWindow]]:
+    """Open a window (without the 3D view, so it can be shown everywhere) of a given size.
+
+    ``None`` keeps the size and the dock layout stored by the window closed before it.
+    """
+    from PySide6.QtCore import QSettings
+
+    from mrfoundry.app.main import create_main_window
+
+    opened: list[MainWindow] = []
+
+    def open_window(size_px: tuple[int, int] | None) -> MainWindow:
+        settings = QSettings(str(tmp_path / "sized.ini"), QSettings.Format.IniFormat)
+        main_window = create_main_window(qapp, settings, language="en", view_3d=False)
+        opened.append(main_window)
+        if size_px is not None:
+            main_window.resize(*size_px)
+        main_window.show()
+        qapp.processEvents()
+        return main_window
+
+    yield open_window
+    for main_window in opened:
+        _wait_idle(main_window)
+        dispose_window(qapp, main_window)
+
+
+def _analyze_dumbbell(window: MainWindow) -> None:
+    window.show_surface(_dumbbell())
+    assert window.start_analysis(AnalysisResolution(spacing_mm=_SPACING_MM))
+    _wait_idle(window)
+
+
+def _find_and_lay_out(window: MainWindow) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    _find(window)
+    QApplication.processEvents()
+
+
+def _set_panel_height(window: MainWindow, height_px: int) -> None:
+    """Do what dragging the edge between the view and the panel does."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
+
+    window.resizeDocks([_panel(window)], [height_px], Qt.Orientation.Vertical)
+    QApplication.processEvents()
+    assert _panel(window).height() == height_px
+
+
+@pytest.mark.parametrize("size_px", [(1920, 1080), (1280, 720)])
+def test_the_panel_leaves_the_view_the_larger_part_of_the_height(
+    sized_window: Callable[[tuple[int, int] | None], MainWindow], size_px: tuple[int, int]
+) -> None:
+    window = sized_window(size_px)
+    _analyze_dumbbell(window)
+    view = window.centralWidget()
+    assert view is not None
+    height_before = view.height()
+    _find_and_lay_out(window)
+    panel = _panel(window)
+    assert window.height() == size_px[1]
+    assert view.height() > panel.height()
+    assert view.height() > height_before / 2
+    # The scroll bar reaches what does not fit.
+    assert panel.scroll_area.verticalScrollBar().maximum() > 0
+
+
+@pytest.mark.parametrize("height_px", [200, 400])
+def test_a_height_the_user_gave_the_panel_is_kept(
+    sized_window: Callable[[tuple[int, int] | None], MainWindow], height_px: int
+) -> None:
+    window = sized_window((1280, 720))
+    _analyze_dumbbell(window)
+    _find_and_lay_out(window)
+    _set_panel_height(window, height_px)
+    _find_and_lay_out(window)  # the panel stays shown
+    assert _panel(window).height() == height_px
+    _analyze_dumbbell(window)  # hides the panel
+    assert _panel(window).isHidden()
+    _find_and_lay_out(window)
+    assert _panel(window).height() == height_px
+
+    window.close()
+    reopened = sized_window(None)
+    _analyze_dumbbell(reopened)
+    _find_and_lay_out(reopened)
+    assert _panel(reopened).height() == height_px
+
+
+def test_the_height_is_limited_only_below_the_view(
+    sized_window: Callable[[tuple[int, int] | None], MainWindow],
+) -> None:
+    from PySide6.QtCore import Qt
+
+    window = sized_window((1280, 720))
+    _analyze_dumbbell(window)
+    _find_and_lay_out(window)
+    area = _panel(window).scroll_area
+    limited = area.sizeHint().height()
+    window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, _panel(window))
+    assert area.sizeHint().height() > limited
+    window.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, _panel(window))
+    assert area.sizeHint().height() == limited
+    _panel(window).setFloating(True)
+    assert area.sizeHint().height() > limited
