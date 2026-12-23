@@ -90,12 +90,12 @@ def test_dumbbell_lists_two_zones_in_mm(dumbbell: Path, capsys: pytest.CaptureFi
         f"hot spots of {dumbbell} (analysis 1, geometric method)",
         "min prominence: 6.928 mm",
         "zones: 2",
-        "zone 1: position (22, 18, 18) mm, r = 20 mm, prominence -, V = 65.28 cm3, "
-        "M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0",
-        "zone 2: position (98, 18, 18) mm, r = 20 mm, prominence 16 mm, V = 65.28 cm3, "
-        "M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0",
+        "zone 1: position (22, 18, 18) mm, r = 18 mm, prominence -, V = 65.28 cm3, "
+        "M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0",
+        "zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 65.28 cm3, "
+        "M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0",
         "necks: 1",
-        "neck: zones 1-2, radius 4 mm",
+        "neck: zones 1-2, radius 3 mm",
         "k = r / M is a number for comparison only, not a classification",
     ]
     # safe for the Windows console code pages; the folder of the project can have any name
@@ -221,9 +221,9 @@ def test_convergence_prints_h_and_half_h(
         "convergence: spacing h = 4 mm, h/2 = 2 mm",
         "hot spots: 2 at h, 2 at h/2, 2 matched",
         "match: zone 1 at h = zone 1 at h/2: position (22, 18, 18) mm -> (21, 19, 19) mm, "
-        "shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 20 -> 20 mm",
+        "shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 18 -> 19 mm",
         "match: zone 2 at h = zone 2 at h/2: position (98, 18, 18) mm -> (99, 19, 19) mm, "
-        "shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 20 -> 20 mm",
+        "shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 18 -> 19 mm",
         "largest shift 1.732 mm, largest offset 1.732 mm, limit 5.196 mm",
         "result: converged: every hot spot has a counterpart on the other grid and its "
         "position is within its offset limit (the shift can exceed the limit where the "
@@ -257,8 +257,8 @@ def test_riser_zone_prints_routes(dumbbell: Path, capsys: pytest.CaptureFixture[
     start = out.index("feeding routes: riser zones 1")
     assert out[start:] == [
         "feeding routes: riser zones 1",
-        "route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 4 mm, max deficit 16 mm",
-        "neck: zones 1-2, radius 4 mm, far peak zone 2 r = 20 mm, deficit 16 mm",
+        "route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 3 mm, max deficit 15 mm",
+        "neck: zones 1-2, radius 3 mm, far peak zone 2 r = 18 mm, deficit 15 mm",
         "unfed zones: none",
     ]
     assert not any(line.startswith("convergence") for line in out)

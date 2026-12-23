@@ -341,11 +341,11 @@ TILTED_TO_MIDDLE_M = {
 }
 # ... and the shift of the position between h = 4 mm and h/2.
 TILTED_SHIFT_M = {
-    "cylinder": 0.0670,
-    "plate": 0.0479,
-    "l_junction": 0.0581,
-    "t_junction": 0.0524,
-    "x_junction": 0.0309,
+    "cylinder": 0.0590,
+    "plate": 0.1284,
+    "l_junction": 0.0451,
+    "t_junction": 0.0338,
+    "x_junction": 0.0288,
 }
 
 
@@ -403,18 +403,14 @@ def test_convergence_on_tilted_solids() -> None:
     # and position"): the position moves along the flat maximum, but the coarse position
     # still lies in the fine core, so the check does not warn.
     shifts: dict[str, float] = {}
-    warned = []
     for name in TILTED_SOLIDS:
         for angles_deg in TILT_ANGLES_DEG:
             mesh, _ = _tilted(T0_SOLIDS[name], angles_deg)
             convergence = hot_spot_convergence(mesh, 0.004)
             (match,) = convergence.comparison.matches
-            if convergence.warnings:
-                warned.append((name, angles_deg))
-                continue
+            assert not convergence.warnings
             assert match.position_converged
             shifts[name] = max(shifts.get(name, 0.0), match.shift_m)
-    assert warned == [("plate", (1, 2, 0))]
     assert shifts == pytest.approx(TILTED_SHIFT_M, abs=1e-4)
 
 

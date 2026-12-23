@@ -153,7 +153,8 @@ Measured on the T0 cylinder, plate, L, T and X junction rotated about the center
 bounding box by the extrinsic x, y, z angles (1, 2, 0), (5, 3, 0), (33, -12, 7) and
 (10, 20, 30) degrees, at the default grid and at 2.5 mm (``test_position_on_tilted_solids``,
 slow; one case, the plate rotated by (1, 2, 0) degrees at 2.5 mm, holds an unresolved
-maximum and warns, and is left out):
+maximum and warns, and is left out), on the field of a bare grid except for the convergence
+check, which uses the exact field:
 
 * The position lies within 4.7 mm of the axis of the cylinder (at its default grid, 15.8 mm
   voxels) and within 2.0 mm of the mid-plane of the plate and of the junction lines.
@@ -162,9 +163,10 @@ maximum and warns, and is left out):
   junction. The rule of version 2 (the core voxel nearest to the core centroid) gives 14,
   3, 22, 18 and 3 mm on the same cores.
 * The convergence check h vs h/2 at 4 mm (:mod:`.hot_spot_convergence`;
-  ``test_convergence_on_tilted_solids``, slow): the position moves by up to 67 mm (the
-  cylinder), against 30 mm (the L) with the rule of version 2. The coarse position still
-  lies in the fine core, so the check does not warn.
+  ``test_convergence_on_tilted_solids``, slow): the position moves by up to 128 mm (the
+  plate) and 59 mm (the cylinder). The coarse position still lies in the fine core, so the
+  check does not warn. On the field of a bare grid the largest shift was 67 mm (the
+  cylinder), against 30 mm (the L) with the rule of version 2.
 * The core centroid lies at the middle of the cylinder, the plate and the X junction
   (within 0.1 mm), but 14.5 to 27.6 mm from the junction line of the L and T junction.
 

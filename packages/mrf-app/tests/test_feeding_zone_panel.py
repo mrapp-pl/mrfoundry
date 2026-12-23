@@ -854,7 +854,7 @@ def test_the_worst_neck_of_a_route_need_not_be_its_first(window: MainWindow) -> 
 
 def test_zone_and_convergence_warnings_name_their_hot_spot(window: MainWindow) -> None:
     # Issue #1957, example 2.
-    panel = _show_chain_zones(window, AnalysisResolution(spacing_mm=9.0))
+    panel = _show_chain_zones(window, AnalysisResolution(spacing_mm=8.0))
     analysis = panel.analysis
     assert analysis is not None
     _wait_for_job(window, window.check_hot_spot_convergence())
@@ -863,10 +863,10 @@ def test_zone_and_convergence_warnings_name_their_hot_spot(window: MainWindow) -
     assert [spot.zone for spot in result.comparison.unmatched_fine] == [3, 4]
 
     spots = (
-        ("1", "h", "92.5; -4.375; -4.375"),
-        ("2", "h", "173.5; -4.375; -4.375"),
-        ("3", "h/2", "0.25; -2.188; -2.188"),
-        ("4", "h/2", "234.3; -2.188; -2.188"),
+        ("1", "h", "87.21; 0; 0"),
+        ("2", "h", "174.6; 0; 0"),
+        ("3", "h/2", "1.838; -1.944; -1.944"),
+        ("4", "h/2", "236.1; -1.944; -1.944"),
     )
     expected = {
         "en": [f"Hot spot {z} at {grid}, position {xyz} mm" for z, grid, xyz in spots],
