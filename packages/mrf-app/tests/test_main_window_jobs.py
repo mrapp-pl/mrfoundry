@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from mrfoundry.app.background_jobs import ProgressJob, ProgressReporter
 from mrfoundry.workflow import STAGE_HOT_SPOTS, StageReporter
 
 if TYPE_CHECKING:
@@ -240,6 +241,48 @@ def test_a_job_hands_its_outcome_to_one_handler_on_the_gui_thread_and_then_ends(
     assert outcome == [(name, result, gui_thread, True, True, None, 0)]
     assert ended == [("job_finished", _JOB_KIND, not fails, False)]
     assert _state(window) == before
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["success", "failure"])
+def test_the_signals_of_the_worker_reach_the_methods_of_the_window_on_the_gui_thread(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    from mrfoundry.app.main_window import MainWindow
+
+    slots: list[tuple[str, bool]] = []
+    gui_thread = threading.get_ident()
+
+    def spy_on(name: str) -> None:
+        method = getattr(MainWindow, name)
+
+        def spy(self: MainWindow, *args: object) -> None:
+            slots.append((name, threading.get_ident() == gui_thread))
+            method(self, *args)
+
+        monkeypatch.setattr(MainWindow, name, spy)
+
+    for name in (
+        "_on_job_stage",
+        "_on_job_progress",
+        "_on_job_succeeded",
+        "_on_job_failed",
+        "_on_worker_finished",
+    ):
+        spy_on(name)
+
+    def job(report_stage: StageReporter, report_progress: ProgressReporter) -> object:
+        report_stage(STAGE_HOT_SPOTS)
+        report_progress(3, 10)
+        return _job(_ERROR if fails else None)(report_stage)
+
+    assert window._start_job(_JOB_KIND, ProgressJob(job), on_success=_ignore, on_failure=_ignore)
+    assert _wait_until(lambda: not window.is_busy)
+    assert slots == [
+        ("_on_job_stage", True),
+        ("_on_job_progress", True),
+        ("_on_job_failed" if fails else "_on_job_succeeded", True),
+        ("_on_worker_finished", True),
+    ]
 
 
 def test_the_window_shows_the_message_the_success_handler_left(window: "MainWindow") -> None:
