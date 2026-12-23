@@ -66,7 +66,9 @@ a new window starts with its panels hidden and the tool bar shown. A stored layo
 read is ignored and the window opens at its default size.
 
 **Help > User guide** (F1) opens the user guide ([docs/user/](user/README.md)) in a window of its
-own, at its contents page. It works offline: the pages are part of the installed app. **Back**,
+own. The first time after the app starts, it opens at the contents page of the guide. After that
+it comes back at the page you left open, even if you closed the window; **Contents** leads to the
+contents page. The guide works offline: the pages are part of the installed app. **Back**,
 **Forward** and **Contents** move between the pages, and a link to another page of the guide
 opens it (at the heading the link names, if any). A link to a page outside the guide (such as this reference page) is not followed: the
 window says the page is not available offline. A link to a network address is never opened; the
@@ -544,6 +546,8 @@ status bar and in the project list.
   volume or surface check); a gap narrower than a voxel is closed (the gap check; only a finer
   voxel spacing helps); too much of the surface lies on sections with too few voxels across
   them (the thin-section check); a section next to a thicker one is not counted as a wall; the
+  model lies far from the origin compared with the voxel spacing, so the same model stored with
+  other precision may give a different voxel mask (move the model nearer the origin); the
   modulus is unreliable, may be too large, or is undefined. Most say what to do, for example to
   give a finer voxel spacing, which you can do in the dialog "Analysis resolution" (Analysis >
   Analyze) or with `mrf analyze` (see [cli.md](cli.md)).
@@ -554,8 +558,8 @@ status bar and in the project list.
 A project is one `.mrcast` file holding the casting model and the stored analyses with their
 distance fields. Analyses are saved when they finish, so the file is normally current already.
 
-A change of the mold top or of the parting plane is not written until you save. **File > Save**
-reads the file again and merges: every analysis already in the file is kept
+A change of the mold top, of the parting plane or of the alloy is not written until you save.
+**File > Save** reads the file again and merges: every analysis already in the file is kept
 (for example one added meanwhile by `mrf analyze`), and one the window holds but the file lacks
 is added back. If the file is gone, the window's state is written. The status bar then says
 "Project saved: \<file>". A warning dialog appears if the file cannot be read, holds another
@@ -569,10 +573,11 @@ after a question (see [Replacing files](#replacing-files)). The status bar then 
 "Project saved: \<file>".
 
 - **With a project open** the dialog starts at the project's file. The project as the window
-  holds it, unsaved changes of the mold top and the parting plane included, is written to the
-  new file, merged with the analyses of the open file as **File > Save** merges them. The window
-  then holds the new file: its name is in the title bar and **File > Save** writes to it. The old
-  file is read but not changed. Choosing the open file itself is the same as **File > Save**.
+  holds it, unsaved changes of the mold top, the parting plane and the alloy included, is
+  written to the new file, merged with the analyses of the open file as **File > Save** merges
+  them. The window then holds the new file: its name is in the title bar and **File > Save**
+  writes to it. The old file is read but not changed. Choosing the open file itself is the same
+  as **File > Save**.
   If the open file is gone, the project as the window holds it is written, without a warning.
   In two other cases the analyses of the open file cannot be merged. The project as the window
   holds it is then still written to the new file, and "Analyses not merged" says why:
@@ -610,8 +615,8 @@ thread right after it. It writes the report of the project **as saved in its fil
 bar says
 "Report written: \<file>".
 
-Edits that are not saved yet (mold top, parting plane) would be missing from the report. With
-unsaved changes the app therefore first asks, in the dialog "Unsaved changes": "The project
+Edits that are not saved yet (mold top, parting plane, alloy) would be missing from the report.
+With unsaved changes the app therefore first asks, in the dialog "Unsaved changes": "The project
 \<name> has unsaved changes that the report would not show. Save them before exporting?" The
 buttons are "Save and export" (the default), "Export saved version" (the report shows the file
 as it was saved) and Cancel. The file dialog comes after this question; cancelling either one
