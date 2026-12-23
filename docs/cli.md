@@ -806,8 +806,9 @@ every surface. It also adds one STEP parse and some integrations per export. The
 runs on a temporary file before it is moved into place, so if it fails the command prints an
 error and exits with status 1, and no output file is created (an existing file that `--force`
 would have replaced is left unchanged). On Linux and macOS, a file that `--force` replaces keeps
-its permission bits, and its owner and group as far as the process may set them, by the same rule
-as a saved project ("File mode and owner" in [mrcast-format.md](mrcast-format.md)).
+its permission bits, owner and group as far as the process may set them, by the same rule as a
+saved project ("File mode and owner" in [mrcast-format.md](mrcast-format.md)); if the group cannot
+be kept, the group bits may be reduced.
 
 ```text
 $ mrf export-step --help
