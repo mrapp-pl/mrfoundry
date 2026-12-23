@@ -368,6 +368,22 @@
         <translation>Ostrzeżenia:</translation>
     </message>
     <message>
+        <source>Zone {zone}</source>
+        <translation>Strefa {zone}</translation>
+    </message>
+    <message>
+        <source>Hot spot {zone} at {grid}, position {position} mm</source>
+        <translation>Gorący węzeł {zone} przy {grid}, położenie {position} mm</translation>
+    </message>
+    <message>
+        <source>Hot spot {zone} at h, position {position} mm, matched with hot spot {fine_zone} at h/2</source>
+        <translation>Gorący węzeł {zone} przy h, położenie {position} mm, dopasowany do gorącego węzła {fine_zone} przy h/2</translation>
+    </message>
+    <message>
+        <source>Zone {zone}, worst neck between zones {far} and {near}, position {position} mm</source>
+        <translation>Strefa {zone}, najgorsze przewężenie między strefami {far} i {near}, położenie {position} mm</translation>
+    </message>
+    <message>
         <source>Feeding routes: select the zones that carry a riser in the zone table (Ctrl+click for more than one); there is no default.</source>
         <translation>Drogi zasilania: zaznacz w tabeli stref strefy, na których stoi nadlew (Ctrl+klik, aby zaznaczyć więcej niż jedną); nie ma wartości domyślnej.</translation>
     </message>

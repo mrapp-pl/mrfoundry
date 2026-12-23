@@ -5,22 +5,29 @@ from __future__ import annotations
 import sys
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
 
+from mrfoundry.analysis.modulus import (
+    MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_VOLUME_DEVIATION_QUANTITY,
+)
 from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.app.feeding_zone_rows import length_mm_text
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.workflow import STAGE_HOT_SPOTS, STAGE_ZONE_MODULI
+from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
 
     from mrfoundry.app.feeding_zone_panel import FeedingZonePanel
     from mrfoundry.app.main_window import MainWindow
+    from mrfoundry.project import AnalysisWarning
 
 pytestmark = pytest.mark.gui
 
@@ -766,3 +773,166 @@ def test_position_far_from_the_origin_agrees_with_the_layer_position(window: Mai
             field_panel.slider.setValue(zone.index[axis] + 1)  # layers are counted from 1
             assert field_panel.position_text().endswith(f" = {shown[axis]} mm")
         assert abs(float(shown[0]) - zone.position_m[0] * 1000.0) <= _SPACING_MM / 2
+
+
+_CHAIN_BOXES_MM = (
+    (0.0, (40.0, 40.0, 40.0)),
+    (35.0, (30.0, 16.0, 16.0)),
+    (85.0, (70.0, 70.0, 70.0)),
+    (135.0, (30.0, 20.0, 20.0)),
+    (175.0, (50.0, 50.0, 50.0)),
+    (210.0, (20.0, 10.0, 10.0)),
+    (235.0, (30.0, 30.0, 30.0)),
+)
+"""The model of issue #1957: center x and size of boxes centered on the x axis, in mm."""
+
+
+def _chain() -> SurfaceMesh:
+    boxes = tuple(
+        (
+            ((x - size[0] / 2) / 1e3, -size[1] / 2e3, -size[2] / 2e3),
+            ((x + size[0] / 2) / 1e3, size[1] / 2e3, size[2] / 2e3),
+        )
+        for x, size in _CHAIN_BOXES_MM
+    )
+    mesh = t0.boxes_union_mesh(boxes)
+    return SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
+
+
+def _show_chain_zones(window: MainWindow, resolution: AnalysisResolution) -> FeedingZonePanel:
+    window.show_surface(_chain())
+    assert window.start_analysis(resolution)
+    _wait_idle(window)
+    _find(window)
+    return _panel(window)
+
+
+def _warning_items(text: str) -> list[str]:
+    """The warnings of a panel text, without the bullet."""
+    return [line.removeprefix("• ") for line in text.splitlines() if line.startswith("• ")]
+
+
+def test_route_warnings_name_their_zone_and_worst_neck(window: MainWindow) -> None:
+    # Issue #1957, example 1: zones 1 and 3 had the same sentence.
+    panel = _show_chain_zones(window, AnalysisResolution(thinnest_wall_mm=10.0))
+    panel.select_zone(2)
+    _wait_for_job(window, window.find_feeding_routes())
+    result = panel.routes
+    assert result is not None
+    assert [route.zone for route in result.routes] == [1, 3, 4]
+
+    english = _warning_items(panel.routes_warnings_label.text())
+    window.set_language("pl")
+    polish = _warning_items(panel.routes_warnings_label.text())
+
+    assert len(english) == len(set(english)) == len(result.warnings) == 3
+    assert len(polish) == len(set(polish)) == 3
+    assert english[0].startswith(
+        "Zone 1, worst neck between zones 1 and 2, position 135; -1.25; -1.25 mm: "
+        "A feeding zone without its own riser is an isolated hot spot"
+    )
+    assert polish[0].startswith(
+        "Strefa 1, najgorsze przewężenie między strefami 1 i 2, położenie 135; -1,25; -1,25 mm: "
+    )
+    for route, en, pl in zip(result.routes, english, polish, strict=True):
+        assert en.startswith(f"Zone {route.zone}, worst neck between zones ")
+        assert pl.startswith(f"Strefa {route.zone}, najgorsze przewężenie między strefami ")
+
+
+def test_zone_and_convergence_warnings_name_their_hot_spot(window: MainWindow) -> None:
+    # Issue #1957, example 2.
+    panel = _show_chain_zones(window, AnalysisResolution(spacing_mm=9.0))
+    analysis = panel.analysis
+    assert analysis is not None
+    _wait_for_job(window, window.check_hot_spot_convergence())
+    result = panel.convergence
+    assert result is not None
+    assert [spot.zone for spot in result.comparison.unmatched_fine] == [3, 4]
+
+    for language, zone_word, spot_word, at in (
+        ("en", "Zone", "Hot spot", "at"),
+        ("pl", "Strefa", "Gorący węzeł", "przy"),
+    ):
+        window.set_language(language)
+        zone_items = _warning_items(panel.warnings_label.text())
+        assert len(zone_items) == len(set(zone_items)) == len(analysis.warnings)
+        for zone in analysis.zones:
+            own = [w for w in analysis.warnings if f"hot spot {zone.zone} " in w.message]
+            named = [i for i in zone_items if i.startswith(f"{zone_word} {zone.zone}: ")]
+            assert len(named) == len(own)
+
+        items = _warning_items(panel.convergence_label.text())
+        assert len(items) == len(result.warnings)
+        spot_items = [item for item in items if item.startswith(spot_word)]
+        assert len(spot_items) == len(set(spot_items))
+        for spot in result.comparison.unmatched_fine:
+            start = f"{spot_word} {spot.zone} {at} h/2, "
+            assert any(item.startswith(start) for item in spot_items)
+
+
+def _shared_warning(quantity: str) -> AnalysisWarning:
+    from mrfoundry.project import AnalysisWarning
+
+    return AnalysisWarning(code="out_of_range", message="shared", quantity=quantity, value=0.2)
+
+
+@pytest.mark.parametrize(
+    "quantity",
+    [
+        MODULUS_VOLUME_DEVIATION_QUANTITY,
+        MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        ZONE_REFERENCE_VOLUME_QUANTITY,
+    ],
+)
+def test_a_warning_about_the_whole_casting_names_no_zone(
+    analyzed: MainWindow, quantity: str
+) -> None:
+    _find(analyzed)
+    panel = _panel(analyzed)
+    result = panel.analysis
+    assert result is not None
+    warning = _shared_warning(quantity)
+    zones = tuple(replace(zone, warnings=(warning,)) for zone in result.zones)
+    panel.set_analysis(replace(result, zones=zones, warnings=(warning,)))
+    (item,) = _warning_items(panel.warnings_label.text())
+    assert not item.startswith("Zone")
+
+
+def test_a_moved_and_an_unfed_hot_spot_are_named(analyzed: MainWindow) -> None:
+    from mrfoundry.analysis.feeding import feeding_routes
+    from mrfoundry.analysis.hot_spot_convergence import HOT_SPOT_POSITION_OFFSET_QUANTITY
+    from mrfoundry.core.validity import RuleWarning, WarningCode
+
+    _find(analyzed)
+    panel = _panel(analyzed)
+    _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
+    result, analysis = panel.convergence, panel.analysis
+    assert result is not None
+    assert analysis is not None
+    # Two equal warnings: only the pair they belong to tells them apart.
+    matches = tuple(
+        replace(
+            match,
+            warning=RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=HOT_SPOT_POSITION_OFFSET_QUANTITY,
+                value=0.01,
+                message="moved",
+            ),
+        )
+        for match in result.comparison.matches
+    )
+    warnings = tuple(match.warning for match in matches if match.warning is not None)
+    comparison = replace(result.comparison, matches=matches, warnings=warnings)
+    panel.set_convergence(replace(result, comparison=comparison))
+    panel.set_routes(feeding_routes(analysis.hot_spots, ()))
+
+    moved = _warning_items(panel.convergence_label.text())
+    assert [item.split(", position")[0] for item in moved] == ["Hot spot 1 at h", "Hot spot 2 at h"]
+    assert "matched with hot spot 2 at h/2: When the voxel spacing is halved" in moved[1]
+    unfed = _warning_items(panel.routes_warnings_label.text())
+    assert [item.split(": ")[0] for item in unfed] == ["Zone 1", "Zone 2"]
+    analyzed.set_language("pl")
+    moved = _warning_items(panel.convergence_label.text())
+    assert moved[1].startswith("Gorący węzeł 2 przy h, położenie ")
+    assert ", dopasowany do gorącego węzła 2 przy h/2: " in moved[1]

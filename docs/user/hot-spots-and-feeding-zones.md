@@ -88,7 +88,9 @@ threshold is set with `--min-prominence-mm`, and the value used is printed.
 ## Warnings
 
 Every result outside what the grid can resolve produces a warning, never a silent number.
-The texts below are the English texts of the app's warning panel.
+The texts below are the English texts of the app's warning panel. When a warning is about one
+zone, the panel puts the zone in front of the text, for example "Zone 1: A feeding zone holds a
+local maximum 8.75 mm high ...". A warning about the whole casting has no zone in front.
 
 **A hot spot is too small for the grid.** The inscribed diameter of a hot spot is less than 4
 voxels. "A hot spot has an inscribed diameter of only N voxels (at least 4 are needed); its
@@ -139,17 +141,19 @@ again.
 
 Whether the hot spots depend on the grid is tested by finding them on two grids of the same
 casting, with the voxel spacing `h` and with `h / 2`, and comparing the two sets. Matched hot
-spots are paired by position, and the comparison warns in these cases:
+spots are paired by position, and the comparison warns in these cases (the app puts the hot spot,
+its grid and its position in front of the text, except for the number of hot spots):
 
 - **The number of hot spots changes** when the spacing is halved. "The number of hot spots
   changes when the voxel spacing is halved; the hot spots depend on the grid. Use the finer
   voxel spacing."
 - **A hot spot has no counterpart** on the other grid. "A hot spot found at one voxel spacing
   has no counterpart at the other; the hot spots depend on the grid. Use the finer voxel
-  spacing."
+  spacing." In front of it stands, for example, "Hot spot 3 at h/2, position X; Y; Z mm".
 - **A position moves.** "When the voxel spacing is halved, a hot spot lies N mm from where
   the finer grid places it, more than the two voxel sizes allow; its position depends on the
-  grid. Use the finer voxel spacing."
+  grid. Use the finer voxel spacing." In front of it stands, for example, "Hot spot 1 at h,
+  position X; Y; Z mm, matched with hot spot 2 at h/2".
 
 All three mean the same thing: the result depends on the grid, so **use the finer voxel
 spacing** and check again. A comparison without these warnings means that the set of hot spots
@@ -167,7 +171,9 @@ routes are our own choice, with no literature for how to pick the route. The mod
 criterion but takes no number from the literature. TODO(source): add the reference for the
 Heuvers criterion once its BibTeX key is in `docs/theory/refs.bib`.
 
-It gives two warnings:
+It gives two warnings. The app puts the zone in front of each, "Zone 1", and for an isolated hot
+spot also the neck with the largest deficit on its route, "Zone 1, worst neck between zones 1 and
+2, position 135; -1.25; -1.25 mm":
 
 - **Unfed zone.** "A feeding zone whose hot spot has an inscribed radius of N mm is in a part
   of the casting without a riser, so it is not fed. Add a riser to it."
