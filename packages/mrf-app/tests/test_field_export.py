@@ -7,7 +7,7 @@ import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePath
 
 import numpy as np
 import pytest
@@ -109,6 +109,30 @@ def test_rejects_a_target_that_is_not_vti(tmp_path: Path) -> None:
     loaded, record = _stored(_values())
     with pytest.raises(ValueError, match=r"\.vti"):
         export_distance_field_vti(loaded, record, tmp_path / "field.vtk")
+
+
+def _suffix_on_3_14(path: PurePath) -> str:
+    """The suffix as Python 3.14 documents it: leading dots are ignored."""
+    _, dot, last = path.name.lstrip(".").rpartition(".")
+    return dot + last if dot else ""
+
+
+@pytest.mark.parametrize("pathlib_rules", ["as installed", "as on 3.14"])
+def test_the_suffix_is_read_the_same_way_on_every_python_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pathlib_rules: str
+) -> None:
+    if pathlib_rules == "as on 3.14":
+        monkeypatch.setattr(PurePath, "suffix", property(_suffix_on_3_14))
+    loaded, record = _stored(_values())
+    reference = export_distance_field_vti(loaded, record, tmp_path / "field.vti").read_bytes()
+    for name in ("..vti", "..VTI", "...vti"):
+        target = tmp_path / name
+        assert export_distance_field_vti(loaded, record, target) == target
+        assert target.read_bytes() == reference
+    # Just the suffix, or a dot at the end: refused on every version.
+    for name in (".vti", "field.vti."):
+        with pytest.raises(ValueError, match=r"must end in \.vti"):
+            export_distance_field_vti(loaded, record, tmp_path / name)
 
 
 def test_analysis_without_results_file_is_refused(tmp_path: Path) -> None:
