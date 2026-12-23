@@ -194,3 +194,36 @@ def test_an_ordinary_analysis_keeps_the_view(
     np.testing.assert_allclose(_bounds_m(window.mold_top_actor), arrow, atol=_TOLERANCE_M)
     np.testing.assert_allclose(_bounds_m(window.parting_plane_actor), plane, atol=_TOLERANCE_M)
     assert _drawn_actor_count(window) == actors  # drawn again, not drawn twice
+
+
+def test_the_turned_view_does_not_fit_the_old_plane(
+    make_window: Callable[[], "MainWindow"], project: Path
+) -> None:
+    cameras = []
+    for old_plane in ("--parting-height=-20", "--no-parting-plane"):
+        _set_mold(project, "--top=-z", old_plane)
+        window = make_window()
+        _open(window, project)
+        _set_mold(project, "--top", "+x", "--parting-height", "20")
+        _analyze(window)
+        cameras.append(_camera(window))
+
+    np.testing.assert_allclose(cameras[0], cameras[1], atol=_TOLERANCE_M)
+
+
+def test_analyze_draws_a_mold_top_set_for_the_first_time(
+    make_window: Callable[[], "MainWindow"], tmp_path: Path, project: Path
+) -> None:
+    path = tmp_path / "unset.mrcast"
+    stl = project.with_suffix(".stl")
+    assert cli.main(["import", str(stl), "--unit", "m", "-o", str(path)]) == cli.EXIT_OK
+    window = make_window()
+    _open(window, path)
+    assert window.mold_top_actor is None
+    _set_mold(path, "--top", "+x", "--parting-height", "20")
+
+    _analyze(window)
+
+    assert _bounds_m(window.mold_top_actor)[1] > _BOX_M[0]
+    np.testing.assert_allclose(_bounds_m(window.parting_plane_actor)[:2], 0.02, atol=_TOLERANCE_M)
+    np.testing.assert_allclose(_camera(window)[2], (1, 0, 0), atol=1e-9)

@@ -167,6 +167,9 @@ def on_analysis_succeeded(window: "MainWindow", result: object) -> None:
         window._refresh_project(result.loaded)
         # The project was read back from the file, where `mrf set-mold` may have changed the
         # mold settings since it was opened. The view turns only for another mold top.
+        if window.parting_plane_actor is not None:
+            # Drawn again below; hidden, the old plane does not count when the view is fitted.
+            window.parting_plane_actor.SetVisibility(False)
         main_window_mold.show_mold_top(window, turn_view=window.mold_orientation != old_orientation)
         main_window_mold.show_parting_plane(window)
         analyses = result.loaded.project.analyses
