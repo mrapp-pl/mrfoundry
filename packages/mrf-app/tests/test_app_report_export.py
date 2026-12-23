@@ -1,9 +1,12 @@
 """File > Export report writes the HTML report of the open project (``mrfoundry.report``)."""
 
+import errno
+import io
+import os
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -170,6 +173,44 @@ def test_export_error_names_the_project_file_it_cannot_read(
         ),
     ]
     assert not output.exists()
+
+
+@pytest.mark.parametrize("suffix", [".html", ".pdf"])
+def test_export_after_a_read_error_names_the_project(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    project = _project(window, tmp_path)
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox, "exec", lambda box: shown.append((box.text(), box.detailedText()))
+    )
+    real_open = io.open
+
+    class UnreadableFile(io.FileIO):
+        def readall(self) -> bytes:
+            # As the operating system reports it: without the name of the file.
+            raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+        def read(self, _size: int | None = -1, /) -> bytes:
+            return self.readall()
+
+    def failing_open(file: Any, *args: Any, **kwargs: Any) -> Any:
+        return UnreadableFile(file) if file == project else real_open(file, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(io, "open", failing_open)  # what ``pathlib`` calls
+        assert window.export_report(tmp_path / f"r{suffix}")
+        _finish_job(window)
+
+    ((text, details),) = shown
+    assert text == (
+        "The project block.mrcast could not be opened:\n"
+        "A file operation failed (disk, permissions, or the file is in use)."
+    )
+    assert str(OSError(errno.EIO, os.strerror(errno.EIO), str(project))) in details
+    assert not (tmp_path / f"r{suffix}").exists()
 
 
 def test_step_export_error_names_the_project_file_it_cannot_read(

@@ -229,9 +229,21 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   damaged: results file '...' of a stored analysis referenced in project.json is missing`;
   `<file> is damaged: project.json is not valid JSON (...)`; `<file> is damaged: project.json has
   no schema_version`; `<file>: encrypted archive entry '...' is not supported`.
-- **Cause:** an incomplete copy, a `.mrcast` edited with a ZIP tool, or a disk problem
-  (`CorruptedProjectError`).
+- **Cause:** the content of the file is wrong, for example an incomplete copy or a `.mrcast` edited
+  with a ZIP tool (`CorruptedProjectError`). An error while reading the file is reported
+  differently, see [The project file cannot be read](#the-project-file-cannot-be-read).
 - **What to do:** restore the file from a copy.
+
+### The project file cannot be read
+
+- **The dialog shows:** "A file operation failed (disk, permissions, or the file is in use)."
+- **Details** (example): `OSError: [Errno 5] Input/output error: '<file>'`. The text between the
+  number and the file comes from the operating system.
+- **Cause:** the disk or the network share failed while the app read the file (`OSError`). This says
+  nothing about the content: the file itself may be intact.
+- **What to do:** do not replace the file yet. Check the connection to the share or the disk, then
+  try again. If it fails again, copy the file from the share to a local disk and open the copy.
+  Restore an older copy only if the file cannot be copied either.
 
 ### The project is too large, or has an unsafe entry
 
@@ -424,6 +436,10 @@ in the log file; `mrf report` prints it after `error:`.
   opened:". The window still holds the project: use **File > Save as...** to write it to a new file
   (see [Save as](../desktop-app.md#save-as)), then export again. See also [The project file is
   damaged](#the-project-file-is-damaged).
+- "A file operation failed (disk, permissions, or the file is in use)." after "The project \<name>
+  could not be opened:" (`[Errno 5] Input/output error: '<project>'`, for example). The disk or the
+  network share failed while the project file was read; the file itself may be intact. See [The
+  project file cannot be read](#the-project-file-cannot-be-read).
 - "The project file was replaced by another program. Reopen it, then export again." The file
   now holds another casting model than the window (`ProjectReplacedError`, app only; its details
   carry the message of [Save says the file holds another casting model](#save-says-the-file-holds-another-casting-model)).

@@ -22,7 +22,8 @@ def project(tmp_path: Path) -> Path:
 
 @pytest.fixture(autouse=True)
 def stub_render(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(report_export, "render_project_file", lambda _p, **_kw: "<html>ünï</html>")
+    monkeypatch.setattr(report_export, "read_project_once", lambda _p: (None, ""))
+    monkeypatch.setattr(report_export, "render_loaded_report_html", lambda *_a: "<html>ünï</html>")
 
 
 def _temporaries(directory: Path) -> list[Path]:
@@ -136,10 +137,10 @@ def test_interrupt_while_writing_removes_the_temporary(
 def test_render_failure_leaves_no_file(
     project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def failing(_p: Path, **_kw: object) -> str:
+    def failing(*_args: object) -> str:
         raise ValueError("cannot render")
 
-    monkeypatch.setattr(report_export, "render_project_file", failing)
+    monkeypatch.setattr(report_export, "render_loaded_report_html", failing)
     with pytest.raises(ValueError, match="cannot render"):
         write_project_report(project, tmp_path / "r.html", overwrite=False)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["p.mrcast"]
