@@ -23,6 +23,7 @@ else in the app uses it yet.
 """
 
 import logging
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -39,7 +40,6 @@ from mrfoundry.app.profile_setting import (
     load_profile_dir,
     save_profile_dir,
 )
-from mrfoundry.app.recent_projects import printable_path
 from mrfoundry.app.side_panel import plain_tool_tip
 
 if TYPE_CHECKING:
@@ -53,6 +53,10 @@ PROFILE_LABEL_OBJECT_NAME: Final = "profileStatusLabel"
 PROFILE_LABEL_MAX_WIDTH_PX: Final = 480
 """Widest the status bar label gets; a longer text is cut in the middle (the tool tip has all
 of it), so a long path or error leaves room for the other status bar messages."""
+
+_REPLACEMENT_CHARACTER: Final = "\ufffd"
+"""What Qt puts in a path it decodes for each byte that is not valid UTF-8. The result names
+another file, unless a file name really holds this character."""
 
 
 def check_profile(window: "MainWindow") -> ProfileSettingCheck | None:
@@ -93,7 +97,13 @@ def choose_profile_dialog(window: "MainWindow") -> bool:
     )
     if not path:
         return False
-    set_profile_dir(window, Path(path))
+    directory = Path(path)
+    if _REPLACEMENT_CHARACTER in path and not os.path.exists(directory):
+        # Storing it would replace the stored directory with one that does not exist.
+        check_profile(window)
+        _show_not_stored(window, directory)
+    else:
+        set_profile_dir(window, directory)
     return True
 
 
@@ -114,7 +124,7 @@ def _show_not_stored(window: "MainWindow", directory: Path) -> None:
     """Tell the user that ``directory`` was not stored and which profile stays in use.
 
     The text holds paths, so the box shows it as plain text: Qt would read a name that looks
-    like markup as rich text.
+    like markup as rich text. A lone surrogate, which Qt would drop, is written as an escape.
     """
     kept = load_profile_dir(window._settings)
     if kept is None:
@@ -122,16 +132,16 @@ def _show_not_stored(window: "MainWindow", directory: Path) -> None:
             "MainWindow",
             "The foundry profile directory {directory} was not stored: its path contains "
             "characters that are not valid UTF-8.\n\nNo foundry profile is set.",
-        ).format(directory=printable_path(directory))
+        ).format(directory=directory)
     else:
         text = QCoreApplication.translate(
             "MainWindow",
             "The foundry profile directory {directory} was not stored: its path contains "
-            "characters that are not valid UTF-8.\n\nThe directory chosen before stays in use: "
+            "characters that are not valid UTF-8.\n\nThe directory chosen before stays set: "
             "{kept}\n{status}",
         ).format(
-            directory=printable_path(directory),
-            kept=printable_path(kept),
+            directory=directory,
+            kept=kept,
             status=profile_status_text(window),
         )
     box = QMessageBox(
@@ -142,7 +152,7 @@ def _show_not_stored(window: "MainWindow", directory: Path) -> None:
         window,
     )
     box.setTextFormat(Qt.TextFormat.PlainText)
-    box.setText(text)
+    box.setText(text.encode("utf-8", "backslashreplace").decode("utf-8"))
     box.exec()
     box.deleteLater()
 

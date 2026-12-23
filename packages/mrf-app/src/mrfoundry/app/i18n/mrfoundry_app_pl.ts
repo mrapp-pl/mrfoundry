@@ -1681,11 +1681,11 @@ Nie jest ustawiony żaden profil odlewni.</translation>
     <message>
         <source>The foundry profile directory {directory} was not stored: its path contains characters that are not valid UTF-8.
 
-The directory chosen before stays in use: {kept}
+The directory chosen before stays set: {kept}
 {status}</source>
         <translation>Katalog profilu odlewni {directory} nie został zapamiętany: jego ścieżka zawiera znaki, które nie są poprawnym UTF-8.
 
-Nadal używany jest katalog wybrany wcześniej: {kept}
+Nadal ustawiony jest katalog wybrany wcześniej: {kept}
 {status}</translation>
     </message>
     <message>

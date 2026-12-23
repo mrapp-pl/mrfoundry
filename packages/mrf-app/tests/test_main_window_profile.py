@@ -278,7 +278,7 @@ def test_a_directory_that_is_not_utf8_leaves_the_stored_one_and_names_it(
         (
             "Foundry profile not changed",
             f"The foundry profile directory {printed} was not stored: its path contains "
-            "characters that are not valid UTF-8.\n\nThe directory chosen before stays in use: "
+            "characters that are not valid UTF-8.\n\nThe directory chosen before stays set: "
             f"{kept}\n{status}",
         )
     ]
@@ -288,10 +288,52 @@ def test_a_directory_that_is_not_utf8_leaves_the_stored_one_and_names_it(
         (
             "Profil odlewni nie został zmieniony",
             f"Katalog profilu odlewni {printed} nie został zapamiętany: jego ścieżka zawiera "
-            "znaki, które nie są poprawnym UTF-8.\n\nNadal używany jest katalog wybrany "
+            "znaki, które nie są poprawnym UTF-8.\n\nNadal ustawiony jest katalog wybrany "
             f"wcześniej: {kept}\nProfil odlewni: {NAME_A} (r2)",
         )
     ]
+
+
+def test_a_path_that_qt_decoded_with_a_replacement_character_is_not_stored(
+    make_window: Callable[[], "MainWindow"], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from mrfoundry.app.profile_setting import load_profile_dir
+
+    window = make_window()
+    shown = _patch_message_box(monkeypatch)
+    window.set_profile_dir(PROFILE_A)
+    decoded = tmp_path / "prof\ufffd"
+    _patch_dialog(monkeypatch, str(decoded))
+    assert window.choose_profile_dialog()
+    assert load_profile_dir(_settings(tmp_path)) == PROFILE_A.resolve()
+    assert _label_text(window) == f"Foundry profile: {NAME_A} (r2)"
+    [(_title, text)] = shown
+    assert f"{decoded} was not stored" in text
+
+    # A directory that really has this character in its name is stored.
+    shutil.copytree(PROFILE_B, decoded)
+    assert window.choose_profile_dialog()
+    assert load_profile_dir(_settings(tmp_path)) == decoded.resolve()
+    assert len(shown) == 1
+
+
+def test_the_message_names_a_kept_profile_that_does_not_load_in_a_printable_form(
+    make_window: Callable[[], "MainWindow"], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from mrfoundry.app import main_window_profile
+
+    window = make_window()
+    shown = _patch_message_box(monkeypatch)
+    missing = tmp_path.resolve() / "no_such_profile"
+    window.set_profile_dir(missing)
+    problem = f"Foundry profile directory not found: {missing}"
+    window.set_profile_dir(tmp_path / _NON_UTF8_NAME)
+    assert shown[0][1].endswith(f"stays set: {missing}\n{problem}")
+
+    # The status can name a file of the profile, whose name need not be valid UTF-8 either.
+    monkeypatch.setattr(main_window_profile, "profile_status_text", lambda _window: "m\udcff.toml")
+    window.set_profile_dir(tmp_path / _NON_UTF8_NAME)
+    assert shown[1][1].endswith("\nm\\udcff.toml")
 
 
 def test_a_file_instead_of_a_directory_shows_the_problem(
