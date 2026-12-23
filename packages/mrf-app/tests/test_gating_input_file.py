@@ -1,4 +1,4 @@
-"""Tests of reading the inputs of a gating calculation from a TOML file.
+"""Tests of reading and writing the inputs of a gating calculation as a TOML file.
 
 Every value is fictitious: round numbers that make the arithmetic easy to follow, not values of a
 real alloy, foundry or filter, and source keys that name no real source.
@@ -9,7 +9,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import get_args
+from typing import Any, get_args
 
 import pytest
 
@@ -17,6 +17,7 @@ from mrfoundry.app.gating_input_file import (
     GatingInputFile,
     GatingInputFileError,
     read_gating_input_file,
+    write_gating_input_file,
 )
 from mrfoundry.core import profile
 from mrfoundry.core.tables import PiecewiseLinearTable
@@ -700,6 +701,112 @@ def test_a_file_that_cannot_be_read_is_named(tmp_path: Path) -> None:
             read_gating_input_file(path)
         assert str(caught.value).startswith(f"{path}: cannot read file: ")
         assert isinstance(caught.value.__cause__, OSError)
+
+
+# -- writing ---------------------------------------------------------------------------
+
+
+def _content(tmp_path: Path, **changes: Any) -> GatingInputFile:
+    """The content of :data:`EXAMPLE` with ``changes``, to be written to another file."""
+    return dataclasses.replace(_read(tmp_path, EXAMPLE), path=tmp_path / "out.toml", **changes)
+
+
+@pytest.mark.parametrize("pour_time", [SQRT_MASS, CHART, MANUAL], ids=["sqrt", "chart", "manual"])
+def test_a_written_file_reads_back_to_the_same_content(tmp_path: Path, pour_time: str) -> None:
+    content = dataclasses.replace(
+        _read(tmp_path, _changed((SQRT_MASS, pour_time))), path=tmp_path / "out.toml"
+    )
+    write_gating_input_file(content)
+    assert read_gating_input_file(content.path) == content
+
+
+def test_the_optional_parts_are_left_out_of_a_written_file(tmp_path: Path) -> None:
+    content = _content(
+        tmp_path,
+        gate_level_m=None,
+        riser_volumes_m3=(),
+        flow_split=None,
+        filters=None,
+        loss_coefficient=LossCoefficientInput(value=0.5, source_keys=()),
+        ingates=(IngateInput((0.0, 0.05, 0.0)),),
+    )
+    write_gating_input_file(content)
+    text = content.path.read_text(encoding="utf-8")
+    for key in (
+        "gate_level_m",
+        "riser_volumes_m3",
+        "flow_split",
+        "filters",
+        "valid_range",
+        "effective_head_method",
+        "area_m2",
+    ):
+        assert key not in text
+    assert read_gating_input_file(content.path) == content
+
+
+@pytest.mark.parametrize("number", [0.1 + 0.2, 1 / 3, 5e-324, 1e-7, 1e22, 1.7976931348623157e308])
+def test_a_number_is_written_with_all_its_digits(tmp_path: Path, number: float) -> None:
+    content = _content(tmp_path, metal_level_m=number, gate_level_m=-number)
+    write_gating_input_file(content)
+    back = read_gating_input_file(content.path)
+    assert (back.metal_level_m, back.gate_level_m) == (number, -number)
+
+
+@pytest.mark.parametrize("key", ['a"b', "a\\b", "a\x00b", "a\x7fb", "Żółć2000", "\U0001f600"])
+def test_every_valid_source_key_can_be_written(tmp_path: Path, key: str) -> None:
+    content = _content(tmp_path, gravity_m_per_s2=SourcedValue(10.0, (key,)))
+    write_gating_input_file(content)
+    assert read_gating_input_file(content.path) == content
+
+
+@pytest.mark.parametrize(
+    ("changes", "problem"),
+    [
+        ({"metal_level_m": float("nan")}, "metal_level_m: must be a finite number"),
+        ({"mold_class": "clay"}, "mold_class: must be one of"),
+        ({"ingates": ()}, "ingates: missing"),
+        (
+            {"ingates": (IngateInput((0.0, 0.0, 0.0), 1.0), IngateInput((0.0, 0.0, 0.0)))},
+            "ingates[2].area_m2: missing",
+        ),
+        ({"filters": FilterInput(count=1)}, "filters: give at least one of"),
+        (
+            {"gravity_m_per_s2": SourcedValue(10.0, ("two words",))},
+            "gravity_m_per_s2.source_keys[1]: 'two words' is not a valid source key",
+        ),
+        (
+            {"gravity_m_per_s2": SourcedValue(10.0, ("a\ud800",))},
+            "a source key is not valid text",
+        ),
+        (
+            {
+                "loss_coefficient": LossCoefficientInput(
+                    value=0.5,
+                    source_keys=(),
+                    valid_range=ValidityRange(min=0.4, max=0.6, unit="m"),
+                )
+            },
+            "a value would not be read back as it is",
+        ),
+    ],
+)
+def test_what_the_format_cannot_hold_is_not_written(
+    tmp_path: Path, changes: dict[str, Any], problem: str
+) -> None:
+    content = _content(tmp_path, **changes)
+    content.path.write_text("before", encoding="utf-8")
+    with pytest.raises(GatingInputFileError) as caught:
+        write_gating_input_file(content)
+    assert caught.value.message.startswith(problem)
+    assert content.path.read_text(encoding="utf-8") == "before"
+
+
+def test_a_file_that_cannot_be_written_is_named(tmp_path: Path) -> None:
+    content = dataclasses.replace(_content(tmp_path), path=tmp_path / "missing" / "out.toml")
+    with pytest.raises(GatingInputFileError, match="cannot write file") as caught:
+        write_gating_input_file(content)
+    assert caught.value.path == content.path
 
 
 def test_the_module_does_not_import_qt() -> None:

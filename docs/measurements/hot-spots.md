@@ -173,8 +173,8 @@ not verified, so their figures stay as of 2026-12-07).
 ## Convergence step on one Windows PC (2026-12-23)
 
 Time and memory of `--step convergence` from one machine and one checkout (#1128). The app's cost
-note (`hot_spot_cost.py`) takes its time range from the Windows table above and its bytes per voxel from the cloud
-(Linux) table; this page does not change it.
+note (`hot_spot_cost.py`) takes both its time range (4.50 to 16.35 s) and its bytes per voxel (933.6, rounded up to
+934) from the rows of this table at 1.0e6 inside voxels at h and more (#2090).
 
 Machine: one Windows PC, machine not published. Repository at acb2b61
 (`acb2b614464f410a0d63f02bea87234578b67d62`). The figures are copied from the

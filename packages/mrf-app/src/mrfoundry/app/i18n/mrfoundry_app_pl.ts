@@ -844,6 +844,465 @@
     </message>
 </context>
 <context>
+    <name>GatingInputPanel</name>
+    <message>
+        <source>{key} is not a valid source key.</source>
+        <translation>{key} nie jest poprawnym kluczem źródła.</translation>
+    </message>
+    <message>
+        <source>Missing: choose one.</source>
+        <translation>Brak: wybierz jedną z możliwości.</translation>
+    </message>
+    <message>
+        <source>Must be a whole number, 1 or more.</source>
+        <translation>Musi to być liczba całkowita, co najmniej 1.</translation>
+    </message>
+    <message>
+        <source>Missing. The file can be saved without it, but not calculated.</source>
+        <translation>Brak. Bez tej wartości plik można zapisać, ale nie można wykonać obliczenia.</translation>
+    </message>
+    <message>
+        <source>Not a number. Type digits with a comma or a dot as the decimal separator, and no blanks.</source>
+        <translation>To nie jest liczba. Wpisz cyfry z przecinkiem lub kropką jako separatorem dziesiętnym, bez spacji.</translation>
+    </message>
+    <message>
+        <source>Must be greater than 0.</source>
+        <translation>Wartość musi być większa od 0.</translation>
+    </message>
+    <message>
+        <source>Must not be negative.</source>
+        <translation>Wartość nie może być ujemna.</translation>
+    </message>
+    <message>
+        <source>Must be greater than 0 and at most 1.</source>
+        <translation>Wartość musi być większa od 0 i nie większa niż 1.</translation>
+    </message>
+    <message>
+        <source>Missing.</source>
+        <translation>Brak wartości.</translation>
+    </message>
+    <message>
+        <source>Must be above the reference gate level.</source>
+        <translation>Musi leżeć powyżej poziomu odniesienia wlewów doprowadzających.</translation>
+    </message>
+    <message>
+        <source>Missing: give both ends of the validity range or none.</source>
+        <translation>Brak: podaj oba końce zakresu ważności albo żadnego.</translation>
+    </message>
+    <message>
+        <source>Must not be below the start of the range.</source>
+        <translation>Wartość nie może być mniejsza niż początek zakresu.</translation>
+    </message>
+    <message>
+        <source>Must be above the mass of the point before it.</source>
+        <translation>Masa musi być większa niż w poprzednim punkcie.</translation>
+    </message>
+    <message>
+        <source>Too far from the mass of the point before it.</source>
+        <translation>Masa zbyt odległa od masy w poprzednim punkcie.</translation>
+    </message>
+    <message>
+        <source>Missing: a verified limit needs the key of its source.</source>
+        <translation>Brak: zweryfikowany limit wymaga klucza źródła.</translation>
+    </message>
+    <message>
+        <source>Missing: give an area for every ingate or for none.</source>
+        <translation>Brak: podaj pole każdego wlewu doprowadzającego albo żadnego.</translation>
+    </message>
+    <message>
+        <source>Missing: give a fraction for every ingate or for none.</source>
+        <translation>Brak: podaj udział każdego wlewu doprowadzającego albo żadnego.</translation>
+    </message>
+    <message>
+        <source>Missing: a source is given, but no value.</source>
+        <translation>Brak: podano źródło, ale nie podano wartości.</translation>
+    </message>
+    <message>
+        <source>Missing: give the filter capacity, the ratio of the filter area to the choke area, or both.</source>
+        <translation>Brak: podaj wydajność filtra, stosunek pola filtra do pola przekroju zwężki albo obie wartości.</translation>
+    </message>
+    <message>
+        <source>Gating inputs (*{suffix})</source>
+        <translation>Dane układu wlewowego (*{suffix})</translation>
+    </message>
+    <message>
+        <source>Load gating inputs</source>
+        <translation>Wczytaj dane układu wlewowego</translation>
+    </message>
+    <message>
+        <source>Cannot load gating inputs</source>
+        <translation>Nie można wczytać danych układu wlewowego</translation>
+    </message>
+    <message>
+        <source>{name} was not loaded. The inputs in the panel did not change.</source>
+        <translation>Plik {name} nie został wczytany. Dane w panelu się nie zmieniły.</translation>
+    </message>
+    <message>
+        <source>The flow split needs one fraction per ingate. Fractions in the file: {split}, ingates: {ingates}.</source>
+        <translation>Podział przepływu wymaga jednego udziału na każdy wlew doprowadzający. Udziały w pliku: {split}, wlewy doprowadzające: {ingates}.</translation>
+    </message>
+    <message>
+        <source>The number of filters is too large.</source>
+        <translation>Liczba filtrów jest za duża.</translation>
+    </message>
+    <message>
+        <source>The source keys of a value are too long, or cannot be shown.</source>
+        <translation>Klucze źródeł jednej z wartości są za długie albo nie można ich pokazać.</translation>
+    </message>
+    <message>
+        <source>Save gating inputs</source>
+        <translation>Zapisz dane układu wlewowego</translation>
+    </message>
+    <message>
+        <source>{name} was not saved.</source>
+        <translation>Plik {name} nie został zapisany.</translation>
+    </message>
+    <message>
+        <source>Cannot save gating inputs</source>
+        <translation>Nie można zapisać danych układu wlewowego</translation>
+    </message>
+    <message>
+        <source>Values that are missing or wrong: {count}. Each one is named below its field. The first is: {field}</source>
+        <translation>Wartości brakujące lub błędne: {count}. Każda jest opisana pod swoim polem. Pierwsza z nich: {field}</translation>
+    </message>
+    <message>
+        <source>Replace file</source>
+        <translation>Zastąp plik</translation>
+    </message>
+    <message>
+        <source>{name} already exists. Do you want to replace it?</source>
+        <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
+    </message>
+    <message>
+        <source>Unsaved changes</source>
+        <translation>Niezapisane zmiany</translation>
+    </message>
+    <message>
+        <source>The gating inputs have unsaved changes. Save them?</source>
+        <translation>Dane układu wlewowego mają niezapisane zmiany. Czy je zapisać?</translation>
+    </message>
+    <message>
+        <source>Gating inputs</source>
+        <translation>Dane układu wlewowego</translation>
+    </message>
+    <message>
+        <source>Not stored in the project: save the inputs to a file of their own. A value without a source key is accepted, but the calculation warns about it.</source>
+        <translation>Dane nie są przechowywane w projekcie: zapisz je do osobnego pliku. Wartość bez klucza źródła jest przyjmowana, ale obliczenie ostrzega o tym.</translation>
+    </message>
+    <message>
+        <source>Load from a file...</source>
+        <translation>Wczytaj z pliku...</translation>
+    </message>
+    <message>
+        <source>Save to a file...</source>
+        <translation>Zapisz do pliku...</translation>
+    </message>
+    <message>
+        <source>Levels and mold</source>
+        <translation>Poziomy i forma</translation>
+    </message>
+    <message>
+        <source>Reference gate level (mm)</source>
+        <translation>Poziom odniesienia wlewów doprowadzających (mm)</translation>
+    </message>
+    <message>
+        <source>Metal level in the pouring basin (mm)</source>
+        <translation>Poziom metalu w zbiorniku wlewowym (mm)</translation>
+    </message>
+    <message>
+        <source>Mold</source>
+        <translation>Forma</translation>
+    </message>
+    <message>
+        <source>Metal and gravity</source>
+        <translation>Metal i przyspieszenie ziemskie</translation>
+    </message>
+    <message>
+        <source>Density of the liquid metal (kg/m³)</source>
+        <translation>Gęstość ciekłego metalu (kg/m³)</translation>
+    </message>
+    <message>
+        <source>Density of the solid metal (kg/m³)</source>
+        <translation>Gęstość metalu w stanie stałym (kg/m³)</translation>
+    </message>
+    <message>
+        <source>Gravitational acceleration (m/s²)</source>
+        <translation>Przyspieszenie ziemskie (m/s²)</translation>
+    </message>
+    <message>
+        <source>Mass of the gating system (kg)</source>
+        <translation>Masa układu wlewowego (kg)</translation>
+    </message>
+    <message>
+        <source>Loss coefficient</source>
+        <translation>Współczynnik wydatku</translation>
+    </message>
+    <message>
+        <source>Loss coefficient μ</source>
+        <translation>Współczynnik wydatku μ</translation>
+    </message>
+    <message>
+        <source>Validity range of μ, from (optional)</source>
+        <translation>Zakres ważności μ, od (opcjonalnie)</translation>
+    </message>
+    <message>
+        <source>Validity range of μ, to (optional)</source>
+        <translation>Zakres ważności μ, do (opcjonalnie)</translation>
+    </message>
+    <message>
+        <source>Effective head that μ was determined with</source>
+        <translation>Efektywna wysokość ciśnienia, z którą wyznaczono μ</translation>
+    </message>
+    <message>
+        <source>Pour time</source>
+        <translation>Czas zalewania</translation>
+    </message>
+    <message>
+        <source>Method</source>
+        <translation>Metoda</translation>
+    </message>
+    <message>
+        <source>Only the values of the chosen method are saved.</source>
+        <translation>Zapisywane są tylko wartości wybranej metody.</translation>
+    </message>
+    <message>
+        <source>Pour time coefficient (s/√kg)</source>
+        <translation>Współczynnik czasu zalewania (s/√kg)</translation>
+    </message>
+    <message>
+        <source>Mass the coefficient is stated for</source>
+        <translation>Masa, dla której podano współczynnik</translation>
+    </message>
+    <message>
+        <source>Add a chart point</source>
+        <translation>Dodaj punkt wykresu</translation>
+    </message>
+    <message>
+        <source>Pour time chart</source>
+        <translation>Wykres czasu zalewania</translation>
+    </message>
+    <message>
+        <source>Mass the chart is stated for</source>
+        <translation>Masa, dla której podano wykres</translation>
+    </message>
+    <message>
+        <source>Pour time (s)</source>
+        <translation>Czas zalewania (s)</translation>
+    </message>
+    <message>
+        <source>Gating ratio</source>
+        <translation>Przełożenie układu</translation>
+    </message>
+    <message>
+        <source>Sprue bottom (relative area)</source>
+        <translation>Dół wlewu głównego (pole względne)</translation>
+    </message>
+    <message>
+        <source>Runner (relative area)</source>
+        <translation>Belka wlewowa (pole względne)</translation>
+    </message>
+    <message>
+        <source>All ingates in total (relative area)</source>
+        <translation>Wszystkie wlewy doprowadzające łącznie (pole względne)</translation>
+    </message>
+    <message>
+        <source>System type</source>
+        <translation>Typ układu</translation>
+    </message>
+    <message>
+        <source>Ingate velocity</source>
+        <translation>Prędkość we wlewach doprowadzających</translation>
+    </message>
+    <message>
+        <source>Ingate velocity limit (m/s)</source>
+        <translation>Limit prędkości we wlewach doprowadzających (m/s)</translation>
+    </message>
+    <message>
+        <source>Source of the limit for this alloy family</source>
+        <translation>Źródło limitu dla tej rodziny stopów</translation>
+    </message>
+    <message>
+        <source>Ingates</source>
+        <translation>Wlewy doprowadzające</translation>
+    </message>
+    <message>
+        <source>The point where the ingate meets the casting, in model coordinates. Give the areas for every ingate, or for none to take them from the gating ratio. Give the fractions of the flow for every ingate, or for none to split it by the areas.</source>
+        <translation>Punkt, w którym wlew doprowadzający łączy się z odlewem, we współrzędnych modelu. Podaj pola wszystkich wlewów doprowadzających albo żadnego: wtedy wynikną z przełożenia układu. Podaj udziały przepływu wszystkich wlewów doprowadzających albo żadnego: wtedy przepływ dzieli się według pól.</translation>
+    </message>
+    <message>
+        <source>Add an ingate</source>
+        <translation>Dodaj wlew doprowadzający</translation>
+    </message>
+    <message>
+        <source>Risers</source>
+        <translation>Nadlewy</translation>
+    </message>
+    <message>
+        <source>Add a riser</source>
+        <translation>Dodaj nadlew</translation>
+    </message>
+    <message>
+        <source>Filters</source>
+        <translation>Filtry</translation>
+    </message>
+    <message>
+        <source>The gating system has a filter</source>
+        <translation>Układ wlewowy ma filtr</translation>
+    </message>
+    <message>
+        <source>The values of the filter are saved only while this is checked.</source>
+        <translation>Wartości filtra są zapisywane tylko wtedy, gdy to pole jest zaznaczone.</translation>
+    </message>
+    <message>
+        <source>Number of filters</source>
+        <translation>Liczba filtrów</translation>
+    </message>
+    <message>
+        <source>Filter capacity (kg/m², one criterion is enough)</source>
+        <translation>Wydajność filtra (kg/m², wystarczy jedno kryterium)</translation>
+    </message>
+    <message>
+        <source>Ratio of the filter area to the choke area (one criterion is enough)</source>
+        <translation>Stosunek pola filtra do pola przekroju zwężki (wystarczy jedno kryterium)</translation>
+    </message>
+    <message>
+        <source>Source keys, separated by commas</source>
+        <translation>Klucze źródeł, oddzielone przecinkami</translation>
+    </message>
+    <message>
+        <source>casting mass</source>
+        <translation>masa odlewu</translation>
+    </message>
+    <message>
+        <source>gross poured mass</source>
+        <translation>masa zalewana brutto</translation>
+    </message>
+    <message>
+        <source>(not chosen)</source>
+        <translation>(nie wybrano)</translation>
+    </message>
+    <message>
+        <source>sand mold</source>
+        <translation>forma piaskowa</translation>
+    </message>
+    <message>
+        <source>permanent mold</source>
+        <translation>forma trwała</translation>
+    </message>
+    <message>
+        <source>not stated</source>
+        <translation>nie podano</translation>
+    </message>
+    <message>
+        <source>from the real shape</source>
+        <translation>z rzeczywistego kształtu</translation>
+    </message>
+    <message>
+        <source>from two heights</source>
+        <translation>z dwóch wysokości</translation>
+    </message>
+    <message>
+        <source>by another method</source>
+        <translation>inną metodą</translation>
+    </message>
+    <message>
+        <source>from the square root of the mass</source>
+        <translation>z pierwiastka z masy</translation>
+    </message>
+    <message>
+        <source>from the chart of the foundry</source>
+        <translation>z wykresu odlewni</translation>
+    </message>
+    <message>
+        <source>entered by the engineer</source>
+        <translation>podany przez inżyniera</translation>
+    </message>
+    <message>
+        <source>unpressurized</source>
+        <translation>bezciśnieniowy</translation>
+    </message>
+    <message>
+        <source>pressurized</source>
+        <translation>ciśnieniowy</translation>
+    </message>
+    <message>
+        <source>naturally pressurized</source>
+        <translation>naturalnie ciśnieniowy</translation>
+    </message>
+    <message>
+        <source>verified</source>
+        <translation>zweryfikowane</translation>
+    </message>
+    <message>
+        <source>not verified</source>
+        <translation>niezweryfikowane</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Usuń</translation>
+    </message>
+    <message>
+        <source>Point {number}</source>
+        <translation>Punkt {number}</translation>
+    </message>
+    <message>
+        <source>Ingate {number}</source>
+        <translation>Wlew doprowadzający {number}</translation>
+    </message>
+    <message>
+        <source>Riser {number}</source>
+        <translation>Nadlew {number}</translation>
+    </message>
+    <message>
+        <source>Mass (kg)</source>
+        <translation>Masa (kg)</translation>
+    </message>
+    <message>
+        <source>X (mm)</source>
+        <translation>X (mm)</translation>
+    </message>
+    <message>
+        <source>Y (mm)</source>
+        <translation>Y (mm)</translation>
+    </message>
+    <message>
+        <source>Z (mm)</source>
+        <translation>Z (mm)</translation>
+    </message>
+    <message>
+        <source>Area (cm², optional)</source>
+        <translation>Pole przekroju (cm², opcjonalnie)</translation>
+    </message>
+    <message>
+        <source>Fraction of the flow, 0 to 1 (optional)</source>
+        <translation>Udział przepływu, od 0 do 1 (opcjonalnie)</translation>
+    </message>
+    <message>
+        <source>Volume (cm³)</source>
+        <translation>Objętość (cm³)</translation>
+    </message>
+    <message>
+        <source>File: none yet</source>
+        <translation>Plik: jeszcze żaden</translation>
+    </message>
+    <message>
+        <source>File: {name}</source>
+        <translation>Plik: {name}</translation>
+    </message>
+    <message>
+        <source>Not in the file: values of a pour time method that is not chosen, or of a filter that is switched off.</source>
+        <translation>Poza plikiem pozostają wartości niewybranej metody czasu zalewania albo wyłączonego filtra.</translation>
+    </message>
+    <message>
+        <source>No value is missing or wrong.</source>
+        <translation>Nie ma wartości brakujących ani błędnych.</translation>
+    </message>
+    <message>
+        <source>Values that are missing or wrong: {count}. Each one is named below its field.</source>
+        <translation>Wartości brakujące lub błędne: {count}. Każda jest opisana pod swoim polem.</translation>
+    </message>
+</context>
+<context>
     <name>GatingResultPanel</name>
     <message>
         <source>Gating calculation</source>

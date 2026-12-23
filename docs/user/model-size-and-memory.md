@@ -210,12 +210,14 @@ changes #377 and #378; [hot-spots.md](../measurements/hot-spots.md#windows-step-
 - The convergence check at h/2 (the whole check: grids and distance fields at h and h/2, the
   hot spots on both, the comparison) was measured too
   ([hot-spots.md](../measurements/hot-spots.md#convergence-step-h-vs-h2-and-feeding-routes-g2);
-  the sizes and the threshold come from there). In the re-measurement after #377 and #378 on the Windows machine of the first measurement
-  ([hot-spots.md](../measurements/hot-spots.md#windows---step-convergence)), at 1.0 x 10^6
-  inside voxels at h it took 6.13 s (block) to 22.59 s (tilted plate) and added 485 to 900 MiB;
-  the block at 3.0 x 10^6 took 20.73 s and added 1434 MiB. The question in the app gives 6.1 to
-  22.6 s and 977 bytes per inside voxel at h (the highest value at 1 x 10^6 and above in the
-  cloud table of the same re-measurement), from 625 000 inside voxels at h. Tilted shapes were measured up to
+  the sizes and the threshold come from there). In the measurement on one Windows PC of 2026-12-23
+  ([hot-spots.md](../measurements/hot-spots.md#convergence-step-on-one-windows-pc-2026-12-23)), at 1.0 x 10^6
+  inside voxels at h it took 4.50 s (block) to 16.35 s (tilted cylinder) and added 475 to 899 MiB;
+  the block at 3.0 x 10^6 took 12.73 s and added 1435 MiB. The question in the app gives 4.5 to
+  16.4 s and 934 bytes per inside voxel at h (the highest value at 1 x 10^6 and above in the
+  same table, 933.6, rounded up), from 625 000 inside voxels at h. How busy that PC was is not
+  recorded; another PC, or a busy one, can need more: an earlier run on a loaded machine had
+  medians up to 22.59 s, its slowest single run took 31.18 s. Tilted shapes were measured up to
   1.0 x 10^6 at h only, the block up to 3.0 x 10^6; beyond that the figures are an extrapolation.
 - The step loads the stored distance field and imports the model again first, so a run of
   `mrf hot-spots` takes longer than the step alone. That extra time was not measured.

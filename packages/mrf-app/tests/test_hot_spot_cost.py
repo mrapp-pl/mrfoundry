@@ -1,5 +1,8 @@
 """Indicative cost of the hot spot step (docs/measurements/hot-spots.md, tables "Result" and
-"Windows, step" of the 2026-12-08 re-measurement)."""
+"Windows, step" of the 2026-12-08 re-measurement; for the convergence check the section
+"Convergence step on one Windows PC (2026-12-23)")."""
+
+import math
 
 import pytest
 
@@ -37,12 +40,11 @@ def test_defaults_are_the_measurement_page_values() -> None:
     assert BLOCK_ONLY_MAX_VOXELS == 10_091_250
 
 
-def test_convergence_memory_per_voxel_is_the_measured_977() -> None:
-    # docs/measurements/hot-spots.md, "Re-measured after #377 and #378 (2026-12-08)", cloud
-    # table "--step convergence", row tilted_plate 1 009 714: 977 B per inside voxel at h
-    # (data/after-377-378-2026-12-08/cloud_hs_conv.json).
-    assert CONVERGENCE_MEMORY_BYTES_PER_VOXEL == 977
-    assert convergence_check_cost(1_009_714).memory_estimate_bytes == 1_009_714 * 977
+def test_convergence_memory_per_voxel_is_the_measured_figure_rounded_up() -> None:
+    # docs/measurements/hot-spots.md, "Convergence step on one Windows PC (2026-12-23)", row
+    # tilted_cylinder 1 010 137: 933.6 B per inside voxel at h, rounded up to a whole byte.
+    assert CONVERGENCE_MEMORY_BYTES_PER_VOXEL == 934
+    assert convergence_check_cost(1_010_137).memory_estimate_bytes == 1_010_137 * 934
 
 
 def test_time_range_covers_every_measured_row_at_or_above_the_threshold() -> None:
@@ -148,26 +150,28 @@ def test_bad_thresholds_rejected(kwargs: dict[str, int]) -> None:
         hot_spot_step_cost(10, **kwargs)
 
 
-# -- convergence check: docs/measurements/hot-spots.md, "Re-measured after #377 and #378
-# (2026-12-08)", table "Windows, `--step convergence`" --------------------------------------
+# -- convergence check: docs/measurements/hot-spots.md, "Convergence step on one Windows
+# PC (2026-12-23)" ---------------------------------------------------------------------------
 
-# (inside voxels at h, median total s, Peak +MiB) of the ten rows of the table.
+# (inside voxels at h, median total s, "B/voxel at h") of the ten rows of the table: block,
+# tilted_plate, tilted_cylinder. Both constants come from these rows.
 CONVERGENCE_ROWS = [
-    (105_105, 0.81, 49),
-    (305_970, 1.92, 139),
-    (1_021_650, 6.13, 485),
-    (3_000_000, 20.73, 1434),
-    (102_383, 2.36, 116),
-    (304_249, 6.02, 271),
-    (1_009_714, 22.59, 886),
-    (101_913, 2.30, 103),
-    (306_621, 6.04, 269),
-    (1_010_137, 22.47, 900),
+    (105_105, 0.66, 457.7),
+    (305_970, 1.56, 471.3),
+    (1_021_650, 4.50, 487.8),
+    (3_000_000, 12.73, 501.5),
+    (102_383, 1.85, 1182.7),
+    (304_249, 4.68, 930.8),
+    (1_009_714, 14.98, 927.1),
+    (101_913, 1.95, 1067.0),
+    (306_621, 4.78, 943.1),
+    (1_010_137, 16.35, 933.6),
 ]
+CONVERGENCE_ROWS_FROM_1E6 = [row for row in CONVERGENCE_ROWS if row[0] >= 1_000_000]
 
 
 def test_convergence_defaults_are_the_measurement_page_values() -> None:
-    assert CONVERGENCE_TIME_RANGE_S == (6.13, 22.59)
+    assert CONVERGENCE_TIME_RANGE_S == (4.50, 16.35)
     assert CONVERGENCE_MEASURED_VOXELS_RANGE == (105_105, 1_009_714)
     assert CONVERGENCE_BLOCK_ONLY_MAX_VOXELS == 3_000_000
     assert CONVERGENCE_WARNING_VOXELS == 625_000  # 5e6 at h/2 divided by 2**3
@@ -175,44 +179,33 @@ def test_convergence_defaults_are_the_measurement_page_values() -> None:
 
 def test_convergence_time_range_covers_the_rows_from_1e6_at_h() -> None:
     low, high = CONVERGENCE_TIME_RANGE_S
-    for voxels, seconds, _mib in CONVERGENCE_ROWS:
-        if voxels >= 1_000_000:
-            assert low <= seconds <= high
     # The range is exactly the (min, max) of those rows, not only a cover of them.
-    from_1e6 = [seconds for voxels, seconds, _mib in CONVERGENCE_ROWS if voxels >= 1_000_000]
+    from_1e6 = [seconds for _voxels, seconds, _bytes in CONVERGENCE_ROWS_FROM_1E6]
     assert (low, high) == (min(from_1e6), max(from_1e6))
 
 
-# (inside voxels at h, "B/voxel at h") of the rows from 1.0e6 at h of the current cloud table
-# "--step convergence" (docs/measurements/hot-spots.md, "Re-measured after #377 and #378
-# (2026-12-08)"): block, block, tilted_plate, tilted_cylinder.
-CLOUD_CONVERGENCE_BYTES_PER_VOXEL_FROM_1E6 = [
-    (1_021_650, 599),
-    (3_000_000, 512),
-    (1_009_714, 977),
-    (1_010_137, 967),
-]
-
-
 def test_convergence_memory_estimate_is_not_below_a_measured_figure_from_1e6_at_h() -> None:
-    # The page rounds B/voxel to whole bytes (tilted_plate: 977.18 in the raw data), so the
-    # comparison is with the page's figure per voxel, not with the rounded MiB peak.
-    for voxels, bytes_per_voxel in CLOUD_CONVERGENCE_BYTES_PER_VOXEL_FROM_1E6:
+    for voxels, _seconds, bytes_per_voxel in CONVERGENCE_ROWS_FROM_1E6:
         assert convergence_check_cost(voxels).memory_estimate_bytes >= voxels * bytes_per_voxel
+    # The constant is the highest of those figures rounded up, not only a bound above them.
+    highest = max(
+        bytes_per_voxel for _voxels, _seconds, bytes_per_voxel in CONVERGENCE_ROWS_FROM_1E6
+    )
+    assert math.ceil(highest) == CONVERGENCE_MEMORY_BYTES_PER_VOXEL
 
 
 def test_convergence_cost_uses_its_own_figures_not_the_step_estimate_at_h_over_2() -> None:
     # The audit case: 1 009 714 voxels at h. The check is estimated from its own measured
-    # 977 B per voxel at h, not from the hot spot step at h/2 (8 x 88.2 = 705.6 B per voxel
+    # 934 B per voxel at h, not from the hot spot step at h/2 (8 x 88.2 = 705.6 B per voxel
     # at h in the second measurement): the check also builds the grids and distance fields,
     # which the step measurement does not include.
     voxels = 1_009_714
     check = convergence_check_cost(voxels)
     step_at_h2 = hot_spot_step_cost(voxels * 8)
-    assert check.memory_estimate_bytes == voxels * 977
-    assert check.time_range_s == (6.13, 22.59)
-    # The step at h/2 would now under-state the check by about a quarter: 705.6 against 977 B.
-    assert step_at_h2.memory_estimate_bytes < 0.75 * check.memory_estimate_bytes
+    assert check.memory_estimate_bytes == voxels * 934
+    assert check.time_range_s == (4.50, 16.35)
+    # The step at h/2 would now under-state the check by about a quarter: 705.6 against 934 B.
+    assert step_at_h2.memory_estimate_bytes < 0.76 * check.memory_estimate_bytes
 
 
 def test_convergence_cost_warns_from_the_threshold() -> None:
