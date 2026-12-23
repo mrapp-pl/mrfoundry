@@ -48,6 +48,7 @@ from pydantic import (
     model_validator,
 )
 
+from mrfoundry.core import path_checks
 from mrfoundry.core.bibtex import (
     BIBTEX_READ_ERRORS,
     bibtex_problem_message,
@@ -60,7 +61,6 @@ from mrfoundry.core.constants import (
     Confidence,
     Constant,
     SourceRef,
-    missing_directory_message,
 )
 from mrfoundry.core.materials import (
     CONFIDENCE_CEILINGS,
@@ -75,7 +75,7 @@ from mrfoundry.core.materials import (
     missing_metadata,
 )
 from mrfoundry.core.tables import PiecewiseLinearTable
-from mrfoundry.core.tomlfile import load_toml_file
+from mrfoundry.core.tomlfile import invalid_value_message, load_toml_file
 from mrfoundry.core.units import is_si_unit
 from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
 
@@ -1319,11 +1319,12 @@ def load_manifest(directory: Path) -> Manifest:
 
     Raises:
         ProfileLoadError: if the directory or manifest is missing, ``directory`` is not a
-            directory, or the manifest is not valid UTF-8, starts with a UTF-8 byte order mark,
-            is not valid TOML or fails the schema.
+            directory or cannot be checked, or the manifest is not valid UTF-8, starts with a
+            UTF-8 byte order mark, is not valid TOML or fails the schema.
     """
-    if not directory.is_dir():
-        raise ProfileLoadError(directory, missing_directory_message(directory, "profile"))
+    problem = path_checks.directory_problem(directory, "profile")
+    if problem is not None:
+        raise ProfileLoadError(directory, problem)
     path = directory / MANIFEST_FILE
     raw = load_toml_file(path, ProfileLoadError)
     try:
@@ -1357,27 +1358,36 @@ def read_profile_file(path: Path, section: str) -> ProfileFile:
     return parsed
 
 
-def profile_data_files(directory: Path) -> tuple[tuple[str, Path], ...]:
+def profile_data_files(
+    directory: Path, *, on_error: path_checks.PathReadErrorHandler | None = None
+) -> tuple[tuple[str, Path], ...]:
     """The data files of a profile as ``(section, path)``, sorted by path.
 
     These are the entries of a section directory whose name ends in ``.toml`` (lowercase)
     after a non-empty stem. An entry that is not a regular file (a named pipe, ...) is listed
     too, so that loading it reports it (``not a regular file``) without opening it
     (:func:`mrfoundry.core.tomlfile.read_toml_text`).
+
+    Raises:
+        ProfileLoadError: if a section directory cannot be checked or listed. With ``on_error``
+            the error goes there instead, and the other sections are still listed.
     """
+    report = _raise_load_error if on_error is None else on_error
     found: list[tuple[str, Path]] = []
     for section in SECTIONS:
         folder = directory / section
-        if folder.is_dir():
+        if path_checks.is_directory(folder, on_error=report):
             found.extend(
                 (section, path)
-                for path in sorted(folder.glob("*.toml"))
-                if path.suffix == ".toml"  # glob ignores case on Windows
+                for path in path_checks.list_directory(folder, on_error=report)
+                if path.suffix == ".toml"
             )
     return tuple(sorted(found, key=lambda item: item[1].relative_to(directory).as_posix()))
 
 
-def unexpected_profile_paths(directory: Path) -> tuple[Path, ...]:
+def unexpected_profile_paths(
+    directory: Path, *, on_error: path_checks.PathReadErrorHandler | None = None
+) -> tuple[Path, ...]:
     """Paths that look like profile data but would not be loaded (rule 11: never skipped).
 
     These are entries other than directories whose name ends in ``.toml`` in any letter case
@@ -1386,20 +1396,25 @@ def unexpected_profile_paths(directory: Path) -> tuple[Path, ...]:
     them (a suffix that is not lowercase, or the name ``.toml``). A named pipe or another
     entry that is not a regular file is listed too; it is never opened here. The
     ``materials/`` directory is checked by the materials loader.
+
+    Raises:
+        ProfileLoadError: if the directory or one below it (other than ``materials/``) cannot be
+            listed, or an entry cannot be checked, so that such a path could be missed. With
+            ``on_error`` the error goes there instead, and the rest is still searched.
     """
+    report = _raise_load_error if on_error is None else on_error
     unexpected: list[Path] = []
-    for path in sorted(directory.rglob("*")):
-        if path.is_dir() or not path.name.lower().endswith(".toml"):
+    skip = frozenset({MATERIALS_DIR})
+    for path in path_checks.walk_directory(directory, skip=skip, on_error=report):
+        if not path.name.lower().endswith(".toml"):
             continue
         relative = path.relative_to(directory)
-        parent = relative.parent.as_posix()
-        if relative.parts[0] == MATERIALS_DIR:
-            continue
         if relative.as_posix() == MANIFEST_FILE:
             continue
-        if parent in SECTIONS and path.suffix == ".toml":
+        if relative.parent.as_posix() in SECTIONS and path.suffix == ".toml":
             continue
-        unexpected.append(path)
+        if not path_checks.is_directory(path, on_error=report):
+            unexpected.append(path)
     return tuple(unexpected)
 
 
@@ -1453,9 +1468,10 @@ def canonical_file_hash(path: Path) -> str:
 
     Raises:
         ProfileLoadError: if the file cannot be read or is not a regular file (never opened),
-            is not valid UTF-8, starts with a UTF-8 byte order mark, or is not valid TOML.
+            is not valid UTF-8, starts with a UTF-8 byte order mark, is not valid TOML, or holds
+            an integer with more digits than Python converts.
     """
-    return _sha256(canonical_json(load_toml_file(path, ProfileLoadError)))
+    return _sha256(_canonical_content(path, load_toml_file(path, ProfileLoadError)))
 
 
 def read_profile_refs(directory: Path) -> str | None:
@@ -1473,11 +1489,13 @@ def read_profile_refs(directory: Path) -> str | None:
             never closed.
     """
     refs = directory / REFS_FILE
-    if not refs.exists() and not refs.is_symlink():
-        return None
-    if refs.exists() and not refs.is_file() and not refs.is_dir():
-        raise ProfileLoadError(refs, bibtex_read_message(OSError("not a regular file")))
     try:
+        if not path_checks.path_exists(refs, follow_symlinks=False):
+            return None
+        if path_checks.path_exists(refs) and not (
+            path_checks.path_is_file(refs) or path_checks.path_is_dir(refs)
+        ):
+            raise OSError("not a regular file")
         text = refs.read_text(encoding="utf-8")
     except BIBTEX_READ_ERRORS as error:
         raise ProfileLoadError(refs, bibtex_read_message(error)) from error
@@ -1502,34 +1520,46 @@ def profile_content_hash(directory: Path, *, omit_refs_not_a_regular_file: bool 
     once.
 
     Raises:
-        ProfileLoadError: if a TOML file cannot be read, is not valid UTF-8, starts with a
-            UTF-8 byte order mark or is not valid TOML, or ``refs.bib`` cannot be read or holds
-            an entry that is never closed (:func:`read_profile_refs`).
+        ProfileLoadError: if a directory of the profile, at any depth, cannot be listed, a TOML
+            file cannot be read, is not valid UTF-8, starts with a UTF-8 byte order mark or is
+            not valid TOML, the name of a file is not valid UTF-8, or ``refs.bib`` cannot be
+            read or holds an entry that is never closed (:func:`read_profile_refs`).
     """
-    if omit_refs_not_a_regular_file and not (directory / REFS_FILE).is_file():
+    path_checks.walk_directory(directory, on_error=_raise_load_error)
+    refs = directory / REFS_FILE
+    try:
+        omit_refs = omit_refs_not_a_regular_file and not path_checks.path_is_file(refs)
+    except OSError as error:
+        raise ProfileLoadError(refs, bibtex_read_message(error)) from error
+    if omit_refs:
         return _content_hash(directory, None)
     return _content_hash(directory, read_profile_refs(directory))
 
 
 def _content_hash(directory: Path, refs_text: str | None) -> str:
     """:func:`profile_content_hash` with the text of ``refs.bib`` already read (``None``: none)."""
-    items: list[tuple[str, Any]] = []
+    items: list[tuple[str, str]] = []
     manifest = load_toml_file(directory / MANIFEST_FILE, ProfileLoadError)
     for name in _HASH_EXCLUDED_MANIFEST_FIELDS:
         manifest.pop(name, None)
-    items.append((MANIFEST_FILE, manifest))
+    items.append((MANIFEST_FILE, _canonical_content(directory / MANIFEST_FILE, manifest)))
     if refs_text is not None:
-        items.append((REFS_FILE, canonical_bibtex(refs_text)))
+        items.append((REFS_FILE, canonical_json(canonical_bibtex(refs_text))))
     paths = [path for _, path in profile_data_files(directory)]
     materials = directory / MATERIALS_DIR
-    if materials.is_dir():
-        paths.extend(material_files(materials))
+    if has_materials(directory):
+        paths.extend(material_files(materials, on_error=_raise_load_error))
     for path in paths:
-        items.append(
-            (path.relative_to(directory).as_posix(), load_toml_file(path, ProfileLoadError))
-        )
+        name = path.relative_to(directory).as_posix()
+        try:
+            name.encode("utf-8")
+        except UnicodeEncodeError as error:
+            message = "the file name is not valid UTF-8, so it has no content hash; rename it"
+            raise ProfileLoadError(path, message) from error
+        items.append((name, _canonical_content(path, load_toml_file(path, ProfileLoadError))))
     items.sort(key=lambda item: item[0])
-    return _sha256(canonical_json([[name, content] for name, content in items]))
+    # The canonical JSON of [[name, content], ...], put together from that of each content.
+    return _sha256(f"[{','.join(f'[{canonical_json(name)},{text}]' for name, text in items)}]")
 
 
 # ---------------------------------------------------------------------------
@@ -1632,7 +1662,8 @@ def load_profile(directory: Path, *, public_materials_dir: Path) -> Profile:
 
     Raises:
         ProfileLoadError: if the manifest or a data file is invalid, a file looks like profile
-            data but would not load, an entry key repeats, ``refs.bib`` is there but cannot be
+            data but would not load, a directory of the profile cannot be listed, the name of a
+            file is not valid UTF-8, an entry key repeats, ``refs.bib`` is there but cannot be
             read or holds an entry that is never closed (:func:`read_profile_refs`), the
             materials do not load on top of ``public_materials_dir``, or a released profile's
             content does not match its ``content_hash``.
@@ -1666,7 +1697,7 @@ def load_profile(directory: Path, *, public_materials_dir: Path) -> Profile:
     try:
         materials = (
             load_materials(public_materials_dir, materials_dir)
-            if materials_dir.is_dir()
+            if has_materials(directory)
             else load_materials(public_materials_dir)
         )
     except MaterialLoadError as error:
@@ -2775,6 +2806,32 @@ def unexpected_profile_path_message(directory: Path, path: Path) -> str:
             "(a data file there is named <name>.toml, with the suffix in lowercase)"
         )
     return "looks like profile data but is not in a profile section"
+
+
+def _raise_load_error(error: path_checks.PathReadError) -> None:
+    """Raise a path the profile loader cannot read as its own error."""
+    raise ProfileLoadError(error.path, error.message) from error
+
+
+def _canonical_content(path: Path, content: dict[str, Any]) -> str:
+    """:func:`canonical_json` of the content of the TOML file at ``path``.
+
+    ``tomllib`` reads a hexadecimal, octal or binary integer of any length, but Python does not
+    write one with more digits than ``sys.get_int_max_str_digits()`` as a decimal number.
+    """
+    try:
+        return canonical_json(content)
+    except ValueError as error:
+        raise ProfileLoadError(path, invalid_value_message(error)) from error
+
+
+def has_materials(directory: Path) -> bool:
+    """Whether a profile has a ``materials/`` directory.
+
+    Raises:
+        ProfileLoadError: if that cannot be checked.
+    """
+    return path_checks.is_directory(directory / MATERIALS_DIR, on_error=_raise_load_error)
 
 
 def _mass_keys(entry: Parameter | Preset | ProfileTable) -> tuple[str, ...]:
