@@ -23,6 +23,7 @@ from mrfoundry.workflow import STAGE_HOT_SPOTS, STAGE_ZONE_MODULI
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
 if TYPE_CHECKING:
+    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
     from mrfoundry.app.feeding_zone_panel import FeedingZonePanel
@@ -1245,3 +1246,126 @@ def test_new_zones_are_shown_from_the_top_after_a_result_scrolled_the_panel(
     _find_and_lay_out(window)
     assert bar.maximum() > 0
     assert bar.value() == 0
+
+
+# -- a parting height typed without Enter ----------------------------------------------
+
+
+@pytest.fixture
+def window_with_plane(
+    qapp: QApplication,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    dispose_window: Callable[[QApplication, MainWindow], None],
+) -> Iterator[MainWindow]:
+    """An active window with the analyzed dumbbell in a saved project, parting plane at 0 mm."""
+    import trimesh
+    from PySide6.QtCore import QSettings
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app.main import create_main_window
+
+    mesh = _dumbbell()
+    model = tmp_path / "dumbbell.stl"
+    trimesh.Trimesh(mesh.vertices_m * 1000.0, mesh.faces).export(model, file_type="stl")
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    # Without the 3D view the window can also be shown on the Windows CI runner.
+    main_window = create_main_window(qapp, settings, language="en", view_3d=False)
+    try:
+        main_window.show()
+        main_window.activateWindow()
+        assert QTest.qWaitForWindowActive(main_window), "the keys need an active window"
+        assert main_window.create_project(model, "mm", tmp_path / "dumbbell.mrcast")
+        _wait_idle(main_window)
+        assert main_window.set_mold_top("+z")
+        assert main_window.set_parting_plane(0.0)
+        # Saves the project first, then analyzes it.
+        assert main_window.start_analysis(AnalysisResolution(spacing_mm=_SPACING_MM))
+        _wait_idle(main_window)
+        assert main_window.shown_analysis is not None
+        assert not main_window.is_modified
+        yield main_window
+    finally:
+        _wait_idle(main_window)
+        discard = QMessageBox.StandardButton.Discard
+        monkeypatch.setattr(main_window, "_ask_save_changes", lambda _path: discard)
+        dispose_window(qapp, main_window)
+
+
+def _type_height(window: MainWindow, text: str) -> None:
+    """Type ``text`` into the height of the parting plane and leave it unconfirmed."""
+    from PySide6.QtTest import QTest
+
+    spin = window.parting_plane_panel.offset_spin
+    spin.setFocus()
+    assert spin.hasFocus()
+    spin.selectAll()
+    QTest.keyClicks(spin, text)
+    assert window.parting_plane is not None
+    assert window.parting_plane.offset_m == 0.0  # not taken over while typing
+
+
+def _assert_height_taken_over(window: MainWindow) -> None:
+    assert window.parting_plane is not None
+    assert window.parting_plane.offset_m == pytest.approx(0.007)
+    assert window.parting_plane_panel.offset_spin.text() == "7.00 mm"
+    assert window.is_modified
+
+
+def _press_in_height_field(
+    window: MainWindow, key: Qt.Key, modifier: Qt.KeyboardModifier, job: str
+) -> None:
+    """Press ``modifier`` + ``key`` in the height field and wait for the end of ``job``."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    finished: list[str] = []
+    window.job_finished.connect(lambda kind, _succeeded: finished.append(kind))
+    QTest.keyClick(window.parting_plane_panel.offset_spin, key, modifier)
+    # Qt keeps the modifier of the last key event as pressed, also for later tests: a row
+    # selected with Shift "held" is not the same selection.
+    QTest.keyRelease(window, Qt.Key.Key_Shift)
+    assert QApplication.keyboardModifiers() == Qt.KeyboardModifier.NoModifier
+    deadline = time.monotonic() + _WAIT_TIMEOUT_S
+    while not finished:  # a button is pressed for a moment before it is clicked
+        assert time.monotonic() < deadline, f"the key did not run the job {job}"
+        QTest.qWait(1)
+    assert finished == [job]
+
+
+def test_a_typed_parting_height_is_kept_when_shift_f5_finds_the_hot_spots(
+    window_with_plane: MainWindow,
+) -> None:
+    from PySide6.QtCore import Qt
+
+    from mrfoundry.app.main_window_zones import JOB_HOT_SPOTS
+
+    window = window_with_plane
+    _type_height(window, "7")
+    _press_in_height_field(window, Qt.Key.Key_F5, Qt.KeyboardModifier.ShiftModifier, JOB_HOT_SPOTS)
+    _assert_height_taken_over(window)
+    assert _panel(window).analysis is not None
+
+
+@pytest.mark.parametrize(
+    ("button_name", "job"),
+    [("convergence_button", "hot_spot_convergence"), ("routes_button", "feeding_routes")],
+)
+def test_a_typed_parting_height_is_kept_when_alt_and_a_letter_press_a_button(
+    window_with_plane: MainWindow, button_name: str, job: str
+) -> None:
+    """The mnemonic of a button presses it without giving it the focus."""
+    from PySide6.QtCore import Qt
+
+    window = window_with_plane
+    _find(window)
+    _panel(window).select_zone(1)
+    button = getattr(_panel(window), button_name)
+    assert button.isEnabled()
+    letter = button.text()[button.text().index("&") + 1]
+    _type_height(window, "7")
+    key = getattr(Qt.Key, f"Key_{letter.upper()}")
+    _press_in_height_field(window, key, Qt.KeyboardModifier.AltModifier, job)
+    _assert_height_taken_over(window)
