@@ -268,10 +268,10 @@ The analysis runs in the background, so the window stays responsive.
 When it ends, the status bar says "Distance field ready. Voxel spacing \<spacing> mm, warnings:
 \<count>." To keep results, use File > New project from model first.
 
-If something goes wrong, the title of the dialog says what happened to the result:
+If the analysis itself goes wrong, the title of the dialog says what happened to the result:
 
 - **"Analysis failed":** the calculation did not finish, so there is no result. The dialog gives
-  the reason; see [the reasons](user/troubleshooting.md#analysis).
+  the reason; see [the common reasons](user/troubleshooting.md#analysis).
 - **"Analysis could not be stored"** (with a project only): the calculation finished, but its
   result did not get into the project file and is lost. Either the result is
   [too large to store](user/troubleshooting.md#the-analysis-finished-but-its-result-is-too-large-to-store),
