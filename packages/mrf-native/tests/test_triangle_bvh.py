@@ -559,9 +559,70 @@ def test_the_tree_keeps_its_own_copy_of_the_mesh() -> None:
     vertices[:] = np.nan
     faces[:] = 2**30
     np.testing.assert_array_equal(bvh.nearest(POINTS), expected)
-    # A second __init__ does not rebuild the tree in place.
-    bvh.__init__(VERTICES + 1.0, FACES)  # type: ignore[misc]
+
+
+@pytest.mark.filterwarnings("ignore:nanobind:RuntimeWarning")
+def test_a_second_init_is_refused_and_leaves_the_tree_as_it_is() -> None:
+    bvh = TriangleBvh(VERTICES, FACES)
+    expected = bvh.nearest(POINTS)
+    with pytest.raises(TypeError):
+        bvh.__init__(VERTICES + 1.0, FACES)  # type: ignore[misc]
     np.testing.assert_array_equal(bvh.nearest(POINTS), expected)
+
+
+def test_an_object_without_a_tree_is_an_error_and_not_a_crash() -> None:
+    """In a process of its own, because the failure this guards against aborts the process."""
+    script = """
+import copy
+import warnings
+import numpy as np
+from mrfoundry.native import TriangleBvh
+
+warnings.simplefilter("ignore")
+vertices = np.eye(3)
+faces = np.array([[0, 1, 2]])
+
+
+class RawNew(TriangleBvh):
+    def __new__(cls, *args):
+        return object.__new__(cls)
+
+
+class NoInit(TriangleBvh):
+    def __init__(self, *args):
+        pass
+
+
+class Good(TriangleBvh):
+    pass
+
+
+def refused(action):
+    try:
+        action()
+    except TypeError:
+        return
+    raise AssertionError("no TypeError")
+
+
+points = np.zeros((1, 3))
+refused(lambda: object.__new__(TriangleBvh))
+refused(lambda: RawNew(vertices, faces))
+refused(lambda: NoInit(vertices, faces).nearest(points))
+refused(lambda: TriangleBvh.__new__(TriangleBvh).nearest(points))
+refused(lambda: TriangleBvh.__new__(TriangleBvh).triangle_count)
+refused(lambda: copy.copy(TriangleBvh(vertices, faces)).nearest(points))
+# A failed __init__ leaves an object that can still be freed or initialized.
+late = TriangleBvh.__new__(TriangleBvh)
+refused(lambda: late.__init__(None, None))
+late.__init__(vertices, faces)
+np.testing.assert_array_equal(late.nearest(points), Good(vertices, faces).nearest(points))
+print("ok")
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=120, check=False
+    )
+    assert (result.returncode, result.stdout) == (0, "ok\n"), result.stderr
 
 
 def test_the_result_owns_its_memory() -> None:
@@ -618,6 +679,32 @@ def test_several_python_threads_can_share_one_tree() -> None:
     assert len(results) == 8
     for result in results:
         np.testing.assert_array_equal(result, expected)
+
+
+@pytest.mark.filterwarnings("ignore:nanobind:RuntimeWarning")
+def test_only_one_of_several_racing_inits_builds_the_tree() -> None:
+    """The GIL is free while a tree is built, so all of these can get past nanobind's check."""
+    vertices, faces = sphere_mesh(0.05, 100, 200)
+    bvh = TriangleBvh.__new__(TriangleBvh)
+    start = threading.Barrier(4)
+    outcomes: list[str] = []
+
+    def init(count: int) -> None:
+        start.wait()
+        try:
+            bvh.__init__(vertices, faces[:count])  # type: ignore[misc]
+            outcomes.append(f"built {count}")
+        except TypeError:
+            outcomes.append("refused")
+
+    counts = [len(faces) - i for i in range(4)]
+    threads = [threading.Thread(target=init, args=(count,)) for count in counts]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(outcomes)[1:] == ["refused"] * 3
+    assert sorted(outcomes)[0] == f"built {bvh.triangle_count}"
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="counts the threads in /proc")

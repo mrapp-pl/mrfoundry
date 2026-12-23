@@ -30,10 +30,10 @@ class TriangleBvh:
             2**240 m, or none (except zeros) of at least 2**-240 m.
     """
 
-    # The compiled class builds the tree in __new__; its __init__ does nothing.
-    def __new__(
-        cls, vertices_m: NDArray[np.float64], faces: NDArray[np.int32] | NDArray[np.int64]
-    ) -> TriangleBvh: ...
+    # A second call for the same object is a TypeError: the tree never changes.
+    def __init__(
+        self, vertices_m: NDArray[np.float64], faces: NDArray[np.int32] | NDArray[np.int64]
+    ) -> None: ...
     @property
     def triangle_count(self) -> int:
         """Number of triangles, the degenerate ones included."""

@@ -9,6 +9,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -107,7 +108,7 @@ std::vector<std::array<std::int32_t, 3>> copy_faces(const InputArray& array) {
 
 // The mesh is copied while the GIL is held, so no other Python thread can change it between the
 // checks and the use.
-TriangleBvh* build_bvh(nb::handle vertices_m, nb::handle faces) {
+TriangleBvh build_bvh(nb::handle vertices_m, nb::handle faces) {
     const InputArray vertex_array = array_argument(vertices_m, "vertices_m");
     const PointView view = point_view(vertex_array, "vertices_m");
     const InputArray face_array = array_argument(faces, "faces");
@@ -125,7 +126,19 @@ TriangleBvh* build_bvh(nb::handle vertices_m, nb::handle faces) {
         narrow ? copy_faces<std::int32_t>(face_array) : copy_faces<std::int64_t>(face_array);
 
     const nb::gil_scoped_release release;
-    return new TriangleBvh(vertices, indices);
+    return TriangleBvh(vertices, indices);
+}
+
+// The __init__ of the class. nanobind refuses to call it for an object that already has a tree,
+// but several threads can pass that check together, because the GIL is free while a tree is
+// built. So it is checked again with the GIL held: a tree that another thread may already read is
+// never replaced.
+void init_bvh(nb::pointer_and_handle<TriangleBvh> self, nb::handle vertices_m, nb::handle faces) {
+    TriangleBvh tree = build_bvh(vertices_m, faces);
+    if (nb::inst_ready(self.h)) {
+        throw nb::type_error("this TriangleBvh was initialized by another thread");
+    }
+    new (self.p) TriangleBvh(std::move(tree));
 }
 
 // Hands a buffer over to a NumPy array, which frees it.
@@ -158,11 +171,11 @@ NB_MODULE(_native, m) {
     m.doc() = "Native (C++20) extensions of mrFOUNDRY.";
     m.def("add", &add, nb::arg("a"), nb::arg("b"),
           "Return a + b. Both arguments must fit in a signed 32-bit integer.");
-    // nb::new_ and not nb::init: a second call of __init__ must not rebuild a tree in place while
-    // another thread reads it.
+    // __init__ and not nb::new_: with a __new__ of our own, object.__new__(TriangleBvh) would no
+    // longer be refused by Python, and the object it returns aborts the process when it is freed.
     nb::class_<TriangleBvh>(m, "TriangleBvh",
                             "Exact distance from points to the nearest triangle of a mesh.")
-        .def(nb::new_(&build_bvh), nb::arg("vertices_m"), nb::arg("faces"))
+        .def("__init__", &init_bvh, nb::arg("vertices_m"), nb::arg("faces"))
         .def_prop_ro("triangle_count", &TriangleBvh::triangle_count,
                      "Number of triangles, the degenerate ones included.")
         .def("nearest", &nearest, nb::arg("points_m"), nb::kw_only(), nb::arg("threads") = 1,
