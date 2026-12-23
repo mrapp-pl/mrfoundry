@@ -1,8 +1,9 @@
 """Report the computer's processor, memory and OpenCL devices.
 
-Later features (a memory budget for heavy computations, a ``mrf hardware`` command, a compute
-settings dialog) need to know what the computer offers. :func:`detect_hardware` asks the
-operating system and returns a frozen :class:`HardwareInfo`:
+The ``mrf hardware`` command (:mod:`mrfoundry.app.cli_hardware`), the memory budget for heavy
+computations (:mod:`mrfoundry.app.compute_budget`) and the compute settings dialog
+(:mod:`mrfoundry.app.compute_settings_dialog`) need to know what the computer offers.
+:func:`detect_hardware` asks the operating system and returns a frozen :class:`HardwareInfo`:
 
 - processor cores: logical and physical; on Windows also the processor groups and the cores of
   each efficiency class (performance and efficiency cores), from
