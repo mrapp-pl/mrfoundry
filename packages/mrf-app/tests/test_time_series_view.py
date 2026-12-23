@@ -702,7 +702,7 @@ def test_another_series_in_a_narrow_view_is_fitted(
     second = TimeSeriesView(_temperatures("solidus temperature"), plotter)
     assert _drawn_title(plotter) != second.legend_title()
     _assert_legend_fits(second, plotter)
-    # The cleared view no longer follows the 3D view.
+    # The cleared view draws nothing when the 3D view is resized.
     _resize_view(qapp, window, plotter, 1000)
     assert first.shown_legend_labels() == []
     assert _drawn_title(plotter) == "solidus temperature [K]"
@@ -761,19 +761,34 @@ def test_playing_measures_no_text(
 
 
 @_needs_view_size
-def test_closing_the_3d_view_drops_a_pending_refit(
-    qapp: QApplication, shown_view_3d: tuple[QMainWindow, View3D]
-) -> None:
+def test_the_player_outlives_a_deleted_3d_view(qapp: QApplication) -> None:
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtWidgets import QMainWindow
+
+    from mrfoundry.app.main_window import View3D
     from mrfoundry.app.time_series_view import TimeSeriesView
 
-    window, plotter = shown_view_3d
+    window = QMainWindow()
+    plotter = View3D(window)
+    window.setCentralWidget(plotter)
+    window.show()
     _resize_view(qapp, window, plotter, 400)
     view = TimeSeriesView(_temperatures(), plotter)
     window.resize(300, 400)
     assert view._refit_timer.isActive()
     plotter.close()
-    view._refit_legend()  # raised without the check for a closed 3D view
-    view.timer.stop()
+    plotter.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    with pytest.raises(RuntimeError, match="already deleted"):
+        plotter.isVisible()
+    # Called directly: an exception in a slot would only be printed.
+    view._refit_legend()
+    view.retranslate_ui()
+    view.clear()
+    assert view.shown_legend_labels() == []
+    assert not view._refit_timer.isActive()
+    window.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 # -- translation ---------------------------------------------------------------------

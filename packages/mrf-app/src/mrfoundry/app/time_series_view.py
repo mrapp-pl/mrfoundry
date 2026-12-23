@@ -23,6 +23,7 @@ language (:func:`~mrfoundry.app.number_text.localize_number`).
 
 from __future__ import annotations
 
+import contextlib
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -528,8 +529,7 @@ class TimeSeriesView(QWidget):
         return super().eventFilter(watched, event)
 
     def _refit_legend(self) -> None:
-        # A closed plotter has no render window and no renderer.
-        if self._plotter is None or self._actor is None or self._plotter.render_window is None:
+        if self._plotter is None or self._actor is None:
             return
         self._fit_legend()
         self._plotter.render()
@@ -558,7 +558,9 @@ class TimeSeriesView(QWidget):
             widget.setEnabled(False)
         self._refit_timer.stop()
         if self._plotter is not None:
-            self._plotter.removeEventFilter(self)
+            # PySide6 raises RuntimeError when the window has deleted the 3D view already.
+            with contextlib.suppress(RuntimeError):
+                self._plotter.removeEventFilter(self)
         self._remove_legend_labels()
         if self._plotter is not None and self._actor is not None:
             self._plotter.remove_actor(self._actor, render=False)
