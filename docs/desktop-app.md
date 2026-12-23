@@ -404,9 +404,16 @@ without a shown analysis, and Feeding zones until Analysis > Find hot spots has 
 shown analysis. A shown panel can always be closed from the menu. The same entries are in the
 menu that opens with a right click on a panel title bar or on the tool bar.
 
-Below the panel entries and a separator are the camera commands. They move only the camera of the
-3D view, and they are enabled whenever the 3D view shows a model, also while the app works. The
-right-click menu does not have them.
+Below the panel entries and a separator are three entries that change how the model is drawn. Each
+has a check mark while it is on, and stays on or off when another model is opened:
+
+- **Transparent model (wireframe)** (Ctrl+Shift+W) draws only the edges of the triangles.
+- **Show outline** (Ctrl+Shift+B) draws the edges of the box around the model.
+- **Stereo red/blue** (Ctrl+Shift+3) draws the 3D view for red and blue 3D glasses.
+
+Below another separator are the camera commands. They move only the camera of the
+3D view. These entries and the three above are enabled whenever the 3D view shows a model, also while
+the app works. The right-click menu does not have them.
 
 - **Standard views** turns the camera and shows the whole model: **Front view** (Ctrl+1), **Back
   view** (Ctrl+2), **Left view** (Ctrl+3), **Right view** (Ctrl+4), **Top view** (Ctrl+5), **Bottom
@@ -418,6 +425,9 @@ right-click menu does not have them.
   (Shift+Left, Shift+Right, Shift+Up, Shift+Down), pans it (Ctrl+Left, Ctrl+Right, Ctrl+Up,
   Ctrl+Down) and zooms in (+) and out (-). These keys act only while the 3D view has the focus. The
   model moves in the picture the way the arrow points.
+- **Zoom to the point under the cursor** (F, only while the 3D view has the focus) moves the point of
+  the model under the mouse cursor to the center of the view and zooms in. It does nothing when the
+  cursor is not over the model.
 - **Reset view** is the same command as **Orientation > Reset view**, with the same key (Ctrl+0) and
   the same enabled state.
 

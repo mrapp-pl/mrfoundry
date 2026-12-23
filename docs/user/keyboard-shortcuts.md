@@ -37,6 +37,10 @@ this page names the same actions.
 | View > Move the view | Pan down | Ctrl+Down |
 | View > Move the view | Zoom in | + |
 | View > Move the view | Zoom out | - |
+| View | Transparent model (wireframe) | Ctrl+Shift+W |
+| View | Show outline | Ctrl+Shift+B |
+| View | Stereo red/blue | Ctrl+Shift+3 |
+| View | Zoom to the point under the cursor | F |
 | Help | User guide | F1 |
 | Help | Keyboard shortcuts | Ctrl+F1 |
 
@@ -57,10 +61,14 @@ Some desktops use Ctrl+F1 themselves: KDE Plasma switches to desktop 1, and on m
 is Command+F1, it switches display mirroring. There the app may not receive the key; Help >
 Keyboard shortcuts in the menu still works.
 
+On a keyboard where the digits need Shift, for example a French or Czech one, pressing Ctrl, Shift
+and the 3 key is Ctrl+3 for the app, so it turns to the left view. There, use **View > Stereo
+red/blue** in the menu.
+
 An action keeps its key when it is disabled, and the key does nothing then. For example, Quit,
 Open model and Export STEP are disabled while the app is working on a background job. Export STEP
-is also disabled until the open project holds a STEP model, and Reset view, the standard views and
-the moves of the view until a model is shown. These, User guide and Keyboard shortcuts stay enabled
+is also disabled until the open project holds a STEP model, and Reset view and all the shortcuts of
+the View menu until a model is shown. These, User guide and Keyboard shortcuts stay enabled
 while a job runs.
 
 ## 3D view
@@ -98,9 +106,19 @@ and top sides for every mold top.
 | +Z | +Y (+Z) | −Y (+Z) | +X (+Z) | −X (+Z) | −Z (+Y) | +Z (−Y) |
 | −Z | −Y (−Z) | +Y (−Z) | +X (−Z) | −X (−Z) | +Z (−Y) | −Z (+Y) |
 
+### How the model is drawn
+
+These entries of the **View** menu have a check mark while they are on. They change only the picture,
+and they stay as they are when you open another model.
+
+- **Transparent model (wireframe)** draws only the edges of the triangles of the model, so you can
+  see through it.
+- **Show outline** draws the edges of the box around the model.
+- **Stereo red/blue** draws the view for red and blue 3D glasses. The picture turns purple.
+
 ### Moving the camera with the keyboard
 
-The arrow keys, + and - act only while the 3D view has the focus; click the view to give it the
+The arrow keys, +, - and F act only while the 3D view has the focus; click the view to give it the
 focus. Elsewhere they keep their usual meaning, for example in a list or a text field. The entries
 of **View > Move the view** work without the focus.
 
@@ -108,6 +126,11 @@ The model turns or moves in the picture the way the arrow points, as when you dr
 in that direction. For example, Shift+Left leads from the front view to the right view, and
 Shift+Down to the top view. A zoom step is one notch of the mouse wheel. Zooming with the keys stops
 very near the center of the view and very far from it.
+
+F zooms to the point of the model under the mouse cursor: the point moves to the center of the view,
+and the camera comes nearer by two zoom steps. When the cursor is not over the model, nothing
+happens. Use the key and not the menu entry for this: when you click the entry, the cursor is where
+the entry was.
 
 ### Mouse
 
@@ -125,4 +148,4 @@ mouse actions on Windows. On macOS, Ctrl in the table is the Command key.
 | Ctrl + drag around the center of the view with the left button | Spins the view around the line of sight |
 
 Zooming moves the camera toward the center of the view, not toward the mouse pointer. To zoom
-into a detail, pan it to the center first.
+into a detail, point at it and press F, or pan it to the center first.

@@ -17,8 +17,11 @@ that same view. See :func:`view_frame` and :func:`standard_view`.
 **Moves.** An arrow names the way the model moves in the picture, as when it is dragged with the
 mouse in that direction. Only the camera moves; the model keeps its coordinates.
 
-The keys come from :data:`~mrfoundry.app.shortcuts.WINDOW_SHORTCUTS`. The arrow keys, ``+`` and
-``-`` act only while the 3D view has the focus (:func:`limit_keys_to_view`).
+**Zoom to a point.** The point of the model under the cursor moves to the center of the view and
+the camera comes nearer; the viewing direction stays (:func:`zoom_to_cursor`).
+
+The keys come from :data:`~mrfoundry.app.shortcuts.WINDOW_SHORTCUTS`. The arrow keys, ``+``, ``-``
+and ``F`` act only while the 3D view has the focus (:func:`limit_keys_to_view`).
 """
 
 import math
@@ -31,7 +34,8 @@ from typing import TYPE_CHECKING, Final, cast
 import numpy as np
 from numpy.typing import NDArray
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt
-from PySide6.QtGui import QAction, QKeyEvent
+from PySide6.QtGui import QAction, QCursor, QKeyEvent
+from vtkmodules.vtkRenderingCore import vtkCellPicker
 
 from mrfoundry.app.main_window_mold import oblique_view_vector
 from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS, key_sequences, without_mnemonic
@@ -51,6 +55,8 @@ _DEFAULT_UP: Final = (0.0, 0.0, 1.0)
 _PAN_STEP_PER_VIEW_HEIGHT: Final = 0.1
 _ZOOM_FACTOR: Final = 1.21
 """One zoom step: the same as one notch of the mouse wheel in VTK's trackball style."""
+_ZOOM_STEPS_TO_POINT: Final = 2
+"""Zoom steps of one zoom to a point."""
 # Zooming stops at these distances from the center of the view, as multiples of the model
 # diagonal. A held key repeats: without a limit the camera would reach the center within
 # seconds and lose its viewing direction to rounding.
@@ -205,6 +211,18 @@ def zoomed_pose(pose: CameraPose, *, zoom_in: bool, diagonal_m: float) -> Camera
     return replace(pose, position_m=pose.focal_point_m + target_m / distance_m * offset_m)
 
 
+def pose_at_point(pose: CameraPose, point_m: Vector, *, diagonal_m: float) -> CameraPose:
+    """Return ``pose`` moved to have ``point_m`` at the center of the view, and nearer to it.
+
+    The viewing direction stays. The zoom has the limits of :func:`zoomed_pose`.
+    """
+    shift_m = point_m - pose.focal_point_m
+    pose = replace(pose, position_m=pose.position_m + shift_m, focal_point_m=point_m)
+    for _ in range(_ZOOM_STEPS_TO_POINT):
+        pose = zoomed_pose(pose, zoom_in=True, diagonal_m=diagonal_m)
+    return pose
+
+
 # -- the 3D view of the window -----------------------------------------------------------
 
 
@@ -260,11 +278,45 @@ def zoom_view(window: "MainWindow", *, zoom_in: bool) -> None:
     _move_camera(window, partial(zoomed_pose, zoom_in=zoom_in, diagonal_m=surface.diagonal_m))
 
 
+def model_point_under_cursor(window: "MainWindow") -> Vector | None:
+    """Return the nearest point of the model under the mouse cursor, or ``None`` beside it.
+
+    Only the model counts: not the slice, the markers, the parting plane or the mold top. In a
+    wireframe the space between the lines counts as the model.
+    """
+    plotter, actor = window.plotter, window._model_actor
+    if plotter is None or actor is None:
+        return None
+    position = plotter.mapFromGlobal(QCursor.pos())
+    if not plotter.rect().contains(position):
+        return None
+    # VTK counts device pixels from the bottom left corner of the view.
+    scale = plotter.devicePixelRatioF()
+    picker = vtkCellPicker()
+    picker.PickFromListOn()
+    picker.AddPickList(actor)
+    x_px = position.x() * scale
+    y_px = (plotter.height() - position.y() - 1) * scale
+    if not picker.Pick(x_px, y_px, 0.0, plotter.renderer):
+        return None
+    return np.array(picker.GetPickPosition(), dtype=np.float64)
+
+
+def zoom_to_cursor(window: "MainWindow") -> None:
+    """Zoom to the point of the model under the cursor; nothing when there is none."""
+    surface, point_m = window._surface_mesh, model_point_under_cursor(window)
+    if surface is None or point_m is None:
+        return
+    _move_camera(window, partial(pose_at_point, point_m=point_m, diagonal_m=surface.diagonal_m))
+
+
 # -- the View menu -----------------------------------------------------------------------
 
 
 def add_camera_actions(window: "MainWindow") -> dict[str, QAction]:
-    """Fill the two camera submenus of the View menu and return their actions by name.
+    """Fill the two camera submenus of the View menu and return the camera actions by name.
+
+    The last action, Zoom to the point under the cursor, is for the View menu itself.
 
     Each action is also set as the window attribute of that name, where the shortcut table
     (:data:`~mrfoundry.app.shortcuts.WINDOW_SHORTCUTS`) looks it up.
@@ -293,6 +345,7 @@ def add_camera_actions(window: "MainWindow") -> dict[str, QAction]:
     menu.addSeparator()
     menu.addAction(add("zoom_in_action", partial(zoom_view, window, zoom_in=True)))
     menu.addAction(add("zoom_out_action", partial(zoom_view, window, zoom_in=False)))
+    add("zoom_to_point_action", partial(zoom_to_cursor, window))
     return actions
 
 
@@ -378,6 +431,13 @@ def _action_texts() -> dict[str, tuple[str, str]]:
         "pan_down_action": (QCoreApplication.translate("MainWindow", "Pan down"), pan_tip),
         "zoom_in_action": (QCoreApplication.translate("MainWindow", "Zoom &in"), zoom_tip),
         "zoom_out_action": (QCoreApplication.translate("MainWindow", "Zoom &out"), zoom_tip),
+        "zoom_to_point_action": (
+            QCoreApplication.translate("MainWindow", "&Zoom to the point under the cursor"),
+            QCoreApplication.translate(
+                "MainWindow",
+                "Center the 3D view on the point of the model under the cursor and zoom in",
+            ),
+        ),
     }
     rotate_texts = {
         Direction.LEFT: QCoreApplication.translate("MainWindow", "Rotate &left by {angle}°"),

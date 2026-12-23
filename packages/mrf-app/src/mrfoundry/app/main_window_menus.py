@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import QDockWidget, QMenu, QToolBar
 
-from mrfoundry.app import main_window_camera
+from mrfoundry.app import main_window_camera, main_window_display
 from mrfoundry.app.languages import LANGUAGE_NAMES, SUPPORTED_LANGUAGES
 from mrfoundry.app.project_panel import MOLD_TOP_LABELS
 from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS, key_sequences
@@ -149,7 +149,7 @@ def _add_material_menu(window: "MainWindow") -> None:
 
 
 def _add_view_menu(window: "MainWindow") -> None:
-    """Add the View menu: the panels and the camera commands."""
+    """Add the View menu: the panels, the display of the model and the camera commands."""
     # A panel closed with its title-bar button comes back through this menu. Each entry is
     # the panel's own toggle action: its text is the panel title and its check mark follows
     # whether the panel is shown. The panels still appear and hide by themselves as before.
@@ -170,6 +170,8 @@ def _add_view_menu(window: "MainWindow") -> None:
         # A panel is emptied just before it hides itself, by code that does not always
         # call _update_actions: its entry is updated when its visibility changes.
         dock.visibilityChanged.connect(window._on_panel_visibility_changed)
+    window.view_menu.addSeparator()
+    window.display_actions = main_window_display.add_display_actions(window)
     # The camera commands. Reset view is also here, where users look for it: the same
     # action as in the Orientation menu, so it keeps one key, one enabled state and one text.
     window.view_menu.addSeparator()
@@ -178,6 +180,7 @@ def _add_view_menu(window: "MainWindow") -> None:
     window.move_view_menu = QMenu(window)
     window.view_menu.addMenu(window.move_view_menu)
     window.camera_actions = main_window_camera.add_camera_actions(window)
+    window.view_menu.addAction(window.camera_actions["zoom_to_point_action"])
     window.view_menu.addAction(window.reset_view_action)
     window.view_menu.aboutToShow.connect(window._update_view_actions)
 

@@ -66,6 +66,7 @@ _VIEW_KEYS = {
     "pan_down_action": "Ctrl+Down",
     "zoom_in_action": "+",
     "zoom_out_action": "-",
+    "zoom_to_point_action": "F",
 }
 
 
@@ -334,6 +335,7 @@ def test_every_camera_action_is_in_the_view_menu(make_window: Callable[..., "Mai
         for action in menu.actions()
         if not action.isSeparator()
     ]
+    in_menus.append(window.view_menu.actions()[-2])  # Zoom to the point under the cursor
     assert in_menus == list(window.camera_actions.values())
     for menu in (window.standard_views_menu, window.move_view_menu):
         assert menu.menuAction() in window.view_menu.actions()

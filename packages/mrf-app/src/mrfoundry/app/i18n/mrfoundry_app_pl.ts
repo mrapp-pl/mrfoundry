@@ -873,6 +873,38 @@
         <translation>Pokaż cały model w widoku 3D</translation>
     </message>
     <message>
+        <source>&amp;Transparent model (wireframe)</source>
+        <translation>Model prze&amp;zroczysty (siatka)</translation>
+    </message>
+    <message>
+        <source>Draw the model as a wireframe that you can see through</source>
+        <translation>Rysuj model jako siatkę, przez którą widać wnętrze</translation>
+    </message>
+    <message>
+        <source>Show &amp;outline</source>
+        <translation>Pokaż &amp;obrys</translation>
+    </message>
+    <message>
+        <source>Draw the edges of the box around the model</source>
+        <translation>Rysuj krawędzie prostopadłościanu wokół modelu</translation>
+    </message>
+    <message>
+        <source>Stereo re&amp;d/blue</source>
+        <translation>Stereo &amp;czerwono-niebieskie</translation>
+    </message>
+    <message>
+        <source>Draw the 3D view in stereo for red and blue glasses</source>
+        <translation>Rysuj widok 3D w trybie stereo do okularów czerwono-niebieskich</translation>
+    </message>
+    <message>
+        <source>&amp;Zoom to the point under the cursor</source>
+        <translation>Przy&amp;bliż do punktu pod kursorem</translation>
+    </message>
+    <message>
+        <source>Center the 3D view on the point of the model under the cursor and zoom in</source>
+        <translation>Ustaw punkt modelu pod kursorem na środku widoku 3D i przybliż widok</translation>
+    </message>
+    <message>
         <source>&amp;Standard views</source>
         <translation>Widoki &amp;standardowe</translation>
     </message>
