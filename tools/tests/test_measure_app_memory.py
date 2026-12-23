@@ -2,7 +2,8 @@
 
 The smoke test runs the whole tool on Linux with a small generated STL: the app in its own
 process on Qt's ``offscreen`` platform, the project opened, a 64 MiB dummy job. It takes
-under 10 s on the cloud container, so it is not ``slow``.
+under 10 s on the cloud container, so it is not ``slow``. A second end-to-end test opens a
+project made from a STEP model, on Windows too: the app reads STEP in a separate process.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import gc
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import time
 from collections.abc import Callable
@@ -348,6 +350,50 @@ def test_an_app_that_dies_during_the_job_is_one_error_line_with_its_stderr(
     assert ignored == []
 
 
+COMMAND_READER = """\
+import importlib.util
+import subprocess
+import sys
+
+spec = importlib.util.spec_from_file_location("measure_app_memory", sys.argv[1])
+tool = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tool)
+commands = tool._stdin_lines()
+# The thread of _stdin_lines waits for a command while this process starts and reads its stdin.
+grandchild = subprocess.run(
+    [sys.executable, "-c", "import sys; print(repr(sys.stdin.read()))"],
+    stdout=subprocess.PIPE,
+    text=True,
+    timeout=30,
+)
+print("grandchild", grandchild.stdout.strip(), flush=True)
+print("command", commands.get(timeout=30), flush=True)
+print("command", commands.get(timeout=30), flush=True)
+"""
+
+
+def test_a_process_the_app_starts_does_not_get_the_pipe_of_the_commands(tmp_path: Path) -> None:
+    script = tmp_path / "child.py"
+    script.write_text(COMMAND_READER, encoding="utf-8")
+    with subprocess.Popen(
+        [sys.executable, str(script), str(TOOL)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as process:
+        assert process.stdin is not None
+        assert process.stdout is not None
+        try:
+            assert process.stdout.readline() == "grandchild ''\n"
+            process.stdin.write("open\n")
+            process.stdin.close()
+            assert process.stdout.readline() == "command open\n"
+            assert process.stdout.readline() == "command quit\n"  # the closed pipe
+            assert process.wait(timeout=60) == 0
+        finally:
+            process.kill()
+
+
 def test_the_stderr_of_a_failed_child_is_limited_and_never_doubles_error() -> None:
     limit = tool.STDERR_TAIL_LINES
     lines = [f"line {number}" for number in range(limit + 3)]
@@ -405,3 +451,21 @@ def test_the_tool_measures_every_row_with_a_small_model(
     assert result["model"] == "block.stl"
     assert result["model_triangle_count"] == 12
     assert isinstance(result["view_3d"], bool)
+
+
+@pytest.mark.gui
+@pytest.mark.skipif(
+    not (sys.platform.startswith("linux") or sys.platform == "win32"),
+    reason="the tool runs on Linux and Windows only",
+)
+def test_the_app_opens_a_project_made_from_a_step_model(tmp_path: Path) -> None:
+    # The app reads STEP in a separate process. On Windows that process hung in its start-up
+    # while a thread of the app child waited for a command on the same stdin pipe (#2072).
+    from mrfoundry.cad import make_box_with_cylinder, write_step
+
+    model = tmp_path / "block.step"
+    write_step(make_box_with_cylinder(), model)
+    result = tool.measure(model, job_mib=1, timeout_s=90.0)
+    assert result["model"] == "block.step"
+    assert result["model_triangle_count"] > 0
+    assert all(value > 0 for value in result["rows"].values())
