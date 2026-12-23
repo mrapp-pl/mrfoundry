@@ -14,7 +14,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 import trimesh
@@ -24,12 +24,14 @@ from mrfoundry.app.feeding_zone_rows import MISSING_ASCII
 from mrfoundry.app.gating_input_file import read_gating_input_file
 from mrfoundry.app.gating_rows import GatingQuantity, GatingRows, MissingSizing, gating_rows
 from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.core.profile import MassBasis
 from mrfoundry.core.validity import Result
 from mrfoundry.project import Project, load_project, save_project
 from mrfoundry.rules.gating import FilterCriterion, GatingElement
 from mrfoundry.workflow import (
     ENTERED_INGATE_AREA_QUANTITY,
     GatingCalculation,
+    GatingInputs,
     PourTimeMethod,
     calculate_gating,
     import_casting_model_from_project,
@@ -81,6 +83,14 @@ FILTERS = """
 [filters]
 count = 1
 filter_to_choke_ratio = { value = 4.0, source_keys = ["FakeFilter2000"] }
+"""
+
+CAPACITY = 'capacity_kg_per_m2 = { value = 10000.0, source_keys = ["FakeCapacity2000"] }\n'
+"""Goes after :data:`FILTERS`."""
+
+SQRT_MASS = """[pour_time.sqrt_mass]
+coefficient_s_per_sqrt_kg = { value = 2.0, source_keys = ["FakeS2000"] }
+mass_basis = "gross_poured"
 """
 
 CHART = """[pour_time.chart]
@@ -216,6 +226,144 @@ def test_every_row_warning_and_source_key_is_printed(
     assert "not calculated" not in printed
 
 
+def _input_labels(printed: dict[str, str]) -> dict[str, str]:
+    return {key: value for key, value in printed.items() if key.startswith("input ")}
+
+
+def test_the_inputs_that_are_not_in_the_result_are_printed_with_their_units(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = _changed(
+        ('mold_class = "sand"\n', 'mold_class = "sand"\nriser_volumes_m3 = [1e-4, 5e-5]\n'),
+        ("value = 7000.0", "value = 7000.125"),
+        ('"fill_profile"', '"fill_profile"\nvalid_range = { min = 0.25, max = 0.75 }'),
+        (MANUAL, SQRT_MASS),
+    )
+    code, out, err = _main(
+        capsys, "gating", project, "--inputs", _write(project, text + FILTERS + CAPACITY)
+    )
+    assert code == cli.EXIT_OK, err
+    assert _input_labels(_lines(out)) == {
+        "input liquid density": "7000.125 kg/m3",
+        "input loss coefficient mu": (
+            "0.5, valid range [0.25, 0.75], effective-head method fill_profile"
+        ),
+        "input gravity g": "10 m/s2",
+        "input mold class": "sand",
+        "input gating ratio": "1 : 2 : 2 (sprue bottom : runner : ingates), unpressurized",
+        "input ingate velocity limit": "0.5 m/s, verified",
+        "input flow split": "not given, in proportion to the ingate areas",
+        "input number of filters": "1",
+        "input filter capacity": "10000 kg/m2",
+        "input filter area over the choke area": "4",
+        "input solid density": "8000 kg/m3",
+        "input riser volume 1": "100 cm3",
+        "input riser volume 2": "50 cm3",
+        "input pour time coefficient s": "2 s/kg^0.5, for the gross poured mass",
+        "input ingate 1": "point (0, 40, 0) mm, area from the gating ratio",
+    }
+
+
+def test_the_other_forms_of_the_inputs_are_printed_and_written(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    second = "area_m2 = 2e-4\n\n[[ingates]]\npoint_m = [0.12, 0.04, 0.0]\narea_m2 = 3e-4\n"
+    text = _changed(
+        ('mold_class = "sand"\n', 'mold_class = "sand"\nflow_split = [0.25, 0.75]\n'),
+        ('effective_head_method = "fill_profile"\n', ""),
+        ("verified = true", "verified = false"),
+        (POINT, POINT + second),
+    )
+    output = project.with_name("out.json")
+    code, out, err = _main(
+        capsys, "gating", project, "--inputs", _write(project, text), "--json", output
+    )
+    assert code == cli.EXIT_OK, err
+    printed = _input_labels(_lines(out))
+    assert printed["input loss coefficient mu"] == "0.5, effective-head method not stated"
+    assert printed["input ingate velocity limit"] == "0.5 m/s, not verified"
+    assert printed["input flow split"] == "0.25, 0.75"
+    assert printed["input ingate 1"] == "point (0, 40, 0) mm, area 2 cm2"
+    assert printed["input ingate 2"] == "point (120, 40, 0) mm, area 3 cm2"
+    # No filters, no risers, and the entered pour time is a row of the result.
+    assert not [label for label in printed if "filter" in label or "riser" in label]
+    assert not [label for label in printed if "pour time" in label]
+    assert _lines(out)["pour time"] == "4 s"
+
+    inputs = json.loads(output.read_text("utf-8"))["inputs"]
+    assert inputs["loss_coefficient"]["effective_head_method"] is None
+    assert inputs["velocity_limit"]["verified"] is False
+    assert inputs["flow_split"] == {"value": [0.25, 0.75], "unit": "1", "used": True}
+    assert inputs["filters"] is None
+    assert inputs["riser_volumes"] == {"value": [], "unit": "m3", "used": True}
+    assert inputs["pour_time"] == {"entered": {"value": 4.0, "unit": "s", "used": True}}
+    assert [ingate["area"]["value"] for ingate in inputs["ingates"]] == [2e-4, 3e-4]
+
+
+@pytest.mark.parametrize(
+    ("change", "label", "shown", "key", "value"),
+    [
+        (("value = 7000.0", "value = 7.0"), "liquid density", "7 kg/m3", "density_liquid", 7.0),
+        (
+            ("value = 0.5\nsource_keys", "value = 0.05\nsource_keys"),
+            "loss coefficient mu",
+            "0.05, effective-head method fill_profile",
+            "loss_coefficient",
+            0.05,
+        ),
+        (("value = 10.0", "value = 1000.0"), "gravity g", "1000 m/s2", "gravity", 1000.0),
+    ],
+)
+def test_a_value_in_the_wrong_unit_shows_in_the_output(
+    project: Path,
+    capsys: pytest.CaptureFixture[str],
+    change: tuple[str, str],
+    label: str,
+    shown: str,
+    key: str,
+    value: float,
+) -> None:
+    output = project.with_name("out.json")
+    code, out, err = _main(
+        capsys, "gating", project, "--inputs", _write(project, _changed(change)), "--json", output
+    )
+    assert code == cli.EXIT_OK, err
+    assert _lines(out)[f"input {label}"] == shown
+    assert json.loads(output.read_text("utf-8"))["inputs"][key]["value"] == value
+
+
+def test_the_printed_inputs_are_those_passed_to_the_calculation(
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import mrfoundry.workflow as workflow
+
+    passed: list[GatingInputs] = []
+    shown: list[GatingInputs] = []
+    real, real_lines, real_json = calculate_gating, cli_gating.gating_lines, cli_gating.gating_json
+
+    def calculate(mesh: Any, up: Any, inputs: GatingInputs) -> Result[GatingCalculation]:
+        passed.append(inputs)
+        return real(mesh, up, inputs)
+
+    def lines(rows: GatingRows, **kwargs: Any) -> list[str]:
+        shown.append(kwargs["inputs"])
+        return real_lines(rows, **kwargs)
+
+    def text(rows: GatingRows, **kwargs: Any) -> str:
+        shown.append(kwargs["inputs"])
+        return real_json(rows, **kwargs)
+
+    monkeypatch.setattr(workflow, "calculate_gating", calculate)
+    monkeypatch.setattr(cli_gating, "gating_lines", lines)
+    monkeypatch.setattr(cli_gating, "gating_json", text)
+    output = project.with_name("out.json")
+    code, _, err = _main(capsys, "gating", project, "--inputs", _write(project), "--json", output)
+    assert code == cli.EXIT_OK, err
+    (used,) = passed
+    assert len(shown) == 2
+    assert all(inputs is used for inputs in shown)
+
+
 def test_the_warnings_of_the_model_import_are_printed_and_written(
     project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -347,6 +495,116 @@ def test_an_incomplete_result_prints_what_exists_and_the_reason(
     assert document["ingates"][0]["exceeds_limit"] is None
 
 
+def test_the_inputs_of_the_steps_left_out_are_marked_as_not_used(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = _changed(
+        (MANUAL, CHART),
+        ('mold_class = "sand"\n', 'mold_class = "sand"\nflow_split = [1.0]\n'),
+        (POINT, POINT + "area_m2 = 1e-5\n"),
+    )
+    output = project.with_name("out.json")
+    code, out, err = _main(
+        capsys, "gating", project, "--inputs", _write(project, text + FILTERS), "--json", output
+    )
+    assert code == cli.EXIT_OK, err
+    assert _input_labels(_lines(out)) == {
+        "input liquid density (not used)": "7000 kg/m3",
+        "input loss coefficient mu (not used)": "0.5, effective-head method fill_profile",
+        "input gravity g (not used)": "10 m/s2",
+        "input mold class (not used)": "sand",
+        "input gating ratio (not used)": (
+            "1 : 2 : 2 (sprue bottom : runner : ingates), unpressurized"
+        ),
+        "input ingate velocity limit (not used)": "0.5 m/s, verified",
+        "input flow split (not used)": "1",
+        "input number of filters (not used)": "1",
+        "input filter area over the choke area (not used)": "4",
+        "input solid density": "8000 kg/m3",
+        "input pour time chart": "4 s at 10 kg, 6 s at 20 kg, for the gross poured mass",
+        "input ingate 1": "point (0, 40, 0) mm, area 0.1 cm2 (not used)",
+    }
+
+    inputs = json.loads(output.read_text("utf-8"))["inputs"]
+    unused = {
+        "density_liquid",
+        "loss_coefficient",
+        "gravity",
+        "mold_class",
+        "gating_ratio",
+        "velocity_limit",
+        "flow_split",
+        "filters",
+    }
+    assert {key for key in unused if inputs[key]["used"] is False} == unused
+    assert inputs["filters"]["filter_to_choke_ratio"]["used"] is False
+    assert inputs["density_solid"]["used"] is True
+    assert inputs["riser_volumes"]["used"] is True
+    assert inputs["pour_time"] == {
+        "chart": {
+            "mass": {"value": [10.0, 20.0], "unit": "kg"},
+            "pour_time": {"value": [4.0, 6.0], "unit": "s"},
+            "source_keys": ["FakeChart2000"],
+            "used": True,
+        },
+        "mass_basis": "gross_poured",
+    }
+    assert inputs["ingates"] == [
+        {
+            "number": 1,
+            "point": {"value": [0.0, 0.04, 0.0], "unit": "m", "used": True},
+            "area": {"value": 1e-5, "unit": "m2", "used": False},
+        }
+    ]
+
+
+def test_the_filter_capacity_is_marked_as_not_used(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    inputs = _write(project, _changed((MANUAL, CHART)) + FILTERS + CAPACITY)
+    output = project.with_name("out.json")
+    code, out, err = _main(capsys, "gating", project, "--inputs", inputs, "--json", output)
+    assert code == cli.EXIT_OK, err
+    assert _lines(out)["input filter capacity (not used)"] == "10000 kg/m2"
+    filters = json.loads(output.read_text("utf-8"))["inputs"]["filters"]
+    assert filters["capacity"]["used"] is False
+
+
+def test_the_casting_mass_basis_is_printed_and_written(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = _changed((MANUAL, SQRT_MASS.replace("gross_poured", "casting")))
+    output = project.with_name("out.json")
+    code, out, err = _main(
+        capsys, "gating", project, "--inputs", _write(project, text), "--json", output
+    )
+    assert code == cli.EXIT_OK, err
+    shown = _lines(out)["input pour time coefficient s"]
+    assert shown == "2 s/kg^0.5, for the casting mass"
+    pour_time = json.loads(output.read_text("utf-8"))["inputs"]["pour_time"]
+    assert pour_time["mass_basis"] == "casting"
+
+
+def test_a_rounding_residue_of_an_ingate_point_reads_zero(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    inputs = _write(project, _changed((POINT, "point_m = [-0.0, 0.04, 1e-17]\n")))
+    code, out, err = _main(capsys, "gating", project, "--inputs", inputs)
+    assert code == cli.EXIT_OK, err
+    assert _lines(out)["input ingate 1"].startswith("point (0, 40, 0) mm")
+
+
+def test_a_flow_split_that_was_not_given_is_not_shown_when_no_flow_is_calculated(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out, _ = _main(
+        capsys, "gating", project, "--inputs", _write(project, _changed((MANUAL, CHART)))
+    )
+    assert code == cli.EXIT_OK
+    assert "flow split" not in out
+    assert _lines(out)["input ingate 1"] == "point (0, 40, 0) mm"
+
+
 # ---------------------------------------------------------------------------
 # Mold top and gate level
 # ---------------------------------------------------------------------------
@@ -370,6 +628,7 @@ def test_the_mold_top_of_the_project_is_used(
     code, out, _ = _main(capsys, "gating", project, "--inputs", _write(project))
     assert code == cli.EXIT_OK
     assert _lines(out)["casting height"] == "120 mm"
+    assert _lines(out)["mold top"] == "+x"
 
 
 def test_the_gate_level_of_the_file_wins_over_the_parting_plane(
@@ -468,6 +727,63 @@ def test_the_json_file_has_every_value_in_si_the_warnings_and_the_sources(
     assert document["stored_in_project"] is False
     assert document["mold_top"] == [0.0, 0.0, 1.0]
     assert document["gate_level_source"] == "input_file"
+
+
+def test_the_json_file_has_the_inputs_in_si_with_their_source_keys(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = _changed(
+        ('mold_class = "sand"\n', 'mold_class = "sand"\nriser_volumes_m3 = [1e-4]\n'),
+        ('"fill_profile"', '"fill_profile"\nvalid_range = { min = 0.25, max = 0.75 }'),
+        ('["FakeRatio2000"]', "[]"),
+        (MANUAL, SQRT_MASS),
+    )
+    output = project.with_name("out.json")
+    inputs = _write(project, text + FILTERS + CAPACITY)
+    code, _, err = _main(capsys, "gating", project, "--inputs", inputs, "--json", output)
+    assert code == cli.EXIT_OK, err
+
+    def sourced(value: float, unit: str, key: str) -> dict[str, object]:
+        return {"value": value, "unit": unit, "source_keys": [key], "used": True}
+
+    assert json.loads(output.read_text("utf-8"))["inputs"] == {
+        "density_liquid": sourced(7000.0, "kg/m3", "FakeLiquid2000"),
+        "loss_coefficient": {
+            **sourced(0.5, "1", "FakeMu2000"),
+            "valid_range": {"min": 0.25, "max": 0.75, "unit": "1"},
+            "effective_head_method": "fill_profile",
+        },
+        "gravity": sourced(10.0, "m/s2", "FakeGravity2000"),
+        "mold_class": {"value": "sand", "used": True},
+        "gating_ratio": {
+            "value": [1.0, 2.0, 2.0],
+            "unit": "1",
+            "system_type": "unpressurized",
+            "source_keys": [],
+            "used": True,
+        },
+        "velocity_limit": {**sourced(0.5, "m/s", "FakeLimit2000"), "verified": True},
+        "flow_split": None,
+        "filters": {
+            "count": 1,
+            "capacity": sourced(10000.0, "kg/m2", "FakeCapacity2000"),
+            "filter_to_choke_ratio": sourced(4.0, "1", "FakeFilter2000"),
+            "used": True,
+        },
+        "density_solid": sourced(8000.0, "kg/m3", "FakeSolid2000"),
+        "riser_volumes": {"value": [1e-4], "unit": "m3", "used": True},
+        "pour_time": {
+            "coefficient": sourced(2.0, "s/kg^0.5", "FakeS2000"),
+            "mass_basis": "gross_poured",
+        },
+        "ingates": [
+            {
+                "number": 1,
+                "point": {"value": [0.0, 0.04, 0.0], "unit": "m", "used": True},
+                "area": None,
+            }
+        ],
+    }
 
 
 def test_an_existing_json_file_is_replaced_only_with_force(
@@ -592,6 +908,7 @@ def test_every_word_of_a_result_has_a_text() -> None:
     assert cli_gating._CHOKE_ELEMENTS[GatingElement.RUNNER] == "runner"
     assert set(cli_gating._FILTER_CRITERIA) == set(FilterCriterion)
     assert set(cli_gating._MISSING_SIZING) == set(MissingSizing)
+    assert set(cli_gating._MASS_BASES) == set(get_args(MassBasis))
 
 
 def test_the_help_loads_no_model_libraries() -> None:
