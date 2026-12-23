@@ -192,7 +192,17 @@ def test_the_feeding_zones_panel_gets_the_full_width_of_the_bottom_dock(
     assert window.feeding_zone_panel.width() == window.width()
 
 
-@pytest.mark.parametrize("in_front", ["model", "inputs", "result", "inputs, model closed"])
+@pytest.mark.parametrize(
+    "in_front",
+    [
+        "model",
+        "inputs",
+        "result",
+        "inputs, model closed",
+        "inputs, model floating",
+        "inputs, model on the left",
+    ],
+)
 def test_a_new_field_panel_shows_all_its_lines_below_the_tab_in_front(
     qapp: QApplication, project_window: MainWindow, in_front: str
 ) -> None:
@@ -209,6 +219,11 @@ def test_a_new_field_panel_shows_all_its_lines_below_the_tab_in_front(
         above = window.gating_result_panel
     if in_front.endswith("model closed"):
         window.model_panel.hide()
+    elif in_front.endswith("model floating"):
+        window.model_panel.setFloating(True)
+        window.model_panel.move(0, 0)  # its position on the screen is also one in the window
+    elif in_front.endswith("model on the left"):
+        window.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, window.model_panel)
     _settle(qapp)
     # Too coarse for the block, so the panel also has the warning about too few voxels.
     _show_an_analysis(qapp, window, AnalysisResolution(spacing_mm=_COARSE_SPACING_MM))
