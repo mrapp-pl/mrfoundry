@@ -1679,6 +1679,14 @@ Pozostaje na liście ostatnich projektów.</translation>
         <translation>Nie udało się zapisać analizy</translation>
     </message>
     <message>
+        <source>The analysis finished, but it could not be stored in the project {name}:
+{reason}
+The result is lost. Run the analysis again when the project can be saved.</source>
+        <translation>Analiza zakończyła się, ale nie udało się jej zapisać w projekcie {name}:
+{reason}
+Wynik przepadł. Uruchom analizę ponownie, gdy będzie można zapisać projekt.</translation>
+    </message>
+    <message>
         <source>The analysis finished, but its result is too large to store in the project file: the project would hold {size} MB, over the limit of {limit} MB. The project file is unchanged and the result is lost.
 Run the analysis again with a coarser analysis resolution (a larger voxel spacing).</source>
         <translation>Analiza zakończyła się, ale jej wynik jest zbyt duży, by zapisać go w pliku projektu: projekt zajmowałby {size} MB, a limit wynosi {limit} MB. Plik projektu nie został zmieniony, a wynik przepadł.

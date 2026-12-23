@@ -6,7 +6,9 @@ does) and stores the analysis in the project; a stored analysis is shown from it
 file without recomputing it.
 """
 
+import errno
 import io
+import os
 import re
 import sys
 import time
@@ -875,6 +877,99 @@ def test_analysis_too_large_to_store_uses_the_polish_decimal_comma(
     title, text = shown[0]
     assert title == ui_translation("pl", "MainWindow", "Analysis could not be stored")
     assert re.search(r"zajmowałby \d+,\d+ MB, a limit wynosi \d+,\d+ MB", text)
+
+
+def _failed_analysis(
+    window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, str, str]:
+    """Run an analysis that must fail; return the title, text and details of its one dialog."""
+    from PySide6.QtWidgets import QMessageBox
+
+    shown: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "exec",
+        lambda box: shown.append((box.windowTitle(), box.text(), box.detailedText())),
+    )
+    finished: list[bool] = []
+    window.analysis_finished.connect(finished.append)
+    assert window.start_analysis()
+    assert wait_until(lambda: bool(finished)), "the analysis did not finish"
+    assert finished == [False]
+    (dialog,) = shown
+    return dialog
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+@pytest.mark.parametrize(
+    ("error_number", "reason"),
+    [
+        (errno.EACCES, "Access to the file was denied."),
+        (
+            errno.ENOSPC,
+            "A file operation failed (disk, permissions, or the file is in use).",
+        ),
+    ],
+    ids=["read-only", "full-disk"],
+)
+def test_analysis_whose_project_cannot_be_written_says_the_result_is_lost(
+    window: "MainWindow",
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+    ui_translation: Translate,
+    error_number: int,
+    reason: str,
+    language: str,
+) -> None:
+    project = _new_project(window, step_file, tmp_path)
+    before = project.read_bytes()
+    files_before = sorted(project.parent.iterdir())
+    window.language_actions[language].trigger()
+
+    def failing_fsync(_descriptor: int) -> None:
+        raise OSError(error_number, os.strerror(error_number))
+
+    # The real save runs up to the end of writing its temporary file.
+    monkeypatch.setattr(os, "fsync", failing_fsync)
+    title, text, details = _failed_analysis(window, wait_until, monkeypatch)
+
+    expected_title = "Analysis could not be stored"
+    expected_text = (
+        "The analysis finished, but it could not be stored in the project {name}:\n{reason}\n"
+        "The result is lost. Run the analysis again when the project can be saved."
+    )
+    if language != "en":
+        expected_title = ui_translation(language, "MainWindow", expected_title)
+        expected_text = ui_translation(language, "MainWindow", expected_text)
+        reason = ui_translation(language, "ErrorTexts", reason)
+    assert title == expected_title
+    assert text == expected_text.format(name=project.name, reason=reason)
+    assert os.strerror(error_number) in details
+    assert project.read_bytes() == before
+    assert sorted(project.parent.iterdir()) == files_before
+
+
+def test_file_error_before_the_result_is_stored_keeps_the_analysis_failed_text(
+    window: "MainWindow",
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mrfoundry.workflow import distance_analysis
+
+    _new_project(window, step_file, tmp_path)
+
+    def failing_import(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+
+    monkeypatch.setattr(distance_analysis, "import_casting_model_from_project", failing_import)
+    title, text, _details = _failed_analysis(window, wait_until, monkeypatch)
+
+    assert title == "Analysis failed"
+    assert text == "The distance field could not be computed:\nAccess to the file was denied."
 
 
 def _settle_layout(qapp: "QApplication", widgets: "list[QWidget]") -> None:

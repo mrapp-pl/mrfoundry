@@ -56,6 +56,7 @@ from mrfoundry.core.units import m_to_mm
 from mrfoundry.workflow import (
     STAGE_GRID_GENERATION,
     STAGE_MODEL_IMPORT,
+    STAGE_RESULTS_FILE,
     AnalysisTooLargeToStoreError,
     CastingModelAnalysis,
     format_megabytes,
@@ -304,6 +305,21 @@ def on_analysis_failed(
                 "The project file now holds another casting model than the one shown, so the "
                 "analysis was not stored. Reopen the project, then analyze again.",
             ),
+            error,
+        )
+        return
+    # The last stage the job reported tells which step failed: at this one the distance field
+    # is already computed, and only an analysis of a project (which has a path) reaches it.
+    if window._job_stage == STAGE_RESULTS_FILE and window._project_path is not None:
+        show_error_dialog(
+            window,
+            QCoreApplication.translate("MainWindow", "Analysis could not be stored"),
+            QCoreApplication.translate(
+                "MainWindow",
+                "The analysis finished, but it could not be stored in the project {name}:\n"
+                "{reason}\n"
+                "The result is lost. Run the analysis again when the project can be saved.",
+            ).format(name=window._project_path.name, reason=describe_error(error)),
             error,
         )
         return
