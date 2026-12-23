@@ -1,17 +1,18 @@
 """Whether separate bodies of a casting model touch on flat faces, and the kept answers.
 
 The model panel withholds the surface area of such a model
-(:mod:`mrfoundry.app.model_panel`). :func:`has_touching_faces` takes seconds for a million
+(:mod:`mrfoundry.app.model_panel`). :func:`check_touching_faces` takes seconds for a million
 triangles, so the import jobs of :mod:`mrfoundry.app.background_jobs` run it on the worker
 thread through :func:`precompute_touching_faces`, and the panel reads the kept answer through
-:func:`faces_touch`. The module imports neither Qt nor PyVista, so a process that only runs a
-job does not load them for this test.
+:func:`kept_touching_faces`. The module imports neither Qt nor PyVista, so a process that only
+runs a job does not load them for this test.
 """
 
 from __future__ import annotations
 
 import weakref
 from dataclasses import dataclass
+from enum import Enum
 
 import numpy as np
 
@@ -19,13 +20,14 @@ from mrfoundry.geometry import ImportWarningCode, SurfaceMesh
 from mrfoundry.workflow import ImportResult
 
 __all__ = [
-    "faces_touch",
-    "has_touching_faces",
+    "TouchingFaces",
+    "check_touching_faces",
+    "kept_touching_faces",
     "precompute_touching_faces",
     "warnings_settle_the_area",
 ]
 
-# Numerical tolerances of the touching-face test (:func:`has_touching_faces`), not physical
+# Numerical tolerances of the touching-face test (:func:`check_touching_faces`), not physical
 # constants. Two triangles count as lying in one plane when their unit normals fall in one
 # cell of a grid of _SAME_PLANE_NORMAL per component, and their distances from the center of
 # the bounding box in one cell of a grid of _SAME_PLANE_FRACTION of the diagonal. They touch
@@ -55,7 +57,18 @@ _NORMAL_BITS = 14
 _OFFSET_BITS = 22
 
 
-def has_touching_faces(mesh: SurfaceMesh) -> bool:
+class TouchingFaces(Enum):
+    """The answer of :func:`check_touching_faces`."""
+
+    FOUND = "found"
+    """Two faces touch."""
+    NOT_FOUND = "not found"
+    """The search ended and found no contact."""
+    STOPPED = "stopped"
+    """The search reached its work limit; it had found no contact, but there may be one."""
+
+
+def check_touching_faces(mesh: SurfaceMesh) -> TouchingFaces:
     """Whether two triangles of ``mesh`` lie in one plane, face opposite ways and overlap.
 
     In a consistently oriented, closed surface every normal points away from the material,
@@ -71,10 +84,10 @@ def has_touching_faces(mesh: SurfaceMesh) -> bool:
     that two planes that differ by rounding noise near a cell border of one grid share a cell
     of the other; a plane near a border in one component of each grid can be missed, and the
     area is then shown as before); only triangles of one group that face opposite ways are
-    compared (:func:`_any_overlap`). It takes seconds for a million triangles, so the jobs
+    compared (:func:`_find_overlap`). It takes seconds for a million triangles, so the jobs
     that import a model run it on the worker thread (:func:`precompute_touching_faces`). The
     work is limited, so that no model holds up its import for long: if the limit is reached,
-    the answer is ``True``, so that the panel withholds an area it could not check instead of
+    the answer is ``STOPPED``, and the panel withholds an area it could not check instead of
     showing one that may be too large. That takes hundreds of long, thin triangles of both
     kinds that meet at one point or lie interleaved at a small distance.
 
@@ -86,7 +99,7 @@ def has_touching_faces(mesh: SurfaceMesh) -> bool:
     lengths = np.linalg.norm(normals, axis=1)
     kept = np.flatnonzero(lengths > 0.0)
     if len(kept) < 2:
-        return False
+        return TouchingFaces.NOT_FOUND
     corners = corners[kept]
     unit = normals[kept] / lengths[kept, None]
     center = mesh.bounds_m.mean(axis=0)
@@ -118,7 +131,7 @@ def has_touching_faces(mesh: SurfaceMesh) -> bool:
         first = own_order[_ranges(own_start, own_end)]
         second = flipped_order[_ranges(flipped_start, flipped_end)]
         groups = np.arange(len(shared))
-        if _any_overlap(
+        answer = _find_overlap(
             corners[np.concatenate([first, second])],
             unit[own_order[own_start]],
             np.concatenate(
@@ -129,9 +142,10 @@ def has_touching_faces(mesh: SurfaceMesh) -> bool:
             ),
             len(first),
             tolerance,
-        ):
-            return True
-    return False
+        )
+        if answer is not TouchingFaces.NOT_FOUND:
+            return answer
+    return TouchingFaces.NOT_FOUND
 
 
 def _ranges(start: np.ndarray, end: np.ndarray) -> np.ndarray:
@@ -207,13 +221,13 @@ class _Outlines:
         return crossing
 
 
-def _any_overlap(
+def _find_overlap(
     corners: np.ndarray,
     group_normals: np.ndarray,
     group: np.ndarray,
     first_count: int,
     tolerance: float,
-) -> bool:
+) -> TouchingFaces:
     """Whether two triangles of one group that face opposite ways overlap in their plane.
 
     The first ``first_count`` triangles face along the normal of their ``group``, the others
@@ -221,8 +235,8 @@ def _any_overlap(
     group starts with the region both kinds share, and a region is halved until it holds few
     pairs or only one kind. The halves are cut along the axis that leaves fewer pairs. A
     triangle goes to every half its outline meets, not only its bounding box, so the long
-    triangles of a round face separate too. ``True`` also when the work limit is reached
-    (:func:`has_touching_faces`).
+    triangles of a round face separate too. ``STOPPED`` when the work limit is reached
+    (:func:`check_touching_faces`).
     """
     outlines = _Outlines.of(corners, group_normals[group])
     work_left = _BASE_WORK_LIMIT + _WORK_PER_TRIANGLE * len(corners)
@@ -233,7 +247,7 @@ def _any_overlap(
     while len(rows):
         work_left -= len(rows)
         if work_left < 0:
-            return True
+            return TouchingFaces.STOPPED
         # Shrink each region to the part both kinds reach. A region where they share no more
         # than the tolerance holds no overlap: one kind is missing, or they meet at an edge.
         regions = len(region_low)
@@ -259,13 +273,13 @@ def _any_overlap(
         compare = (pairs <= _PAIRS_PER_TRIANGLE * counts.sum(axis=0)) | small
         work_left -= int(pairs[compare].sum())
         if work_left < 0:
-            return True
+            return TouchingFaces.STOPPED
         chosen = compare[region]
         if _any_pair_in_regions(outlines, rows[chosen], region[chosen], first_count, tolerance):
-            return True
+            return TouchingFaces.FOUND
         rows, region = rows[~chosen], region[~chosen]
         if len(rows) == 0:
-            return False
+            return TouchingFaces.NOT_FOUND
         # Halve the others along the axis that leaves fewer pairs.
         middle = (region_low + region_high) / 2
         halves = []
@@ -298,7 +312,7 @@ def _any_overlap(
         region = np.concatenate([region[in_lower], region[in_upper] + regions])
         used, region = np.unique(region, return_inverse=True)
         region_low, region_high = region_low[used], region_high[used]
-    return False
+    return TouchingFaces.NOT_FOUND
 
 
 def _kind_counts(is_first: np.ndarray, region: np.ndarray, regions: int) -> np.ndarray:
@@ -339,7 +353,7 @@ def _any_pair_in_regions(
     return False
 
 
-_touching_faces: weakref.WeakKeyDictionary[SurfaceMesh, bool] = weakref.WeakKeyDictionary()
+_touching_faces: weakref.WeakKeyDictionary[SurfaceMesh, TouchingFaces] = weakref.WeakKeyDictionary()
 """The answers of :func:`precompute_touching_faces`, kept as long as their surface.
 
 A surface is immutable and is compared by identity, so an answer never goes stale.
@@ -347,18 +361,18 @@ A surface is immutable and is compared by identity, so an answer never goes stal
 
 
 def precompute_touching_faces(result: ImportResult) -> None:
-    """Run :func:`has_touching_faces` on ``result.mesh`` and keep the answer for the panel.
+    """Run :func:`check_touching_faces` on ``result.mesh`` and keep the answer for the panel.
 
     The jobs that import a model call this on the worker thread, so that the panel on the GUI
     thread only reads the answer. Nothing is computed for a result whose area does not depend
     on it: a surface that is not watertight, or :func:`warnings_settle_the_area`.
     """
     if result.mesh.is_watertight and not warnings_settle_the_area(result):
-        _touching_faces[result.mesh] = has_touching_faces(result.mesh)
+        _touching_faces[result.mesh] = check_touching_faces(result.mesh)
 
 
 def warnings_settle_the_area(result: ImportResult) -> bool:
-    """Whether the import warnings make :func:`has_touching_faces` needless or meaningless.
+    """Whether the import warnings make :func:`check_touching_faces` needless or meaningless.
 
     An overlap warning withholds the area anyway, and the test means nothing for normals that
     are not consistently outwards.
@@ -374,7 +388,7 @@ def warnings_settle_the_area(result: ImportResult) -> bool:
     )
 
 
-def faces_touch(mesh: SurfaceMesh) -> bool:
+def kept_touching_faces(mesh: SurfaceMesh) -> TouchingFaces:
     """The answer a job kept for ``mesh``, or computed here if no job prepared the mesh."""
     kept = _touching_faces.get(mesh)
-    return has_touching_faces(mesh) if kept is None else kept
+    return check_touching_faces(mesh) if kept is None else kept
