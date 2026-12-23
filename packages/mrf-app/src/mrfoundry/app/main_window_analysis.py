@@ -29,6 +29,7 @@ from zipfile import BadZipFile
 from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer
 from PySide6.QtWidgets import QMessageBox
 
+from mrfoundry.app import main_window_mold
 from mrfoundry.app.analysis_resolution import (
     AUTOMATIC,
     AnalysisResolution,
@@ -162,7 +163,11 @@ def on_analysis_succeeded(window: "MainWindow", result: object) -> None:
     if isinstance(result, ProjectAnalysis):
         shown = ShownAnalysis.from_record(result.run.record, result.run.analysis.field)
         window._show_analysis(shown, stored=False)
+        shown_mold = (window.mold_orientation, window.parting_plane)
         window._refresh_project(result.loaded)
+        # The project was read back from the file, where `mrf set-mold` may have changed the
+        # mold settings since it was opened.
+        main_window_mold.show_refreshed_mold(window, shown_mold)
         analyses = result.loaded.project.analyses
         record = result.run.record
         window.project_panel.set_shown(analyses.index(record) if record in analyses else None)

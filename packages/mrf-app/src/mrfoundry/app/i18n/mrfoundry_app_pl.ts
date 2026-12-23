@@ -368,6 +368,26 @@
         <translation>Ostrzeżenia:</translation>
     </message>
     <message>
+        <source>Zone {zone}</source>
+        <translation>Strefa {zone}</translation>
+    </message>
+    <message>
+        <source>Grid at {grid}</source>
+        <translation>Siatka przy {grid}</translation>
+    </message>
+    <message>
+        <source>Hot spot {zone} at {grid}, position {position} mm</source>
+        <translation>Gorący węzeł {zone} przy {grid}, położenie {position} mm</translation>
+    </message>
+    <message>
+        <source>Hot spot {zone} at h, position {position} mm, matched with hot spot {fine_zone} at h/2</source>
+        <translation>Gorący węzeł {zone} przy h, położenie {position} mm, dopasowany do gorącego węzła {fine_zone} przy h/2</translation>
+    </message>
+    <message>
+        <source>Zone {zone}, worst neck between zones {far} and {near}, position {position} mm</source>
+        <translation>Strefa {zone}, najgorsze przewężenie między strefami {far} i {near}, położenie {position} mm</translation>
+    </message>
+    <message>
         <source>Feeding routes: select the zones that carry a riser in the zone table (Ctrl+click for more than one); there is no default.</source>
         <translation>Drogi zasilania: zaznacz w tabeli stref strefy, na których stoi nadlew (Ctrl+klik, aby zaznaczyć więcej niż jedną); nie ma wartości domyślnej.</translation>
     </message>
@@ -871,6 +891,38 @@
     <message>
         <source>Show the whole model in the 3D view</source>
         <translation>Pokaż cały model w widoku 3D</translation>
+    </message>
+    <message>
+        <source>&amp;Transparent model (wireframe)</source>
+        <translation>Model prze&amp;zroczysty (siatka)</translation>
+    </message>
+    <message>
+        <source>Draw the model as a wireframe that you can see through</source>
+        <translation>Rysuj model jako siatkę, przez którą widać wnętrze</translation>
+    </message>
+    <message>
+        <source>Show &amp;outline</source>
+        <translation>Pokaż &amp;obrys</translation>
+    </message>
+    <message>
+        <source>Draw the edges of the box around the model</source>
+        <translation>Rysuj krawędzie prostopadłościanu wokół modelu</translation>
+    </message>
+    <message>
+        <source>Stereo re&amp;d/blue</source>
+        <translation>Stereo &amp;czerwono-niebieskie</translation>
+    </message>
+    <message>
+        <source>Draw the 3D view in stereo for red and blue glasses</source>
+        <translation>Rysuj widok 3D w trybie stereo do okularów czerwono-niebieskich</translation>
+    </message>
+    <message>
+        <source>&amp;Zoom to the point under the cursor</source>
+        <translation>Przy&amp;bliż do punktu pod kursorem</translation>
+    </message>
+    <message>
+        <source>Center the 3D view on the point of the model under the cursor and zoom in</source>
+        <translation>Ustaw punkt modelu pod kursorem na środku widoku 3D i przybliż widok</translation>
     </message>
     <message>
         <source>&amp;Standard views</source>
@@ -1645,9 +1697,9 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Analizy nie zostały scalone</translation>
     </message>
     <message>
-        <source>The project was saved as {new}, but the open file {old} could not be read, so analyses another program may have added to it are not in {new}:
+        <source>The project was saved as {new}, but the open file {old} could not be read, so analyses and settings another program may have changed in it are not in {new}:
 {reason}</source>
-        <translation>Projekt zapisano jako {new}, ale nie udało się odczytać otwartego pliku {old}, więc analiz, które mógł do niego dodać inny program, nie ma w {new}:
+        <translation>Projekt zapisano jako {new}, ale nie udało się odczytać otwartego pliku {old}, więc analiz i ustawień, które mógł w nim zmienić inny program, nie ma w {new}:
 {reason}</translation>
     </message>
     <message>
@@ -1739,6 +1791,58 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>This profile is a draft: it has not been released.</source>
         <translation>Ten profil jest wersją roboczą: nie został wydany.</translation>
+    </message>
+    <message>
+        <source>Saving this window&apos;s version replaces the values in the file. Cancel writes nothing and keeps your changes in the window; File &gt; Save as can write them to another file.</source>
+        <translation>Zapisanie wersji z tego okna zastąpi wartości w pliku. Anuluj niczego nie zapisuje i zostawia zmiany w oknie; Plik &gt; Zapisz jako może je zapisać do innego pliku.</translation>
+    </message>
+    <message>
+        <source>Saving this window&apos;s version writes its values to {new}; {old} keeps its own. Cancel writes nothing and keeps your changes in the window.</source>
+        <translation>Zapisanie wersji z tego okna zapisze jej wartości do {new}; {old} zachowa swoje. Anuluj niczego nie zapisuje i zostawia zmiany w oknie.</translation>
+    </message>
+    <message>
+        <source>Another program changed the project file {name} while it was open here. These settings were changed both in this window and in the file:</source>
+        <translation>Inny program zmienił plik projektu {name}, gdy był tu otwarty. Te ustawienia zmieniono zarówno w tym oknie, jak i w pliku:</translation>
+    </message>
+    <message>
+        <source>Project file changed</source>
+        <translation>Plik projektu się zmienił</translation>
+    </message>
+    <message>
+        <source>Save this window&apos;s version</source>
+        <translation>Zapisz wersję z tego okna</translation>
+    </message>
+    <message>
+        <source>Mold top and parting plane</source>
+        <translation>Góra formy i płaszczyzna podziału</translation>
+    </message>
+    <message>
+        <source>Alloy</source>
+        <translation>Stop</translation>
+    </message>
+    <message>
+        <source>Project name</source>
+        <translation>Nazwa projektu</translation>
+    </message>
+    <message>
+        <source>{setting}
+- in this window: {window}
+- in the file: {file}</source>
+        <translation>{setting}
+- w tym oknie: {window}
+- w pliku: {file}</translation>
+    </message>
+    <message>
+        <source>mold top {direction}, no parting plane</source>
+        <translation>góra formy {direction}, bez płaszczyzny podziału</translation>
+    </message>
+    <message>
+        <source>mold top {direction}, parting plane at {offset} mm</source>
+        <translation>góra formy {direction}, płaszczyzna podziału na {offset} mm</translation>
+    </message>
+    <message>
+        <source>not set</source>
+        <translation>nie ustawiono</translation>
     </message>
 </context>
 <context>

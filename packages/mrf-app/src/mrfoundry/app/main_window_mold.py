@@ -87,16 +87,18 @@ def set_mold_top(window: "MainWindow", axis: MoldUpAxis) -> bool:
     if reference.mold_orientation != orientation:
         had_plane = reference.parting_plane is not None
         _store_casting_model(window, mold_orientation=orientation, parting_plane=None)
-        if had_plane:
-            window.statusBar().showMessage(
-                QCoreApplication.translate(
-                    "MainWindow",
-                    "The parting plane was removed: place it again for the new mold top.",
-                )
+        window.statusBar().showMessage(
+            QCoreApplication.translate(
+                "MainWindow",
+                "The parting plane was removed: place it again for the new mold top.",
             )
+            if had_plane
+            else window.status_text()
+        )
     window._update_actions()
-    show_mold_top(window, turn_view=True)
+    # The plane first: turning the view fits it to everything drawn, a removed plane included.
     show_parting_plane(window)
+    show_mold_top(window, turn_view=True)
     return True
 
 
@@ -161,9 +163,29 @@ def set_parting_plane(window: "MainWindow", offset_m: float | None) -> bool:
     plane = PartingPlane(offset_m=offset_m) if offset_m is not None else None
     if window.parting_plane != plane:
         _store_casting_model(window, parting_plane=plane)
+        # An earlier message ("Project saved", "The parting plane was removed") is now untrue.
+        window.statusBar().showMessage(window.status_text())
     window._update_actions()
     show_parting_plane(window)
     return True
+
+
+def show_refreshed_mold(
+    window: "MainWindow", shown: tuple[MoldOrientation | None, PartingPlane | None]
+) -> None:
+    """Draw the mold settings of the project the window holds now, instead of ``shown``.
+
+    For a project read back or merged from its file, where another program (``mrf set-mold``)
+    may have changed them. The view turns only for another mold top, and nothing is drawn
+    again when both are the same as before.
+    """
+    if shown == (window.mold_orientation, window.parting_plane):
+        return
+    if window.parting_plane_actor is not None:
+        # Drawn again below; hidden, the old plane does not count when the view is fitted.
+        window.parting_plane_actor.SetVisibility(False)
+    show_mold_top(window, turn_view=window.mold_orientation != shown[0])
+    show_parting_plane(window)
 
 
 def show_parting_plane(window: "MainWindow") -> None:

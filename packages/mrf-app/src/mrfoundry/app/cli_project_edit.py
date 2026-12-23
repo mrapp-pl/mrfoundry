@@ -27,6 +27,9 @@ one of the source checkout, or the one given with ``--public-materials``.
 ``mrf set-alloy`` is the only command besides ``mrf profile`` that takes a profile; it loads
 the whole profile but uses only its materials.
 
+Both commands read the file again right before saving and apply only their own change to that
+copy, so what another program stored while they ran is kept (:func:`_read_again`).
+
 ``cli.py`` registers the commands and uses :func:`_mold_top_text` and :func:`_parting_plane_text`
 for ``mrf info`` too. The model readers and the workflow are imported in the commands that use
 them, so that ``mrf --help`` does not load trimesh or SciPy. The module does not import Qt.
@@ -150,9 +153,53 @@ def _require_project_file(project: str | Path) -> Path:
     return path
 
 
-def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    from mrfoundry.workflow import merge_stored_analyses
+def _read_again(path: Path, loaded: LoadedProject) -> LoadedProject:
+    """Return the project as it is in the file now, right before a command changes it.
 
+    The edit is applied to this copy, so whatever another program stored since ``loaded`` was
+    read (an analysis, the alloy, the mold setup) is kept. Another casting model in the file
+    raises ``ProjectMismatchError`` (a ``ValueError``), reported by ``main()`` as ``error:``.
+    """
+    from mrfoundry.workflow import check_same_model
+
+    current = load_project(path)
+    check_same_model(current, loaded)
+    return current
+
+
+def _save_edit(path: Path, current: LoadedProject, update: dict[str, object]) -> None:
+    """Save ``current`` with the fields of ``update`` and a new modification time."""
+    modified_at = max(current.project.modified_at, datetime.now(UTC))
+    project = current.project.model_copy(update={**update, "modified_at": modified_at})
+    save_project(project, path, current.files, provenance=current.provenance)
+
+
+def _with_mold_edit(
+    reference: CastingModelRef,
+    axis: MoldUpAxis | None,
+    placed: PartingPlane | None,
+    *,
+    remove_plane: bool,
+) -> CastingModelRef:
+    """Return ``reference`` with the mold top ``axis`` and the plane ``placed``, where given.
+
+    Another mold top removes the stored plane, whose offset is measured along the old one.
+    """
+    orientation, plane = reference.mold_orientation, reference.parting_plane
+    if axis is not None:
+        new_orientation = MoldOrientation.from_axis(axis)
+        if new_orientation != orientation:
+            orientation, plane = new_orientation, None
+    if remove_plane:
+        plane = None
+    if placed is not None:
+        plane = placed
+    return CastingModelRef.model_validate(
+        {**reference.model_dump(), "mold_orientation": orientation, "parting_plane": plane}
+    )
+
+
+def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     axis: MoldUpAxis | None = args.top
     height_mm: float | None = args.parting_height
     if axis is None and height_mm is None and not args.no_parting_plane:
@@ -164,42 +211,36 @@ def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     reference = loaded.project.casting_model
     if reference is None:
         raise ValueError(f"the project has no casting model: {path}")
-    orientation = reference.mold_orientation
-    plane = reference.parting_plane
-    removed_by_top = False
-    if axis is not None:
-        new_orientation = MoldOrientation.from_axis(axis)
-        if new_orientation != orientation:
-            removed_by_top = plane is not None
-            orientation, plane = new_orientation, None
-    if args.no_parting_plane:
-        plane = None
+    placed: PartingPlane | None = None
+    orientation = reference.mold_orientation if axis is None else MoldOrientation.from_axis(axis)
     if height_mm is not None:
         if orientation is None:
             raise ValueError("a parting plane needs a mold top: give --top")
-        offset_m = mm_to_m(height_mm)
-        offset_m = _check_parting_range(loaded, orientation, offset_m, err)
-        plane = PartingPlane(offset_m=offset_m)
-    if removed_by_top and plane is None and not args.no_parting_plane:
+        # Imports the model, which takes a while: another program may write the file meanwhile.
+        placed = PartingPlane(
+            offset_m=_check_parting_range(loaded, orientation, mm_to_m(height_mm), err)
+        )
+    current = _read_again(path, loaded)
+    stored = current.project.casting_model
+    assert stored is not None  # _read_again: the same casting model as `reference`
+    if placed is not None and axis is None and stored.mold_orientation != orientation:
+        # The height was given and checked along the mold top read first.
+        raise ValueError(
+            "the mold top in the file changed while the command ran, from "
+            f"{_mold_top_text(orientation)} to {_mold_top_text(stored.mold_orientation)}; "
+            "the parting plane was not placed: run the command again, or give --top"
+        )
+    updated = _with_mold_edit(stored, axis, placed, remove_plane=args.no_parting_plane)
+    plane_removed = stored.parting_plane is not None and updated.parting_plane is None
+    if plane_removed and not args.no_parting_plane:
         # --no-parting-plane removes the plane on purpose: no note asks to place it again.
         print(
             "note: the parting plane was removed: place it again for the new mold top",
             file=err,
         )
-    updated = CastingModelRef.model_validate(
-        {**reference.model_dump(), "mold_orientation": orientation, "parting_plane": plane}
-    )
-    changed = updated != reference
+    changed = updated != stored
     if changed:
-        project = loaded.project.model_copy(
-            update={"casting_model": updated, "modified_at": datetime.now(UTC)}
-        )
-        held = LoadedProject(project=project, provenance=loaded.provenance, files=loaded.files)
-        # Read the file again right before writing: an analysis that `mrf analyze` or the
-        # desktop app stored while this command ran is kept. Another casting model in the
-        # file raises ProjectMismatchError (a ValueError), reported by main() as `error:`.
-        merged = merge_stored_analyses(load_project(path), held)
-        save_project(merged.project, path, merged.files, provenance=merged.provenance)
+        _save_edit(path, current, {"casting_model": updated})
     print(f"{'updated' if changed else 'unchanged'} {path}", file=out)
     print(f"mold top: {_mold_top_text(updated.mold_orientation)}", file=out)
     print(f"parting plane: {_parting_plane_text(updated.parting_plane)}", file=out)
@@ -207,9 +248,8 @@ def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 
 def _set_alloy(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    from mrfoundry.workflow import merge_stored_analyses
-
-    path = _require_project_file(args.project)  # before the materials, which take longer
+    path = _require_project_file(args.project)
+    loaded = load_project(path)  # before the materials, which take longer
     public_dir: Path | None = args.public_materials
     if public_dir is None:
         layer = public_layer()
@@ -246,16 +286,10 @@ def _set_alloy(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         choice = require_alloy(registry, args.alloy)
     except UnknownAlloyError as exc:
         raise ValueError(f"unknown alloy: {exc}") from exc
-    loaded = load_project(path)
-    changed = loaded.project.alloy_id != choice.alloy_id
+    current = _read_again(path, loaded)
+    changed = current.project.alloy_id != choice.alloy_id
     if changed:
-        project = loaded.project.model_copy(
-            update={"alloy_id": choice.alloy_id, "modified_at": datetime.now(UTC)}
-        )
-        held = LoadedProject(project=project, provenance=loaded.provenance, files=loaded.files)
-        # As in _set_mold: an analysis stored while this command ran is kept.
-        merged = merge_stored_analyses(load_project(path), held)
-        save_project(merged.project, path, merged.files, provenance=merged.provenance)
+        _save_edit(path, current, {"alloy_id": choice.alloy_id})
     print(f"{'updated' if changed else 'unchanged'} {path}", file=out)
     print(f"alloy: {choice.alloy_id}", file=out)
     for line in _alloy_lines(choice):
@@ -277,6 +311,10 @@ def _alloy_lines(choice: AlloyChoice) -> list[str]:
     ]
 
 
+_NOTE_BELOW_MM = 1000.0
+"""Height below which six significant digits are finer than the two decimals of the panel."""
+
+
 def _check_parting_range(
     loaded: LoadedProject, orientation: MoldOrientation, offset_m: float, err: TextIO
 ) -> float:
@@ -284,27 +322,35 @@ def _check_parting_range(
 
     The range is the panel's: ends rounded as its spin box rounds them, so the exact edge of
     a model with float32 vertices is accepted and then stored as the true edge. A note on
-    ``err`` says so when the stored height differs from the given one as displayed.
+    ``err`` says so when the stored height differs from the given one at six significant
+    digits. Where those are no finer than the panel's decimals (from 1 m up) there is no note:
+    the two heights read the same on the panel. The note also gives the edge as the panel
+    shows it where that differs, because the ``parting plane:`` line prints it that way.
     """
     from mrfoundry.app.model_readers import build_reader_registry
-    from mrfoundry.app.parting_range import model_range_along_m, parting_height_in_range
+    from mrfoundry.app.parting_range import (
+        model_range_along_m,
+        parting_height_in_range,
+        parting_height_text,
+    )
     from mrfoundry.workflow import import_casting_model_from_project
 
     surface = import_casting_model_from_project(loaded, build_reader_registry()).mesh
     low_m, high_m = model_range_along_m(surface.vertices_m, orientation.up)
     if not parting_height_in_range(offset_m, low_m, high_m):
-        low = format_significant(m_to_mm(display_zero(low_m, LENGTH_ZERO_BELOW_M)))
-        high = format_significant(m_to_mm(display_zero(high_m, LENGTH_ZERO_BELOW_M)))
         raise ValueError(
-            f"the parting height {format_significant(m_to_mm(offset_m))} mm is outside the "
-            f"model along the mold top: {low} to {high} mm"
+            f"the parting height {parting_height_text(offset_m)} mm is outside the model along "
+            f"the mold top: {parting_height_text(low_m)} to {parting_height_text(high_m)} mm"
         )
     stored_m = min(max(offset_m, low_m), high_m)
-    given = format_significant(m_to_mm(offset_m))
+    given = format_significant(m_to_mm(display_zero(offset_m, LENGTH_ZERO_BELOW_M)))
     stored = format_significant(m_to_mm(display_zero(stored_m, LENGTH_ZERO_BELOW_M)))
-    if given != stored:
+    if given != stored and abs(m_to_mm(offset_m)) < _NOTE_BELOW_MM:
+        shown = parting_height_text(stored_m)
+        rounded = "" if shown == stored else f" (shown as {shown} mm)"
         print(
-            f"note: the parting height {given} mm was adjusted to the model edge, {stored} mm",
+            f"note: the parting height {given} mm was adjusted to the model edge, "
+            f"{stored} mm{rounded}",
             file=err,
         )
     return stored_m
@@ -324,5 +370,6 @@ def _parting_plane_text(plane: PartingPlane | None) -> str:
     """Return the offset of the flat parting plane along the mold top, or ``not set``."""
     if plane is None:
         return "not set"
-    offset_mm = format_significant(m_to_mm(display_zero(plane.offset_m, LENGTH_ZERO_BELOW_M)))
-    return f"{offset_mm} mm along the mold top (flat)"
+    from mrfoundry.app.parting_range import parting_height_text
+
+    return f"{parting_height_text(plane.offset_m)} mm along the mold top (flat)"

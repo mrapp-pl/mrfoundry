@@ -43,6 +43,7 @@ from mrfoundry.project.paths import (
 __all__ = [
     "IMPORT_STEP_NAME",
     "ImportResult",
+    "TemporaryFolderError",
     "create_project_from_import",
     "import_casting_model",
     "import_casting_model_from_project",
@@ -74,6 +75,19 @@ _TRACKED_DISTRIBUTIONS = ("mrf-core", "mrf-geometry", "mrf-project", "mrf-workfl
 _STEP_READER_NAME = "step"
 _STEP_DISTRIBUTIONS = ("mrf-cad", "cadquery-ocp-novtk")
 _SCALE_RTOL = 1e-9
+# Errors of reading or writing a file that blame its disk. Python names no file in an error of
+# ``read`` or ``write``. Any other error without a file is not blamed on the disk.
+_DISK_ERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EFBIG, errno.EIO, errno.EROFS})
+
+
+class TemporaryFolderError(OSError):
+    """The casting model of a project cannot be read because of the folder for temporary files.
+
+    For example, the disk of that folder is full, or no folder for temporary files is usable.
+    ``errno`` is that of the operating system's error, which is the ``__cause__``. This is
+    never a :class:`FileNotFoundError` or a :class:`PermissionError`, whatever the cause is:
+    those would tell the caller that the project file is missing or cannot be read.
+    """
 
 
 @dataclass(frozen=True)
@@ -341,6 +355,11 @@ def import_casting_model_from_project(
             the import gives differs from the ``original_units`` and ``scale_to_m`` stored
             in the project. The message names the archive member, e.g. ``input/part.step``,
             not the temporary file the model is read from.
+        TemporaryFolderError: The model cannot be written to or read from the folder for
+            temporary files, for example because its disk is full. The message names the
+            archive member and that folder, and no file in the folder.
+        OSError: Another file cannot be opened, for example one of a library that the reader
+            loads. The error of the operating system is raised as it is.
     """
     reference = loaded.project.casting_model
     if reference is None:
@@ -349,17 +368,54 @@ def import_casting_model_from_project(
     reader = registry.reader_for(file_name)
     known = reference.original_units in LENGTH_UNITS
     unit = reference.original_units if known or not reader.declares_units else None
-    with tempfile.TemporaryDirectory(prefix="mrfoundry-model-") as directory:
-        model_path = Path(directory) / file_name
-        model_path.write_bytes(loaded.files[reference.path])
-        try:
-            result = import_casting_model(model_path, unit, registry=registry, now=now)
-        except ModelImportError as error:
-            # Same exception type, but naming the archive member instead of the temporary
-            # file, which no longer exists when the caller shows the message.
-            raise type(error)(_name_member(str(error), model_path, reference.path)) from error
+    folder: str | None = None
+    model_path: Path | None = None
+    try:
+        folder = tempfile.gettempdir()
+        with tempfile.TemporaryDirectory(prefix="mrfoundry-model-", dir=folder) as directory:
+            model_path = Path(directory) / file_name
+            model_path.write_bytes(loaded.files[reference.path])
+            try:
+                result = import_casting_model(model_path, unit, registry=registry, now=now)
+            except ModelImportError as error:
+                # Same exception type, but naming the archive member instead of the temporary
+                # file, which no longer exists when the caller shows the message.
+                raise type(error)(_name_member(str(error), model_path, reference.path)) from error
+    except OSError as error:
+        if model_path is not None and not _blames_directory(error, str(model_path.parent)):
+            raise  # for example a library file that a reader loads and cannot open
+        raise _temporary_folder_error(error, reference.path, folder, model_path) from error
     _check_stored_scale(reference, result)
     return result
+
+
+def _blames_directory(error: OSError, directory: str) -> bool:
+    """Whether ``error`` comes from the temporary ``directory``, a file in it or its disk."""
+    named = error.filename
+    if isinstance(named, (str, bytes)):
+        return Path(os.fsdecode(named)).is_relative_to(directory)
+    return error.errno in _DISK_ERRNOS or directory in str(error)
+
+
+def _temporary_folder_error(
+    error: OSError, member: str, folder: str | None, model_path: Path | None
+) -> TemporaryFolderError:
+    """The error for ``error``, raised while ``member`` was read through ``folder``.
+
+    ``folder`` and ``model_path`` are ``None`` when the error came before they were known.
+    """
+    reason = error.strerror or str(error)  # some errors have only a text
+    if model_path is not None:
+        reason = _name_member(reason, model_path, member)
+    message = (
+        f"reading the casting model {member!r} failed in the folder for temporary files: {reason}"
+    )
+    if error.errno is None:
+        # Only a text: with a ``filename``, ``OSError`` would print "[Errno None]" before it.
+        return TemporaryFolderError(message if folder is None else f"{message}: {folder!r}")
+    if folder is None:
+        return TemporaryFolderError(error.errno, message)
+    return TemporaryFolderError(error.errno, message, folder)
 
 
 def _name_member(message: str, model_path: Path, member: str) -> str:

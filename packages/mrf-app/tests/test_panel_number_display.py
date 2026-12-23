@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from mrfoundry.app import field_panel as field_panel_module
+from mrfoundry.app.cli_project_edit import _parting_plane_text
 from mrfoundry.app.field_panel import FieldPanel, format_mm
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.project_panel import ProjectPanel
@@ -79,6 +80,7 @@ def test_parting_plane_line_shows_zero(qapp: "QApplication", offset_m: float, po
         (0.1234, "123.4"),
         (0.12, "120"),
         (12.0, "12000"),
+        (12.34567, "12345.67"),
         # Exact ties: Qt rounds them away from zero, Python's format to even.
         (2.512125, "2512.13"),
         (-2.512125, "-2512.13"),
@@ -89,6 +91,10 @@ def test_parting_plane_line_shows_zero(qapp: "QApplication", offset_m: float, po
 def test_parting_plane_line_agrees_with_the_parting_plane_panel(
     qapp: "QApplication", offset_m: float, text: str, language: str, point: str
 ) -> None:
+    # `mrf info` and `mrf set-mold` print the same digits, always with a decimal point.
+    assert _parting_plane_text(PartingPlane(offset_m=offset_m)) == (
+        f"{text} mm along the mold top (flat)"
+    )
     text = text.replace(".", point)
     panel = ProjectPanel()
     panel.decimal_point = lambda: point

@@ -125,7 +125,7 @@ standard Save As or Quit key, so there Save as uses Ctrl+Shift+S and Quit uses C
 Quit shortcut is disabled together with Quit while the app is working. Export STEP has the key
 Ctrl+Shift+E and Open model the key Ctrl+Shift+O, the same on every platform; Export report has
 no key. A key does nothing while its entry is disabled. Find hot spots (Shift+F5), Reset view
-(Ctrl+0), the camera commands of the [View menu](#view-menu) and Help > Keyboard shortcuts
+(Ctrl+0), the display and camera commands of the [View menu](#view-menu) and Help > Keyboard shortcuts
 (Ctrl+F1) have keys too; [Keyboard shortcuts](user/keyboard-shortcuts.md) lists them all.
 
 The file dialogs filter for "Casting models (*.stl *.STL *.step *.STEP *.stp *.STP)" (also
@@ -317,6 +317,9 @@ choice marks the project as modified; it is written by **File > Save** (see
 [Saving](#saving-and-the-mrcast-file)). When a project with unsaved changes is about to be
 replaced, the app asks "Unsaved changes" first.
 
+A model or project that is opened is shown in the isometric view, with its mold top up, or +Z
+without a mold top. The viewing direction of the model before is not kept.
+
 Below the six choices, **Reset view** moves the camera of the 3D view so that the whole model is
 shown, together with what is drawn with it (the mold-top arrow, the parting plane, the slice
 and the hot-spot markers), as after opening a model; the viewing direction is kept, also after
@@ -404,9 +407,16 @@ without a shown analysis, and Feeding zones until Analysis > Find hot spots has 
 shown analysis. A shown panel can always be closed from the menu. The same entries are in the
 menu that opens with a right click on a panel title bar or on the tool bar.
 
-Below the panel entries and a separator are the camera commands. They move only the camera of the
-3D view, and they are enabled whenever the 3D view shows a model, also while the app works. The
-right-click menu does not have them.
+Below the panel entries and a separator are three entries that change how the model is drawn. Each
+has a check mark while it is on, and stays on or off when another model is opened:
+
+- **Transparent model (wireframe)** (Ctrl+Shift+W) draws only the edges of the triangles.
+- **Show outline** (Ctrl+Shift+B) draws the edges of the box around the model.
+- **Stereo red/blue** (Ctrl+Shift+3) draws the 3D view for red and blue 3D glasses.
+
+Below another separator are the camera commands. They move only the camera of the
+3D view. These entries and the three above are enabled whenever the 3D view shows a model, also while
+the app works. The right-click menu does not have them.
 
 - **Standard views** turns the camera and shows the whole model: **Front view** (Ctrl+1), **Back
   view** (Ctrl+2), **Left view** (Ctrl+3), **Right view** (Ctrl+4), **Top view** (Ctrl+5), **Bottom
@@ -418,6 +428,9 @@ right-click menu does not have them.
   (Shift+Left, Shift+Right, Shift+Up, Shift+Down), pans it (Ctrl+Left, Ctrl+Right, Ctrl+Up,
   Ctrl+Down) and zooms in (+) and out (-). These keys act only while the 3D view has the focus. The
   model moves in the picture the way the arrow points.
+- **Zoom to the point under the cursor** (F, only while the 3D view has the focus) moves the point of
+  the model under the mouse cursor to the center of the view and zooms in. It does nothing when the
+  cursor is not over the model.
 - **Reset view** is the same command as **Orientation > Reset view**, with the same key (Ctrl+0) and
   the same enabled state.
 
@@ -585,6 +598,23 @@ is added back. If the file is gone, the window's state is written. The status ba
 "Project saved: \<file>". A warning dialog appears if the file cannot be read, holds another
 casting model, or cannot be written.
 
+Another program can also change the settings of the project while the window has it open, for
+example `mrf set-mold`, `mrf set-alloy` or a second window. The settings are the mold top
+together with the parting plane (one setting, because the plane is measured along the mold top),
+the alloy and the project name. **Save** compares the window and the file with the project as the
+window last read or wrote it:
+
+- A setting changed only in the file is kept, and the window shows it after the save.
+- A setting changed only in the window is saved.
+- If both changed the same setting to different values, nothing is written yet. The dialog
+  "Project file changed" names each such setting with its value in the window and in the file.
+  "Save this window's version" replaces those values in the file. Cancel (the default) writes
+  nothing and keeps your changes in the window.
+
+The same holds for the save before an analysis or a report export, and for the save offered when
+you close the window or open another project. After Cancel the analysis or the export does not
+start, and the window and the project stay open.
+
 ### Save as
 
 **File > Save as...** asks for a project file ("Save project as", filter "mrFOUNDRY projects
@@ -594,15 +624,15 @@ after a question (see [Replacing files](#replacing-files)). The status bar then 
 
 - **With a project open** the dialog starts at the project's file. The project as the window
   holds it, unsaved changes of the mold top, the parting plane and the alloy included, is
-  written to the new file, merged with the analyses of the open file as **File > Save** merges
-  them. The window then holds the new file: its name is in the title bar and **File > Save**
-  writes to it. The old file is read but not changed. Choosing the open file itself is the same
-  as **File > Save**.
+  written to the new file, merged with the analyses and the settings of the open file as
+  **File > Save** merges them, with the same question when both changed a setting. The window
+  then holds the new file: its name is in the title bar and **File > Save** writes to it. The old
+  file is read but not changed. Choosing the open file itself is the same as **File > Save**.
   If the open file is gone, the project as the window holds it is written, without a warning.
   In two other cases the analyses of the open file cannot be merged. The project as the window
   holds it is then still written to the new file, and "Analyses not merged" says why:
   - The open file cannot be read (for example it is damaged, or access to it fails): analyses
-    another program may have added to it are not in the new file, and the reason is given.
+    and settings another program may have changed in it are not in the new file, and the reason is given.
   - The open file was replaced by a project of another casting model. It can be read, but "The
     project was saved as \<new file>, but the open file \<old file> now holds another casting
     model, so its analyses are not in \<new file>."
@@ -708,4 +738,5 @@ every job, a save included: close the window again after it has finished.
 
 Without a job, closing the window (or Quit) with unsaved changes in the project asks "Unsaved
 changes": Save writes the project and closes the window once the save has succeeded (if it
-fails, the window stays open), Discard closes without saving, Cancel keeps the window open.
+fails or is cancelled, the window stays open), Discard closes without saving, Cancel keeps the
+window open.

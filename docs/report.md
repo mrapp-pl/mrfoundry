@@ -17,7 +17,8 @@ The examples below come from a real report: a 120 x 80 x 40 mm block as STL, imp
   from m2 to cm2 and volumes from m3 to cm3.
 - **Exact values stay available.** Each converted value carries its exact SI value in a
   `data-si` attribute and as the tooltip: hover over `10.9091 mm` to see the value in meters.
-  Converted values are shown with at most 6 significant digits.
+  Converted values are shown with at most 6 significant digits; the height of the parting
+  plane is shown with at most two decimals instead.
 - **Text from the project is escaped**, so a project or file name cannot inject markup into the
   report.
 
@@ -73,9 +74,10 @@ Shown when the project has a casting model; otherwise it reads "No casting model
   shows the vector alone. `not set` when the project has no mold orientation.
 - **Parting plane**: the stored flat parting plane, as its signed offset along the mold top
   direction from the model origin, for example `flat, 12.5 mm from the model origin along the
-  mold top direction`. The offset is in millimeters, and the meters are in the `data-si`
-  attribute. `not set` when the project has no parting plane. A parting plane is only stored
-  together with a mold orientation.
+  mold top direction`. The offset is in millimeters with at most two decimals, the same digits as
+  in the app and `mrf info`, and the exact meters are in the `data-si` attribute. `not set` when
+  the project has no parting plane. A parting plane is only stored together with a mold
+  orientation.
 - **CAD solid**: one row for every STEP file (`.step` or `.stp`, in any letter case) in the `cad/`
   folder of the project (the solid stored by a STEP import), with its archive path and the SHA-256
   of the stored bytes. There is no such row when the project has no solid, for example after an
@@ -290,6 +292,8 @@ HTML report; the look is plainer. Known limitations:
   "10.9091 mm (0.010909090909089954 m)"), the grid provenance has a normal heading instead of
   `<details>`, and the tables use cell padding and a label column width that `QTextDocument`
   honors, so labels do not touch their values.
+- The text and the tables start 15 mm from every edge of the page. The page number is in the
+  bottom margin, at the right.
 - `max-width`, `word-break` and the report font are ignored; the default system font is used.
   Very long hashes and file names wrap at fixed points, not at a chosen one.
 - The page background and the tooltips (`title`, `data-si`) of the HTML do not exist in a PDF;
