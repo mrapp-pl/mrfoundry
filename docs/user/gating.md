@@ -50,7 +50,8 @@ Lengths are entered in mm, areas in cm² and volumes in cm³. The sections of th
 | "Filters" | The filter data, if the gating system has a filter. |
 
 A value that is missing or wrong is named below its field, and a line of the panel counts them. A
-value without a source key is accepted, but the calculation warns about it.
+value without a source key is accepted, but the calculation warns about it. The exception is a
+velocity limit marked "verified": it needs the key of its source.
 
 The loss coefficient belongs to the way the effective head was determined. This calculation takes
 the effective head from the real shape of the casting, so it warns unless "Effective head that μ was
@@ -90,7 +91,8 @@ You can still turn the view while you place ingates: drag anywhere but on a mark
 
 "Add an ingate" adds one without a point, and "Remove" beside an ingate deletes it. The calculation
 moves every point to the nearest point of the casting surface, however far away that is. The result
-says how far each one was moved: check that distance, because no warning judges it.
+says how far each one was moved: check that distance, because no warning judges it. A point far away
+from the casting, for example after a typing error, has no marker in the 3D view.
 
 ## Calculate and read the result
 
@@ -111,6 +113,11 @@ opens with the result:
 
 A pour time chart is never extrapolated. When it does not cover the mass, the result has no pour time
 and nothing that follows from it: no choke, no areas and no ingate velocities.
+
+Some inputs are checked only when you calculate, so the panel can say that nothing is wrong and the
+dialog "Gating calculation failed" still opens. It gives the reason, and there is no result. This
+happens, for example, when the gating ratio does not agree with the system type, when the fractions
+of the flow do not add up to 1, or when the metal level does not reach the casting.
 
 ### What removes a result
 
@@ -187,7 +194,7 @@ ingates are above the velocity limit, and there is one warning for each: "Ingate
 0.4254 m/s is above the limit of 0.4 m/s."
 
 Now set "All ingates in total (relative area)" to 3. The result is removed at once. Press "Calculate"
-again: with larger ingates the same flow is slower, and there is no warning any more. The two results
+again: with larger ingates the same flow is slower, and there is no warning now. The two results
 side by side:
 
 | Quantity | Ratio 1 : 2 : 2 | Ratio 1 : 2 : 3 | Unit |
@@ -253,7 +260,8 @@ point_m = [0.12, 0.04, 0.02]
 ```
 
 Save the project too (**File > Save**): the command reads the mold top and the parting plane from the
-project file. Then run it in a terminal, in the folder of the two files:
+project file. Then run it in a terminal, in the folder of the two files. On Windows `mrf.exe` is in the
+installation folder and not on `PATH`, so give its full path instead of `mrf`.
 
 ```text
 $ mrf gating block.mrcast --inputs gating.toml
@@ -271,4 +279,5 @@ warnings: 0
 ```
 
 The lines `...` stand for lines left out here: the command prints the inputs and all values of the
-result, the same ones as the window. It is described in [cli.md](../cli.md#mrf-gating).
+result. Its count of warnings also includes those of reading the casting model. It is described in
+[cli.md](../cli.md#mrf-gating).

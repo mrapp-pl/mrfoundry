@@ -187,6 +187,11 @@ def test_the_example_shows_what_the_program_calculates(
     window = session.window
     inputs, results = window.gating_input_panel, window.gating_result_panel
     page = " ".join(_page().split())
+    # What _Session builds, and the change that is made below.
+    assert "a block of 120 x 80 x 40 mm with one corner at the origin of the model" in page
+    assert "choose **Orientation > Mold top: +Z**" in page
+    assert "set the height to 20 mm" in page
+    assert 'set "All ingates in total (relative area)" to 3.' in page
     window.gating_inputs_action.trigger()
     first, second = [table[1:] for table in _tables() if table[0] == _INPUT_HEADER]
     _enter_table(session, first)
