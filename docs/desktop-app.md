@@ -317,6 +317,9 @@ choice marks the project as modified; it is written by **File > Save** (see
 [Saving](#saving-and-the-mrcast-file)). When a project with unsaved changes is about to be
 replaced, the app asks "Unsaved changes" first.
 
+A model or project that is opened is shown in the isometric view, with its mold top up, or +Z
+without a mold top. The viewing direction of the model before is not kept.
+
 Below the six choices, **Reset view** moves the camera of the 3D view so that the whole model is
 shown, together with what is drawn with it (the mold-top arrow, the parting plane, the slice
 and the hot-spot markers), as after opening a model; the viewing direction is kept, also after
