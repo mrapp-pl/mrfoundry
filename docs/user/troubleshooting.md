@@ -237,13 +237,17 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 ### The project file cannot be read
 
 - **The dialog shows:** "A file operation failed (disk, permissions, or the file is in use)."
-- **Details** (example): `OSError: [Errno 5] Input/output error: '<file>'`. The text between the
-  number and the file comes from the operating system.
+- **Details** (example): `OSError: [Errno 5] Input/output error: '<file>'` (Linux). The number
+  and the text before the file name come from the operating system. What Windows reports for such an
+  error is **not verified**; if it reports that access is denied, the dialog shows "Access to the
+  file was denied." instead.
 - **Cause:** the disk or the network share failed while the app read the file (`OSError`). This says
   nothing about the content: the file itself may be intact.
 - **What to do:** do not replace the file yet. Check the connection to the share or the disk, then
-  try again. If it fails again, copy the file from the share to a local disk and open the copy.
-  Restore an older copy only if the file cannot be copied either.
+  try again. If it fails again, copy the file to another disk (from a share: to a local disk) and
+  open the copy. Restore an older copy only if the file cannot be copied either. If the project is
+  still open in the window, first use **File > Save as...** to write it to a new file: the copy does
+  not hold your unsaved changes.
 
 ### The project is too large, or has an unsafe entry
 
@@ -438,8 +442,11 @@ in the log file; `mrf report` prints it after `error:`.
   damaged](#the-project-file-is-damaged).
 - "A file operation failed (disk, permissions, or the file is in use)." after "The project \<name>
   could not be opened:" (`[Errno 5] Input/output error: '<project>'`, for example). The disk or the
-  network share failed while the project file was read; the file itself may be intact. See [The
-  project file cannot be read](#the-project-file-cannot-be-read).
+  network share failed while the project file was read; the file itself may be intact, so try
+  again. The window still holds the project: if it fails again, use **File > Save as...** to write it
+  to a new file on another disk, then export again. Save as then warns "Analyses not merged", because
+  it cannot read the old file either. See [The project file cannot be
+  read](#the-project-file-cannot-be-read).
 - "The project file was replaced by another program. Reopen it, then export again." The file
   now holds another casting model than the window (`ProjectReplacedError`, app only; its details
   carry the message of [Save says the file holds another casting model](#save-says-the-file-holds-another-casting-model)).

@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from mrfoundry.app.background_jobs import export_report, render_report_pdf_source
+from mrfoundry.app.background_jobs import export_report, export_step, render_report_pdf_source
 from mrfoundry.app.cli import main
 from mrfoundry.app.main_window_report import is_project_read_error
 from mrfoundry.app.report_export import read_project_once, write_project_report
@@ -69,6 +69,10 @@ def _render_pdf_source(project: Path, held: LoadedProject, folder: Path) -> None
     render_report_pdf_source(project, held, folder / "r.pdf", lambda _stage: None)
 
 
+def _export_step(project: Path, held: LoadedProject, folder: Path) -> None:
+    export_step(project, held, folder / "r.step", "AP242", lambda _stage: None)
+
+
 def _write_report(project: Path, _held: LoadedProject, folder: Path) -> None:
     write_project_report(project, folder / "r.html", overwrite=False)
 
@@ -77,7 +81,9 @@ def _read_once(project: Path, _held: LoadedProject, _folder: Path) -> None:
     read_project_once(project)
 
 
-@pytest.mark.parametrize("export", [_read_once, _write_report, _export_html, _render_pdf_source])
+@pytest.mark.parametrize(
+    "export", [_read_once, _write_report, _export_html, _render_pdf_source, _export_step]
+)
 def test_a_read_error_names_the_project(
     project: Path,
     tmp_path: Path,
