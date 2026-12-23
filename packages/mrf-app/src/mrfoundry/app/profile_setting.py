@@ -2,7 +2,7 @@
 
 The directory is stored under one key, like the recent projects in
 :mod:`mrfoundry.app.recent_projects`. The functions here are plain logic over a ``QSettings``;
-no menu or dialog uses them yet.
+:mod:`mrfoundry.app.main_window_profile` (File > Foundry profile) uses them.
 
 :func:`check_profile_setting` loads the stored directory with
 :func:`mrfoundry.core.profile.load_profile`, with the public materials passed explicitly as

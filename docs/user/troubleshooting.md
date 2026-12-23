@@ -25,8 +25,9 @@ memory and time a step takes: [model-size-and-memory.md](model-size-and-memory.m
 - **What to do:** install or update the graphics driver. The rest of the app works without the
   view (analysis, panels, report); only the slice is not drawn. After an analysis the status bar
   adds "The 3D view is not available, so no slice is shown."
-- **Code:** `mrf-app/src/mrfoundry/app/opengl.py` (`probe_opengl`), `main_window.py`
-  (`view_unavailable_text`). See [desktop-app.md](../desktop-app.md#starting-the-app).
+- **Code:** `mrf-app/src/mrfoundry/app/opengl.py` (`probe_opengl`),
+  `main_window_texts.py` (`view_unavailable_text`).
+  See [desktop-app.md](../desktop-app.md#starting-the-app).
 - **Not verified:** this message on a real Windows PC without a GPU driver, in English and
   Polish (open item "Still to check on a real Windows PC" in
   [sprint0-installer.md](../measurements/sprint0-installer.md)).
@@ -74,7 +75,7 @@ prints the traceback on the terminal ([cli.md](../cli.md#exit-codes-and-errors))
   your user), then start the app again. Until then there is no log file to attach to a problem
   report.
 - **Code:** `mrf-app/src/mrfoundry/app/main.py` (`setup_logging`, `file_logging_off`),
-  `main_window.py` (the About text).
+  `main_window_help.py` (`about_text`).
 
 ## Opening a model
 
