@@ -35,8 +35,8 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterable
 
-from PySide6.QtCore import QEvent, QSize, Qt, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QCoreApplication, QEvent, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -171,6 +171,24 @@ class _ZoneScrollArea(BodyScrollArea):
             return hint
         return QSize(hint.width(), min(hint.height(), window.height() // _BOTTOM_HEIGHT_DIVISOR))
 
+    def scroll_to(self, widgets: Iterable[QWidget]) -> None:
+        """Scroll as little as needed to show ``widgets``, or their top when they do not fit.
+
+        ``widgets`` are children of the body; hidden ones are skipped.
+        """
+        # Texts set just now get their height with the next layout pass, so do it first.
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest.value)
+        area = QRect()
+        for widget in widgets:
+            if not widget.isHidden():
+                area = area.united(widget.geometry())
+        if area.isEmpty():
+            return
+        bar = self.verticalScrollBar()
+        lowest = area.top()
+        highest = area.top() + area.height() - self.viewport().height()
+        bar.setValue(min(max(bar.value(), highest), lowest))
+
 
 class FeedingZonePanel(QDockWidget):
     """Dock widget with the zone table, the necks and the warnings of one analysis."""
@@ -199,6 +217,7 @@ class FeedingZonePanel(QDockWidget):
         self._convergence: HotSpotConvergence | None = None
         self._routes: FeedingAnalysis | None = None
         self._busy = False
+        self._unseen_result: tuple[QWidget, ...] = ()
         self.warning_text: Callable[[AnalysisWarning], str] | None = None
         """Translates a warning (set by the window); the English message when ``None``."""
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
@@ -331,18 +350,41 @@ class FeedingZonePanel(QDockWidget):
         self._analysis = analysis
         self._convergence = None
         self._routes = None
+        self._unseen_result = ()
         self.zone_table.clearSelection()
         self.retranslate_ui()
 
     def set_convergence(self, convergence: HotSpotConvergence | None) -> None:
-        """Show the convergence check of the zones shown (or clear it)."""
+        """Show the convergence check of the zones shown (or clear it), scrolled into view."""
         self._convergence = convergence
         self.retranslate_ui()
+        self._scroll_to_result((self.convergence_label,))
 
     def set_routes(self, routes: FeedingAnalysis | None) -> None:
-        """Show the feeding routes of the zones shown (or clear them)."""
+        """Show the feeding routes of the zones shown (or clear them), scrolled into view."""
         self._routes = routes
         self.retranslate_ui()
+        self._scroll_to_result((self.routes_label, self.route_table, self.routes_warnings_label))
+
+    def _scroll_to_result(self, result: tuple[QWidget, ...]) -> None:
+        """Scroll to the widgets of a new result; those of a cleared one are hidden.
+
+        A panel that is closed or behind another tab has no current layout, so it scrolls
+        when it is shown again.
+        """
+        self._unseen_result = result
+        if self.scroll_area.isVisible():
+            self._scroll_to_unseen_result()
+
+    def _scroll_to_unseen_result(self) -> None:
+        result, self._unseen_result = self._unseen_result, ()
+        self.scroll_area.scroll_to(result)
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if self._unseen_result:
+            # The dock gets its size after this event.
+            QTimer.singleShot(0, self, self._scroll_to_unseen_result)
 
     def set_busy(self, busy: bool) -> None:
         """Disable the two checks while a background job runs."""

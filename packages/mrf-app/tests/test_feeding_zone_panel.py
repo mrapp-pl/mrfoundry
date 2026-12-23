@@ -997,6 +997,7 @@ def sized_window(
     yield open_window
     for main_window in opened:
         _wait_idle(main_window)
+        main_window.set_language("en")
         dispose_window(qapp, main_window)
 
 
@@ -1080,3 +1081,118 @@ def test_the_height_is_limited_only_below_the_view(
     assert area.sizeHint().height() == limited
     _panel(window).setFloating(True)
     assert area.sizeHint().height() > limited
+
+
+_RESULTS = ("convergence", "routes")
+
+
+def _result_span(window: MainWindow, result: str) -> tuple[int, int]:
+    """Top and bottom of the widgets of ``result``, relative to the visible part."""
+    from PySide6.QtCore import QPoint
+
+    panel = _panel(window)
+    widgets = {
+        "convergence": (panel.convergence_label,),
+        "routes": (panel.routes_label, panel.route_table, panel.routes_warnings_label),
+    }[result]
+    viewport = panel.scroll_area.viewport()
+    tops = [widget.mapTo(viewport, QPoint(0, 0)).y() for widget in widgets]
+    assert all(widget.isVisible() for widget in widgets)
+    return tops[0], tops[-1] + widgets[-1].height()
+
+
+def _run_for_result(window: MainWindow, result: str) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    if result == "convergence":
+        started = window.check_hot_spot_convergence()
+    else:
+        _panel(window).select_zone(1)
+        started = window.find_feeding_routes()
+    _wait_for_job(window, started)
+    QApplication.processEvents()
+
+
+def _zones_with_panel_height(
+    sized_window: Callable[[tuple[int, int] | None], MainWindow], height_px: int
+) -> MainWindow:
+    window = sized_window((1280, 720))
+    _analyze_dumbbell(window)
+    _find_and_lay_out(window)
+    _set_panel_height(window, height_px)
+    return window
+
+
+@pytest.mark.parametrize("result", _RESULTS)
+def test_a_new_result_that_fits_is_scrolled_into_view_as_a_whole(
+    sized_window: Callable[[tuple[int, int] | None], MainWindow], result: str
+) -> None:
+    window = _zones_with_panel_height(sized_window, 400)
+    _run_for_result(window, result)
+    panel = _panel(window)
+    top, bottom = _result_span(window, result)
+    visible_px = panel.scroll_area.viewport().height()
+    assert bottom - top <= visible_px  # the case this test is about
+    assert top >= 0
+    assert bottom <= visible_px
+    assert panel.height() == 400
+
+
+@pytest.mark.parametrize("result", _RESULTS)
+def test_a_new_result_higher_than_the_visible_part_starts_at_the_top(
+    sized_window: Callable[[tuple[int, int] | None], MainWindow], result: str
+) -> None:
+    window = _zones_with_panel_height(sized_window, 100)
+    _run_for_result(window, result)
+    panel = _panel(window)
+    top, bottom = _result_span(window, result)
+    assert bottom - top > panel.scroll_area.viewport().height()  # the case this test is about
+    assert top == 0
+    assert panel.height() == 100
+
+
+@pytest.mark.parametrize("result", _RESULTS)
+def test_the_panel_scrolls_only_for_a_new_result(
+    sized_window: Callable[[tuple[int, int] | None], MainWindow], result: str
+) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    window = _zones_with_panel_height(sized_window, 200)
+    _run_for_result(window, result)
+    panel = _panel(window)
+    bar = panel.scroll_area.verticalScrollBar()
+    assert bar.value() > 0
+    bar.setValue(0)
+    panel.select_zone(2)
+    QApplication.processEvents()
+    assert bar.value() == 0
+    window.set_language("pl")
+    QApplication.processEvents()
+    assert bar.value() == 0
+    panel.hide()
+    panel.show()
+    QApplication.processEvents()
+    assert bar.value() == 0
+    if result == "convergence":
+        panel.set_convergence(None)
+    else:
+        panel.set_routes(None)
+    QApplication.processEvents()
+    assert bar.value() == 0
+
+
+@pytest.mark.parametrize("result", _RESULTS)
+def test_a_result_that_came_while_the_panel_was_closed_is_shown_when_it_opens(
+    sized_window: Callable[[tuple[int, int] | None], MainWindow], result: str
+) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    window = _zones_with_panel_height(sized_window, 100)
+    panel = _panel(window)
+    panel.hide()
+    _run_for_result(window, result)
+    assert panel.isHidden()
+    panel.show()
+    QApplication.processEvents()
+    top, _bottom = _result_span(window, result)
+    assert top == 0
