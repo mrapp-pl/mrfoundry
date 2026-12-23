@@ -1,5 +1,6 @@
 """Tests for STEP import/export and the meter/millimeter conversion at the boundary."""
 
+import io
 import os
 import re
 import stat
@@ -186,11 +187,11 @@ def test_write_step_failure_keeps_existing_target_and_removes_temp(
     path = tmp_path / "keep.step"
     path.write_text("previous content", encoding="ascii")
 
-    def fail_write(self: STEPControl_Writer, name: str) -> int:
-        Path(name).write_text("partial", encoding="ascii")
+    def fail_write(self: STEPControl_Writer, stream: io.BytesIO) -> int:
+        stream.write(b"partial")
         return int(IFSelect_RetFail)
 
-    monkeypatch.setattr(STEPControl_Writer, "Write", fail_write, raising=False)
+    monkeypatch.setattr(STEPControl_Writer, "WriteStream", fail_write, raising=False)
     with pytest.raises(StepError, match="cannot write STEP file"):
         write_step(make_box_with_cylinder(), path)
 
@@ -367,13 +368,11 @@ def test_renumber_products_numbers_distinct_counters_in_order_of_appearance() ->
     assert _renumber_products(text, base) == expected
 
 
-def test_normalize_product_index_keeps_non_ascii_bytes(tmp_path: Path) -> None:
+def test_normalize_product_index_keeps_non_ascii_bytes() -> None:
     base = Interface_Static.CVal_s("write.step.product.name")
-    path = tmp_path / "x.step"
     original = f"PRODUCT('{base} 5','caf\xe9 \xff','');".encode("latin-1")
-    path.write_bytes(original)
-    _normalize_product_index(path)
-    assert path.read_bytes() == original.replace(f"{base} 5".encode(), f"{base} 1".encode())
+    expected = original.replace(f"{base} 5".encode(), f"{base} 1".encode())
+    assert _normalize_product_index(original) == expected
 
 
 def test_write_step_verify_accepts_a_faithful_file_in_both_schemas(tmp_path: Path) -> None:
