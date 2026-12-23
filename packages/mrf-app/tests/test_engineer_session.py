@@ -4,8 +4,9 @@
 of the T0 reference solids, written to STEP in ``tmp_path``), the mold top, the parting plane,
 the foundry profile and the alloy, Analysis > Analyze, Find hot spots, Save, Open project and
 both exports. It triggers the actions of the menus and answers the real dialogs, so the slots,
-the dialogs and the panels run as they do for a user. Only the native file dialogs, which Qt
-draws outside its own widgets, are replaced by the path the user would choose.
+the dialogs and the panels run as they do for a user. Two things are replaced: the native file
+dialogs, by the path the user would choose, and ``exec`` of a dialog, by showing the dialog and
+giving the user's answer.
 
 :class:`SessionWatch` watches the session and fails it, at the step where it happened, on:
 
@@ -16,6 +17,8 @@ draws outside its own widgets, are replaced by the path the user would choose.
   the dialogs, tool tips, status tips and accessible names included, must be made of texts of
   the translation file in that language and of the data of the session (file names, units, ...).
   A text that never went through ``tr()`` is therefore found in the Polish session as well.
+  Not read: labels drawn in the 3D view other than the color legend, nested rows of a tree,
+  tab titles, and whether a number has the decimal separator of the language.
 
 The other tests of this module check that the watch really reports each of the three.
 """
@@ -165,8 +168,10 @@ def _widget_texts(widget: "QWidget") -> Iterator[str]:
         QHeaderView,
         QLabel,
         QLineEdit,
+        QPlainTextEdit,
         QProgressBar,
         QStatusBar,
+        QTextEdit,
         QToolBar,
     )
 
@@ -178,6 +183,8 @@ def _widget_texts(widget: "QWidget") -> Iterator[str]:
         yield widget.text()
     if isinstance(widget, QLineEdit):
         yield widget.placeholderText()
+    if isinstance(widget, QPlainTextEdit | QTextEdit):
+        yield widget.toPlainText()
     if isinstance(widget, QGroupBox):
         yield widget.title()
     if isinstance(widget, QStatusBar):
@@ -228,6 +235,7 @@ class SessionWatch:
     known_untranslated_seen: set[str] = field(default_factory=set)
     _texts_seen: set[str] = field(default_factory=set)
     _records_seen: int = 0
+    _closing: bool = False
     _answering: "QDialog | None" = None
 
     # -- set up ---------------------------------------------------------------------------
@@ -337,8 +345,10 @@ class SessionWatch:
         self.problems.append("".join(traceback.format_exception(exc_type, error, trace)))
 
     def _check_tracebacks(self) -> None:
-        records = self.caplog.records[self._records_seen :]
+        records = self.caplog.get_records("call")[self._records_seen :]
         self._records_seen += len(records)
+        if self._closing:  # pytest keeps the records of the teardown apart
+            records = [*records, *self.caplog.get_records("teardown")]
         for record in records:
             text = logging.Formatter("%(name)s: %(message)s").format(record)
             if record.exc_info or _TRACEBACK in text:
@@ -351,7 +361,9 @@ class SessionWatch:
 
     def check_text(self, text: str, where: str) -> None:
         """Report ``text`` when it has words that are not in the language of the session."""
-        if text in self._texts_seen or _plain(text) in _ALLOY_TEXTS:
+        if self._closing or text in self._texts_seen:
+            return
+        if where == "AlloyDialog" and _plain(text) in _ALLOY_TEXTS:
             return
         self._texts_seen.add(text)
         words = _foreign_words(text, self.language, self.data)
@@ -378,6 +390,8 @@ class SessionWatch:
             self.check_open_dialogs()
             if not window.is_busy:
                 break
+            for shown in _widget_texts(window.progress_bar):  # hidden again after the job
+                self.check_text(shown, "progress bar")
             assert time.monotonic() < deadline, f"{step}: the background job did not finish"
             time.sleep(_POLL_INTERVAL_S)
         self.check_visible_texts(window)
@@ -386,8 +400,24 @@ class SessionWatch:
         self._check_tracebacks()
         self.problems += [f"the dialog did not open: {kind}" for kind, _path in self._files]
         self.problems += [f"the dialog did not open: {kind}" for kind, _answer in self._dialogs]
-        if self.problems:
-            pytest.fail(f"{step}:\n" + "\n".join(self.problems))
+        self._fail_on_problems(step)
+
+    def start_closing(self) -> None:
+        """Stop checking the texts: the teardown switches the window to English."""
+        self._closing = True
+
+    def finish_session(self) -> None:
+        """Fail when something went wrong after the last step or while the window closed."""
+        self.check_open_dialogs()
+        self._check_tracebacks()
+        self._fail_on_problems("after the last step")
+
+    def _fail_on_problems(self, step: str) -> None:
+        """Fail with the problems so far, and forget them: each one is reported once."""
+        found = "\n".join(self.problems)
+        self.problems.clear()
+        if found:
+            pytest.fail(f"{step}:\n{found}")
 
 
 MakeWatch = Callable[[str], SessionWatch]
@@ -409,6 +439,7 @@ def start_session(
     from mrfoundry.app.main import create_main_window
 
     windows: list[MainWindow] = []
+    watches: list[SessionWatch] = []
 
     def start(language: str) -> SessionWatch:
         data = (str(tmp_path), str(_PROFILE), _PROFILE_NAME, _ALLOY)
@@ -417,6 +448,7 @@ def start_session(
         caplog.set_level(logging.INFO)
         caplog.set_level(logging.INFO, logger="mrfoundry")
         watch.install(monkeypatch)
+        watches.append(watch)
         settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
         window = create_main_window(qapp, settings, language=language)
         windows.append(window)
@@ -428,12 +460,16 @@ def start_session(
         return watch
 
     yield start
+    for watch in watches:
+        watch.start_closing()
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
         for window in windows:
             # Translators are installed application-wide: leave the next test in English.
             window.set_language("en")
             dispose_window(qapp, window)
+    for watch in watches:
+        watch.finish_session()
 
 
 # -- the session -----------------------------------------------------------------------------
@@ -502,6 +538,7 @@ def test_a_whole_engineer_session(start_session: MakeWatch, tmp_path: Path, lang
     from mrfoundry.app.alloy_dialog import AlloyDialog
     from mrfoundry.app.analysis_resolution import AnalysisResolutionDialog
     from mrfoundry.cad import make_t0_solid, read_step, volume_m3, write_step
+    from mrfoundry.core.units import mm_to_m
     from mrfoundry.geometry import t0
     from mrfoundry.project import load_project
 
@@ -545,12 +582,16 @@ def test_a_whole_engineer_session(start_session: MakeWatch, tmp_path: Path, lang
     spin.setValue(spin.value() + _PLANE_MOVE_MM)
     watch.finish_step("parting plane moved")
     assert window.is_modified
+    settings = _settings_of(window)  # before Save, which hands the window what it wrote
     window.save_project_action.trigger()
     watch.finish_step("save")
     assert not window.is_modified
 
-    settings, results = _settings_of(window), _results_of(window)
+    assert _settings_of(window) == settings
+    results = _results_of(window)
     assert window.shown_analysis is not None
+    record = window.shown_analysis.record
+    np.testing.assert_allclose(record.grid["spacing_m"], mm_to_m(_SPACING_MM))  # as chosen
     field_m = window.shown_analysis.field.values_m.copy()
     assert None not in settings.values()
     assert results["hot spots"]
@@ -573,7 +614,12 @@ def test_a_whole_engineer_session(start_session: MakeWatch, tmp_path: Path, lang
     watch.expect_file("getSaveFileName", report)
     window.export_report_action.trigger()
     watch.finish_step("report export")
-    assert _ALLOY in report.read_text(encoding="utf-8")
+    printed = " ".join(re.sub(r"<[^<>]*>", " ", report.read_text(encoding="utf-8")).split())
+    assert _ALLOY in printed
+    assert f"Parting plane flat, {spin.value():g} mm from the model origin" in printed
+    assert f"{_SPACING_MM:g} mm x {_SPACING_MM:g} mm x {_SPACING_MM:g} mm" in printed
+    assert record.results_file is not None
+    assert record.results_file in printed
 
     step = tmp_path / "junction-export.step"
     watch.expect_file("getSaveFileName", step)
@@ -597,7 +643,6 @@ def _assert_reported(watch: SessionWatch, cause: Callable[[], object], message: 
     QTimer.singleShot(0, cause)
     with pytest.raises(pytest.fail.Exception, match=re.escape(message)):
         watch.finish_step("cause")
-    watch.problems.clear()
 
 
 def test_the_watch_reports_every_kind_of_traceback(start_session: MakeWatch) -> None:
@@ -646,6 +691,14 @@ def test_the_watch_reports_an_unexpected_dialog(start_session: MakeWatch, tmp_pa
     watch.expect_file("getOpenFileName", tmp_path)
     with pytest.raises(pytest.fail.Exception, match="the dialog did not open: getOpenFileName"):
         watch.finish_step("no dialog")
+
+
+def test_the_watch_reports_what_happens_after_the_last_step(start_session: MakeWatch) -> None:
+    watch = start_session("en")
+    watch.finish_step("last step")
+    logging.getLogger("mrfoundry.app.session").error("it failed", exc_info=RuntimeError("late"))
+    with pytest.raises(pytest.fail.Exception, match="logged traceback"):
+        watch.finish_session()
 
 
 @pytest.mark.parametrize(
