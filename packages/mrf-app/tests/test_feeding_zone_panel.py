@@ -528,10 +528,10 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     assert title == "Check convergence (h/2)"
     assert "At h/2 the solid has about 8,000,000 voxels: 1,000,000 at h times 8" in text
     assert (
-        "The whole check took about 6.1 to 22.6 s on the measurement computer "
+        "The whole check took about 4.5 to 16.4 s on the measurement computer "
         "for 1 million voxels at h and more; fewer voxels took less."
     ) in text
-    assert "about 0.9 GiB" in text  # 1e6 voxels x 977 B (measured at about 1e6: 584 to 941 MiB)
+    assert "about 0.9 GiB" in text  # 1e6 voxels x 934 B (measured at about 1e6: 475 to 899 MiB)
     assert "measured only on a plain block" not in text  # 1e6 at h: all shapes were measured
     assert "extrapolation" not in text
     assert "do not include that" not in text
