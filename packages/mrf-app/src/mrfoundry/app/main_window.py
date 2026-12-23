@@ -42,13 +42,17 @@ The long operations run as background jobs (:mod:`mrfoundry.app.background_jobs`
 time, so the window stays responsive; the actions that would conflict are disabled
 meanwhile. Each kind of job has a ``JOB_*`` constant in the module that starts it:
 
-- this module: the model import, and creating, opening and saving a project;
+- :mod:`mrfoundry.app.main_window_project`: the model import, and creating, opening and
+  saving a project;
 - :mod:`mrfoundry.app.main_window_save_as`: Save as;
 - :mod:`mrfoundry.app.main_window_analysis`: the analysis;
 - :mod:`mrfoundry.app.main_window_zones`: Find hot spots, the convergence check of the hot
   spots, and the feeding routes;
 - :mod:`mrfoundry.app.main_window_report`: the report export;
 - :mod:`mrfoundry.app.main_window_step`: the STEP export.
+
+Starting a job and handling its progress, its result and its end is in
+:mod:`mrfoundry.app.main_window_jobs`.
 """
 
 import logging
@@ -56,7 +60,6 @@ import time
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
-from typing import Final
 
 import pyvista as pv
 from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, Signal
@@ -69,7 +72,6 @@ from PySide6.QtGui import (
     QKeyEvent,
 )
 from PySide6.QtWidgets import (
-    QApplication,
     QDockWidget,
     QFileDialog,
     QInputDialog,
@@ -86,15 +88,16 @@ from vtkmodules.vtkRenderingCore import vtkTextActor
 
 from mrfoundry.app import (
     alloy_dialog,
-    background_jobs,
     compute_settings_dialog,
     main_window_analysis,
     main_window_camera,
     main_window_drop,
     main_window_help,
+    main_window_jobs,
     main_window_menus,
     main_window_mold,
     main_window_profile,
+    main_window_project,
     main_window_recent,
     main_window_report,
     main_window_save_as,
@@ -113,7 +116,6 @@ from mrfoundry.app.background_jobs import (
     JobWorker,
     ProgressJob,
     StepSchema,
-    is_progress_fraction,
 )
 from mrfoundry.app.demo_model import DEMO_COLOR
 from mrfoundry.app.demo_model import demo_solid as demo_solid
@@ -137,6 +139,10 @@ from mrfoundry.app.languages import (
 )
 from mrfoundry.app.main_window_analysis import JOB_ANALYSIS as JOB_ANALYSIS
 from mrfoundry.app.main_window_mold import oblique_view_vector as oblique_view_vector
+from mrfoundry.app.main_window_project import JOB_CREATE_PROJECT as JOB_CREATE_PROJECT
+from mrfoundry.app.main_window_project import JOB_IMPORT as JOB_IMPORT
+from mrfoundry.app.main_window_project import JOB_OPEN_PROJECT as JOB_OPEN_PROJECT
+from mrfoundry.app.main_window_project import JOB_SAVE_PROJECT as JOB_SAVE_PROJECT
 from mrfoundry.app.main_window_report import JOB_EXPORT_REPORT as JOB_EXPORT_REPORT
 from mrfoundry.app.main_window_report import REPORT_HTM_SUFFIX as REPORT_HTM_SUFFIX
 from mrfoundry.app.main_window_report import REPORT_PDF_SUFFIX as REPORT_PDF_SUFFIX
@@ -188,15 +194,6 @@ STL_UNITS: tuple[str, ...] = LENGTH_UNITS
 The same units as the command line (:data:`mrfoundry.core.units.LENGTH_UNITS`). STL files
 carry no unit, so the user states it when opening one; the first, millimeters, is
 preselected."""
-
-JOB_IMPORT: Final = "import"
-"""File > Open model: import a casting model without a project."""
-JOB_CREATE_PROJECT: Final = "create_project"
-"""File > New project from model: import a casting model and create a project."""
-JOB_OPEN_PROJECT: Final = "open_project"
-"""File > Open project."""
-JOB_SAVE_PROJECT: Final = "save_project"
-"""File > Save."""
 
 _DEFAULT_WINDOW_SIZE_PX = (1280, 800)
 _PROGRESS_BAR_WIDTH_PX = 160
@@ -897,147 +894,36 @@ class MainWindow(QMainWindow):
         return self._loaded_project
 
     def load_model(self, path: Path, source_unit: str | None = None) -> bool:
-        """Import the casting model at ``path`` and show it without a project.
-
-        The file goes through ``mrfoundry.workflow.import_casting_model``, the same import as
-        the ``mrf`` CLI: STL needs ``source_unit``, STEP declares its own unit. Import
-        warnings are listed in the Casting model panel and counted in the status bar. An
-        open project is closed; analysis results of the model are not saved, as the status
-        bar says.
-
-        The import runs as a background job; the model is shown when it ends, and
-        :attr:`job_finished` is emitted. When the file cannot be imported, a warning dialog
-        tells the user and the view keeps its current content. Returns whether the job
-        started: ``False`` while another job runs.
-        """
-        if self.is_busy:
-            return False
-        return self._start_job(
-            JOB_IMPORT,
-            partial(background_jobs.import_model, path, source_unit, self._reader_registry),
-            on_success=self._on_model_imported,
-            on_failure=partial(self._show_import_error, path),
-        )
+        """Import the casting model at ``path`` and show it without a project."""
+        return main_window_project.load_model(self, path, source_unit)
 
     def _on_model_imported(self, result: object) -> None:
-        assert isinstance(result, ImportResult)
-        self._set_project(None, None)
-        self._show_import(result)
+        main_window_project.on_model_imported(self, result)
 
     def create_project(
         self, model: Path, source_unit: str | None, project: Path, *, overwrite: bool = False
     ) -> bool:
-        """Import the casting model ``model`` and create the project ``project`` from it.
-
-        The model is imported as by :meth:`load_model` and stored in a new ``.mrcast`` file
-        by ``mrfoundry.workflow.create_project_from_import``. The suffix ``.mrcast`` is added
-        when missing. An existing file is replaced only when ``overwrite`` is true, which the
-        caller may set only for a path the user confirmed (the save dialog's own overwrite
-        question). Adding the suffix drops that confirmation, as it was given for another
-        name, so then an existing file is never replaced. The new project is then open.
-
-        Both steps run as one background job. A warning dialog tells when the model cannot
-        be imported or the project cannot be written (also when the file exists and is not
-        to be replaced). Returns whether the job started: ``False`` while another job runs.
-        """
-        if self.is_busy:
-            return False
-        target = project_output_path(project)
-        if target != project:
-            project, overwrite = target, False
-        return self._start_job(
-            JOB_CREATE_PROJECT,
-            partial(
-                background_jobs.create_project,
-                model,
-                source_unit,
-                project,
-                self._reader_registry,
-                overwrite=overwrite,
-            ),
-            on_success=self._on_project_created,
-            on_failure=partial(self._on_create_project_failed, model, project),
+        """Import the casting model ``model`` and create the project ``project`` from it."""
+        return main_window_project.create_project(
+            self, model, source_unit, project, overwrite=overwrite
         )
 
     def _on_project_created(self, opened: object) -> None:
-        assert isinstance(opened, background_jobs.OpenedProject)
-        self._on_project_opened(opened)
-        not_stored = opened.solid_not_stored
-        if not_stored is not None:
-            # The project is usable; only STEP export is missing. Tell the user, as
-            # ``mrf import`` prints a warning. The technical detail of the error goes under
-            # "Show Details...", as in the other error dialogs (``error_texts``).
-            show_error_dialog(
-                self,
-                self.tr("Solid not stored"),
-                self.tr(
-                    "The project {name} was created, but the solid of the STEP model could "
-                    "not be stored in it, so the project cannot be exported to a STEP "
-                    "file:\n{reason}"
-                ).format(name=opened.path.name, reason=describe_error(not_stored.error)),
-                not_stored.error,
-            )
+        main_window_project.on_project_created(self, opened)
 
     def _on_create_project_failed(self, model: Path, project: Path, error: BaseException) -> None:
-        # The last stage the job reported tells which step failed: writing the new project
-        # is a save (for example the file exists and was not to be replaced).
-        if self._job_stage == background_jobs.STAGE_PROJECT_FILE:
-            self._show_project_error(project, error, saving=True)
-        else:
-            self._show_import_error(model, error)
+        main_window_project.on_create_project_failed(self, model, project, error)
 
     def open_project(self, path: Path) -> bool:
-        """Open the project ``path``: show its casting model and list its analyses.
-
-        The stored model is imported again through
-        ``mrfoundry.workflow.import_casting_model_from_project``, as ``mrf info`` does, in a
-        background job. A warning dialog tells when the project cannot be opened. Returns
-        whether the job started: ``False`` while another job runs.
-        """
-        if self.is_busy:
-            return False
-        return self._start_job(
-            JOB_OPEN_PROJECT,
-            partial(background_jobs.open_project, path, self._reader_registry),
-            on_success=self._on_project_opened,
-            on_failure=partial(self._show_project_error, path),
-        )
+        """Open the project ``path``: show its casting model and list its analyses."""
+        return main_window_project.open_project(self, path)
 
     def _on_project_opened(self, opened: object) -> None:
-        assert isinstance(opened, background_jobs.OpenedProject)
-        self._set_project(opened.path, opened.loaded)
-        self._show_import(opened.result)
-        self._remember_project(opened.path)
+        main_window_project.on_project_opened(self, opened)
 
     def save_current_project(self, then: Callable[[], object] | None = None) -> bool:
-        """Write the open project to its file in a background job; return whether it started.
-
-        Analyses are stored when they finish, so the file is normally up to date already.
-        Another program (for example ``mrf analyze``) may have added analyses to the file
-        since the window read it, so saving reads the file again and merges with
-        ``mrfoundry.workflow.merge_stored_analyses``: every analysis in the file is kept,
-        and one the window holds but the file lacks is added back. When the file is gone
-        (for example moved away), the state the window holds is written. The project panel
-        then lists the saved analyses. A warning dialog tells when the file cannot be read,
-        holds another casting model, or cannot be written. Returns ``False`` without a
-        project or while another job runs.
-
-        ``then``, if given, is called on the GUI thread once the save has succeeded and the
-        job has ended (so it may start another job); not when the save fails.
-        """
-        self.parting_plane_panel.commit_pending_input()
-        loaded, path = self._loaded_project, self._project_path
-        if loaded is None or path is None or self.is_busy:
-            return False
-        started = self._start_job(
-            JOB_SAVE_PROJECT,
-            partial(background_jobs.save_project, path, loaded),
-            on_success=partial(self._on_project_saved, path),
-            on_failure=partial(self._show_project_error, path, saving=True),
-        )
-        if started:
-            self._after_save = then
-        return started
+        """Write the open project to its file; call ``then`` once the save has succeeded."""
+        return main_window_project.save_current_project(self, then)
 
     def save_as_dialog(self) -> bool:
         """Ask for a new project file and save the project or the opened model to it."""
@@ -1076,21 +962,11 @@ class MainWindow(QMainWindow):
         return alloy_dialog.set_alloy(self, choice)
 
     def _on_project_saved(self, path: Path, loaded: object) -> None:
-        assert isinstance(loaded, LoadedProject)
-        self._refresh_project(loaded)
-        self._set_modified(False)
-        self._remember_project(path)
-        self._job_done_message = self.tr("Project saved: {file}").format(file=path.name)
+        main_window_project.on_project_saved(self, path, loaded)
 
     def _refresh_project(self, loaded: LoadedProject) -> None:
         """Hold ``loaded`` as the open project and list its analyses, keeping the selection."""
-        self._loaded_project = loaded
-        self.project_panel.set_project(loaded.project, self._project_path)
-        self.workflow_steps_panel.set_project(loaded)
-        record = self._shown.record if self._shown is not None else None
-        analyses = loaded.project.analyses
-        index = analyses.index(record) if record is not None and record in analyses else None
-        self.project_panel.select(index, notify=False)
+        main_window_project.refresh_project(self, loaded)
 
     @property
     def is_modified(self) -> bool:
@@ -1453,198 +1329,62 @@ class MainWindow(QMainWindow):
         on_failure: Callable[[BaseException], None],
         first_stage: str | None = None,
     ) -> bool:
-        """Run ``job`` in the background thread; return ``False`` when a job already runs.
-
-        ``job`` gets everything it needs as arguments, read here on the GUI thread; it must
-        not touch the window. While it runs the conflicting actions are disabled, the
-        progress bar is shown and the status bar tells what is going on. ``on_success`` gets
-        the job's result and ``on_failure`` the exception it raised, both on the GUI thread;
-        then the actions are enabled again and :attr:`job_finished` is emitted. The progress
-        bar is a busy indicator, except while a :class:`ProgressJob` reports a fraction.
-        """
-        if self.is_busy:
-            return False
-        worker = JobWorker(job)
-        # Bound methods of the window: the signals come from the worker thread and must be
-        # queued to the GUI thread.
-        worker.stage_changed.connect(self._on_job_stage)
-        worker.progress_changed.connect(self._on_job_progress)
-        worker.succeeded.connect(self._on_job_succeeded)
-        worker.failed.connect(self._on_job_failed)
-        worker.finished.connect(self._on_worker_finished)
-        self._worker = worker
-        self._worker_kind = kind
-        self._job_status_kind = kind
-        self._job_stage = first_stage
-        self._job_succeeded = False
-        self._job_handler_failed = False
-        self._job_done_message = None
-        self._finish_pending = False
-        self._job_success_handler = on_success
-        self._job_failure_handler = on_failure
-        self._job_started_s = self._clock()
-        self._elapsed_timer.start()
-        self._update_actions()
-        self._show_busy_progress()
-        self._update_progress_bar_texts()
-        self.progress_bar.show()
-        self.statusBar().showMessage(self.status_text())
-        worker.start()
-        return True
+        """Run ``job`` in the background thread; return ``False`` when a job already runs."""
+        return main_window_jobs.start_job(
+            self,
+            kind,
+            job,
+            on_success=on_success,
+            on_failure=on_failure,
+            first_stage=first_stage,
+        )
 
     def _job_is_current(self) -> bool:
-        """Whether a signal of the job worker should still be handled.
-
-        Not after the window has closed (the 3D view is gone by then). A window never
-        closes while a job runs, so this is only a guard.
-        """
-        return not self._closed and self._worker is not None
+        """Whether a signal of the job worker should still be handled."""
+        return main_window_jobs.job_is_current(self)
 
     def _on_job_stage(self, stage: str) -> None:
-        if not self._job_is_current() or self._job_status_kind is None:
-            return
-        self._job_stage = stage
-        # A new stage starts without a fraction until the job reports one.
-        self._show_busy_progress()
-        self._update_progress_bar_texts()
-        self.statusBar().showMessage(self.status_text())
+        main_window_jobs.on_job_stage(self, stage)
 
     def _on_elapsed_tick(self) -> None:
         """Show the job's message with its new elapsed time (the timer of _start_job)."""
-        # Not once the job's result has arrived: its handler sets the status bar itself.
-        if not self._job_is_current():
-            return
-        job_message = self._job_message()
-        if job_message is None:
-            return
-        # Another message (a refused drop or close) stays until the job's next stage; an
-        # empty bar (a status tip was cleared) shows the job's message again.
-        shown = self.statusBar().currentMessage()
-        if shown and not shown.startswith(job_message):
-            return
-        self.statusBar().showMessage(self.status_text())
+        main_window_jobs.on_elapsed_tick(self)
 
     def _drop_elapsed_time(self) -> None:
-        """Show the job's message without its elapsed time: the job's result has arrived.
-
-        Its handler may keep the status bar as it is while a dialog is open; the time must
-        not stay there frozen. Another message shown during the job is left alone.
-        """
-        job_message = self._job_message()
-        if job_message is not None and self.statusBar().currentMessage().startswith(job_message):
-            self.statusBar().showMessage(job_message)
+        """Show the job's message without its elapsed time: the job's result has arrived."""
+        main_window_jobs.drop_elapsed_time(self)
 
     def _on_job_progress(self, done: int, total: int) -> None:
         """Show ``done`` of ``total`` in the progress bar; ignore a report that is no fraction."""
-        if not self._job_is_current() or self._job_status_kind is None:
-            return
-        if not is_progress_fraction(done, total):
-            return
-        self.progress_bar.setRange(0, total)
-        self.progress_bar.setValue(done)
+        main_window_jobs.on_job_progress(self, done, total)
 
     def _update_progress_bar_texts(self) -> None:
-        """Give the progress bar the running job's message as tool tip and description.
-
-        The message is the one the status bar shows, without the elapsed time, so a screen
-        reader can tell what runs even while the bar is a busy indicator. It is empty when no
-        job runs.
-        """
-        job_message = self._job_message()
-        text = job_message if job_message is not None else ""
-        self.progress_bar.setToolTip(text)
-        self.progress_bar.setAccessibleDescription(text)
+        """Give the progress bar the running job's message as tool tip and description."""
+        main_window_jobs.update_progress_bar_texts(self)
 
     def _show_busy_progress(self) -> None:
         """Turn the progress bar back into a busy indicator (no fraction)."""
-        self.progress_bar.setRange(0, 0)
+        main_window_jobs.show_busy_progress(self)
 
     def _on_job_succeeded(self, result: object) -> None:
-        if not self._job_is_current():
-            return
-        self._drop_elapsed_time()
-        self._job_status_kind = None
-        self._show_busy_progress()
-        handler, self._job_success_handler = self._job_success_handler, None
-        self._alert_if_inactive()
-        self._in_job_handler = True
-        try:
-            if handler is not None:
-                handler(result)
-            self._job_succeeded = not self._job_handler_failed
-        finally:
-            self._after_job_handler()
+        main_window_jobs.on_job_succeeded(self, result)
 
     def _on_job_failed(self, error: BaseException) -> None:
-        if not self._job_is_current():
-            return
-        self._drop_elapsed_time()
-        self._job_status_kind = None
-        self._show_busy_progress()
-        handler, self._job_failure_handler = self._job_failure_handler, None
-        self._alert_if_inactive()
-        self._in_job_handler = True
-        try:
-            if handler is not None:
-                handler(error)  # may show a modal dialog with its own event loop
-        finally:
-            self._after_job_handler()
+        main_window_jobs.on_job_failed(self, error)
 
     def _after_job_handler(self) -> None:
-        # The thread may have ended while the handler ran (for example while its error
-        # dialog was open): the job is finished only now, after the user saw the result.
-        self._in_job_handler = False
-        if self._finish_pending:
-            self._finish_pending = False
-            self._finish_job()
+        main_window_jobs.after_job_handler(self)
 
     def _on_worker_finished(self) -> None:
-        if not self._job_is_current():
-            return
-        if self._in_job_handler:
-            self._finish_pending = True
-            return
-        self._finish_job()
+        main_window_jobs.on_worker_finished(self)
 
     def _finish_job(self) -> None:
         """Enable the actions again and emit :attr:`job_finished`; the job's thread ended."""
-        worker, kind = self._worker, self._worker_kind
-        self._worker = None
-        self._worker_kind = None
-        self._elapsed_timer.stop()
-        self._job_started_s = None
-        self._job_status_kind = None
-        self._job_stage = None
-        self._job_success_handler = None
-        self._job_failure_handler = None
-        message, self._job_done_message = self._job_done_message, None
-        self._update_actions()
-        self._show_busy_progress()
-        self._update_progress_bar_texts()
-        self.progress_bar.hide()
-        self.statusBar().showMessage(message if message is not None else self.status_text())
-        if worker is not None:
-            worker.deleteLater()
-        then, self._after_save = self._after_save, None
-        if kind == JOB_ANALYSIS:
-            self.analysis_finished.emit(self._job_succeeded)
-        if kind is not None:
-            self.job_finished.emit(kind, self._job_succeeded)
-        if then is not None and kind == JOB_SAVE_PROJECT and self._job_succeeded:
-            then()
+        main_window_jobs.finish_job(self)
 
     def _alert_if_inactive(self) -> None:
-        """Flash the taskbar entry when a job ended while the window is not active.
-
-        A long job (analysis, hot spots, import) may end while the user works in another
-        program. The result handlers call this when the job's result or error arrives,
-        before the handler runs: a failure handler shows a modal error dialog, and the
-        user should be told before it, not after it was dismissed. The alert lasts until
-        the user activates the window (duration 0). Nothing happens while the window is
-        active.
-        """
-        if not self.isActiveWindow():
-            QApplication.alert(self, 0)
+        """Flash the taskbar entry when a job ended while the window is not active."""
+        main_window_jobs.alert_if_inactive(self)
 
     # -- analysis results --------------------------------------------------------------
 
