@@ -12,6 +12,10 @@ review found no literature for it, so it needs validation on the T0 and T3 casti
 Method
 ------
 
+A **body** is a part of the solid connected through voxel faces. Every step works within one
+body: "neighbor" below means one of the 26 voxels around a voxel that lies in the same body, and
+a voxel of another body counts as outside (see "Bodies").
+
 1. **Steepest ascent.** Every voxel inside the solid points to the neighbor (26-connected)
    with the steepest ascent ``(d_neighbor - d_voxel) / distance``, among the neighbors with
    a strictly larger distance. A voxel with no such neighbor lies on a plateau of equal
@@ -32,8 +36,7 @@ Method
    the highest pass (the largest ``min(d_u, d_v)`` over neighboring voxels ``u``, ``v`` of
    two basins) on the way to a higher maximum. It is computed by merging basins in the
    order of decreasing pass height, the lower maximum dying into the higher one (0-dimensional
-   persistence). The highest maximum of each connected body never dies: its prominence is
-   ``None``.
+   persistence). The highest maximum of each body never dies: its prominence is ``None``.
 3. **Hot spots.** A maximum is a hot spot when its prominence is larger than
    ``min_prominence_m``, or it is the highest maximum of its body. The default threshold is
    :data:`DEFAULT_MIN_PROMINENCE_DIAGONALS` voxel diagonals (see "Threshold").
@@ -46,6 +49,44 @@ Method
    between them, the radius of the largest sphere that can move from one zone to the
    other. A riser on one zone feeds the other only through this neck (the Heuvers
    criterion, ``lit_modulus.md``).
+
+Bodies
+------
+
+Two bodies with mold between them can have voxels that touch at an edge or a corner, up to
+``sqrt(3)`` voxel edges apart on a cubic grid. Up to method version 3 those voxels were
+neighbors, so the analysis gave a neck, and :mod:`.feeding` a feeding route, through the mold
+(issue #2190). Since version 4 nothing joins two bodies. On a solid that is one body the two
+versions give the same result.
+
+The voxels do not tell a gap from metal thinner than a voxel, so one casting can fall into
+several bodies, each with its own hot spot and without a neck between them:
+
+* **A thin web tilted against the grid.** Measured on two 30 mm blocks joined by a web 15 mm
+  long, at 2 mm voxels, for 60 random rotations per thickness:
+
+  ==============  =============  ===========  ===============
+  Web, in voxels  Grids split    Most bodies  Most hot spots
+  ==============  =============  ===========  ===============
+  0.6             53             55           55
+  0.9             20             36           36
+  1.1             3              3            4
+  1.5             2              3            4
+  ==============  =============  ===========  ===============
+
+  At 1.1 and 1.5 voxels no grid lost the neck between the blocks. The grid generator warned on
+  all 240 grids. The analysis itself can
+  be silent: at 0.6 and 0.9 voxels, 6 of the 51 grids that lost the neck between the blocks
+  gave no warning here, because the thinnest-wall estimate (see "Warnings") left the web out
+  and no fragment of it was left to warn.
+* **A sharp edge or corner tilted against the grid.** Single voxels at its tip can lose the
+  faces that join them to the rest, also on a solid that the grid resolves and gives no warning
+  for: at 2 mm voxels, 2 of 171 random rotations of a 40 mm cube did, with islands of one voxel.
+
+Such a fragment is a hot spot whatever its size, because it holds the highest maximum of its
+body. It always carries the warning about its inscribed diameter while that is below
+:data:`mrfoundry.mesh.resolution.MIN_VOXELS_ACROSS_WALL` voxels. No smallest body size is
+applied: there is no source for one.
 
 Threshold
 ---------
@@ -244,7 +285,8 @@ Memory and time
 
 The two loops over all neighbor pairs (steepest ascent, passes between basins) run in
 blocks of the grid; the rest works on the inside voxels with int32 indices. Peak memory is
-about 30 bytes per inside voxel plus 8 bytes per grid cell on top of the field, more when
+about 30 bytes per inside voxel plus 8 bytes per grid cell on top of the field (measured 10 %
+more on two bodies, which keep a body label per inside voxel), more when
 the field has many spurious maxima (about 70 bytes per inside voxel on a tilted plate with
 one maximum per thousand voxels). The thinnest-wall estimate of the warning above (see
 "Warnings") runs before the loops; it needs about 9 bytes per grid cell (measured on a
@@ -314,7 +356,7 @@ __all__ = [
 HOT_SPOT_METHOD: Final = "mrfoundry.analysis.hot_spots.steepest_ascent_persistence"
 """Name of the hot spot and feeding zone method recorded in the provenance."""
 
-HOT_SPOT_METHOD_VERSION: Final = "3"
+HOT_SPOT_METHOD_VERSION: Final = "4"
 """Version of the method. Bump it whenever the same field would give different hot spots
 or zones."""
 
@@ -384,7 +426,7 @@ class HotSpot:
             (module docstring, "Warnings"); this value is not corrected.
         peak_index: Voxel index of the highest voxel of the zone.
         prominence_m: ``d_peak - d_saddle`` toward a higher hot spot; ``None`` for the
-            highest hot spot of a connected body.
+            highest hot spot of a body (module docstring, "Bodies").
         core_voxel_count: Number of voxels in the core (module docstring).
         core_centroid_m: Centroid of the core voxel centers, in meters (it can lie outside
             the core when the core is curved, and far from the hot spot when the core
@@ -541,10 +583,13 @@ def _shifted[T: np.generic](block: NDArray[T], offset: tuple[int, int, int]) -> 
     return block[i : i + m, j : j + ny, k : k + nz]
 
 
-def _steepest_ascent_codes(field: DistanceField) -> NDArray[np.uint8]:
+def _steepest_ascent_codes(
+    field: DistanceField, bodies: NDArray[np.int32] | None
+) -> NDArray[np.uint8]:
     """Per grid cell, the index in :data:`_OFFSETS` of the steepest ascending neighbor
-    (module docstring, step 1), or :data:`_FLAT`. Cells outside the solid get a code too;
-    the caller ignores it."""
+    (module docstring, step 1), or :data:`_FLAT`. ``bodies`` holds the body label of every
+    cell, or is ``None`` when the solid is one body. Cells outside the solid can get a code
+    too; the caller ignores it."""
     grid = field.grid
     spacing = np.asarray(grid.spacing_m, dtype=np.float64)
     lengths = [float(np.linalg.norm(np.asarray(offset) * spacing)) for offset in _OFFSETS]
@@ -558,12 +603,15 @@ def _steepest_ascent_codes(field: DistanceField) -> NDArray[np.uint8]:
         best = np.zeros(center.shape, dtype=np.float64)
         slope = np.empty(center.shape, dtype=np.float64)
         better = np.empty(center.shape, dtype=bool)
+        body = None if bodies is None else _padded_block(bodies, i0, i1, 0)
         code = codes[i0:i1]
         for k, (offset, length) in enumerate(zip(_OFFSETS, lengths, strict=True)):
             np.subtract(_shifted(block, offset), center, out=slope)
             slope /= length
             # Positive only toward a strictly higher neighbor; ties keep the first offset.
             np.greater(slope, best, out=better)
+            if body is not None:
+                better &= _shifted(body, offset) == _shifted(body, (0, 0, 0))
             np.copyto(best, slope, where=better)
             np.copyto(code, np.uint8(k), where=better)
     return codes
@@ -665,6 +713,32 @@ def _spread(
                 parent[target] = frontier[ok]
             reached.append(target)
         frontier = np.concatenate(reached)
+
+
+def _plateau_labels(
+    stuck: NDArray[np.integer[Any]], open_: NDArray[np.bool_], neighbors: _Neighbors
+) -> tuple[NDArray[np.int32], int]:
+    """Label (1, 2, ...) of the plateau of every voxel of ``stuck`` (the open voxels, sorted)
+    and the number of plateaus. A plateau is connected through ``neighbors``, which does not
+    join two bodies: labeling the voxels on the grid would, where bodies touch at an edge or
+    a corner."""
+    # heavy: keep them off the import path of the CLI
+    from scipy.sparse import coo_array
+    from scipy.sparse.csgraph import connected_components
+
+    first: list[NDArray[np.integer[Any]]] = []
+    second: list[NDArray[np.integer[Any]]] = []
+    for offset in _HALF_OFFSETS:
+        other = neighbors(stuck, offset)
+        ok = (other >= 0) & open_[other]  # other = -1 reads a voxel that ok masks out
+        first.append(np.flatnonzero(ok))
+        second.append(np.searchsorted(stuck, other[ok]))
+    row, column = np.concatenate(first), np.concatenate(second)
+    links = coo_array(
+        (np.ones(row.size, dtype=bool), (row, column)), shape=(stuck.size, stuck.size)
+    )
+    count, labels = connected_components(links, directed=False)
+    return np.asarray(labels, dtype=np.int32) + 1, int(count)
 
 
 def _zone_centroids(
@@ -862,18 +936,33 @@ def find_hot_spots(
     # Before the steps below, so its working memory does not add to theirs.
     wall_warnings = _thin_wall_warnings(field, values)
 
+    # Bodies: the parts of the solid connected through voxel faces. None when there is only
+    # one, and then nothing below looks at them.
+    from scipy import ndimage  # heavy: keep it off the import path of the CLI
+
+    body_grid: NDArray[np.int32] | None
+    body_grid, body_count = ndimage.label(grid.mask, output=np.int32)
+    body: NDArray[np.int32] | None = None
+    if body_grid is not None and body_count > 1:
+        body = body_grid[grid.mask]
+    else:
+        body_grid = None
+
     def neighbors(
         ids: NDArray[np.integer[Any]] | None, offset: tuple[int, int, int]
     ) -> NDArray[np.integer[Any]]:
         """Compact index of the neighbor at ``offset`` of the voxels ``ids`` (all if None),
-        -1 outside the solid."""
+        -1 outside the body of the voxel."""
         delta = offset[0] * strides[0] + offset[1] * strides[1] + offset[2] * strides[2]
         cell = inside if ids is None else inside[ids]
         found: NDArray[np.integer[Any]] = lookup[cell + delta]
+        if body is not None:
+            found[body[found] != (body if ids is None else body[ids])] = -1
         return found
 
     # 1. Steepest ascent pointers, computed blockwise on the grid.
-    code = _steepest_ascent_codes(field)[grid.mask]
+    code = _steepest_ascent_codes(field, body_grid)[grid.mask]
+    del body_grid
     step: NDArray[np.integer[Any]] = np.zeros(_FLAT + 1, dtype=index_dtype)
     step[: len(_OFFSETS)] = [
         o[0] * strides[0] + o[1] * strides[1] + o[2] * strides[2] for o in _OFFSETS
@@ -902,18 +991,20 @@ def find_hot_spots(
 
     # Plateaus that do not drain are the regional maxima: all their voxels point to the
     # lowest voxel index of the plateau, its root.
-    stuck = np.flatnonzero(open_).astype(index_dtype)
-    del open_, flat
-    coords = np.unravel_index(inside[stuck], padded_shape)
-    low = [int(c.min()) for c in coords]
-    local = tuple(c - lo for c, lo in zip(coords, low, strict=True))
-    box = np.zeros([int(c.max()) + 1 for c in local], dtype=bool)
-    box[local] = True
-    from scipy import ndimage  # heavy: keep it off the import path of the CLI
-
-    labels, plateau_count = ndimage.label(box, structure=_STRUCTURE_26, output=np.int32)
-    plateau = labels[local]
-    del box, labels, coords, local
+    stuck: NDArray[np.integer[Any]] = np.flatnonzero(open_).astype(index_dtype)
+    del flat
+    if body is None:
+        coords = np.unravel_index(inside[stuck], padded_shape)
+        low = [int(c.min()) for c in coords]
+        local = tuple(c - lo for c, lo in zip(coords, low, strict=True))
+        box = np.zeros([int(c.max()) + 1 for c in local], dtype=bool)
+        box[local] = True
+        labels, plateau_count = ndimage.label(box, structure=_STRUCTURE_26, output=np.int32)
+        plateau = labels[local]
+        del box, labels, coords, local
+    else:
+        plateau, plateau_count = _plateau_labels(stuck, open_, neighbors)
+    del open_
     root_of = np.full(plateau_count + 1, n, dtype=index_dtype)
     np.minimum.at(root_of, plateau, stuck)
     pointer[stuck] = root_of[plateau]
@@ -939,6 +1030,10 @@ def find_hot_spots(
     basin_grid = np.full(grid.shape, -1, dtype=np.int32)
     basin_grid[grid.mask] = basin
     edge_a, edge_b, edge_v = _basin_passes(basin_grid, field.values_m, basin_count)
+    if body is not None:
+        # Every basin lies in one body: no pass between voxels of two bodies.
+        same_body = body[roots[edge_a]] == body[roots[edge_b]]
+        edge_a, edge_b, edge_v = edge_a[same_body], edge_b[same_body], edge_v[same_body]
     edge_order = np.lexsort((edge_b, edge_a, -edge_v))
 
     # Rank of the peaks: higher value first, ties by voxel order.

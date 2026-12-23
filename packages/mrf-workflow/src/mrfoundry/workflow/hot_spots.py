@@ -159,7 +159,7 @@ class FeedingZone:
         inscribed_radius_m: Distance field at the hot spot: the radius of the largest
             inscribed sphere.
         prominence_m: Prominence of the hot spot; ``None`` for the highest hot spot of a
-            connected body.
+            body connected through voxel faces.
         volume_m3: Voxel volume of the zone.
         modulus_m: Modulus ``V/A`` of the zone; ``None`` when it is undefined (a warning
             says why).

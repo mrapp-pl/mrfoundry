@@ -24,7 +24,9 @@ from every voxel inside the casting to the nearest surface, on a voxel grid; see
    the casting belongs to exactly one zone, there is one zone per hot spot, and every zone is
    connected. Zones are numbered 1, 2, ... in the order of decreasing inscribed radius.
 3. **Measures the necks.** Two zones that touch are joined by a neck. Its radius is the radius
-   of the largest sphere that can move from one zone to the other.
+   of the largest sphere that can move from one zone to the other. Parts of the casting that
+   share no voxel face are separate bodies: no zone, neck or feeding route joins them, even
+   where their voxels touch at an edge or a corner.
 4. **Computes the modulus of every zone.** The modulus is `M = V / A`, the volume of the zone
    over its cooling area (the casting surface that belongs to the zone). The necks to
    neighboring zones are not cooling surface.
@@ -52,7 +54,7 @@ For each zone the step gives:
 | Zone | Label 1, 2, ... in the order of decreasing inscribed radius `r`. Ordering by `r` is not ordering by modulus. |
 | Position | The reported place of the hot spot, taken at the peak: among the voxels with the highest value, those with the most of the thick section around them (the largest sum of the field over their neighbors), and of those the one nearest to their middle. Where the highest value covers a flat area that the grid samples evenly (the mid-plane of a plate or the axis of a bar parallel to the grid axes), that is the middle of the area. On a plate, a bar or a junction of plates tilted against the grid (a tilt of 1 or 2 degrees is enough) the position lies on the mid-plane, the axis or the junction line, but not necessarily in its middle: on the test solids up to about 55 mm from it. On a plate or a bar the core centroid (the middle of the voxels that cannot be told from the peak on this grid) is the better summary there. The core centroid is not used for the position because at a junction of plates the core follows the mid-planes of the plates and its centroid can lie far from the junction. |
 | `r` (inscribed radius) | The distance field at the hot spot: the radius of the largest sphere inscribed there. |
-| Prominence | How far the field has to descend from this hot spot before a higher one can be reached. Empty for the highest hot spot of each connected body. |
+| Prominence | How far the field has to descend from this hot spot before a higher one can be reached. Empty for the highest hot spot of each body (a part of the casting connected through voxel faces). |
 | Volume | Voxel volume of the zone. |
 | Cooling area | Casting surface attributed to the zone. |
 | Contact area | Area of the sections shared with neighboring zones. Not cooling surface. |
@@ -97,7 +99,10 @@ local maximum 8.75 mm high ...". A warning about the whole casting has no zone i
 
 **A hot spot is too small for the grid.** The inscribed diameter of a hot spot is less than 4
 voxels. "A hot spot has an inscribed diameter of only N voxels (at least 4 are needed); its
-position and its existence depend on the grid. Give a finer voxel spacing."
+position and its existence depend on the grid. Give a finer voxel spacing." A web thinner than
+about a voxel, or a sharp corner, that is tilted against the grid can break up into separate
+bodies of a few voxels. Each of them is then listed as a hot spot with this warning, and without
+a neck to the rest of the casting. A finer voxel spacing joins the web again.
 
 **The thinnest wall is too thin for the grid.** The thinnest wall of the casting, estimated on
 the distance field, has fewer than 4 voxels across, also where it holds no hot spot (a fin, or a

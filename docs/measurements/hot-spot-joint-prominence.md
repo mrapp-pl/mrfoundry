@@ -76,6 +76,9 @@ Worst spurious prominence per joint and thickness, in voxel edges (and in units 
 - 24 cases are above 0.45 of the threshold, the worst value of the 120-solid measurement.
 - At the default threshold every case has exactly one hot spot: no spurious maximum reaches the threshold (largest
   0.551 of it on these joints, 0.556 on the tilted plate).
+  Repeated with hot-spot method version 4 (issue #2190): the worst values are the same, but 15 of the 972 grids hold a
+  second hot spot, because one or more voxels at a corner of the joint share no voxel face with the rest and count as a
+  separate body. The slow test checks that every body has exactly one.
 
 ## Does the 0.5 bound hold?
 

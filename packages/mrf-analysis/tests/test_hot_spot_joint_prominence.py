@@ -99,6 +99,9 @@ class JointCase:
     worst_axis_distance_t: float | None
     worst_depth_fraction: float | None
     default_hot_spots: int
+    bodies: int
+    """Parts of the grid connected through voxel faces: 1, or more when single voxels at a tilted
+    corner of the joint lose the faces that join them to the rest."""
     unresolved_warning: bool
 
 
@@ -201,6 +204,7 @@ def _measure(
         worst_axis_distance_t=axis_distance_t,
         worst_depth_fraction=depth_fraction,
         default_hot_spots=len(default.hot_spots),
+        bodies=int(ndimage.label(field.grid.mask)[1]),
         unresolved_warning=unresolved,
     )
 
@@ -291,9 +295,11 @@ def test_spurious_prominence_on_rotated_joints() -> None:
         * (len(FIXED_ANGLES_DEG) + RANDOM_ROTATIONS)
         * OFFSETS_PER_ROTATION
     )
-    # Every case is one body with one hot spot at the default threshold: no spurious
-    # maximum reaches the threshold.
-    assert all(c.default_hot_spots == 1 for c in cases)
+    # One hot spot per body at the default threshold: no spurious maximum reaches the
+    # threshold. On 15 grids a voxel at a corner of the joint is a second body (hot spot method
+    # version 4, "Bodies").
+    assert all(c.default_hot_spots == c.bodies for c in cases)
+    assert [c.bodies for c in cases if c.bodies > 1] == [2] * 15
     assert all(c.worst_threshold_fraction < 1.0 for c in cases)
     # The worst spurious maximum lies on the junction line of an X joint, and it is above
     # half the threshold: the 0.5 lower limit of the unresolved-maximum warning does not
