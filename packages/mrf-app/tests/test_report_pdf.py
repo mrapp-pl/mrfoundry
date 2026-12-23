@@ -269,7 +269,7 @@ def test_pdf_warning_block_at_a_page_break_stays_inside_its_frame() -> None:
     ]
     size = QSize(620, 877)  # A4 at about 75 dpi
     split_seen = False
-    for filler in range(24, 31):
+    for filler in range(24, 41):
         html = (
             "<html><body><h1>T</h1>"
             + "".join(f"<p>filler line {i}</p>" for i in range(filler))
@@ -337,6 +337,29 @@ def test_pdf_text_fills_the_page_between_the_margins() -> None:
     assert MARGIN_MM - 0.2 <= top <= MARGIN_MM + 3, top
     assert MARGIN_MM - 0.2 <= right <= MARGIN_MM + 12, right
     assert MARGIN_MM - 0.2 <= bottom <= MARGIN_MM + 7, bottom
+    buffer.close()
+
+
+@pytest.mark.usefixtures("pdf_fonts")
+def test_pdf_has_no_hidden_line_of_the_neighboring_page_on_the_sheet() -> None:
+    # Qt also draws the line next to a page break on the other page, clipped. It must lie
+    # outside the sheet: on it, search and copy would find the line twice.
+    words = " ".join(f"w{i:04d}" for i in range(3000))
+    document, buffer = _open_pdf_bytes(html_to_pdf_bytes(f"<p>{words}</p>"))
+    assert document.pageCount() >= 2
+    places: dict[str, list[tuple[int, int]]] = {}
+    for page in range(document.pageCount()):
+        for match in re.finditer(r"w\d{4}", document.getAllText(page).text()):
+            places.setdefault(match.group(), []).append((page, match.start()))
+    assert sorted(places) == words.split()
+    for word, found in places.items():
+        if len(found) == 1:
+            continue
+        on_sheet = 0
+        for page, start in found:
+            box = document.getSelectionAtIndex(page, start, len(word)).boundingRectangle()
+            on_sheet += box.bottom() > 0 and box.top() < document.pagePointSize(page).height()
+        assert on_sheet == 1, (word, found)
     buffer.close()
 
 

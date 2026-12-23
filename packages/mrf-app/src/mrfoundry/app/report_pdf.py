@@ -32,6 +32,7 @@ from PySide6.QtGui import (
     QAbstractTextDocumentLayout,
     QFontDatabase,
     QFontMetricsF,
+    QGuiApplication,
     QPageLayout,
     QPageSize,
     QPainter,
@@ -50,6 +51,7 @@ _MARGIN_MM = 15.0
 _PAGE_NUMBER_GAP_PT = 5.0
 """Gap between the text area and the top of the page number in the bottom margin."""
 _POINTS_PER_INCH = 72.0
+_MM_PER_INCH = 25.4
 _DEFAULT_TITLE = "mrFOUNDRY report"
 
 
@@ -75,7 +77,8 @@ def html_to_pdf_bytes(html: str, *, title: str | None = None) -> bytes:
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
     writer = QPdfWriter(buffer)
     writer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
-    writer.setPageMargins(QMarginsF(*(_MARGIN_MM,) * 4), QPageLayout.Unit.Millimeter)
+    # The document has the margins, not the writer: see _paint_pages.
+    writer.setPageMargins(QMarginsF(0, 0, 0, 0), QPageLayout.Unit.Millimeter)
     document = QTextDocument()
     document.setHtml(html)
     if title is None:
@@ -90,14 +93,21 @@ def html_to_pdf_bytes(html: str, *, title: str | None = None) -> bytes:
 
 
 def _paint_pages(document: QTextDocument, writer: QPdfWriter) -> None:
-    """Paint every page of ``document`` into the margins of ``writer``, with its number.
+    """Paint every page of ``document`` on the whole sheet of ``writer``, with its number.
 
-    Not ``QTextDocument.print_``: without a page size it adds a 2 cm margin of its own inside
-    the margins of the writer, and with a page size it prints no page numbers.
+    Not ``QTextDocument.print_``: without a page size it adds a 2 cm margin of its own, and
+    with a page size it prints no page numbers.
+
+    The margins are those of the document. At a page break Qt also draws the nearest line of
+    the neighboring page, clipped: invisible, but still in the text of the PDF. With both
+    margins inside the page of the document that line lies outside the sheet.
     """
-    page = QSizeF(writer.width(), writer.height())  # the area inside the margins, in dots
+    page = QSizeF(writer.width(), writer.height())  # the whole sheet, in dots
+    margin = _MARGIN_MM / _MM_PER_INCH * writer.logicalDpiY()
     document.documentLayout().setPaintDevice(writer)
-    document.setDocumentMargin(0)
+    # Qt takes the document margin in pixels of the screen and scales it to the writer.
+    screen_dpi = round(QGuiApplication.primaryScreen().logicalDotsPerInchY())
+    document.setDocumentMargin(_MARGIN_MM / _MM_PER_INCH * screen_dpi)
     document.setPageSize(page)
     font = document.defaultFont()
     metrics = QFontMetricsF(font, writer)
@@ -123,8 +133,8 @@ def _paint_pages(document: QTextDocument, writer: QPdfWriter) -> None:
             painter.setFont(font)
             painter.drawText(
                 QPointF(
-                    page.width() - metrics.horizontalAdvance(number),
-                    page.height() + gap + metrics.ascent(),
+                    page.width() - margin - metrics.horizontalAdvance(number),
+                    page.height() - margin + gap + metrics.ascent(),
                 ),
                 number,
             )
