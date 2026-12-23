@@ -66,8 +66,59 @@ jobs:
           --out-dir "${{ runner.temp }}/mrf-native-warnings"
           --config-setting cmake.define.MRF_NATIVE_WARNINGS=ON
 
+      # `pytest -m "not slow"` in three processes at once, because one process uses one of the
+      # runner's cores and no single test is slow enough to be worth tuning (#2065). The parts
+      # took about the same time on Windows on 2026-12-23; mrf-app alone was two thirds of the
+      # run. Parts 1 and 2 share one pattern and part 3 is everything else, so a new test file
+      # always belongs to a part. The last check compares the number of tests in the parts with
+      # the number that an undivided run selects, so a wrong pattern fails the job.
+      # Every output line starts with the name of its part. The step fails if any part fails.
       - name: pytest (not slow)
-        run: uv run pytest -m "not slow"
+        shell: bash
+        run: |
+          app_1='packages/mrf-app/tests/test_[a-c]*.py'
+          logs="$RUNNER_TEMP/pytest-parts"
+          mkdir "$logs"
+
+          # run_part <name> <pytest arguments>; the exit code is that of pytest (pipefail).
+          run_part() {
+            local name="$1"
+            shift
+            uv run pytest -m "not slow" "$@" 2>&1 | tee "$logs/$name.log" | sed -u "s/^/[$name] /"
+          }
+          # The number of tests that the pytest run with this log selected.
+          selected() {
+            grep -m1 '^collected ' "$1" | grep -oE '[0-9]+ (items?|selected)' | tail -n 1 | cut -d ' ' -f 1
+          }
+
+          # shellcheck disable=SC2086  # the shell expands the pattern to the files
+          run_part app-1 $app_1 &
+          pids=($!)
+          run_part app-2 packages/mrf-app --ignore-glob="$app_1" &
+          pids+=($!)
+          run_part others packages tools --ignore=packages/mrf-app &
+          pids+=($!)
+
+          rc=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || rc=1
+          done
+
+          uv run pytest -m "not slow" --collect-only > "$logs/all.txt"
+          all=$(selected "$logs/all.txt")
+          parts=0
+          for log in "$logs"/*.log; do
+            parts=$((parts + $(selected "$log")))
+          done
+          echo "Tests selected: $parts in the three parts, $all in an undivided run."
+          if [ "$parts" -ne "$all" ]; then
+            echo "::error::The three parts of the pytest step do not hold the same tests as pytest -m \"not slow\"."
+            rc=1
+          fi
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::pytest failed. Search the log above for 'FAILED', 'ERROR' and '[app-1] =', '[app-2] =' or '[others] ='."
+          fi
+          exit "$rc"
 
       - name: Constants check
         run: uv run python tools/check_constants.py
