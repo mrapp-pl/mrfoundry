@@ -120,8 +120,14 @@ def test_branch_pins_record_the_imported_upstream_commit(vtk: ModuleType) -> Non
         assert lib.todo is None
     for name in ["DICOMParser (vendored by VTK)", "VPIC reader (vendored by VTK)"]:
         assert "TODO(source)" in by_name[name].version
+    vpic = by_name["VPIC reader (vendored by VTK)"]
+    assert 'declares VERSION "unknown"' in vpic.version_source
+    assert "https://github.com/lanl/vpic" in (vpic.todo or "")
+    # VTK's own number for xdmf2 is also its number for xdmf3, so it is not used as the version.
     xdmf2 = by_name["XDMF2 (vendored by VTK)"]
     assert "TODO(source)" in xdmf2.version
+    assert 'VERSION "1.2.11"' in (xdmf2.todo or "")
+    assert 'XDMF_VERSION_STRING "2.1"' in (xdmf2.todo or "")
     assert "24470abd4314e60d2b8838447c75c7f7ea4d4132" in xdmf2.version_source
 
 

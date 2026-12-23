@@ -1069,6 +1069,12 @@ THIRD_PARTY: tuple[ThirdParty, ...] = (
 )
 _THIRD_PARTY = {tp.key: tp for tp in THIRD_PARTY}
 
+# The script with which Qt's CI (qt5.git, coin/provisioning) installs the prebuilt opengl32sw.dll;
+# git blob cae1dab8be496d596e6443fe36cbc95b5af1e716 at the tag.
+MESA_PROVISIONING_URL = (
+    "https://github.com/qt/qt5/blob/v6.12.1/coin/provisioning/common/windows/mesa_llvmpipe.ps1"
+)
+
 OPENGL32SW_COMPONENTS: tuple[ThirdParty, ...] = (
     ThirdParty(
         key="mesa",
@@ -1090,10 +1096,13 @@ OPENGL32SW_COMPONENTS: tuple[ThirdParty, ...] = (
         ),
         remark=(
             "Version: the DLL has no version resource; it contains the string 'Mesa 11.2.2'. Qt's "
-            "page states no Mesa version. TODO(source): no Qt build recipe for opengl32sw.dll was "
-            "found that states the Mesa version. The two texts differ in wording (Qt's MIT text "
-            "names Brian Paul in the disclaimer; Mesa 11.2.2's docs/license.html says 'THE "
-            "AUTHORS OR COPYRIGHT HOLDERS'), so both are included."
+            "page states no Mesa version, but the script that installs the DLL on Qt's CI machines "
+            f"does: {MESA_PROVISIONING_URL} sets '$version = \"11_2_2\"' and downloads the "
+            "prebuilt archive opengl32sw-64-mesa_11_2_2-signed_sha256.7z (SHA-1 "
+            "58f948746696b17a594b2f542e87b0e831b28dc3). That archive was not downloaded, so the "
+            "bundled DLL has not been compared with the one in it. The two texts differ "
+            "in wording (Qt's MIT text names Brian Paul in the disclaimer; Mesa 11.2.2's "
+            "docs/license.html says 'THE AUTHORS OR COPYRIGHT HOLDERS'), so both are included."
         ),
     ),
     ThirdParty(
@@ -1114,11 +1123,20 @@ OPENGL32SW_COMPONENTS: tuple[ThirdParty, ...] = (
             ("MD5.cpp-license.txt", "llvm/md5"),
         ),
         remark=(
-            "Version: the string in the DLL; TODO(source): no build recipe confirms it. "
+            "Version: the string in the DLL; TODO(source): no build recipe confirms it (the Qt CI "
+            f"script {MESA_PROVISIONING_URL} downloads a prebuilt DLL and names only the Mesa "
+            "version). "
             "LICENSE.TXT lists code under other licenses (Autoconf, Google Test, OpenBSD regex, "
             "pyyaml tests, ARM contributions, md5 contributions); the texts of the regex, ARM and "
-            "md5 parts are included. TODO(source): which of these parts are linked into "
-            "opengl32sw.dll was not checked."
+            "md5 parts are included. Checked in the DLL against the sources at llvmorg-3.6.2: "
+            "the OpenBSD regex code is linked in (the error table of lib/Support/regerror.c, "
+            "e.g. 'llvm_regexec() failed to match'), and so is the md5 code (all 64 round "
+            "constants of lib/Support/MD5.cpp, in code with the member layout of "
+            "llvm/Support/MD5.h). No sign of the ARM or Google Test code was found: no string "
+            "literal of 14 or more characters that occurs only in lib/Target/ARM, and none of "
+            "utils/unittest/googletest, is in the DLL, while 202 of those that occur only in "
+            "lib/Target/X86 are. The Autoconf and pyyaml parts are build scripts and test data, "
+            "not library code."
         ),
     ),
 )

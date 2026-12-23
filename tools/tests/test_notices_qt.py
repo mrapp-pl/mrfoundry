@@ -173,9 +173,27 @@ def test_opengl32sw_is_the_inventoried_file_and_states_its_versions(qt: ModuleTy
     assert hashlib.sha256(data).hexdigest() == qt.OPENGL32SW_SHA256
     assert b"Mesa 11.2.2" in data
     assert b"llvm-mc (based on LLVM 3.6.2)" in data
+    # The third-party parts of LLVM that the remark says are linked in: the OpenBSD regex code
+    # (lib/Support/regerror.c) and the md5 code (first and last constant of lib/Support/MD5.cpp).
+    assert b"llvm_regexec() failed to match" in data
+    assert (0xD76AA478).to_bytes(4, "little") in data
+    assert (0xEB86D391).to_bytes(4, "little") in data
     for unit in qt.UNITS:
         for name in unit.files:
             assert (folder.parent / name).is_file(), name
+
+
+def test_opengl32sw_remarks_name_the_recipe_and_the_linked_llvm_parts(qt: ModuleType) -> None:
+    mesa, llvm = qt.OPENGL32SW_COMPONENTS
+    assert f"/qt5/blob/v{qt.QT_VERSION}/coin/provisioning/" in qt.MESA_PROVISIONING_URL
+    assert qt.MESA_PROVISIONING_URL in mesa.remark
+    assert f"mesa_{mesa.version.replace('.', '_')}-signed" in mesa.remark
+    assert "TODO(source)" not in mesa.remark
+    # Only the LLVM version has no recipe; which parts are linked in is stated.
+    assert llvm.remark.count("TODO(source)") == 1
+    assert "TODO(source): no build recipe confirms it" in llvm.remark
+    assert "OpenBSD regex code is linked in" in llvm.remark
+    assert "so is the md5 code" in llvm.remark
 
 
 def test_runtime_notices_include_qt_only_on_windows(tool: ModuleType, tmp_path: Path) -> None:
