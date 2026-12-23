@@ -13,6 +13,7 @@ from mrfoundry.app.cli_hot_spots import (
     _print_convergence,
     _print_convergence_cost,
     _spacing,
+    _without_repeated_wall,
     run_hot_spots,
 )
 from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
@@ -22,7 +23,8 @@ from mrfoundry.app.hot_spot_cost import convergence_check_cost
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.position_text import format_position_mm
 from mrfoundry.geometry.t0 import boxes_union_mesh
-from mrfoundry.project import load_project, save_project
+from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.project import AnalysisWarning, load_project, save_project
 from mrfoundry.workflow import (
     analyze_hot_spots,
     import_casting_model_from_project,
@@ -40,6 +42,11 @@ CUBE = [((0.0, 0.0, 0.0), (0.04, 0.04, 0.04))]
 TWO_CUBES = [
     ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
     ((0.041, 0.0, 0.0), (0.081, 0.04, 0.04)),
+]
+# Two 60 mm legs with 13 mm walls: at 9 mm the voxel volume is far from the model volume.
+ANGLE = [
+    ((0.0, 0.0, 0.0), (0.06, 0.013, 0.06)),
+    ((0.0, 0.013, 0.0), (0.013, 0.06, 0.06)),
 ]
 # A 0.4 mm cube: its size suggests a wrong length unit, which the import warns about.
 TINY_CUBE = [((0.0, 0.0, 0.0), (0.0004, 0.0004, 0.0004))]
@@ -104,7 +111,7 @@ def test_dumbbell_lists_two_zones_in_mm(dumbbell: Path, capsys: pytest.CaptureFi
         "necks: 1",
         "neck: zones 1-2, radius 4 mm",
         "k = r / M is a number for comparison only, not a classification",
-        "warnings: 2",
+        "warnings: 1",
     ]
     # safe for the Windows console code pages; the folder of the project can have any name
     assert out.replace(str(dumbbell), "").isascii()
@@ -141,15 +148,48 @@ def test_stored_warning_about_a_closed_gap_is_printed(
 
 
 def test_stored_warnings_come_before_those_of_the_hot_spot_step(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = _project(tmp_path, ANGLE, "angle", spacing_mm="9")
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    lines = _warning_lines(captured.err)
+    (casting,) = [i for i, line in enumerate(lines) if "the modulus is unreliable" in line]
+    (zones,) = [i for i, line in enumerate(lines) if "the zone moduli are unreliable" in line]
+    assert lines[casting] in _stored_warning_lines(project, 1)
+    assert casting < zones
+    assert _warning_total(captured.out) == len(lines)
+
+
+def test_thin_wall_found_by_both_steps_is_printed_once(
     dumbbell: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """The analysis and the hot spot step word the same finding differently."""
+    (stored,) = _stored_warning_lines(dumbbell, 1)
+    assert "only about 2.00 voxels across the thinnest wall" in stored
     assert cli.main(["hot-spots", str(dumbbell)]) == cli.EXIT_OK
-    lines = _warning_lines(capsys.readouterr().err)
-    stored = _stored_warning_lines(dumbbell, 1)
-    assert len(stored) == 1
-    assert lines[:1] == stored
-    assert len(lines) == 2
-    assert "so the hot spots, feeding zones and necks in it" in lines[1]
+    captured = capsys.readouterr()
+    (line,) = _warning_lines(captured.err)
+    assert "only about 2.00 voxels across the thinnest wall of the casting" in line
+    assert "so the hot spots, feeding zones and necks in it" in line
+    assert _warning_total(captured.out) == 1
+
+
+def test_stored_wall_warning_is_left_out_only_for_the_same_count_and_requirement() -> None:
+    def wall(value: float, valid_min: float) -> AnalysisWarning:
+        return AnalysisWarning(
+            code="out_of_range",
+            message="thin wall",
+            quantity=VOXELS_ACROSS_WALL_QUANTITY,
+            value=value,
+            valid_min=valid_min,
+        )
+
+    other = AnalysisWarning(code="out_of_range", message="other", quantity="other", value=2.0)
+    stored = [wall(2.0, 4.0), wall(3.0, 4.0), wall(2.0, 6.0), other]
+    assert _without_repeated_wall(stored, [wall(2.0, 4.0), other]) == stored[1:]
+    assert _without_repeated_wall(stored, []) == stored
 
 
 def test_import_warning_stored_and_read_again_is_printed_once(
@@ -208,9 +248,9 @@ def test_the_total_counts_the_warnings_of_the_checks_too(
     captured = capsys.readouterr()
     assert code == cli.EXIT_OK
     lines = _warning_lines(captured.err)
-    assert len(lines) == len(set(lines)) == 3
+    assert len(lines) == len(set(lines)) == 2
     assert "Heuvers criterion" in lines[-1]
-    assert _warning_total(captured.out) == 3
+    assert _warning_total(captured.out) == 2
 
 
 def test_numbers_are_the_ones_of_the_zone_table(dumbbell: Path) -> None:

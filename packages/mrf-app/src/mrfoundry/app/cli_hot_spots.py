@@ -13,8 +13,10 @@ project: the ``.mrcast`` schema has no place for zones yet.
 
 The warnings are those stored with the chosen analysis (its grid and its import), those of
 reading the model now, and those of the hot spot step and of the two checks below, in this
-order. A warning with the same text as an earlier one is left out, and the ``warnings:`` line
-counts what is printed. The count at the end of a zone line is only about that zone.
+order. A warning with the same text as an earlier one is left out, and so is the stored one on
+too few voxels across the thinnest wall when the hot spot step reports the same wall. The
+``warnings:`` line counts what is printed. The count at the end of a zone line is only about that
+zone.
 
 Two checks run only on request, as in the feeding-zone panel of the window. They print to stdout
 after the zones and store nothing either:
@@ -52,7 +54,7 @@ from typing import TYPE_CHECKING, Final, Protocol, TextIO
 from mrfoundry.app.cli_args import EXIT_OK, EXIT_USAGE
 from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.core.units import mm_to_m
-from mrfoundry.project import AnalysisRecord, load_project
+from mrfoundry.project import AnalysisRecord, AnalysisWarning, load_project
 
 if TYPE_CHECKING:
     # Imported in the functions that run the command: they load trimesh and SciPy, which
@@ -208,7 +210,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         )
 
     messages = _distinct_messages(
-        record.warnings,
+        _without_repeated_wall(record.warnings, result.warnings),
         imported.warnings,
         result.warnings,
         convergence.warnings if convergence is not None else (),
@@ -356,6 +358,31 @@ def _route_line(route: FeedingRoute) -> str:
             f"than zone {nearer} nearer the riser"
         )
     return line
+
+
+def _without_repeated_wall(
+    stored: Iterable[AnalysisWarning], hot_spots: Iterable[AnalysisWarning]
+) -> list[AnalysisWarning]:
+    """``stored`` without a thinnest-wall warning that ``hot_spots`` gives again.
+
+    Both steps check the voxels across the thinnest wall and word it differently. As in
+    ``HotSpotConvergence.warnings``, two warnings with the same count are about the same wall, and
+    the one of the hot spot step stays: its advice (a finer voxel spacing) fits this command,
+    which takes no wall thickness. A stored warning that requires another count is kept.
+    """
+    from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+
+    walls = {
+        (warning.value, warning.valid_min)
+        for warning in hot_spots
+        if warning.quantity == VOXELS_ACROSS_WALL_QUANTITY
+    }
+    return [
+        warning
+        for warning in stored
+        if warning.quantity != VOXELS_ACROSS_WALL_QUANTITY
+        or (warning.value, warning.valid_min) not in walls
+    ]
 
 
 def _distinct_messages(*sources: Iterable[_HasMessage]) -> list[str]:

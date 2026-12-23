@@ -672,9 +672,8 @@ zone 2: position (98, 18, 18) mm, r = 20 mm, prominence 16 mm, V = 65.28 cm3, M 
 necks: 1
 neck: zones 1-2, radius 4 mm
 k = r / M is a number for comparison only, not a classification
-warnings: 2
+warnings: 1
 total time: 0.012 s
-warning: only about 2.00 voxels across the thinnest wall (estimated 0.008 m, voxel 0.004 m); at least 4 are needed, so the distance field and the thinnest-wall estimate are unreliable; give the thinnest wall thickness or the voxel spacing explicitly
 warning: only about 2.00 voxels across the thinnest wall of the casting (estimated 0.008 m, voxel 0.004 m; at least 4 are needed): the distance field in that wall is unreliable, so the hot spots, feeding zones and necks in it and next to it depend on the grid; give a finer voxel spacing
 ```
 
@@ -730,13 +729,15 @@ holds for `M` and `k` when they cannot be determined. `k = r / M` is a number fo
 only, not a classification of the shape. A neck line gives the two zones it joins and the neck radius.
 
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. First come the
-warnings stored with the chosen analysis, as `mrf analyze` printed them (for example a gap closed on
-the grid or an unlikely length unit), then those of reading the model again, then those of the hot
-spots and of the two checks. A warning with the same text is printed once. The `warnings:` line
-counts the printed warnings, while the number at the end of a `zone` line counts only the warnings of
-that zone, so it can be 0 when there are warnings about the whole casting or its grid. The coarse
-spacing of the example is for speed: both the analysis run before it and `mrf hot-spots` itself warn
-that only about 2 voxels cross the thinnest wall, so use a finer `--spacing-mm` for real work.
+warnings stored with the chosen analysis, which `mrf analyze` printed too (for example a gap closed
+on the grid or an unlikely length unit), then those of reading the model again, then those of the
+hot spots and of the two checks. A warning with the same text is printed once. Too few voxels across
+the thinnest wall are also reported once: when the hot spot step finds the same as the analysis, only
+its own warning is printed. The `warnings:` line counts the printed warnings, while the number at the
+end of a `zone` line counts only the warnings of that zone, so it can be 0 when there are warnings
+about the whole casting or its grid. The coarse spacing of the example is for speed: both the
+analysis run before it and `mrf hot-spots` itself warn that only about 2 voxels cross the thinnest
+wall, so use a finer `--spacing-mm` for real work.
 
 Exit codes are the ones of the other commands: 0 success (warnings allowed), 1 error, 2 invalid
 command line, 130 interrupted with Ctrl-C.
