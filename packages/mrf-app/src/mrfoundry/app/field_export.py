@@ -100,7 +100,7 @@ def export_distance_field_vti(
     except OSError as error:
         if error.filename == os.fspath(path):
             raise
-        # For example a full disk: the error names no file, or the temporary file.
+        # ``_create_folder`` failed: the error names the folder, not the file.
         reason = error.strerror or str(error)
         raise OSError(error.errno, reason, os.fspath(path)) from error
     return path

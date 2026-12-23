@@ -35,14 +35,16 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterable
 
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QDockWidget,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
+    QMainWindow,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -72,9 +74,9 @@ from mrfoundry.app.hot_spot_markers import zone_color_rgb
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.shortcuts import without_mnemonic
 from mrfoundry.app.side_panel import (
+    BodyScrollArea,
     SelectableLabel,
     fit_width_to_body,
-    set_scrollable_body,
 )
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.project import AnalysisWarning
@@ -87,6 +89,9 @@ NO_ZONE = 0
 """Value of :attr:`FeedingZonePanel.zone_selected` when no row is chosen (zones start at 1)."""
 
 _PANEL_MIN_WIDTH_PX = 420
+_BOTTOM_HEIGHT_DIVISOR = 3
+"""Below the 3D view the panel asks for at most the window height divided by this,
+without its title bar."""
 _ZONE_TABLE_ROWS_SHOWN = 6
 _NECK_TABLE_ROWS_SHOWN = 4
 _ZONE_COLUMNS = 10
@@ -139,6 +144,32 @@ def analysis_warning(warning: RuleWarning) -> AnalysisWarning:
         valid_max=_finite_or_none(valid.max) if valid is not None else None,
         unit=valid.unit if valid is not None else None,
     )
+
+
+class _ZoneScrollArea(BodyScrollArea):
+    """Scroll area of the panel that asks for limited height below the 3D view.
+
+    The hot spots are marked in the 3D view, so the view must keep the larger part of the
+    height; the scroll bar reaches the rest of the panel. The dock layout takes the size hint
+    of a dock's content, not of the dock itself, and only when it first gives the panel a
+    height. Later it keeps the height the panel has, so a height the user chose stays.
+    Beside the view, or floating, the hint is not limited.
+    """
+
+    def __init__(self, dock: QDockWidget) -> None:
+        super().__init__(dock)
+        self._dock = dock
+
+    def sizeHint(self) -> QSize:
+        hint = super().sizeHint()
+        window = self._dock.parentWidget()
+        if (
+            self._dock.isFloating()
+            or not isinstance(window, QMainWindow)
+            or window.dockWidgetArea(self._dock) != Qt.DockWidgetArea.BottomDockWidgetArea
+        ):
+            return hint
+        return QSize(hint.width(), min(hint.height(), window.height() // _BOTTOM_HEIGHT_DIVISOR))
 
 
 class FeedingZonePanel(QDockWidget):
@@ -216,7 +247,15 @@ class FeedingZonePanel(QDockWidget):
         self.routes_warnings_label = self._label(body)
         layout.addWidget(self.routes_warnings_label)
         layout.addStretch(1)
-        self.scroll_area = set_scrollable_body(self, body)
+        # As side_panel.set_scrollable_body does, with the scroll area that limits its height.
+        self.scroll_area = _ZoneScrollArea(self)
+        self.scroll_area.setObjectName(f"{self.objectName()}ScrollArea")
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll_area.setWidget(body)
+        self.setWidget(self.scroll_area)
+        fit_width_to_body(self.scroll_area)
 
         # Several rows may be chosen: they are the riser zones of the feeding routes.
         self.zone_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
