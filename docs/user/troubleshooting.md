@@ -101,8 +101,8 @@ file. For most reasons in the table, including the messages about truncated STL 
 type is `ModelImportError` and the sentence is "The casting model could not be imported. See the
 details." Four reasons differ:
 
-- `no reader for '.xyz' files; ...` is an `UnsupportedFormatError` and the dialog says "This file
-  format is not supported."
+- `no reader for '.xyz' files; ...` and `no reader for files without a suffix; ...` are an
+  `UnsupportedFormatError` and the dialog says "This file format is not supported."
 - `casting model file not found: <path>` is a `FileNotFoundError` and the dialog says "The file was
   not found."
 - `casting model path is not a regular file: <path>` is an `OSError` and the dialog says "A file
@@ -115,7 +115,7 @@ line prints the reason itself after `error:`. The reason is one of:
 
 | Reason (from the code) | Cause and what to do | Code |
 | --- | --- | --- |
-| `no reader for '.xyz' files; supported: ...` | The suffix is not a supported format. Use STL or STEP (`.stl`, `.step`, `.stp`). | `mrf-geometry/src/mrfoundry/geometry/model_readers.py` (`ReaderRegistry.reader_for`) |
+| `no reader for '.xyz' files; supported: ...` or `no reader for files without a suffix; supported: ...` | The suffix is not a supported format, or the file name has no suffix. Use STL or STEP (`.stl`, `.step`, `.stp`). | `mrf-geometry/src/mrfoundry/geometry/model_readers.py` (`ReaderRegistry.reader_for`) |
 | `cannot parse STL file <path>: ...` | The STL file is damaged. Export it again from CAD. | `model_readers.py` (`StlReader.read`) |
 | `<path> contains no triangles` | The STL file has a header but no triangles. | `model_readers.py` |
 | `<path> contains no triangles with an area: all N facets collapse to a line or a point (two or three equal corners); export the model again` | Every triangle of an STL or STEP file has two or three equal corners, so the surface has no area and there is nothing to import. Examples are a binary STL file whose triangle records hold only zeros, and a STEP file that holds stored triangles without exact surfaces when all those triangles are collapsed. The message gives the number of triangles. Export the model again from CAD. | `model_readers.py` (`StlReader.read`), `mrf-cad/src/mrfoundry/cad/step_reader.py` (`StepReader.read`) |
