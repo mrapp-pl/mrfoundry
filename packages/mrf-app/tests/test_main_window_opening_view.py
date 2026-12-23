@@ -317,3 +317,147 @@ def test_a_later_resize_does_not_move_the_camera_the_user_has_set(
     window.model_panel.hide()
     _settle(window)
     np.testing.assert_array_equal(_camera(window), chosen)
+
+
+# -- the fit of the camera when an analysis opens the Distance field panel (issue #2055) ----
+
+
+def _analyze(window: "MainWindow") -> None:
+    from mrfoundry.app.analysis_resolution import AnalysisResolution
+
+    assert window.start_analysis(AnalysisResolution(spacing_mm=10.0))
+    _finish_job(window)
+    assert window.shown_analysis is not None
+    assert not window.field_panel.isHidden()
+
+
+def _drag_mouse(window: "MainWindow") -> None:
+    """Turn the camera as a drag with the left mouse button does, through VTK's own style."""
+    assert window.plotter is not None
+    interactor = window.plotter.iren.interactor
+    interactor.SetEventInformation(200, 200, 0, 0, "\0", 0, None)
+    interactor.LeftButtonPressEvent()
+    interactor.SetEventInformation(230, 215, 0, 0, "\0", 0, None)
+    interactor.MouseMoveEvent()
+    interactor.LeftButtonReleaseEvent()
+
+
+def _turn_mouse_wheel(window: "MainWindow") -> None:
+    assert window.plotter is not None
+    window.plotter.iren.interactor.MouseWheelForwardEvent()
+
+
+def _zoom_to_corner(window: "MainWindow") -> None:
+    """Zoom to a point of the model, without the mouse cursor that zoom_to_cursor reads."""
+    from functools import partial
+
+    from mrfoundry.app import main_window_camera
+
+    assert window.surface_mesh is not None
+    main_window_camera._move_camera(
+        window,
+        partial(
+            main_window_camera.pose_at_point,
+            point_m=_model_corners_m(window)[0],
+            diagonal_m=window.surface_mesh.diagonal_m,
+        ),
+    )
+
+
+@pytest.mark.parametrize("view", ["reset_view_action", "isometric_view_action", "mold_top"])
+def test_the_whole_model_stays_in_the_view_when_an_analysis_opens_its_panel(
+    make_sized_window: Callable[[tuple[int, int]], "MainWindow"], model: Path, view: str
+) -> None:
+    window = make_sized_window((1600, 1000))
+    _open_project(window, _create_project(window, model, "plain.mrcast", None))
+    # Beside the Model panel, the Distance field panel takes no more width from the 3D view.
+    window.model_panel.hide()
+    _settle(window)
+    if view == "mold_top":
+        assert window.set_mold_top("+x")
+    else:
+        getattr(window, view).trigger()
+    _assert_fitted(window)
+    direction = _view(window)
+    assert window.plotter is not None
+    width_before_px = window.plotter.width()
+
+    _analyze(window)
+
+    _settle(window)
+    if window.isVisible():  # a window that is not shown gets no resize events
+        assert window.plotter.width() < width_before_px
+    _assert_fitted(window)
+    _assert_view(window, direction)
+
+    # The camera that this fit has set still counts as untouched.
+    window.field_panel.hide()
+    _settle(window)
+    assert window.show_stored_analysis(0)
+    _assert_fitted(window)
+    _assert_view(window, direction)
+
+
+def test_an_analysis_of_a_project_just_opened_shows_the_whole_model(
+    make_sized_window: Callable[[tuple[int, int]], "MainWindow"], model: Path
+) -> None:
+    window = make_sized_window((1600, 1000))
+    _open_project(window, _create_project(window, model, "plain.mrcast", None))
+
+    _analyze(window)
+
+    _assert_fitted(window)
+    _assert_view(window, _isometric_view("+z"))
+
+
+@pytest.mark.parametrize(
+    "move",
+    [
+        lambda window: window.camera_actions["zoom_in_action"].trigger(),
+        lambda window: window.camera_actions["pan_left_action"].trigger(),
+        lambda window: window.camera_actions["rotate_up_15_action"].trigger(),
+        _drag_mouse,
+        _turn_mouse_wheel,
+        _zoom_to_corner,
+    ],
+    ids=["zoom", "pan", "rotate", "mouse drag", "mouse wheel", "zoom to point"],
+)
+def test_an_analysis_does_not_move_the_camera_the_user_has_set(
+    make_sized_window: Callable[[tuple[int, int]], "MainWindow"],
+    model: Path,
+    move: Callable[["MainWindow"], None],
+) -> None:
+    window = make_sized_window((1600, 1000))
+    _open_project(window, _create_project(window, model, "plain.mrcast", None))
+    window.model_panel.hide()  # the Distance field panel then narrows the 3D view
+    _settle(window)
+    fitted = _camera(window)
+    move(window)
+    chosen = _camera(window)
+    assert not np.allclose(chosen, fitted)
+
+    _analyze(window)
+    _settle(window)
+    np.testing.assert_array_equal(_camera(window), chosen)
+
+    assert window.show_stored_analysis(0)
+    _settle(window)
+    np.testing.assert_array_equal(_camera(window), chosen)
+
+
+def test_an_analysis_fits_the_view_to_the_parting_plane_set_in_the_file(
+    make_sized_window: Callable[[tuple[int, int]], "MainWindow"], model: Path
+) -> None:
+    from mrfoundry.app import cli
+
+    window = make_sized_window((1600, 1000))
+    project = _create_project(window, model, "plane.mrcast", "+z")
+    _open_project(window, project)
+    assert cli.main(["set-mold", str(project), "--parting-height=0"]) == cli.EXIT_OK
+
+    _analyze(window)
+
+    _assert_fitted(window)
+    assert window.parting_plane_actor is not None
+    plane_m = np.asarray(window.parting_plane_actor.GetMapper().GetInput().points)
+    assert _picture_extent(window, plane_m) < 1.0
