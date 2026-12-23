@@ -56,6 +56,7 @@ _JOB_TIMEOUT_S = 120.0
 _POLL_INTERVAL_S = 0.001
 _SETTLE_PASSES = 10
 _USABLE_VIEW_PX = 400
+_DEFAULT_WINDOW_WIDTH_PX = 1280
 _Z_UP = (0.0, 0.0, 1.0)
 
 _INPUTS = GatingInputs(
@@ -251,6 +252,19 @@ def _markers(window: MainWindow) -> dict[int, tuple[float, float, float]]:
     return {} if picker is None else dict(zip(picker.numbers, picker.points_m, strict=True))
 
 
+def _assert_usable_view(window: MainWindow) -> None:
+    """Check that the 3D view is wide enough in a window of the default size.
+
+    A screen smaller than that (a Windows CI runner) makes the window narrower. The side panels
+    keep their widths, so the view alone lacks what the window lacks.
+    """
+    view = window.centralWidget()
+    assert view is not None
+    missing_px = max(0, _DEFAULT_WINDOW_WIDTH_PX - window.width())
+    widths = f"view {view.width()} px, window {window.width()} px"
+    assert view.width() >= _USABLE_VIEW_PX - missing_px, widths
+
+
 # -- the whole path --------------------------------------------------------------------
 
 
@@ -315,19 +329,17 @@ def test_the_panels_leave_a_usable_3d_view_at_the_default_size(
     session.new_project()
     window.gating_inputs_action.trigger()
     session.settle()
-    view = window.centralWidget()
-    assert view is not None
-    assert view.width() >= _USABLE_VIEW_PX
+    _assert_usable_view(window)
     closed = {"en": "The panel Workflow steps was closed", "pl": "Panel Kroki pracy został"}
     if window.workflow_steps_panel.isHidden():
         assert window.statusBar().currentMessage().startswith(closed[language])
     session.load()
     session.calculate()
     assert window.gating_result_panel.isVisible()
-    assert view.width() >= _USABLE_VIEW_PX
+    _assert_usable_view(window)
     # A new project brings the Workflow steps panel back.
     session.new_project("second")
-    assert view.width() >= _USABLE_VIEW_PX
+    _assert_usable_view(window)
 
 
 @pytest.mark.parametrize("language", ["en", "pl"])
@@ -337,22 +349,20 @@ def test_the_result_alone_leaves_a_usable_3d_view(session: _Session, language: s
     window.gating_inputs_action.trigger()
     session.load()
     window.gating_input_panel.close()
-    view = window.centralWidget()
-    assert view is not None
 
     window.workflow_steps_panel.show()
     session.settle()
     window.calculate_gating_action.trigger()
     session.finish_job()
     assert window.gating_result_panel.isVisible()
-    assert view.width() >= _USABLE_VIEW_PX
+    _assert_usable_view(window)
 
     window.gating_result_panel.close()
     window.workflow_steps_panel.show()
     session.settle()
     window.gating_result_panel.toggleViewAction().trigger()
     session.settle()
-    assert view.width() >= _USABLE_VIEW_PX
+    _assert_usable_view(window)
 
 
 def test_a_wide_window_keeps_the_workflow_steps(session: _Session) -> None:
