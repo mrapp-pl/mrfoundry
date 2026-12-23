@@ -537,11 +537,16 @@ def _inversion(
 
 def _neck_texts_mm(neck_radius_m: float, peak_radius_m: float) -> tuple[str, str]:
     """The radius of a neck and the larger one of the hot spot behind it, in millimeters, for
-    a message: two decimals, or more where these would not write the neck as the thinner."""
+    a message: two decimals, or more where these would not write the neck as the thinner.
+    Both get the same decimals, so that their difference agrees with the deficit."""
     peak_mm = peak_radius_m * 1e3
     # The conversion can round a neck radius just below that of the hot spot onto it.
     neck_mm = min(neck_radius_m * 1e3, math.nextafter(peak_mm, -math.inf))
-    return outside_limit_texts(neck_mm, peak_mm, side="below", value_spec=".2f", limit_spec=".2f")
+    decimals = 2
+    # Ends: every float has a finite decimal expansion.
+    while (neck_text := f"{neck_mm:.{decimals}f}") == (peak_text := f"{peak_mm:.{decimals}f}"):
+        decimals += 1
+    return neck_text, peak_text
 
 
 def _difference_text_mm(difference_m: float) -> str:

@@ -34,10 +34,10 @@ def _message(neck_m: float, riser_peak_m: float, far_peak_m: float, threshold_m:
     [
         (0.005, 0.0125, ("5.00", "12.50", "7.50")),
         (0.004, 0.00401, ("4.00", "4.01", "0.01")),
-        (0.0049996, 0.005, ("4.9996", "5.00", "0.0004")),
-        # Two decimals write this hot spot thinner than the neck.
-        (0.005003, 0.005004, ("5.00", "5.004", "0.001")),
-        (0.004998, 0.004999, ("4.998", "5.00", "0.001")),
+        (0.0049996, 0.005, ("4.9996", "5.0000", "0.0004")),
+        # Both radii get the same decimals, so that their difference agrees with the deficit.
+        (0.005003, 0.005004, ("5.003", "5.004", "0.001")),
+        (0.004998, 0.004999, ("4.998", "4.999", "0.001")),
     ],
 )
 def test_a_neck_thinner_than_the_hot_spot_reads_thinner(
