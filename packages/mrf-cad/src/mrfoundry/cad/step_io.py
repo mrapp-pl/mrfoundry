@@ -1633,6 +1633,11 @@ def write_step(
     then goes in that file's directory. The FILE_NAME header still holds the final name
     of ``path`` (the link), unless ``header_file_name`` is given.
 
+    The temporary file is ``fsync``-ed before it is moved into place, as ``save_project``
+    does, so a crash right after the rename cannot leave ``path`` empty or truncated. The
+    folder itself is not synced, so after a power loss the rename may be lost and ``path``
+    may keep its old contents.
+
     An existing regular file that is replaced (through a symbolic link, the link target)
     keeps its permission bits (not set-user-ID, set-group-ID or sticky), owner and group as
     far as the process may set them, as ``save_project`` does (see
@@ -1666,7 +1671,7 @@ def write_step(
             names ``path``). Nothing is written.
         OSError: ``path`` is a symbolic link that loops (``errno.ELOOP``), the status of the
             file to replace cannot be read, or the temporary file cannot be created, written,
-            given the mode of the replaced file or moved into place (for example no
+            given the mode of the replaced file, synced or moved into place (for example no
             permission or a full disk). The class and ``errno`` are those of the operating
             system's error, and ``filename`` is ``path``, never the temporary file. An error
             without ``errno`` has ``path`` in its text only.
@@ -1723,8 +1728,13 @@ def write_step(
         if existing is not None:
             # Read again: the user may have changed the mode during the translation.
             existing = existing_regular_file(target) or existing
-            with open(temp_name, "rb") as file:
+        # Open for writing, because Windows does not sync a read-only descriptor. "ab" keeps
+        # the content and, unlike "r+b", works when the umask removes the owner's read bit.
+        with open(temp_name, "ab") as file:
+            if existing is not None:
                 keep_owner_and_mode(file.fileno(), existing)
+            # The bytes must be on disk before the rename makes them the STEP file.
+            os.fsync(file.fileno())
         os.replace(temp_name, target)
     except BaseException as error:
         with contextlib.suppress(OSError):
