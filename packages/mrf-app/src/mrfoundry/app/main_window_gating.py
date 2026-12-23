@@ -29,6 +29,10 @@ As in ``mrf gating``, an empty gate level is taken from the parting plane of the
 panel says so below the field before the calculation, and the result panel says for every result
 which of the two levels it used.
 
+Both levels are heights along the mold top. When it changes, levels that are entered already have to
+be edited or confirmed in the input panel before the next calculation; until then the panel gives
+no inputs, and both panels and the status tip of the menu entry say why.
+
 The ingates
 -----------
 
@@ -271,6 +275,12 @@ def _missing_text(window: MainWindow, request: GatingRequest | None) -> str:
         return QCoreApplication.translate(
             "MainWindow", "To calculate, choose the mold top in the Orientation menu first."
         )
+    if window.gating_input_panel.levels_need_check:
+        return QCoreApplication.translate(
+            "MainWindow",
+            "To calculate, check the levels in the panel Gating inputs: they were entered for "
+            "another mold top.",
+        )
     return QCoreApplication.translate(
         "MainWindow",
         "To calculate, fill in the panel Gating inputs: what is missing or wrong is named below "
@@ -288,6 +298,7 @@ def update_gating(window: MainWindow) -> None:
         return
     state, panel = window._gating, window.gating_input_panel
     plane = window.parting_plane
+    panel.set_mold_top(window.mold_orientation, window.parting_plane_range_m())
     panel.set_offered_gate_level(None if plane is None else plane.offset_m)
     request = _request(window)
     if state.shown is not None and state.shown != request:
@@ -351,9 +362,9 @@ def _run(request: GatingRequest, _report_stage: StageReporter) -> Result[GatingC
 def calculate(window: MainWindow) -> bool:
     """Calculate the gating system in the background; nothing is stored.
 
-    Returns whether the job started: ``False`` while another job runs, and when the mold top or an
-    input is missing. The action and the button are disabled then, and a text in the input panel
-    says what to do.
+    Returns whether the job started: ``False`` while another job runs, when the mold top or an
+    input is missing, and while the levels wait for a check. The action and the button are disabled
+    then, and a text in the input panel says what to do.
     """
     window.parting_plane_panel.commit_pending_input()
     request = _request(window)
@@ -388,13 +399,24 @@ def _note(window: MainWindow) -> str:
     """The lines above the result: what the user must know about where it comes from."""
     state, result = window._gating, window.gating_result_panel.result
     if state.shown is None or result is None:
-        if not state.outdated:
-            return ""
-        return QCoreApplication.translate(
-            "MainWindow",
-            "The result was removed: an input, the model, the mold top or the parting plane has "
-            "changed since. Calculate again.",
-        )
+        lines = []
+        if state.outdated:
+            removed = QCoreApplication.translate(
+                "MainWindow",
+                "The result was removed: an input, the model, the mold top or the parting plane "
+                "has changed since.",
+            )
+            lines.append(removed)
+        if window.gating_input_panel.levels_need_check:
+            check = QCoreApplication.translate(
+                "MainWindow",
+                "The levels in the panel Gating inputs were entered for another mold top. Correct "
+                "or confirm them there before you calculate again.",
+            )
+            lines.append(check)
+        elif state.outdated:
+            lines.append(QCoreApplication.translate("MainWindow", "Calculate again."))
+        return " ".join(lines)
     if state.shown.from_parting_plane:
         level = QCoreApplication.translate(
             "MainWindow",

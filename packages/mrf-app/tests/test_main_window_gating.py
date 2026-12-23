@@ -530,6 +530,233 @@ def test_the_offered_level_is_checked_against_the_metal_level(session: _Session)
     )
 
 
+# -- the mold top of the levels ---------------------------------------------------------
+
+_ON_THE_TURNED_BOX = {"gate_level_m": -0.1, "metal_level_m": 0.1}
+"""The gate and the basin of :data:`_INPUTS` for the mold top -Z."""
+_Z_DOWN = (0.0, 0.0, -1.0)
+
+
+def _assert_waits(window: MainWindow) -> None:
+    """Check that the levels have to be checked, and that nothing calculates until then."""
+    panel = window.gating_input_panel
+    assert not panel.levels_check_label.isHidden()
+    assert not panel.confirm_levels_button.isHidden()
+    assert not panel.calculate_button.isEnabled()
+    assert not window.calculate_gating_action.isEnabled()
+    assert window.calculate_gating_action.statusTip() == panel.calculate_label.text()
+    assert not panel.calculate_label.isHidden()
+    assert not window.calculate_gating()
+    assert not window.is_busy
+
+
+def _assert_does_not_wait(window: MainWindow) -> None:
+    panel = window.gating_input_panel
+    assert panel.levels_check_label.isHidden()
+    assert panel.confirm_levels_button.isHidden()
+    assert panel.calculate_button.isEnabled()
+    assert window.calculate_gating_action.isEnabled()
+    assert panel.calculate_label.isHidden()
+
+
+@pytest.mark.parametrize(
+    ("language", "check", "reason", "status", "note"),
+    [
+        (
+            "en",
+            "The mold top was +Z when the levels were entered, and is \N{MINUS SIGN}Z now.",
+            "To calculate, check the levels",
+            "No value is missing, but the levels have to be checked.",
+            "were entered for another mold top. Correct or confirm them there",
+        ),
+        (
+            "pl",
+            "Gdy wpisywano poziomy, górą formy był kierunek +Z, a teraz jest \N{MINUS SIGN}Z.",
+            "Aby obliczyć, sprawdź poziomy",
+            "Nie ma brakujących wartości, ale trzeba sprawdzić poziomy.",
+            "wpisano dla innej góry formy. Popraw je tam albo potwierdź",
+        ),
+    ],
+)
+def test_levels_entered_for_another_mold_top_wait_for_a_check(
+    session: _Session, language: str, check: str, reason: str, status: str, note: str
+) -> None:
+    window = session.start(language=language)
+    session.new_project()
+    session.load()
+    session.calculate()
+    panel, results = window.gating_input_panel, window.gating_result_panel
+    _assert_does_not_wait(window)
+
+    window.set_mold_top("-z")
+    _assert_waits(window)
+    assert panel.levels_check_label.text().startswith(check)
+    assert panel.calculate_label.text().startswith(reason)
+    assert panel.status_label.text() == status
+    assert results.result is None
+    assert note in results.note_label.text()
+    # The levels are as they were entered, and the inputs count as saved.
+    assert (panel.gate_level.value, panel.metal_level.value) == (0.0, 0.2)
+    assert not panel.is_modified
+
+    panel.confirm_levels_button.click()
+    _assert_does_not_wait(window)
+    assert note not in results.note_label.text()
+    session.calculate()
+    _assert_same(_shown(session), _expected(session, _INPUTS, _Z_DOWN))
+
+
+@pytest.mark.parametrize("level", ["gate_level", "metal_level"])
+def test_an_edited_level_is_one_for_the_new_mold_top(session: _Session, level: str) -> None:
+    window = session.start()
+    session.new_project()
+    session.load()
+    window.set_mold_top("-z")
+    panel = window.gating_input_panel
+    panel.gating_mass.edit.setText("6")
+    _assert_waits(window)
+    getattr(panel, level).edit.setText("50")
+    _assert_does_not_wait(window)
+    window.set_mold_top("+z")
+    _assert_waits(window)
+
+
+def test_the_same_mold_top_again_asks_nothing(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    session.load()
+    session.calculate()
+    window.set_mold_top("+z")
+    _assert_does_not_wait(window)
+    assert window.gating_result_panel.result is not None
+    # Back at the mold top that the levels were entered for, they are right again.
+    window.set_mold_top("-z")
+    window.set_mold_top("+z")
+    _assert_does_not_wait(window)
+    assert "Calculate again" in window.gating_result_panel.note_label.text()
+
+
+def test_without_an_entered_level_nothing_is_asked(session: _Session, dialogs: _Dialogs) -> None:
+    window = session.start()
+    session.new_project()
+    panel = window.gating_input_panel
+    panel.gating_mass.edit.setText("5")
+    window.set_mold_top("-z")
+    assert panel.levels_check_label.isHidden()
+    assert panel.confirm_levels_button.isHidden()
+    assert "below each field" in panel.calculate_label.text()
+    dialogs.answers = [QMessageBox.StandardButton.Discard]
+    session.load(**_ON_THE_TURNED_BOX)
+    _assert_does_not_wait(window)
+
+
+def test_an_entered_metal_level_alone_has_to_be_checked(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    window.set_parting_plane(0.02)
+    session.load(gate_level_m=None)
+    window.set_mold_top("-z")
+    _assert_waits(window)
+    panel = window.gating_input_panel
+    assert panel.gate_level.problem, "there is no parting plane any more"
+    window.set_parting_plane(-0.02)
+    _assert_waits(window)
+    panel.confirm_levels_button.click()
+    session.calculate()
+    inputs = dataclasses.replace(_INPUTS, gate_level_m=-0.02)
+    _assert_same(_shown(session), _expected(session, inputs, _Z_DOWN))
+
+
+def test_a_loaded_file_answers_only_with_other_levels(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    session.load()
+    window.set_mold_top("-z")
+    session.load()  # the same file again
+    _assert_waits(window)
+    session.load(**_ON_THE_TURNED_BOX)
+    _assert_does_not_wait(window)
+
+
+def test_levels_of_the_old_mold_top_loaded_after_an_edit_ask_again(
+    session: _Session, dialogs: _Dialogs
+) -> None:
+    window = session.start()
+    session.new_project()
+    session.load()
+    window.set_mold_top("-z")
+    panel = window.gating_input_panel
+    panel.metal_level.edit.setText("210")
+    _assert_does_not_wait(window)
+    dialogs.answers = [QMessageBox.StandardButton.Discard]
+    session.load()
+    _assert_waits(window)
+    panel.confirm_levels_button.click()
+    session.load()  # confirmed for this mold top
+    _assert_does_not_wait(window)
+
+
+def test_the_same_level_written_in_another_way_is_no_answer(
+    session: _Session, dialogs: _Dialogs
+) -> None:
+    window = session.start()
+    session.new_project()
+    session.load()
+    panel = window.gating_input_panel
+    panel.metal_level.edit.setText("104.8")
+    window.set_mold_top("-z")
+    for text in ("104.8 ", "104,8", "104.80"):
+        panel.metal_level.edit.setText(text)
+        _assert_waits(window)
+    assert panel.metal_level.value != 0.1048, "the conversion changes the last digit"
+    dialogs.answers = [QMessageBox.StandardButton.Discard]
+    session.load(metal_level_m=0.1048)
+    _assert_waits(window)
+
+
+def test_a_mold_top_changed_in_the_file_asks_for_the_levels(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    assert window.save_current_project()
+    session.finish_job()
+    session.load()
+    path = window.project_path
+    assert path is not None
+    assert main(["set-mold", str(path), "--top=-z"]) == 0
+    assert window.save_current_project()
+    session.finish_job()
+    _assert_waits(window)
+
+
+def test_a_mold_top_changed_after_a_failed_calculation_is_said_in_the_result_panel(
+    session: _Session, dialogs: _Dialogs
+) -> None:
+    window = session.start()
+    session.new_project()
+    session.load(flow_split=(0.25, 0.5))
+    session.calculate()
+    assert dialogs.errors
+    window.set_mold_top("-z")
+    note = window.gating_result_panel.note_label.text()
+    assert note.startswith("The levels in the panel Gating inputs were entered for another")
+
+
+def test_the_panel_says_where_the_casting_lies_along_the_mold_top(session: _Session) -> None:
+    window = session.start()
+    session.new_project(mold_top=False)
+    note = window.gating_input_panel.levels_note
+    assert "The mold top is not chosen yet." in note.text()
+    window.set_mold_top("+z")
+    assert "mold top, +Z, from the origin" in note.text()
+    assert note.text().endswith("The bottom of the casting is at 0 mm, its top at 100 mm.")
+    window.set_mold_top("-x")
+    assert "mold top, \N{MINUS SIGN}X, from the origin" in note.text()
+    assert note.text().endswith("The bottom of the casting is at -200 mm, its top at 0 mm.")
+    window.set_language("pl")
+    assert "w kierunku góry formy, \N{MINUS SIGN}X," in note.text()
+    assert note.text().endswith("Dół odlewu jest na wysokości -200 mm, a góra na 0 mm.")
+
+
 # -- results that are out of date ------------------------------------------------------
 
 

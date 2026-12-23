@@ -22,6 +22,15 @@ A comma and a dot are both the decimal separator, so ``7,000`` is 7. A typed num
 have a thousands separator is accepted, and a note below the field says what it was read as. The
 note is no problem: the inputs can be saved and calculated.
 
+The mold top of the two levels
+------------------------------
+
+The two levels are heights along the mold top, so after a change of the mold top the same numbers
+mean other places. The window tells the panel the mold top and where the casting lies along it
+(:meth:`GatingInputPanel.set_mold_top`). The panel remembers for which mold top the levels were
+entered. For another one it says so and gives no inputs, until a level is edited or the user
+confirms the levels with a button. It never changes a level by itself.
+
 What the window does
 --------------------
 
@@ -77,7 +86,9 @@ from mrfoundry.app.gating_input_file import (
 )
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.numeric_input import parse_decimal
+from mrfoundry.app.parting_range import parting_height_text
 from mrfoundry.app.path_checks import path_exists
+from mrfoundry.app.project_panel import mold_top_label
 from mrfoundry.app.side_panel import (
     WrapAnywhereLabel,
     fit_width_to_body,
@@ -104,6 +115,7 @@ from mrfoundry.core.units import (
     mm_to_m,
 )
 from mrfoundry.core.validity import ValidityRange
+from mrfoundry.project import MoldOrientation
 from mrfoundry.workflow import (
     ChartPourTime,
     FilterInput,
@@ -128,6 +140,8 @@ _WRAP_WIDTH_PX = 260
 """A word wider than this, such as a file name, breaks at any character."""
 _SHOWN_DIGITS = 15
 """Significant digits of a shown number: as many as every float keeps (``sys.float_info.dig``)."""
+_COMPARED_DIGITS = 12
+"""Significant digits that tell two levels apart: a conversion changes only later ones."""
 _MIN_EDIT_CHARS = 8
 _MAX_EDIT_CHARS = 24
 """A field is at least as wide as its text, up to this many digits; then the tool tip has it."""
@@ -672,6 +686,13 @@ class GatingInputPanel(QDockWidget):
         self._path: Path | None = None
         self._loading = False
         self._offered_gate_level_m: float | None = None
+        self._mold_top: MoldOrientation | None = None
+        self._casting_range_m: tuple[float, float] | None = None
+        self._levels_mold_top: MoldOrientation | None = None
+        """The mold top that the levels were entered for, ``None`` if there was none."""
+        self._levels: tuple[str, str] = ("", "")
+        self._former_levels: dict[tuple[str, str], MoldOrientation] = {}
+        """Levels that were there when the mold top changed, with the one they were right for."""
         # The widths depend on the font, which the fields get after the panel.
         self._font_timer = QTimer(self)
         self._font_timer.setSingleShot(True)
@@ -703,6 +724,15 @@ class GatingInputPanel(QDockWidget):
         self.calculate_label.hide()
 
         self.levels_heading = self._section(body)
+        self.levels_note = self._wrapped_label(body)
+        self.levels_check_label = self._wrapped_label(body)
+        font = self.levels_check_label.font()
+        font.setBold(True)
+        self.levels_check_label.setFont(font)
+        self.levels_check_label.hide()
+        self.confirm_levels_button = QPushButton(body)
+        self.confirm_levels_button.hide()
+        self._body_layout.addWidget(self.confirm_levels_button)
         self.gate_level = _NumberEntry(
             body, to_si=mm_to_m, from_si=m_to_mm, allowed=_Allowed.ANY, required=False
         )
@@ -782,6 +812,9 @@ class GatingInputPanel(QDockWidget):
         self.save_button.clicked.connect(self.save_dialog)
         self.calculate_button.clicked.connect(lambda: self.calculation_requested.emit())
         self.place_button.clicked.connect(self.placing_requested)
+        self.confirm_levels_button.clicked.connect(self.confirm_levels)
+        for level in (self.gate_level, self.metal_level):  # before _on_changed tells the window
+            level.changed.connect(self._on_level_changed)
         self.filters_check.toggled.connect(self._on_changed)
         for entry in self._fixed_entries():
             entry.changed.connect(self._on_changed)
@@ -924,6 +957,23 @@ class GatingInputPanel(QDockWidget):
         self._refresh()
         self.inputs_changed.emit()
 
+    def _on_level_changed(self) -> None:
+        levels = self._levels_read()
+        if levels != self._levels and not self._loading:
+            self._levels_mold_top = self._mold_top
+        self._levels = levels
+
+    def _levels_read(self) -> tuple[str, str]:
+        """The levels as numbers: equal for two ways to write one, such as ``200`` and ``200.0``."""
+
+        def read(entry: _NumberEntry) -> str:
+            value = entry.value
+            if value is None:
+                return str(entry.state())
+            return format_significant(display_zero(m_to_mm(value)), _COMPARED_DIGITS)
+
+        return read(self.gate_level), read(self.metal_level)
+
     def _refresh(self) -> None:
         """Show the fields in use, their problems and the state of the file."""
         unused = self._unused_entries()
@@ -931,6 +981,10 @@ class GatingInputPanel(QDockWidget):
             entry.setVisible(entry not in unused)
         self.chart_points.setVisible(self.pour_time_method.choice == PourTimeMethod.CHART)
         self._check_entries()
+        self.levels_note.setText(self.levels_note_text())
+        self.levels_check_label.setText(self.levels_check_text())
+        self.levels_check_label.setVisible(self.levels_need_check)
+        self.confirm_levels_button.setVisible(self.levels_need_check)
         self.gate_level_note.setText(self.gate_level_note_text())
         self.gate_level_note.setVisible(self.takes_offered_gate_level)
         self.file_label.set_full_text(self.file_text())
@@ -1092,9 +1146,10 @@ class GatingInputPanel(QDockWidget):
     def inputs(self) -> GatingInputs | None:
         """The inputs of the calculation, or ``None`` while a value is missing or wrong.
 
-        :attr:`takes_offered_gate_level` tells where their gate level comes from.
+        Also ``None`` while :attr:`levels_need_check`. :attr:`takes_offered_gate_level` tells where
+        their gate level comes from.
         """
-        if self._problems():
+        if self.levels_need_check or self._problems():
             return None
         return self._content(self._path or Path()).to_inputs(
             gate_level_if_absent_m=self._offered_gate_level_m
@@ -1114,6 +1169,42 @@ class GatingInputPanel(QDockWidget):
         if level_m != self._offered_gate_level_m:
             self._offered_gate_level_m = level_m
             self._refresh()
+
+    def set_mold_top(
+        self, mold_top: MoldOrientation | None, casting_range_m: tuple[float, float] | None
+    ) -> None:
+        """Take the mold top and the lowest and highest point of the casting along it.
+
+        Levels entered before any mold top was chosen are taken as levels along the first one.
+        """
+        if (mold_top, casting_range_m) == (self._mold_top, self._casting_range_m):
+            return
+        if mold_top != self._mold_top and self._has_level and self._levels_mold_top is not None:
+            self._former_levels[self._levels] = self._levels_mold_top
+        self._mold_top, self._casting_range_m = mold_top, casting_range_m
+        if self._levels_mold_top is None or not self._has_level:
+            self._levels_mold_top = mold_top
+        self._refresh()
+
+    @property
+    def _has_level(self) -> bool:
+        return not (self.gate_level.is_blank and self.metal_level.is_blank)
+
+    @property
+    def levels_need_check(self) -> bool:
+        """Whether a level was entered for another mold top and is not confirmed for this one."""
+        return (
+            self._has_level
+            and self._mold_top is not None
+            and self._levels_mold_top is not None
+            and self._levels_mold_top != self._mold_top
+        )
+
+    def confirm_levels(self) -> None:
+        """Take the entered levels as right for the present mold top."""
+        self._levels_mold_top = self._mold_top
+        self._former_levels.pop(self._levels, None)
+        self._on_changed()
 
     def set_calculation_state(self, enabled: bool, reason: str) -> None:
         """Enable the button that calculates, and show ``reason`` why it cannot (or no text)."""
@@ -1199,6 +1290,8 @@ class GatingInputPanel(QDockWidget):
         finally:
             self._loading = False
         self._path = None
+        self._levels_mold_top = self._mold_top
+        self._former_levels.clear()
         self._saved_state = self._state()
         self._set_tab_order()
         self.scroll_area.verticalScrollBar().setValue(0)
@@ -1453,6 +1546,9 @@ class GatingInputPanel(QDockWidget):
             self._show_error(title, f"{unchanged.format(name=path.name)}\n\n{reason}")
             return False
         self._show_content(content)
+        # Levels known from another mold top come back with it: loading them is no answer to
+        # whether they are right for the present one.
+        self._levels_mold_top = self._former_levels.get(self._levels, self._mold_top)
         self._path = path
         self._saved_state = self._state()
         self.retranslate_ui()
@@ -1610,6 +1706,7 @@ class GatingInputPanel(QDockWidget):
 
     def _retranslate_sections(self) -> None:
         self.levels_heading.setText(self.tr("Levels and mold"))
+        self.confirm_levels_button.setText(self.tr("The levels are right"))
         self.gate_level.set_label(self.tr("Reference gate level (mm)"))
         self.metal_level.set_label(self.tr("Metal level in the pouring basin (mm)"))
         self.mold_class.set_label(self.tr("Mold"))
@@ -1769,6 +1866,45 @@ class GatingInputPanel(QDockWidget):
         for riser in self.risers.rows:
             riser.volume.set_label(self.tr("Volume (cm³)"), of=riser.heading.text())
 
+    def levels_note_text(self) -> str:
+        """Return what the levels are measured along, and where the casting lies along it."""
+        if self._mold_top is None:
+            return self.tr(
+                "Both levels are heights along the mold top, from the origin of the model. The "
+                "mold top is not chosen yet."
+            )
+        text = self.tr(
+            "Both levels are heights along the mold top, {direction}, from the origin of the model."
+        ).format(direction=self._direction_text(self._mold_top))
+        if self._casting_range_m is None:
+            return text
+        low, high = (
+            localize_number(parting_height_text(height_m), self.decimal_point())
+            for height_m in self._casting_range_m
+        )
+        casting = self.tr("The bottom of the casting is at {low} mm, its top at {high} mm.").format(
+            low=low, high=high
+        )
+        return f"{text} {casting}"
+
+    def levels_check_text(self) -> str:
+        """Return that the levels were entered for another mold top, or an empty text."""
+        if not self.levels_need_check:
+            return ""
+        assert self._levels_mold_top is not None  # levels_need_check
+        assert self._mold_top is not None
+        return self.tr(
+            "The mold top was {before} when the levels were entered, and is {now} now. The same "
+            "numbers mean other heights in the casting. Correct the levels, or confirm that they "
+            "are right."
+        ).format(
+            before=self._direction_text(self._levels_mold_top),
+            now=self._direction_text(self._mold_top),
+        )
+
+    def _direction_text(self, mold_top: MoldOrientation) -> str:
+        return mold_top_label(mold_top, self.decimal_point())
+
     def gate_level_note_text(self) -> str:
         """Return which level the calculation takes for the empty field."""
         level_m = self._offered_gate_level_m
@@ -1799,8 +1935,10 @@ class GatingInputPanel(QDockWidget):
         )
 
     def status_text(self) -> str:
-        """Return how many values are missing or wrong."""
+        """Return how many values are missing or wrong, or that the levels need a check."""
         count = len(self._problems())
+        if not count and self.levels_need_check:
+            return self.tr("No value is missing, but the levels have to be checked.")
         if not count:
             return self.tr("No value is missing or wrong.")
         return self.tr(
