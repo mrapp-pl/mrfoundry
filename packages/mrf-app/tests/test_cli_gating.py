@@ -678,8 +678,18 @@ def test_levels_for_the_mold_top_of_the_project_give_the_result_of_a_file_withou
     assert _main(capsys, "gating", project, "--inputs", inputs) == without
 
 
+@pytest.mark.parametrize(
+    ("value", "named"),
+    [
+        ("[0.0, 0.0, 1.0]", "+z, but the mold top of the project is (0, 0.6, 0.8),"),
+        (  # the same with the digits that are shown otherwise
+            "[0.0, 0.60000008, 0.79999994]",
+            "(0.0, 0.60000008, 0.79999994), but the mold top of the project is (0.0, 0.6, 0.8),",
+        ),
+    ],
+)
 def test_an_oblique_mold_top_of_the_project_is_compared(
-    project: Path, capsys: pytest.CaptureFixture[str]
+    project: Path, capsys: pytest.CaptureFixture[str], value: str, named: str
 ) -> None:
     loaded = load_project(project)
     reference = loaded.project.casting_model
@@ -687,10 +697,10 @@ def test_an_oblique_mold_top_of_the_project_is_compared(
     oblique = MoldOrientation(up=(0.0, 0.6, 0.8))
     model = reference.model_copy(update={"mold_orientation": oblique})
     save_project(loaded.project.model_copy(update={"casting_model": model}), project, loaded.files)
-    inputs = _write(project, _with_mold_top("[0.0, 0.0, 1.0]"))
+    inputs = _write(project, _with_mold_top(value))
     code, out, err = _main(capsys, "gating", project, "--inputs", inputs)
     assert (code, out) == (cli.EXIT_ERROR, "")
-    assert "for the mold top +z, but the mold top of the project is (0, 0.6, 0.8)," in err
+    assert f"for the mold top {named}" in err
     assert err.endswith("set mold_top = [0.0, 0.6, 0.8]\n")
 
 

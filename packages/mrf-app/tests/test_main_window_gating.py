@@ -790,6 +790,31 @@ def test_a_file_loaded_before_the_mold_top_is_chosen_waits_for_another_one(
     _assert_does_not_wait(window)
 
 
+def test_levels_typed_over_those_of_a_file_are_not_for_its_mold_top(session: _Session) -> None:
+    window = session.start()
+    session.new_project(mold_top=False)
+    session.load(mold_top=_UP)
+    panel = window.gating_input_panel
+    panel.gate_level.edit.setText("50")
+    panel.metal_level.edit.setText("90")
+    saved = session.folder / "saved.toml"
+    assert panel.save_file(saved)
+    assert read_gating_input_file(saved).mold_top is None
+    window.set_mold_top("-z")
+    _assert_does_not_wait(window)
+
+
+def test_a_file_without_a_mold_top_does_not_hide_the_one_of_the_same_levels(
+    session: _Session,
+) -> None:
+    window = session.start()
+    session.new_project()
+    session.load(mold_top=_DOWN)
+    _assert_waits(window)
+    session.load()
+    _assert_waits(window)
+
+
 def test_a_file_saved_without_a_mold_top_names_none(session: _Session) -> None:
     window = session.start()
     session.new_project(mold_top=False)

@@ -299,11 +299,13 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         )
     mold_top = reference.mold_orientation
     if given.mold_top is not None and not same_mold_top(given.mold_top, mold_top):
+        entered, present = _mold_top_text(given.mold_top), _mold_top_text(mold_top)
+        if entered == present:  # they differ only in digits that are not shown
+            entered, present = str(given.mold_top.up), str(mold_top.up)
         raise ValueError(
-            f"{inputs_path}: mold_top: the levels were entered for the mold top "
-            f"{_mold_top_text(given.mold_top)}, but the mold top of the project is "
-            f"{_mold_top_text(mold_top)}, where the same numbers mean other heights in the "
-            f"casting: correct the levels and set mold_top = {list(mold_top.up)}"
+            f"{inputs_path}: mold_top: the levels were entered for the mold top {entered}, but the "
+            f"mold top of the project is {present}, where the same numbers mean other heights in "
+            f"the casting: correct the levels and set mold_top = {list(mold_top.up)}"
         )
     plane = reference.parting_plane
     if given.gate_level_m is None and plane is None:

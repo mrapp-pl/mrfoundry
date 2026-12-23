@@ -698,8 +698,11 @@ class GatingInputPanel(QDockWidget):
         self._file_mold_top: MoldOrientation | None = None
         """The mold top that the file of the inputs names, ``None`` if it names none."""
         self._levels: tuple[str, str] = ("", "")
+        self._file_levels: tuple[str, str] = ("", "")
+        """The levels as they were loaded or saved last."""
         self._former_levels: dict[tuple[str, str], MoldOrientation] = {}
-        """Levels that were there when the mold top changed, with the one they were right for."""
+        """Levels that were there when the mold top changed or that came from a file that names one,
+        with the one they were right for."""
         # The widths depend on the font, which the fields get after the panel.
         self._font_timer = QTimer(self)
         self._font_timer.setSingleShot(True)
@@ -967,8 +970,11 @@ class GatingInputPanel(QDockWidget):
     def _on_level_changed(self) -> None:
         levels = self._levels_read()
         edited = levels != self._levels and not self._loading
-        # While no mold top is chosen, an edit does not tell for which one the other level is.
-        if edited and (self._mold_top is not None or not self._has_level):
+        # While no mold top is chosen, a level that is still that of the file keeps its mold top.
+        from_file = any(
+            now and now == before for now, before in zip(levels, self._file_levels, strict=True)
+        )
+        if edited and (self._mold_top is not None or not from_file):
             self._levels_mold_top = self._mold_top
         self._levels = levels
 
@@ -1313,6 +1319,7 @@ class GatingInputPanel(QDockWidget):
             self._loading = False
         self._path = None
         self._file_mold_top = None
+        self._file_levels = ("", "")
         self._levels_mold_top = self._mold_top
         self._former_levels.clear()
         self._saved_state = self._state()
@@ -1573,9 +1580,10 @@ class GatingInputPanel(QDockWidget):
         # Without a mold top in the file, levels known from another one can come back with it:
         # loading them is no answer to whether they are right for the present one.
         self._file_mold_top = content.mold_top
-        self._levels_mold_top = content.mold_top or self._former_levels.get(
-            self._levels, self._mold_top
-        )
+        self._file_levels = self._levels
+        if content.mold_top is not None:
+            self._former_levels[self._levels] = content.mold_top
+        self._levels_mold_top = self._former_levels.get(self._levels, self._mold_top)
         self._path = path
         self._saved_state = self._state()
         self.retranslate_ui()
@@ -1622,6 +1630,7 @@ class GatingInputPanel(QDockWidget):
             return False
         self._path = path
         self._file_mold_top = content.mold_top
+        self._file_levels = self._levels
         self._saved_state = self._state(in_file=True)
         self._refresh()
         return True
