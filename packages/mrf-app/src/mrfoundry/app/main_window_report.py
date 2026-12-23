@@ -92,7 +92,7 @@ def export_report_dialog(window: "MainWindow") -> bool:
 
     The report is rendered from the project file as saved (analyses are stored when they
     finish, so the file matches the window). Edits that are not saved yet (mold top,
-    parting plane) would be missing from it, so with unsaved changes the user is asked
+    parting plane, alloy) would be missing from it, so with unsaved changes the user is asked
     first: save and export, export the saved version, or cancel (see
     :func:`_ask_export_with_unsaved_changes`). Saving runs as a background job and the
     export starts once it has succeeded (``then`` of ``MainWindow.save_current_project``);

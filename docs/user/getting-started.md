@@ -99,8 +99,8 @@ The meaning of each number is in [The panels](../desktop-app.md#the-panels).
 
 ## 6. Save
 
-Analyses are saved when they finish. The mold top and the parting plane are saved when you
-start an analysis (**Analyze** saves a modified project first; if that save fails, no analysis
+Analyses are saved when they finish. The mold top, the parting plane and the alloy are saved when
+you start an analysis (**Analyze** saves a modified project first; if that save fails, no analysis
 starts), or when you press **File > Save** (status bar: "Project saved: \<file>"). If you quit or open another project with
 unsaved changes, the app asks "The project \<name> has unsaved changes. Save them?"
 ([Saving](../desktop-app.md#saving-and-the-mrcast-file)).
