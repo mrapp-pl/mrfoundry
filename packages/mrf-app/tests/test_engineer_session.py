@@ -201,6 +201,20 @@ def _widget_texts(widget: "QWidget") -> Iterator[str]:
                     yield str(model.index(row, column).data(role) or "")
 
 
+def _draws_title(drawn: str, title: str) -> bool:
+    """Whether ``drawn`` is the legend ``title``, wrapped or shortened for a narrow 3D view.
+
+    It has the same words when the line breaks are taken out, or the start of them before the
+    ellipsis and the same unit after it.
+    """
+    drawn = " ".join(drawn.split())
+    start, ellipsis, unit = drawn.partition("\u2026")
+    if not ellipsis:
+        # The unit alone is drawn where nothing more fits.
+        return drawn in (title, title[title.rindex("[") :])
+    return bool(start) and title.startswith(start) and title.endswith(unit) and "[" in unit
+
+
 def _visible_texts(window: "QWidget") -> set[str]:
     """Every text ``window`` and its menus show, or show when the user points at something."""
     from PySide6.QtGui import QAction
@@ -395,8 +409,16 @@ class SessionWatch:
             assert time.monotonic() < deadline, f"{step}: the background job did not finish"
             time.sleep(_POLL_INTERVAL_S)
         self.check_visible_texts(window)
-        for text in (window.shown_legend_title(), *window.shown_legend_labels()):
-            self.check_text(text or "", "color legend")
+        drawn = window.shown_legend_title()
+        if drawn is not None:
+            # A shortened title is no text of the app: check the whole one for the language
+            # and the drawn one against it.
+            title = window.legend_title()
+            self.check_text(title, "color legend")
+            if not _draws_title(drawn, title):
+                self.problems.append(f"the color legend draws {drawn!r}, not {title!r}")
+        for text in window.shown_legend_labels():
+            self.check_text(text, "color legend")
         self._check_tracebacks()
         self.problems += [f"the dialog did not open: {kind}" for kind, _path in self._files]
         self.problems += [f"the dialog did not open: {kind}" for kind, _answer in self._dialogs]
@@ -699,6 +721,25 @@ def test_the_watch_reports_what_happens_after_the_last_step(start_session: MakeW
     logging.getLogger("mrfoundry.app.session").error("it failed", exc_info=RuntimeError("late"))
     with pytest.raises(pytest.fail.Exception, match="logged traceback"):
         watch.finish_session()
+
+
+@pytest.mark.parametrize(
+    ("drawn", "expected"),
+    [
+        ("Odległość od powierzchni [mm]", True),
+        ("Odległość od\npowierzchni [mm]", True),
+        ("Odległość\nod powi\u2026\n[mm]", True),
+        ("[mm]", True),
+        ("Distance to the surface [mm]", False),
+        ("Dist\u2026\n[mm]", False),
+        ("Odległość\u2026\n[cm]", False),
+        ("Odległość\u2026", False),
+        ("Odległość od", False),
+        ("", False),
+    ],
+)
+def test_the_watch_knows_a_wrapped_or_shortened_legend_title(drawn: str, expected: bool) -> None:
+    assert _draws_title(drawn, "Odległość od powierzchni [mm]") is expected
 
 
 @pytest.mark.parametrize(
