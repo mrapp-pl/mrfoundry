@@ -190,7 +190,10 @@ column):
   [is not watertight](#the-surface-is-not-watertight).
 - "The surface, or one of the separate bodies of the model, is closed but its normals point
   inwards, so the volume of the surface is wrong. Fix the orientation in CAD." Flip the normals
-  in CAD.
+  in CAD. When all normals of the model are reversed, the analysis reads the model as if they
+  were correct: a closed cavity inside a body stays empty. An older version filled it with
+  metal, so analyze such a project again. A separate body that lies wholly inside a larger
+  inverted one is taken for a cavity, so correct the orientation before you use the results.
 - "Separate bodies of the model overlap; ..." The analysis uses their union, but the volume of
   the surface counts the overlap more than once. Merge the bodies in CAD if they form one casting.
 - "The file declares its own length unit; the chosen unit was ignored." (STEP) Nothing to do: the
@@ -349,8 +352,8 @@ again to get the modulus; the old entry stays in the list. In the report the sam
 saved before the mold top and parting plane existed shows them as "not set" (`mrf info`: `mold
 top: not set`).
 
-The modulus shows a warning sign (⚠), or the note "Computed with an older modulus method (v2,
-current v3); run the analysis again": the analysis was computed with an earlier version of the
+The modulus shows a warning sign (⚠), or the note "Computed with an older modulus method (v3,
+current v4); run the analysis again": the analysis was computed with an earlier version of the
 modulus method. Run **Analysis > Analyze** again (or `mrf analyze`) to compute it with the current
 method. The stored result is not changed until you do.
 

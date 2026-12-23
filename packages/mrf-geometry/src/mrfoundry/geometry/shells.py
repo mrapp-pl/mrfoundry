@@ -14,11 +14,33 @@ outside the solid, so the orientation of a shell says on which side of it the ma
 * A shell with a negative volume that lies inside no body shell cannot bound a void: it is
   an inverted body (its normals point inwards) and is treated as a body.
 
+**Inverted models.** When every normal of a hollow model is reversed (a common export error),
+the outer shell has a negative volume and the void shell a positive one, so the rules above
+would take the void for a body and fill it (issue #1612). Such a model is recognized as a
+whole: the surface is closed and consistently oriented, the sum of the signed shell volumes
+is negative, and every shell of positive volume lies wholly inside shells of negative
+volume. The rules are then applied with the sign of every shell volume reversed, so the
+roles, the material and the overlaps are those of the correctly oriented model. Only the
+roles change: :attr:`Shell.volume_m3` keeps the sign the file gives it, and the import still
+warns that the normals point inwards. Not flipped are:
+
+* a model with a correct body beside an inverted one, even a larger one: the positive shell
+  lies inside no negative one, and flipping would fill the voids of the correct body;
+* a model with a correct body partly sunk into an inverted one (a riser in a casting):
+  flipping would cut the riser out of the casting. An inverted model whose void reaches
+  out of its body has the same triangles and is not flipped either;
+* a surface with open edges, whose shells enclose no volume;
+* a surface that is not consistently oriented, whose shells get no roles at all.
+
+A correct body that lies wholly inside a larger inverted one has the same triangles as an inverted
+model with a void, and is taken for the void.
+
 Whether a shell lies inside a body is decided by its *test points*: one just inside the
 region the shell encloses, next to the centroid of each of its triangles. A negative shell
 is a void when at least half of them lie inside a body. A negative shell with test points
 both inside and outside the bodies crosses a body surface: its role is a guess, and it is
-reported as overlapping (below).
+reported as overlapping (below). To recognize an inverted model the same test points of a
+positive shell must all lie inside the negative shells.
 
 **Material.** A point belongs to the solid when its *material count*, the number of body
 shells that enclose it minus the number of void shells that enclose it, is positive. This
@@ -122,7 +144,8 @@ class Shell:
         face_indices: Indices of the shell's triangles in :attr:`SurfaceMesh.faces`.
         volume_m3: Volume enclosed by the shell, signed by its orientation: negative when
             its triangles face inwards.
-        role: Whether the shell bounds a body or a void.
+        role: Whether the shell bounds a body or a void. The sign of the volume does not
+            tell: in an inverted model (module docstring) a void has a positive volume.
     """
 
     face_indices: NDArray[np.int64]
@@ -220,29 +243,60 @@ def find_shells(mesh: SurfaceMesh) -> ShellStructure:
     starts = np.searchsorted(labels[order], np.arange(count + 1))
     members = [order[starts[k] : starts[k + 1]] for k in range(count)]
 
-    roles = [ShellRole.BODY] * count
-    # Only a shell of negative volume can be a void: without one, copy no body.
-    if oriented and bool((volumes < 0.0).any()):
-        bodies = [
-            _ShellGeometry(mesh.vertices_m, faces[members[k]], triangles[members[k]])
-            for k in range(count)
-            if volumes[k] > 0.0
-        ]
-        diagonal = mesh.diagonal_m
-        for k in range(count):
-            if volumes[k] >= 0.0 or not bodies:
-                continue
-            points = _test_points(triangles[members[k]], volumes[k], diagonal)
-            inside = np.zeros(len(points), dtype=bool)
-            for body in bodies:
-                inside |= _inside(points, body, diagonal)
-            if 2 * np.count_nonzero(inside) >= len(points):
-                roles[k] = ShellRole.VOID
+    voids: set[int] = set()
+    if oriented:
+        positive = set(np.flatnonzero(volumes > 0.0).tolist())
+        inverted = False
+        if positive and volumes.sum() < 0.0 and _is_closed(faces):
+            # Perhaps a hollow model with every normal reversed (module docstring).
+            voids = _void_shells(mesh, triangles, members, volumes, flipped=True)
+            inverted = voids == positive
+        if not inverted:
+            voids = _void_shells(mesh, triangles, members, volumes, flipped=False)
     shells = tuple(
-        Shell(face_indices=members[k], volume_m3=float(volumes[k]), role=roles[k])
+        Shell(
+            face_indices=members[k],
+            volume_m3=float(volumes[k]),
+            role=ShellRole.VOID if k in voids else ShellRole.BODY,
+        )
         for k in range(count)
     )
     return ShellStructure(shells=shells, face_shell=labels, oriented=oriented)
+
+
+def _void_shells(
+    mesh: SurfaceMesh,
+    triangles: NDArray[np.float64],
+    members: list[NDArray[np.int64]],
+    volumes: NDArray[np.float64],
+    *,
+    flipped: bool,
+) -> set[int]:
+    """Indices of the shells that face inwards and lie inside a shell that faces outwards.
+
+    With ``flipped`` every shell counts as facing the other way than its triangles do, and
+    a shell must lie inside with all its test points, not only with half of them: one that
+    reaches out is rather a correct body sunk into an inverted one.
+    """
+    outwards = volumes < 0.0 if flipped else volumes > 0.0
+    inwards = volumes > 0.0 if flipped else volumes < 0.0
+    # Without a shell of each kind there is no void: copy no body.
+    if not outwards.any() or not inwards.any():
+        return set()
+    bodies = [
+        _ShellGeometry(mesh.vertices_m, mesh.faces[members[k]], triangles[members[k]])
+        for k in np.flatnonzero(outwards)
+    ]
+    diagonal = mesh.diagonal_m
+    voids: set[int] = set()
+    for k in np.flatnonzero(inwards).tolist():
+        points = _test_points(triangles[members[k]], volumes[k], diagonal)
+        inside = np.zeros(len(points), dtype=bool)
+        for body in bodies:
+            inside |= _inside(points, body, diagonal)
+        if inside.all() if flipped else 2 * np.count_nonzero(inside) >= len(points):
+            voids.add(k)
+    return voids
 
 
 def overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[int, ...]:
@@ -413,6 +467,14 @@ def _is_consistently_oriented(faces: NDArray[np.int64]) -> bool:
     directed = faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
     keys = directed[:, 0] * (int(faces.max()) + 1) + directed[:, 1]
     return len(np.unique(keys)) == len(keys)
+
+
+def _is_closed(faces: NDArray[np.int64]) -> bool:
+    """Whether every edge of a consistently oriented mesh is shared by two triangles.
+
+    Consistent orientation leaves at most two uses of an edge, one in each direction.
+    """
+    return 2 * len(np.unique(_edge_keys(faces))) == 3 * len(faces)
 
 
 def _test_points(
