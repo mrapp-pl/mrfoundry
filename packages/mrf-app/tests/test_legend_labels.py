@@ -1,8 +1,12 @@
-"""Tick labels of the color legend: VTK's values, the UI language's decimal separator."""
+"""Title and tick labels of the color legend: values, decimal separator, narrow views."""
 
 import itertools
 import os
 import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
@@ -19,11 +23,19 @@ from mrfoundry.app.legend_labels import (
     LEGEND_LABEL_MIN_SPACING_PX,
     LEGEND_POSITION,
     LEGEND_SIZE,
+    LEGEND_TITLE_MARGIN_PX,
+    LEGEND_TITLE_MAX_LINES,
     legend_label_format,
     legend_tick_actors,
     legend_tick_actors_fitted,
     legend_tick_texts,
+    legend_title_fitted,
 )
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication
+
+    from mrfoundry.app.main_window import MainWindow
 
 _FORMAT = "%.1f"
 _POSITION = (0.25, 0.04)
@@ -373,3 +385,158 @@ def test_fitted_labels_need_a_count() -> None:
         legend_tick_actors_fitted(
             _bar(), 0.0, 1.0, _FORMAT, ".", _POSITION, _SIZE, vtkRenderer(), counts=()
         )
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+@pytest.mark.parametrize("view_width", [40, 60, 90, 110])
+def test_no_labels_where_not_even_two_fit(view_width: int, scale: int) -> None:
+    # The two end labels were drawn over each other here.
+    texts, _boxes = _fitted_labels((view_width * scale, 400 * scale), 72 * scale)
+    assert texts == []
+
+
+def _view(view_size: tuple[int, int], dpi: int) -> tuple[vtkRenderWindow, vtkRenderer]:
+    window = vtkRenderWindow()
+    window.SetOffScreenRendering(True)
+    window.SetSize(*view_size)
+    window.SetDPI(dpi)
+    renderer = vtkRenderer()
+    window.AddRenderer(renderer)
+    return window, renderer
+
+
+def _title_bar() -> vtkScalarBarActor:
+    """Return a bar with the title font of the main window's legend."""
+    bar = _bar()
+    bar.GetTitleTextProperty().SetFontSize(pv.global_theme.font.title_size or _LABEL_FONT_SIZE)
+    return bar
+
+
+def _title_size_px(bar: vtkScalarBarActor, text: str, renderer: vtkRenderer) -> tuple[float, float]:
+    actor = vtkTextActor()
+    actor.SetInput(text)
+    actor.SetTextScaleModeToNone()
+    actor.GetTextProperty().ShallowCopy(bar.GetTitleTextProperty())
+    box = [0.0] * 4
+    actor.GetBoundingBox(renderer, box)
+    return box[1] - box[0], box[3] - box[2]
+
+
+def _fitted_title(title: str, view_size: tuple[int, int], dpi: int) -> str:
+    _window, renderer = _view(view_size, dpi)
+    return legend_title_fitted(_title_bar(), title, LEGEND_POSITION, LEGEND_SIZE, renderer)
+
+
+@pytest.mark.parametrize("scale", [1, 1.5, 2])
+@pytest.mark.parametrize("title", _TITLES)
+def test_the_title_and_its_unit_fit_every_view_width(title: str, scale: float) -> None:
+    height = round(400 * scale)
+    bar = _title_bar()
+    # From a view just wider than the unit to one with room for the whole title.
+    for view_width in range(60, 400, 10):
+        width = round(view_width * scale)
+        dpi = round(72 * scale)
+        _window, renderer = _view((width, height), dpi)
+        text = legend_title_fitted(bar, title, LEGEND_POSITION, LEGEND_SIZE, renderer)
+        text_width, text_height = _title_size_px(bar, text, renderer)
+        assert text_width <= width - 2 * LEGEND_TITLE_MARGIN_PX, (view_width, text)
+        assert text_height <= (1 - LEGEND_POSITION[1] - LEGEND_SIZE[1]) * height
+        assert text.endswith("[mm]"), (view_width, text)
+        assert text.count("\n") < LEGEND_TITLE_MAX_LINES
+        if view_width >= 160:
+            assert text.replace("\n", " ") == title, view_width
+
+
+@pytest.mark.parametrize("title", _TITLES)
+def test_a_wide_view_keeps_the_title_on_one_line(title: str) -> None:
+    assert _fitted_title(title, (600, 400), 72) == title
+
+
+def test_a_narrow_view_wraps_and_then_shortens_the_title() -> None:
+    title = _TITLES[0]
+    assert "\n" in _fitted_title(title, (170, 400), 72)
+    shortened = _fitted_title(title, (70, 400), 72)
+    assert "\u2026" in shortened
+    assert shortened.endswith("[mm]")
+    # No room for anything: the unit is the last to go.
+    assert _fitted_title(title, (10, 400), 72) == "[mm]"
+
+
+def test_a_low_view_does_not_push_the_title_out_at_the_top() -> None:
+    # One line of text fits above the bar here, but not two.
+    text = _fitted_title(_TITLES[0], (170, 40), 72)
+    assert "\n" not in text
+    assert text.endswith("\u2026 [mm]")
+
+
+def test_a_title_without_a_unit_is_shortened_too() -> None:
+    shortened = _fitted_title("Temperature", (70, 400), 72)
+    assert shortened.endswith("\u2026")
+    assert "Temperature".startswith(shortened[:-1])
+    assert _fitted_title("Temperature", (10, 400), 72) == "Temperature"
+
+
+@pytest.mark.gui
+@pytest.mark.skipif(sys.platform == "win32", reason="the unshown window has no 3D view size")
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_the_main_window_fits_the_legend_when_the_view_is_resized(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+    language: str,
+) -> None:
+    from PySide6.QtCore import QSettings
+
+    from mrfoundry.app.main import create_main_window
+
+    def wait_until(condition: Callable[[], bool]) -> bool:
+        deadline = time.monotonic() + 60.0
+        while not condition():
+            if time.monotonic() > deadline:
+                return False
+            qapp.processEvents()
+            time.sleep(0.001)
+        return True
+
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    window = create_main_window(qapp, settings, language=language)
+    try:
+        window.resize(1400, 900)
+        window.show()
+        finished: list[bool] = []
+        window.analysis_finished.connect(finished.append)
+        assert window.start_analysis()
+        assert wait_until(lambda: bool(finished))
+        title = window.legend_title()
+        assert wait_until(lambda: window.shown_legend_title() == title)
+        labels = window.shown_legend_labels()
+        assert len(labels) == LEGEND_LABEL_COUNT
+        plotter = window.plotter
+        assert plotter is not None
+
+        def resize_view(view_width: int) -> None:
+            window.resize(window.width() - plotter.width() + view_width, 600)
+            assert wait_until(lambda: plotter.width() == view_width)
+            assert wait_until(lambda: not window._legend_refit_pending)
+
+        resize_view(170)
+        assert len(window.shown_legend_labels()) == 2
+        wrapped = window.shown_legend_title()
+        assert wrapped is not None
+        assert wrapped != title
+        assert wrapped.replace("\n", " ") == title
+
+        resize_view(80)
+        assert window.shown_legend_labels() == []
+        shortened = window.shown_legend_title()
+        assert shortened is not None
+        assert "\u2026" in shortened
+        assert shortened.endswith("[mm]")
+
+        # A view without labels must still get them back.
+        resize_view(1000)
+        assert window.shown_legend_title() == title
+        assert window.shown_legend_labels() == labels
+    finally:
+        window.set_language("en")
+        dispose_window(qapp, window)
