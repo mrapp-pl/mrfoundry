@@ -23,7 +23,11 @@ from importlib import metadata
 from pathlib import Path
 
 from mrfoundry.core.units import LENGTH_UNITS
-from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
+from mrfoundry.geometry.model_readers import (
+    ModelImportError,
+    ReaderRegistry,
+    split_model_file_name,
+)
 from mrfoundry.geometry.surface_mesh import ImportWarning, SurfaceMesh
 from mrfoundry.project import (
     CastingModelRef,
@@ -298,10 +302,10 @@ def create_project_from_import(
     created_at = now if now is not None else datetime.now(UTC)
     # The same visible name arrives in NFC or NFD depending on the file system (macOS
     # HFS+ volumes return NFD), so both derived names start from the NFC form.
-    source_name = Path(unicodedata.normalize("NFC", result.source_path.name))
-    member = INPUT_DIR + _safe_file_name(source_name.name)
+    source_name = unicodedata.normalize("NFC", result.source_path.name)
+    member = INPUT_DIR + _safe_file_name(source_name)
     project = Project(
-        name=name if name is not None else _name_from_stem(source_name.stem),
+        name=name if name is not None else _name_from_stem(split_model_file_name(source_name)[0]),
         casting_model=CastingModelRef(
             path=member, original_units=result.source_unit, scale_to_m=result.scale_to_m
         ),
@@ -479,14 +483,15 @@ def _safe_file_name(name: str) -> str:
     is shortened to fit ``MAX_PATH_COMPONENT_BYTES``: the stem is cut first, the suffix only
     when it alone is too long. So the result is never rejected on save.
     """
-    original = Path(name)
+    # The same split as in the reader registry, on every Python version.
+    original_stem, original_suffix = split_model_file_name(name)
     # The result is ASCII, so its length in characters is its length in UTF-8 bytes. One
     # byte is kept free for the underscore that a reserved device name gets.
     max_length = MAX_PATH_COMPONENT_BYTES - 1
     # The suffix selects the reader on re-import, so it must survive sanitizing.
-    suffix = _UNSAFE_FILE_NAME_CHARS.sub("_", original.suffix)[: max_length - 1].rstrip(".")
+    suffix = _UNSAFE_FILE_NAME_CHARS.sub("_", original_suffix)[: max_length - 1].rstrip(".")
     # The fallback comes before the cut, so the length budget also holds for the fallback.
-    stem = _UNSAFE_FILE_NAME_CHARS.sub("_", original.stem).strip("._") or "casting_model"
+    stem = _UNSAFE_FILE_NAME_CHARS.sub("_", original_stem).strip("._") or "casting_model"
     # The stem starts with a character other than "." or "_" and keeps at least one
     # character, so it is never empty after the cut.
     stem = stem[: max_length - len(suffix)].rstrip("._")
