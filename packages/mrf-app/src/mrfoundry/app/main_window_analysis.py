@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Final
 from zipfile import BadZipFile
 
 from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QDockWidget, QMessageBox
 
 from mrfoundry.app import main_window_camera, main_window_mold
 from mrfoundry.app.analysis_resolution import (
@@ -259,23 +259,40 @@ def show_analysis(window: "MainWindow", shown: ShownAnalysis, *, stored: bool) -
 
 
 def fit_field_panel_height(window: "MainWindow") -> None:
-    """Give the field panel the height of its wrapped lines; the model panel gives way.
+    """Give the field panel the height of its wrapped lines; the panel above it gives way.
 
     Both panels are resized together: the dock layout keeps their sum and splits it as
     asked (a scroll bar still reaches what does not fit in a low window).
     """
     field_height = window.field_panel.sizeHint().height()
-    if window.model_panel.isHidden() or window.dockWidgetArea(
-        window.model_panel
-    ) != window.dockWidgetArea(window.field_panel):
+    above = _panel_above_field_panel(window)
+    if above is None:
         window.resizeDocks([window.field_panel], [field_height], Qt.Orientation.Vertical)
         return
-    total = window.model_panel.height() + window.field_panel.height()
+    total = above.height() + window.field_panel.height()
     window.resizeDocks(
-        [window.model_panel, window.field_panel],
+        [above, window.field_panel],
         [max(total - field_height, 0), field_height],
         Qt.Orientation.Vertical,
     )
+
+
+def _panel_above_field_panel(window: "MainWindow") -> QDockWidget | None:
+    """Return the panel in front among the Casting model panel and the gating panels, its tabs.
+
+    Qt does not hide a panel behind another tab: it moves the panel out of the window, where
+    it keeps the height it last had. Only the panel in front has the height of the column.
+    """
+    area = window.dockWidgetArea(window.field_panel)
+    for panel in (window.model_panel, window.gating_input_panel, window.gating_result_panel):
+        if (
+            not panel.isHidden()
+            and not panel.isFloating()
+            and window.dockWidgetArea(panel) == area
+            and panel.geometry().intersects(window.rect())
+        ):
+            return panel
+    return None
 
 
 def _raised_while_analyzing(error: BaseException) -> bool:
