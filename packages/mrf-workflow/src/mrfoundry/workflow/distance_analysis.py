@@ -462,20 +462,23 @@ def _npy_header(head: bytes) -> tuple[tuple[int, ...], np.dtype[Any], int]:
     try:
         version = np.lib.format.read_magic(stream)
         if version == (1, 0):
-            shape, _, dtype = np.lib.format.read_array_header_1_0(stream)
+            shape, fortran_order, dtype = np.lib.format.read_array_header_1_0(stream)
         elif version == (2, 0):
-            shape, _, dtype = np.lib.format.read_array_header_2_0(stream)
+            shape, fortran_order, dtype = np.lib.format.read_array_header_2_0(stream)
         else:
             raise ValueError(f"unsupported .npy version {version}")
     except Exception as exc:
         # numpy evaluates the header as Python source, so a damaged one raises almost anything:
         # TokenError, SyntaxError, IndexError, and MemoryError for deep nesting.
         raise ValueError(f"damaged .npy header: {exc}") from exc
+    if fortran_order:
+        # Never written. A flipped flag would mix up the axes without any other sign.
+        raise ValueError("the .npy header declares column order")
     return shape, dtype, stream.tell()
 
 
 def _check_members(data: bytes, shape: tuple[int, ...]) -> None:
-    """Refuse a ``.npz`` whose members are not the arrays the recorded grid needs.
+    """Refuse a ``.npz`` whose :data:`DISTANCE_FIELD_ARRAYS` do not fit the recorded grid.
 
     ``np.load`` allocates what the ``.npy`` header of a member declares before it reads the
     values, whatever the size of the member. So the header is read first, from the first
@@ -491,12 +494,9 @@ def _check_members(data: bytes, shape: tuple[int, ...]) -> None:
     if not data.startswith(_ZIP_MAGIC):
         raise ValueError("not an .npz archive")
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        members = archive.infolist()
-        if len(members) > len(expected):
-            raise ValueError(f"{len(members)} members, expected at most {len(expected)}")
-        for info in members:
+        for info in archive.infolist():
             if info.filename not in expected:
-                raise ValueError(f"unexpected member {info.filename!r}")
+                continue  # another array is never read (docs/mrcast-format.md, section 1.1)
             if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
                 raise ValueError(
                     f"member {info.filename} uses the unsupported compression method "
@@ -528,8 +528,7 @@ def read_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> dict[s
 
     Raises:
         ValueError: ``record`` has no results file or no valid grid shape, or the ``.npz`` is
-            damaged or holds other arrays than the recorded grid needs. The message names
-            the file.
+            damaged or its arrays do not fit the recorded grid. The message names the file.
         KeyError: The results file is not in the project.
         MemoryError: The recorded grid does not fit in memory.
     """
@@ -540,7 +539,10 @@ def read_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> dict[s
     try:
         _check_members(data, _recorded_shape(record))
         with np.load(io.BytesIO(data), allow_pickle=False) as npz:
-            return {key: npz[key] for key in npz.files}
+            # By the full member name: a member "distance_m" without the suffix is not checked.
+            members = {key: f"{key}.npy" for key in DISTANCE_FIELD_ARRAYS}
+            stored = set(npz.zip.namelist())
+            return {key: npz[member] for key, member in members.items() if member in stored}
     except MemoryError:
         raise
     except Exception as exc:
@@ -553,7 +555,7 @@ def read_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> dict[s
 def _check_against_record(
     name: str,
     record: AnalysisRecord,
-    values: NDArray[np.float64],
+    values: NDArray[np.float32],
     origin_m: list[float],
     spacing_m: list[float],
 ) -> None:
@@ -608,12 +610,13 @@ def load_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> Distan
     if missing:
         raise ValueError(f"results file {record.results_file} lacks {', '.join(missing)}")
     stored = np.asarray(arrays["distance_m"])
-    values = np.array(stored, dtype=np.float64)
     origin = np.asarray(arrays["origin_m"], dtype=np.float64)
     spacing = np.asarray(arrays["spacing_m"], dtype=np.float64)
     _check_against_record(
-        str(record.results_file), record, values, origin.tolist(), spacing.tolist()
+        str(record.results_file), record, stored, origin.tolist(), spacing.tolist()
     )
+    # Only now, because the copy needs twice the memory of the stored array.
+    values = np.array(stored, dtype=np.float64)
     ox, oy, oz = (float(v) for v in origin)
     sx, sy, sz = (float(v) for v in spacing)
     grid = VoxelGrid(mask=values > 0.0, origin_m=(ox, oy, oz), spacing_m=(sx, sy, sz))

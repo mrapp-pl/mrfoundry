@@ -116,14 +116,43 @@ def test_member_declaring_more_than_the_grid_is_refused_without_allocating(
         read_distance_field(forged_loaded, record)
 
 
-def test_extra_members_are_refused(tmp_path: Path) -> None:
+def test_other_members_are_not_read(tmp_path: Path) -> None:
+    """The format lets another version add arrays; a loader reads only the three it knows."""
     loaded, record = _stored_analysis(tmp_path)
     assert record.results_file is not None
     buffer = io.BytesIO(loaded.files[record.results_file])
-    with zipfile.ZipFile(buffer, "a") as archive:
-        archive.writestr("extra.npy", b"x")
-    with pytest.raises(ValueError, match="members"):
-        read_distance_field(_with_file(loaded, record, buffer.getvalue()), record)
+    with zipfile.ZipFile(buffer, "a", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("extra.npy", b"not an array")
+        # np.load would return this one for the key "distance_m".
+        archive.writestr("distance_m", b"not an array")
+    extended = _with_file(loaded, record, buffer.getvalue())
+    assert set(read_distance_field(extended, record)) == {"distance_m", "origin_m", "spacing_m"}
+    np.testing.assert_array_equal(
+        load_distance_field(extended, record).values_m, load_distance_field(loaded, record).values_m
+    )
+
+
+def test_missing_array_is_refused(tmp_path: Path) -> None:
+    loaded, record = _stored_analysis(tmp_path)
+    buffer = io.BytesIO()
+    np.savez_compressed(buffer, distance_m=_stored_distance(loaded, record))
+    bad = _with_file(loaded, record, buffer.getvalue())
+    with pytest.raises(ValueError, match=rf"{record.results_file} lacks origin_m, spacing_m"):
+        load_distance_field(bad, record)
+
+
+def test_column_order_is_refused(tmp_path: Path) -> None:
+    """Row-order values under a column-order flag keep the maximum and the count."""
+    loaded, record = _stored_analysis(tmp_path)
+    assert record.results_file is not None
+    data = loaded.files[record.results_file]
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        content = archive.read("distance_m.npy")
+    flipped = content.replace(b"'fortran_order': False", b"'fortran_order': True ")
+    assert flipped != content
+    bad = _with_file(loaded, record, _with_member(data, flipped))
+    with pytest.raises(ValueError, match=rf"{record.results_file}.*column order"):
+        load_distance_field(bad, record)
 
 
 def test_record_without_a_valid_shape_is_refused(tmp_path: Path) -> None:
