@@ -324,6 +324,34 @@ def test_parting_plane_offset_keeps_the_stored_value_in_data_si(
     assert f"<td>flat, 0 mm ({si}) from the model origin" in printed
 
 
+@pytest.mark.parametrize(
+    ("offset_m", "text"),
+    [
+        (12.34567, "12345.67"),  # six significant digits would read 12345.7
+        (1234.56789, "1234567.89"),
+        (0.0123456, "12.35"),  # six significant digits would read 12.3456
+        (12.0, "12000"),
+        # Exact ties: away from zero, as Qt rounds them in the app.
+        (2.512125, "2512.13"),
+        (-2.512125, "-2512.13"),
+        (-0.000001, "0"),  # rounds to zero: no minus sign
+        (1e297, "1e+300"),
+    ],
+)
+def test_parting_plane_offset_has_two_decimals(tmp_path: Path, offset_m: float, text: str) -> None:
+    path, _ = _save(
+        tmp_path,
+        [],
+        orientation=MoldOrientation.from_axis("+z"),
+        plane=PartingPlane(offset_m=offset_m),
+    )
+    si = f"{offset_m!r} m"
+    plane = _row(render_project_file(path), "Parting plane")
+    assert plane.startswith(f'flat, <span data-si="{si}" title="{si}">{text} mm</span> from')
+    printed = render_project_file(path, for_print=True)
+    assert f"<td>flat, {text} mm ({si}) from the model origin" in printed
+
+
 def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: Path) -> None:
     path, _ = _save(tmp_path, [], orientation=MoldOrientation(up=(1e-12, 0.0, 1.0)))
     report = render_project_file(path)
