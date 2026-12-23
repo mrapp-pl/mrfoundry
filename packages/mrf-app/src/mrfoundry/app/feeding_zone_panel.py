@@ -153,7 +153,7 @@ class _ZoneScrollArea(BodyScrollArea):
     height; the scroll bar reaches the rest of the panel. The dock layout takes the size hint
     of a dock's content, not of the dock itself, and only when it first gives the panel a
     height. Later it keeps the height the panel has, so a height the user chose stays.
-    Beside the view, or floating, there is no limit.
+    Beside the view, or floating, the hint is not limited.
     """
 
     def __init__(self, dock: QDockWidget) -> None:

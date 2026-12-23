@@ -1031,10 +1031,11 @@ def test_the_panel_leaves_the_view_the_larger_part_of_the_height(
     _analyze_dumbbell(window)
     view = window.centralWidget()
     assert view is not None
+    # A screen smaller than the window (a Windows CI runner) may make the window smaller, so
+    # the heights are compared with each other, not with the size asked for.
     height_before = view.height()
     _find_and_lay_out(window)
     panel = _panel(window)
-    assert window.height() == size_px[1]
     assert view.height() > panel.height()
     assert view.height() > height_before / 2
     # The scroll bar reaches what does not fit.
