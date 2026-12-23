@@ -8,6 +8,7 @@ check that the section shows them, not the physics of the model.
 import dataclasses
 import html
 import inspect
+import math
 import re
 from fractions import Fraction
 from html.parser import HTMLParser
@@ -315,10 +316,15 @@ def test_results_are_labeled() -> None:
     out = render_gating_section(inputs, result)
     # The values by hand are those of test_gating_workflow.py: 25 kg in 8 s.
     assert _row(out, "Gross poured mass") == ["25 kg"]
-    assert _row(out, "Yield (casting mass over gross poured mass)") == ["0.64"]
+    assert _row(out, "Yield (casting mass over gross poured mass)") == ["64 %"]
     assert _row(out, "Metal head above the gate") == ["200 mm"]
     assert _row(out, "Literature effective head (G1), for comparison only") == ["150 mm"]
     assert _row(out, "Pour time") == ["8 s"]
+    # 25 kg over 7000 kg/m3 in 8 s, split evenly over the two ingates.
+    assert _row(out, "Mean flow") == ["446.429 cm3/s"]
+    parsed = _parsed(out).rows
+    header = next(index for index, row in enumerate(parsed) if row[-1] == "Above the limit")
+    assert [row[3] for row in parsed[header + 1 : header + 3]] == ["223.214 cm3/s"] * 2
     assert _row(out, "Choke element from the gating ratio") == ["sprue_bottom"]
     assert _row(out, "Governing criterion") == ["capacity"]
     levels = len(result.value.volume_profile.levels_above_gate_m)
@@ -335,6 +341,47 @@ def test_results_are_labeled() -> None:
         assert f'<th>{label}</th><td><span data-si="{area!r} m2"' in out
     keys = ", ".join(f"<code>{key}</code>" for key in result.source_keys)
     assert f"<h3>Source keys of the result</h3>\n<p>{keys}</p>" in out
+
+
+_FILLED = "Share of the casting volume that fills"
+_YIELD = "Yield (casting mass over gross poured mass)"
+
+
+def test_a_casting_that_does_not_fill_never_reads_filled() -> None:
+    """The metal level is 1 nm below the top of the casting: six digits would read 100 %."""
+    inputs = _inputs(metal_level_m=0.1 - 1e-9)
+    result = _calculate(inputs)
+    fraction = result.value.fill_head.filled_volume_fraction
+    assert fraction < 1.0
+    out = render_gating_section(inputs, result)
+    assert _row(out, _FILLED) == ["99.999999 %"]
+    assert _exact_row(out, _FILLED) == [repr(fraction)]
+
+
+@pytest.mark.parametrize(
+    ("fraction", "text"),
+    [
+        (1.0, "100 %"),
+        (0.0, "0 %"),
+        (0.5, "50 %"),
+        (1 / 3, "33.3333 %"),
+        (0.999999, "99.9999 %"),
+        (0.9999999, "99.99999 %"),
+        (math.nextafter(1.0, 0.0), "99.99999999999999 %"),
+    ],
+)
+def test_a_fraction_reads_100_percent_only_when_it_is_1(fraction: float, text: str) -> None:
+    inputs = _inputs()
+    result = _calculate(inputs)
+    value = dataclasses.replace(
+        result.value,
+        fill_head=result.value.fill_head.model_copy(update={"filled_volume_fraction": fraction}),
+        masses=result.value.masses.model_copy(update={"yield_fraction": fraction}),
+    )
+    out = render_gating_section(inputs, result.model_copy(update={"value": value}))
+    for label in (_FILLED, _YIELD):
+        assert _row(out, label) == [text]
+        assert _exact_row(out, label) == [repr(fraction)]
 
 
 def test_an_ingate_above_the_limit_is_marked() -> None:
@@ -461,9 +508,9 @@ def test_every_result_stands_at_its_label_with_its_unit(
             f"{flow.flow_m3_per_s!r} m3/s",
             f"{flow.velocity_m_per_s!r} m/s",
         ]
-        assert found[1][1][3].endswith(" m3/s")
+        assert found[1][1][3].endswith(" cm3/s")
         assert found[1][1][4].endswith(" m/s")
-    assert _row(out, "Mean flow")[0].endswith(" m3/s")
+    assert _row(out, "Mean flow")[0].endswith(" cm3/s")
     assert "The ingate areas were entered" in out
 
 
