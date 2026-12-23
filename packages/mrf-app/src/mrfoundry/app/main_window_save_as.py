@@ -177,7 +177,8 @@ def _not_merged_text(source: Path, target: Path, error: BaseException) -> str:
     return QCoreApplication.translate(
         "MainWindow",
         "The project was saved as {new}, but the open file {old} could not be read, "
-        "so analyses another program may have added to it are not in {new}:\n{reason}",
+        "so analyses and settings another program may have changed in it are not in {new}:\n"
+        "{reason}",
     ).format(new=target.name, old=source.name, reason=describe_error(error))
 
 

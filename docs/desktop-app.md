@@ -632,7 +632,7 @@ after a question (see [Replacing files](#replacing-files)). The status bar then 
   In two other cases the analyses of the open file cannot be merged. The project as the window
   holds it is then still written to the new file, and "Analyses not merged" says why:
   - The open file cannot be read (for example it is damaged, or access to it fails): analyses
-    another program may have added to it are not in the new file, and the reason is given.
+    and settings another program may have changed in it are not in the new file, and the reason is given.
   - The open file was replaced by a project of another casting model. It can be read, but "The
     project was saved as \<new file>, but the open file \<old file> now holds another casting
     model, so its analyses are not in \<new file>."

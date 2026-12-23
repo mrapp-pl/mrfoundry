@@ -25,8 +25,11 @@ from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app import background_jobs, main_window_mold
 from mrfoundry.app.error_texts import describe_error, show_error_dialog
+from mrfoundry.app.number_text import localize_number
+from mrfoundry.app.parting_range import parting_height_text
 from mrfoundry.app.project_file_name import project_output_path
-from mrfoundry.app.project_panel import mold_top_label, parting_height_text
+from mrfoundry.app.project_panel import mold_top_label
+from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.project import LoadedProject
 from mrfoundry.workflow import (
     ImportResult,
@@ -297,28 +300,38 @@ def _conflict_text(window: "MainWindow", conflict: SettingConflict) -> str:
             setting = QCoreApplication.translate("MainWindow", "Alloy")
         case ProjectSetting.NAME:
             setting = QCoreApplication.translate("MainWindow", "Project name")
+    held, on_disk = (_setting_text(window, value) for value in (conflict.held, conflict.on_disk))
+    if held == on_disk:  # heights that differ by less than the panels show
+        held, on_disk = (
+            _setting_text(window, value, all_digits=True)
+            for value in (conflict.held, conflict.on_disk)
+        )
     return QCoreApplication.translate(
         "MainWindow", "{setting}\n- in this window: {window}\n- in the file: {file}"
-    ).format(
-        setting=setting,
-        window=_setting_text(window, conflict.held),
-        file=_setting_text(window, conflict.on_disk),
-    )
+    ).format(setting=setting, window=held, file=on_disk)
 
 
-def _setting_text(window: "MainWindow", value: SettingValue) -> str:
+_ALL_DIGITS: Final = 15
+"""Significant digits of a height that every float keeps (``sys.float_info.dig``)."""
+
+
+def _setting_text(window: "MainWindow", value: SettingValue, *, all_digits: bool = False) -> str:
+    """Return ``value`` as the panels show it, or its height with ``all_digits``."""
     if isinstance(value, MoldSetting) and value.orientation is not None:
         direction = mold_top_label(value.orientation, window.decimal_point())
         if value.parting_plane is None:
             return QCoreApplication.translate(
                 "MainWindow", "mold top {direction}, no parting plane"
             ).format(direction=direction)
+        offset_m, decimal_point = value.parting_plane.offset_m, window.decimal_point()
+        height = (
+            format_significant(m_to_mm(offset_m), _ALL_DIGITS)
+            if all_digits
+            else parting_height_text(offset_m)
+        )
         return QCoreApplication.translate(
             "MainWindow", "mold top {direction}, parting plane at {offset} mm"
-        ).format(
-            direction=direction,
-            offset=parting_height_text(value.parting_plane.offset_m, window.decimal_point()),
-        )
+        ).format(direction=direction, offset=localize_number(height, decimal_point))
     if isinstance(value, str) and value.strip():
         return value
     return QCoreApplication.translate("MainWindow", "not set")

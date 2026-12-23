@@ -432,3 +432,15 @@ def test_every_field_the_user_can_change_is_a_setting_of_the_merge() -> None:
     assert set(Project.model_fields) == merged_otherwise | settings
     mold = {"mold_orientation", "parting_plane"}
     assert set(CastingModelRef.model_fields) == MODEL_IDENTITY_FIELDS | mold
+
+
+def test_heights_that_look_the_same_are_told_apart_in_the_question(
+    window: "MainWindow", project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    question = _Question(monkeypatch)
+    _mrf("set-mold", str(project), "--parting-height", "12.344")
+    assert window.set_parting_plane(0.01234)
+    _save(window)
+    [text] = question.texts
+    assert "in this window: mold top +Z, parting plane at 12.34 mm" in text
+    assert "in the file: mold top +Z, parting plane at 12.344 mm" in text
