@@ -37,6 +37,8 @@ if TYPE_CHECKING:
 
 _BOX_MM = (100.0, 80.0, 50.0)
 _LONG_BOX_MM = (400.0, 40.0, 40.0)
+_BAR_MM = (2000.0, 20.0, 20.0)
+_TALL_BOX_MM = (40.0, 40.0, 120.0)
 _VIEW_ANGLE_DEG = 30.0
 _DIAGONAL_M = 0.2
 _TOLERANCE = 1e-9
@@ -260,7 +262,7 @@ def test_a_held_zoom_key_stops_and_keeps_the_viewing_direction(zoom_in: bool) ->
         pose = zoomed_pose(pose, zoom_in=zoom_in, diagonal_m=_DIAGONAL_M)
     offset = pose.position_m - pose.focal_point_m
     distance = float(np.linalg.norm(offset))
-    assert distance == pytest.approx((1e-3 if zoom_in else 1e2) * _DIAGONAL_M)
+    assert distance == pytest.approx((5e-3 if zoom_in else 1e2) * _DIAGONAL_M)
     first = start.position_m - start.focal_point_m
     np.testing.assert_allclose(offset / distance, first / np.linalg.norm(first), atol=1e-6)
 
@@ -476,6 +478,62 @@ def test_the_whole_parting_plane_is_within_the_clipping_range(
     near_m, far_m = window.plotter.renderer.GetActiveCamera().GetClippingRange()
     assert near_m < depths_m.min()
     assert depths_m.max() < far_m
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize(
+    ("extents_mm", "view_actions", "toward_corner"),
+    [
+        (_BAR_MM, ["right_view_action"], (1, 0, 0)),
+        (_BOX_MM, ["right_view_action"], (1, 0, 0)),
+        (_BOX_MM, ["isometric_view_action"], (1, 1, 1)),
+        # From below, the arrow is behind the whole model: the far plane is farthest away.
+        (_TALL_BOX_MM, ["isometric_view_action", "rotate_up_90_action"], (1, 1, -1)),
+    ],
+    ids=["bar-right", "box-right", "box-isometric", "tall-box-from-below"],
+)
+def test_the_zoom_limit_keeps_the_center_in_front_of_the_near_plane(
+    make_window: Callable[..., "MainWindow"],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    extents_mm: tuple[float, ...],
+    view_actions: list[str],
+    toward_corner: tuple[int, ...],
+) -> None:
+    """Else the surface zoomed to is cut away and the inside is drawn (issue #2020)."""
+    from mrfoundry.app import main_window_camera
+
+    window = make_window()
+    _show_box(window, tmp_path, extents_mm)
+    assert window.plotter is not None
+    # The middle of the end face, or the corner nearest to the camera. The box is centered.
+    point_m = 0.5e-3 * np.asarray(extents_mm) * np.asarray(toward_corner)
+    monkeypatch.setattr(main_window_camera, "model_point_under_cursor", lambda _window: point_m)
+
+    def check_the_limit() -> None:
+        cut_away = []
+        for key in ("zoom_to_point_action", "zoom_in_action"):
+            for name in view_actions:
+                window.camera_actions[name].trigger()
+            window.camera_actions["zoom_to_point_action"].trigger()  # centers the point
+            for _ in range(60):
+                window.camera_actions[key].trigger()
+            pose = _camera(window)
+            _close(pose.focal_point_m, point_m)
+            distance_m = float(np.linalg.norm(pose.position_m - point_m))
+            window.camera_actions[key].trigger()
+            _close(_camera(window).position_m, pose.position_m)  # this is the limit
+            assert window.plotter is not None
+            near_m, _ = window.plotter.renderer.GetActiveCamera().GetClippingRange()
+            if near_m >= distance_m:
+                cut_away.append((key, near_m, distance_m))
+        assert not cut_away
+
+    check_the_limit()
+    # The arrow and the plane reach beyond the model and move both clipping planes away.
+    assert window.set_mold_top("+z")
+    assert window.set_parting_plane(-0.5e-3 * extents_mm[2])  # at the bottom of the model
+    check_the_limit()
 
 
 @pytest.mark.gui

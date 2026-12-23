@@ -298,21 +298,23 @@ eight times as many voxels (the cube of the refinement factor, 2). Its time and 
 measured for the whole check (grids and distance fields at h and h/2, the hot spots on both,
 the comparison), first in the table "Result: `--step convergence`" of
 [hot-spots.md](../measurements/hot-spots.md#convergence-step-h-vs-h2-and-feeding-routes-g2)
-(the sizes and the threshold below come from it) and again after #377 and #378 (the times and
-the memory below). The app first asks, in a dialog titled "Check convergence (h/2)" with Yes and No (No is the
+(the sizes and the threshold below come from it) and again on one Windows PC on
+2026-12-23 (the times and the memory below). The app first asks, in a dialog titled "Check convergence (h/2)" with Yes and No (No is the
 default), when the solid has at least 625 000 inside voxels at h (the same threshold as above,
 5 x 10^6 at h/2, divided by 8). The text gives: "At h/2 the solid has about N voxels: M at h
 times 8, the cube of the refinement factor of the check."; the time range, "The whole check
 took about L to H s on the measurement computer for 1 million voxels at h and more; fewer
-voxels took less." (6.1 to 22.6 s, the rows from 1 x 10^6 inside voxels at h of the
-re-measurement after #377 and #378 on the Windows machine of the 2026-12-07 tables,
-[hot-spots.md](../measurements/hot-spots.md#windows---step-convergence): block 6.13 s,
-tilted cylinder 22.47 s, tilted plate 22.59 s, block at 3 x 10^6 20.73 s; they added 485 to
-900 MiB at 1 x 10^6 and 1434 MiB for the block at 3 x 10^6); the memory estimate, "The
+voxels took less." (4.5 to 16.4 s, the rows from 1 x 10^6 inside voxels at h of the
+measurement on one Windows PC of 2026-12-23,
+[hot-spots.md](../measurements/hot-spots.md#convergence-step-on-one-windows-pc-2026-12-23): block 4.50 s,
+tilted plate 14.98 s, tilted cylinder 16.35 s, block at 3 x 10^6 12.73 s; they added 475 to
+899 MiB at 1 x 10^6 and 1435 MiB for the block at 3 x 10^6. How busy that PC was is not
+recorded; another PC, or a busy one, can need more: an earlier run on a loaded machine had
+medians up to 22.59 s, its slowest single run took 31.18 s); the memory estimate, "The
 memory estimate for the whole check is about G GiB (the highest measured use per voxel at h,
-for 1 million voxels and more)." (977 bytes per inside voxel at h, the highest figure from
-1.0 x 10^6 inside voxels at h in the cloud table of the re-measurement after #377 and #378:
-tilted plate at 1 009 714, 941 MiB); above 1 009 714 and up to 3 000 000 inside voxels at h "Sizes like this
+for 1 million voxels and more)." (934 bytes per inside voxel at h, the highest figure from
+1.0 x 10^6 inside voxels at h in the same table, 933.6, rounded up: tilted cylinder at
+1 010 137, 899 MiB); above 1 009 714 and up to 3 000 000 inside voxels at h "Sizes like this
 were measured only on a plain block; shapes with many maxima need more time and memory.", and
 above 3 000 000 "The solid is outside the measured sizes, so these figures are an
 extrapolation." (from 625 000 up to 1 009 714 there is no such sentence; below 625 000 the

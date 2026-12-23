@@ -1,5 +1,7 @@
 """Logging set-up: a rotating log file for the desktop app, one-line errors in the CLI."""
 
+import errno
+import io
 import logging
 import logging.handlers
 import os
@@ -23,6 +25,7 @@ from mrfoundry.app.logging_setup import (
 from mrfoundry.app.main import setup_logging
 
 if TYPE_CHECKING:
+    from _typeshed import ReadableBuffer
     from PySide6.QtWidgets import QApplication
 
     from mrfoundry.app.main_window import MainWindow
@@ -362,3 +365,221 @@ def test_rotation_is_retried_after_a_failure(
     assert _record_count(backup) == 11
     assert _record_count(path) == 1
     assert (tmp_path / f"{LOG_FILE_NAME}.3").read_text(encoding="utf-8") == "A"
+
+
+class _Disk:
+    """Free space of a fake disk, in bytes; ``None`` means that there is enough."""
+
+    free: int | None = None
+
+
+class _FileOnDisk(io.FileIO):
+    """An unbuffered file whose writes fail like those on a full disk."""
+
+    def __init__(self, path: str, disk: _Disk) -> None:
+        super().__init__(path, "a")
+        self._disk = disk
+
+    def write(self, data: "ReadableBuffer", /) -> int:
+        free = self._disk.free
+        if free is None:
+            return super().write(data)
+        if free == 0:
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        written = super().write(memoryview(data)[:free])  # a partial write, as the OS does
+        self._disk.free = free - written
+        return written
+
+
+def _file_logging_on_fake_disk(folder: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, _Disk]:
+    """Configure file logging with the real buffers of a text file above a :class:`_Disk`."""
+    disk = _Disk()
+
+    def open_on_disk(handler: logging.FileHandler) -> io.TextIOWrapper:
+        raw = _FileOnDisk(handler.baseFilename, disk)
+        return io.TextIOWrapper(io.BufferedWriter(raw), encoding="utf-8")
+
+    monkeypatch.setattr(logging.FileHandler, "_open", open_on_disk)
+    return configure_file_logging(folder), disk
+
+
+def test_a_full_disk_gives_one_line_on_stderr_and_a_note_in_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path, disk = _file_logging_on_fake_disk(tmp_path, monkeypatch)
+    logger = logging.getLogger("mrfoundry.demo")
+    reason = os.strerror(errno.ENOSPC)
+    for episode in (1, 2):  # the second full disk is reported again
+        logger.warning("before %d", episode)
+        disk.free = 0
+        for i in range(20):
+            logger.warning("lost %d %s", i, "x" * 1000)  # more than the buffers hold
+        assert capsys.readouterr().err.splitlines() == [
+            f"warning: cannot write to the log file {path}: {reason}"
+        ]
+        disk.free = None
+        logger.warning("after %d", episode)
+        logger.warning("later %d", episode)
+    assert capsys.readouterr().err == ""
+    lines = [line.partition(" WARNING ")[2] for line in path.read_text("utf-8").splitlines()]
+    note = "mrfoundry.app.logging_setup: 20 log record(s) lost here: the log file could not be "
+    assert [line for line in lines if line] == [
+        line
+        for episode in (1, 2)
+        for line in (
+            f"mrfoundry.demo: before {episode}",
+            note + "written",
+            f"mrfoundry.demo: after {episode}",
+            f"mrfoundry.demo: later {episode}",
+        )
+    ]
+
+
+def test_a_record_cut_off_by_a_full_disk_does_not_run_into_the_next_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path, disk = _file_logging_on_fake_disk(tmp_path, monkeypatch)
+    logger = logging.getLogger("mrfoundry.demo")
+    disk.free = 10
+    logger.warning("cut off")
+    disk.free = None
+    logger.warning("after")
+    cut_off, note, after = path.read_text("utf-8").splitlines()
+    assert len(cut_off) == 10
+    assert "1 log record(s) lost here" in note
+    assert after.endswith("mrfoundry.demo: after")
+    assert len(capsys.readouterr().err.splitlines()) == 1
+
+
+def test_lost_records_are_noted_when_the_log_is_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Space is freed, but nothing is logged before the app exits or logging is set up again."""
+    path, disk = _file_logging_on_fake_disk(tmp_path, monkeypatch)
+    disk.free = 10
+    logging.getLogger("mrfoundry.demo").warning("cut off")
+    disk.free = None
+    configure_file_logging(tmp_path)  # closes the handler of the first call
+    logging.getLogger("mrfoundry.demo").warning("next session")
+    _, note, following = path.read_text("utf-8").splitlines()
+    assert "1 log record(s) lost here" in note
+    assert following.endswith("mrfoundry.demo: next session")
+
+
+def test_the_log_can_be_closed_while_the_disk_is_full(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path, disk = _file_logging_on_fake_disk(tmp_path, monkeypatch)
+    disk.free = 0
+    logging.getLogger("mrfoundry.demo").warning("lost")
+    configure_file_logging(tmp_path)  # closes the handler of the first call; must not raise
+    assert path.read_text("utf-8") == ""
+
+
+def test_lost_records_are_counted_once_when_only_the_note_fits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path, disk = _file_logging_on_fake_disk(tmp_path, monkeypatch)
+    logger = logging.getLogger("mrfoundry.demo")
+    disk.free = 0
+    for _ in range(5):
+        logger.warning("lost")
+    disk.free = 500  # enough for the note, not for the next record
+    logger.warning("x" * 1000)
+    disk.free = None
+    logger.warning("after")
+    text = path.read_text("utf-8")
+    assert text.count("lost here") == 2
+    assert "5 log record(s) lost here" in text
+    assert "1 log record(s) lost here" in text
+
+
+def test_a_failed_rotation_after_a_full_disk_keeps_its_note_on_a_line_of_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(logging_setup, "_MAX_LOG_BYTES", 200)
+    path, disk = _file_logging_on_fake_disk(tmp_path, monkeypatch)
+    _lock_like_windows(monkeypatch, path)
+    logger = logging.getLogger("mrfoundry.demo")
+    disk.free = 10
+    logger.warning("cut off")
+    disk.free = None
+    logger.warning("after %s", "x" * 200)
+    cut_off, lost, rotation, after = path.read_text("utf-8").splitlines()
+    assert len(cut_off) == 10
+    assert "1 log record(s) lost here" in lost
+    assert "WARNING mrfoundry.app.logging_setup: log rotation failed" in rotation
+    assert "mrfoundry.demo: after" in after
+
+
+def test_a_full_disk_without_stderr_prints_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The windowed build has no stderr."""
+    path, disk = _file_logging_on_fake_disk(tmp_path, monkeypatch)
+    monkeypatch.setattr(sys, "stderr", None)
+    disk.free = 0
+    logging.getLogger("mrfoundry.demo").warning("lost")
+    disk.free = None
+    logging.getLogger("mrfoundry.demo").warning("after")
+    assert "1 log record(s) lost here" in path.read_text("utf-8")
+    assert capsys.readouterr().out == ""
+
+
+def test_a_log_file_that_cannot_be_opened_again_gives_one_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A rotation closes the file; the new one may not open (no space for a new file)."""
+    monkeypatch.setattr(logging_setup, "_MAX_LOG_BYTES", 200)
+    path = configure_file_logging(tmp_path)
+    logger = logging.getLogger("mrfoundry.demo")
+    logger.warning("record 0 %s", "x" * 100)
+
+    def no_space(handler: logging.FileHandler) -> io.TextIOWrapper:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), handler.baseFilename)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(logging.FileHandler, "_open", no_space)
+        for i in range(1, 4):
+            logger.warning("record %d %s", i, "x" * 100)
+    assert capsys.readouterr().err.splitlines() == [
+        f"warning: cannot write to the log file {path}: {os.strerror(errno.ENOSPC)}"
+    ]
+    logger.warning("after")
+    text = path.read_text("utf-8")
+    assert "3 log record(s) lost here" in text
+    assert text.endswith("mrfoundry.demo: after\n")
+
+
+class _RaisesOSError:
+    def __str__(self) -> str:
+        raise OSError("not an error of the log file")
+
+
+@pytest.mark.parametrize(
+    ("argument", "error"),
+    [
+        ("text", "TypeError: %d format"),
+        (_RaisesOSError(), "OSError: not an error of the log file"),
+    ],
+)
+def test_an_error_in_the_log_call_is_still_reported_with_its_traceback(
+    argument: object,
+    error: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # pytest's own handler on the root logger raises such an error instead of printing it.
+    monkeypatch.setattr(logging.getLogger(ROOT_LOGGER_NAME), "propagate", False)
+    path = configure_file_logging(tmp_path)
+    logger = logging.getLogger("mrfoundry.demo")
+    logger.warning("%d" if isinstance(argument, str) else "%s", argument)
+    err = capsys.readouterr().err
+    assert "--- Logging error ---" in err
+    assert error in err
+    assert "cannot write to the log file" not in err
+    logger.warning("after")
+    text = path.read_text("utf-8")
+    assert text.endswith("mrfoundry.demo: after\n")
+    assert "lost here" not in text

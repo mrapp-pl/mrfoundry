@@ -41,6 +41,9 @@ _MENUS: Final[dict[str, list[str]]] = {
         "analyze_action",
         "find_hot_spots_action",
         _SEPARATOR,
+        "gating_inputs_action",
+        "calculate_gating_action",
+        _SEPARATOR,
         "compute_settings_action",
     ],
     "orientation_menu": [
@@ -61,6 +64,8 @@ _MENUS: Final[dict[str, list[str]]] = {
         "model_panel",
         "field_panel",
         "feeding_zone_panel",
+        "gating_input_panel",
+        "gating_result_panel",
         _SEPARATOR,
         "wireframe_action",
         "outline_action",

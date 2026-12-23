@@ -103,6 +103,11 @@ def _add_analysis_menu_and_tool_bar(window: "MainWindow") -> None:
     window.find_hot_spots_action.triggered.connect(window.find_hot_spots)
     window.analysis_menu.addAction(window.find_hot_spots_action)
     window.analysis_menu.addSeparator()
+    window.gating_inputs_action.triggered.connect(window.show_gating_inputs)
+    window.analysis_menu.addAction(window.gating_inputs_action)
+    window.calculate_gating_action.triggered.connect(window.calculate_gating)
+    window.analysis_menu.addAction(window.calculate_gating_action)
+    window.analysis_menu.addSeparator()
     window.compute_settings_action = QAction(window)
     window.compute_settings_action.triggered.connect(window.choose_compute_settings_dialog)
     window.analysis_menu.addAction(window.compute_settings_action)
@@ -163,6 +168,8 @@ def _add_view_menu(window: "MainWindow") -> None:
         window.model_panel,
         window.field_panel,
         window.feeding_zone_panel,
+        window.gating_input_panel,
+        window.gating_result_panel,
     ):
         action = dock.toggleViewAction()
         window.view_menu.addAction(action)

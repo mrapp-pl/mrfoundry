@@ -6,6 +6,7 @@ the steps are put together correctly, not the physics of the model.
 """
 
 import dataclasses
+import json
 import math
 from typing import Any
 
@@ -19,6 +20,7 @@ from mrfoundry.analysis.gating_inputs import (
     mass_balance,
     snap_ingates,
 )
+from mrfoundry.core.profile import EffectiveHeadMethod
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry import SurfaceMesh
@@ -31,6 +33,7 @@ from mrfoundry.workflow import (
     ENTERED_INGATE_AREA_QUANTITY,
     INGATE_ABOVE_METAL_QUANTITY,
     INGATE_LEVEL_QUANTITY,
+    LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY,
     POURED_MASS_QUANTITY,
     RISER_VOLUME_QUANTITY,
     ChartPourTime,
@@ -78,6 +81,12 @@ BOX = _box((0.0, 0.0, 0.0), (0.2, 0.1, 0.1))
 INGATES = (IngateInput((0.0, 0.05, 0.0)), IngateInput((0.2, 0.05, 0.0)))
 
 
+def _mu(method: EffectiveHeadMethod | None, **changes: Any) -> LossCoefficientInput:
+    """Fictitious loss coefficient calibrated with the effective heads of ``method``."""
+    mu = LossCoefficientInput(value=0.5, source_keys=("FakeMu2000",), effective_head_method=method)
+    return dataclasses.replace(mu, **changes)
+
+
 def _inputs(**changes: Any) -> GatingInputs:
     """Fictitious inputs for :data:`BOX`, with a bottom gate."""
     inputs = GatingInputs(
@@ -86,7 +95,7 @@ def _inputs(**changes: Any) -> GatingInputs:
         density_liquid_kg_per_m3=SourcedValue(7000.0, ("FakeLiquid2000",)),
         density_solid_kg_per_m3=SourcedValue(8000.0, ("FakeSolid2000",)),
         gating_mass_kg=5.0,
-        loss_coefficient=LossCoefficientInput(value=0.5, source_keys=("FakeMu2000",)),
+        loss_coefficient=_mu("fill_profile"),
         gravity_m_per_s2=SourcedValue(10.0, ("FakeGravity2000",)),
         mold_class="sand",
         pour_time=SqrtMassPourTime(
@@ -427,7 +436,7 @@ def test_missing_sources_are_named_once_each_and_do_not_stop_the_calculation() -
         _inputs(
             density_liquid_kg_per_m3=SourcedValue(7000.0, ()),
             density_solid_kg_per_m3=SourcedValue(8000.0, ()),
-            loss_coefficient=LossCoefficientInput(value=0.5, source_keys=()),
+            loss_coefficient=_mu("fill_profile", source_keys=()),
             gravity_m_per_s2=SourcedValue(10.0, ()),
             pour_time=SqrtMassPourTime(
                 coefficient_s_per_sqrt_kg=SourcedValue(1.6, ()), mass_basis="gross_poured"
@@ -472,9 +481,7 @@ def test_missing_sources_are_named_once_each_and_do_not_stop_the_calculation() -
 
 
 def test_the_warnings_of_the_choke_are_not_repeated_for_the_literature_choke() -> None:
-    mu = LossCoefficientInput(
-        value=0.5, source_keys=("Fake2000",), valid_range=ValidityRange(min=0.6, max=0.9, unit="1")
-    )
+    mu = _mu("fill_profile", valid_range=ValidityRange(min=0.6, max=0.9, unit="1"))
     result = calculate_gating(
         BOX, UP_Z, _inputs(loss_coefficient=mu, mold_class="permanent", riser_volumes_m3=())
     )
@@ -483,6 +490,68 @@ def test_the_warnings_of_the_choke_are_not_repeated_for_the_literature_choke() -
         (WarningCode.OUT_OF_RANGE, rules.MOLD_CLASS_QUANTITY),
         (WarningCode.LOW_CONFIDENCE, rules.MOLD_CLASS_QUANTITY),
     ]
+
+
+@pytest.mark.parametrize(
+    ("method", "message"),
+    [
+        ("fill_profile", None),
+        ("two_heights", "was calibrated with effective_head_method 'two_heights', but"),
+        ("other", "effective_head_method 'other', which does not say which method it is"),
+        (None, "states no effective_head_method"),
+    ],
+)
+def test_a_loss_coefficient_of_another_head_method_gives_a_warning(
+    method: EffectiveHeadMethod | None, message: str | None
+) -> None:
+    matching = calculate_gating(BOX, UP_Z, _inputs())
+    result = calculate_gating(BOX, UP_Z, _inputs(loss_coefficient=_mu(method)))
+
+    assert _sizing(result).loss_coefficient_head_method == method
+    read = Result[GatingCalculation].model_validate_json(result.model_dump_json())
+    assert read == result
+    assert _sizing(read).loss_coefficient_head_method == method
+
+    # The method changes no number and no other warning.
+    assert result.source_keys == matching.source_keys
+    assert (
+        dataclasses.replace(
+            result.value,
+            sizing=dataclasses.replace(
+                _sizing(result), loss_coefficient_head_method="fill_profile"
+            ),
+        )
+        == matching.value
+    )
+    others = [w for w in result.warnings if w.quantity != LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY]
+    assert others == list(matching.warnings)
+    if message is None:
+        assert list(result.warnings) == others
+        return
+    warning = _warning(result, LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY)
+    assert warning.code is WarningCode.OUT_OF_RANGE
+    assert message in warning.message
+
+
+def test_a_loss_coefficient_input_without_a_method_states_none() -> None:
+    mu = LossCoefficientInput(value=0.5, source_keys=("FakeMu2000",))
+    assert mu.effective_head_method is None
+
+
+def test_the_head_method_warning_stays_next_to_the_range_warning_of_mu() -> None:
+    mu = _mu("two_heights", valid_range=ValidityRange(min=0.6, max=0.9, unit="1"))
+    result = calculate_gating(BOX, UP_Z, _inputs(loss_coefficient=mu, riser_volumes_m3=()))
+    assert _found(result) == [
+        (WarningCode.OUT_OF_RANGE, rules.LOSS_COEFFICIENT_QUANTITY),
+        (WarningCode.OUT_OF_RANGE, LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY),
+    ]
+
+
+def test_a_result_stored_without_the_head_method_of_mu_still_reads() -> None:
+    result = calculate_gating(BOX, UP_Z, _inputs(loss_coefficient=_mu(None)))
+    stored = json.loads(result.model_dump_json())
+    del stored["value"]["sizing"]["loss_coefficient_head_method"]
+    assert Result[GatingCalculation].model_validate_json(json.dumps(stored)) == result
 
 
 def test_every_ingate_above_the_limit_has_its_own_warning() -> None:
@@ -748,6 +817,10 @@ def test_another_up_direction_gives_the_same_result() -> None:
             "does not grow downstream",
         ),
         ({"gating_mass_kg": -1.0}, "must not be negative"),
+        (
+            {"loss_coefficient": _mu("fill profile")},  # type: ignore[arg-type]
+            "effective_head_method of the loss coefficient must be one of",
+        ),
     ],
 )
 def test_input_that_gives_nothing_to_calculate_is_an_error(
