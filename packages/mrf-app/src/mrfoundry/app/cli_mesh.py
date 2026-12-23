@@ -143,7 +143,7 @@ def _mesh(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     try:
         _write_surface(surface, surface_out)
     except OSError as exc:
-        # strerror, not the whole exception: that one names the temporary file.
+        # strerror, not the whole exception: that one names the surface file again.
         print(f"error: cannot write the surface to {surface_out}: {exc.strerror or exc}", file=err)
         return EXIT_USAGE
     print(f"surface: {surface_out} ({surface.triangle_count} triangles, vertices in mm)", file=out)
