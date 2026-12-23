@@ -85,15 +85,22 @@ def project_name(text: str) -> str:
 
     Format characters (Unicode category ``Cf``, such as U+200B ZERO WIDTH SPACE, U+FEFF and
     U+202E RIGHT-TO-LEFT OVERRIDE) mostly do not show on screen, and some reorder the text.
+    Bytes on the command line that are not valid UTF-8 reach Python as lone surrogates, which
+    a project file cannot hold.
 
     Raises:
-        argparse.ArgumentTypeError: ``text`` is empty, blank, has a line break or has a
-            format character; the message names the first format character's code point.
+        argparse.ArgumentTypeError: ``text`` is empty, blank, has a line break, has a lone
+            surrogate or has a format character; the message names the first format
+            character's code point.
     """
     if not text.strip():
         raise argparse.ArgumentTypeError("must not be empty")
     if text.splitlines() != [text]:
         raise argparse.ArgumentTypeError("must be a single line")
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise argparse.ArgumentTypeError("must be valid text (UTF-8)") from None
     for char in text:
         if unicodedata.category(char) == "Cf":
             raise argparse.ArgumentTypeError(

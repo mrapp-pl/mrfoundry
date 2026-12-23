@@ -102,6 +102,23 @@ def test_import_rejects_a_name_with_a_format_character_as_a_usage_error(
     assert not output.exists()
 
 
+@pytest.mark.parametrize("name", ["a\udcff", "\udcff", "a\ud800b"])
+def test_import_rejects_a_name_that_is_not_utf8_as_a_usage_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    # ``os.fsdecode`` makes the lone surrogate U+DCFF of the byte 0xFF, which UTF-8 never holds.
+    model = _stl(tmp_path / "model.stl")
+    output = tmp_path / "p.mrcast"
+    with pytest.raises(SystemExit) as raised:
+        main(["import", str(model), "--unit", "m", "-o", str(output), "--name", name])
+    assert raised.value.code == EXIT_USAGE
+    err = capsys.readouterr().err
+    assert err.splitlines()[-1].endswith("argument --name: must be valid text (UTF-8)")
+    assert "pydantic" not in err
+    assert "validation error" not in err
+    assert not output.exists()
+
+
 @pytest.mark.parametrize("text", ["5e-324", "1e-320", "2.2e-308"])
 def test_positive_length_rejects_subnormal_values(text: str) -> None:
     with pytest.raises(argparse.ArgumentTypeError, match="too small"):
