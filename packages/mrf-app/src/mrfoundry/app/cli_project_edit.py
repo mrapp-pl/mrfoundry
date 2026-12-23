@@ -47,6 +47,7 @@ from mrfoundry.app.alloy_choice import (
 )
 from mrfoundry.app.cli_args import EXIT_OK, finite_length
 from mrfoundry.app.cli_profile import manifest_warnings, public_layer
+from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.core.constants import TODO_SOURCE
 from mrfoundry.core.materials import MaterialLoadError
 from mrfoundry.core.profile import ProfileLoadError, load_profile
@@ -144,7 +145,7 @@ def _require_project_file(project: str | Path) -> Path:
     module, so it cannot be imported from there), as in :mod:`mrfoundry.app.cli_analysis`.
     """
     path = Path(project)
-    if not path.is_file():
+    if not path_is_file(path):
         raise FileNotFoundError(f"project file not found: {path}")
     return path
 

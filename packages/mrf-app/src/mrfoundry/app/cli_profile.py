@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Final, TextIO
 
 from mrfoundry.app.cli_args import EXIT_ERROR, EXIT_OK
+from mrfoundry.app.path_checks import path_exists, path_is_dir
 from mrfoundry.app.source_keys import refs_bib_path
 from mrfoundry.core.constants import TODO_SOURCE
 from mrfoundry.core.materials import material_files
@@ -204,7 +205,7 @@ def _section_counts(directory: Path) -> dict[str, tuple[int, int]]:
             entries = sum(len(read_profile_file(path, section).entries) for path in paths)
             counts[section] = (entries, len(paths))
     materials = directory / MATERIALS_DIR
-    if materials.is_dir():
+    if path_is_dir(materials):
         count = len(material_files(materials))
         if count:
             counts[MATERIALS_DIR] = (count, count)
@@ -246,10 +247,10 @@ def _check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         ("--public-materials", materials_dir),
         ("--constants-dir", constants_dir),
     ):
-        if not directory.exists():
+        if not path_exists(directory):
             print(f"error: {option}: {directory}: directory does not exist", file=err)
             return EXIT_ERROR
-        if not directory.is_dir():
+        if not path_is_dir(directory):
             print(f"error: {option}: {directory}: not a directory", file=err)
             return EXIT_ERROR
     bib: Path = refs_bib_path() if args.bib is None else args.bib

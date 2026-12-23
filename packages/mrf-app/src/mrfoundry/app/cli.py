@@ -116,6 +116,7 @@ from mrfoundry.app.cli_project_edit import (
 )
 from mrfoundry.app.cli_step import add_step_parser
 from mrfoundry.app.logging_setup import configure_cli_logging
+from mrfoundry.app.path_checks import path_exists, path_is_dir, path_is_file
 from mrfoundry.app.project_file_name import project_output_path
 from mrfoundry.app.version import app_version
 from mrfoundry.core.units import LENGTH_UNITS, format_significant
@@ -480,7 +481,7 @@ def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     # A folder gets its own error, as import_casting_model gives it one (worded "folder" like
     # the other CLI errors); the project commands keep "not found" for a folder, see
     # _require_project_file.
-    if model.is_dir():
+    if path_is_dir(model):
         raise IsADirectoryError(f"casting model path is a folder, not a file: {model}")
     require_casting_model_file(model)  # not found, or not a regular file (a named pipe, ...)
     # The given name is checked before ``.mrcast`` is added (as the desktop app's Save as
@@ -488,10 +489,12 @@ def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     require_output_folder(given)
     output = project_output_path(given)
     for path in (given, output):
-        if path.resolve() == model.resolve() or (path.exists() and os.path.samefile(path, model)):
+        if path.resolve() == model.resolve() or (
+            path_exists(path) and os.path.samefile(path, model)
+        ):
             raise ValueError(f"the project file must differ from the casting model file: {path}")
     require_output_folder(output)
-    if output.exists() and not args.force:
+    if path_exists(output) and not args.force:
         raise FileExistsError(f"project file already exists: {output} (use --force)")
     registry = build_registry()
     unit: str | None = args.unit
@@ -539,7 +542,7 @@ def _require_project_file(project: str | Path) -> Path:
     code 1.
     """
     path = Path(project)
-    if not path.is_file():
+    if not path_is_file(path):
         raise FileNotFoundError(f"project file not found: {path}")
     return path
 

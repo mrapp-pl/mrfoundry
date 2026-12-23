@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO
 
 from mrfoundry.app.cli_args import EXIT_OK, EXIT_USAGE
+from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.core.units import mm_to_m
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.project import AnalysisRecord, load_project
@@ -154,7 +155,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     )
 
     path = Path(args.project)
-    if not path.is_file():
+    if not path_is_file(path):
         raise FileNotFoundError(f"project file not found: {path}")
     loaded = load_project(path)
     number, record = _select_analysis(loaded.project.analyses, args.analysis)

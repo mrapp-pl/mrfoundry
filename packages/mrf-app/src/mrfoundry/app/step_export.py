@@ -20,6 +20,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from mrfoundry.app.path_checks import path_exists, path_is_file
 from mrfoundry.cad import (
     STEP_SUFFIXES,
     InvalidShapeError,
@@ -99,13 +100,13 @@ def _select_solid(names: list[str], requested: str | None, model_path: str | Non
 
 def check_step_arguments(project: Path, output: Path, *, overwrite: bool) -> None:
     """Check the paths of an export (the first three errors of :func:`export_project_solid`)."""
-    if not project.is_file():
+    if not path_is_file(project):
         raise FileNotFoundError(f"project file not found: {project}")
     if output.resolve() == project.resolve() or (
-        output.exists() and os.path.samefile(output, project)
+        path_exists(output) and os.path.samefile(output, project)
     ):
         raise ValueError(f"the STEP file must differ from the project file: {output}")
-    if output.exists() and not overwrite:
+    if path_exists(output) and not overwrite:
         raise FileExistsError(f"STEP file already exists: {output} (use --force)")
 
 
