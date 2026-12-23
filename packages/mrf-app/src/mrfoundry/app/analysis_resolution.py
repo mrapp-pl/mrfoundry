@@ -21,6 +21,10 @@ The dialog starts with the last choice of the project, read from the provenance 
 ``run_distance_analysis`` stores with each analysis (:func:`last_resolution`). A stored value
 whose text the dialog's own parser would reject is not prefilled: that option starts
 unchecked.
+
+The dialog is always as high as its wrapped texts need at its width, up to the height of the
+screen. On a lower screen the texts and fields scroll, and the message about an invalid length
+and the buttons stay below them.
 """
 
 from __future__ import annotations
@@ -31,13 +35,16 @@ import math
 from dataclasses import dataclass
 from typing import Final
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, QObject, QSize, Qt
+from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
     QDialogButtonBox,
+    QFrame,
     QLabel,
     QLineEdit,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -51,6 +58,10 @@ from mrfoundry.project import Provenance
 from mrfoundry.workflow import ANALYSIS_STEP_NAME
 
 _log = logging.getLogger(__name__)
+
+_FRAME_HEIGHT_PX: Final = 40
+"""Height kept free on the screen for the title bar and the window frame, whose size is not
+known until the dialog is shown. ``QDialog`` assumes the same when it places a dialog."""
 
 __all__ = [
     "AUTOMATIC",
@@ -145,13 +156,81 @@ def _mm_or_none(length_m: object) -> float | None:
     return float(f"{length_mm:.12g}")
 
 
-def _focus_if_checked(edit: QLineEdit, checked: bool) -> None:
-    """Move focus to ``edit`` when the user ticked its checkbox; unticking leaves it.
+class _ScrollArea(QScrollArea):
+    """Vertical scroll area that asks for the full height of its body, but can be lower.
+
+    A plain :class:`QScrollArea` caps its size hint and has no height for width, so a layout
+    cannot tell how high the wrapped texts in it are. It is a tab stop only while it scrolls, so
+    that the keyboard reaches texts without a field next to them.
+    """
+
+    def __init__(self, body: QWidget) -> None:
+        super().__init__()
+        self._body = body
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        policy = self.sizePolicy()
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+        self.setWidgetResizable(True)
+        self.setWidget(body)
+
+    def heightForWidth(self, width: int) -> int:
+        return self._body.heightForWidth(width)
+
+    def sizeHint(self) -> QSize:
+        return self._body.sizeHint()
+
+    def minimumSizeHint(self) -> QSize:
+        width = self._body.minimumSizeHint().width()
+        width += self.verticalScrollBar().sizeHint().width()
+        return QSize(width, super().minimumSizeHint().height())
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        self._sync_scroll_bar()
+        super().resizeEvent(event)
+        # The message about an invalid length can take height from this area.
+        focused = self.window().focusWidget()
+        if focused is not None and self._body.isAncestorOf(focused):
+            self.show_whole(focused)
+
+    def show_whole(self, widget: QWidget) -> None:
+        """Scroll until all of ``widget``, a widget in the body, is visible.
+
+        For a field with focus, ``ensureWidgetVisible`` shows only its text cursor.
+        """
+        center = widget.mapTo(self._body, widget.rect().center())
+        self.ensureVisible(center.x(), center.y(), 0, widget.height() // 2 + 1)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        # The body's texts changed: the layout around this area must ask for its size again.
+        if event.type() == QEvent.Type.LayoutRequest:
+            self.updateGeometry()
+            self._sync_scroll_bar()
+        return super().eventFilter(watched, event)
+
+    def _sync_scroll_bar(self) -> None:
+        """Show the scroll bar only where the body does not fit the full width of this area.
+
+        Qt alone decides by the width beside a bar that is already shown. The texts can need one
+        more line there, and the bar then stays although there is room without it.
+        """
+        fits = self.heightForWidth(self.width()) <= self.height()
+        self.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff if fits else Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus if fits else Qt.FocusPolicy.StrongFocus)
+
+
+def _focus_if_checked(area: _ScrollArea, edit: QLineEdit, checked: bool) -> None:
+    """Move focus to ``edit`` in ``area`` when the user ticked its checkbox; unticking leaves it.
 
     A module function, not a method: a slot that captures the dialog would keep it alive.
     """
     if checked:
         edit.setFocus(Qt.FocusReason.OtherFocusReason)
+        area.show_whole(edit)
 
 
 class AnalysisResolutionDialog(QDialog):
@@ -187,13 +266,18 @@ class AnalysisResolutionDialog(QDialog):
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
 
+        body = QWidget()
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(0, 0, 0, 0)
+        body_layout.addWidget(self.hint_label)
+        body_layout.addWidget(self.wall_check)
+        body_layout.addWidget(self.wall_edit)
+        body_layout.addWidget(self.spacing_check)
+        body_layout.addWidget(self.spacing_edit)
+        body_layout.addWidget(self.spacing_hint_label)
+        self.scroll_area = _ScrollArea(body)
         layout = QVBoxLayout(self)
-        layout.addWidget(self.hint_label)
-        layout.addWidget(self.wall_check)
-        layout.addWidget(self.wall_edit)
-        layout.addWidget(self.spacing_check)
-        layout.addWidget(self.spacing_edit)
-        layout.addWidget(self.spacing_hint_label)
+        layout.addWidget(self.scroll_area)
         layout.addWidget(self.error_label)
         layout.addWidget(self.buttons)
         for value_mm, check, edit in (
@@ -211,7 +295,11 @@ class AnalysisResolutionDialog(QDialog):
             (self.wall_check, self.wall_edit),
             (self.spacing_check, self.spacing_edit),
         ):
-            check.clicked.connect(lambda checked, edit=edit: _focus_if_checked(edit, checked))
+            check.clicked.connect(
+                lambda checked, area=self.scroll_area, edit=edit: _focus_if_checked(
+                    area, edit, checked
+                )
+            )
         self.retranslate_ui()
 
     @staticmethod
@@ -254,6 +342,7 @@ class AnalysisResolutionDialog(QDialog):
         except ValueError:
             edit.setFocus(Qt.FocusReason.OtherFocusReason)
             edit.selectAll()
+            self.scroll_area.show_whole(edit)
             raise
 
     def accept(self) -> None:
@@ -271,6 +360,33 @@ class AnalysisResolutionDialog(QDialog):
             return
         self._resolution = AnalysisResolution(spacing_mm=spacing, thinnest_wall_mm=wall)
         super().accept()
+
+    def event(self, event: QEvent) -> bool:
+        handled = super().event(event)
+        # Qt sends LayoutRequest after a text changed or the message appeared. It does not count
+        # the lines of word-wrapped text in the minimum height, so texts could be clipped.
+        if event.type() in (QEvent.Type.LayoutRequest, QEvent.Type.Resize):
+            self._keep_texts_visible()
+        return handled
+
+    def _keep_texts_visible(self) -> None:
+        """Keep the dialog as high as its texts need at its width, but within the screen."""
+        layout = self.layout()
+        if layout is None:
+            return
+        # Until the dialog is shown, Qt may report the primary screen and not its parent's.
+        widget = self if self.isVisible() else (self.parentWidget() or self)
+        available = widget.screen().availableGeometry()
+        frame_px = max(_FRAME_HEIGHT_PX, self.frameGeometry().height() - self.height())
+        height_before = self.height()
+        self.setMinimumHeight(
+            min(layout.totalHeightForWidth(self.width()), available.height() - frame_px)
+        )
+        layout.activate()
+        # The dialog grows downwards. Only then move it: the user may have put it anywhere.
+        below_px = self.frameGeometry().bottom() - available.bottom()
+        if self.isVisible() and self.height() > height_before and below_px > 0:
+            self.move(self.x(), max(available.top(), self.y() - below_px))
 
     def changeEvent(self, event: QEvent) -> None:
         if event.type() == QEvent.Type.LanguageChange:

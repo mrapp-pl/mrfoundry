@@ -16,6 +16,7 @@ import pytest
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication, QLineEdit, QWidget
 
+    from mrfoundry.app.analysis_resolution import AnalysisResolutionDialog
     from mrfoundry.app.main_window import MainWindow
 
 pytestmark = pytest.mark.gui
@@ -682,6 +683,146 @@ def test_the_hints_are_not_clipped_when_the_dialog_opens(
     qapp.processEvents()
     for label in (dialog.hint_label, dialog.spacing_hint_label):
         assert label.height() >= label.heightForWidth(label.width())
+    dialog.close()
+
+
+def _clipped_texts(dialog: "QWidget") -> list[str]:
+    """The visible labels of ``dialog`` that are lower than their text needs."""
+    from PySide6.QtWidgets import QLabel
+
+    return [
+        label.text()
+        for label in dialog.findChildren(QLabel)
+        if label.isVisible() and label.height() < label.heightForWidth(label.width())
+    ]
+
+
+def _reject_a_spacing(qapp: "QApplication", dialog: "AnalysisResolutionDialog") -> None:
+    """Enter an invalid voxel spacing and press OK, so that the dialog shows its message."""
+    from PySide6.QtWidgets import QDialogButtonBox
+
+    if not dialog.spacing_check.isChecked():
+        dialog.spacing_check.click()
+    dialog.spacing_edit.setText("x")
+    dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).click()
+    qapp.processEvents()
+    assert dialog.error_label.isVisible()
+
+
+def _set_screen(monkeypatch: pytest.MonkeyPatch, widget: "QWidget", height_px: int) -> None:
+    """Let ``widget`` be on a screen ``height_px`` high, whatever screen the test runs on."""
+    from PySide6.QtCore import QRect
+
+    class Screen:
+        def availableGeometry(self) -> QRect:
+            return QRect(0, 0, 1280, height_px)
+
+    monkeypatch.setattr(widget, "screen", Screen)
+
+
+@pytest.mark.parametrize("font_px", [None, 18])
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_no_text_is_clipped_with_the_invalid_length_message(
+    window: "MainWindow",
+    qapp: "QApplication",
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+    font_px: int | None,
+) -> None:
+    from mrfoundry.app.analysis_resolution import AnalysisResolutionDialog
+
+    window.set_language(language)
+    qapp.processEvents()
+    dialog = AnalysisResolutionDialog(window)
+    _set_screen(monkeypatch, window, 2000)  # high enough for all texts in any font
+    _set_screen(monkeypatch, dialog, 2000)
+    if font_px is not None:
+        font = dialog.font()
+        font.setPixelSize(font_px)
+        dialog.setFont(font)
+    dialog.show()
+    qapp.processEvents()
+    assert _clipped_texts(dialog) == []
+
+    _reject_a_spacing(qapp, dialog)
+    assert _clipped_texts(dialog) == []
+    scroll_bar = dialog.scroll_area.verticalScrollBar()
+    assert scroll_bar.maximum() == 0
+
+    opened_px = dialog.width()
+    dialog.resize(1, 1)  # as low and narrow as the user can make it
+    qapp.processEvents()
+    assert dialog.width() < opened_px
+    assert _clipped_texts(dialog) == []
+    assert scroll_bar.maximum() == 0
+    dialog.close()
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_the_buttons_stay_on_a_screen_too_low_for_the_texts(
+    window: "MainWindow", qapp: "QApplication", monkeypatch: pytest.MonkeyPatch, language: str
+) -> None:
+    from PySide6.QtCore import QPoint, Qt
+
+    from mrfoundry.app.analysis_resolution import AnalysisResolutionDialog
+
+    screen_px = 240
+    window.set_language(language)
+    qapp.processEvents()
+    dialog = AnalysisResolutionDialog(window)
+    _set_screen(monkeypatch, window, screen_px)
+    _set_screen(monkeypatch, dialog, screen_px)
+    dialog.show()
+    dialog.move(0, 0)
+    dialog.resize(dialog.width(), 1)
+    qapp.processEvents()
+    dialog.move(0, screen_px - dialog.frameGeometry().height())  # at the bottom of the screen
+    area = dialog.scroll_area
+
+    def rejected_field_is_in_view() -> bool:
+        top_left = dialog.spacing_edit.mapTo(area.viewport(), QPoint(0, 0))
+        return area.viewport().rect().contains(dialog.spacing_edit.rect().translated(top_left))
+
+    _reject_a_spacing(qapp, dialog)
+    assert rejected_field_is_in_view()
+    dialog.resize(1, 1)  # narrower: the texts need even more height
+    qapp.processEvents()
+    assert rejected_field_is_in_view()
+
+    assert dialog.frameGeometry().top() >= 0
+    assert dialog.frameGeometry().bottom() < screen_px
+    for widget in (dialog.error_label, dialog.buttons):
+        assert dialog.rect().contains(widget.geometry())
+    # The texts are whole and scroll, also with the keyboard.
+    assert _clipped_texts(dialog) == []
+    assert area.verticalScrollBar().maximum() > 0
+    assert area.focusPolicy() == Qt.FocusPolicy.StrongFocus
+    # The message is already shown, so nothing changes its size: also from a position that cuts
+    # only the border of the field, the whole field comes back into view.
+    for value in range(area.verticalScrollBar().maximum() + 1):
+        area.verticalScrollBar().setValue(value)
+        _reject_a_spacing(qapp, dialog)
+        assert rejected_field_is_in_view(), value
+    dialog.close()
+
+
+def test_a_dialog_that_grows_at_the_bottom_of_the_screen_moves_up(
+    window: "MainWindow", qapp: "QApplication", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app.analysis_resolution import AnalysisResolutionDialog
+
+    screen_px = 2000
+    dialog = AnalysisResolutionDialog(window)
+    _set_screen(monkeypatch, window, screen_px)
+    _set_screen(monkeypatch, dialog, screen_px)
+    dialog.show()
+    qapp.processEvents()
+    height_before = dialog.height()
+    dialog.move(0, screen_px - dialog.frameGeometry().height())
+    qapp.processEvents()
+    _reject_a_spacing(qapp, dialog)
+    assert dialog.height() > height_before
+    assert dialog.frameGeometry().bottom() < screen_px
     dialog.close()
 
 
