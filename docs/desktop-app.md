@@ -598,6 +598,23 @@ is added back. If the file is gone, the window's state is written. The status ba
 "Project saved: \<file>". A warning dialog appears if the file cannot be read, holds another
 casting model, or cannot be written.
 
+Another program can also change the settings of the project while the window has it open, for
+example `mrf set-mold`, `mrf set-alloy` or a second window. The settings are the mold top
+together with the parting plane (one setting, because the plane is measured along the mold top),
+the alloy and the project name. **Save** compares the window and the file with the project as the
+window last read or wrote it:
+
+- A setting changed only in the file is kept, and the window shows it after the save.
+- A setting changed only in the window is saved.
+- If both changed the same setting to different values, nothing is written yet. The dialog
+  "Project file changed" names each such setting with its value in the window and in the file.
+  "Save this window's version" replaces those values in the file. Cancel (the default) writes
+  nothing and keeps your changes in the window.
+
+The same holds for the save before an analysis or a report export, and for the save offered when
+you close the window or open another project. After Cancel the analysis or the export does not
+start, and the window and the project stay open.
+
 ### Save as
 
 **File > Save as...** asks for a project file ("Save project as", filter "mrFOUNDRY projects
@@ -607,10 +624,10 @@ after a question (see [Replacing files](#replacing-files)). The status bar then 
 
 - **With a project open** the dialog starts at the project's file. The project as the window
   holds it, unsaved changes of the mold top, the parting plane and the alloy included, is
-  written to the new file, merged with the analyses of the open file as **File > Save** merges
-  them. The window then holds the new file: its name is in the title bar and **File > Save**
-  writes to it. The old file is read but not changed. Choosing the open file itself is the same
-  as **File > Save**.
+  written to the new file, merged with the analyses and the settings of the open file as
+  **File > Save** merges them, with the same question when both changed a setting. The window
+  then holds the new file: its name is in the title bar and **File > Save** writes to it. The old
+  file is read but not changed. Choosing the open file itself is the same as **File > Save**.
   If the open file is gone, the project as the window holds it is written, without a warning.
   In two other cases the analyses of the open file cannot be merged. The project as the window
   holds it is then still written to the new file, and "Analyses not merged" says why:
@@ -721,4 +738,5 @@ every job, a save included: close the window again after it has finished.
 
 Without a job, closing the window (or Quit) with unsaved changes in the project asks "Unsaved
 changes": Save writes the project and closes the window once the save has succeeded (if it
-fails, the window stays open), Discard closes without saving, Cancel keeps the window open.
+fails or is cancelled, the window stays open), Discard closes without saving, Cancel keeps the
+window open.

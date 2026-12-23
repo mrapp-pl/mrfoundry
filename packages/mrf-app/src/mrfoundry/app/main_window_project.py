@@ -15,18 +15,27 @@ file dialogs, the question about unsaved changes and the error dialogs of a fail
 as is in :mod:`mrfoundry.app.main_window_save_as`.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, Qt
+from PySide6.QtWidgets import QMessageBox
 
-from mrfoundry.app import background_jobs
+from mrfoundry.app import background_jobs, main_window_mold
 from mrfoundry.app.error_texts import describe_error, show_error_dialog
 from mrfoundry.app.project_file_name import project_output_path
+from mrfoundry.app.project_panel import mold_top_label, parting_height_text
 from mrfoundry.project import LoadedProject
-from mrfoundry.workflow import ImportResult
+from mrfoundry.workflow import (
+    ImportResult,
+    MoldSetting,
+    ProjectSetting,
+    SettingConflict,
+    SettingConflictError,
+    SettingValue,
+)
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
@@ -177,37 +186,150 @@ def save_current_project(window: "MainWindow", then: Callable[[], object] | None
     """Write the open project to its file in a background job; return whether it started.
 
     Analyses are stored when they finish, so the file is normally up to date already.
-    Another program (for example ``mrf analyze``) may have added analyses to the file
-    since the window read it, so saving reads the file again and merges with
+    Another program (for example ``mrf analyze`` or ``mrf set-mold``) may have changed the
+    file since the window read it, so saving reads the file again and merges with
     ``mrfoundry.workflow.merge_stored_analyses``: every analysis in the file is kept,
-    and one the window holds but the file lacks is added back. When the file is gone
-    (for example moved away), the state the window holds is written. The project panel
-    then lists the saved analyses. A warning dialog tells when the file cannot be read,
+    one the window holds but the file lacks is added back, and a setting (mold top with
+    parting plane, alloy, name) changed only in the file is kept. When the window and the
+    file changed the same setting to different values, the user is asked before anything is
+    written (:func:`ask_setting_conflicts`). When the file is gone
+    (for example moved away), the state the window holds is written. The window then
+    shows the project as saved. A warning dialog tells when the file cannot be read,
     holds another casting model, or cannot be written. Returns ``False`` without a
     project or while another job runs.
 
     ``then``, if given, is called on the GUI thread once the save has succeeded and the
-    job has ended (so it may start another job); not when the save fails.
+    job has ended (so it may start another job); not when the save fails or is cancelled.
     """
     window.parting_plane_panel.commit_pending_input()
+    return _start_save(window, then)
+
+
+def _start_save(
+    window: "MainWindow",
+    then: Callable[[], object] | None,
+    accepted: Collection[SettingConflict] = (),
+) -> bool:
+    """Start the save job; ``accepted`` are the conflicts decided for the window's values."""
     loaded, path = window._loaded_project, window._project_path
     if loaded is None or path is None or window.is_busy:
         return False
     started = window._start_job(
         JOB_SAVE_PROJECT,
-        partial(background_jobs.save_project, path, loaded),
+        partial(
+            background_jobs.save_project,
+            path,
+            loaded,
+            base=window._saved_project,
+            accepted=accepted,
+        ),
         on_success=partial(window._on_project_saved, path),
-        on_failure=partial(window._show_project_error, path, saving=True),
+        on_failure=partial(_on_save_failed, window, path, then),
     )
     if started:
         window._after_save = then
     return started
 
 
+def _on_save_failed(
+    window: "MainWindow", path: Path, then: Callable[[], object] | None, error: BaseException
+) -> None:
+    """Ask about settings changed on both sides, or show why the project was not saved."""
+    if not isinstance(error, SettingConflictError):
+        window._show_project_error(path, error, saving=True)
+    elif ask_setting_conflicts(window, path, error.conflicts):
+        window._retry_job = partial(_start_save, window, then, error.conflicts)
+
+
+def ask_setting_conflicts(
+    window: "MainWindow",
+    path: Path,
+    conflicts: Collection[SettingConflict],
+    new_file: Path | None = None,
+) -> bool:
+    """Ask whether to save the window's values of settings that ``path`` holds differently.
+
+    ``new_file`` is the file File > Save as writes; the open file ``path`` then keeps its
+    values. Returns ``False`` (the default) to write nothing.
+    """
+    settings = "\n\n".join(_conflict_text(window, conflict) for conflict in conflicts)
+    if new_file is None:
+        consequence = QCoreApplication.translate(
+            "MainWindow",
+            "Saving this window's version replaces the values in the file. Cancel writes "
+            "nothing and keeps your changes in the window; File > Save as can write them to "
+            "another file.",
+        )
+    else:
+        consequence = QCoreApplication.translate(
+            "MainWindow",
+            "Saving this window's version writes its values to {new}; {old} keeps its own. "
+            "Cancel writes nothing and keeps your changes in the window.",
+        ).format(new=new_file.name, old=path.name)
+    question = QCoreApplication.translate(
+        "MainWindow",
+        "Another program changed the project file {name} while it was open here. These "
+        "settings were changed both in this window and in the file:",
+    ).format(name=path.name)
+    box = QMessageBox(window)
+    box.setIcon(QMessageBox.Icon.Warning)
+    # A project name, alloy id or file name may contain "<": never read it as rich text.
+    box.setTextFormat(Qt.TextFormat.PlainText)
+    box.setWindowTitle(QCoreApplication.translate("MainWindow", "Project file changed"))
+    box.setText(f"{question}\n\n{settings}\n\n{consequence}")
+    save_button = box.addButton(
+        QCoreApplication.translate("MainWindow", "Save this window's version"),
+        QMessageBox.ButtonRole.AcceptRole,
+    )
+    cancel_button = box.addButton(QMessageBox.StandardButton.Cancel)
+    box.setEscapeButton(cancel_button)
+    box.setDefaultButton(cancel_button)
+    box.exec()
+    return box.clickedButton() is save_button
+
+
+def _conflict_text(window: "MainWindow", conflict: SettingConflict) -> str:
+    """Name the setting of ``conflict`` and give its value in the window and in the file."""
+    match conflict.setting:
+        case ProjectSetting.MOLD:
+            setting = QCoreApplication.translate("MainWindow", "Mold top and parting plane")
+        case ProjectSetting.ALLOY:
+            setting = QCoreApplication.translate("MainWindow", "Alloy")
+        case ProjectSetting.NAME:
+            setting = QCoreApplication.translate("MainWindow", "Project name")
+    return QCoreApplication.translate(
+        "MainWindow", "{setting}\n- in this window: {window}\n- in the file: {file}"
+    ).format(
+        setting=setting,
+        window=_setting_text(window, conflict.held),
+        file=_setting_text(window, conflict.on_disk),
+    )
+
+
+def _setting_text(window: "MainWindow", value: SettingValue) -> str:
+    if isinstance(value, MoldSetting) and value.orientation is not None:
+        direction = mold_top_label(value.orientation, window.decimal_point())
+        if value.parting_plane is None:
+            return QCoreApplication.translate(
+                "MainWindow", "mold top {direction}, no parting plane"
+            ).format(direction=direction)
+        return QCoreApplication.translate(
+            "MainWindow", "mold top {direction}, parting plane at {offset} mm"
+        ).format(
+            direction=direction,
+            offset=parting_height_text(value.parting_plane.offset_m, window.decimal_point()),
+        )
+    if isinstance(value, str) and value.strip():
+        return value
+    return QCoreApplication.translate("MainWindow", "not set")
+
+
 def on_project_saved(window: "MainWindow", path: Path, loaded: object) -> None:
-    """Hold the project as it was saved to ``path`` and tell so in the status bar."""
+    """Hold and show the project as it was saved to ``path``; tell so in the status bar."""
     assert isinstance(loaded, LoadedProject)
+    shown_mold = (window.mold_orientation, window.parting_plane)
     window._refresh_project(loaded)
+    main_window_mold.show_refreshed_mold(window, shown_mold)
     window._set_modified(False)
     window._remember_project(path)
     window._job_done_message = QCoreApplication.translate(
@@ -216,8 +338,12 @@ def on_project_saved(window: "MainWindow", path: Path, loaded: object) -> None:
 
 
 def refresh_project(window: "MainWindow", loaded: LoadedProject) -> None:
-    """Hold ``loaded`` as the open project and list its analyses, keeping the selection."""
+    """Hold ``loaded``, just read from the file or written to it, as the open project.
+
+    Its analyses are listed, keeping the selection.
+    """
     window._loaded_project = loaded
+    window._saved_project = loaded
     window.project_panel.set_project(loaded.project, window._project_path)
     window.workflow_steps_panel.set_project(loaded)
     record = window._shown.record if window._shown is not None else None

@@ -17,17 +17,18 @@ Save as has two cases:
   an analysis only while it runs on a project (``mrfoundry.workflow.run_distance_analysis``).
 """
 
+from collections.abc import Collection
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from PySide6.QtCore import QCoreApplication
 
-from mrfoundry.app import background_jobs
+from mrfoundry.app import background_jobs, main_window_mold, main_window_project
 from mrfoundry.app.error_texts import describe_error, show_error_dialog
 from mrfoundry.app.file_suffix import file_stem
 from mrfoundry.app.project_file_name import PROJECT_SUFFIX
-from mrfoundry.workflow import ProjectMismatchError
+from mrfoundry.workflow import ProjectMismatchError, SettingConflict, SettingConflictError
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
@@ -85,12 +86,7 @@ def save_project_as(window: "MainWindow", target: Path) -> bool:
     if source is not None and held is not None:
         if _same_file(source, target):
             return window.save_current_project()
-        return window._start_job(
-            JOB_SAVE_PROJECT_AS,
-            partial(background_jobs.save_project_as, source, target, held),
-            on_success=partial(_on_project_saved_as, window, source, target),
-            on_failure=partial(window._show_project_error, target, saving=True),
-        )
+        return _start_save_as(window, source, target)
     result = window._import_result
     if result is None:
         return False
@@ -100,6 +96,41 @@ def save_project_as(window: "MainWindow", target: Path) -> bool:
         on_success=partial(_on_model_saved_as_project, window),
         on_failure=partial(window._show_project_error, target, saving=True),
     )
+
+
+def _start_save_as(
+    window: "MainWindow", source: Path, target: Path, accepted: Collection[SettingConflict] = ()
+) -> bool:
+    """Start the job that writes the open project to ``target``.
+
+    ``accepted`` are the conflicts decided for the window's values.
+    """
+    held = window._loaded_project
+    if held is None:
+        return False
+    return window._start_job(
+        JOB_SAVE_PROJECT_AS,
+        partial(
+            background_jobs.save_project_as,
+            source,
+            target,
+            held,
+            base=window._saved_project,
+            accepted=accepted,
+        ),
+        on_success=partial(_on_project_saved_as, window, source, target),
+        on_failure=partial(_on_save_as_failed, window, source, target),
+    )
+
+
+def _on_save_as_failed(
+    window: "MainWindow", source: Path, target: Path, error: BaseException
+) -> None:
+    """Ask about settings changed on both sides, or show why ``target`` was not written."""
+    if not isinstance(error, SettingConflictError):
+        window._show_project_error(target, error, saving=True)
+    elif main_window_project.ask_setting_conflicts(window, source, error.conflicts, target):
+        window._retry_job = partial(_start_save_as, window, source, target, error.conflicts)
 
 
 def _same_file(first: Path, second: Path) -> bool:
@@ -113,7 +144,9 @@ def _same_file(first: Path, second: Path) -> bool:
 def _on_project_saved_as(window: "MainWindow", source: Path, target: Path, saved: object) -> None:
     assert isinstance(saved, background_jobs.SavedAs)
     window._project_path = target
+    shown_mold = (window.mold_orientation, window.parting_plane)
     window._refresh_project(saved.loaded)
+    main_window_mold.show_refreshed_mold(window, shown_mold)
     window._set_modified(False)  # also sets the window title with the new file name
     window._remember_project(target)
     window._job_done_message = _saved_message(target)

@@ -127,7 +127,7 @@ def mold_top_label(orientation: MoldOrientation, decimal_point: str = C_DECIMAL_
     return f"({separator.join(parts)})"
 
 
-def _parting_height_text(offset_m: float, decimal_point: str) -> str:
+def parting_height_text(offset_m: float, decimal_point: str) -> str:
     """Return the height of the parting plane in millimeters (no unit), as its panel shows it.
 
     Rounded to :data:`~mrfoundry.app.parting_range.PARTING_HEIGHT_DECIMALS` by Qt, as the
@@ -417,7 +417,7 @@ class ProjectPanel(QDockWidget):
             else:
                 lines.append(
                     self.tr("Parting plane: {offset} mm along the mold top").format(
-                        offset=_parting_height_text(plane.offset_m, self.decimal_point())
+                        offset=parting_height_text(plane.offset_m, self.decimal_point())
                     )
                 )
         alloy_id = self._project.alloy_id

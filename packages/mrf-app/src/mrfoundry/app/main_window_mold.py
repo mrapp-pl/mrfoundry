@@ -169,6 +169,24 @@ def set_parting_plane(window: "MainWindow", offset_m: float | None) -> bool:
     return True
 
 
+def show_refreshed_mold(
+    window: "MainWindow", shown: tuple[MoldOrientation | None, PartingPlane | None]
+) -> None:
+    """Draw the mold settings of the project the window holds now, instead of ``shown``.
+
+    For a project read back or merged from its file, where another program (``mrf set-mold``)
+    may have changed them. The view turns only for another mold top, and nothing is drawn
+    again when both are the same as before.
+    """
+    if shown == (window.mold_orientation, window.parting_plane):
+        return
+    if window.parting_plane_actor is not None:
+        # Drawn again below; hidden, the old plane does not count when the view is fitted.
+        window.parting_plane_actor.SetVisibility(False)
+    show_mold_top(window, turn_view=window.mold_orientation != shown[0])
+    show_parting_plane(window)
+
+
 def show_parting_plane(window: "MainWindow") -> None:
     """Draw the parting plane as a semi-transparent square over the model."""
     if window.plotter is None:
