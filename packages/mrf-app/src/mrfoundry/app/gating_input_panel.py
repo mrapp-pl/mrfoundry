@@ -60,7 +60,7 @@ from enum import Enum, auto
 from pathlib import Path
 from typing import Final, cast, get_args
 
-from PySide6.QtCore import QCoreApplication, QEvent, QLocale, Qt, QTimer, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -86,7 +86,7 @@ from mrfoundry.app.gating_input_file import (
 )
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.numeric_input import parse_decimal
-from mrfoundry.app.parting_range import PARTING_HEIGHT_DECIMALS
+from mrfoundry.app.parting_range import parting_height_text
 from mrfoundry.app.path_checks import path_exists
 from mrfoundry.app.project_panel import mold_top_label
 from mrfoundry.app.side_panel import (
@@ -140,6 +140,8 @@ _WRAP_WIDTH_PX = 260
 """A word wider than this, such as a file name, breaks at any character."""
 _SHOWN_DIGITS = 15
 """Significant digits of a shown number: as many as every float keeps (``sys.float_info.dig``)."""
+_COMPARED_DIGITS = 12
+"""Significant digits that tell two levels apart: a conversion changes only later ones."""
 _MIN_EDIT_CHARS = 8
 _MAX_EDIT_CHARS = 24
 """A field is at least as wide as its text, up to this many digits; then the tool tip has it."""
@@ -688,6 +690,9 @@ class GatingInputPanel(QDockWidget):
         self._casting_range_m: tuple[float, float] | None = None
         self._levels_mold_top: MoldOrientation | None = None
         """The mold top that the levels were entered for, ``None`` if there was none."""
+        self._levels: tuple[str, str] = ("", "")
+        self._former_levels: dict[tuple[str, str], MoldOrientation] = {}
+        """Levels that were there when the mold top changed, with the one they were right for."""
         # The widths depend on the font, which the fields get after the panel.
         self._font_timer = QTimer(self)
         self._font_timer.setSingleShot(True)
@@ -953,8 +958,21 @@ class GatingInputPanel(QDockWidget):
         self.inputs_changed.emit()
 
     def _on_level_changed(self) -> None:
-        if not self._loading:
+        levels = self._levels_read()
+        if levels != self._levels and not self._loading:
             self._levels_mold_top = self._mold_top
+        self._levels = levels
+
+    def _levels_read(self) -> tuple[str, str]:
+        """The levels as numbers: equal for two ways to write one, such as ``200`` and ``200.0``."""
+
+        def read(entry: _NumberEntry) -> str:
+            value = entry.value
+            if value is None:
+                return str(entry.state())
+            return format_significant(display_zero(m_to_mm(value)), _COMPARED_DIGITS)
+
+        return read(self.gate_level), read(self.metal_level)
 
     def _refresh(self) -> None:
         """Show the fields in use, their problems and the state of the file."""
@@ -1161,6 +1179,8 @@ class GatingInputPanel(QDockWidget):
         """
         if (mold_top, casting_range_m) == (self._mold_top, self._casting_range_m):
             return
+        if mold_top != self._mold_top and self._has_level and self._levels_mold_top is not None:
+            self._former_levels[self._levels] = self._levels_mold_top
         self._mold_top, self._casting_range_m = mold_top, casting_range_m
         if self._levels_mold_top is None or not self._has_level:
             self._levels_mold_top = mold_top
@@ -1183,6 +1203,7 @@ class GatingInputPanel(QDockWidget):
     def confirm_levels(self) -> None:
         """Take the entered levels as right for the present mold top."""
         self._levels_mold_top = self._mold_top
+        self._former_levels.pop(self._levels, None)
         self._on_changed()
 
     def set_calculation_state(self, enabled: bool, reason: str) -> None:
@@ -1270,6 +1291,7 @@ class GatingInputPanel(QDockWidget):
             self._loading = False
         self._path = None
         self._levels_mold_top = self._mold_top
+        self._former_levels.clear()
         self._saved_state = self._state()
         self._set_tab_order()
         self.scroll_area.verticalScrollBar().setValue(0)
@@ -1523,11 +1545,10 @@ class GatingInputPanel(QDockWidget):
         if reason:
             self._show_error(title, f"{unchanged.format(name=path.name)}\n\n{reason}")
             return False
-        levels = (self.gate_level.value, self.metal_level.value)
         self._show_content(content)
-        # The same levels again are no answer to whether they are right for the new mold top.
-        if (self.gate_level.value, self.metal_level.value) != levels:
-            self._levels_mold_top = self._mold_top
+        # Levels known from another mold top come back with it: loading them is no answer to
+        # whether they are right for the present one.
+        self._levels_mold_top = self._former_levels.get(self._levels, self._mold_top)
         self._path = path
         self._saved_state = self._state()
         self.retranslate_ui()
@@ -1857,7 +1878,10 @@ class GatingInputPanel(QDockWidget):
         ).format(direction=self._direction_text(self._mold_top))
         if self._casting_range_m is None:
             return text
-        low, high = map(self._height_text, self._casting_range_m)
+        low, high = (
+            localize_number(parting_height_text(height_m), self.decimal_point())
+            for height_m in self._casting_range_m
+        )
         casting = self.tr("The bottom of the casting is at {low} mm, its top at {high} mm.").format(
             low=low, high=high
         )
@@ -1880,14 +1904,6 @@ class GatingInputPanel(QDockWidget):
 
     def _direction_text(self, mold_top: MoldOrientation) -> str:
         return mold_top_label(mold_top, self.decimal_point())
-
-    def _height_text(self, height_m: float) -> str:
-        """A height in mm, rounded as the Parting plane panel shows it, without trailing zeros."""
-        locale = QLocale.c()  # Qt rounds a tie as in the spin box there, Python does not
-        locale.setNumberOptions(QLocale.NumberOption.OmitGroupSeparator)
-        rounded_mm = float(locale.toString(m_to_mm(height_m), "f", PARTING_HEIGHT_DECIMALS))
-        shown = format_significant(display_zero(rounded_mm), _SHOWN_DIGITS)
-        return localize_number(shown, self.decimal_point())
 
     def gate_level_note_text(self) -> str:
         """Return which level the calculation takes for the empty field."""
@@ -1919,8 +1935,10 @@ class GatingInputPanel(QDockWidget):
         )
 
     def status_text(self) -> str:
-        """Return how many values are missing or wrong."""
+        """Return how many values are missing or wrong, or that the levels need a check."""
         count = len(self._problems())
+        if not count and self.levels_need_check:
+            return self.tr("No value is missing, but the levels have to be checked.")
         if not count:
             return self.tr("No value is missing or wrong.")
         return self.tr(

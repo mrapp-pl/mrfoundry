@@ -560,24 +560,26 @@ def _assert_does_not_wait(window: MainWindow) -> None:
 
 
 @pytest.mark.parametrize(
-    ("language", "check", "reason", "note"),
+    ("language", "check", "reason", "status", "note"),
     [
         (
             "en",
             "The mold top was +Z when the levels were entered, and is \N{MINUS SIGN}Z now.",
             "To calculate, check the levels",
+            "No value is missing, but the levels have to be checked.",
             "were entered for another mold top. Correct or confirm them there",
         ),
         (
             "pl",
             "Gdy wpisywano poziomy, górą formy był kierunek +Z, a teraz jest \N{MINUS SIGN}Z.",
             "Aby obliczyć, sprawdź poziomy",
+            "Nie ma brakujących wartości, ale trzeba sprawdzić poziomy.",
             "wpisano dla innej góry formy. Popraw je tam albo potwierdź",
         ),
     ],
 )
 def test_levels_entered_for_another_mold_top_wait_for_a_check(
-    session: _Session, language: str, check: str, reason: str, note: str
+    session: _Session, language: str, check: str, reason: str, status: str, note: str
 ) -> None:
     window = session.start(language=language)
     session.new_project()
@@ -590,6 +592,7 @@ def test_levels_entered_for_another_mold_top_wait_for_a_check(
     _assert_waits(window)
     assert panel.levels_check_label.text().startswith(check)
     assert panel.calculate_label.text().startswith(reason)
+    assert panel.status_label.text() == status
     assert results.result is None
     assert note in results.note_label.text()
     # The levels are as they were entered, and the inputs count as saved.
@@ -673,6 +676,42 @@ def test_a_loaded_file_answers_only_with_other_levels(session: _Session) -> None
     _assert_waits(window)
     session.load(**_ON_THE_TURNED_BOX)
     _assert_does_not_wait(window)
+
+
+def test_levels_of_the_old_mold_top_loaded_after_an_edit_ask_again(
+    session: _Session, dialogs: _Dialogs
+) -> None:
+    window = session.start()
+    session.new_project()
+    session.load()
+    window.set_mold_top("-z")
+    panel = window.gating_input_panel
+    panel.metal_level.edit.setText("210")
+    _assert_does_not_wait(window)
+    dialogs.answers = [QMessageBox.StandardButton.Discard]
+    session.load()
+    _assert_waits(window)
+    panel.confirm_levels_button.click()
+    session.load()  # confirmed for this mold top
+    _assert_does_not_wait(window)
+
+
+def test_the_same_level_written_in_another_way_is_no_answer(
+    session: _Session, dialogs: _Dialogs
+) -> None:
+    window = session.start()
+    session.new_project()
+    session.load()
+    panel = window.gating_input_panel
+    panel.metal_level.edit.setText("104.8")
+    window.set_mold_top("-z")
+    for text in ("104.8 ", "104,8", "104.80"):
+        panel.metal_level.edit.setText(text)
+        _assert_waits(window)
+    assert panel.metal_level.value != 0.1048, "the conversion changes the last digit"
+    dialogs.answers = [QMessageBox.StandardButton.Discard]
+    session.load(metal_level_m=0.1048)
+    _assert_waits(window)
 
 
 def test_a_mold_top_changed_in_the_file_asks_for_the_levels(session: _Session) -> None:

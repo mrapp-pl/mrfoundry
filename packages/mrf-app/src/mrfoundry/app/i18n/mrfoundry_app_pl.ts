@@ -1334,6 +1334,10 @@
         <translation>Poza plikiem pozostają wartości niewybranej metody czasu zalewania albo wyłączonego filtra.</translation>
     </message>
     <message>
+        <source>No value is missing, but the levels have to be checked.</source>
+        <translation>Nie ma brakujących wartości, ale trzeba sprawdzić poziomy.</translation>
+    </message>
+    <message>
         <source>No value is missing or wrong.</source>
         <translation>Nie ma wartości brakujących ani błędnych.</translation>
     </message>

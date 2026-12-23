@@ -362,9 +362,9 @@ def _run(request: GatingRequest, _report_stage: StageReporter) -> Result[GatingC
 def calculate(window: MainWindow) -> bool:
     """Calculate the gating system in the background; nothing is stored.
 
-    Returns whether the job started: ``False`` while another job runs, and when the mold top or an
-    input is missing. The action and the button are disabled then, and a text in the input panel
-    says what to do.
+    Returns whether the job started: ``False`` while another job runs, when the mold top or an
+    input is missing, and while the levels wait for a check. The action and the button are disabled
+    then, and a text in the input panel says what to do.
     """
     window.parting_plane_panel.commit_pending_input()
     request = _request(window)
