@@ -91,6 +91,7 @@ from mrfoundry.workflow.gating import (
     ENTERED_INGATE_AREA_QUANTITY,
     INGATE_ABOVE_METAL_QUANTITY,
     INGATE_LEVEL_QUANTITY,
+    LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY,
     POURED_MASS_QUANTITY,
     RISER_VOLUME_QUANTITY,
 )
@@ -749,6 +750,12 @@ class FieldPanel(QDockWidget):
                 "It is left out and has no velocity; the flow is divided among the ingates below "
                 "the metal level, if there are any. The element areas from the gating ratio, the "
                 "choke and the pour time are not adjusted."
+            )
+        if warning.quantity == LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY:
+            return self.tr(
+                "The loss coefficient was calibrated with another method of the effective head "
+                "than the one that sizes the choke, or its method is not stated. The choke area "
+                "is right only if the two methods give the same effective head."
             )
         if warning.quantity == ENTERED_INGATE_AREA_QUANTITY:
             return self.tr(
