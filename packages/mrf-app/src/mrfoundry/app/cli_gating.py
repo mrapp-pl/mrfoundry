@@ -2,7 +2,7 @@
 
 Usage::
 
-    mrf gating <project.mrcast> --inputs FILE [--json PATH] [--html PATH] [--force]
+    mrf gating <project.mrcast> --inputs FILE [--json PATH] [--html PATH] [--pdf PATH] [--force]
 
 It runs :func:`mrfoundry.workflow.calculate_gating` (ADR 0016) on the casting model and the mold
 top of the project with the inputs of a TOML file, whose format is in
@@ -31,16 +31,20 @@ through a temporary file as the other outputs of ``mrf``; an existing one is rep
 ``--force``, and the project and the input file never.
 
 ``--html`` writes the same result as one self-contained page
-(:func:`mrfoundry.report.gating_page.render_gating_page`) by the same rules, and never to the file
-of ``--json``. Both texts are made before the first file is written. The JSON file is written
-first: when the HTML file then fails, the JSON file stays, and the error says so.
+(:func:`mrfoundry.report.gating_page.render_gating_page`) by the same rules. ``--pdf`` writes the
+print variant of that page, with the exact SI values in the text, through the draft PDF writer of
+the project report (:func:`mrfoundry.app.report_pdf.html_to_pdf_bytes`).
+
+Two outputs of one call are never the same file. The content of every file is made before the first
+one is written, in the order JSON, HTML, PDF. When one then fails, those written before it stay,
+the error names them, and the later ones are not written.
 
 An error of the calculation names the parameters of its functions and counts list entries from 0.
 It is printed with the keys of the input file, counted from 1 as the reader of the file does
 (:func:`_with_file_keys`).
 
 Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line. ``cli.py`` registers
-the command with :func:`add_gating_parser`. This module does not import Qt.
+the command with :func:`add_gating_parser`. This module imports Qt only to write a PDF.
 """
 
 from __future__ import annotations
@@ -51,6 +55,8 @@ import math
 import os
 import re
 from collections.abc import Iterable, Mapping, Sequence
+from functools import partial
+from itertools import combinations
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO
 
@@ -231,7 +237,15 @@ def add_gating_parser(commands: argparse._SubParsersAction[argparse.ArgumentPars
         ),
     )
     parser.add_argument(
-        "--force", action="store_true", help="overwrite the JSON or HTML file if it exists"
+        "--pdf",
+        metavar="PATH",
+        help=(
+            "also write the content of that page as a draft PDF, with the exact SI values in the "
+            "text"
+        ),
+    )
+    parser.add_argument(
+        "--force", action="store_true", help="overwrite the JSON, HTML or PDF file if it exists"
     )
     parser.set_defaults(handler=run_gating)
 
@@ -251,13 +265,16 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     project, inputs_path = Path(args.project), Path(args.inputs)
     if not path_is_file(project):
         raise FileNotFoundError(f"project file not found: {project}")
-    json_path = None if args.json is None else Path(args.json)
-    html_path = None if args.html is None else Path(args.html)
-    for kind, output in (("JSON", json_path), ("HTML", html_path)):
-        if output is not None:
-            _require_replaceable(kind, output, project, inputs_path, overwrite=args.force)
-    if json_path is not None and html_path is not None and _same_file(json_path, html_path):
-        raise ValueError(f"the HTML file must differ from the JSON file: {html_path}")
+    paths = {
+        kind: Path(path)
+        for kind, path in (("JSON", args.json), ("HTML", args.html), ("PDF", args.pdf))
+        if path is not None
+    }
+    for kind, output in paths.items():
+        _require_replaceable(kind, output, project, inputs_path, overwrite=args.force)
+    for (first_kind, first), (kind, output) in combinations(paths.items(), 2):
+        if _same_file(first, output):
+            raise ValueError(f"the {kind} file must differ from the {first_kind} file: {output}")
 
     try:
         given = read_gating_input_file(inputs_path)
@@ -305,9 +322,18 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         source_keys=result.source_keys,
         warning_count=len(imported.warnings) + len(result.warnings),
     )
-    outputs: list[tuple[str, Path, str]] = []
-    if json_path is not None:
-        content = gating_json(
+    render_page = partial(
+        render_gating_page,
+        inputs,
+        result,
+        project_name=loaded.project.name,
+        mold_top=mold_top_text,
+        gate_level_source=_GATE_LEVEL_SOURCES[gate_level_source],
+        import_warnings=import_warnings,
+    )
+    contents: dict[str, bytes] = {}
+    if "JSON" in paths:
+        contents["JSON"] = gating_json(
             rows,
             inputs=inputs,
             snap_distances_m=snap_distances_m,
@@ -316,36 +342,47 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             source_keys=result.source_keys,
             import_warnings=import_warnings,
             warnings=result.warnings,
-        )
-        outputs.append(("JSON", json_path, content))
-    if html_path is not None:
-        content = render_gating_page(
-            inputs,
-            result,
-            project_name=loaded.project.name,
-            mold_top=mold_top_text,
-            gate_level_source=_GATE_LEVEL_SOURCES[gate_level_source],
-            import_warnings=import_warnings,
-        )
-        outputs.append(("HTML", html_path, content))
-    written = ""
-    for kind, path, content in outputs:
+        ).encode("utf-8")
+    if "HTML" in paths:
+        contents["HTML"] = render_page().encode("utf-8")
+    if "PDF" in paths:
+        contents["PDF"] = _pdf_bytes(render_page(for_print=True))
+    written: list[str] = []
+    for kind, path in paths.items():
         try:
-            write_report_bytes(
-                path, content.encode("utf-8"), error_prefix=f"cannot write the {kind} file: "
-            )
+            write_report_bytes(path, contents[kind], error_prefix=f"cannot write the {kind} file: ")
         except OSError as exc:
             if not written:
                 raise
-            reason = f"{exc.strerror or exc} ({written})"
+            reason = f"{exc.strerror or exc} ({'; '.join(written)})"
             raise type(exc)(exc.errno, reason, os.fspath(path)) from exc
-        written = f"the {kind} file was written: {path}"
+        written.append(f"the {kind} file was written: {path}")
         lines.append(f"wrote {path}")
     for line in lines:
         print(line, file=out)
     for message in (w.message for source in (imported, result) for w in source.warnings):
         print(f"warning: {message}", file=err)
     return EXIT_OK
+
+
+def _pdf_bytes(page: str) -> bytes:
+    """The draft PDF of ``page``. Without the Qt libraries or a font the error is a ``ValueError``,
+    which ``cli.main`` reports like any other."""
+    from mrfoundry.app.report_export import PdfFontsMissingError
+
+    try:
+        from mrfoundry.app.report_pdf import html_to_pdf_bytes
+    except ImportError as exc:
+        if (exc.name or "").startswith("mrfoundry"):
+            raise  # our own module is broken: a program error, not the environment
+        detail = " ".join(str(exc).split())  # one line, whatever the loader printed
+        raise ValueError(
+            f"the PDF file needs the Qt libraries, and one could not be loaded: {detail}"
+        ) from exc
+    try:
+        return html_to_pdf_bytes(page)
+    except PdfFontsMissingError as exc:
+        raise ValueError(str(exc)) from exc
 
 
 def _with_file_keys(message: str) -> str:

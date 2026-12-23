@@ -5,6 +5,7 @@ and source keys that name no real source. The section inside the page has its ow
 (``test_gating_section.py``).
 """
 
+import dataclasses
 import html
 import re
 
@@ -15,7 +16,7 @@ from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.t0 import boxes_union_mesh
 from mrfoundry.report.gating_page import render_gating_page
 from mrfoundry.report.gating_section import render_gating_section
-from mrfoundry.report.html import _BROWSER_PRINT_CSS, _CSS, _SCREEN_CSS
+from mrfoundry.report.html import _BROWSER_PRINT_CSS, _CSS, _FOR_PRINT, _PRINT_CSS, _SCREEN_CSS
 from mrfoundry.workflow.gating import (
     GatingCalculation,
     GatingInputs,
@@ -65,6 +66,8 @@ def result() -> Result[GatingCalculation]:
 def _page(result: Result[GatingCalculation], text: str = "Fictitious", **kwargs: object) -> str:
     warnings = kwargs.get("import_warnings", ())
     assert isinstance(warnings, tuple)
+    for_print = kwargs.get("for_print", False)
+    assert isinstance(for_print, bool)
     return render_gating_page(
         INPUTS,
         result,
@@ -72,6 +75,7 @@ def _page(result: Result[GatingCalculation], text: str = "Fictitious", **kwargs:
         mold_top=text,
         gate_level_source=text,
         import_warnings=warnings,
+        for_print=for_print,
     )
 
 
@@ -113,3 +117,103 @@ def test_hostile_text_is_escaped(result: Result[GatingCalculation]) -> None:
     assert page.count(html.escape(HOSTILE) + PDF) == 6
     assert page.count(RLO) == page.count(PDF)
     assert page.count("</title>") == page.count("</h1>") == 1
+
+
+def _values(page: str) -> list[tuple[str, str]]:
+    """Every number of a screen page: the shown text and the exact SI value."""
+    return [
+        (html.unescape(shown), html.unescape(si))
+        for si, shown in re.findall(r'<span data-si="([^"]*)"[^>]*>(.*?)</span>', page)
+    ]
+
+
+def test_the_print_variant_has_every_exact_si_value_in_the_text(
+    result: Result[GatingCalculation],
+) -> None:
+    screen, page = _page(result), _page(result, for_print=True)
+    values = _values(screen)
+    changed = [(shown, si) for shown, si in values if shown != si]
+    assert changed
+    assert len(changed) < len(values)
+    texts = [shown if shown == si else f"{shown} ({si})" for shown, si in values]
+    # The wide tables are split there, which moves cells, so count the texts.
+    plain = html.unescape(re.sub(r"<[^>]*>", "\n", page))
+    for text in set(texts):
+        assert plain.count(text) >= texts.count(text), text
+    assert "data-si" not in page
+    assert "title=" not in page
+    assert "tooltip" not in page
+    assert "is printed in parentheses after it. The numbers in the warnings can be rounded" in page
+    assert f"<style>{_CSS}{_PRINT_CSS}</style>" in page
+    assert page == _page(result, for_print=True)
+
+
+def test_the_screen_variant_is_the_default_and_does_not_change(
+    result: Result[GatingCalculation],
+) -> None:
+    before = _page(result)
+    _page(result, for_print=True)
+    assert _page(result) == _page(result, for_print=False) == before
+    assert "attribute and the tooltip of the value" in before
+    assert "printed in parentheses" not in before
+
+
+def test_the_print_flag_is_reset_after_an_error(result: Result[GatingCalculation]) -> None:
+    other = dataclasses.replace(INPUTS, gating_mass_kg=6.0)
+    with pytest.raises(ValueError, match="gating_mass_kg differs"):
+        render_gating_page(
+            other, result, project_name="", mold_top="", gate_level_source="", for_print=True
+        )
+    assert not _FOR_PRINT.get()
+
+
+def _ingate_tables(page: str) -> list[list[list[str]]]:
+    """The rows of cells of every table with one row per ingate."""
+    tables = [
+        [re.findall(r"<t[hd][^>]*>(.*?)</t[hd]>", row) for row in re.findall(r"<tr>.*?</tr>", body)]
+        for body in re.findall(r"<table[^>]*>(.*?)</table>", page, re.S)
+    ]
+    return [table for table in tables if table and table[0][0] == "Ingate"]
+
+
+def test_the_ingate_tables_are_split_for_print_without_losing_a_column(
+    result: Result[GatingCalculation],
+) -> None:
+    """Side by side, the columns with the exact values are so narrow that numbers break."""
+    positions, velocities = _ingate_tables(_page(result))
+    split = _ingate_tables(_page(result, for_print=True))
+    assert len(split) == 4
+    for whole, first, second in ((positions, *split[:2]), (velocities, *split[2:])):
+        assert first[0] + second[0][1:] == whole[0]
+        assert len(first) == len(second) == len(whole)
+        assert [row[0] for row in first] == [row[0] for row in second]
+        assert max(len(row) for row in first + second) <= 4
+    # One coordinate per line.
+    assert split[0][1][1] == "0 mm (0.0 m),<br>50 mm (0.05 m),<br>0 mm (0.0 m)"
+
+
+def test_several_values_of_a_cell_are_on_separate_lines_only_for_print() -> None:
+    inputs = dataclasses.replace(
+        INPUTS,
+        riser_volumes_m3=(0.0001, 0.0002),
+        ingates=(IngateInput((0.0, 0.05, 0.0), 0.0004), IngateInput((0.2, 0.05, 0.0), 0.0008)),
+    )
+    mesh = boxes_union_mesh([((0.0, 0.0, 0.0), (0.2, 0.1, 0.1))])
+    box = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces)
+    result = calculate_gating(box, (0.0, 0.0, 1.0), inputs, layer_count=50)
+    screen, page = (
+        render_gating_page(
+            inputs, result, project_name="", mold_top="", gate_level_source="", for_print=for_print
+        )
+        for for_print in (False, True)
+    )
+    for cell in (
+        "100 cm3 (0.0001 m3),<br>200 cm3",
+        "4 cm2 (0.0004 m2),<br>8 cm2",
+        "0.8 kg,<br>1.6 kg",
+    ):
+        assert cell in page, cell
+    assert ",<br>" not in screen
+    # The header rows are repeated after a page break of the PDF.
+    assert page.count("<thead><tr><th>") == 5  # the inputs and the four ingate tables
+    assert "<thead>" not in screen

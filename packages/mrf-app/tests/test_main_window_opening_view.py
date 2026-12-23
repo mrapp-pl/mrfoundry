@@ -1,6 +1,7 @@
 """The view of a model or project that is opened: its direction (issue #1969) and fit (#1970).
 
-Also the view after a save that takes over the mold settings of the file (issue #2054).
+Also the view after a save that takes over the mold settings of the file (issue #2054), and after
+a language switch (issue #2168).
 
 As in test_main_window_camera.py, the tests read the camera of a 3D view that need not render.
 """
@@ -587,3 +588,62 @@ def test_an_analysis_fits_the_view_to_the_parting_plane_set_in_the_file(
 
     _assert_fitted(window)
     assert _picture_extent(window, _drawn_points_m(window.parting_plane_actor)) < 1.0
+
+
+# -- a language switch, which changes the width of the panels (issue #2168) ---------------
+
+
+@pytest.fixture
+def english_after() -> Iterator[Callable[["MainWindow"], None]]:
+    """Switch the window passed to it back to English: the translators belong to the app."""
+    windows: list[MainWindow] = []
+    yield windows.append
+    for window in windows:
+        window.set_language("en")
+
+
+@pytest.mark.parametrize("size", [(1280, 800), (1600, 1000)])
+def test_the_whole_model_stays_in_the_view_after_a_language_switch(
+    make_sized_window: Callable[[tuple[int, int]], "MainWindow"],
+    english_after: Callable[["MainWindow"], None],
+    model: Path,
+    size: tuple[int, int],
+) -> None:
+    window = make_sized_window(size)
+    english_after(window)
+    _open_project(window, _create_project(window, model, "top.mrcast", "+x"))
+    _assert_fitted(window)
+    direction = _view(window)
+    assert window.plotter is not None
+    width_before_px = window.plotter.width()
+
+    window.language_actions["pl"].trigger()
+
+    _settle(window)
+    if window.isVisible():  # a window that is not shown gets no resize events
+        assert window.plotter.width() < width_before_px
+    _assert_fitted(window)
+    _assert_view(window, direction)
+
+    window.language_actions["en"].trigger()
+
+    _assert_fitted(window)
+    _assert_view(window, direction)
+
+
+def test_a_language_switch_does_not_move_the_camera_the_user_has_set(
+    make_sized_window: Callable[[tuple[int, int]], "MainWindow"],
+    english_after: Callable[["MainWindow"], None],
+    model: Path,
+) -> None:
+    window = make_sized_window((1280, 800))
+    english_after(window)
+    _open_project(window, _create_project(window, model, "plain.mrcast", None))
+    _settle(window)
+    window.camera_actions["zoom_in_action"].trigger()
+    chosen = _camera(window)
+
+    for language in ("pl", "en"):
+        window.language_actions[language].trigger()
+        _settle(window)
+        np.testing.assert_array_equal(_camera(window), chosen)
