@@ -298,7 +298,13 @@ class BodyScrollArea(QScrollArea):
 
     A plain :class:`QScrollArea` caps its size hint and ignores the extra height of wrapped
     lines, so the dock layout would give the panel too little height.
+
+    The width of the hint is the preferred width of the body, which for wrapped text is wider
+    than the text needs. With :attr:`prefers_minimum_width` it is the minimum width instead.
     """
+
+    prefers_minimum_width = False
+    """Ask for the minimum width, so that showing the panel does not widen its dock area."""
 
     def sizeHint(self) -> QSize:
         hint = super().sizeHint()
@@ -311,7 +317,8 @@ class BodyScrollArea(QScrollArea):
             height = body.heightForWidth(width)
         else:
             height = body.sizeHint().height()
-        return QSize(hint.width(), height + 2 * self.frameWidth())
+        hint_width = self.minimumWidth() if self.prefers_minimum_width else hint.width()
+        return QSize(hint_width, height + 2 * self.frameWidth())
 
 
 def set_scrollable_body(dock: QDockWidget, body: QWidget) -> BodyScrollArea:

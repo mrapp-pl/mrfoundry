@@ -7,6 +7,7 @@ Both used to give a settled grid without a warning. The solids are those of the 
 issue #239, built as one watertight body with ``t0.boxes_union_mesh``.
 """
 
+import itertools
 import math
 import re
 from collections.abc import Iterator
@@ -498,7 +499,7 @@ def test_the_sections_next_to_a_sharp_edge_count_whatever_its_angle(
 )
 @pytest.mark.parametrize(
     ("angle_deg", "thin"),
-    [(44.99, True), (45.0, True), (45.01, False), (46.0, False), (60.0, False), (80.0, False)],
+    [(44.99, True), (45.0, False), (45.01, False), (46.0, False), (60.0, False), (80.0, False)],
 )
 def test_the_facing_angle_is_a_sharp_limit_in_any_orientation(
     angle_deg: float, thin: bool, rotation: tuple[float, tuple[float, float, float]] | None
@@ -511,6 +512,160 @@ def test_the_facing_angle_is_a_sharp_limit_in_any_orientation(
     assert (share.fraction > UNRESOLVED_SURFACE_TOLERANCE) is thin
     if not thin:
         assert share.fraction == 0.0
+
+
+# --- Issue #1991: an edge of exactly 45 degrees is not a thin section -------------------
+
+
+def _right_prism(leg_m: float, length_m: float) -> SurfaceMesh:
+    """A right isosceles wedge: two edges of exactly 45 degrees and one of 90."""
+    section = [(0.0, 0.0), (leg_m, 0.0), (0.0, leg_m)]
+    vertices = np.array([(x, y, z) for x, y in section for z in (0.0, length_m)])
+    faces = np.array(
+        [[0, 4, 2], [1, 3, 5], [0, 3, 1], [0, 2, 3], [2, 5, 3], [2, 4, 5], [4, 1, 5], [4, 0, 1]]
+    )
+    return SurfaceMesh.from_arrays(vertices, faces, merge_vertices=False)
+
+
+def _moved(mesh: SurfaceMesh, offset_m: tuple[float, float, float]) -> SurfaceMesh:
+    vertices = mesh.vertices_m + np.asarray(offset_m)
+    return SurfaceMesh.from_arrays(vertices, mesh.faces, merge_vertices=False)
+
+
+def _as_float32_stl(mesh: SurfaceMesh) -> SurfaceMesh:
+    """The mesh with its coordinates rounded to float32 in millimeters, as in an STL file."""
+    vertices = (mesh.vertices_m * 1000.0).astype(np.float32).astype(np.float64) / 1000.0
+    return SurfaceMesh.from_arrays(vertices, mesh.faces, merge_vertices=False)
+
+
+OFFSETS_M = [(0.0, 0.0, 0.0), (0.123, -0.456, 0.789), (12.3, 4.5, -6.7)]
+
+
+def _placements(mesh: SurfaceMesh) -> Iterator[SurfaceMesh]:
+    """The mesh turned and moved, each with float64 and with float32 coordinates."""
+    for rotation, offset_m in itertools.product(ROTATIONS, OFFSETS_M):
+        placed = _moved(mesh if rotation is None else _rotated(mesh, *rotation), offset_m)
+        yield placed
+        yield _as_float32_stl(placed)
+
+
+def _shares(mesh: SurfaceMesh, threshold_m: float) -> list[float]:
+    """The thin-section share of every placement of the mesh."""
+    h = threshold_m / MIN_VOXELS_ACROSS_WALL
+    return [
+        sections_thinner_than(
+            placed.triangles_m, _inward_normals(placed), threshold_m, (h,) * 3
+        ).fraction
+        for placed in _placements(mesh)
+    ]
+
+
+def test_a_50_mm_wedge_keeps_its_coarse_grid() -> None:
+    # The edges of exactly 45 degrees counted as thin, so the automatic spacing refined
+    # toward them up to the cell limit (4.9e6 of the 5e6 cells allowed here) and warned.
+    generated = generate_voxel_grid(_right_prism(0.05, 0.05), max_cells=5_000_000)
+    assert generated.grid.mask.size < 3_000
+    assert generated.fill_check is not None
+    assert generated.fill_check.thin_section_fraction == 0.0
+    assert THIN_SECTION_QUANTITY not in {w.quantity for w in generated.warnings}
+
+
+@pytest.mark.parametrize(
+    "mesh",
+    [_right_prism(0.05, 0.05), _prism(math.pi / 4.0, 0.08, 0.1)],
+    ids=["right isosceles", "45 deg knife"],
+)
+def test_a_45_degree_edge_is_not_thin_wherever_it_lies(mesh: SurfaceMesh) -> None:
+    # Rounding puts the angle between the computed normals on either side of 45 degrees.
+    assert _shares(mesh, 0.006) == [0.0] * (2 * len(ROTATIONS) * len(OFFSETS_M))
+
+
+@pytest.mark.parametrize("angle_deg", [30.0, 44.9])
+def test_a_sharper_edge_is_thin_wherever_it_lies(angle_deg: float) -> None:
+    angle = math.radians(angle_deg)
+    expected = _wedge_share(angle, 0.08, 0.1, 0.006)
+    assert expected > UNRESOLVED_SURFACE_TOLERANCE
+    for share in _shares(_prism(angle, 0.08, 0.1), 0.006):
+        assert share == pytest.approx(expected, rel=0.05)
+
+
+def test_a_thin_plate_is_thin_wherever_it_lies() -> None:
+    plate = t0.plate(0.005, 0.1, 0.08).mesh
+    # Its two large faces are 5 mm apart; the narrow ones face each other from far away.
+    expected = 2.0 * 0.1 * 0.08 / (2.0 * (0.1 * 0.08 + 0.005 * (0.1 + 0.08)))
+    for share in _shares(plate, 0.006):
+        assert share == pytest.approx(expected, rel=0.01)
+
+
+def test_the_normal_error_bounds_the_effect_of_float32_rounding() -> None:
+    # Triangles from well shaped to slivers, near the origin and far from it.
+    rng = np.random.default_rng(1991)
+    n = 20_000
+    size = 10.0 ** rng.uniform(-4.0, 0.0, (n, 1, 1))
+    flat = 10.0 ** rng.uniform(-3.0, 0.0, (n, 1))
+    exact = rng.uniform(-1.0, 1.0, (n, 3, 3)) * size
+    middle = 0.5 * (exact[:, 0] + exact[:, 1])
+    exact[:, 2] = middle + flat * (exact[:, 2] - middle)
+    exact += rng.uniform(-1.0, 1.0, (n, 1, 3))
+    rounded = exact.astype(np.float32).astype(np.float64)
+
+    def normals(triangles: NDArray[np.float64]) -> NDArray[np.float64]:
+        cross = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+        unit: NDArray[np.float64] = cross / np.linalg.norm(cross, axis=1)[:, None]
+        return unit
+
+    sine = np.linalg.norm(np.cross(normals(exact), normals(rounded)), axis=1)
+    error_rad = fill_check._normal_error_rad(rounded)
+    assert np.all(np.arcsin(np.minimum(sine, 1.0)) <= error_rad)
+    # A bound of the right size, not a wide margin: some triangle comes near it.
+    assert np.max(sine / np.sin(error_rad)) > 0.3
+
+
+def test_the_normal_error_of_a_triangle_without_area_is_a_right_angle() -> None:
+    line = np.array([[[0.0, 0.0, 0.0], [0.1, 0.0, 0.0], [0.2, 0.0, 0.0]]])
+    point = np.full((1, 3, 3), 0.1)
+    for triangles in (line, point, np.zeros((1, 3, 3))):
+        assert fill_check._normal_error_rad(triangles).tolist() == [math.pi / 2.0]
+
+
+def test_normals_that_may_be_a_right_angle_off_face_nothing() -> None:
+    # Two points with exactly opposite normals, on triangles whose direction is lost in the
+    # rounding. The dot product of two rounded unit normals can exceed 1, so comparing it
+    # with the cosine of 0 still counted them in some orientations.
+    pair = np.arange(2)
+    lost = np.full(2, math.pi / 2.0)
+    for direction in np.random.default_rng(1991).normal(size=(200, 3)):
+        normal = direction / np.linalg.norm(direction)
+        points = np.array([np.zeros(3), 0.001 * normal])
+        normals = np.array([normal, -normal])
+        for error_rad, faces in ((np.zeros(2), True), (lost, False)):
+            thin, _ = fill_check._section_thicknesses(points, normals, error_rad, pair, pair, 0.006)
+            assert thin.tolist() == [faces, faces]
+
+
+@pytest.mark.parametrize("angle_deg", [30.0, 44.9, 45.0, 45.1])
+@pytest.mark.parametrize("float32", [False, True], ids=["float64", "float32"])
+def test_the_search_on_a_wedge_is_the_definition(angle_deg: float, float32: bool) -> None:
+    prism = _rotated(_prism(math.radians(angle_deg), 0.08, 0.1), 0.6, (1.0, 1.0, 0.3))
+    prism = _moved(prism, (1.0, 2.0, 3.0))
+    if float32:
+        prism = _as_float32_stl(prism)
+    points, index = fill_check._surface_samples(prism.triangles_m, 3_000)
+    normals = _inward_normals(prism)[index]
+    error_rad = fill_check._normal_error_rad(prism.triangles_m)[index]
+    everything = np.arange(len(points))
+    d = 0.03
+    thin, _ = fill_check._section_thicknesses(points, normals, error_rad, everything, everything, d)
+    expected = []
+    for i in everything:
+        in_ball = np.linalg.norm(points - points[i] - 0.5 * d * normals[i], axis=1) < (
+            0.5 * d * (1.0 - 1e-9)
+        )
+        angle = np.arccos(np.clip(-(normals @ normals[i]), -1.0, 1.0))
+        faces = angle < OPPOSITE_FACE_ANGLE_RAD - error_rad - error_rad[i]
+        expected.append(bool(np.any(in_ball & faces)))
+    assert thin.tolist() == expected
+    assert any(expected) is (angle_deg < 45.0)
 
 
 def _chamfered_bar(size_m: float, chamfer_m: float, length_m: float) -> SurfaceMesh:
@@ -566,13 +721,15 @@ def test_the_thin_section_measure_is_its_definition(
     asked = everything[::3]
     d = 0.006
     monkeypatch.setattr(fill_check, "_SECTION_PAIR_CHUNK", chunk)
-    thin, thickness = fill_check._section_thicknesses(points, normals, everything, asked, d)
+    # Normals as exact as float64: the limit is the angle itself.
+    exact = np.zeros(len(points))
+    thin, thickness = fill_check._section_thicknesses(points, normals, exact, everything, asked, d)
 
     expected_thin, expected, largest = [], [], []
     for i in asked:
         offset = points - points[i]
         in_ball = np.linalg.norm(points - (points[i] + 0.5 * d * normals[i]), axis=1) < 0.5 * d
-        faces = -(normals @ normals[i]) >= math.cos(OPPOSITE_FACE_ANGLE_RAD)
+        faces = -(normals @ normals[i]) > math.cos(OPPOSITE_FACE_ANGLE_RAD)
         found = np.flatnonzero(in_ball & faces & (everything != i))
         expected_thin.append(len(found) > 0)
         if len(found):
@@ -651,13 +808,17 @@ def test_the_search_on_a_solid_is_the_definition(solid: t0.T0Solid) -> None:
     everything = np.arange(len(points))
     asked = everything[::10]
     d = 0.08
-    thin, thickness = fill_check._section_thicknesses(points, normals, everything, asked, d)
+    error_rad = fill_check._normal_error_rad(triangles)[index]
+    thin, thickness = fill_check._section_thicknesses(
+        points, normals, error_rad, everything, asked, d
+    )
 
     expected_thin, expected = [], []
     for i in asked:
         offset = points - points[i]
         in_ball = np.linalg.norm(offset - 0.5 * d * normals[i], axis=1) < 0.5 * d * (1.0 - 1e-9)
-        faces = -(normals @ normals[i]) >= math.cos(OPPOSITE_FACE_ANGLE_RAD)
+        limit_rad = OPPOSITE_FACE_ANGLE_RAD - error_rad - error_rad[i]
+        faces = -(normals @ normals[i]) > np.cos(limit_rad)
         found = np.flatnonzero(in_ball & faces)
         expected_thin.append(len(found) > 0)
         if len(found):
@@ -673,7 +834,7 @@ def test_the_search_on_a_solid_is_the_definition(solid: t0.T0Solid) -> None:
 
 @pytest.mark.parametrize("coarse", [2.0, 5.0, 20.0])
 @pytest.mark.parametrize(("depth_m", "length_m"), [(0.08, 0.1), (0.05, 0.0125)])
-@pytest.mark.parametrize("angle_deg", [20.0, 40.0, 45.0])
+@pytest.mark.parametrize("angle_deg", [20.0, 40.0, 44.0, 44.9])
 def test_the_section_at_the_tolerated_share_follows_the_wedge(
     angle_deg: float, depth_m: float, length_m: float, coarse: float
 ) -> None:
@@ -684,10 +845,12 @@ def test_the_section_at_the_tolerated_share_follows_the_wedge(
     d = coarse * expected
     share = sections_thinner_than(prism.triangles_m, _inward_normals(prism), d, (d / 4,) * 3)
     # It rests on some fifty samples, and next to the edge, below the distance between the
-    # samples, it is the depth of the nearest facing one: up to about twice too thick with
-    # a threshold far above it, which is why the proposed grid is measured again.
+    # samples, it is the depth of the nearest facing one: too thick with a threshold far
+    # above it, which is why the proposed grid is measured again. The error jumps with the
+    # sampling (up to about 8 times, see ``_thin_sections``); the bounds are for these angles.
+    largest = 1.25 if coarse == 2.0 else 7.0 if (coarse, angle_deg) == (20.0, 44.9) else 2.5
     assert share.section_m is not None
-    assert 0.85 * expected < share.section_m < (1.25 if coarse == 2.0 else 2.5) * expected
+    assert 0.85 * expected < share.section_m < largest * expected
 
 
 @pytest.mark.parametrize("solid", [t0.sphere(0.05), t0.cylinder(0.05, 0.3)], ids=lambda s: s.name)
@@ -738,7 +901,7 @@ def _share_on(mesh: SurfaceMesh, edge_m: float) -> float:
 
 
 @pytest.mark.parametrize(("depth_m", "length_m"), [(0.1, 0.05), (0.05, 0.0125)])
-@pytest.mark.parametrize("angle_deg", [30.0, 40.0, 44.0, 45.0])
+@pytest.mark.parametrize("angle_deg", [30.0, 40.0, 44.0, 44.9])
 def test_a_sharp_edge_warns_and_proposes_a_grid_that_resolves_it(
     angle_deg: float, depth_m: float, length_m: float
 ) -> None:
