@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "integration/**", ci/faster-windows-checks]
+    branches: [main, "integration/**"]
   pull_request:
   # The merge queue on main runs the required checks on the queued merge commit.
   merge_group:
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.sha }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   # Only PR runs are superseded; runs for pushes to main (and integration/**) are not
   # cancelled once started; a pending run can still be replaced by a newer push.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
