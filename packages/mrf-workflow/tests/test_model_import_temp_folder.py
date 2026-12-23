@@ -116,6 +116,27 @@ def test_a_temporary_file_that_disappears(
     assert str(error) == f"{FAILED}casting model file not found: {MEMBER}: {str(temp_folder)!r}"
 
 
+@pytest.mark.parametrize("named", [("library.py",), ()])
+def test_an_error_of_another_file_is_not_blamed_on_the_folder(
+    loaded: LoadedProject,
+    temp_folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    named: tuple[str, ...],
+) -> None:
+    # For example, too many files are open when the reader loads its library.
+    cause = OSError(errno.EMFILE, os.strerror(errno.EMFILE), *named)
+
+    def fail(*_: object) -> object:
+        raise cause
+
+    monkeypatch.setattr(StlReader, "read", fail)
+    with pytest.raises(OSError, match=os.strerror(errno.EMFILE)) as caught:
+        import_casting_model_from_project(loaded, STL_ONLY)
+
+    assert caught.value is cause
+    assert list(temp_folder.iterdir()) == []
+
+
 def test_the_error_survives_pickling() -> None:
     # The app runs the analysis in another process, which sends its error back.
     error = TemporaryFolderError(errno.ENOSPC, "reason", "folder")

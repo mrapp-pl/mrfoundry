@@ -75,6 +75,9 @@ _TRACKED_DISTRIBUTIONS = ("mrf-core", "mrf-geometry", "mrf-project", "mrf-workfl
 _STEP_READER_NAME = "step"
 _STEP_DISTRIBUTIONS = ("mrf-cad", "cadquery-ocp-novtk")
 _SCALE_RTOL = 1e-9
+# Errors of reading or writing a file that blame its disk. Python names no file in an error of
+# ``read`` or ``write``. Any other error without a file is not blamed on the disk.
+_DISK_ERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EFBIG, errno.EIO, errno.EROFS})
 
 
 class TemporaryFolderError(OSError):
@@ -355,6 +358,8 @@ def import_casting_model_from_project(
         TemporaryFolderError: The model cannot be written to or read from the folder for
             temporary files, for example because its disk is full. The message names the
             archive member and that folder, and no file in the folder.
+        OSError: Another file cannot be opened, for example one of a library that the reader
+            loads. The error of the operating system is raised as it is.
     """
     reference = loaded.project.casting_model
     if reference is None:
@@ -377,11 +382,19 @@ def import_casting_model_from_project(
                 # file, which no longer exists when the caller shows the message.
                 raise type(error)(_name_member(str(error), model_path, reference.path)) from error
     except OSError as error:
-        # Readers report their own errors as ModelImportError, so only the temporary folder,
-        # and the file and directory made in it, can be the cause here.
+        if model_path is not None and not _blames_directory(error, str(model_path.parent)):
+            raise  # for example a library file that a reader loads and cannot open
         raise _temporary_folder_error(error, reference.path, folder, model_path) from error
     _check_stored_scale(reference, result)
     return result
+
+
+def _blames_directory(error: OSError, directory: str) -> bool:
+    """Whether ``error`` comes from the temporary ``directory``, a file in it or its disk."""
+    named = error.filename
+    if isinstance(named, (str, bytes)):
+        return Path(os.fsdecode(named)).is_relative_to(directory)
+    return error.errno in _DISK_ERRNOS or directory in str(error)
 
 
 def _temporary_folder_error(
