@@ -30,7 +30,7 @@ def test_sets_top_and_parting_plane(project: Path, capsys: pytest.CaptureFixture
     loaded = load_project(project)
     old = datetime(2000, 1, 1, tzinfo=UTC)
     save_project(
-        loaded.project.model_copy(update={"modified_at": old}),
+        loaded.project.model_copy(update={"created_at": old, "modified_at": old}),
         project,
         loaded.files,
         provenance=loaded.provenance,
@@ -52,6 +52,24 @@ def test_sets_top_and_parting_plane(project: Path, capsys: pytest.CaptureFixture
     assert after.files == before.files
     assert after.project.modified_at > before.project.modified_at
     assert after.project.analyses == before.project.analyses
+
+
+def test_a_project_created_ahead_of_the_clock_stays_loadable(project: Path) -> None:
+    # A project made on a computer whose clock ran ahead: the change must not be saved
+    # with a modified_at earlier than created_at, which load_project refuses (#827).
+    loaded = load_project(project)
+    ahead = datetime(2999, 1, 1, tzinfo=UTC)
+    save_project(
+        loaded.project.model_copy(update={"created_at": ahead, "modified_at": ahead}),
+        project,
+        loaded.files,
+        provenance=loaded.provenance,
+    )
+    assert cli.main(["set-mold", str(project), "--top", "+z"]) == cli.EXIT_OK
+    after = load_project(project)
+    assert after.project.modified_at == ahead
+    assert after.project.casting_model is not None
+    assert after.project.casting_model.mold_orientation is not None
 
 
 def test_another_top_removes_the_plane_with_a_note(

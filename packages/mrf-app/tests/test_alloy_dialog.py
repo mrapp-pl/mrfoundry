@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import redirect_stdout
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -523,6 +524,36 @@ def test_without_a_profile_or_public_materials_nothing_can_be_chosen(
     assert loaded is not None
     assert loaded.project.alloy_id is None
     assert not window.is_modified
+
+
+@pytest.mark.parametrize("change", ["alloy", "mold top"])
+def test_a_change_of_a_project_created_ahead_of_the_clock_can_be_saved(
+    make_window: Callable[[], "MainWindow"], tmp_path: Path, change: str
+) -> None:
+    # The held project may be written without a merge (Save As of a file that is gone), so
+    # its modified_at must not be earlier than created_at (#827).
+    from mrfoundry.app.alloy_dialog import alloy_offer, set_alloy
+    from mrfoundry.project import load_project, save_project
+
+    path = _block_project(tmp_path)
+    loaded = load_project(path)
+    ahead = datetime(2999, 1, 1, tzinfo=UTC)
+    project = loaded.project.model_copy(update={"created_at": ahead, "modified_at": ahead})
+    save_project(project, path, loaded.files, provenance=loaded.provenance)
+    window = make_window()
+    _open(window, path)
+    if change == "alloy":
+        offer = alloy_offer(_profile_check(PROFILE_A), has_public_materials=True)
+        assert set_alloy(window, offer.choices[0])
+    else:
+        assert window.set_mold_top("+z")
+    held = window._loaded_project
+    assert held is not None
+    assert held.project != project
+    assert held.project.modified_at == ahead
+    copy = tmp_path / "copy.mrcast"
+    save_project(held.project, copy, held.files, provenance=held.provenance)
+    assert load_project(copy).project == held.project
 
 
 @pytest.mark.parametrize("stored", [False, True], ids=["no_profile", "stored_profile"])

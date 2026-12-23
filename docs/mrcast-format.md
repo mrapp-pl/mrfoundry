@@ -61,9 +61,9 @@ Properties of `save_project` (`archive.py`):
 - All models also reject `NaN` and infinity, so they round-trip through JSON. On load, the `NaN`, `Infinity` and `-Infinity` literals and numbers too large for a float (such as `1e999`) make the document invalid JSON (section 6).
 - Every float field must be given as an int or a float: a JSON boolean or a numeric string makes the model invalid instead of being read as a number (lax pydantic would read `true` as `1.0`). This holds for the scalar fields, the components of `MoldOrientation.up` and `AnalysisRecord.spacing_m`, and the values of `AnalysisRecord.timings_s`.
 - Every string in the models must be encodable as UTF-8: a lone surrogate (what Python gives for a file name that is not valid UTF-8 on Linux or macOS) makes the model invalid. This holds for plain string fields, dict keys and the strings inside dicts and lists at any depth, such as the keys and values of `Provenance.tool_versions` and `ProvenanceStep.parameters` and the keys and nested strings of `AnalysisRecord.grid` and the keys of `AnalysisRecord.timings_s` (`_FiniteFrozenModel` in `models.py`). Without the check, `save_project` would fail on such a value or write such a key as U+FFFD. On load, a lone surrogate written as a JSON escape (`"\udc80"`) makes `load_project` report the file as damaged, because it does not match the models (section 6).
-- Timestamps are timezone-aware datetimes (`AwareDatetime`). They are always supplied by the caller; the package never reads the clock.
+- Timestamps are timezone-aware datetimes (`AwareDatetime`). They are supplied by the caller. Only the helper `modification_time` reads the clock, and only when it is called without `now`; it returns a `modified_at` that is not earlier than `created_at`.
 - `Project.created_at`, `Project.modified_at`, `ProvenanceStep.timestamp` and `AnalysisRecord.created_at` are stored as ISO 8601 date-time strings with a UTC offset. A JSON number or a string that holds only a number (Unix time) makes the file damaged instead of loading as a date such as 1970-01-01.
-- JSON stores a UTC offset as `+HH:MM`, so `Project.created_at`, `Project.modified_at` and `ProvenanceStep.timestamp` reject an offset that is not a whole number of minutes (for example `+00:19:32`, a historical local mean time). Such an offset would lose its seconds on save and move the stored instant. `AnalysisRecord.created_at` must be in UTC.
+- JSON stores a UTC offset as `+HH:MM`, so `Project.created_at`, `Project.modified_at` and `ProvenanceStep.timestamp` reject an offset that is not a whole number of minutes (for example `+00:19:32`, a historical local mean time). Such an offset would lose its seconds on save and move the stored instant. `AnalysisRecord.created_at` must be in UTC. `Project.created_at` and `Project.modified_at` accept any whole-minute offset and convert it to the same instant in UTC, so they are saved in UTC.
 - `AnalysisRecord.grid` (at any depth) and `ProvenanceStep.parameters` reject an integer with more digits than Python reads back from JSON with Python's default limit (`sys.int_info.default_max_str_digits`, 4300), whatever limit the writing process has set. Loading refuses such a number (section 6), so a file holding it could not be opened.
 - `AnalysisRecord.grid` rejects an entry that nests a value in more than `_MAX_GRID_NESTING` lists or dicts (`models.py`): the entry itself is at level 0, each list or dict adds a level to its items, and an empty list or dict adds none. The limit is 97 on Linux, macOS and Windows, so a file saved on one of them opens on the others. It is the smaller of the format limit `_FORMAT_GRID_NESTING` (97) and the depth pydantic's JSON serializer writes, `_SERIALIZER_NESTING`, two less than pydantic-core's recursion limit: with pydantic-core 2.50.5 that depth is 253, and 97 on Windows, where pydantic-core uses a lower recursion limit. Pydantic's validator accepts one level more than its serializer writes, so without the check a grid could load but `save_project` would fail with an undocumented pydantic error. A test checks the serializer depth against the installed pydantic. On load, such a grid makes `load_project` report the file as damaged (section 6).
 - Archive entry names (`paths.py`). `validate_member_name` rejects a name that:
@@ -93,11 +93,11 @@ Properties of `save_project` (`archive.py`):
 | `units` | `"SI"` | `"SI"` | Internal unit system. Only `"SI"` is accepted. |
 | `casting_model` | `CastingModelRef` or null | null | The imported casting model, if any. |
 | `alloy_id` | str or null | null | Alloy identifier (placeholder until the alloy catalog, per the field description). |
-| `created_at` | datetime with timezone | required | When the project was created. |
-| `modified_at` | datetime with timezone | required | When the project was last modified. |
+| `created_at` | datetime with timezone, converted to UTC | required | When the project was created. |
+| `modified_at` | datetime with timezone, converted to UTC, not earlier than `created_at` | required | When the project was last modified. |
 | `analyses` | list of `AnalysisRecord` | `[]` | Analyses run on the project, oldest first. |
 
-The code does not check that `modified_at` is not earlier than `created_at`, nor that the analyses are in fact ordered by `created_at`.
+The code refuses a project whose `modified_at` is earlier than its `created_at` (compared as instants). It does not check that the analyses are in fact ordered by `created_at`.
 
 ### 3.1 `CastingModelRef`
 
@@ -301,4 +301,4 @@ The helpers `existing_regular_file` and `keep_owner_and_mode` apply the "File mo
 
 - File formats under `input/`, `cad/` and `results/` are not checked by `mrf-project`; the writers' formats are in section 1.1 and the `cad/` list above (`results/` holds only the distance-field `.npz` of `mrf-workflow`; other result kinds are not defined in the code).
 - Content of `AnalysisRecord.grid` (defined by `mrfoundry.mesh`) and valid values of `name`, `alloy_id`, `original_units`, `source_unit`.
-- Cross-checks the code does not perform: hash against file, `modified_at` against `created_at`, `offset_m` against the model extent, consistency between the optional thinnest-wall fields.
+- Cross-checks the code does not perform: hash against file, `offset_m` against the model extent, consistency between the optional thinnest-wall fields.

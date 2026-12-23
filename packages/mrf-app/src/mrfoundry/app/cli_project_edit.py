@@ -35,7 +35,6 @@ them, so that ``mrf --help`` does not load trimesh or SciPy. The module does not
 from __future__ import annotations
 
 import argparse
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import TextIO
 
@@ -67,6 +66,7 @@ from mrfoundry.project import (
     MoldUpAxis,
     PartingPlane,
     load_project,
+    modification_time,
     save_project,
 )
 
@@ -192,7 +192,7 @@ def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     changed = updated != reference
     if changed:
         project = loaded.project.model_copy(
-            update={"casting_model": updated, "modified_at": datetime.now(UTC)}
+            update={"casting_model": updated, "modified_at": modification_time(loaded.project)}
         )
         held = LoadedProject(project=project, provenance=loaded.provenance, files=loaded.files)
         # Read the file again right before writing: an analysis that `mrf analyze` or the
@@ -250,7 +250,7 @@ def _set_alloy(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     changed = loaded.project.alloy_id != choice.alloy_id
     if changed:
         project = loaded.project.model_copy(
-            update={"alloy_id": choice.alloy_id, "modified_at": datetime.now(UTC)}
+            update={"alloy_id": choice.alloy_id, "modified_at": modification_time(loaded.project)}
         )
         held = LoadedProject(project=project, provenance=loaded.provenance, files=loaded.files)
         # As in _set_mold: an analysis stored while this command ran is kept.

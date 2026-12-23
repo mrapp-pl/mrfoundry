@@ -53,7 +53,7 @@ def test_set_alloy_writes_only_the_alloy_and_the_modification_time(
     loaded = load_project(project)
     old = datetime(2000, 1, 1, tzinfo=UTC)
     save_project(
-        loaded.project.model_copy(update={"modified_at": old}),
+        loaded.project.model_copy(update={"created_at": old, "modified_at": old}),
         project,
         loaded.files,
         provenance=loaded.provenance,
@@ -74,6 +74,23 @@ def test_set_alloy_writes_only_the_alloy_and_the_modification_time(
     assert reloaded.project.alloy_id == ALLOY
     assert reloaded.project.modified_at > old
     assert _entries(project) == before_entries
+
+
+def test_a_project_created_ahead_of_the_clock_stays_loadable(project: Path) -> None:
+    # As for set-mold: modified_at must not be saved earlier than created_at (#827).
+    loaded = load_project(project)
+    ahead = datetime(2999, 1, 1, tzinfo=UTC)
+    save_project(
+        loaded.project.model_copy(update={"created_at": ahead, "modified_at": ahead}),
+        project,
+        loaded.files,
+        provenance=loaded.provenance,
+    )
+    command = ["set-alloy", str(project), "--alloy", ALLOY, "--profile", str(PROFILE_A)]
+    assert cli.main(command) == cli.EXIT_OK
+    after = load_project(project)
+    assert after.project.modified_at == ahead
+    assert after.project.alloy_id == ALLOY
 
 
 def test_a_released_profile_prints_no_warning(

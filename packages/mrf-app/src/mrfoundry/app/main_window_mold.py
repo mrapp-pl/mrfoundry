@@ -20,7 +20,6 @@ pattern set by :mod:`mrfoundry.app.main_window_report` and :mod:`mrfoundry.app.m
 """
 
 from dataclasses import replace
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -29,7 +28,13 @@ from numpy.typing import NDArray
 from PySide6.QtCore import QCoreApplication
 
 from mrfoundry.app.parting_range import model_range_along_m
-from mrfoundry.project import CastingModelRef, MoldOrientation, MoldUpAxis, PartingPlane
+from mrfoundry.project import (
+    CastingModelRef,
+    MoldOrientation,
+    MoldUpAxis,
+    PartingPlane,
+    modification_time,
+)
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
@@ -114,7 +119,7 @@ def _store_casting_model(window: "MainWindow", **update: object) -> None:
         {**loaded.project.casting_model.model_dump(), **update}
     )
     project = loaded.project.model_copy(
-        update={"casting_model": reference, "modified_at": datetime.now(UTC)}
+        update={"casting_model": reference, "modified_at": modification_time(loaded.project)}
     )
     window._loaded_project = replace(loaded, project=project)
     selected = window.project_panel.selected_index

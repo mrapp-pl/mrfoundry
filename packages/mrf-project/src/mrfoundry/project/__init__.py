@@ -38,6 +38,7 @@ from mrfoundry.project.models import (
     Project,
     Provenance,
     ProvenanceStep,
+    modification_time,
 )
 from mrfoundry.project.paths import CAD_DIR, validate_cad_file_name
 
@@ -73,6 +74,7 @@ __all__ = [
     "load_project_bytes",
     "migrate_v1_to_v2",
     "migrate_v2_to_v3",
+    "modification_time",
     "save_project",
     "validate_cad_file_name",
 ]

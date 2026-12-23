@@ -82,6 +82,7 @@ from mrfoundry.project import (
     Provenance,
     ProvenanceStep,
     load_project,
+    modification_time,
     save_project,
 )
 from mrfoundry.project.paths import RESULTS_DIR
@@ -407,7 +408,10 @@ def run_distance_analysis(
         modulus=result.modulus_record,
     )
     updated = loaded.project.model_copy(
-        update={"analyses": [*loaded.project.analyses, record], "modified_at": created_at}
+        update={
+            "analyses": [*loaded.project.analyses, record],
+            "modified_at": modification_time(loaded.project, created_at),
+        }
     )
     step = ProvenanceStep(
         name=ANALYSIS_STEP_NAME,

@@ -534,13 +534,13 @@
       "description": "The imported casting model, if any."
     },
     "created_at": {
-      "description": "When the project was created.",
+      "description": "When the project was created; another UTC offset is converted to UTC.",
       "format": "date-time",
       "title": "Created At",
       "type": "string"
     },
     "modified_at": {
-      "description": "When the project was last modified.",
+      "description": "When the project was last modified; another UTC offset is converted to UTC. Not earlier than created_at.",
       "format": "date-time",
       "title": "Modified At",
       "type": "string"
