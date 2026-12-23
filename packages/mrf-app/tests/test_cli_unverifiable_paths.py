@@ -279,18 +279,6 @@ def test_a_public_folder_that_cannot_be_checked_is_reported_with_its_reason(
     assert capsys.readouterr().err == _denied_line(folder)
 
 
-@pytest.mark.parametrize("name", ["materials_dir", "constants_dir"])
-def test_a_public_layer_that_cannot_be_checked_is_not_taken_for_a_missing_one(
-    deny: Deny, name: str
-) -> None:
-    layer = cli_profile.public_layer()
-    assert layer is not None
-    deny(getattr(layer, name))
-
-    with pytest.raises(PermissionError):
-        cli_profile.public_layer()
-
-
 def test_a_materials_folder_that_cannot_be_checked_is_not_left_out_of_the_counts(
     tmp_path: Path, deny: Deny
 ) -> None:

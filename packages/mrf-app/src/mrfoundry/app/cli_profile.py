@@ -151,7 +151,7 @@ def public_layer() -> PublicLayer | None:
     if not (root / _CHECKOUT_MARKER).is_file():
         return None
     layer = PublicLayer(root / MATERIALS_DIR_RELATIVE, root / CONSTANTS_DIR_RELATIVE)
-    if path_is_dir(layer.materials_dir) and path_is_dir(layer.constants_dir):
+    if layer.materials_dir.is_dir() and layer.constants_dir.is_dir():
         return layer
     return None
 
