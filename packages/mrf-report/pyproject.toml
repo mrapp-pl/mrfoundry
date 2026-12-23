@@ -8,6 +8,7 @@ license-files = ["LICENSE"]
 dependencies = [
     "mrf-core",
     "mrf-project",
+    "mrf-workflow",
 ]
 
 [build-system]

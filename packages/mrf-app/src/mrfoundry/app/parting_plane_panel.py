@@ -170,7 +170,8 @@ class PartingPlanePanel(QDockWidget):
         the plane lies outside the model (AGENTS.md rule 11). When the state repeats the
         model range and the offset the panel already shows (as the window does after
         :attr:`offset_chosen`), the range of the controls is kept, so a slider that the
-        user moves does not rescale under the user; any other state recomputes it.
+        user moves does not rescale under the user; any other state recomputes it. A newly
+        opened project may repeat both as well: call :meth:`forget_controls_range` first.
         """
         same_model_range = range_m == self._range_m and offset_m == self._offset_m
         self._range_m = range_m
@@ -180,6 +181,15 @@ class PartingPlanePanel(QDockWidget):
         self.setEnabled(editable)
         self._sync_widgets()
         self.retranslate_ui()
+
+    def forget_controls_range(self) -> None:
+        """Make the next :meth:`set_state` compute the range of the controls anew.
+
+        The window calls this when it opens or closes a project. The model range and offset of
+        a newly opened project can equal those of the one before, whose controls may have been
+        widened for a plane stored outside the model.
+        """
+        self._controls_mm = None
 
     @property
     def offset_m(self) -> float | None:

@@ -1,5 +1,7 @@
 """The view of a model or project that is opened: its direction (issue #1969) and fit (#1970).
 
+Also the view after a save that takes over the mold settings of the file (issue #2054).
+
 As in test_main_window_camera.py, the tests read the camera of a 3D view that need not render.
 """
 
@@ -13,10 +15,12 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
+from mrfoundry.app import cli
 from mrfoundry.app.main_window_mold import oblique_view_vector
 from mrfoundry.project import MoldOrientation, MoldUpAxis
 
 if TYPE_CHECKING:
+    import pyvista as pv
     from PySide6.QtWidgets import QApplication
 
     from mrfoundry.app.main_window import MainWindow
@@ -317,3 +321,269 @@ def test_a_later_resize_does_not_move_the_camera_the_user_has_set(
     window.model_panel.hide()
     _settle(window)
     np.testing.assert_array_equal(_camera(window), chosen)
+
+
+# -- a save that takes over mold settings changed in the file (issue #2054) ---------------
+
+
+@pytest.fixture
+def project_window(
+    make_sized_window: Callable[[tuple[int, int]], "MainWindow"], model: Path
+) -> tuple["MainWindow", Path]:
+    """A window that has a project with the mold top +Z and a parting plane open."""
+    window = make_sized_window((1600, 1000))
+    project = _create_project(window, model, "plane.mrcast", "+z")
+    assert window.set_parting_plane(0.0)
+    _save(window)
+    return window, project
+
+
+def _save(window: "MainWindow") -> None:
+    window.save_project_action.trigger()
+    _finish_job(window)
+    assert not window.is_modified
+
+
+def _run_cli(*arguments: str) -> None:
+    assert cli.main(list(arguments)) == cli.EXIT_OK
+
+
+def _drawn_points_m(actor: "pv.Actor | None") -> NDArray[np.float64]:
+    assert actor is not None
+    return np.asarray(actor.GetMapper().GetInput().points, dtype=np.float64)
+
+
+# The model reaches from -50 mm to 50 mm along X and from -40 mm to 40 mm along Y.
+@pytest.mark.parametrize(("top", "height_mm"), [("+x", "50"), ("-x", "-50"), ("+y", "-40")])
+def test_a_save_that_adopts_another_mold_top_and_plane_shows_both_whole(
+    project_window: tuple["MainWindow", Path], top: MoldUpAxis, height_mm: str
+) -> None:
+    window, project = project_window
+    _run_cli("set-mold", str(project), f"--top={top}", f"--parting-height={height_mm}")
+
+    _save(window)
+
+    assert window.mold_orientation == MoldOrientation.from_axis(top)
+    assert window.parting_plane is not None
+    assert window.parting_plane.offset_m == pytest.approx(float(height_mm) / 1000)
+    _assert_view(window, _isometric_view(top))
+    assert _picture_extent(window, _drawn_points_m(window.parting_plane_actor)) < 1.0
+    assert _picture_extent(window, _drawn_points_m(window.mold_top_actor)) < 1.0
+    _assert_fitted(window)
+
+
+@pytest.mark.parametrize("height_mm", ["20", None])
+def test_a_save_that_adopts_no_other_mold_top_does_not_move_the_camera(
+    project_window: tuple["MainWindow", Path], height_mm: str | None
+) -> None:
+    window, project = project_window
+    window.camera_actions["zoom_in_action"].trigger()
+    window.camera_actions["rotate_left_15_action"].trigger()
+    chosen = _camera(window)
+    if height_mm is not None:
+        _run_cli("set-mold", str(project), f"--parting-height={height_mm}")
+
+    _save(window)
+
+    assert window.parting_plane is not None
+    assert window.parting_plane.offset_m == pytest.approx(float(height_mm or "0") / 1000)
+    np.testing.assert_array_equal(_camera(window), chosen)
+
+
+def test_a_save_that_adopts_a_removed_mold_top_draws_the_view_without_its_arrow(
+    project_window: tuple["MainWindow", Path], model: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window, project = project_window
+    assert window.plotter is not None
+    plotter = window.plotter
+    arrow = window.mold_top_actor
+    assert arrow is not None
+    arrow_drawn: list[bool] = []
+    monkeypatch.setattr(
+        plotter, "render", lambda: arrow_drawn.append(bool(plotter.renderer.HasViewProp(arrow)))
+    )
+    _run_cli("import", str(model), "--unit", "mm", "-o", str(project), "--force")
+
+    _save(window)
+
+    assert window.mold_orientation is None
+    assert window.mold_top_actor is None
+    assert window.parting_plane_actor is None
+    assert arrow_drawn
+    assert not arrow_drawn[-1]
+
+
+# -- the fit of the camera when an analysis opens the Distance field panel (issue #2055) ----
+
+
+def _analyze(window: "MainWindow") -> None:
+    from mrfoundry.app.analysis_resolution import AnalysisResolution
+
+    assert window.start_analysis(AnalysisResolution(spacing_mm=10.0))
+    _finish_job(window)
+    assert window.shown_analysis is not None
+    assert not window.field_panel.isHidden()
+
+
+def _drag_mouse(
+    window: "MainWindow", to_px: tuple[int, int] = (230, 215), *, ctrl: bool = False
+) -> None:
+    """Drag with the left mouse button from (200, 200) to ``to_px``, through VTK's own style."""
+    assert window.plotter is not None
+    render_window = window.plotter.render_window
+    assert render_window is not None
+    if 0 in render_window.GetSize():  # a window that is not shown (Windows, see make_window)
+        # VTK divides the mouse movement by the size.
+        render_window.SetSize(window.plotter.width(), window.plotter.height())
+    interactor = window.plotter.iren.interactor
+    interactor.SetEventInformation(200, 200, int(ctrl), 0, "\0", 0, None)
+    interactor.LeftButtonPressEvent()
+    interactor.SetEventInformation(*to_px, int(ctrl), 0, "\0", 0, None)
+    interactor.MouseMoveEvent()
+    interactor.LeftButtonReleaseEvent()
+    assert np.isfinite(_camera(window)).all()
+
+
+def _spin_with_mouse(window: "MainWindow") -> None:
+    """Turn the picture around the line of sight (Ctrl and drag): only the up vector changes."""
+    before = _camera(window)
+    _drag_mouse(window, ctrl=True)
+    np.testing.assert_array_equal(_camera(window)[:2], before[:2])
+
+
+def _turn_mouse_wheel(window: "MainWindow") -> None:
+    assert window.plotter is not None
+    window.plotter.iren.interactor.MouseWheelForwardEvent()
+
+
+def _zoom_to_corner(window: "MainWindow") -> None:
+    """Zoom to a point of the model, without the mouse cursor that zoom_to_cursor reads."""
+    from functools import partial
+
+    from mrfoundry.app import main_window_camera
+
+    assert window.surface_mesh is not None
+    main_window_camera._move_camera(
+        window,
+        partial(
+            main_window_camera.pose_at_point,
+            point_m=_model_corners_m(window)[0],
+            diagonal_m=window.surface_mesh.diagonal_m,
+        ),
+    )
+
+
+@pytest.mark.parametrize("view", ["reset_view_action", "isometric_view_action", "mold_top"])
+def test_the_whole_model_stays_in_the_view_when_an_analysis_opens_its_panel(
+    make_sized_window: Callable[[tuple[int, int]], "MainWindow"], model: Path, view: str
+) -> None:
+    window = make_sized_window((1600, 1000))
+    _open_project(window, _create_project(window, model, "plain.mrcast", None))
+    # Beside the Model panel, the Distance field panel takes no more width from the 3D view.
+    window.model_panel.hide()
+    _settle(window)
+    if view == "mold_top":
+        assert window.set_mold_top("+x")
+    else:
+        getattr(window, view).trigger()
+    _assert_fitted(window)
+    direction = _view(window)
+    assert window.plotter is not None
+    width_before_px = window.plotter.width()
+
+    _analyze(window)
+
+    _settle(window)
+    if window.isVisible():  # a window that is not shown gets no resize events
+        assert window.plotter.width() < width_before_px
+    _assert_fitted(window)
+    _assert_view(window, direction)
+
+    # A stored analysis opens the panel in the same way.
+    window.field_panel.hide()
+    _settle(window)
+    window.reset_view()
+    assert window.show_stored_analysis(0)
+    _assert_fitted(window)
+    _assert_view(window, direction)
+
+
+def test_an_analysis_of_a_project_just_opened_shows_the_whole_model(
+    make_sized_window: Callable[[tuple[int, int]], "MainWindow"], model: Path
+) -> None:
+    window = make_sized_window((1600, 1000))
+    _open_project(window, _create_project(window, model, "plain.mrcast", None))
+
+    _analyze(window)
+
+    _assert_fitted(window)
+    _assert_view(window, _isometric_view("+z"))
+
+
+def test_a_click_that_does_not_move_the_camera_does_not_keep_the_model_cropped(
+    make_sized_window: Callable[[tuple[int, int]], "MainWindow"], model: Path
+) -> None:
+    window = make_sized_window((1600, 1000))
+    _open_project(window, _create_project(window, model, "plain.mrcast", None))
+    window.model_panel.hide()
+    _settle(window)
+    window.reset_view()
+    fitted = _camera(window)
+    _drag_mouse(window, (200, 200))
+    clicked = _camera(window)
+    np.testing.assert_array_equal(clicked[:2], fitted[:2])
+    assert not np.allclose(clicked[2], fitted[2])  # VTK made it perpendicular to the view
+
+    _analyze(window)
+
+    _assert_fitted(window)
+
+
+@pytest.mark.parametrize(
+    "move",
+    [
+        lambda window: window.camera_actions["zoom_in_action"].trigger(),
+        lambda window: window.camera_actions["pan_left_action"].trigger(),
+        lambda window: window.camera_actions["rotate_up_15_action"].trigger(),
+        _drag_mouse,
+        _spin_with_mouse,
+        _turn_mouse_wheel,
+        _zoom_to_corner,
+    ],
+    ids=["zoom", "pan", "rotate", "mouse drag", "mouse spin", "mouse wheel", "zoom to point"],
+)
+def test_an_analysis_does_not_move_the_camera_the_user_has_set(
+    make_sized_window: Callable[[tuple[int, int]], "MainWindow"],
+    model: Path,
+    move: Callable[["MainWindow"], None],
+) -> None:
+    window = make_sized_window((1600, 1000))
+    _open_project(window, _create_project(window, model, "plain.mrcast", None))
+    window.model_panel.hide()  # the Distance field panel then narrows the 3D view
+    _settle(window)
+    fitted = _camera(window)
+    move(window)
+    chosen = _camera(window)
+    assert not np.allclose(chosen, fitted)
+
+    _analyze(window)
+    _settle(window)
+    np.testing.assert_array_equal(_camera(window), chosen)
+
+    assert window.show_stored_analysis(0)
+    _settle(window)
+    np.testing.assert_array_equal(_camera(window), chosen)
+
+
+def test_an_analysis_fits_the_view_to_the_parting_plane_set_in_the_file(
+    make_sized_window: Callable[[tuple[int, int]], "MainWindow"], model: Path
+) -> None:
+    window = make_sized_window((1600, 1000))
+    project = _create_project(window, model, "plane.mrcast", "+z")
+    _open_project(window, project)
+    _run_cli("set-mold", str(project), "--parting-height=0")
+
+    _analyze(window)
+
+    _assert_fitted(window)
+    assert _picture_extent(window, _drawn_points_m(window.parting_plane_actor)) < 1.0

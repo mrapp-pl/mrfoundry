@@ -35,6 +35,10 @@ positional arguments:
                  profile or materials
     hot-spots    list the hot spots and feeding zones of a stored analysis
                  (nothing is stored)
+    size-riser   size a cylindrical riser for an entered zone modulus (nothing
+                 is stored)
+    gating       calculate the gating system of a project from an input file
+                 (nothing is stored)
     report       write a report of a .mrcast project (HTML; PDF is a draft)
     export-step  write a solid stored in a .mrcast project to a STEP file
     profile      show or check a foundry profile directory
@@ -465,8 +469,10 @@ reason. The words are fixed identifiers, not translated:
   `modulus_analysis`, `risers`, `gating`, `yield`, `step_export`, `report` (steps 1 to 11).
 - `<state>`: `done` (the project stores the result of the step), `not_set` (the program can
   do the step, but the project does not hold its result yet), `not_available_yet` (the
-  program cannot do the step yet) or `not_tracked` (the project file does not store the
-  step, so its state is unknown).
+  program cannot do the step in a project yet) or `not_tracked` (the project file does not store
+  the step, so its state is unknown). Steps 7, 8 and 9 are always `not_available_yet`:
+  `mrf size-riser` and `mrf gating` calculate, but the program does not design risers or a gating
+  system in a project yet, and the project file stores neither them nor a yield.
 - `<reason>`: `mold_top_not_set` (step 3: the parting plane is measured along the mold top,
   which is not set), `alloy_not_set` (step 4), `mesh_not_stored` (step 5: a generated mesh
   is not stored in the project), `analysis_needs_rerun` (step 6: analyses are
@@ -751,6 +757,399 @@ $ mrf hot-spots gap.mrcast
 error: the grid has no voxel inside the solid
 (exit 1)
 ```
+
+### `mrf size-riser`
+
+Sizes a cylindrical riser by the modulus method for a zone whose modulus you enter, for example
+the `M` of a zone that `mrf hot-spots` lists. It is a calculator on the riser rules of the program
+(`mrfoundry.rules.riser`): the required riser modulus from the modulus of the zone and the
+margin, then the diameter and height of the smallest cylinder with the given height-to-diameter
+ratio that reaches it and, on request, the feed volume check. It reads and writes no project, and
+builds no solid.
+
+```text
+$ mrf size-riser --help
+usage: mrf size-riser [-h] --zone-modulus-mm M --margin X
+                      --margin-basis {modulus,time} [--chvorinov-exponent N]
+                      --height-to-diameter R
+                      --cooling-faces {none,top,bottom,both}
+                      [--fed-volume-cm3 V] [--feed-efficiency E]
+                      [--shrinkage B] [--margin-source KEY]
+                      [--chvorinov-exponent-source KEY]
+                      [--height-to-diameter-source KEY]
+                      [--feed-efficiency-source KEY] [--shrinkage-source KEY]
+
+Size a cylindrical riser by the modulus method for a zone whose modulus you
+enter, and check its feed volume when --fed-volume-cm3, --feed-efficiency and
+--shrinkage are given. No value has a default: enter the ones of your alloy,
+riser type and foundry practice, with the BibTeX keys of their sources. A
+value without a source key is used with a warning. The exponent, the height-
+to-diameter ratio and a margin above 1 have no validity range: a mistyped one
+gives a wrong riser without a warning about it. No project is read or written.
+
+options:
+  -h, --help            show this help message and exit
+  --zone-modulus-mm M   solidification modulus of the fed zone, in mm
+  --margin X            safety margin of the riser over the zone,
+                        dimensionless; 1 means no margin
+  --margin-basis {modulus,time}
+                        what the margin multiplies: the modulus or the
+                        solidification time
+  --chvorinov-exponent N
+                        exponent of Chvorinov's rule; required with --margin-
+                        basis time, and only there
+  --height-to-diameter R
+                        height of the riser divided by its diameter
+  --cooling-faces {none,top,bottom,both}
+                        end faces of the riser that give off heat (the side
+                        always does); the bottom of a riser standing on the
+                        casting does not
+  --fed-volume-cm3 V    volume of the fed zone, in cm3 (feed volume check)
+  --feed-efficiency E   largest fraction of the riser volume the shrinkage
+                        cavity may take up, the riser's own shrinkage
+                        included; above 0, at most 1 (feed volume check)
+  --shrinkage B         volumetric shrinkage of the alloy on solidification,
+                        as a fraction from 0 to below 1 (feed volume check)
+  --margin-source KEY   BibTeX key of the source of --margin; repeat for
+                        several
+  --chvorinov-exponent-source KEY
+                        BibTeX key of the source of --chvorinov-exponent;
+                        repeat for several
+  --height-to-diameter-source KEY
+                        BibTeX key of the source of --height-to-diameter;
+                        repeat for several
+  --feed-efficiency-source KEY
+                        BibTeX key of the source of --feed-efficiency; repeat
+                        for several
+  --shrinkage-source KEY
+                        BibTeX key of the source of --shrinkage; repeat for
+                        several
+```
+
+`--zone-modulus-mm` is in millimeters and `--fed-volume-cm3` in cm3. Lengths and moduli are printed
+in millimeters and volumes in cm3. Results have up to six significant digits. The other values are
+dimensionless; the feed efficiency and the shrinkage are fractions, not percent.
+
+No value has a default. The margin, the height-to-diameter ratio, the feed efficiency, the
+shrinkage and the exponent of Chvorinov's rule depend on the alloy, the riser type and the foundry
+practice, and the program does not suggest any. A required option that is missing is a usage error
+that names it. Each of these five values has an option `--...-source` (for example `--margin-source`)
+for the BibTeX key of the source it comes from; repeat it for several keys. The keys of a value
+are on its `input` line, and the `source keys` line at the end lists all of them once;
+`(no key given)` stands where there is none. The command checks only the form of a key, not whether
+it exists in a bibliography. A value without a key is used, and a `warning:` says that the result
+has low confidence. A source key for a value that is not given is a usage error.
+
+- `--margin-basis modulus`: the margin multiplies the modulus of the zone.
+- `--margin-basis time`: the margin multiplies the solidification time. This needs
+  `--chvorinov-exponent`, which is a usage error on the `modulus` basis.
+- `--cooling-faces`: the end faces of the riser that count as cooling surface, `none`, `top`,
+  `bottom` or `both`. The side always counts.
+
+Which values are checked against a range:
+
+- A margin below 1 gives a `warning:`, on either basis: the riser then solidifies before the zone it
+  should feed. The riser is still printed and the exit code is 0.
+- A feed efficiency above 1 and a shrinkage of 1 or more are errors (exit code 1). These are only the
+  limits of what is possible: a mistyped value inside them gives no warning about it, and it can
+  change the result of the feed volume check.
+- The exponent of Chvorinov's rule, the height-to-diameter ratio and a margin above 1 have no
+  validity range, because no source for one is known yet. They only have to be positive numbers. A
+  mistyped one, for example a margin in percent, gives a wrong riser without a warning about it,
+  also when the value has a source key. A run without warnings does not mean that these values are
+  right.
+
+The lines that start with `input` show every value the calculation used, as the rules got it, with
+up to 12 significant digits. Check them first: a value in the wrong unit can change the riser or the
+feed volume check without any warning. The inputs of the feed volume check are there only when it
+runs.
+
+The numbers in these examples are made up to show the output; they are not recommended values,
+and the source keys name no real source:
+
+```text
+$ mrf size-riser --zone-modulus-mm 20 --margin 1.1 --margin-basis modulus \
+    --height-to-diameter 1 --cooling-faces top
+input zone modulus: 20 mm
+input margin: 1.1, source keys: (no key given)
+input margin basis: modulus
+input height-to-diameter ratio: 1, source keys: (no key given)
+input cooling end faces: top
+required riser modulus: 22 mm
+riser diameter: 110 mm
+riser height: 110 mm
+riser modulus: 22 mm
+riser volume: 1045.36 cm3
+feed volume check: not run (needs --fed-volume-cm3, --feed-efficiency, --shrinkage)
+source keys: (no key given)
+warning: riser_modulus_margin = 1.1 was given without a source (TODO(source)); the result has low confidence
+warning: riser_height_to_diameter = 1.0 was given without a source (TODO(source)); the result has low confidence
+```
+
+The feed volume check runs only when `--fed-volume-cm3`, `--feed-efficiency` and `--shrinkage` are
+all given; some of them without the others is a usage error. It compares the volume the riser can
+give (the feed efficiency times the riser volume) with the shrinkage of the zone and the riser
+together, and prints the smallest riser volume that is enough. That line reads
+`none (no riser volume is enough)` when the feed efficiency is not above the shrinkage. A riser
+that is too small is a warning, so the exit code is still 0. The text of that warning comes from the
+rule and gives the volumes in m3:
+
+```text
+$ mrf size-riser --zone-modulus-mm 20 --margin 1.1 --margin-basis modulus \
+    --height-to-diameter 1 --cooling-faces top --fed-volume-cm3 5000 \
+    --feed-efficiency 0.3 --shrinkage 0.1 \
+    --margin-source FakeMargin2000 --shrinkage-source FakeShrinkage2000
+input zone modulus: 20 mm
+input margin: 1.1, source keys: FakeMargin2000
+input margin basis: modulus
+input height-to-diameter ratio: 1, source keys: (no key given)
+input cooling end faces: top
+input fed volume: 5000 cm3
+input feed efficiency: 0.3, source keys: (no key given)
+input shrinkage: 0.1, source keys: FakeShrinkage2000
+required riser modulus: 22 mm
+riser diameter: 110 mm
+riser height: 110 mm
+riser modulus: 22 mm
+riser volume: 1045.36 cm3
+feed volume check: not sufficient
+feed volume available: 313.609 cm3
+feed volume required: 604.536 cm3
+minimum riser volume: 2500 cm3
+source keys: FakeMargin2000, FakeShrinkage2000
+warning: riser_height_to_diameter = 1.0 was given without a source (TODO(source)); the result has low confidence
+warning: the riser can give 0.0003136094866446012 m3 but the fed zone and the riser need 0.0006045364955482005 m3; the riser needs at least 0.0025 m3
+warning: riser_feed_efficiency = 0.3 was given without a source (TODO(source)); the result has low confidence
+```
+
+The results go to stdout and the warnings to stderr. Zero, a negative number, NaN and infinity are
+usage errors (exit code 2); only the shrinkage may be 0. A feed efficiency above 1, a shrinkage of 1
+or more, a source key that is not a valid BibTeX key, and inputs so large or small that a result
+leaves the floating-point range are errors with exit code 1.
+
+```text
+$ mrf size-riser --zone-modulus-mm 20 --margin 1.1 --margin-basis modulus \
+    --height-to-diameter 1 --cooling-faces top --fed-volume-cm3 5000
+error: the feed volume check needs --fed-volume-cm3, --feed-efficiency, --shrinkage together; missing: --feed-efficiency, --shrinkage
+(exit 2)
+```
+
+### `mrf gating`
+
+Calculates the gating system of a project: the effective head, the masses and the yield, the pour
+time, the choke, the areas of the sprue bottom, the runner and the ingates, the ingate velocities
+and, with filter data, the filter areas. The casting model and the mold top come from the project,
+everything else from a TOML file (`--inputs`). Nothing is stored in the project.
+
+The calculation is a quasi-steady hydraulic model. It is **not validated against measured pours**
+and is not a filling simulation. What it leaves out is listed in the module docstring of
+[`mrfoundry.workflow.gating`](../packages/mrf-workflow/src/mrfoundry/workflow/gating.py).
+
+```text
+$ mrf gating --help
+usage: mrf gating [-h] --inputs FILE [--json PATH] [--html PATH] [--pdf PATH]
+                  [--force]
+                  project
+
+Calculate the choke, the areas of the gating system and the ingate velocities
+for the casting model and the mold top of the project, with the inputs of a
+TOML file. No input has a default, except that the gate level is that of the
+parting plane of the project when the file gives none. The model is not
+validated against measured pours. The project file is not changed.
+
+positional arguments:
+  project        the .mrcast project file (not changed)
+
+options:
+  -h, --help     show this help message and exit
+  --inputs FILE  the TOML file with the inputs, in SI units
+  --json PATH    also write the result as JSON, in SI units, with the inputs,
+                 the warnings and the source keys
+  --html PATH    also write the calculation as one self-contained HTML page,
+                 with the inputs, the warnings, the sources and the limits of
+                 the model
+  --pdf PATH     also write the content of that page as a draft PDF, with the
+                 exact SI values in the text
+  --force        overwrite the JSON, HTML or PDF file if it exists
+```
+
+The project needs a mold top; without one the command stops and names `mrf set-mold`. The gate
+level is `gate_level_m` of the input file. When the file leaves it out, the height of the parting
+plane of the project is used, and the line `reference gate level from:` says so. With neither, the
+command stops and names both ways to give it. No other input has a default, and the program does
+not suggest any value.
+
+All values in the input file are in SI units (meters, kilograms, seconds), and points and levels are
+in the coordinates of the model. The module docstring of
+[`mrfoundry.app.gating_input_file`](../packages/mrf-app/src/mrfoundry/app/gating_input_file.py)
+lists every key. A value without source keys is used and gives a warning.
+
+**Every value in this example is fictitious**: none is a value of a real alloy, foundry or filter,
+and the source keys name no real source. Do not copy them. The project is the 120 x 80 x 40 mm
+block after `mrf set-mold block.mrcast --top +z --parting-height 20`, and `gating.toml` is:
+
+```toml
+# Fictitious values: not those of a real alloy, foundry or filter.
+metal_level_m = 0.17
+gating_mass_kg = 1.0
+mold_class = "sand"
+riser_volumes_m3 = [0.0001]
+
+[density_liquid_kg_per_m3]
+value = 7000.0
+source_keys = ["FakeLiquid2000"]
+
+[density_solid_kg_per_m3]
+value = 8000.0
+source_keys = ["FakeSolid2000"]
+
+[loss_coefficient]
+value = 0.5
+source_keys = ["FakeMu2000"]
+effective_head_method = "fill_profile"
+
+[gravity_m_per_s2]
+value = 10.0
+source_keys = ["FakeGravity2000"]
+
+[pour_time.sqrt_mass]
+coefficient_s_per_sqrt_kg = { value = 2.0, source_keys = ["FakeS2000"] }
+mass_basis = "gross_poured"
+
+[gating_ratio]
+ratio = [1, 2, 2]
+system_type = "unpressurized"
+source_keys = ["FakeRatio2000"]
+
+[velocity_limit]
+velocity_limit_m_per_s = { value = 0.5, source_keys = ["FakeLimit2000"] }
+verified = true
+
+[[ingates]]
+point_m = [0.0, 0.04, 0.02]
+
+[[ingates]]
+point_m = [0.12, 0.04, 0.02]
+
+[filters]
+count = 1
+capacity_kg_per_m2 = { value = 10000.0, source_keys = ["FakeFilter2000"] }
+```
+
+```text
+$ mrf gating block.mrcast --inputs gating.toml --json gating.json --html gating.html --pdf gating.pdf
+model: quasi-steady hydraulic calculation, not validated against measured pours and not a filling simulation
+stored: nothing is stored in the project
+mold top: +z
+reference gate level from: the parting plane of the project (the input file gives no gate_level_m)
+pour time method: from the square root of the mass
+choke by the gating ratio: sprue bottom
+required filter area from: the filter capacity
+input liquid density: 7000 kg/m3
+input loss coefficient mu: 0.5, effective-head method fill_profile
+input gravity g: 10 m/s2
+input mold class: sand
+input gating ratio: 1 : 2 : 2 (sprue bottom : runner : ingates), unpressurized
+input ingate velocity limit: 0.5 m/s, verified
+input flow split: not given, in proportion to the ingate areas
+input number of filters: 1
+input filter capacity: 10000 kg/m2
+input solid density: 8000 kg/m3
+input riser volume 1: 100 cm3
+input pour time coefficient s: 2 s/kg^0.5, for the gross poured mass
+input ingate 1: point (0, 40, 20) mm, area from the gating ratio
+input ingate 2: point (120, 40, 20) mm, area from the gating ratio
+casting height: 40 mm
+casting height above the reference gate level: 20 mm
+level of the casting bottom: 0 mm
+level of the casting top: 40 mm
+reference gate level: 20 mm
+metal level: 170 mm
+metal head: 150 mm
+effective head from the real shape: 144.8 mm
+literature effective head (for comparison only): 145 mm
+filled volume fraction: 100 %
+level the metal reaches above the reference gate level: 20 mm
+peak-to-mean flow ratio: 1.018
+casting mass: 3.072 kg
+riser mass 1: 0.8 kg
+gating system mass: 1 kg
+gross poured mass: 4.872 kg
+yield: 63.05 %
+pour time: 4.415 s
+mean volume flow: 157.7 cm3/s
+choke area: 1.853 cm2
+choke area from the literature effective head (for comparison only): 1.852 cm2
+choke area over that from the literature effective head (for comparison only): 1.001
+sprue bottom area: 1.853 cm2
+runner area: 3.706 cm2
+total ingate area by the gating ratio: 3.706 cm2
+area of one filter from its capacity: 4.872 cm2
+required area of one filter: 4.872 cm2
+ingate 1: moved 0 mm to the casting surface, level above the reference gate level 0 mm, area 1.853 cm2, mean flow 78.83 cm3/s, mean velocity 0.4254 m/s, velocity limit 0.5 m/s, within the limit
+ingate 2: moved 0 mm to the casting surface, level above the reference gate level 0 mm, area 1.853 cm2, mean flow 78.83 cm3/s, mean velocity 0.4254 m/s, velocity limit 0.5 m/s, within the limit
+source keys: FakeSolid2000, FakeS2000, FakeMu2000, FakeGravity2000, FakeLiquid2000, FakeRatio2000, FakeLimit2000, FakeFilter2000
+warnings: 1
+wrote gating.json
+wrote gating.html
+wrote gating.pdf
+warning: the volume profile covers the casting alone: the risers fill together with it, but only their volume is known, not their shape, so the effective head leaves them out; their mass is in the poured mass
+```
+
+- The lines that start with `input` show the inputs that are not among the values of the result, as
+  the calculation got them, with up to 12 significant digits. Check them first: a density, `mu` or
+  `g` in the wrong unit changes the choke, and no warning judges whether a value is plausible. The
+  levels, the gating system mass and an entered pour time are among the values below them, and
+  `mold top:` is the direction of the project that the levels are measured along.
+- Lengths are printed in millimeters, areas in cm2, flows in cm3/s, and the yield and the filled
+  volume fraction in percent; the values of the result have four significant digits, or more where four
+  are not enough: the levels of the casting bottom, the casting top, the gate and the metal are at
+  least as fine as the casting height, however far the casting is from the origin. A line marked
+  `(for comparison only)` comes from the literature effective head; nothing is sized with it.
+- The calculation moves every ingate point to the nearest point of the casting surface. The distance
+  is in the `ingate` line, and no warning judges it: check it, because a point given in millimeters
+  instead of meters is moved too.
+- `choke by the gating ratio` is the smallest element when the ingates have the areas of the ratio.
+  With entered ingate areas (`area_m2`) another element can be the smallest: a warning then says so
+  with its area.
+- The warnings go to stderr in full and do not change the exit code. The `warnings:` line counts
+  them, with those of reading the casting model.
+- When the pour time chart does not cover the mass, the result is incomplete: a chart is never
+  extrapolated. What needs no pour time is printed, a line `not calculated:` gives the reason, and
+  the exit code is 0. The inputs of the steps left out are marked `(not used)`: they had no effect
+  and were not checked.
+- An input that the calculation refuses is an `error:` line that names the input file, with exit
+  code 1. An error about the value of one key names it as in the file where possible,
+  with list entries counted from 1: `riser_volumes_m3[2]` is the second riser volume and
+  `ingates[1].area_m2` the area of the first ingate.
+- `--json` also writes the result to a file. Every value is there in SI, not rounded, as `value` and
+  `unit` (`"1"` for a number without a unit); `null` is a value that does not exist. It also has the
+  warnings and the source keys; `null` in a `valid_range` is an open end. `inputs` has the inputs
+  of the `input` lines and an entered pour time, with their source keys: `used` is `false` for one
+  marked `(not used)`, and `null` is an input that was not given. An existing file is replaced only
+  with `--force`, and the project and the input file never. When the file cannot be written, nothing
+  is printed but the `error:` line (exit code 1).
+- `--html` also writes the calculation to one self-contained HTML page with the styles of the
+  project report; nothing in it is loaded from the network. It shows the same result and warnings
+  as the terminal, with the project name, the inputs with their sources and validity ranges, and
+  the limits of the model. The page says that the model is not validated against measured pours and
+  that the calculation is not stored in the project. A result without a pour time gives a page too.
+  The file is written by the rules of the JSON file. The content is HTML whatever the suffix of the
+  file.
+- `--pdf` also writes the content of that page as a **draft PDF** (A4), with the PDF writer of `mrf
+  report`; what the writer cannot do is in [report.md](report.md#pdf-draft). A PDF has no tooltips,
+  so the exact SI value of a converted or rounded number is printed in parentheses after it, and the
+  two tables with a row for every ingate are each split into two, so that these numbers fit. The
+  numbers in the warnings can be rounded, without the exact value. The file is written by the rules
+  of the JSON file. The content is a PDF whatever the suffix of the file. `--html` is not needed for
+  it.
+- With more than one of `--json`, `--html` and `--pdf` in one call, the outputs must be different
+  files. The content of every file is made before anything is written, and what is refused (an
+  existing file without `--force`, a missing folder, the project or the input file, a PDF on a
+  computer without fonts) stops the command before that. The files are written in the order JSON,
+  HTML, PDF. When one of them fails, the files written before it are complete and stay, and the
+  `error:` line names them (exit code 1, no result printed). The failed file and those after it are
+  not written: a file from before is then unchanged.
 
 ### `mrf report`
 
@@ -1141,7 +1540,7 @@ error: the analysis finished, but its result is too large to store in the projec
 
 (The sizes in this example are illustrative, not measured.)
 
-`mrf import`, `mrf report`, `mrf export-step` and `mrf mesh --surface-out` refuse to overwrite an existing output
+`mrf import`, `mrf report`, `mrf export-step`, `mrf mesh --surface-out` and `mrf gating --json` refuse to overwrite an existing output
 file unless `--force` is given. For an unexpected error, the line reads `error: unexpected <ExceptionType>: ...`; the
 traceback is logged and shown on stderr only with the global `--verbose`, which goes before
 the command: `mrf --verbose analyze block.mrcast`.

@@ -1,0 +1,1213 @@
+"""The gating calculation in the main window: panels, job, markers and unsaved inputs.
+
+Every input is fictitious: round numbers that make the arithmetic easy to follow, not values of
+a real alloy, foundry or filter, and source keys that name no real source. The expected results
+come from ``calculate_gating`` itself, called here with the same inputs.
+"""
+
+import dataclasses
+import math
+import os
+import sys
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+import trimesh
+from PySide6.QtCore import QEvent, QPoint, QPointF, QSettings, Qt
+from PySide6.QtGui import QMouseEvent
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QDockWidget, QFileDialog, QMainWindow, QMessageBox
+
+from mrfoundry.app.cli import main
+from mrfoundry.app.gating_input_file import (
+    GatingInputFile,
+    read_gating_input_file,
+    write_gating_input_file,
+)
+from mrfoundry.app.main import create_main_window
+from mrfoundry.app.main_window import MainWindow
+from mrfoundry.app.main_window_gating import JOB_GATING, gating_error_text
+from mrfoundry.app.window_geometry import WINDOW_STATE_SETTINGS_KEY, WINDOW_STATE_VERSION
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.workflow import (
+    FilterInput,
+    GatingInputs,
+    GatingRatioInput,
+    IngateInput,
+    LossCoefficientInput,
+    ManualPourTime,
+    SourcedValue,
+    VelocityLimitInput,
+    calculate_gating,
+)
+
+pytestmark = pytest.mark.gui
+
+needs_3d = pytest.mark.skipif(
+    sys.platform == "win32" and "CI" in os.environ,
+    reason="the Windows CI runners cannot create a VTK OpenGL context",
+)
+
+_JOB_TIMEOUT_S = 120.0
+_POLL_INTERVAL_S = 0.001
+_SETTLE_PASSES = 10
+_USABLE_VIEW_PX = 400
+_DEFAULT_WINDOW_WIDTH_PX = 1280
+_Z_UP = (0.0, 0.0, 1.0)
+
+_INPUTS = GatingInputs(
+    gate_level_m=0.0,
+    metal_level_m=0.2,
+    density_liquid_kg_per_m3=SourcedValue(7000.0, ("FakeLiquid2000",)),
+    density_solid_kg_per_m3=SourcedValue(8000.0, ("FakeSolid2000",)),
+    gating_mass_kg=5.0,
+    loss_coefficient=LossCoefficientInput(
+        value=0.5, source_keys=("FakeMu2000",), effective_head_method="fill_profile"
+    ),
+    gravity_m_per_s2=SourcedValue(10.0, ("FakeGravity2000",)),
+    mold_class="sand",
+    pour_time=ManualPourTime(pour_time_s=8.0),
+    gating_ratio=GatingRatioInput(
+        ratio=(1.0, 2.0, 2.0), system_type="unpressurized", source_keys=("FakeRatio2000",)
+    ),
+    velocity_limit=VelocityLimitInput(
+        velocity_limit_m_per_s=SourcedValue(0.5, ("FakeLimit2000",)), verified=True
+    ),
+    ingates=(IngateInput((0.0, 0.05, 0.0)), IngateInput((0.2, 0.05, 0.0))),
+)
+"""Fictitious inputs that fit the box of 200 x 100 x 100 mm with the mold top +Z."""
+
+
+class _Dialogs:
+    """Answers the dialogs and records what they said."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.answers: list[QMessageBox.StandardButton] = []
+        self.questions: list[str] = []
+        self.errors: list[str] = []
+        self.save_to = ""
+        monkeypatch.setattr(QMessageBox, "question", self._question)
+        monkeypatch.setattr(QMessageBox, "exec", lambda box: self.errors.append(box.text()))
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args: (self.save_to, ""))
+
+    def _question(self, *args: Any) -> QMessageBox.StandardButton:
+        self.questions.append(args[2])
+        return self.answers.pop(0)
+
+
+class _Session:
+    """One window on settings of its own, with files to open."""
+
+    def __init__(self, app: QApplication, folder: Path) -> None:
+        self.app = app
+        self.folder = folder
+        self.settings = QSettings(str(folder / "settings.ini"), QSettings.Format.IniFormat)
+        self.model = folder / "box.stl"
+        box = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [200.0, 100.0, 100.0]])
+        box.export(self.model, file_type="stl")
+        self.window: MainWindow
+
+    def start(self, *, language: str = "en", view_3d: bool = False) -> MainWindow:
+        self.window = create_main_window(
+            self.app, self.settings, language=language, view_3d=view_3d
+        )
+        self.window.show()
+        self.settle()
+        view = self.window.plotter
+        if view is not None and not view.isValid():
+            # Without an OpenGL context (offscreen) Qt does not pass the size of the view on.
+            assert view.render_window is not None
+            view.render_window.SetSize(view.width(), view.height())
+        return self.window
+
+    def new_project(self, name: str = "box", *, mold_top: bool = True) -> None:
+        assert self.window.create_project(self.model, "mm", self.folder / f"{name}.mrcast")
+        self.finish_job()
+        if mold_top:
+            assert self.window.set_mold_top("+z")
+        self.settle()
+
+    def write(self, inputs: GatingInputs = _INPUTS, **changes: Any) -> Path:
+        path = self.folder / "inputs.toml"
+        values = {field.name: getattr(inputs, field.name) for field in dataclasses.fields(inputs)}
+        write_gating_input_file(GatingInputFile(path=path, **(values | changes)))
+        return path
+
+    def load(self, **changes: Any) -> None:
+        assert self.window.gating_input_panel.load_file(self.write(**changes))
+
+    def calculate(self) -> None:
+        self.window.gating_input_panel.calculate_button.click()
+        assert self.window.is_busy, self.window.gating_input_panel.calculate_label.text()
+        self.finish_job()
+
+    def finish_job(self) -> None:
+        deadline = time.monotonic() + _JOB_TIMEOUT_S
+        while self.window.is_busy:
+            assert time.monotonic() < deadline, "the background job did not finish"
+            self.app.processEvents()
+            time.sleep(_POLL_INTERVAL_S)
+        self.settle()
+
+    def settle(self) -> None:
+        for _ in range(_SETTLE_PASSES):
+            self.app.processEvents()
+
+
+@pytest.fixture
+def dialogs(monkeypatch: pytest.MonkeyPatch) -> _Dialogs:
+    return _Dialogs(monkeypatch)
+
+
+@pytest.fixture
+def session(
+    qapp: QApplication,
+    tmp_path: Path,
+    dialogs: _Dialogs,
+    dispose_window: Callable[[QApplication, MainWindow], None],
+) -> Iterator[_Session]:
+    started = _Session(qapp, tmp_path)
+    yield started
+    # Translators are installed application-wide: leave the next test in English.
+    started.window.set_language("en")
+    started.window.gating_input_panel.clear()
+    dialogs.answers = [QMessageBox.StandardButton.Discard]
+    dispose_window(qapp, started.window)
+
+
+def _expected(session: _Session, inputs: GatingInputs, up: tuple[float, ...] = _Z_UP) -> object:
+    mesh = session.window.surface_mesh
+    assert mesh is not None
+    return calculate_gating(mesh, up, inputs).value
+
+
+def _shown(session: _Session) -> object:
+    result = session.window.gating_result_panel.result
+    return None if result is None else result.value
+
+
+def _assert_same(shown: object, expected: object) -> None:
+    # The volume profile holds arrays, so the numbers are compared through their full text.
+    with np.printoptions(threshold=sys.maxsize, floatmode="unique"):
+        assert repr(shown) == repr(expected)
+
+
+def _pixel(window: MainWindow, point_m: tuple[float, float, float]) -> QPoint:
+    """Return where the camera shows ``point_m``, in widget coordinates."""
+    view = window.plotter
+    assert view is not None
+    camera = view.renderer.GetActiveCamera()
+    position = np.array(camera.GetPosition())
+    forward = np.array(camera.GetFocalPoint()) - position
+    forward /= np.linalg.norm(forward)
+    right = np.cross(forward, camera.GetViewUp())
+    right /= np.linalg.norm(right)
+    up = np.cross(right, forward)
+    ray = np.array(point_m) - position
+    half_height = math.tan(math.radians(camera.GetViewAngle()) / 2) * (ray @ forward)
+    return QPoint(
+        round(view.width() / 2 + (ray @ right) / half_height * view.height() / 2),
+        round(view.height() / 2 - (ray @ up) / half_height * view.height() / 2),
+    )
+
+
+def _fit_view(session: _Session) -> None:
+    """Fit the camera to the view at its present size, as the user does with Reset view."""
+    view = session.window.plotter
+    assert view is not None
+    if not view.isValid():
+        assert view.render_window is not None
+        view.render_window.SetSize(view.width(), view.height())
+    session.window.reset_view()
+
+
+def _click(window: MainWindow, at: QPoint) -> None:
+    assert window.plotter is not None
+    QTest.mouseClick(window.plotter, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, at)
+
+
+def _drag(window: MainWindow, start: QPoint, end: QPoint) -> None:
+    view = window.plotter
+    assert view is not None
+    left, none = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+    QTest.mousePress(view, left, none, start)
+    move = QMouseEvent(
+        QEvent.Type.MouseMove,
+        QPointF(end),
+        QPointF(view.mapToGlobal(end)),
+        Qt.MouseButton.NoButton,
+        left,
+        none,
+    )
+    QApplication.sendEvent(view, move)
+    QTest.mouseRelease(view, left, none, end)
+
+
+def _markers(window: MainWindow) -> dict[int, tuple[float, float, float]]:
+    picker = window._gating.picker
+    return {} if picker is None else dict(zip(picker.numbers, picker.points_m, strict=True))
+
+
+def _assert_usable_view(window: MainWindow) -> None:
+    """Check that the 3D view is wide enough in a window of the default size.
+
+    A screen smaller than that (a Windows CI runner) makes the window narrower. The side panels
+    keep their widths, so the view alone lacks what the window lacks.
+    """
+    view = window.centralWidget()
+    assert view is not None
+    missing_px = max(0, _DEFAULT_WINDOW_WIDTH_PX - window.width())
+    widths = f"view {view.width()} px, window {window.width()} px"
+    assert view.width() >= _USABLE_VIEW_PX - missing_px, widths
+
+
+# -- the whole path --------------------------------------------------------------------
+
+
+@needs_3d
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_from_the_inputs_to_the_result_and_closing(
+    session: _Session, dialogs: _Dialogs, language: str
+) -> None:
+    window = session.start(language=language, view_3d=True)
+    session.new_project()
+    window.gating_inputs_action.trigger()
+    session.settle()
+    panel, results = window.gating_input_panel, window.gating_result_panel
+    assert panel.isVisible()
+    session.load(ingates=_INPUTS.ingates[:1])
+    assert _markers(window) == {1: _INPUTS.ingates[0].point_m}
+
+    # Place the second ingate on the top of the box.
+    _fit_view(session)
+    panel.place_button.click()
+    assert panel.place_button.isChecked()
+    _click(window, _pixel(window, (0.12, 0.05, 0.1)))
+    points = panel.ingate_points_m
+    assert len(points) == 2
+    placed = points[1]
+    assert placed is not None
+    assert placed == pytest.approx((0.12, 0.05, 0.1), abs=2e-3)
+    assert _markers(window) == {1: _INPUTS.ingates[0].point_m, 2: placed}
+
+    session.calculate()
+    inputs = dataclasses.replace(_INPUTS, ingates=(_INPUTS.ingates[0], IngateInput(placed)))
+    _assert_same(_shown(session), _expected(session, inputs))
+    assert results.isVisible()
+    assert results.ingate_table.rowCount() == 2
+    done = {"en": "Gating system calculated.", "pl": "Układ wlewowy obliczony."}
+    assert window.statusBar().currentMessage().startswith(done[language])
+
+    window.set_mold_top("-z")
+    assert results.result is None
+    removed = {"en": "The result was removed", "pl": "Wynik został usunięty"}
+    assert results.note_label.text().startswith(removed[language])
+
+    # The project and the inputs have changed: both are asked about, the inputs last.
+    buttons = QMessageBox.StandardButton
+    dialogs.answers = [buttons.Discard, buttons.Cancel]
+    assert not window.close()
+    assert window.isVisible()
+    assert len(dialogs.questions) == 2
+    inputs_question = {"en": "The gating inputs", "pl": "Dane układu wlewowego"}
+    assert dialogs.questions[1].startswith(inputs_question[language])
+    assert panel.ingate_points_m == points
+    dialogs.answers = [buttons.Discard, buttons.Discard]
+    assert window.close()
+    assert not dialogs.errors
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_the_panels_leave_a_usable_3d_view_at_the_default_size(
+    session: _Session, language: str
+) -> None:
+    window = session.start(language=language)
+    session.new_project()
+    window.gating_inputs_action.trigger()
+    session.settle()
+    _assert_usable_view(window)
+    closed = {"en": "The panel Workflow steps was closed", "pl": "Panel Kroki pracy został"}
+    if window.workflow_steps_panel.isHidden():
+        assert window.statusBar().currentMessage().startswith(closed[language])
+    session.load()
+    session.calculate()
+    assert window.gating_result_panel.isVisible()
+    _assert_usable_view(window)
+    # A new project brings the Workflow steps panel back.
+    session.new_project("second")
+    _assert_usable_view(window)
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_the_result_alone_leaves_a_usable_3d_view(session: _Session, language: str) -> None:
+    window = session.start(language=language)
+    session.new_project()
+    window.gating_inputs_action.trigger()
+    session.load()
+    window.gating_input_panel.close()
+
+    window.workflow_steps_panel.show()
+    session.settle()
+    window.calculate_gating_action.trigger()
+    session.finish_job()
+    assert window.gating_result_panel.isVisible()
+    _assert_usable_view(window)
+
+    window.gating_result_panel.close()
+    window.workflow_steps_panel.show()
+    session.settle()
+    window.gating_result_panel.toggleViewAction().trigger()
+    session.settle()
+    _assert_usable_view(window)
+
+
+def test_a_wide_window_keeps_the_workflow_steps(session: _Session) -> None:
+    window = session.start()
+    window.resize(3000, 1000)
+    session.new_project()
+    window.gating_inputs_action.trigger()
+    session.settle()
+    assert window.workflow_steps_panel.isVisible()
+
+
+def _tabs_with_the_model_panel(session: _Session) -> set[str]:
+    window = session.window
+    for panel in (window.model_panel, window.gating_input_panel, window.gating_result_panel):
+        panel.show()  # Qt names the tabs of shown panels only
+    session.settle()
+    return {panel.objectName() for panel in window.tabifiedDockWidgets(window.model_panel)}
+
+
+def test_a_dock_layout_from_before_the_panels_makes_them_tabs(session: _Session) -> None:
+    window = session.start()
+    names = {window.gating_input_panel.objectName(), window.gating_result_panel.objectName()}
+    window.close()
+    # The window as it was before it had the two panels.
+    older = QMainWindow()
+    for dock in window.panel_view_actions:
+        if dock.objectName() not in names:
+            same = QDockWidget(older)
+            same.setObjectName(dock.objectName())
+            older.addDockWidget(window.dockWidgetArea(dock), same)
+    old = older.saveState(WINDOW_STATE_VERSION)
+    session.settings.setValue(WINDOW_STATE_SETTINGS_KEY, old)
+
+    session.start()
+    assert _tabs_with_the_model_panel(session) == names
+
+
+def test_a_dock_layout_of_the_user_stays(session: _Session) -> None:
+    window = session.start()
+    window.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, window.gating_input_panel)
+    window.gating_input_panel.show()
+    session.settle()
+    window.close()
+    window = session.start()
+    area = window.dockWidgetArea(window.gating_input_panel)
+    assert area == Qt.DockWidgetArea.LeftDockWidgetArea
+
+
+# -- what is missing -------------------------------------------------------------------
+
+
+def test_what_is_missing_is_said_and_the_entry_is_disabled(session: _Session) -> None:
+    window = session.start()
+    panel = window.gating_input_panel
+    assert not window.gating_inputs_action.isEnabled()
+    assert not window.calculate_gating_action.isEnabled()
+
+    def reason() -> str:
+        assert not panel.calculate_button.isEnabled()
+        assert not window.calculate_gating_action.isEnabled()
+        assert window.calculate_gating_action.statusTip() == panel.calculate_label.text()
+        assert not window.calculate_gating()
+        return panel.calculate_label.text()
+
+    assert window.load_model(session.model, "mm")
+    session.finish_job()
+    assert window.gating_inputs_action.isEnabled()
+    session.load()
+    assert "open a project" in reason()
+    session.new_project(mold_top=False)
+    session.load()
+    assert "mold top in the Orientation menu" in reason()
+    window.set_mold_top("+z")
+    assert panel.calculate_button.isEnabled()
+    assert window.calculate_gating_action.isEnabled()
+    assert panel.calculate_label.isHidden()
+    panel.metal_level.edit.setText("")
+    assert "below each field" in reason()
+
+
+def test_no_other_job_starts_while_the_calculation_runs(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    session.load()
+    ended: list[tuple[str, bool]] = []
+    window.job_finished.connect(lambda kind, succeeded: ended.append((kind, succeeded)))
+    window.calculate_gating_action.trigger()
+    assert window.is_busy
+    assert not window.gating_input_panel.calculate_button.isEnabled()
+    assert not window.calculate_gating_action.isEnabled()
+    assert not window.start_analysis()
+    assert not window.calculate_gating()
+    assert window.status_text().startswith("Calculating the gating system...")
+    session.finish_job()
+    assert ended == [(JOB_GATING, True)]
+    assert window.calculate_gating_action.isEnabled()
+
+
+# -- the gate level --------------------------------------------------------------------
+
+
+def test_an_empty_gate_level_is_that_of_the_parting_plane(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    session.load(gate_level_m=None)
+    panel, results = window.gating_input_panel, window.gating_result_panel
+    assert panel.inputs() is None
+    assert panel.gate_level.problem
+    assert panel.gate_level_note.isHidden()
+
+    window.set_parting_plane(0.0125)
+    assert "12.5 mm" in panel.gate_level_note.text()
+    assert not panel.gate_level_note.isHidden()
+    assert not panel.gate_level.problem
+    assert panel.gate_level.edit.text() == ""
+    session.calculate()
+    _assert_same(
+        _shown(session), _expected(session, dataclasses.replace(_INPUTS, gate_level_m=0.0125))
+    )
+    assert "height of the parting plane" in results.note_label.text()
+
+    window.set_parting_plane(0.02)
+    assert results.result is None
+    window.set_parting_plane(None)
+    assert panel.inputs() is None
+    # The offered level is in no file.
+    window.set_parting_plane(0.02)
+    saved = session.folder / "saved.toml"
+    assert panel.save_file(saved)
+    assert read_gating_input_file(saved).gate_level_m is None
+
+
+def test_an_entered_gate_level_does_not_follow_the_parting_plane(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    window.set_parting_plane(0.03)
+    session.load()
+    session.calculate()
+    _assert_same(_shown(session), _expected(session, _INPUTS))
+    assert "one entered in the panel" in window.gating_result_panel.note_label.text()
+    window.set_parting_plane(0.04)
+    assert window.gating_result_panel.result is not None
+
+
+def test_a_parting_height_still_being_typed_is_used(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    window.set_parting_plane(0.01)
+    session.load(gate_level_m=None)
+    window.parting_plane_panel.offset_spin.lineEdit().setText("20.00")
+    assert window.calculate_gating()
+    session.finish_job()
+    _assert_same(
+        _shown(session), _expected(session, dataclasses.replace(_INPUTS, gate_level_m=0.02))
+    )
+
+
+def test_the_offered_level_is_checked_against_the_metal_level(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    session.load(gate_level_m=None, metal_level_m=0.05)
+    window.set_parting_plane(0.06)
+    assert (
+        window.gating_input_panel.metal_level.problem == "Must be above the reference gate level."
+    )
+
+
+# -- the mold top of the levels ---------------------------------------------------------
+
+_ON_THE_TURNED_BOX = {"gate_level_m": -0.1, "metal_level_m": 0.1}
+"""The gate and the basin of :data:`_INPUTS` for the mold top -Z."""
+_Z_DOWN = (0.0, 0.0, -1.0)
+
+
+def _assert_waits(window: MainWindow) -> None:
+    """Check that the levels have to be checked, and that nothing calculates until then."""
+    panel = window.gating_input_panel
+    assert not panel.levels_check_label.isHidden()
+    assert not panel.confirm_levels_button.isHidden()
+    assert not panel.calculate_button.isEnabled()
+    assert not window.calculate_gating_action.isEnabled()
+    assert window.calculate_gating_action.statusTip() == panel.calculate_label.text()
+    assert not panel.calculate_label.isHidden()
+    assert not window.calculate_gating()
+    assert not window.is_busy
+
+
+def _assert_does_not_wait(window: MainWindow) -> None:
+    panel = window.gating_input_panel
+    assert panel.levels_check_label.isHidden()
+    assert panel.confirm_levels_button.isHidden()
+    assert panel.calculate_button.isEnabled()
+    assert window.calculate_gating_action.isEnabled()
+    assert panel.calculate_label.isHidden()
+
+
+@pytest.mark.parametrize(
+    ("language", "check", "reason", "status", "note"),
+    [
+        (
+            "en",
+            "The mold top was +Z when the levels were entered, and is \N{MINUS SIGN}Z now.",
+            "To calculate, check the levels",
+            "No value is missing, but the levels have to be checked.",
+            "were entered for another mold top. Correct or confirm them there",
+        ),
+        (
+            "pl",
+            "Gdy wpisywano poziomy, górą formy był kierunek +Z, a teraz jest \N{MINUS SIGN}Z.",
+            "Aby obliczyć, sprawdź poziomy",
+            "Nie ma brakujących wartości, ale trzeba sprawdzić poziomy.",
+            "wpisano dla innej góry formy. Popraw je tam albo potwierdź",
+        ),
+    ],
+)
+def test_levels_entered_for_another_mold_top_wait_for_a_check(
+    session: _Session, language: str, check: str, reason: str, status: str, note: str
+) -> None:
+    window = session.start(language=language)
+    session.new_project()
+    session.load()
+    session.calculate()
+    panel, results = window.gating_input_panel, window.gating_result_panel
+    _assert_does_not_wait(window)
+
+    window.set_mold_top("-z")
+    _assert_waits(window)
+    assert panel.levels_check_label.text().startswith(check)
+    assert panel.calculate_label.text().startswith(reason)
+    assert panel.status_label.text() == status
+    assert results.result is None
+    assert note in results.note_label.text()
+    # The levels are as they were entered, and the inputs count as saved.
+    assert (panel.gate_level.value, panel.metal_level.value) == (0.0, 0.2)
+    assert not panel.is_modified
+
+    panel.confirm_levels_button.click()
+    _assert_does_not_wait(window)
+    assert note not in results.note_label.text()
+    session.calculate()
+    _assert_same(_shown(session), _expected(session, _INPUTS, _Z_DOWN))
+
+
+@pytest.mark.parametrize("level", ["gate_level", "metal_level"])
+def test_an_edited_level_is_one_for_the_new_mold_top(session: _Session, level: str) -> None:
+    window = session.start()
+    session.new_project()
+    session.load()
+    window.set_mold_top("-z")
+    panel = window.gating_input_panel
+    panel.gating_mass.edit.setText("6")
+    _assert_waits(window)
+    getattr(panel, level).edit.setText("50")
+    _assert_does_not_wait(window)
+    window.set_mold_top("+z")
+    _assert_waits(window)
+
+
+def test_the_same_mold_top_again_asks_nothing(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    session.load()
+    session.calculate()
+    window.set_mold_top("+z")
+    _assert_does_not_wait(window)
+    assert window.gating_result_panel.result is not None
+    # Back at the mold top that the levels were entered for, they are right again.
+    window.set_mold_top("-z")
+    window.set_mold_top("+z")
+    _assert_does_not_wait(window)
+    assert "Calculate again" in window.gating_result_panel.note_label.text()
+
+
+def test_without_an_entered_level_nothing_is_asked(session: _Session, dialogs: _Dialogs) -> None:
+    window = session.start()
+    session.new_project()
+    panel = window.gating_input_panel
+    panel.gating_mass.edit.setText("5")
+    window.set_mold_top("-z")
+    assert panel.levels_check_label.isHidden()
+    assert panel.confirm_levels_button.isHidden()
+    assert "below each field" in panel.calculate_label.text()
+    dialogs.answers = [QMessageBox.StandardButton.Discard]
+    session.load(**_ON_THE_TURNED_BOX)
+    _assert_does_not_wait(window)
+
+
+def test_an_entered_metal_level_alone_has_to_be_checked(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    window.set_parting_plane(0.02)
+    session.load(gate_level_m=None)
+    window.set_mold_top("-z")
+    _assert_waits(window)
+    panel = window.gating_input_panel
+    assert panel.gate_level.problem, "there is no parting plane any more"
+    window.set_parting_plane(-0.02)
+    _assert_waits(window)
+    panel.confirm_levels_button.click()
+    session.calculate()
+    inputs = dataclasses.replace(_INPUTS, gate_level_m=-0.02)
+    _assert_same(_shown(session), _expected(session, inputs, _Z_DOWN))
+
+
+def test_a_loaded_file_answers_only_with_other_levels(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    session.load()
+    window.set_mold_top("-z")
+    session.load()  # the same file again
+    _assert_waits(window)
+    session.load(**_ON_THE_TURNED_BOX)
+    _assert_does_not_wait(window)
+
+
+def test_levels_of_the_old_mold_top_loaded_after_an_edit_ask_again(
+    session: _Session, dialogs: _Dialogs
+) -> None:
+    window = session.start()
+    session.new_project()
+    session.load()
+    window.set_mold_top("-z")
+    panel = window.gating_input_panel
+    panel.metal_level.edit.setText("210")
+    _assert_does_not_wait(window)
+    dialogs.answers = [QMessageBox.StandardButton.Discard]
+    session.load()
+    _assert_waits(window)
+    panel.confirm_levels_button.click()
+    session.load()  # confirmed for this mold top
+    _assert_does_not_wait(window)
+
+
+def test_the_same_level_written_in_another_way_is_no_answer(
+    session: _Session, dialogs: _Dialogs
+) -> None:
+    window = session.start()
+    session.new_project()
+    session.load()
+    panel = window.gating_input_panel
+    panel.metal_level.edit.setText("104.8")
+    window.set_mold_top("-z")
+    for text in ("104.8 ", "104,8", "104.80"):
+        panel.metal_level.edit.setText(text)
+        _assert_waits(window)
+    assert panel.metal_level.value != 0.1048, "the conversion changes the last digit"
+    dialogs.answers = [QMessageBox.StandardButton.Discard]
+    session.load(metal_level_m=0.1048)
+    _assert_waits(window)
+
+
+def test_a_mold_top_changed_in_the_file_asks_for_the_levels(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    assert window.save_current_project()
+    session.finish_job()
+    session.load()
+    path = window.project_path
+    assert path is not None
+    assert main(["set-mold", str(path), "--top=-z"]) == 0
+    assert window.save_current_project()
+    session.finish_job()
+    _assert_waits(window)
+
+
+def test_a_mold_top_changed_after_a_failed_calculation_is_said_in_the_result_panel(
+    session: _Session, dialogs: _Dialogs
+) -> None:
+    window = session.start()
+    session.new_project()
+    session.load(flow_split=(0.25, 0.5))
+    session.calculate()
+    assert dialogs.errors
+    window.set_mold_top("-z")
+    note = window.gating_result_panel.note_label.text()
+    assert note.startswith("The levels in the panel Gating inputs were entered for another")
+
+
+def test_the_panel_says_where_the_casting_lies_along_the_mold_top(session: _Session) -> None:
+    window = session.start()
+    session.new_project(mold_top=False)
+    note = window.gating_input_panel.levels_note
+    assert "The mold top is not chosen yet." in note.text()
+    window.set_mold_top("+z")
+    assert "mold top, +Z, from the origin" in note.text()
+    assert note.text().endswith("The bottom of the casting is at 0 mm, its top at 100 mm.")
+    window.set_mold_top("-x")
+    assert "mold top, \N{MINUS SIGN}X, from the origin" in note.text()
+    assert note.text().endswith("The bottom of the casting is at -200 mm, its top at 0 mm.")
+    window.set_language("pl")
+    assert "w kierunku góry formy, \N{MINUS SIGN}X," in note.text()
+    assert note.text().endswith("Dół odlewu jest na wysokości -200 mm, a góra na 0 mm.")
+
+
+# -- results that are out of date ------------------------------------------------------
+
+
+def test_an_edited_input_removes_the_result(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    session.load()
+    session.calculate()
+    results = window.gating_result_panel
+    first = results.result
+    assert first is not None
+    window.gating_input_panel.gating_mass.edit.setText("5,0")  # the same number
+    assert results.result is first
+    window.gating_input_panel.gating_mass.edit.setText("5,01")
+    assert results.result is None
+    assert results.note_label.text().startswith("The result was removed")
+    session.calculate()
+    assert not results.note_label.text().startswith("The result was removed")
+
+
+def test_another_project_empties_both_panels(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    session.load()
+    session.calculate()
+    session.new_project("second")
+    assert window.gating_result_panel.result is None
+    assert window.gating_result_panel.isHidden()
+    assert window.gating_result_panel.note_label.text() == ""
+    panel = window.gating_input_panel
+    assert panel.path is None
+    assert not panel.is_modified
+    assert panel.ingate_points_m == (None,)
+    assert panel.metal_level.is_blank
+
+
+def test_a_result_of_inputs_edited_meanwhile_is_not_shown(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    session.load()
+    assert window.calculate_gating()
+    window.gating_input_panel.gating_mass.edit.setText("6")
+    session.finish_job()
+    assert window.gating_result_panel.result is None
+    assert window.gating_result_panel.isVisible()
+    assert window.gating_result_panel.note_label.text().startswith("The result was removed")
+
+
+def test_a_mold_top_changed_in_the_file_removes_the_result(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    assert window.save_current_project()
+    session.finish_job()
+    session.load()
+    session.calculate()
+    path = window.project_path
+    assert path is not None
+    # Another program changes the project that is open here.
+    assert main(["set-mold", str(path), "--top=-z"]) == 0
+    assert window.save_current_project()
+    session.finish_job()
+    orientation = window.mold_orientation
+    assert orientation is not None
+    assert orientation.axis == "-z"
+    assert window.gating_result_panel.result is None
+
+
+# -- errors ----------------------------------------------------------------------------
+
+
+def _ratio(ratio: tuple[float, float, float], system_type: str) -> GatingRatioInput:
+    return GatingRatioInput(ratio=ratio, system_type=system_type, source_keys=())
+
+
+_ERRORS: dict[str, tuple[dict[str, Any], str, str]] = {
+    "flow split": (
+        {"flow_split": (0.25, 0.5)},
+        "add up to 0.75, not to 1",
+        "wynosi 0,75, a nie 1",
+    ),
+    "ratio of a pressurized system": (
+        {"gating_ratio": _ratio((1.0, 2.0, 2.0), "pressurized")},
+        "its smallest area is the sprue bottom",
+        "najmniejsze jest pole: dół wlewu głównego",
+    ),
+    "ratio with the choke at the runner": (
+        {"gating_ratio": _ratio((3.0, 1.0, 2.0), "unpressurized")},
+        "its smallest area is the runner",
+        "najmniejsze jest pole: belka wlewowa",
+    ),
+    "ratio with the choke at the ingates": (
+        {"gating_ratio": _ratio((3.0, 2.0, 1.0), "unpressurized")},
+        "its smallest area is the ingates",
+        "najmniejsze jest pole: wlewy doprowadzające",
+    ),
+    "ratio that does not grow": (
+        {"gating_ratio": _ratio((1.0, 1.0, 2.0), "unpressurized")},
+        "must both be larger",
+        "muszą być większe",
+    ),
+    "metal below the casting": (
+        {"gate_level_m": -0.3, "metal_level_m": -0.1},
+        "The metal level does not reach the casting",
+        "Poziom metalu nie sięga odlewu",
+    ),
+    "too many filters": (
+        {"filters": FilterInput(count=1001, filter_to_choke_ratio=SourcedValue(4.0, ()))},
+        "at most 1000 of each",
+        "najwyżej 1000",
+    ),
+    "a number far too large": (
+        {"pour_time": ManualPourTime(pour_time_s=1e307), "gating_mass_kg": 1e-300},
+        "far too large or too small",
+        "o wiele za duża albo za mała",
+    ),
+}
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+@pytest.mark.parametrize("case", _ERRORS)
+def test_an_error_of_the_calculation_is_shown_with_its_reason(
+    session: _Session, dialogs: _Dialogs, case: str, language: str
+) -> None:
+    changes, english, polish = _ERRORS[case]
+    window = session.start(language=language)
+    session.new_project()
+    session.load(**changes)
+    session.calculate()
+    [text] = dialogs.errors
+    assert {"en": english, "pl": polish}[language] in text
+    assert window.gating_result_panel.result is None
+    assert window.gating_input_panel.calculate_button.isEnabled()
+
+
+def test_too_many_ingates_are_named_as_the_reason(session: _Session) -> None:
+    session.start()
+    box = trimesh.creation.box(extents=[0.2, 0.1, 0.1])
+    mesh = SurfaceMesh.from_arrays(box.vertices, box.faces)
+    many = dataclasses.replace(_INPUTS, ingates=(_INPUTS.ingates[0],) * 1001)
+    with pytest.raises(ValueError, match="number of ingates") as raised:
+        calculate_gating(mesh, _Z_UP, many)
+    assert "at most 1000 of each" in gating_error_text(raised.value, ".")
+
+
+def test_an_error_of_inputs_corrected_meanwhile_is_not_shown(
+    session: _Session, dialogs: _Dialogs
+) -> None:
+    window = session.start()
+    session.new_project()
+    session.load(flow_split=(0.25, 0.5))
+    assert window.calculate_gating()
+    window.gating_input_panel.ingates.rows[0].split.edit.setText("0.5")
+    session.finish_job()
+    assert not dialogs.errors
+    assert window.gating_result_panel.isVisible()
+    assert "Calculate again" in window.gating_result_panel.note_label.text()
+
+
+def test_an_open_model_is_named_as_the_reason(session: _Session) -> None:
+    session.start()
+    box = trimesh.creation.box(extents=[0.2, 0.1, 0.1])
+    mesh = SurfaceMesh.from_arrays(box.vertices, box.faces[:-1])
+    with pytest.raises(ValueError, match="does not enclose") as raised:
+        calculate_gating(mesh, _Z_UP, _INPUTS)
+    assert "Repair the model in CAD" in gating_error_text(raised.value, ".")
+
+
+def test_an_unknown_reason_is_never_left_out(session: _Session) -> None:
+    session.start()
+    text = gating_error_text(ValueError("a reason nobody expected"), ".")
+    assert "a reason nobody expected" in text
+    assert "Not enough memory" in gating_error_text(MemoryError(), ".")
+
+
+# -- ingates in the 3D view ------------------------------------------------------------
+
+
+@needs_3d
+def test_the_rows_and_the_markers_stay_the_same(session: _Session) -> None:
+    window = session.start(view_3d=True)
+    session.new_project()
+    window.gating_inputs_action.trigger()
+    session.load()
+    session.settle()
+    _fit_view(session)
+    panel = window.gating_input_panel
+    first, second = (ingate.point_m for ingate in _INPUTS.ingates)
+    assert _markers(window) == {1: first, 2: second}
+
+    panel.ingates.rows[0].area.edit.setText("3")
+    panel.ingates.rows[1].area.edit.setText("4")
+    panel.ingates.rows[0].point[2].edit.setText("50")
+    assert _markers(window) == {1: (0.0, 0.05, 0.05), 2: second}
+
+    # A row without a complete point keeps its number, and the next click fills it in.
+    panel.ingates.rows[0].point[0].edit.setText("")
+    assert _markers(window) == {2: second}
+    panel.place_button.click()
+    _click(window, _pixel(window, (0.08, 0.05, 0.1)))
+    placed = panel.ingate_points_m[0]
+    assert placed is not None
+    assert placed == pytest.approx((0.08, 0.05, 0.1), abs=2e-3)
+    assert _markers(window) == {1: placed, 2: second}
+    assert panel.ingates.rows[0].area.edit.text() == "3"
+
+    # Drag the marker of the first ingate.
+    _drag(window, _pixel(window, placed), _pixel(window, (0.15, 0.05, 0.1)))
+    moved = panel.ingate_points_m[0]
+    assert moved is not None
+    assert moved == pytest.approx((0.15, 0.05, 0.1), abs=2e-3)
+    assert _markers(window) == {1: moved, 2: second}
+
+    # Delete it: the second row moves up with its other inputs.
+    view = window.plotter
+    assert view is not None
+    QTest.keyClick(view, Qt.Key.Key_Delete)
+    assert panel.ingate_points_m == (second,)
+    assert _markers(window) == {1: second}
+    assert panel.ingates.rows[0].area.edit.text() == "4"
+    assert panel.ingates.rows[0].heading.text() == "Ingate 1"
+
+
+@needs_3d
+def test_deleting_the_only_marker_leaves_an_empty_row(session: _Session) -> None:
+    window = session.start(view_3d=True)
+    session.new_project()
+    session.load(ingates=_INPUTS.ingates[:1])
+    picker = window._gating.picker
+    assert picker is not None
+    picker.delete_point(0)
+    assert window.gating_input_panel.ingate_points_m == (None,)
+    assert _markers(window) == {}
+
+
+@needs_3d
+def test_placing_ends_with_the_panel_and_with_the_model(session: _Session) -> None:
+    window = session.start(view_3d=True)
+    panel = window.gating_input_panel
+    assert panel.place_button.isHidden(), "the demo solid is no casting"
+    session.new_project()
+    window.gating_inputs_action.trigger()
+    panel.place_button.click()
+    assert panel.place_button.isChecked()
+    panel.close()
+    session.settle()
+    assert not panel.place_button.isChecked()
+    picker = window._gating.picker
+    assert picker is not None
+    assert not picker.is_active
+
+    window.gating_inputs_action.trigger()
+    panel.place_button.click()
+    session.new_project("second")
+    assert picker.is_removed
+    assert not panel.place_button.isChecked()
+    assert _markers(window) == {}
+    panel.place_button.click()
+    assert panel.place_button.isChecked()
+
+
+@needs_3d
+def test_placing_goes_on_in_an_undocked_panel(session: _Session) -> None:
+    window = session.start(view_3d=True)
+    session.new_project()
+    window.gating_inputs_action.trigger()
+    panel = window.gating_input_panel
+    panel.place_button.click()
+    panel.setFloating(True)
+    session.settle()
+    assert panel.isFloating()
+    assert panel.place_button.isChecked()
+    picker = window._gating.picker
+    assert picker is not None
+    assert picker.is_active
+
+
+@needs_3d
+def test_no_input_can_be_entered_while_another_casting_loads(session: _Session) -> None:
+    window = session.start(view_3d=True)
+    session.new_project("second")
+    session.new_project("first")
+    assert window.save_current_project()
+    session.finish_job()
+    window.gating_inputs_action.trigger()
+    panel = window.gating_input_panel
+    panel.place_button.click()
+    assert window.open_recent_project(session.folder / "second.mrcast")
+    assert not panel.metal_level.edit.isEnabled()
+    assert not panel.load_button.isEnabled()
+    picker = window._gating.picker
+    assert picker is not None
+    assert not picker.is_active
+    assert panel.place_button.isHidden()
+    session.finish_job()
+    assert panel.metal_level.edit.isEnabled()
+    assert not panel.place_button.isHidden()
+
+    assert window.save_current_project()
+    assert panel.metal_level.edit.isEnabled(), "a save keeps the casting"
+    session.finish_job()
+
+
+@needs_3d
+def test_closing_the_window_removes_the_markers(session: _Session) -> None:
+    window = session.start(view_3d=True)
+    assert window.load_model(session.model, "mm")
+    session.finish_job()
+    session.load()
+    picker = window._gating.picker
+    assert picker is not None
+    assert window.close()
+    assert picker.is_removed
+    assert window._gating.picker is None
+
+
+def test_without_a_3d_view_no_ingate_can_be_placed_in_it(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    window.gating_inputs_action.trigger()
+    assert window.gating_input_panel.place_button.isHidden()
+    session.load()
+    session.calculate()
+    _assert_same(_shown(session), _expected(session, _INPUTS))
+
+
+@needs_3d
+def test_save_as_keeps_the_inputs_and_the_markers_of_the_same_model(
+    session: _Session, dialogs: _Dialogs
+) -> None:
+    window = session.start(view_3d=True)
+    assert window.load_model(session.model, "mm")
+    session.finish_job()
+    session.load()
+    window.gating_input_panel.gating_mass.edit.setText("6")
+    assert window.save_project_as(session.folder / "saved.mrcast")
+    session.finish_job()
+    assert window.loaded_project is not None
+    assert window.gating_input_panel.gating_mass.edit.text() == "6"
+    assert _markers(window) == {
+        number: ingate.point_m for number, ingate in enumerate(_INPUTS.ingates, start=1)
+    }
+    assert not dialogs.questions
+
+
+def test_the_distance_to_the_casting_is_shown(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    session.load(ingates=(IngateInput((0.0, 0.05, 0.0)), IngateInput((5.2, 0.05, 0.0))))
+    session.calculate()
+    note = window.gating_result_panel.note_label.text()
+    assert "ingate 1: 0 mm; ingate 2: 5000 mm" in note
+
+
+# -- unsaved inputs --------------------------------------------------------------------
+
+
+def test_opening_another_project_asks_about_the_inputs_first(
+    session: _Session, dialogs: _Dialogs
+) -> None:
+    window = session.start()
+    session.new_project("second")
+    session.new_project("first")
+    assert window.save_current_project()
+    session.finish_job()
+    panel = window.gating_input_panel
+    panel.metal_level.edit.setText("200")
+    second = session.folder / "second.mrcast"
+
+    dialogs.answers = [QMessageBox.StandardButton.Cancel]
+    assert not window.open_recent_project(second)
+    assert not window.is_busy
+    assert panel.metal_level.edit.text() == "200"
+
+    dialogs.answers = [QMessageBox.StandardButton.Discard]
+    assert window.open_recent_project(second)
+    assert panel.metal_level.edit.text() == "200", "the project is not open yet"
+    session.finish_job()
+    assert window.project_path == second
+    assert panel.metal_level.is_blank
+    assert all(question.startswith("The gating inputs") for question in dialogs.questions)
+    assert len(dialogs.questions) == 2
+
+
+def test_inputs_can_be_saved_on_the_way_out(session: _Session, dialogs: _Dialogs) -> None:
+    window = session.start()
+    session.new_project()
+    assert window.save_current_project()
+    session.finish_job()
+    session.load()
+    window.gating_input_panel.gating_mass.edit.setText("6")
+    saved = session.folder / "saved.toml"
+    dialogs.save_to = str(saved)
+    dialogs.answers = [QMessageBox.StandardButton.Save]
+    window.quit_action.trigger()
+    assert not window.isVisible()
+    assert read_gating_input_file(saved).gating_mass_kg == 6.0
+
+
+def test_closing_after_saving_the_project_asks_about_the_inputs_once(
+    session: _Session, dialogs: _Dialogs
+) -> None:
+    window = session.start()
+    session.new_project()  # its mold top is not saved
+    window.gating_input_panel.metal_level.edit.setText("200")
+    dialogs.answers = [QMessageBox.StandardButton.Save, QMessageBox.StandardButton.Discard]
+    assert not window.close()
+    session.finish_job()
+    assert not window.isVisible()
+    assert len(dialogs.questions) == 2
+
+
+def test_inputs_and_result_are_not_stored_in_the_project(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    assert window.save_current_project()
+    session.finish_job()
+    session.load()
+    session.calculate()
+    assert not window.is_modified
+    assert "Not stored in the project" in window.gating_input_panel.stored_label.text()
+    assert "Not stored in the project" in window.gating_result_panel.stored_label.text()
+
+
+# -- language --------------------------------------------------------------------------
+
+
+def test_the_language_changes_while_both_panels_show_data(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    window.set_parting_plane(0.0125)
+    session.load(
+        gate_level_m=None, filters=FilterInput(count=1, filter_to_choke_ratio=SourcedValue(4.5, ()))
+    )
+    session.calculate()
+    panel, results = window.gating_input_panel, window.gating_result_panel
+    before = results.result
+    assert before is not None
+    english = (results.note_label.text(), results.warnings_label.full_text())
+
+    window.set_language("pl")
+    session.settle()
+    assert results.result is before, "the inputs did not change"
+    assert panel.windowTitle() == "Dane układu wlewowego"
+    assert panel.calculate_button.text() == "Oblicz"
+    assert window.gating_inputs_action.text() == "&Dane układu wlewowego"
+    assert "12,5 mm" in panel.gate_level_note.text()
+    assert panel.filter_ratio.number.edit.text() == "4,5"
+    assert results.note_label.text().startswith("Poziom odniesienia wlewów doprowadzających")
+    assert "Podano bez źródła" in results.warnings_label.full_text()
+
+    window.set_language("en")
+    session.settle()
+    assert results.result is before
+    assert (results.note_label.text(), results.warnings_label.full_text()) == english
