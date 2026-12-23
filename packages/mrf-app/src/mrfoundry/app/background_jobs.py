@@ -30,6 +30,7 @@ from typing import Literal
 
 from PySide6.QtCore import QThread, Signal
 
+from mrfoundry.app.model_panel import precompute_touching_faces
 from mrfoundry.app.path_checks import path_exists
 from mrfoundry.app.report_export import (
     ProjectReplacedError,
@@ -166,10 +167,13 @@ class OpenedProject:
 def _with_mesh_properties(result: ImportResult) -> ImportResult:
     """Compute the mesh properties the model panel shows, here on the worker thread.
 
-    Watertightness, area and volume cost seconds for hundreds of thousands of triangles;
-    the surface keeps them, so the GUI thread that shows the result only reads numbers.
+    Watertightness, area, volume and whether separate bodies touch cost seconds for hundreds
+    of thousands of triangles. The surface keeps the first three and the model panel's module
+    the last (``precompute_touching_faces``), so the GUI thread that shows the result only
+    reads them.
     """
     result.mesh.precompute_properties()
+    precompute_touching_faces(result)
     return result
 
 
