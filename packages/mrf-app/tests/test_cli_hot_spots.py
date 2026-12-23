@@ -2,15 +2,25 @@
 
 import argparse
 import io
+import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from mrfoundry.app import cli
-from mrfoundry.app.cli_hot_spots import _print_convergence_cost, _spacing, run_hot_spots
+from mrfoundry.app.cli_hot_spots import (
+    _print_convergence,
+    _print_convergence_cost,
+    _spacing,
+    run_hot_spots,
+)
+from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
 from mrfoundry.app.feeding_zone_rows import MISSING_ASCII, zone_rows
+from mrfoundry.app.field_analysis import ShownAnalysis
 from mrfoundry.app.hot_spot_cost import convergence_check_cost
 from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.position_text import format_position_mm
 from mrfoundry.geometry.t0 import boxes_union_mesh
 from mrfoundry.project import load_project
 from mrfoundry.workflow import (
@@ -28,12 +38,34 @@ DUMBBELL = [
 CUBE = [((0.0, 0.0, 0.0), (0.04, 0.04, 0.04))]
 
 
-def _project(folder: Path, boxes: list, name: str, *, field: bool = True) -> Path:  # type: ignore[type-arg]
+# The examples of issue #1942: solids far from the origin, as in assembly coordinates.
+FAR_OFFSET_M = (12.0, -3.0004, 2.50025)
+FAR_DUMBBELL = [
+    (
+        tuple(c + o for c, o in zip(low, FAR_OFFSET_M, strict=True)),
+        tuple(c + o for c, o in zip(high, FAR_OFFSET_M, strict=True)),
+    )
+    for low, high in DUMBBELL
+]
+TWO_BOXES = [
+    ((12.012, 0.0, 0.0), (12.020, 0.008, 0.008)),
+    ((12.0205, 0.0, 0.0), (12.0265, 0.006, 0.006)),
+]
+
+
+def _project(
+    folder: Path,
+    boxes: list,  # type: ignore[type-arg]
+    name: str,
+    *,
+    field: bool = True,
+    spacing_mm: str = "4",
+) -> Path:
     stl = folder / f"{name}.stl"
     boxes_union_mesh(boxes).export(stl, file_type="stl")
     project = folder / f"{name}.mrcast"
     assert cli.main(["import", str(stl), "--unit", "m", "-o", str(project)]) == cli.EXIT_OK
-    args = ["analyze", str(project), "--spacing-mm", "4"]
+    args = ["analyze", str(project), "--spacing-mm", spacing_mm]
     if not field:
         args.append("--no-field")
     assert cli.main(args) == cli.EXIT_OK
@@ -72,7 +104,7 @@ def test_dumbbell_lists_two_zones_in_mm(dumbbell: Path, capsys: pytest.CaptureFi
 
 
 def test_numbers_are_the_ones_of_the_zone_table(dumbbell: Path) -> None:
-    """The CLI prints the text of ``feeding_zone_rows`` (four significant digits)."""
+    """The CLI prints the text of ``feeding_zone_rows`` (the same digits)."""
     out = io.StringIO()
     args = argparse.Namespace(
         project=str(dumbbell),
@@ -85,7 +117,9 @@ def test_numbers_are_the_ones_of_the_zone_table(dumbbell: Path) -> None:
     loaded = load_project(dumbbell)
     field = load_distance_field(loaded, loaded.project.analyses[-1])
     mesh = import_casting_model_from_project(loaded, build_reader_registry()).mesh
-    rows = zone_rows(analyze_hot_spots(field, mesh).zones, missing=MISSING_ASCII)
+    rows = zone_rows(
+        analyze_hot_spots(field, mesh).zones, field.grid.spacing_m, missing=MISSING_ASCII
+    )
     lines = [line for line in out.getvalue().splitlines() if line.startswith("zone ")]
     assert len(lines) == len(rows) == 2
     for line, row in zip(lines, rows, strict=True):
@@ -273,3 +307,96 @@ def test_calculation_error_of_the_routes_is_a_failure_not_a_usage_error(
     assert code == cli.EXIT_ERROR
     assert "calculation went wrong" in captured.err
     assert captured.out == ""
+
+
+def _shown_positions(line: str) -> list[tuple[str, ...]]:
+    """The positions in one output line, each as its three texts."""
+    return [
+        tuple(found.split(", ")) for found in re.findall(r"\(([^()]*, [^()]*, [^()]*)\) mm", line)
+    ]
+
+
+def _assert_near(texts: tuple[str, ...], position_m: tuple[float, ...], spacing_mm: float) -> None:
+    for text, coordinate_m in zip(texts, position_m, strict=True):
+        assert abs(float(text) - coordinate_m * 1000.0) <= spacing_mm / 2
+
+
+@pytest.mark.parametrize(
+    ("boxes", "spacing_mm"), [(FAR_DUMBBELL, 2.5), (TWO_BOXES, 0.5)], ids=["dumbbell", "two boxes"]
+)
+def test_positions_far_from_the_origin_are_fine_enough_for_the_spacing(
+    boxes: list,  # type: ignore[type-arg]
+    spacing_mm: float,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The examples of issue #1942: four significant digits were up to 5 mm off at 12 m.
+
+    The expected values come from the analysis, not from literals: some centers lie on a
+    rounding tie, where the float32 coordinates of the STL file decide the last digit.
+    """
+    project = _project(tmp_path, boxes, "far", spacing_mm=str(spacing_mm))
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project), "--convergence"]) == cli.EXIT_OK
+    lines = capsys.readouterr().out.splitlines()
+
+    loaded = load_project(project)
+    field = load_distance_field(loaded, loaded.project.analyses[-1])
+    mesh = import_casting_model_from_project(loaded, build_reader_registry()).mesh
+    zones = analyze_hot_spots(field, mesh).zones
+    shown = [_shown_positions(line)[0] for line in lines if line.startswith("zone ")]
+    assert len(shown) == len(zones) == 2
+    for texts, zone in zip(shown, zones, strict=True):
+        _assert_near(texts, zone.position_m, spacing_mm)
+        # the text of the layer through the hot spot in the Distance field panel
+        assert texts == tuple(
+            format_position_mm(
+                float(field.grid.centers_m(axis)[zone.index[axis]]), field.grid.spacing_m[axis]
+            )
+            for axis in range(3)
+        )
+    assert shown[0][0] != shown[1][0]
+
+    study = ShownAnalysis.from_record(loaded.project.analyses[-1], field)
+    result = run_hot_spot_convergence(study, mesh, None, lambda _stage: None)
+    matches = result.comparison.matches
+    fine_spacing_m = result.fine.field.grid.spacing_m
+    match_lines = [line for line in lines if line.startswith("match: ")]
+    assert len(match_lines) == len(matches) == 2
+    for line, match in zip(match_lines, matches, strict=True):
+        coarse, fine = _shown_positions(line)
+        _assert_near(coarse, match.coarse_position_m, spacing_mm)
+        _assert_near(fine, match.fine_position_m, spacing_mm / 2)
+        # rounded for the spacing at h/2, not for the one at h
+        assert fine == tuple(map(format_position_mm, match.fine_position_m, fine_spacing_m))
+
+
+def test_unmatched_positions_use_the_spacing_of_their_own_grid() -> None:
+    def study(spacing_m: float) -> SimpleNamespace:
+        grid = SimpleNamespace(spacing_m=(spacing_m,) * 3)
+        return SimpleNamespace(field=SimpleNamespace(grid=grid))
+
+    def spot(grid: str) -> SimpleNamespace:
+        position_m = (12.02126, 0.0, 0.0)
+        return SimpleNamespace(grid=grid, zone=1, position_m=position_m, inscribed_radius_m=0.02)
+
+    comparison = SimpleNamespace(
+        coarse_count=1,
+        fine_count=1,
+        matches=(),
+        unmatched_coarse=(spot("coarse"),),
+        unmatched_fine=(spot("fine"),),
+        max_shift_m=None,
+        agrees=False,
+    )
+    result = SimpleNamespace(
+        comparison=comparison,
+        study=SimpleNamespace(coarse=study(0.002), fine=study(0.001)),
+        warnings=(),
+    )
+    out = io.StringIO()
+    _print_convergence(result, out, io.StringIO())  # type: ignore[arg-type]
+    assert [line for line in out.getvalue().splitlines() if line.startswith("unmatched")] == [
+        "unmatched: zone 1 at h: position (12021, 0, 0) mm, r = 20 mm",
+        "unmatched: zone 1 at h/2: position (12021.3, 0, 0) mm, r = 20 mm",
+    ]

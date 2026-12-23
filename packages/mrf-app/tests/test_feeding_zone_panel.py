@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import numpy as np
 import pytest
 
 from mrfoundry.app.analysis_resolution import AnalysisResolution
@@ -741,3 +742,27 @@ def test_the_tables_carry_accessible_names_in_both_languages(analyzed: MainWindo
     analyzed.set_language("en")
     QApplication.processEvents()
     assert panel.neck_table.accessibleName() == "Necks between touching zones"
+
+
+def test_position_far_from_the_origin_agrees_with_the_layer_position(window: MainWindow) -> None:
+    from mrfoundry.app.feeding_zone_rows import POSITION_SEPARATOR
+
+    # issue #1942: four significant digits are coarser than the 5 mm voxels at 12 m
+    far = _dumbbell()
+    vertices_m = far.vertices_m + np.array([12.0, -3.0004, 2.50025])
+    window.show_surface(SurfaceMesh.from_arrays(vertices_m, far.faces, merge_vertices=False))
+    assert window.start_analysis(AnalysisResolution(spacing_mm=_SPACING_MM))
+    _wait_idle(window)
+    _find(window)
+    panel = _panel(window)
+    assert panel.analysis is not None
+    field_panel = window.field_panel
+    for row, zone in enumerate(panel.analysis.zones):
+        item = panel.zone_table.item(row, 1)
+        assert item is not None
+        shown = item.text().split(POSITION_SEPARATOR)
+        for axis in range(3):
+            field_panel.axis_combo.setCurrentIndex(axis)
+            field_panel.slider.setValue(zone.index[axis] + 1)  # layers are counted from 1
+            assert field_panel.position_text().endswith(f" = {shown[axis]} mm")
+        assert abs(float(shown[0]) - zone.position_m[0] * 1000.0) <= _SPACING_MM / 2

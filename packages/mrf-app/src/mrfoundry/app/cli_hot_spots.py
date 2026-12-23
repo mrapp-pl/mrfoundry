@@ -28,8 +28,9 @@ after the zones and store nothing either:
 
 Lengths are printed in millimeters, volumes in cm3 and areas in cm2, as ``mrf info`` does.
 The numbers come from :mod:`mrfoundry.app.feeding_zone_rows`, the formatter of the desktop
-table (four significant digits, no exponent), so both show the same text; a missing value is
-printed as ``-`` (``MISSING_ASCII``: the output stays ASCII for the Windows console code
+table (four significant digits, no exponent; a position is rounded to at most half the voxel
+spacing, which far from the origin takes more digits), so both show the same text; a missing value
+is printed as ``-`` (``MISSING_ASCII``: the output stays ASCII for the Windows console code
 pages, which have no common em dash). The shape factor ``k`` is a number for comparison only, not
 a classification. Exit codes as for the other commands: 0 success (warnings allowed), 1 error,
 2 invalid command line. This module does not import Qt.
@@ -196,7 +197,8 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"hot spots of {path} (analysis {number}, geometric method)", file=out)
     print(f"min prominence: {_mm(result.min_prominence_m)} mm", file=out)
     print(f"zones: {len(result.zones)}", file=out)
-    for row in zone_rows(result.zones, missing=MISSING_ASCII):
+    spacing_m = result.hot_spots.field.grid.spacing_m
+    for row in zone_rows(result.zones, spacing_m, missing=MISSING_ASCII):
         print(_zone_line(row), file=out)
     print(f"necks: {len(result.necks)}", file=out)
     for neck in neck_rows(result.necks, missing=MISSING_ASCII):
@@ -265,17 +267,19 @@ def _print_convergence(result: HotSpotConvergence, out: TextIO, err: TextIO) -> 
     for match in comparison.matches:
         print(
             f"match: zone {match.coarse_zone} at h = zone {match.fine_zone} at h/2: "
-            f"position ({_position(match.coarse_position_m)}) mm -> "
-            f"({_position(match.fine_position_m)}) mm, shift {_mm(match.shift_m)} mm, "
-            f"offset {_mm(match.offset_m)} mm (limit {_mm(match.offset_limit_m)} mm), "
+            f"position ({_position(match.coarse_position_m, coarse_spacing)}) mm -> "
+            f"({_position(match.fine_position_m, fine_spacing)}) mm, "
+            f"shift {_mm(match.shift_m)} mm, offset {_mm(match.offset_m)} mm "
+            f"(limit {_mm(match.offset_limit_m)} mm), "
             f"r = {_mm(match.coarse_inscribed_radius_m)} -> "
             f"{_mm(match.fine_inscribed_radius_m)} mm",
             file=out,
         )
     for spot in (*comparison.unmatched_coarse, *comparison.unmatched_fine):
-        grid = "h" if spot.grid == "coarse" else "h/2"
+        grid, spacing = ("h", coarse_spacing) if spot.grid == "coarse" else ("h/2", fine_spacing)
         print(
-            f"unmatched: zone {spot.zone} at {grid}: position ({_position(spot.position_m)}) mm, "
+            f"unmatched: zone {spot.zone} at {grid}: "
+            f"position ({_position(spot.position_m, spacing)}) mm, "
             f"r = {_mm(spot.inscribed_radius_m)} mm",
             file=out,
         )
@@ -340,8 +344,11 @@ def _print_warnings(warnings: tuple[RuleWarning, ...], err: TextIO) -> None:
         print(f"warning: {warning.message}", file=err)
 
 
-def _position(position_m: tuple[float, float, float]) -> str:
-    return _POSITION_SEPARATOR.join(_mm(coordinate) for coordinate in position_m)
+def _position(position_m: tuple[float, float, float], spacing_m: tuple[float, float, float]) -> str:
+    """The position of a hot spot found on a grid with the voxel spacing ``spacing_m``."""
+    from mrfoundry.app.feeding_zone_rows import MISSING_ASCII, position_mm_texts
+
+    return _POSITION_SEPARATOR.join(position_mm_texts(position_m, spacing_m, missing=MISSING_ASCII))
 
 
 def _spacing(spacing_m: tuple[float, float, float]) -> str:

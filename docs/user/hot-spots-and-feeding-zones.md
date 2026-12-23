@@ -231,8 +231,11 @@ opens at the bottom of the window. It shows:
   zones touch.";
 - the warnings, as "Warnings:" and a list, or "No warnings.".
 
-Numbers have four significant digits, except the computing time S in the summary, which always
-has two decimals (0.45 s, 123.45 s). The Polish interface writes the decimal comma in both.
+Numbers have four significant digits, with two exceptions. The coordinates of the hot spot are
+rounded to at most half the voxel spacing of their axis, like the layer position in the Distance
+field panel, so a model far from the origin shows more digits (12021 mm, not 12020 mm). The
+computing time S in the summary always has two decimals (0.45 s, 123.45 s). The Polish interface
+writes the decimal comma in all of them.
 
 **Convergence check and feeding routes.** Under the zone and neck tables the panel has a note
 "Feeding routes: select the zones that carry a riser in the zone table (Ctrl+click for more
