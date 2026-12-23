@@ -25,8 +25,9 @@ memory and time a step takes: [model-size-and-memory.md](model-size-and-memory.m
 - **What to do:** install or update the graphics driver. The rest of the app works without the
   view (analysis, panels, report); only the slice is not drawn. After an analysis the status bar
   adds "The 3D view is not available, so no slice is shown."
-- **Code:** `mrf-app/src/mrfoundry/app/opengl.py` (`probe_opengl`), `main_window.py`
-  (`view_unavailable_text`). See [desktop-app.md](../desktop-app.md#starting-the-app).
+- **Code:** `mrf-app/src/mrfoundry/app/opengl.py` (`probe_opengl`),
+  `main_window_texts.py` (`view_unavailable_text`).
+  See [desktop-app.md](../desktop-app.md#starting-the-app).
 - **Not verified:** this message on a real Windows PC without a GPU driver, in English and
   Polish (open item "Still to check on a real Windows PC" in
   [sprint0-installer.md](../measurements/sprint0-installer.md)).
@@ -50,7 +51,7 @@ memory and time a step takes: [model-size-and-memory.md](model-size-and-memory.m
 
 The app writes `mrfoundry.log` (plus rotated copies `mrfoundry.log.1` to `.3`) to
 `%LOCALAPPDATA%\mrapp\mrFOUNDRY Cast Design\`. **Help > About** shows the full path as "Log file:
-<path>" when the app could create the file. The uninstaller removes this folder (and the app's
+\<path>" when the app could create the file. The uninstaller removes this folder (and the app's
 settings in the registry) for the user who runs it, but never your projects (`.mrcast` files); see
 [What uninstall removes and what stays](../../installer/README.md#what-uninstall-removes-and-what-stays). An
 unexpected error in the app is written there with its traceback
@@ -60,9 +61,9 @@ prints the traceback on the terminal ([cli.md](../cli.md#exit-codes-and-errors))
 
 ### Help > About says that no log file is written
 
-- **You see:** in **Help > About**, instead of "Log file: <path>", the line
-  "No log file is written: cannot write to <folder>: <error>" (in Polish: "Plik dziennika nie
-  jest zapisywany: nie można zapisać w <folder>: <error>"). `<folder>` is the log folder above and
+- **You see:** in **Help > About**, instead of "Log file: \<path>", the line
+  "No log file is written: cannot write to \<folder>: \<error>" (in Polish: "Plik dziennika nie
+  jest zapisywany: nie można zapisać w \<folder>: \<error>"). `<folder>` is the log folder above and
   `<error>` is the reason the system gave. The installed Windows app has no console, so About is
   the only place this shows. Run from a terminal outside the installed build (for example from a
   source install), the app also prints
@@ -74,21 +75,29 @@ prints the traceback on the terminal ([cli.md](../cli.md#exit-codes-and-errors))
   your user), then start the app again. Until then there is no log file to attach to a problem
   report.
 - **Code:** `mrf-app/src/mrfoundry/app/main.py` (`setup_logging`, `file_logging_off`),
-  `main_window.py` (the About text).
+  `main_window_help.py` (`about_text`).
 
 ## Opening a model
 
-The dialog "Cannot open model" says "The file <name> could not be opened as a casting model:" and
+The dialog "Cannot open model" says "The file \<name> could not be opened as a casting model:" and
 then a short general sentence (`mrf-app/src/mrfoundry/app/error_texts.py`, `describe_error`). It
 does not show the English reason from the table below. That reason is under **Show Details...** in
 the dialog (as `<exception type>: <reason>`; `error_texts.py`, `technical_detail`) and in the log
 file. For most reasons in the table, including the messages about truncated STL files, the exception
 type is `ModelImportError` and the sentence is "The casting model could not be imported. See the
-details." Two reasons differ: `no reader for '.xyz' files; ...` is an `UnsupportedFormatError` and
-the dialog says "This file format is not supported."; `casting model file not found: <path>` is a
-`FileNotFoundError` and the dialog says "The file was not found." The folder reason is printed only
-by `mrf import`; the app refuses a dropped folder. The command line prints the reason itself after
-`error:`. The reason is one of:
+details." Four reasons differ:
+
+- `no reader for '.xyz' files; ...` is an `UnsupportedFormatError` and the dialog says "This file
+  format is not supported."
+- `casting model file not found: <path>` is a `FileNotFoundError` and the dialog says "The file was
+  not found."
+- `casting model path is not a regular file: <path>` is an `OSError` and the dialog says "A file
+  operation failed (disk, permissions, or the file is in use)."
+- `[Errno 13] Permission denied: '<path>'` is a `PermissionError` and the dialog says "Access to the
+  file was denied."
+
+The folder reason is printed only by `mrf import`; the app refuses a dropped folder. The command
+line prints the reason itself after `error:`. The reason is one of:
 
 | Reason (from the code) | Cause and what to do | Code |
 | --- | --- | --- |
@@ -111,6 +120,8 @@ by `mrf import`; the app refuses a dropped folder. The command line prints the r
 | `the STEP geometry of <path> is degenerate (collapsed below the OCCT tolerance or unbounded), so it has no measurable size; ...` | The geometry is so small that OCCT cannot measure it (for example coordinates written with a wrong exponent, or a length unit with a conversion factor that is far too small), or it is unbounded. Check the length unit of the file and the model in CAD. | `mrf-cad/src/mrfoundry/cad/step_reader.py` (`_bounding_box_diagonal_m`) |
 | `casting model file not found: <path>` | The file was moved or deleted. | `model_readers.py`, `mrf-workflow/src/mrfoundry/workflow/model_import.py`, `mrf-app/src/mrfoundry/app/cli.py` |
 | `casting model path is a folder, not a file: <path>` | `mrf import` was given a folder. Give the path of the model file inside it, not the folder. | `mrf-app/src/mrfoundry/app/cli.py` (`_import`) |
+| `casting model path is not a regular file: <path>` | The path is not an ordinary file, for example a named pipe or a device. Copy the model to an ordinary file and open that file. | `mrf-workflow/src/mrfoundry/workflow/model_import.py` (`require_casting_model_file`) |
+| `[Errno 13] Permission denied: '<path>'` | Your user may not read the STL or STEP file. Get read permission for the file (from its owner or an administrator), then open it again. The text after `[Errno 13]` comes from the operating system. | `mrf-workflow/src/mrfoundry/workflow/model_import.py` (`import_casting_model`) |
 
 ### The model is 1000 times too large or too small
 
@@ -128,7 +139,8 @@ by `mrf import`; the app refuses a dropped folder. The command line prints the r
 ### The surface is not watertight
 
 - **You see:** "The surface is not watertight, so it does not enclose a volume; repair the model
-  in CAD before the analysis." The volume then reads "Volume: not available (the surface is not
+  in CAD before the analysis. If the model has several separate bodies, overlaps between them
+  were not checked." The volume then reads "Volume: not available (the surface is not
   watertight)". The command line also gives the number of open edges.
 - **Cause:** holes, or edges that are not shared by exactly two triangles.
 - **What to do:** repair the model in CAD. The analysis cannot run on an open surface; the
@@ -136,6 +148,15 @@ by `mrf import`; the app refuses a dropped folder. The command line prints the r
   analyzed. Repair it in CAD first." The English message "voxelization needs a watertight surface
   mesh; repair the model in CAD first" is under **Show Details...**, in the log file, and printed
   by `mrf` after `error:` (`mrf-mesh/src/mrfoundry/mesh/voxelization.py`, `require_watertight`).
+- **Overlaps not checked:** the import looks for overlapping bodies only in a watertight,
+  consistently oriented surface. So a missing "Separate bodies of the model overlap; ..." warning
+  does not mean here that the bodies do not overlap. Import the repaired model again: its overlaps
+  are then checked. The sentence is the same for every model and does not matter for a single
+  body. When the surface has more than one separate shell, the tooltip of the warnings in the
+  Casting model panel and the command line (`warning: ...`) give their number:
+  `overlapping bodies were not checked: the surface has N separate shells, ...`. The wall of a
+  closed cavity inside a body is a separate shell too, so N can be larger than the number of
+  bodies.
 
 Separate bodies that only touch (a riser standing on a face of the casting, a sleeve around a
 riser) are checked for watertightness one by one, so they do not cause this warning; an inverted
@@ -149,8 +170,10 @@ The import still succeeds. These are warnings, not errors (`surface_mesh.py`,
 `ImportWarningCode`; panel texts in `mrf-app/src/mrfoundry/app/i18n/mrfoundry_app_pl.ts`, source
 column):
 
-- "Neighboring triangles have opposite orientation; the volume is unreliable." Fix the triangle
-  orientation in CAD.
+- "Neighboring triangles have opposite orientation; the volume is unreliable. If the model has
+  several separate bodies, overlaps between them were not checked." Fix the triangle orientation
+  in CAD and import the model again. The second sentence means the same as for a surface that
+  [is not watertight](#the-surface-is-not-watertight).
 - "The surface, or one of the separate bodies of the model, is closed but its normals point
   inwards, so the volume of the surface is wrong. Fix the orientation in CAD." Flip the normals
   in CAD.
@@ -173,8 +196,8 @@ column):
 
 ## Opening and saving a project
 
-"Cannot open project" says "The project <name> could not be opened:\n<reason>", and "Cannot save
-project" says "The project <name> could not be saved:\n<reason>". As with a model, the reason in
+"Cannot open project" says "The project \<name> could not be opened:\n\<reason>", and "Cannot save
+project" says "The project \<name> could not be saved:\n\<reason>". As with a model, the reason in
 the dialog is a short translated sentence, given under **The dialog shows** in each entry below.
 The English message quoted under **Details** is under **Show Details...** in the dialog (as
 `<ExceptionType>: <message>`), in the log file, and printed by `mrf` after `error:`. These
@@ -248,8 +271,8 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   Save also shows "Cannot save project" when the file cannot be read (with the reasons of the
   entries above) or written (for example "Access to the file was denied." or "A file operation
   failed (disk, permissions, or the file is in use)."). **File > Save as...** to a new file still
-  saves, then warns "Analyses not merged" with "The project was saved as <new>, but the open file
-  <old> now holds another casting model, so its analyses are not in <new>.", because analyses
+  saves, then warns "Analyses not merged" with "The project was saved as \<new>, but the open file
+  \<old> now holds another casting model, so its analyses are not in \<new>.", because analyses
   another program added to the open file cannot be taken over. The English **Details** message
   above is under **Show Details...** of that warning and in the log file.
 - **What to do:** do not overwrite the other file. Restore it, and keep your work in a new
@@ -283,14 +306,14 @@ again to get the modulus; the old entry stays in the list. In the report the sam
 saved before the mold top and parting plane existed shows them as "not set" (`mrf info`: `mold
 top: not set`).
 
-The modulus shows a warning sign (⚠), or the note "Computed with an older modulus method (v1,
-current v2); run the analysis again": the analysis was computed with an earlier version of the
+The modulus shows a warning sign (⚠), or the note "Computed with an older modulus method (v2,
+current v3); run the analysis again": the analysis was computed with an earlier version of the
 modulus method. Run **Analysis > Analyze** again (or `mrf analyze`) to compute it with the current
 method. The stored result is not changed until you do.
 
 ## Analysis
 
-"Analysis failed" says "The distance field could not be computed:\n<reason>". The reason in the
+"Analysis failed" says "The distance field could not be computed:\n\<reason>". The reason in the
 dialog is a short translated sentence (`mrf-app/src/mrfoundry/app/error_texts.py`,
 `describe_error`). The English message of the code is under **Show Details...** in the dialog and
 in the log file. `mrf analyze` and `mrf run` print the same message after `error:`, except for the
@@ -346,6 +369,10 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "The solidification modulus is undefined: ..." The region has no voxel or touches no casting
   surface.
 - "No voxel center lies inside the solid; the spacing is too coarse."
+- "The model lies far from the origin compared with the voxel spacing: ..." The
+  coordinates of the model are so large compared with the voxel spacing that rounding them, as an
+  STL file does, may change which voxels lie inside the solid. Move the model nearer the origin in
+  CAD, export it again and create the project again.
 - "A section of about T mm next to a thicker one is not counted as a wall ..." Give the thinnest
   wall if that section matters.
 
@@ -375,16 +402,28 @@ reason means the results file in the project is damaged (see above).
 
 ## Report
 
-"Cannot export report" says "The report <name> could not be written:\n<reason>". The reason in
-the dialog is a short translated sentence (`error_texts.py`, `describe_error`). The English
-message (from `mrf-app/src/mrfoundry/app/report_export.py`, given here in parentheses after the
-dialog text where the command has the same case) is under **Show Details...** in the dialog and
+"Cannot export report" shows one of two sentences:
+
+- "The project \<name> could not be opened:\n\<reason>" when the app cannot read the project file it
+  makes the report from, for example because the file was deleted or damaged after you opened the
+  project.
+- "The report \<name> could not be written:\n\<reason>" for every other error, for example when the
+  report file cannot be written.
+
+The reason in the dialog is a short translated sentence (`error_texts.py`, `describe_error`). The
+English message (from `mrf-app/src/mrfoundry/app/report_export.py`, given here in parentheses after
+the dialog text where the command has the same case) is under **Show Details...** in the dialog and
 in the log file; `mrf report` prints it after `error:`.
 
 - "The output file must differ from the project file." (`the report file must differ from the
   project file: <path>`). Choose another name.
-- "The file was not found." (`project file not found: <path>`). The report is made from the saved
-  file; save the project first.
+- "The file was not found." after "The project \<name> could not be opened:" (`project file not
+  found: <path>`). The report is made from the saved file; save the project first. After "The report
+  \<name> could not be written:" the same reason means that the folder of the report does not exist.
+- "The file is damaged or is not a valid mrFOUNDRY project." after "The project \<name> could not be
+  opened:". The window still holds the project: use **File > Save as...** to write it to a new file
+  (see [Save as](../desktop-app.md#save-as)), then export again. See also [The project file is
+  damaged](#the-project-file-is-damaged).
 - "The project file was replaced by another program. Reopen it, then export again." The file
   now holds another casting model than the window (`ProjectReplacedError`, app only; its details
   carry the message of [Save says the file holds another casting model](#save-says-the-file-holds-another-casting-model)).
@@ -475,8 +514,11 @@ code 2; success (warnings allowed) is 0 ([cli.md](../cli.md#exit-codes-and-error
 reads `error: unexpected <ExceptionType>: ...`; run `mrf --verbose <command>` for the traceback.
 The desktop app exports the same solid with **File > Export STEP...**; from a terminal use `mrf export-step`
 ([cli.md](../cli.md#mrf-export-step)). The messages below are those of the command. The app does
-not show them in the dialog: "Cannot export STEP" says "The STEP file <name> could not be
-written:\n<reason>", and the reason is a short translated sentence (`error_texts.py`,
+not show them in the dialog. "Cannot export STEP" says "The project \<name> could not be
+opened:\n\<reason>" when the app cannot read the project file, for example because it was deleted
+("The file was not found.") or damaged ("The file is damaged or is not a valid mrFOUNDRY project.")
+after you opened the project. For every other error it says "The STEP file \<name> could not be
+written:\n\<reason>". The reason is a short translated sentence (`error_texts.py`,
 `describe_error`), for example "The solid fails the geometry validity check." for an invalid
 solid, "The exported STEP file failed the read-back check, so it was discarded and an existing
 file was kept." for the read-back check, "The model is not a closed solid (an open shell or a

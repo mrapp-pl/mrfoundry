@@ -1108,6 +1108,8 @@ CPYTHON_LICENSE_NAMES = ("LICENSE.txt", "LICENSE")
 # terms (edition and release) govern the vcruntime140/msvcp140/vcomp140 copies that reach the
 # bundle through the CPython and conda-forge runtime packages is not established here; that is
 # a legal decision (ADR 0002), so no text is copied.
+# TODO(source): the page is about the DLLs. Which terms cover the code of the static libraries
+# that is linked into the compiled module of mrf-native (#1775) is not established either.
 MSVC_REDISTRIBUTION_DOC = (
     "https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files"
 )
@@ -1118,7 +1120,8 @@ MSVC_NOTE = (
     "Microsoft states that distributing these files is limited to licensed Visual Studio "
     f"users and subject to the Microsoft Software License Terms ({MSVC_REDISTRIBUTION_DOC}). "
     f"The terms are listed in the Visual Studio License Directory ({MSVC_LICENSE_DIRECTORY}). "
-    "Their text is not included in this file."
+    "Their text is not included in this file. "
+    "Code of the same runtime is also linked into the compiled module of mrf-native."
 )
 
 

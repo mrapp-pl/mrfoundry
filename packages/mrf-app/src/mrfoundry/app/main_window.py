@@ -25,13 +25,27 @@ The parting plane panel places a flat parting plane perpendicular to the mold to
 and it is drawn as a semi-transparent plane in the 3D view. Choosing another mold top
 removes the parting plane, because its position is measured along the mold top.
 
+View > Standard views and View > Move the view move the camera of the 3D view, also with keys
+(:mod:`mrfoundry.app.main_window_camera`).
+
 Material > Alloy sets the alloy of the project (workflow step 4) from the alloys of the
 foundry profile (:mod:`mrfoundry.app.alloy_dialog`). Like the mold top it is kept in the open
 project until File > Save.
 
-The analysis, the model import, opening, creating and saving a project, and the report
-export run as background jobs (:mod:`mrfoundry.app.background_jobs`), one at a time, so
-the window stays responsive; the actions that would conflict are disabled meanwhile.
+The menus, the tool bar and the keyboard shortcuts are built in
+:mod:`mrfoundry.app.main_window_menus`.
+
+The long operations run as background jobs (:mod:`mrfoundry.app.background_jobs`), one at a
+time, so the window stays responsive; the actions that would conflict are disabled
+meanwhile. Each kind of job has a ``JOB_*`` constant in the module that starts it:
+
+- this module: the model import, and creating, opening and saving a project;
+- :mod:`mrfoundry.app.main_window_save_as`: Save as;
+- :mod:`mrfoundry.app.main_window_analysis`: the analysis;
+- :mod:`mrfoundry.app.main_window_zones`: Find hot spots, the convergence check of the hot
+  spots, and the feeding routes;
+- :mod:`mrfoundry.app.main_window_report`: the report export;
+- :mod:`mrfoundry.app.main_window_step`: the STEP export.
 """
 
 import logging
@@ -71,8 +85,10 @@ from mrfoundry.app import (
     alloy_dialog,
     background_jobs,
     main_window_analysis,
+    main_window_camera,
     main_window_drop,
     main_window_help,
+    main_window_menus,
     main_window_mold,
     main_window_profile,
     main_window_recent,
@@ -110,7 +126,6 @@ from mrfoundry.app.help_viewer import HelpViewer
 from mrfoundry.app.help_viewer import user_guide_dir as user_guide_dir
 from mrfoundry.app.languages import (
     LANGUAGE_NAMES,
-    SUPPORTED_LANGUAGES,
     LanguageSwitcher,
     language_decimal_point,
     save_language,
@@ -136,7 +151,6 @@ from mrfoundry.app.profile_setting import ProfileSettingCheck
 from mrfoundry.app.project_file_name import PROJECT_SUFFIX as PROJECT_SUFFIX
 from mrfoundry.app.project_file_name import project_output_path
 from mrfoundry.app.project_panel import MOLD_TOP_LABELS, ProjectPanel
-from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS, key_sequences
 from mrfoundry.app.shortcuts_dialog import ShortcutsDialog
 from mrfoundry.app.version import app_version as app_version
 from mrfoundry.app.window_geometry import restore_window_layout, save_window_layout
@@ -169,7 +183,6 @@ The same units as the command line (:data:`mrfoundry.core.units.LENGTH_UNITS`). 
 carry no unit, so the user states it when opening one; the first, millimeters, is
 preselected."""
 
-"""Analysis > Analyze: the distance-field analysis."""
 JOB_IMPORT: Final = "import"
 """File > Open model: import a casting model without a project."""
 JOB_CREATE_PROJECT: Final = "create_project"
@@ -229,7 +242,8 @@ class View3D(QtInteractor):
     ``r`` reset camera, ``j``/``t`` joystick or trackball). With the view focused they
     changed the rendering silently, without a menu entry or undo (#766). Here the view
     ignores key presses and releases, so Qt hands them to the parent widgets and the app's
-    own shortcuts (:mod:`mrfoundry.app.shortcuts`) are the only keys; pyvista's key table is
+    own shortcuts (:mod:`mrfoundry.app.shortcuts`) are the only keys, among them the camera
+    keys that act only here (:mod:`mrfoundry.app.main_window_camera`); pyvista's key table is
     emptied as well. Mouse rotate, pan and zoom are unchanged.
     """
 
@@ -265,6 +279,48 @@ class MainWindow(QMainWindow):
     """A background job ended: its kind (a ``JOB_*`` constant) and whether it succeeded.
 
     Emitted after the window has shown the result or the error and enabled its actions."""
+
+    # Created by main_window_menus.build_menus, in the order of the menus.
+    file_menu: QMenu
+    new_project_action: QAction
+    open_project_action: QAction
+    recent_menu: QMenu
+    recent_project_actions: list[QAction]
+    clear_recent_action: QAction
+    save_project_action: QAction
+    save_project_as_action: QAction
+    export_report_action: QAction
+    export_step_action: QAction
+    open_model_action: QAction
+    profile_menu: QMenu
+    choose_profile_action: QAction
+    forget_profile_action: QAction
+    quit_action: QAction
+    analysis_menu: QMenu
+    analyze_action: QAction
+    tool_bar: QToolBar
+    orientation_menu: QMenu
+    _mold_top_group: QActionGroup
+    mold_top_actions: dict[MoldUpAxis, QAction]
+    reset_view_action: QAction
+    material_menu: QMenu
+    choose_alloy_action: QAction
+    view_menu: QMenu
+    panel_view_actions: dict[QDockWidget, QAction]
+    standard_views_menu: QMenu
+    move_view_menu: QMenu
+    camera_actions: dict[str, QAction]
+    language_menu: QMenu
+    _language_group: QActionGroup
+    language_actions: dict[str, QAction]
+    help_menu: QMenu
+    user_guide_action: QAction
+    help_viewer: HelpViewer | None
+    keyboard_shortcuts_action: QAction
+    shortcuts_dialog: ShortcutsDialog | None
+    about_action: QAction
+    licenses_action: QAction
+    about_qt_action: QAction
 
     def __init__(
         self,
@@ -396,155 +452,7 @@ class MainWindow(QMainWindow):
             self.field_panel.set_slice_controls_visible(False)
         self.show_surface(surface_mesh_from_polydata(demo_solid()))
 
-        menu_bar = self.menuBar()
-        self.file_menu = menu_bar.addMenu("")
-        self.new_project_action = QAction(self)
-        self.new_project_action.triggered.connect(self.new_project_dialog)
-        self.file_menu.addAction(self.new_project_action)
-        self.open_project_action = QAction(self)
-        self.open_project_action.triggered.connect(self.open_project_dialog)
-        self.file_menu.addAction(self.open_project_action)
-        self.recent_menu = QMenu(self)
-        self.file_menu.addMenu(self.recent_menu)
-        self.recent_project_actions: list[QAction] = []
-        self.clear_recent_action = QAction(self)
-        self.clear_recent_action.triggered.connect(self.clear_recent_projects)
-        self.save_project_action = QAction(self)
-        self.save_project_action.triggered.connect(
-            lambda _checked=False: self.save_current_project()
-        )
-        self.file_menu.addAction(self.save_project_action)
-        self.save_project_as_action = QAction(self)
-        self.save_project_as_action.triggered.connect(self.save_as_dialog)
-        self.file_menu.addAction(self.save_project_as_action)
-        self.export_report_action = QAction(self)
-        self.export_report_action.triggered.connect(self.export_report_dialog)
-        self.file_menu.addAction(self.export_report_action)
-        self.export_step_action = QAction(self)
-        self.export_step_action.triggered.connect(self.export_step_dialog)
-        self.file_menu.addAction(self.export_step_action)
-        self.file_menu.addSeparator()
-        self.open_model_action = QAction(self)
-        self.open_model_action.triggered.connect(self.open_model_dialog)
-        self.file_menu.addAction(self.open_model_action)
-        self.file_menu.addSeparator()
-        # The foundry profile is a data source opened from a directory, like a project or a
-        # model, and is kept for the next start like Open recent; the app has no settings menu.
-        self.profile_menu = QMenu(self)
-        self.choose_profile_action = QAction(self)
-        self.choose_profile_action.triggered.connect(self.choose_profile_dialog)
-        self.profile_menu.addAction(self.choose_profile_action)
-        self.forget_profile_action = QAction(self)
-        self.forget_profile_action.triggered.connect(self.forget_profile_dir)
-        self.profile_menu.addAction(self.forget_profile_action)
-        self.file_menu.addMenu(self.profile_menu)
-        self.file_menu.addSeparator()
-        self.quit_action = QAction(self)
-        self.quit_action.triggered.connect(self.close)
-        self.file_menu.addAction(self.quit_action)
-
-        self.analysis_menu = menu_bar.addMenu("")
-        self.analyze_action = QAction(self)
-        self.analyze_action.triggered.connect(self._analyze_with_chosen_resolution)
-        self.analysis_menu.addAction(self.analyze_action)
-        self.find_hot_spots_action.triggered.connect(self.find_hot_spots)
-        self.analysis_menu.addAction(self.find_hot_spots_action)
-        self.tool_bar = QToolBar(self)
-        self.tool_bar.setObjectName("mainToolBar")
-        self.tool_bar.setMovable(False)
-        self.tool_bar.addAction(self.analyze_action)
-        self.addToolBar(self.tool_bar)
-
-        # TODO(orientation-proposal): workflow step 2 also has the program propose 2-3
-        # orientations. That analysis belongs to mrfoundry.analysis (partner A); when it
-        # exists, list its proposals in this menu above the axis choices.
-        self.orientation_menu = menu_bar.addMenu("")
-        self.orientation_menu.setToolTipsVisible(True)
-        self._mold_top_group = QActionGroup(self)
-        self._mold_top_group.setExclusive(True)
-        self.mold_top_actions: dict[MoldUpAxis, QAction] = {}
-        for axis in MOLD_TOP_LABELS:
-            action = QAction(self)
-            action.setCheckable(True)
-            action.triggered.connect(lambda _checked=False, up=axis: self.set_mold_top(up))
-            self._mold_top_group.addAction(action)
-            self.orientation_menu.addAction(action)
-            self.mold_top_actions[axis] = action
-        self.orientation_menu.addSeparator()
-        self.reset_view_action = QAction(self)
-        self.reset_view_action.triggered.connect(self.reset_view)
-        self.orientation_menu.addAction(self.reset_view_action)
-
-        # Workflow step 4 (alloy and mold) gets a menu of its own, right after the menu of
-        # steps 2 and 3: the alloy is a property of the project, not of the profile it comes
-        # from (File > Foundry profile), and the mold material of the same step belongs here
-        # too once the project stores it.
-        self.material_menu = menu_bar.addMenu("")
-        self.choose_alloy_action = QAction(self)
-        self.choose_alloy_action.triggered.connect(self.choose_alloy_dialog)
-        self.material_menu.addAction(self.choose_alloy_action)
-
-        # A panel closed with its title-bar button comes back through this menu. Each entry is
-        # the panel's own toggle action: its text is the panel title and its check mark follows
-        # whether the panel is shown. The panels still appear and hide by themselves as before.
-        self.view_menu = menu_bar.addMenu("")
-        self.panel_view_actions: dict[QDockWidget, QAction] = {}
-        dock: QDockWidget
-        for dock in (
-            self.project_panel,
-            self.parting_plane_panel,
-            self.workflow_steps_panel,
-            self.model_panel,
-            self.field_panel,
-            self.feeding_zone_panel,
-        ):
-            action = dock.toggleViewAction()
-            self.view_menu.addAction(action)
-            self.panel_view_actions[dock] = action
-            # A panel is emptied just before it hides itself, by code that does not always
-            # call _update_actions: its entry is updated when its visibility changes.
-            dock.visibilityChanged.connect(self._on_panel_visibility_changed)
-        # The camera command is also where users look for it: the same action as in the
-        # Orientation menu, so it keeps one key, one enabled state and one text.
-        self.view_menu.addSeparator()
-        self.view_menu.addAction(self.reset_view_action)
-        self.view_menu.aboutToShow.connect(self._update_view_actions)
-
-        self.language_menu = menu_bar.addMenu("")
-        self._language_group = QActionGroup(self)
-        self._language_group.setExclusive(True)
-        self.language_actions: dict[str, QAction] = {}
-        for language in SUPPORTED_LANGUAGES:
-            # &English and &Polski: their letters are unique in this menu in both languages.
-            action = QAction(language_menu_text(LANGUAGE_NAMES[language]), self)
-            action.setCheckable(True)
-            action.setData(language)
-            action.triggered.connect(lambda _checked=False, lang=language: self.set_language(lang))
-            self._language_group.addAction(action)
-            self.language_menu.addAction(action)
-            self.language_actions[language] = action
-        self.language_actions[switcher.language].setChecked(True)
-
-        self.help_menu = menu_bar.addMenu("")
-        # Never disabled by _update_actions: the guide can be read while a job runs.
-        self.user_guide_action = QAction(self)
-        self.user_guide_action.triggered.connect(self.show_user_guide)
-        self.help_menu.addAction(self.user_guide_action)
-        self.help_viewer: HelpViewer | None = None
-        # Never disabled either: its key (WINDOW_SHORTCUTS) works while a job runs.
-        self.keyboard_shortcuts_action = QAction(self)
-        self.keyboard_shortcuts_action.triggered.connect(self.show_keyboard_shortcuts)
-        self.help_menu.addAction(self.keyboard_shortcuts_action)
-        self.shortcuts_dialog: ShortcutsDialog | None = None
-        self.about_action = QAction(self)
-        self.about_action.triggered.connect(self.show_about)
-        self.help_menu.addAction(self.about_action)
-        self.licenses_action = QAction(self)
-        self.licenses_action.triggered.connect(self.show_third_party_notices)
-        self.help_menu.addAction(self.licenses_action)
-        self.about_qt_action = QAction(self)
-        self.about_qt_action.triggered.connect(self.show_about_qt)
-        self.help_menu.addAction(self.about_qt_action)
+        main_window_menus.build_menus(self)
         self._set_shortcuts()
 
         self.setAcceptDrops(True)
@@ -597,9 +505,7 @@ class MainWindow(QMainWindow):
 
     def _set_shortcuts(self) -> None:
         """Give the actions of :data:`~mrfoundry.app.shortcuts.WINDOW_SHORTCUTS` their keys."""
-        for name, shortcut in WINDOW_SHORTCUTS.items():
-            action: QAction = getattr(self, name)
-            action.setShortcuts(key_sequences(shortcut))
+        main_window_menus.set_shortcuts(self)
 
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
@@ -689,6 +595,7 @@ class MainWindow(QMainWindow):
             self.tr("Choose the alloy of the open project from the alloys of the foundry profile")
         )
         self.view_menu.setTitle(self.tr("&View"))
+        main_window_camera.retranslate_camera_actions(self)
         for dock in self.panel_view_actions:
             side_panel.retranslate_title_bar_buttons(dock)
         self.language_menu.setTitle(self.tr("&Language"))
@@ -1757,8 +1664,9 @@ class MainWindow(QMainWindow):
         self.export_step_action.setEnabled(idle and self.has_step_solid)
         self.recent_menu.menuAction().setEnabled(idle and bool(self.recent_project_actions))
         self.profile_menu.menuAction().setEnabled(idle)
-        # Only the camera moves, so the view can be reset while a job runs.
-        self.reset_view_action.setEnabled(self.has_shown_model)
+        # Only the camera moves, so these actions stay available while a job runs.
+        for action in (self.reset_view_action, *self.camera_actions.values()):
+            action.setEnabled(self.has_shown_model)
         self.project_panel.analyses_list.setEnabled(idle)
         has_model = self._loaded_project is not None and (
             self._loaded_project.project.casting_model is not None

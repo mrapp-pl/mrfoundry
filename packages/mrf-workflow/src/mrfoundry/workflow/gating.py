@@ -1,0 +1,933 @@
+"""Gating calculation from the casting model to the ingate velocities (ADR 0016).
+
+:func:`calculate_gating` calls the geometry steps of ``mrf-analysis`` and the gating rules of
+``mrf-rules`` in sequence. It holds no formula of its own; ``G1`` to ``G7`` are the equation
+IDs of :mod:`mrfoundry.rules.gating`:
+
+1. the heights of the casting (:func:`~mrfoundry.analysis.gating_inputs.casting_heights`) and
+   its fill volume profile (:func:`~mrfoundry.analysis.fill_profile.fill_volume_profile`);
+2. the effective head from the real shape
+   (:func:`~mrfoundry.rules.fill_profile.effective_head_from_fill_profile`), and the
+   literature head ``G1`` next to it for comparison;
+3. the mass balance (:func:`~mrfoundry.analysis.gating_inputs.mass_balance`);
+4. the ingate points moved to the surface
+   (:func:`~mrfoundry.analysis.gating_inputs.snap_ingates`) and their levels;
+5. the pour time (``G2``);
+6. the choke (``G3``) from the effective head of the real shape, and the choke that the
+   literature head would give;
+7. the element areas (``G4``), the flow and the ingate velocities (``G6``) and, when filter
+   data are given, the filter areas (``G7``).
+
+Which effective head counts
+---------------------------
+
+The effective head from the real shape sets the choke, and everything after it. The literature
+head knows only two heights of the casting; its error depends on the shape and can have either
+sign. It is in the result for comparison only, and its own warnings say so in their message.
+A loss coefficient ``mu`` calibrated with one definition of the effective head belongs to that
+definition: the ``mu`` given here must belong to the head from the real shape. The function
+cannot check this.
+
+Inputs without a default
+------------------------
+
+No physical or foundry parameter has a built-in value: ``mu``, ``s``, both densities, ``g``,
+the gating ratio, the velocity limit and the filter data are explicit inputs with the keys of
+their sources (:class:`SourcedValue`). A parameter with no key is used and gives a
+``missing_source`` warning. The number of layers of the profile is a numerical parameter and
+has the default of :mod:`mrfoundry.analysis.fill_profile`.
+
+Warnings and errors
+-------------------
+
+A warning never stops the calculation. An error is left for input that gives nothing to
+calculate: an invalid number, a surface that does not enclose a volume (also when bodies
+overlap, because the mass is then unknown), a metal level that reaches no part of the casting,
+or a gating ratio that contradicts its system type. A mass outside the foundry's pour time
+chart gives no pour time, because a chart is never extrapolated: the result then has the
+warning and everything that does not need a pour time, and its ``sizing`` is ``None``. The steps
+that need a pour time do not run in that case, so their inputs (``mu``, ``g``, the liquid
+density, the mold class, the gating ratio, the ingate areas, the flow split, the velocity limit
+and the filter data) are not checked either.
+
+What the result is not
+----------------------
+
+It is the quasi-steady hydraulic model of the rules, **not validated against measured pours**,
+and not a filling simulation:
+
+* ``mu`` and the metal level in the pouring basin are constant during the pour;
+* freezing of the metal, gas back pressure in the mold cavity, the inertia of the metal and
+  the time to fill the gating system are left out;
+* the flow and the ingate velocities are means over the pour. The flow is larger when the metal
+  enters the casting, by ``fill_head.peak_to_mean_flow_ratio``, and the velocities are not
+  raised by it;
+* the risers fill together with the casting, but only their volume is known here, not their
+  shape. Their mass is in the poured mass; the volume profile, and so the effective head, covers
+  the casting alone. Whether the metal level reaches the riser tops is not checked;
+* with a metal level below the top of the casting the effective head is that of the part that
+  fills, but the poured mass is still that of the whole casting. The choke, the flow and the
+  velocities are then larger than those that fill that part in the pour time;
+* the effective head and the choke use the reference gate level alone, also when the ingates
+  lie at another level or at several levels. The flow is split over all ingates, also over one
+  that lies above the metal level. A warning says so in both cases;
+* the layout checks of the rules that need more than these inputs (velocity reducer, filter in
+  free fall, one-sided runner) and the sprue taper (``G5``) are not called.
+
+A pure function of its arguments: no I/O, and nothing is stored in the project. All quantities
+are SI.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Final
+
+import numpy as np
+from numpy.typing import ArrayLike
+
+from mrfoundry.analysis.fill_profile import (
+    DEFAULT_LAYER_COUNT,
+    FillVolumeProfile,
+    fill_volume_profile,
+)
+from mrfoundry.analysis.gating_inputs import (
+    CastingHeights,
+    MassBalance,
+    SnappedIngate,
+    casting_heights,
+    mass_balance,
+    snap_ingates,
+)
+from mrfoundry.core.tables import PiecewiseLinearTable
+from mrfoundry.core.units import format_significant
+from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.rules.fill_profile import FillProfileHead, effective_head_from_fill_profile
+from mrfoundry.rules.gating import (
+    MAX_COUNT,
+    FilterAreas,
+    FilterPosition,
+    GatingAreas,
+    GatingElement,
+    GatingRatio,
+    IngateVelocities,
+    MassBasis,
+    MoldClass,
+    SystemType,
+    check_filter_choke,
+    choke_area_m2,
+    effective_head_m,
+    filter_areas,
+    gating_areas,
+    ingate_velocities,
+    pour_flow_m3_per_s,
+    pour_time_chart_s,
+    pour_time_manual_s,
+    pour_time_sqrt_mass_s,
+)
+from mrfoundry.rules.sources import (
+    SourceKeys,
+    check_finite,
+    check_source_keys,
+    missing_source_warning,
+)
+
+__all__ = [
+    "DENSITY_LIQUID_QUANTITY",
+    "DENSITY_SOLID_QUANTITY",
+    "ENTERED_INGATE_AREA_QUANTITY",
+    "INGATE_ABOVE_METAL_QUANTITY",
+    "INGATE_LEVEL_QUANTITY",
+    "POURED_MASS_QUANTITY",
+    "RISER_VOLUME_QUANTITY",
+    "ChartPourTime",
+    "FilterInput",
+    "GatingCalculation",
+    "GatingInputs",
+    "GatingRatioInput",
+    "GatingSizing",
+    "IngateInput",
+    "IngatePlacement",
+    "LossCoefficientInput",
+    "ManualPourTime",
+    "PourTimeInput",
+    "PourTimeMethod",
+    "SourcedValue",
+    "SqrtMassPourTime",
+    "VelocityLimitInput",
+    "calculate_gating",
+]
+
+DENSITY_LIQUID_QUANTITY: Final = "density_liquid_kg_per_m3"
+"""Quantity of the ``missing_source`` warning about the liquid density."""
+
+DENSITY_SOLID_QUANTITY: Final = "density_solid_kg_per_m3"
+"""Quantity of the ``missing_source`` warning about the solid density."""
+
+RISER_VOLUME_QUANTITY: Final = "riser_volumes_m3"
+"""Quantity of the warning that the volume profile covers the casting without its risers."""
+
+POURED_MASS_QUANTITY: Final = "gross_poured_mass_kg"
+"""Quantity of the warning that the poured mass is that of the whole casting although only a
+part of it fills."""
+
+INGATE_LEVEL_QUANTITY: Final = "ingate_level_above_gate_m"
+"""Quantity of the warning that not every ingate lies at the reference gate level."""
+
+INGATE_ABOVE_METAL_QUANTITY: Final = "ingate_level_above_metal_m"
+"""Quantity of the warning that an ingate lies at the metal level or above it."""
+
+ENTERED_INGATE_AREA_QUANTITY: Final = "entered_ingate_area_m2"
+"""Quantity of the warning that the entered ingate areas change the choke."""
+
+_LEVEL_FRACTION: Final = 1e-6
+"""Largest difference between two levels, as a fraction of the largest coordinate of the casting,
+that is taken as rounding (the coordinates of an STL file are single precision, so their rounding
+grows with the distance from the origin). A numerical tolerance, not a physical value."""
+
+_AREA_RTOL: Final = 1e-9
+"""Relative difference between two areas that is taken as rounding. A numerical tolerance, not a
+physical value."""
+
+
+# ---------------------------------------------------------------------------
+# Inputs
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SourcedValue:
+    """A literature or foundry parameter with the keys of its sources.
+
+    Attributes:
+        value: The value, in the SI unit that the name of the input states.
+        source_keys: BibTeX or foundry profile keys; ``()`` when the value has no source, which
+            gives a ``missing_source`` warning. There is no default, so a missing source is
+            always stated.
+    """
+
+    value: float
+    source_keys: SourceKeys
+
+
+@dataclass(frozen=True, kw_only=True)
+class LossCoefficientInput:
+    """The loss coefficient ``mu``, calibrated with the effective head from the real shape.
+
+    Attributes:
+        value: ``mu``, dimensionless, in ``(0, 1]``.
+        source_keys: As in :class:`SourcedValue`.
+        valid_range: The validity range stated with ``mu`` (unit ``"1"``), if any.
+    """
+
+    value: float
+    source_keys: SourceKeys
+    valid_range: ValidityRange | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class SqrtMassPourTime:
+    """Pour time ``tau = s sqrt(m)`` (``G2``).
+
+    Attributes:
+        coefficient_s_per_sqrt_kg: ``s`` with its source keys.
+        mass_basis: The mass ``s`` is stated for: that of the casting or the gross poured mass.
+            The calculation takes this mass from the mass balance.
+    """
+
+    coefficient_s_per_sqrt_kg: SourcedValue
+    mass_basis: MassBasis | str
+
+
+@dataclass(frozen=True, kw_only=True)
+class ChartPourTime:
+    """Pour time read from a foundry's mass-time chart (``G2``), never extrapolated.
+
+    Attributes:
+        chart: Pour time in s over mass in kg.
+        mass_basis: The mass the chart is stated for, as in :class:`SqrtMassPourTime`.
+        source_keys: As in :class:`SourcedValue`.
+    """
+
+    chart: PiecewiseLinearTable
+    mass_basis: MassBasis | str
+    source_keys: SourceKeys
+
+
+@dataclass(frozen=True, kw_only=True)
+class ManualPourTime:
+    """Pour time entered by the engineer; it needs no source.
+
+    Attributes:
+        pour_time_s: The pour time.
+    """
+
+    pour_time_s: float
+
+
+PourTimeInput = SqrtMassPourTime | ChartPourTime | ManualPourTime
+"""How the pour time is obtained: one of the three methods of ``G2``."""
+
+
+class PourTimeMethod(StrEnum):
+    """The method the pour time came from (the names of ADR 0016)."""
+
+    SQRT_MASS = "sqrt_mass"
+    CHART = "chart"
+    MANUAL = "manual"
+
+
+@dataclass(frozen=True, kw_only=True)
+class GatingRatioInput:
+    """The gating ratio and its system type.
+
+    Attributes:
+        ratio: ``sprue_bottom : runner : ingate``, the last being the total of all ingates.
+        system_type: Must agree with the ratio (``G4``).
+        source_keys: As in :class:`SourcedValue`.
+    """
+
+    ratio: GatingRatio | tuple[float, float, float]
+    system_type: SystemType | str
+    source_keys: SourceKeys
+
+
+@dataclass(frozen=True, kw_only=True)
+class VelocityLimitInput:
+    """The ingate velocity limit of the alloy family.
+
+    Attributes:
+        velocity_limit_m_per_s: The limit with its source keys.
+        verified: Whether the limit has a verified source for this alloy family; ``False``
+            gives an ``unverified_threshold`` warning, ``True`` needs source keys.
+    """
+
+    velocity_limit_m_per_s: SourcedValue
+    verified: bool
+
+
+@dataclass(frozen=True)
+class IngateInput:
+    """One ingate.
+
+    Attributes:
+        point_m: Where the ingate meets the casting, in model coordinates.
+        area_m2: Its area as entered by the engineer, or ``None`` to take it from the gating
+            ratio, the total split evenly. Either every ingate has an area or none has.
+    """
+
+    point_m: tuple[float, float, float]
+    area_m2: float | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class FilterInput:
+    """Filter data of the manufacturer; at least one of the two criteria (``G7``).
+
+    Attributes:
+        count: Number of filters.
+        capacity_kg_per_m2: ``f_c``, the mass one square meter of filter face passes.
+        filter_to_choke_ratio: ``k``, the filter face area over the choke area.
+    """
+
+    count: int
+    capacity_kg_per_m2: SourcedValue | None = None
+    filter_to_choke_ratio: SourcedValue | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class GatingInputs:
+    """Everything :func:`calculate_gating` needs besides the casting mesh and ``up``.
+
+    Both levels are heights along ``up`` in model coordinates (``dot(up, p)`` of a point
+    ``p``), the frame of the parting plane offset of the project.
+
+    Attributes:
+        gate_level_m: Reference gate level; for a gate at the parting plane, its offset.
+        metal_level_m: Metal level in the pouring basin, above the gate level.
+        density_liquid_kg_per_m3: Density of the liquid metal, for the choke and the flow.
+        density_solid_kg_per_m3: Density of the solid metal, for the casting and riser masses.
+        gating_mass_kg: Mass of the gating system, as entered; may be 0.
+        loss_coefficient: ``mu``.
+        gravity_m_per_s2: ``g``.
+        mold_class: ``sand`` or ``permanent``.
+        pour_time: The pour time method with its parameter, or the entered pour time.
+        gating_ratio: The gating ratio with its system type.
+        velocity_limit: The ingate velocity limit.
+        ingates: One :class:`IngateInput` per ingate, at least one.
+        riser_volumes_m3: Volume of every riser; empty without risers.
+        flow_split: The engineer's fraction of the flow per ingate, adding up to 1; ``None``
+            to split the flow in proportion to the ingate areas.
+        filters: Filter data, or ``None`` without a filter.
+    """
+
+    gate_level_m: float
+    metal_level_m: float
+    density_liquid_kg_per_m3: SourcedValue
+    density_solid_kg_per_m3: SourcedValue
+    gating_mass_kg: float
+    loss_coefficient: LossCoefficientInput
+    gravity_m_per_s2: SourcedValue
+    mold_class: MoldClass | str
+    pour_time: PourTimeInput
+    gating_ratio: GatingRatioInput
+    velocity_limit: VelocityLimitInput
+    ingates: Sequence[IngateInput]
+    riser_volumes_m3: Sequence[float] = ()
+    flow_split: Sequence[float] | None = None
+    filters: FilterInput | None = None
+
+
+# ---------------------------------------------------------------------------
+# Result
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, kw_only=True)
+class IngatePlacement:
+    """Where an ingate meets the casting.
+
+    Attributes:
+        snapped: The given point, the nearest point of the surface and their distance.
+        level_above_gate_m: Level of the snapped point relative to the reference gate level.
+    """
+
+    snapped: SnappedIngate
+    level_above_gate_m: float
+
+
+@dataclass(frozen=True, kw_only=True)
+class GatingSizing:
+    """The part of the calculation that follows from the pour time.
+
+    Attributes:
+        pour_time_s: ``tau``.
+        choke_area_m2: The choke from the effective head of the real shape. All areas, and
+            the filter area, follow from it.
+        literature_choke_area_m2: The choke that the literature head ``G1`` would give, for
+            comparison only.
+        choke_to_literature_choke_ratio: The first over the second: above 1 when the literature
+            head makes the choke too small for this shape.
+        areas: Element areas from the gating ratio.
+        flow_m3_per_s: Mean volume flow ``Q`` of the pour.
+        velocities: Flow and mean velocity at every ingate, for the entered ingate areas, or
+            for those of ``areas`` when none were entered.
+        filters: Filter areas; ``None`` without filter data.
+    """
+
+    pour_time_s: float
+    choke_area_m2: float
+    literature_choke_area_m2: float
+    choke_to_literature_choke_ratio: float
+    areas: GatingAreas
+    flow_m3_per_s: float
+    velocities: IngateVelocities
+    filters: FilterAreas | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class GatingCalculation:
+    """Every intermediate value of :func:`calculate_gating`.
+
+    The module docstring says what the calculation leaves out.
+
+    Attributes:
+        heights: Heights of the casting along ``up`` and the reference gate level.
+        metal_level_m: Metal level along ``up``, as given.
+        head_m: Metal head ``H``: the metal level above the reference gate level.
+        volume_profile: Volume of the casting, without its risers, below a series of levels.
+        fill_head: Effective head from ``volume_profile``, the share of the casting that fills
+            and the ratio of the peak flow to the mean flow.
+        literature_effective_head_m: The literature head ``G1``, for comparison only.
+        masses: Casting, riser, gating and gross poured mass, and the yield.
+        ingates: One :class:`IngatePlacement` per ingate, in input order.
+        pour_time_method: The method the pour time came from, or was asked from.
+        sizing: The choke and what follows from it; ``None`` when the pour time chart does not
+            cover the mass (a warning says so).
+    """
+
+    heights: CastingHeights
+    metal_level_m: float
+    head_m: float
+    volume_profile: FillVolumeProfile
+    fill_head: FillProfileHead
+    literature_effective_head_m: float
+    masses: MassBalance
+    ingates: tuple[IngatePlacement, ...]
+    pour_time_method: PourTimeMethod
+    sizing: GatingSizing | None
+
+
+class _Steps:
+    """Collects the warnings and the source keys of the steps, each once.
+
+    Two steps can report the same finding in other words: the heights and ``G1`` both warn
+    about a gate level outside the casting. A warning is therefore left out when an *earlier*
+    step gave one with the same code, quantity and value. Within one step nothing is left out:
+    two ingates with the same velocity are two findings.
+    """
+
+    def __init__(self) -> None:
+        self.warnings: list[RuleWarning] = []
+        self.source_keys: list[str] = []
+        self._seen: set[tuple[WarningCode, str, float | None]] = set()
+
+    def warn(self, *warnings: RuleWarning) -> None:
+        """Add the warnings of one step."""
+        keys = [(warning.code, warning.quantity, warning.value) for warning in warnings]
+        self.warnings.extend(
+            warning for key, warning in zip(keys, warnings, strict=True) if key not in self._seen
+        )
+        self._seen.update(keys)
+
+    def take[T](self, result: Result[T]) -> T:
+        """Return the value of a step and add its warnings and source keys."""
+        self.warn(*result.warnings)
+        self.source_keys.extend(result.source_keys)
+        return result.value
+
+    def source(self, parameter: SourcedValue, *, quantity: str) -> None:
+        """Add the source keys of a parameter whose step does not take them."""
+        keys = check_source_keys(parameter.source_keys, parameter=quantity)
+        self.source_keys.extend(keys)
+        if not keys:
+            self.warn(missing_source_warning(quantity=quantity, value=parameter.value))
+
+
+# ---------------------------------------------------------------------------
+# Calculation
+# ---------------------------------------------------------------------------
+
+
+def calculate_gating(
+    mesh: SurfaceMesh,
+    up: ArrayLike,
+    inputs: GatingInputs,
+    *,
+    layer_count: int = DEFAULT_LAYER_COUNT,
+) -> Result[GatingCalculation]:
+    """Calculate the choke, the element areas and the ingate velocities of a casting.
+
+    The effective head from the real shape sets the choke; the literature head is in the result
+    for comparison. The module docstring gives the steps and what the result is not: no
+    freezing, no gas back pressure, a constant ``mu`` and metal level, and no validation
+    against measured pours.
+
+    Args:
+        mesh: Closed surface mesh of the casting, in meters, without its gating and risers.
+        up: Unit vector of the mold-top direction in model coordinates.
+        inputs: Levels, material and foundry parameters, ingates, risers and filters.
+        layer_count: Number of layers of the fill volume profile, a numerical parameter
+            (:mod:`mrfoundry.analysis.fill_profile`).
+
+    Returns:
+        :class:`GatingCalculation` in ``"m2"``, the unit of the choke area, with the source keys
+        of every parameter used and the warnings of all steps, each once. Besides the warnings
+        of the rules and of the geometry steps:
+
+        * ``missing_source`` on :data:`DENSITY_LIQUID_QUANTITY` or
+          :data:`DENSITY_SOLID_QUANTITY` for a density without source keys;
+        * ``low_confidence`` on :data:`RISER_VOLUME_QUANTITY` when riser volumes are given: the
+          volume profile covers the casting alone;
+        * ``low_confidence`` on :data:`POURED_MASS_QUANTITY` when the casting does not fill: the
+          poured mass is still that of the whole casting;
+        * ``low_confidence`` on :data:`INGATE_LEVEL_QUANTITY` when an ingate does not lie at the
+          reference gate level; the value is the largest offset, with its sign;
+        * ``out_of_range`` on :data:`INGATE_ABOVE_METAL_QUANTITY` for every ingate at the metal
+          level or above it: no metal flows through it;
+        * ``out_of_range`` on :data:`ENTERED_INGATE_AREA_QUANTITY` when, with the entered ingate
+          areas, the smallest element of the system is not the calculated choke. The check that
+          a filter needs the choke at the sprue bottom takes this smallest element.
+
+    Raises:
+        ValueError: The metal level is not above the gate level or reaches no part of the
+            casting; there is no ingate or more than
+            :data:`~mrfoundry.rules.gating.MAX_COUNT`; only some ingates have an area; the mesh
+            does not enclose the casting volume (open, badly oriented or overlapping bodies); or
+            an input is not valid for the step that takes it.
+        TypeError: An input has the wrong type.
+    """
+    steps = _Steps()
+    ingates = _checked_ingates(inputs.ingates)
+
+    heights = steps.take(casting_heights(mesh, up, gate_level_m=inputs.gate_level_m))
+    metal_level = check_finite(inputs.metal_level_m, name="metal_level_m")
+    if metal_level <= heights.reference_level_m:
+        raise ValueError(
+            f"the metal level, {metal_level} m, must be above the reference gate level, "
+            f"{heights.reference_level_m} m: no metal flows into the casting"
+        )
+    head = metal_level - heights.reference_level_m
+    profile = steps.take(
+        fill_volume_profile(mesh, up, gate_level_m=inputs.gate_level_m, layer_count=layer_count)
+    )
+    fill_head = steps.take(
+        effective_head_from_fill_profile(
+            head,
+            levels_above_gate_m=profile.levels_above_gate_m,
+            cumulative_volumes_m3=profile.cumulative_volumes_m3,
+        )
+    )
+    literature_head = steps.take(
+        _for_comparison(
+            effective_head_m(
+                head,
+                casting_height_above_gate_m=heights.unclamped_height_above_gate_m,
+                casting_height_m=heights.casting_height_m,
+            )
+        )
+    )
+
+    masses = steps.take(
+        mass_balance(
+            mesh,
+            density_solid_kg_per_m3=inputs.density_solid_kg_per_m3.value,
+            riser_volumes_m3=inputs.riser_volumes_m3,
+            gating_mass_kg=inputs.gating_mass_kg,
+        )
+    )
+    steps.source(inputs.density_solid_kg_per_m3, quantity=DENSITY_SOLID_QUANTITY)
+    steps.warn(*_mass_warnings(masses, fill_head))
+
+    snapped = steps.take(snap_ingates(mesh, [ingate.point_m for ingate in ingates]))
+    direction = np.asarray(up, dtype=np.float64)
+    placements = tuple(
+        IngatePlacement(
+            snapped=ingate,
+            level_above_gate_m=float(np.asarray(ingate.snapped_point_m) @ direction)
+            - heights.reference_level_m,
+        )
+        for ingate in snapped
+    )
+    tolerance = _LEVEL_FRACTION * float(np.abs(mesh.vertices_m).max())
+    steps.warn(*_level_warnings(placements, head_m=head, tolerance_m=tolerance))
+
+    method, pour_time_result = _pour_time(inputs.pour_time, masses)
+    pour_time = steps.take(pour_time_result)
+    sizing = (
+        None
+        if pour_time is None
+        else _sizing(
+            steps,
+            inputs,
+            ingates,
+            pour_time_s=pour_time,
+            poured_mass_kg=masses.gross_poured_mass_kg,
+            head_m=fill_head.effective_head_m,
+            literature_head_m=literature_head,
+        )
+    )
+    value = GatingCalculation(
+        heights=heights,
+        metal_level_m=metal_level,
+        head_m=head,
+        volume_profile=profile,
+        fill_head=fill_head,
+        literature_effective_head_m=literature_head,
+        masses=masses,
+        ingates=placements,
+        pour_time_method=method,
+        sizing=sizing,
+    )
+    return Result[GatingCalculation](
+        value=value,
+        unit="m2",
+        warnings=tuple(steps.warnings),
+        source_keys=tuple(dict.fromkeys(steps.source_keys)),
+    )
+
+
+def _checked_ingates(ingates: Sequence[IngateInput]) -> tuple[IngateInput, ...]:
+    # The rules check the count too, but only after every ingate was moved to the surface.
+    if not 1 <= len(ingates) <= MAX_COUNT:
+        raise ValueError(f"the number of ingates, {len(ingates)}, must be from 1 to {MAX_COUNT}")
+    items = tuple(ingates)
+    if len({ingate.area_m2 is None for ingate in items}) > 1:
+        raise ValueError("give an area for every ingate, or for none to use the gating ratio")
+    return items
+
+
+def _for_comparison(result: Result[float]) -> Result[float]:
+    """The literature head with a note in its warnings: it does not set the choke."""
+    return Result[float](
+        value=result.value,
+        unit=result.unit,
+        warnings=tuple(
+            warning.model_copy(
+                update={
+                    "message": "literature effective head (G1), given for comparison only and "
+                    f"not used for the choke: {warning.message}"
+                }
+            )
+            for warning in result.warnings
+        ),
+        source_keys=result.source_keys,
+    )
+
+
+def _mass_warnings(masses: MassBalance, fill_head: FillProfileHead) -> list[RuleWarning]:
+    warnings = []
+    if masses.riser_volumes_m3:
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.LOW_CONFIDENCE,
+                quantity=RISER_VOLUME_QUANTITY,
+                value=math.fsum(masses.riser_volumes_m3),
+                message=(
+                    "the volume profile covers the casting alone: the risers fill together with "
+                    "it, but only their volume is known, not their shape, so the effective head "
+                    "leaves them out; their mass is in the poured mass"
+                ),
+            )
+        )
+    if fill_head.filled_volume_fraction < 1.0:
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.LOW_CONFIDENCE,
+                quantity=POURED_MASS_QUANTITY,
+                value=masses.gross_poured_mass_kg,
+                message=(
+                    f"the share of the casting volume that fills is "
+                    f"{format_significant(fill_head.filled_volume_fraction)}, but the gross "
+                    f"poured mass, {format_significant(masses.gross_poured_mass_kg)} kg, is that "
+                    "of the whole casting: the choke, the flow and the ingate velocities are "
+                    "larger than those that fill this part in the pour time"
+                ),
+            )
+        )
+    return warnings
+
+
+def _level_warnings(
+    placements: tuple[IngatePlacement, ...], *, head_m: float, tolerance_m: float
+) -> list[RuleWarning]:
+    """Warn about ingates off the reference gate level, and about those the metal cannot reach."""
+    levels = [placement.level_above_gate_m for placement in placements]
+    warnings = []
+    farthest = max(levels, key=abs)
+    if abs(farthest) > tolerance_m:
+        # A level within the tolerance is that of the gate, so the message shows it as 0.
+        low, high = (
+            0.0 if abs(level) <= tolerance_m else level for level in (min(levels), max(levels))
+        )
+        where = (
+            f"at {format_significant(farthest)} m"
+            if high - low <= tolerance_m
+            else f"at several levels, from {format_significant(low)} m to "
+            f"{format_significant(high)} m"
+        )
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.LOW_CONFIDENCE,
+                quantity=INGATE_LEVEL_QUANTITY,
+                value=farthest,
+                message=(
+                    f"the ingates lie {where} relative to the reference gate level: the "
+                    "effective head and the choke are those of the reference gate level alone"
+                ),
+            )
+        )
+    warnings.extend(
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=INGATE_ABOVE_METAL_QUANTITY,
+            value=level - head_m,
+            valid_range=ValidityRange(
+                min=-math.inf, max=math.nextafter(-tolerance_m, -math.inf), unit="m"
+            ),
+            message=(
+                f"ingate {number} of {len(levels)} lies {format_significant(level)} m above the "
+                "reference gate level, at or above the metal level, "
+                f"{format_significant(head_m)} m above it: no metal flows through this ingate, "
+                "but the flow and the ingate velocities are calculated as if it did"
+            ),
+        )
+        for number, level in enumerate(levels, start=1)
+        if level - head_m >= -tolerance_m
+    )
+    return warnings
+
+
+def _pour_time(
+    pour_time: PourTimeInput, masses: MassBalance
+) -> tuple[PourTimeMethod, Result[float | None]]:
+    if isinstance(pour_time, ManualPourTime):
+        manual = pour_time_manual_s(pour_time.pour_time_s)
+        return PourTimeMethod.MANUAL, Result[float | None](value=manual.value, unit=manual.unit)
+    if not isinstance(pour_time, SqrtMassPourTime | ChartPourTime):
+        raise TypeError(
+            "pour_time must be a SqrtMassPourTime, a ChartPourTime or a ManualPourTime, got "
+            f"{type(pour_time).__name__}"
+        )
+    # The mass on the basis the coefficient or the chart is stated for.
+    basis = MassBasis(pour_time.mass_basis)
+    mass = masses.casting_mass_kg if basis is MassBasis.CASTING else masses.gross_poured_mass_kg
+    if isinstance(pour_time, ChartPourTime):
+        return PourTimeMethod.CHART, pour_time_chart_s(
+            mass,
+            mass_basis=basis,
+            chart=pour_time.chart,
+            chart_mass_basis=basis,
+            chart_source_keys=pour_time.source_keys,
+        )
+    result = pour_time_sqrt_mass_s(
+        mass,
+        mass_basis=basis,
+        coefficient_s_per_sqrt_kg=pour_time.coefficient_s_per_sqrt_kg.value,
+        coefficient_mass_basis=basis,
+        coefficient_source_keys=pour_time.coefficient_s_per_sqrt_kg.source_keys,
+    )
+    return PourTimeMethod.SQRT_MASS, Result[float | None](
+        value=result.value,
+        unit=result.unit,
+        warnings=result.warnings,
+        source_keys=result.source_keys,
+    )
+
+
+def _sizing(
+    steps: _Steps,
+    inputs: GatingInputs,
+    ingates: tuple[IngateInput, ...],
+    *,
+    pour_time_s: float,
+    poured_mass_kg: float,
+    head_m: float,
+    literature_head_m: float,
+) -> GatingSizing:
+    """Return the choke, the areas, the flow, the velocities and the filter areas."""
+    density_liquid = inputs.density_liquid_kg_per_m3.value
+
+    def choke_for(effective_head: float) -> Result[float]:
+        return choke_area_m2(
+            poured_mass_kg,
+            liquid_density_kg_per_m3=density_liquid,
+            pour_time_s=pour_time_s,
+            effective_head_m=effective_head,
+            loss_coefficient=inputs.loss_coefficient.value,
+            loss_coefficient_source_keys=inputs.loss_coefficient.source_keys,
+            gravity_m_per_s2=inputs.gravity_m_per_s2.value,
+            gravity_source_keys=inputs.gravity_m_per_s2.source_keys,
+            mold_class=inputs.mold_class,
+            loss_coefficient_range=inputs.loss_coefficient.valid_range,
+        )
+
+    choke = steps.take(choke_for(head_m))
+    literature_choke = steps.take(choke_for(literature_head_m))
+    steps.source(inputs.density_liquid_kg_per_m3, quantity=DENSITY_LIQUID_QUANTITY)
+
+    areas = steps.take(
+        gating_areas(
+            choke,
+            ratio=inputs.gating_ratio.ratio,
+            system_type=inputs.gating_ratio.system_type,
+            ratio_source_keys=inputs.gating_ratio.source_keys,
+            ingate_count=len(ingates),
+        )
+    )
+    entered = tuple(ingate.area_m2 for ingate in ingates if ingate.area_m2 is not None)
+    flow = steps.take(
+        pour_flow_m3_per_s(
+            poured_mass_kg, liquid_density_kg_per_m3=density_liquid, pour_time_s=pour_time_s
+        )
+    )
+    limit = inputs.velocity_limit
+    velocities = steps.take(
+        ingate_velocities(
+            flow,
+            ingate_areas_m2=entered or areas.ingate_areas_m2,
+            velocity_limit_m_per_s=limit.velocity_limit_m_per_s.value,
+            velocity_limit_source_keys=limit.velocity_limit_m_per_s.source_keys,
+            velocity_limit_verified=limit.verified,
+            flow_split=inputs.flow_split,
+        )
+    )
+    smallest_element = areas.choke
+    if entered:
+        # The areas are checked by ingate_velocities.
+        steps.warn(*_entered_area_warnings(areas, velocities, choke))
+        smallest_element = _smallest_element(areas, velocities)
+
+    filters = None
+    if inputs.filters is not None:
+        capacity = inputs.filters.capacity_kg_per_m2
+        ratio = inputs.filters.filter_to_choke_ratio
+        filters = steps.take(
+            filter_areas(
+                poured_mass_kg,
+                filter_count=inputs.filters.count,
+                choke_area_m2=choke,
+                capacity_kg_per_m2=None if capacity is None else capacity.value,
+                capacity_source_keys=() if capacity is None else capacity.source_keys,
+                filter_to_choke_ratio=None if ratio is None else ratio.value,
+                filter_to_choke_ratio_source_keys=() if ratio is None else ratio.source_keys,
+            )
+        )
+        # The position is not an input; the check is the same for every position but "none".
+        steps.take(check_filter_choke(filter_position=FilterPosition.OTHER, choke=smallest_element))
+    return GatingSizing(
+        pour_time_s=pour_time_s,
+        choke_area_m2=choke,
+        literature_choke_area_m2=literature_choke,
+        choke_to_literature_choke_ratio=choke / literature_choke,
+        areas=areas,
+        flow_m3_per_s=flow,
+        velocities=velocities,
+        filters=filters,
+    )
+
+
+def _entered_total_m2(velocities: IngateVelocities) -> float:
+    return math.fsum(ingate.area_m2 for ingate in velocities.ingates)
+
+
+def _smallest_element(areas: GatingAreas, velocities: IngateVelocities) -> GatingElement:
+    """Return the smallest element with the entered ingate areas.
+
+    On a tie the order is that of :func:`~mrfoundry.rules.gating.choke_location`: the sprue
+    bottom, then the ingates.
+    """
+    sizes = (
+        (GatingElement.SPRUE_BOTTOM, areas.sprue_bottom_m2),
+        (GatingElement.INGATE, _entered_total_m2(velocities)),
+        (GatingElement.RUNNER, areas.runner_m2),
+    )
+    smallest = min(size for _element, size in sizes)
+    return next(
+        element for element, size in sizes if math.isclose(size, smallest, rel_tol=_AREA_RTOL)
+    )
+
+
+def _entered_area_warnings(
+    areas: GatingAreas, velocities: IngateVelocities, choke_m2: float
+) -> list[RuleWarning]:
+    """Warn when the entered ingates move or resize the choke, the smallest element."""
+    total = _entered_total_m2(velocities)
+    smallest = min(areas.sprue_bottom_m2, areas.runner_m2, total)
+    if math.isclose(smallest, choke_m2, rel_tol=_AREA_RTOL):
+        return []
+    side = "narrower" if smallest < choke_m2 else "wider"
+    effect = "more" if smallest < choke_m2 else "less"
+    return [
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=ENTERED_INGATE_AREA_QUANTITY,
+            value=total,
+            valid_range=ValidityRange(
+                min=choke_m2,
+                max=choke_m2 if areas.choke is GatingElement.INGATE else math.inf,
+                unit="m2",
+            ),
+            message=(
+                f"with the entered ingate areas, {format_significant(total)} m2 in total, the "
+                f"smallest element of the gating system has {format_significant(smallest)} m2 and "
+                f"is {side} than the calculated choke, {format_significant(choke_m2)} m2: the "
+                f"pour takes {effect} time than the requested pour time, for which the flow and "
+                "the ingate velocities are given"
+            ),
+        )
+    ]

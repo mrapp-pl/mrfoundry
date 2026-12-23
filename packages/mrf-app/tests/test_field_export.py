@@ -1,13 +1,20 @@
 """Tests for the ``.vti`` export of a stored distance field."""
 
+import errno
 import io
+import os
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
 import pytest
 import pyvista as pv
+from vtkmodules.vtkIOXML import vtkXMLImageDataWriter
 
+from mrfoundry.app import field_export
 from mrfoundry.app.field_export import (
     DISTANCE_ARRAY,
     GEOMETRY_UNIT_FIELD_DATA,
@@ -52,7 +59,7 @@ def _stored(values: np.ndarray) -> tuple[LoadedProject, AnalysisRecord]:
         input_model=AnalysisInputRef(
             path="input/part.stl", sha256="0" * 64, source_unit="mm", scale_to_m=1e-3
         ),
-        grid={"shape": list(SHAPE)},
+        grid={"shape": list(values.shape)},
         spacing_m=SPACING_M,
         max_distance_m=float(values.max()),
         thinnest_wall_m=0.01,
@@ -110,3 +117,116 @@ def test_analysis_without_results_file_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="no results file"):
         export_distance_field_vti(loaded, bare, tmp_path / "field.vti")
     assert not (tmp_path / "field.vti").exists()
+
+
+def test_content_is_what_pyvista_saves(tmp_path: Path) -> None:
+    loaded, record = _stored(_values())
+    target = export_distance_field_vti(loaded, record, tmp_path / "field.vti")
+    saved = tmp_path / "saved.vti"
+    pv.read(target).save(saved)
+    assert target.read_bytes() == saved.read_bytes()
+
+
+def test_a_target_that_is_a_folder_is_an_error_naming_it(tmp_path: Path) -> None:
+    loaded, record = _stored(_values())
+    target = tmp_path / "field.vti"
+    target.mkdir()
+    with pytest.raises(IsADirectoryError, match="it is a folder") as caught:
+        export_distance_field_vti(loaded, record, target)
+    assert caught.value.filename == str(target)
+    assert list(tmp_path.iterdir()) == [target]
+    assert list(target.iterdir()) == []
+
+
+@pytest.mark.parametrize("below", [(), ("deeper",)])
+def test_a_folder_path_that_is_a_file_is_an_error_naming_the_output(
+    tmp_path: Path, below: tuple[str, ...]
+) -> None:
+    loaded, record = _stored(_values())
+    blocker = tmp_path / "out"
+    blocker.write_bytes(b"old")
+    target = blocker.joinpath(*below, "field.vti")
+    with pytest.raises(OSError, match="folder") as caught:
+        export_distance_field_vti(loaded, record, target)
+    assert not isinstance(caught.value, FileExistsError)
+    assert caught.value.filename == str(target)
+    assert blocker.read_bytes() == b"old"
+
+
+@contextmanager
+def _file_size_limit(size_bytes: int) -> Iterator[None]:
+    """Let the operating system stop every write of this process past ``size_bytes``."""
+    if sys.platform == "win32":
+        pytest.skip("Windows has no file size limit for a process")
+    import resource
+
+    soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (size_bytes, hard))
+    try:
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+
+
+def test_a_write_the_system_stops_keeps_the_old_file(tmp_path: Path) -> None:
+    # Random values do not compress, so the file is far larger than the limit.
+    values = np.random.default_rng(0).random((40, 40, 40), dtype=np.float32)
+    loaded, record = _stored(values)
+    target = tmp_path / "field.vti"
+    target.write_bytes(b"old")
+    with pytest.raises(OSError, match=os.strerror(errno.EFBIG)) as caught, _file_size_limit(8192):
+        export_distance_field_vti(loaded, record, target)
+    assert caught.value.errno == errno.EFBIG
+    assert caught.value.filename == str(target)
+    assert target.read_bytes() == b"old"
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_a_full_disk_after_the_write_started_keeps_the_old_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loaded, record = _stored(_values())
+    target = tmp_path / "field.vti"
+    target.write_bytes(b"old")
+
+    def full(_fd: int) -> None:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    monkeypatch.setattr(os, "fsync", full)
+    with pytest.raises(OSError, match=os.strerror(errno.ENOSPC)) as caught:
+        export_distance_field_vti(loaded, record, target)
+    assert caught.value.errno == errno.ENOSPC
+    assert caught.value.filename == str(target)
+    assert target.read_bytes() == b"old"
+    assert list(tmp_path.iterdir()) == [target]
+
+
+class _CutOffWriter(vtkXMLImageDataWriter):
+    def GetOutputString(self) -> str:
+        return str(super().GetOutputString())[:-20]
+
+
+class _FailedWriter(vtkXMLImageDataWriter):
+    def Write(self) -> int:
+        super().Write()
+        return 0
+
+
+class _ErrorCodeWriter(vtkXMLImageDataWriter):
+    def GetErrorCode(self) -> int:
+        return errno.ENOSPC
+
+
+@pytest.mark.parametrize("writer", [_CutOffWriter, _FailedWriter, _ErrorCodeWriter])
+def test_incomplete_vtk_output_is_not_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, writer: type[vtkXMLImageDataWriter]
+) -> None:
+    loaded, record = _stored(_values())
+    target = tmp_path / "field.vti"
+    target.write_bytes(b"old")
+    monkeypatch.setattr(field_export, "vtkXMLImageDataWriter", writer)
+    with pytest.raises(OSError, match="complete image") as caught:
+        export_distance_field_vti(loaded, record, target)
+    assert caught.value.filename == str(target)
+    assert target.read_bytes() == b"old"
+    assert list(tmp_path.iterdir()) == [target]

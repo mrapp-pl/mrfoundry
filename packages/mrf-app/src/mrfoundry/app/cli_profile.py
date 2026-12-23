@@ -26,8 +26,10 @@ the public layer is not bundled and fails. No other path is tried. The public bi
 ``docs/theory/refs.bib``, which the bundle does include
 (:func:`mrfoundry.app.source_keys.refs_bib_path`).
 
-Warnings and errors go to stderr, one ``warning:`` or ``error:`` line each, the result lines to
-stdout. Exit codes as for the other commands: 0 success (warnings allowed), 1 error. A
+Notes, warnings and errors go to stderr, one ``note:``, ``warning:`` or ``error:`` line each, the
+result lines to stdout. A note (:attr:`mrfoundry.core.profile_check.CheckReport.notes`) is neither
+a warning nor an error; only ``check`` prints notes, and its result line counts them when there
+are any. Exit codes as for the other commands: 0 success (notes and warnings allowed), 1 error. A
 release (``tools/check_profile.py --release``) writes into the profile and stays in the tool.
 ``cli.py`` registers the command. The module imports neither Qt nor VTK.
 """
@@ -41,6 +43,7 @@ from pathlib import Path
 from typing import Final, TextIO
 
 from mrfoundry.app.cli_args import EXIT_ERROR, EXIT_OK
+from mrfoundry.app.path_checks import path_exists, path_is_dir
 from mrfoundry.app.source_keys import refs_bib_path
 from mrfoundry.core.constants import TODO_SOURCE
 from mrfoundry.core.materials import material_files
@@ -162,7 +165,11 @@ def run_profile(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     except BrokenPipeError:
         raise  # a closed stdout is not a profile error; ``cli.main`` exits quietly
     except (ProfileLoadError, OSError, ValueError, RecursionError) as error:
-        # ValueError covers a file that is not UTF-8 (UnicodeDecodeError), as in ``cli.main``;
+        # ValueError covers what ``mrf-core`` lets through without naming the file: a TOML integer
+        # with more digits than Python converts (``sys.set_int_max_str_digits``), in the profile
+        # or in the public layer, and a profile data file whose name is not valid UTF-8
+        # (UnicodeEncodeError from the content hash). A TOML file or a ``refs.bib`` whose content
+        # is not UTF-8 does not get here as a ValueError: ``mrf-core`` reports it naming the file.
         # RecursionError is only a safety net for a recursion elsewhere, as in
         # ``profile_setting``: ``mrf-core`` reports a TOML file nested too deeply, in the profile
         # or in the public layer, as its own load error naming the file
@@ -198,7 +205,7 @@ def _section_counts(directory: Path) -> dict[str, tuple[int, int]]:
             entries = sum(len(read_profile_file(path, section).entries) for path in paths)
             counts[section] = (entries, len(paths))
     materials = directory / MATERIALS_DIR
-    if materials.is_dir():
+    if path_is_dir(materials):
         count = len(material_files(materials))
         if count:
             counts[MATERIALS_DIR] = (count, count)
@@ -240,10 +247,10 @@ def _check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         ("--public-materials", materials_dir),
         ("--constants-dir", constants_dir),
     ):
-        if not directory.exists():
+        if not path_exists(directory):
             print(f"error: {option}: {directory}: directory does not exist", file=err)
             return EXIT_ERROR
-        if not directory.is_dir():
+        if not path_is_dir(directory):
             print(f"error: {option}: {directory}: not a directory", file=err)
             return EXIT_ERROR
     bib: Path = refs_bib_path() if args.bib is None else args.bib
@@ -259,6 +266,8 @@ def _check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 
 def _print_report(report: CheckReport, out: TextIO, err: TextIO) -> None:
+    for note in report.notes:
+        print(f"note: {note}", file=err)
     for warning in report.warnings:
         print(f"warning: {warning}", file=err)
     for error in report.errors:
@@ -270,10 +279,11 @@ def _print_report(report: CheckReport, out: TextIO, err: TextIO) -> None:
         else "profile"
     )
     status = "OK" if report.ok else "FAILED"
+    notes = f", {len(report.notes)} note(s)" if report.notes else ""
     print(
         f"check: {status}: {profile}, {report.entry_count} entr{_y_ies(report.entry_count)} "
         f"in {report.file_count} file(s), {len(report.errors)} error(s), "
-        f"{len(report.warnings)} warning(s)",
+        f"{len(report.warnings)} warning(s){notes}",
         file=out,
     )
 

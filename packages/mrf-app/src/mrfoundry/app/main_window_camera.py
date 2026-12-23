@@ -1,0 +1,394 @@
+"""Standard views and keyboard camera moves of the main window (View menu).
+
+A block of :mod:`mrfoundry.app.main_window` in its own module, following the pattern set by
+:mod:`mrfoundry.app.main_window_mold` and :mod:`mrfoundry.app.main_window_texts`:
+module-level functions that take the window as their first argument, ``MainWindow`` imported
+only for type checking, and translated texts in the ``MainWindow`` context as literal
+``QCoreApplication.translate("MainWindow", "...")`` calls.
+
+The first part of the module is the camera math: pure functions on a :class:`CameraPose`
+that need no window and no OpenGL. The second part applies them to the camera of the 3D view.
+
+**Standard views.** The up direction is the mold top of the open project, or the +Z axis of the
+model without one. The other two directions are those of the oblique view that choosing a mold
+top turns to (:func:`~mrfoundry.app.main_window_mold.oblique_view_vector`), so Isometric is
+that same view. See :func:`view_frame` and :func:`standard_view`.
+
+**Moves.** An arrow names the way the model moves in the picture, as when it is dragged with the
+mouse in that direction. Only the camera moves; the model keeps its coordinates.
+
+The keys come from :data:`~mrfoundry.app.shortcuts.WINDOW_SHORTCUTS`. The arrow keys, ``+`` and
+``-`` act only while the 3D view has the focus (:func:`limit_keys_to_view`).
+"""
+
+import math
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from enum import Enum
+from functools import partial
+from typing import TYPE_CHECKING, Final, cast
+
+import numpy as np
+from numpy.typing import NDArray
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt
+from PySide6.QtGui import QAction, QKeyEvent
+
+from mrfoundry.app.main_window_mold import oblique_view_vector
+from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS, key_sequences, without_mnemonic
+
+if TYPE_CHECKING:
+    from mrfoundry.app.main_window import MainWindow
+
+Vector = NDArray[np.float64]
+
+ROTATE_STEP_DEG: Final = 15
+"""Rotation of the arrow keys."""
+ROTATE_LARGE_STEP_DEG: Final = 90
+"""Rotation of Shift with the arrow keys: from one standard view to the next."""
+
+_DEFAULT_UP: Final = (0.0, 0.0, 1.0)
+"""The up direction of the standard views without a mold top: the +Z axis of the model."""
+_PAN_STEP_PER_VIEW_HEIGHT: Final = 0.1
+_ZOOM_FACTOR: Final = 1.21
+"""One zoom step: the same as one notch of the mouse wheel in VTK's trackball style."""
+# Zooming stops at these distances from the center of the view, as multiples of the model
+# diagonal. A held key repeats: without a limit the camera would reach the center within
+# seconds and lose its viewing direction to rounding.
+_MIN_DISTANCE_PER_DIAGONAL: Final = 1e-3
+_MAX_DISTANCE_PER_DIAGONAL: Final = 1e2
+
+
+class StandardView(Enum):
+    """The standard views, in the order of their keys Ctrl+1 to Ctrl+7."""
+
+    FRONT = "front"
+    BACK = "back"
+    LEFT = "left"
+    RIGHT = "right"
+    TOP = "top"
+    BOTTOM = "bottom"
+    ISOMETRIC = "isometric"
+
+
+class Direction(Enum):
+    """A direction in the picture."""
+
+    LEFT = "left"
+    RIGHT = "right"
+    UP = "up"
+    DOWN = "down"
+
+
+# -- camera math (no window, no OpenGL) --------------------------------------------------
+
+
+@dataclass(frozen=True)
+class CameraPose:
+    """Where the camera is, the point it looks at (the center of the view) and its up vector."""
+
+    position_m: Vector
+    focal_point_m: Vector
+    up: Vector
+
+
+def view_frame(up: Vector) -> tuple[Vector, Vector]:
+    """Return the unit vectors to the right side and to the back of the model.
+
+    With the unit vector ``up`` they form the right-handed frame (right, back, up) of
+    :func:`~mrfoundry.app.main_window_mold.oblique_view_vector`, which is their sum. They
+    are taken from that sum, so the frame is defined in one place. For ``up = +z`` they are
+    +x and +y.
+    """
+    level = oblique_view_vector(up) - up  # right + back
+    right = 0.5 * (level + np.cross(level, up))
+    return right, np.cross(up, right)
+
+
+def standard_view(view: StandardView, up: Vector) -> tuple[Vector, Vector]:
+    """Return the direction from the model to the camera, and the up vector of the picture.
+
+    The camera looks against the returned direction. In the front, back, left, right and
+    isometric views ``up`` is up in the picture; in the top view the back of the model is up,
+    and in the bottom view its front, as when the front view is turned by 90 degrees.
+    """
+    right, back = view_frame(up)
+    return {
+        StandardView.FRONT: (-back, up),
+        StandardView.BACK: (back, up),
+        StandardView.LEFT: (-right, up),
+        StandardView.RIGHT: (right, up),
+        StandardView.TOP: (up, back),
+        StandardView.BOTTOM: (-up, -back),
+        StandardView.ISOMETRIC: (oblique_view_vector(up), up),
+    }[view]
+
+
+def _picture_axes(pose: CameraPose) -> tuple[Vector, Vector]:
+    """Return the unit vectors that point right and up in the picture."""
+    forward = pose.focal_point_m - pose.position_m
+    right = np.cross(forward, pose.up)
+    right /= np.linalg.norm(right)
+    up = np.cross(right, forward)
+    up /= np.linalg.norm(up)
+    return right, up
+
+
+def _rotated(vector: Vector, axis: Vector, angle_rad: float) -> Vector:
+    """Return ``vector`` turned by ``angle_rad`` around the unit vector ``axis``."""
+    turned: Vector = (
+        math.cos(angle_rad) * vector
+        + math.sin(angle_rad) * np.cross(axis, vector)
+        + (1.0 - math.cos(angle_rad)) * float(axis @ vector) * axis
+    )
+    return turned
+
+
+def rotated_pose(pose: CameraPose, direction: Direction, angle_deg: float) -> CameraPose:
+    """Return ``pose`` after turning the model by ``angle_deg`` toward ``direction``.
+
+    The camera turns the other way around the center of the view: around the vertical axis of
+    the picture for left and right, and around its horizontal axis for up and down.
+    """
+    right, up = _picture_axes(pose)
+    axis, sign = {
+        Direction.LEFT: (up, 1.0),
+        Direction.RIGHT: (up, -1.0),
+        Direction.UP: (right, 1.0),
+        Direction.DOWN: (right, -1.0),
+    }[direction]
+    angle_rad = sign * math.radians(angle_deg)
+    offset_m = pose.position_m - pose.focal_point_m
+    return CameraPose(
+        position_m=pose.focal_point_m + _rotated(offset_m, axis, angle_rad),
+        focal_point_m=pose.focal_point_m,
+        up=_rotated(up, axis, angle_rad),
+    )
+
+
+def panned_pose(pose: CameraPose, direction: Direction, view_angle_deg: float) -> CameraPose:
+    """Return ``pose`` after moving the model one step toward ``direction`` in the picture.
+
+    The step is a fixed part of the height shown at the center of the view, so it looks the
+    same at every zoom. ``view_angle_deg`` is the vertical view angle of the camera.
+    """
+    right, up = _picture_axes(pose)
+    toward = {
+        Direction.LEFT: -right,
+        Direction.RIGHT: right,
+        Direction.UP: up,
+        Direction.DOWN: -up,
+    }[direction]
+    distance_m = float(np.linalg.norm(pose.position_m - pose.focal_point_m))
+    height_m = 2.0 * distance_m * math.tan(0.5 * math.radians(view_angle_deg))
+    shift_m = -_PAN_STEP_PER_VIEW_HEIGHT * height_m * toward  # the camera moves the other way
+    return replace(
+        pose,
+        position_m=pose.position_m + shift_m,
+        focal_point_m=pose.focal_point_m + shift_m,
+    )
+
+
+def zoomed_pose(pose: CameraPose, *, zoom_in: bool, diagonal_m: float) -> CameraPose:
+    """Return ``pose`` one zoom step nearer to the center of the view, or farther from it.
+
+    The distance stays within limits that follow from the model diagonal ``diagonal_m``. A
+    camera that is already beyond a limit (the mouse has none) is never moved back to it.
+    """
+    offset_m = pose.position_m - pose.focal_point_m
+    distance_m = float(np.linalg.norm(offset_m))
+    if zoom_in:
+        nearest_m = _MIN_DISTANCE_PER_DIAGONAL * diagonal_m
+        target_m = min(distance_m, max(distance_m / _ZOOM_FACTOR, nearest_m))
+    else:
+        farthest_m = _MAX_DISTANCE_PER_DIAGONAL * diagonal_m
+        target_m = max(distance_m, min(distance_m * _ZOOM_FACTOR, farthest_m))
+    return replace(pose, position_m=pose.focal_point_m + target_m / distance_m * offset_m)
+
+
+# -- the 3D view of the window -----------------------------------------------------------
+
+
+def show_standard_view(window: "MainWindow", view: StandardView) -> None:
+    """Turn the 3D view to ``view`` and show the whole model; nothing without a shown model."""
+    if window.plotter is None or not window.has_shown_model:
+        return
+    orientation = window.mold_orientation
+    up = np.asarray(orientation.up if orientation is not None else _DEFAULT_UP, dtype=np.float64)
+    direction, view_up = standard_view(view, up)
+    window.plotter.renderer.view_vector(direction, viewup=view_up, render=False)
+    window.plotter.render()
+
+
+def _move_camera(window: "MainWindow", move: Callable[[CameraPose], CameraPose]) -> None:
+    """Apply ``move`` to the camera of the 3D view; nothing without a shown model."""
+    if window.plotter is None or not window.has_shown_model:
+        return
+    renderer = window.plotter.renderer
+    camera = renderer.GetActiveCamera()
+    pose = move(
+        CameraPose(
+            position_m=np.array(camera.GetPosition(), dtype=np.float64),
+            focal_point_m=np.array(camera.GetFocalPoint(), dtype=np.float64),
+            up=np.array(camera.GetViewUp(), dtype=np.float64),
+        )
+    )
+    camera.SetPosition(*pose.position_m)
+    camera.SetFocalPoint(*pose.focal_point_m)
+    camera.SetViewUp(*pose.up)
+    renderer.ResetCameraClippingRange()
+    window.plotter.render()
+
+
+def rotate_view(window: "MainWindow", direction: Direction, angle_deg: float) -> None:
+    """Turn the model in the picture by ``angle_deg`` toward ``direction``."""
+    _move_camera(window, partial(rotated_pose, direction=direction, angle_deg=angle_deg))
+
+
+def pan_view(window: "MainWindow", direction: Direction) -> None:
+    """Move the model in the picture one step toward ``direction``."""
+    if window.plotter is None:
+        return
+    view_angle_deg = window.plotter.renderer.GetActiveCamera().GetViewAngle()
+    _move_camera(window, partial(panned_pose, direction=direction, view_angle_deg=view_angle_deg))
+
+
+def zoom_view(window: "MainWindow", *, zoom_in: bool) -> None:
+    """Zoom the 3D view one step in or out."""
+    surface = window._surface_mesh
+    if surface is None:
+        return
+    _move_camera(window, partial(zoomed_pose, zoom_in=zoom_in, diagonal_m=surface.diagonal_m))
+
+
+# -- the View menu -----------------------------------------------------------------------
+
+
+def add_camera_actions(window: "MainWindow") -> dict[str, QAction]:
+    """Fill the two camera submenus of the View menu and return their actions by name.
+
+    Each action is also set as the window attribute of that name, where the shortcut table
+    (:data:`~mrfoundry.app.shortcuts.WINDOW_SHORTCUTS`) looks it up.
+    """
+    actions: dict[str, QAction] = {}
+
+    def add(name: str, run: Callable[[], None]) -> QAction:
+        action = QAction(window)
+        action.triggered.connect(lambda _checked=False: run())
+        setattr(window, name, action)
+        actions[name] = action
+        return action
+
+    for view in StandardView:
+        window.standard_views_menu.addAction(
+            add(f"{view.value}_view_action", partial(show_standard_view, window, view))
+        )
+    menu = window.move_view_menu
+    for angle_deg in (ROTATE_STEP_DEG, ROTATE_LARGE_STEP_DEG):
+        for direction in Direction:
+            name = f"rotate_{direction.value}_{angle_deg}_action"
+            menu.addAction(add(name, partial(rotate_view, window, direction, angle_deg)))
+        menu.addSeparator()
+    for direction in Direction:
+        menu.addAction(add(f"pan_{direction.value}_action", partial(pan_view, window, direction)))
+    menu.addSeparator()
+    menu.addAction(add("zoom_in_action", partial(zoom_view, window, zoom_in=True)))
+    menu.addAction(add("zoom_out_action", partial(zoom_view, window, zoom_in=False)))
+    return actions
+
+
+class _MenuBarKeys(QObject):
+    """Event filter that keeps the keys of the 3D view from acting while the menu bar has focus.
+
+    The camera actions are in a menu of the menu bar, so Qt counts them as actions of the menu
+    bar too. With the menu bar focused (after Alt) the arrow keys would then turn the model
+    instead of moving between the menus. Accepting the ``ShortcutOverride`` event tells Qt to
+    send the key to the menu bar as an ordinary key press.
+    """
+
+    def __init__(self, keys: frozenset[Qt.Key], parent: QObject) -> None:
+        super().__init__(parent)
+        self._keys = keys
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if (
+            event.type() == QEvent.Type.ShortcutOverride
+            and cast(QKeyEvent, event).key() in self._keys
+        ):
+            event.accept()
+            return True
+        return super().eventFilter(watched, event)
+
+
+def limit_keys_to_view(window: "MainWindow") -> None:
+    """Make the ``view_3d_only`` keys of the shortcut table act only in the focused 3D view."""
+    keys: set[Qt.Key] = set()
+    for name, shortcut in WINDOW_SHORTCUTS.items():
+        if not shortcut.view_3d_only:
+            continue
+        action = window.camera_actions[name]
+        action.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
+        if window.plotter is not None:
+            window.plotter.addAction(action)
+        for sequence in key_sequences(shortcut):
+            keys.add(sequence[0].key())  # type: ignore[index]  # missing in the PySide6 stubs
+    window.menuBar().installEventFilter(_MenuBarKeys(frozenset(keys), window))
+
+
+def retranslate_camera_actions(window: "MainWindow") -> None:
+    """Set the texts of the two camera submenus and their actions in the current language."""
+    window.standard_views_menu.setTitle(QCoreApplication.translate("MainWindow", "&Standard views"))
+    window.move_view_menu.setTitle(QCoreApplication.translate("MainWindow", "&Move the view"))
+    for name, (text, status_tip) in _action_texts().items():
+        window.camera_actions[name].setText(text)
+        window.camera_actions[name].setStatusTip(status_tip)
+
+
+def _action_texts() -> dict[str, tuple[str, str]]:
+    """Return the menu text and the status tip of each camera action by its name."""
+    view_tip = QCoreApplication.translate(
+        "MainWindow", "Turn the 3D view to this standard view and show the whole model"
+    )
+    rotate_tip = QCoreApplication.translate(
+        "MainWindow", "Rotate the 3D view around its center; the model itself does not move"
+    )
+    pan_tip = QCoreApplication.translate(
+        "MainWindow", "Pan the 3D view; the model itself does not move"
+    )
+    zoom_tip = QCoreApplication.translate("MainWindow", "Zoom the 3D view around its center")
+    texts = {
+        "front_view_action": (
+            QCoreApplication.translate("MainWindow", "&Front view"),
+            view_tip,
+        ),
+        "back_view_action": (QCoreApplication.translate("MainWindow", "&Back view"), view_tip),
+        "left_view_action": (QCoreApplication.translate("MainWindow", "&Left view"), view_tip),
+        "right_view_action": (QCoreApplication.translate("MainWindow", "&Right view"), view_tip),
+        "top_view_action": (QCoreApplication.translate("MainWindow", "&Top view"), view_tip),
+        "bottom_view_action": (
+            QCoreApplication.translate("MainWindow", "B&ottom view"),
+            view_tip,
+        ),
+        "isometric_view_action": (
+            QCoreApplication.translate("MainWindow", "&Isometric view"),
+            view_tip,
+        ),
+        "pan_left_action": (QCoreApplication.translate("MainWindow", "Pan left"), pan_tip),
+        "pan_right_action": (QCoreApplication.translate("MainWindow", "Pan right"), pan_tip),
+        "pan_up_action": (QCoreApplication.translate("MainWindow", "Pan up"), pan_tip),
+        "pan_down_action": (QCoreApplication.translate("MainWindow", "Pan down"), pan_tip),
+        "zoom_in_action": (QCoreApplication.translate("MainWindow", "Zoom &in"), zoom_tip),
+        "zoom_out_action": (QCoreApplication.translate("MainWindow", "Zoom &out"), zoom_tip),
+    }
+    rotate_texts = {
+        Direction.LEFT: QCoreApplication.translate("MainWindow", "Rotate &left by {angle}°"),
+        Direction.RIGHT: QCoreApplication.translate("MainWindow", "Rotate &right by {angle}°"),
+        Direction.UP: QCoreApplication.translate("MainWindow", "Rotate &up by {angle}°"),
+        Direction.DOWN: QCoreApplication.translate("MainWindow", "Rotate &down by {angle}°"),
+    }
+    for direction, template in rotate_texts.items():
+        small = template.format(angle=ROTATE_STEP_DEG)
+        # Only the small step has a mnemonic: both steps are in one menu.
+        large = without_mnemonic(template).format(angle=ROTATE_LARGE_STEP_DEG)
+        texts[f"rotate_{direction.value}_{ROTATE_STEP_DEG}_action"] = (small, rotate_tip)
+        texts[f"rotate_{direction.value}_{ROTATE_LARGE_STEP_DEG}_action"] = (large, rotate_tip)
+    return texts

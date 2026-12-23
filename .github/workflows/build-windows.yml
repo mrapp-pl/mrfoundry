@@ -24,11 +24,13 @@ on:
       - "tools/check_bundle_notices.py"
       - "tools/check_bundle_packages.py"
       - "tools/check_bundle_tool_versions.py"
+      - "tools/check_native_module_dlls.py"
       - "tools/tests/test_check_bundle_loose_modules.py"
       - "tools/tests/test_check_bundle_notices.py"
       - "tools/tests/test_check_bundle_packages.py"
       - "tools/tests/test_check_bundle_packages_gaps_i2.py"
       - "tools/tests/test_check_bundle_tool_versions.py"
+      - "tools/tests/test_check_native_module_dlls.py"
       - "tools/tests/test_exe_version_info.py"
       - "tools/check_qt_gpl_only.py"
       - "tools/exe_version_info.py"
@@ -338,7 +340,8 @@ jobs:
           exit 0
           '@ | Set-Content "$env:RUNNER_TEMP\smoke.ps1"
 
-      - name: Smoke test of the bundle (runner OpenGL, no GPU driver)
+      # The runner has no GPU driver: without QT_OPENGL, Qt falls back to the bundled opengl32sw.dll.
+      - name: Smoke test of the bundle (QT_OPENGL not set, no GPU driver)
         run: |
           & "$env:RUNNER_TEMP\smoke.ps1" -Exe dist\mrfoundry\mrfoundry.exe `
             -Log "$env:RUNNER_TEMP\smoke-runner-gl.log" -Name RUNNER_GL
@@ -352,7 +355,8 @@ jobs:
         env:
           QT_OPENGL: software
         run: |
-          # Qt's software OpenGL is opengl32sw.dll (Mesa llvmpipe) when the bundle has it.
+          # Qt's software OpenGL is opengl32sw.dll (Mesa llvmpipe) when the bundle has it: the same
+          # renderer as in the two steps above, where Qt falls back to it on its own.
           $sw = Get-ChildItem dist\mrfoundry -Recurse -Filter opengl32sw.dll | Select-Object -First 1
           Write-Host "opengl32sw.dll in the bundle: $(if ($sw) { $sw.FullName } else { 'no' })"
           & "$env:RUNNER_TEMP\smoke.ps1" -Exe dist\mrfoundry\mrfoundry.exe `
@@ -434,12 +438,15 @@ jobs:
           # Facts only: file, size, SHA-256 and the owning distribution (from RECORD files).
           uv run --no-sync python tools/native_binaries_inventory.py dist\mrfoundry "$env:RUNNER_TEMP\native-binaries"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # The DLLs our own module links to (pefile comes with PyInstaller on Windows). For the log.
-          $native = (Get-Item dist\mrfoundry\_internal\mrfoundry\native\_native.*.pyd).FullName
-          uv run --no-sync python -c "import pefile, sys; print('mrf-native imports:', *[e.dll.decode() for e in pefile.PE(sys.argv[1]).DIRECTORY_ENTRY_IMPORT])" $native
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $md = Get-Content "$env:RUNNER_TEMP\native-binaries\native-binaries.md" -TotalCount 40
           $md | Add-Content $env:GITHUB_STEP_SUMMARY
+
+      - name: Check that Windows finds the DLLs the mrf-native module links to (#1775)
+        run: |
+          # The runner has the Visual C++ runtime system-wide, so the smoke test passes even when
+          # the bundle lacks a DLL of it. This reads the import table instead.
+          uv run --no-sync python tools/check_native_module_dlls.py dist\mrfoundry
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Compare the CPython notices with the native files in the bundle (backlog H9)
         run: |
@@ -560,6 +567,7 @@ jobs:
             tools/tests/test_check_bundle_packages.py `
             tools/tests/test_check_bundle_notices.py `
             tools/tests/test_check_bundle_packages_gaps_i2.py `
+            tools/tests/test_check_native_module_dlls.py `
             tools/tests/test_exe_version_info.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -1007,8 +1015,8 @@ jobs:
           | --- | --- |
           | Onedir bundle size | $(Show $env:ONEDIR_MB) MB ($(Show $env:ONEDIR_FILES) files) |
           | Setup .exe size | $(Show $env:SETUP_MB) MB ($(Show $env:SETUP_NAME)) |
-          | Smoke test, first start, runner OpenGL | $(Show $env:SMOKE_RUNNER_GL_S) s (exit $(Show $env:SMOKE_RUNNER_GL_EXIT)) |
-          | Smoke test, second start, runner OpenGL | $(Show $env:SMOKE_RUNNER_GL_WARM_S) s (exit $(Show $env:SMOKE_RUNNER_GL_WARM_EXIT)) |
+          | Smoke test, first start, QT_OPENGL not set | $(Show $env:SMOKE_RUNNER_GL_S) s (exit $(Show $env:SMOKE_RUNNER_GL_EXIT)) |
+          | Smoke test, second start, QT_OPENGL not set | $(Show $env:SMOKE_RUNNER_GL_WARM_S) s (exit $(Show $env:SMOKE_RUNNER_GL_WARM_EXIT)) |
           | Smoke test, QT_OPENGL=software | $(Show $env:SMOKE_QT_SOFTWARE_S) s (exit $(Show $env:SMOKE_QT_SOFTWARE_EXIT)) |
           | Smoke test, Mesa llvmpipe | $(Show $env:SMOKE_MESA_S) s (exit $(Show $env:SMOKE_MESA_EXIT)), $(Show $env:MESA_ARCHIVE) |
           | Smoke test, installed app | $(Show $env:SMOKE_INSTALLED_S) s (exit $(Show $env:SMOKE_INSTALLED_EXIT)) |

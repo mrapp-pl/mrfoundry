@@ -4,7 +4,7 @@
 to the platform's standard key (a ``QKeySequence.StandardKey`` member, named as text) and,
 where Qt defines no such key on some platform, a fallback. An action that has no standard
 key at all gets a custom key: an entry with only a fallback, bound on every platform. The
-window sets every shortcut from this table (:func:`key_sequences`), so a later list of the
+window sets every shortcut from this table (:func:`key_sequences`), so the list of the
 shortcuts and new shortcuts have one place to look at.
 
 Help > Keyboard shortcuts lists the table (:mod:`mrfoundry.app.shortcuts_dialog`) with each
@@ -38,11 +38,15 @@ class Shortcut:
     Without a standard key (``standard_key=None``) the action has a custom key: the
     ``fallback``, on every platform. An entry with neither, with an empty fallback, or with
     ``all_bindings`` but no standard key is rejected (``ValueError``).
+
+    ``view_3d_only`` limits the keys to the 3D view: they act only while it has the focus, so
+    they may be keys that Qt uses elsewhere, such as the arrow keys of a text field.
     """
 
     standard_key: str | None = None
     fallback: str | None = None
     all_bindings: bool = False
+    view_3d_only: bool = False
 
     def __post_init__(self) -> None:
         if self.standard_key is None and self.fallback is None:
@@ -77,6 +81,29 @@ WINDOW_SHORTCUTS: Final[Mapping[str, Shortcut]] = MappingProxyType(
         # Analyze has no key: F5, asked for in issue #1349, is Qt's standard Refresh key.
         "find_hot_spots_action": Shortcut(fallback="Shift+F5"),
         "reset_view_action": Shortcut(fallback="Ctrl+0"),
+        # The standard views and the camera moves (issue #1773).
+        "front_view_action": Shortcut(fallback="Ctrl+1"),
+        "back_view_action": Shortcut(fallback="Ctrl+2"),
+        "left_view_action": Shortcut(fallback="Ctrl+3"),
+        "right_view_action": Shortcut(fallback="Ctrl+4"),
+        "top_view_action": Shortcut(fallback="Ctrl+5"),
+        "bottom_view_action": Shortcut(fallback="Ctrl+6"),
+        "isometric_view_action": Shortcut(fallback="Ctrl+7"),
+        # Keys of text fields and lists too, so they act only in the focused 3D view.
+        "rotate_left_15_action": Shortcut(fallback="Left", view_3d_only=True),
+        "rotate_right_15_action": Shortcut(fallback="Right", view_3d_only=True),
+        "rotate_up_15_action": Shortcut(fallback="Up", view_3d_only=True),
+        "rotate_down_15_action": Shortcut(fallback="Down", view_3d_only=True),
+        "rotate_left_90_action": Shortcut(fallback="Shift+Left", view_3d_only=True),
+        "rotate_right_90_action": Shortcut(fallback="Shift+Right", view_3d_only=True),
+        "rotate_up_90_action": Shortcut(fallback="Shift+Up", view_3d_only=True),
+        "rotate_down_90_action": Shortcut(fallback="Shift+Down", view_3d_only=True),
+        "pan_left_action": Shortcut(fallback="Ctrl+Left", view_3d_only=True),
+        "pan_right_action": Shortcut(fallback="Ctrl+Right", view_3d_only=True),
+        "pan_up_action": Shortcut(fallback="Ctrl+Up", view_3d_only=True),
+        "pan_down_action": Shortcut(fallback="Ctrl+Down", view_3d_only=True),
+        "zoom_in_action": Shortcut(fallback="+", view_3d_only=True),
+        "zoom_out_action": Shortcut(fallback="-", view_3d_only=True),
         "user_guide_action": Shortcut("HelpContents"),
         "keyboard_shortcuts_action": Shortcut(fallback="Ctrl+F1"),
     }

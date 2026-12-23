@@ -346,12 +346,18 @@ surface: plate_voxels.stl (5580 triangles, vertices in mm)
   with `--force` (else exit code 1), and the project file never. An unknown suffix, or a path
   that cannot be written, is one `error:` line with exit code 2. A grid with no inside voxel
   has no surface: the figures are printed, then an `error:` line, with exit code 1.
+  An STL file stores its coordinates as float32. When the model lies so far from the origin,
+  compared with the voxel spacing, that this rounding would merge neighboring voxel planes of
+  the surface, no STL file is written and an existing one stays unchanged: the figures are
+  printed, then an `error:` line that suggests to move the model nearer the origin or to use
+  `.vtk`, with exit code 1. The VTK file stores more digits, so it keeps the planes much farther
+  from the origin, but its coordinates are rounded too, and this is not checked.
 
 ### `mrf info`
 
 Prints the project: name, schema version, units, dates, the casting model reference and its
 properties, one `cad file:` line for every file in the `cad/` folder, the provenance steps and
-every stored analysis (same block as above, indented), and last the state of the ten workflow
+every stored analysis (same block as above, indented), and last the state of the eleven workflow
 steps (see below). A `cad file:` line has the archive path, the size of the stored bytes and
 their SHA-256, for example
 `cad file: cad/casting.step (4096 bytes, SHA-256 <64 hex digits>)`. A project without solids
@@ -393,42 +399,44 @@ workflow step 1 import: done
 workflow step 2 orientation: not_set
 workflow step 3 parting: not_set (mold_top_not_set)
 workflow step 4 alloy_and_mold: not_set (alloy_not_set)
-workflow step 5 modulus_analysis: not_set
-workflow step 6 risers: not_available_yet (needs_riser_rules)
-workflow step 7 gating: not_available_yet (needs_gating_rules)
-workflow step 8 yield: not_available_yet (needs_risers_and_gating)
-workflow step 9 step_export: not_set (model_not_step)
-workflow step 10 report: not_tracked (report_not_stored)
+workflow step 5 mesh: not_tracked (mesh_not_stored)
+workflow step 6 modulus_analysis: not_set
+workflow step 7 risers: not_available_yet (needs_riser_rules)
+workflow step 8 gating: not_available_yet (needs_gating_rules)
+workflow step 9 yield: not_available_yet (needs_risers_and_gating)
+workflow step 10 step_export: not_set (model_not_step)
+workflow step 11 report: not_tracked (report_not_stored)
 ```
 
 The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` indented by two spaces.
 
 A stored analysis whose modulus was computed with an older modulus method version gets one more
 line, right after its `modulus:` line, for example
-`modulus note: computed with an older modulus method (v1, current v2); run the analysis again (mrf analyze)`.
+`modulus note: computed with an older modulus method (v2, current v3); run the analysis again (mrf analyze)`.
 It is absent for a current modulus and for an analysis without a modulus.
 
-The output ends with exactly ten `workflow step` lines, one per step of the casting
+The output ends with exactly eleven `workflow step` lines, one per step of the casting
 engineer's workflow, in step order, after everything above: the same states the desktop app's
-workflow steps panel shows (see [the ten workflow steps](user/workflow-steps.md)), read only
+workflow steps panel shows (see [the eleven workflow steps](user/workflow-steps.md)), read only
 from what the project file stores. A line is
 `workflow step <number> <step>: <state>`, followed by ` (<reason>)` when the step has a
 reason. The words are fixed identifiers, not translated:
 
-- `<step>`: `import`, `orientation`, `parting`, `alloy_and_mold`, `modulus_analysis`,
-  `risers`, `gating`, `yield`, `step_export`, `report` (steps 1 to 10).
+- `<step>`: `import`, `orientation`, `parting`, `alloy_and_mold`, `mesh`,
+  `modulus_analysis`, `risers`, `gating`, `yield`, `step_export`, `report` (steps 1 to 11).
 - `<state>`: `done` (the project stores the result of the step), `not_set` (the program can
   do the step, but the project does not hold its result yet), `not_available_yet` (the
   program cannot do the step yet) or `not_tracked` (the project file does not store the
   step, so its state is unknown).
 - `<reason>`: `mold_top_not_set` (step 3: the parting plane is measured along the mold top,
-  which is not set), `alloy_not_set` (step 4), `analysis_needs_rerun` (step 5: analyses are
+  which is not set), `alloy_not_set` (step 4), `mesh_not_stored` (step 5: a generated mesh
+  is not stored in the project), `analysis_needs_rerun` (step 6: analyses are
   stored, but each ran on another model than the project's or has no modulus of the current
   method version), `needs_riser_rules`, `needs_gating_rules`,
-  `needs_risers_and_gating` (steps 6, 7 and 8), `model_not_step` (step 9: the casting model
+  `needs_risers_and_gating` (steps 7, 8 and 9), `model_not_step` (step 10: the casting model
   is not a STEP file, so the project holds no solid to export), `step_solid_not_stored`
-  (step 9: a STEP model whose solid was not stored under `cad/`) and `report_not_stored`
-  (step 10: a report is made on demand and not stored in the project).
+  (step 10: a STEP model whose solid was not stored under `cad/`) and `report_not_stored`
+  (step 11: a report is made on demand and not stored in the project).
 
 ### `mrf set-mold`
 
@@ -868,7 +876,12 @@ The Windows bundle does not include `data/`, so there both directories must be g
 layer is not bundled and exits with status 1. A directory given with either option must exist.
 The bibliography defaults to `docs/theory/refs.bib`, which the bundle includes.
 
-Results go to stdout, warnings and errors to stderr, one `warning:` or `error:` line each. Both
+Results go to stdout, notes, warnings and errors to stderr, one `note:`, `warning:` or `error:`
+line each. A note is information that is neither a warning nor an error and does not change the
+exit status. Only `check` prints notes: when some pours of a measurement dataset do not match a
+parameter calibrated on it, for example because they were poured with another gating system, one
+note per parameter lists the pours left out of its calibration and `sample_count`, with the
+reason. The result line then ends with the number of notes, for example `, 1 note(s)`. Both
 commands warn about a draft profile. For a released profile whose content no longer matches its
 stored `content_hash`, `show` prints a warning (exit 0), while `check` reports an error (exit 1).
 With any other `error:` line, either command exits with status 1 as well.
@@ -994,9 +1007,8 @@ error handler for stdout is `surrogateescape` (for example on Linux in the `C` a
 locales). With the handler `strict`, which `mrf` replaces with `backslashreplace`, and always on
 stderr, its invalid bytes are shown as escapes such as `\udcff`.
 
-Any other error handler of stdout is kept. One exception to the escapes above: when stdout is a
-console with the handler `surrogateescape` and an encoding other than UTF-8 (for example with
-`PYTHONIOENCODING=ascii:surrogateescape`), a character such as `Ł` still fails the command.
+Any other error handler of stdout (for example `replace`) is kept, and it decides what happens to
+such a character instead of the escapes above.
 
 ## Exit codes and errors
 

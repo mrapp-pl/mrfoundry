@@ -113,7 +113,7 @@ def test_a_draft_profile_sets_the_alloy_with_a_warning(
     captured = capsys.readouterr()
     assert code == cli.EXIT_OK, captured.err
     assert f"updated {project}" in captured.out
-    assert "warning" not in captured.out
+    assert "warning" not in captured.out.replace(str(project), "")
     assert captured.err.splitlines() == [
         "warning: profile 'fictitious_foundry_b' r1 is a draft; every parameter, preset and "
         "table value resolved with it carries a warning"

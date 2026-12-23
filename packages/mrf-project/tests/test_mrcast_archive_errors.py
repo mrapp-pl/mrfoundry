@@ -1,5 +1,6 @@
-"""Error-path tests for ``.mrcast`` archives: damaged entries and failed saves."""
+"""Error-path tests for ``.mrcast`` archives: damaged entries, read errors and failed saves."""
 
+import builtins
 import errno
 import io
 import json
@@ -10,7 +11,7 @@ import zipfile
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 import pytest
 
@@ -499,3 +500,166 @@ def test_validate_member_name_keeps_its_message_without_a_file() -> None:
 
     with pytest.raises(UnsafeArchiveError, match="^" + re.escape(message) + "$"):
         validate_member_name("input/../evil")
+
+
+def _project_with_stored_name(path: Path, stored: bytes) -> bytes:
+    """Save a project with an extra ``input/`` entry named ``stored`` in both of its headers."""
+    # Patched in place, because the ``zipfile`` writer never writes such a name.
+    placeholder = "input/" + "Q" * (len(stored) - len("input/"))
+    content = _saved_project_with_extra_entries(path, (placeholder,))
+    assert content.count(placeholder.encode()) == 2
+    content = content.replace(placeholder.encode(), stored)
+    path.write_bytes(content)
+    return content
+
+
+@pytest.mark.parametrize(
+    ("stored", "separator", "reason"),
+    [
+        (b"input/part.stl\x00evil", "/", "NUL character"),
+        (b"input/part.stl\x00/../", "/", "NUL character"),
+        (b"input/sub\\part.stl", "/", "backslash"),
+        (b"input/sub\\part.stl", "\\", "backslash"),
+    ],
+    ids=["nul", "nul-and-dots", "backslash", "backslash-on-windows"],
+)
+def test_load_checks_the_entry_name_stored_in_the_archive(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stored: bytes,
+    separator: str,
+    reason: str,
+) -> None:
+    # zipfile cuts the name at a NUL and replaces ``os.sep`` by "/" before it is checked.
+    path = tmp_path / "stored.mrcast"
+    content = _project_with_stored_name(path, stored)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(zipfile.os, "sep", separator)  # type: ignore[attr-defined]
+        with pytest.raises(UnsafeArchiveError, match=reason) as from_file:
+            load_project(path)
+        with pytest.raises(UnsafeArchiveError, match=reason):
+            load_project_bytes(content, name="stored.mrcast")
+
+    assert repr(stored.decode()) in str(from_file.value)
+
+
+class _FailingFile(io.BufferedReader):
+    """A file whose ``method`` fails with ``EIO`` at call number ``fail_at`` (from 1)."""
+
+    def __init__(self, path: str, method: str, fail_at: int) -> None:
+        super().__init__(io.FileIO(path))
+        self._method = method
+        self._calls_left = fail_at
+        self.failed = False
+
+    def _count(self, method: str) -> None:
+        if method == self._method:
+            self._calls_left -= 1
+            if self._calls_left == 0:
+                self.failed = True
+                raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        self._count("read")
+        return super().read(size)
+
+    def seek(self, target: int, whence: int = 0, /) -> int:
+        self._count("seek")
+        return super().seek(target, whence)
+
+    def tell(self) -> int:
+        self._count("tell")
+        return super().tell()
+
+
+@pytest.mark.parametrize("method", ["read", "seek", "tell"])
+def test_load_reports_every_failed_read_as_an_os_error_naming_the_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    project, files = _small_project()
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files)
+    real_open = open
+
+    def load_with_failure_at(call: int) -> OSError | None:
+        """Load with the given call failing; return the error, if the load made that call."""
+        opened: list[_FailingFile] = []
+
+        def failing_open(file: Any, *args: Any, **kwargs: Any) -> Any:
+            if file != str(path):
+                return real_open(file, *args, **kwargs)
+            opened.append(_FailingFile(file, method, call))
+            return opened[-1]
+
+        with monkeypatch.context() as patch:
+            patch.setattr(builtins, "open", failing_open)
+            patch.setattr(io, "open", failing_open)  # what ``zipfile`` calls for a path
+            try:
+                load_project(path)
+            except OSError as error:
+                return error
+            finally:
+                (file,) = opened
+                assert file.closed
+        assert not file.failed
+        return None
+
+    # Fail each call in turn, so that the end record, the central directory, the entry count
+    # and every entry are covered, until a load needs fewer calls than that.
+    failures = 0
+    while (error := load_with_failure_at(failures + 1)) is not None:
+        failures += 1
+        assert error.errno == errno.EIO
+        assert error.filename == str(path)
+        assert os.strerror(errno.EIO) in str(error)
+    assert failures > len(("end record", "central directory", "entry count", *_entries()))
+
+
+def test_load_of_an_unreadable_file_names_the_project(tmp_path: Path) -> None:
+    if sys.platform == "win32":  # tells mypy that os.geteuid exists
+        pytest.skip("POSIX file modes only")
+    if os.geteuid() == 0:
+        pytest.skip("root may read any file")
+    project, files = _small_project()
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files)
+    path.chmod(0o000)
+
+    with pytest.raises(PermissionError) as raised:
+        load_project(path)
+
+    assert raised.value.filename == str(path)
+
+
+def test_load_still_reports_a_damaged_header_offset_as_a_damaged_project(tmp_path: Path) -> None:
+    path = _write_zip(tmp_path / "offset.mrcast", _entries())
+    raw = path.read_bytes()
+    end_record = raw.rfind(b"PK\x05\x06")
+    directory_offset = int.from_bytes(raw[end_record + 16 : end_record + 20], "little")
+    # A larger directory offset makes the stdlib move every entry to a negative position.
+    damaged = (directory_offset + 1).to_bytes(4, "little")
+    path.write_bytes(raw[: end_record + 16] + damaged + raw[end_record + 20 :])
+
+    with pytest.raises(CorruptedProjectError, match="cannot read archive entry"):
+        load_project(path)
+
+
+def test_load_still_reports_bad_bz2_data_as_a_damaged_project(tmp_path: Path) -> None:
+    path = tmp_path / "bz2.mrcast"
+    content = bytes(range(256))
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_BZIP2) as archive:
+        for name, data in _entries(**{PAYLOAD_NAME: content}).items():
+            archive.writestr(name, data)
+        info = archive.getinfo(PAYLOAD_NAME)
+        data_start = info.header_offset + 30 + len(PAYLOAD_NAME)
+    raw = bytearray(path.read_bytes())
+    assert raw[data_start : data_start + 3] == b"BZh"
+    raw[data_start : data_start + 3] = b"XXX"
+    path.write_bytes(bytes(raw))
+
+    with pytest.raises(
+        CorruptedProjectError, match=r"cannot read archive entry 'cad/a\.step'"
+    ) as e:
+        load_project(path)
+    assert isinstance(e.value.__cause__, OSError)  # the same class as a read error

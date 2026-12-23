@@ -37,7 +37,7 @@ still depends on what is open, so each panel stays hidden until it has something
    ([Drag and drop](../desktop-app.md#drag-and-drop)). If you opened a model with **Open
    model...** after all, **File > Save as...** creates a project from it; an analysis you ran
    before that is not stored in the new project, so run **Analyze** again.
-2. For an STL file the app asks "Length unit of the coordinates in <file name>:" in a dialog
+2. For an STL file the app asks "Length unit of the coordinates in \<file name>:" in a dialog
    titled "STL unit". An STL file has no unit, so a wrong answer scales the whole model (by 1000
    for millimeters read as meters) ([STL unit question](../desktop-app.md#stl-unit-question)). A
    STEP file declares its own unit and the question does not appear.
@@ -45,8 +45,8 @@ still depends on what is open, so each panel stays hidden until it has something
 4. Look at the **Casting model** panel: "Size" must be the size you expect, and "Watertight"
    should read yes. The import warnings are listed under it
    ([The panels](../desktop-app.md#the-panels), [Warnings](../desktop-app.md#warnings)).
-5. The "Workflow steps" panel (on the left by default) lists the ten steps of the casting engineer's workflow
-   with the state of each in the open project: "Done", "Not set", "Not available yet" or "Not
+5. The "Workflow steps" panel (on the left by default) lists the eleven steps of the casting engineer's
+   workflow with the state of each in the open project: "Done", "Not set", "Not available yet" or "Not
    tracked", and for some steps a reason, such as "No alloy is set in the project." It is read
    only and appears when a project is opened or created. What each step means and what the program does
    for it: [The workflow steps panel](workflow-steps.md#the-workflow-steps-panel).
@@ -87,8 +87,8 @@ Details: [Mold top and parting plane](../desktop-app.md#mold-top-and-parting-pla
    disabled ([Analysis](../desktop-app.md#analysis),
    [Closing while the app works](../desktop-app.md#closing-while-the-app-works)). With a project
    open the result is stored in the project file at once.
-3. When it ends the status bar says "Distance field ready. Voxel spacing <spacing> mm, warnings:
-   <count>."
+3. When it ends the status bar says "Distance field ready. Voxel spacing \<spacing> mm, warnings:
+   \<count>."
 
 ## 5. Read the field
 
@@ -101,13 +101,13 @@ The meaning of each number is in [The panels](../desktop-app.md#the-panels).
 
 Analyses are saved when they finish. The mold top and the parting plane are saved when you
 start an analysis (**Analyze** saves a modified project first; if that save fails, no analysis
-starts), or when you press **File > Save** (status bar: "Project saved: <file>"). If you quit or open another project with
-unsaved changes, the app asks "The project <name> has unsaved changes. Save them?"
+starts), or when you press **File > Save** (status bar: "Project saved: \<file>"). If you quit or open another project with
+unsaved changes, the app asks "The project \<name> has unsaved changes. Save them?"
 ([Saving](../desktop-app.md#saving-and-the-mrcast-file)).
 
 **File > Save as...** writes the project, unsaved changes included, to a new file in the dialog
 "Save project as" (the suffix `.mrcast` is added if missing); the window then works with the new
-file, and the old file is not changed. The status bar says "Project saved: <file>"
+file, and the old file is not changed. The status bar says "Project saved: \<file>"
 ([Save as](../desktop-app.md#save-as)). On Windows the shortcut of Save as is Ctrl+Shift+S, and
 the shortcut of **File > Quit** is Ctrl+Q; on other systems both use the system's standard keys
 ([File menu](../desktop-app.md#file-menu)). Quit and its shortcut are disabled while the app
@@ -127,7 +127,7 @@ changes the app asks first and offers "Save and export". The report file must di
 the file in the "Export STEP" dialog (suggested name: the project file name plus `-export`, for
 example `part-export.step`; `.step` is added when the name has no STEP suffix). The file type
 sets the schema: "STEP AP214" (the default) or "STEP AP242". When the file is written, the
-status bar says "STEP file written: <file>"; if it cannot be written, a "Cannot export STEP"
+status bar says "STEP file written: \<file>"; if it cannot be written, a "Cannot export STEP"
 message gives the reason ([STEP solid](../desktop-app.md#step-solid)).
 
 Only a project made from a STEP model has a solid: **File > New project from model...** with a

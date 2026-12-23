@@ -2,7 +2,7 @@
 
 The directory is stored under one key, like the recent projects in
 :mod:`mrfoundry.app.recent_projects`. The functions here are plain logic over a ``QSettings``;
-no menu or dialog uses them yet.
+:mod:`mrfoundry.app.main_window_profile` (File > Foundry profile) uses them.
 
 :func:`check_profile_setting` loads the stored directory with
 :func:`mrfoundry.core.profile.load_profile`, with the public materials passed explicitly as
@@ -11,7 +11,8 @@ cannot be loaded: the result names the problem instead, so the window can show i
 profile loads; :attr:`ProfileSettingCheck.is_draft` tells the caller to show a warning.
 
 A stored value that is not a non-empty string (for example written by hand or by another
-version) reads as nothing stored. The module imports neither VTK nor any widget.
+version) reads as nothing stored, and so does a damaged entry that PySide cannot read (see
+:func:`mrfoundry.app.recent_projects.read_setting`). The module imports neither VTK nor any widget.
 
 When a change cannot be written to the settings file (for example a read-only configuration
 folder or a full disk), a warning names the file and the key. The functions still return
@@ -31,6 +32,7 @@ from typing import Final
 
 from PySide6.QtCore import QSettings
 
+from mrfoundry.app.recent_projects import read_setting
 from mrfoundry.core.profile import Profile, ProfileLoadError, load_profile
 
 __all__ = [
@@ -95,7 +97,7 @@ def load_profile_dir(settings: QSettings) -> Path | None:
     :mod:`mrfoundry.app.recent_projects`. Whether the directory still exists is not checked
     here, so reading the setting never touches the file system.
     """
-    value = settings.value(PROFILE_DIR_SETTINGS_KEY)
+    value = read_setting(settings, PROFILE_DIR_SETTINGS_KEY)
     if not isinstance(value, str) or not value.strip():
         return None
     return Path(value).absolute()
@@ -154,7 +156,9 @@ def check_profile_setting(
     try:
         profile = load_profile(directory, public_materials_dir=public_materials_dir)
     except (ProfileLoadError, OSError, ValueError, RecursionError) as error:
-        # ValueError covers a file that is not UTF-8 (UnicodeDecodeError), as in ``cli_profile``;
+        # ValueError covers a TOML integer with more digits than Python converts and a profile
+        # data file whose name is not valid UTF-8, as in ``cli_profile``; a TOML file or a
+        # ``refs.bib`` whose content is not UTF-8 is a ProfileLoadError naming the file.
         # RecursionError is only a safety net for a recursion elsewhere: ``mrf-core`` reports a
         # TOML file nested too deeply as its own load error (ProfileLoadError) naming the file
         return ProfileSettingCheck(directory, problem=ProfileProblem.LOAD_ERROR, message=str(error))

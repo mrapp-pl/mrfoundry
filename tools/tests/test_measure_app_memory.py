@@ -7,6 +7,7 @@ under 10 s on the cloud container, so it is not ``slow``.
 
 from __future__ import annotations
 
+import gc
 import importlib.util
 import json
 import os
@@ -141,6 +142,52 @@ def test_a_missing_model_and_a_bad_job_size_are_argument_errors(
         assert text in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("timeout_s", ["5e6", "1e10", "1e300", "1073741.5"])
+def test_a_time_limit_the_wait_calls_cannot_use_is_an_argument_error(
+    timeout_s: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_run(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the measurement ran before the --timeout-s error")
+
+    monkeypatch.setattr(tool, "measure", no_run)
+    with pytest.raises(SystemExit) as excinfo:
+        tool.main(["--timeout-s", timeout_s])
+    assert excinfo.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert (
+        f"error: argument --timeout-s: must be at most 1073741 s, got {timeout_s}" in captured.err
+    )
+
+
+def test_the_largest_time_limit_works_with_every_wait_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    limit_s = tool._timeout_s("1073741")
+    assert limit_s == tool.MAX_TIMEOUT_S
+    script = tmp_path / "child.py"
+    # The preparation child inherits stdin, so only the app child may read it.
+    script.write_text(
+        "import sys\n"
+        "if '--prepare-worker' in sys.argv:\n"
+        "    sys.exit(1)\n"
+        "print('opened', flush=True)\n"
+        "input()\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(tool, "__file__", str(script))
+    env = dict(os.environ)
+    with pytest.raises(tool.MeasurementError, match="creating the project failed"):
+        tool._run_prepare(None, "mm", tmp_path, limit_s, env)
+    child = tool._Child([], "app", limit_s, env)
+    try:
+        child.expect("opened", tool._OPEN_WAIT_FACTOR * limit_s)
+        child.send("quit")
+        child.finish()
+    finally:
+        child.close()
+
+
 def test_a_failed_measurement_is_one_error_line_and_exit_code_1(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -228,6 +275,77 @@ def test_a_failed_child_with_its_own_error_line_is_one_message(
 ) -> None:
     _use_failing_child(tmp_path, monkeypatch, "a warning\nerror: the file is empty\n")
     assert fail(tmp_path) == f"{what}: the file is empty"
+
+
+@CHILD_FAILURES
+def test_a_stderr_byte_that_is_not_utf_8_is_escaped(
+    fail: Callable[[Path], str], what: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = tmp_path / "child.py"
+    script.write_text(
+        "import sys\nsys.stderr.buffer.write(b'cannot load d\\xb3l\\n')\nsys.exit(3)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(tool, "__file__", str(script))
+    assert fail(tmp_path) == f"{what}: cannot load d\\xb3l"
+
+
+def test_a_stdout_byte_that_is_not_utf_8_does_not_stop_the_reading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = tmp_path / "child.py"
+    script.write_text(
+        "import sys\nsys.stdout.buffer.write(b'd\\xb3l\\nready\\n')\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(tool, "__file__", str(script))
+    child = tool._Child([], "app", 60.0, dict(os.environ))
+    try:
+        assert child.expect("ready") == ""
+    finally:
+        child.close()
+
+
+DYING_APP = """\
+import json
+import os
+import sys
+
+if "--job-worker" in sys.argv:
+    print("touched", json.dumps({"job_peak_working_set_bytes": 1}), flush=True)
+    sys.stdin.read()
+    sys.exit(0)
+print("ready", flush=True)
+os.read(0, 100)
+sys.stderr.write("a warning\\nerror: out of memory\\n")
+sys.stderr.flush()
+# Close the pipe before the job starts, so that the parent's "quit" always finds it closed.
+os.close(0)
+print("opened", flush=True)
+os._exit(3)
+"""
+
+
+@pytest.mark.skipif(
+    not (sys.platform.startswith("linux") or sys.platform == "win32"),
+    reason="the tool runs on Linux and Windows only",
+)
+def test_an_app_that_dies_during_the_job_is_one_error_line_with_its_stderr(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = tmp_path / "child.py"
+    script.write_text(DYING_APP, encoding="utf-8")
+    monkeypatch.setattr(tool, "__file__", str(script))
+    monkeypatch.setattr(tool, "_run_prepare", lambda *args, **kwargs: tmp_path / "project.mrcast")
+    # The unsent line must not come back as "Exception ignored in ... BrokenPipeError".
+    gc.collect()  # garbage of earlier tests must not count
+    ignored: list[object] = []
+    monkeypatch.setattr(sys, "unraisablehook", ignored.append)
+    assert tool.main(["--job-mib", "1", "--timeout-s", "60"]) == 1
+    gc.collect()
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "error: the app stopped early: out of memory\n"
+    assert ignored == []
 
 
 def test_the_stderr_of_a_failed_child_is_limited_and_never_doubles_error() -> None:

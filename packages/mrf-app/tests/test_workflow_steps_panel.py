@@ -1,4 +1,4 @@
-"""The workflow steps panel shows the state of the ten steps of the open project.
+"""The workflow steps panel shows the state of the eleven steps of the open project.
 
 The projects are made in ``tmp_path`` with the ``mrf`` command called in-process (import,
 set-mold, analyze), then opened in the window; no model files are committed.
@@ -45,6 +45,9 @@ _MODEL_NOT_STEP = "The model is not a STEP file, so the project has no solid to 
 _STEP_SOLID_NOT_STORED = "The solid of the STEP model was not stored when the project was made."
 _REASONS = {
     WorkflowStep.ALLOY_AND_MOLD: "No alloy is set in the project.",
+    WorkflowStep.MESH: (
+        "A generated mesh is not saved in the project file, so its state is unknown."
+    ),
     WorkflowStep.RISERS: "The program does not size risers yet.",
     WorkflowStep.GATING: "The program does not design the gating system yet.",
     WorkflowStep.YIELD: "The yield needs the risers and the gating system.",
@@ -55,12 +58,13 @@ _NAMES = [
     "2. Orientation",
     "3. Parting",
     "4. Alloy and mold",
-    "5. Modulus analysis",
-    "6. Risers",
-    "7. Gating system",
-    "8. Yield",
-    "9. STEP",
-    "10. Report",
+    "5. Mesh",
+    "6. Modulus analysis",
+    "7. Risers",
+    "8. Gating system",
+    "9. Yield",
+    "10. STEP",
+    "11. Report",
 ]
 
 
@@ -158,9 +162,9 @@ def test_stored_model_orientation_and_analysis_are_done(
 
     assert panel.isVisibleTo(window)
     assert panel.windowTitle() == "Workflow steps"
-    assert _done(panel) == {1, 2, 3, 5}
+    assert _done(panel) == {1, 2, 3, 6}
     assert [panel.row_texts(step)[0] for step in WorkflowStep] == _NAMES
-    for step in (1, 2, 3, 5):
+    for step in (1, 2, 3, 6):
         assert panel.row_texts(WorkflowStep(step))[1:] == ["Done", ""]
     assert panel.row_texts(WorkflowStep.ALLOY_AND_MOLD)[1:] == [
         "Not set",
@@ -170,10 +174,8 @@ def test_stored_model_orientation_and_analysis_are_done(
         assert panel.row_texts(step)[1:] == ["Not available yet", _REASONS[step]]
     # An STL project holds no STEP solid, and never will.
     assert panel.row_texts(WorkflowStep.STEP_EXPORT)[1:] == ["Not set", _MODEL_NOT_STEP]
-    assert panel.row_texts(WorkflowStep.REPORT)[1:] == [
-        "Not tracked",
-        _REASONS[WorkflowStep.REPORT],
-    ]
+    for step in (WorkflowStep.MESH, WorkflowStep.REPORT):
+        assert panel.row_texts(step)[1:] == ["Not tracked", _REASONS[step]]
     item = panel.steps_list.topLevelItem(int(WorkflowStep.RISERS) - 1)
     assert item is not None
     assert item.toolTip(0) == _REASONS[WorkflowStep.RISERS]
@@ -207,11 +209,11 @@ def test_panel_follows_changes_without_reopening(window: "MainWindow", tmp_path:
     window.save_project_action.trigger()
     _finish_job(window)
     assert not window.is_modified
-    assert _done(panel) == {1, 2, 5}
+    assert _done(panel) == {1, 2, 6}
     assert panel.row_texts(WorkflowStep.MODULUS_ANALYSIS)[1] == "Done"
 
 
-def test_analysis_in_the_window_makes_step_5_done(window: "MainWindow", tmp_path: Path) -> None:
+def test_analysis_in_the_window_makes_step_6_done(window: "MainWindow", tmp_path: Path) -> None:
     panel = _open(window, _block_project(tmp_path))
     assert _done(panel) == {1}
 
@@ -220,7 +222,7 @@ def test_analysis_in_the_window_makes_step_5_done(window: "MainWindow", tmp_path
     assert window.start_analysis()
     _finish_job(window)
     assert finished == [True]
-    assert _done(panel) == {1, 5}
+    assert _done(panel) == {1, 6}
     assert panel.row_texts(WorkflowStep.MODULUS_ANALYSIS)[1] == "Done"
 
 
@@ -276,8 +278,13 @@ def test_polish_texts_after_switching(window: "MainWindow", tmp_path: Path) -> N
         "Nie ustawiono",
         "W projekcie nie ustawiono stopu.",
     ]
+    assert panel.row_texts(WorkflowStep.MESH) == [
+        "5. Siatka",
+        "Nieśledzone",
+        "Wygenerowana siatka nie jest zapisywana w pliku projektu, więc jej stan jest nieznany.",
+    ]
     assert panel.row_texts(WorkflowStep.GATING) == [
-        "7. Układ wlewowy",
+        "8. Układ wlewowy",
         "Jeszcze niedostępne",
         "Program nie projektuje jeszcze układu wlewowego.",
     ]
@@ -301,6 +308,8 @@ def test_the_steps_list_is_in_the_tab_chain_and_the_arrow_keys_move_between_step
     assert first is not None
     assert second is not None
     steps.setCurrentItem(first)
+    window.workflow_steps_panel.show()  # a hidden list cannot take the focus from the 3D view
+    steps.setFocus()
     QTest.keyClick(steps, Qt.Key.Key_Down)
     qapp.processEvents()
     assert steps.currentItem() is second
@@ -364,7 +373,7 @@ def _step_model_without_solid() -> LoadedProject:
     return LoadedProject(project=project, provenance=Provenance())
 
 
-def test_a_step_model_without_a_solid_shows_why_step_9_is_not_set(
+def test_a_step_model_without_a_solid_shows_why_step_10_is_not_set(
     window: "MainWindow",
 ) -> None:
     panel = window.workflow_steps_panel
@@ -377,7 +386,7 @@ def test_a_step_model_without_a_solid_shows_why_step_9_is_not_set(
     assert item.toolTip(_REASON_COLUMN) == _STEP_SOLID_NOT_STORED
 
 
-def test_polish_texts_of_the_step_3_and_step_9_reasons(
+def test_polish_texts_of_the_step_3_and_step_10_reasons(
     window: "MainWindow", tmp_path: Path
 ) -> None:
     panel = _open(window, _block_project(tmp_path))
@@ -400,7 +409,7 @@ def test_polish_texts_of_the_step_3_and_step_9_reasons(
     ]
 
 
-def test_a_stale_analysis_shows_why_step_5_is_not_set(window: "MainWindow") -> None:
+def test_a_stale_analysis_shows_why_step_6_is_not_set(window: "MainWindow") -> None:
     now = datetime(2026, 12, 22, tzinfo=UTC)
     analysis = AnalysisRecord(
         name="mrfoundry.analysis.distance_field",

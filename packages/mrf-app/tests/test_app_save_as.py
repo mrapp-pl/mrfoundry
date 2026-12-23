@@ -5,6 +5,7 @@ dialogs and questions are monkeypatched.
 """
 
 import io
+import os
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -374,6 +375,70 @@ def test_save_as_rescues_unsaved_changes_when_the_open_file_cannot_be_read(
     assert details.startswith(f"{error_class}: ")
     assert detail_part in details
     assert details not in expected
+
+
+def test_save_as_rescues_unsaved_changes_when_the_open_file_cannot_be_checked(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.project import load_project
+
+    project = _stl_project(window, tmp_path)
+    window.mold_top_actions["+y"].trigger()
+    orientation = window.mold_orientation
+    # The system refuses the status of a file in a folder without access (issue #1813). Raised
+    # here by a patch: the superuser and Windows do not follow chmod. Path.stat is patched, not
+    # Path.exists: on Python 3.14 the latter returns False instead of raising (issue #1826).
+    denied = PermissionError(13, "Permission denied", str(project))
+    path_stat = Path.stat
+
+    def stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if path == project:
+            raise denied
+        return path_stat(path, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    shown = _no_error_dialog(monkeypatch)
+    rescue = tmp_path / "rescue.mrcast"
+
+    assert window.save_project_as(rescue)
+    _finish_job(window)
+
+    assert window.project_path == rescue
+    assert not window.is_modified
+    stored = load_project(rescue).project.casting_model
+    assert stored is not None
+    assert stored.mold_orientation == orientation
+    assert shown == [
+        (
+            "Analyses not merged",
+            "The project was saved as rescue.mrcast, but the open file block.mrcast could not be "
+            "read, so analyses another program may have added to it are not in rescue.mrcast:\n"
+            "Access to the file was denied.",
+        )
+    ]
+
+
+def test_save_as_gives_no_warning_when_the_open_file_is_gone(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.project import load_project
+
+    project = _stl_project(window, tmp_path)
+    window.mold_top_actions["+y"].trigger()
+    orientation = window.mold_orientation
+    project.unlink()
+    shown = _no_error_dialog(monkeypatch)
+    rescue = tmp_path / "rescue.mrcast"
+
+    assert window.save_project_as(rescue)
+    _finish_job(window)
+
+    assert shown == []
+    assert window.project_path == rescue
+    assert not project.exists()
+    stored = load_project(rescue).project.casting_model
+    assert stored is not None
+    assert stored.mold_orientation == orientation
 
 
 def test_save_as_after_open_model_drops_the_unstored_analysis(

@@ -30,6 +30,7 @@ from typing import Literal
 
 from PySide6.QtCore import QThread, Signal
 
+from mrfoundry.app.path_checks import path_exists
 from mrfoundry.app.report_export import (
     ProjectReplacedError,
     check_report_arguments,
@@ -247,7 +248,7 @@ def save_project(path: Path, held: LoadedProject, report_stage: StageReporter) -
     are kept.
     """
     report_stage(STAGE_PROJECT_FILE)
-    loaded = merge_stored_analyses(load_project(path), held) if path.exists() else held
+    loaded = merge_stored_analyses(load_project(path), held) if path_exists(path) else held
     write_project(loaded.project, path, loaded.files, provenance=loaded.provenance)
     return loaded
 
@@ -278,14 +279,14 @@ def save_project_as(
     """
     report_stage(STAGE_PROJECT_FILE)
     loaded, not_merged = held, None
-    if source.exists():
-        try:
+    try:
+        # Inside the try: path_exists() raises OSError when the file cannot be checked (for
+        # example, no access to its folder).
+        if path_exists(source):
             loaded = merge_stored_analyses(load_project(source), held)
-        except (ProjectFileError, ProjectMismatchError, OSError) as error:
-            _log.warning(
-                "Analyses of %s not merged: %s: %s", source.name, type(error).__name__, error
-            )
-            loaded, not_merged = held, error
+    except (ProjectFileError, ProjectMismatchError, OSError) as error:
+        _log.warning("Analyses of %s not merged: %s: %s", source.name, type(error).__name__, error)
+        not_merged = error
     write_project(loaded.project, target, loaded.files, provenance=loaded.provenance)
     return SavedAs(loaded=loaded, not_merged=not_merged)
 

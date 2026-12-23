@@ -5,6 +5,7 @@ The model is the T0 plate (20 mm wall, 100 mm square), imported from an STL gene
 """
 
 import io
+import os
 import subprocess
 import sys
 from contextlib import redirect_stderr, redirect_stdout
@@ -17,7 +18,7 @@ import pytest
 import pyvista
 import trimesh
 
-from mrfoundry.app import cli, cli_mesh
+from mrfoundry.app import cli, cli_mesh, report_export
 from mrfoundry.core.units import mm_to_m
 from mrfoundry.geometry import t0
 from mrfoundry.mesh import GeneratedVoxelGrid, generate_voxel_grid, voxel_boundary_surface
@@ -198,6 +199,95 @@ def test_a_failed_surface_write_is_one_error_line_and_exit_2(
     assert code == 2
     output = project.parent / "s.stl"
     assert err == f"error: cannot write the surface to {output}: Permission denied\n"
+
+
+def test_a_surface_link_into_a_missing_folder_names_the_reason_once(project: Path) -> None:
+    output = project.parent / "s.stl"
+    folder = project.parent / "missing"
+    try:
+        output.symlink_to(folder / "s.stl")
+    except OSError as error:
+        pytest.skip(f"cannot create symbolic links here: {error}")
+    folder = Path(os.path.realpath(folder))
+    code, _, err = _run("mesh", project, "--surface-out", output)
+    assert code == 2
+    assert err == (
+        f"error: cannot write the surface to {output}: "
+        f"the folder of its link target {str(folder)!r} does not exist\n"
+    )
+    assert output.is_symlink()
+
+
+def test_a_surface_file_that_cannot_be_created_names_the_reason_once(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(folder: Path, *, prefix: str, suffix: str) -> tuple[int, str]:
+        raise PermissionError(13, "Permission denied", str(folder / f"{prefix}0{suffix}"))
+
+    # Only the creation of the temporary file fails; the write itself is the real one.
+    monkeypatch.setattr(report_export, "create_temp_file", refuse)
+    output = project.parent / "s.stl"
+    code, _, err = _run("mesh", project, "--surface-out", output)
+    assert code == 2
+    assert err == (
+        f"error: cannot write the surface to {output}: no file can be created in "
+        f"its folder {str(project.parent)!r}: Permission denied\n"
+    )
+    assert not output.exists()
+
+
+def _import_cube(folder: Path, corner_mm: tuple[float, float, float]) -> Path:
+    """A project with a 1 mm cube; float32 holds its corners exactly at the offsets used."""
+    corner = np.array(corner_mm)
+    cube = trimesh.creation.box(bounds=np.stack([corner, corner + 1.0]))
+    return _import(folder, cube, "cube")
+
+
+@pytest.mark.parametrize(
+    ("corner_mm", "axes"), [((1e6, 1e6, 1e6), "x, y, z"), ((0.0, -1e6, 0.0), "y")]
+)
+@pytest.mark.parametrize("existing", [False, True])
+def test_an_stl_surface_with_merged_voxel_planes_is_refused(
+    tmp_path: Path, corner_mm: tuple[float, float, float], axes: str, existing: bool
+) -> None:
+    # At 1e6 mm neighboring float32 numbers are 0.0625 mm apart, more than a 0.05 mm voxel.
+    project = _import_cube(tmp_path, corner_mm)
+    output = tmp_path / "far.stl"
+    if existing:
+        output.write_bytes(b"keep me")
+    files = sorted(tmp_path.iterdir())
+    code, out, err = _run(
+        "mesh", project, "--spacing-mm", "0.05", "--surface-out", output, "--force"
+    )
+    assert code == 1
+    assert "inside voxels" in _rows(out)
+    assert "surface: " not in out
+    errors = [line for line in err.splitlines() if not line.startswith("warning: ")]
+    assert errors == [
+        "error: the surface cannot be written as STL: the model lies so far from the origin "
+        "that the float32 coordinates of an STL file would merge neighboring voxel planes "
+        f"along {axes}; move the model nearer the origin or use a .vtk file, which stores "
+        "more digits"
+    ]
+    assert sorted(tmp_path.iterdir()) == files
+    if existing:
+        assert output.read_bytes() == b"keep me"
+
+
+@pytest.mark.parametrize(("name", "spacing_mm"), [("far.vtk", 0.05), ("far.stl", 0.125)])
+def test_a_far_surface_that_keeps_every_voxel_plane_is_written(
+    tmp_path: Path, name: str, spacing_mm: float
+) -> None:
+    project = _import_cube(tmp_path, (1e6, 1e6, 1e6))
+    output = tmp_path / name
+    code, _, err = _run("mesh", project, "--spacing-mm", str(spacing_mm), "--surface-out", output)
+    assert code == 0, err
+    surface = pyvista.read(output)
+    assert isinstance(surface, pyvista.PolyData)
+    planes = round(1.0 / spacing_mm) + 1
+    points = np.asarray(surface.points)
+    assert [len(np.unique(axis)) for axis in points.T] == [planes] * 3
+    assert surface.n_cells == 6 * 2 * (planes - 1) ** 2
 
 
 def test_no_inside_voxel_writes_no_surface(tmp_path: Path) -> None:

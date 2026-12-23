@@ -100,6 +100,85 @@
     </message>
 </context>
 <context>
+    <name>ComputeSettingsDialog</name>
+    <message>
+        <source>Computation settings</source>
+        <translation>Ustawienia obliczeń</translation>
+    </message>
+    <message>
+        <source>This computer</source>
+        <translation>Ten komputer</translation>
+    </message>
+    <message>
+        <source>Processor cores: {logical} logical, {physical} physical</source>
+        <translation>Rdzenie procesora: logiczne: {logical}, fizyczne: {physical}</translation>
+    </message>
+    <message>
+        <source>Memory: {total} in total, {available} available now</source>
+        <translation>Pamięć: łącznie: {total}, teraz dostępne: {available}</translation>
+    </message>
+    <message>
+        <source>OpenCL devices (not used by computations): {devices}</source>
+        <translation>Urządzenia OpenCL (nieużywane w obliczeniach): {devices}</translation>
+    </message>
+    <message>
+        <source>none found</source>
+        <translation>nie znaleziono</translation>
+    </message>
+    <message>
+        <source>Threads</source>
+        <translation>Wątki</translation>
+    </message>
+    <message>
+        <source>&amp;All available threads</source>
+        <translation>&amp;Wszystkie dostępne wątki</translation>
+    </message>
+    <message>
+        <source>&amp;Number of threads:</source>
+        <translation>&amp;Liczba wątków:</translation>
+    </message>
+    <message>
+        <source>Memory</source>
+        <translation>Pamięć</translation>
+    </message>
+    <message>
+        <source>&amp;Maximum</source>
+        <translation>&amp;Maksimum</translation>
+    </message>
+    <message>
+        <source>The maximum is the total memory minus a reserve for the operating system and other programs.</source>
+        <translation>Maksimum to cała pamięć pomniejszona o rezerwę dla systemu operacyjnego i innych programów.</translation>
+    </message>
+    <message>
+        <source>C&amp;ustom value (GiB):</source>
+        <translation>Wła&amp;sna wartość (GiB):</translation>
+    </message>
+    <message>
+        <source>The chosen number of threads ({chosen}) is above the number available ({available}); {available} will be used.</source>
+        <translation>Wybrana liczba wątków ({chosen}) jest większa niż dostępna ({available}); użyta zostanie liczba {available}.</translation>
+    </message>
+    <message>
+        <source>This value is above the total memory of this computer ({total}); the maximum will be used.</source>
+        <translation>Ta wartość jest większa niż cała pamięć tego komputera ({total}); użyte zostanie maksimum.</translation>
+    </message>
+    <message>
+        <source>Invalid memory size: enter a positive number, for example 7.5.</source>
+        <translation>Nieprawidłowy rozmiar pamięci: wpisz liczbę dodatnią, na przykład 7,5.</translation>
+    </message>
+    <message>
+        <source>Invalid number of threads: enter a whole number, at least 1.</source>
+        <translation>Nieprawidłowa liczba wątków: wpisz liczbę całkowitą, co najmniej 1.</translation>
+    </message>
+    <message>
+        <source>Invalid number of threads: enter a whole number from 1 to {available}.</source>
+        <translation>Nieprawidłowa liczba wątków: wpisz liczbę całkowitą od 1 do {available}.</translation>
+    </message>
+    <message>
+        <source>not reported</source>
+        <translation>brak danych</translation>
+    </message>
+</context>
+<context>
     <name>ErrorTexts</name>
     <message>
         <source>Not enough memory. Try a coarser resolution or close other programs.</source>
@@ -711,6 +790,26 @@
         <source>Bodies or voids of the model overlap, so the volumes of the fill profile, and an effective head computed from them, are not those of the casting. Merge the bodies in CAD if they form one casting.</source>
         <translation>Bryły lub pustki modelu nachodzą na siebie, więc objętości w profilu objętości wypełniania i obliczona z nich efektywna wysokość ciśnienia metalostatycznego nie są wartościami dla odlewu. Połącz bryły w programie CAD, jeśli tworzą jeden odlew.</translation>
     </message>
+    <message>
+        <source>The effective head leaves out the risers: only their volume is known, not their shape. Their mass is in the poured mass.</source>
+        <translation>Efektywna wysokość ciśnienia metalostatycznego nie uwzględnia nadlewów: znana jest tylko ich objętość, a nie kształt. Ich masa jest wliczona w masę zalewaną.</translation>
+    </message>
+    <message>
+        <source>The metal level is too low to fill the casting, but the poured mass is that of the whole casting. The choke, the flow and the ingate velocities are larger than needed to fill the part that fills in the pour time.</source>
+        <translation>Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego odlewu. Zwężka, przepływ i prędkości we wlewach doprowadzających są większe, niż potrzeba, aby w czasie zalewania wypełnić tę część odlewu, która się wypełnia.</translation>
+    </message>
+    <message>
+        <source>Not every ingate lies at the reference gate level: the farthest is {offset} mm away from it. The effective head and the choke are those of the reference gate level alone.</source>
+        <translation>Nie wszystkie wlewy doprowadzające leżą na poziomie odniesienia: najdalszy jest od niego oddalony o {offset} mm. Efektywną wysokość ciśnienia metalostatycznego i zwężkę obliczono tylko dla poziomu odniesienia wlewów doprowadzających.</translation>
+    </message>
+    <message>
+        <source>An ingate lies at the metal level or above it, so no metal flows through it. The flow and the ingate velocities are calculated as if it did.</source>
+        <translation>Wlew doprowadzający leży na poziomie metalu lub powyżej niego, więc metal przez niego nie płynie. Przepływ i prędkości we wlewach doprowadzających obliczono tak, jakby płynął.</translation>
+    </message>
+    <message>
+        <source>With the entered ingate areas the smallest element of the gating system is not the calculated choke, so the pour does not take the requested pour time.</source>
+        <translation>Przy podanych polach przekroju wlewów doprowadzających najmniejszy element układu wlewowego nie odpowiada obliczonej zwężce, więc zalewanie nie potrwa tyle, ile wynosi zadany czas zalewania.</translation>
+    </message>
 </context>
 <context>
     <name>HelpViewer</name>
@@ -764,6 +863,98 @@
     <message>
         <source>Show the whole model in the 3D view</source>
         <translation>Pokaż cały model w widoku 3D</translation>
+    </message>
+    <message>
+        <source>&amp;Standard views</source>
+        <translation>Widoki &amp;standardowe</translation>
+    </message>
+    <message>
+        <source>&amp;Move the view</source>
+        <translation>&amp;Poruszanie widokiem</translation>
+    </message>
+    <message>
+        <source>Turn the 3D view to this standard view and show the whole model</source>
+        <translation>Obróć widok 3D do tego widoku standardowego i pokaż cały model</translation>
+    </message>
+    <message>
+        <source>Rotate the 3D view around its center; the model itself does not move</source>
+        <translation>Obróć widok 3D wokół jego środka; sam model się nie porusza</translation>
+    </message>
+    <message>
+        <source>Pan the 3D view; the model itself does not move</source>
+        <translation>Przesuń widok 3D; sam model się nie porusza</translation>
+    </message>
+    <message>
+        <source>Zoom the 3D view around its center</source>
+        <translation>Przybliż lub oddal widok 3D względem jego środka</translation>
+    </message>
+    <message>
+        <source>&amp;Front view</source>
+        <translation>Widok z &amp;przodu</translation>
+    </message>
+    <message>
+        <source>&amp;Back view</source>
+        <translation>Widok z &amp;tyłu</translation>
+    </message>
+    <message>
+        <source>&amp;Left view</source>
+        <translation>Widok z &amp;lewej</translation>
+    </message>
+    <message>
+        <source>&amp;Right view</source>
+        <translation>Widok z p&amp;rawej</translation>
+    </message>
+    <message>
+        <source>&amp;Top view</source>
+        <translation>Widok z &amp;góry</translation>
+    </message>
+    <message>
+        <source>B&amp;ottom view</source>
+        <translation>Widok z &amp;dołu</translation>
+    </message>
+    <message>
+        <source>&amp;Isometric view</source>
+        <translation>Widok &amp;izometryczny</translation>
+    </message>
+    <message>
+        <source>Pan left</source>
+        <translation>Przesuń w lewo</translation>
+    </message>
+    <message>
+        <source>Pan right</source>
+        <translation>Przesuń w prawo</translation>
+    </message>
+    <message>
+        <source>Pan up</source>
+        <translation>Przesuń w górę</translation>
+    </message>
+    <message>
+        <source>Pan down</source>
+        <translation>Przesuń w dół</translation>
+    </message>
+    <message>
+        <source>Zoom &amp;in</source>
+        <translation>&amp;Przybliż</translation>
+    </message>
+    <message>
+        <source>Zoom &amp;out</source>
+        <translation>&amp;Oddal</translation>
+    </message>
+    <message>
+        <source>Rotate &amp;left by {angle}°</source>
+        <translation>Obróć w &amp;lewo o {angle}°</translation>
+    </message>
+    <message>
+        <source>Rotate &amp;right by {angle}°</source>
+        <translation>Obróć w p&amp;rawo o {angle}°</translation>
+    </message>
+    <message>
+        <source>Rotate &amp;up by {angle}°</source>
+        <translation>Obróć w &amp;górę o {angle}°</translation>
+    </message>
+    <message>
+        <source>Rotate &amp;down by {angle}°</source>
+        <translation>Obróć w &amp;dół o {angle}°</translation>
     </message>
     <message>
         <source>A&amp;nalysis</source>
@@ -1583,12 +1774,12 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Wymiary modelu są nieprawdopodobne dla odlewu; sprawdź jednostkę długości.</translation>
     </message>
     <message>
-        <source>The surface is not watertight, so it does not enclose a volume; repair the model in CAD before the analysis.</source>
-        <translation>Siatka powierzchniowa nie jest szczelna, więc nie zamyka objętości; napraw model w programie CAD przed analizą.</translation>
+        <source>The surface is not watertight, so it does not enclose a volume; repair the model in CAD before the analysis. If the model has several separate bodies, overlaps between them were not checked.</source>
+        <translation>Siatka powierzchniowa nie jest szczelna, więc nie zamyka objętości; napraw model w programie CAD przed analizą. Jeśli model ma kilka oddzielnych brył, nie sprawdzono, czy nachodzą na siebie.</translation>
     </message>
     <message>
-        <source>Neighboring triangles have opposite orientation; the volume is unreliable.</source>
-        <translation>Sąsiednie trójkąty mają przeciwną orientację; objętość jest niepewna.</translation>
+        <source>Neighboring triangles have opposite orientation; the volume is unreliable. If the model has several separate bodies, overlaps between them were not checked.</source>
+        <translation>Sąsiednie trójkąty mają przeciwną orientację; objętość jest niepewna. Jeśli model ma kilka oddzielnych brył, nie sprawdzono, czy nachodzą na siebie.</translation>
     </message>
     <message>
         <source>The surface, or one of the separate bodies of the model, is closed but its normals point inwards, so the volume of the surface is wrong. Fix the orientation in CAD.</source>
@@ -1895,6 +2086,10 @@ wall [mm]</source>
         <translation>Stop i forma</translation>
     </message>
     <message>
+        <source>Mesh</source>
+        <translation>Siatka</translation>
+    </message>
+    <message>
         <source>Modulus analysis</source>
         <translation>Analiza modułu krzepnięcia</translation>
     </message>
@@ -1941,6 +2136,10 @@ wall [mm]</source>
     <message>
         <source>No alloy is set in the project.</source>
         <translation>W projekcie nie ustawiono stopu.</translation>
+    </message>
+    <message>
+        <source>A generated mesh is not saved in the project file, so its state is unknown.</source>
+        <translation>Wygenerowana siatka nie jest zapisywana w pliku projektu, więc jej stan jest nieznany.</translation>
     </message>
     <message>
         <source>No stored analysis fits the current model and modulus method; run the analysis again.</source>

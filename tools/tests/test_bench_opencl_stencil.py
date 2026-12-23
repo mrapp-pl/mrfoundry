@@ -132,6 +132,44 @@ def test_json_folder_must_exist(tmp_path: Path) -> None:
     assert "--json" in result.stderr
 
 
+def _assert_summary_then_write_error(result: subprocess.CompletedProcess[str], out: Path) -> None:
+    assert result.returncode == 1, result.stderr
+    assert "numpy: NumPy" in result.stdout
+    assert "cells/s" in result.stdout
+    errors = result.stderr.splitlines()
+    assert len(errors) == 1, result.stderr
+    assert errors[0].startswith(f"error: cannot write {out}: ")
+
+
+def test_summary_is_printed_when_the_json_name_is_too_long(tmp_path: Path) -> None:
+    out = tmp_path / ("a" * 300 + ".json")
+    result = _run("--cells", "1000", "--repeat", "1", "--backends", "numpy", "--json", str(out))
+    _assert_summary_then_write_error(result, out)
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full (Linux)")
+def test_summary_is_printed_when_the_disk_is_full() -> None:
+    out = Path("/dev/full")
+    result = _run("--cells", "1000", "--repeat", "1", "--backends", "numpy", "--json", str(out))
+    _assert_summary_then_write_error(result, out)
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full (Linux)")
+def test_json_is_written_when_the_summary_cannot_be_printed(tmp_path: Path) -> None:
+    out = tmp_path / "result.json"
+    args = ["--cells", "1000", "--repeat", "1", "--backends", "numpy", "--json", str(out)]
+    with Path("/dev/full").open("w") as full:
+        result = subprocess.run(
+            [sys.executable, str(TOOL), *args],
+            stdout=full,
+            stderr=subprocess.PIPE,
+            check=False,
+            timeout=300,
+        )
+    assert result.returncode != 0
+    assert json.loads(out.read_text(encoding="utf-8"))["tool"] == "bench_opencl_stencil"
+
+
 def test_edge_for_cells_rounds_to_a_cube() -> None:
     tool = _load_tool()
     assert tool.edge_for_cells(1e6) == 100

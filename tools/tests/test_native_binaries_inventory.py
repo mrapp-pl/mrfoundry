@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 import sys
+from importlib.metadata import files
 from pathlib import Path
 from types import ModuleType
 
@@ -158,9 +159,86 @@ def test_missing_bundle_is_an_error(tool: ModuleType, tmp_path: Path) -> None:
     assert tool.main([str(tmp_path / "nope"), str(tmp_path / "out")]) == 1
 
 
+@pytest.mark.parametrize(
+    "rel",
+    [None, "readme.txt", "_internal/PySide6/translations/qt_pl.qm"],
+    ids=["empty", "no-native-file", "only-a-qt-catalog"],
+)
+def test_a_bundle_without_a_native_file_is_an_error(
+    tool: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str], rel: str | None
+) -> None:
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    if rel is not None:
+        _put(bundle, rel, b"not a native binary")
+    out = tmp_path / "out"
+    assert tool.main([str(bundle), str(out)]) == 1
+    captured = capsys.readouterr()
+    assert captured.err.splitlines() == [f"error: {bundle} holds no native binary"]
+    assert captured.out == ""
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("below", [False, True], ids=["is-a-file", "below-a-file"])
+def test_an_output_folder_that_cannot_be_created_is_refused_before_the_hashing(
+    tool: ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    below: bool,
+) -> None:
+    def no_hashing(path: Path) -> str:
+        pytest.fail(f"{path} was hashed before the output folder was checked")
+
+    monkeypatch.setattr(tool, "sha256_of", no_hashing)
+    bundle = tmp_path / "bundle"
+    _put(bundle, "_internal/python313.dll", b"cpython")
+    file = tmp_path / "afile"
+    file.write_bytes(b"keep me")
+    out = file / "out" if below else file
+    assert tool.main([str(bundle), str(out)]) == 1
+    captured = capsys.readouterr()
+    (line,) = captured.err.splitlines()
+    assert line.startswith(f"error: {out}: ")
+    assert captured.out == ""
+    assert file.read_bytes() == b"keep me"
+
+
+@pytest.mark.parametrize("name", ["native-binaries.json", "native-binaries.md"])
+def test_a_report_that_cannot_be_written_is_an_error(
+    tool: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    bundle = tmp_path / "bundle"
+    _put(bundle, "_internal/python313.dll", b"cpython")
+    blocked = tmp_path / "out" / name
+    blocked.mkdir(parents=True)  # a folder in the place of the report file
+    assert tool.main([str(bundle), str(tmp_path / "out")]) == 1
+    captured = capsys.readouterr()
+    (line,) = captured.err.splitlines()
+    assert line.startswith(f"error: {blocked}: ")
+    assert captured.out == ""
+
+
 def test_installed_distributions_lists_numpy(tool: ModuleType) -> None:
     names = {d.name.lower() for d in tool.installed_distributions()}
     assert "numpy" in names
+
+
+def test_a_renamed_copy_of_an_installed_file_is_matched_by_its_record_hash(
+    tool: ModuleType, tmp_path: Path
+) -> None:
+    """Uses the real RECORD files, whose hashes come as ``importlib.metadata.FileHash``."""
+    # An extension module of numpy: other wheels can ship the same DLL as numpy.libs (msvcp140).
+    listed = [f for f in files("numpy") or [] if tool.is_listed(f.as_posix())]
+    source = next(f for f in listed if f.parts[0] == "numpy")
+    data = Path(str(source.locate())).read_bytes()
+    bundle = tmp_path / "mrfoundry"
+    digest = _put(bundle, "_internal/renamed_by_the_test.dll", data)
+    dists = tool.installed_distributions()
+    (numpy,) = [d for d in dists if d.name.lower() == "numpy"]
+    assert numpy.files[source.as_posix().lower()] == digest
+    (binary,) = tool.build_inventory(bundle, dists)
+    assert (binary.owner, binary.match) == (numpy.label, "hash")
 
 
 def test_our_own_extension_module_is_marked_as_own(tool: ModuleType, tmp_path: Path) -> None:

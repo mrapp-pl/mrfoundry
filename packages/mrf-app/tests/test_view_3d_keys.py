@@ -1,4 +1,4 @@
-"""The 3D view passes no keys to pyvista or VTK; the mouse still turns the camera (#766).
+"""The 3D view passes no keys to pyvista or VTK; the app's camera keys act only in it (#766, #1773).
 
 By default pyvista and the VTK interactor style bind single keys in the render window
 (``w`` wireframe, ``3`` stereo, ``v`` isometric view, the arrows zoom, and more). The
@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 if TYPE_CHECKING:
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QWidget
 
     from mrfoundry.app.main_window import MainWindow
 
@@ -33,7 +33,8 @@ pytestmark = [
 
 # The default keys of pyvista and of the VTK interactor style, as measured on Windows in
 # #766, plus "i" (VTK's key that toggles interactor widgets) and "C" (pyvista's cell
-# picking, sent with Shift). Each is pressed with the 3D view focused.
+# picking, sent with Shift). Each is pressed with the 3D view focused. The Up, Down, plus and
+# minus keys are not here: they are camera keys of the app now (see _CAMERA_KEYS).
 _DEFAULT_VIEW_KEYS = (
     "Key_W",
     "Key_S",
@@ -49,10 +50,24 @@ _DEFAULT_VIEW_KEYS = (
     "Key_Q",
     "Key_I",
     "Key_C",
-    "Key_Plus",
-    "Key_Minus",
-    "Key_Up",
-    "Key_Down",
+)
+# The keys of the app that act only in the focused 3D view (issue #1773), with the modifiers
+# that a keyboard sends; a keypad has its own flag. "+" typed as Shift with "=" is not here: Qt
+# finds it through the keyboard layout, which the offscreen platform of the tests does not have.
+_CAMERA_KEYS = (
+    *(
+        (f"Key_{key}", modifier, f"{name}_{key.lower()}{suffix}_action")
+        for modifier, name, suffix in (
+            ("NoModifier", "rotate", "_15"),
+            ("ShiftModifier", "rotate", "_90"),
+            ("ControlModifier", "pan", ""),
+        )
+        for key in ("Left", "Right", "Up", "Down")
+    ),
+    ("Key_Plus", "NoModifier", "zoom_in_action"),
+    ("Key_Plus", "KeypadModifier", "zoom_in_action"),
+    ("Key_Minus", "NoModifier", "zoom_out_action"),
+    ("Key_Minus", "KeypadModifier", "zoom_out_action"),
 )
 _KEY_EVENTS = ("KeyPressEvent", "KeyReleaseEvent", "CharEvent")
 # A turn of the camera before the keys, so the reset-camera key "r" would show as a change.
@@ -169,3 +184,96 @@ def test_a_mouse_drag_still_turns_the_camera(qapp: "QApplication", window: "Main
     QTest.mouseRelease(plotter, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, end)
     qapp.processEvents()
     assert _camera(window) != before
+
+
+def _press_camera_keys(
+    qapp: "QApplication", window: "MainWindow", widget: "QWidget"
+) -> list[tuple[str, str, list[str]]]:
+    """Focus ``widget``, press every camera key in it and return the actions each one ran."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    fired: list[str] = []
+    for name, action in window.camera_actions.items():
+        action.triggered.connect(lambda _checked=False, name=name: fired.append(name))
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window), "the window must be active for its shortcuts"
+    result: list[tuple[str, str, list[str]]] = []
+    for key_name, modifier, _action in _CAMERA_KEYS:
+        widget.setFocus()
+        assert qapp.focusWidget() is widget
+        fired.clear()
+        QTest.keyClick(widget, getattr(Qt.Key, key_name), getattr(Qt.KeyboardModifier, modifier))
+        qapp.processEvents()
+        result.append((key_name, modifier, list(fired)))
+        while (popup := qapp.activePopupWidget()) is not None:  # the menu bar opens a menu
+            popup.close()
+    return result
+
+
+def test_each_camera_key_runs_its_action_in_the_focused_3d_view(
+    qapp: "QApplication", window: "MainWindow"
+) -> None:
+    plotter = window.plotter
+    assert plotter is not None
+    before = _camera(window)
+    pressed = _press_camera_keys(qapp, window, plotter)
+    assert pressed == [(key, modifier, [action]) for key, modifier, action in _CAMERA_KEYS]
+    assert _camera(window) != before
+
+
+def test_the_camera_keys_do_nothing_without_the_focus_in_the_3d_view(
+    qapp: "QApplication", window: "MainWindow"
+) -> None:
+    from PySide6.QtWidgets import QLineEdit
+
+    edit = QLineEdit(window)
+    window.tool_bar.addWidget(edit)
+    qapp.processEvents()
+    before = _camera(window)
+    # The menu bar holds the actions; with the focus (after Alt) its arrow keys choose a menu.
+    for widget in (edit, window.menuBar()):
+        pressed = _press_camera_keys(qapp, window, widget)
+        assert [fired for _key, _modifier, fired in pressed] == [[]] * len(_CAMERA_KEYS)
+    assert _camera(window) == before
+    assert edit.text() == "++--"
+
+
+def test_a_standard_view_key_works_without_the_focus_in_the_3d_view(
+    qapp: "QApplication", window: "MainWindow"
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window), "the window must be active for its shortcuts"
+    window.menuBar().setFocus()
+    QTest.keyClick(window.menuBar(), Qt.Key.Key_5, Qt.KeyboardModifier.ControlModifier)
+    position, focal_point, view_up, _angle = _camera(window)
+    assert view_up == pytest.approx((0.0, 1.0, 0.0))
+    assert position[:2] == pytest.approx(focal_point[:2])
+    assert position[2] > focal_point[2]
+
+
+def test_one_key_press_is_one_step_and_a_disabled_action_ignores_its_key(
+    qapp: "QApplication", window: "MainWindow"
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    plotter = window.plotter
+    assert plotter is not None
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window), "the window must be active for its shortcuts"
+    plotter.setFocus()
+    before_m = plotter.camera.GetDistance()
+    QTest.keyClick(plotter, Qt.Key.Key_Plus)
+    assert before_m / plotter.camera.GetDistance() == pytest.approx(1.21)
+
+    for action in window.camera_actions.values():
+        action.setEnabled(False)
+    before = _camera(window)
+    for key_name, modifier, _action in _CAMERA_KEYS:
+        QTest.keyClick(plotter, getattr(Qt.Key, key_name), getattr(Qt.KeyboardModifier, modifier))
+        qapp.processEvents()
+        assert _camera(window) == before, key_name
