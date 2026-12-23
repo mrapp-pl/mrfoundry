@@ -766,7 +766,8 @@ class Material(BaseModel):
                 raise ValueError(
                     f"{name} {value} K differs from melting_temperature_k {melting} K; an alloy "
                     "that freezes at one temperature has its liquidus and solidus there (give "
-                    f"the same value or leave {name} out)"
+                    f"the same value or leave {name} out; override a {name} of the public layer "
+                    "together with melting_temperature_k)"
                 )
 
     def _check_entries(self) -> None:
