@@ -256,22 +256,29 @@ def test_an_entry_with_a_custom_key_is_listed_with_it(
 
 _CONDITION = {
     "en": "Only while the 3D view has the focus",
-    "pl": "Tylko gdy widok 3D jest aktywny",
+    "pl": "Tylko gdy widok 3D ma fokus",
 }
 
 
-def _accessible_descriptions(dialog: ShortcutsDialog) -> list[str]:
-    """What a screen reader gets with the action of each row, after its name."""
+def _assert_conditions(dialog: ShortcutsDialog, expected: list[str]) -> None:
+    """Check the condition of each row, on the screen and as a screen reader gets it.
+
+    The screen reader gets the keys and the condition with the action, the only cell of the
+    row that the arrow keys reach.
+    """
     from PySide6.QtGui import QAccessible
 
     interface = QAccessible.queryAccessibleInterface(dialog.shortcut_list)
     columns = dialog.shortcut_list.columnCount()
-    descriptions: list[str] = []
-    for index in range(dialog.row_count()):
+    assert dialog.row_count() == len(expected)
+    for index, condition in enumerate(expected):
+        action, keys, shown = dialog.row_texts(index)
+        assert shown == condition, action
         cell = interface.child((index + 1) * columns)  # the header is the first row
-        assert cell.text(QAccessible.Text.Name) == dialog.row_texts(index)[0]
-        descriptions.append(cell.text(QAccessible.Text.Description))
-    return descriptions
+        assert cell.text(QAccessible.Text.Name) == action
+        assert cell.text(QAccessible.Text.Description) == (
+            f"{keys}. {condition}" if condition else keys
+        )
 
 
 @pytest.mark.gui
@@ -288,9 +295,7 @@ def test_the_keys_that_need_the_focused_3d_view_are_marked(
         window.set_language(language)
         qapp.processEvents()  # the LanguageChange event that Qt posts too
         assert dialog.shortcut_list.headerItem().text(2) == header
-        expected = [_CONDITION[language] if only else "" for only in limited]
-        assert [dialog.row_texts(i)[2] for i in range(dialog.row_count())] == expected
-        assert _accessible_descriptions(dialog) == expected
+        _assert_conditions(dialog, [_CONDITION[language] if only else "" for only in limited])
 
 
 @pytest.mark.gui
@@ -306,9 +311,7 @@ def test_the_mark_comes_from_the_entry_and_not_from_its_name(window: MainWindow)
     actions = {name: getattr(window, name) for name in table}
     dialog = ShortcutsDialog(actions, window, shortcuts=table)
     try:
-        expected = ["", _CONDITION["en"]]
-        assert [dialog.row_texts(i)[2] for i in range(dialog.row_count())] == expected
-        assert _accessible_descriptions(dialog) == expected
+        _assert_conditions(dialog, ["", _CONDITION["en"]])
     finally:
         dialog.deleteLater()
 
@@ -322,3 +325,22 @@ def test_every_column_is_visible_without_scrolling(window: MainWindow, qapp: QAp
         window.set_language(language)
         qapp.processEvents()  # the layout follows the new texts
         assert dialog.shortcut_list.horizontalScrollBar().maximum() == 0, language
+    # The width is no minimum: the user can make the dialog narrower, and the list scrolls.
+    fitted = dialog.width()
+    dialog.resize(dialog.minimumSizeHint())
+    qapp.processEvents()
+    assert dialog.width() < fitted
+    assert dialog.shortcut_list.horizontalScrollBar().maximum() > 0
+
+
+@pytest.mark.gui
+def test_a_large_font_does_not_make_the_dialog_wider_than_the_screen(window: MainWindow) -> None:
+    window.show_keyboard_shortcuts()
+    dialog = window.shortcuts_dialog
+    assert dialog is not None
+    font = dialog.font()
+    font.setPointSizeF(font.pointSizeF() * 3)
+    dialog.setFont(font)
+    before = dialog.width()
+    dialog.retranslate_ui()
+    assert before < dialog.width() <= dialog.screen().availableGeometry().width()

@@ -6,8 +6,8 @@ the dialog), in table order: one row per action, with the action's menu text wit
 in the platform's native text. An action with no key on this platform says so instead of
 showing an empty cell. A third column says which keys act only while the 3D view has the
 focus (:attr:`~mrfoundry.app.shortcuts.Shortcut.view_3d_only`). The arrow keys move only
-through the first column, so the action's cell has the same text as its accessible
-description: a screen reader gives it with the action.
+through the first column, so the action's cell has its keys and this condition as its
+accessible description: a screen reader gives them with the action.
 
 The dialog is not modal, so it can stay open next to the window. The menu texts are read
 from the window's actions, so they follow the window's language; the window calls
@@ -43,6 +43,8 @@ __all__ = ["ShortcutsDialog"]
 _COLUMN_COUNT: Final = 3
 _LIST_MIN_WIDTH_PX: Final = 360
 _LIST_MIN_HEIGHT_PX: Final = 180
+# Room for the window frame when the dialog is limited to the width of the screen.
+_SCREEN_MARGIN_PX: Final = 16
 
 
 class ShortcutsDialog(QDialog):
@@ -116,24 +118,37 @@ class ShortcutsDialog(QDialog):
             if item is None:
                 continue
             item.setText(0, without_mnemonic(action.text()))
-            item.setText(1, self.keys_text(keys))
-            condition = self.condition_text(view_3d_only)
-            item.setText(2, condition)
-            item.setData(0, Qt.ItemDataRole.AccessibleDescriptionRole, condition)
+            texts = [self.keys_text(keys), self.condition_text(view_3d_only)]
+            item.setText(1, texts[0])
+            item.setText(2, texts[1])
+            description = ". ".join(text for text in texts if text)
+            item.setData(0, Qt.ItemDataRole.AccessibleDescriptionRole, description)
         for column in range(_COLUMN_COUNT):
             self.shortcut_list.resizeColumnToContents(column)
-        self.shortcut_list.setMinimumWidth(max(_LIST_MIN_WIDTH_PX, self._columns_width_px()))
+        self._fit_width()
 
-    def _columns_width_px(self) -> int:
-        """Return the width of the list that shows every column in full."""
-        columns = self.shortcut_list
-        header = columns.header()
-        width_px = sum(
-            max(columns.sizeHintForColumn(column), header.sectionSizeHint(column))
-            for column in range(_COLUMN_COUNT)
-        )
-        scroll_bar_px = columns.verticalScrollBar().sizeHint().width()
-        return width_px + scroll_bar_px + 2 * columns.frameWidth()
+    def _fit_width(self) -> None:
+        """Widen the dialog to all columns of the list, but keep it within the screen.
+
+        This sets the size and no minimum for the columns, so the user can make the dialog
+        smaller again; the list then scrolls.
+        """
+        layout = self.layout()
+        assert layout is not None  # set in __init__
+        if not self.testAttribute(Qt.WidgetAttribute.WA_Resized):
+            self.adjustSize()  # until it has a size of its own, Qt reports a default one
+        tree = self.shortcut_list
+        header = tree.header()
+        margins = self.contentsMargins() + layout.contentsMargins()
+        width_px = margins.left() + margins.right()
+        width_px += 2 * tree.frameWidth() + tree.verticalScrollBar().sizeHint().width()
+        for column in range(_COLUMN_COUNT):
+            width_px += max(tree.sizeHintForColumn(column), header.sectionSizeHint(column))
+        # Until the dialog is shown, Qt may report the primary screen and not its parent's.
+        screen = (self.parentWidget() or self).screen()
+        limit_px = screen.availableGeometry().width() - _SCREEN_MARGIN_PX
+        if width_px > self.width():
+            self.resize(max(self.width(), min(width_px, limit_px)), self.height())
 
     def keys_text(self, keys: list[QKeySequence]) -> str:
         """Return ``keys`` in the platform's native text, or say that there is no key."""

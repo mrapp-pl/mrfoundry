@@ -2012,7 +2012,7 @@ wall [mm]</source>
     </message>
     <message>
         <source>Only while the 3D view has the focus</source>
-        <translation>Tylko gdy widok 3D jest aktywny</translation>
+        <translation>Tylko gdy widok 3D ma fokus</translation>
     </message>
 </context>
 <context>
