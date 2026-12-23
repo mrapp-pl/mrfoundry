@@ -19,11 +19,18 @@ from PySide6.QtWidgets import QApplication
 from mrfoundry.app import touching_faces as touching_faces_module
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.touching_faces import TouchingFaces, check_touching_faces
 from mrfoundry.geometry import ImportWarningCode, SurfaceMesh
 from mrfoundry.workflow import ImportResult, import_casting_model
 
 _BOX_MM = (10.0, 20.0, 30.0)
 _WITHHELD = "Surface area: not available (separate bodies touch or overlap)"
+_NOT_CHECKED = "Surface area: not available (could not check whether separate bodies touch)"
+
+
+def _answer(touching: bool) -> TouchingFaces:
+    """The answer of a search that ended."""
+    return TouchingFaces.FOUND if touching else TouchingFaces.NOT_FOUND
 
 
 @pytest.fixture
@@ -85,21 +92,36 @@ def test_a_body_with_a_void_keeps_the_area(panel: ModelPanel, tmp_path: Path) ->
     assert "Surface area: 25.52 cm²" in panel.info_text()
 
 
-def test_the_polish_note_is_translated(panel: ModelPanel, tmp_path: Path) -> None:
+def _stop_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lower the work limit of the touching-face search to nothing."""
+    monkeypatch.setattr(touching_faces_module, "_BASE_WORK_LIMIT", 0)
+    monkeypatch.setattr(touching_faces_module, "_WORK_PER_TRIANGLE", 0)
+
+
+@pytest.mark.parametrize(
+    ("stopped", "note"),
+    [
+        (False, "(oddzielne bryły stykają się lub nachodzą na siebie)"),
+        (True, "(nie udało się sprawdzić, czy oddzielne bryły się stykają)"),
+    ],
+    ids=["touching", "not checked"],
+)
+def test_the_polish_note_is_translated(
+    panel: ModelPanel, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped: bool, note: str
+) -> None:
     from PySide6.QtCore import QTranslator
 
     from mrfoundry.app.languages import translation_binary
 
+    if stopped:
+        _stop_at_once(monkeypatch)
     panel.set_result(_two_boxes(tmp_path, 10.0))
     translator = QTranslator()
     assert translator.load(str(translation_binary("pl")))
     assert QCoreApplication.installTranslator(translator)
     try:
         QCoreApplication.processEvents()
-        assert (
-            "Pole powierzchni: niedostępne (oddzielne bryły stykają się lub nachodzą na siebie)"
-            in panel.info_label.full_text()
-        )
+        assert f"Pole powierzchni: niedostępne {note}" in panel.info_label.full_text()
     finally:
         QCoreApplication.removeTranslator(translator)
         QCoreApplication.processEvents()
@@ -162,12 +184,12 @@ _TOUCHING_CASES = {
 
 
 @pytest.mark.parametrize("case", list(_TOUCHING_CASES))
-def test_has_touching_faces(tmp_path: Path, case: str) -> None:
+def test_check_touching_faces(tmp_path: Path, case: str) -> None:
     parts, touching = _TOUCHING_CASES[case]
     result = _model(tmp_path, case.replace(" ", "_"), *parts)
     assert result.mesh.is_watertight
     assert not result.warnings
-    assert touching_faces_module.has_touching_faces(result.mesh) is touching
+    assert check_touching_faces(result.mesh) is _answer(touching)
 
 
 def test_bodies_that_touch_on_a_small_patch_withhold_the_area(
@@ -184,7 +206,7 @@ def test_crossing_bodies_withhold_the_area(panel: ModelPanel, tmp_path: Path) ->
         tmp_path, "crossing", _box((100, 10, 10), (0, 0, 0)), _box((10, 100, 10), (0, 0, 5))
     )
     assert ImportWarningCode.OVERLAPPING_SHELLS in [w.code for w in result.warnings]
-    assert not touching_faces_module.has_touching_faces(result.mesh)
+    assert check_touching_faces(result.mesh) is TouchingFaces.NOT_FOUND
     panel.set_result(result)
     assert _WITHHELD in panel.info_text()
 
@@ -224,7 +246,7 @@ def test_the_touching_test_does_not_compare_every_pair(
     """The work stays in proportion to the triangles, not to the square of their number.
 
     The work limit pins this without a clock: a search that compared every pair would pass
-    the limit and answer ``True`` for the bodies apart. For the bodies that touch, the spy
+    the limit and answer ``STOPPED`` for the bodies apart. For the bodies that touch, the spy
     checks that a real overlap was found, not the limit.
     """
     build, touching = _LARGE_CASES[case]
@@ -242,19 +264,42 @@ def test_the_touching_test_does_not_compare_every_pair(
         return found[-1]
 
     monkeypatch.setattr(touching_faces_module._Outlines, "any_pair_overlaps", spy)
-    assert touching_faces_module.has_touching_faces(mesh) is touching
+    assert check_touching_faces(mesh) is _answer(touching)
     assert any(found) is touching
 
 
-def test_the_area_is_withheld_when_the_work_limit_is_reached(
+def test_a_stopped_check_withholds_the_area_with_its_own_note(
     panel: ModelPanel, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The panel must not say that bodies touch when the search stopped before it knew."""
     result = _model(tmp_path, "limit", _box((50, 50, 10), (0, 0, 0)), _box((9, 9, 10), (60, 0, 10)))
-    assert not touching_faces_module.has_touching_faces(result.mesh)
-    monkeypatch.setattr(touching_faces_module, "_BASE_WORK_LIMIT", 0)
-    monkeypatch.setattr(touching_faces_module, "_WORK_PER_TRIANGLE", 0)
+    assert check_touching_faces(result.mesh) is TouchingFaces.NOT_FOUND
+    _stop_at_once(monkeypatch)
+    assert check_touching_faces(result.mesh) is TouchingFaces.STOPPED
     panel.set_result(result)
+    text = panel.info_text()
+    assert _NOT_CHECKED in text
+    assert _WITHHELD not in text
+    assert "cm²" not in text.partition("Volume:")[0]
+
+
+def test_an_overlap_warning_keeps_its_note_when_the_check_would_stop(
+    panel: ModelPanel, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stop_at_once(monkeypatch)
+    panel.set_result(_two_boxes(tmp_path, 5.0))  # the import warning says that they overlap
     assert _WITHHELD in panel.info_text()
+
+
+def test_a_stopped_check_is_kept_for_the_panel(
+    panel: ModelPanel, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _two_boxes(tmp_path, 10.0)
+    with monkeypatch.context() as lowered:
+        _stop_at_once(lowered)
+        touching_faces_module.precompute_touching_faces(result)
+    panel.set_result(result)  # the limit is back; only the kept answer says that it stopped
+    assert _NOT_CHECKED in panel.info_text()
 
 
 def test_triangles_that_meet_at_one_point_do_not_touch() -> None:
@@ -278,4 +323,4 @@ def test_triangles_that_meet_at_one_point_do_not_touch() -> None:
     outward = np.array([[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]])
     faces = np.concatenate([4 * k + (outward if k % 2 else outward[:, ::-1]) for k in range(count)])
     mesh = SurfaceMesh(vertices_m=np.array(vertices), faces=faces)
-    assert not touching_faces_module.has_touching_faces(mesh)
+    assert check_touching_faces(mesh) is TouchingFaces.NOT_FOUND
