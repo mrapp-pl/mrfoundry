@@ -60,7 +60,13 @@ _ZOOM_STEPS_TO_POINT: Final = 2
 # Zooming stops at these distances from the center of the view, as multiples of the model
 # diagonal. A held key repeats: without a limit the camera would reach the center within
 # seconds and lose its viewing direction to rounding.
-_MIN_DISTANCE_PER_DIAGONAL: Final = 1e-3
+#
+# The nearest distance also keeps the center of the view in front of the near clipping plane.
+# VTK (ResetCameraClippingRange) puts that plane no nearer than 0.001 of the far plane, and the
+# far plane at up to 1.76 times the diagonal of everything drawn. The mold-top arrow and the
+# parting plane reach beyond the model: with both, the near plane was at up to 0.0035 of the
+# model diagonal for boxes of many shapes and mold tops, seen from their nearest corner.
+_MIN_DISTANCE_PER_DIAGONAL: Final = 5e-3
 _MAX_DISTANCE_PER_DIAGONAL: Final = 1e2
 
 
