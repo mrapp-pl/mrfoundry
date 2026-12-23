@@ -277,6 +277,10 @@ def _alloy_lines(choice: AlloyChoice) -> list[str]:
     ]
 
 
+_NOTE_BELOW_MM = 1000.0
+"""Height below which six significant digits are finer than the two decimals of the panel."""
+
+
 def _check_parting_range(
     loaded: LoadedProject, orientation: MoldOrientation, offset_m: float, err: TextIO
 ) -> float:
@@ -284,25 +288,29 @@ def _check_parting_range(
 
     The range is the panel's: ends rounded as its spin box rounds them, so the exact edge of
     a model with float32 vertices is accepted and then stored as the true edge. A note on
-    ``err`` says so when the stored height differs from the given one as displayed.
+    ``err`` says so when the stored height differs from the given one at six significant
+    digits. Where those are no finer than the panel's decimals (from 1 m up) there is no note:
+    the two heights read the same on the panel.
     """
     from mrfoundry.app.model_readers import build_reader_registry
-    from mrfoundry.app.parting_range import model_range_along_m, parting_height_in_range
+    from mrfoundry.app.parting_range import (
+        model_range_along_m,
+        parting_height_in_range,
+        parting_height_text,
+    )
     from mrfoundry.workflow import import_casting_model_from_project
 
     surface = import_casting_model_from_project(loaded, build_reader_registry()).mesh
     low_m, high_m = model_range_along_m(surface.vertices_m, orientation.up)
     if not parting_height_in_range(offset_m, low_m, high_m):
-        low = format_significant(m_to_mm(display_zero(low_m, LENGTH_ZERO_BELOW_M)))
-        high = format_significant(m_to_mm(display_zero(high_m, LENGTH_ZERO_BELOW_M)))
         raise ValueError(
-            f"the parting height {format_significant(m_to_mm(offset_m))} mm is outside the "
-            f"model along the mold top: {low} to {high} mm"
+            f"the parting height {parting_height_text(offset_m)} mm is outside the model along "
+            f"the mold top: {parting_height_text(low_m)} to {parting_height_text(high_m)} mm"
         )
     stored_m = min(max(offset_m, low_m), high_m)
     given = format_significant(m_to_mm(offset_m))
     stored = format_significant(m_to_mm(display_zero(stored_m, LENGTH_ZERO_BELOW_M)))
-    if given != stored:
+    if given != stored and abs(m_to_mm(offset_m)) < _NOTE_BELOW_MM:
         print(
             f"note: the parting height {given} mm was adjusted to the model edge, {stored} mm",
             file=err,
@@ -324,5 +332,6 @@ def _parting_plane_text(plane: PartingPlane | None) -> str:
     """Return the offset of the flat parting plane along the mold top, or ``not set``."""
     if plane is None:
         return "not set"
-    offset_mm = format_significant(m_to_mm(display_zero(plane.offset_m, LENGTH_ZERO_BELOW_M)))
-    return f"{offset_mm} mm along the mold top (flat)"
+    from mrfoundry.app.parting_range import parting_height_text
+
+    return f"{parting_height_text(plane.offset_m)} mm along the mold top (flat)"
