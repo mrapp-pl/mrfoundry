@@ -1029,8 +1029,8 @@ runner area: 3.706 cm2
 total ingate area by the gating ratio: 3.706 cm2
 area of one filter from its capacity: 4.872 cm2
 required area of one filter: 4.872 cm2
-ingate 1: level above the reference gate level 0 mm, area 1.853 cm2, mean flow 78.83 cm3/s, mean velocity 0.4254 m/s, velocity limit 0.5 m/s, within the limit
-ingate 2: level above the reference gate level 0 mm, area 1.853 cm2, mean flow 78.83 cm3/s, mean velocity 0.4254 m/s, velocity limit 0.5 m/s, within the limit
+ingate 1: moved 0 mm to the casting surface, level above the reference gate level 0 mm, area 1.853 cm2, mean flow 78.83 cm3/s, mean velocity 0.4254 m/s, velocity limit 0.5 m/s, within the limit
+ingate 2: moved 0 mm to the casting surface, level above the reference gate level 0 mm, area 1.853 cm2, mean flow 78.83 cm3/s, mean velocity 0.4254 m/s, velocity limit 0.5 m/s, within the limit
 source keys: FakeSolid2000, FakeS2000, FakeMu2000, FakeGravity2000, FakeLiquid2000, FakeRatio2000, FakeLimit2000, FakeFilter2000
 warnings: 1
 wrote gating.json
@@ -1040,6 +1040,9 @@ warning: the volume profile covers the casting alone: the risers fill together w
 - Lengths are printed in millimeters, areas in cm2, flows in cm3/s, and the yield and the filled
   volume fraction in percent, with four significant digits. A line marked `(for comparison only)`
   comes from the literature effective head; nothing is sized with it.
+- The calculation moves every ingate point to the nearest point of the casting surface. The distance
+  is in the `ingate` line, and no warning judges it: check it, because a point given in millimeters
+  instead of meters is moved too.
 - `choke by the gating ratio` is the smallest element when the ingates have the areas of the ratio.
   With entered ingate areas (`area_m2`) another element can be the smallest: a warning then says so
   with its area.
@@ -1445,7 +1448,7 @@ error: the analysis finished, but its result is too large to store in the projec
 
 (The sizes in this example are illustrative, not measured.)
 
-`mrf import`, `mrf report`, `mrf export-step` and `mrf mesh --surface-out` refuse to overwrite an existing output
+`mrf import`, `mrf report`, `mrf export-step`, `mrf mesh --surface-out` and `mrf gating --json` refuse to overwrite an existing output
 file unless `--force` is given. For an unexpected error, the line reads `error: unexpected <ExceptionType>: ...`; the
 traceback is logged and shown on stderr only with the global `--verbose`, which goes before
 the command: `mrf --verbose analyze block.mrcast`.

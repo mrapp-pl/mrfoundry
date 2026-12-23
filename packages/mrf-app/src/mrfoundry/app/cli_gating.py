@@ -13,6 +13,10 @@ field of the calculation. Nothing is stored in the project; the file is only rea
 The gate level is the one input the project can give: when the file has no ``gate_level_m``, the
 offset of the parting plane of the project is used, and the output says which of the two it was.
 
+The calculation moves every ingate point to the nearest point of the casting surface and gives no
+warning about it, so the output has the distance for every ingate: a point given in millimeters
+instead of meters shows there.
+
 The results go to stdout and the warnings, each in full, to stderr. A pour time chart that does not
 cover the mass gives an incomplete result: what exists is printed with the reason, and the exit
 code is still 0.
@@ -31,13 +35,14 @@ from __future__ import annotations
 import argparse
 import json
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO
 
 from mrfoundry.app.cli_analysis import print_progress
 from mrfoundry.app.cli_args import EXIT_OK, require_output_folder
 from mrfoundry.app.path_checks import path_exists, path_is_file
+from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, format_significant, m_to_mm
 from mrfoundry.project import load_project
 
 if TYPE_CHECKING:
@@ -191,9 +196,11 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         raise ValueError(f"gating calculation with {inputs_path}: {exc}") from exc
 
     rows = gating_rows(result.value, missing=MISSING_ASCII)
+    snap_distances_m = [ingate.snapped.snap_distance_m for ingate in result.value.ingates]
     # Every text is made before the first one is printed, so an error leaves no partial output.
     lines = gating_lines(
         rows,
+        snap_distances_m=snap_distances_m,
         gate_level_source=gate_level_source,
         source_keys=result.source_keys,
         warning_count=len(imported.warnings) + len(result.warnings),
@@ -201,6 +208,7 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     if json_path is not None:
         content = gating_json(
             rows,
+            snap_distances_m=snap_distances_m,
             gate_level_source=gate_level_source,
             mold_top=reference.mold_orientation.up,
             source_keys=result.source_keys,
@@ -239,9 +247,17 @@ def _require_replaceable(
 
 
 def gating_lines(
-    rows: GatingRows, *, gate_level_source: str, source_keys: Iterable[str], warning_count: int
+    rows: GatingRows,
+    *,
+    snap_distances_m: Sequence[float],
+    gate_level_source: str,
+    source_keys: Iterable[str],
+    warning_count: int,
 ) -> list[str]:
-    """The printed lines of a result, one per row, without its warnings (only counted)."""
+    """The printed lines of a result, one per row, without its warnings (only counted).
+
+    ``snap_distances_m`` has the distance every ingate point was moved, in the order of the ingates.
+    """
     lines = [
         f"model: {NOT_VALIDATED}",
         f"stored: {NOT_STORED}",
@@ -254,7 +270,10 @@ def gating_lines(
         criterion = _FILTER_CRITERIA[rows.governing_filter_criterion]
         lines.append(f"required filter area from: {criterion}")
     lines += [f"{_label(row)}: {_shown(row.cell)}" for row in rows.rows]
-    lines += [f"ingate {ingate.number}: {_ingate_text(ingate)}" for ingate in rows.ingates]
+    lines += [
+        f"ingate {ingate.number}: {_ingate_text(ingate, distance_m)}"
+        for ingate, distance_m in zip(rows.ingates, snap_distances_m, strict=True)
+    ]
     if rows.missing_sizing is not None:
         lines.append(
             "not calculated: pour time, flow, choke, areas, ingate velocities and filters "
@@ -275,8 +294,10 @@ def _shown(cell: GatingCell) -> str:
     return f"{cell.text} {cell.unit}".rstrip()
 
 
-def _ingate_text(ingate: IngateRow) -> str:
-    parts = [
+def _ingate_text(ingate: IngateRow, snap_distance_m: float) -> str:
+    moved_mm = m_to_mm(display_zero(snap_distance_m, LENGTH_ZERO_BELOW_M))
+    parts = [f"moved {format_significant(moved_mm, 4)} mm to the casting surface"]
+    parts += [
         f"{name} {_shown(cell)}"
         for name, cell in (
             ("level above the reference gate level", ingate.level_above_gate),
@@ -300,6 +321,7 @@ def _ingate_text(ingate: IngateRow) -> str:
 def gating_json(
     rows: GatingRows,
     *,
+    snap_distances_m: Sequence[float],
     gate_level_source: str,
     mold_top: Iterable[float],
     source_keys: Iterable[str],
@@ -310,7 +332,8 @@ def gating_json(
 
     A value is ``{"value": ..., "unit": ...}`` in SI and not rounded; unit ``"1"`` is a number
     without a unit, and ``null`` a value that does not exist or is not finite. In the
-    ``valid_range`` of a warning, ``null`` is an open end.
+    ``valid_range`` of a warning, ``null`` is an open end. ``snap_distance`` is the distance the
+    point of an ingate was moved to the casting surface.
     """
     document = {
         "model": NOT_VALIDATED,
@@ -335,6 +358,7 @@ def gating_json(
         "ingates": [
             {
                 "number": ingate.number,
+                "snap_distance": {"value": _finite_or_none(distance_m), "unit": "m"},
                 "level_above_gate": _json_cell(ingate.level_above_gate),
                 "area": _json_cell(ingate.area),
                 "flow": _json_cell(ingate.flow),
@@ -342,7 +366,7 @@ def gating_json(
                 "velocity_limit": _json_cell(ingate.velocity_limit),
                 "exceeds_limit": ingate.exceeds_limit,
             }
-            for ingate in rows.ingates
+            for ingate, distance_m in zip(rows.ingates, snap_distances_m, strict=True)
         ],
         "import_warnings": list(import_warnings),
         "warnings": [_json_warning(warning) for warning in warnings],
