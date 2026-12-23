@@ -1,4 +1,4 @@
-"""The technologist chooses the analysis resolution before the analysis (workflow step 5).
+"""The technologist chooses the analysis resolution before the analysis (workflow step 6).
 
 The choices are those of ``mrf analyze``: automatic (default), a given thinnest wall in mm
 (``--thinnest-wall-mm``) or an explicit voxel spacing in mm (``--spacing-mm``); a length

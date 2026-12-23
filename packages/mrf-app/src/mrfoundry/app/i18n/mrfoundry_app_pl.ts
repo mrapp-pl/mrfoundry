@@ -2086,6 +2086,10 @@ wall [mm]</source>
         <translation>Stop i forma</translation>
     </message>
     <message>
+        <source>Mesh</source>
+        <translation>Siatka</translation>
+    </message>
+    <message>
         <source>Modulus analysis</source>
         <translation>Analiza modułu krzepnięcia</translation>
     </message>
@@ -2132,6 +2136,10 @@ wall [mm]</source>
     <message>
         <source>No alloy is set in the project.</source>
         <translation>W projekcie nie ustawiono stopu.</translation>
+    </message>
+    <message>
+        <source>A generated mesh is not saved in the project file, so its state is unknown.</source>
+        <translation>Wygenerowana siatka nie jest zapisywana w pliku projektu, więc jej stan jest nieznany.</translation>
     </message>
     <message>
         <source>No stored analysis fits the current model and modulus method; run the analysis again.</source>

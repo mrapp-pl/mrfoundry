@@ -1,4 +1,4 @@
-"""Choice of the analysis resolution (workflow step 5: the technologist approves it).
+"""Choice of the analysis resolution (workflow step 6: the technologist approves it).
 
 Before the distance-field analysis the technologist decides how the voxel grid is chosen,
 with the same options as ``mrf analyze``:

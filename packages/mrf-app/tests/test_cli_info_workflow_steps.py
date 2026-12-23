@@ -1,4 +1,4 @@
-"""The workflow step lines at the end of ``mrf info`` (one per step of PLAN.md section 8)."""
+"""The workflow step lines at the end of ``mrf info`` (one per step)."""
 
 from __future__ import annotations
 
@@ -35,12 +35,12 @@ def _info(project: Path, capsys: pytest.CaptureFixture[str]) -> list[str]:
 
 def _check_step_lines(lines: list[str], loaded: LoadedProject) -> None:
     statuses = workflow_status(loaded)
-    assert len(statuses) == len(WorkflowStep) == 10
+    assert len(statuses) == len(WorkflowStep) == 11
     step_lines = [line for line in lines if line.startswith(STEP_LINE_PREFIX)]
-    # exactly ten lines, the last ten of the output, in step order
-    assert step_lines == lines[-10:]
+    # exactly eleven lines, the last eleven of the output, in step order
+    assert step_lines == lines[-11:]
     assert step_lines == [_expected_line(status) for status in statuses]
-    assert [int(status.step) for status in statuses] == list(range(1, 11))
+    assert [int(status.step) for status in statuses] == list(range(1, 12))
 
 
 @pytest.fixture
@@ -71,24 +71,25 @@ def set_up_project(tmp_path: Path) -> Path:
     return path
 
 
-def test_info_of_a_fresh_project_ends_with_the_ten_step_lines(
+def test_info_of_a_fresh_project_ends_with_the_eleven_step_lines(
     fresh_project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     lines = _info(fresh_project, capsys)
 
     _check_step_lines(lines, load_project(fresh_project))
-    assert lines[-11] == "analyses: 0"
-    assert lines[-10:] == [
+    assert lines[-12] == "analyses: 0"
+    assert lines[-11:] == [
         "workflow step 1 import: not_set",
         "workflow step 2 orientation: not_set",
         "workflow step 3 parting: not_set (mold_top_not_set)",
         "workflow step 4 alloy_and_mold: not_set (alloy_not_set)",
-        "workflow step 5 modulus_analysis: not_set",
-        "workflow step 6 risers: not_available_yet (needs_riser_rules)",
-        "workflow step 7 gating: not_available_yet (needs_gating_rules)",
-        "workflow step 8 yield: not_available_yet (needs_risers_and_gating)",
-        "workflow step 9 step_export: not_set",
-        "workflow step 10 report: not_tracked (report_not_stored)",
+        "workflow step 5 mesh: not_tracked (mesh_not_stored)",
+        "workflow step 6 modulus_analysis: not_set",
+        "workflow step 7 risers: not_available_yet (needs_riser_rules)",
+        "workflow step 8 gating: not_available_yet (needs_gating_rules)",
+        "workflow step 9 yield: not_available_yet (needs_risers_and_gating)",
+        "workflow step 10 step_export: not_set",
+        "workflow step 11 report: not_tracked (report_not_stored)",
     ]
 
 
@@ -99,24 +100,25 @@ def test_info_of_a_project_with_model_mold_top_and_alloy(
 
     loaded = load_project(set_up_project)
     _check_step_lines(lines, loaded)
-    assert lines[-11] == "analyses: 0"
+    assert lines[-12] == "analyses: 0"
     assert f"alloy: {ALLOY}" in lines
     assert "mold top: +z" in lines
-    assert lines[-10:-5] == [
+    assert lines[-11:-5] == [
         "workflow step 1 import: done",
         "workflow step 2 orientation: done",
         "workflow step 3 parting: not_set",
         "workflow step 4 alloy_and_mold: done",
-        "workflow step 5 modulus_analysis: not_set",
+        "workflow step 5 mesh: not_tracked (mesh_not_stored)",
+        "workflow step 6 modulus_analysis: not_set",
     ]
-    assert lines[-2] == "workflow step 9 step_export: not_set (model_not_step)"
+    assert lines[-2] == "workflow step 10 step_export: not_set (model_not_step)"
 
 
 def test_info_of_a_project_whose_analysis_ran_on_another_model(
     set_up_project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert cli.main(["analyze", str(set_up_project)]) == cli.EXIT_OK
-    assert "workflow step 5 modulus_analysis: done" in _info(set_up_project, capsys)
+    assert "workflow step 6 modulus_analysis: done" in _info(set_up_project, capsys)
 
     loaded = load_project(set_up_project)
     record = loaded.project.analyses[0]
@@ -131,7 +133,7 @@ def test_info_of_a_project_whose_analysis_ran_on_another_model(
 
     lines = _info(set_up_project, capsys)
     _check_step_lines(lines, load_project(set_up_project))
-    assert "workflow step 5 modulus_analysis: not_set (analysis_needs_rerun)" in lines
+    assert "workflow step 6 modulus_analysis: not_set (analysis_needs_rerun)" in lines
 
 
 def test_the_existing_info_output_is_unchanged(
@@ -145,7 +147,7 @@ def test_the_existing_info_output_is_unchanged(
     monkeypatch.setattr(cli, "_print_workflow_steps", lambda _loaded, _out: None)
     without_steps = _info(set_up_project, capsys)
 
-    assert lines[:-10] == without_steps
+    assert lines[:-11] == without_steps
     assert not any(line.startswith(STEP_LINE_PREFIX) for line in without_steps)
     assert without_steps[0] == "project: block"
     assert without_steps[-1] == "analyses: 0"

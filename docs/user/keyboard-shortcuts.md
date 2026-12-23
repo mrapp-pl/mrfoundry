@@ -47,10 +47,11 @@ is used on any system that has no standard key for the command. On other systems
 differ (for example, macOS uses the Command key instead of Ctrl); Help > Keyboard shortcuts shows
 them, and it says "No key on this system" for an action without a key.
 
-The other actions in the table have no standard key on any system, so the app gives them its own
-keys, the same on every system (on macOS, Ctrl is shown as the Command key). Analyze and Export
-report have no key: F5 is the standard Refresh key, and Ctrl+E moves to the end of a line on
-Linux, so the app uses neither.
+The app gives the other actions in the table its own keys, the same on every system (on macOS, Ctrl
+is shown as the Command key). Zoom in and Zoom out have standard keys, Ctrl++ and Ctrl+-, but the
+app does not use them: it uses + and - in the 3D view instead. The remaining actions have no
+standard key on any system. Analyze and Export report have no key: F5 is the standard Refresh key,
+and Ctrl+E moves to the end of a line on Linux, so the app uses neither.
 
 Some desktops use Ctrl+F1 themselves: KDE Plasma switches to desktop 1, and on macOS, where the key
 is Command+F1, it switches display mirroring. There the app may not receive the key; Help >
