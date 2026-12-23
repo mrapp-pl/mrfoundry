@@ -1,0 +1,132 @@
+name: Python next
+
+# The fast tests (pytest -m "not slow") on Python 3.14, once a day and on demand. Every package
+# allows it (`requires-python = ">=3.13"`), but the other workflows run only the version in
+# `.python-version`, so a difference of 3.14 would otherwise be seen by a user first.
+#
+# UV_PYTHON takes precedence over `.python-version`; neither that file nor uv.lock changes.
+# "+gil" asks for the default build: a plain "3.14" also matches the free-threaded one, for
+# which many packages have no wheels.
+#
+# Third-party packages are installed from wheels only (--no-build; the packages of this
+# workspace are exempt and are built as always). Without it uv would silently build a package
+# that has no wheel for 3.14 from its source. When wheels are missing, the job summary names
+# every such package and the job fails before the tests: no other version and no skipped package.
+#
+# Not a required check: a failure means that something needs an issue, it blocks no pull request.
+#
+# It also runs on a pull request that changes this file, so that a change to the job is
+# tested before it lands (scheduled runs use the default branch only). That run also
+# registers the workflow with GitHub, which a manual dispatch from a branch needs before
+# the workflow is on the default branch.
+
+on:
+  schedule:
+    - cron: "43 4 * * *"  # 04:43 UTC daily, an off-peak minute
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/python-next.yml
+      - .github/actions/setup-uv-qt/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: python-next-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fast-tests:
+    name: fast tests on Python 3.14 (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      UV_PYTHON_DOWNLOADS: automatic
+      UV_PYTHON: "3.14+gil"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv and the Qt runtime libraries
+        uses: ./.github/actions/setup-uv-qt
+        with:
+          qt-libraries: "true"
+
+      # uv stops at the first package without a wheel, so the dry run is repeated without the
+      # packages found so far until all of them are known. They are left out of the dry run
+      # only: the step fails when there is one, and nothing is installed.
+      - name: Every locked package has a wheel for this Python
+        run: |
+          missing=()
+          skip=()
+          while ! output=$(uv sync --all-packages --locked --no-build --dry-run "${skip[@]}" 2>&1); do
+            printf '%s\n' "$output"
+            found=$(sed -nE 's/^error: Distribution .([^= ]+==[^ ]+) .*/\1/p' <<< "$output" | head -n 1)
+            # Any other error (a stale uv.lock, the network), or no progress.
+            if [ -z "$found" ] || [[ " ${missing[*]} " == *" $found "* ]]; then
+              {
+                echo "## Python 3.14: the dependency check failed"
+                echo
+                echo '```text'
+                printf '%s\n' "$output" | tail -n 20
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "::error::uv could not check the locked packages (see the log above)."
+              exit 1
+            fi
+            missing+=("$found")
+            skip+=(--no-install-package "${found%%==*}")
+          done
+          printf '%s\n' "$output"
+          if [ "${#missing[@]}" -gt 0 ]; then
+            {
+              echo "## Python 3.14: no wheel for ${#missing[@]} locked package(s)"
+              echo
+              echo "The tests did not run. These versions from \`uv.lock\` have no wheel for \`UV_PYTHON=${UV_PYTHON}\` on this runner:"
+              echo
+              printf -- "- \`%s\`\n" "${missing[@]}"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::No wheel for Python 3.14: ${missing[*]}"
+            exit 1
+          fi
+
+      - name: Install the workspace
+        run: uv sync --all-packages --locked --no-build
+
+      # From here on `uv run --no-sync`: the environment stays as it was installed above.
+      - name: Python version that runs the tests
+        run: |
+          version=$(uv run --no-sync python -c 'import sys; print(sys.version)')
+          echo "$version"
+          {
+            echo "## Fast tests on Python ${version%% *}"
+            echo
+            echo "Commit ${GITHUB_SHA}, \`pytest -m \"not slow\"\`, Python \`${version}\`."
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$version" != 3.14.* ]]; then
+            echo "::error::The environment has Python ${version}, not 3.14."
+            exit 1
+          fi
+
+      # The .qm files are not committed; compiled explicitly for the same reason as in ci.yml.
+      - name: Compile the translations (.ts -> .qm)
+        run: uv run --no-sync python -m mrfoundry.app.translation_build
+
+      - name: pytest (not slow)
+        run: |
+          set -o pipefail
+          status=0
+          uv run --no-sync pytest -m "not slow" --color=no | tee "$RUNNER_TEMP/pytest.log" || status=$?
+          # The failed tests (the -ra lines) and the line with the counts, which is the last one.
+          {
+            echo '```text'
+            grep -E '^(FAILED|ERROR) ' "$RUNNER_TEMP/pytest.log" || true
+            tail -n 1 "$RUNNER_TEMP/pytest.log"
+            echo '```'
+            echo
+            echo "pytest exit code: ${status}."
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
