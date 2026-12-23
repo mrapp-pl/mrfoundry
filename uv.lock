@@ -975,6 +975,7 @@ dependencies = [
     { name = "mrf-mesh" },
     { name = "mrf-project" },
     { name = "mrf-report" },
+    { name = "mrf-rules" },
     { name = "mrf-workflow" },
     { name = "numpy" },
     { name = "pyside6" },
@@ -993,6 +994,7 @@ requires-dist = [
     { name = "mrf-mesh", editable = "packages/mrf-mesh" },
     { name = "mrf-project", editable = "packages/mrf-project" },
     { name = "mrf-report", editable = "packages/mrf-report" },
+    { name = "mrf-rules", editable = "packages/mrf-rules" },
     { name = "mrf-workflow", editable = "packages/mrf-workflow" },
     { name = "numpy", specifier = ">=2.2" },
     { name = "pyside6", specifier = ">=6.8" },
@@ -1124,12 +1126,14 @@ source = { editable = "packages/mrf-report" }
 dependencies = [
     { name = "mrf-core" },
     { name = "mrf-project" },
+    { name = "mrf-workflow" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "mrf-core", editable = "packages/mrf-core" },
     { name = "mrf-project", editable = "packages/mrf-project" },
+    { name = "mrf-workflow", editable = "packages/mrf-workflow" },
 ]
 
 [[package]]
