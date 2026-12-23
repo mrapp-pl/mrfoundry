@@ -767,7 +767,7 @@ def test_huge_cell_count_is_printed_in_short_form(tmp_path: Path) -> None:
 
     assert result.returncode == 1
     assert re.fullmatch(
-        r"error: the grid would have \d\.\d{5}e\+\d+ cells, more than max_cells=100000000; "
+        r"error: the grid would have \d(\.\d{1,5})?e\+\d+ cells, more than max_cells=100000000; "
         r"use a coarser --spacing-mm",
         result.stderr.strip(),
     ), result.stderr

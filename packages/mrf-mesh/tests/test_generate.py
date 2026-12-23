@@ -329,26 +329,21 @@ def _cube_cell_count(spacing_m: float) -> int:
 @pytest.mark.parametrize(
     ("spacing_m", "count_text"),
     [
-        (1e-303, "1.00000e+906"),  # --spacing-mm 1e-300 of the command line (issue #2204)
-        (1e-300, "1.00000e+897"),
-        (1e-308, "1.00000e+921"),
-        ((1e-308, 0.05, 0.05), None),
-        ((0.05, 1e-308, 0.05), None),
-        ((0.05, 0.05, 1e-308), None),
+        (1e-303, "1e+906"),  # --spacing-mm 1e-300 of the command line (issue #2204)
+        (1e-300, "1e+897"),
+        (1e-308, "1e+921"),
+        ((1e-308, 0.05, 0.05), "1.6e+308"),
+        ((0.05, 1e-308, 0.05), "1.6e+308"),
+        ((0.05, 0.05, 1e-308), "1.6e+308"),
     ],
 )
 def test_huge_cell_count_is_written_in_short_form(
-    spacing_m: float | tuple[float, float, float], count_text: str | None
+    spacing_m: float | tuple[float, float, float], count_text: str
 ) -> None:
-    message = _cell_limit_message(spacing_m)
-    match = re.fullmatch(
-        r"the grid would have (\d\.\d{5}e\+\d+) cells, more than max_cells=100000000; "
-        r"use a coarser spacing or raise max_cells",
-        message,
+    assert _cell_limit_message(spacing_m) == (
+        f"the grid would have {count_text} cells, more than max_cells=100000000; "
+        "use a coarser spacing or raise max_cells"
     )
-    assert match is not None, message
-    if count_text is not None:
-        assert match[1] == count_text
 
 
 def test_ordinary_cell_count_is_written_in_full() -> None:

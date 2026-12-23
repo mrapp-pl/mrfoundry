@@ -165,6 +165,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import re
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Literal
@@ -472,9 +473,9 @@ def _cube_root_of_ratio(cells: int, max_cells: int) -> float:
 def _count_above_limit_text(cells: int, max_cells: int) -> str:
     """The cell count ``cells``, which is above ``max_cells``, as written in a message.
 
-    In full below :data:`~mrfoundry.core.units.PLAIN_DECIMAL_MAX`, from there on with six
-    significant digits in exponent notation: a spacing of 1e-303 m gives a count of about 900
-    digits (issue #2204). Such a count can be beyond the float range, so it is formatted as a
+    In full below :data:`~mrfoundry.core.units.PLAIN_DECIMAL_MAX`, from there on with up to
+    six significant digits in exponent notation: a spacing of 1e-303 m gives a count of about
+    900 digits (issue #2204). Such a count can be beyond the float range, so it is formatted as a
     ``Decimal`` and not with ``format_significant``. It gets more digits only where six would
     round it to the limit or below it.
     """
@@ -483,7 +484,8 @@ def _count_above_limit_text(cells: int, max_cells: int) -> str:
     digits = 6
     while Decimal(text := f"{Decimal(cells):.{digits}g}") <= max_cells:
         digits += 1
-    return text
+    # Trailing zeros dropped as in format_significant; "g" keeps them for a Decimal.
+    return re.sub(r"\.?0+e", "e", text)
 
 
 @dataclass(frozen=True)
