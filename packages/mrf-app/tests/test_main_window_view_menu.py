@@ -73,6 +73,8 @@ def _panels(window: "MainWindow") -> list["QDockWidget"]:
         window.model_panel,
         window.field_panel,
         window.feeding_zone_panel,
+        window.gating_input_panel,
+        window.gating_result_panel,
     ]
 
 
@@ -105,6 +107,8 @@ def test_the_view_menu_lists_the_toggle_action_of_each_panel(window: "MainWindow
         "Casting model",
         "Distance field",
         "Feeding zones",
+        "Gating inputs",
+        "Gating calculation",
     ]
     window.set_language("pl")
     # Each entry is the panel title, in the current language.

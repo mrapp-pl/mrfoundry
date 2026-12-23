@@ -998,6 +998,10 @@
         <translation>Zapisz do pliku...</translation>
     </message>
     <message>
+        <source>Calculate</source>
+        <translation>Oblicz</translation>
+    </message>
+    <message>
         <source>Levels and mold</source>
         <translation>Poziomy i forma</translation>
     </message>
@@ -1128,6 +1132,14 @@
     <message>
         <source>The point where the ingate meets the casting, in model coordinates. Give the areas for every ingate, or for none to take them from the gating ratio. Give the fractions of the flow for every ingate, or for none to split it by the areas.</source>
         <translation>Punkt, w którym wlew doprowadzający łączy się z odlewem, we współrzędnych modelu. Podaj pola wszystkich wlewów doprowadzających albo żadnego: wtedy wynikną z przełożenia układu. Podaj udziały przepływu wszystkich wlewów doprowadzających albo żadnego: wtedy przepływ dzieli się według pól.</translation>
+    </message>
+    <message>
+        <source>Place in the 3D view</source>
+        <translation>Wskaż w widoku 3D</translation>
+    </message>
+    <message>
+        <source>Click on the casting to place an ingate. Drag its marker to move it, or click the marker and press Delete to remove the ingate. Esc ends the placing.</source>
+        <translation>Kliknij odlew, aby umieścić wlew doprowadzający. Przeciągnij jego znacznik, aby go przesunąć, albo kliknij znacznik i naciśnij Delete, aby usunąć wlew. Esc kończy wskazywanie.</translation>
     </message>
     <message>
         <source>Add an ingate</source>
@@ -1280,6 +1292,10 @@
     <message>
         <source>Volume (cm³)</source>
         <translation>Objętość (cm³)</translation>
+    </message>
+    <message>
+        <source>Empty: the calculation takes the height of the parting plane of the project, {level} mm. The file is saved without a gate level.</source>
+        <translation>Puste pole: obliczenie przyjmuje wysokość płaszczyzny podziału z projektu, {level} mm. Plik jest zapisywany bez poziomu odniesienia.</translation>
     </message>
     <message>
         <source>File: none yet</source>
@@ -2159,6 +2175,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Zapisywanie projektu...</translation>
     </message>
     <message>
+        <source>Calculating the gating system...</source>
+        <translation>Obliczanie układu wlewowego...</translation>
+    </message>
+    <message>
         <source>Exporting the report...</source>
         <translation>Eksportowanie raportu...</translation>
     </message>
@@ -2707,6 +2727,116 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>not set</source>
         <translation>nie ustawiono</translation>
+    </message>
+    <message>
+        <source>&amp;Gating inputs</source>
+        <translation>&amp;Dane układu wlewowego</translation>
+    </message>
+    <message>
+        <source>Enter the inputs of the gating calculation; they are not saved in the project</source>
+        <translation>Wprowadź dane do obliczenia układu wlewowego; nie są zapisywane w projekcie</translation>
+    </message>
+    <message>
+        <source>Calculate gating &amp;system</source>
+        <translation>&amp;Oblicz układ wlewowy</translation>
+    </message>
+    <message>
+        <source>The panel Workflow steps was closed to make room for the 3D view. The View menu shows it again.</source>
+        <translation>Panel Kroki pracy został zamknięty, aby zrobić miejsce na widok 3D. Można go pokazać ponownie w menu Widok.</translation>
+    </message>
+    <message>
+        <source>To calculate, open a project or save the model as one: the calculation needs the mold top, which belongs to a project.</source>
+        <translation>Aby obliczyć, otwórz projekt albo zapisz model jako projekt: obliczenie wymaga góry formy, która należy do projektu.</translation>
+    </message>
+    <message>
+        <source>To calculate, choose the mold top in the Orientation menu first.</source>
+        <translation>Aby obliczyć, najpierw wybierz górę formy w menu Orientacja.</translation>
+    </message>
+    <message>
+        <source>To calculate, fill in the panel Gating inputs: what is missing or wrong is named below each field.</source>
+        <translation>Aby obliczyć, uzupełnij panel Dane układu wlewowego: braki i błędy są opisane pod polami.</translation>
+    </message>
+    <message>
+        <source>Calculate the choke, the areas and the ingate velocities; the result is not saved in the project</source>
+        <translation>Oblicz zwężkę, pola przekroju i prędkości we wlewach doprowadzających; wynik nie jest zapisywany w projekcie</translation>
+    </message>
+    <message>
+        <source>Gating system calculated. Warnings: {count}.</source>
+        <translation>Układ wlewowy obliczony. Ostrzeżenia: {count}.</translation>
+    </message>
+    <message>
+        <source>The result was removed: an input, the model, the mold top or the parting plane has changed since. Calculate again.</source>
+        <translation>Wynik został usunięty: od tego czasu zmieniły się dane, model, góra formy albo płaszczyzna podziału. Oblicz ponownie.</translation>
+    </message>
+    <message>
+        <source>The reference gate level is the height of the parting plane of the project, because the field in the panel Gating inputs is empty.</source>
+        <translation>Poziom odniesienia wlewów doprowadzających to wysokość płaszczyzny podziału z projektu, ponieważ pole w panelu Dane układu wlewowego jest puste.</translation>
+    </message>
+    <message>
+        <source>The reference gate level is the one entered in the panel Gating inputs.</source>
+        <translation>Poziom odniesienia wlewów doprowadzających to wartość wpisana w panelu Dane układu wlewowego.</translation>
+    </message>
+    <message>
+        <source>ingate {number}: {distance} mm</source>
+        <translation>wlew doprowadzający {number}: {distance} mm</translation>
+    </message>
+    <message>
+        <source>Every ingate point is moved to the nearest point of the casting surface. Distances: {distances}.</source>
+        <translation>Punkt każdego wlewu doprowadzającego jest przesuwany do najbliższego punktu powierzchni odlewu. Odległości: {distances}.</translation>
+    </message>
+    <message>
+        <source>Gating calculation failed</source>
+        <translation>Obliczenie układu wlewowego nie powiodło się</translation>
+    </message>
+    <message>
+        <source>The gating system could not be calculated:
+{reason}</source>
+        <translation>Nie można było obliczyć układu wlewowego:
+{reason}</translation>
+    </message>
+    <message>
+        <source>The calculation refused an input. Its message, in English: {message}</source>
+        <translation>Obliczenie odrzuciło jedną z danych. Komunikat po angielsku: {message}</translation>
+    </message>
+    <message>
+        <source>The fractions of the flow through the ingates add up to {total}, not to 1. Correct them, or empty all of them to split the flow by the areas.</source>
+        <translation>Suma udziałów przepływu przez wlewy doprowadzające wynosi {total}, a nie 1. Popraw je albo wyczyść wszystkie, aby podzielić przepływ według pól.</translation>
+    </message>
+    <message>
+        <source>the sprue bottom</source>
+        <translation>dół wlewu głównego</translation>
+    </message>
+    <message>
+        <source>the runner</source>
+        <translation>belka wlewowa</translation>
+    </message>
+    <message>
+        <source>the ingates</source>
+        <translation>wlewy doprowadzające</translation>
+    </message>
+    <message>
+        <source>The gating ratio does not agree with the system type: its smallest area is {element}. In a pressurized system it must be the ingates, in the other two the sprue bottom.</source>
+        <translation>Przełożenie układu nie zgadza się z typem układu: najmniejsze jest pole: {element}. W układzie ciśnieniowym muszą to być wlewy doprowadzające, w dwóch pozostałych dół wlewu głównego.</translation>
+    </message>
+    <message>
+        <source>The gating ratio does not agree with the system type: in an unpressurized system the areas of the runner and of the ingates must both be larger than that of the sprue bottom.</source>
+        <translation>Przełożenie układu nie zgadza się z typem układu: w układzie bezciśnieniowym pola belki wlewowej i wlewów doprowadzających muszą być większe niż pole dołu wlewu głównego.</translation>
+    </message>
+    <message>
+        <source>The metal level does not reach the casting, so no metal flows into it. Check the metal level, the reference gate level and the mold top.</source>
+        <translation>Poziom metalu nie sięga odlewu, więc metal do niego nie wpływa. Sprawdź poziom metalu, poziom odniesienia wlewów doprowadzających i górę formy.</translation>
+    </message>
+    <message>
+        <source>The surface of the model does not enclose the volume of a casting. Repair the model in CAD first.</source>
+        <translation>Powierzchnia modelu nie zamyka objętości odlewu. Najpierw napraw model w programie CAD.</translation>
+    </message>
+    <message>
+        <source>There are too many ingates or filters: the calculation takes at most {limit} of each.</source>
+        <translation>Za dużo wlewów doprowadzających albo filtrów: obliczenie przyjmuje najwyżej {limit} jednych i drugich.</translation>
+    </message>
+    <message>
+        <source>An input is far too large or too small to calculate with. Check the numbers and their units.</source>
+        <translation>Jedna z danych jest o wiele za duża albo za mała, aby z niej obliczać. Sprawdź liczby i ich jednostki.</translation>
     </message>
 </context>
 <context>
