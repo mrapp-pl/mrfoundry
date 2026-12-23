@@ -727,15 +727,21 @@ def test_a_project_whose_path_cannot_be_checked_gives_a_message_and_is_kept(
     )
     uncaught: list[BaseException] = []
     monkeypatch.setattr(sys, "excepthook", lambda _type, value, _tb: uncaught.append(value))
-    # Not Path.exists: on Python 3.14 it returns False instead of raising (issue #1826).
+    # The system refuses the status of the project. Path.exists is patched to return False for
+    # it, as Python 3.14 does (issue #1826): opening must not rely on it to raise.
     original_stat = Path.stat
+    original_exists = Path.exists
 
     def stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
         if path == first:
             raise error
         return original_stat(path, follow_symlinks=follow_symlinks)
 
+    def exists(path: Path, *, follow_symlinks: bool = True) -> bool:
+        return path != first and original_exists(path, follow_symlinks=follow_symlinks)
+
     monkeypatch.setattr(Path, "stat", stat)
+    monkeypatch.setattr(Path, "exists", exists)
 
     window.recent_project_actions[1].trigger()
     assert not window.open_recent_project(first)
