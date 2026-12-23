@@ -1,11 +1,18 @@
 """TimeSeriesView: playback of synthetic frames, driven by a stub plotter (no OpenGL).
 
+The tests of the legend in a narrow 3D view use the real one of the main window, because
+the text sizes depend on its size.
+
 The frames are synthetic: frame ``n`` has the value ``n`` in every voxel inside the solid,
 and NaN outside, except where a test says otherwise.
 """
 
 from __future__ import annotations
 
+import itertools
+import sys
+import time
+from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
@@ -14,9 +21,10 @@ import pytest
 from mrfoundry.mesh import VoxelGrid
 
 if TYPE_CHECKING:
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QMainWindow, QWidget
     from pyvistaqt import QtInteractor
 
+    from mrfoundry.app.main_window import View3D
     from mrfoundry.app.time_series_view import InMemoryTimeSeries, TimeSeriesView
 
 pytestmark = pytest.mark.gui
@@ -93,6 +101,16 @@ class _StubPlotter:
 
     def render(self) -> None:
         self.render_count += 1
+
+    def isVisible(self) -> bool:
+        """Not shown: it has no size to fit the legend to."""
+        return False
+
+    def installEventFilter(self, _watcher: object) -> None:
+        pass
+
+    def removeEventFilter(self, _watcher: object) -> None:
+        pass
 
     @property
     def scalar_bars(self) -> _StubPlotter:
@@ -250,8 +268,6 @@ def test_play_at_the_last_frame_starts_again_from_the_first(qapp: QApplication) 
 
 
 def test_play_with_the_real_timer_reaches_the_last_frame(qapp: QApplication) -> None:
-    import time
-
     view, _ = _view(_series(3))
     view.timer.setInterval(1)
     view.play()
@@ -518,6 +534,246 @@ def test_distinguishing_digits_rejects_no_digits() -> None:
 
     with pytest.raises(ValueError, match="min_digits"):
         distinguishing_digits([1.0, 2.0], 0)
+
+
+# -- color bar in a narrow 3D view ---------------------------------------------------
+
+_needs_view_size = pytest.mark.skipif(
+    sys.platform == "win32", reason="the unshown window has no 3D view size"
+)
+
+
+@pytest.fixture
+def shown_view_3d(
+    qapp: QApplication, dispose_window: Callable[[QApplication, QWidget], None]
+) -> Iterator[tuple[QMainWindow, View3D]]:
+    """The real 3D view of the main window, alone in a shown window."""
+    from PySide6.QtWidgets import QMainWindow
+
+    from mrfoundry.app.main_window import View3D
+
+    window = QMainWindow()
+    plotter = View3D(window)
+    window.setCentralWidget(plotter)
+    window.show()
+    try:
+        yield window, plotter
+    finally:
+        plotter.close()
+        dispose_window(qapp, window)
+
+
+def _temperatures(quantity: str = "temperature") -> InMemoryTimeSeries:
+    from mrfoundry.app.time_series_view import InMemoryTimeSeries
+
+    frames = [np.full(_SHAPE, value) for value in (300.0, 900.0, 1500.0)]
+    return InMemoryTimeSeries(quantity, "K", _grid(), [0.0, 1.0, 2.0], frames)
+
+
+def _resize_view(qapp: QApplication, window: QMainWindow, plotter: View3D, width_px: int) -> None:
+    """Give the 3D view a width and let the event loop deliver the resize and the refit."""
+    window.resize(width_px, 400)
+    deadline = time.monotonic() + 10.0
+    while plotter.width() != width_px and time.monotonic() < deadline:
+        qapp.processEvents()
+    assert plotter.width() == width_px
+    for _ in range(5):
+        qapp.processEvents()
+
+
+def _drawn_title(plotter: View3D) -> str:
+    (bar,) = plotter.scalar_bars.values()
+    return str(bar.GetTitle())
+
+
+def _assert_legend_fits(view: TimeSeriesView, plotter: View3D) -> None:
+    """Measure the drawn title and labels: inside the view, and no label over another."""
+    from vtkmodules.vtkRenderingCore import vtkTextActor
+
+    render_window = plotter.render_window
+    assert render_window is not None
+    assert render_window.GetSize()[0] == plotter.width()
+    (bar,) = plotter.scalar_bars.values()
+    title = vtkTextActor()
+    title.SetInput(bar.GetTitle())
+    title.SetTextScaleModeToNone()
+    title.GetTextProperty().ShallowCopy(bar.GetTitleTextProperty())
+    box = [0.0] * 4
+    title.GetBoundingBox(plotter.renderer, box)
+    assert box[1] - box[0] <= plotter.width()
+
+    extents = []
+    for label in view._legend_label_actors:
+        label.GetBoundingBox(plotter.renderer, box)
+        x, _y = label.GetPositionCoordinate().GetComputedDisplayValue(plotter.renderer)
+        extents.append((x + box[0], x + box[1]))
+    assert all(left[1] < right[0] for left, right in itertools.pairwise(extents)), extents
+
+
+@_needs_view_size
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_the_legend_is_fitted_when_the_view_is_resized(
+    qapp: QApplication, shown_view_3d: tuple[QMainWindow, View3D], language: str
+) -> None:
+    from PySide6.QtCore import QTranslator
+
+    from mrfoundry.app.languages import ensure_translation_binary
+    from mrfoundry.app.time_series_view import TimeSeriesView
+
+    window, plotter = shown_view_3d
+    _resize_view(qapp, window, plotter, 1000)
+    translator = QTranslator()
+    if language == "pl":
+        assert translator.load(str(ensure_translation_binary("pl")))
+        qapp.installTranslator(translator)
+    try:
+        view = TimeSeriesView(_temperatures(), plotter)
+        point = "," if language == "pl" else "."
+        view.decimal_point = lambda: point
+        view.retranslate_ui()
+        title = view.legend_title()
+        labels = [f"{value}{point}0" for value in (300, 600, 900, 1200, 1500)]
+        assert _drawn_title(plotter) == title == "temperature [K]"
+        assert view.shown_legend_labels() == labels
+
+        # Fewer labels, with the same numbers as in a wide view.
+        _resize_view(qapp, window, plotter, 400)
+        assert view.shown_legend_labels() == labels[::2]
+        assert _drawn_title(plotter) == title
+        _assert_legend_fits(view, plotter)
+
+        _resize_view(qapp, window, plotter, 80)
+        shortened = _drawn_title(plotter)
+        assert "\u2026" in shortened
+        assert shortened.endswith("[K]")
+        assert view.shown_legend_labels() == []
+        _assert_legend_fits(view, plotter)
+        assert view.value_range == (300.0, 1500.0)
+        (bar,) = plotter.scalar_bars.values()
+        assert bar.GetLookupTable().GetRange() == (300.0, 1500.0)
+
+        # A view without labels must get them back.
+        _resize_view(qapp, window, plotter, 1000)
+        assert _drawn_title(plotter) == title
+        assert view.shown_legend_labels() == labels
+        view.clear()
+    finally:
+        qapp.removeTranslator(translator)
+
+
+@_needs_view_size
+def test_a_new_language_is_fitted_and_the_bar_is_still_removed(
+    qapp: QApplication,
+    shown_view_3d: tuple[QMainWindow, View3D],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mrfoundry.app.time_series_view import TimeSeriesView
+
+    window, plotter = shown_view_3d
+    _resize_view(qapp, window, plotter, 170)
+    view = TimeSeriesView(_temperatures(), plotter)
+    assert _drawn_title(plotter) == "temperature [K]"
+
+    # A language whose title is longer (the Polish text of the title is the English one).
+    monkeypatch.setattr(view, "legend_title", lambda: "temperature of the casting [K]")
+    view.retranslate_ui()
+    title = _drawn_title(plotter)
+    assert "\n" in title
+    assert title.replace("\n", " ") == "temperature of the casting [K]"
+    _assert_legend_fits(view, plotter)
+
+    view.clear()
+    assert len(plotter.scalar_bars) == 0
+
+
+@_needs_view_size
+def test_another_series_in_a_narrow_view_is_fitted(
+    qapp: QApplication, shown_view_3d: tuple[QMainWindow, View3D]
+) -> None:
+    from mrfoundry.app.time_series_view import TimeSeriesView
+
+    window, plotter = shown_view_3d
+    _resize_view(qapp, window, plotter, 80)
+    first = TimeSeriesView(_temperatures(), plotter)
+    assert _drawn_title(plotter) != first.legend_title()
+    _assert_legend_fits(first, plotter)
+    first.clear()
+
+    second = TimeSeriesView(_temperatures("solidus temperature"), plotter)
+    assert _drawn_title(plotter) != second.legend_title()
+    _assert_legend_fits(second, plotter)
+    # The cleared view no longer follows the 3D view.
+    _resize_view(qapp, window, plotter, 1000)
+    assert first.shown_legend_labels() == []
+    assert _drawn_title(plotter) == "solidus temperature [K]"
+    assert len(second.shown_legend_labels()) == 5
+    second.clear()
+    assert len(plotter.scalar_bars) == 0
+
+
+@_needs_view_size
+def test_a_legend_drawn_in_a_hidden_view_is_fitted_when_it_is_shown(
+    qapp: QApplication, shown_view_3d: tuple[QMainWindow, View3D]
+) -> None:
+    from mrfoundry.app.time_series_view import TimeSeriesView
+
+    window, plotter = shown_view_3d
+    _resize_view(qapp, window, plotter, 80)
+    window.hide()
+    view = TimeSeriesView(_temperatures(), plotter)
+    assert _drawn_title(plotter) == "temperature [K]"
+    assert len(view.shown_legend_labels()) == 5
+    # Shown again with the same size: there is no resize.
+    window.show()
+    _resize_view(qapp, window, plotter, 80)
+    assert view.shown_legend_labels() == []
+    _assert_legend_fits(view, plotter)
+    view.clear()
+
+
+@_needs_view_size
+def test_playing_measures_no_text(
+    qapp: QApplication,
+    shown_view_3d: tuple[QMainWindow, View3D],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mrfoundry.app import time_series_view
+    from mrfoundry.app.time_series_view import TimeSeriesView
+
+    window, plotter = shown_view_3d
+    _resize_view(qapp, window, plotter, 170)
+    calls: list[str] = []
+    for name in ("legend_title_fitted", "legend_tick_actors_fitted"):
+        fit = getattr(time_series_view, name)
+
+        def counted(*args: Any, _name: str = name, _fit: Any = fit, **kwargs: Any) -> Any:
+            calls.append(_name)
+            return _fit(*args, **kwargs)
+
+        monkeypatch.setattr(time_series_view, name, counted)
+    view = TimeSeriesView(_temperatures(), plotter)
+    assert calls == ["legend_title_fitted", "legend_tick_actors_fitted"]
+    for index in (1, 2, 0):
+        view.set_frame(index)
+        qapp.processEvents()
+    assert len(calls) == 2
+    view.clear()
+
+
+@_needs_view_size
+def test_closing_the_3d_view_drops_a_pending_refit(
+    qapp: QApplication, shown_view_3d: tuple[QMainWindow, View3D]
+) -> None:
+    from mrfoundry.app.time_series_view import TimeSeriesView
+
+    window, plotter = shown_view_3d
+    _resize_view(qapp, window, plotter, 400)
+    view = TimeSeriesView(_temperatures(), plotter)
+    window.resize(300, 400)
+    assert view._refit_timer.isActive()
+    plotter.close()
+    view._refit_legend()  # raised without the check for a closed 3D view
+    view.timer.stop()
 
 
 # -- translation ---------------------------------------------------------------------

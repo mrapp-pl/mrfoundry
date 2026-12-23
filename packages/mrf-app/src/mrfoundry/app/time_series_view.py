@@ -11,6 +11,9 @@ results computed in the same process).
 choice and a label with the current time. It draws the voxels inside the solid in the
 window's plotter (a ``QtInteractor``) with a color bar whose range is the range over all
 frames (:func:`series_value_range`), so a color means the same value in every frame.
+The title and the tick labels of the color bar are fitted to the width of the 3D view
+(:mod:`mrfoundry.app.legend_labels`) when the bar is drawn, when the view is resized or
+shown, and when the texts change, never for a frame.
 
 Values stay in SI units (rule 1): the time is shown in seconds and the values in the unit
 the source gives. Numbers are formatted with
@@ -29,7 +32,7 @@ from typing import TYPE_CHECKING, Any, Final, Protocol, cast, runtime_checkable
 import numpy as np
 import pyvista as pv
 from numpy.typing import NDArray
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -46,7 +49,9 @@ from mrfoundry.app.legend_labels import (
     LEGEND_SIZE,
     legend_label_format,
     legend_tick_actors,
+    legend_tick_actors_fitted,
     legend_tick_texts,
+    legend_title_fitted,
 )
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.core.units import format_significant
@@ -260,6 +265,8 @@ class TimeSeriesView(QWidget):
         self._source = source
         self._plotter = plotter
         self._actor: Any = None
+        # The title the bar was added with, its key in the plotter's scalar bars. The title
+        # it shows can differ: it is fitted to the view and follows the UI language.
         self._bar_title: str | None = None
         self._legend_label_actors: list[Any] = []
         self._cleared = False
@@ -303,6 +310,15 @@ class TimeSeriesView(QWidget):
         self.timer = QTimer(self)
         self.timer.setInterval(frame_interval_ms(DEFAULT_FRAMES_PER_SECOND))
         self.timer.timeout.connect(self._advance)
+
+        # Fires after the 3D view has handled its resize; several resize events in a row
+        # cost one refit.
+        self._refit_timer = QTimer(self)
+        self._refit_timer.setSingleShot(True)
+        self._refit_timer.setInterval(0)
+        self._refit_timer.timeout.connect(self._refit_legend)
+        if plotter is not None:
+            plotter.installEventFilter(self)
 
         has_frames = source.frame_count > 0
         for widget in (self.slider, self.play_button, self.speed_combo):
@@ -428,7 +444,7 @@ class TimeSeriesView(QWidget):
                     "height": LEGEND_SIZE[1],
                 },
             )
-            self._add_legend_labels()
+            self._fit_legend()
         elif self._cells.n_cells:
             np.copyto(
                 self._cells.cell_data[SERIES_ARRAY], values.ravel(order="F")[self._cell_indices]
@@ -442,11 +458,31 @@ class TimeSeriesView(QWidget):
                 self._plotter.renderer.remove_actor(label, render=False)
         self._legend_label_actors = []
 
-    def _add_legend_labels(self) -> None:
-        """Label the color bar's ticks with the decimal separator of the UI language.
+    def _measurable_view(self) -> bool:
+        """Whether texts can be measured in the 3D view; gives its window the current size.
+
+        The render window only learns the size of the widget at its first render or resize.
+        A view that is not shown has no size yet; its legend is fitted when it is shown.
+        """
+        plotter = self._plotter
+        if plotter is None or not plotter.isVisible():
+            return False
+        render_window = plotter.render_window
+        if render_window is None:
+            return False
+        ratio = plotter.devicePixelRatioF()
+        size = (round(plotter.width() * ratio), round(plotter.height() * ratio))
+        if tuple(render_window.GetSize()) != size:
+            render_window.SetSize(*size)
+        return True
+
+    def _fit_legend(self) -> None:
+        """Fit the color bar's title to the view and label its ticks in the UI language.
 
         VTK prints its own labels with a dot, so they are replaced by text actors, as the
-        main window does for the distance field (:mod:`mrfoundry.app.legend_labels`).
+        main window does for the distance field (:mod:`mrfoundry.app.legend_labels`). In a
+        narrow view the title is wrapped or shortened, but keeps its unit, and fewer ticks
+        or none are labeled. A view that is not shown gets the whole title and all labels.
         """
         self._remove_legend_labels()
         if self._plotter is None or self._bar_title is None or self._value_range is None:
@@ -454,18 +490,55 @@ class TimeSeriesView(QWidget):
         if self._bar_title not in self._plotter.scalar_bars:
             return
         bar = self._plotter.scalar_bars[self._bar_title]
+        renderer = self._plotter.renderer
         low, high = self._value_range
-        texts = legend_tick_texts(
-            low, high, LEGEND_LABEL_COUNT, legend_label_format(low, high), self.decimal_point()
-        )
-        for label in legend_tick_actors(bar, texts, LEGEND_POSITION, LEGEND_SIZE):
-            self._plotter.renderer.add_actor(
-                label, reset_camera=False, pickable=False, render=False
+        number_format = legend_label_format(low, high)
+        title = self.legend_title()
+        if self._measurable_view():
+            title = legend_title_fitted(bar, title, LEGEND_POSITION, LEGEND_SIZE, renderer)
+            labels = legend_tick_actors_fitted(
+                bar,
+                low,
+                high,
+                number_format,
+                self.decimal_point(),
+                LEGEND_POSITION,
+                LEGEND_SIZE,
+                renderer,
             )
+        else:
+            texts = legend_tick_texts(
+                low, high, LEGEND_LABEL_COUNT, number_format, self.decimal_point()
+            )
+            labels = legend_tick_actors(bar, texts, LEGEND_POSITION, LEGEND_SIZE)
+        bar.SetTitle(title)
+        for label in labels:
+            renderer.add_actor(label, reset_camera=False, pickable=False, render=False)
             self._legend_label_actors.append(label)
 
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        """Fit the color bar again once the 3D view has been resized or shown."""
+        # Not the labels: a very narrow view has none, and must get them back when widened.
+        if (
+            event.type() in (QEvent.Type.Resize, QEvent.Type.Show)
+            and watched is self._plotter
+            and self._actor is not None
+        ):
+            self._refit_timer.start()
+        return super().eventFilter(watched, event)
+
+    def _refit_legend(self) -> None:
+        # A closed plotter has no render window and no renderer.
+        if self._plotter is None or self._actor is None or self._plotter.render_window is None:
+            return
+        self._fit_legend()
+        self._plotter.render()
+
     def shown_legend_labels(self) -> list[str]:
-        """The tick labels drawn under the color bar (empty without a color bar)."""
+        """The tick labels drawn under the color bar.
+
+        The list is empty without a color bar, and when the view is too narrow for two labels.
+        """
         return [str(label.GetInput()) for label in self._legend_label_actors]
 
     def shown_values(self) -> NDArray[np.float64] | None:
@@ -483,6 +556,9 @@ class TimeSeriesView(QWidget):
         self._cleared = True
         for widget in (self.slider, self.play_button, self.speed_combo):
             widget.setEnabled(False)
+        self._refit_timer.stop()
+        if self._plotter is not None:
+            self._plotter.removeEventFilter(self)
         self._remove_legend_labels()
         if self._plotter is not None and self._actor is not None:
             self._plotter.remove_actor(self._actor, render=False)
@@ -501,7 +577,7 @@ class TimeSeriesView(QWidget):
         return localize_number(format_significant(value, digits), self.decimal_point())
 
     def legend_title(self) -> str:
-        """Title of the color bar: the quantity and its unit."""
+        """Whole title of the color bar, the quantity and its unit, before it is fitted."""
         return self.tr("{quantity} [{unit}]").format(
             quantity=self._source.quantity, unit=self._source.unit
         )
@@ -525,7 +601,7 @@ class TimeSeriesView(QWidget):
         self._update_time()
         self.range_label.setText(self.range_text())
         if self._actor is not None and self._plotter is not None:
-            self._add_legend_labels()
+            self._fit_legend()
             self._plotter.render()
 
     def _update_play_text(self) -> None:
