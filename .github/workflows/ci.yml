@@ -74,6 +74,9 @@ jobs:
       # test file directly in a tests folder needs no change here. The step fails if a part fails
       # or does not reach its summary line, or if the parts together do not select as many tests
       # as an undivided run. Every output line starts with the name of its part.
+      # The parts write to the log at the same time, so the failed tests of one part are followed
+      # by the output of the others. What failed is therefore repeated at the end of the step and
+      # in the job summary (#2129).
       - name: pytest (not slow)
         shell: bash
         run: |
@@ -93,6 +96,32 @@ jobs:
             line=$(grep -m1 '^collected ' "$1" | grep -oE '[0-9]+ (items?|selected)' | tail -n 1) || true
             echo "${line:-0}" | cut -d ' ' -f 1
           }
+          # report <name> <what went wrong>: adds the failed tests in the log of this pytest run and
+          # its line with the counts to the report. The tests are the FAILED and ERROR lines below
+          # pytest's heading "short test summary info", so a captured log line is not one of them
+          # (it also has more than one space after ERROR). Without such a line (a wrong path, an
+          # internal error) or without the counts (a killed run), the last lines of the output say
+          # more. They get the name of the part in front, so that none of them can start with "::",
+          # which would be a command to the runner. -a: a test may print any bytes.
+          report() {
+            local log="$logs/$1.txt" failed counts
+            tr -d '\r' < "$logs/$1.log" > "$log"
+            failed=$(sed -nE '/^=+ short test summary info =+$/,$p' "$log" | grep -aE '^(FAILED|ERROR) [^ ]') || true
+            counts=$(grep -aE '^=+ .* in [0-9.]+s.* =+$' "$log" | tail -n 1) || true
+            {
+              echo "### $2"
+              echo
+              echo '```text'
+              if [ -n "$failed" ]; then echo "$failed"; fi
+              if [ -n "$counts" ]; then echo "$counts"; else echo "No line with the counts."; fi
+              if [ -z "$failed" ] || [ -z "$counts" ]; then
+                echo "The last lines of the output:"
+                grep -a '[^[:space:]]' "$log" | tail -n 5 | sed "s/^/[$1] /" || true
+              fi
+              echo '```'
+              echo
+            } >> "$logs/report.md"
+          }
 
           names=(app-1 app-2 others all)
           # shellcheck disable=SC2086  # the shell expands the pattern to the files
@@ -106,6 +135,7 @@ jobs:
           pids+=($!)
 
           rc=0
+          : > "$logs/report.md"
           for i in "${!pids[@]}"; do
             code=0
             wait "${pids[$i]}" || code=$?
@@ -115,12 +145,15 @@ jobs:
               if [ "$name" = all ]; then
                 tail -n 50 "$logs/all.log"
                 echo "::error::pytest --collect-only failed with exit code $code, see the lines above."
+                report all "pytest --collect-only failed with exit code $code"
               else
                 echo "::error::pytest part $name failed with exit code $code. Search the log for '[$name] FAILED', '[$name] ERROR' and '[$name] ='."
+                report "$name" "pytest part $name failed with exit code $code"
               fi
             elif [ "$name" != all ] && ! grep -qE '^=+ .*[0-9]+ passed.* in [0-9.]+s' "$logs/$name.log"; then
               rc=1
               echo "::error::pytest part $name ended without its summary line, so not all of its tests ran."
+              report "$name" "pytest part $name ended without its summary line"
             fi
           done
 
@@ -133,7 +166,10 @@ jobs:
           if [ "$parts" -ne "$all" ] || [ "$all" -eq 0 ]; then
             rc=1
             echo "::error::The three parts do not hold the same number of tests as an undivided run (see the line above)."
+            echo "### The three parts selected $parts tests, an undivided run $all" >> "$logs/report.md"
           fi
+          cat "$logs/report.md"
+          cat "$logs/report.md" >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
 
       - name: Constants check
