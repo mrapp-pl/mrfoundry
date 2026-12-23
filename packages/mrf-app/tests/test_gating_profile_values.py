@@ -28,6 +28,8 @@ from mrfoundry.app.gating_profile_values import (
 )
 from mrfoundry.core.constants import Confidence, Constant
 from mrfoundry.core.profile import (
+    MassRange,
+    Preset,
     Profile,
     ProfileQuery,
     ProfileResolver,
@@ -198,7 +200,7 @@ def test_the_effective_head_method_reaches_the_input(
     assert [w.code for w in candidate.warnings] == [WarningCode.LOW_CONFIDENCE]  # the draft
 
 
-@pytest.mark.parametrize("value", [-0.5, 0.0, 1.5])
+@pytest.mark.parametrize("value", [-0.5, 0.0, 1e-310, 1.5])
 def test_a_loss_coefficient_outside_its_definition_is_left_out(
     written: Callable[..., ProfileResolver], value: float
 ) -> None:
@@ -254,6 +256,7 @@ def _override(parameter_id: str, value: float, unit: str) -> ProjectOverride:
         confidence=Confidence.MEDIUM,
         mass_basis="gross_poured",
         pour_time_definition="fictitious_method",
+        effective_head_method="two_heights" if parameter_id == LOSS_COEFFICIENT_ID else None,
     )
 
 
@@ -267,13 +270,17 @@ def test_a_project_override_without_a_source_gets_no_source_key() -> None:
     )
     mu = _only(loss_coefficient_candidates(resolver, ProfileQuery()))
     s = _only(pour_time_candidates(resolver, ProfileQuery()))
-    assert mu.value == LossCoefficientInput(value=0.5, source_keys=())
+    assert mu.value == LossCoefficientInput(
+        value=0.5, source_keys=(), effective_head_method="two_heights"
+    )
     assert s.value == SqrtMassPourTime(
         coefficient_s_per_sqrt_kg=SourcedValue(1.5, ()), mass_basis="gross_poured"
     )
     for candidate in (mu, s):
         assert candidate.source_keys == ()
         assert candidate.valid_range is None
+        assert candidate.mass_basis == "gross_poured"
+        assert candidate.pour_time_definition == "fictitious_method"
         assert candidate.description == "FICTITIOUS reason"
         assert WarningCode.MISSING_SOURCE in [w.code for w in candidate.warnings]
     assert mu.id == "project_override:loss_coefficient"
@@ -299,6 +306,7 @@ def test_a_public_constant_is_a_candidate_unless_it_lacks_the_mass_basis() -> No
     mu = _only(loss_coefficient_candidates(resolver, ProfileQuery()))
     assert (mu.id, mu.source_keys) == ("public:loss_coefficient", ())
     assert mu.value.valid_range == constants[LOSS_COEFFICIENT_ID].valid_range
+    assert mu.valid_range == constants[LOSS_COEFFICIENT_ID].valid_range
     assert WarningCode.MISSING_SOURCE in [w.code for w in mu.warnings]
     found = pour_time_candidates(resolver, ProfileQuery())
     assert found.candidates == ()
@@ -326,6 +334,7 @@ def test_an_invalid_query_is_reported_once(foundry_a: ProfileResolver) -> None:
         pour_time_candidates(foundry_a, query),
         gating_ratio_candidates(foundry_a, query),
         velocity_limit_candidates(foundry_a, query, parameter_id=LIMIT_ID),
+        filter_candidates(foundry_a, query),
     ):
         assert found.candidates == ()
         assert _reasons(found) == [(None, LeftOutReason.NOT_RESOLVED)]
@@ -462,6 +471,84 @@ def test_a_chart_that_does_not_match_or_lacks_the_mass(
     assert pour_time_candidates(resolver, outside) == ProfileCandidates()
 
 
+RANGE = "applies_to = { mass_range_kg = { min = 1.0, max = 5.0 } }"
+
+
+def test_the_mass_range_of_an_entry_reaches_the_candidate(
+    written: Callable[..., ProfileResolver],
+) -> None:
+    text = (
+        _parameter("own_s", 1.5, "s/kg^0.5", f'mass_basis = "casting"\n{RANGE}')
+        + _method("m", "chart", CHART)
+        + _table(f'mass_basis = "casting"\n{RANGE}')
+    )
+    query = ProfileQuery(inputs={"mass_kg": 2.0}, mass_basis="casting")
+    found = pour_time_candidates(written({"process/t.toml": text}), query)
+    assert found.left_out == ()
+    assert [c.mass_range_kg for c in found.candidates] == [MassRange(min=1.0, max=5.0)] * 2
+
+
+def test_entries_that_contradict_their_method_are_left_out(
+    written: Callable[..., ProfileResolver],
+) -> None:
+    text = (
+        _method("m", "chart", CHART)
+        + _table(f'mass_basis = "gross_poured"\n{RANGE}')
+        + _method("root", "sqrt_mass", 'mass_basis = "casting"')
+        + _parameter(
+            "s_one",
+            1.5,
+            "s/kg^0.5",
+            'mass_basis = "gross_poured"\npour_time_definition = "root"',
+        )
+        + _parameter(
+            "s_two", 1.5, "s/kg^0.5", 'mass_basis = "casting"\npour_time_definition = "nowhere"'
+        )
+    )
+    resolver = written({"process/t.toml": text})
+    found = pour_time_candidates(resolver, ProfileQuery(inputs={"mass_kg": 2.0}))
+    assert found.candidates == ()
+    assert _reasons(found) == [
+        (entry_id, LeftOutReason.NOT_AN_INPUT) for entry_id in ("s_one", "s_two", "m")
+    ]
+
+
+def test_a_table_without_a_method_is_named_only_when_it_is_a_matching_chart(
+    written: Callable[..., ProfileResolver],
+) -> None:
+    ranged = written({"process/t.toml": _table(f'mass_basis = "casting"\n{RANGE}')})
+    named = [("chart", LeftOutReason.NOT_AN_INPUT)]
+    assert _reasons(pour_time_candidates(ranged, ProfileQuery())) == named
+    outside = ProfileQuery(inputs={"mass_kg": 7.0})
+    assert pour_time_candidates(ranged, outside) == ProfileCandidates()
+    other = written({"process/t.toml": _table(x_quantity="h_eff_m")})
+    assert pour_time_candidates(other, ProfileQuery()) == ProfileCandidates()
+
+
+def test_a_general_value_does_not_hide_the_one_that_needs_the_mass(
+    written: Callable[..., ProfileResolver],
+) -> None:
+    def pair(parameter_id: str, unit: str) -> str:
+        return _parameter(parameter_id, 0.5, unit, 'entry_id = "general"') + _parameter(
+            parameter_id, 0.6, unit, f'entry_id = "ranged"\n{RANGE}'
+        )
+
+    missing = [("ranged", LeftOutReason.MISSING_MASS)]
+    mu = loss_coefficient_candidates(
+        written({"process/p.toml": pair(LOSS_COEFFICIENT_ID, "1")}), ProfileQuery()
+    )
+    assert [c.value.value for c in mu.candidates] == [0.5]
+    assert _reasons(mu) == missing
+    resolver = written({"process/p.toml": pair(LIMIT_ID, "m/s")})
+    limit = velocity_limit_candidates(resolver, ProfileQuery(), parameter_id=LIMIT_ID)
+    assert len(limit.candidates) == 1
+    assert _reasons(limit) == missing
+    # Refused for its unit, the value still does not hide the other entry.
+    resolver = written({"process/p.toml": pair(LIMIT_ID, "1")})
+    refused = velocity_limit_candidates(resolver, ProfileQuery(), parameter_id=LIMIT_ID)
+    assert _reasons(refused) == [(LIMIT_ID, LeftOutReason.NOT_RESOLVED), *missing]
+
+
 def test_a_coefficient_under_another_id_is_found(
     written: Callable[..., ProfileResolver],
 ) -> None:
@@ -517,6 +604,45 @@ def test_one_preset_id_in_two_profiles_gives_two_candidate_ids(
     assert any("is a draft" in warning.message for warning in b.warnings)
 
 
+def test_a_public_preset_is_found_and_one_for_another_basis_is_refused() -> None:
+    public = Preset.model_validate(
+        {
+            "id": "public_one",
+            "ratio": [1.0, 1.0, 1.0],
+            "system_type": "naturally_pressurized",
+            "mass_basis": "casting",
+            "applies_to": {"mass_range_kg": {"min": 1.0, "max": 5.0}},
+            "description": "FICTITIOUS public preset",
+            "confidence": "medium",
+            "origin": "foundry_practice",
+            "author": "FA",
+            "date": "2026-12-01",
+            "reason": "FICTITIOUS",
+        }
+    )
+    resolver = ProfileResolver(None, public_presets=[public])
+    query = ProfileQuery(inputs={"mass_kg": 2.0}, mass_basis="casting")
+    candidate = _only(gating_ratio_candidates(resolver, query))
+    assert (candidate.id, candidate.source_keys) == ("public:public_one", ())
+    other = gating_ratio_candidates(
+        resolver, query.model_copy(update={"mass_basis": "gross_poured"})
+    )
+    assert other.candidates == ()
+    assert _reasons(other) == [("public_one", LeftOutReason.NOT_RESOLVED)]
+
+
+def test_a_ratio_too_small_for_the_calculation_is_left_out(
+    written: Callable[..., ProfileResolver],
+) -> None:
+    text = (
+        '[[presets]]\nid = "p"\nratio = [1e-310, 1.0, 1.0]\nsystem_type = "unpressurized"\n'
+        f"{ORIGIN}"
+    )
+    found = gating_ratio_candidates(written({"process/p.toml": text}), ProfileQuery())
+    assert found.candidates == ()
+    assert _reasons(found) == [("p", LeftOutReason.NOT_AN_INPUT)]
+
+
 def test_a_preset_for_a_mass_range(written: Callable[..., ProfileResolver]) -> None:
     text = (
         '[[presets]]\nid = "p"\nratio = [1.0, 1.0, 1.0]\nsystem_type = "naturally_pressurized"\n'
@@ -526,7 +652,9 @@ def test_a_preset_for_a_mass_range(written: Callable[..., ProfileResolver]) -> N
     resolver = written({"process/presets.toml": text})
     inputs = {"mass_kg": 2.0}
     fits = ProfileQuery(inputs=inputs, mass_basis="casting")
-    assert _only(gating_ratio_candidates(resolver, fits)).mass_basis == "casting"
+    candidate = _only(gating_ratio_candidates(resolver, fits))
+    assert candidate.mass_basis == "casting"
+    assert candidate.mass_range_kg == MassRange(min=1.0, max=5.0)
     other = gating_ratio_candidates(
         resolver, ProfileQuery(inputs=inputs, mass_basis="gross_poured")
     )
@@ -601,8 +729,10 @@ def test_filters_of_a_draft_without_a_source_or_without_a_criterion(
             f'source = "TODO(source)"\n{extra}\n'
         )
 
-    text = record("one", "min_area_ratio_to_choke = 3.0") + record(
-        "two", "flow_rate_kg_per_s = 1.0"
+    text = (
+        record("one", "min_area_ratio_to_choke = 3.0")
+        + record("two", "flow_rate_kg_per_s = 1.0")
+        + record("three", "capacity_kg_per_m2 = 1e-310")
     )
     resolver = written({"catalogs/filters/f.toml": text})
     found = filter_candidates(resolver, STEEL)
@@ -616,7 +746,24 @@ def test_filters_of_a_draft_without_a_source_or_without_a_criterion(
         WarningCode.LOW_CONFIDENCE,
         WarningCode.LOW_CONFIDENCE,
     ]
-    assert _reasons(found) == [("two", LeftOutReason.NOT_AN_INPUT)]
+    assert candidate.confidence is Confidence.LOW
+    assert _reasons(found) == [
+        ("two", LeftOutReason.NOT_AN_INPUT),
+        ("three", LeftOutReason.NOT_AN_INPUT),
+    ]
+
+
+def test_the_draft_warning_of_a_filter_is_that_of_the_resolver(
+    written: Callable[..., ProfileResolver],
+) -> None:
+    catalog = FIXTURES / "fictitious_foundry_a" / "catalogs" / "filters"
+    text = (catalog / "fictitious_vendor_a.toml").read_text(encoding="utf-8")
+    parameter = _parameter(LIMIT_ID, 0.7, "m/s")
+    resolver = written({"catalogs/filters/f.toml": text, "process/v.toml": parameter})
+    limit = _only(velocity_limit_candidates(resolver, STEEL, parameter_id=LIMIT_ID))
+    (warning,) = _only(filter_candidates(resolver, STEEL)).warnings
+    (expected,) = limit.warnings
+    assert warning == expected.model_copy(update={"quantity": "a_filter_1"})
 
 
 def test_no_filter_for_a_query_without_one(foundry_a: ProfileResolver) -> None:

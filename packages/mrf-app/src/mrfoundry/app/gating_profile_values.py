@@ -11,9 +11,15 @@ default. Of several entries of *one parameter or table id* the resolver takes th
 one, and a project override comes before the profile (:class:`ProfileResolver`); that order is
 the resolver's, not this module's.
 
-**Warnings and sources** are those of the resolver, unchanged. A value without a source has no
-key, so the calculation warns about it again. The resolver does not resolve catalog records, so
-a filter gets the warnings of its own entry, and the draft warning, here.
+**Warnings and sources** are those of the resolver, unchanged, and the caller has to keep
+the warnings: the calculation does not repeat them. An override or a public constant without a
+source has no key; a profile entry has the key of the profile even while its source is
+``TODO(source)``, which only the ``missing_source`` warning says. The resolver does not resolve
+catalog records, so a filter gets the warnings of its own entry, and the draft warning, here.
+
+**Where a value holds** is in :class:`ProfileCandidate`: ``valid_range``, ``input_domain`` and
+``mass_range_kg``. The resolver checked them for the mass of the query, and the calculation does
+not know them, so another mass needs a new query.
 
 **The query is passed on as it is.** It holds one mass with one ``mass_basis`` and one
 ``pour_time_definition``, but the loss coefficient, a pour time coefficient and a chart may
@@ -27,7 +33,12 @@ What a profile does not state is not filled in:
   calculation reports;
 * the number of filters is the engineer's, so a filter gives :class:`FilterCriteria`, the rest
   of a :class:`~mrfoundry.workflow.FilterInput`;
-* a pour time method ``manual`` holds no value, so it is neither a candidate nor left out.
+* a pour time method ``manual``, or ``sqrt_mass`` without a coefficient that matches, holds no
+  value, so it is neither a candidate nor left out.
+
+The resolver does not list its overrides, public constants and the public presets that do not
+match. A pour time coefficient there is found only under :data:`POUR_TIME_COEFFICIENT_ID` or an
+id the profile uses for one, and a public preset that only lacks the mass is not reported.
 """
 
 from __future__ import annotations
@@ -41,8 +52,10 @@ from mrfoundry.core.constants import Confidence, Constant
 from mrfoundry.core.profile import (
     POUR_TIME_UNIT,
     SQRT_MASS_COEFFICIENT_UNIT,
+    AppliesTo,
     FilterRecord,
     MassBasis,
+    MassRange,
     Parameter,
     PourTimeMethodRecord,
     Preset,
@@ -53,6 +66,7 @@ from mrfoundry.core.profile import (
     ProjectOverride,
     ResolutionLayer,
     Resolved,
+    pour_time_method_mismatches,
 )
 from mrfoundry.core.validity import (
     RuleWarning,
@@ -141,7 +155,8 @@ class ProfileCandidate[T]:
         valid_range: The range stated for the value itself; for a chart, its masses. ``None``
             when the entry states none.
         input_domain: The query inputs the value holds for, by name.
-        mass_basis: The mass that the value, its mass range or its ``input_domain`` refers to.
+        mass_range_kg: The masses the entry applies to, the upper bound excluded.
+        mass_basis: The mass that the value, ``mass_range_kg`` or ``input_domain`` refers to.
         pour_time_definition: The pour time method record the value belongs to.
     """
 
@@ -154,6 +169,7 @@ class ProfileCandidate[T]:
     confidence: Confidence
     valid_range: ValidityRange | None = None
     input_domain: Mapping[str, ValidityRange] = field(default_factory=dict)
+    mass_range_kg: MassRange | None = None
     mass_basis: MassBasis | None = None
     pour_time_definition: str | None = None
 
@@ -228,7 +244,7 @@ def pour_time_candidates(
         left_out.extend(problems)
         if resolved is None:
             continue
-        found = _sqrt_mass(resolved)
+        found = _sqrt_mass(resolver, resolved)
         if isinstance(found, LeftOut):
             left_out.append(found)
         else:
@@ -254,7 +270,7 @@ def pour_time_candidates(
                 )
             )
     left_out.extend(_unusable_tables(resolver, query, {method.table for method in methods}))
-    # Two methods may share a chart; what is wrong with the chart itself is said once.
+    # Methods that share a chart find the same chart without a mass; it is named once.
     return ProfileCandidates(candidates=tuple(candidates), left_out=tuple(dict.fromkeys(left_out)))
 
 
@@ -266,18 +282,11 @@ def gating_ratio_candidates(
     if invalid is not None:
         return ProfileCandidates(left_out=(invalid,))
     own = resolver.profile.presets if resolver.profile is not None else ()
-    applicable = resolver.presets(query)
-    # A preset for another mass basis is not in the list; resolving it gives the reason.
-    other_basis = [
-        preset
-        for preset in own
-        if preset not in applicable
-        and query.system in (None, preset.system_type)
-        and resolver.matches(preset.applies_to, query)
-    ]
+    # The resolver does not list a preset for another mass basis, but resolving it says why.
+    any_basis = query.model_copy(update={"mass_basis": None})
     candidates: list[ProfileCandidate[GatingRatioInput]] = []
     left_out: list[LeftOut] = []
-    for preset in (*applicable, *other_basis):
+    for preset in resolver.presets(any_basis):
         try:
             resolved = resolver.preset(preset.id, query)
         except ProfileResolutionError as error:
@@ -298,6 +307,7 @@ def gating_ratio_candidates(
                     source_keys=resolved.result.source_keys,
                 ),
                 description=preset.description,
+                mass_range_kg=preset.applies_to.mass_range_kg,
                 mass_basis=preset.mass_basis,
             )
         )
@@ -344,6 +354,9 @@ def filter_candidates(
     A catalog record has no ``applies_to``, so every filter is a candidate. For a query that
     states ``filter = "none"`` they are all left out.
     """
+    invalid = _invalid_query(resolver, query)
+    if invalid is not None:
+        return ProfileCandidates(left_out=(invalid,))
     profile = resolver.profile
     if profile is None:
         return ProfileCandidates()
@@ -430,8 +443,14 @@ def _missing_mass(
         )
         for entry in entries
         if entry.applies_to.mass_range_kg is not None
-        and resolver.matches(entry.applies_to.model_copy(update={"mass_range_kg": None}), query)
+        and _matches_but_for_mass(resolver, query, entry.applies_to)
     )
+
+
+def _matches_but_for_mass(
+    resolver: ProfileResolver, query: ProfileQuery, applies_to: AppliesTo
+) -> bool:
+    return resolver.matches(applies_to.model_copy(update={"mass_range_kg": None}), query)
 
 
 def _coefficient_ids(resolver: ProfileResolver) -> tuple[str, ...]:
@@ -441,7 +460,7 @@ def _coefficient_ids(resolver: ProfileResolver) -> tuple[str, ...]:
     return tuple(dict.fromkeys((POUR_TIME_COEFFICIENT_ID, *others)))
 
 
-def _sqrt_mass(resolved: Resolved[float]) -> SqrtMassPourTime | LeftOut:
+def _sqrt_mass(resolver: ProfileResolver, resolved: Resolved[float]) -> SqrtMassPourTime | LeftOut:
     entry, coefficient = resolved.entry, resolved.result.value
     if not is_normal_positive(coefficient):
         return _not_an_input(
@@ -453,6 +472,18 @@ def _sqrt_mass(resolved: Resolved[float]) -> SqrtMassPourTime | LeftOut:
             _entry_id(resolved),
             "the pour time coefficient states no mass basis (casting or gross_poured)",
         )
+    # The resolver checks this for an override; a profile loads without the check.
+    if isinstance(entry, Parameter) and entry.pour_time_definition is not None:
+        method = resolver.record(entry.pour_time_definition)
+        if not isinstance(method, PourTimeMethodRecord):
+            return _not_an_input(
+                entry.entry_key,
+                f"pour_time_definition {entry.pour_time_definition!r} is not a pour time method "
+                "record of the profile",
+            )
+        mismatches = pour_time_method_mismatches(entry.unit, basis, method)
+        if mismatches:
+            return _not_an_input(entry.entry_key, "; ".join(mismatches))
     return SqrtMassPourTime(
         coefficient_s_per_sqrt_kg=SourcedValue(coefficient, resolved.result.source_keys),
         mass_basis=basis,
@@ -503,6 +534,12 @@ def _chart(
         return _not_an_input(
             method.id, f"table {entry.entry_key} is over {entry.x_quantity}, not over {_MASS_INPUT}"
         )
+    if entry.mass_basis not in (None, basis):
+        return _not_an_input(
+            method.id,
+            f"table {entry.entry_key} states mass_basis {entry.mass_basis!r}, but the method "
+            f"{basis!r}",
+        )
     if not all(is_normal_positive(time) for time in entry.y):
         return _not_an_input(
             method.id, f"chart {entry.entry_key} has a pour time that is not positive"
@@ -518,6 +555,7 @@ def _chart(
         layer=resolved.layer,
         confidence=resolved.confidence,
         valid_range=chart.domain,
+        mass_range_kg=entry.applies_to.mass_range_kg,
         mass_basis=basis,
         pour_time_definition=method.id,
     )
@@ -535,7 +573,11 @@ def _unusable_tables(
         for table in _tables(resolver)
         if table.id not in named
         and (table.x_quantity, table.y_unit) == (_MASS_INPUT, POUR_TIME_UNIT)
-        and resolver.matches(table.applies_to, query)
+        and (
+            resolver.matches(table.applies_to, query)
+            if _MASS_INPUT in query.inputs
+            else _matches_but_for_mass(resolver, query, table.applies_to)
+        )
     )
 
 
@@ -567,6 +609,7 @@ def _candidate[V, T](
     entry_id: str | None = None,
     valid_range: ValidityRange | None = None,
     input_domain: Mapping[str, ValidityRange] | None = None,
+    mass_range_kg: MassRange | None = None,
     mass_basis: MassBasis | None = None,
     pour_time_definition: str | None = None,
 ) -> ProfileCandidate[T]:
@@ -586,6 +629,7 @@ def _candidate[V, T](
         confidence=resolved.confidence,
         valid_range=valid_range,
         input_domain=dict(input_domain or {}),
+        mass_range_kg=mass_range_kg,
         mass_basis=mass_basis,
         pour_time_definition=pour_time_definition,
     )
@@ -604,6 +648,7 @@ def _parameter_candidate[T](
             entry_id=entry.entry_key,
             valid_range=entry.valid_range,
             input_domain=entry.input_domain,
+            mass_range_kg=entry.applies_to.mass_range_kg,
             mass_basis=entry.checked_mass_basis,
             pour_time_definition=entry.pour_time_definition,
         )
