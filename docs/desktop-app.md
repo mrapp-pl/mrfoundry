@@ -164,7 +164,8 @@ separate settings menu.
 
 The profile is loaded at start, after every change and when **Material > Alloy...** opens, and the
 right corner of the status bar shows the result. It stays there while other messages come and go,
-and needs no dialog:
+and needs no dialog. Only a chosen directory whose path is not valid UTF-8 (possible on Linux)
+opens a message: it is not stored, and the directory chosen before stays set. The status bar shows:
 
 | Status bar | When |
 | --- | --- |

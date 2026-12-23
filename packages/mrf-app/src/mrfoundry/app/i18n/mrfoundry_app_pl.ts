@@ -1671,6 +1671,28 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Wybierz katalog profilu odlewni</translation>
     </message>
     <message>
+        <source>The foundry profile directory {directory} was not stored: its path contains characters that are not valid UTF-8.
+
+No foundry profile is set.</source>
+        <translation>Katalog profilu odlewni {directory} nie został zapamiętany: jego ścieżka zawiera znaki, które nie są poprawnym UTF-8.
+
+Nie jest ustawiony żaden profil odlewni.</translation>
+    </message>
+    <message>
+        <source>The foundry profile directory {directory} was not stored: its path contains characters that are not valid UTF-8.
+
+The directory chosen before stays set: {kept}
+{status}</source>
+        <translation>Katalog profilu odlewni {directory} nie został zapamiętany: jego ścieżka zawiera znaki, które nie są poprawnym UTF-8.
+
+Nadal ustawiony jest katalog wybrany wcześniej: {kept}
+{status}</translation>
+    </message>
+    <message>
+        <source>Foundry profile not changed</source>
+        <translation>Profil odlewni nie został zmieniony</translation>
+    </message>
+    <message>
         <source>Foundry profile not loaded: this installation has no public materials</source>
         <translation>Profil odlewni nie został wczytany: ta instalacja nie zawiera publicznych materiałów</translation>
     </message>
