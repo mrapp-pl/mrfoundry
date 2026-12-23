@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 import trimesh
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QSize
-from PySide6.QtGui import QColor, QFontDatabase
+from PySide6.QtGui import QColor, QFontDatabase, QImage
 from PySide6.QtPdf import QPdfDocument
 
 from mrfoundry.app import cli
@@ -209,7 +209,7 @@ def test_pdf_prints_the_warning_block_of_an_analysis_with_a_warning(tmp_path: Pa
     assert cli.main(["report", str(source), "-o", str(output)]) == cli.EXIT_OK
     document, buffer = _open_pdf(output)
     assert document.status() == QPdfDocument.Status.Ready
-    # Qt prints the page number at the foot of every page: drop it, so that a block that
+    # The renderer prints the page number at the foot of every page: drop it, so that a block that
     # lands on a page break cannot get a number into the middle of the message.
     pages = (
         re.sub(r"\s*\d+\s*$", "", document.getAllText(page).text())
@@ -300,6 +300,64 @@ def test_pdf_warning_block_at_a_page_break_stays_inside_its_frame() -> None:
         buffer.close()
     # Guard: the filler range really put the frame on a page break at least once.
     assert split_seen
+
+
+A4_MM = (210, 297)
+MARGIN_MM = 15.0
+RENDER_DOTS_PER_MM = 10
+
+
+def _ink_mm(document: QPdfDocument, page: int) -> np.ndarray:
+    """The (x, y) positions in mm, from the top left corner of the page, of all printed dots."""
+    size = QSize(A4_MM[0] * RENDER_DOTS_PER_MM, A4_MM[1] * RENDER_DOTS_PER_MM)
+    image = document.render(page, size).convertToFormat(QImage.Format.Format_RGBA8888)
+    dots = np.frombuffer(image.constBits(), np.uint8).reshape(size.height(), size.width(), 4)
+    # The paper is transparent. The lightest ink is the row line of the tables, #ddd.
+    rows, columns = np.nonzero((dots[..., 3] > 128) & (dots[..., :3].min(axis=2) < 235))
+    return np.column_stack((columns, rows)) / RENDER_DOTS_PER_MM
+
+
+def _split_page_number(ink: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The dots above the bottom margin, and the dots in it (the page number)."""
+    in_margin = ink[:, 1] > A4_MM[1] - MARGIN_MM + 0.5
+    return ink[~in_margin], ink[in_margin]
+
+
+@pytest.mark.usefixtures("pdf_fonts")
+def test_pdf_text_fills_the_page_between_the_margins() -> None:
+    # Qt's own ``QTextDocument.print_`` put 20 mm more on every side.
+    document, buffer = _open_pdf_bytes(html_to_pdf_bytes(f"<p>{'word ' * 3000}</p>"))
+    assert document.pageCount() >= 2
+    text, _number = _split_page_number(_ink_mm(document, 0))
+    left, top = text.min(axis=0)
+    right, bottom = A4_MM - text.max(axis=0)
+    # A glyph starts a little inside its line box; a line ends up to one word early, and the
+    # last line of the page leaves less than one line free.
+    assert MARGIN_MM - 0.2 <= left <= MARGIN_MM + 1, left
+    assert MARGIN_MM - 0.2 <= top <= MARGIN_MM + 3, top
+    assert MARGIN_MM - 0.2 <= right <= MARGIN_MM + 12, right
+    assert MARGIN_MM - 0.2 <= bottom <= MARGIN_MM + 7, bottom
+    buffer.close()
+
+
+@pytest.mark.usefixtures("pdf_fonts")
+def test_pdf_tables_reach_both_side_margins_and_every_page_has_its_number(
+    project: Path, tmp_path: Path
+) -> None:
+    output = tmp_path / "report.pdf"
+    assert cli.main(["report", str(project), "-o", str(output)]) == cli.EXIT_OK
+    document, buffer = _open_pdf(output)
+    assert document.pageCount() >= 2
+    for page in range(document.pageCount()):
+        # The row lines of the tables are the widest ink of every page of this report.
+        content, number = _split_page_number(_ink_mm(document, page))
+        assert content[:, 0].min() == pytest.approx(MARGIN_MM, abs=0.3), page
+        assert A4_MM[0] - content[:, 0].max() == pytest.approx(MARGIN_MM, abs=0.3), page
+        assert content[:, 1].min() >= MARGIN_MM - 0.3, page
+        assert len(number), (page, "no page number")
+        assert A4_MM[0] - number[:, 0].max() == pytest.approx(MARGIN_MM, abs=1), page
+        assert document.getAllText(page).text().split()[-1] == str(page + 1)
+    buffer.close()
 
 
 def test_a_pdf_without_a_running_app_leaves_a_qapplication_behind() -> None:
