@@ -942,6 +942,14 @@
         <translation>Podział przepływu wymaga jednego udziału na każdy wlew doprowadzający. Udziały w pliku: {split}, wlewy doprowadzające: {ingates}.</translation>
     </message>
     <message>
+        <source>The number of filters is too large.</source>
+        <translation>Liczba filtrów jest za duża.</translation>
+    </message>
+    <message>
+        <source>The source keys of a value are too long, or cannot be shown.</source>
+        <translation>Klucze źródeł jednej z wartości są za długie albo nie można ich pokazać.</translation>
+    </message>
+    <message>
         <source>Save gating inputs</source>
         <translation>Zapisz dane układu wlewowego</translation>
     </message>
@@ -1068,6 +1076,10 @@
     <message>
         <source>Add a chart point</source>
         <translation>Dodaj punkt wykresu</translation>
+    </message>
+    <message>
+        <source>Pour time chart</source>
+        <translation>Wykres czasu zalewania</translation>
     </message>
     <message>
         <source>Mass the chart is stated for</source>
@@ -1276,6 +1288,10 @@
     <message>
         <source>File: {name}</source>
         <translation>Plik: {name}</translation>
+    </message>
+    <message>
+        <source>Not in the file: values of a pour time method that is not chosen, or of a filter that is switched off.</source>
+        <translation>Poza plikiem pozostają wartości niewybranej metody czasu zalewania albo wyłączonego filtra.</translation>
     </message>
     <message>
         <source>No value is missing or wrong.</source>

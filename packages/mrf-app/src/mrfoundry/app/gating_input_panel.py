@@ -38,7 +38,7 @@ from enum import Enum, auto
 from pathlib import Path
 from typing import Final, cast, get_args
 
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -47,6 +47,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QLineEdit,
     QMessageBox,
     QPushButton,
@@ -122,11 +123,15 @@ _HINT_CHARS = 17
 _MIN_INGATES = 1
 _MIN_CHART_POINTS = 2
 _FILE_SUFFIX = ".toml"
+_FRACTION_DECIMALS = 6
+"""Decimals of a flow fraction that decide whether it is above 1: enough for a typing error."""
 
 _KEY_RE: Final = re.compile(BIBTEX_KEY_PATTERN)
 _KEY_SEPARATOR_RE: Final = re.compile(r"[\s,]+")
 """What separates two source keys: neither a comma nor white space can be part of one."""
 _COUNT_RE: Final = re.compile(r"[0-9]{1,9}")
+_MAX_COUNT = 999_999_999
+"""The largest count that :data:`_COUNT_RE` reads, far above what a calculation accepts."""
 _VERIFIED, _NOT_VERIFIED = "verified", "not_verified"
 
 
@@ -137,6 +142,8 @@ class _Allowed(Enum):
     POSITIVE = auto()
     NOT_NEGATIVE = auto()
     ABOVE_0_TO_1 = auto()
+    FRACTION = auto()
+    """As above, but the last digits are left to the calculation, which tolerates rounding."""
 
     def holds(self, value: float) -> bool:
         match self:
@@ -148,6 +155,8 @@ class _Allowed(Enum):
                 return value >= 0.0
             case _Allowed.ABOVE_0_TO_1:
                 return 0.0 < value <= 1.0
+            case _Allowed.FRACTION:
+                return value > 0.0 and round(value, _FRACTION_DECIMALS) <= 1.0
 
 
 def _same(value: float) -> float:
@@ -223,9 +232,15 @@ class _Entry(QWidget):
         layout.addWidget(self.problem_label)
         layout.addStretch(1)
 
-    def set_label(self, text: str) -> None:
+    def set_label(self, text: str, of: str = "") -> None:
+        """Set the label; ``of`` says what it belongs to where the label alone does not."""
         self.label.setText(text)
-        self.editor.setAccessibleName(text)
+        self.editor.setAccessibleName(f"{of}: {text}" if of else text)
+
+    @property
+    def name(self) -> str:
+        """The label with what it belongs to, which no other entry shares."""
+        return self.editor.accessibleName()
 
     @property
     def problem(self) -> str:
@@ -448,7 +463,7 @@ class _IngateRow(_Row):
             for _ in range(3)
         )
         self.area = _NumberEntry(self, to_si=cm2_to_m2, from_si=m2_to_cm2, required=False)
-        self.split = _NumberEntry(self, allowed=_Allowed.ABOVE_0_TO_1, required=False)
+        self.split = _NumberEntry(self, allowed=_Allowed.FRACTION, required=False)
         self._set_entries(*self.point, self.area, self.split)
 
 
@@ -472,6 +487,7 @@ class _RowList[RowT: _Row](QWidget):
 
     changed = Signal()
     count_changed = Signal()
+    """The user added or removed a row."""
 
     def __init__(self, parent: QWidget, row_type: Callable[[QWidget], RowT], at_least: int) -> None:
         super().__init__(parent)
@@ -518,12 +534,33 @@ class _RowList[RowT: _Row](QWidget):
         self.rows[-1].entries[0].editor.setFocus()
 
     def _remove_by_user(self, row: RowT) -> None:
-        # Before the row goes, or the focus lands wherever Qt puts it.
-        self.add_button.setFocus()
+        # Before the row goes, or the focus lands wherever Qt puts it: on the row that takes its
+        # place, or on the one before it.
+        index = self.rows.index(row)
+        others = self.rows[index + 1 :] or self.rows[:index]
+        last = index == len(self.rows) - 1
+        if others:
+            others[-1 if last else 0].entries[0].editor.setFocus()
+        else:
+            self.add_button.setFocus()
         self._remove(row)
         self._update_remove_buttons()
         self.count_changed.emit()
         self.changed.emit()
+
+
+def _in_layout_order(layout: QLayout) -> Iterator[QWidget]:
+    """The widgets of ``layout`` as they stand on the screen, each before those inside it."""
+    for index in range(layout.count()):
+        item = layout.itemAt(index)
+        if item is None:
+            continue
+        widget, inner = item.widget(), item.layout()
+        if widget is not None:
+            yield widget
+            inner = widget.layout()
+        if inner is not None:
+            yield from _in_layout_order(inner)
 
 
 def _given[ValueT](value: ValueT | None) -> ValueT:
@@ -567,6 +604,10 @@ class GatingInputPanel(QDockWidget):
         self._font_timer.setSingleShot(True)
         self._font_timer.setInterval(0)
         self._font_timer.timeout.connect(self._fit_width)
+        self._focus_timer = QTimer(self)
+        self._focus_timer.setSingleShot(True)
+        self._focus_timer.setInterval(0)
+        self._focus_timer.timeout.connect(self._show_focused)
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
         """Decimal separator of the UI language (set by the window); a dot by default."""
 
@@ -658,7 +699,8 @@ class GatingInputPanel(QDockWidget):
             entry.changed.connect(self._on_changed)
         for rows in (self.chart_points, self.ingates, self.risers):
             rows.changed.connect(self._on_changed)
-            rows.count_changed.connect(self._retranslate_rows)
+            rows.count_changed.connect(self._on_rows_changed)
+        self._set_tab_order()
         self._saved_state = self._state()
         self.retranslate_ui()
 
@@ -734,16 +776,53 @@ class GatingInputPanel(QDockWidget):
             unused |= {self.filter_count, *self.filter_capacity, *self.filter_ratio}
         return unused
 
-    def _state(self) -> object:
-        """Everything entered, also in a hidden field, to tell whether it was saved."""
+    def _state(self, *, in_file: bool = False) -> object:
+        """Everything entered, to tell whether it was saved.
+
+        With ``in_file`` the fields that a file does not hold, those of a pour time method that is
+        not chosen and of an absent filter, count as empty.
+        """
+        left_out = self._unused_entries() if in_file else set()
+
+        def state(entry: _Entry) -> object:
+            return None if entry in left_out or entry.is_blank else entry.state()
+
+        chart = [tuple(map(state, row.entries)) for row in self.chart_points.rows]
+        if self.pour_time_method.choice != PourTimeMethod.CHART and not any(map(any, chart)):
+            chart = []  # empty rows of a method that is not chosen are no input
         return (
-            tuple(entry.state() for entry in self._fixed_entries()),
+            tuple(map(state, self._fixed_entries())),
+            tuple(chart),
             tuple(
-                tuple(tuple(entry.state() for entry in row.entries) for row in rows)
-                for rows in (self.chart_points.rows, self.ingates.rows, self.risers.rows)
+                tuple(tuple(map(state, row.entries)) for row in rows)
+                for rows in (self.ingates.rows, self.risers.rows)
             ),
             self.filters_check.isChecked(),
         )
+
+    def _on_rows_changed(self) -> None:
+        self._retranslate_rows()
+        self._set_tab_order()
+        self._focus_timer.start()
+
+    def _set_tab_order(self) -> None:
+        """Let Tab follow the fields down the panel: Qt puts a new row after everything else."""
+        stops = [
+            widget
+            for widget in _in_layout_order(self._body_layout)
+            if widget.focusPolicy() & Qt.FocusPolicy.TabFocus
+        ]
+        for before, after in itertools.pairwise(stops):
+            QWidget.setTabOrder(before, after)
+
+    def _show_focused(self) -> None:
+        """Scroll to the field that has the focus."""
+        # A widget that was added or shown just now gets its place first.
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
+        focused = self.focusWidget()
+        body = self.scroll_area.widget()
+        if focused is not None and body is not None and body.isAncestorOf(focused):
+            self.scroll_area.ensureWidgetVisible(focused)
 
     def _on_changed(self) -> None:
         if self._loading:
@@ -815,10 +894,12 @@ class GatingInputPanel(QDockWidget):
             )
         if entry.allowed.holds(value):
             return ""
+        up_to_one = self.tr("Must be greater than 0 and at most 1.")
         texts = {
             _Allowed.POSITIVE: self.tr("Must be greater than 0."),
             _Allowed.NOT_NEGATIVE: self.tr("Must not be negative."),
-            _Allowed.ABOVE_0_TO_1: self.tr("Must be greater than 0 and at most 1."),
+            _Allowed.ABOVE_0_TO_1: up_to_one,
+            _Allowed.FRACTION: up_to_one,
         }
         return texts[entry.allowed]
 
@@ -891,6 +972,11 @@ class GatingInputPanel(QDockWidget):
         """Whether something was entered that is in no file."""
         return self._state() != self._saved_state
 
+    @property
+    def _only_left_out_is_unsaved(self) -> bool:
+        """Whether all that is in no file is what a file cannot hold: saving does not help."""
+        return self.is_modified and self._state(in_file=True) == self._saved_state
+
     def inputs(self) -> GatingInputs | None:
         """The inputs of the calculation, or ``None`` while a value is missing or wrong."""
         if self._problems():
@@ -898,9 +984,17 @@ class GatingInputPanel(QDockWidget):
         return self._content(self._path or Path()).to_inputs()
 
     def _save_problems(self) -> list[_Entry]:
-        """The entries that keep the inputs from being saved: the file may lack a gate level."""
+        """The entries that keep the inputs from being saved, from top to bottom.
+
+        The file may lack a gate level.
+        """
+        problems = self._problems()
         return [
-            entry for entry in self._problems() if not (entry is self.gate_level and entry.is_blank)
+            widget
+            for widget in _in_layout_order(self._body_layout)
+            if isinstance(widget, _Entry)
+            and widget in problems
+            and not (widget is self.gate_level and widget.is_blank)
         ]
 
     def _content(self, path: Path) -> GatingInputFile:
@@ -983,6 +1077,44 @@ class GatingInputPanel(QDockWidget):
                 )
             case PourTimeMethod.MANUAL:
                 return ManualPourTime(pour_time_s=_given(self.manual_time.value))
+
+    def _cannot_show(self, content: GatingInputFile) -> str:
+        """Why a field cannot hold a value of ``content``, or an empty text."""
+        split, count = content.flow_split, len(content.ingates)
+        if split is not None and len(split) != count:
+            return self.tr(
+                "The flow split needs one fraction per ingate. Fractions in the file: {split}, "
+                "ingates: {ingates}."
+            ).format(split=len(split), ingates=count)
+        filters = content.filters
+        if filters is not None and filters.count > _MAX_COUNT:
+            return self.tr("The number of filters is too large.")
+        sourced: list[SourcedValue | LossCoefficientInput | GatingRatioInput | ChartPourTime] = [
+            content.density_liquid_kg_per_m3,
+            content.density_solid_kg_per_m3,
+            content.gravity_m_per_s2,
+            content.loss_coefficient,
+            content.gating_ratio,
+            content.velocity_limit.velocity_limit_m_per_s,
+        ]
+        if isinstance(content.pour_time, SqrtMassPourTime):
+            sourced.append(content.pour_time.coefficient_s_per_sqrt_kg)
+        elif isinstance(content.pour_time, ChartPourTime):
+            sourced.append(content.pour_time)
+        if filters is not None:
+            criteria = (filters.capacity_kg_per_m2, filters.filter_to_choke_ratio)
+            sourced += [value for value in criteria if value is not None]
+        # A line edit cuts a very long text and drops a byte order mark.
+        probe = _SourceEntry(self)
+        probe.hide()
+        try:
+            for value in sourced:
+                probe.set_keys(value.source_keys)
+                if probe.keys != value.source_keys:
+                    return self.tr("The source keys of a value are too long, or cannot be shown.")
+        finally:
+            probe.deleteLater()
+        return ""
 
     def _show_content(self, content: GatingInputFile) -> None:
         """Put ``content`` into the fields and empty every field it has no value for."""
@@ -1095,18 +1227,15 @@ class GatingInputPanel(QDockWidget):
             _log.warning("cannot load gating inputs: %s", error)
             self._show_error(title, f"{unchanged.format(name=path.name)}\n\n{error.message}")
             return False
-        split = content.flow_split
-        if split is not None and len(split) != len(content.ingates):
-            reason = self.tr(
-                "The flow split needs one fraction per ingate. Fractions in the file: {split}, "
-                "ingates: {ingates}."
-            ).format(split=len(split), ingates=len(content.ingates))
+        reason = self._cannot_show(content)
+        if reason:
             self._show_error(title, f"{unchanged.format(name=path.name)}\n\n{reason}")
             return False
         self._show_content(content)
         self._path = path
         self._saved_state = self._state()
         self.retranslate_ui()
+        self._set_tab_order()
         self.scroll_area.verticalScrollBar().setValue(0)
         self.inputs_changed.emit()
         return True
@@ -1124,7 +1253,7 @@ class GatingInputPanel(QDockWidget):
         if not chosen:
             return False
         path = Path(chosen)
-        if not file_suffix(path):
+        if _FILE_SUFFIX not in (file_suffix(path).lower(), path.name.lower()):
             # The dialog asked about the name without the suffix only.
             path = path.with_name(path.name + _FILE_SUFFIX)
             if not self._may_replace(path):
@@ -1147,7 +1276,7 @@ class GatingInputPanel(QDockWidget):
             self._show_error(self.tr("Cannot save gating inputs"), f"{text}\n\n{error.message}")
             return False
         self._path = path
-        self._saved_state = self._state()
+        self._saved_state = self._state(in_file=True)
         self._refresh()
         return True
 
@@ -1161,10 +1290,10 @@ class GatingInputPanel(QDockWidget):
             self.tr(
                 "Values that are missing or wrong: {count}. Each one is named below its field. "
                 "The first is: {field}"
-            ).format(count=len(wrong), field=wrong[0].label.text()),
+            ).format(count=len(wrong), field=wrong[0].name),
         )
         wrong[0].editor.setFocus()
-        self.scroll_area.ensureWidgetVisible(wrong[0])
+        self._focus_timer.start()
         return False
 
     def _may_replace(self, path: Path) -> bool:
@@ -1191,6 +1320,15 @@ class GatingInputPanel(QDockWidget):
         if not self.is_modified:
             return True
         buttons = QMessageBox.StandardButton
+        if self._only_left_out_is_unsaved:
+            answer = QMessageBox.question(
+                self,
+                self.tr("Unsaved changes"),
+                f"{self._left_out_text()} {self.tr('Discard them?')}",
+                buttons.Discard | buttons.Cancel,
+                buttons.Cancel,
+            )
+            return answer == buttons.Discard
         answer = QMessageBox.question(
             self,
             self.tr("Unsaved changes"),
@@ -1272,7 +1410,7 @@ class GatingInputPanel(QDockWidget):
         self._label_sourced(self.coefficient, self.tr("Pour time coefficient (s/√kg)"))
         self.coefficient_basis.set_label(self.tr("Mass the coefficient is stated for"))
         self.chart_points.add_button.setText(self.tr("Add a chart point"))
-        self.chart_source.set_label(self._source_label())
+        self.chart_source.set_label(self._source_label(), of=self.tr("Pour time chart"))
         self.chart_basis.set_label(self.tr("Mass the chart is stated for"))
         self.manual_time.set_label(self.tr("Pour time (s)"))
 
@@ -1287,7 +1425,7 @@ class GatingInputPanel(QDockWidget):
             strict=True,
         ):
             entry.set_label(text)
-        self.ratio_source.set_label(self._source_label())
+        self.ratio_source.set_label(self._source_label(), of=self.ratio_heading.text())
         self.system_type.set_label(self.tr("System type"))
 
         self.velocity_heading.setText(self.tr("Ingate velocity"))
@@ -1325,7 +1463,7 @@ class GatingInputPanel(QDockWidget):
 
     def _label_sourced(self, entries: _SourcedEntries, text: str) -> None:
         entries.number.set_label(text)
-        entries.source.set_label(self._source_label())
+        entries.source.set_label(self._source_label(), of=text)
 
     def _retranslate_choices(self) -> None:
         basis = {"casting": self.tr("casting mass"), "gross_poured": self.tr("gross poured mass")}
@@ -1390,16 +1528,17 @@ class GatingInputPanel(QDockWidget):
                 row.remove_button.setText(remove)
                 row.remove_button.setAccessibleName(f"{remove}: {text}")
         for point in self.chart_points.rows:
-            point.mass.set_label(self.tr("Mass (kg)"))
-            point.pour_time.set_label(self.tr("Pour time (s)"))
+            point.mass.set_label(self.tr("Mass (kg)"), of=point.heading.text())
+            point.pour_time.set_label(self.tr("Pour time (s)"), of=point.heading.text())
         for ingate in self.ingates.rows:
             axes = (self.tr("X (mm)"), self.tr("Y (mm)"), self.tr("Z (mm)"))
+            name = ingate.heading.text()
             for entry, text in zip(ingate.point, axes, strict=True):
-                entry.set_label(text)
-            ingate.area.set_label(self.tr("Area (cm², optional)"))
-            ingate.split.set_label(self.tr("Fraction of the flow, 0 to 1 (optional)"))
+                entry.set_label(text, of=name)
+            ingate.area.set_label(self.tr("Area (cm², optional)"), of=name)
+            ingate.split.set_label(self.tr("Fraction of the flow, 0 to 1 (optional)"), of=name)
         for riser in self.risers.rows:
-            riser.volume.set_label(self.tr("Volume (cm³)"))
+            riser.volume.set_label(self.tr("Volume (cm³)"), of=riser.heading.text())
 
     def file_text(self) -> str:
         """Return the file of the inputs and whether something is not saved."""
@@ -1407,7 +1546,17 @@ class GatingInputPanel(QDockWidget):
             name = self.tr("File: none yet")
         else:
             name = self.tr("File: {name}").format(name=self._path.name)
-        return f"{name}\n{self.tr('Unsaved changes')}" if self.is_modified else name
+        if not self.is_modified:
+            return name
+        if self._only_left_out_is_unsaved:
+            return f"{name}\n{self._left_out_text()}"
+        return f"{name}\n{self.tr('Unsaved changes')}"
+
+    def _left_out_text(self) -> str:
+        return self.tr(
+            "Not in the file: values of a pour time method that is not chosen, or of a filter "
+            "that is switched off."
+        )
 
     def status_text(self) -> str:
         """Return how many values are missing or wrong."""
