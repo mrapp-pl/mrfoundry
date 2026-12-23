@@ -263,7 +263,9 @@ there: at most 5e-14 relative). A numerical tolerance, not a physical constant.
 The same value is used for position and orientation, scaled to the size of the shape: the
 center of mass may differ by ``STEP_VERIFY_RTOL`` times the diagonal of the bounding box, and
 each entry of the inertia matrix (about the center of mass) by ``STEP_VERIFY_RTOL`` times
-volume times diagonal squared. The repository has no separate bound for these quantities.
+volume times diagonal squared. The box is that of the faces: an edge outside any face, such as
+an infinite construction line, does not count. The repository has no separate bound for these
+quantities.
 
 A shape without solids whose volume is at most ``STEP_VERIFY_RTOL`` times area times diagonal
 (for example a flat open shell) counts as a shape without volume: its volume in OCCT is zero or
@@ -1491,8 +1493,21 @@ def _mass_properties(
 
 
 def _bounding_box_diagonal_m(shape: TopoDS_Shape) -> float:
+    """The diagonal of the bounding box of the faces of ``shape`` in meters.
+
+    Only the faces have the volume, area, center of mass and inertia matrix that the
+    tolerances scaled with this size are for, so only they are measured: an infinite
+    construction line next to a solid would open the box, and OCCT puts the corners of an open
+    box at its own "infinite" value, which made the tolerances too large to fail (#1866). A
+    shape without faces is measured whole.
+    """
     box = Bnd_Box()
-    BRepBndLib.Add_s(shape, box)
+    faces = TopExp_Explorer(shape, TopAbs_FACE)
+    while faces.More():
+        BRepBndLib.Add_s(faces.Current(), box)
+        faces.Next()
+    if box.IsVoid():
+        BRepBndLib.Add_s(shape, box)
     return float(box.CornerMin().Distance(box.CornerMax()))
 
 
