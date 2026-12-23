@@ -328,11 +328,15 @@ def _part21_ascii(text: str) -> str:
     hex digits (UTF-16 code unit) per character plus ``\X0\``, or ``\X4\`` plus eight hex
     digits (ISO 10646 code point) for characters above U+FFFF. OCCT writes such escapes
     through unchanged and decodes them when it reads the header (checked with OCCT 8.0).
-    Backslashes and apostrophes in ``text`` are escaped by OCCT itself.
+    Backslashes and apostrophes in ``text`` are escaped by OCCT itself. A lone surrogate
+    (a byte of a file name that is not valid UTF-8) is no ISO 10646 character; it is written
+    as U+FFFD, the replacement character.
     """
     out: list[str] = []
     for char in text:
         code = ord(char)
+        if 0xD800 <= code <= 0xDFFF:
+            code = 0xFFFD
         if code < 0x80:
             out.append(char)
         elif code <= 0xFFFF:
@@ -582,7 +586,7 @@ def _read_step_in_process(
     # in the transfer (#705).
     _reject_damaged_files(reader, file_path)
     with _occt_messages_silenced():
-        read_status = reader.ReadFile(str(file_path))
+        read_status = _read_by_name_or_stream(file_path, reader.ReadFile, reader.ReadStream)
     if read_status != IFSelect_RetDone:
         raise StepError(f"cannot parse STEP file: {file_path}")
     try:
@@ -614,6 +618,27 @@ def _read_step_in_process(
     return shape, unit
 
 
+def _read_by_name_or_stream[Status](
+    file_path: Path,
+    by_name: Callable[[str], Status],
+    by_stream: Callable[[str, io.BytesIO], Status],
+) -> Status:
+    """Let OCCT read ``file_path`` by its name, or from memory if OCCT cannot take the name.
+
+    OCP passes a path to OCCT as UTF-8 and raises ``TypeError`` for a string with a lone
+    surrogate, which is how Python spells a file name that is not valid UTF-8 (#1873). The
+    content of such a file is given to OCCT as a stream instead; the name OCCT gets with it
+    is only a label.
+    """
+    name = str(file_path)
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        label = name.encode("utf-8", "replace").decode("utf-8")
+        return by_stream(label, io.BytesIO(file_path.read_bytes()))
+    return by_name(name)
+
+
 def _brep_bytes(shape: TopoDS_Shape) -> bytes:
     """``shape`` in OCCT's binary BRep format (``BinTools::Write``), triangulations included."""
     stream = io.BytesIO()
@@ -639,22 +664,45 @@ def _picklable(error: BaseException) -> BaseException:
     return error
 
 
-def _silence_standard_streams() -> None:
+# The lowest descriptor on POSIX that is not stdin, stdout or stderr.
+_FIRST_FREE_DESCRIPTOR = 3
+
+
+def _duplicate_above_standard_streams(descriptor: int) -> int:
+    """A duplicate of ``descriptor`` from 3 up (POSIX only), whatever other threads open."""
+    if sys.platform == "win32":
+        raise NotImplementedError("descriptors are not inherited on Windows")
+    import fcntl
+
+    return fcntl.fcntl(descriptor, fcntl.F_DUPFD_CLOEXEC, _FIRST_FREE_DESCRIPTOR)
+
+
+def _silence_standard_streams(closed_at_start: tuple[int, ...] = ()) -> None:
     """Send this process's stdout and stderr (file descriptors 1 and 2) to the null device.
 
     Used in the reader process: OCCT may print there in spite of
     :func:`_occt_messages_silenced`, and so does a crash. The caller's output must stay clean.
+
+    ``closed_at_start`` holds those of the two that were closed when the caller started. Such
+    a descriptor can be a pipe of ``multiprocessing`` here: the caller sees the end of the one
+    this process holds open as the end of this process, and would then wait for it without
+    end (#1873). A duplicate, never closed, keeps the pipe open.
     """
+    if sys.platform != "win32":
+        for descriptor in closed_at_start:
+            with contextlib.suppress(OSError):  # still closed
+                _duplicate_above_standard_streams(descriptor)
     null = os.open(os.devnull, os.O_WRONLY)
     try:
         for descriptor in (1, 2):
             with contextlib.suppress(OSError):
                 os.dup2(null, descriptor)
     finally:
-        os.close(null)
+        if null not in (1, 2):  # with closed streams the null device itself can be 1 or 2
+            os.close(null)
 
 
-def _serve_step_reads(connection: Connection) -> None:
+def _serve_step_reads(connection: Connection, closed_at_start: tuple[int, ...]) -> None:
     """Main loop of a reader process: read the STEP files the parent sends, one at a time.
 
     Each request is ``(path, assumed_unit, working directory)``: the process changes to the
@@ -663,10 +711,11 @@ def _serve_step_reads(connection: Connection) -> None:
     answer is ``(BRep bytes, unit)`` or the
     exception :func:`_read_step_in_process` raised. The loop ends when the parent closes the
     pipe. Ctrl+C is left to the parent, which stops this process if it is interrupted.
+    ``closed_at_start``: see :func:`_silence_standard_streams`.
     """
     with contextlib.suppress(ValueError, OSError):  # no SIGINT outside the main thread
         signal.signal(signal.SIGINT, signal.SIG_IGN)
-    _silence_standard_streams()
+    _silence_standard_streams(closed_at_start)
     while True:
         try:
             path, assumed_unit, working_directory = connection.recv()
@@ -692,6 +741,68 @@ def _serve_step_reads(connection: Connection) -> None:
 _STEP_READ_CONTEXT = multiprocessing.get_context("spawn")
 
 
+def _above_standard_streams(connection: Connection) -> Connection:
+    """``connection``, moved to another descriptor if it has that of a standard stream.
+
+    A program started with closed standard streams (``>&- 2>&-``) has the descriptors 0 to 2
+    free, and the system gives the lowest free one to the next pipe. The reader process
+    inherits its end of the pipe under the same number, and :func:`_silence_standard_streams`
+    would replace it with the null device (#1873). POSIX only.
+    """
+    if connection.fileno() >= _FIRST_FREE_DESCRIPTOR:
+        return connection
+    try:
+        moved = _duplicate_above_standard_streams(connection.fileno())
+    finally:
+        connection.close()
+    return Connection(moved)
+
+
+def _output_descriptors_closed_at_start() -> tuple[int, ...]:
+    """Which of the descriptors 1 and 2 were closed when this program started.
+
+    Python then sets ``sys.__stdout__`` or ``sys.__stderr__`` to ``None``. The descriptors
+    themselves do not tell it: a file or pipe opened later can have the number.
+    """
+    streams = ((1, sys.__stdout__), (2, sys.__stderr__))
+    return tuple(descriptor for descriptor, stream in streams if stream is None)
+
+
+# One thread at a time fills the closed standard descriptors: a second one would see them open
+# and lose them when the first one closes them again.
+_STANDARD_DESCRIPTORS_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def _standard_descriptors_filled() -> Iterator[None]:
+    """Keep closed standard descriptors on the null device while the block runs.
+
+    So the pipes ``multiprocessing`` opens for a reader process do not stay on the closed
+    standard streams of the program (#1873). It cannot be relied on alone: another thread can
+    hold one of the descriptors while they are filled and close it right after. The reader
+    works then too, see :func:`_above_standard_streams` and :func:`_silence_standard_streams`.
+
+    Nothing to do on Windows, where ``multiprocessing`` passes handles, not descriptors.
+    """
+    if sys.platform == "win32":
+        yield
+        return
+    with _STANDARD_DESCRIPTORS_LOCK:
+        filled: list[int] = []
+        try:
+            while True:
+                descriptor = os.open(os.devnull, os.O_RDWR)
+                if descriptor >= _FIRST_FREE_DESCRIPTOR:
+                    os.close(descriptor)
+                    break
+                filled.append(descriptor)
+                os.set_inheritable(descriptor, True)
+            yield
+        finally:
+            for descriptor in filled:
+                os.close(descriptor)
+
+
 class _StepReader:
     """A reader process (:func:`_serve_step_reads`) and the parent's end of its pipe.
 
@@ -700,11 +811,17 @@ class _StepReader:
     """
 
     def __init__(self) -> None:
-        here, there = _STEP_READ_CONTEXT.Pipe()
-        self._process = _STEP_READ_CONTEXT.Process(
-            target=_serve_step_reads, args=(there,), name="mrfoundry-step-reader", daemon=True
-        )
-        self._process.start()
+        with _standard_descriptors_filled():
+            here, there = _STEP_READ_CONTEXT.Pipe()
+            if sys.platform != "win32":  # Windows passes handles to the process, not descriptors
+                here, there = _above_standard_streams(here), _above_standard_streams(there)
+            self._process = _STEP_READ_CONTEXT.Process(
+                target=_serve_step_reads,
+                args=(there, _output_descriptors_closed_at_start()),
+                name="mrfoundry-step-reader",
+                daemon=True,
+            )
+            self._process.start()
         there.close()
         self._connection = here
 
@@ -897,8 +1014,13 @@ def _parsed_model(reader: STEPControl_Reader, file_path: Path) -> StepData_StepM
     """
     model = StepData_StepModel()
     workspace = reader.WS()
+    library, protocol = workspace.WorkLibrary(), workspace.Protocol()
     with _occt_messages_silenced():
-        status = workspace.WorkLibrary().ReadFile(str(file_path), model, workspace.Protocol())
+        status = _read_by_name_or_stream(
+            file_path,
+            lambda name: library.ReadFile(name, model, protocol),
+            lambda name, stream: library.ReadStream(name, stream, model, protocol),
+        )
     return model if status == _WORK_LIBRARY_READ_OK else None
 
 
@@ -1351,9 +1473,11 @@ def write_step(
         NotADirectoryError: the parent of ``path`` exists but is not a directory, or
             ``path`` is a symbolic link whose target's parent is not a directory (the error
             names ``path``). Nothing is written.
-        OSError: ``path`` is a symbolic link that loops (``errno.ELOOP``, naming ``path``),
-            or the temporary file cannot be created or moved into place (for example no
-            permission).
+        OSError: ``path`` is a symbolic link that loops (``errno.ELOOP``), or the temporary
+            file cannot be created, written or moved into place (for example no permission or
+            a full disk). The class and ``errno`` are those of the operating system's error,
+            and ``filename`` is ``path``, never the temporary file. An error without
+            ``errno`` has ``path`` in its text only.
     """
     if schema not in _OCCT_SCHEMA:
         raise ValueError(f"unsupported STEP schema {schema!r}; use one of {sorted(_OCCT_SCHEMA)}")
@@ -1380,20 +1504,42 @@ def write_step(
     file_path = Path(path)
     _check_target_path(file_path)
     target = _resolve_write_target(file_path)
-    fd, temp_name = create_temp_file(
-        target.parent, prefix=_temp_prefix(target.name), suffix=_TEMP_SUFFIX
-    )
-    os.close(fd)
+    name = file_path.name if header_file_name is None else header_file_name
+    # Created before the translation, which can take seconds: a folder that cannot be written
+    # is reported at once.
     try:
-        name = file_path.name if header_file_name is None else header_file_name
-        _write_step_file(shape, Path(temp_name), schema, timestamp, name)
+        fd, temp_name = create_temp_file(
+            target.parent, prefix=_temp_prefix(target.name), suffix=_TEMP_SUFFIX
+        )
+    except OSError as error:
+        raise _write_error(error, file_path) from error
+    try:
+        os.close(fd)
+        content = _step_file_bytes(shape, file_path, schema, timestamp, name)
+        Path(temp_name).write_bytes(content)
         if verify:
             verify_step_file(shape, temp_name)
         os.replace(temp_name, target)
-    except BaseException:
+    except BaseException as error:
         with contextlib.suppress(OSError):
             os.unlink(temp_name)
+        if isinstance(error, StepVerificationError):
+            message = str(error).replace(temp_name, str(file_path))
+            raise StepVerificationError(message) from error
+        if isinstance(error, OSError):
+            raise _write_error(error, file_path, temp_name) from error
         raise
+
+
+def _write_error(error: OSError, file_path: Path, temp_name: str | None = None) -> OSError:
+    """An error like ``error`` that names ``file_path`` instead of the temporary file."""
+    reason = error.strerror or str(error)  # some errors have only a text
+    if temp_name is not None:
+        reason = reason.replace(temp_name, str(file_path))
+    if error.errno is None:
+        # Only a text: with a ``filename``, ``OSError`` would print "[Errno None]" before it.
+        return type(error)(f"cannot write the STEP file {file_path}: {reason}")
+    return type(error)(error.errno, f"cannot write the STEP file: {reason}", str(file_path))
 
 
 def _resolve_write_target(file_path: Path) -> Path:
@@ -1439,10 +1585,9 @@ def _resolve_write_target(file_path: Path) -> Path:
 def _check_target_path(file_path: Path) -> None:
     """Reject a STEP target that cannot be written, before any temporary file is created.
 
-    Without this check the error would name the hidden temporary file in the target
-    directory instead of ``file_path``. The check is not atomic: if the file system changes
-    between it and the write, the later OS error may still name the temporary file, which
-    is removed all the same.
+    The error says what is wrong with ``file_path`` itself. The check is not atomic: if the
+    file system changes between it and the write, :func:`write_step` reports the later error
+    of the operating system.
 
     Raises:
         IsADirectoryError: ``file_path`` is an existing directory.
@@ -1714,7 +1859,7 @@ def _renumber_products(text: str, base: str) -> str:
     return pattern.sub(replace, text)
 
 
-def _normalize_product_index(file_path: Path) -> None:
+def _normalize_product_index(content: bytes) -> bytes:
     """Make the product counters in PRODUCT names independent of earlier exports.
 
     OCCT appends a counter (``Open CASCADE STEP translator 8.0 7``) to the product name
@@ -1722,17 +1867,22 @@ def _normalize_product_index(file_path: Path) -> None:
     (``STEPConstruct_ContextTool::NextIndex``); the public API has no way to reset it.
     Without this step the second export in a process differs from the first. The leading
     counters are renumbered 1..n in order of first appearance (see
-    :func:`_renumber_products`). The file is read and written as Latin-1, so every other
-    byte is preserved exactly.
+    :func:`_renumber_products`). The content is decoded and encoded as Latin-1, so every
+    other byte is preserved exactly.
     """
     base = Interface_Static.CVal_s("write.step.product.name")
-    text = file_path.read_text(encoding="latin-1")
-    file_path.write_text(_renumber_products(text, base), encoding="latin-1", newline="")
+    return _renumber_products(content.decode("latin-1"), base).encode("latin-1")
 
 
-def _write_step_file(
+def _step_file_bytes(
     shape: TopoDS_Shape, file_path: Path, schema: StepSchema, timestamp: str, file_name: str
-) -> None:
+) -> bytes:
+    """The content of the STEP file of ``shape``; ``file_path`` only names it in errors.
+
+    OCCT writes to memory and not to the file: when OCCT cannot write a file it returns a
+    status without the reason (a full disk, for example), while Python's own write raises
+    the error of the operating system (#1873).
+    """
     with _WRITER_LOCK:
         writer = STEPControl_Writer()
         saved = {
@@ -1748,11 +1898,12 @@ def _write_step_file(
             if transfer_status != IFSelect_RetDone:
                 raise StepError(f"cannot translate shape to STEP {schema}")
             _set_header(writer, timestamp, file_name)
+            stream = io.BytesIO()
             with _occt_messages_silenced():
-                write_status = writer.Write(str(file_path))
+                write_status = writer.WriteStream(stream)
             if write_status != IFSelect_RetDone:
                 raise StepError(f"cannot write STEP file: {file_path}")
-            _normalize_product_index(file_path)
+            return _normalize_product_index(stream.getvalue())
         finally:
             for name, value in saved.items():
                 Interface_Static.SetCVal_s(name, value)
