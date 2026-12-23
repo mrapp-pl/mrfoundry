@@ -19,6 +19,7 @@ and the panel has no grid.
 from __future__ import annotations
 
 import math
+import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -44,7 +45,12 @@ from mrfoundry.geometry import (
 )
 from mrfoundry.workflow import ImportResult
 
-__all__ = ["ModelPanel", "format_quantity", "has_touching_faces"]
+__all__ = [
+    "ModelPanel",
+    "format_quantity",
+    "has_touching_faces",
+    "precompute_touching_faces",
+]
 
 _PANEL_MIN_WIDTH_PX = 260
 _DISPLAY_DIGITS = 4
@@ -113,11 +119,12 @@ def has_touching_faces(mesh: SurfaceMesh) -> bool:
     that two planes that differ by rounding noise near a cell border of one grid share a cell
     of the other; a plane near a border in one component of each grid can be missed, and the
     area is then shown as before); only triangles of one group that face opposite ways are
-    compared (:func:`_any_overlap`). The work is limited, because the test runs on the GUI
-    thread: if the limit is reached, the answer is ``True``, so that the panel withholds an
-    area it could not check instead of showing one that may be too large. That takes
-    hundreds of long, thin triangles of both kinds that meet at one point or lie interleaved
-    at a small distance.
+    compared (:func:`_any_overlap`). It takes seconds for a million triangles, so the jobs
+    that import a model run it on the worker thread (:func:`precompute_touching_faces`). The
+    work is limited, so that no model holds up its import for long: if the limit is reached,
+    the answer is ``True``, so that the panel withholds an area it could not check instead of
+    showing one that may be too large. That takes hundreds of long, thin triangles of both
+    kinds that meet at one point or lie interleaved at a small distance.
 
     Curved faces that touch are found only where their triangles lie in one plane. A pin in a
     bore whose surface is divided into other facets is missed, and the area is then shown.
@@ -380,12 +387,54 @@ def _any_pair_in_regions(
     return False
 
 
+_touching_faces: weakref.WeakKeyDictionary[SurfaceMesh, bool] = weakref.WeakKeyDictionary()
+"""The answers of :func:`precompute_touching_faces`, kept as long as their surface.
+
+A surface is immutable and is compared by identity, so an answer never goes stale.
+"""
+
+
+def precompute_touching_faces(result: ImportResult) -> None:
+    """Run :func:`has_touching_faces` on ``result.mesh`` and keep the answer for the panel.
+
+    The jobs that import a model call this on the worker thread, so that the panel on the GUI
+    thread only reads the answer. Nothing is computed for a result whose area does not depend
+    on it: a surface that is not watertight, or :func:`_warnings_settle_the_area`.
+    """
+    if result.mesh.is_watertight and not _warnings_settle_the_area(result):
+        _touching_faces[result.mesh] = has_touching_faces(result.mesh)
+
+
+def _warnings_settle_the_area(result: ImportResult) -> bool:
+    """Whether the import warnings make :func:`has_touching_faces` needless or meaningless.
+
+    An overlap warning withholds the area anyway, and the test means nothing for normals that
+    are not consistently outwards.
+    """
+    return any(
+        w.code
+        in (
+            ImportWarningCode.OVERLAPPING_SHELLS,
+            ImportWarningCode.INCONSISTENT_WINDING,
+            ImportWarningCode.INVERTED,
+        )
+        for w in result.warnings
+    )
+
+
+def _faces_touch(mesh: SurfaceMesh) -> bool:
+    """The answer a job kept for ``mesh``, or computed here if no job prepared the mesh."""
+    kept = _touching_faces.get(mesh)
+    return has_touching_faces(mesh) if kept is None else kept
+
+
 @dataclass(frozen=True)
 class _MeshNumbers:
     """The mesh quantities the panel shows, read once per imported result.
 
     ``SurfaceMesh.is_watertight``, ``area_m2`` and ``volume_m3`` cost seconds for a large
-    mesh unless a job computed them on the worker thread (``precompute_properties``).
+    mesh unless a job computed them on the worker thread (``precompute_properties``), and so
+    does :func:`has_touching_faces` (:func:`precompute_touching_faces`).
     ``volume_m3`` is ``None`` when the panel does not show a volume (a surface that is not
     watertight, or an import warning that makes the volume unreliable), so it is not read.
     ``area_m2`` is ``None`` when separate bodies touch or overlap (module docstring), so the
@@ -404,13 +453,9 @@ class _MeshNumbers:
         volume_reliable = is_watertight and not any(
             w.code in VOLUME_UNRELIABLE_CODES for w in result.warnings
         )
-        codes = {w.code for w in result.warnings}
-        normals_outward = not codes & {
-            ImportWarningCode.INCONSISTENT_WINDING,
-            ImportWarningCode.INVERTED,
-        }
-        area_reliable = ImportWarningCode.OVERLAPPING_SHELLS not in codes and not (
-            is_watertight and normals_outward and has_touching_faces(mesh)
+        overlapping = any(w.code is ImportWarningCode.OVERLAPPING_SHELLS for w in result.warnings)
+        area_reliable = not overlapping and not (
+            is_watertight and not _warnings_settle_the_area(result) and _faces_touch(mesh)
         )
         return cls(
             is_watertight=is_watertight,
