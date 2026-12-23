@@ -364,7 +364,8 @@ def test_libraw_entry_has_the_dcb_fbdd_and_x3f_notices(ocp: ModuleType) -> None:
     assert "Roland Karlsson" in texts["x3f_parse_process.cpp.notice.txt"]
     # dcraw and the Adobe DNG SDK stay open, with the hosts that could not be reached.
     remark = libraw.remark or ""
-    assert remark.count("TODO(source)") == 2
+    assert remark.count("TODO(source)") == 3
+    assert "DNGLab" in remark
     assert "www.dechifro.org" in remark
     assert "download.adobe.com" in remark
 
@@ -506,6 +507,7 @@ def test_installed_dlls_have_the_code_the_occt_notices_name(ocp: ModuleType) -> 
         "TKDESTEP": (b".?AVFlexLexer@@", b".?AVstepFlexLexer@@"),
         "TKMesh": (b".?AUCDelaBella@@", b".?AUIDelaBella@@"),
         "TKService": (b"wOFF",),
+        "TKOpenGl": (b"hash function by Thomas Wang",),
         "FreeImage": (b"jxr,wdp,hdp",),
     }
     for name, strings in expected.items():

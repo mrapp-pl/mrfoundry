@@ -11,7 +11,7 @@ upstream license file of the bindings themselves (``cadquery-ocp-novtk`` and
 that tool uses it only for the exact version checked. It states facts only; how the LGPL
 obligations are met (replaceable DLLs, source offer) is decided with ADR 0002.
 
-Where the facts come from (all checked on 2026-12-07):
+Where the facts come from (checked on 2026-12-07 unless another date is given):
 
 * The DLL list: the ``native-binaries-inventory`` artifact of mrfoundry's Build Windows run
   47721625519 (branch docs/installer-uninstall-leftovers, e06896a; no run on main has that
@@ -139,7 +139,10 @@ OCCT_THIRD_PARTY = (
     "library missing' and the glTF extension name KHR_draco_mesh_compression, and the wheel has "
     "no Draco DLL. TBB is not: tbb occurs in the TK* DLLs only in binary data and in names like "
     "SetBboxCenter, and the build sets USE_TBB=OFF. "
-    "Two more facts about OCCT's own files: 73 files of TKTObj, TKBinTObj and TKXmlTObj have "
+    "Three more facts about OCCT's own files: 38 files of TKBO (BOPAlgo, BOPDS and BOPTools) "
+    "have, in the OCCT license header, also the lines 'Copyright (c) 2007-2010 CEA/DEN, EDF R&D, "
+    "OPEN CASCADE' and 'Copyright (c) 2003-2007 OPEN CASCADE, EADS/CCR, LIP6, CEA/DEN, CEDRAT, "
+    "EDF R&D, LEG, PRINCIPIA R&D, BUREAU VERITAS'; 73 files of TKTObj, TKBinTObj and TKXmlTObj have "
     "the line 'The original implementation Copyright: (C) RINA S.p.A' under the OCCT license "
     "header, and 8 files of TKGeomBase (Geom2dConvert_ApproxArcsSegments, Geom2dConvert_PPoint, "
     "GeomConvert_CurveToAnaCurve and GeomConvert_SurfToAnaSurf, .cxx and .hxx) have, instead of "
@@ -152,9 +155,9 @@ UNCONFIRMED = (
     "TODO(source): comments in the OCCT sources name an origin for some code but no license: "
     "gp_Quaternion.cxx in TKMath ('based on free samples from' a page of www.gamedev.ru, and "
     "'based on algorithm by Ken Shoemake, published in Graphics Gems IV' with the address of "
-    "EulerAngles.c on tog.acm.org) and the ray tracing shader Shaders_RaytraceBase_fs.pxx in "
-    "TKService (hash function by Thomas Wang, with an address on www.burtleburtle.net). OCCT "
-    "does not say whether code was copied or under which terms, and the three hosts could not "
+    "EulerAngles.c on tog.acm.org) and the ray tracing shader Shaders_RaytraceBase_fs.pxx, "
+    "compiled into TKOpenGl (hash function by Thomas Wang, with an address on "
+    "www.burtleburtle.net). OCCT does not say whether code was copied or under which terms, and the three hosts could not "
     "be reached. Code of other projects that OCCT does not mark at all "
     "cannot be found this way. TODO(source): the parts of the Microsoft C++ runtime, standard "
     "library and Windows SDK headers that are compiled into the DLLs have no text here: the "
@@ -170,15 +173,24 @@ UNCONFIRMED = (
     "CMake files of the recipe (LibRaw/LibRaw-cmake at "
     "eb98e4325aef2ce85d2eb031c2ff18640ca616d3) set only with ENABLE_X3FTOOLS; its default is "
     "OFF and the recipe's build.bat does not set it. TODO(source): the notice of dcraw.c is not "
-    "included. LibRaw 0.22.2 has only the statement in COPYRIGHT ('copyright 1997-2018 by Dave "
-    "Coffin'), repeated in the header of src/decoders/decoders_dcraw.cpp (git blob "
-    "d293c23d2096497a349a636e1a8568176312a106). The LibRaw tag 0.19.5 still has a "
+    "included. LibRaw 0.22.2 has no license text of dcraw, only statements: the one in COPYRIGHT "
+    "('copyright 1997-2018 by Dave Coffin'), repeated in the headers of many source files, and "
+    "the one in internal/defines.h ('This file is generated from Dave Coffin's dcraw.c', "
+    "'Copyright 1997-2010 by Dave Coffin'). The LibRaw tag 0.19.5 still has a "
     "dcraw/dcraw.c with a notice (git blob 7fd1126f9f2bbf2d0be1424bb0706bba94ef7961), but that "
     "is an older version ('Copyright 1997-2015'), so it is not used here; the author's sites "
     "www.dechifro.org and www.cybercom.net could not be reached. TODO(source): the MIT text of "
     "Adobe DNG SDK 1.4 is not included. No file of the tag has it (a search of the whole "
     "archive for 'Adobe Systems' finds COPYRIGHT only), and download.adobe.com, which has the "
-    "SDK archive, could not be reached.",
+    "SDK archive, could not be reached. TODO(source): origins that source files of the tag name "
+    "but COPYRIGHT does not, without license terms: src/decoders/sonycc.cpp, "
+    "src/decompressors/losslessjpeg.cpp and internal/losslessjpeg.h say 'Code partially "
+    "backported from DNGLab's rust code' (Daniel Vogelbacher) and do not name the DNGLab "
+    "version, and src/decoders/decoders_libraw.cpp says its PhaseOne IIQ-Sv2 decoder 'is "
+    "inspired by code provided by Daniel Vogelbacher'. Files with LibRaw's own license header "
+    "and another copyright line: aahd_demosaic.cpp and dht_demosaic.cpp ('Copyright 2013 Anton "
+    "Petrusevich'), fuji_compressed.cpp and crx.cpp ('Copyright (C) 2016-2019' and '2018-2019 "
+    "Alexey Danilchenko').",
     "Third-party code compiled into OCP.cp313-win_amd64.pyd, checked on 2026-12-23 by following "
     "every #include of the 8.0.1.1 sources that the module is built from "
     "(OCP_src_stubs_Windows.zip, sha256 "
@@ -358,7 +370,8 @@ def ocp_notices(tool: Any, installed: str | None = None) -> list[Any]:
 # --- Upstream license files (generated from the fetched bytes; do not edit by hand) -------
 #
 # Each file was fetched from the upstream tag through the GitHub or GitLab API (raw content,
-# git blob SHA-1 checked) or, for FreeImage, from the project's Subversion tag over HTTPS.
+# git blob SHA-1 checked) or, for FreeImage, from the project's Subversion tag over HTTPS;
+# the excerpts were taken from the source archives that the module docstring names.
 # Backslashes, tabs, control characters, non-ASCII characters and trailing blanks are written
 # as escapes, so that the source file is plain ASCII; ``UpstreamFile.content`` gives back the
 # exact upstream bytes (tools/tests/test_notices_ocp.py checks the SHA-256 and the git blob SHA-1).
@@ -6699,7 +6712,8 @@ COMPONENTS: tuple[Component, ...] = (
         version_source=(
             _conda("jxrlib", "1.1", "hcfcfb64_3")
             + "; the recipe in that package takes the source from jxrlib_1.1.orig.tar.gz of "
-            "Debian (sha256 c7287b86780befa0914f2eeb8be2ac83e672ebd4bd16dc5574a36a59d9708303)"
+            "Debian (sha256 c7287b86780befa0914f2eeb8be2ac83e672ebd4bd16dc5574a36a59d9708303) and "
+            "applies its define_byteswap.patch, which does not change the notice"
         ),
         license_expression="BSD-2-Clause",
         license_source=(
