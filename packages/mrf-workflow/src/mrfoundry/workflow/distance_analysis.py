@@ -15,7 +15,8 @@ command and by the desktop app when a project is open. It chains the layers:
 4. ``mrfoundry.analysis.modulus`` computes the solidification modulus ``M = V/A`` of the
    whole casting as one region (ADR 0005, option 1; feeding zones come with M1): the
    voxel volume over the area of the surface mesh, with a warning when the voxel volume
-   deviates from the volume enclosed by the surface mesh beyond the fill-check tolerance;
+   deviates from the volume enclosed by the surface mesh by more than
+   :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_RTOL` (8 %);
 5. optionally the distance field is written as a compressed ``.npz`` file under
    ``results/``;
 6. an :class:`~mrfoundry.project.AnalysisRecord` with the full provenance (the modulus in

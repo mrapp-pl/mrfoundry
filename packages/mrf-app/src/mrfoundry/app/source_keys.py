@@ -1,9 +1,11 @@
 """Source keys of parameters the foundry supplies, checked against ``docs/theory/refs.bib``.
 
 A rule parameter entered by the user must name its source by a BibTeX key (ADR 0012, rule 4
-in AGENTS.md), and the app checks the key against the bibliography. A key that is not in the
-bibliography counts as no source at all. The functions here are Qt-free; the GUI will use
-them later.
+in AGENTS.md), and the key must be in the bibliography. A key that is not in the
+bibliography counts as no source at all. The functions here are Qt-free. ``mrf profile check``
+(:mod:`mrfoundry.app.cli_profile`) takes the default bibliography from :func:`refs_bib_path`,
+and the bundle smoke test loads its keys with :func:`load_known_keys`. Nothing calls
+:func:`source_key_status` yet.
 
 ``refs.bib`` lives at ``docs/theory/refs.bib`` in the repository. The Windows bundle holds a
 copy at the same relative path under its resource root (``installer/mrfoundry.spec``,

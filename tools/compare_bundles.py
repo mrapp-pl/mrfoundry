@@ -12,7 +12,12 @@ Usage (from the repository root)::
 
 Writes ``OUTPUT_DIR/bundle-comparison.json`` and ``OUTPUT_DIR/bundle-comparison.md``. The exit
 code is 0 whatever the result (it is a measurement); ``--fail-on-diff`` makes it 1 when the
-bundles are not identical.
+bundles are not identical. It is 2, before anything is hashed, when a bundle is not a directory
+or holds no file, or when the output directory cannot be created.
+
+A file name that is not valid Unicode (bytes that are not UTF-8 on Linux, an unpaired surrogate
+on Windows) is written to both reports with the bad parts as backslash escapes, for example
+``bad\\xff.dll``; a literal backslash in a name is written doubled.
 """
 
 from __future__ import annotations
@@ -80,6 +85,14 @@ def scan(root: Path) -> dict[str, FileInfo]:
     return files
 
 
+def has_file(root: Path) -> bool:
+    """Whether ``root`` holds at least one regular file (the files that ``scan`` counts)."""
+    for dirpath, _dirs, names in os.walk(root):
+        if any((Path(dirpath) / name).is_file() for name in names):
+            return True
+    return False
+
+
 def byte_difference(path_a: Path, path_b: Path) -> tuple[int, int | None]:
     """Number of differing bytes of two files of equal size and the first differing offset."""
     count = 0
@@ -123,8 +136,35 @@ def compare(root_a: Path, root_b: Path) -> Comparison:
     )
 
 
+def readable(name: str, *, windows: bool = os.name == "nt") -> str:
+    """``name`` as valid Unicode text: undecodable parts become backslash escapes.
+
+    ``os.walk`` keeps a file name that is not valid UTF-8 as lone surrogates, which cannot be
+    written as UTF-8: on POSIX ``surrogateescape`` turns the byte ``0xff`` into ``\\udcff``,
+    on Windows a name can hold an unpaired UTF-16 surrogate such as ``\\ud800``. On POSIX the
+    escaped bytes come back as ``\\xff``; any other lone surrogate (and every one on Windows,
+    where no byte was escaped) becomes ``\\udcff``. A literal backslash is doubled so that two
+    different names never give the same text (it cannot occur in a Windows name, where it is
+    the path separator). Every other name is returned unchanged.
+    """
+    if not windows:
+        try:
+            raw = name.encode("utf-8", "surrogateescape")
+        except UnicodeEncodeError:
+            pass  # a surrogate that surrogateescape did not make
+        else:
+            # 0x5c never occurs inside a multi-byte UTF-8 sequence.
+            return raw.replace(b"\\", b"\\\\").decode("utf-8", "backslashreplace")
+    return name.replace("\\", "\\\\").encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def printable(path: Path) -> str:
+    """``path`` for the summary line, with lone surrogates as backslash escapes."""
+    return str(path).encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 def suffix_of(rel: str) -> str:
-    return Path(rel).suffix.lower() or NO_SUFFIX
+    return readable(Path(rel).suffix.lower()) or NO_SUFFIX
 
 
 def group_counts(paths: list[str]) -> dict[str, int]:
@@ -146,9 +186,9 @@ def to_json_data(result: Comparison) -> dict[str, object]:
         "different_by_extension": group_counts([d.path for d in result.different]),
         "missing_by_extension": group_counts(list(result.missing)),
         "extra_by_extension": group_counts(list(result.extra)),
-        "different": [asdict(d) for d in result.different],
-        "missing": {rel: asdict(info) for rel, info in result.missing.items()},
-        "extra": {rel: asdict(info) for rel, info in result.extra.items()},
+        "different": [asdict(d) | {"path": readable(d.path)} for d in result.different],
+        "missing": {readable(rel): asdict(info) for rel, info in result.missing.items()},
+        "extra": {readable(rel): asdict(info) for rel, info in result.extra.items()},
     }
 
 
@@ -161,7 +201,9 @@ def _only_table(title: str, files: dict[str, FileInfo]) -> list[str]:
     if not files:
         return [*lines, "None."]
     lines += ["| File | Size | SHA-256 |", "| --- | ---: | --- |"]
-    lines += [f"| `{rel}` | {info.size:,} | `{info.sha256}` |" for rel, info in files.items()]
+    lines += [
+        f"| `{readable(rel)}` | {info.size:,} | `{info.sha256}` |" for rel, info in files.items()
+    ]
     return lines
 
 
@@ -202,7 +244,7 @@ def render_markdown(result: Comparison) -> str:
             nbytes = "(sizes differ)" if d.differing_bytes is None else f"{d.differing_bytes:,}"
             first = "" if d.first_difference_offset is None else f"{d.first_difference_offset:,}"
             lines.append(
-                f"| `{d.path}` | {d.a.size:,} | {d.b.size:,} | {nbytes} | {first} "
+                f"| `{readable(d.path)}` | {d.a.size:,} | {d.b.size:,} | {nbytes} | {first} "
                 f"| `{d.a.sha256}` | `{d.b.sha256}` |"
             )
     else:
@@ -225,13 +267,21 @@ def main(argv: list[str] | None = None) -> int:
         if not bundle.is_dir():
             print(f"error: {bundle} is not a directory", file=sys.stderr)
             return 2
+        if not has_file(bundle):
+            print(f"error: {bundle} holds no file", file=sys.stderr)
+            return 2
+    try:
+        args.output.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        print(f"error: cannot create {args.output}: {exc.strerror}", file=sys.stderr)
+        return 2
     result = compare(args.bundle_a, args.bundle_b)
-    args.output.mkdir(parents=True, exist_ok=True)
     (args.output / JSON_NAME).write_text(render_json(result), encoding="utf-8")
     (args.output / MARKDOWN_NAME).write_text(render_markdown(result), encoding="utf-8")
     print(
         f"identical {len(result.identical)}, different {len(result.different)}, "
-        f"only in A {len(result.missing)}, only in B {len(result.extra)}; report in {args.output}"
+        f"only in A {len(result.missing)}, only in B {len(result.extra)}; "
+        f"report in {printable(args.output)}"
     )
     return 1 if args.fail_on_diff and not result.is_identical else 0
 

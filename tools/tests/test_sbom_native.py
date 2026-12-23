@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import sys
+import tomllib
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -11,6 +12,7 @@ import pytest
 
 TOOLS = Path(__file__).resolve().parents[1]
 SHA = "ab" * 32
+OWN_MODULE = "_internal/mrfoundry/native/_native.cp313-win_amd64.pyd"
 
 
 def _load() -> ModuleType:
@@ -179,7 +181,8 @@ def _write_inventory(path: Path, entries: list[dict[str, Any]]) -> None:
 
 def _carrier_entries(sbom: ModuleType) -> list[dict[str, Any]]:
     owner = f"{sbom.notices_ocp.WHEEL} {sbom.notices_ocp.WHEEL_VERSION}"
-    return [_entry(p, owner) for p in _carrier_rel(sbom).values()]
+    ocp = [_entry(p, owner) for p in _carrier_rel(sbom).values()]
+    return [*ocp, _entry(OWN_MODULE, "mrf-native 0.0.0")]
 
 
 def test_cli_writes_the_file_and_warns(
@@ -278,7 +281,7 @@ def test_cli_fails_when_a_carrier_is_missing_but_still_writes_the_file(
     assert out.is_file()
     err = capsys.readouterr().err
     assert "error: compiled-into file not in the inventory" in err
-    for name in _carrier_rel(sbom):
+    for name in [*_carrier_rel(sbom), "mrf-native"]:
         assert f"error: compiled-into file not in the inventory: {name}:" in err
 
 
@@ -334,3 +337,38 @@ def test_cli_summary_counts_nested_files_not_only_dlls(
     nested = sum(len(c.get("components", [])) for c in bom["components"] if c["type"] == "library")
     assert f"({nested} files nested)" in out
     assert "DLL files nested" not in out
+
+
+def test_own_module_is_listed_as_ours_with_the_libraries_compiled_into_it(sbom: ModuleType) -> None:
+    bom, missing = sbom.build_bom([_entry(OWN_MODULE, "mrf-native 1.2.3")])
+    assert not any("mrf-native" in m for m in missing)
+    top = {c["name"]: c for c in bom["components"]}
+    own = top["mrf-native"]
+    assert own["version"] == "1.2.3"  # from the inventory
+    assert [c["name"] for c in own["components"]] == [OWN_MODULE]
+    assert own["components"][0]["hashes"] == [{"alg": "SHA-256", "content": SHA}]
+    assert {"name": f"{sbom.PROP}own", "value": "true"} in own["properties"]
+    for lib in sbom.notices_native.COMPONENTS:
+        assert top[lib.name]["version"] == lib.version
+        assert top[lib.name]["licenses"] == [{"license": {"name": lib.license_expression}}]
+        carrier = {"name": f"{sbom.PROP}compiled-into-file", "value": OWN_MODULE}
+        assert carrier in top[lib.name]["properties"]
+
+
+def test_own_license_is_the_one_mrf_native_declares(sbom: ModuleType) -> None:
+    pyproject = TOOLS.parent / "packages" / "mrf-native" / "pyproject.toml"
+    project = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]
+    assert (project["name"], project["license"]) == (sbom.OWN_NATIVE, sbom.OWN_LICENSE)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "_internal/mrfoundry/native/__init__.py",
+        "_internal/other/_native.cp313-win_amd64.pyd",
+        "_internal/mrfoundry/native/_native_other.pyd",
+    ],
+)
+def test_another_file_is_not_the_own_module(sbom: ModuleType, path: str) -> None:
+    _, missing = sbom.build_bom([_entry(path, "mrf-native 0.0.0")])
+    assert [m for m in missing if m.startswith("mrf-native:") and sbom.is_missing_carrier(m)]

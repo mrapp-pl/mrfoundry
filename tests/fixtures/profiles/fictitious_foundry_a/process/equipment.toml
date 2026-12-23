@@ -1,0 +1,36 @@
+# FICTITIOUS ladles, basins and mold types.
+[[records]]
+kind = "ladle"
+id = "a_ladle_1"
+capacity_kg = 111.0
+nozzle_diameter_m = 0.0111
+description = "FICTITIOUS bottom-pour ladle."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test fixture value."
+
+[[records]]
+kind = "basin"
+id = "a_basin_1"
+height_m = 0.111
+description = "FICTITIOUS pouring basin."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test fixture value."
+
+[[records]]
+kind = "mold"
+id = "a_green_sand"
+mold_class = "sand"
+material_id = "fictitious_green_sand_a"
+flask_heights_m = [0.211, 0.311]
+description = "FICTITIOUS green sand mold type."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test fixture value."

@@ -1,0 +1,8 @@
+# FICTITIOUS foundry profile for tests (ADR 0017). Not a real foundry; every value is made up.
+id = "fictitious_foundry_b"
+name = "Fictitious Foundry B (test fixture)"
+schema_version = 1
+revision = 1
+status = "draft"
+date = "2026-12-08"
+authors = ["Fixture Author B"]

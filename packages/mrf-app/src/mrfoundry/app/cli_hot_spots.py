@@ -28,8 +28,9 @@ after the zones and store nothing either:
 
 Lengths are printed in millimeters, volumes in cm3 and areas in cm2, as ``mrf info`` does.
 The numbers come from :mod:`mrfoundry.app.feeding_zone_rows`, the formatter of the desktop
-table (four significant digits, no exponent), so both show the same text; a missing value is
-printed as ``-`` (``MISSING_ASCII``: the output stays ASCII for the Windows console code
+table (four significant digits, no exponent; a position is rounded to at most half the voxel
+spacing, which far from the origin takes more digits), so both show the same text; a missing value
+is printed as ``-`` (``MISSING_ASCII``: the output stays ASCII for the Windows console code
 pages, which have no common em dash). The shape factor ``k`` is a number for comparison only, not
 a classification. Exit codes as for the other commands: 0 success (warnings allowed), 1 error,
 2 invalid command line. This module does not import Qt.
@@ -40,38 +41,23 @@ from __future__ import annotations
 import argparse
 import math
 from pathlib import Path
-from typing import Final, TextIO
+from typing import TYPE_CHECKING, Final, TextIO
 
-from mrfoundry.analysis.convergence import REFINEMENT_FACTOR
-from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute
-from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
-from mrfoundry.app.feeding_zone_extras_job import run_feeding_routes, run_hot_spot_convergence
-from mrfoundry.app.feeding_zone_rows import (
-    MISSING_ASCII,
-    ZoneRow,
-    length_mm_text,
-    neck_rows,
-    zone_rows,
-)
-from mrfoundry.app.field_analysis import ShownAnalysis
-from mrfoundry.app.hot_spot_cost import HotSpotCost, convergence_check_cost
-from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.cli_args import EXIT_OK, EXIT_USAGE
+from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.core.units import mm_to_m
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.project import AnalysisRecord, load_project
-from mrfoundry.workflow import (
-    analyze_hot_spots,
-    import_casting_model_from_project,
-    load_distance_field,
-)
+
+if TYPE_CHECKING:
+    # Imported in the functions that run the command: they load trimesh and SciPy, which
+    # ``mrf --help`` and the commands without a model do not need.
+    from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute
+    from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
+    from mrfoundry.app.feeding_zone_rows import ZoneRow
+    from mrfoundry.app.hot_spot_cost import HotSpotCost
 
 __all__ = ["add_hot_spots_parser", "run_hot_spots"]
-
-EXIT_OK: Final = 0
-EXIT_USAGE: Final = 2
-"""Exit codes of ``cli.main`` (not imported from it: ``cli`` imports this module)."""
-
-_BYTES_PER_GIB: Final = 1024**3
 
 _POSITION_SEPARATOR: Final = ", "
 """Joins the three coordinates in the line of a zone (the table cell uses ``"; "``)."""
@@ -123,6 +109,7 @@ def add_hot_spots_parser(commands: argparse._SubParsersAction[argparse.ArgumentP
             "numbered in the zone list; repeat for several risers (no default)"
         ),
     )
+    parser.set_defaults(handler=run_hot_spots)
 
 
 def _non_negative_length(text: str) -> float:
@@ -159,8 +146,17 @@ def _no_stage(_stage: str) -> None:
 
 def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     """Run ``mrf hot-spots``; errors are raised as the exceptions ``cli.main`` reports."""
+    from mrfoundry.app.feeding_zone_rows import MISSING_ASCII, neck_rows, zone_rows
+    from mrfoundry.app.hot_spot_cost import convergence_check_cost
+    from mrfoundry.app.model_readers import build_reader_registry
+    from mrfoundry.workflow import (
+        analyze_hot_spots,
+        import_casting_model_from_project,
+        load_distance_field,
+    )
+
     path = Path(args.project)
-    if not path.is_file():
+    if not path_is_file(path):
         raise FileNotFoundError(f"project file not found: {path}")
     loaded = load_project(path)
     number, record = _select_analysis(loaded.project.analyses, args.analysis)
@@ -181,9 +177,14 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
                     file=err,
                 )
                 return EXIT_USAGE
+        from mrfoundry.app.feeding_zone_extras_job import run_feeding_routes
+
         routes = run_feeding_routes(result.hot_spots, riser_zones, _no_stage)
     convergence: HotSpotConvergence | None = None
     if args.convergence:
+        from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
+        from mrfoundry.app.field_analysis import ShownAnalysis
+
         shown = ShownAnalysis.from_record(record, field)
         _print_convergence_cost(convergence_check_cost(shown.inside_count), err)
         convergence = run_hot_spot_convergence(
@@ -196,7 +197,8 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"hot spots of {path} (analysis {number}, geometric method)", file=out)
     print(f"min prominence: {_mm(result.min_prominence_m)} mm", file=out)
     print(f"zones: {len(result.zones)}", file=out)
-    for row in zone_rows(result.zones, missing=MISSING_ASCII):
+    spacing_m = result.hot_spots.field.grid.spacing_m
+    for row in zone_rows(result.zones, spacing_m, missing=MISSING_ASCII):
         print(_zone_line(row), file=out)
     print(f"necks: {len(result.necks)}", file=out)
     for neck in neck_rows(result.necks, missing=MISSING_ASCII):
@@ -214,9 +216,11 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 def _print_convergence_cost(cost: HotSpotCost, err: TextIO) -> None:
     """The note before a slow check: what the window asks from the same size on."""
+    from mrfoundry.app.hot_spot_cost import BYTES_PER_GIB, REFINEMENT_VOXEL_FACTOR
+
     if not cost.warn:
         return
-    factor = REFINEMENT_FACTOR**3
+    factor = REFINEMENT_VOXEL_FACTOR
     estimate = f"{round(cost.inside_voxels * factor):,}".replace(",", " ")
     coarse = f"{cost.inside_voxels:,}".replace(",", " ")
     parts = [
@@ -227,11 +231,11 @@ def _print_convergence_cost(cost: HotSpotCost, err: TextIO) -> None:
         low_s, high_s = cost.time_range_s
         parts.append(
             f"the whole check took about {low_s:.1f} to {high_s:.1f} s on the measurement "
-            f"computer for grids of this size"
+            f"computer for 1 million voxels at h and more; fewer voxels took less"
         )
     parts.append(
-        f"memory estimate about {cost.memory_estimate_bytes / _BYTES_PER_GIB:.1f} GiB "
-        f"(the highest measured use per voxel)"
+        f"memory estimate about {cost.memory_estimate_bytes / BYTES_PER_GIB:.1f} GiB "
+        f"(the highest measured use per voxel at h, for 1 million voxels and more)"
     )
     if cost.only_block_measured:
         parts.append(
@@ -263,17 +267,19 @@ def _print_convergence(result: HotSpotConvergence, out: TextIO, err: TextIO) -> 
     for match in comparison.matches:
         print(
             f"match: zone {match.coarse_zone} at h = zone {match.fine_zone} at h/2: "
-            f"position ({_position(match.coarse_position_m)}) mm -> "
-            f"({_position(match.fine_position_m)}) mm, shift {_mm(match.shift_m)} mm, "
-            f"offset {_mm(match.offset_m)} mm (limit {_mm(match.offset_limit_m)} mm), "
+            f"position ({_position(match.coarse_position_m, coarse_spacing)}) mm -> "
+            f"({_position(match.fine_position_m, fine_spacing)}) mm, "
+            f"shift {_mm(match.shift_m)} mm, offset {_mm(match.offset_m)} mm "
+            f"(limit {_mm(match.offset_limit_m)} mm), "
             f"r = {_mm(match.coarse_inscribed_radius_m)} -> "
             f"{_mm(match.fine_inscribed_radius_m)} mm",
             file=out,
         )
     for spot in (*comparison.unmatched_coarse, *comparison.unmatched_fine):
-        grid = "h" if spot.grid == "coarse" else "h/2"
+        grid, spacing = ("h", coarse_spacing) if spot.grid == "coarse" else ("h/2", fine_spacing)
         print(
-            f"unmatched: zone {spot.zone} at {grid}: position ({_position(spot.position_m)}) mm, "
+            f"unmatched: zone {spot.zone} at {grid}: "
+            f"position ({_position(spot.position_m, spacing)}) mm, "
             f"r = {_mm(spot.inscribed_radius_m)} mm",
             file=out,
         )
@@ -338,13 +344,24 @@ def _print_warnings(warnings: tuple[RuleWarning, ...], err: TextIO) -> None:
         print(f"warning: {warning.message}", file=err)
 
 
-def _position(position_m: tuple[float, float, float]) -> str:
-    return _POSITION_SEPARATOR.join(_mm(coordinate) for coordinate in position_m)
+def _position(position_m: tuple[float, float, float], spacing_m: tuple[float, float, float]) -> str:
+    """The position of a hot spot found on a grid with the voxel spacing ``spacing_m``."""
+    from mrfoundry.app.feeding_zone_rows import MISSING_ASCII, position_mm_texts
+
+    return _POSITION_SEPARATOR.join(position_mm_texts(position_m, spacing_m, missing=MISSING_ASCII))
 
 
 def _spacing(spacing_m: tuple[float, float, float]) -> str:
-    """One number for a cubic voxel, otherwise the three edges."""
-    return _mm(spacing_m[0]) if len(set(spacing_m)) == 1 else _position(spacing_m)
+    """One number when the three edges print the same, otherwise the three joined by " x ".
+
+    The decision is made on the printed texts, as ``format_spacing_mm`` of the field panel
+    does: the stored spacing is rounded to float32 per axis, so the edges of a cubic voxel
+    can differ in the last bits.
+    """
+    texts = [_mm(edge) for edge in spacing_m]
+    if len(set(texts)) == 1:
+        return texts[0]
+    return " x ".join(texts)
 
 
 def _select_analysis(
@@ -384,8 +401,12 @@ def _zone_line(row: ZoneRow) -> str:
 
 
 def _with_unit(text: str, unit: str) -> str:
+    from mrfoundry.app.feeding_zone_rows import MISSING_ASCII
+
     return text if text == MISSING_ASCII else f"{text} {unit}"
 
 
 def _mm(length_m: float | None) -> str:
+    from mrfoundry.app.feeding_zone_rows import MISSING_ASCII, length_mm_text
+
     return length_mm_text(length_m, missing=MISSING_ASCII)

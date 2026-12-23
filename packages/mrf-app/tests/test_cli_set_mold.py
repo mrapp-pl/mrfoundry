@@ -68,6 +68,24 @@ def test_another_top_removes_the_plane_with_a_note(
     assert reference.parting_plane is None
 
 
+def test_another_top_with_no_parting_plane_removes_the_plane_without_a_note(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cli.main(["set-mold", str(project), "--top", "+z", "--parting-height", "20"])
+    capsys.readouterr()
+    args = ["set-mold", str(project), "--top", "+x", "--no-parting-plane"]
+    assert cli.main(args) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert "note:" not in captured.err
+    assert "mold top: +x" in captured.out
+    assert "parting plane: not set" in captured.out
+    reference = load_project(project).project.casting_model
+    assert reference is not None
+    assert reference.mold_orientation is not None
+    assert reference.mold_orientation.axis == "+x"
+    assert reference.parting_plane is None
+
+
 def test_another_top_with_a_height_places_the_plane_again_without_a_note(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -168,7 +186,6 @@ def test_no_parting_plane_removes_it(project: Path) -> None:
     ("args", "message"),
     [
         (["--parting-height", "20"], "needs a mold top"),
-        ([], "nothing to set"),
         (["--top", "+z", "--parting-height", "41"], "outside the model along the mold top"),
         (["--top", "+z", "--parting-height", "-1"], "0 to 40 mm"),
     ],
@@ -197,6 +214,120 @@ def test_bad_command_line_is_a_usage_error(project: Path, args: list[str]) -> No
     assert raised.value.code == cli.EXIT_USAGE
 
 
+@pytest.mark.parametrize("exists", [True, False])
+def test_no_option_is_a_usage_error_and_changes_nothing(
+    project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], exists: bool
+) -> None:
+    path = project if exists else tmp_path / "no.mrcast"
+    content = project.read_bytes()
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as raised:
+        cli.main(["set-mold", str(path)])
+    assert raised.value.code == cli.EXIT_USAGE
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    lines = captured.err.splitlines()
+    assert lines[0].startswith("usage: mrf set-mold")
+    assert [line for line in lines if "error:" in line] == [lines[-1]]
+    assert lines[-1] == (
+        "mrf set-mold: error: nothing to set: give --top, --parting-height or --no-parting-plane"
+    )
+    assert project.read_bytes() == content
+    assert not (tmp_path / "no.mrcast").exists()
+
+
 def test_missing_project_is_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["set-mold", str(tmp_path / "no.mrcast"), "--top", "+z"]) == cli.EXIT_ERROR
     assert capsys.readouterr().err.startswith("error:")
+
+
+def _box_project(tmp_path: Path, capsys: pytest.CaptureFixture[str], top_mm: float) -> Path:
+    """A 100 x 80 x 50 mm box moved so that its top is at z = ``top_mm``, as an STL."""
+    box = trimesh.creation.box(extents=(100.0, 80.0, 50.0))
+    box.apply_translation((0.0, 0.0, top_mm - 25.0))
+    stl = tmp_path / "box.stl"
+    box.export(stl, file_type="stl")
+    path = tmp_path / "box.mrcast"
+    assert cli.main(["import", str(stl), "--unit", "mm", "-o", str(path)]) == cli.EXIT_OK
+    capsys.readouterr()
+    return path
+
+
+def test_a_height_above_10_m_is_printed_with_the_decimals_of_the_panel(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _box_project(tmp_path, capsys, top_mm=12370.0)
+    args = ["set-mold", str(path), "--top", "+z", "--parting-height", "12345.67"]
+    assert cli.main(args) == cli.EXIT_OK
+    line = "parting plane: 12345.67 mm along the mold top (flat)"
+    assert line in capsys.readouterr().out.splitlines()
+    assert cli.main(["info", str(path)]) == cli.EXIT_OK
+    assert line in capsys.readouterr().out.splitlines()
+
+
+@pytest.mark.parametrize(
+    ("top_mm", "height_mm", "message"),
+    [
+        # At six significant digits both heights read 12370 mm.
+        (
+            12370.0,
+            "12370.02",
+            "height 12370.02 mm is outside the model along the mold top: 12320 to 12370 mm",
+        ),
+        # The top is 40.01499939 mm as float32; at six digits both read 40.015 mm.
+        (
+            40.015,
+            "40.015",
+            "height 40.02 mm is outside the model along the mold top: -9.98 to 40.01 mm",
+        ),
+    ],
+)
+def test_a_refused_height_never_reads_as_the_model_edge(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    top_mm: float,
+    height_mm: str,
+    message: str,
+) -> None:
+    path = _box_project(tmp_path, capsys, top_mm)
+    args = ["set-mold", str(path), "--top", "+z", "--parting-height", height_mm]
+    assert cli.main(args) == cli.EXIT_ERROR
+    assert message in capsys.readouterr().err
+
+
+def test_a_height_that_reads_as_the_edge_on_the_panel_gets_no_note(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Both heights are 12345.65 mm on the panel, but 12345.6 and 12345.7 mm at six digits.
+    path = _box_project(tmp_path, capsys, top_mm=12345.6465)
+    args = ["set-mold", str(path), "--top", "+z", "--parting-height", "12345.654"]
+    assert cli.main(args) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert "note:" not in captured.err
+    assert "parting plane: 12345.65 mm along the mold top (flat)" in captured.out
+
+
+def test_the_note_also_gives_the_edge_as_the_parting_plane_line_prints_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _box_project(tmp_path, capsys, top_mm=119.9951)
+    args = ["set-mold", str(path), "--top", "+z", "--parting-height", "120"]
+    assert cli.main(args) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert captured.err.splitlines() == [
+        "note: the parting height 120 mm was adjusted to the model edge, 119.995 mm "
+        "(shown as 120 mm)"
+    ]
+    assert "parting plane: 120 mm along the mold top (flat)" in captured.out
+
+
+@pytest.mark.parametrize("height_mm", ["-0", "-1e-10"])
+def test_a_negative_zero_height_gets_no_note(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], height_mm: str
+) -> None:
+    path = _box_project(tmp_path, capsys, top_mm=40.0)
+    args = ["set-mold", str(path), "--top", "+z", f"--parting-height={height_mm}"]
+    assert cli.main(args) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert "note:" not in captured.err
+    assert "parting plane: 0 mm along the mold top (flat)" in captured.out

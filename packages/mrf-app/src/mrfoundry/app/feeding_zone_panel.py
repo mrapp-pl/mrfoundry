@@ -20,23 +20,31 @@ is :attr:`~mrfoundry.analysis.hot_spot_convergence.HotSpotComparison.agrees`, an
 deficits of the routes are shown as values, as :mod:`mrfoundry.analysis.feeding` defines them
 (not a pass/fail check); the panel adds no threshold of its own.
 
+The translated sentence of a warning does not say which zone it is about, so the panel puts
+the zone or the hot spot in front of it. The link comes from the results, never from the
+English message: :attr:`FeedingZone.warnings <mrfoundry.workflow.FeedingZone.warnings>`,
+the warnings of the hot spots, pairs and unmatched hot spots of the convergence check, and
+:attr:`FeedingRoute.warnings <mrfoundry.analysis.feeding.FeedingRoute.warnings>`. A warning
+about the whole casting stands without a name, or with its grid in the convergence check.
+
 Every user-visible string is set in :meth:`FeedingZonePanel.retranslate_ui`.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
-from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QCoreApplication, QEvent, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QDockWidget,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
-    QLabel,
+    QMainWindow,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -44,25 +52,36 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mrfoundry.analysis.convergence import REFINEMENT_FACTOR
 from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
+from mrfoundry.analysis.modulus import (
+    MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_VOLUME_DEVIATION_QUANTITY,
+)
 from mrfoundry.app.feeding_zone_rows import (
     MISSING,
+    POSITION_SEPARATOR,
     NeckRow,
     ZoneRow,
     length_mm_text,
     neck_rows,
+    position_mm_texts,
     zone_rows,
 )
 from mrfoundry.app.field_panel import format_spacing_mm
-from mrfoundry.app.hot_spot_cost import HotSpotCost
+from mrfoundry.app.hot_spot_cost import BYTES_PER_GIB, REFINEMENT_VOXEL_FACTOR, HotSpotCost
 from mrfoundry.app.hot_spot_markers import zone_color_rgb
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
-from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
+from mrfoundry.app.shortcuts import without_mnemonic
+from mrfoundry.app.side_panel import (
+    BodyScrollArea,
+    SelectableLabel,
+    fit_width_to_body,
+)
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow import FeedingZoneAnalysis
+from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
 __all__ = ["NO_ZONE", "FeedingZonePanel", "analysis_warning", "convergence_voxel_estimate"]
 
@@ -70,25 +89,39 @@ NO_ZONE = 0
 """Value of :attr:`FeedingZonePanel.zone_selected` when no row is chosen (zones start at 1)."""
 
 _PANEL_MIN_WIDTH_PX = 420
+_BOTTOM_HEIGHT_DIVISOR = 3
+"""Below the 3D view the panel asks for at most the window height divided by this,
+without its title bar."""
 _ZONE_TABLE_ROWS_SHOWN = 6
 _NECK_TABLE_ROWS_SHOWN = 4
-_BYTES_PER_GIB = 1024**3
 _ZONE_COLUMNS = 10
 _ROUTE_COLUMNS = 6
 _ROUTE_TABLE_ROWS_SHOWN = 4
 _ROUTE_ARROW = " → "
 _ZONE_LIST_SEPARATOR = ", "
+_GRID_H = "h"
+_GRID_H_HALF = "h/2"
+_CASTING_QUANTITIES = frozenset(
+    {
+        MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        MODULUS_VOLUME_DEVIATION_QUANTITY,
+        ZONE_REFERENCE_VOLUME_QUANTITY,
+    }
+)
+"""Warnings every zone carries although they are about the whole casting
+(:mod:`mrfoundry.workflow.hot_spots`), so the panel does not name a zone for them."""
 
 
 def convergence_voxel_estimate(inside_voxels: int) -> int:
     """Indicative inside voxel count at h/2 from the count at h.
 
     The count at h times the cube of the refinement factor of the check
-    (:data:`mrfoundry.analysis.convergence.REFINEMENT_FACTOR`): the grid at h/2 has that
+    (:data:`~mrfoundry.app.hot_spot_cost.REFINEMENT_VOXEL_FACTOR`, from
+    :data:`mrfoundry.analysis.convergence.REFINEMENT_FACTOR`): the grid at h/2 has that
     many cells per cell at h. It is an estimate for the question asked before the step;
     the true count is known only once the grid at h/2 is built.
     """
-    return round(inside_voxels * REFINEMENT_FACTOR**3)
+    return round(inside_voxels * REFINEMENT_VOXEL_FACTOR)
 
 
 def _finite_or_none(value: float | None) -> float | None:
@@ -111,6 +144,50 @@ def analysis_warning(warning: RuleWarning) -> AnalysisWarning:
         valid_max=_finite_or_none(valid.max) if valid is not None else None,
         unit=valid.unit if valid is not None else None,
     )
+
+
+class _ZoneScrollArea(BodyScrollArea):
+    """Scroll area of the panel that asks for limited height below the 3D view.
+
+    The hot spots are marked in the 3D view, so the view must keep the larger part of the
+    height; the scroll bar reaches the rest of the panel. The dock layout takes the size hint
+    of a dock's content, not of the dock itself, and only when it first gives the panel a
+    height. Later it keeps the height the panel has, so a height the user chose stays.
+    Beside the view, or floating, the hint is not limited.
+    """
+
+    def __init__(self, dock: QDockWidget) -> None:
+        super().__init__(dock)
+        self._dock = dock
+
+    def sizeHint(self) -> QSize:
+        hint = super().sizeHint()
+        window = self._dock.parentWidget()
+        if (
+            self._dock.isFloating()
+            or not isinstance(window, QMainWindow)
+            or window.dockWidgetArea(self._dock) != Qt.DockWidgetArea.BottomDockWidgetArea
+        ):
+            return hint
+        return QSize(hint.width(), min(hint.height(), window.height() // _BOTTOM_HEIGHT_DIVISOR))
+
+    def scroll_to(self, widgets: Iterable[QWidget]) -> None:
+        """Scroll as little as needed to show ``widgets``, or their top when they do not fit.
+
+        ``widgets`` are children of the body; hidden ones are skipped.
+        """
+        # Texts set just now get their height with the next layout pass, so do it first.
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest.value)
+        area = QRect()
+        for widget in widgets:
+            if not widget.isHidden():
+                area = area.united(widget.geometry())
+        if area.isEmpty():
+            return
+        bar = self.verticalScrollBar()
+        lowest = area.top()
+        highest = area.top() + area.height() - self.viewport().height()
+        bar.setValue(min(max(bar.value(), highest), lowest))
 
 
 class FeedingZonePanel(QDockWidget):
@@ -140,6 +217,7 @@ class FeedingZonePanel(QDockWidget):
         self._convergence: HotSpotConvergence | None = None
         self._routes: FeedingAnalysis | None = None
         self._busy = False
+        self._unseen_result: tuple[QWidget, ...] = ()
         self.warning_text: Callable[[AnalysisWarning], str] | None = None
         """Translates a warning (set by the window); the English message when ``None``."""
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
@@ -188,7 +266,15 @@ class FeedingZonePanel(QDockWidget):
         self.routes_warnings_label = self._label(body)
         layout.addWidget(self.routes_warnings_label)
         layout.addStretch(1)
-        self.scroll_area = set_scrollable_body(self, body)
+        # As side_panel.set_scrollable_body does, with the scroll area that limits its height.
+        self.scroll_area = _ZoneScrollArea(self)
+        self.scroll_area.setObjectName(f"{self.objectName()}ScrollArea")
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll_area.setWidget(body)
+        self.setWidget(self.scroll_area)
+        fit_width_to_body(self.scroll_area)
 
         # Several rows may be chosen: they are the riser zones of the feeding routes.
         self.zone_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -199,15 +285,16 @@ class FeedingZonePanel(QDockWidget):
         self.retranslate_ui()
 
     @staticmethod
-    def _label(parent: QWidget) -> QLabel:
-        label = QLabel(parent)
+    def _label(parent: QWidget) -> SelectableLabel:
+        label = SelectableLabel(parent)
         label.setWordWrap(True)
-        label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         return label
 
     @staticmethod
     def _set_up_table(table: QTableWidget, rows_shown: int) -> None:
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        # Read-only: Tab moves on to the next widget; the arrow keys still move inside.
+        table.setTabKeyNavigation(False)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         table.verticalHeader().hide()
@@ -256,7 +343,7 @@ class FeedingZonePanel(QDockWidget):
         return self._routes
 
     def set_analysis(self, analysis: FeedingZoneAnalysis | None) -> None:
-        """Show ``analysis`` (or clear the panel), with no row chosen.
+        """Show ``analysis`` (or clear the panel) from the top, with no row chosen.
 
         The convergence check and the routes of the previous zones are dropped.
         """
@@ -265,16 +352,39 @@ class FeedingZonePanel(QDockWidget):
         self._routes = None
         self.zone_table.clearSelection()
         self.retranslate_ui()
+        # A result of the previous zones may have scrolled the panel down.
+        self.scroll_area.verticalScrollBar().setValue(0)
 
     def set_convergence(self, convergence: HotSpotConvergence | None) -> None:
-        """Show the convergence check of the zones shown (or clear it)."""
+        """Show the convergence check of the zones shown (or clear it), scrolled into view."""
         self._convergence = convergence
         self.retranslate_ui()
+        self._scroll_to_result((self.convergence_label,))
 
     def set_routes(self, routes: FeedingAnalysis | None) -> None:
-        """Show the feeding routes of the zones shown (or clear them)."""
+        """Show the feeding routes of the zones shown (or clear them), scrolled into view."""
         self._routes = routes
         self.retranslate_ui()
+        self._scroll_to_result((self.routes_label, self.route_table, self.routes_warnings_label))
+
+    def _scroll_to_result(self, result: tuple[QWidget, ...]) -> None:
+        """Scroll to the widgets of a new result; those of a cleared one are hidden.
+
+        A closed panel has no current layout, so it scrolls when it is shown again.
+        """
+        self._unseen_result = result
+        if self.scroll_area.isVisible():
+            self._scroll_to_unseen_result()
+
+    def _scroll_to_unseen_result(self) -> None:
+        result, self._unseen_result = self._unseen_result, ()
+        self.scroll_area.scroll_to(result)
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if self._unseen_result:
+            # The dock gets its size after this event.
+            QTimer.singleShot(0, self, self._scroll_to_unseen_result)
 
     def set_busy(self, busy: bool) -> None:
         """Disable the two checks while a background job runs."""
@@ -338,7 +448,13 @@ class FeedingZonePanel(QDockWidget):
 
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
-        self.setWindowTitle(self.tr("Feeding zones"))
+        title = self.tr("Feeding zones")
+        self.setWindowTitle(title)
+        # Screen readers name each table after the wording the panel shows near it: the
+        # panel title for the zones, the opening words of the neck heading, and the text of
+        # the routes button for the routes (named once that text is set, below).
+        self.zone_table.setAccessibleName(title)
+        self.neck_table.setAccessibleName(self.tr("Necks between touching zones"))
         self.method_label.setText(self.method_text())
         self.stored_label.setText(self.stored_text())
         self.markers_check.setText(self.tr("Show mar&kers in the 3D view"))
@@ -356,6 +472,7 @@ class FeedingZonePanel(QDockWidget):
             )
         )
         self.routes_button.setText(self.tr("Feeding &routes"))
+        self.route_table.setAccessibleName(without_mnemonic(self.routes_button.text()))
         self.routes_button.setToolTip(
             self.tr("Feeding routes and the Heuvers check for the selected riser zones")
         )
@@ -423,16 +540,90 @@ class FeedingZonePanel(QDockWidget):
         analysis = self._analysis
         if analysis is None:
             return ""
-        return self._warning_lines(analysis.warnings)
+        return self._warning_lines(
+            (warning, self._zone_subject(analysis, warning)) for warning in analysis.warnings
+        )
 
-    def _warning_lines(self, warnings: tuple[AnalysisWarning, ...]) -> str:
-        if not warnings:
-            return self.tr("No warnings.")
-        lines = [self.tr("Warnings:")]
-        for warning in warnings:
+    def _warning_lines(self, warnings: Iterable[tuple[AnalysisWarning, str | None]]) -> str:
+        """The list of ``warnings``, each with the zone or hot spot it is about (or ``None``)."""
+        lines = []
+        for warning, subject in warnings:
             text = self.warning_text(warning) if self.warning_text is not None else None
-            lines.append(f"• {text or warning.message}")
-        return "\n".join(lines)
+            sentence = text or warning.message
+            lines.append(f"• {subject}: {sentence}" if subject else f"• {sentence}")
+        if not lines:
+            return self.tr("No warnings.")
+        return "\n".join([self.tr("Warnings:"), *lines])
+
+    def _zone_subject(self, analysis: FeedingZoneAnalysis, warning: AnalysisWarning) -> str | None:
+        """The zone ``warning`` of the zones is about; ``None`` for the whole casting."""
+        if warning.quantity in _CASTING_QUANTITIES:
+            return None
+        for zone in analysis.zones:
+            if warning in zone.warnings:
+                return self.tr("Zone {zone}").format(zone=zone.zone)
+        return None
+
+    def _position(
+        self, position_m: tuple[float, float, float], spacing_m: tuple[float, float, float]
+    ) -> str:
+        return POSITION_SEPARATOR.join(
+            position_mm_texts(position_m, spacing_m, self.decimal_point())
+        )
+
+    def _convergence_subjects(self, result: HotSpotConvergence) -> dict[int, str]:
+        """The hot spot, or else the grid, each warning of the check is about, by its ``id``.
+
+        :attr:`HotSpotConvergence.warnings` lists the warning objects of the hot spots, the
+        unmatched hot spots and the pairs themselves, so the identity tells them apart even
+        when two are equal. A hot spot is named with its grid and position: the zone table
+        shows only the zones at h.
+        """
+        subjects: dict[int, str] = {}
+        comparison = result.comparison
+        for grid, study, analysis, unmatched in (
+            (_GRID_H, result.study.coarse, result.coarse, comparison.unmatched_coarse),
+            (_GRID_H_HALF, result.study.fine, result.fine, comparison.unmatched_fine),
+        ):
+            # Warnings about the whole casting on one grid; those of a hot spot follow.
+            for warning in (*study.warnings, *analysis.warnings):
+                subjects[id(warning)] = self.tr("Grid at {grid}").format(grid=grid)
+            spacing_m = analysis.field.grid.spacing_m
+            about = [(s.zone, s.position_m, s.warnings) for s in analysis.hot_spots]
+            about += [(u.zone, u.position_m, (u.warning,)) for u in unmatched]
+            for zone, position_m, warnings in about:
+                for warning in warnings:
+                    subjects[id(warning)] = self.tr(
+                        "Hot spot {zone} at {grid}, position {position} mm"
+                    ).format(zone=zone, grid=grid, position=self._position(position_m, spacing_m))
+        for match in comparison.matches:
+            if match.warning is not None:
+                subjects[id(match.warning)] = self.tr(
+                    "Hot spot {zone} at h, position {position} mm, matched with hot spot "
+                    "{fine_zone} at h/2"
+                ).format(
+                    zone=match.coarse_zone,
+                    position=self._position(
+                        match.coarse_position_m, result.coarse.field.grid.spacing_m
+                    ),
+                    fine_zone=match.fine_zone,
+                )
+        return subjects
+
+    def _route_subject(self, result: FeedingAnalysis, route: FeedingRoute) -> str:
+        """The zone of ``route`` and, for a fed zone, the neck with the largest deficit."""
+        if not route.necks:
+            return self.tr("Zone {zone}").format(zone=route.zone)
+        # The first of equal deficits, as in the message of mrfoundry.analysis.feeding.
+        worst = max(route.necks, key=lambda neck: neck.deficit_m)
+        return self.tr(
+            "Zone {zone}, worst neck between zones {far} and {near}, position {position} mm"
+        ).format(
+            zone=route.zone,
+            far=worst.far_zone,
+            near=worst.near_zone,
+            position=self._position(worst.position_m, result.analysis.field.grid.spacing_m),
+        )
 
     def risers_text(self) -> str:
         """Return the note on how to choose the riser zones of the feeding routes."""
@@ -490,7 +681,10 @@ class FeedingZonePanel(QDockWidget):
         else:
             lines.append(self.tr("Result: the hot spots depend on the grid."))
         lines.append(self.stored_text())
-        lines.append(self._warning_lines(tuple(analysis_warning(w) for w in result.warnings)))
+        subjects = self._convergence_subjects(result)
+        lines.append(
+            self._warning_lines((analysis_warning(w), subjects.get(id(w))) for w in result.warnings)
+        )
         return "\n".join(lines)
 
     def routes_text(self) -> str:
@@ -523,7 +717,11 @@ class FeedingZonePanel(QDockWidget):
         result = self._routes
         if result is None:
             return ""
-        return self._warning_lines(tuple(analysis_warning(w) for w in result.warnings))
+        return self._warning_lines(
+            (analysis_warning(warning), self._route_subject(result, route))
+            for route in result.routes
+            for warning in route.warnings
+        )
 
     def cost_warning_title(self) -> str:
         """Return the title of the question asked before a large step."""
@@ -569,7 +767,7 @@ class FeedingZonePanel(QDockWidget):
             ).format(
                 count=self._grouped_integer(convergence_voxel_estimate(cost.inside_voxels)),
                 coarse=self._grouped_integer(cost.inside_voxels),
-                factor=self.number(f"{REFINEMENT_FACTOR**3:g}"),
+                factor=self.number(f"{REFINEMENT_VOXEL_FACTOR:g}"),
             )
         ]
         if cost.time_range_s is not None:
@@ -588,7 +786,7 @@ class FeedingZonePanel(QDockWidget):
 
     def _cost_tail(self, cost: HotSpotCost, memory_text: str | None = None) -> list[str]:
         """The memory estimate (``memory_text``), the extrapolation note and the question."""
-        gib = cost.memory_estimate_bytes / _BYTES_PER_GIB
+        gib = cost.memory_estimate_bytes / BYTES_PER_GIB
         if memory_text is None:
             memory_text = self.tr(
                 "The memory estimate is about {memory} GiB (the highest measured use per "
@@ -727,7 +925,8 @@ class FeedingZonePanel(QDockWidget):
         zones: tuple[ZoneRow, ...] = ()
         necks: tuple[NeckRow, ...] = ()
         if analysis is not None:
-            zones = zone_rows(analysis.zones, decimal_point)
+            spacing_m = analysis.hot_spots.field.grid.spacing_m
+            zones = zone_rows(analysis.zones, spacing_m, decimal_point)
             necks = neck_rows(analysis.necks, decimal_point)
         self.zone_table.setRowCount(len(zones))
         for row, zone_row in enumerate(zones):

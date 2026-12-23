@@ -21,10 +21,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.analysis.calibration import LOSS_COEFFICIENT_QUANTITY
 from mrfoundry.analysis.feeding import (
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
     FEEDING_UNFED_ZONE_QUANTITY,
 )
+from mrfoundry.analysis.fill_profile import FILL_HEAD_ERROR_QUANTITY, FILL_VOLUME_QUANTITY
+from mrfoundry.analysis.gating_inputs import CASTING_HEIGHT_ABOVE_GATE_QUANTITY
 from mrfoundry.analysis.hot_spot_convergence import (
     HOT_SPOT_COUNT_CHANGE_QUANTITY,
     HOT_SPOT_POSITION_OFFSET_QUANTITY,
@@ -41,15 +44,35 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_QUANTITY,
 )
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
-from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
+from mrfoundry.app.modulus_text import (
+    DEVIATION_LIMIT_PERCENT,
+    comparison_mm,
+    current_modulus_version,
+    deviation_percent,
+    modulus_texts,
+    outdated_modulus_version,
+)
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
-from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
+from mrfoundry.app.position_text import format_position_mm
+from mrfoundry.app.side_panel import (
+    SelectableLabel,
+    fit_width_to_body,
+    set_scrollable_body,
+)
+from mrfoundry.app.time_text import format_seconds
 from mrfoundry.app.wall_text import (
     format_length_mm,
     format_with_uncertainty_mm,
+    voxel_count_below,
+    voxels_across_wall_text,
     wall_not_determined,
 )
-from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, format_significant
+from mrfoundry.core.units import (
+    LENGTH_ZERO_BELOW_M,
+    display_zero,
+    format_significant,
+    m_to_mm,
+)
 from mrfoundry.mesh.fill_check import (
     THIN_SECTION_QUANTITY,
     UNRESOLVED_GAP_QUANTITY,
@@ -57,8 +80,21 @@ from mrfoundry.mesh.fill_check import (
     VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
-from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.resolution import (
+    GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
+    HIDDEN_SECTION_QUANTITY,
+    VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
+    VOXELS_ACROSS_WALL_QUANTITY,
+)
 from mrfoundry.project import AnalysisWarning
+from mrfoundry.workflow.gating import (
+    ENTERED_INGATE_AREA_QUANTITY,
+    INGATE_ABOVE_METAL_QUANTITY,
+    INGATE_LEVEL_QUANTITY,
+    LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY,
+    POURED_MASS_QUANTITY,
+    RISER_VOLUME_QUANTITY,
+)
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
 __all__ = [
@@ -73,6 +109,10 @@ DEFAULT_SLICE_AXIS = 1
 """Axis of the first slice shown after an analysis: Y, a vertical section through the middle."""
 
 _PANEL_MIN_WIDTH_PX = 260
+
+_FIRST_LAYER_NUMBER = 1
+"""Number of the first voxel layer on the slice slider and in the line below it (counted from 1)."""
+
 # Quantity names that mrf-mesh uses in its warnings, with the matching translated message.
 _SPACING_QUANTITY = "spacing_m"
 _INSIDE_CELLS_QUANTITY = "inside_cells"
@@ -80,6 +120,12 @@ _COORDINATE_BAND_QUANTITY = "coordinate_band_voxels"
 # Quantity of the import warnings that a stored analysis carries (mrfoundry.workflow).
 _IMPORT_QUANTITY = "import"
 _TIMES = " \u00d7 "
+# Significant digits of a length shown by format_length_mm (wall_text._SIGNIFICANT_DIGITS), the
+# start of a longer wall text in the warning on a given wall thicker than the model.
+_WALL_SIGNIFICANT_DIGITS = 4
+# Upper bound of those digits, against a loop over float noise: ten reach the relative
+# tolerance (1e-9) of the mesh check on a given wall.
+_WALL_MAX_SIGNIFICANT_DIGITS = 12
 _EN_DASH = "\u2013"
 
 
@@ -109,21 +155,33 @@ def _fixed_significant_above(value: float, limit: float, digits: int = 3) -> str
     return text
 
 
-def _voxel_count_below(value: float, minimum: float | None) -> str:
-    """Return a voxel count in fixed-point notation, with two decimals at least.
+def _strip_zeros(text: str) -> str:
+    """Return a fixed-point number without trailing zeros after the decimal point."""
+    return text.rstrip("0").rstrip(".") if "." in text else text
 
-    A count just below the ``minimum`` of a warning would round to the minimum itself
-    (3.996 against 4 is "4.00"), so the warning would not say why it fires; decimals are
-    added until the shown number is smaller than ``minimum``.
+
+def _wall_above_extent_mm(wall_m: float, extent_m: float) -> tuple[str, str]:
+    """Return a given wall and the smallest extent in millimeters (dot separator).
+
+    Both lengths are shown with :func:`format_length_mm` (4 significant digits), so a wall just
+    above the smallest extent of the model (100.01 mm against 100 mm, or 99.997 mm against
+    99.996 mm, which both read as 100) would read the same as the extent and the warning would
+    contradict itself. Digits are then added to the wall, and to the extent while its shown text
+    is above its true value, until the wall reads larger; never with an exponent. Any other
+    pair keeps its usual text.
     """
-    text = f"{value:.2f}"
-    if minimum is None or not value < minimum:
-        return text
-    for decimals in range(3, 10):
-        if float(text) < minimum:
+    wall_text = format_length_mm(wall_m)
+    extent_text = format_length_mm(extent_m)
+    if not wall_m > extent_m or float(wall_text) > float(extent_text):
+        return wall_text, extent_text
+    wall_mm, extent_mm = m_to_mm(wall_m), m_to_mm(extent_m)
+    for digits in range(_WALL_SIGNIFICANT_DIGITS + 1, _WALL_MAX_SIGNIFICANT_DIGITS + 1):
+        if float(extent_text) > extent_mm:
+            extent_text = _strip_zeros(_fixed_significant(extent_mm, digits))
+        wall_text = _strip_zeros(_fixed_significant(wall_mm, digits))
+        if float(wall_text) > float(extent_text):
             break
-        text = f"{value:.{decimals}f}"
-    return text
+    return wall_text, extent_text
 
 
 def format_mm(length_m: float, *, decimal_point: str = C_DECIMAL_POINT) -> str:
@@ -199,24 +257,26 @@ class FieldPanel(QDockWidget):
         form.addRow(self.axis_label, self.axis_combo)
         layout.addLayout(form)
 
+        # The slider counts layers from 1, as the line below it does, so that a screen reader
+        # announces the layer the panel shows; :attr:`index` stays 0-based.
         self.slider = QSlider(Qt.Orientation.Horizontal, body)
-        self.slider.setRange(0, 0)
+        self.slider.setRange(_FIRST_LAYER_NUMBER, _FIRST_LAYER_NUMBER)
         self.slider.setTracking(True)
         layout.addWidget(self.slider)
         self.position_label = QLabel(body)
         layout.addWidget(self.position_label)
 
-        self.info_label = QLabel(body)
+        self.info_label = SelectableLabel(body)
         self.info_label.setWordWrap(True)
-        self.info_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.info_label)
 
-        self.warnings_label = QLabel(body)
+        self.warnings_label = SelectableLabel(body)
         self.warnings_label.setWordWrap(True)
-        self.warnings_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.warnings_label)
         layout.addStretch(1)
         self.scroll_area = set_scrollable_body(self, body)
+        # The texts wrap, so the panel leaves the width to the 3D view when it appears.
+        self.scroll_area.prefers_minimum_width = True
 
         self.axis_combo.currentIndexChanged.connect(self._on_axis_changed)
         self.slider.valueChanged.connect(self._on_slider_changed)
@@ -231,8 +291,8 @@ class FieldPanel(QDockWidget):
 
     @property
     def index(self) -> int:
-        """The voxel layer shown along :attr:`axis`."""
-        return self.slider.value()
+        """The voxel layer shown along :attr:`axis`, counted from 0."""
+        return self.slider.value() - _FIRST_LAYER_NUMBER
 
     @property
     def result(self) -> ShownAnalysis | None:
@@ -253,8 +313,8 @@ class FieldPanel(QDockWidget):
     def _reset_slider(self) -> None:
         count = self._result.field.grid.shape[self.axis] if self._result is not None else 1
         self.slider.blockSignals(True)
-        self.slider.setRange(0, count - 1)
-        self.slider.setValue(count // 2)
+        self.slider.setRange(_FIRST_LAYER_NUMBER, count - 1 + _FIRST_LAYER_NUMBER)
+        self.slider.setValue(count // 2 + _FIRST_LAYER_NUMBER)
         self.slider.blockSignals(False)
 
     def _on_axis_changed(self, _index: int) -> None:
@@ -286,6 +346,8 @@ class FieldPanel(QDockWidget):
         self.setWindowTitle(self.tr("Distance field"))
         self.axis_label.setText(self.tr("&Slice axis:"))
         self.slider.setToolTip(self.tr("Move the slice through the voxel grid"))
+        # No label names the slider (the line below it shows the layer), so it gets its own.
+        self.slider.setAccessibleName(self.tr("Slice layer"))
         self._update_position()
         self.info_label.setText(self.info_text())
         self.warnings_label.setText(self.warnings_text())
@@ -300,10 +362,14 @@ class FieldPanel(QDockWidget):
             return ""
         field = self._result.field
         return self.tr("Layer {index} of {count}, {axis} = {position} mm").format(
-            index=self.index + 1,
+            index=self.index + _FIRST_LAYER_NUMBER,
             count=field.grid.shape[self.axis],
             axis=AXIS_NAMES[self.axis],
-            position=self.mm(slice_position_m(field, self.axis, self.index)),
+            position=format_position_mm(
+                slice_position_m(field, self.axis, self.index),
+                field.grid.spacing_m[self.axis],
+                decimal_point=self.decimal_point(),
+            ),
         )
 
     def info_text(self) -> str:
@@ -330,12 +396,20 @@ class FieldPanel(QDockWidget):
             lines.append(
                 self.tr("Thinnest wall: not determined (part of the solid is not resolved)")
             )
-        elif analysis.thinnest_wall_m is not None:
+        elif analysis.thinnest_wall_m is None:
+            lines.append(self.tr("Thinnest wall: not found"))
+        else:
             lines.append(self.wall_text(analysis))
         if analysis.voxels_across_thinnest_wall is not None and not undetermined:
             lines.append(
                 self.tr("Voxels across the thinnest wall: {count} (at least {minimum})").format(
-                    count=self.number(f"{analysis.voxels_across_thinnest_wall:.1f}"),
+                    count=self.number(
+                        voxels_across_wall_text(
+                            analysis.voxels_across_thinnest_wall,
+                            analysis.min_voxels_across_wall,
+                            analysis.warnings,
+                        )
+                    ),
                     minimum=self.number(format_significant(analysis.min_voxels_across_wall)),
                 )
             )
@@ -345,13 +419,21 @@ class FieldPanel(QDockWidget):
             )
         )
         lines.append(self.modulus_text(analysis))
+        stored = outdated_modulus_version(analysis.modulus)
+        if stored is not None:
+            lines.append(
+                self.tr(
+                    "Computed with an older modulus method (v{stored}, current v{current}); "
+                    "run the analysis again."
+                ).format(stored=stored, current=current_modulus_version())
+            )
         deviation = self.deviation_text(analysis)
         if deviation is not None:
             lines.append(deviation)
         lines.append(self.comparison_text(analysis))
         lines.append(
             self.tr("Computed in {seconds} s").format(
-                seconds=self.number(f"{analysis.elapsed_s:.2f}")
+                seconds=self.number(format_seconds(analysis.elapsed_s))
             )
         )
         if analysis.record is None:
@@ -410,15 +492,24 @@ class FieldPanel(QDockWidget):
                 thickness=self.mm(analysis.thinnest_wall_m)
             )
         uncertainty = analysis.thinnest_wall_uncertainty_m
-        if uncertainty is None or uncertainty <= 0.0:
-            # No stated uncertainty (fewer than four voxels, with a warning), or stored
-            # before the uncertainty was recorded: the value alone.
-            return self.tr("Thinnest wall (estimate): {thickness} mm").format(
-                thickness=self.mm(analysis.thinnest_wall_m)
-            )
-        value, plus_minus = format_with_uncertainty_mm(analysis.thinnest_wall_m, uncertainty)
-        return self.tr("Thinnest wall (estimate): {thickness} mm ± {uncertainty} mm").format(
-            thickness=self.number(value), uncertainty=self.number(plus_minus)
+        if uncertainty is not None and uncertainty > 0.0:
+            try:
+                value, plus_minus = format_with_uncertainty_mm(
+                    analysis.thinnest_wall_m, uncertainty
+                )
+            except ValueError:
+                # In practice too large for millimeters (the project accepts any finite
+                # length; the uncertainty is positive here): the value alone below,
+                # instead of an exception.
+                pass
+            else:
+                return self.tr(
+                    "Thinnest wall (estimate): {thickness} mm ± {uncertainty} mm"
+                ).format(thickness=self.number(value), uncertainty=self.number(plus_minus))
+        # No stated uncertainty (fewer than four voxels, with a warning), stored before the
+        # uncertainty was recorded, or too large for millimeters: the value alone.
+        return self.tr("Thinnest wall (estimate): {thickness} mm").format(
+            thickness=self.mm(analysis.thinnest_wall_m)
         )
 
     def warnings_text(self) -> str:
@@ -442,9 +533,32 @@ class FieldPanel(QDockWidget):
                 "Only {count} voxels across the thinnest wall (at least {minimum} are "
                 "needed); the distance field may be inaccurate."
             ).format(
-                count=self.number(_voxel_count_below(warning.value, minimum)),
+                count=self.number(voxel_count_below(warning.value, minimum)),
                 minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
             )
+        if warning.quantity == VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY and warning.value is not None:
+            minimum = warning.valid_min
+            return self.tr(
+                "Only {count} voxels across the smallest dimension of the model (at least "
+                "{minimum} are needed); the distance field is unreliable. Give a thinnest "
+                "wall no thicker than the model, or a finer voxel spacing."
+            ).format(
+                count=self.number(voxel_count_below(warning.value, minimum)),
+                minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
+            )
+        if warning.quantity == GIVEN_WALL_ABOVE_EXTENT_QUANTITY and warning.value is not None:
+            extent = warning.valid_max
+            if extent is None:
+                wall_text, extent_text = self.mm(warning.value), "?"
+            else:
+                wall_text, extent_text = (
+                    self.number(text) for text in _wall_above_extent_mm(warning.value, extent)
+                )
+            return self.tr(
+                "The given thinnest wall of {wall} mm is thicker than the model ({extent} mm "
+                "at its smallest dimension), so it cannot be its thinnest wall. Give the "
+                "thinnest wall of the model itself."
+            ).format(wall=wall_text, extent=extent_text)
         if warning.quantity == _SPACING_QUANTITY and warning.value is not None:
             return self.tr("The cell limit forces a coarser voxel spacing of {spacing} mm.").format(
                 spacing=self.mm(warning.value)
@@ -495,7 +609,7 @@ class FieldPanel(QDockWidget):
                 "volume of the model by {deviation} % (at most {limit} % allowed), and the "
                 "modulus carries this error. Give a finer voxel spacing."
             ).format(
-                deviation=self.number(f"{100.0 * warning.value:+.1f}"),
+                deviation=self.number(deviation_percent(warning.value, limit)),
                 limit=self.number(format_significant(100.0 * limit)) if limit is not None else "?",
             )
         if warning.quantity == ZONE_REFERENCE_VOLUME_QUANTITY:
@@ -523,7 +637,7 @@ class FieldPanel(QDockWidget):
                 "{minimum} are needed); its position and its existence depend on the grid. "
                 "Give a finer voxel spacing."
             ).format(
-                count=self.number(_voxel_count_below(warning.value, minimum)),
+                count=self.number(voxel_count_below(warning.value, minimum)),
                 minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
             )
         if (
@@ -580,5 +694,70 @@ class FieldPanel(QDockWidget):
                     else _fixed_significant_above(warning.value, limit)
                 ),
                 limit=self.number(_fixed_significant(limit, 1)) if limit is not None else "?",
+            )
+        if warning.quantity == LOSS_COEFFICIENT_QUANTITY and warning.value is not None:
+            low, high = warning.valid_min, warning.valid_max
+            return self.tr(
+                "The loss coefficient of a pour is {value}, outside ({low}, {high}], so its "
+                "data are inconsistent; the pour is left out of the calibration."
+            ).format(
+                value=self.number(format_significant(warning.value)),
+                low=self.number(format_significant(low)) if low is not None else "?",
+                high=self.number(format_significant(high)) if high is not None else "?",
+            )
+        if warning.quantity == CASTING_HEIGHT_ABOVE_GATE_QUANTITY and warning.value is not None:
+            height = warning.valid_max
+            return self.tr(
+                "The reference gate level lies outside the casting: the casting height above "
+                "it is {value} mm, outside 0 to {height} mm (the casting height), so it was "
+                "clamped to that range. Check the gate level."
+            ).format(
+                value=self.mm(warning.value),
+                height=self.mm(height) if height is not None else "?",
+            )
+        if warning.quantity == FILL_VOLUME_QUANTITY:
+            return self.tr(
+                "Bodies or voids of the model overlap, so the volumes of the fill profile, and an "
+                "effective head computed from them, are not those of the casting. Merge the "
+                "bodies in CAD if they form one casting."
+            )
+        if warning.quantity == FILL_HEAD_ERROR_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The fill profile does not resolve all the flat or nearly flat parts of the "
+                "casting, so an effective head computed from it can be too high by up to "
+                "{percent} %, and the choke too small."
+            ).format(percent=self.number(format_significant(100.0 * warning.value, 2)))
+        if warning.quantity == RISER_VOLUME_QUANTITY:
+            return self.tr(
+                "The effective head leaves out the risers: only their volume is known, not their "
+                "shape. Their mass is in the poured mass."
+            )
+        if warning.quantity == POURED_MASS_QUANTITY:
+            return self.tr(
+                "The metal level is too low to fill the casting, but the poured mass is that of "
+                "the whole casting. The choke, the flow and the ingate velocities are larger than "
+                "needed to fill the part that fills in the pour time."
+            )
+        if warning.quantity == INGATE_LEVEL_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Not every ingate lies at the reference gate level: the farthest is {offset} mm "
+                "away from it. The effective head and the choke are those of the reference gate "
+                "level alone."
+            ).format(offset=self.mm(abs(warning.value)))
+        if warning.quantity == INGATE_ABOVE_METAL_QUANTITY:
+            return self.tr(
+                "An ingate lies at the metal level or above it, so no metal flows through it. "
+                "The flow and the ingate velocities are calculated as if it did."
+            )
+        if warning.quantity == LOSS_COEFFICIENT_HEAD_METHOD_QUANTITY:
+            return self.tr(
+                "The loss coefficient was calibrated with another method of the effective head "
+                "than the one that sizes the choke, or its method is not stated. The choke area "
+                "is right only if the two methods give the same effective head."
+            )
+        if warning.quantity == ENTERED_INGATE_AREA_QUANTITY:
+            return self.tr(
+                "With the entered ingate areas the smallest element of the gating system is not "
+                "the calculated choke, so the pour does not take the requested pour time."
             )
         return warning.message

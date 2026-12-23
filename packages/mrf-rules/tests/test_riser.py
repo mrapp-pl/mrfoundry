@@ -5,9 +5,16 @@ arithmetic, not literature values. The source keys are made up and are not real 
 """
 
 import math
+import random
+import re
+import sys
+from collections.abc import Callable, Generator
+from decimal import Decimal
+from fractions import Fraction
 
+import numpy as np
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from mrfoundry.core.validity import WarningCode
@@ -18,6 +25,8 @@ from mrfoundry.rules.riser import (
     HEIGHT_TO_DIAMETER_QUANTITY,
     MODULUS_MARGIN_QUANTITY,
     SHRINKAGE_QUANTITY,
+    TIME_MARGIN_QUANTITY,
+    CylindricalRiser,
     FeedVolumeCheck,
     cylinder_modulus_m,
     required_riser_modulus_m,
@@ -82,6 +91,38 @@ def test_modulus_top_and_bottom_are_symmetric() -> None:
     top = cylinder_modulus_m(0.1, 0.07, top_cools=True, bottom_cools=False)
     bottom = cylinder_modulus_m(0.1, 0.07, top_cools=False, bottom_cools=True)
     assert top.value == bottom.value
+
+
+NOT_BOOLS = ["False", None, 0, 1]
+
+
+@pytest.mark.parametrize("flag", NOT_BOOLS)
+@pytest.mark.parametrize("face", ["top_cools", "bottom_cools"])
+def test_modulus_rejects_cooling_flags_that_are_not_bools(face: str, flag: object) -> None:
+    # Regression: any truthy value counted as a cooling face, so "False" gave D/5.
+    flags: dict[str, object] = {"top_cools": False, "bottom_cools": False, face: flag}
+    with pytest.raises(TypeError, match=f"{face} must be a bool"):
+        cylinder_modulus_m(0.1, 0.1, **flags)  # type: ignore[arg-type]
+
+
+class _BoolLike:
+    """Stands in for a bool of another library, such as ``numpy.bool``, named ``bool``."""
+
+    def __bool__(self) -> bool:
+        return False
+
+    def __repr__(self) -> str:
+        return "False"
+
+
+_BoolLike.__name__ = _BoolLike.__qualname__ = "bool"
+
+
+def test_cooling_flag_error_names_the_full_type() -> None:
+    # A bare type name would read "must be a bool, got bool" for numpy.bool.
+    with pytest.raises(TypeError) as error:
+        cylinder_modulus_m(0.1, 0.1, top_cools=_BoolLike(), bottom_cools=False)  # type: ignore[arg-type]
+    assert str(error.value) == f"top_cools must be a bool, got {_BoolLike.__module__}.bool False"
 
 
 @given(diameter_m=lengths_m, height_m=lengths_m, top=st.booleans(), bottom=st.booleans())
@@ -206,6 +247,22 @@ def test_time_basis_rejects_invalid_exponent(exponent: float) -> None:
         )
 
 
+@pytest.mark.parametrize("exponent", [0.01, 0.5, 100.0])
+def test_time_basis_does_not_check_the_range_of_the_exponent(exponent: float) -> None:
+    # No source for a validity range of n is known yet (issue #1675), so a mistyped exponent
+    # gives no warning, as the docstring states.
+    result = required_riser_modulus_m(
+        0.02,
+        margin=1.2,
+        basis="time",
+        source_keys=KEY,
+        chvorinov_exponent=exponent,
+        chvorinov_exponent_source_keys=EXPONENT_KEY,
+    )
+    assert result.value == pytest.approx(1.2 ** (1.0 / exponent) * 0.02, rel=1e-12)
+    assert result.warnings == ()
+
+
 def test_time_basis_needs_a_smaller_riser_than_modulus_basis() -> None:
     by_time = required_riser_modulus_m(
         0.03, margin=1.2, basis="time", chvorinov_exponent=2.0, source_keys=KEY
@@ -224,19 +281,67 @@ def test_required_modulus_without_source_warns() -> None:
     assert "TODO(source)" in warning.message
 
 
-@pytest.mark.parametrize(("basis", "exponent"), [("modulus", None), ("time", 2.0)])
-def test_margin_below_one_warns(basis: str, exponent: float | None) -> None:
+def test_time_margin_without_source_warns_on_its_own_quantity() -> None:
+    result = required_riser_modulus_m(
+        0.02,
+        margin=1.21,
+        basis="time",
+        source_keys=(),
+        chvorinov_exponent=2.0,
+        chvorinov_exponent_source_keys=EXPONENT_KEY,
+    )
+    assert result.source_keys == EXPONENT_KEY
+    assert codes(result) == {(WarningCode.MISSING_SOURCE, TIME_MARGIN_QUANTITY)}
+    (warning,) = result.warnings
+    assert warning.value == 1.21
+
+
+@pytest.mark.parametrize(
+    ("basis", "exponent", "quantity", "message"),
+    [
+        (
+            "modulus",
+            None,
+            MODULUS_MARGIN_QUANTITY,
+            "riser_modulus_margin = 0.9 is outside the validity range [1.0, inf]: with a "
+            "margin below 1 on the modulus the riser solidifies before the zone it should "
+            "feed",
+        ),
+        (
+            "time",
+            2.0,
+            TIME_MARGIN_QUANTITY,
+            "riser_time_margin = 0.9 is outside the validity range [1.0, inf]: with a "
+            "margin below 1 on the solidification time the riser solidifies before the "
+            "zone it should feed",
+        ),
+    ],
+)
+def test_margin_below_one_warns(
+    basis: str, exponent: float | None, quantity: str, message: str
+) -> None:
     result = required_riser_modulus_m(
         0.02,
         margin=0.9,
         basis=basis,  # type: ignore[arg-type]
         source_keys=KEY,
         chvorinov_exponent=exponent,
+        chvorinov_exponent_source_keys=EXPONENT_KEY if exponent is not None else (),
     )
     assert result.value < 0.02
-    assert (WarningCode.OUT_OF_RANGE, MODULUS_MARGIN_QUANTITY) in codes(result)
-    warning = next(w for w in result.warnings if w.code is WarningCode.OUT_OF_RANGE)
-    assert "solidifies before" in warning.message
+    # The quantity and the message say which basis the margin was on (issue #246).
+    (warning,) = result.warnings
+    assert warning.code is WarningCode.OUT_OF_RANGE
+    assert warning.quantity == quantity
+    assert warning.value == 0.9
+    assert warning.message == message
+
+
+def test_margin_just_below_one_warns() -> None:
+    # Pins the bound of the margin range at exactly 1.
+    margin = math.nextafter(1.0, 0.0)
+    result = required_riser_modulus_m(0.02, margin=margin, basis="modulus", source_keys=KEY)
+    assert codes(result) == {(WarningCode.OUT_OF_RANGE, MODULUS_MARGIN_QUANTITY)}
 
 
 def test_margin_of_one_does_not_warn() -> None:
@@ -345,6 +450,7 @@ def test_size_round_trip(modulus_m: float, ratio: float, top: bool, bottom: bool
     ).value
     assert riser.height_m == pytest.approx(ratio * riser.diameter_m, rel=1e-12)
     assert riser.modulus_m == pytest.approx(modulus_m, rel=1e-12)
+    assert riser.modulus_m >= modulus_m
     recomputed = cylinder_modulus_m(
         riser.diameter_m, riser.height_m, top_cools=top, bottom_cools=bottom
     )
@@ -368,7 +474,86 @@ def test_size_without_source_warns() -> None:
         bottom_cools=False,
     )
     assert codes(result) == {(WarningCode.MISSING_SOURCE, HEIGHT_TO_DIAMETER_QUANTITY)}
+    assert result.warnings[0].value == 1.0
     assert result.source_keys == ()
+
+
+@pytest.mark.parametrize(
+    ("modulus_m", "ratio"),
+    [
+        (0.023, 1.0),  # closed form D = H = 0.11499999999999999, modulus 0.022999999999999996
+        (0.023, 1.5),
+        (0.029, 2.0),
+    ],
+)
+def test_sized_riser_reaches_the_required_modulus(modulus_m: float, ratio: float) -> None:
+    # Regression (issue #246): the closed form gave a modulus a last digit below the
+    # required one, so the riser failed a plain modulus_m >= required check.
+    riser = size_cylindrical_riser(
+        modulus_m,
+        height_to_diameter=ratio,
+        height_to_diameter_source_keys=KEY,
+        top_cools=True,
+        bottom_cools=False,
+    ).value
+    assert riser.modulus_m >= modulus_m
+    recomputed = cylinder_modulus_m(
+        riser.diameter_m, riser.height_m, top_cools=True, bottom_cools=False
+    )
+    assert recomputed.value == riser.modulus_m
+    assert not _one_step_smaller_reaches(riser, modulus_m, top=True, bottom=False)
+
+
+def _one_step_smaller_reaches(
+    riser: CylindricalRiser, modulus_m: float, *, top: bool, bottom: bool
+) -> bool:
+    # Whether D and H, each one float step smaller, still reach the modulus.
+    smaller = cylinder_modulus_m(
+        math.nextafter(riser.diameter_m, 0.0),
+        math.nextafter(riser.height_m, 0.0),
+        top_cools=top,
+        bottom_cools=bottom,
+    )
+    return smaller.value >= modulus_m
+
+
+def test_sized_riser_reaches_the_required_modulus_in_random_cases() -> None:
+    rng = random.Random(246)
+    for _ in range(20_000):
+        modulus_m = 10.0 ** rng.uniform(-4.0, 0.0)
+        ratio = 10.0 ** rng.uniform(-2.0, 2.0)
+        top, bottom = rng.choice([True, False]), rng.choice([True, False])
+        riser = size_cylindrical_riser(
+            modulus_m,
+            height_to_diameter=ratio,
+            height_to_diameter_source_keys=KEY,
+            top_cools=top,
+            bottom_cools=bottom,
+        ).value
+        assert riser.modulus_m >= modulus_m
+        # The smallest such cylinder: one float step less of D and H falls short.
+        assert not _one_step_smaller_reaches(riser, modulus_m, top=top, bottom=bottom)
+        assert riser.modulus_m == pytest.approx(modulus_m, rel=1e-14)
+        # H / D stays within two float steps of the ratio; raising only D, or only H,
+        # drifts by hundreds of them when the modulus hardly depends on that dimension.
+        ratio_error = abs(riser.height_m / riser.diameter_m - ratio)
+        assert ratio_error <= 2.0 * math.ulp(ratio)
+        diameter_m, height_m = riser.diameter_m, riser.height_m
+        assert riser.volume_m3 == math.pi * diameter_m * diameter_m * height_m / 4.0
+
+
+@pytest.mark.parametrize("flag", NOT_BOOLS)
+@pytest.mark.parametrize("face", ["top_cools", "bottom_cools"])
+def test_size_rejects_cooling_flags_that_are_not_bools(face: str, flag: object) -> None:
+    # Regression: top_cools="false" gave a 50 % larger diameter without a warning.
+    flags: dict[str, object] = {"top_cools": False, "bottom_cools": False, face: flag}
+    with pytest.raises(TypeError, match=f"{face} must be a bool"):
+        size_cylindrical_riser(
+            0.02,
+            height_to_diameter=1.0,
+            height_to_diameter_source_keys=KEY,
+            **flags,  # type: ignore[arg-type]
+        )
 
 
 @pytest.mark.parametrize(
@@ -391,6 +576,7 @@ def test_size_rejects_invalid_numbers(modulus_m: float, ratio: float) -> None:
     [
         (1e120, 1.0),  # D^2 H overflows the volume to inf
         (0.02, 1e-300),  # D is about 1e298: D**2 raised OverflowError
+        (1e-300, 1e-3),  # D H underflows to zero
     ],
 )
 def test_size_rejects_results_outside_float_range(modulus_m: float, ratio: float) -> None:
@@ -401,6 +587,23 @@ def test_size_rejects_results_outside_float_range(modulus_m: float, ratio: float
             height_to_diameter=ratio,
             height_to_diameter_source_keys=KEY,
             top_cools=True,
+            bottom_cools=False,
+        )
+
+
+def test_size_does_not_step_a_dimension_down_to_zero() -> None:
+    # This ratio made H the smallest float, so one step lower was 0, where D and H have no
+    # modulus (0 / 0 without cooling end faces). Subnormal ratios are now rejected at the
+    # input (issue #504), so no ZeroDivisionError can escape; the zero guard in the float
+    # steps is defensive only.
+    with pytest.raises(
+        ValueError, match=r"height_to_diameter = .* must be a normal float, not subnormal"
+    ):
+        size_cylindrical_riser(
+            0.25,
+            height_to_diameter=math.ulp(0.0),
+            height_to_diameter_source_keys=KEY,
+            top_cools=False,
             bottom_cools=False,
         )
 
@@ -563,6 +766,39 @@ def test_efficiency_not_above_shrinkage_can_never_feed() -> None:
     assert result.source_keys == KEY
 
 
+@pytest.mark.parametrize(
+    ("riser_volume_m3", "fed_volume_m3", "efficiency", "shrinkage"),
+    [
+        # The example of issue #1673.
+        (1.0, 1e-20, 0.5, 0.5),
+        # V_C / V_R just below 2**-53, half the last digit of V_R.
+        (1.0, math.nextafter(2.0**-53, 0.0), 0.5, 0.5),
+        # eta one float below beta: eta V_R and beta V_R round to the same float.
+        (0.005, 1e-20, math.nextafter(0.2, 0.0), 0.2),
+    ],
+)
+def test_efficiency_not_above_shrinkage_is_rejected_when_the_volumes_round_equal(
+    riser_volume_m3: float, fed_volume_m3: float, efficiency: float, shrinkage: float
+) -> None:
+    # V_C is lost in the rounding of V_C + V_R, so the reported volumes show no shortfall.
+    # The riser is still rejected, with a warning that says why.
+    result = riser_feed_volume_check(
+        riser_volume_m3,
+        fed_volume_m3,
+        feed_efficiency=efficiency,
+        feed_efficiency_source_keys=KEY,
+        shrinkage=shrinkage,
+        shrinkage_source_keys=KEY,
+    )
+    assert result.value.available_m3 == result.value.required_m3
+    assert not result.value.sufficient
+    assert result.value.minimum_riser_volume_m3 is None
+    assert codes(result) == {(WarningCode.OUT_OF_RANGE, FEED_VOLUME_RATIO_QUANTITY)}
+    (warning,) = result.warnings
+    assert warning.value == 1.0
+    assert "no riser volume is enough" in warning.message
+
+
 def test_zero_shrinkage_needs_no_feed() -> None:
     result = riser_feed_volume_check(
         1e-4,
@@ -591,6 +827,8 @@ def test_feed_volume_without_sources_warns() -> None:
         (WarningCode.MISSING_SOURCE, FEED_EFFICIENCY_QUANTITY),
         (WarningCode.MISSING_SOURCE, SHRINKAGE_QUANTITY),
     }
+    values = {warning.quantity: warning.value for warning in result.warnings}
+    assert values == {FEED_EFFICIENCY_QUANTITY: 0.2, SHRINKAGE_QUANTITY: 0.05}
     assert result.source_keys == ()
 
 
@@ -598,11 +836,13 @@ def test_feed_volume_without_sources_warns() -> None:
     riser_volume_m3=st.floats(min_value=1e-6, max_value=1.0),
     fed_volume_m3=st.floats(min_value=1e-6, max_value=1.0),
     efficiency=st.floats(min_value=0.01, max_value=1.0),
-    # No shrinkage, or a physical one. A tiny positive shrinkage such as 5e-324
-    # makes the required volume underflow to zero, which the rule refuses
-    # (test_feed_volume_refuses_an_underflowing_required_volume).
+    # No shrinkage, or a physical one. A subnormal shrinkage such as 5e-324 is rejected
+    # (test_subnormal_inputs_are_rejected), and a tiny normal one can make the required
+    # volume underflow to zero (test_feed_volume_refuses_an_underflowing_required_volume).
     shrinkage=st.one_of(st.just(0.0), st.floats(min_value=1e-6, max_value=0.2)),
 )
+# Far outside the strategies: V_C is below the last digit of V_R (issue #1673).
+@example(riser_volume_m3=1.0, fed_volume_m3=1e-20, efficiency=0.5, shrinkage=0.5)
 def test_feed_volume_balance_agrees_with_minimum(
     riser_volume_m3: float, fed_volume_m3: float, efficiency: float, shrinkage: float
 ) -> None:
@@ -615,12 +855,15 @@ def test_feed_volume_balance_agrees_with_minimum(
         shrinkage_source_keys=KEY,
     ).value
     minimum = check.minimum_riser_volume_m3
-    if not check.sufficient:
-        # A rejected riser always shows the shortfall in the volumes it reports.
-        assert check.available_m3 < check.required_m3
     if minimum is None:
+        # The two volumes can be equal after rounding
+        # (test_efficiency_not_above_shrinkage_is_rejected_when_the_volumes_round_equal).
         assert not check.sufficient
+        assert check.available_m3 <= check.required_m3
     else:
+        if not check.sufficient:
+            # The volumes it reports show the shortfall.
+            assert check.available_m3 < check.required_m3
         assert check.sufficient == (
             riser_volume_m3 >= minimum or check.available_m3 >= check.required_m3
         )
@@ -630,14 +873,16 @@ def test_feed_volume_balance_agrees_with_minimum(
 
 
 def test_feed_volume_refuses_an_underflowing_required_volume() -> None:
-    # 5e-324 is the smallest subnormal: shrinkage * (V_C + V_R) rounds to zero.
-    with pytest.raises(ValueError, match="floating-point range"):
+    # shrinkage * (V_C + V_R) = 1e-200 * 2e-200 rounds to zero.
+    with pytest.raises(
+        ValueError, match=r"required_m3 = 0\.0 is outside the normal floating-point"
+    ):
         riser_feed_volume_check(
-            1e-3,
-            1e-2,
+            1e-200,
+            1e-200,
             feed_efficiency=0.5,
             feed_efficiency_source_keys=KEY,
-            shrinkage=5e-324,
+            shrinkage=1e-200,
             shrinkage_source_keys=KEY,
         )
 
@@ -661,6 +906,7 @@ def test_feed_volume_rejects_results_outside_float_range() -> None:
         (-1e-4, 1e-3, 0.2, 0.05),
         (0.0, 1e-3, 0.2, 0.05),
         (1e-4, -1e-3, 0.2, 0.05),
+        (1e-4, 0.0, 0.2, 0.05),
         (1e-4, math.nan, 0.2, 0.05),
         (1e-4, 1e-3, 0.0, 0.05),
         (1e-4, 1e-3, 1.1, 0.05),
@@ -681,3 +927,231 @@ def test_feed_volume_rejects_invalid_numbers(
             shrinkage=shrinkage,
             shrinkage_source_keys=KEY,
         )
+
+
+# ---------------------------------------------------------------------------
+# Subnormal values (issue #504)
+# ---------------------------------------------------------------------------
+
+
+def _feed(
+    riser_volume_m3: float = 1e-3,
+    fed_volume_m3: float = 1e-2,
+    *,
+    efficiency: float = 0.5,
+    shrinkage: float = 0.05,
+) -> FeedVolumeCheck:
+    return riser_feed_volume_check(
+        riser_volume_m3,
+        fed_volume_m3,
+        feed_efficiency=efficiency,
+        feed_efficiency_source_keys=KEY,
+        shrinkage=shrinkage,
+        shrinkage_source_keys=KEY,
+    ).value
+
+
+def _size(modulus_m: float = 0.02, *, ratio: float = 1.0) -> CylindricalRiser:
+    return size_cylindrical_riser(
+        modulus_m,
+        height_to_diameter=ratio,
+        height_to_diameter_source_keys=KEY,
+        top_cools=False,
+        bottom_cools=False,
+    ).value
+
+
+def _required(
+    zone_modulus_m: float = 0.02, *, margin: float = 1.2, exponent: float | None = None
+) -> float:
+    return required_riser_modulus_m(
+        zone_modulus_m,
+        margin=margin,
+        basis="modulus" if exponent is None else "time",
+        source_keys=KEY,
+        chvorinov_exponent=exponent,
+        chvorinov_exponent_source_keys=() if exponent is None else EXPONENT_KEY,
+    ).value
+
+
+def _subnormal_calls() -> list[tuple[str, Callable[[], object]]]:
+    # Normal inputs whose result, or a partial product inside one formula, is a subnormal
+    # float: a nonzero value below sys.float_info.min that has lost precision. At least
+    # one call per rule.
+    return [
+        # The example of issue #504: M = D / 4 for H = 1 and two cooling end faces.
+        (
+            "modulus_m",
+            lambda: cylinder_modulus_m(5e-308, 1.0, top_cools=True, bottom_cools=True),
+        ),
+        # D H = 1e-320 is subnormal, M = D H / (4 H) = 2.5e-161 is normal again.
+        (
+            "D H in modulus_m",
+            lambda: cylinder_modulus_m(1e-160, 1e-160, top_cools=False, bottom_cools=False),
+        ),
+        ("required_modulus_m", lambda: _required(1e-300, margin=1e-10)),
+        # margin^(1/n) = (1e-155)^2 is subnormal, times M_C = 1e10 it is normal again.
+        (
+            "margin^(1/n) in required_modulus_m",
+            lambda: _required(1e10, margin=1e-155, exponent=0.5),
+        ),
+        # D = H = 4e-160: D H is subnormal, the modulus D / 4 is normal.
+        ("D H in modulus_m", lambda: _size(1e-160)),
+        # H = 4e140, D = 4e-160: pi D^2 is subnormal, the volume pi D^2 H / 4 is normal.
+        ("pi D^2 in volume_m3", lambda: _size(1e-160, ratio=1e300)),
+        ("available_m3", lambda: _feed(1e-300, efficiency=1e-10)),
+        ("required_m3", lambda: _feed(1e-3, 1e-3, shrinkage=3e-308)),
+        # beta V_C = 1e-310 is subnormal; divided by eta - beta = 1e-300 it is normal.
+        (
+            "beta V_C in minimum_riser_volume_m3",
+            lambda: _feed(1.0, 1e-10, efficiency=2e-300, shrinkage=1e-300),
+        ),
+    ]
+
+
+@pytest.mark.parametrize(("name", "call"), _subnormal_calls())
+def test_subnormal_results_are_rejected(name: str, call: Callable[[], object]) -> None:
+    pattern = f"{re.escape(name)} = .* is outside the normal floating-point range"
+    with pytest.raises(ValueError, match=pattern):
+        call()
+
+
+def test_the_smallest_normal_result_is_returned() -> None:
+    # sys.float_info.min itself is a normal float and is kept.
+    assert _required(sys.float_info.min, margin=1.0) == sys.float_info.min
+
+
+def _input_calls() -> list[tuple[str, Callable[[float], object]]]:
+    return [
+        ("diameter_m", lambda x: cylinder_modulus_m(x, 1.0, top_cools=True, bottom_cools=True)),
+        ("height_m", lambda x: cylinder_modulus_m(1.0, x, top_cools=True, bottom_cools=True)),
+        ("zone_modulus_m", lambda x: _required(x)),
+        ("margin", lambda x: _required(margin=x)),
+        ("chvorinov_exponent", lambda x: _required(exponent=x)),
+        ("required_modulus_m", lambda x: _size(x)),
+        ("height_to_diameter", lambda x: _size(ratio=x)),
+        ("riser_volume_m3", lambda x: _feed(x)),
+        ("fed_volume_m3", lambda x: _feed(fed_volume_m3=x)),
+        ("feed_efficiency", lambda x: _feed(efficiency=x)),
+        ("shrinkage", lambda x: _feed(shrinkage=x)),
+    ]
+
+
+SUBNORMALS = [
+    math.ulp(0.0),  # the smallest subnormal float, 5e-324
+    1e-310,
+    math.nextafter(sys.float_info.min, 0.0),  # the largest subnormal float
+]
+
+
+@pytest.mark.parametrize("subnormal", SUBNORMALS)
+@pytest.mark.parametrize(("name", "call"), _input_calls())
+def test_subnormal_inputs_are_rejected(
+    name: str, call: Callable[[float], object], subnormal: float
+) -> None:
+    with pytest.raises(ValueError, match=f"{name} = .* must be a normal float, not subnormal"):
+        call(subnormal)
+
+
+def test_zero_shrinkage_is_still_allowed() -> None:
+    check = _feed(shrinkage=0.0)
+    assert check.required_m3 == 0.0
+    assert check.minimum_riser_volume_m3 == 0.0
+    assert check.sufficient
+
+
+# ---------------------------------------------------------------------------
+# Number types (issue #1672)
+# ---------------------------------------------------------------------------
+
+# A number is any numbers.Real but a bool, as in mrf-core, so a NumPy scalar is accepted and
+# used as the float it converts to. 0.25 is a valid value of every input (and exact in a
+# float16).
+
+
+@pytest.mark.parametrize("kind", ["float16", "float32", "float64"])
+@pytest.mark.parametrize(("name", "call"), _input_calls())
+def test_a_numpy_number_gives_the_result_of_its_python_float(
+    name: str, call: Callable[[float], object], kind: str
+) -> None:
+    value = getattr(np, kind)(0.25)
+    # repr, not ==: it also shows that no NumPy scalar reaches the result.
+    assert repr(call(value)) == repr(call(float(value)))
+
+
+def test_a_numpy_margin_without_a_source_gives_the_result_of_its_python_float() -> None:
+    # The example of issue #1672, with its warnings: the margin they carry is a float too.
+    margin = np.float32(0.9)
+    result = required_riser_modulus_m(
+        0.02,
+        margin=margin,  # type: ignore[arg-type]
+        basis="modulus",
+        source_keys=(),
+    )
+    expected = required_riser_modulus_m(0.02, margin=float(margin), basis="modulus", source_keys=())
+    assert repr(result) == repr(expected)
+    assert codes(result) == {
+        (WarningCode.OUT_OF_RANGE, MODULUS_MARGIN_QUANTITY),
+        (WarningCode.MISSING_SOURCE, MODULUS_MARGIN_QUANTITY),
+    }
+    assert all(type(warning.value) is float for warning in result.warnings)
+
+
+@pytest.mark.parametrize(("name", "call"), _input_calls())
+def test_a_negative_numpy_number_is_shown_as_given(
+    name: str, call: Callable[[float], object]
+) -> None:
+    # The message shows -0.1, the value as given, as for a Python float, not
+    # -0.10000000149011612, the float it converts to.
+    shown = rf"^{name} = -0\.1 must "
+    with pytest.raises(ValueError, match=shown) as numpy_error:
+        call(np.float32(-0.1))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match=shown) as float_error:
+        call(-0.1)
+    assert str(numpy_error.value) == str(float_error.value)
+
+
+# None is left out: it is how chvorinov_exponent is not given.
+@pytest.mark.parametrize("value", ["0.25", [0.25], True, Decimal("0.25")])
+@pytest.mark.parametrize(("name", "call"), _input_calls())
+def test_an_input_that_is_not_a_number_is_a_type_error(
+    name: str, call: Callable[[float], object], value: object
+) -> None:
+    with pytest.raises(TypeError, match=rf"^{name} must be a number, got {type(value).__name__}$"):
+        call(value)  # type: ignore[arg-type]
+
+
+@pytest.fixture
+def default_int_max_str_digits() -> Generator[None]:
+    """Run a test with Python's default int-to-str digit limit and restore the limit after."""
+    previous = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(sys.int_info.default_max_str_digits)
+    try:
+        yield
+    finally:
+        sys.set_int_max_str_digits(previous)
+
+
+# About -10, but written with more digits than Python turns into a str by default: the sign
+# check describes it instead of failing on the digit limit while it formats its message.
+LONG_NEGATIVE_FRACTION = Fraction(-(10**5000) - 1, 10**4999)
+
+
+@pytest.mark.usefixtures("default_int_max_str_digits")
+@pytest.mark.parametrize(("name", "call"), _input_calls())
+def test_a_negative_fraction_too_large_to_show_is_described(
+    name: str, call: Callable[[float], object]
+) -> None:
+    with pytest.raises(
+        ValueError, match=rf"^{name} = a Fraction too large to show must (be positive|not be)"
+    ):
+        call(LONG_NEGATIVE_FRACTION)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(("name", "call"), _input_calls())
+def test_a_nonzero_input_that_rounds_to_zero_is_rejected(
+    name: str, call: Callable[[float], object]
+) -> None:
+    # Not taken as a zero, not even for shrinkage, which may be zero.
+    with pytest.raises(ValueError, match=rf"^{name} = .* is too small for a float: it rounds"):
+        call(Fraction(1, 10**400))  # type: ignore[arg-type]

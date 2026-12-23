@@ -7,6 +7,7 @@ from numpy.typing import ArrayLike
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.geometry import ImportWarningCode, SurfaceMesh, check_surface_mesh, t0
+from mrfoundry.geometry import shells as shells_module
 from mrfoundry.geometry.shells import (
     ShellRole,
     find_shells,
@@ -166,15 +167,147 @@ def _fine_sphere(radius_m: float, *, inward: bool = False) -> Part:
     return vertices, faces[:, ::-1] if inward else faces
 
 
-def test_fine_shells_are_tested_beyond_the_first_test_points() -> None:
+def test_fine_shells_are_tested_beyond_the_first_test_points(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     # Only the top cap of the sphere reaches into the box, and no test point of the box lies
-    # in the sphere: the overlap shows in the last test points of the sphere.
+    # in the sphere: the overlap shows in the last test points of the sphere. The crossing
+    # test would find the overlap too, so it is switched off (issue #1611): the overlap must
+    # be found by the test points past the first _FIRST_POINTS.
+    monkeypatch.setattr(shells_module, "_surfaces_cross", lambda *_args: False)
     mesh = _mesh(_fine_sphere(0.05), _box([-0.06, -0.06, 0.045], [0.06, 0.06, 0.1]))
     assert overlapping_shells(mesh, find_shells(mesh)) == (0, 1)
+    # The concentric shells below must not overlap, with the real crossing test too.
+    monkeypatch.undo()
     hollow = _mesh(_fine_sphere(0.05), _fine_sphere(0.04, inward=True))
     structure = find_shells(hollow)
     assert [shell.role for shell in structure.shells] == [ShellRole.BODY, ShellRole.VOID]
     assert overlapping_shells(hollow, structure) == ()
+
+
+def _uv_sphere(count: tuple[int, int], radius_m: float, *, inward: bool = False) -> Part:
+    """A UV sphere, built with a unit radius and scaled: trimesh 5.2 drops triangles near
+    the poles of a fine UV sphere built at a radius of 0.1 m, which leaves it open."""
+    sphere = trimesh.creation.uv_sphere(radius=1.0, count=list(count))
+    faces = np.asarray(sphere.faces)
+    return radius_m * np.asarray(sphere.vertices), faces[:, ::-1] if inward else faces
+
+
+@pytest.mark.parametrize(
+    "count",
+    [
+        pytest.param((64, 64), id="15872-faces"),
+        pytest.param((510, 490), id="995680-faces", marks=pytest.mark.slow),
+    ],
+)
+def test_thin_walled_hollow_sphere_is_not_reported(count: tuple[int, int]) -> None:
+    # Issue #1652, part 3: a hollow sphere with a 2 mm wall (radii 0.1 m and 0.098 m) has
+    # no overlap. The reported (0, 1) most likely came from an open sphere (built at a radius
+    # of 0.1 m), whose holes let the rays of the point test leave the body without a crossing.
+    mesh = _mesh(_uv_sphere(count, 0.1), _uv_sphere(count, 0.098, inward=True))
+    assert _codes(mesh) == set()
+    structure = find_shells(mesh)
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY, ShellRole.VOID]
+    assert overlapping_shells(mesh, structure) == ()
+
+
+def _corner_cubes(radius_m: float, *, inward: bool) -> list[Part]:
+    """Eight small cubes, one per octant: inside a sphere of the radius, or (``inward``
+    false) in the corners of its bounding box, clear of the sphere."""
+    near, far = (0.25, 0.35) if inward else (0.72, 0.82)
+    cubes = []
+    for signs in np.array(np.meshgrid([-1.0, 1.0], [-1.0, 1.0], [-1.0, 1.0])).reshape(3, -1).T:
+        a, b = signs * near * radius_m, signs * far * radius_m
+        cubes.append(_box(np.minimum(a, b), np.maximum(a, b), inward=inward))
+    return cubes
+
+
+def _surface_tiles(radius_m: float) -> list[Part]:
+    """Eight thin cubes, one per octant, turned to face the center of a sphere of the
+    radius and clear of it: their bounding boxes reach into the sphere."""
+    side_m, gap_m = 0.2 * radius_m, 0.02 * radius_m
+    half = side_m / 2.0
+    tiles = []
+    for signs in np.array(np.meshgrid([-1.0, 1.0], [-1.0, 1.0], [-1.0, 1.0])).reshape(3, -1).T:
+        direction = signs / np.linalg.norm(signs)
+        rotation, _ = Rotation.align_vectors([direction], [[0.0, 0.0, 1.0]])
+        vertices, faces = _box([-half] * 3, [half] * 3)
+        center = direction * (radius_m + gap_m + half)
+        tiles.append((rotation.apply(vertices) + center, faces))
+    return tiles
+
+
+@pytest.mark.parametrize("small", ["bodies-in-the-corners", "voids", "tiles-on-the-surface"])
+def test_small_shells_pass_only_the_nearby_part_of_a_large_shell_to_the_broad_phase(
+    monkeypatch: pytest.MonkeyPatch, small: str
+) -> None:
+    # Issue #1609: every test of a small shell against a large one passed all edges and
+    # triangles of the large shell to the broad phase, so the tests cost the number of
+    # shells times the size of the largest shell. The bodies in the corners lie away from
+    # every triangle of the sphere: no broad phase is needed at all. The voids pass the
+    # sphere's triangles above and below them to the ray test, and the tiles also pass the
+    # sphere's edges and triangles under them to the test of crossing surfaces.
+    radius_m = 0.05
+    sphere = _fine_sphere(radius_m)
+    if small == "tiles-on-the-surface":
+        mesh = _mesh(sphere, *_surface_tiles(radius_m))
+    else:
+        mesh = _mesh(sphere, *_corner_cubes(radius_m, inward=small == "voids"))
+    passed: list[tuple[int, int, float]] = []
+    box_pairs = shells_module._box_pairs
+
+    def recorded_box_pairs(boxes_a, boxes_b, tolerance_m):  # type: ignore[no-untyped-def]
+        passed.append((len(boxes_a), len(boxes_b), tolerance_m))
+        return box_pairs(boxes_a, boxes_b, tolerance_m)
+
+    monkeypatch.setattr(shells_module, "_box_pairs", recorded_box_pairs)
+    structure = find_shells(mesh)
+    inner_role = ShellRole.VOID if small == "voids" else ShellRole.BODY
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY] + [inner_role] * 8
+    assert overlapping_shells(mesh, structure) == ()
+    triangles = len(sphere[1])  # 20,480 triangles, 30,720 edges
+    sizes = [a + b for a, b, _ in passed]
+    # Each test sees a small part of the sphere, and all of them together less than half of
+    # it; before, each test got the whole sphere.
+    assert max(sizes, default=0) <= triangles // 20
+    assert sum(sizes) <= triangles // 2
+    if small == "bodies-in-the-corners":
+        assert passed == []
+    else:
+        # The ray test (no tolerance) gets a part of the sphere for each small shell.
+        assert sum(1 for *_, tolerance_m in passed if tolerance_m == 0.0) >= 8
+    if small == "tiles-on-the-surface":
+        # Both orders of the crossing test get a part of the sphere: its edges under a tile
+        # against the tile's 12 triangles, and the tile's 18 edges against its triangles.
+        crossing = [(a, b) for a, b, tolerance_m in passed if tolerance_m > 0.0]
+        assert any(a > 18 and b == 12 for a, b in crossing)
+        assert any(a == 18 and b > 12 for a, b in crossing)
+
+
+def test_find_shells_copies_no_shell_when_none_can_be_a_void(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Only a shell of negative volume is tested against the bodies; with none, find_shells
+    # must not copy the triangles of every body (issue #1609 review: +14 % peak memory on a
+    # 1.3 million triangle sphere).
+    built: list[int] = []
+    geometry = shells_module._ShellGeometry
+
+    def recorded_geometry(*args, **kwargs):  # type: ignore[no-untyped-def]
+        built.append(1)
+        return geometry(*args, **kwargs)
+
+    monkeypatch.setattr(shells_module, "_ShellGeometry", recorded_geometry)
+    mesh = _mesh(_fine_sphere(0.05), *_corner_cubes(0.05, inward=False))
+    structure = find_shells(mesh)
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY] * 9
+    assert built == []
+    hollow = _mesh(_fine_sphere(0.05), _fine_sphere(0.04, inward=True))
+    assert [shell.role for shell in find_shells(hollow).shells] == [
+        ShellRole.BODY,
+        ShellRole.VOID,
+    ]
+    assert built == [1]
 
 
 def test_crossing_bars_are_reported() -> None:
@@ -228,6 +361,47 @@ def test_inverted_shell_outside_every_body_is_a_body() -> None:
     weights = structure.face_weights
     assert weights is not None
     np.testing.assert_array_equal(np.unique(weights[structure.face_shell == 1]), [-1])
+    # Issue #242, finding 2: the import warns. Here the whole surface encloses no volume
+    # (0.001 - 0.001 m3); the next test has an inverted body and a positive total.
+    assert _codes(mesh) == {ImportWarningCode.INVERTED}
+
+
+def test_smaller_inverted_body_next_to_a_body_is_reported() -> None:
+    # Issue #242, finding 2: the signed volume of the surface is 0.001 - 0.000512 m3 > 0,
+    # so the check of the whole surface alone saw nothing.
+    mesh = _mesh(_box_100mm(), _box([0.2, 0.0, 0.0], [0.28, 0.08, 0.08], inward=True))
+    assert mesh.volume_m3 == pytest.approx(0.000488, rel=1e-9)
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.INVERTED
+    assert "1 of the 2 bodies (closed shells) of the surface has normals" in warning.message
+    assert "(0.000488 m3)" in warning.message
+    assert "enclose 0.001512 m3" in warning.message
+
+
+def test_several_inverted_bodies_are_counted() -> None:
+    mesh = _mesh(
+        _box_100mm(),
+        _box([0.2, 0.0, 0.0], [0.25, 0.05, 0.05], inward=True),
+        _box([0.3, 0.0, 0.0], [0.35, 0.05, 0.05], inward=True),
+    )
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.INVERTED
+    assert "2 of the 3 bodies (closed shells) of the surface have normals" in warning.message
+
+
+def test_void_is_not_an_inverted_body() -> None:
+    # A hollow box: the inner shell faces inwards but is a void, not an inverted body.
+    mesh = _mesh(_box_100mm(), _box([0.02, 0.02, 0.02], [0.08, 0.08, 0.08], inward=True))
+    assert [shell.role for shell in find_shells(mesh).shells] == [ShellRole.BODY, ShellRole.VOID]
+    assert _codes(mesh) == set()
+
+
+def test_double_sided_triangle_next_to_a_body_is_reported() -> None:
+    # A closed shell of two opposite triangles encloses no volume; next to a real body the
+    # whole surface still has a positive volume.
+    corners = np.array([[0.2, 0.0, 0.0], [0.3, 0.0, 0.0], [0.2, 0.1, 0.0]])
+    mesh = _mesh(_box_100mm(), (corners, np.array([[0, 1, 2], [0, 2, 1]])))
+    assert _codes(mesh) == {ImportWarningCode.INVERTED}
 
 
 def test_inconsistent_orientation_gives_no_weights() -> None:
@@ -277,3 +451,408 @@ def test_every_point_is_on_the_boundary_of_a_single_body_or_a_void() -> None:
     points = hollow.triangles_m.mean(axis=1)
     index = np.arange(len(points))
     assert on_material_boundary(hollow, find_shells(hollow), points, index).all()
+
+
+def _random_boxes(rng: np.random.Generator, count: int, *, points: bool = False) -> np.ndarray:
+    """Random axis-aligned boxes in a 1 m cube, shape ``(count, 2, 3)``."""
+    lo = rng.uniform(0.0, 1.0, (count, 3))
+    size = np.zeros((count, 3)) if points else rng.uniform(0.0, 0.2, (count, 3))
+    return np.stack([lo, lo + size], axis=1)
+
+
+def _brute_force_pairs(a: np.ndarray, b: np.ndarray, tolerance_m: float) -> set[tuple[int, int]]:
+    meet = np.all(
+        (a[:, None, 0] <= b[None, :, 1] + tolerance_m)
+        & (b[None, :, 0] <= a[:, None, 1] + tolerance_m),
+        axis=2,
+    )
+    return {(int(i), int(j)) for i, j in zip(*np.nonzero(meet), strict=True)}
+
+
+_SMALL_CAP = 64
+
+
+def _record_grid_pairs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Record the cell keys that every call of ``_grid_pairs`` holds.
+
+    Returns:
+        The cell keys of the boxes of ``a`` and of ``b`` that every call of ``_grid_pairs``
+        holds at once, filled as they come.
+    """
+    grid_pairs = shells_module._grid_pairs
+    held: list[tuple[np.ndarray, np.ndarray]] = []
+
+    def recorded_grid_pairs(a, b, cells_a, sorted_b, dims, *args):  # type: ignore[no-untyped-def]
+        first, extent, counts = cells_a
+        keys_a, _ = shells_module._cell_entries(first, extent, counts, dims)
+        held.append((keys_a, sorted_b[0]))
+        return grid_pairs(a, b, cells_a, sorted_b, dims, *args)
+
+    monkeypatch.setattr(shells_module, "_grid_pairs", recorded_grid_pairs)
+    return held
+
+
+def _small_cap_with_guard(monkeypatch: pytest.MonkeyPatch) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Lower the cell entry cap and stop a cell-size loop that never ends.
+
+    Returns:
+        The cell keys of the boxes of ``a`` and of ``b`` that every call of ``_grid_pairs``
+        holds at once, filled as they come.
+    """
+    monkeypatch.setattr(shells_module, "_MAX_CELL_ENTRIES", _SMALL_CAP)
+    cell_ranges = shells_module._cell_ranges
+    calls = 0
+
+    def counted_cell_ranges(*args, **kwargs):  # type: ignore[no-untyped-def]
+        nonlocal calls
+        calls += 1
+        if calls > 1000:
+            raise RuntimeError("the cell-size loop of _box_pairs does not end")
+        return cell_ranges(*args, **kwargs)
+
+    monkeypatch.setattr(shells_module, "_cell_ranges", counted_cell_ranges)
+    return _record_grid_pairs(monkeypatch)
+
+
+@pytest.mark.parametrize(
+    ("count_a", "count_b", "points", "tolerance_m"),
+    [
+        (30, 20, False, 0.0),  # fewer boxes than the cap, more cell entries
+        (40, 30, False, 0.0),  # a and b together just above the cap
+        (60, 50, False, 0.01),
+        (80, 70, True, 0.0),  # point boxes, as in a point-in-shell test
+        (30, 100, False, 0.0),  # b alone above the cap
+        (100, 100, True, 0.0),  # both above the cap
+    ],
+)
+def test_box_pairs_beyond_the_cell_entry_cap_ends_and_finds_every_pair(
+    monkeypatch: pytest.MonkeyPatch, count_a: int, count_b: int, points: bool, tolerance_m: float
+) -> None:
+    # Issue #1606: every box takes at least one cell entry, so when the boxes alone exceed
+    # the cap, doubling the cell size never brought the entries under it; just below the
+    # cap it put nearly all boxes in one cell.
+    held = _small_cap_with_guard(monkeypatch)
+    rng = np.random.default_rng(1606)
+    a = _random_boxes(rng, count_a, points=points)
+    b = _random_boxes(rng, count_b)
+    yielded = [
+        (int(i), int(j))
+        for pa, pb in shells_module._box_pairs(a, b, tolerance_m)
+        for i, j in zip(pa, pb, strict=True)
+    ]
+    expected = _brute_force_pairs(a, b, tolerance_m)
+    assert expected
+    assert set(yielded) == expected
+    if points and tolerance_m == 0.0:
+        assert len(yielded) == len(expected)
+    assert all(len(keys_a) + len(keys_b) <= _SMALL_CAP for keys_a, keys_b in held)
+
+
+def test_box_pairs_beyond_the_cap_with_a_box_over_many_cells(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    held = _small_cap_with_guard(monkeypatch)
+    rng = np.random.default_rng(16061)
+    a = _random_boxes(rng, 50)
+    a[0] = [[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]]  # spans the whole grid
+    b = _random_boxes(rng, 40, points=True)
+    yielded = {
+        (int(i), int(j))
+        for pa, pb in shells_module._box_pairs(a, b, 0.0)
+        for i, j in zip(pa, pb, strict=True)
+    }
+    assert yielded == _brute_force_pairs(a, b, 0.0)
+    assert all(len(keys_a) + len(keys_b) <= _SMALL_CAP for keys_a, keys_b in held)
+
+
+def _candidate_pairs(keys_a: np.ndarray, keys_b: np.ndarray) -> int:
+    """Box pairs that share a cell, counted once per shared cell."""
+    cells_b, per_cell_b = np.unique(keys_b, return_counts=True)
+    index = np.minimum(np.searchsorted(cells_b, keys_a), len(cells_b) - 1)
+    return int(np.where(cells_b[index] == keys_a, per_cell_b[index], 0).sum())
+
+
+def test_box_pairs_below_the_cap_keep_a_fine_grid(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Fewer boxes than the cap, but more cell entries: doubling the cell size until the
+    # entries fit put nearly every box in one cell, so the broad phase tested all pairs
+    # (issue #1606). Doubling must stop once it no longer halves the entries.
+    held = _small_cap_with_guard(monkeypatch)
+    rng = np.random.default_rng(16061)
+    a = _random_boxes(rng, 45, points=True)
+    b = _random_boxes(rng, 18)  # 63 boxes: one entry each is just under the cap of 64
+    yielded = {
+        (int(i), int(j))
+        for pa, pb in shells_module._box_pairs(a, b, 0.0)
+        for i, j in zip(pa, pb, strict=True)
+    }
+    assert yielded == _brute_force_pairs(a, b, 0.0)
+    candidates = sum(_candidate_pairs(keys_a, keys_b) for keys_a, keys_b in held)
+    assert candidates <= len(a) * len(b) // 4
+
+
+def _sheet(rng: np.random.Generator, count: int, *, points: bool, axis: int) -> np.ndarray:
+    """Point boxes, or boxes up to 2 mm wide, on the plane through 0 across ``axis``.
+
+    The sheet fills a 0.2 m square; the boxes have no thickness across it.
+    """
+    lo = rng.uniform(0.0, 0.2, (count, 3))
+    lo[:, 2] = 0.0
+    size = np.zeros((count, 3)) if points else rng.uniform(0.0, 0.002, (count, 3))
+    size[:, 2] = 0.0
+    boxes = np.stack([lo, lo + size], axis=1)
+    return np.roll(boxes, axis - 2, axis=2)
+
+
+def _tall_boxes(
+    rng: np.random.Generator, count: int, *, axis: int, width_m: float = 0.02
+) -> np.ndarray:
+    """Boxes 0.2 m long along ``axis`` and up to ``width_m`` wide across it, half through 0."""
+    lo = rng.uniform(0.0, 0.2, (count, 3))
+    lo[:, 2] = rng.uniform(-0.3, 0.1, count)
+    size = rng.uniform(0.0, width_m, (count, 3))
+    size[:, 2] = 0.2
+    boxes = np.stack([lo, lo + size], axis=1)
+    return np.roll(boxes, axis - 2, axis=2)
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2], ids=["x", "y", "z"])
+@pytest.mark.parametrize(
+    ("points", "tolerance_m", "small_cap"),
+    [
+        (True, 0.0, False),  # the rays of a point-in-shell test
+        (False, 0.001, False),  # the edges of a crossing test
+        (True, 0.0, True),
+        (False, 0.001, True),
+    ],
+    ids=["points", "boxes", "points-small-cap", "boxes-small-cap"],
+)
+@pytest.mark.parametrize("tall_first", [True, False], ids=["tall-a", "tall-b"])
+def test_box_pairs_of_tall_boxes_over_a_dense_sheet_are_all_found(
+    monkeypatch: pytest.MonkeyPatch,
+    axis: int,
+    points: bool,
+    tolerance_m: float,
+    small_cap: bool,
+    tall_first: bool,
+) -> None:
+    # Issue #1652, part 1: the pairs must match the brute-force oracle whatever the cell
+    # size, also when the entries go past the cap.
+    if small_cap:
+        _small_cap_with_guard(monkeypatch)
+    rng = np.random.default_rng(1652 + axis)
+    sheet = _sheet(rng, 300, points=points, axis=axis)
+    tall = _tall_boxes(rng, 60, axis=axis)
+    a, b = (tall, sheet) if tall_first else (sheet, tall)
+    pairs = [
+        (int(i), int(j))
+        for pa, pb in shells_module._box_pairs(a, b, tolerance_m)
+        for i, j in zip(pa, pb, strict=True)
+    ]
+    expected = _brute_force_pairs(a, b, tolerance_m)
+    assert expected
+    assert set(pairs) == expected
+    if points and not tall_first:
+        # Each pair once: the parity count of the ray test relies on it.
+        assert len(pairs) == len(expected)
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2], ids=["x", "y", "z"])
+@pytest.mark.parametrize("points", [True, False], ids=["points", "boxes"])
+def test_box_pairs_of_tall_boxes_over_a_dense_sheet_keep_a_fine_grid(
+    monkeypatch: pytest.MonkeyPatch, axis: int, points: bool
+) -> None:
+    # Issue #1652, part 1: the cell size came from the median of the largest side of each
+    # box, so boxes 0.2 m tall put the points of a dense sheet under them in 0.2 m cells,
+    # and the broad phase tested about half of all pairs (over 400 for each pair found).
+    # The cells must follow the lengths of the boxes along each axis.
+    held = _record_grid_pairs(monkeypatch)
+    rng = np.random.default_rng(16520 + axis)
+    tolerance_m = 0.0 if points else 1e-6
+    a = _sheet(rng, 4000, points=points, axis=axis)
+    b = _tall_boxes(rng, 400, axis=axis)
+    pairs = {
+        (int(i), int(j))
+        for pa, pb in shells_module._box_pairs(a, b, tolerance_m)
+        for i, j in zip(pa, pb, strict=True)
+    }
+    assert pairs == _brute_force_pairs(a, b, tolerance_m)
+    # A pair of boxes shares a few cells, and a few more pairs near it share one.
+    candidates = sum(_candidate_pairs(keys_a, keys_b) for keys_a, keys_b in held)
+    assert candidates <= 8 * len(pairs)
+    # The entries grow with the boxes and the pairs, not with their product.
+    entries = sum(len(keys_a) + len(keys_b) for keys_a, keys_b in held)
+    assert entries <= 8 * (len(a) + len(b) + len(pairs))
+
+
+@pytest.mark.slow
+def test_box_pairs_of_tall_boxes_over_a_large_dense_sheet_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Issue #1652, part 1, at about the size of the probe that did not finish within
+    # 10 minutes: a million points of a sheet under 200,000 boxes 0.2 m tall.
+    held = _record_grid_pairs(monkeypatch)
+    rng = np.random.default_rng(1652)
+    a = _sheet(rng, 1_000_000, points=True, axis=2)
+    b = _tall_boxes(rng, 200_000, axis=2, width_m=0.001)
+    found = sum(len(pa) for pa, _ in shells_module._box_pairs(a, b, 0.0))
+    assert found > 0
+    candidates = sum(_candidate_pairs(keys_a, keys_b) for keys_a, keys_b in held)
+    assert candidates <= 8 * found
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf], ids=["nan", "inf", "-inf"])
+def test_a_surface_mesh_with_a_non_finite_vertex_is_rejected(bad: float) -> None:
+    # Issue #1651: the shell tests rely on finite vertices; a surface mesh cannot hold others.
+    vertices, faces = _box_100mm()
+    vertices = vertices.copy()
+    vertices[3, 1] = bad
+    with pytest.raises(ValueError, match="finite"):
+        SurfaceMesh.from_arrays(vertices, faces)
+    with pytest.raises(ValueError, match="finite"):
+        SurfaceMesh(vertices.astype(np.float64), faces.astype(np.int64))
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("bad", [np.nan, np.inf], ids=["nan", "inf"])
+@pytest.mark.parametrize("where", ["a", "b", "tolerance"])
+def test_box_pairs_rejects_non_finite_boxes(bad: float, where: str) -> None:
+    # Issue #1651: one NaN box made the grid bounds NaN, and no pair came out for any box.
+    rng = np.random.default_rng(1651)
+    a = _random_boxes(rng, 20)
+    b = _random_boxes(rng, 20)
+    tolerance_m = 0.0
+    if where == "a":
+        a[7, 1, 2] = bad
+    elif where == "b":
+        b[3, 0, 0] = bad
+    else:
+        tolerance_m = bad
+    with pytest.raises(ValueError, match="finite"):
+        list(shells_module._box_pairs(a, b, tolerance_m))
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("bad", [np.nan, np.inf], ids=["nan", "inf"])
+@pytest.mark.parametrize("two_bodies", [True, False], ids=["two-bodies", "one-body"])
+def test_on_material_boundary_rejects_non_finite_points(bad: float, two_bodies: bool) -> None:
+    # Issue #1651: a NaN point fell out of the ray test and was reported on the boundary.
+    parts = (_box_100mm(), _box_100mm(dx_m=0.05)) if two_bodies else (_box_100mm(),)
+    mesh = _mesh(*parts)
+    structure = find_shells(mesh)
+    points = mesh.triangles_m[:2].mean(axis=1)
+    points[1, 0] = bad
+    with pytest.raises(ValueError, match="finite"):
+        on_material_boundary(mesh, structure, points, np.array([0, 1]))
+
+
+def test_coordinates_too_large_for_the_overlap_test_raise() -> None:
+    # Issue #1651: finite vertices this large overflow the diagonal and the test points,
+    # which then dropped out of the ray test and the broad phase without notice.
+    merged = _mesh(_box_100mm(), _box_100mm(dx_m=0.05))
+    mesh = SurfaceMesh(merged.vertices_m * 1e300, merged.faces.copy())
+    with np.errstate(all="ignore"):
+        structure = find_shells(mesh)
+        with pytest.raises(ValueError, match="finite"):
+            overlapping_shells(mesh, structure)
+
+
+def test_coordinates_too_large_for_the_void_test_raise() -> None:
+    # Issue #1651: a hollow box stretched so far along x that its diagonal overflows while
+    # its volumes stay finite. The points that test the inner shell for a void are then
+    # not finite and must not drop out of the ray test without notice.
+    hollow = _mesh(_box([0.0] * 3, [0.1] * 3), _box([0.02] * 3, [0.08] * 3, inward=True))
+    vertices = hollow.vertices_m.copy()
+    vertices[:, 0] *= 1e160
+    mesh = SurfaceMesh(vertices, hollow.faces.copy())
+    with np.errstate(all="ignore"):
+        assert not np.isfinite(mesh.diagonal_m)
+        with pytest.raises(ValueError, match="finite"):
+            find_shells(mesh)
+
+
+# --- overlap check skipped (issue #1694) ---
+
+_NOT_CHECKED = "overlapping bodies were not checked"
+
+
+def _without_faces(part: Part, removed: int) -> Part:
+    """The part without its first ``removed`` triangles: an open shell."""
+    vertices, faces = part
+    return vertices, faces[removed:]
+
+
+def test_open_shell_alone_says_nothing_about_overlaps() -> None:
+    mesh = _mesh(_without_faces(_box_100mm(), 1))
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.NOT_WATERTIGHT
+    assert _NOT_CHECKED not in warning.message
+
+
+@pytest.mark.parametrize("dx_m", [0.05, 0.2], ids=["overlapping", "apart"])
+@pytest.mark.parametrize("open_first", [True, False])
+def test_open_shell_with_a_second_body_says_that_overlaps_were_not_checked(
+    dx_m: float, open_first: bool
+) -> None:
+    # The import cannot tell the two cases apart, so both get the note.
+    parts = [_without_faces(_box_100mm(), 1), _box_100mm(dx_m=dx_m)]
+    mesh = _mesh(*(parts if open_first else parts[::-1]))
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.NOT_WATERTIGHT
+    assert "3 edges are not shared by exactly two triangles" in warning.message
+    assert f"{_NOT_CHECKED}: the surface has 2 separate shells" in warning.message
+
+
+def test_body_next_to_an_open_sphere_is_not_reported_as_overlapping() -> None:
+    # The small box lies outside the sphere, in a lower corner of its bounding box. The rays
+    # of the point test leave the sphere through the hole above the box, so the test takes
+    # the box for overlapping when it is run on this open shell. The import must not run it.
+    vertices, faces = _fine_sphere(0.05)
+    centroids = vertices[faces].mean(axis=1)
+    hole = (centroids[:, 2] > 0.0) & np.all(np.abs(centroids[:, :2] - 0.03) < 0.005, axis=1)
+    mesh = _mesh((vertices, faces[~hole]), _box([0.029, 0.029, -0.049], [0.031, 0.031, -0.045]))
+    assert overlapping_shells(mesh, find_shells(mesh)) == (0, 1)
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.NOT_WATERTIGHT
+    assert _NOT_CHECKED in warning.message
+
+
+def test_inconsistent_winding_of_several_bodies_says_that_overlaps_were_not_checked() -> None:
+    vertices, faces = _box_100mm()
+    flipped = faces.copy()
+    flipped[0] = flipped[0, ::-1]
+    (alone,) = check_surface_mesh(_mesh((vertices, flipped)), source_unit="m")
+    assert alone.code is ImportWarningCode.INCONSISTENT_WINDING
+    assert _NOT_CHECKED not in alone.message
+    mesh = _mesh((vertices, flipped), _box_100mm(dx_m=0.05))
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.INCONSISTENT_WINDING
+    assert f"{_NOT_CHECKED}: the surface has 2 separate shells" in warning.message
+
+
+def test_watertight_pair_is_checked_for_overlaps() -> None:
+    assert check_surface_mesh(_mesh(_box_100mm(), _box_100mm(dx_m=0.2)), source_unit="m") == []
+    (warning,) = check_surface_mesh(_mesh(_box_100mm(), _box_100mm(dx_m=0.05)), source_unit="m")
+    assert warning.code is ImportWarningCode.OVERLAPPING_SHELLS
+    assert _NOT_CHECKED not in warning.message
+
+
+def test_broken_mesh_of_many_shells_is_counted_without_the_shell_tests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A file whose triangles share no vertex has one shell per triangle, and a triangle with
+    # equal corners must not break the count. The roles and overlap tests compare pairs of
+    # shells and must not run on such a mesh.
+    def refuse(*_args: object) -> None:
+        raise AssertionError("the shell tests must not run on an open mesh")
+
+    monkeypatch.setattr(shells_module, "find_shells", refuse)
+    monkeypatch.setattr(shells_module, "overlapping_shells", refuse)
+    count = 5000
+    corner = np.array([[0.0, 0.0, 0.0], [1e-3, 0.0, 0.0], [0.0, 1e-3, 0.0]])
+    offsets = 2e-3 * np.arange(count)[:, None, None] * np.array([1.0, 0.0, 0.0])
+    faces = np.arange(3 * count).reshape(-1, 3)
+    faces[-1] = faces[-1, 0]
+    mesh = SurfaceMesh.from_arrays((corner + offsets).reshape(-1, 3), faces)
+    warning = check_surface_mesh(mesh, source_unit="m")[-1]
+    assert warning.code is ImportWarningCode.NOT_WATERTIGHT
+    assert f"the surface has {count} separate shells" in warning.message

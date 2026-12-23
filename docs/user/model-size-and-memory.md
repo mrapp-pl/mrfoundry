@@ -33,13 +33,15 @@ Contents: [Largest sizes reached](#largest-sizes-reached),
 
 | What | Largest size measured | Memory seen | Source |
 | --- | --- | --- | --- |
-| Mesh, in the desktop app | 196 608 triangles (49 152 triangles stayed within the 1.5 GB budget of that test) | peak of the whole test process 2.1 GiB at 196 608 triangles, 1.2 GiB at 49 152 | [gui-interactions.md](../measurements/gui-interactions.md#largest-sizes-reached) |
+| Mesh, in the desktop app | 786 432 triangles (second run; the first run stopped at 196 608 triangles, and 49 152 triangles stayed within the 1.5 GB budget of that run) | peak of the whole test process 3899 MiB at 786 432 triangles; in the first run 2.1 GiB at 196 608, 1.2 GiB at 49 152 | [gui-interactions.md](../measurements/gui-interactions.md#largest-sizes-reached) |
 | Distance field, in the desktop app | 6 080 760 cells (spacing 0.8 mm) | peak of the test process 1500 MiB | [gui-interactions.md](../measurements/gui-interactions.md#largest-sizes-reached) |
-| Distance field, `mrf analyze` and project save | 17 173 512 voxels (grid 258 x 258 x 258, spacing 0.781 mm, sphere in a 200 mm box) | 1282 MiB peak of `mrf analyze` | [project-io.md](../measurements/project-io.md#measured-sphere-200-mm-box) |
-| Hot spot step | 1.0 x 10^7 inside voxels (plain block); 5.0 x 10^6 for tilted shapes | 700 MiB added by the step for the block | [hot-spots.md](../measurements/hot-spots.md#result) |
+| Distance field, `mrf analyze` | 57 512 456 voxels (grid 386 x 386 x 386, spacing 0.521 mm, sphere in a 200 mm box; 2026-12-11, Linux) | 1378 MiB peak of `mrf analyze` | [project-io.md](../measurements/project-io.md#mrf-analyze-peak-memory-on-main-2026-12-11-linux) |
+| Distance field, project save | 17 173 512 voxels (grid 258 x 258 x 258, spacing 0.781 mm, sphere in a 200 mm box) | 126 MiB peak of the save | [project-io.md](../measurements/project-io.md#measured-sphere-200-mm-box) |
+| Hot spot step | 1.0 x 10^7 inside voxels (plain block); 5.0 x 10^6 for tilted shapes | 351 MiB added by the step for the block (Windows, 2026-12-08, after #377 and #378) | [hot-spots.md](../measurements/hot-spots.md#windows-step-find_hot_spots--zone_moduli) |
 
-The 10^7 cells of the target range were **not** reached in the desktop app test, and the mesh and
-the field were never combined at their largest sizes
+The 10^7 cells of the target range were **not** reached in the desktop app test. The largest
+combination of mesh and field that was run is 196 608 triangles with 6 080 760 cells (peak
+2.2 GiB); 786 432 triangles with 6.08 M cells was not run (memory)
 ([gui-interactions.md](../measurements/gui-interactions.md#largest-sizes-reached)). The target
 casting of the plan (1000 x 800 x 600 mm at 1 mm, 4.8 x 10^8 voxels) is far above everything
 measured: see the extrapolation under
@@ -49,10 +51,12 @@ measured: see the extrapolation under
 
 The test measures the longest stretch in which the window processed no events during one action
 (`blocked_s`). The work that runs in the background thread is not counted. Median of 3 runs, in
-seconds; none of the values reached 1 s
+seconds. In the first run (2026-12-07, the first two tables) none of the values reached 1 s. The
+second run (2026-12-08, the third table) does reach and exceed 1 s: importing a model and opening
+a project at 786 432 triangles, and at 196 608 triangles with a 6 080 760-cell field
 ([gui-interactions.md](../measurements/gui-interactions.md#how-to-read-it)).
 
-Triangles grow, field fixed (spacing 3 mm, 129 168 cells)
+First run. Triangles grow, field fixed (spacing 3 mm, 129 168 cells)
 ([gui-interactions.md](../measurements/gui-interactions.md#result-1-triangles-grow-field-fixed-spacing-3-mm-129-168-cells)):
 
 | Triangles | Import STL | Open project | Start analysis | Peak MiB |
@@ -77,10 +81,32 @@ The analysis itself runs in the background, so the window stays usable. Its tota
 0.4 to 0.5 s at 129 k cells, 0.8 to 0.9 s at 957 k, 1.8 to 2.0 s at 3.1 M and 2.9 to 3.2 s at
 6.1 M cells ([gui-interactions.md](../measurements/gui-interactions.md#result-2-field-grows-mesh-fixed-192-triangles)).
 The median blocked time of saving was 0.016 to 0.020 s and of exporting a report 0.011 to 0.018 s
-in every row of both tables.
+in every row of both tables of the first run.
 
-Not measured: rotating or zooming the 3D view, real castings, and the 3D view in offscreen mode
-([gui-interactions.md](../measurements/gui-interactions.md#not-measured)).
+Second run: 786 k triangles, and mesh and field together. Same tool and conditions, but the machine
+was busier (total CPU 100 % and 22 `python.exe` processes at the start), so the times are
+indicative and probably pessimistic
+([gui-interactions.md](../measurements/gui-interactions.md#result-3-786-k-triangles-and-mesh-and-field-together-g11-2026-12-08)):
+
+| Triangles | Cells | Import STL | Open project | Start analysis | Show stored field | Peak MiB |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 196 608 | 129 168 | 0.753 | 0.874 | 0.139 | 0.046 | 2017 |
+| 786 432 | 129 168 | **3.842** | **3.473** | 0.521 | 0.068 | 3899 |
+| 192 | 6 080 760 | 0.096 | 0.069 | 0.231 | 0.159 | 1751 |
+| 196 608 | 6 080 760 | **1.076** | **1.028** | 0.246 | 0.165 | 2278 |
+
+Bold: median above 1 s. The 196 608-triangle row with 129 168 cells differs from the first run (0.727 / 0.711 s)
+because the machine was busier. The median blocked time of saving was 0.020 to 0.031 s and of
+exporting a report 0.016 to 0.022 s in every row. Wall time of the whole interaction (background
+work included), 786 432 triangles: import 12.2 to 13.9 s, open project 11.8 to 13.3 s,
+analysis 17 to 19.6 s. At 6.08 M cells with 196 608 triangles: analysis 8.6 to 9.1 s. The measurement page
+profiles where the blocked time goes
+([gui-interactions.md](../measurements/gui-interactions.md#where-the-time-goes-cprofile)).
+
+Not measured: 786 432 triangles together with 6.08 M cells, rotating or zooming the 3D view, real
+castings, and the 3D view in offscreen mode
+([gui-interactions.md](../measurements/gui-interactions.md#result-3-786-k-triangles-and-mesh-and-field-together-g11-2026-12-08),
+[gui-interactions.md](../measurements/gui-interactions.md#not-measured)).
 
 ## Analysis and the project file
 
@@ -92,6 +118,10 @@ the whole process in MiB ([project-io.md](../measurements/project-io.md#measured
 | 128 | 2 197 000 | 2.01 s / 471 | 0.048 s / 96 | 0.009 s / 95 | 0.068 s / 96 |
 | 192 | 7 301 384 | 3.72 s / 771 | 0.208 s / 105 | 0.036 s / 103 | 0.091 s / 102 |
 | 256 | 17 173 512 | 6.13 s / 1282 | 0.496 s / 126 | 0.067 s / 117 | 0.136 s / 118 |
+
+These were measured on 2026-12-07 on Windows, before #378. The `mrf analyze` peaks are history:
+on `main` of 2026-12-11 (Linux) they were 413, 495 and 668 MiB at 128, 192 and 256 edge voxels
+([project-io.md](../measurements/project-io.md#mrf-analyze-peak-memory-on-main-2026-12-11-linux)).
 
 Size of the stored distance field (`.npz`) for the same spheres: below 0.1 MiB at 32 edge voxels,
 1.0 MiB at 128, 4.4 MiB at 192 and 12.1 MiB at 256 (0.74 bytes per voxel at 256). **A sphere
@@ -123,11 +153,16 @@ The limit is not raised by the app.
 ### Memory for very large grids is an extrapolation
 
 The measurement page states that memory, not file size, is the harder limit. These figures are
-**linear extrapolations** from the largest measured sizes on a 15.4 GB machine that could not run
-them ([project-io.md](../measurements/project-io.md#does-a-field-of-the-target-size-reach-the-limit)):
+**linear extrapolations** from the largest measured sizes; the target size was not run (it is above
+the grid limit below) ([project-io.md](../measurements/project-io.md#does-a-field-of-the-target-size-reach-the-limit)):
 
-- `mrf analyze`: about 54 bytes of peak memory per voxel between 7.3 and 17.2 million voxels, so
-  roughly 27 GB at 4.84 x 10^8 voxels.
+- `mrf analyze`: measured on 2026-12-11 on `main` (Linux, sphere model; see
+  [the measurement](../measurements/project-io.md#mrf-analyze-peak-memory-on-main-2026-12-11-linux)),
+  the peak memory grows by about 18.4 bytes per voxel between 7.3 and 17.2 million voxels and by
+  about 18.5 bytes per voxel between 33.4 and 57.5 million voxels (1378 MiB peak at 57.5 million).
+  Extrapolated linearly from the two largest sizes, that is roughly 9.3 GB (8.7 GiB) at 4.84 x 10^8 voxels.
+  Earlier figure, kept as history: about 54 bytes per voxel (roughly 27 GB at 4.84 x 10^8 voxels),
+  measured on 2026-12-07, before #378 changed the memory use of the analysis.
 - Showing a stored field: about 14 bytes per voxel on top of the loaded project, so roughly
   6.9 GB at 4.84 x 10^8 voxels.
 
@@ -142,42 +177,47 @@ command ([cli.md](../cli.md#mrf-hot-spots)). From 5 x 10^6 inside voxels the app
 whether to continue, with a time range and a memory estimate taken from the table below
 ([hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md#in-the-desktop-app)).
 Time of the step with the distance field already in memory, median of 3 runs, and the memory
-the step added ([hot-spots.md](../measurements/hot-spots.md#result)):
+the step added, from the second measurement on the Windows machine (2026-12-08, after the
+changes #377 and #378; [hot-spots.md](../measurements/hot-spots.md#windows-step-find_hot_spots--zone_moduli)):
 
 | Shape | Inside voxels | Time s | Peak added MiB | Bytes per inside voxel |
 | --- | ---: | --- | ---: | ---: |
-| block | 1 021 650 | 0.87 | 137 | 140 |
-| block | 3 000 000 | 1.80 | 296 | 103 |
-| block | 10 091 250 | 5.66 | 700 | 73 |
-| tilted plate | 1 009 714 | 2.13 | 220 | 228 |
-| tilted plate | 3 023 973 | 5.75 | 509 | 176 |
-| tilted plate | 5 023 517 | 12.50 | 752 | 157 |
-| tilted cylinder | 1 010 137 | 4.42 | 570 | 592 |
-| tilted cylinder | 3 023 308 | 8.55 | 682 | 237 |
-| tilted cylinder | 5 037 498 | 9.65 | 828 | 172 |
+| block | 1 021 650 | 1.09 | 37 | 38 |
+| block | 3 000 000 | 2.84 | 105 | 37 |
+| block | 10 091 250 | 4.62 | 351 | 37 |
+| tilted plate | 1 009 714 | 3.36 | 69 | 72 |
+| tilted plate | 3 023 973 | 8.47 | 201 | 70 |
+| tilted plate | 5 023 517 | 10.37 | 335 | 70 |
+| tilted cylinder | 1 010 137 | 5.57 | 85 | 88 |
+| tilted cylinder | 3 023 308 | 5.70 | 202 | 70 |
+| tilted cylinder | 5 037 498 | 8.19 | 334 | 70 |
 
 - The time grows faster than the number of voxels when the field has many spurious maxima (the
-  plate: 5.75 s at 3.0 x 10^6 voxels with 51 maxima, 12.50 s at 5.0 x 10^6 with 2 015 maxima).
-- Memory per voxel differs between shapes by about 4x at 1.0 x 10^6 voxels (140 bytes for the
-  block, 592 for the tilted cylinder) and by about 2.3x at 3.0 x 10^6 (103 to 237 bytes), so a
-  single figure is not reliable. The highest measured value is 592 bytes per inside voxel; about
-  240 bytes is the upper value only at 3 x 10^6 to 5 x 10^6 voxels.
-- Larger models did not fit the 2.0 GB cap of the measurement while the grid and the distance
-  field were still being built, so the step was not measured there: tilted shapes at 10^7 inside
-  voxels and the block at 3 x 10^7 ([hot-spots.md](../measurements/hot-spots.md#not-run-skipped-not-failed)).
-  The largest completed process peak was 1.38 GiB, which includes the grid and distance field
-  made before the step.
-- The memory estimate in the app's question is the inside voxel count times 592 bytes, the highest
-  measured value, so it overestimates large models (at 5.0 x 10^6 voxels it gives about 2.8 GiB
-  where 828 MiB were measured). The time range is 5.66 to 12.50 s, the three rows at or above
+  plate: 8.47 s at 3.0 x 10^6 voxels with 51 maxima, 10.37 s at 5.0 x 10^6 with 2 015 maxima).
+  The machine was shared with other runs, so the times are indicative.
+- Memory per voxel differs between shapes by about 2.3x at 1.0 x 10^6 voxels (38 bytes for the
+  block, 88 for the tilted cylinder) and by about 1.9x at 3.0 x 10^6 (37 to 70 bytes). The
+  highest measured value is 88.2 bytes per inside voxel (tilted cylinder at 1.0 x 10^6).
+- In the first measurement (2026-12-07), larger models did not fit the 2.0 GB cap of the measurement
+  while the grid and the distance field were still being built, so the step was not measured there:
+  tilted shapes at 10^7 inside voxels and the block at 3 x 10^7
+  ([hot-spots.md](../measurements/hot-spots.md#not-run-skipped-not-failed)). The largest completed
+  process peak was 1.38 GiB, which includes the grid and distance field made before the step.
+- The memory estimate in the app's question is the inside voxel count times 88.2 bytes, the highest
+  measured value, so it overestimates large models (at 5.0 x 10^6 voxels it gives about 424 MiB
+  where 334 MiB were measured). The time range is 4.62 to 10.37 s, the three rows at or above
   5 x 10^6 voxels. Both come from one loaded machine and are a rough guide.
 - The convergence check at h/2 (the whole check: grids and distance fields at h and h/2, the
   hot spots on both, the comparison) was measured too
-  ([hot-spots.md](../measurements/hot-spots.md#convergence-step-h-vs-h2-and-feeding-routes-g2)):
-  at 1.0 x 10^6 inside voxels at h it took 4.41 s (block) to 20.37 s (tilted plate) and added
-  475 to 1064 MiB; the block at 3.0 x 10^6 took 14.82 s and added 1442 MiB. The question in the
-  app gives 4.4 to 20.4 s and 1105 bytes per inside voxel at h (the highest measured value at
-  1 x 10^6 and above), from 625 000 inside voxels at h. Tilted shapes were measured up to
+  ([hot-spots.md](../measurements/hot-spots.md#convergence-step-h-vs-h2-and-feeding-routes-g2);
+  the sizes and the threshold come from there). In the measurement on one Windows PC of 2026-12-23
+  ([hot-spots.md](../measurements/hot-spots.md#convergence-step-on-one-windows-pc-2026-12-23)), at 1.0 x 10^6
+  inside voxels at h it took 4.50 s (block) to 16.35 s (tilted cylinder) and added 475 to 899 MiB;
+  the block at 3.0 x 10^6 took 12.73 s and added 1435 MiB. The question in the app gives 4.5 to
+  16.4 s and 934 bytes per inside voxel at h (the highest value at 1 x 10^6 and above in the
+  same table, 933.6, rounded up), from 625 000 inside voxels at h. How busy that PC was is not
+  recorded; another PC, or a busy one, can need more: an earlier run on a loaded machine had
+  medians up to 22.59 s, its slowest single run took 31.18 s. Tilted shapes were measured up to
   1.0 x 10^6 at h only, the block up to 3.0 x 10^6; beyond that the figures are an extrapolation.
 - The step loads the stored distance field and imports the model again first, so a run of
   `mrf hot-spots` takes longer than the step alone. That extra time was not measured.

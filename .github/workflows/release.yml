@@ -7,8 +7,11 @@ name: Release
 # attestation.
 #
 # This workflow never creates a tag and never publishes a GitHub release. A pull request that
-# changes this file or build-windows.yml runs the "package" job as a dry run: it uploads the
-# files as a run artifact and skips the attestation (attestations are permanent public records).
+# changes this file, the setup-uv-qt action, build-windows.yml, tools/sbom_native.py, a notices
+# module that it imports, uv.lock, a pyproject.toml, installer/mrfoundry.spec,
+# tools/check_bundle_tool_versions.py or tools/native_binaries_inventory.py runs the "package"
+# job as a dry run: it uploads the files as a run artifact and skips the attestation
+# (attestations are permanent public records).
 
 on:
   push:
@@ -16,8 +19,28 @@ on:
   pull_request:
     paths:
       - '.github/workflows/release.yml'
+      - '.github/actions/setup-uv-qt/**'
       - '.github/workflows/build-windows.yml'
       - 'tools/sbom_native.py'
+      # Imported by tools/sbom_native.py (tools/tests/test_workflow_tool_paths.py checks this).
+      - 'tools/notices_native.py'
+      - 'tools/notices_ocp.py'
+      - 'tools/notices_qt.py'
+      - 'tools/notices_vtk.py'
+      # Inputs of the package job's own checks, which build-windows.yml does not run on pull
+      # requests: the SBOM input is `uv export --locked --no-dev --all-packages` (uv.lock and the
+      # workspace pyproject.toml files) and fails on an unexpected environment marker, and every
+      # distribution in the bundle must be in both SBOMs. The bundle's *.dist-info folders are
+      # decided by the spec, uv.lock and TRACKED_DISTRIBUTIONS in check_bundle_tool_versions.py
+      # (the spec copies their metadata); the native owners by native_binaries_inventory.py.
+      # Without these, a dependency bump that breaks those checks fails only at the v* tag.
+      # Cost: such a pull request also runs the Windows build inside this dry run.
+      - 'uv.lock'
+      - 'pyproject.toml'
+      - 'packages/*/pyproject.toml'
+      - 'installer/mrfoundry.spec'
+      - 'tools/check_bundle_tool_versions.py'
+      - 'tools/native_binaries_inventory.py'
 
 permissions: {}
 
@@ -26,22 +49,47 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Tags only (the steps are skipped in the pull request dry run): the tag version must equal
-  # the version of mrf-app, which the build stamps on the app and the installer.
+  # Tags only (the steps are skipped in the pull request dry run): the tagged commit must be on
+  # main, and the tag version must equal the version of mrf-app, which the build stamps on the
+  # app and the installer.
   check-version:
-    name: Tag version matches the app version
+    name: Tag is on main and matches the app version
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
     steps:
+      # fetch-depth: 0 fetches the full history and all branches, so origin/main is present for
+      # the ancestor check below (https://github.com/actions/checkout, input fetch-depth).
+      # sparse-checkout limits only the working tree, not the history.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           persist-credentials: false
+          fetch-depth: 0
           sparse-checkout: |
             tools/check_release_version.py
             packages/mrf-app/pyproject.toml
+
+      # `git merge-base --is-ancestor A B` exits 0 when A is an ancestor of B, 1 when it is not,
+      # and 128 on an error such as a missing ref (git-merge-base documentation). The two
+      # failures get different messages.
+      - name: Check that the tagged commit is on main
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          status=0
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || status=$?
+          if [ "$status" -eq 1 ]; then
+            echo "::error::tag $TAG points to commit $GITHUB_SHA, which is not on main. Release tags must be pushed on a commit that is already merged into main: merge the change first, then tag the merge commit (or delete this tag and push the right one)."
+            exit 1
+          fi
+          if [ "$status" -ne 0 ]; then
+            echo "::error::could not check whether tag $TAG is on main (git merge-base exit $status, origin/main missing?)"
+            exit 1
+          fi
+          echo "OK: tag $TAG points to $GITHUB_SHA, which is on main"
 
       - name: Check the tag against packages/mrf-app/pyproject.toml
         if: startsWith(github.ref, 'refs/tags/v')
@@ -67,7 +115,7 @@ jobs:
       WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
 
   package:
-    name: SBOM, SHA256SUMS${{ startsWith(github.ref, 'refs/tags/v') && '' || ' (dry run)' }}
+    name: SBOM, SHA256SUMS${{ !startsWith(github.ref, 'refs/tags/v') && ' (dry run)' || '' }}
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -87,11 +135,13 @@ jobs:
           path: ${{ runner.temp }}/in
 
       - name: Collect the installer and zip the onedir bundle
+        env:
+          # The artifact names come from the build workflow (outputs onedir-artifact, setup-artifact).
+          # Passed through env, not expanded into the script (zizmor template-injection).
+          ONEDIR: ${{ needs.build.outputs.onedir-artifact }}
+          SETUP: ${{ needs.build.outputs.setup-artifact }}
         run: |
           mkdir -p "$OUT"
-          # The artifact names come from the build workflow (outputs onedir-artifact, setup-artifact).
-          ONEDIR='${{ needs.build.outputs.onedir-artifact }}'
-          SETUP='${{ needs.build.outputs.setup-artifact }}'
           cp "$RUNNER_TEMP"/in/"$SETUP"/*-setup.exe "$OUT"/
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             VERSION="$GITHUB_REF_NAME"
@@ -110,7 +160,9 @@ jobs:
       # the Python distributions that put no file into the bundle. Syft reads it with its
       # requirements.txt cataloger (glob **/*requirements*.txt, syft/pkg/cataloger/python).
       - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        uses: ./.github/actions/setup-uv-qt
+        with:
+          enable-cache: "false"
 
       - name: Runtime dependencies for the SBOMs (from uv.lock)
         env:
@@ -228,7 +280,7 @@ jobs:
           done
           if [ "$libs" -lt 10 ] || [ "$dlls" -lt 100 ]; then echo "::error::native SBOM supplement looks empty"; exit 1; fi
 
-      - name: Upload the release files${{ startsWith(github.ref, 'refs/tags/v') && '' || ' (dry run)' }}
+      - name: Upload the release files${{ !startsWith(github.ref, 'refs/tags/v') && ' (dry run)' || '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-files

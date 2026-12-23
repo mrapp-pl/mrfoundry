@@ -4,6 +4,8 @@
 # humans look at it in the weekly review.
 /packages/mrf-rules/ @Miskida @marzecmaciej
 /packages/mrf-analysis/ @Miskida @marzecmaciej
+/packages/mrf-mesh/ @Miskida @marzecmaciej
+/packages/mrf-geometry/ @Miskida @marzecmaciej
 /data/ @Miskida @marzecmaciej
 /tests/golden/ @Miskida @marzecmaciej
 /.github/CODEOWNERS @Miskida @marzecmaciej

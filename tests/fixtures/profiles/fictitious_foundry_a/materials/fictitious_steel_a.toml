@@ -1,0 +1,18 @@
+# FICTITIOUS alloy of a test fixture profile.
+id = "fictitious_steel_a"
+kind = "alloy"
+family = "cast_steel"
+description = "FICTITIOUS cast steel A, not a real material."
+
+[[properties]]
+property = "liquidus_temperature_k"
+value = 1777.0
+unit = "K"
+description = "FICTITIOUS."
+confidence = "medium"
+origin = "foundry_measurement"
+method = "FICTITIOUS"
+instrument = "FICTITIOUS"
+date = "2026-11-01"
+sample_reference = "FICTITIOUS-A"
+valid_range = { min = 1700.0, max = 1800.0, unit = "K" }

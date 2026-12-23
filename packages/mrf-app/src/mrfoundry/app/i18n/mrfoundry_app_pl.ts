@@ -2,6 +2,77 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="pl" sourcelanguage="en">
 <context>
+    <name>AlloyDialog</name>
+    <message>
+        <source>Alloy of the project</source>
+        <translation>Stop projektu</translation>
+    </message>
+    <message>
+        <source>Alloy</source>
+        <translation>Stop</translation>
+    </message>
+    <message>
+        <source>Family</source>
+        <translation>Rodzina</translation>
+    </message>
+    <message>
+        <source>Confidence</source>
+        <translation>Wiarygodność</translation>
+    </message>
+    <message>
+        <source>Layers</source>
+        <translation>Warstwy</translation>
+    </message>
+    <message>
+        <source>Origins</source>
+        <translation>Pochodzenie</translation>
+    </message>
+    <message>
+        <source>Sources</source>
+        <translation>Źródła</translation>
+    </message>
+    <message>
+        <source>There is no alloy to choose: this installation has no public materials, so no foundry profile can be loaded.</source>
+        <translation>Nie ma stopu do wyboru: ta instalacja nie ma publicznych materiałów, więc nie można wczytać profilu odlewni.</translation>
+    </message>
+    <message>
+        <source>There is no alloy to choose: no foundry profile is loaded. Choose one with File &gt; Foundry profile.</source>
+        <translation>Nie ma stopu do wyboru: nie wczytano profilu odlewni. Wybierz go w menu Plik &gt; Profil odlewni.</translation>
+    </message>
+    <message>
+        <source>There is no alloy to choose: the loaded materials hold no alloy.</source>
+        <translation>Nie ma stopu do wyboru: wczytane materiały nie zawierają żadnego stopu.</translation>
+    </message>
+    <message>
+        <source>This foundry profile is a draft: it has not been released. Its alloys may still change.</source>
+        <translation>Ten profil odlewni jest wersją roboczą: nie został wydany. Jego stopy mogą się jeszcze zmienić.</translation>
+    </message>
+    <message>
+        <source>Alloy of the project: not set</source>
+        <translation>Stop projektu: nie ustawiono</translation>
+    </message>
+    <message>
+        <source>Alloy of the project: {alloy} (not in the loaded materials)</source>
+        <translation>Stop projektu: {alloy} (nie ma go we wczytanych materiałach)</translation>
+    </message>
+    <message>
+        <source>Alloy of the project: {alloy}</source>
+        <translation>Stop projektu: {alloy}</translation>
+    </message>
+    <message>
+        <source>none cited</source>
+        <translation>brak</translation>
+    </message>
+    <message>
+        <source>not given</source>
+        <translation>nie podano</translation>
+    </message>
+    <message>
+        <source>no entries</source>
+        <translation>brak wpisów</translation>
+    </message>
+</context>
+<context>
     <name>AnalysisResolutionDialog</name>
     <message>
         <source>Invalid length: enter a positive number, for example 2.5.</source>
@@ -12,8 +83,12 @@
         <translation>Rozdzielczość analizy</translation>
     </message>
     <message>
-        <source>With neither value given, the voxel spacing is chosen automatically from the estimated thinnest wall. With both, the spacing is the explicit one and the given thinnest wall is used for the resolution check.</source>
-        <translation>Gdy nie podano żadnej wartości, rozmiar woksela jest dobierany automatycznie z szacowanej najcieńszej ścianki. Gdy podano obie, używany jest podany rozmiar woksela, a podana grubość najcieńszej ścianki służy do sprawdzenia rozdzielczości.</translation>
+        <source>With neither value given, the voxel spacing is chosen automatically from the estimated thinnest wall. With both, the explicit spacing sets the largest voxel edge and the given thinnest wall is used for the resolution check.</source>
+        <translation>Gdy nie podano żadnej wartości, rozmiar woksela jest dobierany automatycznie z szacowanej najcieńszej ścianki. Gdy podano obie, podany rozmiar woksela wyznacza największą krawędź woksela, a podana grubość najcieńszej ścianki służy do sprawdzenia rozdzielczości.</translation>
+    </message>
+    <message>
+        <source>An explicit voxel spacing is the largest voxel edge: each axis gets the largest edge not above it that fits the model, so the edges used can be smaller.</source>
+        <translation>Podany rozmiar woksela to największa krawędź woksela: każda oś dostaje największą krawędź nie większą od niego, która pasuje do modelu, więc użyte krawędzie mogą być mniejsze.</translation>
     </message>
     <message>
         <source>Given &amp;thinnest wall thickness (mm):</source>
@@ -22,6 +97,85 @@
     <message>
         <source>Explicit &amp;voxel spacing (mm):</source>
         <translation>Podany rozmiar &amp;woksela (mm):</translation>
+    </message>
+</context>
+<context>
+    <name>ComputeSettingsDialog</name>
+    <message>
+        <source>Computation settings</source>
+        <translation>Ustawienia obliczeń</translation>
+    </message>
+    <message>
+        <source>This computer</source>
+        <translation>Ten komputer</translation>
+    </message>
+    <message>
+        <source>Processor cores: {logical} logical, {physical} physical</source>
+        <translation>Rdzenie procesora: logiczne: {logical}, fizyczne: {physical}</translation>
+    </message>
+    <message>
+        <source>Memory: {total} in total, {available} available now</source>
+        <translation>Pamięć: łącznie: {total}, teraz dostępne: {available}</translation>
+    </message>
+    <message>
+        <source>OpenCL devices (not used by computations): {devices}</source>
+        <translation>Urządzenia OpenCL (nieużywane w obliczeniach): {devices}</translation>
+    </message>
+    <message>
+        <source>none found</source>
+        <translation>nie znaleziono</translation>
+    </message>
+    <message>
+        <source>Threads</source>
+        <translation>Wątki</translation>
+    </message>
+    <message>
+        <source>&amp;All available threads</source>
+        <translation>&amp;Wszystkie dostępne wątki</translation>
+    </message>
+    <message>
+        <source>&amp;Number of threads:</source>
+        <translation>&amp;Liczba wątków:</translation>
+    </message>
+    <message>
+        <source>Memory</source>
+        <translation>Pamięć</translation>
+    </message>
+    <message>
+        <source>&amp;Maximum</source>
+        <translation>&amp;Maksimum</translation>
+    </message>
+    <message>
+        <source>The maximum is the total memory minus a reserve for the operating system and other programs.</source>
+        <translation>Maksimum to cała pamięć pomniejszona o rezerwę dla systemu operacyjnego i innych programów.</translation>
+    </message>
+    <message>
+        <source>C&amp;ustom value (GiB):</source>
+        <translation>Wła&amp;sna wartość (GiB):</translation>
+    </message>
+    <message>
+        <source>The chosen number of threads ({chosen}) is above the number available ({available}); {available} will be used.</source>
+        <translation>Wybrana liczba wątków ({chosen}) jest większa niż dostępna ({available}); użyta zostanie liczba {available}.</translation>
+    </message>
+    <message>
+        <source>This value is above the total memory of this computer ({total}); the maximum will be used.</source>
+        <translation>Ta wartość jest większa niż cała pamięć tego komputera ({total}); użyte zostanie maksimum.</translation>
+    </message>
+    <message>
+        <source>Invalid memory size: enter a positive number, for example 7.5.</source>
+        <translation>Nieprawidłowy rozmiar pamięci: wpisz liczbę dodatnią, na przykład 7,5.</translation>
+    </message>
+    <message>
+        <source>Invalid number of threads: enter a whole number, at least 1.</source>
+        <translation>Nieprawidłowa liczba wątków: wpisz liczbę całkowitą, co najmniej 1.</translation>
+    </message>
+    <message>
+        <source>Invalid number of threads: enter a whole number from 1 to {available}.</source>
+        <translation>Nieprawidłowa liczba wątków: wpisz liczbę całkowitą od 1 do {available}.</translation>
+    </message>
+    <message>
+        <source>not reported</source>
+        <translation>brak danych</translation>
     </message>
 </context>
 <context>
@@ -59,8 +213,8 @@
         <translation>Ten format pliku nie jest obsługiwany.</translation>
     </message>
     <message>
-        <source>The file is damaged or is not a valid casting model.</source>
-        <translation>Plik jest uszkodzony lub nie jest poprawnym modelem odlewu.</translation>
+        <source>The casting model could not be imported. See the details.</source>
+        <translation>Nie udało się zaimportować modelu odlewu. Zobacz szczegóły.</translation>
     </message>
     <message>
         <source>The file on disk now holds another casting model, so it was not overwritten.</source>
@@ -83,6 +237,10 @@
         <translation>Model jest zbyt cienki lub zbyt duży dla limitu liczby komórek siatki wokselowej, więc automatyczny dobór rozmiaru woksela nie znalazł użytecznej rozdzielczości. Spróbuj podać jawnie rozmiar woksela.</translation>
     </message>
     <message>
+        <source>The PDF report needs fonts, and this Qt platform has none installed.</source>
+        <translation>Raport PDF wymaga czcionek, a ta platforma Qt nie ma żadnych zainstalowanych czcionek.</translation>
+    </message>
+    <message>
         <source>The output file must differ from the project file.</source>
         <translation>Plik wynikowy musi być inny niż plik projektu.</translation>
     </message>
@@ -101,6 +259,10 @@
     <message>
         <source>Access to the file was denied.</source>
         <translation>Odmowa dostępu do pliku.</translation>
+    </message>
+    <message>
+        <source>The path is a folder, not a file.</source>
+        <translation>Ścieżka wskazuje folder, a nie plik.</translation>
     </message>
     <message>
         <source>A file operation failed (disk, permissions, or the file is in use).</source>
@@ -144,6 +306,10 @@
     <message>
         <source>Feeding zones</source>
         <translation>Strefy zasilania</translation>
+    </message>
+    <message>
+        <source>Necks between touching zones</source>
+        <translation>Przewężenia między stykającymi się strefami</translation>
     </message>
     <message>
         <source>Show mar&amp;kers in the 3D view</source>
@@ -202,6 +368,26 @@
         <translation>Ostrzeżenia:</translation>
     </message>
     <message>
+        <source>Zone {zone}</source>
+        <translation>Strefa {zone}</translation>
+    </message>
+    <message>
+        <source>Grid at {grid}</source>
+        <translation>Siatka przy {grid}</translation>
+    </message>
+    <message>
+        <source>Hot spot {zone} at {grid}, position {position} mm</source>
+        <translation>Gorący węzeł {zone} przy {grid}, położenie {position} mm</translation>
+    </message>
+    <message>
+        <source>Hot spot {zone} at h, position {position} mm, matched with hot spot {fine_zone} at h/2</source>
+        <translation>Gorący węzeł {zone} przy h, położenie {position} mm, dopasowany do gorącego węzła {fine_zone} przy h/2</translation>
+    </message>
+    <message>
+        <source>Zone {zone}, worst neck between zones {far} and {near}, position {position} mm</source>
+        <translation>Strefa {zone}, najgorsze przewężenie między strefami {far} i {near}, położenie {position} mm</translation>
+    </message>
+    <message>
         <source>Feeding routes: select the zones that carry a riser in the zone table (Ctrl+click for more than one); there is no default.</source>
         <translation>Drogi zasilania: zaznacz w tabeli stref strefy, na których stoi nadlew (Ctrl+klik, aby zaznaczyć więcej niż jedną); nie ma wartości domyślnej.</translation>
     </message>
@@ -239,7 +425,7 @@
     </message>
     <message>
         <source>The solid has {count} voxels.</source>
-        <translation>Bryła ma {count} wokseli.</translation>
+        <translation>Liczba wokseli bryły: {count}.</translation>
     </message>
     <message>
         <source>Finding hot spots took about {low} to {high} s on the measurement computer for grids of this size.</source>
@@ -251,7 +437,7 @@
     </message>
     <message>
         <source>At h/2 the solid has about {count} voxels: {coarse} at h times {factor}, the cube of the refinement factor of the check.</source>
-        <translation>Przy h/2 bryła ma około {count} wokseli: {coarse} przy h razy {factor}, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
+        <translation>Przy h/2 liczba wokseli bryły wynosi około {count}: {coarse} przy h razy {factor}, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
     </message>
     <message>
         <source>The whole check took about {low} to {high} s on the measurement computer for 1 million voxels at h and more; fewer voxels took less.</source>
@@ -421,6 +607,10 @@
         <translation>Przesuń przekrój przez siatkę wokselową</translation>
     </message>
     <message>
+        <source>Slice layer</source>
+        <translation>Warstwa przekroju</translation>
+    </message>
+    <message>
         <source>Layer {index} of {count}, {axis} = {position} mm</source>
         <translation>Warstwa {index} z {count}, {axis} = {position} mm</translation>
     </message>
@@ -450,7 +640,7 @@
     </message>
     <message>
         <source>Voxels across the thinnest wall: {count} (at least {minimum})</source>
-        <translation>Wokseli na grubości najcieńszej ścianki: {count} (co najmniej {minimum})</translation>
+        <translation>Liczba wokseli na grubości najcieńszej ścianki: {count} (co najmniej {minimum})</translation>
     </message>
     <message>
         <source>&amp;Slice axis:</source>
@@ -459,6 +649,10 @@
     <message>
         <source>Thinnest wall: not determined (part of the solid is not resolved)</source>
         <translation>Najcieńsza ścianka: nie wyznaczono (część bryły nie jest odwzorowana)</translation>
+    </message>
+    <message>
+        <source>Thinnest wall: not found</source>
+        <translation>Najcieńsza ścianka: nie znaleziono</translation>
     </message>
     <message>
         <source>Maximum distance: {distance} mm</source>
@@ -479,6 +673,10 @@
     <message>
         <source>Solidification modulus: not computed (stored before it was added)</source>
         <translation>Moduł krzepnięcia: nie obliczono (analiza zapisana przed jego dodaniem)</translation>
+    </message>
+    <message>
+        <source>Computed with an older modulus method (v{stored}, current v{current}); run the analysis again.</source>
+        <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
     </message>
     <message>
         <source>Solidification modulus: undefined (V = {volume} cm³, A = {area} cm²)</source>
@@ -510,7 +708,15 @@
     </message>
     <message>
         <source>Only {count} voxels across the thinnest wall (at least {minimum} are needed); the distance field may be inaccurate.</source>
-        <translation>Tylko {count} wokseli na grubości najcieńszej ścianki (potrzeba co najmniej {minimum}); pole odległości może być niedokładne.</translation>
+        <translation>Tylko {count} woksela na grubości najcieńszej ścianki (potrzeba co najmniej {minimum}); pole odległości może być niedokładne.</translation>
+    </message>
+    <message>
+        <source>Only {count} voxels across the smallest dimension of the model (at least {minimum} are needed); the distance field is unreliable. Give a thinnest wall no thicker than the model, or a finer voxel spacing.</source>
+        <translation>Tylko {count} woksela w najmniejszym wymiarze modelu (potrzeba co najmniej {minimum}); pole odległości jest niepewne. Podaj najcieńszą ściankę nie grubszą niż model albo mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The given thinnest wall of {wall} mm is thicker than the model ({extent} mm at its smallest dimension), so it cannot be its thinnest wall. Give the thinnest wall of the model itself.</source>
+        <translation>Podana najcieńsza ścianka o grubości {wall} mm jest grubsza niż model ({extent} mm w najmniejszym wymiarze), więc nie może być jego najcieńszą ścianką. Podaj najcieńszą ściankę samego modelu.</translation>
     </message>
     <message>
         <source>The cell limit forces a coarser voxel spacing of {spacing} mm.</source>
@@ -550,7 +756,7 @@
     </message>
     <message>
         <source>The moduli of the feeding zones cannot be checked: the surface mesh is open or inverted, so it gives no reference volume for the voxel volume of the zones. Repair the model.</source>
-        <translation>Nie można sprawdzić modułów stref zasilania: siatka powierzchni jest otwarta albo odwrócona, więc nie daje objętości odniesienia dla objętości wokselowej stref. Napraw model.</translation>
+        <translation>Nie można sprawdzić modułów stref zasilania: siatka powierzchniowa jest otwarta albo odwrócona, więc nie daje objętości odniesienia dla objętości wokselowej stref. Napraw model.</translation>
     </message>
     <message>
         <source>The solidification modulus may be too large: {share} % of the casting surface has no voxel of the casting nearby, so its cooling area is not counted. Give a finer voxel spacing.</source>
@@ -566,7 +772,7 @@
     </message>
     <message>
         <source>A hot spot has an inscribed diameter of only {count} voxels (at least {minimum} are needed); its position and its existence depend on the grid. Give a finer voxel spacing.</source>
-        <translation>Gorący węzeł ma średnicę kuli wpisanej równą tylko {count} wokseli (potrzeba co najmniej {minimum}); jego położenie i samo istnienie zależą od siatki. Podaj mniejszy rozmiar woksela.</translation>
+        <translation>Gorący węzeł ma średnicę kuli wpisanej równą tylko {count} woksela (potrzeba co najmniej {minimum}); jego położenie i samo istnienie zależą od siatki. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>A feeding zone holds a local maximum {prominence} mm high that is below the hot spot threshold; it may be a separate hot spot that the grid does not resolve. Repeat the analysis with a finer voxel spacing.</source>
@@ -596,6 +802,965 @@
         <source>The model lies far from the origin compared with the voxel spacing: the rounding band of its coordinates is {band} (more than {limit}), in units of the voxel spacing. Rounding the coordinates to float32, as an STL file stores them, may move a face to the other side of a voxel center, so the same model stored with other precision may give a different voxel mask. Move the model nearer the origin.</source>
         <translation>Model leży daleko od początku układu współrzędnych w porównaniu z rozmiarem woksela: pasmo zaokrąglenia jego współrzędnych wynosi {band} (więcej niż {limit}), w jednostkach rozmiaru woksela. Zaokrąglenie współrzędnych do float32, tak jak zapisuje je plik STL, może przesunąć ścianę na drugą stronę środka woksela, więc ten sam model zapisany z inną precyzją może dać inną maskę wokseli. Przesuń model bliżej początku układu współrzędnych.</translation>
     </message>
+    <message>
+        <source>The loss coefficient of a pour is {value}, outside ({low}, {high}], so its data are inconsistent; the pour is left out of the calibration.</source>
+        <translation>Współczynnik wydatku jednego zalania wynosi {value}, poza przedziałem ({low}, {high}], więc jego dane są niespójne; to zalanie pominięto w kalibracji.</translation>
+    </message>
+    <message>
+        <source>The reference gate level lies outside the casting: the casting height above it is {value} mm, outside 0 to {height} mm (the casting height), so it was clamped to that range. Check the gate level.</source>
+        <translation>Poziom odniesienia wlewów doprowadzających leży poza odlewem: wysokość odlewu nad nim wynosi {value} mm, poza zakresem od 0 do {height} mm (wysokość odlewu), więc ograniczono ją do tego zakresu. Sprawdź ten poziom.</translation>
+    </message>
+    <message>
+        <source>Bodies or voids of the model overlap, so the volumes of the fill profile, and an effective head computed from them, are not those of the casting. Merge the bodies in CAD if they form one casting.</source>
+        <translation>Bryły lub pustki modelu nachodzą na siebie, więc objętości w profilu objętości wypełniania i obliczona z nich efektywna wysokość ciśnienia metalostatycznego nie są wartościami dla odlewu. Połącz bryły w programie CAD, jeśli tworzą jeden odlew.</translation>
+    </message>
+    <message>
+        <source>The fill profile does not resolve all the flat or nearly flat parts of the casting, so an effective head computed from it can be too high by up to {percent} %, and the choke too small.</source>
+        <translation>Profil objętości wypełniania nie odwzorowuje wszystkich płaskich lub prawie płaskich części odlewu, więc obliczona z niego efektywna wysokość ciśnienia metalostatycznego może być zawyżona nawet o {percent} %, a przekrój zwężki za mały.</translation>
+    </message>
+    <message>
+        <source>The effective head leaves out the risers: only their volume is known, not their shape. Their mass is in the poured mass.</source>
+        <translation>Efektywna wysokość ciśnienia metalostatycznego nie uwzględnia nadlewów: znana jest tylko ich objętość, a nie kształt. Ich masa jest wliczona w masę zalewaną.</translation>
+    </message>
+    <message>
+        <source>The metal level is too low to fill the casting, but the poured mass is that of the whole casting. The choke, the flow and the ingate velocities are larger than needed to fill the part that fills in the pour time.</source>
+        <translation>Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego odlewu. Zwężka, przepływ i prędkości we wlewach doprowadzających są większe, niż potrzeba, aby w czasie zalewania wypełnić tę część odlewu, która się wypełnia.</translation>
+    </message>
+    <message>
+        <source>Not every ingate lies at the reference gate level: the farthest is {offset} mm away from it. The effective head and the choke are those of the reference gate level alone.</source>
+        <translation>Nie wszystkie wlewy doprowadzające leżą na poziomie odniesienia: najdalszy jest od niego oddalony o {offset} mm. Efektywną wysokość ciśnienia metalostatycznego i zwężkę obliczono tylko dla poziomu odniesienia wlewów doprowadzających.</translation>
+    </message>
+    <message>
+        <source>An ingate lies at the metal level or above it, so no metal flows through it. The flow and the ingate velocities are calculated as if it did.</source>
+        <translation>Wlew doprowadzający leży na poziomie metalu lub powyżej niego, więc metal przez niego nie płynie. Przepływ i prędkości we wlewach doprowadzających obliczono tak, jakby płynął.</translation>
+    </message>
+    <message>
+        <source>The loss coefficient was calibrated with another method of the effective head than the one that sizes the choke, or its method is not stated. The choke area is right only if the two methods give the same effective head.</source>
+        <translation>Współczynnik wydatku skalibrowano inną metodą wyznaczania efektywnej wysokości ciśnienia metalostatycznego niż ta, z której obliczono zwężkę, albo metody nie podano. Pole przekroju zwężki jest poprawne tylko wtedy, gdy obie metody dają tę samą wysokość.</translation>
+    </message>
+    <message>
+        <source>With the entered ingate areas the smallest element of the gating system is not the calculated choke, so the pour does not take the requested pour time.</source>
+        <translation>Przy podanych polach przekroju wlewów doprowadzających najmniejszy element układu wlewowego nie odpowiada obliczonej zwężce, więc zalewanie nie potrwa tyle, ile wynosi zadany czas zalewania.</translation>
+    </message>
+</context>
+<context>
+    <name>GatingInputPanel</name>
+    <message>
+        <source>{key} is not a valid source key.</source>
+        <translation>{key} nie jest poprawnym kluczem źródła.</translation>
+    </message>
+    <message>
+        <source>Missing: choose one.</source>
+        <translation>Brak: wybierz jedną z możliwości.</translation>
+    </message>
+    <message>
+        <source>Must be a whole number, 1 or more.</source>
+        <translation>Musi to być liczba całkowita, co najmniej 1.</translation>
+    </message>
+    <message>
+        <source>Read as {value}. Type {grouped} without a separator if that is meant.</source>
+        <translation>Odczytano jako {value}. Jeśli chodziło o {grouped}, wpisz tę liczbę bez separatora.</translation>
+    </message>
+    <message>
+        <source>Missing. The file can be saved without it, but not calculated.</source>
+        <translation>Brak. Bez tej wartości plik można zapisać, ale nie można wykonać obliczenia.</translation>
+    </message>
+    <message>
+        <source>Not a number. Type digits with a comma or a dot as the decimal separator, and no blanks.</source>
+        <translation>To nie jest liczba. Wpisz cyfry z przecinkiem lub kropką jako separatorem dziesiętnym, bez spacji.</translation>
+    </message>
+    <message>
+        <source>Must be greater than 0.</source>
+        <translation>Wartość musi być większa od 0.</translation>
+    </message>
+    <message>
+        <source>Must not be negative.</source>
+        <translation>Wartość nie może być ujemna.</translation>
+    </message>
+    <message>
+        <source>Must be greater than 0 and at most 1.</source>
+        <translation>Wartość musi być większa od 0 i nie większa niż 1.</translation>
+    </message>
+    <message>
+        <source>Missing.</source>
+        <translation>Brak wartości.</translation>
+    </message>
+    <message>
+        <source>Must be above the reference gate level.</source>
+        <translation>Musi leżeć powyżej poziomu odniesienia wlewów doprowadzających.</translation>
+    </message>
+    <message>
+        <source>Missing: give both ends of the validity range or none.</source>
+        <translation>Brak: podaj oba końce zakresu ważności albo żadnego.</translation>
+    </message>
+    <message>
+        <source>Must not be below the start of the range.</source>
+        <translation>Wartość nie może być mniejsza niż początek zakresu.</translation>
+    </message>
+    <message>
+        <source>Must be above the mass of the point before it.</source>
+        <translation>Masa musi być większa niż w poprzednim punkcie.</translation>
+    </message>
+    <message>
+        <source>Too far from the mass of the point before it.</source>
+        <translation>Masa zbyt odległa od masy w poprzednim punkcie.</translation>
+    </message>
+    <message>
+        <source>Missing: a verified limit needs the key of its source.</source>
+        <translation>Brak: zweryfikowany limit wymaga klucza źródła.</translation>
+    </message>
+    <message>
+        <source>Missing: give an area for every ingate or for none.</source>
+        <translation>Brak: podaj pole każdego wlewu doprowadzającego albo żadnego.</translation>
+    </message>
+    <message>
+        <source>Missing: give a fraction for every ingate or for none.</source>
+        <translation>Brak: podaj udział każdego wlewu doprowadzającego albo żadnego.</translation>
+    </message>
+    <message>
+        <source>Missing: a source is given, but no value.</source>
+        <translation>Brak: podano źródło, ale nie podano wartości.</translation>
+    </message>
+    <message>
+        <source>Missing: give the filter capacity, the ratio of the filter area to the choke area, or both.</source>
+        <translation>Brak: podaj wydajność filtra, stosunek pola filtra do pola przekroju zwężki albo obie wartości.</translation>
+    </message>
+    <message>
+        <source>Gating inputs (*{suffix})</source>
+        <translation>Dane układu wlewowego (*{suffix})</translation>
+    </message>
+    <message>
+        <source>Load gating inputs</source>
+        <translation>Wczytaj dane układu wlewowego</translation>
+    </message>
+    <message>
+        <source>Cannot load gating inputs</source>
+        <translation>Nie można wczytać danych układu wlewowego</translation>
+    </message>
+    <message>
+        <source>{name} was not loaded. The inputs in the panel did not change.</source>
+        <translation>Plik {name} nie został wczytany. Dane w panelu się nie zmieniły.</translation>
+    </message>
+    <message>
+        <source>The flow split needs one fraction per ingate. Fractions in the file: {split}, ingates: {ingates}.</source>
+        <translation>Podział przepływu wymaga jednego udziału na każdy wlew doprowadzający. Udziały w pliku: {split}, wlewy doprowadzające: {ingates}.</translation>
+    </message>
+    <message>
+        <source>The number of filters is too large.</source>
+        <translation>Liczba filtrów jest za duża.</translation>
+    </message>
+    <message>
+        <source>The source keys of a value are too long, or cannot be shown.</source>
+        <translation>Klucze źródeł jednej z wartości są za długie albo nie można ich pokazać.</translation>
+    </message>
+    <message>
+        <source>Save gating inputs</source>
+        <translation>Zapisz dane układu wlewowego</translation>
+    </message>
+    <message>
+        <source>{name} was not saved.</source>
+        <translation>Plik {name} nie został zapisany.</translation>
+    </message>
+    <message>
+        <source>Cannot save gating inputs</source>
+        <translation>Nie można zapisać danych układu wlewowego</translation>
+    </message>
+    <message>
+        <source>Values that are missing or wrong: {count}. Each one is named below its field. The first is: {field}</source>
+        <translation>Wartości brakujące lub błędne: {count}. Każda jest opisana pod swoim polem. Pierwsza z nich: {field}</translation>
+    </message>
+    <message>
+        <source>Replace file</source>
+        <translation>Zastąp plik</translation>
+    </message>
+    <message>
+        <source>{name} already exists. Do you want to replace it?</source>
+        <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
+    </message>
+    <message>
+        <source>Unsaved changes</source>
+        <translation>Niezapisane zmiany</translation>
+    </message>
+    <message>
+        <source>The gating inputs have unsaved changes. Save them?</source>
+        <translation>Dane układu wlewowego mają niezapisane zmiany. Czy je zapisać?</translation>
+    </message>
+    <message>
+        <source>Gating inputs</source>
+        <translation>Dane układu wlewowego</translation>
+    </message>
+    <message>
+        <source>Not stored in the project: save the inputs to a file of their own. A value without a source key is accepted, but the calculation warns about it.</source>
+        <translation>Dane nie są przechowywane w projekcie: zapisz je do osobnego pliku. Wartość bez klucza źródła jest przyjmowana, ale obliczenie ostrzega o tym.</translation>
+    </message>
+    <message>
+        <source>Load from a file...</source>
+        <translation>Wczytaj z pliku...</translation>
+    </message>
+    <message>
+        <source>Save to a file...</source>
+        <translation>Zapisz do pliku...</translation>
+    </message>
+    <message>
+        <source>Calculate</source>
+        <translation>Oblicz</translation>
+    </message>
+    <message>
+        <source>Levels and mold</source>
+        <translation>Poziomy i forma</translation>
+    </message>
+    <message>
+        <source>The levels are right</source>
+        <translation>Poziomy są poprawne</translation>
+    </message>
+    <message>
+        <source>Reference gate level (mm)</source>
+        <translation>Poziom odniesienia wlewów doprowadzających (mm)</translation>
+    </message>
+    <message>
+        <source>Metal level in the pouring basin (mm)</source>
+        <translation>Poziom metalu w zbiorniku wlewowym (mm)</translation>
+    </message>
+    <message>
+        <source>Mold</source>
+        <translation>Forma</translation>
+    </message>
+    <message>
+        <source>Metal and gravity</source>
+        <translation>Metal i przyspieszenie ziemskie</translation>
+    </message>
+    <message>
+        <source>Density of the liquid metal (kg/m³)</source>
+        <translation>Gęstość ciekłego metalu (kg/m³)</translation>
+    </message>
+    <message>
+        <source>Density of the solid metal (kg/m³)</source>
+        <translation>Gęstość metalu w stanie stałym (kg/m³)</translation>
+    </message>
+    <message>
+        <source>Gravitational acceleration (m/s²)</source>
+        <translation>Przyspieszenie ziemskie (m/s²)</translation>
+    </message>
+    <message>
+        <source>Mass of the gating system (kg)</source>
+        <translation>Masa układu wlewowego (kg)</translation>
+    </message>
+    <message>
+        <source>Loss coefficient</source>
+        <translation>Współczynnik wydatku</translation>
+    </message>
+    <message>
+        <source>Loss coefficient μ</source>
+        <translation>Współczynnik wydatku μ</translation>
+    </message>
+    <message>
+        <source>Validity range of μ, from (optional)</source>
+        <translation>Zakres ważności μ, od (opcjonalnie)</translation>
+    </message>
+    <message>
+        <source>Validity range of μ, to (optional)</source>
+        <translation>Zakres ważności μ, do (opcjonalnie)</translation>
+    </message>
+    <message>
+        <source>Effective head that μ was determined with</source>
+        <translation>Efektywna wysokość ciśnienia, z którą wyznaczono μ</translation>
+    </message>
+    <message>
+        <source>Pour time</source>
+        <translation>Czas zalewania</translation>
+    </message>
+    <message>
+        <source>Method</source>
+        <translation>Metoda</translation>
+    </message>
+    <message>
+        <source>Only the values of the chosen method are saved.</source>
+        <translation>Zapisywane są tylko wartości wybranej metody.</translation>
+    </message>
+    <message>
+        <source>Pour time coefficient (s/√kg)</source>
+        <translation>Współczynnik czasu zalewania (s/√kg)</translation>
+    </message>
+    <message>
+        <source>Mass the coefficient is stated for</source>
+        <translation>Masa, dla której podano współczynnik</translation>
+    </message>
+    <message>
+        <source>Add a chart point</source>
+        <translation>Dodaj punkt wykresu</translation>
+    </message>
+    <message>
+        <source>Pour time chart</source>
+        <translation>Wykres czasu zalewania</translation>
+    </message>
+    <message>
+        <source>Mass the chart is stated for</source>
+        <translation>Masa, dla której podano wykres</translation>
+    </message>
+    <message>
+        <source>Pour time (s)</source>
+        <translation>Czas zalewania (s)</translation>
+    </message>
+    <message>
+        <source>Gating ratio</source>
+        <translation>Przełożenie układu</translation>
+    </message>
+    <message>
+        <source>Sprue bottom (relative area)</source>
+        <translation>Dół wlewu głównego (pole względne)</translation>
+    </message>
+    <message>
+        <source>Runner (relative area)</source>
+        <translation>Belka wlewowa (pole względne)</translation>
+    </message>
+    <message>
+        <source>All ingates in total (relative area)</source>
+        <translation>Wszystkie wlewy doprowadzające łącznie (pole względne)</translation>
+    </message>
+    <message>
+        <source>System type</source>
+        <translation>Typ układu</translation>
+    </message>
+    <message>
+        <source>Ingate velocity</source>
+        <translation>Prędkość we wlewach doprowadzających</translation>
+    </message>
+    <message>
+        <source>Ingate velocity limit (m/s)</source>
+        <translation>Limit prędkości we wlewach doprowadzających (m/s)</translation>
+    </message>
+    <message>
+        <source>Source of the limit for this alloy family</source>
+        <translation>Źródło limitu dla tej rodziny stopów</translation>
+    </message>
+    <message>
+        <source>Ingates</source>
+        <translation>Wlewy doprowadzające</translation>
+    </message>
+    <message>
+        <source>The point where the ingate meets the casting, in model coordinates. Give the areas for every ingate, or for none to take them from the gating ratio. Give the fractions of the flow for every ingate, or for none to split it by the areas.</source>
+        <translation>Punkt, w którym wlew doprowadzający łączy się z odlewem, we współrzędnych modelu. Podaj pola wszystkich wlewów doprowadzających albo żadnego: wtedy wynikną z przełożenia układu. Podaj udziały przepływu wszystkich wlewów doprowadzających albo żadnego: wtedy przepływ dzieli się według pól.</translation>
+    </message>
+    <message>
+        <source>Place in the 3D view</source>
+        <translation>Wskaż w widoku 3D</translation>
+    </message>
+    <message>
+        <source>Click on the casting to place an ingate. Drag its marker to move it, or click the marker and press Delete to remove the ingate. Esc ends the placing.</source>
+        <translation>Kliknij odlew, aby umieścić wlew doprowadzający. Przeciągnij jego znacznik, aby go przesunąć, albo kliknij znacznik i naciśnij Delete, aby usunąć wlew. Esc kończy wskazywanie.</translation>
+    </message>
+    <message>
+        <source>Add an ingate</source>
+        <translation>Dodaj wlew doprowadzający</translation>
+    </message>
+    <message>
+        <source>Risers</source>
+        <translation>Nadlewy</translation>
+    </message>
+    <message>
+        <source>Add a riser</source>
+        <translation>Dodaj nadlew</translation>
+    </message>
+    <message>
+        <source>Filters</source>
+        <translation>Filtry</translation>
+    </message>
+    <message>
+        <source>The gating system has a filter</source>
+        <translation>Układ wlewowy ma filtr</translation>
+    </message>
+    <message>
+        <source>The values of the filter are saved only while this is checked.</source>
+        <translation>Wartości filtra są zapisywane tylko wtedy, gdy to pole jest zaznaczone.</translation>
+    </message>
+    <message>
+        <source>Number of filters</source>
+        <translation>Liczba filtrów</translation>
+    </message>
+    <message>
+        <source>Filter capacity (kg/m², one criterion is enough)</source>
+        <translation>Wydajność filtra (kg/m², wystarczy jedno kryterium)</translation>
+    </message>
+    <message>
+        <source>Ratio of the filter area to the choke area (one criterion is enough)</source>
+        <translation>Stosunek pola filtra do pola przekroju zwężki (wystarczy jedno kryterium)</translation>
+    </message>
+    <message>
+        <source>Source keys, separated by commas</source>
+        <translation>Klucze źródeł, oddzielone przecinkami</translation>
+    </message>
+    <message>
+        <source>casting mass</source>
+        <translation>masa odlewu</translation>
+    </message>
+    <message>
+        <source>gross poured mass</source>
+        <translation>masa zalewana brutto</translation>
+    </message>
+    <message>
+        <source>(not chosen)</source>
+        <translation>(nie wybrano)</translation>
+    </message>
+    <message>
+        <source>sand mold</source>
+        <translation>forma piaskowa</translation>
+    </message>
+    <message>
+        <source>permanent mold</source>
+        <translation>forma trwała</translation>
+    </message>
+    <message>
+        <source>not stated</source>
+        <translation>nie podano</translation>
+    </message>
+    <message>
+        <source>from the real shape</source>
+        <translation>z rzeczywistego kształtu</translation>
+    </message>
+    <message>
+        <source>from two heights</source>
+        <translation>z dwóch wysokości</translation>
+    </message>
+    <message>
+        <source>by another method</source>
+        <translation>inną metodą</translation>
+    </message>
+    <message>
+        <source>from the square root of the mass</source>
+        <translation>z pierwiastka z masy</translation>
+    </message>
+    <message>
+        <source>from the chart of the foundry</source>
+        <translation>z wykresu odlewni</translation>
+    </message>
+    <message>
+        <source>entered by the engineer</source>
+        <translation>podany przez inżyniera</translation>
+    </message>
+    <message>
+        <source>unpressurized</source>
+        <translation>bezciśnieniowy</translation>
+    </message>
+    <message>
+        <source>pressurized</source>
+        <translation>ciśnieniowy</translation>
+    </message>
+    <message>
+        <source>naturally pressurized</source>
+        <translation>naturalnie ciśnieniowy</translation>
+    </message>
+    <message>
+        <source>verified</source>
+        <translation>zweryfikowane</translation>
+    </message>
+    <message>
+        <source>not verified</source>
+        <translation>niezweryfikowane</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Usuń</translation>
+    </message>
+    <message>
+        <source>Point {number}</source>
+        <translation>Punkt {number}</translation>
+    </message>
+    <message>
+        <source>Ingate {number}</source>
+        <translation>Wlew doprowadzający {number}</translation>
+    </message>
+    <message>
+        <source>Riser {number}</source>
+        <translation>Nadlew {number}</translation>
+    </message>
+    <message>
+        <source>Mass (kg)</source>
+        <translation>Masa (kg)</translation>
+    </message>
+    <message>
+        <source>X (mm)</source>
+        <translation>X (mm)</translation>
+    </message>
+    <message>
+        <source>Y (mm)</source>
+        <translation>Y (mm)</translation>
+    </message>
+    <message>
+        <source>Z (mm)</source>
+        <translation>Z (mm)</translation>
+    </message>
+    <message>
+        <source>Area (cm², optional)</source>
+        <translation>Pole przekroju (cm², opcjonalnie)</translation>
+    </message>
+    <message>
+        <source>Fraction of the flow, 0 to 1 (optional)</source>
+        <translation>Udział przepływu, od 0 do 1 (opcjonalnie)</translation>
+    </message>
+    <message>
+        <source>Volume (cm³)</source>
+        <translation>Objętość (cm³)</translation>
+    </message>
+    <message>
+        <source>Both levels are heights along the mold top, from the origin of the model. The mold top is not chosen yet.</source>
+        <translation>Oba poziomy to wysokości w kierunku góry formy, liczone od początku układu współrzędnych modelu. Góra formy nie jest jeszcze wybrana.</translation>
+    </message>
+    <message>
+        <source>Both levels are heights along the mold top, {direction}, from the origin of the model.</source>
+        <translation>Oba poziomy to wysokości w kierunku góry formy, {direction}, liczone od początku układu współrzędnych modelu.</translation>
+    </message>
+    <message>
+        <source>The bottom of the casting is at {low} mm, its top at {high} mm.</source>
+        <translation>Dół odlewu jest na wysokości {low} mm, a góra na {high} mm.</translation>
+    </message>
+    <message>
+        <source>The mold top was {before} when the levels were entered, and is {now} now. The same numbers mean other heights in the casting. Correct the levels, or confirm that they are right.</source>
+        <translation>Gdy wpisywano poziomy, górą formy był kierunek {before}, a teraz jest {now}. Te same liczby oznaczają inne wysokości w odlewie. Popraw poziomy albo potwierdź, że są poprawne.</translation>
+    </message>
+    <message>
+        <source>Empty: the calculation takes the height of the parting plane of the project, {level} mm. The file is saved without a gate level.</source>
+        <translation>Puste pole: obliczenie przyjmuje wysokość płaszczyzny podziału z projektu, {level} mm. Plik jest zapisywany bez poziomu odniesienia.</translation>
+    </message>
+    <message>
+        <source>File: none yet</source>
+        <translation>Plik: jeszcze żaden</translation>
+    </message>
+    <message>
+        <source>File: {name}</source>
+        <translation>Plik: {name}</translation>
+    </message>
+    <message>
+        <source>Not in the file: values of a pour time method that is not chosen, or of a filter that is switched off.</source>
+        <translation>Poza plikiem pozostają wartości niewybranej metody czasu zalewania albo wyłączonego filtra.</translation>
+    </message>
+    <message>
+        <source>No value is missing, but the levels have to be checked.</source>
+        <translation>Nie ma brakujących wartości, ale trzeba sprawdzić poziomy.</translation>
+    </message>
+    <message>
+        <source>No value is missing or wrong.</source>
+        <translation>Nie ma wartości brakujących ani błędnych.</translation>
+    </message>
+    <message>
+        <source>Values that are missing or wrong: {count}. Each one is named below its field.</source>
+        <translation>Wartości brakujące lub błędne: {count}. Każda jest opisana pod swoim polem.</translation>
+    </message>
+</context>
+<context>
+    <name>GatingResultPanel</name>
+    <message>
+        <source>Gating calculation</source>
+        <translation>Obliczenie układu wlewowego</translation>
+    </message>
+    <message>
+        <source>Values of the gating calculation</source>
+        <translation>Wartości z obliczenia układu wlewowego</translation>
+    </message>
+    <message>
+        <source>Ingates</source>
+        <translation>Wlewy doprowadzające</translation>
+    </message>
+    <message>
+        <source>This model is not validated against measured pours. It is a quasi-steady hydraulic calculation, not a filling simulation.</source>
+        <translation>Ten model nie został zweryfikowany pomiarami rzeczywistych zalewań. To quasi-ustalone obliczenie hydrauliczne, a nie symulacja wypełniania formy.</translation>
+    </message>
+    <message>
+        <source>Not stored in the project: saving the project does not save this result.</source>
+        <translation>Wynik nie jest przechowywany w projekcie: zapisanie projektu go nie zapisuje.</translation>
+    </message>
+    <message>
+        <source>No gating calculation yet.</source>
+        <translation>Nie ma jeszcze obliczenia układu wlewowego.</translation>
+    </message>
+    <message>
+        <source>Pour time: {method}.</source>
+        <translation>Czas zalewania: {method}.</translation>
+    </message>
+    <message>
+        <source>Choke by the gating ratio: {element}.</source>
+        <translation>Zwężka według przełożenia układu: {element}.</translation>
+    </message>
+    <message>
+        <source>The entered ingate areas change this: another element can be the smallest, or the choke has another size. {warning}</source>
+        <translation>Podane pola wlewów doprowadzających to zmieniają: najmniejszy może być inny element albo zwężka ma inną wielkość. {warning}</translation>
+    </message>
+    <message>
+        <source>The filter area follows from {criterion}.</source>
+        <translation>Pole filtra wynika z: {criterion}.</translation>
+    </message>
+    <message>
+        <source>Number of warnings, listed below: {count}</source>
+        <translation>Liczba ostrzeżeń, wymienionych poniżej: {count}</translation>
+    </message>
+    <message>
+        <source>The pour time chart does not cover the mass, and a chart is never extrapolated. Without a pour time there is no flow, no choke, no areas, no ingate velocities and no filter areas.</source>
+        <translation>Wykres czasu zalewania nie obejmuje tej masy, a wykresu nigdy się nie ekstrapoluje. Bez czasu zalewania nie ma przepływu, zwężki, pól przekroju, prędkości we wlewach doprowadzających ani pól filtrów.</translation>
+    </message>
+    <message>
+        <source>from the square root of the mass</source>
+        <translation>z pierwiastka z masy</translation>
+    </message>
+    <message>
+        <source>from the pour time chart of the foundry</source>
+        <translation>z wykresu czasu zalewania odlewni</translation>
+    </message>
+    <message>
+        <source>entered by the engineer</source>
+        <translation>podany przez inżyniera</translation>
+    </message>
+    <message>
+        <source>sprue bottom</source>
+        <translation>dół wlewu głównego</translation>
+    </message>
+    <message>
+        <source>runner</source>
+        <translation>belka wlewowa</translation>
+    </message>
+    <message>
+        <source>ingates (their total area)</source>
+        <translation>wlewy doprowadzające (ich łączne pole)</translation>
+    </message>
+    <message>
+        <source>the filter capacity</source>
+        <translation>wydajności filtra</translation>
+    </message>
+    <message>
+        <source>the ratio of the filter area to the choke area</source>
+        <translation>stosunku pola filtra do pola przekroju zwężki</translation>
+    </message>
+    <message>
+        <source>Levels and heights</source>
+        <translation>Poziomy i wysokości</translation>
+    </message>
+    <message>
+        <source>Effective head</source>
+        <translation>Efektywna wysokość ciśnienia metalostatycznego</translation>
+    </message>
+    <message>
+        <source>Masses</source>
+        <translation>Masy</translation>
+    </message>
+    <message>
+        <source>Pour</source>
+        <translation>Zalewanie</translation>
+    </message>
+    <message>
+        <source>Choke</source>
+        <translation>Zwężka</translation>
+    </message>
+    <message>
+        <source>Areas by the gating ratio</source>
+        <translation>Pola przekroju według przełożenia układu</translation>
+    </message>
+    <message>
+        <source>Filters</source>
+        <translation>Filtry</translation>
+    </message>
+    <message>
+        <source>Casting height</source>
+        <translation>Wysokość odlewu</translation>
+    </message>
+    <message>
+        <source>Casting height above the reference gate level</source>
+        <translation>Wysokość odlewu nad poziomem odniesienia wlewów doprowadzających</translation>
+    </message>
+    <message>
+        <source>Level of the casting bottom</source>
+        <translation>Poziom spodu odlewu</translation>
+    </message>
+    <message>
+        <source>Level of the casting top</source>
+        <translation>Poziom wierzchu odlewu</translation>
+    </message>
+    <message>
+        <source>Reference gate level</source>
+        <translation>Poziom odniesienia wlewów doprowadzających</translation>
+    </message>
+    <message>
+        <source>Metal level</source>
+        <translation>Poziom metalu</translation>
+    </message>
+    <message>
+        <source>Metal head</source>
+        <translation>Wysokość ciśnienia metalostatycznego</translation>
+    </message>
+    <message>
+        <source>Effective head from the real shape</source>
+        <translation>Efektywna wysokość ciśnienia z rzeczywistego kształtu</translation>
+    </message>
+    <message>
+        <source>Literature effective head</source>
+        <translation>Efektywna wysokość ciśnienia z literatury</translation>
+    </message>
+    <message>
+        <source>Filled volume fraction</source>
+        <translation>Udział wypełnionej objętości</translation>
+    </message>
+    <message>
+        <source>Level the metal reaches in the casting, above the reference gate level</source>
+        <translation>Poziom, do którego metal sięga w odlewie, nad poziomem odniesienia wlewów doprowadzających</translation>
+    </message>
+    <message>
+        <source>Peak-to-mean flow ratio</source>
+        <translation>Stosunek przepływu największego do średniego</translation>
+    </message>
+    <message>
+        <source>Casting mass</source>
+        <translation>Masa odlewu</translation>
+    </message>
+    <message>
+        <source>Riser mass</source>
+        <translation>Masa nadlewu</translation>
+    </message>
+    <message>
+        <source>Gating system mass</source>
+        <translation>Masa układu wlewowego</translation>
+    </message>
+    <message>
+        <source>Gross poured mass</source>
+        <translation>Masa zalewana brutto</translation>
+    </message>
+    <message>
+        <source>Yield</source>
+        <translation>Uzysk</translation>
+    </message>
+    <message>
+        <source>Pour time</source>
+        <translation>Czas zalewania</translation>
+    </message>
+    <message>
+        <source>Mean volume flow</source>
+        <translation>Średni przepływ objętościowy</translation>
+    </message>
+    <message>
+        <source>Choke area</source>
+        <translation>Pole przekroju zwężki</translation>
+    </message>
+    <message>
+        <source>Choke area from the literature effective head</source>
+        <translation>Pole przekroju zwężki z efektywnej wysokości ciśnienia z literatury</translation>
+    </message>
+    <message>
+        <source>Choke area over that from the literature effective head</source>
+        <translation>Stosunek pola przekroju zwężki do pola z efektywnej wysokości ciśnienia z literatury</translation>
+    </message>
+    <message>
+        <source>Sprue bottom area</source>
+        <translation>Pole przekroju dołu wlewu głównego</translation>
+    </message>
+    <message>
+        <source>Runner area</source>
+        <translation>Pole przekroju belki wlewowej</translation>
+    </message>
+    <message>
+        <source>Total ingate area by the gating ratio</source>
+        <translation>Łączne pole przekroju wlewów doprowadzających według przełożenia układu</translation>
+    </message>
+    <message>
+        <source>Area of one filter from its capacity</source>
+        <translation>Pole jednego filtra z jego wydajności</translation>
+    </message>
+    <message>
+        <source>Area of one filter from the choke area</source>
+        <translation>Pole jednego filtra z pola przekroju zwężki</translation>
+    </message>
+    <message>
+        <source>Required area of one filter</source>
+        <translation>Wymagane pole jednego filtra</translation>
+    </message>
+    <message>
+        <source>{quantity}, no. {number}</source>
+        <translation>{quantity}, nr {number}</translation>
+    </message>
+    <message>
+        <source>{quantity} (for comparison only)</source>
+        <translation>{quantity} (tylko do porównania)</translation>
+    </message>
+    <message>
+        <source>above the limit</source>
+        <translation>powyżej limitu</translation>
+    </message>
+    <message>
+        <source>within the limit</source>
+        <translation>w granicach limitu</translation>
+    </message>
+    <message>
+        <source>Ingates (the level is relative to the reference gate level, the flow and the velocity are means over the pour):</source>
+        <translation>Wlewy doprowadzające (poziom podano względem poziomu odniesienia wlewów doprowadzających, a przepływ i prędkość to średnie z całego zalewania):</translation>
+    </message>
+    <message>
+        <source>Quantity</source>
+        <translation>Wielkość</translation>
+    </message>
+    <message>
+        <source>Value</source>
+        <translation>Wartość</translation>
+    </message>
+    <message>
+        <source>Unit</source>
+        <translation>Jednostka</translation>
+    </message>
+    <message>
+        <source>Ingate</source>
+        <translation>Wlew</translation>
+    </message>
+    <message>
+        <source>Level
+(mm)</source>
+        <translation>Poziom
+(mm)</translation>
+    </message>
+    <message>
+        <source>Area
+(cm²)</source>
+        <translation>Pole
+(cm²)</translation>
+    </message>
+    <message>
+        <source>Flow
+(cm³/s)</source>
+        <translation>Przepływ
+(cm³/s)</translation>
+    </message>
+    <message>
+        <source>Velocity
+(m/s)</source>
+        <translation>Prędkość
+(m/s)</translation>
+    </message>
+    <message>
+        <source>Limit
+(m/s)</source>
+        <translation>Limit
+(m/s)</translation>
+    </message>
+    <message>
+        <source>Velocity check</source>
+        <translation>Ocena prędkości</translation>
+    </message>
+    <message>
+        <source>No warnings.</source>
+        <translation>Brak ostrzeżeń.</translation>
+    </message>
+    <message>
+        <source>Warnings:</source>
+        <translation>Ostrzeżenia:</translation>
+    </message>
+    <message>
+        <source>Ingate {number}: {warning}</source>
+        <translation>Wlew doprowadzający {number}: {warning}</translation>
+    </message>
+    <message>
+        <source>Given without a source: {parameter}. The result has low confidence.</source>
+        <translation>Podano bez źródła: {parameter}. Wynik ma niską wiarygodność.</translation>
+    </message>
+    <message>
+        <source>The ingate velocity limit of {limit} m/s has no verified source for this alloy family, so the velocity check has low confidence.</source>
+        <translation>Limit prędkości we wlewach doprowadzających, {limit} m/s, nie ma zweryfikowanego źródła dla tej rodziny stopów, więc ocena prędkości ma niską wiarygodność.</translation>
+    </message>
+    <message>
+        <source>the velocity of {velocity} m/s is above the limit of {limit} m/s.</source>
+        <translation>prędkość {velocity} m/s przekracza limit {limit} m/s.</translation>
+    </message>
+    <message>
+        <source>The gating system has a filter, but its smallest element is not the sprue bottom. With a filter the sprue bottom must remain the choke.</source>
+        <translation>Układ wlewowy ma filtr, ale jego najmniejszym elementem nie jest dół wlewu głównego. Przy filtrze zwężką musi pozostać dół wlewu głównego.</translation>
+    </message>
+    <message>
+        <source>For a permanent mold the choke area has low confidence.</source>
+        <translation>Dla formy trwałej pole przekroju zwężki ma niską wiarygodność.</translation>
+    </message>
+    <message>
+        <source>The choke formula is stated for gravity pouring into sand molds, but the mold is a permanent mold.</source>
+        <translation>Wzór na zwężkę podano dla zalewania grawitacyjnego do form piaskowych, a ta forma jest trwała.</translation>
+    </message>
+    <message>
+        <source>The metal level is below the top of the casting, so the casting cannot fill: the metal head is {head} mm, and the top is {top} mm above the reference gate level. The effective head is that of the part that fills.</source>
+        <translation>Poziom metalu leży poniżej wierzchu odlewu, więc odlew nie może się wypełnić: wysokość ciśnienia metalostatycznego wynosi {head} mm, a wierzch leży {top} mm nad poziomem odniesienia wlewów doprowadzających. Efektywna wysokość ciśnienia metalostatycznego dotyczy tej części, która się wypełnia.</translation>
+    </message>
+    <message>
+        <source>Literature effective head, for comparison only and not used for the choke: the metal head over the casting height above the reference gate level is {ratio}, below {minimum}. With a metal level this low the literature formula makes the choke of a casting with a constant cross-section too small.</source>
+        <translation>Efektywna wysokość ciśnienia z literatury, tylko do porównania i nieużywana do obliczenia zwężki: stosunek wysokości ciśnienia metalostatycznego do wysokości odlewu nad poziomem odniesienia wlewów doprowadzających wynosi {ratio}, poniżej {minimum}. Przy tak niskim poziomie metalu wzór z literatury daje za małą zwężkę dla odlewu o stałym przekroju.</translation>
+    </message>
+    <message>
+        <source>The mass of {mass} kg is outside the pour time chart, which covers {low} to {high} kg, and a chart is never extrapolated.</source>
+        <translation>Masa {mass} kg leży poza wykresem czasu zalewania, który obejmuje zakres od {low} do {high} kg, a wykresu nigdy się nie ekstrapoluje.</translation>
+    </message>
+    <message>
+        <source>The loss coefficient of {value} is outside the validity range stated with it, {low} to {high}.</source>
+        <translation>Współczynnik wydatku {value} leży poza podanym z nim zakresem ważności, od {low} do {high}.</translation>
+    </message>
+    <message>
+        <source>density of the liquid metal, {value} kg/m³</source>
+        <translation>gęstość ciekłego metalu, {value} kg/m³</translation>
+    </message>
+    <message>
+        <source>density of the solid metal, {value} kg/m³</source>
+        <translation>gęstość metalu w stanie stałym, {value} kg/m³</translation>
+    </message>
+    <message>
+        <source>pour time coefficient, {value} s/√kg</source>
+        <translation>współczynnik czasu zalewania, {value} s/√kg</translation>
+    </message>
+    <message>
+        <source>pour time chart</source>
+        <translation>wykres czasu zalewania</translation>
+    </message>
+    <message>
+        <source>loss coefficient, {value}</source>
+        <translation>współczynnik wydatku, {value}</translation>
+    </message>
+    <message>
+        <source>gravitational acceleration, {value} m/s²</source>
+        <translation>przyspieszenie ziemskie, {value} m/s²</translation>
+    </message>
+    <message>
+        <source>gating ratio</source>
+        <translation>przełożenie układu</translation>
+    </message>
+    <message>
+        <source>ingate velocity limit, {value} m/s</source>
+        <translation>limit prędkości we wlewach doprowadzających, {value} m/s</translation>
+    </message>
+    <message>
+        <source>filter capacity, {value} kg/m²</source>
+        <translation>wydajność filtra, {value} kg/m²</translation>
+    </message>
+    <message>
+        <source>ratio of the filter area to the choke area, {value}</source>
+        <translation>stosunek pola filtra do pola przekroju zwężki, {value}</translation>
+    </message>
+</context>
+<context>
+    <name>HelpViewer</name>
+    <message>
+        <source>This link leads to {address}, which is not part of the offline user guide. The guide does not open it; copy the address into a web browser to see it.</source>
+        <translation>Ten odnośnik prowadzi do {address}, poza podręcznikiem użytkownika dostępnym offline. Podręcznik go nie otwiera; skopiuj adres do przeglądarki internetowej, aby go zobaczyć.</translation>
+    </message>
+    <message>
+        <source>This link leads to {address}, a page outside the user guide. It is not available offline.</source>
+        <translation>Ten odnośnik prowadzi do {address}, strony spoza podręcznika użytkownika. Nie jest ona dostępna offline.</translation>
+    </message>
+    <message>
+        <source>This page of the user guide is missing: {address}</source>
+        <translation>Brak tej strony podręcznika użytkownika: {address}</translation>
+    </message>
+    <message>
+        <source>User guide</source>
+        <translation>Podręcznik użytkownika</translation>
+    </message>
+    <message>
+        <source>&amp;Back</source>
+        <translation>&amp;Wstecz</translation>
+    </message>
+    <message>
+        <source>&amp;Forward</source>
+        <translation>&amp;Dalej</translation>
+    </message>
+    <message>
+        <source>&amp;Contents</source>
+        <translation>&amp;Spis treści</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -606,6 +1771,142 @@
     <message>
         <source>&amp;Quit</source>
         <translation>&amp;Zakończ</translation>
+    </message>
+    <message>
+        <source>Quit the application</source>
+        <translation>Zakończ działanie programu</translation>
+    </message>
+    <message>
+        <source>&amp;Reset view</source>
+        <translation>&amp;Resetuj widok</translation>
+    </message>
+    <message>
+        <source>Show the whole model in the 3D view</source>
+        <translation>Pokaż cały model w widoku 3D</translation>
+    </message>
+    <message>
+        <source>&amp;Transparent model (wireframe)</source>
+        <translation>Model prze&amp;zroczysty (siatka)</translation>
+    </message>
+    <message>
+        <source>Draw the model as a wireframe that you can see through</source>
+        <translation>Rysuj model jako siatkę, przez którą widać wnętrze</translation>
+    </message>
+    <message>
+        <source>Show &amp;outline</source>
+        <translation>Pokaż &amp;obrys</translation>
+    </message>
+    <message>
+        <source>Draw the edges of the box around the model</source>
+        <translation>Rysuj krawędzie prostopadłościanu wokół modelu</translation>
+    </message>
+    <message>
+        <source>Stereo re&amp;d/blue</source>
+        <translation>Stereo &amp;czerwono-niebieskie</translation>
+    </message>
+    <message>
+        <source>Draw the 3D view in stereo for red and blue glasses</source>
+        <translation>Rysuj widok 3D w trybie stereo do okularów czerwono-niebieskich</translation>
+    </message>
+    <message>
+        <source>&amp;Zoom to the point under the cursor</source>
+        <translation>Przy&amp;bliż do punktu pod kursorem</translation>
+    </message>
+    <message>
+        <source>Center the 3D view on the point of the model under the cursor and zoom in</source>
+        <translation>Ustaw punkt modelu pod kursorem na środku widoku 3D i przybliż widok</translation>
+    </message>
+    <message>
+        <source>&amp;Standard views</source>
+        <translation>Widoki &amp;standardowe</translation>
+    </message>
+    <message>
+        <source>&amp;Move the view</source>
+        <translation>&amp;Poruszanie widokiem</translation>
+    </message>
+    <message>
+        <source>Turn the 3D view to this standard view and show the whole model</source>
+        <translation>Obróć widok 3D do tego widoku standardowego i pokaż cały model</translation>
+    </message>
+    <message>
+        <source>Rotate the 3D view around its center; the model itself does not move</source>
+        <translation>Obróć widok 3D wokół jego środka; sam model się nie porusza</translation>
+    </message>
+    <message>
+        <source>Pan the 3D view; the model itself does not move</source>
+        <translation>Przesuń widok 3D; sam model się nie porusza</translation>
+    </message>
+    <message>
+        <source>Zoom the 3D view around its center</source>
+        <translation>Przybliż lub oddal widok 3D względem jego środka</translation>
+    </message>
+    <message>
+        <source>&amp;Front view</source>
+        <translation>Widok z &amp;przodu</translation>
+    </message>
+    <message>
+        <source>&amp;Back view</source>
+        <translation>Widok z &amp;tyłu</translation>
+    </message>
+    <message>
+        <source>&amp;Left view</source>
+        <translation>Widok z &amp;lewej</translation>
+    </message>
+    <message>
+        <source>&amp;Right view</source>
+        <translation>Widok z p&amp;rawej</translation>
+    </message>
+    <message>
+        <source>&amp;Top view</source>
+        <translation>Widok z &amp;góry</translation>
+    </message>
+    <message>
+        <source>B&amp;ottom view</source>
+        <translation>Widok z &amp;dołu</translation>
+    </message>
+    <message>
+        <source>&amp;Isometric view</source>
+        <translation>Widok &amp;izometryczny</translation>
+    </message>
+    <message>
+        <source>Pan left</source>
+        <translation>Przesuń w lewo</translation>
+    </message>
+    <message>
+        <source>Pan right</source>
+        <translation>Przesuń w prawo</translation>
+    </message>
+    <message>
+        <source>Pan up</source>
+        <translation>Przesuń w górę</translation>
+    </message>
+    <message>
+        <source>Pan down</source>
+        <translation>Przesuń w dół</translation>
+    </message>
+    <message>
+        <source>Zoom &amp;in</source>
+        <translation>&amp;Przybliż</translation>
+    </message>
+    <message>
+        <source>Zoom &amp;out</source>
+        <translation>&amp;Oddal</translation>
+    </message>
+    <message>
+        <source>Rotate &amp;left by {angle}°</source>
+        <translation>Obróć w &amp;lewo o {angle}°</translation>
+    </message>
+    <message>
+        <source>Rotate &amp;right by {angle}°</source>
+        <translation>Obróć w p&amp;rawo o {angle}°</translation>
+    </message>
+    <message>
+        <source>Rotate &amp;up by {angle}°</source>
+        <translation>Obróć w &amp;górę o {angle}°</translation>
+    </message>
+    <message>
+        <source>Rotate &amp;down by {angle}°</source>
+        <translation>Obróć w &amp;dół o {angle}°</translation>
     </message>
     <message>
         <source>A&amp;nalysis</source>
@@ -624,8 +1925,20 @@
         <translation>Pasek narzędzi</translation>
     </message>
     <message>
+        <source>Job progress</source>
+        <translation>Postęp zadania</translation>
+    </message>
+    <message>
+        <source>&amp;View</source>
+        <translation>Wido&amp;k</translation>
+    </message>
+    <message>
         <source>&amp;Language</source>
         <translation>&amp;Język</translation>
+    </message>
+    <message>
+        <source>Switch the application to {language}</source>
+        <translation>Przełącz program na język: {language}</translation>
     </message>
     <message>
         <source>&amp;Help</source>
@@ -634,6 +1947,10 @@
     <message>
         <source>&amp;About</source>
         <translation>&amp;O programie</translation>
+    </message>
+    <message>
+        <source>Show the version of the application and its log file</source>
+        <translation>Pokaż wersję programu i jego plik dziennika</translation>
     </message>
     <message>
         <source>Analyzing: generating the voxel grid...</source>
@@ -670,6 +1987,10 @@ Design of risers and gating systems for castings, with a source for every number
         <translation>{app}, wersja {version}.
 
 Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej liczby.</translation>
+    </message>
+    <message>
+        <source>Source-available under the {license}. Commercial use needs a separate license: {contact}</source>
+        <translation>Kod źródłowy udostępniony na licencji {license}. Użytek komercyjny wymaga osobnej licencji: {contact}</translation>
     </message>
     <message>
         <source>Open model</source>
@@ -710,12 +2031,32 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Otwórz projekt (.mrcast)</translation>
     </message>
     <message>
+        <source>Open &amp;recent</source>
+        <translation>Otwórz &amp;ostatnie</translation>
+    </message>
+    <message>
+        <source>&amp;Clear list</source>
+        <translation>&amp;Wyczyść listę</translation>
+    </message>
+    <message>
+        <source>Remove all projects from this list</source>
+        <translation>Usuń wszystkie projekty z tej listy</translation>
+    </message>
+    <message>
         <source>&amp;Save</source>
         <translation>Zapi&amp;sz</translation>
     </message>
     <message>
         <source>Save the open project</source>
         <translation>Zapisz otwarty projekt</translation>
+    </message>
+    <message>
+        <source>Save &amp;as...</source>
+        <translation>Zapisz j&amp;ako...</translation>
+    </message>
+    <message>
+        <source>Save the open project to a new file, or create a project from the model opened without a project</source>
+        <translation>Zapisz otwarty projekt do nowego pliku albo utwórz projekt z modelu otwartego bez projektu</translation>
     </message>
     <message>
         <source>&amp;Export report...</source>
@@ -750,6 +2091,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Znajdź gorące węzły i strefy zasilania pokazanego pola odległości; wyniku nie zapisuje się w projekcie</translation>
     </message>
     <message>
+        <source>&amp;Computation settings...</source>
+        <translation>&amp;Ustawienia obliczeń...</translation>
+    </message>
+    <message>
+        <source>Choose how many processor threads the analysis uses</source>
+        <translation>Wybierz, ilu wątków procesora używa analiza</translation>
+    </message>
+    <message>
         <source>&amp;Orientation</source>
         <translation>&amp;Orientacja</translation>
     </message>
@@ -762,12 +2111,48 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Góra formy jest w kierunku {direction} modelu</translation>
     </message>
     <message>
+        <source>Mat&amp;erial</source>
+        <translation>Mat&amp;eriał</translation>
+    </message>
+    <message>
+        <source>&amp;Alloy...</source>
+        <translation>&amp;Stop...</translation>
+    </message>
+    <message>
+        <source>Choose the alloy of the open project from the alloys of the foundry profile</source>
+        <translation>Wybierz stop otwartego projektu spośród stopów profilu odlewni</translation>
+    </message>
+    <message>
+        <source>&amp;User guide</source>
+        <translation>&amp;Podręcznik użytkownika</translation>
+    </message>
+    <message>
+        <source>Read the user guide (works offline)</source>
+        <translation>Czytaj podręcznik użytkownika (działa offline)</translation>
+    </message>
+    <message>
+        <source>&amp;Keyboard shortcuts</source>
+        <translation>&amp;Skróty klawiszowe</translation>
+    </message>
+    <message>
+        <source>List the keyboard shortcuts of the window</source>
+        <translation>Pokaż listę skrótów klawiszowych okna</translation>
+    </message>
+    <message>
         <source>&amp;Third-party licenses</source>
         <translation>Licencje &amp;innych firm</translation>
     </message>
     <message>
         <source>About &amp;Qt</source>
         <translation>O &amp;Qt</translation>
+    </message>
+    <message>
+        <source>Show the licenses of the third-party software used by the application</source>
+        <translation>Pokaż licencje oprogramowania innych firm używanego przez program</translation>
+    </message>
+    <message>
+        <source>Show the version and license of Qt</source>
+        <translation>Pokaż wersję i licencję Qt</translation>
     </message>
     <message>
         <source>Analyzing: reading the casting model of the project...</source>
@@ -818,6 +2203,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Zapisywanie projektu...</translation>
     </message>
     <message>
+        <source>Calculating the gating system...</source>
+        <translation>Obliczanie układu wlewowego...</translation>
+    </message>
+    <message>
         <source>Exporting the report...</source>
         <translation>Eksportowanie raportu...</translation>
     </message>
@@ -858,8 +2247,32 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Bez projektu wyniki analizy nie są zapisywane.</translation>
     </message>
     <message>
+        <source>{message} Elapsed time: {elapsed}</source>
+        <translation>{message} Czas trwania: {elapsed}</translation>
+    </message>
+    <message>
         <source>Log file: {path}</source>
         <translation>Plik dziennika: {path}</translation>
+    </message>
+    <message>
+        <source>No log file is written: cannot write to {folder}: {error}</source>
+        <translation>Plik dziennika nie jest zapisywany: nie można zapisać w {folder}: {error}</translation>
+    </message>
+    <message>
+        <source>User guide</source>
+        <translation>Podręcznik użytkownika</translation>
+    </message>
+    <message>
+        <source>The user guide is missing: {path}</source>
+        <translation>Brak podręcznika użytkownika: {path}</translation>
+    </message>
+    <message>
+        <source>Language</source>
+        <translation>Język</translation>
+    </message>
+    <message>
+        <source>The language {language} could not be loaded: {error}</source>
+        <translation>Nie można wczytać języka {language}: {error}</translation>
     </message>
     <message>
         <source>Third-party licenses</source>
@@ -888,6 +2301,46 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Open project</source>
         <translation>Otwórz projekt</translation>
+    </message>
+    <message>
+        <source>Project not found</source>
+        <translation>Nie znaleziono projektu</translation>
+    </message>
+    <message>
+        <source>The project {name} no longer exists at {path}. It was removed from the list of recent projects.</source>
+        <translation>Projekt {name} już nie istnieje w {path}. Usunięto go z listy ostatnich projektów.</translation>
+    </message>
+    <message>
+        <source>The project {name} at {path} cannot be reached:
+{reason}
+It stays in the list of recent projects.</source>
+        <translation>Projekt {name} w {path} jest niedostępny:
+{reason}
+Pozostaje na liście ostatnich projektów.</translation>
+    </message>
+    <message>
+        <source>Please wait until the current operation has finished, then drop the file.</source>
+        <translation>Poczekaj, aż bieżąca operacja się zakończy, a potem upuść plik.</translation>
+    </message>
+    <message>
+        <source>Drop one file at a time.</source>
+        <translation>Upuść jeden plik naraz.</translation>
+    </message>
+    <message>
+        <source>Only files on this computer can be opened.</source>
+        <translation>Można otworzyć tylko pliki z tego komputera.</translation>
+    </message>
+    <message>
+        <source>Only files can be dropped here.</source>
+        <translation>Tutaj można upuścić tylko pliki.</translation>
+    </message>
+    <message>
+        <source>{name} is not a file.</source>
+        <translation>{name} nie jest plikiem.</translation>
+    </message>
+    <message>
+        <source>{name} is neither a project (.mrcast) nor a casting model in STL or STEP format.</source>
+        <translation>{name} nie jest ani projektem (.mrcast), ani modelem odlewu w formacie STL lub STEP.</translation>
     </message>
     <message>
         <source>STEP files (*.step *.STEP *.stp *.STP)</source>
@@ -976,6 +2429,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
     </message>
     <message>
+        <source>Folder exists</source>
+        <translation>Folder istnieje</translation>
+    </message>
+    <message>
+        <source>A folder named {name} already exists. Choose another name.</source>
+        <translation>Folder {name} już istnieje. Wybierz inną nazwę.</translation>
+    </message>
+    <message>
         <source>STEP AP214 (*.step *.STEP *.stp *.STP)</source>
         <translation>Pliki STEP AP214 (*.step *.STEP *.stp *.STP)</translation>
     </message>
@@ -1030,6 +2491,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
 {reason}</source>
         <translation>Nie udało się sprawdzić zbieżności gorących węzłów:
 {reason}</translation>
+    </message>
+    <message>
+        <source>The finer voxel grid of the check (half the voxel spacing of the shown analysis) would exceed the cell limit. Run the analysis with a coarser resolution first, then check the convergence again.</source>
+        <translation>Drobniejsza siatka wokselowa sprawdzenia (połowa rozmiaru woksela pokazanej analizy) przekroczyłaby limit liczby komórek. Najpierw wykonaj analizę z mniejszą rozdzielczością, a potem ponownie sprawdź zbieżność.</translation>
     </message>
     <message>
         <source>Feeding routes failed</source>
@@ -1088,6 +2553,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
 {reason}</translation>
     </message>
     <message>
+        <source>Analysis not run</source>
+        <translation>Analiza nie została uruchomiona</translation>
+    </message>
+    <message>
+        <source>The project file now holds another casting model than the one shown, so the analysis was not stored. Reopen the project, then analyze again.</source>
+        <translation>Plik projektu zawiera teraz inny model odlewu niż pokazany, więc analiza nie została zapisana. Otwórz projekt ponownie i uruchom analizę jeszcze raz.</translation>
+    </message>
+    <message>
         <source>Analysis failed</source>
         <translation>Analiza nie powiodła się</translation>
     </message>
@@ -1102,6 +2575,22 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Nie udało się zapisać analizy</translation>
     </message>
     <message>
+        <source>The analysis finished, but it could not be stored in the project {name}:
+{reason}
+The result is lost.</source>
+        <translation>Analiza zakończyła się, ale nie udało się jej zapisać w projekcie {name}:
+{reason}
+Wynik przepadł.</translation>
+    </message>
+    <message>
+        <source>The analysis finished and was stored in the project {name}, but the project could not be read back:
+{reason}
+Open the project again to see the result.</source>
+        <translation>Analiza zakończyła się i została zapisana w projekcie {name}, ale nie udało się ponownie odczytać projektu:
+{reason}
+Otwórz projekt ponownie, aby zobaczyć wynik.</translation>
+    </message>
+    <message>
         <source>The analysis finished, but its result is too large to store in the project file: the project would hold {size} MB, over the limit of {limit} MB. The project file is unchanged and the result is lost.
 Run the analysis again with a coarser analysis resolution (a larger voxel spacing).</source>
         <translation>Analiza zakończyła się, ale jej wynik jest zbyt duży, by zapisać go w pliku projektu: projekt zajmowałby {size} MB, a limit wynosi {limit} MB. Plik projektu nie został zmieniony, a wynik przepadł.
@@ -1110,6 +2599,284 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
     <message>
         <source>Open a project to choose the mold top.</source>
         <translation>Otwórz projekt, aby wybrać górę formy.</translation>
+    </message>
+    <message>
+        <source>Save project as</source>
+        <translation>Zapisz projekt jako</translation>
+    </message>
+    <message>
+        <source>Analyses not merged</source>
+        <translation>Analizy nie zostały scalone</translation>
+    </message>
+    <message>
+        <source>The project was saved as {new}, but the open file {old} could not be read, so analyses and settings another program may have changed in it are not in {new}:
+{reason}</source>
+        <translation>Projekt zapisano jako {new}, ale nie udało się odczytać otwartego pliku {old}, więc analiz i ustawień, które mógł w nim zmienić inny program, nie ma w {new}:
+{reason}</translation>
+    </message>
+    <message>
+        <source>The project was saved as {new}, but the open file {old} now holds another casting model, so its analyses are not in {new}.</source>
+        <translation>Projekt zapisano jako {new}, ale otwarty plik {old} zawiera teraz inny model odlewu, więc jego analiz nie ma w {new}.</translation>
+    </message>
+    <message>
+        <source>Foundry pro&amp;file</source>
+        <translation>Profil o&amp;dlewni</translation>
+    </message>
+    <message>
+        <source>&amp;Choose directory...</source>
+        <translation>&amp;Wybierz katalog...</translation>
+    </message>
+    <message>
+        <source>Choose the directory of the foundry profile to work with</source>
+        <translation>Wybierz katalog profilu odlewni, z którym chcesz pracować</translation>
+    </message>
+    <message>
+        <source>&amp;Forget directory</source>
+        <translation>&amp;Zapomnij katalog</translation>
+    </message>
+    <message>
+        <source>Stop using the chosen foundry profile directory</source>
+        <translation>Przestań używać wybranego katalogu profilu odlewni</translation>
+    </message>
+    <message>
+        <source>Choose foundry profile directory</source>
+        <translation>Wybierz katalog profilu odlewni</translation>
+    </message>
+    <message>
+        <source>The foundry profile directory {directory} was not stored: its path contains characters that are not valid UTF-8.
+
+No foundry profile is set.</source>
+        <translation>Katalog profilu odlewni {directory} nie został zapamiętany: jego ścieżka zawiera znaki, które nie są poprawnym UTF-8.
+
+Nie jest ustawiony żaden profil odlewni.</translation>
+    </message>
+    <message>
+        <source>The foundry profile directory {directory} was not stored: its path contains characters that are not valid UTF-8.
+
+The directory chosen before stays set: {kept}
+{status}</source>
+        <translation>Katalog profilu odlewni {directory} nie został zapamiętany: jego ścieżka zawiera znaki, które nie są poprawnym UTF-8.
+
+Nadal ustawiony jest katalog wybrany wcześniej: {kept}
+{status}</translation>
+    </message>
+    <message>
+        <source>Foundry profile not changed</source>
+        <translation>Profil odlewni nie został zmieniony</translation>
+    </message>
+    <message>
+        <source>Foundry profile not loaded: this installation has no public materials</source>
+        <translation>Profil odlewni nie został wczytany: ta instalacja nie zawiera publicznych materiałów</translation>
+    </message>
+    <message>
+        <source>DRAFT foundry profile: {name} (r{revision}), not released</source>
+        <translation>WERSJA ROBOCZA profilu odlewni: {name} (r{revision}), niewydana</translation>
+    </message>
+    <message>
+        <source>Foundry profile: {name} (r{revision})</source>
+        <translation>Profil odlewni: {name} (r{revision})</translation>
+    </message>
+    <message>
+        <source>Foundry profile directory not found: {directory}</source>
+        <translation>Nie znaleziono katalogu profilu odlewni: {directory}</translation>
+    </message>
+    <message>
+        <source>Foundry profile path is not a directory: {directory}</source>
+        <translation>Ścieżka profilu odlewni nie jest katalogiem: {directory}</translation>
+    </message>
+    <message>
+        <source>Foundry profile cannot be loaded: {message}</source>
+        <translation>Nie można wczytać profilu odlewni: {message}</translation>
+    </message>
+    <message>
+        <source>No foundry profile</source>
+        <translation>Brak profilu odlewni</translation>
+    </message>
+    <message>
+        <source>Choose a foundry profile directory with File &gt; Foundry profile</source>
+        <translation>Wybierz katalog profilu odlewni w menu Plik &gt; Profil odlewni</translation>
+    </message>
+    <message>
+        <source>Directory: {directory}</source>
+        <translation>Katalog: {directory}</translation>
+    </message>
+    <message>
+        <source>This profile is a draft: it has not been released.</source>
+        <translation>Ten profil jest wersją roboczą: nie został wydany.</translation>
+    </message>
+    <message>
+        <source>Saving this window&apos;s version replaces the values in the file. Cancel writes nothing and keeps your changes in the window; File &gt; Save as can write them to another file.</source>
+        <translation>Zapisanie wersji z tego okna zastąpi wartości w pliku. Anuluj niczego nie zapisuje i zostawia zmiany w oknie; Plik &gt; Zapisz jako może je zapisać do innego pliku.</translation>
+    </message>
+    <message>
+        <source>Saving this window&apos;s version writes its values to {new}; {old} keeps its own. Cancel writes nothing and keeps your changes in the window.</source>
+        <translation>Zapisanie wersji z tego okna zapisze jej wartości do {new}; {old} zachowa swoje. Anuluj niczego nie zapisuje i zostawia zmiany w oknie.</translation>
+    </message>
+    <message>
+        <source>Another program changed the project file {name} while it was open here. These settings were changed both in this window and in the file:</source>
+        <translation>Inny program zmienił plik projektu {name}, gdy był tu otwarty. Te ustawienia zmieniono zarówno w tym oknie, jak i w pliku:</translation>
+    </message>
+    <message>
+        <source>Project file changed</source>
+        <translation>Plik projektu się zmienił</translation>
+    </message>
+    <message>
+        <source>Save this window&apos;s version</source>
+        <translation>Zapisz wersję z tego okna</translation>
+    </message>
+    <message>
+        <source>Mold top and parting plane</source>
+        <translation>Góra formy i płaszczyzna podziału</translation>
+    </message>
+    <message>
+        <source>Alloy</source>
+        <translation>Stop</translation>
+    </message>
+    <message>
+        <source>Project name</source>
+        <translation>Nazwa projektu</translation>
+    </message>
+    <message>
+        <source>{setting}
+- in this window: {window}
+- in the file: {file}</source>
+        <translation>{setting}
+- w tym oknie: {window}
+- w pliku: {file}</translation>
+    </message>
+    <message>
+        <source>mold top {direction}, no parting plane</source>
+        <translation>góra formy {direction}, bez płaszczyzny podziału</translation>
+    </message>
+    <message>
+        <source>mold top {direction}, parting plane at {offset} mm</source>
+        <translation>góra formy {direction}, płaszczyzna podziału na {offset} mm</translation>
+    </message>
+    <message>
+        <source>not set</source>
+        <translation>nie ustawiono</translation>
+    </message>
+    <message>
+        <source>&amp;Gating inputs</source>
+        <translation>&amp;Dane układu wlewowego</translation>
+    </message>
+    <message>
+        <source>Enter the inputs of the gating calculation; they are not saved in the project</source>
+        <translation>Wprowadź dane do obliczenia układu wlewowego; nie są zapisywane w projekcie</translation>
+    </message>
+    <message>
+        <source>Calculate gating &amp;system</source>
+        <translation>&amp;Oblicz układ wlewowy</translation>
+    </message>
+    <message>
+        <source>The panel Workflow steps was closed to make room for the 3D view. The View menu shows it again.</source>
+        <translation>Panel Kroki pracy został zamknięty, aby zrobić miejsce na widok 3D. Można go pokazać ponownie w menu Widok.</translation>
+    </message>
+    <message>
+        <source>To calculate, open a project or save the model as one: the calculation needs the mold top, which belongs to a project.</source>
+        <translation>Aby obliczyć, otwórz projekt albo zapisz model jako projekt: obliczenie wymaga góry formy, która należy do projektu.</translation>
+    </message>
+    <message>
+        <source>To calculate, choose the mold top in the Orientation menu first.</source>
+        <translation>Aby obliczyć, najpierw wybierz górę formy w menu Orientacja.</translation>
+    </message>
+    <message>
+        <source>To calculate, check the levels in the panel Gating inputs: they were entered for another mold top.</source>
+        <translation>Aby obliczyć, sprawdź poziomy w panelu Dane układu wlewowego: wpisano je dla innej góry formy.</translation>
+    </message>
+    <message>
+        <source>To calculate, fill in the panel Gating inputs: what is missing or wrong is named below each field.</source>
+        <translation>Aby obliczyć, uzupełnij panel Dane układu wlewowego: braki i błędy są opisane pod polami.</translation>
+    </message>
+    <message>
+        <source>Calculate the choke, the areas and the ingate velocities; the result is not saved in the project</source>
+        <translation>Oblicz zwężkę, pola przekroju i prędkości we wlewach doprowadzających; wynik nie jest zapisywany w projekcie</translation>
+    </message>
+    <message>
+        <source>Gating system calculated. Warnings: {count}.</source>
+        <translation>Układ wlewowy obliczony. Ostrzeżenia: {count}.</translation>
+    </message>
+    <message>
+        <source>The result was removed: an input, the model, the mold top or the parting plane has changed since.</source>
+        <translation>Wynik został usunięty: od tego czasu zmieniły się dane, model, góra formy albo płaszczyzna podziału.</translation>
+    </message>
+    <message>
+        <source>The levels in the panel Gating inputs were entered for another mold top. Correct or confirm them there before you calculate again.</source>
+        <translation>Poziomy w panelu Dane układu wlewowego wpisano dla innej góry formy. Popraw je tam albo potwierdź przed ponownym obliczeniem.</translation>
+    </message>
+    <message>
+        <source>Calculate again.</source>
+        <translation>Oblicz ponownie.</translation>
+    </message>
+    <message>
+        <source>The reference gate level is the height of the parting plane of the project, because the field in the panel Gating inputs is empty.</source>
+        <translation>Poziom odniesienia wlewów doprowadzających to wysokość płaszczyzny podziału z projektu, ponieważ pole w panelu Dane układu wlewowego jest puste.</translation>
+    </message>
+    <message>
+        <source>The reference gate level is the one entered in the panel Gating inputs.</source>
+        <translation>Poziom odniesienia wlewów doprowadzających to wartość wpisana w panelu Dane układu wlewowego.</translation>
+    </message>
+    <message>
+        <source>ingate {number}: {distance} mm</source>
+        <translation>wlew doprowadzający {number}: {distance} mm</translation>
+    </message>
+    <message>
+        <source>Every ingate point is moved to the nearest point of the casting surface. Distances: {distances}.</source>
+        <translation>Punkt każdego wlewu doprowadzającego jest przesuwany do najbliższego punktu powierzchni odlewu. Odległości: {distances}.</translation>
+    </message>
+    <message>
+        <source>Gating calculation failed</source>
+        <translation>Obliczenie układu wlewowego nie powiodło się</translation>
+    </message>
+    <message>
+        <source>The gating system could not be calculated:
+{reason}</source>
+        <translation>Nie można było obliczyć układu wlewowego:
+{reason}</translation>
+    </message>
+    <message>
+        <source>The calculation refused an input. Its message, in English: {message}</source>
+        <translation>Obliczenie odrzuciło jedną z danych. Komunikat po angielsku: {message}</translation>
+    </message>
+    <message>
+        <source>The fractions of the flow through the ingates add up to {total}, not to 1. Correct them, or empty all of them to split the flow by the areas.</source>
+        <translation>Suma udziałów przepływu przez wlewy doprowadzające wynosi {total}, a nie 1. Popraw je albo wyczyść wszystkie, aby podzielić przepływ według pól.</translation>
+    </message>
+    <message>
+        <source>the sprue bottom</source>
+        <translation>dół wlewu głównego</translation>
+    </message>
+    <message>
+        <source>the runner</source>
+        <translation>belka wlewowa</translation>
+    </message>
+    <message>
+        <source>the ingates</source>
+        <translation>wlewy doprowadzające</translation>
+    </message>
+    <message>
+        <source>The gating ratio does not agree with the system type: its smallest area is {element}. In a pressurized system it must be the ingates, in the other two the sprue bottom.</source>
+        <translation>Przełożenie układu nie zgadza się z typem układu: najmniejsze jest pole: {element}. W układzie ciśnieniowym muszą to być wlewy doprowadzające, w dwóch pozostałych dół wlewu głównego.</translation>
+    </message>
+    <message>
+        <source>The gating ratio does not agree with the system type: in an unpressurized system the areas of the runner and of the ingates must both be larger than that of the sprue bottom.</source>
+        <translation>Przełożenie układu nie zgadza się z typem układu: w układzie bezciśnieniowym pola belki wlewowej i wlewów doprowadzających muszą być większe niż pole dołu wlewu głównego.</translation>
+    </message>
+    <message>
+        <source>The metal level does not reach the casting, so no metal flows into it. Check the metal level, the reference gate level and the mold top.</source>
+        <translation>Poziom metalu nie sięga odlewu, więc metal do niego nie wpływa. Sprawdź poziom metalu, poziom odniesienia wlewów doprowadzających i górę formy.</translation>
+    </message>
+    <message>
+        <source>The surface of the model does not enclose the volume of a casting. Repair the model in CAD first.</source>
+        <translation>Powierzchnia modelu nie zamyka objętości odlewu. Najpierw napraw model w programie CAD.</translation>
+    </message>
+    <message>
+        <source>There are too many ingates or filters: the calculation takes at most {limit} of each.</source>
+        <translation>Za dużo wlewów doprowadzających albo filtrów: obliczenie przyjmuje najwyżej {limit} jednych i drugich.</translation>
+    </message>
+    <message>
+        <source>An input is far too large or too small to calculate with. Check the numbers and their units.</source>
+        <translation>Jedna z danych jest o wiele za duża albo za mała, aby z niej obliczać. Sprawdź liczby i ich jednostki.</translation>
     </message>
 </context>
 <context>
@@ -1155,6 +2922,14 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Pole powierzchni: {area} cm²</translation>
     </message>
     <message>
+        <source>Surface area: not available (separate bodies touch or overlap)</source>
+        <translation>Pole powierzchni: niedostępne (oddzielne bryły stykają się lub nachodzą na siebie)</translation>
+    </message>
+    <message>
+        <source>Surface area: not available (could not check whether separate bodies touch)</source>
+        <translation>Pole powierzchni: niedostępne (nie udało się sprawdzić, czy oddzielne bryły się stykają)</translation>
+    </message>
+    <message>
         <source>Volume: {volume} cm³</source>
         <translation>Objętość: {volume} cm³</translation>
     </message>
@@ -1179,16 +2954,16 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Wymiary modelu są nieprawdopodobne dla odlewu; sprawdź jednostkę długości.</translation>
     </message>
     <message>
-        <source>The surface is not watertight, so it does not enclose a volume; repair the model in CAD before the analysis.</source>
-        <translation>Siatka powierzchniowa nie jest szczelna, więc nie zamyka objętości; napraw model w programie CAD przed analizą.</translation>
+        <source>The surface is not watertight, so it does not enclose a volume; repair the model in CAD before the analysis. If the model has several separate bodies, overlaps between them were not checked.</source>
+        <translation>Siatka powierzchniowa nie jest szczelna, więc nie zamyka objętości; napraw model w programie CAD przed analizą. Jeśli model ma kilka oddzielnych brył, nie sprawdzono, czy nachodzą na siebie.</translation>
     </message>
     <message>
-        <source>Neighboring triangles have opposite orientation; the volume is unreliable.</source>
-        <translation>Sąsiednie trójkąty mają przeciwną orientację; objętość jest niepewna.</translation>
+        <source>Neighboring triangles have opposite orientation; the volume is unreliable. If the model has several separate bodies, overlaps between them were not checked.</source>
+        <translation>Sąsiednie trójkąty mają przeciwną orientację; objętość jest niepewna. Jeśli model ma kilka oddzielnych brył, nie sprawdzono, czy nachodzą na siebie.</translation>
     </message>
     <message>
-        <source>The surface is closed but its normals point inwards.</source>
-        <translation>Siatka powierzchniowa jest zamknięta, ale jej normalne są skierowane do wewnątrz.</translation>
+        <source>The surface, or one of the separate bodies of the model, is closed but its normals point inwards, so the volume of the surface is wrong. Fix the orientation in CAD.</source>
+        <translation>Siatka powierzchniowa lub jedna z oddzielnych brył modelu jest zamknięta, ale jej normalne są skierowane do wewnątrz, więc objętość siatki powierzchniowej jest błędna. Popraw orientację w programie CAD.</translation>
     </message>
     <message>
         <source>Separate bodies of the model overlap; the analysis uses their union, but the volume of the surface counts the overlap more than once. Merge the bodies in CAD if they form one casting.</source>
@@ -1210,8 +2985,8 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Płaszczyzna podziału</translation>
     </message>
     <message>
-        <source>Flat parting plane</source>
-        <translation>Płaska płaszczyzna podziału</translation>
+        <source>Flat &amp;parting plane</source>
+        <translation>Płaska płaszczyzna podz&amp;iału</translation>
     </message>
     <message>
         <source>A flat parting plane perpendicular to the mold-top direction</source>
@@ -1244,6 +3019,10 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
     <message>
         <source>Undercuts are not checked yet.</source>
         <translation>Podcięcia nie są jeszcze sprawdzane.</translation>
+    </message>
+    <message>
+        <source>The plane lies outside the model along the mold top: {low} to {high} mm.</source>
+        <translation>Płaszczyzna leży poza modelem w kierunku góry formy: od {low} do {high} mm.</translation>
     </message>
 </context>
 <context>
@@ -1283,8 +3062,8 @@ wall [mm]</source>
         <translation>Ostrzeżenia</translation>
     </message>
     <message>
-        <source>Select an analysis to show its stored distance field</source>
-        <translation>Wybierz analizę, aby wyświetlić jej zapisane pole odległości</translation>
+        <source>Click an analysis or press Enter to show its stored distance field</source>
+        <translation>Kliknij analizę lub naciśnij Enter, aby wyświetlić jej zapisane pole odległości</translation>
     </message>
     <message>
         <source>Voxel spacing: {spacing} mm</source>
@@ -1319,6 +3098,14 @@ wall [mm]</source>
         <translation>Płaszczyzna podziału: {offset} mm w kierunku góry formy</translation>
     </message>
     <message>
+        <source>Alloy: not set</source>
+        <translation>Stop: nie ustawiono</translation>
+    </message>
+    <message>
+        <source>Alloy: {alloy}</source>
+        <translation>Stop: {alloy}</translation>
+    </message>
+    <message>
         <source>No analyses yet. Use Analyze to run one.</source>
         <translation>Brak analiz. Użyj polecenia Analizuj, aby wykonać analizę.</translation>
     </message>
@@ -1335,12 +3122,240 @@ wall [mm]</source>
         <translation>nieokreślony</translation>
     </message>
     <message>
+        <source>Computed with an older modulus method (v{stored}, current v{current}); run the analysis again.</source>
+        <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
+    </message>
+    <message>
         <source>Not computed: this analysis was stored before the modulus was added</source>
         <translation>Nie obliczono: analiza została zapisana przed dodaniem modułu</translation>
     </message>
     <message>
         <source>Solidification modulus of the whole casting, V/A: V = {volume} cm³, A = {area} cm²</source>
         <translation>Moduł krzepnięcia całego odlewu, V/A: V = {volume} cm³, A = {area} cm²</translation>
+    </message>
+</context>
+<context>
+    <name>ShortcutsDialog</name>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>Skróty klawiszowe</translation>
+    </message>
+    <message>
+        <source>Action</source>
+        <translation>Polecenie</translation>
+    </message>
+    <message>
+        <source>Keys</source>
+        <translation>Klawisze</translation>
+    </message>
+    <message>
+        <source>No key on this system</source>
+        <translation>Brak skrótu w tym systemie</translation>
+    </message>
+    <message>
+        <source>Condition</source>
+        <translation>Warunek</translation>
+    </message>
+    <message>
+        <source>Only while the 3D view has the focus</source>
+        <translation>Tylko gdy widok 3D ma fokus</translation>
+    </message>
+</context>
+<context>
+    <name>TimeSeriesView</name>
+    <message>
+        <source>{quantity} [{unit}]</source>
+        <translation>{quantity} [{unit}]</translation>
+    </message>
+    <message>
+        <source>Move through the frames of the time series</source>
+        <translation>Przesuń po klatkach serii czasowej</translation>
+    </message>
+    <message>
+        <source>Frame</source>
+        <translation>Klatka</translation>
+    </message>
+    <message>
+        <source>&amp;Speed:</source>
+        <translation>&amp;Szybkość:</translation>
+    </message>
+    <message>
+        <source>Frames shown per second of playback</source>
+        <translation>Liczba klatek pokazywanych na sekundę odtwarzania</translation>
+    </message>
+    <message>
+        <source>{count} frames/s</source>
+        <translation>{count} kl./s</translation>
+    </message>
+    <message>
+        <source>&amp;Pause</source>
+        <translation>&amp;Wstrzymaj</translation>
+    </message>
+    <message>
+        <source>Stop playing at the shown frame</source>
+        <translation>Zatrzymaj odtwarzanie na pokazanej klatce</translation>
+    </message>
+    <message>
+        <source>&amp;Play</source>
+        <translation>&amp;Odtwórz</translation>
+    </message>
+    <message>
+        <source>Play the frames up to the last one</source>
+        <translation>Odtwórz klatki do ostatniej</translation>
+    </message>
+    <message>
+        <source>No frames to play.</source>
+        <translation>Brak klatek do odtworzenia.</translation>
+    </message>
+    <message>
+        <source>Frame {index} of {count}, t = {time} s</source>
+        <translation>Klatka {index} z {count}, t = {time} s</translation>
+    </message>
+    <message>
+        <source>No values to show.</source>
+        <translation>Brak wartości do pokazania.</translation>
+    </message>
+    <message>
+        <source>Color range over all frames: {low}{dash}{high} {unit}</source>
+        <translation>Zakres kolorów dla wszystkich klatek: {low}{dash}{high} {unit}</translation>
+    </message>
+</context>
+<context>
+    <name>VoxelSurfaceView</name>
+    <message>
+        <source>Surface with no voxel inside the solid nearby</source>
+        <translation>Powierzchnia bez woksela wewnątrz bryły w pobliżu</translation>
+    </message>
+    <message>
+        <source>Surface with no voxel outside the solid nearby</source>
+        <translation>Powierzchnia bez woksela na zewnątrz bryły w pobliżu</translation>
+    </message>
+    <message>
+        <source>Section with fewer voxels across than required</source>
+        <translation>Przekrój, w poprzek którego jest mniej wokseli niż wymagane</translation>
+    </message>
+</context>
+<context>
+    <name>WorkflowStepsPanel</name>
+    <message>
+        <source>Workflow steps</source>
+        <translation>Kroki pracy</translation>
+    </message>
+    <message>
+        <source>The state of each step as stored in the project file (read only).</source>
+        <translation>Stan każdego kroku zapisany w pliku projektu (tylko do odczytu).</translation>
+    </message>
+    <message>
+        <source>Step</source>
+        <translation>Krok</translation>
+    </message>
+    <message>
+        <source>State</source>
+        <translation>Stan</translation>
+    </message>
+    <message>
+        <source>Reason</source>
+        <translation>Powód</translation>
+    </message>
+    <message>
+        <source>Import</source>
+        <translation>Import</translation>
+    </message>
+    <message>
+        <source>Orientation</source>
+        <translation>Orientacja</translation>
+    </message>
+    <message>
+        <source>Parting</source>
+        <translation>Podział formy</translation>
+    </message>
+    <message>
+        <source>Alloy and mold</source>
+        <translation>Stop i forma</translation>
+    </message>
+    <message>
+        <source>Mesh</source>
+        <translation>Siatka</translation>
+    </message>
+    <message>
+        <source>Modulus analysis</source>
+        <translation>Analiza modułu krzepnięcia</translation>
+    </message>
+    <message>
+        <source>Risers</source>
+        <translation>Nadlewy</translation>
+    </message>
+    <message>
+        <source>Gating system</source>
+        <translation>Układ wlewowy</translation>
+    </message>
+    <message>
+        <source>Yield</source>
+        <translation>Uzysk</translation>
+    </message>
+    <message>
+        <source>STEP</source>
+        <translation>STEP</translation>
+    </message>
+    <message>
+        <source>Report</source>
+        <translation>Raport</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation>Zrobione</translation>
+    </message>
+    <message>
+        <source>Not set</source>
+        <translation>Nie ustawiono</translation>
+    </message>
+    <message>
+        <source>Not available yet</source>
+        <translation>Jeszcze niedostępne</translation>
+    </message>
+    <message>
+        <source>Not tracked</source>
+        <translation>Nieśledzone</translation>
+    </message>
+    <message>
+        <source>The parting plane needs the mold top of step 2 first.</source>
+        <translation>Płaszczyzna podziału wymaga najpierw góry formy z kroku 2.</translation>
+    </message>
+    <message>
+        <source>No alloy is set in the project.</source>
+        <translation>W projekcie nie ustawiono stopu.</translation>
+    </message>
+    <message>
+        <source>A generated mesh is not saved in the project file, so its state is unknown.</source>
+        <translation>Wygenerowana siatka nie jest zapisywana w pliku projektu, więc jej stan jest nieznany.</translation>
+    </message>
+    <message>
+        <source>No stored analysis fits the current model and modulus method; run the analysis again.</source>
+        <translation>Żadna zapisana analiza nie pasuje do obecnego modelu i metody modułu; uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>The program does not size risers yet.</source>
+        <translation>Program nie wyznacza jeszcze wymiarów nadlewów.</translation>
+    </message>
+    <message>
+        <source>The program does not design the gating system yet.</source>
+        <translation>Program nie projektuje jeszcze układu wlewowego.</translation>
+    </message>
+    <message>
+        <source>The yield needs the risers and the gating system.</source>
+        <translation>Uzysk wymaga nadlewów i układu wlewowego.</translation>
+    </message>
+    <message>
+        <source>The model is not a STEP file, so the project has no solid to export.</source>
+        <translation>Model nie jest plikiem STEP, więc projekt nie ma bryły do eksportu.</translation>
+    </message>
+    <message>
+        <source>The solid of the STEP model was not stored when the project was made.</source>
+        <translation>Bryła modelu STEP nie została zapisana przy tworzeniu projektu.</translation>
+    </message>
+    <message>
+        <source>A report is not saved in the project file, so its state is unknown.</source>
+        <translation>Raport nie jest zapisywany w pliku projektu, więc jego stan jest nieznany.</translation>
     </message>
 </context>
 </TS>

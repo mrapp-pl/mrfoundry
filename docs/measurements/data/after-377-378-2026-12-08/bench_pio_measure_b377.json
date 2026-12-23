@@ -1,0 +1,63 @@
+[
+  {
+    "edge_voxels": 128,
+    "voxel_mm": 1.5625,
+    "shape": [
+      130,
+      130,
+      130
+    ],
+    "voxels": 2197000,
+    "npz_bytes": 1041381,
+    "mrcast_bytes": 958562,
+    "phases": {
+      "analyze": {
+        "phase": "analyze",
+        "baseline_peak_bytes": 98209792,
+        "exit_code": 0,
+        "stderr": "",
+        "seconds": 2.289424399999916,
+        "peak_bytes": 340930560
+      },
+      "save": {
+        "phase": "save",
+        "baseline_peak_bytes": 98439168,
+        "load_s": 0.009820599999329716,
+        "peak_after_load_bytes": 101085184,
+        "saved_bytes": 958562,
+        "seconds": 0.05605289999948582,
+        "peak_bytes": 101343232
+      },
+      "load": {
+        "phase": "load",
+        "baseline_peak_bytes": 98467840,
+        "seconds": 0.01010480000059033,
+        "peak_bytes": 101081088
+      },
+      "field": {
+        "phase": "field",
+        "baseline_peak_bytes": 98304000,
+        "load_s": 0.011351500000273518,
+        "seconds": 0.041370300000380666,
+        "peak_bytes": 131727360
+      },
+      "report": {
+        "phase": "report",
+        "baseline_peak_bytes": 98283520,
+        "exit_code": 0,
+        "stderr": "",
+        "html_bytes": 11561,
+        "seconds": 0.1333236999998917,
+        "peak_bytes": 102203392
+      },
+      "info": {
+        "phase": "info",
+        "baseline_peak_bytes": 98455552,
+        "exit_code": 0,
+        "stderr": "",
+        "seconds": 1.9349952000002304,
+        "peak_bytes": 295387136
+      }
+    }
+  }
+]

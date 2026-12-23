@@ -10,20 +10,35 @@ on:
     branches: [main]
     paths:
       - "installer/**"
+      - "LICENSE"
+      - "docs/theory/refs.bib"
+      - "docs/user/**"
       - "packages/*/src/**"
       - "packages/*/pyproject.toml"
+      - "packages/mrf-native/CMakeLists.txt"
       - "pyproject.toml"
       - "uv.lock"
       - "tools/build_app_icon.py"
       - "tools/bundle_metadata.py"
+      - "tools/check_bundle_loose_modules.py"
+      - "tools/check_bundle_notices.py"
       - "tools/check_bundle_packages.py"
+      - "tools/check_bundle_tool_versions.py"
+      - "tools/check_native_module_dlls.py"
+      - "tools/tests/test_check_bundle_loose_modules.py"
+      - "tools/tests/test_check_bundle_notices.py"
       - "tools/tests/test_check_bundle_packages.py"
+      - "tools/tests/test_check_bundle_packages_gaps_i2.py"
+      - "tools/tests/test_check_bundle_tool_versions.py"
+      - "tools/tests/test_check_native_module_dlls.py"
+      - "tools/tests/test_exe_version_info.py"
       - "tools/check_qt_gpl_only.py"
       - "tools/exe_version_info.py"
       - "tools/native_binaries_inventory.py"
       - "tools/notices_*.py"
       - "tools/third_party_licenses.py"
       - ".github/workflows/build-windows.yml"
+      - ".github/actions/setup-uv-qt/**"
   pull_request:
   workflow_dispatch:
   # Reused by release.yml. The artifacts below are what the caller downloads.
@@ -95,10 +110,13 @@ jobs:
       # pal1000/mesa-dist-win, run `gh release download <tag> -R pal1000/mesa-dist-win
       # --pattern "mesa3d-*-release-msvc.7z"`, compute `sha256sum` of the archive, and
       # change both values together. To update Inno Setup: pick a version listed at
-      # https://community.chocolatey.org/packages/innosetup and change the version.
+      # https://community.chocolatey.org/packages/innosetup, take the file-hash from
+      # https://files.jrsoftware.org/is/6/innosetup-<version>.exe.issig and change both values
+      # (and the copy in build-reproducibility.yml).
       MESA_TAG: "26.3.1"
       MESA_SHA256: "64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1"
       INNOSETUP_VERSION: "6.7.1"
+      INNOSETUP_SHA256: "4d11e8050b6185e0d49bd9e8cc661a7a59f44959a621d31d11033124c4e8a7b0"
       # "true" only when release.yml asked for signing in a push of a v* tag (see `environment`).
       # In a workflow_call run github.event_name and github.ref are the caller's.
       SIGN_REQUESTED: ${{ inputs.sign == true && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
@@ -141,10 +159,11 @@ jobs:
           Write-Host "Code signing is configured: executables and the setup will be signed."
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        uses: ./.github/actions/setup-uv-qt
         with:
-          enable-cache: true
-          cache-dependency-glob: uv.lock
+          # No uv cache in a release build (signed run or tag): a poisoned cache entry must not
+          # reach the shipped bundle.
+          enable-cache: ${{ inputs.sign != true && !startsWith(github.ref, 'refs/tags/') }}
 
       # Runtime dependencies and the installer group only. uv adds the default group `dev` to
       # every `uv sync` and `uv run` unless told otherwise
@@ -219,7 +238,10 @@ jobs:
           # uninstaller last. Third-party DLLs are left as the vendors shipped them. /fd and /td
           # are required by current signtool builds; /sha1 selects the imported certificate
           # (https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool).
-          foreach ($name in 'mrfoundry.exe', 'mrf.exe') {
+          # The compiled module of mrf-native is ours too.
+          $native = @(Get-ChildItem dist\mrfoundry\_internal\mrfoundry\native -Filter '_native.*.pyd')
+          if ($native.Count -ne 1) { throw "expected one _native.*.pyd in the bundle, found $($native.Count)" }
+          foreach ($name in 'mrfoundry.exe', 'mrf.exe', "_internal\mrfoundry\native\$($native[0].Name)") {
             & $env:SIGNTOOL sign /fd SHA256 /tr $env:TIMESTAMP_URL /td SHA256 /sha1 $env:SIGN_THUMBPRINT "dist\mrfoundry\$name"
             if ($LASTEXITCODE -ne 0) { throw "signtool sign failed for $name (exit $LASTEXITCODE)" }
           }
@@ -264,8 +286,11 @@ jobs:
           if ((Get-FileHash $notices).Hash -ne (Get-FileHash "$env:RUNNER_TEMP\licenses\THIRD-PARTY-NOTICES.txt").Hash) {
             throw "bundled notices differ from the regenerated ones"
           }
+          if ((Get-FileHash "$bundled\LICENSE.txt").Hash -ne (Get-FileHash LICENSE).Hash) {
+            throw "licenses\LICENSE.txt is missing from the bundle or differs from LICENSE"
+          }
           $text = Get-Content $notices -Raw
-          foreach ($name in 'PySide6', 'shiboken6', 'edt', 'cadquery-ocp-novtk', 'vtk', 'numpy', 'scipy') {
+          foreach ($name in 'PySide6', 'shiboken6', 'edt', 'cadquery-ocp-novtk', 'vtk', 'numpy', 'scipy', 'nanobind', 'robin-map') {
             if ($text -notmatch "(?m)^$([regex]::Escape($name)) \d") { throw "$name is not in the notices" }
           }
           if (-not (Get-ChildItem "$bundled\packages" -Recurse -File)) { throw "no license files copied" }
@@ -295,14 +320,28 @@ jobs:
           if (-not $analysis) { throw "$Name smoke test: no analysis line in the log" }
           $step = Select-String -Path $Log -Pattern 'STEP round trip: .*, ([0-9.]+) s$'
           if (-not $step) { throw "$Name smoke test: no STEP round trip line in the log" }
+          # The compiled module of mrf-native must be in the bundle and run (#1713).
+          $native = Select-String -Path $Log -Pattern 'native module: _native\.\S+\.pyd, C\+\+ [0-9]+$'
+          if (-not $native) { throw "$Name smoke test: no native module line in the log" }
           $report = Select-String -Path $Log -Pattern 'report: HTML [0-9]+ bytes, PDF [0-9]+ bytes \(starts with %PDF-\), [0-9.]+ s$'
           if (-not $report) { throw "$Name smoke test: no report line in the log" }
+          # The provenance must record the commit stamped by the build (installer/mrfoundry.spec):
+          # the bundle has no .git, so a missing or wrong stamp shows here as another commit or
+          # "unknown". The checked-out commit is the one PyInstaller stamped.
+          $head = (git rev-parse HEAD).Trim()
+          $build = Select-String -Path $Log -Pattern "build: commit $head( \(modified( state unknown)?\))?, app version \S+$"
+          if (-not $build) {
+            $found = Select-String -Path $Log -Pattern 'build: .*'
+            throw "$Name smoke test: expected the build line with commit $head, found: $($found.Matches.Value)"
+          }
+          Write-Host "$Name smoke test: $($build.Matches[0].Value)"
           "SMOKE_${Name}_ANALYSIS_S=$($analysis.Matches[0].Groups[1].Value)" >> $env:GITHUB_ENV
           "SMOKE_${Name}_STEP_S=$($step.Matches[0].Groups[1].Value)" >> $env:GITHUB_ENV
           exit 0
           '@ | Set-Content "$env:RUNNER_TEMP\smoke.ps1"
 
-      - name: Smoke test of the bundle (runner OpenGL, no GPU driver)
+      # The runner has no GPU driver: without QT_OPENGL, Qt falls back to the bundled opengl32sw.dll.
+      - name: Smoke test of the bundle (QT_OPENGL not set, no GPU driver)
         run: |
           & "$env:RUNNER_TEMP\smoke.ps1" -Exe dist\mrfoundry\mrfoundry.exe `
             -Log "$env:RUNNER_TEMP\smoke-runner-gl.log" -Name RUNNER_GL
@@ -316,7 +355,8 @@ jobs:
         env:
           QT_OPENGL: software
         run: |
-          # Qt's software OpenGL is opengl32sw.dll (Mesa llvmpipe) when the bundle has it.
+          # Qt's software OpenGL is opengl32sw.dll (Mesa llvmpipe) when the bundle has it: the same
+          # renderer as in the two steps above, where Qt falls back to it on its own.
           $sw = Get-ChildItem dist\mrfoundry -Recurse -Filter opengl32sw.dll | Select-Object -First 1
           Write-Host "opengl32sw.dll in the bundle: $(if ($sw) { $sw.FullName } else { 'no' })"
           & "$env:RUNNER_TEMP\smoke.ps1" -Exe dist\mrfoundry\mrfoundry.exe `
@@ -401,6 +441,13 @@ jobs:
           $md = Get-Content "$env:RUNNER_TEMP\native-binaries\native-binaries.md" -TotalCount 40
           $md | Add-Content $env:GITHUB_STEP_SUMMARY
 
+      - name: Check that Windows finds the DLLs the mrf-native module links to (#1775)
+        run: |
+          # The runner has the Visual C++ runtime system-wide, so the smoke test passes even when
+          # the bundle lacks a DLL of it. This reads the import table instead.
+          uv run --no-sync python tools/check_native_module_dlls.py dist\mrfoundry
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Compare the CPython notices with the native files in the bundle (backlog H9)
         run: |
           # Fails on an ownerless .dll/.pyd of the bundle without a CPython notice assignment
@@ -466,13 +513,62 @@ jobs:
           uv run --no-sync python tools/check_bundle_packages.py dist\mrfoundry
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Test the bundle package check against real PyInstaller archives
+      - name: Check that the PySide6 and shiboken6 modules are loose files (#245)
         run: |
-          # The tests that write a real CArchive/PYZ need PyInstaller, which only this job has
-          # (the checks job in ci.yml syncs without the installer group and skips them). The
-          # build environment has no dev group, so pytest is added for this one run only
-          # (--with, nothing is installed into the project environment).
-          uv run --no-sync --with "pytest>=8.3" pytest tools/tests/test_check_bundle_packages.py -rs
+          # LGPL: installer/README.md says they are separate files. Fails when one of them is in
+          # the PYZ of mrfoundry.exe or mrf.exe again (module_collection_mode in the spec).
+          uv run --no-sync python tools/check_bundle_loose_modules.py dist\mrfoundry
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check that every distribution in the bundle has a third-party notice
+        run: |
+          # Backlog M16 / #245 (coverage gaps, point 1). The step that greps the notices file
+          # checks seven names only; this one starts from the bundle: every distribution behind a
+          # folder or *.pyd in _internal and behind a module in the PYZ of mrfoundry.exe and
+          # mrf.exe must have a "<name> <version>" line in licenses\THIRD-PARTY-NOTICES.txt. It
+          # needs the build environment (PyInstaller's archive reader, installed metadata). A
+          # missing note is a bug in tools/third_party_licenses.py, not an exception to add here.
+          uv run --no-sync python tools/check_bundle_notices.py dist\mrfoundry
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check that the bundle can report the tool versions of a project
+        run: |
+          # tool_versions (mrf-workflow) leaves out a distribution with no *.dist-info in the
+          # bundle and says nothing, so the provenance and the report lose its version (run
+          # 47970751142 had 3 of 11 workspace packages, no edt, no scipy). The names are in
+          # tools/check_bundle_tool_versions.py; the spec collects their metadata from it.
+          uv run --no-sync python tools/check_bundle_tool_versions.py dist\mrfoundry
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run the tool tests that need PyInstaller
+        run: |
+          # The tool tests that need PyInstaller (they write a real CArchive/PYZ, or load the
+          # version file the spec passes to EXE(version=...)) run only here: this job is the
+          # only one with PyInstaller, and test_exe_version_info.py also needs pefile, which
+          # PyInstaller installs on Windows only. The checks job in ci.yml syncs without the
+          # installer group and skips them. Here MRF_REQUIRE_PYINSTALLER=1 turns their
+          # importorskip into an import error, so a PyInstaller that cannot be imported (or
+          # moves PyInstaller.archive.writers or PyInstaller.utils.win32.versioninfo) fails
+          # this step instead of skipping those tests and passing. A new test file that needs
+          # PyInstaller goes into the list below (and into the push paths at the top).
+          # The build environment has no dev group, so pytest is added for this one run only
+          # (--with, nothing is installed into the project environment). Its version is the one
+          # in uv.lock (the dev group's pytest, the same as every other test run and under the
+          # Dependabot cooldown), read from the lock file so that it cannot drift. Only pytest is
+          # pinned: its own dependencies (pluggy, iniconfig, pygments, colorama) still resolve
+          # from the index for this run.
+          $pytest = uv run --no-sync python -c "import tomllib; print(*[p['version'] for p in tomllib.load(open('uv.lock', 'rb'))['package'] if p['name'] == 'pytest'])"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($pytest -notmatch '^\d+(\.\d+)+$') {
+            throw "expected one pytest version in uv.lock, got '$pytest'"
+          }
+          $env:MRF_REQUIRE_PYINSTALLER = "1"
+          uv run --no-sync --with "pytest==$pytest" pytest -rs `
+            tools/tests/test_check_bundle_packages.py `
+            tools/tests/test_check_bundle_notices.py `
+            tools/tests/test_check_bundle_packages_gaps_i2.py `
+            tools/tests/test_check_native_module_dlls.py `
+            tools/tests/test_exe_version_info.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload the native binaries inventory
@@ -485,17 +581,31 @@ jobs:
       - name: Install Inno Setup
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          # ISCC.exe has no file version and its banner omits it, so install the pin and read the
-          # version back from the Chocolatey package metadata.
-          choco install innosetup --version=$env:INNOSETUP_VERSION --allow-downgrade --force -y --no-progress
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found after the install" }
-          $nuspec = "$env:ChocolateyInstall\lib\innosetup\innosetup.nuspec"
-          $installed = ([xml](Get-Content $nuspec)).package.metadata.version
-          Write-Host "Inno Setup installed by Chocolatey: $installed"
-          if ($installed -ne $env:INNOSETUP_VERSION) {
-            throw "Inno Setup $env:INNOSETUP_VERSION expected, Chocolatey package is $installed"
+          # The setup is checked against the SHA-256 that jrsoftware publishes for this version
+          # (file-hash in https://files.jrsoftware.org/is/6/innosetup-<version>.exe.issig). The
+          # file server no longer serves the old .exe, so the same file is taken from the
+          # Chocolatey package (a zip) and run directly: no `choco install`, which would trust
+          # whatever the package contains.
+          $dir = Join-Path $env:RUNNER_TEMP "innosetup"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $nupkg = Join-Path $dir "innosetup.zip"
+          $setup = Join-Path $dir "innosetup-$env:INNOSETUP_VERSION.exe"
+          Invoke-WebRequest -Uri "https://community.chocolatey.org/api/v2/package/innosetup/$env:INNOSETUP_VERSION" -OutFile $nupkg
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($nupkg)
+          try {
+            $entry = $zip.GetEntry("tools/innosetup-$env:INNOSETUP_VERSION.exe")
+            if ($null -eq $entry) { throw "tools/innosetup-$env:INNOSETUP_VERSION.exe not found in the package" }
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $setup, $true)
+          } finally { $zip.Dispose() }
+          $actual = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "Inno Setup $env:INNOSETUP_VERSION installer SHA-256: $actual"
+          if ($actual -ne $env:INNOSETUP_SHA256) {
+            throw "SHA-256 mismatch for the Inno Setup installer: expected $env:INNOSETUP_SHA256, got $actual"
           }
+          $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "The Inno Setup installer exited with code $($p.ExitCode)" }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found after the install" }
           "ISCC=$iscc" >> $env:GITHUB_ENV
 
       - name: Build the setup .exe (Inno Setup)
@@ -563,7 +673,8 @@ jobs:
         run: |
           # Facts only: Get-AuthenticodeSignature of every PE file (.exe, .dll, .pyd) of the bundle,
           # the setup and the installed uninstaller. "ours" are the files this project builds:
-          # mrfoundry.exe, mrf.exe, the setup and unins*.exe. Everything else is third party.
+          # mrfoundry.exe, mrf.exe, the compiled module of mrf-native, the setup and unins*.exe.
+          # Everything else is third party.
           $installed = "$env:RUNNER_TEMP\installed"
           $files = @(Get-ChildItem dist\mrfoundry -Recurse -File | Where-Object { '.exe', '.dll', '.pyd' -contains $_.Extension.ToLower() })
           $files += Get-Item $env:SETUP_EXE
@@ -573,7 +684,7 @@ jobs:
             $sig = Get-AuthenticodeSignature -LiteralPath $f.FullName
             $subject = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '' }
             $cn = if ($subject -match 'CN=("[^"]+"|[^,]+)') { $Matches[1].Trim('"') } else { '' }
-            $ours = ($ourNames -contains $f.Name) -or ($f.Name -like 'unins*.exe')
+            $ours = ($ourNames -contains $f.Name) -or ($f.Name -like 'unins*.exe') -or ($f.FullName -like '*\_internal\mrfoundry\native\_native.*.pyd')
             [pscustomobject]@{
               Owner = $(if ($ours) { 'ours' } else { 'third party' })
               Status = $sig.Status.ToString()
@@ -667,7 +778,7 @@ jobs:
           Invoke-Mrf import "$work\input.step" -o "$work\project.mrcast"
           foreach ($schema in 'AP214', 'AP242') {
             $step = "$work\out-$schema.step"
-            Invoke-Mrf export-step "$work\project.mrcast" $step --schema $schema
+            Invoke-Mrf export-step "$work\project.mrcast" -o $step --schema $schema
             if (-not (Test-Path $step)) { throw "${schema}: $step was not written" }
             $size = (Get-Item $step).Length
             $head = Get-Content $step -TotalCount 1
@@ -676,6 +787,46 @@ jobs:
             if ($head -ne 'ISO-10303-21;') { throw "${schema}: the file does not start with ISO-10303-21;" }
           }
           Write-Host "installed STEP import and export-step check passed (AP214 and AP242)"
+
+      - name: "[installer checks] installed mrf.exe: main CLI flow (analyze, run, info, set-mold, hot-spots, report)"
+        run: |
+          # mrf.exe has its own PYZ archive and the --smoke-test run drives mrfoundry.exe, so the
+          # CLI modules mrf imports lazily (hot-spots, and the PDF report with PySide6) only run
+          # in the frozen CLI here. The input STEP comes from the dev environment as above; every
+          # command runs with the INSTALLED mrf.exe. Commands and options follow docs/cli.md.
+          # mrf profile is left out: no profile data is bundled.
+          $dir = "$env:RUNNER_TEMP\installed"
+          $work = "$env:RUNNER_TEMP\cli-flow-check"
+          New-Item -ItemType Directory -Force $work | Out-Null
+          uv run --no-sync python -c "import sys; from mrfoundry.cad import make_box_with_cylinder, write_step; write_step(make_box_with_cylinder(), sys.argv[1])" "$work\input.step"
+          if ($LASTEXITCODE -ne 0) { throw "could not generate the input STEP file" }
+          function Invoke-Mrf {
+            $label = "mrf $($args -join ' ')"
+            $out = & "$dir\mrf.exe" @args 2>&1
+            $code = $LASTEXITCODE
+            $out | ForEach-Object { Write-Host "${label}: $_" }
+            Write-Host "installed $label -> exit code $code"
+            if ($code -ne 0) { throw "installed $label exited with $code" }
+          }
+          $project = "$work\flow.mrcast"
+          Invoke-Mrf import "$work\input.step" -o $project
+          Invoke-Mrf analyze $project
+          Invoke-Mrf run $project
+          Invoke-Mrf info $project
+          Invoke-Mrf set-mold $project --top +z --parting-height 20
+          Invoke-Mrf hot-spots $project
+          Invoke-Mrf report $project -o "$work\flow.html"
+          $html = Get-Content "$work\flow.html" -Raw
+          Write-Host "HTML report: $((Get-Item "$work\flow.html").Length) bytes"
+          if (-not $html -or $html -notmatch '<html') { throw "the HTML report has no <html element" }
+          Invoke-Mrf report $project -o "$work\flow.pdf"
+          $pdf = "$work\flow.pdf"
+          if (-not (Test-Path $pdf)) { throw "the PDF report was not written" }
+          $bytes = [IO.File]::ReadAllBytes($pdf)
+          $head = [Text.Encoding]::ASCII.GetString($bytes, 0, [Math]::Min(5, $bytes.Length))
+          Write-Host "PDF report: $($bytes.Length) bytes, header '$head'"
+          if ($head -ne '%PDF-') { throw "the PDF report does not start with %PDF-" }
+          Write-Host "installed main CLI flow check passed (analyze, run, info, set-mold, hot-spots, report HTML and PDF)"
 
       - name: "[installer checks] upgrade removes stale files from _internal and licenses"
         run: |
@@ -864,8 +1015,8 @@ jobs:
           | --- | --- |
           | Onedir bundle size | $(Show $env:ONEDIR_MB) MB ($(Show $env:ONEDIR_FILES) files) |
           | Setup .exe size | $(Show $env:SETUP_MB) MB ($(Show $env:SETUP_NAME)) |
-          | Smoke test, first start, runner OpenGL | $(Show $env:SMOKE_RUNNER_GL_S) s (exit $(Show $env:SMOKE_RUNNER_GL_EXIT)) |
-          | Smoke test, second start, runner OpenGL | $(Show $env:SMOKE_RUNNER_GL_WARM_S) s (exit $(Show $env:SMOKE_RUNNER_GL_WARM_EXIT)) |
+          | Smoke test, first start, QT_OPENGL not set | $(Show $env:SMOKE_RUNNER_GL_S) s (exit $(Show $env:SMOKE_RUNNER_GL_EXIT)) |
+          | Smoke test, second start, QT_OPENGL not set | $(Show $env:SMOKE_RUNNER_GL_WARM_S) s (exit $(Show $env:SMOKE_RUNNER_GL_WARM_EXIT)) |
           | Smoke test, QT_OPENGL=software | $(Show $env:SMOKE_QT_SOFTWARE_S) s (exit $(Show $env:SMOKE_QT_SOFTWARE_EXIT)) |
           | Smoke test, Mesa llvmpipe | $(Show $env:SMOKE_MESA_S) s (exit $(Show $env:SMOKE_MESA_EXIT)), $(Show $env:MESA_ARCHIVE) |
           | Smoke test, installed app | $(Show $env:SMOKE_INSTALLED_S) s (exit $(Show $env:SMOKE_INSTALLED_EXIT)) |

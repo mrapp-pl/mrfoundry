@@ -1,0 +1,111 @@
+"""Tests of the texts of a value outside its limit (issue #1765)."""
+
+import math
+from decimal import Decimal
+
+import pytest
+from hypothesis import assume, example, given
+from hypothesis import strategies as st
+
+from mrfoundry.core.limit_text import outside_limit_texts, percent_above_limit_text
+
+
+@pytest.mark.parametrize(
+    ("value", "limit", "texts"),
+    [
+        (3.0, 4.0, ("3.00", "4")),
+        (3.994, 4.0, ("3.99", "4")),
+        (3.996, 4.0, ("3.996", "4")),
+        (3.99996, 4.0, ("3.99996", "4")),
+        # Six digits put this limit below the value, so digits of the value cannot help.
+        (4.0000001, 4.0000049, ("4.00", "4.000005")),
+    ],
+)
+def test_a_value_below_gets_digits_only_where_the_usual_ones_hide_it(
+    value: float, limit: float, texts: tuple[str, str]
+) -> None:
+    assert outside_limit_texts(value, limit, side="below", value_spec=".2f") == texts
+
+
+def test_a_value_above_its_limit_with_significant_digits() -> None:
+    assert outside_limit_texts(0.05, 0.04, side="above") == ("0.05", "0.04")
+    assert outside_limit_texts(0.04000004, 0.04, side="above") == ("0.04000004", "0.04")
+    assert outside_limit_texts(0.12345691, 0.12345678, side="above") == ("0.123457", "0.1234568")
+
+
+def test_a_limit_in_full_is_written_with_all_its_digits() -> None:
+    texts = outside_limit_texts(
+        4.0000001, 4.0000049, side="below", value_spec=".2f", limit_in_full=True
+    )
+    assert texts == ("4.00", "4.0000049")
+
+
+@pytest.mark.parametrize("value", [4.0, 4.001, 5.0, math.nan, math.inf])
+def test_a_value_that_is_not_outside_keeps_the_usual_texts(value: float) -> None:
+    texts = outside_limit_texts(value, 4.0, side="below", value_spec=".2f")
+    assert texts == (f"{value:.2f}", "4")
+
+
+@pytest.mark.parametrize("spec", ["", "g", ".2%", "+.2f", ".2e"])
+def test_a_spec_that_cannot_be_extended_is_rejected(spec: str) -> None:
+    with pytest.raises(ValueError, match="format spec"):
+        outside_limit_texts(3.0, 4.0, side="below", value_spec=spec)
+
+
+@given(
+    value=st.floats(min_value=1e-9, max_value=1e9),
+    limit=st.floats(min_value=1e-9, max_value=1e9),
+    spec=st.sampled_from([".2f", ".6g"]),
+    in_full=st.booleans(),
+)
+@example(value=4.0, limit=math.nextafter(4.0, 0.0), spec=".6g", in_full=False)
+@example(value=4.0, limit=math.nextafter(4.0, 5.0), spec=".2f", in_full=True)
+@example(value=0.3, limit=math.nextafter(0.3, 0.0), spec=".2f", in_full=False)
+def test_the_texts_are_in_the_order_of_the_numbers(
+    value: float, limit: float, spec: str, in_full: bool
+) -> None:
+    assume(value != limit)
+    side = "above" if value > limit else "below"
+    value_text, limit_text = outside_limit_texts(
+        value,
+        limit,
+        side=side,  # type: ignore[arg-type]
+        value_spec=spec,
+        limit_spec=spec,
+        limit_in_full=in_full,
+    )
+    assert (Decimal(value_text) > Decimal(limit_text)) == (value > limit)
+    assert Decimal(value_text) != Decimal(limit_text)
+    # The usual text stays wherever it already reads outside the usual text of the limit.
+    usual = f"{value:{spec}}", f"{limit:{spec}}"
+    if Decimal(usual[0]) != Decimal(usual[1]):
+        assert (value_text, limit_text) == usual
+
+
+@pytest.mark.parametrize(
+    ("fraction", "limit", "text"),
+    [
+        (0.25, 0.01, "25.0%"),
+        (0.0106, 0.01, "1.1%"),
+        (0.0104, 0.01, "1.04%"),
+        (-0.3004, 0.3, "-30.04%"),
+        (0.01, 0.01, "1.0%"),
+        (0.002, 0.01, "0.2%"),
+        (math.nan, 0.01, "nan%"),
+    ],
+)
+def test_a_percentage_gets_decimals_only_just_above_its_limit(
+    fraction: float, limit: float, text: str
+) -> None:
+    assert percent_above_limit_text(fraction, limit) == text
+
+
+def test_a_percentage_can_carry_its_sign() -> None:
+    assert percent_above_limit_text(0.3004, 0.3, sign="+") == "+30.04%"
+    assert percent_above_limit_text(-0.3004, 0.3, sign="+") == "-30.04%"
+
+
+@pytest.mark.parametrize("limit", [0.01, 0.08, 0.3])
+def test_the_smallest_fraction_above_the_limit_reads_above_it(limit: float) -> None:
+    text = percent_above_limit_text(math.nextafter(limit, 1.0), limit)
+    assert Decimal(text.rstrip("%")) > 100 * Decimal(repr(limit))

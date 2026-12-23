@@ -4,22 +4,30 @@ from __future__ import annotations
 
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import numpy as np
 import pytest
 
+from mrfoundry.analysis.modulus import (
+    MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_VOLUME_DEVIATION_QUANTITY,
+)
 from mrfoundry.app.analysis_resolution import AnalysisResolution
-from mrfoundry.app.feeding_zone_rows import length_mm_text
+from mrfoundry.app.feeding_zone_rows import length_mm_text, position_mm_texts
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.workflow import STAGE_HOT_SPOTS, STAGE_ZONE_MODULI
+from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
 
     from mrfoundry.app.feeding_zone_panel import FeedingZonePanel
     from mrfoundry.app.main_window import MainWindow
+    from mrfoundry.project import AnalysisWarning
 
 pytestmark = pytest.mark.gui
 
@@ -50,7 +58,11 @@ def _wait_idle(window: MainWindow) -> None:
 
 
 @pytest.fixture
-def window(qapp: QApplication, tmp_path: Path) -> Iterator[MainWindow]:
+def window(
+    qapp: QApplication,
+    tmp_path: Path,
+    dispose_window: Callable[[QApplication, MainWindow], None],
+) -> Iterator[MainWindow]:
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.main import create_main_window
@@ -61,9 +73,11 @@ def window(qapp: QApplication, tmp_path: Path) -> Iterator[MainWindow]:
         main_window.show()
     qapp.processEvents()
     yield main_window
+    # Deleting a window whose background job still runs aborts the process (a test that
+    # failed mid-job): let the job end first.
+    _wait_idle(main_window)
     main_window.set_language("en")
-    main_window.close()
-    qapp.processEvents()
+    dispose_window(qapp, main_window)
 
 
 @pytest.fixture
@@ -147,6 +161,30 @@ def test_choosing_a_row_highlights_its_marker_and_the_switch_hides_them(
     assert all(actor.GetVisibility() for actor in markers._spheres.values())
 
 
+def test_the_frame_is_one_more_actor_and_survives_a_language_change(analyzed: MainWindow) -> None:
+    _find(analyzed)
+    panel = _panel(analyzed)
+    markers = analyzed.zone_markers
+    plotter = analyzed.plotter
+    assert markers is not None
+    assert plotter is not None
+    actors = set(plotter.renderer.actors.values())
+
+    panel.select_zone(2)
+    added = set(plotter.renderer.actors.values()) - actors
+    assert len(added) == 1
+    assert markers.chosen_zone == 2
+    assert actors < set(plotter.renderer.actors.values())  # the other numbers stay
+
+    panel.select_zone(0)
+    assert markers.chosen_zone is None
+    assert set(plotter.renderer.actors.values()) == actors
+
+    panel.select_zone(2)
+    analyzed.set_language("pl")
+    assert panel.selected_zone == markers.chosen_zone == 2
+
+
 def test_a_new_analysis_or_model_clears_panel_and_markers(analyzed: MainWindow) -> None:
     _find(analyzed)
     assert analyzed.zone_markers is not None
@@ -174,7 +212,7 @@ def test_a_failed_job_shows_the_error_dialog_and_leaves_the_panel_empty(
     def fail(*_args: object) -> None:
         raise ValueError("the mesh is not the mesh of the field")
 
-    monkeypatch.setattr("mrfoundry.app.main_window.analyze_shown_feeding_zones", fail)
+    monkeypatch.setattr("mrfoundry.app.main_window_zones.analyze_shown_feeding_zones", fail)
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
         QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
@@ -192,7 +230,7 @@ def _large_cost(monkeypatch: pytest.MonkeyPatch) -> None:
     from mrfoundry.app.hot_spot_cost import hot_spot_step_cost
 
     monkeypatch.setattr(
-        "mrfoundry.app.main_window.hot_spot_step_cost",
+        "mrfoundry.app.main_window_zones.hot_spot_step_cost",
         lambda _count: hot_spot_step_cost(6_000_000),
     )
 
@@ -216,8 +254,8 @@ def test_a_large_step_asks_first_and_declining_starts_nothing(
     title, text = asked[0]
     assert title == "Find hot spots"
     assert "6,000,000 voxels" in text
-    assert "about 5.7 to 12.5 s on the measurement computer" in text
-    assert "3.3 GiB" in text  # 6e6 voxels x 592 B
+    assert "about 4.6 to 10.4 s on the measurement computer" in text
+    assert "0.5 GiB" in text  # 6e6 voxels x 88.2 B
     assert "measured only on a plain block" in text  # 6e6: only the block was measured
     assert "extrapolation" not in text
     assert "one computer only" in text
@@ -474,7 +512,7 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
         counts.append(count)
         return convergence_check_cost(1_000_000)
 
-    monkeypatch.setattr("mrfoundry.app.main_window.convergence_check_cost", large_cost)
+    monkeypatch.setattr("mrfoundry.app.main_window_zones.convergence_check_cost", large_cost)
     asked: list[tuple[str, str]] = []
 
     def decline(_parent: object, title: str, text: str, *_rest: object) -> object:
@@ -490,10 +528,10 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     assert title == "Check convergence (h/2)"
     assert "At h/2 the solid has about 8,000,000 voxels: 1,000,000 at h times 8" in text
     assert (
-        "The whole check took about 4.4 to 20.4 s on the measurement computer "
+        "The whole check took about 4.5 to 16.4 s on the measurement computer "
         "for 1 million voxels at h and more; fewer voxels took less."
     ) in text
-    assert "about 1.0 GiB" in text  # 1e6 voxels x 1105 B (measured: 896 to 1064 MiB)
+    assert "about 0.9 GiB" in text  # 1e6 voxels x 934 B (measured at about 1e6: 475 to 899 MiB)
     assert "measured only on a plain block" not in text  # 1e6 at h: all shapes were measured
     assert "extrapolation" not in text
     assert "do not include that" not in text
@@ -520,7 +558,7 @@ def test_a_failed_routes_job_shows_the_error_dialog(
     def fail(*_args: object) -> None:
         raise ValueError("riser zone 9 is not a zone label")
 
-    monkeypatch.setattr("mrfoundry.app.main_window.run_feeding_routes", fail)
+    monkeypatch.setattr("mrfoundry.app.main_window_zones.run_feeding_routes", fail)
     shown: list[str] = []
     monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append(box.windowTitle()))
     _find(analyzed)
@@ -528,6 +566,78 @@ def test_a_failed_routes_job_shows_the_error_dialog(
     _wait_for_job(analyzed, analyzed.find_feeding_routes())
     assert shown == ["Feeding routes failed"]
     assert _panel(analyzed).routes is None
+
+
+def _failed_convergence_dialogs(
+    analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> list[tuple[str, str, str]]:
+    """Title, text and detailed text of the dialogs shown when the convergence job fails."""
+    from PySide6.QtWidgets import QMessageBox
+
+    def fail(*_args: object) -> None:
+        raise error
+
+    monkeypatch.setattr("mrfoundry.app.main_window_zones.run_hot_spot_convergence", fail)
+    shown: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "exec",
+        lambda box: shown.append((box.windowTitle(), box.text(), box.detailedText())),
+    )
+    _find(analyzed)
+    _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
+    assert _panel(analyzed).convergence is None
+    return shown
+
+
+def test_a_cell_limit_in_the_convergence_check_names_the_finer_grid_of_the_check(
+    analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.mesh import CellLimitError
+
+    detail = "the grid would have 126506008 cells, more than max_cells=100000000"
+    shown = _failed_convergence_dialogs(analyzed, monkeypatch, CellLimitError(detail))
+    assert [title for title, _text, _detail in shown] == ["Convergence check failed"]
+    text = shown[0][1]
+    assert text == (
+        "The convergence of the hot spots could not be checked:\n"
+        "The finer voxel grid of the check (half the voxel spacing of the shown analysis) "
+        "would exceed the cell limit. Run the analysis with a coarser resolution first, "
+        "then check the convergence again."
+    )
+    assert "Enter a coarser voxel spacing" not in text  # the check has no spacing to enter
+    assert detail not in text  # English detail only under "Show Details..."
+    assert detail in shown[0][2]
+
+
+def test_other_convergence_errors_keep_the_general_error_text(
+    analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app.error_texts import describe_error
+
+    error = ValueError("the mesh is not the mesh of the field")
+    shown = _failed_convergence_dialogs(analyzed, monkeypatch, error)
+    assert [(title, text) for title, text, _detail in shown] == [
+        (
+            "Convergence check failed",
+            "The convergence of the hot spots could not be checked:\n" + describe_error(error),
+        )
+    ]
+
+
+def test_the_cell_limit_text_of_the_convergence_check_is_translated(
+    analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.mesh import CellLimitError
+
+    analyzed.set_language("pl")
+    shown = _failed_convergence_dialogs(analyzed, monkeypatch, CellLimitError("too many cells"))
+    assert [title for title, _text, _detail in shown] == ["Sprawdzenie zbieżności nie powiodło się"]
+    assert shown[0][1].endswith(
+        "Drobniejsza siatka wokselowa sprawdzenia (połowa rozmiaru woksela pokazanej analizy) "
+        "przekroczyłaby limit liczby komórek. Najpierw wykonaj analizę z mniejszą "
+        "rozdzielczością, a potem ponownie sprawdź zbieżność."
+    )
 
 
 def test_extra_texts_follow_the_language(analyzed: MainWindow) -> None:
@@ -590,3 +700,548 @@ def test_the_highlighted_zone_is_the_row_last_clicked_not_the_smallest_label(
     assert emitted[-1] == 1
     panel.select_zone(NO_ZONE)
     assert emitted[-1] == NO_ZONE
+
+
+def test_tab_leaves_the_read_only_tables(analyzed: MainWindow) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QWidget
+
+    _find(analyzed)
+    panel = _panel(analyzed)
+    tables = (panel.zone_table, panel.neck_table, panel.route_table)
+    assert [table.tabKeyNavigation() for table in tables] == [False, False, False]
+    assert panel.zone_table.rowCount() == 2
+    assert panel.neck_table.isVisibleTo(panel)
+
+    # The arrow keys still move inside a table.
+    panel.zone_table.setCurrentCell(0, 0)
+    panel.zone_table.setFocus()  # a new window has the focus in the 3D view
+    QTest.keyClick(panel.zone_table, Qt.Key.Key_Down)
+    assert panel.zone_table.currentRow() == 1
+
+    if sys.platform == "win32":
+        return  # the window is not shown there (see the fixture), so it has no focus
+    panel.zone_table.setCurrentCell(0, 0)
+    analyzed.activateWindow()
+    panel.zone_table.setFocus(Qt.FocusReason.OtherFocusReason)
+    QApplication.processEvents()
+    assert panel.zone_table.hasFocus()
+
+    QTest.keyClick(panel.zone_table, Qt.Key.Key_Tab)
+    QApplication.processEvents()
+
+    # Focus leaves the zone table instead of moving to its next cell. It reaches the text of
+    # the necks label first (Tab reaches the panel labels, #1246), then the neck table.
+    assert QApplication.focusWidget() is panel.necks_label
+    assert (panel.zone_table.currentRow(), panel.zone_table.currentColumn()) == (0, 0)
+    QTest.keyClick(panel.necks_label, Qt.Key.Key_Tab)
+    QApplication.processEvents()
+    assert QApplication.focusWidget() is panel.neck_table
+
+    # Further Tabs still reach the enabled buttons below the tables.
+    reached = []
+    for _ in range(len(panel.findChildren(QWidget))):
+        focused = QApplication.focusWidget()
+        assert focused is not None
+        QTest.keyClick(focused, Qt.Key.Key_Tab)
+        QApplication.processEvents()
+        reached.append(QApplication.focusWidget())
+    buttons = [b for b in (panel.convergence_button, panel.routes_button) if b.isEnabled()]
+    assert buttons
+    assert all(button in reached for button in buttons)
+
+
+def test_the_tables_carry_accessible_names_in_both_languages(analyzed: MainWindow) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    _find(analyzed)
+    panel = _panel(analyzed)
+    tables = (panel.zone_table, panel.neck_table, panel.route_table)
+    assert [table.accessibleName() for table in tables] == [
+        "Feeding zones",
+        "Necks between touching zones",
+        "Feeding routes",
+    ]
+    analyzed.set_language("pl")
+    QApplication.processEvents()
+    assert [table.accessibleName() for table in tables] == [
+        "Strefy zasilania",
+        "Przewężenia między stykającymi się strefami",
+        "Drogi zasilania",
+    ]
+    analyzed.set_language("en")
+    QApplication.processEvents()
+    assert panel.neck_table.accessibleName() == "Necks between touching zones"
+
+
+def test_position_far_from_the_origin_agrees_with_the_layer_position(window: MainWindow) -> None:
+    from mrfoundry.app.feeding_zone_rows import POSITION_SEPARATOR
+
+    # issue #1942: four significant digits are coarser than the 5 mm voxels at 12 m
+    far = _dumbbell()
+    vertices_m = far.vertices_m + np.array([12.0, -3.0004, 2.50025])
+    window.show_surface(SurfaceMesh.from_arrays(vertices_m, far.faces, merge_vertices=False))
+    assert window.start_analysis(AnalysisResolution(spacing_mm=_SPACING_MM))
+    _wait_idle(window)
+    _find(window)
+    panel = _panel(window)
+    assert panel.analysis is not None
+    field_panel = window.field_panel
+    for row, zone in enumerate(panel.analysis.zones):
+        item = panel.zone_table.item(row, 1)
+        assert item is not None
+        shown = item.text().split(POSITION_SEPARATOR)
+        for axis in range(3):
+            field_panel.axis_combo.setCurrentIndex(axis)
+            field_panel.slider.setValue(zone.index[axis] + 1)  # layers are counted from 1
+            assert field_panel.position_text().endswith(f" = {shown[axis]} mm")
+        assert abs(float(shown[0]) - zone.position_m[0] * 1000.0) <= _SPACING_MM / 2
+
+
+_CHAIN_BOXES_MM = (
+    (0.0, (40.0, 40.0, 40.0)),
+    (35.0, (30.0, 16.0, 16.0)),
+    (85.0, (70.0, 70.0, 70.0)),
+    (135.0, (30.0, 20.0, 20.0)),
+    (175.0, (50.0, 50.0, 50.0)),
+    (210.0, (20.0, 10.0, 10.0)),
+    (235.0, (30.0, 30.0, 30.0)),
+)
+"""The model of issue #1957: center x and size of boxes centered on the x axis, in mm."""
+
+
+def _chain() -> SurfaceMesh:
+    boxes = tuple(
+        (
+            ((x - size[0] / 2) / 1e3, -size[1] / 2e3, -size[2] / 2e3),
+            ((x + size[0] / 2) / 1e3, size[1] / 2e3, size[2] / 2e3),
+        )
+        for x, size in _CHAIN_BOXES_MM
+    )
+    mesh = t0.boxes_union_mesh(boxes)
+    return SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
+
+
+def _show_chain_zones(window: MainWindow, resolution: AnalysisResolution) -> FeedingZonePanel:
+    window.show_surface(_chain())
+    assert window.start_analysis(resolution)
+    _wait_idle(window)
+    _find(window)
+    return _panel(window)
+
+
+def _warning_items(text: str) -> list[str]:
+    """The warnings of a panel text, without the bullet."""
+    return [line.removeprefix("• ") for line in text.splitlines() if line.startswith("• ")]
+
+
+def test_route_warnings_name_their_zone_and_worst_neck(window: MainWindow) -> None:
+    # Issue #1957, example 1: zones 1 and 3 had the same sentence.
+    panel = _show_chain_zones(window, AnalysisResolution(thinnest_wall_mm=10.0))
+    panel.select_zone(2)
+    _wait_for_job(window, window.find_feeding_routes())
+    result = panel.routes
+    assert result is not None
+    assert [route.zone for route in result.routes] == [1, 3, 4]
+
+    english = _warning_items(panel.routes_warnings_label.text())
+    window.set_language("pl")
+    polish = _warning_items(panel.routes_warnings_label.text())
+
+    assert len(english) == len(set(english)) == len(result.warnings) == 3
+    assert len(polish) == len(set(polish)) == 3
+    assert english[0].startswith(
+        "Zone 1, worst neck between zones 1 and 2, position 135; -1.25; -1.25 mm: "
+        "A feeding zone without its own riser is an isolated hot spot"
+    )
+    assert polish[0].startswith(
+        "Strefa 1, najgorsze przewężenie między strefami 1 i 2, położenie 135; -1,25; -1,25 mm: "
+    )
+    for route, en, pl in zip(result.routes, english, polish, strict=True):
+        assert en.startswith(f"Zone {route.zone}, worst neck between zones ")
+        assert pl.startswith(f"Strefa {route.zone}, najgorsze przewężenie między strefami ")
+
+
+def test_the_worst_neck_of_a_route_need_not_be_its_first(window: MainWindow) -> None:
+    panel = _show_chain_zones(window, AnalysisResolution(thinnest_wall_mm=10.0))
+    panel.select_zone(3)
+    _wait_for_job(window, window.find_feeding_routes())
+    result = panel.routes
+    assert result is not None
+    route = result.route(4)
+    assert route is not None
+    assert route.zones == (4, 2, 1, 3)
+    item = _warning_items(panel.routes_warnings_label.text())[-1]
+    assert item.startswith("Zone 4, worst neck between zones 1 and 3, position ")
+
+
+def test_zone_and_convergence_warnings_name_their_hot_spot(window: MainWindow) -> None:
+    # Issue #1957, example 2.
+    panel = _show_chain_zones(window, AnalysisResolution(spacing_mm=9.0))
+    analysis = panel.analysis
+    assert analysis is not None
+    _wait_for_job(window, window.check_hot_spot_convergence())
+    result = panel.convergence
+    assert result is not None
+    assert [spot.zone for spot in result.comparison.unmatched_fine] == [3, 4]
+
+    spots = (
+        ("1", "h", "92.5; -4.375; -4.375"),
+        ("2", "h", "173.5; -4.375; -4.375"),
+        ("3", "h/2", "0.25; -2.188; -2.188"),
+        ("4", "h/2", "234.3; -2.188; -2.188"),
+    )
+    expected = {
+        "en": [f"Hot spot {z} at {grid}, position {xyz} mm" for z, grid, xyz in spots],
+        "pl": [
+            f"Gorący węzeł {z} przy {grid}, położenie {xyz.replace('.', ',')} mm"
+            for z, grid, xyz in spots
+        ],
+    }
+    expected["en"][2:2] = ["Grid at h", "Grid at h/2"]
+    expected["pl"][2:2] = ["Siatka przy h", "Siatka przy h/2"]
+    for language, zone_word in (("en", "Zone"), ("pl", "Strefa")):
+        window.set_language(language)
+        zone_items = _warning_items(panel.warnings_label.text())
+        assert len(zone_items) == len(set(zone_items)) == len(analysis.warnings)
+        for zone in analysis.zones:
+            own = [w for w in analysis.warnings if f"hot spot {zone.zone} " in w.message]
+            named = [i for i in zone_items if i.startswith(f"{zone_word} {zone.zone}: ")]
+            assert len(named) == len(own)
+
+        items = _warning_items(panel.convergence_label.text())
+        assert len(items) == len(set(items)) == len(result.warnings) == 7
+        # The fifth is the changed number of hot spots, which belongs to both grids.
+        named_items = items[:4] + items[5:]
+        assert [item.split(": ")[0] for item in named_items] == expected[language]
+
+
+def _shared_warning(quantity: str) -> AnalysisWarning:
+    from mrfoundry.project import AnalysisWarning
+
+    return AnalysisWarning(code="out_of_range", message="shared", quantity=quantity, value=0.2)
+
+
+@pytest.mark.parametrize(
+    "quantity",
+    [
+        MODULUS_VOLUME_DEVIATION_QUANTITY,
+        MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        ZONE_REFERENCE_VOLUME_QUANTITY,
+    ],
+)
+def test_a_warning_about_the_whole_casting_names_no_zone(
+    analyzed: MainWindow, quantity: str
+) -> None:
+    _find(analyzed)
+    panel = _panel(analyzed)
+    result = panel.analysis
+    assert result is not None
+    warning = _shared_warning(quantity)
+    zones = tuple(replace(zone, warnings=(warning,)) for zone in result.zones)
+    panel.set_analysis(replace(result, zones=zones, warnings=(warning,)))
+    (item,) = _warning_items(panel.warnings_label.text())
+    assert not item.startswith("Zone")
+
+
+def test_a_moved_and_an_unfed_hot_spot_are_named(analyzed: MainWindow) -> None:
+    from mrfoundry.analysis.feeding import feeding_routes
+    from mrfoundry.analysis.hot_spot_convergence import HOT_SPOT_POSITION_OFFSET_QUANTITY
+    from mrfoundry.core.validity import RuleWarning, WarningCode
+
+    _find(analyzed)
+    panel = _panel(analyzed)
+    _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
+    result, analysis = panel.convergence, panel.analysis
+    assert result is not None
+    assert analysis is not None
+    # Two equal warnings: only the pair they belong to tells them apart. The labels and the
+    # positions at h/2 are made to differ from those at h.
+    matches = tuple(
+        replace(
+            match,
+            fine_zone=3 - match.coarse_zone,
+            fine_position_m=(9.0, 9.0, 9.0),
+            warning=RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=HOT_SPOT_POSITION_OFFSET_QUANTITY,
+                value=0.01,
+                message="moved",
+            ),
+        )
+        for match in result.comparison.matches
+    )
+    warnings = tuple(match.warning for match in matches if match.warning is not None)
+    comparison = replace(result.comparison, matches=matches, warnings=warnings)
+    panel.set_convergence(replace(result, comparison=comparison))
+    panel.set_routes(feeding_routes(analysis.hot_spots, ()))
+
+    moved = _warning_items(panel.convergence_label.text())
+    spacing_m = result.coarse.field.grid.spacing_m
+    positions = ["; ".join(position_mm_texts(m.coarse_position_m, spacing_m)) for m in matches]
+    assert [item.split(": ")[0] for item in moved] == [
+        f"Hot spot 1 at h, position {positions[0]} mm, matched with hot spot 2 at h/2",
+        f"Hot spot 2 at h, position {positions[1]} mm, matched with hot spot 1 at h/2",
+    ]
+    unfed = _warning_items(panel.routes_warnings_label.text())
+    assert [item.split(": ")[0] for item in unfed] == ["Zone 1", "Zone 2"]
+    analyzed.set_language("pl")
+    moved = _warning_items(panel.convergence_label.text())
+    assert moved[1].startswith("Gorący węzeł 2 przy h, położenie ")
+    assert ", dopasowany do gorącego węzła 1 przy h/2: " in moved[1]
+
+
+@pytest.fixture
+def sized_window(
+    qapp: QApplication,
+    tmp_path: Path,
+    dispose_window: Callable[[QApplication, MainWindow], None],
+) -> Iterator[Callable[[tuple[int, int] | None], MainWindow]]:
+    """Open a window (without the 3D view, so it can be shown everywhere) of a given size.
+
+    ``None`` keeps the size and the dock layout stored by the window closed before it.
+    """
+    from PySide6.QtCore import QSettings
+
+    from mrfoundry.app.main import create_main_window
+
+    opened: list[MainWindow] = []
+
+    def open_window(size_px: tuple[int, int] | None) -> MainWindow:
+        settings = QSettings(str(tmp_path / "sized.ini"), QSettings.Format.IniFormat)
+        main_window = create_main_window(qapp, settings, language="en", view_3d=False)
+        opened.append(main_window)
+        if size_px is not None:
+            main_window.resize(*size_px)
+        main_window.show()
+        qapp.processEvents()
+        return main_window
+
+    yield open_window
+    for main_window in opened:
+        _wait_idle(main_window)
+        main_window.set_language("en")
+        dispose_window(qapp, main_window)
+
+
+def _analyze_dumbbell(window: MainWindow) -> None:
+    window.show_surface(_dumbbell())
+    assert window.start_analysis(AnalysisResolution(spacing_mm=_SPACING_MM))
+    _wait_idle(window)
+
+
+def _find_and_lay_out(window: MainWindow) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    _find(window)
+    QApplication.processEvents()
+
+
+def _set_panel_height(window: MainWindow, height_px: int) -> None:
+    """Do what dragging the edge between the view and the panel does."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
+
+    window.resizeDocks([_panel(window)], [height_px], Qt.Orientation.Vertical)
+    QApplication.processEvents()
+    assert _panel(window).height() == height_px
+
+
+@pytest.mark.parametrize("size_px", [(1920, 1080), (1280, 720)])
+def test_the_panel_leaves_the_view_the_larger_part_of_the_height(
+    sized_window: Callable[[tuple[int, int] | None], MainWindow], size_px: tuple[int, int]
+) -> None:
+    window = sized_window(size_px)
+    _analyze_dumbbell(window)
+    view = window.centralWidget()
+    assert view is not None
+    # A screen smaller than the window (a Windows CI runner) may make the window smaller, so
+    # the heights are compared with each other, not with the size asked for.
+    height_before = view.height()
+    _find_and_lay_out(window)
+    panel = _panel(window)
+    assert view.height() > panel.height()
+    assert view.height() > height_before / 2
+    # The scroll bar reaches what does not fit.
+    assert panel.scroll_area.verticalScrollBar().maximum() > 0
+
+
+@pytest.mark.parametrize("height_px", [200, 400])
+def test_a_height_the_user_gave_the_panel_is_kept(
+    sized_window: Callable[[tuple[int, int] | None], MainWindow], height_px: int
+) -> None:
+    window = sized_window((1280, 720))
+    _analyze_dumbbell(window)
+    _find_and_lay_out(window)
+    _set_panel_height(window, height_px)
+    _find_and_lay_out(window)  # the panel stays shown
+    assert _panel(window).height() == height_px
+    _analyze_dumbbell(window)  # hides the panel
+    assert _panel(window).isHidden()
+    _find_and_lay_out(window)
+    assert _panel(window).height() == height_px
+
+    window.close()
+    reopened = sized_window(None)
+    _analyze_dumbbell(reopened)
+    _find_and_lay_out(reopened)
+    assert _panel(reopened).height() == height_px
+
+
+def test_the_height_is_limited_only_below_the_view(
+    sized_window: Callable[[tuple[int, int] | None], MainWindow],
+) -> None:
+    from PySide6.QtCore import Qt
+
+    window = sized_window((1280, 720))
+    _analyze_dumbbell(window)
+    _find_and_lay_out(window)
+    area = _panel(window).scroll_area
+    limited = area.sizeHint().height()
+    window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, _panel(window))
+    assert area.sizeHint().height() > limited
+    window.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, _panel(window))
+    assert area.sizeHint().height() == limited
+    _panel(window).setFloating(True)
+    assert area.sizeHint().height() > limited
+
+
+_RESULTS = ("convergence", "routes")
+
+
+def _result_span(window: MainWindow, result: str) -> tuple[int, int]:
+    """Top and bottom of the widgets of ``result``, relative to the visible part."""
+    from PySide6.QtCore import QPoint
+
+    panel = _panel(window)
+    widgets = {
+        "convergence": (panel.convergence_label,),
+        "routes": (panel.routes_label, panel.route_table, panel.routes_warnings_label),
+    }[result]
+    viewport = panel.scroll_area.viewport()
+    tops = [widget.mapTo(viewport, QPoint(0, 0)).y() for widget in widgets]
+    assert all(widget.isVisible() for widget in widgets)
+    return tops[0], tops[-1] + widgets[-1].height()
+
+
+def _run_for_result(window: MainWindow, result: str) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    if result == "convergence":
+        started = window.check_hot_spot_convergence()
+    else:
+        _panel(window).select_zone(1)
+        started = window.find_feeding_routes()
+    _wait_for_job(window, started)
+    QApplication.processEvents()
+
+
+def _make_result_high(window: MainWindow, result: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give ``result`` more lines than the panel shows, whatever the font."""
+    text = "\n".join(["line"] * 50)
+    monkeypatch.setattr(_panel(window), f"{result}_text", lambda: text)
+
+
+def _zones_with_panel_height(
+    sized_window: Callable[[tuple[int, int] | None], MainWindow], height_px: int
+) -> MainWindow:
+    window = sized_window((1280, 720))
+    _analyze_dumbbell(window)
+    _find_and_lay_out(window)
+    _set_panel_height(window, height_px)
+    return window
+
+
+@pytest.mark.parametrize("result", _RESULTS)
+def test_a_new_result_that_fits_is_scrolled_into_view_as_a_whole(
+    sized_window: Callable[[tuple[int, int] | None], MainWindow], result: str
+) -> None:
+    window = _zones_with_panel_height(sized_window, 400)
+    _run_for_result(window, result)
+    panel = _panel(window)
+    top, bottom = _result_span(window, result)
+    visible_px = panel.scroll_area.viewport().height()
+    assert bottom - top <= visible_px  # the case this test is about
+    assert top >= 0
+    assert bottom <= visible_px
+    assert panel.height() == 400
+
+
+@pytest.mark.parametrize("result", _RESULTS)
+def test_a_new_result_higher_than_the_visible_part_starts_at_the_top(
+    sized_window: Callable[[tuple[int, int] | None], MainWindow],
+    monkeypatch: pytest.MonkeyPatch,
+    result: str,
+) -> None:
+    window = _zones_with_panel_height(sized_window, 200)
+    _make_result_high(window, result, monkeypatch)
+    _run_for_result(window, result)
+    panel = _panel(window)
+    top, bottom = _result_span(window, result)
+    assert bottom - top > panel.scroll_area.viewport().height()  # the case this test is about
+    assert top == 0
+    assert panel.height() == 200
+
+
+@pytest.mark.parametrize("result", _RESULTS)
+def test_the_panel_scrolls_only_for_a_new_result(
+    sized_window: Callable[[tuple[int, int] | None], MainWindow], result: str
+) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    window = _zones_with_panel_height(sized_window, 200)
+    _run_for_result(window, result)
+    panel = _panel(window)
+    bar = panel.scroll_area.verticalScrollBar()
+    assert bar.value() > 0
+    bar.setValue(0)
+    panel.select_zone(2)
+    QApplication.processEvents()
+    assert bar.value() == 0
+    window.set_language("pl")
+    QApplication.processEvents()
+    assert bar.value() == 0
+    panel.hide()
+    panel.show()
+    QApplication.processEvents()
+    assert bar.value() == 0
+    if result == "convergence":
+        panel.set_convergence(None)
+    else:
+        panel.set_routes(None)
+    QApplication.processEvents()
+    assert bar.value() == 0
+
+
+@pytest.mark.parametrize("result", _RESULTS)
+def test_a_result_that_came_while_the_panel_was_closed_is_shown_when_it_opens(
+    sized_window: Callable[[tuple[int, int] | None], MainWindow],
+    monkeypatch: pytest.MonkeyPatch,
+    result: str,
+) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    window = _zones_with_panel_height(sized_window, 200)
+    _make_result_high(window, result, monkeypatch)
+    panel = _panel(window)
+    panel.hide()
+    _run_for_result(window, result)
+    assert panel.isHidden()
+    panel.show()
+    QApplication.processEvents()
+    top, _bottom = _result_span(window, result)
+    assert top == 0
+
+
+@pytest.mark.parametrize("result", _RESULTS)
+def test_new_zones_are_shown_from_the_top_after_a_result_scrolled_the_panel(
+    sized_window: Callable[[tuple[int, int] | None], MainWindow], result: str
+) -> None:
+    window = _zones_with_panel_height(sized_window, 200)
+    _run_for_result(window, result)
+    bar = _panel(window).scroll_area.verticalScrollBar()
+    assert bar.value() > 0
+    _find_and_lay_out(window)
+    assert bar.maximum() > 0
+    assert bar.value() == 0

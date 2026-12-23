@@ -1,0 +1,2 @@
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+zones block target 1e+07: ok  inside=10091250 cells=10385704 {'median_total_s': 3.2874227229999917, 'min_total_s': 3.278805773000016, 'max_total_s': 3.393963721999995, 'median_hot_spots_s': 2.2341030560000092, 'median_zone_moduli_s': 1.1037362069999972, 'median_peak_delta_mib': 348.734375, 'bytes_per_inside_voxel': 36.23678890127586, 'bytes_per_cell': 35.20940862554912} load={'python_processes': 1, 'pytest_processes': 0, 'free_mib': 15623}

@@ -1,0 +1,18 @@
+# FICTITIOUS chill material of a test fixture profile.
+id = "fictitious_chill_a"
+kind = "mold"
+description = "FICTITIOUS chill material A, not a real material."
+
+[[properties]]
+property = "density_solid_kg_per_m3"
+at_temperature_k = 300.0
+value = 7111.0
+unit = "kg/m3"
+description = "FICTITIOUS."
+confidence = "medium"
+origin = "foundry_measurement"
+method = "FICTITIOUS"
+instrument = "FICTITIOUS"
+date = "2026-11-01"
+sample_reference = "FICTITIOUS-A"
+valid_range = { min = 7000.0, max = 7200.0, unit = "kg/m3" }

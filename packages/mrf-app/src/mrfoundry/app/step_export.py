@@ -20,6 +20,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from mrfoundry.app.path_checks import path_exists, path_is_file
 from mrfoundry.cad import (
     STEP_SUFFIXES,
     InvalidShapeError,
@@ -99,13 +100,13 @@ def _select_solid(names: list[str], requested: str | None, model_path: str | Non
 
 def check_step_arguments(project: Path, output: Path, *, overwrite: bool) -> None:
     """Check the paths of an export (the first three errors of :func:`export_project_solid`)."""
-    if not project.is_file():
+    if not path_is_file(project):
         raise FileNotFoundError(f"project file not found: {project}")
     if output.resolve() == project.resolve() or (
-        output.exists() and os.path.samefile(output, project)
+        path_exists(output) and os.path.samefile(output, project)
     ):
         raise ValueError(f"the STEP file must differ from the project file: {output}")
-    if output.exists() and not overwrite:
+    if path_exists(output) and not overwrite:
         raise FileExistsError(f"STEP file already exists: {output} (use --force)")
 
 
@@ -120,6 +121,10 @@ def export_loaded_solid(
     What :func:`export_project_solid` does after it read the file, so a caller that loaded
     the project once (and checked it) exports exactly that object. The paths are not
     checked here, see :func:`check_step_arguments`.
+
+    Raises:
+        ValueError: the project has no (or no such, or several) solid.
+        InvalidShapeError, StepError, OSError: as in :func:`export_project_solid`.
     """
     model = loaded.project.casting_model
     name = _select_solid(
@@ -171,6 +176,11 @@ def export_project_solid(
             (:class:`~mrfoundry.cad.StepVerificationError`). The file is checked before it is
             moved into place, so ``output`` is then not created and an existing ``output``
             (``overwrite``) is left unchanged.
+        OSError: ``project`` cannot be read, ``output`` cannot be written (for example no
+            permission or a full disk; the error names ``output``, which is left as it was, see
+            :func:`mrfoundry.cad.write_step`), or the temporary file the solid is read through
+            cannot be written (the message names the solid, and the folder for temporary files
+            if that is the cause, see :func:`mrfoundry.cad.read_cad_solid`).
     """
     check_step_arguments(project, output, overwrite=overwrite)
     return export_loaded_solid(load_project(project), output, schema, solid)
@@ -205,7 +215,10 @@ def store_casting_solid(project: Path) -> str | None:
             ``export-step``).
         ProjectFileError: the project cannot be read again, or saved (e.g.
             :class:`~mrfoundry.project.ArchiveTooLargeError` with the solid added).
-        OSError: the project cannot be read or written.
+        OSError: the project cannot be read or written, or a temporary file for the model or
+            the solid cannot be created, written or read (for example a full disk; the message
+            then names the folder for temporary files, see
+            :func:`mrfoundry.cad.casting_model_to_cad`).
     """
     loaded = load_project(project)
     model = loaded.project.casting_model

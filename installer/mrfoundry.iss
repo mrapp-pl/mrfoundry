@@ -39,6 +39,9 @@ OutputBaseFilename=mrfoundry-cast-design-{#AppVersion}-setup
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+; Setup shows the license of mrFOUNDRY and asks the user to accept it. Path relative to this file.
+; https://jrsoftware.org/ishelp/topic_setup_licensefile.htm
+LicenseFile=..\LICENSE
 ; Icon of the setup program; built by tools/build_app_icon.py. Path relative to this file.
 SetupIconFile=..\packages\mrf-app\src\mrfoundry\app\resources\mrfoundry.ico
 UninstallDisplayIcon={app}\{#AppExeName}
@@ -117,7 +120,11 @@ Root: HKA; Subkey: "Software\Classes\mrFOUNDRY.Project\shell\open\command"; Valu
 ; (with SupportedTypes\.mrcast) stayed behind after uninstall (CI run 47733530535).
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}"; ValueType: none; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".mrcast"; ValueData: ""
-; QSettings (UI language) of the app: HKEY_CURRENT_USER\Software\<organization>\<application>
+; All QSettings of the app (today the UI language, ui/language, the recent projects list,
+; files/recent_projects, the foundry profile folder, profile/directory, the window layout,
+; window/geometry and window/state, and the computation settings, compute/threads and
+; compute/memory_budget_bytes):
+; HKEY_CURRENT_USER\Software\<organization>\<application>
 ; (https://doc.qt.io/qt-6/qsettings.html), always HKCU (user scope), hence Root HKCU and not HKA.
 ; Only the application key is deleted (uninsdeletekey is meant for keys private to the app,
 ; https://jrsoftware.org/ishelp/topic_registrysection.htm); the parent Software\mrapp is shared

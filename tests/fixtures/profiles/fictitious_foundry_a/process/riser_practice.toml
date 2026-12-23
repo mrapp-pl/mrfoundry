@@ -1,0 +1,28 @@
+# FICTITIOUS riser margins by casting mass.
+[[parameters]]
+id = "riser_modulus_margin"
+entry_id = "a_riser_margin_light"
+value = 1.11
+unit = "1"
+valid_range = { min = 1.0, max = 1.5, unit = "1" }
+applies_to = { alloy_family = "cast_steel", mass_range_kg = { min = 0.0, max = 100.0 } }
+description = "FICTITIOUS riser modulus margin, castings below 100 kg."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test fixture value."
+
+[[parameters]]
+id = "riser_modulus_margin"
+entry_id = "a_riser_margin_heavy"
+value = 1.22
+unit = "1"
+valid_range = { min = 1.0, max = 1.5, unit = "1" }
+applies_to = { alloy_family = "cast_steel", mass_range_kg = { min = 100.0, max = inf } }
+description = "FICTITIOUS riser modulus margin, castings from 100 kg."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test fixture value."

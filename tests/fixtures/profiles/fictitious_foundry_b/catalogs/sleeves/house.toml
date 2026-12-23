@@ -1,0 +1,17 @@
+# FICTITIOUS sleeves of foundry B, measured in house.
+[[records]]
+kind = "sleeve"
+id = "b_sleeve_60"
+manufacturer = "Fictitious Vendor B"
+product = "FICTITIOUS SLEEVE 60"
+sleeve_type = "insulating"
+inner_diameter_m = 0.06
+height_m = 0.09
+wall_thickness_m = 0.009
+material_id = "fictitious_no_bake_b"
+description = "FICTITIOUS sleeve."
+confidence = "low"
+origin = "foundry_practice"
+author = "FB"
+date = "2026-12-02"
+reason = "FICTITIOUS test fixture value."

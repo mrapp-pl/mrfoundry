@@ -4,6 +4,8 @@ on:
   push:
     branches: [main, "integration/**"]
   pull_request:
+  # The merge queue on main runs the required checks on the queued merge commit.
+  merge_group:
 
 permissions:
   contents: read
@@ -18,7 +20,10 @@ jobs:
   checks:
     name: checks (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # The Windows run needed up to 28 minutes (successful runs measured on 2026-12-23) before the
+    # fast tests ran in parallel (#2065); a limit of 30 minutes cancelled a run whose tests had
+    # passed.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -30,22 +35,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Qt runtime libraries (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 \
-            libdbus-1-3 libfontconfig1 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
-            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 \
-            libxcb-xinerama0 libxcb-xkb1
-          echo "QT_QPA_PLATFORM=offscreen" >> "$GITHUB_ENV"
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Set up uv and the Qt runtime libraries
+        uses: ./.github/actions/setup-uv-qt
         with:
-          enable-cache: true
-          cache-dependency-glob: uv.lock
+          qt-libraries: "true"
 
       - name: Install the workspace
         run: uv sync --all-packages --locked
@@ -65,11 +58,146 @@ jobs:
       - name: mypy
         run: uv run mypy
 
+      # `uv sync` hides the output of a successful build and may reuse a cached one. `uv build`
+      # prints the compiler output and always compiles. The wheel is thrown away: the tests run
+      # on the module that `uv sync` installed.
+      - name: Compiler warnings of mrf-native (as errors)
+        run: >-
+          uv build --wheel --package mrf-native
+          --out-dir "${{ runner.temp }}/mrf-native-warnings"
+          --config-setting cmake.define.MRF_NATIVE_WARNINGS=ON
+
+      # `pytest -m "not slow"` in three processes at once, because one process uses one of the
+      # runner's cores and no single test is slow enough to be worth tuning (#2065). The parts
+      # were chosen to take about the same time on Windows on 2026-12-23; mrf-app alone was two
+      # thirds of the run. Parts 1 and 2 share one pattern and part 3 is everything else, so a new
+      # test file directly in a tests folder needs no change here. The step fails if a part fails
+      # or does not reach its summary line, or if the parts together do not select as many tests
+      # as an undivided run. Every output line starts with the name of its part.
+      # The parts write to the log at the same time, so the failed tests of one part are followed
+      # by the output of the others. What failed is therefore repeated at the end of the step and
+      # in the job summary (#2129).
       - name: pytest (not slow)
-        run: uv run pytest -m "not slow"
+        shell: bash
+        run: |
+          app_1='packages/mrf-app/tests/test_[a-c]*.py'
+          logs="$RUNNER_TEMP/pytest-parts"
+          mkdir "$logs"
+
+          # run_part <name> <pytest arguments>; the exit code is that of pytest (pipefail).
+          run_part() {
+            local name="$1"
+            shift
+            uv run pytest -m "not slow" "$@" 2>&1 | tee "$logs/$name.log" | sed -u "s/^/[$name] /"
+          }
+          # The number of tests that the pytest run with this log selected (0 if it has no count).
+          selected() {
+            local line
+            line=$(grep -m1 '^collected ' "$1" | grep -oE '[0-9]+ (items?|selected)' | tail -n 1) || true
+            echo "${line:-0}" | cut -d ' ' -f 1
+          }
+          # report <name> <what went wrong>: adds the failed tests in the log of this pytest run and
+          # its line with the counts to the report. The tests are the FAILED and ERROR lines below
+          # pytest's heading "short test summary info", so a captured log line is not one of them
+          # (it also has more than one space after ERROR). Without such a line (a wrong path, an
+          # internal error) or without the counts (a killed run), the last lines of the output say
+          # more. They get the name of the part in front, so that none of them can start with "::",
+          # which would be a command to the runner. -a: a test may print any bytes.
+          report() {
+            local log="$logs/$1.txt" failed counts
+            tr -d '\r' < "$logs/$1.log" > "$log"
+            failed=$(sed -nE '/^=+ short test summary info =+$/,$p' "$log" | grep -aE '^(FAILED|ERROR) [^ ]') || true
+            counts=$(grep -aE '^=+ .* in [0-9.]+s.* =+$' "$log" | tail -n 1) || true
+            {
+              echo "### $2"
+              echo
+              echo '```text'
+              if [ -n "$failed" ]; then echo "$failed"; fi
+              if [ -n "$counts" ]; then echo "$counts"; else echo "No line with the counts."; fi
+              if [ -z "$failed" ] || [ -z "$counts" ]; then
+                echo "The last lines of the output:"
+                grep -a '[^[:space:]]' "$log" | tail -n 5 | sed "s/^/[$1] /" || true
+              fi
+              echo '```'
+              echo
+            } >> "$logs/report.md"
+          }
+
+          names=(app-1 app-2 others all)
+          # shellcheck disable=SC2086  # the shell expands the pattern to the files
+          run_part app-1 $app_1 &
+          pids=($!)
+          run_part app-2 packages/mrf-app --ignore-glob="$app_1" &
+          pids+=($!)
+          run_part others packages tools --ignore=packages/mrf-app &
+          pids+=($!)
+          uv run pytest -m "not slow" --collect-only > "$logs/all.log" 2>&1 &
+          pids+=($!)
+
+          rc=0
+          : > "$logs/report.md"
+          for i in "${!pids[@]}"; do
+            code=0
+            wait "${pids[$i]}" || code=$?
+            name="${names[$i]}"
+            if [ "$code" -ne 0 ]; then
+              rc=1
+              if [ "$name" = all ]; then
+                tail -n 50 "$logs/all.log"
+                echo "::error::pytest --collect-only failed with exit code $code, see the lines above."
+                report all "pytest --collect-only failed with exit code $code"
+              else
+                echo "::error::pytest part $name failed with exit code $code. Search the log for '[$name] FAILED', '[$name] ERROR' and '[$name] ='."
+                report "$name" "pytest part $name failed with exit code $code"
+              fi
+            elif [ "$name" != all ] && ! grep -qE '^=+ .*[0-9]+ passed.* in [0-9.]+s' "$logs/$name.log"; then
+              rc=1
+              echo "::error::pytest part $name ended without its summary line, so not all of its tests ran."
+              report "$name" "pytest part $name ended without its summary line"
+            fi
+          done
+
+          all=$(selected "$logs/all.log")
+          parts=0
+          for name in app-1 app-2 others; do
+            parts=$((parts + $(selected "$logs/$name.log")))
+          done
+          echo "Tests selected: $parts in the three parts, $all in an undivided run."
+          if [ "$parts" -ne "$all" ] || [ "$all" -eq 0 ]; then
+            rc=1
+            echo "::error::The three parts do not hold the same number of tests as an undivided run (see the line above)."
+            echo "### The three parts selected $parts tests, an undivided run $all" >> "$logs/report.md"
+          fi
+          cat "$logs/report.md"
+          cat "$logs/report.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
 
       - name: Constants check
         run: uv run python tools/check_constants.py
+
+      - name: Materials check
+        run: uv run python tools/check_materials.py
+
+      # ADR 0017 section 3 and AGENTS.md rule 7: a profile.toml may only live under the
+      # fictitious fixtures in tests/fixtures/profiles/<id>/; real profiles never enter this repo.
+      - name: Profile location guard (profile.toml only in tests/fixtures/profiles/)
+        run: uv run python tools/check_profile_locations.py
+
+      # Every directory under tests/fixtures/profiles/ is checked, so a new fixture cannot go
+      # unchecked. bash (also on Windows) runs with -e, so the loop stops at the first failing
+      # profile; each passing profile prints one "check_profile: OK" summary line.
+      - name: Profile check (every fixture in tests/fixtures/profiles/)
+        shell: bash
+        run: |
+          shopt -s nullglob
+          profiles=(tests/fixtures/profiles/*/)
+          if [ "${#profiles[@]}" -eq 0 ]; then
+            echo "error: no profile directories found in tests/fixtures/profiles/" >&2
+            exit 1
+          fi
+          for profile in "${profiles[@]}"; do
+            uv run python tools/check_profile.py --path "${profile%/}"
+          done
 
       - name: Geometry fixtures manifest (licence + SHA-256 per file)
         run: uv run python tools/check_fixtures_manifest.py
@@ -82,3 +210,148 @@ jobs:
       - name: Translations check (.ts complete)
         if: runner.os == 'Linux'
         run: uv run python tools/check_translations.py
+
+      # The runners have no GPU, so the tests reach the OpenCL path of detect_hardware() only
+      # through fake sources. PoCL (a CPU OpenCL runtime, MIT) and the ocl-icd loader
+      # (libOpenCL.so.1, BSD-2-Clause) from the Ubuntu archive give the real ctypes code a real
+      # device, and the step "OpenCL stencil benchmark tests on the PoCL device" runs the OpenCL
+      # kernel on it. Installed after pytest, so the tests above run without an OpenCL device, as
+      # before. Linux only.
+      #
+      # The .deb files (about 70 MB with LLVM) come from the Actions cache, because a slow apt
+      # mirror used to fail this required job after pytest had passed (#2014). "Plan" asks apt
+      # for the file name, size and hash of every package that this runner image still needs.
+      # That works offline: "Set up uv and the Qt runtime libraries" refreshed the package lists
+      # earlier in this job. The hash of the plan is the cache key, so a new package version or a
+      # runner image that needs other packages misses the cache and downloads. A cached file is
+      # used only if it has the hash from the plan and apt accepts the set without a download. A
+      # problem with the plan or with the cache leads to the download, never to a failed job.
+      - name: Plan the PoCL packages
+        id: pocl-plan
+        if: runner.os == 'Linux'
+        run: |
+          plan="$RUNNER_TEMP/pocl-plan.txt"
+          # Each line is "'<url>' <file name> <size> SHA256:<hash>" (without ForceHash apt prints
+          # MD5). The URL is dropped, so another mirror does not change the key.
+          apt-get install -y -qq --no-install-recommends --print-uris \
+            -o Acquire::ForceHash=SHA256 pocl-opencl-icd ocl-icd-libopencl1 |
+            sed -n "s/^'[^']*' //p" | LC_ALL=C sort > "$plan"
+          cat "$plan"
+          if [ -s "$plan" ]; then
+            echo "key=pocl-debs-$(sha256sum "$plan" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::apt-get named no PoCL packages to download, so the cache is not used"
+          fi
+
+      - name: Restore the PoCL packages from the cache
+        if: runner.os == 'Linux' && steps.pocl-plan.outputs.key != ''
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pocl-debs
+          key: ${{ steps.pocl-plan.outputs.key }}
+
+      # Without a usable cache the download is bounded: a mirror that hangs or crawls once
+      # used up the whole job timeout. apt's own timeout only catches a stalled connection,
+      # not a slow one, so each attempt also runs under `timeout`, with `-k 10` so apt-get is
+      # killed with SIGKILL if it or one of its download children does not exit after SIGTERM.
+      # Exit status 124 (stopped by SIGTERM) and 137 (killed by SIGKILL) both count as a
+      # mirror timeout. A second attempt opens new connections. Only the download is retried;
+      # the install then runs from the local cache (--no-download), so a killed attempt never
+      # leaves dpkg half done. If both attempts fail, the job fails with an error that tells a
+      # mirror timeout from an apt error, so the detection check below stays meaningful instead
+      # of being skipped.
+      - name: Install a CPU OpenCL runtime (PoCL)
+        id: pocl-install
+        if: runner.os == 'Linux'
+        timeout-minutes: 8
+        run: |
+          apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+          pkgs=(pocl-opencl-icd ocl-icd-libopencl1)
+          plan="$RUNNER_TEMP/pocl-plan.txt"
+          debs="$RUNNER_TEMP/pocl-debs"
+          archives=/var/cache/apt/archives
+
+          # Succeeds if $debs holds every file of the plan with the hash that apt expects.
+          debs_match_plan() {
+            local name hash
+            [ -s "$plan" ] || return 1
+            while read -r name _ hash; do
+              [ -f "$debs/$name" ] || return 1
+              echo "${hash#SHA256:}  $debs/$name" | sha256sum --check --status || return 1
+            done < "$plan"
+          }
+
+          if debs_match_plan && sudo cp "$debs"/*.deb "$archives/" &&
+            sudo apt-get install -y --no-install-recommends --no-download --download-only "${pkgs[@]}"; then
+            echo "PoCL packages: from the Actions cache, nothing downloaded from the apt mirror."
+          else
+            echo "PoCL packages: no usable cache, downloading from the apt mirror."
+            rc=0
+            for attempt in 1 2; do
+              rc=0
+              sudo timeout -k 10 60 apt-get "${apt_opts[@]}" update || rc=$?
+              if [ "$rc" -eq 0 ]; then
+                sudo timeout -k 10 120 apt-get "${apt_opts[@]}" install -y --no-install-recommends \
+                  --download-only "${pkgs[@]}" || rc=$?
+              fi
+              [ "$rc" -eq 0 ] && break
+              if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+                echo "::warning::PoCL download attempt $attempt timed out (slow or stalled apt mirror)"
+              else
+                echo "::warning::PoCL download attempt $attempt failed with apt-get exit code $rc"
+              fi
+            done
+            if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+              echo "::error::The apt mirror was too slow to download PoCL in 2 attempts. This is an infrastructure failure, not a test failure: re-run the job."
+              exit 1
+            elif [ "$rc" -ne 0 ]; then
+              echo "::error::apt-get could not download PoCL (exit code $rc, see the log above). Check the package names and the runner image before re-running."
+              exit 1
+            fi
+            # Keep the files for the cache, but only a set that matches the key: `update` above
+            # may have found newer versions than the plan.
+            rm -rf "$debs"
+            mkdir "$debs"
+            while read -r name _; do
+              cp "$archives/$name" "$debs/" || true
+            done < "$plan"
+            if debs_match_plan; then
+              echo "save=true" >> "$GITHUB_OUTPUT"
+            elif [ -s "$plan" ]; then
+              echo "::warning::The downloaded PoCL packages do not match the plan, so they are not cached. If this repeats, check the step 'Plan the PoCL packages'."
+            fi
+          fi
+          sudo apt-get install -y --no-install-recommends --no-download "${pkgs[@]}"
+
+      # Every run can read what a run on main saved. What another run saves (pull request, merge
+      # queue, integration/**) does not reach main, so only a run on main warms the cache for all.
+      - name: Save the PoCL packages to the cache
+        if: runner.os == 'Linux' && steps.pocl-install.outputs.save == 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pocl-debs
+          key: ${{ steps.pocl-plan.outputs.key }}
+
+      - name: OpenCL detection finds the PoCL CPU device
+        if: runner.os == 'Linux'
+        run: |
+          uv run mrf hardware --json > "$RUNNER_TEMP/hardware.json"
+          cat "$RUNNER_TEMP/hardware.json"
+          uv run python -c "import json, sys; info = json.load(open(sys.argv[1])); cpus = [d for d in info['opencl_devices'] if 'CPU' in d['device_type'].split('+')]; sys.exit(0 if cpus else 'error: no OpenCL device of type CPU in mrf hardware --json')" "$RUNNER_TEMP/hardware.json"
+
+      # The pytest step above runs before PoCL is installed and skips the only test that checks
+      # the kernel's results on a device, so this file runs again here. pytest also exits with 0
+      # when that test is skipped, so the grep fails the job unless its result line says PASSED.
+      - name: OpenCL stencil benchmark tests on the PoCL device
+        if: runner.os == 'Linux'
+        run: |
+          set -o pipefail
+          uv run pytest -v --color=no tools/tests/test_bench_opencl_stencil.py | tee "$RUNNER_TEMP/opencl-tests.log"
+          if ! grep -q '::test_opencl_devices_agree_with_numpy PASSED' "$RUNNER_TEMP/opencl-tests.log"; then
+            echo "::error::test_opencl_devices_agree_with_numpy did not run on the PoCL device (skipped, renamed or removed; see the log above)."
+            exit 1
+          fi

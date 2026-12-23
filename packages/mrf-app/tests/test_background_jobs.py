@@ -34,7 +34,11 @@ _OS_ERROR_TEXT = "A file operation failed (disk, permissions, or the file is in 
 
 
 @pytest.fixture
-def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
+def window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.main import create_main_window
@@ -47,8 +51,7 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     qapp.processEvents()
     yield created
     created.set_language("en")
-    created.close()
-    qapp.processEvents()
+    dispose_window(qapp, created)
 
 
 def _wait_until(condition: Callable[[], bool]) -> bool:
@@ -224,7 +227,9 @@ def test_the_event_loop_runs_while_the_job_blocks(
         assert not any(_conflicting_actions_enabled(window))
         assert not window.project_panel.analyses_list.isEnabled()
         assert not window.progress_bar.isHidden()
-        assert window.statusBar().currentMessage() == operation.status
+        # The job's message, followed by its elapsed time (see test_job_elapsed_time.py).
+        message = window.statusBar().currentMessage()
+        assert message.startswith(f"{operation.status} Elapsed time: "), message
         assert not window.start_analysis(), "a second job must not start"
         assert not window.load_model(tmp_path / "other.stl", "mm")
         assert _wait_until(job_started.is_set)
@@ -252,7 +257,9 @@ def test_the_event_loop_runs_while_the_job_blocks(
     ]
     assert window.project_panel.analyses_list.isEnabled()
     assert window.progress_bar.isHidden()
-    assert window.statusBar().currentMessage() != operation.status
+    message = window.statusBar().currentMessage()
+    assert not message.startswith(operation.status), message
+    assert "Elapsed time" not in message, message
 
 
 @pytest.mark.parametrize("name", list(_OPERATIONS))

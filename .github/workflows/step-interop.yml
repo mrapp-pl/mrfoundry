@@ -5,6 +5,9 @@ name: STEP interop
 # with `mrf import`. Support for the M1 criterion "STEP opens in >= 2 CAD programs", NOT the
 # independent second-program check: FreeCAD uses the same OpenCASCADE kernel as mrf-cad.
 # What is checked and the numbers of a run: docs/measurements/step-interop.md.
+# After the check, the job builds a small T0 project (T-junction: import, analyze, HTML report)
+# and appends the M1 acceptance table of tools/m1_acceptance_report.py to the job summary. That
+# table is a progress meter, not a gate: a check that reads "not done" does not fail the job.
 
 on:
   pull_request:
@@ -12,15 +15,31 @@ on:
       - "packages/mrf-cad/**"
       - "packages/mrf-core/**"
       - "packages/mrf-mesh/**"
-      - "packages/mrf-app/src/mrfoundry/app/cli.py"
-      - "packages/mrf-app/src/mrfoundry/app/step_export.py"
-      - "packages/mrf-app/src/mrfoundry/app/model_readers.py"
+      # `mrf` (import, export-step, analyze, report) is mrfoundry.app.cli, which imports
+      # modules from all over the app package, and `uv sync` runs the package's build hook
+      # (hatch_build.py), so the whole package is listed.
+      - "packages/mrf-app/**"
+      # `uv sync` also compiles mrf-native, here with FreeCAD's own Python on PATH, which the
+      # required `checks` jobs do not have.
+      - "packages/mrf-native/**"
       - "packages/mrf-workflow/**"
+      - "packages/mrf-analysis/**"
       - "packages/mrf-project/**"
       - "packages/mrf-geometry/**"
       - "uv.lock"
+      - "pyproject.toml"
+      - ".python-version"
       - "tools/step_interop_freecad*.py"
+      - "packages/mrf-report/**"
+      - "tools/m1_acceptance_report.py"
+      - "tools/report_number_audit.py"
+      # Read by tools/m1_acceptance_report.py (the Onshape table) and
+      # tools/report_number_audit.py (the bibliography).
+      - "docs/measurements/step-interop.md"
+      - "docs/theory/refs.bib"
+      - "tools/make_t0_models.py"
       - ".github/workflows/step-interop.yml"
+      - ".github/actions/setup-uv-qt/**"
   schedule:
     - cron: "47 3 * * 1"  # weekly, Monday 03:47 UTC, an off-peak minute
   workflow_dispatch:
@@ -39,6 +58,10 @@ jobs:
     timeout-minutes: 30
     env:
       UV_PYTHON_DOWNLOADS: automatic
+      # The FreeCAD AppImage puts its own Python 3.13 on PATH (see below). It ships no headers,
+      # so mrf-native cannot build against it. FreeCAD runs only as a subprocess (freecadcmd),
+      # so the venv uses uv's managed Python instead.
+      UV_PYTHON_PREFERENCE: only-managed
       # Official FreeCAD release AppImage (Linux x86_64), pinned by version and SHA-256. The
       # SHA-256 is the digest GitHub shows for the asset of release 26.3:
       #   https://github.com/FreeCAD/FreeCAD/releases/tag/26.3
@@ -71,16 +94,49 @@ jobs:
         run: freecadcmd --version
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-          cache-dependency-glob: uv.lock
+        uses: ./.github/actions/setup-uv-qt
 
       - name: Install the workspace
+        id: workspace
         run: uv sync --all-packages --locked
 
       - name: Check STEP files with FreeCAD
         run: uv run python tools/step_interop_freecad.py run "$RUNNER_TEMP/step-interop"
+
+      # The T0 T-junction STEP file comes from mrf-cad (tools/make_t0_models.py); the commands
+      # follow docs/demo-t0.md and docs/cli.md. `mrf analyze` runs with its defaults.
+      - name: Build a T0 project and its HTML report
+        if: ${{ !cancelled() && steps.workspace.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/m1-acceptance"
+          mkdir -p "$d"
+          uv run python tools/make_t0_models.py "$d" --solids t_junction
+          uv run mrf import "$d/t_junction.step" -o "$d/t_junction.mrcast"
+          uv run mrf analyze "$d/t_junction.mrcast"
+          uv run mrf report "$d/t_junction.mrcast" -o "$d/t_junction.html"
+
+      # tools/m1_acceptance_report.py exits 1 when a check is "not done" and still writes the
+      # table to --out. A Python error also exits 1 but writes no table, and a usage error exits
+      # 2, so the step fails only when the table is missing or the exit code is above 1.
+      - name: M1 acceptance table (job summary)
+        if: ${{ !cancelled() && steps.workspace.outcome == 'success' }}
+        run: |
+          set -uo pipefail
+          d="$RUNNER_TEMP/m1-acceptance"
+          out="$d/m1-acceptance.md"
+          mkdir -p "$d"
+          rm -f "$out"
+          status=0
+          uv run python tools/m1_acceptance_report.py \
+            --step-interop-report "$RUNNER_TEMP/step-interop/report.json" \
+            --report "$d/t_junction.html" \
+            --out "$out" || status=$?
+          if [ "$status" -gt 1 ] || [ ! -s "$out" ]; then
+            echo "::error::tools/m1_acceptance_report.py failed (exit code $status, no table)"
+            exit 1
+          fi
+          { cat "$out"; echo; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the files and the report
         if: always()
@@ -88,5 +144,14 @@ jobs:
         with:
           name: step-interop
           path: ${{ runner.temp }}/step-interop
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Keep the T0 project, its report and the M1 table
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: m1-acceptance
+          path: ${{ runner.temp }}/m1-acceptance
           retention-days: 14
           if-no-files-found: ignore

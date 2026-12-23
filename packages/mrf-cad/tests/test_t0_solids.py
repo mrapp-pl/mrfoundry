@@ -3,19 +3,25 @@
 All STEP files are generated in ``tmp_path``; no CAD files are committed.
 """
 
+import dataclasses
+import math
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
 import pytest
 from OCP.Bnd import Bnd_Box
 from OCP.BRepBndLib import BRepBndLib
+from OCP.Precision import Precision
 
 from mrfoundry.cad import (
+    STEP_VERIFY_RTOL,
     T0_SOLID_NAMES,
     StepReader,
     area_m2,
     is_valid,
     make_t0_solid,
+    shape_signature,
     volume_m3,
     write_step,
 )
@@ -106,3 +112,212 @@ def test_unknown_t0_solid_is_rejected() -> None:
     )
     with pytest.raises(ValueError, match="unknown T0 solid"):
         make_t0_solid(renamed)
+
+
+PARAMETERS = [(solid, name) for solid in SOLIDS for name in solid.parameters]
+
+
+@pytest.mark.parametrize(
+    ("solid", "name"), PARAMETERS, ids=[f"{s.name}-{n}" for s, n in PARAMETERS]
+)
+def test_missing_parameter_is_rejected_by_name(solid: t0.T0Solid, name: str) -> None:
+    parameters = {key: value for key, value in solid.parameters.items() if key != name}
+    with pytest.raises(ValueError, match=f"T0 {solid.name} is missing the parameter '{name}'"):
+        make_t0_solid(dataclasses.replace(solid, parameters=parameters))
+
+
+@pytest.mark.parametrize("value", [0.0, -1.0, -SIZE_M, math.nan, math.inf, -math.inf, True, 5e-324])
+@pytest.mark.parametrize(
+    ("solid", "name"), PARAMETERS, ids=[f"{s.name}-{n}" for s, n in PARAMETERS]
+)
+def test_parameter_that_is_not_finite_positive_is_rejected_by_name(
+    solid: t0.T0Solid, name: str, value: float
+) -> None:
+    parameters = {**solid.parameters, name: value}
+    with pytest.raises(ValueError, match=f"T0 {solid.name} parameter {name} "):
+        make_t0_solid(dataclasses.replace(solid, parameters=parameters))
+
+
+def test_empty_parameters_are_rejected() -> None:
+    with pytest.raises(ValueError, match="T0 cube is missing the parameter 'edge_m'"):
+        make_t0_solid(dataclasses.replace(t0.cube(SIZE_M), parameters={}))
+
+
+@pytest.mark.parametrize(
+    "solid",
+    [
+        dataclasses.replace(t0.cube(SIZE_M), parameters={"edge_m": 1e300}),
+        dataclasses.replace(
+            t0.plate(WALL_M, SIZE_M, SIZE_M),
+            parameters={"thickness_m": WALL_M, "length_m": 1e300, "width_m": SIZE_M},
+        ),
+    ],
+    ids=["cube-huge", "plate-huge"],
+)
+def test_occt_failure_is_wrapped_as_runtime_error(solid: t0.T0Solid) -> None:
+    # The values pass the parameter checks; OCCT refuses the box (Standard_DomainError).
+    with pytest.raises(
+        RuntimeError, match=f"OCCT failed to build a box of T0 {solid.name}"
+    ) as info:
+        make_t0_solid(solid)
+    assert info.value.__cause__ is not None
+
+
+@pytest.mark.parametrize(
+    "build",
+    [lambda: t0.cylinder(1e50, 1.0), lambda: t0.sphere(1e50)],
+    ids=["cylinder-huge", "sphere-huge"],
+)
+def test_invalid_occt_primitive_is_refused(build: Callable[[], t0.T0Solid]) -> None:
+    # OCCT builds the cylinder and the sphere of such a radius without an error, but
+    # invalid (issue #1471); make_t0_solid must not return them.
+    solid = build()
+    with pytest.raises(RuntimeError, match=f"OCCT built an invalid solid for T0 {solid.name} "):
+        make_t0_solid(solid)
+
+
+# OCCT's confusion tolerance in meters (``Precision::Confusion``), read from OCCT as
+# make_t0_solid reads it; lengths and gaps not larger than it are rejected.
+OCCT_CONFUSION_M = Precision.Confusion_s()
+
+# A length or gap below the OCCT tolerance: OCCT builds an invalid solid, or a valid one
+# with the wrong volume, without an error (the cases of issue #1120).
+TINY_M = 5e-8
+
+
+@pytest.mark.parametrize(
+    ("solid", "message"),
+    [
+        (t0.sphere(TINY_M), r"T0 sphere parameter radius_m is 5e\-08 m"),
+        (t0.cylinder(TINY_M, 1.0), r"T0 cylinder parameter radius_m is 5e\-08 m"),
+        (t0.cylinder(1.0, TINY_M), r"T0 cylinder parameter height_m is 5e\-08 m"),
+        (
+            t0.l_junction(0.01, 0.01 + TINY_M, 0.1),
+            r"T0 l_junction: the distance 4\.99\d*e-08 m between the box faces at x = ",
+        ),
+        (
+            t0.x_junction(0.01, 0.01 + 2 * TINY_M, 0.1),
+            r"T0 x_junction: the distance 4\.99\d*e-08 m between the box faces at x = ",
+        ),
+        (t0.cube(TINY_M), r"T0 cube parameter edge_m is 5e\-08 m"),
+    ],
+    ids=["sphere", "cylinder-radius", "cylinder-height", "l_junction", "x_junction", "cube"],
+)
+def test_length_below_the_occt_tolerance_is_rejected(solid: t0.T0Solid, message: str) -> None:
+    with pytest.raises(ValueError, match=message) as info:
+        make_t0_solid(solid)
+    assert "not larger than the OCCT confusion tolerance" in str(info.value)
+
+
+@pytest.mark.parametrize(
+    ("solid", "name"), PARAMETERS, ids=[f"{s.name}-{n}" for s, n in PARAMETERS]
+)
+def test_parameter_at_the_occt_tolerance_is_rejected_by_name(solid: t0.T0Solid, name: str) -> None:
+    parameters = {**solid.parameters, name: OCCT_CONFUSION_M}
+    with pytest.raises(ValueError, match=f"T0 {solid.name} parameter {name} is "):
+        make_t0_solid(dataclasses.replace(solid, parameters=parameters))
+
+
+@pytest.mark.parametrize(
+    ("solid", "axis"),
+    [
+        (t0.l_junction(WALL_M, WALL_M + TINY_M, SIZE_M), "x"),
+        (t0.t_junction(WALL_M, WALL_M + TINY_M, SIZE_M, SIZE_M), "x"),
+        (t0.x_junction(WALL_M, WALL_M + 2 * TINY_M, SIZE_M), "x"),
+    ],
+    ids=["l_junction", "t_junction", "x_junction"],
+)
+def test_junction_gap_below_the_occt_tolerance_is_rejected(solid: t0.T0Solid, axis: str) -> None:
+    with pytest.raises(ValueError, match=f"T0 {solid.name}: the distance .* box faces at {axis} ="):
+        make_t0_solid(solid)
+
+
+# Junctions whose lengths or gaps pass the pre-build check (larger than the OCCT tolerance)
+# but are close enough to it that the OCCT union welds a step shut or loses parts without an
+# error (issue #1417). Each row names the axis of the distance between
+# box faces that make_t0_solid reports as the smallest.
+NEAR_TOLERANCE = [
+    (t0.l_junction(0.01, 0.01 + 1.5e-7, 0.05), "x", r"has 6 faces, expected 8 and has the volume"),
+    (t0.l_junction(0.01, 0.01 + 4e-7, 0.05), "x", r"has 6 faces, expected 8 and has the volume"),
+    # The overhang is 1e-7 m nominally; computed, the gap is 1.0000000000027e-07 m, so it
+    # passes the pre-build check (gap <= tolerance) by rounding and reaches the union.
+    (
+        t0.t_junction(0.01, 0.01 + 2 * 1e-7, 0.05, 0.05),
+        "x",
+        r"has 8 faces, expected 10 and has the volume",
+    ),
+    (
+        t0.t_junction(0.01, 0.01 + 2 * 3e-7, 0.05, 0.05),
+        "x",
+        r"has 8 faces, expected 10 and has the volume",
+    ),
+    (t0.t_junction(0.01, 0.1, 1.5e-7, 0.05), "y", r"has 0 solids, expected exactly 1"),
+    (t0.t_junction(0.01, 0.1, 3e-7, 0.05), "y", r"has 0 solids, expected exactly 1"),
+    (t0.x_junction(1.5e-7, 0.1, 0.05), "x", r"has 4 solids, expected exactly 1"),
+    (t0.x_junction(5e-7, 0.1, 0.05), "x", r"has 4 solids, expected exactly 1"),
+    (t0.l_junction(0.01, 0.05, 6.7e-7), "z", r"has 0 solids, expected exactly 1"),
+    (
+        t0.x_junction(1.69e-5, 8.04, 4.84e-7),
+        "z",
+        r"has 6 faces, expected 14 and has the volume",
+    ),
+]
+NEAR_TOLERANCE_IDS = [
+    "l_junction-gap-1.5e-7",
+    "l_junction-gap-4e-7",
+    "t_junction-overhang-1e-7",
+    "t_junction-overhang-3e-7",
+    "t_junction-web-1.5e-7",
+    "t_junction-web-3e-7",
+    "x_junction-thickness-1.5e-7",
+    "x_junction-thickness-5e-7",
+    "l_junction-depth-6.7e-7",
+    "x_junction-depth-4.84e-7",
+]
+
+
+@pytest.mark.parametrize(("solid", "axis", "problem"), NEAR_TOLERANCE, ids=NEAR_TOLERANCE_IDS)
+def test_junction_union_near_the_occt_tolerance_is_refused(
+    solid: t0.T0Solid, axis: str, problem: str
+) -> None:
+    with pytest.raises(RuntimeError, match=f"^T0 {solid.name} {problem}") as info:
+        make_t0_solid(solid)
+    message = str(info.value)
+    assert "the smallest distance between box faces is " in message
+    assert f"(at {axis} = " in message
+    assert f"OCCT confusion tolerance of {OCCT_CONFUSION_M!r} m" in message
+
+
+# The same junctions a little further from the tolerance, where OCCT builds them correctly
+# (issue #1417): the result check must not refuse them.
+JUST_ABOVE = [
+    t0.l_junction(0.01, 0.01 + 7e-7, 0.05),
+    t0.t_junction(0.01, 0.01 + 2 * 5e-7, 0.05, 0.05),
+    t0.t_junction(0.01, 0.1, 5e-7, 0.05),
+    t0.x_junction(7e-7, 0.1, 0.05),
+]
+# Faces of the L, T and X junctions, counted on the shapes: the L has two L-shaped ends
+# and six sides; the T has two T-shaped ends, the flange bottom, two flange top pieces, two
+# flange ends, two web sides and the web top; the X has two cross-shaped ends and twelve
+# sides.
+JUNCTION_FACES = {"l_junction": 8, "t_junction": 10, "x_junction": 14}
+
+
+@pytest.mark.parametrize(
+    "solid",
+    JUST_ABOVE + [s for s in SOLIDS if s.name in JUNCTION_FACES],
+    ids=[
+        "l_junction-gap-7e-7",
+        "t_junction-overhang-5e-7",
+        "t_junction-web-5e-7",
+        "x_junction-thickness-7e-7",
+        "l_junction",
+        "t_junction",
+        "x_junction",
+    ],
+)
+def test_junction_has_the_faces_and_volume_of_its_box_union(solid: t0.T0Solid) -> None:
+    shape = make_t0_solid(solid)
+    assert is_valid(shape)
+    assert shape_signature(shape).faces == JUNCTION_FACES[solid.name]
+    assert volume_m3(shape) == pytest.approx(solid.volume_m3, rel=STEP_VERIFY_RTOL)

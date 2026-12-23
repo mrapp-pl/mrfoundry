@@ -1,0 +1,15 @@
+{"edge_voxels": 128, "run": 1, "spacing_mm": 1.5625, "exit_code": 0, "seconds": 3.4634909890000074, "max_rss_bytes": 432971776, "stderr": ""}
+{"edge_voxels": 128, "run": 2, "spacing_mm": 1.5625, "exit_code": 0, "seconds": 3.0649756079999975, "max_rss_bytes": 432484352, "stderr": ""}
+{"edge_voxels": 128, "run": 3, "spacing_mm": 1.5625, "exit_code": 0, "seconds": 3.425218438999991, "max_rss_bytes": 433762304, "stderr": ""}
+{"edge_voxels": 192, "run": 1, "spacing_mm": 1.0416666666666667, "exit_code": 0, "seconds": 4.799659332999994, "max_rss_bytes": 518819840, "stderr": ""}
+{"edge_voxels": 192, "run": 2, "spacing_mm": 1.0416666666666667, "exit_code": 0, "seconds": 4.305483394999982, "max_rss_bytes": 519061504, "stderr": ""}
+{"edge_voxels": 192, "run": 3, "spacing_mm": 1.0416666666666667, "exit_code": 0, "seconds": 4.2625054110000065, "max_rss_bytes": 519024640, "stderr": ""}
+{"edge_voxels": 256, "run": 1, "spacing_mm": 0.78125, "exit_code": 0, "seconds": 6.3614041449999945, "max_rss_bytes": 700407808, "stderr": ""}
+{"edge_voxels": 256, "run": 2, "spacing_mm": 0.78125, "exit_code": 0, "seconds": 6.462940072999999, "max_rss_bytes": 700899328, "stderr": ""}
+{"edge_voxels": 256, "run": 3, "spacing_mm": 0.78125, "exit_code": 0, "seconds": 6.469063840000018, "max_rss_bytes": 702296064, "stderr": ""}
+{"edge_voxels": 320, "run": 1, "spacing_mm": 0.625, "exit_code": 0, "seconds": 11.731425344000002, "max_rss_bytes": 998076416, "stderr": ""}
+{"edge_voxels": 320, "run": 2, "spacing_mm": 0.625, "exit_code": 0, "seconds": 11.395334038999977, "max_rss_bytes": 998420480, "stderr": ""}
+{"edge_voxels": 320, "run": 3, "spacing_mm": 0.625, "exit_code": 0, "seconds": 11.198442845000045, "max_rss_bytes": 999387136, "stderr": ""}
+{"edge_voxels": 384, "run": 1, "spacing_mm": 0.5208333333333334, "exit_code": 0, "seconds": 17.306177599999955, "max_rss_bytes": 1445236736, "stderr": ""}
+{"edge_voxels": 384, "run": 2, "spacing_mm": 0.5208333333333334, "exit_code": 0, "seconds": 17.071556368000017, "max_rss_bytes": 1445330944, "stderr": ""}
+{"edge_voxels": 384, "run": 3, "spacing_mm": 0.5208333333333334, "exit_code": 0, "seconds": 17.123324911999987, "max_rss_bytes": 1445548032, "stderr": ""}

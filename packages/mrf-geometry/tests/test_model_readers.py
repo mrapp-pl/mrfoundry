@@ -1,6 +1,8 @@
 """Tests for the surface mesh readers: STL units, plausibility and watertightness checks."""
 
-from pathlib import Path
+import codecs
+from collections.abc import Callable
+from pathlib import Path, PurePath
 
 import numpy as np
 import pytest
@@ -14,6 +16,7 @@ from mrfoundry.geometry.model_readers import (
     SurfaceMeshReader,
     SurfaceMeshReadResult,
     UnsupportedFormatError,
+    split_model_file_name,
 )
 from mrfoundry.geometry.surface_mesh import (
     PLAUSIBLE_DIAGONAL_RANGE_M,
@@ -109,6 +112,141 @@ def test_inverted_surface_warns() -> None:
     assert codes == {ImportWarningCode.INVERTED}
 
 
+def _stacked_bodies_mm() -> list[trimesh.Trimesh]:
+    """A 100 mm cube and a 100 x 100 x 50 mm riser of the same footprint on top of it."""
+    casting = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [100.0, 100.0, 100.0]])
+    riser = trimesh.creation.box(bounds=[[0.0, 0.0, 100.0], [100.0, 100.0, 150.0]])
+    return [casting, riser]
+
+
+@pytest.mark.parametrize("encoding", ["binary", "ascii-two-solids"])
+def test_stl_of_touching_bodies_is_watertight(tmp_path: Path, encoding: str) -> None:
+    # Issue #242, finding 1: the bodies share the rim of the riser's bottom face.
+    bodies = _stacked_bodies_mm()
+    path = tmp_path / "stack.stl"
+    if encoding == "binary":
+        path.write_bytes(trimesh.exchange.stl.export_stl(trimesh.util.concatenate(bodies)))
+    else:
+        path.write_text(
+            "".join(trimesh.exchange.stl.export_stl_ascii(body) for body in bodies),
+            encoding="ascii",
+        )
+
+    result = StlReader().read(path, "mm")
+
+    assert result.warnings == ()
+    assert result.mesh.is_watertight
+    assert result.mesh.volume_m3 == pytest.approx(1.5e-3, rel=STL_RTOL)
+    assert result.parameters["touching_body_edges_separated"] == 4
+    assert result.parameters["collapsed_triangles_removed"] == 0
+
+
+@pytest.mark.parametrize(
+    "corners",
+    [(0, 0, 1), (0, 0, 0)],
+    ids=["two-equal-corners", "three-equal-corners"],
+)
+def test_stl_with_collapsed_facets_is_watertight(
+    tmp_path: Path, corners: tuple[int, int, int]
+) -> None:
+    # Issue #242, finding 3: a facet along an existing edge, or one shrunk to a point.
+    block = _block_m()
+    edge = block.faces[0, :2]
+    extra = np.asarray(block.vertices)[edge[list(corners)]][None]
+    soup = np.concatenate([np.asarray(block.triangles), extra])
+    path = tmp_path / "collapsed.stl"
+    path.write_bytes(
+        trimesh.exchange.stl.export_stl(
+            trimesh.Trimesh(
+                soup.reshape(-1, 3), np.arange(3 * len(soup)).reshape(-1, 3), process=False
+            )
+        )
+    )
+
+    result = StlReader().read(path, "m")
+
+    assert result.warnings == ()
+    assert result.mesh.is_watertight
+    assert len(result.mesh.faces) == 12
+    assert result.parameters["collapsed_triangles_removed"] == 1
+    assert result.mesh.volume_m3 == pytest.approx(float(np.prod(EXTENT_M)), rel=1e-5)
+
+
+# A 10 mm cube centered at (500, 500, 500) mm, written in millimeters (issue #1607).
+_CUBE_CENTER_MM = 500.0
+_CUBE_EDGE_MM = 10.0
+
+
+def _cube_triangles_mm() -> np.ndarray:
+    """The 12 triangles of the cube, shape ``(12, 3, 3)``, in millimeters."""
+    half = _CUBE_EDGE_MM / 2
+    cube = trimesh.creation.box(bounds=[[_CUBE_CENTER_MM - half] * 3, [_CUBE_CENTER_MM + half] * 3])
+    return np.asarray(cube.triangles)
+
+
+def _binary_stl(triangles: np.ndarray) -> bytes:
+    """A binary STL of the given triangles: header, count and one 50-byte record each.
+
+    Written by hand, so that a record may hold any corners, all zero included.
+    """
+    records = np.zeros(
+        len(triangles),
+        dtype=np.dtype([("normal", "<f4", 3), ("corners", "<f4", (3, 3)), ("attr", "<u2")]),
+    )
+    records["corners"] = triangles
+    return bytes(80) + len(triangles).to_bytes(4, "little") + records.tobytes()
+
+
+@pytest.mark.parametrize(
+    "stray",
+    [
+        # An all-zero record: a facet collapsed to the origin.
+        np.zeros((1, 3, 3)),
+        # A facet with two equal corners, 20 m away from the cube.
+        np.array([[[20_000.0, 0.0, 0.0], [20_000.0, 0.0, 0.0], [20_000.0, 1.0, 0.0]]]),
+    ],
+    ids=["zero-record-at-the-origin", "collapsed-facet-20-m-away"],
+)
+def test_isolated_collapsed_facet_leaves_no_stray_vertex(tmp_path: Path, stray: np.ndarray) -> None:
+    # Issue #1607: the corners of a dropped facet stayed in the mesh and widened its bounds.
+    cube_mm = _cube_triangles_mm()
+    path = tmp_path / "cube_with_stray_facet.stl"
+    path.write_bytes(_binary_stl(np.concatenate([cube_mm, stray])))
+    clean = tmp_path / "cube.stl"
+    clean.write_bytes(_binary_stl(cube_mm))
+
+    result = StlReader().read(path, "mm")
+    reference = StlReader().read(clean, "mm")
+
+    assert result.parameters["collapsed_triangles_removed"] == 1
+    assert ImportWarningCode.IMPLAUSIBLE_SIZE not in _codes(result)
+    assert result.warnings == ()
+    assert len(result.mesh.vertices_m) == 8
+    np.testing.assert_array_equal(result.mesh.bounds_m, reference.mesh.bounds_m)
+    np.testing.assert_array_equal(result.mesh.vertices_m, reference.mesh.vertices_m)
+    np.testing.assert_array_equal(result.mesh.faces, reference.mesh.faces)
+    assert result.mesh.diagonal_m == reference.mesh.diagonal_m
+    assert result.mesh.is_watertight
+
+
+def test_stl_with_a_separate_inverted_body_warns(tmp_path: Path) -> None:
+    # Issue #242, finding 2: a 100 mm cube and a separate 80 mm cube with inward normals.
+    # The signed volume of the surface is 1e-3 - 0.512e-3 m3; the bodies hold 1.512e-3 m3.
+    cube = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [100.0, 100.0, 100.0]])
+    inverted = trimesh.creation.box(bounds=[[200.0, 0.0, 0.0], [280.0, 80.0, 80.0]])
+    inverted = trimesh.Trimesh(inverted.vertices, inverted.faces[:, ::-1], process=False)
+    path = tmp_path / "mixed.stl"
+    path.write_bytes(trimesh.exchange.stl.export_stl(trimesh.util.concatenate([cube, inverted])))
+
+    result = StlReader().read(path, "mm")
+
+    assert _codes(result) == {ImportWarningCode.INVERTED}
+    message = result.warnings[0].message
+    assert "1 of the 2 bodies" in message
+    assert "0.000488 m3" in message
+    assert "0.001512 m3" in message
+
+
 def test_stl_without_unit_is_rejected(tmp_path: Path) -> None:
     path = _write_stl(_block_m(), tmp_path / "block.stl")
     with pytest.raises(ModelImportError, match="carry no length unit"):
@@ -128,6 +266,215 @@ def test_garbage_stl_is_rejected(tmp_path: Path) -> None:
         StlReader().read(path, "mm")
 
 
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize(
+    "records",
+    [
+        # Records with every byte zero: each facet collapses to the origin.
+        np.zeros((3, 3, 3)),
+        # Facets with two equal corners, away from the origin.
+        np.array(
+            [
+                [[10.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 5.0, 0.0]],
+                [[0.0, 7.0, 0.0], [0.0, 7.0, 3.0], [0.0, 7.0, 3.0]],
+            ]
+        ),
+    ],
+    ids=["all-zero-records", "facets-with-two-equal-corners"],
+)
+def test_stl_of_only_collapsed_facets_is_rejected(tmp_path: Path, records: np.ndarray) -> None:
+    # Issue #1651: the import warned of a NumPy division and reported an implausible size
+    # and an open surface instead of saying that the file holds no usable triangle.
+    path = tmp_path / "collapsed_only.stl"
+    path.write_bytes(_binary_stl(records))
+
+    with pytest.raises(
+        ModelImportError, match=rf"contains no triangles with an area: all {len(records)} facets"
+    ):
+        StlReader().read(path, "mm")
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("zero_records", [11, 12, 13])
+def test_stl_with_as_many_collapsed_facets_as_good_ones_imports(
+    tmp_path: Path, zero_records: int
+) -> None:
+    # Issue #1651 review: the check for a file of only collapsed facets compared the count
+    # removed with the triangles left, so a file whose facets were half collapsed was refused.
+    cube_mm = _cube_triangles_mm()
+    path = tmp_path / "cube_with_zero_records.stl"
+    path.write_bytes(_binary_stl(np.concatenate([cube_mm, np.zeros((zero_records, 3, 3))])))
+
+    result = StlReader().read(path, "mm")
+
+    assert result.parameters["collapsed_triangles_removed"] == zero_records
+    assert len(result.mesh.faces) == len(cube_mm)
+    assert result.warnings == ()
+    assert result.mesh.is_watertight
+
+
+def _two_solid_ascii_mm() -> tuple[str, str]:
+    """ASCII text of a 100 mm cube ('casting') and of a separate box ('riser')."""
+    casting = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [100.0, 100.0, 100.0]])
+    riser = trimesh.creation.box(bounds=[[200.0, 0.0, 0.0], [260.0, 60.0, 80.0]])
+    return (
+        trimesh.exchange.stl.export_stl_ascii(casting).replace("solid ", "solid casting", 1),
+        trimesh.exchange.stl.export_stl_ascii(riser).replace("solid ", "solid riser", 1),
+    )
+
+
+def test_complete_two_solid_ascii_stl_imports_both_solids(tmp_path: Path) -> None:
+    casting, riser = _two_solid_ascii_mm()
+    path = tmp_path / "two.stl"
+    path.write_text(casting + riser, encoding="ascii")
+
+    result = StlReader().read(path, "mm")
+
+    assert result.warnings == ()
+    assert len(result.mesh.faces) == 24
+    assert result.mesh.volume_m3 == pytest.approx(1e-3 + 0.288e-3, rel=1e-9)
+
+
+@pytest.mark.parametrize(
+    "cut",
+    ["second-solid-cut-mid-file", "second-solid-without-endsolid", "single-solid-cut"],
+)
+def test_truncated_ascii_stl_is_rejected(tmp_path: Path, cut: str) -> None:
+    # Issue #242, finding 7: the riser was dropped without a warning, and a cut single
+    # solid was reported as containing no triangles.
+    casting, riser = _two_solid_ascii_mm()
+    if cut == "second-solid-cut-mid-file":
+        text = casting + riser[: len(riser) // 2]
+    elif cut == "second-solid-without-endsolid":
+        text = casting + riser.rstrip().rsplit("\n", 1)[0] + "\n"
+    else:
+        text = casting[: len(casting) // 2]
+    path = tmp_path / "cut.stl"
+    path.write_text(text, encoding="ascii")
+
+    with pytest.raises(ModelImportError, match=r"truncated.*'solid'.*'endsolid'"):
+        StlReader().read(path, "mm")
+
+
+def test_ascii_stl_with_a_facet_that_was_not_read_is_rejected(tmp_path: Path) -> None:
+    casting, _ = _two_solid_ascii_mm()
+    empty_facet = "facet normal 0 0 1\nouter loop\nendloop\nendfacet\n"
+    text = casting.replace("\nendsolid", "\n" + empty_facet + "endsolid", 1)
+    path = tmp_path / "facets.stl"
+    path.write_text(text, encoding="ascii")
+
+    with pytest.raises(ModelImportError, match="13 'facet' lines but 12 triangles"):
+        StlReader().read(path, "mm")
+
+
+def _ascii_block_stl() -> bytes:
+    return trimesh.exchange.stl.export_stl_ascii(_block_m()).encode("ascii")
+
+
+@pytest.mark.parametrize(
+    ("make", "ignored"),
+    [
+        (lambda d: codecs.BOM_UTF8 + d, 0),
+        (lambda d: d + bytes(64), 64),
+        (lambda d: d.replace(b"\n", b"\r\n"), 0),
+    ],
+    ids=["utf8-bom", "zero-padding", "crlf-line-ends"],
+)
+def test_complete_ascii_stl_variants_import(
+    tmp_path: Path, make: Callable[[bytes], bytes], ignored: int
+) -> None:
+    # A byte order mark, zero padding and other line ends must not make a complete ASCII
+    # file look truncated or binary.
+    path = tmp_path / "block.stl"
+    path.write_bytes(make(_ascii_block_stl()))
+
+    result = StlReader().read(path, "m")
+
+    assert result.warnings == ()
+    assert len(result.mesh.faces) == 12
+    assert result.mesh.is_watertight
+    assert result.parameters["trailing_bytes_ignored"] == ignored
+
+
+@pytest.mark.parametrize("separator", [b" ", b"\r"], ids=["one-line", "cr-line-ends"])
+def test_unparsable_ascii_stl_reports_the_parse_error(tmp_path: Path, separator: bytes) -> None:
+    # The parser cannot read these, and its error is more accurate than a claim that the
+    # file is truncated, which the keyword count would make (no keyword starts a line).
+    path = tmp_path / "unparsable.stl"
+    path.write_bytes(_ascii_block_stl().replace(b"\n", separator))
+
+    with pytest.raises(ModelImportError, match="cannot parse STL file"):
+        StlReader().read(path, "m")
+
+
+@pytest.mark.parametrize(
+    "data",
+    [b" " * 100, b"this is a text file, not a model\n" * 4],
+    ids=["spaces", "prose"],
+)
+def test_text_that_is_not_an_stl_is_not_called_a_truncated_binary(
+    tmp_path: Path, data: bytes
+) -> None:
+    path = tmp_path / "notes.stl"
+    path.write_bytes(data)
+
+    with pytest.raises(ModelImportError, match="is not an STL file") as info:
+        StlReader().read(path, "m")
+    assert "truncated" not in str(info.value)
+
+
+def _binary_block_stl() -> bytes:
+    """A valid binary STL of the 12-triangle block: an 84-byte header and 50 bytes each."""
+    data = trimesh.exchange.stl.export_stl(_block_m())
+    assert len(data) == 84 + 50 * 12
+    return data
+
+
+def _with_count(data: bytes, count: int) -> bytes:
+    return data[:80] + count.to_bytes(4, "little") + data[84:]
+
+
+@pytest.mark.parametrize(
+    ("make", "match"),
+    [
+        (lambda d: _with_count(d, 13), r"truncated.*declares 13 triangles.*600 bytes follow"),
+        (lambda d: d[:-10], r"truncated.*declares 12 triangles.*590 bytes follow"),
+        (lambda d: _with_count(d, 11), r"triangle count.*declares 11 triangles.*600 bytes"),
+        (lambda d: d + bytes(range(1, 51)), r"triangle count.*declares 12 triangles.*650 bytes"),
+        (lambda d: d[:40], r"too short.*40 bytes"),
+    ],
+    ids=["count-too-high", "cut-by-10-bytes", "count-too-low", "extra-record", "no-header"],
+)
+def test_binary_stl_with_wrong_size_is_rejected(
+    tmp_path: Path, make: Callable[[bytes], bytes], match: str
+) -> None:
+    # Issue #242, finding 7: all of these used to say 'contains no triangles'.
+    path = tmp_path / "bad.stl"
+    path.write_bytes(make(_binary_block_stl()))
+
+    with pytest.raises(ModelImportError, match=match):
+        StlReader().read(path, "m")
+
+
+@pytest.mark.parametrize(
+    "padding",
+    [b"\n\x01\x02\x03\x04\x05\x06\x07", bytes(120)],
+    ids=["8-bytes-shorter-than-a-triangle", "120-zero-bytes"],
+)
+def test_binary_stl_with_padding_imports_and_records_it(tmp_path: Path, padding: bytes) -> None:
+    # Padding that cannot hold a lost triangle (shorter than one record, or all zero) is
+    # ignored and recorded in the reader parameters.
+    path = tmp_path / "padded.stl"
+    path.write_bytes(_binary_block_stl() + padding)
+
+    result = StlReader().read(path, "m")
+
+    assert result.warnings == ()
+    assert len(result.mesh.faces) == 12
+    assert result.mesh.is_watertight
+    assert result.parameters["trailing_bytes_ignored"] == len(padding)
+
+
 def test_registry_dispatches_by_suffix_and_reports_unsupported(tmp_path: Path) -> None:
     registry = ReaderRegistry([StlReader()])
     assert registry.suffixes == frozenset({".stl"})
@@ -136,6 +483,58 @@ def test_registry_dispatches_by_suffix_and_reports_unsupported(tmp_path: Path) -
         registry.reader_for(tmp_path / "part.step")
     with pytest.raises(FileNotFoundError):
         registry.read(tmp_path / "missing.stl", "mm")
+
+
+@pytest.mark.parametrize(
+    ("name", "wanted"),
+    [
+        ("part.OBJ", "'.obj' files"),  # a suffix that no reader handles
+        ("part", "files without a suffix"),
+        (".stl", "files without a suffix"),  # just the suffix is a name
+        ("part.stl.", "files without a suffix"),
+    ],
+)
+def test_the_no_reader_message_says_which_suffix_is_missing(name: str, wanted: str) -> None:
+    with pytest.raises(UnsupportedFormatError) as caught:
+        ReaderRegistry([StlReader()]).reader_for(Path("models", name))
+    assert str(caught.value) == f"no reader for {wanted}; supported: .stl"
+
+
+def _suffix_on_3_14(path: PurePath) -> str:
+    """The suffix as Python 3.14 documents it: leading dots are ignored."""
+    _, dot, last = path.name.lstrip(".").rpartition(".")
+    return dot + last if dot else ""
+
+
+@pytest.mark.parametrize("pathlib_rules", ["as installed", "as on 3.14"])
+@pytest.mark.parametrize("name", ["..stl", "...stl", "..STL", ".a.stl", "a..stl"])
+def test_a_name_with_leading_dots_has_a_reader_on_every_python_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, pathlib_rules: str
+) -> None:
+    path = _write_stl(_block_m(), tmp_path / name)
+    if pathlib_rules == "as on 3.14":
+        monkeypatch.setattr(PurePath, "suffix", property(_suffix_on_3_14))
+    registry = ReaderRegistry([StlReader()])
+
+    assert registry.reader_for(path).name == "stl"
+    assert registry.reader_for(str(path)).name == "stl"
+    assert registry.read(path, "m").reader == "stl"
+
+
+@pytest.mark.parametrize(
+    ("name", "stem", "suffix"),
+    [
+        ("..stl", ".", ".stl"),
+        ("...STL", "..", ".STL"),
+        ("a.tar.gz", "a.tar", ".gz"),
+        (".stl", ".stl", ""),
+        ("stl", "stl", ""),
+        ("a.", "a.", ""),
+        ("..", "..", ""),
+    ],
+)
+def test_split_model_file_name_follows_python_3_13(name: str, stem: str, suffix: str) -> None:
+    assert split_model_file_name(Path("a.b", name)) == (stem, suffix)
 
 
 def test_registry_refuses_duplicate_suffix_unless_replacing() -> None:

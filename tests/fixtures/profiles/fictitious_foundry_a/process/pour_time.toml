@@ -1,0 +1,60 @@
+# FICTITIOUS pour time methods, coefficient and chart.
+[[records]]
+kind = "pour_time_method"
+id = "a_sqrt_mass_stopper_to_riser"
+method = "sqrt_mass"
+start_event = "FICTITIOUS: the ladle stopper opens"
+stop_event = "FICTITIOUS: metal shows in the riser"
+mass_basis = "gross_poured"
+description = "FICTITIOUS pour time method of foundry A."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test fixture value."
+
+[[records]]
+kind = "pour_time_method"
+id = "a_chart_stopper_to_riser"
+method = "chart"
+start_event = "FICTITIOUS: the ladle stopper opens"
+stop_event = "FICTITIOUS: metal shows in the riser"
+mass_basis = "casting"
+table = "mass_time_chart"
+description = "FICTITIOUS chart method of foundry A."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test fixture value."
+
+[[parameters]]
+id = "pour_time_coefficient_s_per_kg0_5"
+entry_id = "a_pour_time_coefficient_steel"
+value = 1.111
+unit = "s/kg^0.5"
+mass_basis = "gross_poured"
+pour_time_definition = "a_sqrt_mass_stopper_to_riser"
+valid_range = { min = 1.0, max = 1.2, unit = "s/kg^0.5" }
+applies_to = { alloy_family = "cast_steel" }
+description = "FICTITIOUS coefficient s of tau = s * sqrt(m)."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test fixture value."
+
+[[tables]]
+id = "mass_time_chart"
+entry_id = "a_mass_time_chart_steel"
+x_quantity = "mass_kg"
+x = [10.0, 100.0, 1000.0]
+y = [11.0, 22.0, 33.0]
+y_unit = "s"
+applies_to = { alloy_family = "cast_steel" }
+description = "FICTITIOUS mass-time chart of foundry A."
+confidence = "low"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test fixture value."

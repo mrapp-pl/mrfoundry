@@ -5,12 +5,20 @@ from __future__ import annotations
 import json
 import math
 import tracemalloc
+from collections.abc import Callable
+from dataclasses import replace
+from fractions import Fraction
+from typing import Any
 
 import numpy as np
 import pytest
 from scipy import ndimage
+from scipy.spatial.transform import Rotation
 
+from mrfoundry.analysis import modulus as modulus_module
+from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
+from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
 from mrfoundry.analysis.hot_spots import (
     DEFAULT_MIN_PROMINENCE_DIAGONALS,
     HOT_SPOT_METHOD,
@@ -26,12 +34,13 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
     casting_modulus,
+    region_modulus,
 )
 from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import VoxelGrid, generate_voxel_grid
-from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.resolution import MIN_VOXELS_ACROSS_WALL, VOXELS_ACROSS_WALL_QUANTITY
 
 H = 0.0025
 """Grid spacing of most tests, in meters."""
@@ -122,8 +131,8 @@ def test_compact_solids_have_the_hot_spot_at_the_center(name: str) -> None:
         + np.asarray(solid.mesh.vertices_m).max(axis=0) / 2
     )
     h = analysis.field.grid.max_spacing_m
-    # The reported voxel is the core voxel nearest the core centroid: within half a voxel
-    # diagonal of the center when the core is symmetric about it.
+    # The reported voxel is the highest voxel nearest to the middle of the highest voxels:
+    # within half a voxel diagonal of the center when they are symmetric about it.
     assert np.linalg.norm(np.asarray(spot.position_m) - center) <= math.sqrt(3) / 2 * h + 1e-12
     assert np.linalg.norm(np.asarray(spot.core_centroid_m) - center) <= h
     assert solid.inscribed_radius_m is not None
@@ -139,6 +148,9 @@ def test_plate_core_is_the_mid_plane() -> None:
     # center of the plate.
     assert spot.core_voxel_count > 0.5 * (0.2 / H) ** 2
     np.testing.assert_allclose(spot.core_centroid_m, (0.0, 0.0, 0.0), atol=H)
+    # The grid samples the mid-plane evenly: all of it holds the peak value with equal
+    # neighbors, so the position is its middle, within half a voxel diagonal of the center.
+    assert np.linalg.norm(spot.position_m) <= math.sqrt(3) / 2 * H + 1e-12
 
 
 def test_x_junction_hot_spot_is_in_the_crossing() -> None:
@@ -150,6 +162,260 @@ def test_x_junction_hot_spot_is_in_the_crossing() -> None:
     assert abs(y) <= 0.01 + H
     # The inscribed radius at the crossing is larger than in a plate (10 mm).
     assert spot.inscribed_radius_m > 0.01 + H / 2
+
+
+def _distance_to_segment(
+    point: tuple[float, float, float], start: np.ndarray, end: np.ndarray
+) -> float:
+    p = np.asarray(point)
+    along = float(np.clip(np.dot(p - start, end - start) / np.dot(end - start, end - start), 0, 1))
+    return float(np.linalg.norm(p - (start + along * (end - start))))
+
+
+def _junction_axis(solid: t0.T0Solid) -> tuple[np.ndarray, np.ndarray]:
+    """Segment of the centers of the largest inscribed spheres of an L or T junction: the
+    center of the largest circle of the section (``mrfoundry.geometry.t0``), from one end
+    face to the other less the radius."""
+    t = solid.parameters["thickness_m"]
+    depth = solid.parameters["depth_m"]
+    radius = solid.inscribed_radius_m
+    assert radius is not None
+    if solid.name == "l_junction":
+        x, y = radius, radius  # touches both outer faces x = 0 and y = 0
+    else:
+        x, y = 0.0, 5.0 * t / 8.0
+    return np.array([x, y, radius]), np.array([x, y, depth - radius])
+
+
+# The T0 junctions of the issue #241 review, at its spacings: the core follows the
+# mid-planes of the plates, so its centroid lay 15 to 21 mm from the junction (94 mm for an
+# L with 400 mm legs).
+JUNCTIONS = {
+    "l_junction": T0_SOLIDS["l_junction"],
+    "t_junction": T0_SOLIDS["t_junction"],
+    "l_junction_long_legs": t0.l_junction(0.02, 0.4, 0.04),
+    "t_junction_long_web": t0.t_junction(0.02, 0.2, 0.3, 0.04),
+}
+
+
+@pytest.mark.parametrize(
+    ("name", "spacing_m"),
+    [
+        ("l_junction", None),
+        ("l_junction", H),
+        ("t_junction", None),
+        ("t_junction", H),
+        ("l_junction_long_legs", 0.004),
+        ("t_junction_long_web", 0.004),
+    ],
+)
+def test_junction_hot_spot_is_at_the_junction(name: str, spacing_m: float | None) -> None:
+    solid = JUNCTIONS[name]
+    analysis = _analyze(solid.mesh, spacing_m)
+    (spot,) = analysis.hot_spots
+    start, end = _junction_axis(solid)
+    diagonal = math.sqrt(sum(step * step for step in analysis.field.grid.spacing_m))
+    # The voxel holding a point of the axis has its center within half a diagonal of it;
+    # the overestimate of the field (up to one diagonal, module docstring "Threshold") can
+    # give the same or a higher value to a neighbor of that voxel, hence one diagonal. It
+    # is below the 10 mm of the M1 acceptance (ADR 0011, "To verify") at these spacings.
+    assert _distance_to_segment(spot.position_m, start, end) <= diagonal
+    # The core centroid, reported unchanged, is pulled along the plates.
+    assert _distance_to_segment(spot.core_centroid_m, start, end) > diagonal
+    _assert_partition(analysis)
+
+
+def test_position_breaks_ties_by_the_neighbors() -> None:
+    # An L junction 20 mm thick at 4 mm: five voxels across each leg, so the corner and the
+    # mid-planes of the legs have the same distance (12 mm) and the same regional maximum.
+    # The corner voxel has more of the thick section around it.
+    solid = JUNCTIONS["l_junction_long_legs"]
+    analysis = _analyze(solid.mesh, 0.004)
+    (spot,) = analysis.hot_spots
+    field = analysis.field
+    grid = field.grid
+    start, end = _junction_axis(solid)
+    highest = np.argwhere(grid.mask & (field.values_m == spot.inscribed_radius_m))
+    centers = np.asarray(grid.origin_m) + (highest + 0.5) * np.asarray(grid.spacing_m)
+    reach = max(_distance_to_segment(tuple(c), start, end) for c in centers)
+    # The highest value reaches more than half way down the 400 mm legs ...
+    assert reach > solid.parameters["leg_m"] / 2
+    # ... but the position is the corner, within one voxel diagonal of the axis.
+    diagonal = math.sqrt(sum(step * step for step in grid.spacing_m))
+    assert _distance_to_segment(spot.position_m, start, end) <= diagonal
+    assert field.values_m[spot.index] == spot.inscribed_radius_m
+
+
+def _hot_set_distances_m(solid: t0.T0Solid, point_m: np.ndarray) -> tuple[float, float]:
+    """Distance from a point, in the frame of a T0 cylinder, plate or junction, to the set
+    of the centers of its largest inscribed spheres (its flat maximum) and to the middle of
+    that set."""
+    p = np.asarray(point_m, dtype=np.float64)
+    if solid.name == "plate":
+        t = solid.parameters["thickness_m"]
+        half = np.array(
+            [(solid.parameters["length_m"] - t) / 2, (solid.parameters["width_m"] - t) / 2, 0.0]
+        )
+        return float(np.linalg.norm(p - np.clip(p, -half, half))), float(np.linalg.norm(p))
+    if solid.name == "cylinder":
+        reach = solid.parameters["height_m"] / 2 - solid.parameters["radius_m"]
+        start, end = np.array([0.0, 0.0, -reach]), np.array([0.0, 0.0, reach])
+    elif solid.name == "x_junction":
+        radius = solid.inscribed_radius_m
+        assert radius is not None
+        depth = solid.parameters["depth_m"]
+        start, end = np.array([0.0, 0.0, radius]), np.array([0.0, 0.0, depth - radius])
+    else:
+        start, end = _junction_axis(solid)
+    middle = (start + end) / 2
+    return _distance_to_segment(tuple(p), start, end), float(np.linalg.norm(p - middle))
+
+
+def _tilted(
+    solid: t0.T0Solid, angles_deg: tuple[float, float, float]
+) -> tuple[SurfaceMesh, Callable[[Any], np.ndarray]]:
+    """The solid rotated about the center of its bounding box by the extrinsic x, y, z
+    angles, and the map of a point of the rotated solid back to the frame of the solid."""
+    vertices = np.asarray(solid.mesh.vertices_m, dtype=np.float64)
+    center = (vertices.min(axis=0) + vertices.max(axis=0)) / 2
+    rotation = Rotation.from_euler("xyz", angles_deg, degrees=True)
+    mesh = SurfaceMesh.from_arrays(
+        rotation.apply(vertices - center) + center,
+        np.asarray(solid.mesh.faces),
+        merge_vertices=False,
+    )
+
+    def back(point_m: Any) -> np.ndarray:
+        return np.asarray(rotation.inv().apply(np.asarray(point_m) - center) + center)
+
+    return mesh, back
+
+
+@pytest.mark.parametrize(("name", "angles_deg"), [("plate", (5, 3, 0)), ("cylinder", (1, 2, 0))])
+def test_position_on_a_tilted_flat_maximum_lies_on_it(
+    name: str, angles_deg: tuple[float, float, float]
+) -> None:
+    # Module docstring, "Core and position", limitation: on a flat maximum tilted against
+    # the grid the position lies on the flat maximum (the mid-plane, the axis), not
+    # necessarily in its middle; the core centroid lies in the middle.
+    solid = T0_SOLIDS[name]
+    mesh, back = _tilted(solid, angles_deg)
+    analysis = _analyze(mesh)
+    (spot,) = analysis.hot_spots
+    assert not spot.warnings
+    diagonal = math.sqrt(sum(step * step for step in analysis.field.grid.spacing_m))
+    # The voxel holding a point of the flat maximum has its center within half a diagonal;
+    # the overestimate of the field can give a neighbor the highest value (see
+    # test_junction_hot_spot_is_at_the_junction), hence one diagonal.
+    to_set, to_middle = _hot_set_distances_m(solid, back(spot.position_m))
+    assert to_set <= diagonal
+    # Measured, module docstring: here the position is farther from the middle than the
+    # 10 mm of the M1 acceptance (ADR 0011, "To verify").
+    assert to_middle > 0.01
+    # The core is the whole flat maximum, symmetric about its middle.
+    assert _hot_set_distances_m(solid, back(spot.core_centroid_m))[1] <= diagonal
+    _assert_partition(analysis)
+
+
+TILT_ANGLES_DEG = ((1, 2, 0), (5, 3, 0), (33, -12, 7), (10, 20, 30))
+"""Rotations of the tilted-solid measurement of the module docstring, extrinsic x, y, z."""
+
+TILTED_SOLIDS = ("cylinder", "plate", "l_junction", "t_junction", "x_junction")
+
+# Measured (module docstring, "Core and position"), in meters, the largest over the
+# rotations and the two grids: the distance from the position to the flat maximum, ...
+TILTED_TO_FLAT_MAXIMUM_M = {
+    "cylinder": 0.0047,
+    "plate": 0.0019,
+    "l_junction": 0.0016,
+    "t_junction": 0.0020,
+    "x_junction": 0.0017,
+}
+# ... to its middle ...
+TILTED_TO_MIDDLE_M = {
+    "cylinder": 0.0528,
+    "plate": 0.0549,
+    "l_junction": 0.0381,
+    "t_junction": 0.0339,
+    "x_junction": 0.0308,
+}
+# ... and the shift of the position between h = 4 mm and h/2.
+TILTED_SHIFT_M = {
+    "cylinder": 0.0670,
+    "plate": 0.0479,
+    "l_junction": 0.0581,
+    "t_junction": 0.0524,
+    "x_junction": 0.0309,
+}
+
+
+@pytest.mark.slow
+def test_position_on_junctions_over_a_sweep_of_spacings() -> None:
+    # The junction measurement of the module docstring ("Core and position"): the default
+    # grid and every requested spacing from 1.5 to 5 mm in steps of 0.05 mm.
+    spacings: list[float | None] = [None, *(round(0.0015 + 0.00005 * k, 5) for k in range(71))]
+    worst: dict[str, tuple[float, float]] = {}
+    for name in ("l_junction", "t_junction"):
+        solid = T0_SOLIDS[name]
+        for spacing_m in spacings:
+            analysis = _analyze(solid.mesh, spacing_m)
+            (spot,) = analysis.hot_spots
+            diagonal = math.sqrt(sum(step * step for step in analysis.field.grid.spacing_m))
+            to_axis = _hot_set_distances_m(solid, np.asarray(spot.position_m))[0]
+            if to_axis > worst.get(name, (0.0, 0.0))[0]:
+                worst[name] = (to_axis, to_axis / diagonal)
+    assert worst["l_junction"][0] == pytest.approx(0.0036, abs=1e-4)
+    assert worst["t_junction"][0] == pytest.approx(0.0043, abs=1e-4)
+    assert max(ratio for _, ratio in worst.values()) == pytest.approx(0.52, abs=0.01)
+
+
+@pytest.mark.slow
+def test_position_on_tilted_solids() -> None:
+    # The tilted-solid measurement of the module docstring ("Core and position").
+    to_set: dict[str, float] = {}
+    to_middle: dict[str, float] = {}
+    warned = []
+    for name in TILTED_SOLIDS:
+        solid = T0_SOLIDS[name]
+        for angles_deg in TILT_ANGLES_DEG:
+            mesh, back = _tilted(solid, angles_deg)
+            for spacing_m in (None, H):
+                analysis = _analyze(mesh, spacing_m)
+                (spot,) = analysis.hot_spots
+                if spot.warnings:
+                    warned.append((name, angles_deg, spacing_m))
+                    continue
+                diagonal = math.sqrt(sum(s * s for s in analysis.field.grid.spacing_m))
+                on_set, off_middle = _hot_set_distances_m(solid, back(spot.position_m))
+                assert on_set <= diagonal
+                to_set[name] = max(to_set.get(name, 0.0), on_set)
+                to_middle[name] = max(to_middle.get(name, 0.0), off_middle)
+    # The plate rotated by (1, 2, 0) degrees at 2.5 mm holds an unresolved maximum: its
+    # core is cut at the saddle and the hot spot warns (module docstring, "Warnings").
+    assert warned == [("plate", (1, 2, 0), H)]
+    assert to_set == pytest.approx(TILTED_TO_FLAT_MAXIMUM_M, abs=1e-4)
+    assert to_middle == pytest.approx(TILTED_TO_MIDDLE_M, abs=1e-4)
+
+
+@pytest.mark.slow
+def test_convergence_on_tilted_solids() -> None:
+    # The convergence check h vs h/2 at 4 mm on the tilted solids (module docstring, "Core
+    # and position"): the position moves along the flat maximum, but the coarse position
+    # still lies in the fine core, so the check does not warn.
+    shifts: dict[str, float] = {}
+    warned = []
+    for name in TILTED_SOLIDS:
+        for angles_deg in TILT_ANGLES_DEG:
+            mesh, _ = _tilted(T0_SOLIDS[name], angles_deg)
+            convergence = hot_spot_convergence(mesh, 0.004)
+            (match,) = convergence.comparison.matches
+            if convergence.warnings:
+                warned.append((name, angles_deg))
+                continue
+            assert match.position_converged
+            shifts[name] = max(shifts.get(name, 0.0), match.shift_m)
+    assert warned == [("plate", (1, 2, 0))]
+    assert shifts == pytest.approx(TILTED_SHIFT_M, abs=1e-4)
 
 
 def test_dumbbell_has_two_hot_spots_and_one_neck() -> None:
@@ -184,6 +450,36 @@ def test_dumbbell_zone_moduli_exclude_the_neck() -> None:
     # The zones share the whole casting surface.
     total = big.cooling_area_m2 + small.cooling_area_m2
     assert total == pytest.approx(DUMBBELL.area_m2)
+
+
+def test_zone_moduli_scan_the_labels_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Review finding: every zone validated and rescanned the whole label array (its voxel
+    # count and its contact area), so the time grew with zones x cells. The zones are now
+    # checked once and counted in one pass, with the same results.
+    analysis = _analyze(DUMBBELL)
+    grid = analysis.field.grid
+    expected = tuple(
+        region_modulus(grid, analysis.zones, spot.zone, DUMBBELL.triangles_m)
+        for spot in analysis.hot_spots
+    )
+    calls = 0
+    original = modulus_module._labels
+
+    def counting_labels(*args: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        return original(*args)
+
+    def no_contact_per_zone(*args: Any) -> float:
+        raise AssertionError("the contact area is counted for all zones at once")
+
+    monkeypatch.setattr(modulus_module, "_labels", counting_labels)
+    monkeypatch.setattr(modulus_module, "_contact_area_m2", no_contact_per_zone)
+    moduli = zone_moduli(analysis, DUMBBELL.triangles_m)
+
+    assert calls == 1
+    assert moduli == expected
+    assert len(moduli) == 2
 
 
 def test_prominence_threshold_selects_the_hot_spots() -> None:
@@ -333,6 +629,25 @@ def test_unresolved_maximum_does_not_pull_the_position_into_the_neck() -> None:
     assert spot.position_m[0] < 0.03
 
 
+def test_unresolved_saddle_is_reported() -> None:
+    coarse = _analyze(TWIN_CUBES)
+    (spot,) = coarse.hot_spots
+    (warning,) = spot.warnings
+    assert warning.value is not None
+    # The highest saddle of the unresolved maximum (the second cube, peak 15 mm like the
+    # first): its peak minus its prominence, within the threshold of the hot spot's peak, so
+    # the core stops at it.
+    assert spot.unresolved_saddle_m is not None
+    assert spot.unresolved_saddle_m == pytest.approx(spot.inscribed_radius_m - warning.value)
+    assert spot.inscribed_radius_m - coarse.min_prominence_m < spot.unresolved_saddle_m
+    assert spot.to_provenance()["unresolved_saddle_m"] == spot.unresolved_saddle_m
+
+    # Without an unresolved maximum there is no saddle.
+    fine = _analyze(TWIN_CUBES, H / 2)
+    assert all(s.unresolved_saddle_m is None for s in fine.hot_spots)
+    assert all(s.to_provenance()["unresolved_saddle_m"] is None for s in fine.hot_spots)
+
+
 def test_no_warning_below_half_the_threshold() -> None:
     field = distance_field_m(generate_voxel_grid(TWIN_CUBES, H).grid)
     # Prominence 2.5 mm: at or below half of a 5 mm threshold, so no warning.
@@ -453,12 +768,14 @@ def test_unresolved_hot_spot_warns() -> None:
     coarse = _analyze(plate.mesh, 0.008)
     fine = _analyze(plate.mesh, H)
 
-    (warning,) = coarse.warnings
+    # The plate is also the thinnest wall, which warns once more on the analysis (#983).
+    warning, wall_warning = coarse.warnings
     assert warning.code == WarningCode.OUT_OF_RANGE
     assert warning.quantity == HOT_SPOT_VOXELS_ACROSS_QUANTITY
     assert warning.value is not None
     assert warning.value < 4.0
     assert coarse.hot_spots[0].warnings == (warning,)
+    assert wall_warning.quantity == VOXELS_ACROSS_WALL_QUANTITY
     assert coarse.has_warnings
     assert not fine.has_warnings
 
@@ -495,15 +812,99 @@ def test_voxels_across_a_wall_count_like_the_thinnest_wall_estimate(voxels: int)
     assert grid_warns == bool(spot.warnings)
 
 
+def _block_with_fin(fin_voxels: int) -> SurfaceMesh:
+    # A 60 mm block with a fin of `fin_voxels` voxels of WALL_VOXEL_H attached: the fin's
+    # mid-plane drains into the block, so the only hot spot is in the block.
+    fin_m = fin_voxels * WALL_VOXEL_H
+    return _boxes(
+        ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
+        ((0.06, 0.0, 0.02), (0.2, 0.06, 0.02 + fin_m)),
+    )
+
+
+@pytest.mark.parametrize("voxels", [2, 3, 4, 5])
+def test_a_wall_too_thin_for_the_grid_warns_without_a_hot_spot_in_it(voxels: int) -> None:
+    # Issue #983: a wall of 3 voxels that holds no hot spot gave no rule-11 warning, while
+    # the thinnest-wall check of the grid warned for the same wall.
+    generated = generate_voxel_grid(_block_with_fin(voxels), WALL_VOXEL_H)
+    analysis = find_hot_spots(distance_field_m(generated.grid))
+
+    (spot,) = analysis.hot_spots
+    assert not spot.warnings
+    wall = [w for w in analysis.warnings if w.quantity == VOXELS_ACROSS_WALL_QUANTITY]
+    grid_warns = VOXELS_ACROSS_WALL_QUANTITY in {w.quantity for w in generated.warnings}
+    assert grid_warns == bool(wall)
+    if voxels < MIN_VOXELS_ACROSS_WALL:
+        (warning,) = wall
+        assert analysis.warnings == (warning,)
+        assert warning.code == WarningCode.OUT_OF_RANGE
+        assert warning.value == pytest.approx(voxels)
+        assert warning.valid_range is not None
+        assert warning.valid_range.min == MIN_VOXELS_ACROSS_WALL
+        assert "hot spots" in warning.message
+        record = json.loads(json.dumps(analysis.to_provenance(), allow_nan=False))
+        assert record["warnings"] == [warning_provenance(warning)]
+        assert record["hot_spots"][0]["warnings"] == []
+    else:
+        assert not analysis.has_warnings
+
+
+def test_a_wall_too_thin_for_the_grid_warns_beside_its_hot_spot() -> None:
+    # A plate of 3 voxels holds its hot spot: both the hot spot and the wall warn.
+    plate = t0.plate(3 * WALL_VOXEL_H, 0.1, 0.1)
+    analysis = find_hot_spots(distance_field_m(generate_voxel_grid(plate.mesh, WALL_VOXEL_H).grid))
+    (spot,) = analysis.hot_spots
+    (spot_warning,) = spot.warnings
+    assert spot_warning.quantity == HOT_SPOT_VOXELS_ACROSS_QUANTITY
+    (wall_warning,) = (w for w in analysis.warnings if w.quantity == VOXELS_ACROSS_WALL_QUANTITY)
+    assert analysis.warnings == (spot_warning, wall_warning)
+    assert wall_warning.value == pytest.approx(spot_warning.value)
+
+
+def _block_with_short_rib(rib_voxels: int) -> DistanceField:
+    # A cube of 40 voxels of H with a rib of 3 voxels across, 40 wide and `rib_voxels` long
+    # on one face.
+    mask = np.zeros((44 + rib_voxels, 44, 44), dtype=bool)
+    mask[2:42, 2:42, 2:42] = True
+    mask[42 : 42 + rib_voxels, 2:42, 20:23] = True
+    return distance_field_m(VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(H, H, H)))
+
+
+def test_a_long_rib_too_thin_for_the_grid_warns() -> None:
+    # From 7 voxels length on, the thinnest-wall estimate sees the 3-voxel rib.
+    analysis = find_hot_spots(_block_with_short_rib(7))
+    (warning,) = analysis.warnings
+    assert warning.quantity == VOXELS_ACROSS_WALL_QUANTITY
+    assert warning.value == pytest.approx(3.0)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=ValueError,
+    reason=(
+        "follow-up of issue #983: the thinnest-wall estimate takes ridges only, so a 3-voxel "
+        "rib up to 5 or 6 voxels long on a thicker section is not counted as a wall (module "
+        "docstring, 'Warnings'); how to measure it needs a decision"
+    ),
+)
+@pytest.mark.parametrize("rib_voxels", [3, 5])
+def test_a_short_rib_too_thin_for_the_grid_warns(rib_voxels: int) -> None:
+    analysis = find_hot_spots(_block_with_short_rib(rib_voxels))
+    (warning,) = (w for w in analysis.warnings if w.quantity == VOXELS_ACROSS_WALL_QUANTITY)
+    assert warning.value == pytest.approx(3.0)
+
+
 def test_voxels_across_use_the_largest_edge() -> None:
     # 3 voxels of 5 mm across the plate, along the finest axis of an anisotropic grid
     # whose largest edge is 7.5 mm: 2 voxels of the largest edge.
     plate = t0.plate(3 * WALL_VOXEL_H, 0.15, 0.15)
     spacing = (1.5 * WALL_VOXEL_H, 1.5 * WALL_VOXEL_H, WALL_VOXEL_H)
     analysis = find_hot_spots(distance_field_m(generate_voxel_grid(plate.mesh, spacing).grid))
-    (warning,) = analysis.warnings
+    warning, wall_warning = analysis.warnings
     assert warning.quantity == HOT_SPOT_VOXELS_ACROSS_QUANTITY
     assert warning.value == pytest.approx(2.0)
+    assert wall_warning.quantity == VOXELS_ACROSS_WALL_QUANTITY
+    assert wall_warning.value == pytest.approx(2.0)
 
 
 @pytest.mark.parametrize("bad", [math.nan, math.inf, -1e-3])
@@ -522,6 +923,21 @@ def test_invalid_field_values_are_rejected(bad: float) -> None:
     mask[1, 1, 1] = False
     outside = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(H, H, H))
     assert find_hot_spots(DistanceField(grid=outside, values_m=values)).hot_spots
+
+
+def test_a_field_larger_than_its_grid_is_rejected() -> None:
+    # No voxel center inside the grid is farther than the grid diagonal from the nearest
+    # outside voxel center. A larger value is not a distance field of this grid; the
+    # thinnest-wall estimate ran out of memory on such a field (1e12 m on a 1 mm grid).
+    grid = VoxelGrid(
+        mask=np.ones((4, 4, 4), dtype=bool), origin_m=(0.0, 0.0, 0.0), spacing_m=(H, H, H)
+    )
+    diagonal_m = math.sqrt(3.0) * 4 * H
+    values = np.full(grid.shape, H)
+    assert find_hot_spots(DistanceField(grid=grid, values_m=values)).hot_spots
+    values[1, 1, 1] = 1.01 * diagonal_m
+    with pytest.raises(ValueError, match="grid diagonal"):
+        find_hot_spots(DistanceField(grid=grid, values_m=values))
 
 
 SPHERE_COARSE_H = 0.1 / 6
@@ -587,19 +1003,109 @@ def test_every_zone_gets_the_voxel_volume_warning() -> None:
     assert not any(m.warnings for m in fine)
 
 
+def _block_field(spacing_m: float) -> DistanceField:
+    """The float64 distance field of an 8 x 8 x 8 block of cells, padded by one empty layer.
+
+    At 1e102 m the cell volume of 1e306 m^3 is finite, but the 512 cells of the block
+    overflow float64. The edt package computes in float32, which cannot hold distances of
+    that size, so the field is the exact float64 transform of SciPy.
+    """
+    mask = np.zeros((10, 10, 10), dtype=bool)
+    mask[1:9, 1:9, 1:9] = True
+    grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(spacing_m,) * 3)
+    values = np.asarray(ndimage.distance_transform_edt(mask, sampling=grid.spacing_m))
+    return DistanceField(grid=grid, values_m=values)
+
+
+@pytest.mark.filterwarnings("error")
+def test_a_zone_volume_that_overflows_raises() -> None:
+    """A zone volume that overflows to inf raises, though the cell volume is finite (#1600).
+
+    Without the check, ``zone_volume_m3`` was inf, with no warning. The message is the one
+    of :attr:`VoxelGrid.volume_m3` for the same voxels, with the name of the checked value.
+    """
+    field = _block_field(1e102)
+    with pytest.raises(ValueError, match=r"^zone_volume_m3 must be finite") as raised:
+        find_hot_spots(field)
+    with pytest.raises(ValueError, match=r"^volume_m3 must be finite") as from_grid:
+        _ = field.grid.volume_m3
+    assert str(raised.value) == "zone_" + str(from_grid.value)
+
+
+@pytest.mark.filterwarnings("error")
+def test_zone_moduli_of_a_volume_that_overflows_raise() -> None:
+    """The zone moduli raise for a voxel volume that overflows to inf (#1600).
+
+    The zones of a 1 m block are put on the field of the same block of 1e102 m cells.
+    Without the check, the voxel volume of all zones together was inf and gave only a
+    volume deviation warning, and every zone volume and modulus was inf. The surface is a
+    1 m cube near the first voxels, so that its area is finite.
+    """
+    analysis = replace(find_hot_spots(_block_field(1.0)), field=_block_field(1e102))
+    triangles_m = t0.cube(1.0).mesh.triangles_m
+    with pytest.raises(ValueError, match=r"^voxel_volume_m3 must be finite"):
+        zone_moduli(analysis, triangles_m, reference_volume_m3=1.0)
+    with pytest.raises(ValueError, match=r"^volume_m3 must be finite"):
+        zone_moduli(analysis, triangles_m)
+
+
+@pytest.mark.filterwarnings("error")
+def test_zone_moduli_of_zones_whose_sum_overflows_raise() -> None:
+    """The voxel volume of all zones together raises where only the sum overflows (#1600).
+
+    Two separate blocks of 5 x 5 x 5 cells of 1e102 m give two zones of 125 cells, each of a
+    finite 1.25e308 m^3; their sum overflows float64. The zones of the same blocks of 1 m
+    cells are put on the field, as above. Without a reference volume, the sum is not
+    formed, and the moduli of the two zones are finite.
+    """
+
+    def blocks_field(spacing_m: float) -> DistanceField:
+        mask = np.zeros((13, 7, 7), dtype=bool)
+        mask[1:6, 1:6, 1:6] = True
+        mask[7:12, 1:6, 1:6] = True
+        grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(spacing_m,) * 3)
+        values = np.asarray(ndimage.distance_transform_edt(mask, sampling=grid.spacing_m))
+        return DistanceField(grid=grid, values_m=values)
+
+    analysis = replace(find_hot_spots(blocks_field(1.0)), field=blocks_field(1e102))
+    assert len(analysis.hot_spots) == 2
+    triangles_m = t0.cube(1.0).mesh.triangles_m
+    with pytest.raises(ValueError, match=r"^voxel_volume_m3 must be finite"):
+        zone_moduli(analysis, triangles_m, reference_volume_m3=1.0)
+    moduli = zone_moduli(analysis, triangles_m)
+    assert [m.volume_m3 for m in moduli] == [125 * analysis.field.grid.voxel_volume_m3] * 2
+
+
+@pytest.mark.parametrize("spacing_m", [1.0, 1e100])
+def test_zone_volumes_of_a_valid_grid_are_unchanged(spacing_m: float) -> None:
+    """A valid grid gives the same zone volumes, bit for bit, as before the check."""
+    analysis = find_hot_spots(_block_field(spacing_m))
+    voxel_volume_m3 = analysis.field.grid.voxel_volume_m3
+    assert analysis.hot_spots
+    for spot in analysis.hot_spots:
+        assert spot.zone_volume_m3 == float(spot.zone_voxel_count) * voxel_volume_m3
+
+
 def test_provenance_records_the_warnings() -> None:
     # Review #241 finding 9: the provenance dropped the rule-11 warnings.
     analysis = _analyze(T0_SOLIDS["plate"].mesh, 0.008)
-    (warning,) = analysis.warnings
-    expected = {
-        "code": warning.code.value,
-        "quantity": warning.quantity,
-        "value": warning.value,
-        "message": warning.message,
-    }
+    expected = [
+        {
+            "code": warning.code.value,
+            "quantity": warning.quantity,
+            "value": warning.value,
+            "message": warning.message,
+        }
+        for warning in analysis.warnings
+    ]
+    # The warning of the hot spot, then that of the thinnest wall (#983).
+    assert [w["quantity"] for w in expected] == [
+        HOT_SPOT_VOXELS_ACROSS_QUANTITY,
+        VOXELS_ACROSS_WALL_QUANTITY,
+    ]
     record = json.loads(json.dumps(analysis.to_provenance(), allow_nan=False))
-    assert record["warnings"] == [expected]
-    assert record["hot_spots"][0]["warnings"] == [expected]
+    assert record["warnings"] == expected
+    assert record["hot_spots"][0]["warnings"] == expected[:1]
     clean = _analyze(T0_SOLIDS["plate"].mesh, H).to_provenance()
     assert clean["warnings"] == []
     assert clean["hot_spots"][0]["warnings"] == []
@@ -633,6 +1139,38 @@ def test_invalid_input() -> None:
         find_hot_spots(distance_field_m(empty))
 
 
+# Real numbers beyond the float range (issue #1662).
+HUGE_IDS = ["10**400", "-10**400", "Fraction(10**400)"]
+
+
+@pytest.mark.parametrize("flag", [True, False, np.True_])
+def test_a_bool_prominence_threshold_is_rejected(flag: object) -> None:
+    # Issue #1662: True was used as a threshold of 1 m.
+    field = distance_field_m(generate_voxel_grid(T0_SOLIDS["cube"].mesh, 0.01).grid)
+    with pytest.raises(TypeError, match="min_prominence_m must be a real number"):
+        find_hot_spots(field, min_prominence_m=flag)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("huge", [10**400, -(10**400), Fraction(10**400)], ids=HUGE_IDS)
+def test_a_prominence_threshold_beyond_the_float_range_is_rejected(huge: object) -> None:
+    # Issue #1662: an integer too large for a float raised OverflowError.
+    field = distance_field_m(generate_voxel_grid(T0_SOLIDS["cube"].mesh, 0.01).grid)
+    with pytest.raises(ValueError, match="min_prominence_m must be finite and >= 0"):
+        find_hot_spots(field, min_prominence_m=huge)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "threshold", [0, 1, np.float64(0.004), np.float32(0.004), Fraction(1, 250)], ids=repr
+)
+def test_a_prominence_threshold_of_another_real_type_acts_as_its_float(threshold: object) -> None:
+    # Issue #1662: the threshold is used and recorded as the float it converts to.
+    field = distance_field_m(generate_voxel_grid(DUMBBELL, 0.005).grid)
+    analysis = find_hot_spots(field, min_prominence_m=threshold)  # type: ignore[arg-type]
+    expected = find_hot_spots(field, min_prominence_m=float(threshold))  # type: ignore[arg-type]
+    assert type(analysis.min_prominence_m) is float
+    assert json.dumps(analysis.to_provenance()) == json.dumps(expected.to_provenance())
+
+
 def _random_solid(rng: np.random.Generator, kind: str, cells: int = 90) -> DistanceField:
     """A cylinder, sphere or plate with random orientation, size and offset to the grid."""
     h = 0.002
@@ -660,8 +1198,9 @@ def test_spurious_prominence_stays_below_the_default_threshold() -> None:
     # The measurement quoted in the module docstring ("Threshold"): 120 solids.
     rng = np.random.default_rng(1)
     worst = 0.0
+    thin_walls = []
     for kind in ("cylinder", "sphere", "plate"):
-        for _ in range(40):
+        for i in range(40):
             field = _random_solid(rng, kind)
             every = find_hot_spots(field, min_prominence_m=0.0)
             h = field.grid.max_spacing_m
@@ -670,6 +1209,13 @@ def test_spurious_prominence_stays_below_the_default_threshold() -> None:
                     worst = max(worst, spot.prominence_m / h)
             default = find_hot_spots(field)
             assert len(default.hot_spots) == 1
-            assert not default.has_warnings
+            assert not default.hot_spots[0].warnings
+            if default.has_warnings:
+                (warning,) = default.warnings
+                assert warning.quantity == VOXELS_ACROSS_WALL_QUANTITY
+                thin_walls.append((kind, i))
+    # Two tilted cylinders of 5.0 and 4.6 voxels diameter: the thinnest-wall estimate gives
+    # 3.97 and 3.65 voxels, within its error on curved walls (module docstring, "Warnings").
+    assert thin_walls == [("cylinder", 1), ("cylinder", 36)]
     assert worst < UNRESOLVED_PROMINENCE_FRACTION * DEFAULT_MIN_PROMINENCE_DIAGONALS * math.sqrt(3)
     assert worst == pytest.approx(0.78, abs=0.01)

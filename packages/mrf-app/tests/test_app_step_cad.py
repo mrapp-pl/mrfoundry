@@ -6,7 +6,7 @@ STEP does what ``mrf export-step`` does. The models are generated in ``tmp_path`
 
 import math
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -34,7 +34,11 @@ def qapp() -> "QApplication":
 
 
 @pytest.fixture
-def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
+def window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QMessageBox
 
@@ -49,8 +53,7 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
         created.set_language("en")
-        created.close()
-        qapp.processEvents()
+        dispose_window(qapp, created)
 
 
 @pytest.fixture
@@ -66,6 +69,27 @@ def warnings_shown(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
         QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
     )
     return shown
+
+
+@pytest.fixture
+def details_shown(
+    monkeypatch: pytest.MonkeyPatch, warnings_shown: list[tuple[str, str]]
+) -> list[str]:
+    """The "Show Details..." texts of the error dialogs, one per dialog run with exec.
+
+    The dialogs still go to ``warnings_shown``. A plain ``QMessageBox.warning`` has no
+    details part, so it adds nothing here.
+    """
+    from PySide6.QtWidgets import QMessageBox
+
+    details: list[str] = []
+
+    def run(box: QMessageBox) -> None:
+        warnings_shown.append((box.windowTitle(), box.text()))
+        details.append(box.detailedText())
+
+    monkeypatch.setattr(QMessageBox, "exec", run)
+    return details
 
 
 def _finish_job(window: "MainWindow") -> None:
@@ -307,6 +331,37 @@ def test_export_step_adds_the_suffix_and_cancel_writes_nothing(
     assert not (tmp_path / "plain").exists()
 
 
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        ("plain", "plain.step"),
+        ("part.v2", "part.v2.step"),
+        ("part.stp", "part.stp"),
+        ("part.STEP", "part.STEP"),
+        (".zip", ".zip.step"),
+    ],
+)
+def test_step_output_path_adds_the_suffix_unless_the_name_has_one(
+    given: str, expected: str
+) -> None:
+    from mrfoundry.app.main_window import MainWindow
+    from mrfoundry.app.main_window_step import step_output_path
+
+    assert step_output_path(Path(given)) == Path(expected)
+    assert MainWindow.step_output_path(Path(given)) == Path(expected)
+
+
+@pytest.mark.parametrize("given", [".step", ".STEP", ".stp", ".Stp", "dir/.step", "dir/.stp"])
+def test_step_output_path_keeps_a_name_that_is_just_a_step_suffix(given: str) -> None:
+    # Path(".step").suffix is "" (a dot-file name), so the suffix check alone added it
+    # again (#1124).
+    from mrfoundry.app.main_window import MainWindow
+    from mrfoundry.app.main_window_step import step_output_path
+
+    assert step_output_path(Path(given)) == Path(given)
+    assert MainWindow.step_output_path(Path(given)) == Path(given)
+
+
 def test_export_step_error_shows_a_message(
     window: "MainWindow", tmp_path: Path, warnings_shown: list[tuple[str, str]]
 ) -> None:
@@ -377,6 +432,7 @@ def test_unexpected_error_while_storing_the_solid_keeps_the_project(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     warnings_shown: list[tuple[str, str]],
+    details_shown: list[str],
 ) -> None:
     from mrfoundry.app import step_export
 
@@ -389,6 +445,9 @@ def test_unexpected_error_while_storing_the_solid_keeps_the_project(
 
     assert project.is_file()
     assert [title for title, _text in warnings_shown] == ["Solid not stored"]
+    # The main text names only the generic reason; the cause is under "Show Details...".
+    assert "OCCT failure" not in warnings_shown[0][1]
+    assert details_shown == ["RuntimeError: OCCT failure"]
     assert not window.export_step_action.isEnabled()
 
 

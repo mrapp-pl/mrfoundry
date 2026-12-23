@@ -7,7 +7,7 @@ while a Polish window is open in the same process.
 import io
 import re
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -138,7 +138,11 @@ def _write_cube_stl(path: Path, edge: float) -> Path:
 
 
 @pytest.fixture
-def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
+def window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.main import create_main_window
@@ -152,8 +156,7 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     # Translators are installed application-wide: leave the next test in English.
     main_window.set_language("en")
     main_window.project_panel.set_project(None, None)
-    main_window.close()
-    qapp.processEvents()
+    dispose_window(qapp, main_window)
 
 
 def _wait_for_analysis(qapp: "QApplication", window: "MainWindow") -> None:
@@ -300,7 +303,7 @@ def test_an_imported_and_analyzed_model_shows_polish_decimals(
 def test_the_cli_output_keeps_the_dot_while_a_polish_window_is_open(
     window: "MainWindow",
 ) -> None:
-    from mrfoundry.app.cli import _print_analysis
+    from mrfoundry.app.cli_analysis import _print_analysis
     from mrfoundry.app.field_panel import format_mm, format_spacing_mm
     from mrfoundry.app.modulus_text import modulus_texts
     from mrfoundry.app.wall_text import format_with_uncertainty_mm

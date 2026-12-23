@@ -1,6 +1,8 @@
 """Side panel of the open ``.mrcast`` project: its file and the analyses stored in it.
 
-Each stored analysis is one row: when it ran (local time), the voxel spacing (one number,
+The file lines also show the mold top, the parting plane and the alloy (``Project.alloy_id``).
+Each stored analysis is one row: when it ran (local time, or UTC labeled "UTC" when the
+stored time cannot be shown in local time), the voxel spacing (one number,
 or its range with the three edges in the tool tip), the thinnest wall in millimeters (an
 estimate with its uncertainty, "not determined" when part of the solid is not resolved; see
 :mod:`mrfoundry.app.wall_text`), the solidification modulus of the whole casting in
@@ -8,15 +10,19 @@ millimeters (ADR 0005; an en dash for analyses stored before it was computed, se
 :mod:`mrfoundry.app.modulus_text`), and the number of warnings. The columns are as wide as
 their headers and contents, and the panel as wide as the columns. The values come in meters
 from the stored :class:`~mrfoundry.project.AnalysisRecord` and are converted here, for display only
-(rule 1). Selecting a row asks the window to show that analysis's stored distance field.
+(rule 1). A click on a row, or Enter on the selected row, asks the window to show that analysis's
+stored distance field; the arrow keys only move the selection, so moving through the list reads
+no field and opens no message.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QEvent, QLocale, Qt, Signal
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDockWidget,
@@ -28,24 +34,50 @@ from PySide6.QtWidgets import (
 )
 
 from mrfoundry.app.field_panel import format_mm, format_spacing_mm, format_spacing_range_mm
-from mrfoundry.app.modulus_text import modulus_texts
+from mrfoundry.app.modulus_text import (
+    current_modulus_version,
+    modulus_texts,
+    outdated_modulus_version,
+)
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
-from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
+from mrfoundry.app.parting_range import PARTING_HEIGHT_DECIMALS
+from mrfoundry.app.side_panel import (
+    WrapAnywhereLabel,
+    fit_width_to_body,
+    set_scrollable_body,
+)
 from mrfoundry.app.wall_text import (
     PLUS_MINUS,
     format_with_uncertainty_mm,
     wall_not_determined,
 )
-from mrfoundry.core.units import VECTOR_COMPONENT_ZERO_BELOW, display_zero, format_significant
+from mrfoundry.core.units import (
+    LENGTH_ZERO_BELOW_M,
+    VECTOR_COMPONENT_ZERO_BELOW,
+    display_zero,
+    format_significant,
+    m_to_mm,
+)
 from mrfoundry.project import AnalysisRecord, MoldOrientation, MoldUpAxis, Project
 
-__all__ = ["DATE_FORMAT", "DATE_TIME_FORMAT", "MOLD_TOP_LABELS", "ProjectPanel", "mold_top_label"]
+__all__ = [
+    "DATE_FORMAT",
+    "DATE_TIME_FORMAT",
+    "MOLD_TOP_LABELS",
+    "UTC_SUFFIX",
+    "ProjectPanel",
+    "format_analysis_time",
+    "mold_top_label",
+]
 
 DATE_FORMAT = "%Y-%m-%d %H:%M"
 """Date and time of an analysis in the list (local time; not translated)."""
 
 DATE_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 """Date and time of an analysis with seconds, in tool tips and the status bar."""
+
+UTC_SUFFIX = " UTC"
+"""Label after a time shown in UTC because it cannot be shown in local time (not translated)."""
 
 MOLD_TOP_LABELS: dict[MoldUpAxis, str] = {
     "+x": "+X",
@@ -56,6 +88,24 @@ MOLD_TOP_LABELS: dict[MoldUpAxis, str] = {
     "-z": "\N{MINUS SIGN}Z",
 }
 """Display names of the axis-aligned mold-top directions (axis names; not translated)."""
+
+
+def format_analysis_time(created_at: datetime, time_format: str) -> str:
+    """Return ``created_at`` in local time with ``time_format``; never raise.
+
+    A stored time near the ends of the ``datetime`` range (e.g. ``0001-01-01T00:00:00Z``)
+    cannot always be converted to local time: ``astimezone()`` then raises ``OverflowError``.
+    Such a time is shown in UTC with :data:`UTC_SUFFIX`, and if even that fails, as the stored
+    ISO 8601 text, so that one odd date in a project file cannot break the panel.
+    """
+    try:
+        return created_at.astimezone().strftime(time_format)
+    except (OverflowError, ValueError, OSError):
+        pass
+    try:
+        return created_at.astimezone(UTC).strftime(time_format) + UTC_SUFFIX
+    except (OverflowError, ValueError, OSError):
+        return created_at.isoformat()
 
 
 def mold_top_label(orientation: MoldOrientation, decimal_point: str = C_DECIMAL_POINT) -> str:
@@ -77,11 +127,90 @@ def mold_top_label(orientation: MoldOrientation, decimal_point: str = C_DECIMAL_
     return f"({separator.join(parts)})"
 
 
+def _parting_height_text(offset_m: float, decimal_point: str) -> str:
+    """Return the height of the parting plane in millimeters (no unit), as its panel shows it.
+
+    Rounded to :data:`~mrfoundry.app.parting_range.PARTING_HEIGHT_DECIMALS` by Qt, as the
+    spin box of the Parting plane panel is: Python rounds a tie to even, so 2512.125 mm would
+    read 2512.12 here and 2512.13 there. Trailing zeros are dropped, and a height that rounds
+    to zero has no minus sign.
+    """
+    height_mm = m_to_mm(display_zero(offset_m, LENGTH_ZERO_BELOW_M))
+    locale = QLocale.c()
+    locale.setNumberOptions(QLocale.NumberOption.OmitGroupSeparator)
+    text = locale.toString(height_mm, "f", PARTING_HEIGHT_DECIMALS)
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return localize_number("0" if text == "-0" else text, decimal_point)
+
+
 _PANEL_MIN_WIDTH_PX = 370
 _COLUMN_COUNT = 5
 _SPACING_COLUMN = 1
 _MODULUS_COLUMN = 3
 _EN_DASH = "\u2013"
+_WARNING_SIGN = "⚠"
+
+
+class _AnalysesList(QTreeWidget):
+    """The list of stored analyses: it tells which row the user chose to show.
+
+    :attr:`row_chosen` is emitted for a left click on a row other than the one the window
+    shows (:attr:`shown_row`; a click on the shown row changes nothing) and for an activation
+    (Enter, a double click). A double click whose first click already chose the row emits
+    once, and so does a click in a style that activates on a single click. Moving the
+    selection, with the arrow keys or otherwise, emits nothing.
+    """
+
+    row_chosen = Signal(int)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.shown_row: Callable[[], int | None] = lambda: None
+        """Row of the analysis that the window shows, or ``None`` (set by the panel)."""
+        self._choose_on_click = False
+        self._in_mouse_event = False
+        self._row_chosen_by_last_release: int | None = None
+        """The row that the click of the last mouse release chose: a double click that
+        follows it on the same row (press, release, press, double click) is that same choice."""
+        self.itemClicked.connect(self._on_item_clicked)
+        self.itemActivated.connect(self._on_item_activated)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        item = self.itemAt(event.position().toPoint())
+        self._choose_on_click = (
+            item is not None and self.indexOfTopLevelItem(item) != self.shown_row()
+        )
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        self._row_chosen_by_last_release = None
+        self._in_mouse_event = True
+        try:
+            super().mouseReleaseEvent(event)
+        finally:
+            self._in_mouse_event = False
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        self._in_mouse_event = True
+        try:
+            super().mouseDoubleClickEvent(event)
+        finally:
+            self._in_mouse_event = False
+
+    def _on_item_clicked(self, item: QTreeWidgetItem, _column: int) -> None:
+        if not self._choose_on_click:
+            return
+        self._choose_on_click = False
+        row = self.indexOfTopLevelItem(item)
+        self._row_chosen_by_last_release = row
+        self.row_chosen.emit(row)
+
+    def _on_item_activated(self, item: QTreeWidgetItem, _column: int) -> None:
+        row = self.indexOfTopLevelItem(item)
+        if self._in_mouse_event and self._row_chosen_by_last_release == row:
+            return  # the click of this double click (or of this release) already chose it
+        self.row_chosen.emit(row)
 
 
 class ProjectPanel(QDockWidget):
@@ -91,7 +220,11 @@ class ProjectPanel(QDockWidget):
     """
 
     analysis_selected = Signal(int)
-    """The user selected a stored analysis: its index in ``Project.analyses``."""
+    """The user chose a stored analysis to show: its index in ``Project.analyses``.
+
+    Emitted for a click on a row and for Enter on the selected row, not for every change of
+    the selection (the arrow keys only move it).
+    """
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -101,19 +234,23 @@ class ProjectPanel(QDockWidget):
         )
         self._project: Project | None = None
         self._path: Path | None = None
+        self._shown_record: AnalysisRecord | None = None
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
         """Decimal separator of the UI language (set by the window); a dot by default."""
 
         body = QWidget(self)
         body.setMinimumWidth(_PANEL_MIN_WIDTH_PX)
         layout = QVBoxLayout(body)
-        self.info_label = QLabel(body)
-        self.info_label.setWordWrap(True)
-        self.info_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        # A project name or alloy id may contain "<": the label never reads it as rich
+        # text, and a name without spaces wraps at any character instead of widening the panel.
+        self.info_label = WrapAnywhereLabel(body)
+        margins = layout.contentsMargins()
+        self.info_label.wrap_width_px = _PANEL_MIN_WIDTH_PX - margins.left() - margins.right()
         layout.addWidget(self.info_label)
         self.analyses_label = QLabel(body)
         layout.addWidget(self.analyses_label)
-        self.analyses_list = QTreeWidget(body)
+        self.analyses_list = _AnalysesList(body)
+        self.analyses_list.shown_row = lambda: self.shown_index
         self.analyses_list.setColumnCount(_COLUMN_COUNT)
         self.analyses_list.setRootIsDecorated(False)
         self.analyses_list.setUniformRowHeights(True)
@@ -122,7 +259,7 @@ class ProjectPanel(QDockWidget):
         layout.addWidget(self.analyses_list, 1)
         self.scroll_area = set_scrollable_body(self, body)
 
-        self.analyses_list.itemSelectionChanged.connect(self._on_selection_changed)
+        self.analyses_list.row_chosen.connect(self.analysis_selected)
         self.retranslate_ui()
 
     # -- state -------------------------------------------------------------------------
@@ -142,22 +279,46 @@ class ProjectPanel(QDockWidget):
             return None
         return self.analyses_list.indexOfTopLevelItem(items[0])
 
+    @property
+    def shown_index(self) -> int | None:
+        """Index of the analysis that the window shows (:meth:`set_shown`), or ``None``.
+
+        It is found again by its entry after :meth:`set_project`, and is ``None`` when the
+        listed project no longer has that entry.
+        """
+        if self._shown_record is None or self._project is None:
+            return None
+        for index, record in enumerate(self._project.analyses):
+            if record == self._shown_record:
+                return index
+        return None
+
+    def set_shown(self, index: int | None) -> None:
+        """Remember that the window shows analysis ``index`` (``None``: none) and select it.
+
+        A click on the shown row does not ask to show it again; :attr:`analysis_selected`
+        is not emitted here.
+        """
+        analyses = self._project.analyses if self._project is not None else []
+        valid = index is not None and 0 <= index < len(analyses)
+        self._shown_record = analyses[index] if valid and index is not None else None
+        self.select(index, notify=False)
+
     def select(self, index: int | None, *, notify: bool = True) -> None:
         """Select the analysis ``index`` (``None`` clears the selection).
 
-        With ``notify=False`` :attr:`analysis_selected` is not emitted, for a selection the
-        window already shows.
+        With ``notify=True`` :attr:`analysis_selected` is emitted as for a click on the row;
+        with ``notify=False`` it is not, for a selection the window already shows.
         """
-        self.analyses_list.blockSignals(not notify)
-        try:
-            if index is None:
-                self.analyses_list.clearSelection()
-            else:
-                item = self.analyses_list.topLevelItem(index)
-                if item is not None:
-                    self.analyses_list.setCurrentItem(item)
-        finally:
-            self.analyses_list.blockSignals(False)
+        if index is None:
+            self.analyses_list.clearSelection()
+            return
+        item = self.analyses_list.topLevelItem(index)
+        if item is None:
+            return
+        self.analyses_list.setCurrentItem(item)
+        if notify:
+            self.analysis_selected.emit(index)
 
     def row_texts(self, index: int) -> list[str]:
         """Return the texts of the row of analysis ``index``, one per column."""
@@ -176,11 +337,6 @@ class ProjectPanel(QDockWidget):
         finally:
             self.analyses_list.blockSignals(False)
 
-    def _on_selection_changed(self) -> None:
-        index = self.selected_index
-        if index is not None:
-            self.analysis_selected.emit(index)
-
     # -- texts -------------------------------------------------------------------------
 
     def changeEvent(self, event: QEvent) -> None:
@@ -191,7 +347,7 @@ class ProjectPanel(QDockWidget):
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
         self.setWindowTitle(self.tr("Project"))
-        self.info_label.setText(self.info_text())
+        self.info_label.set_full_text(self.info_text())
         self.analyses_label.setText(self.tr("Stored &analyses:"))
         self.analyses_list.setHeaderLabels(
             [
@@ -203,7 +359,7 @@ class ProjectPanel(QDockWidget):
             ]
         )
         self.analyses_list.setToolTip(
-            self.tr("Select an analysis to show its stored distance field")
+            self.tr("Click an analysis or press Enter to show its stored distance field")
         )
         analyses = self._project.analyses if self._project is not None else []
         for index, record in enumerate(analyses):
@@ -212,7 +368,7 @@ class ProjectPanel(QDockWidget):
                 continue
             for column, text in enumerate(self._row(record)):
                 item.setText(column, text)
-            item.setToolTip(0, record.created_at.astimezone().strftime(DATE_TIME_FORMAT))
+            item.setToolTip(0, format_analysis_time(record.created_at, DATE_TIME_FORMAT))
             item.setToolTip(
                 _SPACING_COLUMN,
                 self.tr("Voxel spacing: {spacing} mm").format(
@@ -261,9 +417,14 @@ class ProjectPanel(QDockWidget):
             else:
                 lines.append(
                     self.tr("Parting plane: {offset} mm along the mold top").format(
-                        offset=format_mm(plane.offset_m, decimal_point=self.decimal_point())
+                        offset=_parting_height_text(plane.offset_m, self.decimal_point())
                     )
                 )
+        alloy_id = self._project.alloy_id
+        if alloy_id is None or not alloy_id.strip():
+            lines.append(self.tr("Alloy: not set"))
+        else:
+            lines.append(self.tr("Alloy: {alloy}").format(alloy=alloy_id))
         if not self._project.analyses:
             lines.append(self.tr("No analyses yet. Use Analyze to run one."))
         return "\n".join(lines)
@@ -272,8 +433,9 @@ class ProjectPanel(QDockWidget):
         """Thinnest wall of a stored analysis for the table, in millimeters (no unit).
 
         An estimate with its uncertainty, ``38 ± 6``; a given wall, an estimate without a
-        stated uncertainty (fewer than four voxels) or one stored before the uncertainty
-        was recorded, as the value alone.
+        stated uncertainty (fewer than four voxels), one stored before the uncertainty
+        was recorded, or one whose value or uncertainty is too large for millimeters, as
+        the value alone.
         """
         if wall_not_determined(
             record.thinnest_wall_m, record.thinnest_wall_source, record.warnings
@@ -282,10 +444,21 @@ class ProjectPanel(QDockWidget):
         if record.thinnest_wall_m is None:
             return self.tr("not found")
         uncertainty = record.thinnest_wall_uncertainty_m
-        if record.thinnest_wall_source != "estimated" or uncertainty is None or uncertainty <= 0:
-            return format_mm(record.thinnest_wall_m, decimal_point=self.decimal_point())
-        value, plus_minus = format_with_uncertainty_mm(record.thinnest_wall_m, uncertainty)
-        return f"{self.number(value)} {PLUS_MINUS} {self.number(plus_minus)}"
+        if (
+            record.thinnest_wall_source == "estimated"
+            and uncertainty is not None
+            and uncertainty > 0
+        ):
+            try:
+                value, plus_minus = format_with_uncertainty_mm(record.thinnest_wall_m, uncertainty)
+            except ValueError:
+                # In practice too large for millimeters (the project accepts any finite
+                # length; the uncertainty is positive here): the value alone, as for a
+                # given wall, instead of an exception.
+                pass
+            else:
+                return f"{self.number(value)} {PLUS_MINUS} {self.number(plus_minus)}"
+        return format_mm(record.thinnest_wall_m, decimal_point=self.decimal_point())
 
     def modulus_cell_text(self, record: AnalysisRecord) -> str:
         """Solidification modulus of a stored analysis for the table, in millimeters.
@@ -297,21 +470,35 @@ class ProjectPanel(QDockWidget):
         texts = modulus_texts(record.modulus)
         if texts.modulus_mm is None:
             return self.tr("undefined")
-        return self.number(texts.modulus_mm)
+        number = self.number(texts.modulus_mm)
+        if outdated_modulus_version(record.modulus) is not None:
+            return f"{number} {_WARNING_SIGN}"
+        return number
 
     def modulus_tool_tip(self, record: AnalysisRecord) -> str:
         """Tool tip of the modulus cell: what the modulus is and its V and A."""
         if record.modulus is None:
             return self.tr("Not computed: this analysis was stored before the modulus was added")
         texts = modulus_texts(record.modulus)
-        return self.tr(
+        tip = self.tr(
             "Solidification modulus of the whole casting, V/A: V = {volume} cm³, A = {area} cm²"
         ).format(volume=self.number(texts.volume_cm3), area=self.number(texts.area_cm2))
+        stored = outdated_modulus_version(record.modulus)
+        if stored is not None:
+            tip += "\n" + self.outdated_modulus_text(stored)
+        return tip
+
+    def outdated_modulus_text(self, stored_version: str) -> str:
+        """The notice for a modulus computed with an older method version."""
+        return self.tr(
+            "Computed with an older modulus method (v{stored}, current v{current}); "
+            "run the analysis again."
+        ).format(stored=stored_version, current=current_modulus_version())
 
     def _row(self, record: AnalysisRecord) -> list[str]:
         wall = self.wall_cell_text(record)
         return [
-            record.created_at.astimezone().strftime(DATE_FORMAT),
+            format_analysis_time(record.created_at, DATE_FORMAT),
             format_spacing_range_mm(record.spacing_m, decimal_point=self.decimal_point()),
             wall,
             self.modulus_cell_text(record),

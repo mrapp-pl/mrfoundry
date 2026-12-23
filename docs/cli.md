@@ -8,13 +8,14 @@ In a checkout of the repository, run it with `uv run mrf ...`. In the Windows in
 `mrf.exe`, a console program in the same folder as `mrfoundry.exe` (see
 [installer/README.md](../installer/README.md)).
 
-The output below was produced by the commands shown, on a 120 x 80 x 40 mm block as STL.
+The output below was produced by the commands shown, on a 120 x 80 x 40 mm block as STL
+(`mrf profile` on the fictitious profiles of the test fixtures).
 
 ## Commands
 
 ```text
 $ mrf --help
-usage: mrf [-h] [--verbose] COMMAND ...
+usage: mrf [-h] [--verbose] [--version] COMMAND ...
 
 mrFOUNDRY Cast Design
 
@@ -25,18 +26,38 @@ positional arguments:
     analyze      run the distance-field analysis and store it in the project
     run          run the project's whole pipeline and store the results in the
                  project
+    mesh         generate the voxel grid of a project and print its figures
+                 (nothing is stored)
     info         show the content of a .mrcast project
     set-mold     set the mold top and the flat parting plane of a .mrcast
                  project
+    set-alloy    set the alloy of a .mrcast project from the alloys of a
+                 profile or materials
     hot-spots    list the hot spots and feeding zones of a stored analysis
+                 (nothing is stored)
+    size-riser   size a cylindrical riser for an entered zone modulus (nothing
+                 is stored)
+    gating       calculate the gating system of a project from an input file
                  (nothing is stored)
     report       write a report of a .mrcast project (HTML; PDF is a draft)
     export-step  write a solid stored in a .mrcast project to a STEP file
+    profile      show or check a foundry profile directory
+    hardware     show the processor, memory and OpenCL devices this computer
+                 reports
 
 options:
   -h, --help     show this help message and exit
   --verbose      show the traceback of an unexpected error on stderr (give it
                  before the command)
+  --version      show program's version number and exit
+```
+
+`mrf --version` prints `mrf` and the version of the installed `mrf-app` (the version the About
+box of the desktop app shows) and exits with code 0; it needs no command:
+
+```text
+$ mrf --version
+mrf 0.0.0
 ```
 
 ### `mrf import`
@@ -50,21 +71,39 @@ usage: mrf import [-h] [--unit {mm,cm,m,in}] -o OUTPUT [--name NAME] [--force]
 
 Import a casting model into a new .mrcast project. STEP files declare their
 length unit; STL files do not, so --unit is assumed 'mm' when not given.
+--unit also applies to a STEP file that declares no unit.
 
 positional arguments:
   model                the STL or STEP file
 
 options:
   -h, --help           show this help message and exit
-  --unit {mm,cm,m,in}  length unit of an STL file (default: mm)
-  -o, --output OUTPUT  the .mrcast project file to create
+  --unit {mm,cm,m,in}  length unit of an STL file, or of a STEP file that
+                       declares none (default: mm)
+  -o, --output OUTPUT  the .mrcast project file to create (.mrcast is added
+                       when missing)
   --name NAME          project name (default: the model file name)
   --force              overwrite the project file if it exists
 ```
 
+`--name` must be a non-blank, single-line text that is valid UTF-8 and has no Unicode format
+characters (category `Cf`, such as U+200B ZERO WIDTH SPACE or U+202E RIGHT-TO-LEFT OVERRIDE); a
+usage error names what is wrong otherwise. Without `--name`, the project name is the model file
+name without its suffix, with format characters dropped and line breaks and tabs turned into
+spaces. The `-o` file must differ from the model file; `mrf import` stops with `error:` and leaves
+the model untouched otherwise.
+
+The `-o` file name gets the suffix `.mrcast` when it does not end in it, as the desktop app's
+Save as does: `-o project` writes `project.mrcast`, and `-o project.zip` writes
+`project.zip.mrcast` (another suffix is kept, and `.mrcast` is added after it). A name that already
+ends in `.mrcast`, in any letter case, is used as given. The `created` line prints the name of the
+file actually written, and `--force` and the check for an existing file apply to that name.
+
 The units are `mm`, `cm`, `m` and `in`. An STL file without `--unit` is read as millimeters,
-and a `note:` on stderr says so. A STEP file declares its own unit; a STEP file that declares no
-length unit is read as millimeters, and a `warning:` on stderr reads
+and a `note:` on stderr says so. A STEP file declares its own unit, and `--unit` is then ignored
+with a `warning:` if it differs. A STEP file that declares no length unit is read in the `--unit`
+given, and a `warning:` on stderr reads `<file> declares no length unit; the requested unit
+'<unit>' was used`; without `--unit` it is read as millimeters, and the warning reads
 `<file> declares no length unit; millimeters were assumed`.
 
 A STEP file is also stored as a solid in the `cad/` folder of the project (`cad/<model file
@@ -95,6 +134,10 @@ volume: 0.000384 m3
 ```
 
 The size and volume are printed in meters and cubic meters, the units the project stores.
+There is no volume line when the surface is not watertight, and the line reads
+`volume: not available (see the warnings)` when an import warning says that the volume
+enclosed by the surface is wrong: inconsistent orientation, inverted normals of the surface or
+of one of its bodies, or overlapping bodies.
 For a STEP file the output has `reader: step` and the unit read from the file.
 
 ### `mrf analyze`
@@ -116,15 +159,42 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  --spacing-mm X        voxel edge length in mm (default: chosen from the
-                        thinnest wall)
+  --spacing-mm X        largest voxel edge length in mm, fitted to the model
+                        per axis (default: chosen from the thinnest wall)
   --thinnest-wall-mm T  thickness of the thinnest relevant wall in mm, used as
                         given instead of the estimate (for the spacing, unless
                         --spacing-mm is given, and for the check)
   --no-field            store only the provenance, not the distance field
 ```
 
-`--spacing-mm` and `--thinnest-wall-mm` must be positive, finite numbers.
+`--spacing-mm` and `--thinnest-wall-mm` must be positive, finite numbers, not smaller than the
+smallest normal float (about 2.2e-308); a smaller value is a usage error.
+
+`--spacing-mm X` is the largest voxel edge, not necessarily the edge used. The faces of the
+model's bounding box lie on voxel faces, so each axis is divided into the smallest whole
+number of equal cells whose edge is not above `X`: each axis gets the largest edge not above
+`X` that fits the bounding box. The edges can therefore differ between the axes and be
+smaller than asked. (An extent that exceeds a whole number of cells only by coordinate
+rounding gets that number of cells, so an edge can exceed `X` by that rounding.) The grid
+also has one empty voxel layer on each side of the bounding box. The `spacing:` line shows
+the edges used; no separate note is printed. The spacing chosen from the thinnest wall is
+fitted the same way. For the 120 x 80 x 40 mm block (the second run also warns that the wall
+gets too few voxels):
+
+```text
+$ mrf analyze block.mrcast --spacing-mm 3.3
+...
+grid: 39 x 27 x 15 voxels
+spacing: 3.243 x 3.2 x 3.077 mm
+...
+$ mrf analyze block.mrcast --spacing-mm 200
+...
+grid: 3 x 3 x 3 voxels
+spacing: 120 x 80 x 40 mm
+...
+```
+
+Without `--spacing-mm` the spacing is chosen from the thinnest wall:
 
 ```text
 $ mrf analyze block.mrcast
@@ -132,7 +202,7 @@ analyzed block.mrcast
 analysis: mrfoundry.analysis.distance_field v4
 created: 2026-12-05T20:31:53.362745+00:00
 grid: 21 x 15 x 9 voxels
-spacing: 6.31579 x 6.15385 x 5.71429 mm
+spacing: 6.316 x 6.154 x 5.714 mm
 thinnest wall: 40 mm ± 13 mm (estimated, settled after 3 grid passes, 6.33 voxels across; at least 4 needed)
 max distance: 22.86 mm
 modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
@@ -148,11 +218,46 @@ Spacing, wall thickness and distances are printed in millimeters. The solidifica
 of the whole casting is printed in millimeters with its volume and cooling area; the
 shape-factor values `r/k` are only a comparison, not the modulus. The thinnest wall is either
 the value given with `--thinnest-wall-mm`, or an estimate that the grid generation refines
-until it settles; when the grid does not resolve the whole solid it prints
-`not determined`. Warnings are printed on stderr as `warning: ...`, with a `hint:` line when
-a finer `--spacing-mm` or a given `--thinnest-wall-mm` would help (for a closed gap only a
-finer `--spacing-mm` helps). Warnings do not change the
-exit code.
+until it settles. Instead of an estimate it prints `not determined` when the grid does not
+resolve the whole solid, and `not found` when no voxel center lies inside the solid.
+
+While it works, `mrf analyze` names each stage on stderr when the stage starts:
+
+```text
+reading the casting model of the project...
+generating the voxel grid...
+computing the distance field...
+computing the solidification modulus...
+saving the results in the project...
+```
+
+These lines appear only when stderr is a terminal. When stderr goes to a file or a pipe, they are
+left out, so logs and scripts that capture it do not change. Stdout is the same in both cases.
+
+Warnings are printed on stderr as `warning: ...` and do not change the exit code. One `hint:`
+line that names the options to use follows them, for the first of these cases that applies:
+
+- a gap narrower than a voxel is closed on the grid (only a finer `--spacing-mm` helps),
+- part of the solid is missing from the grid (a finer `--spacing-mm` or a given
+  `--thinnest-wall-mm`),
+- the *estimated* thinnest wall is unreliable, for example with too few voxels across it (a
+  given `--thinnest-wall-mm` or `--spacing-mm`).
+
+Other warnings come without a hint, even when a finer spacing would help; many of them name the
+remedy themselves. A *given* thinnest wall with too few voxels across it, for example, gives
+only a warning: use a finer `--spacing-mm`. Two 10 mm cubes 90 mm apart with a far too coarse
+spacing give four warnings and no hint:
+
+```text
+$ mrf analyze gap.mrcast --spacing-mm 1000
+...
+thinnest wall: not found
+...
+warning: only 0.09 voxels across the model, whose smallest bounding-box extent is 0.01 m (voxel 0.11 m); at least 4 voxels are needed across the model, so the distance field is unreliable; give a finer voxel spacing
+warning: no voxel center lies inside the solid; the spacing is too coarse
+warning: region 1 has no voxel; its modulus is undefined
+warning: the modulus may be too large: 100.0% of the casting surface has no voxel of a region within one voxel (at most 1% allowed), so its cooling area is not counted; give a finer voxel spacing
+```
 
 ### `mrf run`
 
@@ -177,8 +282,8 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  --spacing-mm X        voxel edge length in mm (default: chosen from the
-                        thinnest wall)
+  --spacing-mm X        largest voxel edge length in mm, fitted to the model
+                        per axis (default: chosen from the thinnest wall)
   --thinnest-wall-mm T  thickness of the thinnest relevant wall in mm, used as
                         given instead of the estimate (for the spacing, unless
                         --spacing-mm is given, and for the check)
@@ -192,7 +297,7 @@ ran block.mrcast
 analysis: mrfoundry.analysis.distance_field v4
 created: 2026-12-05T20:58:23.278141+00:00
 grid: 21 x 15 x 9 voxels
-spacing: 6.31579 x 6.15385 x 5.71429 mm
+spacing: 6.316 x 6.154 x 5.714 mm
 thinnest wall: 40 mm ± 13 mm (estimated, settled after 3 grid passes, 6.33 voxels across; at least 4 needed)
 max distance: 22.86 mm
 modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
@@ -203,14 +308,101 @@ results file: results/distance_field_001.npz
 total time: 0.092 s
 ```
 
-Warnings and hints go to stderr and do not change the exit code, as with `mrf analyze`.
+Warnings and hints go to stderr and do not change the exit code, as with `mrf analyze`. The
+stages are named on stderr as with `mrf analyze`, only when stderr is a terminal.
+
+### `mrf mesh`
+
+Generates the voxel grid of the project's model and prints its figures, to see the grid an
+analysis would use before running one. It takes the grid options of `mrf analyze` and uses
+the same number of threads, and it stores nothing: the project file is not changed.
+
+```text
+$ mrf mesh --help
+usage: mrf mesh [-h] [--spacing-mm X] [--thinnest-wall-mm T]
+                [--surface-out PATH] [--force]
+                project
+
+Generate the voxel grid of the project's casting model, the one an analysis
+with the same grid options would use, and print its figures. The project file
+is not changed.
+
+positional arguments:
+  project               the .mrcast project file (not changed)
+
+options:
+  -h, --help            show this help message and exit
+  --spacing-mm X        largest voxel edge length in mm, fitted to the model
+                        per axis (default: chosen from the thinnest wall)
+  --thinnest-wall-mm T  thickness of the thinnest relevant wall in mm, used as
+                        given instead of the estimate (for the spacing, unless
+                        --spacing-mm is given, and for the check)
+  --surface-out PATH    also write the boundary surface of the inside voxels,
+                        in millimeters, as STL or VTK (by the suffix: .stl or
+                        .vtk)
+  --force               overwrite the surface file if it exists
+```
+
+On the T0 plate (20 mm wall, 100 x 100 mm) written by
+`tools/make_t0_models.py models --solids plate` and imported with
+`mrf import models/plate.step -o plate.mrcast`:
+
+```text
+$ mrf mesh plate.mrcast --surface-out plate_voxels.stl
+spacing (x, y, z): 3.226 x 3.226 x 2.857 mm
+requested spacing: 3.284 mm (chosen from the thinnest wall)
+grid: 33 x 33 x 9 voxels
+cells: 9801
+inside voxels: 6727
+working memory per pass that grows with the grid: at most 0.402 MB (PEAK_BYTES_PER_CELL = 41 bytes per cell)
+thinnest wall: 20 mm ± 6 mm (estimated)
+voxels across the thinnest wall: 6.2 (at least 4 needed)
+voxel volume: 200 cm3
+model volume: 200 cm3
+voxel volume deviation: +0.0 %
+surface with no inside voxel nearby: 0 %
+surface with no outside voxel nearby: 0 %
+surface on too thin sections (below 12.9 mm): 0 %
+located, no inside voxel nearby: 0 of 20000 samples, on 0 triangles
+located, no outside voxel nearby: 0 of 20000 samples, on 0 triangles
+located, too thin sections: 0 of 3334 samples, on 0 triangles
+automatic-spacing passes: 3, estimate settled
+warnings: 0
+surface: plate_voxels.stl (5580 triangles, vertices in mm)
+```
+
+When stderr is a terminal, `mrf mesh` says there that it is reading the casting model, generating
+the voxel grid and, with `--surface-out`, writing the surface, before each of these steps starts.
+
+* The memory figure is an upper bound on the working memory of one grid generation pass that
+  grows with the grid: the number of cells times `PEAK_BYTES_PER_CELL`. It is derived from
+  the array types of the generator, not measured, and leaves out the parts that do not grow
+  with the grid and the memory of a later analysis.
+* The voxel and model volumes are those of the fill check: where bodies overlap, both count
+  the overlap once per body. The three surface shares are shares of surface sample points; the
+  `located` lines give the sample counts and the number of triangles of the model that hold
+  one of them.
+* Warnings of the import and of the grid are printed on stderr as `warning: ...`, counted on
+  the `warnings:` line, and do not change the exit code.
+* `--surface-out` writes the faces between inside and outside voxels, as a binary STL or a
+  legacy ASCII VTK file, with the vertices in millimeters. An existing file is replaced only
+  with `--force` (else exit code 1), and the project file never. An unknown suffix, or a path
+  that cannot be written, is one `error:` line with exit code 2. A grid with no inside voxel
+  has no surface: the figures are printed, then an `error:` line, with exit code 1.
+  An STL file stores its coordinates as float32. When the model lies so far from the origin,
+  compared with the voxel spacing, that this rounding would merge neighboring voxel planes of
+  the surface, no STL file is written and an existing one stays unchanged: the figures are
+  printed, then an `error:` line that suggests to move the model nearer the origin or to use
+  `.vtk`, with exit code 1. The VTK file stores more digits, so it keeps the planes much farther
+  from the origin, but its coordinates are rounded too, and this is not checked.
 
 ### `mrf info`
 
 Prints the project: name, schema version, units, dates, the casting model reference and its
 properties, one `cad file:` line for every file in the `cad/` folder, the provenance steps and
-every stored analysis (same block as above, indented). A `cad file:` line has the archive path,
-the size of the stored bytes and their SHA-256, for example
+every stored analysis (same block as above, indented), and last the state of the eleven workflow
+steps (see below). A `cad file:` line has the archive path, the size of the stored bytes and
+their SHA-256, for example
 `cad file: cad/casting.step (4096 bytes, SHA-256 <64 hex digits>)`. A project without solids
 (an STL import) has no such line.
 
@@ -232,6 +424,7 @@ schema version: 3
 units: SI
 created: 2026-12-07T00:24:46.908478+00:00
 modified: 2026-12-07T00:24:46.908478+00:00
+alloy: not set
 casting model: input/block.stl
 original unit: mm
 scale to m: 0.001
@@ -245,9 +438,50 @@ watertight: yes
 volume: 0.000384 m3
 provenance: import at 2026-12-07T00:24:46.907844+00:00
 analyses: 0
+workflow step 1 import: done
+workflow step 2 orientation: not_set
+workflow step 3 parting: not_set (mold_top_not_set)
+workflow step 4 alloy_and_mold: not_set (alloy_not_set)
+workflow step 5 mesh: not_tracked (mesh_not_stored)
+workflow step 6 modulus_analysis: not_set
+workflow step 7 risers: not_available_yet (needs_riser_rules)
+workflow step 8 gating: not_available_yet (needs_gating_rules)
+workflow step 9 yield: not_available_yet (needs_risers_and_gating)
+workflow step 10 step_export: not_set (model_not_step)
+workflow step 11 report: not_tracked (report_not_stored)
 ```
 
-The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` indented by two spaces.
+The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` indented by two spaces.
+
+A stored analysis whose modulus was computed with an older modulus method version gets one more
+line, right after its `modulus:` line, for example
+`modulus note: computed with an older modulus method (v2, current v3); run the analysis again (mrf analyze)`.
+It is absent for a current modulus and for an analysis without a modulus.
+
+The output ends with exactly eleven `workflow step` lines, one per step of the casting
+engineer's workflow, in step order, after everything above: the same states the desktop app's
+workflow steps panel shows (see [the eleven workflow steps](user/workflow-steps.md)), read only
+from what the project file stores. A line is
+`workflow step <number> <step>: <state>`, followed by ` (<reason>)` when the step has a
+reason. The words are fixed identifiers, not translated:
+
+- `<step>`: `import`, `orientation`, `parting`, `alloy_and_mold`, `mesh`,
+  `modulus_analysis`, `risers`, `gating`, `yield`, `step_export`, `report` (steps 1 to 11).
+- `<state>`: `done` (the project stores the result of the step), `not_set` (the program can
+  do the step, but the project does not hold its result yet), `not_available_yet` (the
+  program cannot do the step in a project yet) or `not_tracked` (the project file does not store
+  the step, so its state is unknown). Steps 7, 8 and 9 are always `not_available_yet`:
+  `mrf size-riser` and `mrf gating` calculate, but the program does not design risers or a gating
+  system in a project yet, and the project file stores neither them nor a yield.
+- `<reason>`: `mold_top_not_set` (step 3: the parting plane is measured along the mold top,
+  which is not set), `alloy_not_set` (step 4), `mesh_not_stored` (step 5: a generated mesh
+  is not stored in the project), `analysis_needs_rerun` (step 6: analyses are
+  stored, but each ran on another model than the project's or has no modulus of the current
+  method version), `needs_riser_rules`, `needs_gating_rules`,
+  `needs_risers_and_gating` (steps 7, 8 and 9), `model_not_step` (step 10: the casting model
+  is not a STEP file, so the project holds no solid to export), `step_solid_not_stored`
+  (step 10: a STEP model whose solid was not stored under `cad/`) and `report_not_stored`
+  (step 11: a report is made on demand and not stored in the project).
 
 ### `mrf set-mold`
 
@@ -255,22 +489,31 @@ Sets the mold top and the flat parting plane, the two choices the desktop app of
 Orientation menu and parting plane panel, and saves them in the project. It replaces the
 casting model's `mold_orientation` and `parting_plane` (validated like the app does),
 updates the modification date and leaves the files, the provenance and the stored analyses
-as they are.
+as they are. Right before saving it reads the file again and applies only its own change to
+that copy, so an analysis or a setting (for example the alloy) that another command or the
+desktop app stored while the command ran is kept. In two cases it stops with `error:` (exit 1)
+and leaves the file as it is: the file then holds another casting model, or
+`--parting-height` was given without `--top` and the mold top in the file changed meanwhile
+(the height was checked along the earlier one). There is no file lock: a change written
+between that second read and the end of the save is still lost. That takes milliseconds for a
+small project and can take seconds for one with a large model.
 
 - `--top AXIS`: the model axis that points to the mold top, one of `+x -x +y -y +z -z`. A
   negative axis must be written with an equals sign: `--top=-z`. Another mold top removes
   the parting plane, because its offset is measured along the mold top (a note on stderr
   says so); give `--parting-height` in the same call to place it again, and the note is
-  not printed.
+  not printed. With `--no-parting-plane` in the same call the plane is removed on purpose,
+  and the note is not printed either.
 - `--parting-height MM`: the signed offset of the plane in mm from the model origin along
   the mold top, as the panel shows it. It must lie within the range of the model along the
   mold top (the range of the panel's controls); otherwise the command fails and the project
   is unchanged. A negative value is written `--parting-height=-30`. It needs a mold top,
   stored or given with `--top`.
-- `--no-parting-plane`: removes the plane, keeping the mold top.
+- `--no-parting-plane`: removes the plane; the mold top is kept unless `--top` changes it.
 
-At least one option is required. Setting what is stored already changes nothing, and the
-command prints `unchanged`.
+At least one option is required; without one the command is an invalid command line (exit
+code 2), reported before the project file is read. Setting what is stored already changes
+nothing, and the command prints `unchanged`.
 
 ```text
 $ mrf set-mold block.mrcast --top +z --parting-height 20
@@ -291,6 +534,83 @@ error: the parting height 150 mm is outside the model along the mold top: 0 to 1
 
 The output is from real runs on the 120 x 80 x 40 mm block (along the mold top `+x` the block
 spans 0 to 120 mm).
+
+### `mrf set-alloy`
+
+Sets the alloy of the project (workflow step 4) and saves its id in the project's `alloy_id`.
+The alloys to choose from are the materials of kind `alloy` in the public material layer
+(`data/materials`) with a user layer on top: the `materials/` of a foundry profile
+(`--profile DIR`, which loads and checks the whole profile, ADR 0017) or a materials directory
+(`--materials DIR`, ADR 0010). Exactly one of the two is required. An id that is not an alloy
+there (unknown, or a mold or interface material) is an error (exit 1) that names the alloys
+available, and the project is left as it is. The command adds, guesses or computes no material
+data: it only checks the id and stores it.
+
+It updates the modification date and changes nothing else in the project. Right before saving
+it reads the file again, as `mrf set-mold` does, so an analysis, a mold top or a parting plane
+stored meanwhile is kept, and another casting model in the file is an error (exit 1).
+Setting the stored alloy again changes nothing, and the command prints `unchanged`.
+
+With a draft profile (`status = "draft"`) the alloy is set as usual (exit 0), and stderr gets
+the same warning as `mrf profile show`, for example
+`warning: profile 'fictitious_foundry_b' r1 is a draft; every parameter, preset and table value resolved with it carries a warning`.
+The warning is printed as soon as the profile is loaded, so it also comes before the error of
+an unknown alloy.
+A released profile whose content no longer matches its `content_hash` does not load, so that
+is an error (exit 1). `--materials` has no manifest and prints no warning.
+
+After the id it prints, indented, what the material registry holds for the alloy: its family,
+its confidence (the lowest confidence of its entries), the layers (`public`, `user`) and
+origins of its entries, and the BibTeX keys they cite (`none cited` when no entry cites a key,
+with a note when an entry's source is still `TODO(source)`).
+
+The public layer is the `data/materials` of the source checkout. The Windows bundle does not
+include `data/`, so there it must be given with `--public-materials DIR`; without it the
+command fails. The public layer of the repository has no alloys yet, so today the alloys come
+from the profile or the materials directory.
+
+```text
+$ mrf set-alloy --help
+usage: mrf set-alloy [-h] --alloy ID (--profile DIR | --materials DIR)
+                     [--public-materials DIR]
+                     project
+
+Set the alloy of the project to an alloy of the public material layer with a
+foundry profile's materials/ (--profile) or a materials directory
+(--materials) on top. An id that is not an alloy there is an error. Nothing
+else in the project changes.
+
+positional arguments:
+  project               the .mrcast project file
+
+options:
+  -h, --help            show this help message and exit
+  --alloy ID            the alloy id
+  --profile DIR         a foundry profile directory (ADR 0017)
+  --materials DIR       a materials directory loaded on top of the public
+                        layer (ADR 0010)
+  --public-materials DIR
+                        the public data/materials (default: the one of the
+                        source checkout)
+```
+
+```text
+$ mrf set-alloy block.mrcast --alloy fictitious_steel_a --profile tests/fixtures/profiles/fictitious_foundry_a
+updated block.mrcast
+alloy: fictitious_steel_a
+  family: cast_steel
+  confidence: medium
+  layers: user
+  origins: foundry_measurement
+  sources: none cited
+
+$ mrf set-alloy block.mrcast --alloy fictitious_green_sand_a --profile tests/fixtures/profiles/fictitious_foundry_a
+error: unknown alloy: 'fictitious_green_sand_a' is not an alloy in the loaded materials; available alloys: fictitious_steel_a
+(exit 1)
+```
+
+The output is from real runs on the block with the fictitious profile of the test fixtures.
+`mrf info` then shows `alloy: fictitious_steel_a`.
 
 ### `mrf hot-spots`
 
@@ -347,12 +667,13 @@ $ mrf hot-spots dumbbell.mrcast
 hot spots of dumbbell.mrcast (analysis 1, geometric method)
 min prominence: 6.928 mm
 zones: 2
-zone 1: position (18, 18, 18) mm, r = 20 mm, prominence -, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0
-zone 2: position (102, 18, 18) mm, r = 20 mm, prominence 16 mm, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0
+zone 1: position (22, 18, 18) mm, r = 20 mm, prominence -, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0
+zone 2: position (98, 18, 18) mm, r = 20 mm, prominence 16 mm, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0
 necks: 1
 neck: zones 1-2, radius 4 mm
 k = r / M is a number for comparison only, not a classification
 total time: 0.016 s
+warning: only about 2.00 voxels across the thinnest wall of the casting (estimated 0.008 m, voxel 0.004 m; at least 4 are needed): the distance field in that wall is unreliable, so the hot spots, feeding zones and necks in it and next to it depend on the grid; give a finer voxel spacing
 ```
 
 `--convergence` also runs the hot-spot search at the voxel spacing h of the analysis and at h/2
@@ -369,20 +690,22 @@ glossary), so each `match:` line also gives the offset and its limit, and the la
 largest of each and `result: converged` or `result: not converged: the hot spots depend on the
 grid`. From 625 000 inside voxels at h, where the window asks before the check, a `note:` on
 stderr gives the estimated size at h/2 (eight times as many voxels), the indicative time and
-memory, and says the figures come from one computer only. The
-convergence check rebuilds the grid at h from the casting model, so the zone numbers in its
+memory, and says the figures come from one computer only. The time part has the meaning of the
+window's text: "the whole check took about L to H s on the measurement computer for 1 million
+voxels at h and more; fewer voxels took less". The convergence check rebuilds the grid at h from
+the casting model, so the zone numbers in its
 `match:` lines refer to that grid, not necessarily to the zone table above. Both
 parts print after the zone table, on stdout; their warnings go to stderr. Nothing is stored.
-For the dumbbell above:
+For the dumbbell above (only stdout is shown; the run also prints warnings):
 
 ```text
 $ mrf hot-spots dumbbell.mrcast --convergence --riser-zone 1
 ...
 convergence: spacing h = 4 mm, h/2 = 2 mm
 hot spots: 2 at h, 2 at h/2, 2 matched
-match: zone 1 at h = zone 1 at h/2: position (18, 18, 18) mm -> (21, 19, 19) mm, shift 3.317 mm, offset 1.732 mm (limit 5.196 mm), r = 20 -> 20 mm
-match: zone 2 at h = zone 2 at h/2: position (102, 18, 18) mm -> (99, 19, 19) mm, shift 3.317 mm, offset 1.732 mm (limit 5.196 mm), r = 20 -> 20 mm
-largest shift 3.317 mm, largest offset 1.732 mm, limit 5.196 mm
+match: zone 1 at h = zone 1 at h/2: position (22, 18, 18) mm -> (21, 19, 19) mm, shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 20 -> 20 mm
+match: zone 2 at h = zone 2 at h/2: position (98, 18, 18) mm -> (99, 19, 19) mm, shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 20 -> 20 mm
+largest shift 1.732 mm, largest offset 1.732 mm, limit 5.196 mm
 result: converged: every hot spot has a counterpart on the other grid and its position is within its offset limit (the shift can exceed the limit where the geometry does not fix one position)
 feeding routes: riser zones 1
 route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 4 mm, max deficit 16 mm
@@ -390,8 +713,14 @@ neck: zones 1-2, radius 4 mm, far peak zone 2 r = 20 mm, deficit 16 mm
 unfed zones: none
 ```
 
-Lengths are printed in millimeters, volumes in cm3 and areas in cm2 (the project stores SI), with four significant digits and no exponent, as in the zone table of the desktop app. Per
-zone: the position of the hot spot, the inscribed radius `r`, the prominence, the volume `V` and
+Lengths are printed in millimeters, volumes in cm3 and areas in cm2 (the project stores SI), with
+four significant digits and no exponent, as in the zone table of the desktop app. The coordinates
+of a position (in the `zone`, `match:` and `unmatched:` lines) are the exception: each is rounded
+to at most half the voxel spacing of its axis, like the layer position in the Distance field panel.
+Four digits stay where they are fine enough for that; far from the origin, as in a part exported
+in assembly coordinates, a position takes more (`12021`, not `12020`).
+
+Per zone: the position of the hot spot, the inscribed radius `r`, the prominence, the volume `V` and
 modulus `M` of the zone, the cooling area and the contact area, the
 shape factor `k` and the number of warnings of the zone. A value that is missing is printed as
 `-`: zone 1 above has no prominence, and the same
@@ -399,11 +728,11 @@ holds for `M` and `k` when they cannot be determined. `k = r / M` is a number fo
 only, not a classification of the shape. A neck line gives the two zones it joins and the neck radius.
 Warnings of the analysis are printed on stderr as
 `warning: ...` and do not change the exit code. The coarse spacing of the example is for
-speed; the analysis run before it warned that only about 2 voxels cross the thinnest wall, so
-use a finer `--spacing-mm` for real work.
+speed: both the analysis run before it and `mrf hot-spots` itself warn that only about 2 voxels
+cross the thinnest wall, so use a finer `--spacing-mm` for real work.
 
 Exit codes are the ones of the other commands: 0 success (warnings allowed), 1 error, 2 invalid
-command line.
+command line, 130 interrupted with Ctrl-C.
 
 ```text
 $ mrf hot-spots dumbbell.mrcast --analysis 5
@@ -411,13 +740,416 @@ error: the project has 1 analysis, no analysis 5
 (exit 1)
 
 $ mrf hot-spots dumbbell.mrcast --min-prominence-mm -1
-usage: mrf hot-spots [-h] [--analysis N] [--min-prominence-mm X] project
+usage: mrf hot-spots [-h] [--analysis N] [--min-prominence-mm X]
+                     [--convergence] [--riser-zone N]
+                     project
 mrf hot-spots: error: argument --min-prominence-mm: must be 0 or more and finite, got '-1'
 (exit 2)
 ```
 
-The other errors with exit code 1 are a project file that does not exist, a project without any
-analysis (`run 'mrf analyze' first`) and a project whose analyses stored no distance field.
+Other errors with exit code 1 include a project file that does not exist, a project without any
+analysis (`run 'mrf analyze' first`), a project whose analyses stored no distance field, and a
+stored field without any voxel inside the solid, as after the run of `gap.mrcast` under
+[`mrf analyze`](#mrf-analyze):
+
+```text
+$ mrf hot-spots gap.mrcast
+error: the grid has no voxel inside the solid
+(exit 1)
+```
+
+### `mrf size-riser`
+
+Sizes a cylindrical riser by the modulus method for a zone whose modulus you enter, for example
+the `M` of a zone that `mrf hot-spots` lists. It is a calculator on the riser rules of the program
+(`mrfoundry.rules.riser`): the required riser modulus from the modulus of the zone and the
+margin, then the diameter and height of the smallest cylinder with the given height-to-diameter
+ratio that reaches it and, on request, the feed volume check. It reads and writes no project, and
+builds no solid.
+
+```text
+$ mrf size-riser --help
+usage: mrf size-riser [-h] --zone-modulus-mm M --margin X
+                      --margin-basis {modulus,time} [--chvorinov-exponent N]
+                      --height-to-diameter R
+                      --cooling-faces {none,top,bottom,both}
+                      [--fed-volume-cm3 V] [--feed-efficiency E]
+                      [--shrinkage B] [--margin-source KEY]
+                      [--chvorinov-exponent-source KEY]
+                      [--height-to-diameter-source KEY]
+                      [--feed-efficiency-source KEY] [--shrinkage-source KEY]
+
+Size a cylindrical riser by the modulus method for a zone whose modulus you
+enter, and check its feed volume when --fed-volume-cm3, --feed-efficiency and
+--shrinkage are given. No value has a default: enter the ones of your alloy,
+riser type and foundry practice, with the BibTeX keys of their sources. A
+value without a source key is used with a warning. The exponent, the height-
+to-diameter ratio and a margin above 1 have no validity range: a mistyped one
+gives a wrong riser without a warning about it. No project is read or written.
+
+options:
+  -h, --help            show this help message and exit
+  --zone-modulus-mm M   solidification modulus of the fed zone, in mm
+  --margin X            safety margin of the riser over the zone,
+                        dimensionless; 1 means no margin
+  --margin-basis {modulus,time}
+                        what the margin multiplies: the modulus or the
+                        solidification time
+  --chvorinov-exponent N
+                        exponent of Chvorinov's rule; required with --margin-
+                        basis time, and only there
+  --height-to-diameter R
+                        height of the riser divided by its diameter
+  --cooling-faces {none,top,bottom,both}
+                        end faces of the riser that give off heat (the side
+                        always does); the bottom of a riser standing on the
+                        casting does not
+  --fed-volume-cm3 V    volume of the fed zone, in cm3 (feed volume check)
+  --feed-efficiency E   largest fraction of the riser volume the shrinkage
+                        cavity may take up, the riser's own shrinkage
+                        included; above 0, at most 1 (feed volume check)
+  --shrinkage B         volumetric shrinkage of the alloy on solidification,
+                        as a fraction from 0 to below 1 (feed volume check)
+  --margin-source KEY   BibTeX key of the source of --margin; repeat for
+                        several
+  --chvorinov-exponent-source KEY
+                        BibTeX key of the source of --chvorinov-exponent;
+                        repeat for several
+  --height-to-diameter-source KEY
+                        BibTeX key of the source of --height-to-diameter;
+                        repeat for several
+  --feed-efficiency-source KEY
+                        BibTeX key of the source of --feed-efficiency; repeat
+                        for several
+  --shrinkage-source KEY
+                        BibTeX key of the source of --shrinkage; repeat for
+                        several
+```
+
+`--zone-modulus-mm` is in millimeters and `--fed-volume-cm3` in cm3. Lengths and moduli are printed
+in millimeters and volumes in cm3. Results have up to six significant digits. The other values are
+dimensionless; the feed efficiency and the shrinkage are fractions, not percent.
+
+No value has a default. The margin, the height-to-diameter ratio, the feed efficiency, the
+shrinkage and the exponent of Chvorinov's rule depend on the alloy, the riser type and the foundry
+practice, and the program does not suggest any. A required option that is missing is a usage error
+that names it. Each of these five values has an option `--...-source` (for example `--margin-source`)
+for the BibTeX key of the source it comes from; repeat it for several keys. The keys of a value
+are on its `input` line, and the `source keys` line at the end lists all of them once;
+`(no key given)` stands where there is none. The command checks only the form of a key, not whether
+it exists in a bibliography. A value without a key is used, and a `warning:` says that the result
+has low confidence. A source key for a value that is not given is a usage error.
+
+- `--margin-basis modulus`: the margin multiplies the modulus of the zone.
+- `--margin-basis time`: the margin multiplies the solidification time. This needs
+  `--chvorinov-exponent`, which is a usage error on the `modulus` basis.
+- `--cooling-faces`: the end faces of the riser that count as cooling surface, `none`, `top`,
+  `bottom` or `both`. The side always counts.
+
+Which values are checked against a range:
+
+- A margin below 1 gives a `warning:`, on either basis: the riser then solidifies before the zone it
+  should feed. The riser is still printed and the exit code is 0.
+- A feed efficiency above 1 and a shrinkage of 1 or more are errors (exit code 1). These are only the
+  limits of what is possible: a mistyped value inside them gives no warning about it, and it can
+  change the result of the feed volume check.
+- The exponent of Chvorinov's rule, the height-to-diameter ratio and a margin above 1 have no
+  validity range, because no source for one is known yet. They only have to be positive numbers. A
+  mistyped one, for example a margin in percent, gives a wrong riser without a warning about it,
+  also when the value has a source key. A run without warnings does not mean that these values are
+  right.
+
+The lines that start with `input` show every value the calculation used, as the rules got it, with
+up to 12 significant digits. Check them first: a value in the wrong unit can change the riser or the
+feed volume check without any warning. The inputs of the feed volume check are there only when it
+runs.
+
+The numbers in these examples are made up to show the output; they are not recommended values,
+and the source keys name no real source:
+
+```text
+$ mrf size-riser --zone-modulus-mm 20 --margin 1.1 --margin-basis modulus \
+    --height-to-diameter 1 --cooling-faces top
+input zone modulus: 20 mm
+input margin: 1.1, source keys: (no key given)
+input margin basis: modulus
+input height-to-diameter ratio: 1, source keys: (no key given)
+input cooling end faces: top
+required riser modulus: 22 mm
+riser diameter: 110 mm
+riser height: 110 mm
+riser modulus: 22 mm
+riser volume: 1045.36 cm3
+feed volume check: not run (needs --fed-volume-cm3, --feed-efficiency, --shrinkage)
+source keys: (no key given)
+warning: riser_modulus_margin = 1.1 was given without a source (TODO(source)); the result has low confidence
+warning: riser_height_to_diameter = 1.0 was given without a source (TODO(source)); the result has low confidence
+```
+
+The feed volume check runs only when `--fed-volume-cm3`, `--feed-efficiency` and `--shrinkage` are
+all given; some of them without the others is a usage error. It compares the volume the riser can
+give (the feed efficiency times the riser volume) with the shrinkage of the zone and the riser
+together, and prints the smallest riser volume that is enough. That line reads
+`none (no riser volume is enough)` when the feed efficiency is not above the shrinkage. A riser
+that is too small is a warning, so the exit code is still 0. The text of that warning comes from the
+rule and gives the volumes in m3:
+
+```text
+$ mrf size-riser --zone-modulus-mm 20 --margin 1.1 --margin-basis modulus \
+    --height-to-diameter 1 --cooling-faces top --fed-volume-cm3 5000 \
+    --feed-efficiency 0.3 --shrinkage 0.1 \
+    --margin-source FakeMargin2000 --shrinkage-source FakeShrinkage2000
+input zone modulus: 20 mm
+input margin: 1.1, source keys: FakeMargin2000
+input margin basis: modulus
+input height-to-diameter ratio: 1, source keys: (no key given)
+input cooling end faces: top
+input fed volume: 5000 cm3
+input feed efficiency: 0.3, source keys: (no key given)
+input shrinkage: 0.1, source keys: FakeShrinkage2000
+required riser modulus: 22 mm
+riser diameter: 110 mm
+riser height: 110 mm
+riser modulus: 22 mm
+riser volume: 1045.36 cm3
+feed volume check: not sufficient
+feed volume available: 313.609 cm3
+feed volume required: 604.536 cm3
+minimum riser volume: 2500 cm3
+source keys: FakeMargin2000, FakeShrinkage2000
+warning: riser_height_to_diameter = 1.0 was given without a source (TODO(source)); the result has low confidence
+warning: the riser can give 0.0003136094866446012 m3 but the fed zone and the riser need 0.0006045364955482005 m3; the riser needs at least 0.0025 m3
+warning: riser_feed_efficiency = 0.3 was given without a source (TODO(source)); the result has low confidence
+```
+
+The results go to stdout and the warnings to stderr. Zero, a negative number, NaN and infinity are
+usage errors (exit code 2); only the shrinkage may be 0. A feed efficiency above 1, a shrinkage of 1
+or more, a source key that is not a valid BibTeX key, and inputs so large or small that a result
+leaves the floating-point range are errors with exit code 1.
+
+```text
+$ mrf size-riser --zone-modulus-mm 20 --margin 1.1 --margin-basis modulus \
+    --height-to-diameter 1 --cooling-faces top --fed-volume-cm3 5000
+error: the feed volume check needs --fed-volume-cm3, --feed-efficiency, --shrinkage together; missing: --feed-efficiency, --shrinkage
+(exit 2)
+```
+
+### `mrf gating`
+
+Calculates the gating system of a project: the effective head, the masses and the yield, the pour
+time, the choke, the areas of the sprue bottom, the runner and the ingates, the ingate velocities
+and, with filter data, the filter areas. The casting model and the mold top come from the project,
+everything else from a TOML file (`--inputs`). Nothing is stored in the project.
+
+The calculation is a quasi-steady hydraulic model. It is **not validated against measured pours**
+and is not a filling simulation. What it leaves out is listed in the module docstring of
+[`mrfoundry.workflow.gating`](../packages/mrf-workflow/src/mrfoundry/workflow/gating.py).
+
+```text
+$ mrf gating --help
+usage: mrf gating [-h] --inputs FILE [--json PATH] [--html PATH] [--pdf PATH]
+                  [--force]
+                  project
+
+Calculate the choke, the areas of the gating system and the ingate velocities
+for the casting model and the mold top of the project, with the inputs of a
+TOML file. No input has a default, except that the gate level is that of the
+parting plane of the project when the file gives none. The model is not
+validated against measured pours. The project file is not changed.
+
+positional arguments:
+  project        the .mrcast project file (not changed)
+
+options:
+  -h, --help     show this help message and exit
+  --inputs FILE  the TOML file with the inputs, in SI units
+  --json PATH    also write the result as JSON, in SI units, with the inputs,
+                 the warnings and the source keys
+  --html PATH    also write the calculation as one self-contained HTML page,
+                 with the inputs, the warnings, the sources and the limits of
+                 the model
+  --pdf PATH     also write the content of that page as a draft PDF, with the
+                 exact SI values in the text
+  --force        overwrite the JSON, HTML or PDF file if it exists
+```
+
+The project needs a mold top; without one the command stops and names `mrf set-mold`. The gate
+level is `gate_level_m` of the input file. When the file leaves it out, the height of the parting
+plane of the project is used, and the line `reference gate level from:` says so. With neither, the
+command stops and names both ways to give it. No other input has a default, and the program does
+not suggest any value.
+
+All values in the input file are in SI units (meters, kilograms, seconds), and points and levels are
+in the coordinates of the model. The module docstring of
+[`mrfoundry.app.gating_input_file`](../packages/mrf-app/src/mrfoundry/app/gating_input_file.py)
+lists every key. A value without source keys is used and gives a warning.
+
+**Every value in this example is fictitious**: none is a value of a real alloy, foundry or filter,
+and the source keys name no real source. Do not copy them. The project is the 120 x 80 x 40 mm
+block after `mrf set-mold block.mrcast --top +z --parting-height 20`, and `gating.toml` is:
+
+```toml
+# Fictitious values: not those of a real alloy, foundry or filter.
+metal_level_m = 0.17
+gating_mass_kg = 1.0
+mold_class = "sand"
+riser_volumes_m3 = [0.0001]
+
+[density_liquid_kg_per_m3]
+value = 7000.0
+source_keys = ["FakeLiquid2000"]
+
+[density_solid_kg_per_m3]
+value = 8000.0
+source_keys = ["FakeSolid2000"]
+
+[loss_coefficient]
+value = 0.5
+source_keys = ["FakeMu2000"]
+effective_head_method = "fill_profile"
+
+[gravity_m_per_s2]
+value = 10.0
+source_keys = ["FakeGravity2000"]
+
+[pour_time.sqrt_mass]
+coefficient_s_per_sqrt_kg = { value = 2.0, source_keys = ["FakeS2000"] }
+mass_basis = "gross_poured"
+
+[gating_ratio]
+ratio = [1, 2, 2]
+system_type = "unpressurized"
+source_keys = ["FakeRatio2000"]
+
+[velocity_limit]
+velocity_limit_m_per_s = { value = 0.5, source_keys = ["FakeLimit2000"] }
+verified = true
+
+[[ingates]]
+point_m = [0.0, 0.04, 0.02]
+
+[[ingates]]
+point_m = [0.12, 0.04, 0.02]
+
+[filters]
+count = 1
+capacity_kg_per_m2 = { value = 10000.0, source_keys = ["FakeFilter2000"] }
+```
+
+```text
+$ mrf gating block.mrcast --inputs gating.toml --json gating.json --html gating.html --pdf gating.pdf
+model: quasi-steady hydraulic calculation, not validated against measured pours and not a filling simulation
+stored: nothing is stored in the project
+mold top: +z
+reference gate level from: the parting plane of the project (the input file gives no gate_level_m)
+pour time method: from the square root of the mass
+choke by the gating ratio: sprue bottom
+required filter area from: the filter capacity
+input liquid density: 7000 kg/m3
+input loss coefficient mu: 0.5, effective-head method fill_profile
+input gravity g: 10 m/s2
+input mold class: sand
+input gating ratio: 1 : 2 : 2 (sprue bottom : runner : ingates), unpressurized
+input ingate velocity limit: 0.5 m/s, verified
+input flow split: not given, in proportion to the ingate areas
+input number of filters: 1
+input filter capacity: 10000 kg/m2
+input solid density: 8000 kg/m3
+input riser volume 1: 100 cm3
+input pour time coefficient s: 2 s/kg^0.5, for the gross poured mass
+input ingate 1: point (0, 40, 20) mm, area from the gating ratio
+input ingate 2: point (120, 40, 20) mm, area from the gating ratio
+casting height: 40 mm
+casting height above the reference gate level: 20 mm
+level of the casting bottom: 0 mm
+level of the casting top: 40 mm
+reference gate level: 20 mm
+metal level: 170 mm
+metal head: 150 mm
+effective head from the real shape: 144.8 mm
+literature effective head (for comparison only): 145 mm
+filled volume fraction: 100 %
+level the metal reaches above the reference gate level: 20 mm
+peak-to-mean flow ratio: 1.018
+casting mass: 3.072 kg
+riser mass 1: 0.8 kg
+gating system mass: 1 kg
+gross poured mass: 4.872 kg
+yield: 63.05 %
+pour time: 4.415 s
+mean volume flow: 157.7 cm3/s
+choke area: 1.853 cm2
+choke area from the literature effective head (for comparison only): 1.852 cm2
+choke area over that from the literature effective head (for comparison only): 1.001
+sprue bottom area: 1.853 cm2
+runner area: 3.706 cm2
+total ingate area by the gating ratio: 3.706 cm2
+area of one filter from its capacity: 4.872 cm2
+required area of one filter: 4.872 cm2
+ingate 1: moved 0 mm to the casting surface, level above the reference gate level 0 mm, area 1.853 cm2, mean flow 78.83 cm3/s, mean velocity 0.4254 m/s, velocity limit 0.5 m/s, within the limit
+ingate 2: moved 0 mm to the casting surface, level above the reference gate level 0 mm, area 1.853 cm2, mean flow 78.83 cm3/s, mean velocity 0.4254 m/s, velocity limit 0.5 m/s, within the limit
+source keys: FakeSolid2000, FakeS2000, FakeMu2000, FakeGravity2000, FakeLiquid2000, FakeRatio2000, FakeLimit2000, FakeFilter2000
+warnings: 1
+wrote gating.json
+wrote gating.html
+wrote gating.pdf
+warning: the volume profile covers the casting alone: the risers fill together with it, but only their volume is known, not their shape, so the effective head leaves them out; their mass is in the poured mass
+```
+
+- The lines that start with `input` show the inputs that are not among the values of the result, as
+  the calculation got them, with up to 12 significant digits. Check them first: a density, `mu` or
+  `g` in the wrong unit changes the choke, and no warning judges whether a value is plausible. The
+  levels, the gating system mass and an entered pour time are among the values below them, and
+  `mold top:` is the direction of the project that the levels are measured along.
+- Lengths are printed in millimeters, areas in cm2, flows in cm3/s, and the yield and the filled
+  volume fraction in percent; the values of the result have four significant digits, or more where four
+  are not enough: the levels of the casting bottom, the casting top, the gate and the metal are at
+  least as fine as the casting height, however far the casting is from the origin. A line marked
+  `(for comparison only)` comes from the literature effective head; nothing is sized with it.
+- The calculation moves every ingate point to the nearest point of the casting surface. The distance
+  is in the `ingate` line, and no warning judges it: check it, because a point given in millimeters
+  instead of meters is moved too.
+- `choke by the gating ratio` is the smallest element when the ingates have the areas of the ratio.
+  With entered ingate areas (`area_m2`) another element can be the smallest: a warning then says so
+  with its area.
+- The warnings go to stderr in full and do not change the exit code. The `warnings:` line counts
+  them, with those of reading the casting model.
+- When the pour time chart does not cover the mass, the result is incomplete: a chart is never
+  extrapolated. What needs no pour time is printed, a line `not calculated:` gives the reason, and
+  the exit code is 0. The inputs of the steps left out are marked `(not used)`: they had no effect
+  and were not checked.
+- An input that the calculation refuses is an `error:` line that names the input file, with exit
+  code 1. An error about the value of one key names it as in the file where possible,
+  with list entries counted from 1: `riser_volumes_m3[2]` is the second riser volume and
+  `ingates[1].area_m2` the area of the first ingate.
+- `--json` also writes the result to a file. Every value is there in SI, not rounded, as `value` and
+  `unit` (`"1"` for a number without a unit); `null` is a value that does not exist. It also has the
+  warnings and the source keys; `null` in a `valid_range` is an open end. `inputs` has the inputs
+  of the `input` lines and an entered pour time, with their source keys: `used` is `false` for one
+  marked `(not used)`, and `null` is an input that was not given. An existing file is replaced only
+  with `--force`, and the project and the input file never. When the file cannot be written, nothing
+  is printed but the `error:` line (exit code 1).
+- `--html` also writes the calculation to one self-contained HTML page with the styles of the
+  project report; nothing in it is loaded from the network. It shows the same result and warnings
+  as the terminal, with the project name, the inputs with their sources and validity ranges, and
+  the limits of the model. The page says that the model is not validated against measured pours and
+  that the calculation is not stored in the project. A result without a pour time gives a page too.
+  The file is written by the rules of the JSON file. The content is HTML whatever the suffix of the
+  file.
+- `--pdf` also writes the content of that page as a **draft PDF** (A4), with the PDF writer of `mrf
+  report`; what the writer cannot do is in [report.md](report.md#pdf-draft). A PDF has no tooltips,
+  so the exact SI value of a converted or rounded number is printed in parentheses after it, and the
+  two tables with a row for every ingate are each split into two, so that these numbers fit. The
+  numbers in the warnings can be rounded, without the exact value. The file is written by the rules
+  of the JSON file. The content is a PDF whatever the suffix of the file. `--html` is not needed for
+  it.
+- With more than one of `--json`, `--html` and `--pdf` in one call, the outputs must be different
+  files. The content of every file is made before anything is written, and what is refused (an
+  existing file without `--force`, a missing folder, the project or the input file, a PDF on a
+  computer without fonts) stops the command before that. The files are written in the order JSON,
+  HTML, PDF. When one of them fails, the files written before it are complete and stay, and the
+  `error:` line names them (exit code 1, no result printed). The failed file and those after it are
+  not written: a file from before is then unchanged.
 
 ### `mrf report`
 
@@ -472,12 +1204,16 @@ not a proof that the geometry is identical: it compares these integral quantitie
 every surface. It also adds one STEP parse and some integrations per export. The check
 runs on a temporary file before it is moved into place, so if it fails the command prints an
 error and exits with status 1, and no output file is created (an existing file that `--force`
-would have replaced is left unchanged).
+would have replaced is left unchanged). On Linux and macOS, a file that `--force` replaces keeps
+its permission bits, owner and group as far as the process may set them, by the same rule as a
+saved project ("File mode and owner" in [mrcast-format.md](mrcast-format.md)); if the group cannot
+be kept, the group bits may be reduced.
 
 ```text
 $ mrf export-step --help
-usage: mrf export-step [-h] [--schema {AP214,AP242}] [--solid NAME] [--force]
-                       project output
+usage: mrf export-step [-h] [-o OUTPUT] [--schema {AP214,AP242}]
+                       [--solid NAME] [--force]
+                       project [output]
 
 Write a solid from the cad/ folder of the project to a STEP file, after the
 OCCT validity check (BRepCheck). The new file is read back and compared with
@@ -489,15 +1225,31 @@ International Standard version of AP242.
 
 positional arguments:
   project               the .mrcast project file
-  output                the STEP file to create
+  output                the STEP file to create (the older form of
+                        -o/--output; give only one of them)
 
 options:
   -h, --help            show this help message and exit
+  -o, --output OUTPUT   the STEP file to create
   --schema {AP214,AP242}
                         STEP application protocol (default: AP214)
   --solid NAME          the solid in cad/, e.g. casting.step (default: the
                         only solid of the project)
   --force               overwrite the STEP file if it exists
+```
+
+The STEP file is given with `-o/--output`, like the output of `mrf import` and `mrf report`.
+The older form, the STEP file as the second positional argument (`mrf export-step
+casting.mrcast out.step`), still works. Giving both forms, or neither, is a usage error (exit
+code 2):
+
+```text
+$ mrf export-step casting.mrcast out.step -o other.step
+usage: mrf export-step [-h] [-o OUTPUT] [--schema {AP214,AP242}]
+                       [--solid NAME] [--force]
+                       project [output]
+mrf export-step: error: give the STEP file either with -o/--output or as the second argument, not both
+(exit 2)
 ```
 
 `--schema AP242` writes `AP242DIS`, the Draft International Standard version of AP242 (OCCT's
@@ -507,7 +1259,7 @@ exactly one `.step` or `.stp` file in `cad/`; with several, the error lists thei
 file itself.
 
 ```text
-$ mrf export-step casting.mrcast out.step --schema AP242
+$ mrf export-step casting.mrcast -o out.step --schema AP242
 wrote out.step
 solid: cad/casting.step
 schema: AP242
@@ -515,7 +1267,7 @@ validity check: passed
 read-back check: passed
 volume: 0.000384 m3
 
-$ mrf export-step block.mrcast out.step          # imported from an STL file
+$ mrf export-step block.mrcast -o block.step     # imported from an STL file
 error: the project has no STEP solid in 'cad/': its model 'input/block.stl' is not a STEP file, so it has only a surface mesh
 (exit 1)
 ```
@@ -523,8 +1275,203 @@ error: the project has no STEP solid in 'cad/': its model 'input/block.stl' is n
 Only a project that has a solid in `cad/` can be exported. `mrf import` of a STEP file stores
 one (see above); a project imported from an STL file, a STEP import whose solid could not be
 stored (`mrf import` printed a warning, for example because the model is not a closed solid),
-or a STEP project made by the desktop app (which
-does not store a solid yet) has none and is an error. The error says which case applies.
+or a STEP project made by an app version that did not store a solid yet has none and is an
+error. The error says which case applies.
+
+### `mrf profile`
+
+Shows or checks a foundry profile directory (ADR 0017). `mrf profile show` prints the identity
+of the profile (`id`, `revision`, `status`), its content hash as computed now, and the number of
+entries per section (`materials/` counts files: one material per file). It only checks that the
+manifest and the section files load, that every `materials/*.toml` is valid UTF-8 without a byte
+order mark and valid TOML (it parses them for the content hash but does not check what they
+contain), and that `refs.bib`, if there is one, can be read and has no entry that is never closed
+(a directory or a file that is not valid UTF-8 in its place, or an entry that is never closed, is
+an error, with the same message as `mrf profile check`). `mrf profile check` runs the full check of
+`tools/check_profile.py`: schema, units, origins, sources, references, `applies_to` conflicts and
+the content hash, against the public materials and constants. Releasing a profile
+(`tools/check_profile.py --release`) writes into the profile and stays in the tool. Besides
+`mrf profile`, only `mrf set-alloy --profile DIR` takes a profile (see
+[`mrf set-alloy`](#mrf-set-alloy)).
+
+```text
+$ mrf profile --help
+usage: mrf profile [-h] ACTION ...
+
+Show or check a foundry profile directory (ADR 0017).
+
+positional arguments:
+  ACTION
+    show      print the identity, content hash and entry counts of a profile
+    check     check a profile against the schema and the public layer
+
+options:
+  -h, --help  show this help message and exit
+
+$ mrf profile check --help
+usage: mrf profile check [-h] [--public-materials DIR] [--constants-dir DIR]
+                         [--bib FILE] [--allow-todo]
+                         DIR
+
+Check a foundry profile directory: schema, units, origins, sources,
+references, applies_to conflicts and the content hash, against the public
+materials and constants.
+
+positional arguments:
+  DIR                   the profile directory
+
+options:
+  -h, --help            show this help message and exit
+  --public-materials DIR
+                        the public data/materials (default: the one of the
+                        source checkout)
+  --constants-dir DIR   the public data/constants (default: the one of the
+                        source checkout)
+  --bib FILE            the public BibTeX file (default: docs/theory/refs.bib
+                        of the app)
+  --allow-todo          report TODO(source) sources as warnings instead of
+                        errors
+```
+
+Run from a source checkout, `check` uses the checkout's `data/materials` and `data/constants`.
+The Windows bundle does not include `data/`, so there both directories must be given with
+`--public-materials` and `--constants-dir`; without them the command reports that the public
+layer is not bundled and exits with status 1. A directory given with either option must exist.
+The bibliography defaults to `docs/theory/refs.bib`, which the bundle includes.
+
+Results go to stdout, notes, warnings and errors to stderr, one `note:`, `warning:` or `error:`
+line each. A note is information that is neither a warning nor an error and does not change the
+exit status. Only `check` prints notes: when some pours of a measurement dataset do not match a
+parameter calibrated on it, for example because they were poured with another gating system, one
+note per parameter lists the pours left out of its calibration and `sample_count`, with the
+reason. The result line then ends with the number of notes, for example `, 1 note(s)`. Both
+commands warn about a draft profile. For a released profile whose content no longer matches its
+stored `content_hash`, `show` prints a warning (exit 0), while `check` reports an error (exit 1).
+With any other `error:` line, either command exits with status 1 as well.
+
+The examples run on the fictitious profiles in `tests/fixtures/profiles` (test fixtures, not
+real foundry data):
+
+```text
+$ mrf profile show tests/fixtures/profiles/fictitious_foundry_a
+profile fictitious_foundry_a: Fictitious Foundry A (test fixture)
+revision: r2 (released)
+content_hash: 243eb08ec1a6620459a1c4f96cfbd4e0bcccb6958b08d40761e60a0b0009754a
+sections: 6
+section process: 14 entries in 6 file(s)
+section measurements: 2 entries in 1 file(s)
+section catalogs/sleeves: 1 entry in 1 file(s)
+section catalogs/filters: 1 entry in 1 file(s)
+section catalogs/chills: 1 entry in 1 file(s)
+section materials: 4 material(s)
+
+$ mrf profile check tests/fixtures/profiles/fictitious_foundry_a
+check: OK: profile 'fictitious_foundry_a' r2 (released), 23 entries in 14 file(s), 0 error(s), 0 warning(s)
+
+$ mrf profile show tests/fixtures/profiles/fictitious_foundry_b
+profile fictitious_foundry_b: Fictitious Foundry B (test fixture)
+revision: r1 (draft)
+content_hash: a011df5b06571e941e25041a23f33dfd8cec344eab2a5a08c29d2bc75ffa10f3
+sections: 3
+section process: 8 entries in 5 file(s)
+section catalogs/sleeves: 1 entry in 1 file(s)
+section materials: 2 material(s)
+warning: profile 'fictitious_foundry_b' r1 is a draft; every parameter, preset and table value resolved with it carries a warning
+```
+
+### `mrf hardware`
+
+Shows what mrFOUNDRY detects on this computer: the logical and physical processor cores (on
+Windows also the processor groups and the cores per efficiency class, that is performance and
+efficiency cores), the total and available physical memory and the commit limit, and every
+OpenCL device with its name, vendor, type, global memory, largest single allocation, compute
+units and double precision (`cl_khr_fp64`) support. Use it to check what the program sees, or
+send its output to support. Nothing is changed.
+
+```text
+$ mrf hardware --help
+usage: mrf hardware [-h] [--json]
+
+Show the processor cores, the physical memory and the OpenCL devices that
+mrFOUNDRY detects on this computer. Sizes are in GiB with the exact byte
+count. Nothing is changed.
+
+options:
+  -h, --help  show this help message and exit
+  --json      print the result as JSON (sizes in bytes) instead of text
+```
+
+Sizes are printed in GiB, followed by the exact number of bytes. A value the operating system
+does not report is `not reported`. Without an OpenCL library, or when it reports no device, the
+output says `no OpenCL devices`; this is not an error. On Linux the commit limit is
+`CommitLimit` of `/proc/meminfo` (swap plus part of the memory, enforced only in strict
+overcommit mode), so it can be lower than the total memory; on Windows it is the physical
+memory plus the page files. Inside a container the total memory is the host's. A call that
+failed adds a `note:` line at the end; the command still exits with code 0.
+
+```text
+$ mrf hardware
+logical cores: 4
+physical cores: 4
+memory total: 15.7 GiB (16868507648 bytes)
+memory available: 15.2 GiB (16275890176 bytes)
+commit limit: 7.9 GiB (8434253824 bytes)
+no OpenCL devices
+```
+
+`--json` prints the same result as one JSON object and nothing else on stdout: the field names
+of `mrfoundry.app.hardware` (`cpu`, `memory`, `opencl_devices`, `notes`), sizes in bytes,
+`null` for a value that is not reported and an empty `opencl_devices` list without devices.
+
+```text
+$ mrf hardware --json
+{
+  "cpu": {
+    "logical_cores": 4,
+    "physical_cores": 4,
+    "processor_groups": null,
+    "efficiency_classes": null
+  },
+  "memory": {
+    "total_bytes": 16868507648,
+    "available_bytes": 16257216512,
+    "commit_limit_bytes": 8434253824
+  },
+  "opencl_devices": [],
+  "notes": []
+}
+```
+
+The examples ran in a Linux container without OpenCL, as separate runs, so the available
+memory differs between them.
+
+The CI runners have no GPU. The Linux leg of the `checks` job in `.github/workflows/ci.yml`
+therefore installs PoCL, a CPU OpenCL runtime (`pocl-opencl-icd`), and the ICD loader
+(`ocl-icd-libopencl1`) from the Ubuntu archive after the tests, runs `mrf hardware --json` and
+fails when the output lists no OpenCL device of type `CPU`. This checks the real OpenCL loading
+code against a real device; the unit tests use fake sources. To run the same check on Ubuntu:
+
+```text
+$ sudo apt-get install --no-install-recommends pocl-opencl-icd ocl-icd-libopencl1
+$ uv run mrf hardware --json
+```
+
+## Output encoding
+
+When stdout or stderr is redirected to a file or a pipe (not a console), `mrf` writes UTF-8,
+so characters such as `±` are not written in the Windows console code page. An interactive
+console keeps its own encoding.
+
+On a console, a character that its encoding cannot write (for example `Ł` on an ASCII console)
+is shown as a backslash escape such as `\u0141`, and the command does not fail.
+
+A file name that is not valid UTF-8 is written to stdout with its original bytes when Python's
+error handler for stdout is `surrogateescape` (for example on Linux in the `C` and `C.UTF-8`
+locales). With the handler `strict`, which `mrf` replaces with `backslashreplace`, and always on
+stderr, its invalid bytes are shown as escapes such as `\udcff`.
+
+Any other error handler of stdout (for example `replace`) is kept, and it decides what happens to
+such a character instead of the escapes above.
 
 ## Exit codes and errors
 
@@ -532,7 +1479,30 @@ does not store a solid yet) has none and is an error. The error says which case 
 | --- | --- |
 | 0 | Success (warnings allowed) |
 | 1 | Error |
-| 2 | Invalid command line (printed by the argument parser) |
+| 2 | Invalid command line (printed by the argument parser), or a `--surface-out` path of `mrf mesh` with an unknown suffix or that cannot be written |
+| 130 | Interrupted with Ctrl-C (prints `error: interrupted`) |
+
+When the reader of stdout goes away before `mrf` has written everything (for example
+`mrf info block.mrcast | head -1`, or a pipe whose reading end is closed early), `mrf` stops
+writing and exits quietly: no `error:` line and no message from Python on stderr, and exit
+code 0. When only the last write of a finished command fails, the command's own exit code is
+kept. The output that had no reader is lost. `mrf` normally keeps its short output in a buffer
+until the command has finished; with unbuffered output (`PYTHONUNBUFFERED`) the command stops at
+the write that failed, so what it would have done after that write (for example storing the
+solid of a STEP import, or printing the warnings of an analysis) is not done. A closed stderr is
+not treated this way: the command stops with exit code 1. This includes a stderr that is closed
+when `mrf` starts (`2>&-`): the command stops at its first `warning:`, `hint:` or `note:` line,
+so what it would have done after that line is not done (for example, `mrf import` of an STL file
+without `--unit` stops at its `note:` and creates no project). No line meant for stderr, the
+`error:` line included, goes to stdout. A command that has nothing to write on stderr runs as
+usual. The lines that name the running stage do not count: one that cannot be written is dropped,
+and the command goes on.
+
+When a command is interrupted with Ctrl-C, `mrf` prints the one line `error: interrupted` on
+stderr, without a Python traceback, and exits with code 130 (128 plus the number of SIGINT, the
+convention of POSIX shells). On Linux and macOS `mrf` ends itself by SIGINT after that line, as
+an interrupted program does, so a shell loop or script that runs `mrf` stops at the same Ctrl-C
+instead of going on with the next command; the shell reports the exit status as 130.
 
 An error is one line on stderr, starting with `error:`. Examples with their exit codes:
 
@@ -570,7 +1540,7 @@ error: the analysis finished, but its result is too large to store in the projec
 
 (The sizes in this example are illustrative, not measured.)
 
-`mrf import`, `mrf report` and `mrf export-step` refuse to overwrite an existing output file unless `--force` is
-given. For an unexpected error, the line reads `error: unexpected <ExceptionType>: ...`; the
+`mrf import`, `mrf report`, `mrf export-step`, `mrf mesh --surface-out` and `mrf gating --json` refuse to overwrite an existing output
+file unless `--force` is given. For an unexpected error, the line reads `error: unexpected <ExceptionType>: ...`; the
 traceback is logged and shown on stderr only with the global `--verbose`, which goes before
 the command: `mrf --verbose analyze block.mrcast`.

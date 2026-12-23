@@ -1,0 +1,16 @@
+# FICTITIOUS chills.
+[[records]]
+kind = "chill"
+id = "a_chill_block_1"
+material_id = "fictitious_chill_a"
+shape = "block"
+length_m = 0.111
+width_m = 0.0555
+thickness_m = 0.0222
+made_in_house = true
+description = "FICTITIOUS chill."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test fixture value."

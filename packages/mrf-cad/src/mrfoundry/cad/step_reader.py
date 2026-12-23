@@ -17,19 +17,23 @@ import math
 from pathlib import Path
 from typing import Final
 
-import numpy as np
 from OCP.Bnd import Bnd_Box
 from OCP.BRepBndLib import BRepBndLib
+from OCP.Precision import Precision
+from OCP.TopAbs import TopAbs_FACE
+from OCP.TopExp import TopExp_Explorer
 
 from mrfoundry.cad.step_io import StepError, read_step_with_unit
 from mrfoundry.cad.tessellation import TessellationError, tessellate
 from mrfoundry.core.units import length_unit_scale_to_m
+from mrfoundry.geometry.mesh_cleanup import drop_collapsed_triangles, separate_touching_bodies
 from mrfoundry.geometry.model_readers import (
     ModelImportError,
     ReaderRegistry,
     SurfaceMeshReadResult,
 )
 from mrfoundry.geometry.surface_mesh import (
+    PLAUSIBLE_DIAGONAL_RANGE_M,
     ImportWarning,
     ImportWarningCode,
     SurfaceMesh,
@@ -56,12 +60,33 @@ DEFAULT_ANGULAR_DEFLECTION_RAD: Final = 0.5
 # Relative tolerance for comparing a requested unit with the unit declared in the file.
 _UNIT_MATCH_RTOL: Final = 1e-9
 
+_MIN_LINEAR_DEFLECTION_M: Final = Precision.Confusion_s()
+"""Smallest linear deflection the OCCT mesher accepts, read from OCCT (``Precision::Confusion``).
+
+The shapes are in meters, so this is a length in meters. ``BRepMesh_IncrementalMesh`` raises
+``Standard_NumericError`` for a smaller deflection, which the relative deflection gives for a
+model whose bounding-box diagonal is below about 0.1 mm (#242, finding 4).
+"""
+
 
 class StepReader:
     """Reads STEP (AP203/AP214/AP242) files and tessellates them into surface meshes.
 
     The length unit comes from the file. OCCT converts it to meters when the file is read;
-    the declared unit is reported as ``source_unit`` for provenance.
+    the declared unit is reported as ``source_unit`` for provenance. A file that declares no
+    length unit is read in the unit the caller requests, or in millimeters when none is
+    requested, with a ``unit_unknown`` warning.
+
+    The tessellation tolerance is relative to the model size. For a model so small that it
+    would fall below the smallest tolerance OCCT accepts (a bounding-box diagonal below about
+    0.1 mm, typically a part drawn in meters in a file that declares millimeters), OCCT's
+    smallest tolerance is used instead; such a model is far outside the plausible size range
+    and gets the ``implausible_size`` warning.
+
+    The faces are tessellated and their equal vertices merged across the whole shape. Triangles
+    that collapse to a line (at the pole of a sphere, for example) are then removed, and
+    solids that touch along shared edges get their own vertices again, so that each solid is
+    checked for watertightness on its own (see :mod:`mrfoundry.geometry.mesh_cleanup`).
     """
 
     name = "step"
@@ -77,7 +102,15 @@ class StepReader:
             ("relative_linear_deflection", relative_linear_deflection),
             ("angular_deflection_rad", angular_deflection_rad),
         ):
-            if not (math.isfinite(value) and value > 0.0):
+            # ``bool`` is an ``int`` subclass, so ``True`` would pass as ``1``.
+            if isinstance(value, bool):
+                raise ValueError(f"{label} must be a number, not a bool, got {value!r}")
+            try:
+                finite = math.isfinite(value)
+            except OverflowError:
+                # An ``int`` beyond the ``float`` range cannot be converted to test it.
+                finite = False
+            if not (finite and value > 0.0):
                 raise ValueError(f"{label} must be positive and finite, got {value!r}")
         self.relative_linear_deflection = relative_linear_deflection
         self.angular_deflection_rad = angular_deflection_rad
@@ -87,34 +120,62 @@ class StepReader:
 
         Args:
             path: The STEP file.
-            source_unit: Ignored, because the file declares its own unit; a warning is
-                added when it differs from the declared unit.
+            source_unit: The unit to read the file in when it declares no length unit
+                (millimeters when ``None``). When the file declares a unit, the declared
+                unit is used and a warning is added if ``source_unit`` differs from it.
 
         Raises:
-            ModelImportError: The file cannot be read or tessellated.
+            ModelImportError: The file cannot be read or tessellated, or it declares no
+                length unit and ``source_unit`` is not a known length unit, or every
+                triangle of its tessellation collapses to a line or a point. A file that is
+                missing, is a directory or is not a regular file, or that the user may not
+                read, is reported this way too; the :class:`OSError` or :class:`StepError`
+                is its ``__cause__``.
         """
         try:
-            shape, unit = read_step_with_unit(path)
-        except (StepError, FileNotFoundError) as exc:
+            shape, unit = read_step_with_unit(path, assumed_unit=source_unit)
+        except (StepError, OSError, ValueError) as exc:
+            # ``OSError`` covers a missing file, a directory, a file the user may not read
+            # (``PermissionError``, #1556) and any other operating system error of the read,
+            # for example from starting the reader process: the file cannot be read.
             raise ModelImportError(str(exc)) from exc
 
         found: list[ImportWarning] = []
         if not unit.declared:
+            assumed = (
+                "millimeters were assumed"
+                if source_unit is None
+                else f"the requested unit '{unit.name}' was used"
+            )
             found.append(
                 ImportWarning(
                     ImportWarningCode.UNIT_UNKNOWN,
-                    f"{path.name} declares no length unit; millimeters were assumed",
+                    f"{path.name} declares no length unit; {assumed}",
                 )
             )
-        elif not unit.consistent:
-            found.append(
-                ImportWarning(
-                    ImportWarningCode.UNIT_UNKNOWN,
-                    f"{path.name} declares different length units in different parts; "
-                    f"each part was converted with its own unit, '{unit.name}' is reported",
+        else:
+            if unit.partly_declared:
+                found.append(
+                    ImportWarning(
+                        ImportWarningCode.UNIT_UNKNOWN,
+                        f"{path.name} declares a length unit for some parts only; the parts "
+                        "without one were not converted (their numbers were read as meters, "
+                        f"so they may be 1000 times too large), '{unit.name}' is reported",
+                    )
                 )
-            )
-        if source_unit is not None and not _same_unit(source_unit, unit.scale_to_m):
+            if not unit.consistent:
+                found.append(
+                    ImportWarning(
+                        ImportWarningCode.UNIT_UNKNOWN,
+                        f"{path.name} declares different length units in different parts; "
+                        f"each part was converted with its own unit, '{unit.name}' is reported",
+                    )
+                )
+        if (
+            unit.declared
+            and source_unit is not None
+            and not _same_unit(source_unit, unit.scale_to_m)
+        ):
             found.append(
                 ImportWarning(
                     ImportWarningCode.UNIT_IGNORED,
@@ -123,16 +184,34 @@ class StepReader:
                 )
             )
 
-        diagonal_m = _bounding_box_diagonal_m(shape)
-        linear_deflection_m = self.relative_linear_deflection * diagonal_m
+        diagonal_m = _bounding_box_diagonal_m(shape, path)
+        # Checked before tessellating: OCCT rejects a deflection below its tolerance.
+        linear_deflection_m = max(
+            self.relative_linear_deflection * diagonal_m, _MIN_LINEAR_DEFLECTION_M
+        )
         try:
             triangles = tessellate(shape, linear_deflection_m, self.angular_deflection_rad)
             mesh = SurfaceMesh.from_arrays(
                 triangles.vertices_m, triangles.faces, source_unit=unit.name
             )
-            mesh, collapsed = _drop_collapsed_triangles(mesh)
+            facets = len(mesh.faces)
+            mesh, collapsed = drop_collapsed_triangles(mesh)
+            # Compared with the count before the cleanup: the cleaned mesh holds only the
+            # triangles that were kept.
+            if collapsed == facets:
+                # The same message as for STL (issue #1657): nothing is left to check.
+                raise ModelImportError(
+                    f"{path} contains no triangles with an area: all {collapsed} facets "
+                    "collapse to a line or a point (two or three equal corners); export the "
+                    "model again"
+                )
+            mesh, separated = separate_touching_bodies(mesh)
+        except ModelImportError:
+            raise  # already names the file and the cause
         except (TessellationError, ValueError) as exc:
-            raise ModelImportError(f"cannot tessellate {path}: {exc}") from exc
+            raise ModelImportError(
+                f"cannot tessellate {path}: {exc}{_size_hint(diagonal_m, unit.name)}"
+            ) from exc
         found.extend(check_surface_mesh(mesh, source_unit=unit.name))
         return SurfaceMeshReadResult(
             mesh=mesh,
@@ -145,6 +224,7 @@ class StepReader:
                 "angular_deflection_rad": self.angular_deflection_rad,
                 "relative_linear_deflection": self.relative_linear_deflection,
                 "collapsed_triangles_removed": collapsed,
+                "touching_body_edges_separated": separated,
             },
         )
 
@@ -166,32 +246,49 @@ def _same_unit(source_unit: str, scale_to_m: float) -> bool:
     return math.isclose(requested_m, scale_to_m, rel_tol=_UNIT_MATCH_RTOL)
 
 
-def _drop_collapsed_triangles(mesh: SurfaceMesh) -> tuple[SurfaceMesh, int]:
-    """Remove the triangles whose corners coincide once equal vertices are merged.
+def _size_hint(diagonal_m: float, unit_name: str) -> str:
+    """A note on the model size for an error message, empty when the size is plausible."""
+    if PLAUSIBLE_DIAGONAL_RANGE_M.contains(diagonal_m):
+        return ""
+    limits = PLAUSIBLE_DIAGONAL_RANGE_M
+    return (
+        f" (the model's bounding-box diagonal is {diagonal_m:.6g} m when read in "
+        f"'{unit_name}', outside the plausible range {limits.min:g} m to {limits.max:g} m; "
+        "check the length unit of the file)"
+    )
 
-    OCCT triangulates a face with a degenerate edge, such as a pole of a sphere, with
-    distinct nodes at the same point, so a triangle along that edge collapses to a line
-    when the vertices are merged. It encloses no area, and its edges would count as
-    unshared, so the closed surface would look open. Returns the mesh and the number of
-    triangles removed.
+
+def _bounding_box_diagonal_m(shape: object, path: Path) -> float:
+    """The diagonal of the bounding box of the faces of ``shape`` in meters.
+
+    Only the faces are tessellated, so only they are measured: an infinite construction
+    line next to a solid does not change the size. A shape without faces is measured
+    whole, so that the tessellation error names its size.
+
+    Raises:
+        ModelImportError: The box is empty, or it is open or its diagonal is not finite.
+            OCCT opens a box (and puts its corners at its own "infinite" value) when the
+            geometry collapses below its tolerance, for example coordinates written with the
+            wrong exponent or a unit with a zero factor (#1200), or when the geometry is
+            unbounded. Such a box has no real size, so the message gives none.
     """
-    faces = mesh.faces
-    collapsed = (
-        (faces[:, 0] == faces[:, 1]) | (faces[:, 1] == faces[:, 2]) | (faces[:, 0] == faces[:, 2])
-    )
-    count = int(np.count_nonzero(collapsed))
-    if count == 0 or count == len(faces):
-        return mesh, count
-    kept = SurfaceMesh.from_arrays(
-        mesh.vertices_m, faces[~collapsed], merge_vertices=False, source_unit=mesh.source_unit
-    )
-    return kept, count
-
-
-def _bounding_box_diagonal_m(shape: object) -> float:
     box = Bnd_Box()
-    BRepBndLib.Add_s(shape, box)
+    faces = TopExp_Explorer(shape, TopAbs_FACE)
+    while faces.More():
+        BRepBndLib.Add_s(faces.Current(), box)
+        faces.Next()
+    if box.IsVoid():
+        BRepBndLib.Add_s(shape, box)
     if box.IsVoid():
         raise ModelImportError("the STEP shape has an empty bounding box")
-    low, high = box.CornerMin(), box.CornerMax()
-    return math.dist(low.Coord(), high.Coord())
+    diagonal_m = math.inf
+    if not box.IsOpen():
+        low, high = box.CornerMin(), box.CornerMax()
+        diagonal_m = math.dist(low.Coord(), high.Coord())
+    if not math.isfinite(diagonal_m):
+        raise ModelImportError(
+            f"the STEP geometry of {path} is degenerate (collapsed below the OCCT tolerance "
+            "or unbounded), so it has no measurable size; check the length unit of the file "
+            "and the model in CAD"
+        )
+    return diagonal_m

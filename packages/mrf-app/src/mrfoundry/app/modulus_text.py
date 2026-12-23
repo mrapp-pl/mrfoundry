@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import Final, get_args
 
 from mrfoundry.analysis.modulus import (
+    MODULUS_METHOD_VERSION,
     MODULUS_VOLUME_DEVIATION_RTOL,
     SHAPE_FACTORS,
     Shape,
@@ -37,7 +38,10 @@ __all__ = [
     "DEVIATION_LIMIT_PERCENT",
     "ModulusTexts",
     "comparison_mm",
+    "current_modulus_version",
+    "deviation_percent",
     "modulus_texts",
+    "outdated_modulus_version",
 ]
 
 _SIGNIFICANT_DIGITS: Final = 4
@@ -45,6 +49,10 @@ _SIGNIFICANT_DIGITS: Final = 4
 
 _DEVIATION_DECIMALS: Final = 1
 """Decimals of the voxel volume deviation in percent."""
+
+_DEVIATION_MAX_DECIMALS: Final = 15
+"""Most decimals of the deviation in percent when it lies next to the tolerance
+(:func:`deviation_percent`): about the precision of a double near the tolerance."""
 
 DEVIATION_LIMIT_PERCENT: Final = format_significant(100.0 * MODULUS_VOLUME_DEVIATION_RTOL)
 """The modulus tolerance on the voxel volume deviation, in percent, as shown next to it."""
@@ -75,21 +83,74 @@ def _number(value: float) -> str:
     return format_significant(value, _SIGNIFICANT_DIGITS)
 
 
-def _percent(fraction: float) -> str:
+def _percent(fraction: float, decimals: int) -> str:
     # Adding 0.0 turns a rounded -0.0 into 0.0, so no "-0.0" is shown.
-    return f"{round(100.0 * fraction, _DEVIATION_DECIMALS) + 0.0:+.{_DEVIATION_DECIMALS}f}"
+    return f"{round(100.0 * fraction, decimals) + 0.0:+.{decimals}f}"
+
+
+def deviation_percent(fraction: float, limit: float | None = MODULUS_VOLUME_DEVIATION_RTOL) -> str:
+    """Return a relative volume deviation in percent with its sign, e.g. ``"+20.5"``.
+
+    One decimal, or more next to the tolerance ``limit`` (a fraction, like ``fraction``): a
+    deviation is never shown on the wrong side of the tolerance. A deviation beyond it would
+    otherwise round onto the tolerance itself (0.0804 against 0.08 is "+8.0", while the
+    warning says at most 8 % is allowed), so decimals are added until the shown number is
+    beyond it ("+8.04"); a deviation inside it that rounds onto it (0.07996 is "+8.0") gets
+    decimals until the shown number is inside ("+7.996"). A deviation exactly at the tolerance
+    is allowed (the warning fires only beyond it) and keeps one decimal.
+
+    The shown number is compared with the tolerance as it is printed next to it
+    (:func:`~mrfoundry.core.units.format_significant` of ``100 * limit``). Within about one
+    unit of the last place of a double of the tolerance the percent value itself may not
+    differ from it; then up to :data:`_DEVIATION_MAX_DECIMALS` decimals are shown.
+    """
+    text = _percent(fraction, _DEVIATION_DECIMALS)
+    if limit is None or abs(fraction) == abs(limit):
+        return text
+    beyond = abs(fraction) > abs(limit)
+    limit_percent = float(format_significant(100.0 * abs(limit)))
+    for decimals in range(_DEVIATION_DECIMALS + 1, _DEVIATION_MAX_DECIMALS + 1):
+        shown = abs(float(text))
+        if (shown > limit_percent) if beyond else (shown < limit_percent):
+            break
+        text = _percent(fraction, decimals)
+    return text
 
 
 def modulus_texts(record: ModulusRecord) -> ModulusTexts:
-    """Return the modulus, volume, cooling area and voxel volume deviation as texts."""
+    """Return the modulus, volume, cooling area and voxel volume deviation as texts.
+
+    The deviation is shown on the right side of the modulus tolerance
+    :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_RTOL`
+    (:func:`deviation_percent`).
+    """
     reference = record.reference_volume_m3
-    deviation = None if reference is None else _percent((record.volume_m3 - reference) / reference)
+    deviation = (
+        None if reference is None else deviation_percent((record.volume_m3 - reference) / reference)
+    )
     return ModulusTexts(
         modulus_mm=None if record.modulus_m is None else _number(m_to_mm(record.modulus_m)),
         volume_cm3=_number(m3_to_cm3(record.volume_m3)),
         area_cm2=_number(m2_to_cm2(record.cooling_area_m2)),
         volume_deviation_percent=deviation,
     )
+
+
+def current_modulus_version() -> str:
+    """The version of the modulus method this program computes."""
+    return MODULUS_METHOD_VERSION
+
+
+def outdated_modulus_version(record: ModulusRecord | None) -> str | None:
+    """The stored method version when it is older than the current one, else ``None``.
+
+    A stored modulus computed with an older method (for example version 1, which counted the
+    contact faces of touching bodies as cooling area) is still shown, with a notice to run the
+    analysis again. ``None`` for a current record and for an analysis without a modulus.
+    """
+    if record is None or not record.is_older_than(MODULUS_METHOD_VERSION):
+        return None
+    return record.version
 
 
 def comparison_mm(max_distance_m: float) -> list[tuple[Shape, int, str]]:

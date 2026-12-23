@@ -26,6 +26,12 @@ from typing import Any, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from mrfoundry.core.path_checks import (
+    PathReadError,
+    directory_problem,
+    list_directory,
+    missing_directory_message,
+)
 from mrfoundry.core.units import is_si_unit
 from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
 
@@ -40,6 +46,7 @@ __all__ = [
     "SourceRef",
     "load_constants",
     "load_constants_file",
+    "missing_directory_message",
 ]
 
 TODO_SOURCE: Final = "TODO(source)"
@@ -86,6 +93,8 @@ class SourceRef(BaseModel):
     def _page_not_blank(cls, page: str) -> str:
         if not page.strip():
             raise ValueError("page must not be blank")
+        if TODO_SOURCE in page:
+            raise ValueError(f'write source = "{TODO_SOURCE}" instead of a placeholder page')
         return page
 
 
@@ -189,8 +198,16 @@ class ConstantsLoadError(Exception):
 
 
 def _format_validation_error(error: ValidationError) -> str:
+    items = error.errors()
+    # Pydantic drops an invalid entry before it checks that ``constants`` is not empty, so a
+    # file whose entries are all invalid also got "Tuple should have at least 1 item after
+    # validation, not 0" (finding 7 of #247). That message is kept only for a file that really
+    # has no entries.
+    entry_errors = any(len(item["loc"]) > 1 and item["loc"][0] == "constants" for item in items)
     parts = []
-    for item in error.errors():
+    for item in items:
+        if entry_errors and item["type"] == "too_short" and item["loc"] == ("constants",):
+            continue
         location = ".".join(str(part) for part in item["loc"])
         parts.append(f"{location}: {item['msg']}")
     return "; ".join(parts)
@@ -199,17 +216,34 @@ def _format_validation_error(error: ValidationError) -> str:
 def load_constants_file(path: Path) -> tuple[Constant, ...]:
     """Load and validate one constants TOML file.
 
+    The file must be UTF-8 without a byte order mark, as TOML requires. It is read by
+    :func:`mrfoundry.core.tomlfile.read_toml_text`, like the materials and foundry profile
+    files, so each problem gets the same message in every loader. A byte order mark is
+    rejected with its own message rather than accepted: ``tomllib`` and other TOML tools
+    reject it too, so a file this loader accepted could still fail everywhere else.
+
     Raises:
-        ConstantsLoadError: if the file cannot be read, is not valid TOML, an entry fails the
-            schema, or an id repeats inside the file.
+        ConstantsLoadError: if the file cannot be read, is not valid UTF-8, starts with a UTF-8
+            byte order mark, is not valid TOML, holds an integer with more digits than Python
+            converts, an entry fails the schema, or an id repeats inside the file.
     """
+    # A local import leaves the module's import block as it is (another open change edits it).
+    # tomlfile imports nothing of mrFOUNDRY, so the import can move to the top later.
+    from mrfoundry.core.tomlfile import (
+        NESTED_TOO_DEEPLY_MESSAGE,
+        invalid_value_message,
+        read_toml_text,
+    )
+
+    text = read_toml_text(path, ConstantsLoadError)
     try:
-        with path.open("rb") as stream:
-            raw: dict[str, Any] = tomllib.load(stream)
-    except OSError as error:
-        raise ConstantsLoadError(path, f"cannot read file: {error}") from error
+        raw: dict[str, Any] = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise ConstantsLoadError(path, f"invalid TOML: {error}") from error
+    except ValueError as error:  # after TOMLDecodeError, which is a ValueError too
+        raise ConstantsLoadError(path, invalid_value_message(error)) from error
+    except RecursionError as error:
+        raise ConstantsLoadError(path, NESTED_TOO_DEEPLY_MESSAGE) from error
     try:
         parsed = ConstantsFile.model_validate(raw)
     except ValidationError as error:
@@ -251,14 +285,22 @@ def load_constants(directory: Path) -> ConstantsRegistry:
     """Load every ``*.toml`` file in ``directory`` (not recursive), in file name order.
 
     Raises:
-        ConstantsLoadError: if the directory does not exist, any file fails to load, or a
-            constant id appears in more than one file.
+        ConstantsLoadError: if the directory does not exist, is not a directory or cannot be
+            checked or listed, any file fails to load, or a constant id appears in more than
+            one file.
     """
-    if not directory.is_dir():
-        raise ConstantsLoadError(directory, "constants directory does not exist")
+    problem = directory_problem(directory, "constants")
+    if problem is not None:
+        raise ConstantsLoadError(directory, problem)
+    try:
+        entries = list_directory(directory)
+    except PathReadError as error:
+        raise ConstantsLoadError(error.path, error.message) from error
     constants: dict[str, Constant] = {}
     origins: dict[str, Path] = {}
-    for path in sorted(directory.glob("*.toml")):
+    for path in entries:
+        if not path.match("*.toml"):  # like Path.glob, ignores case on Windows only
+            continue
         for constant in load_constants_file(path):
             if constant.id in constants:
                 raise ConstantsLoadError(

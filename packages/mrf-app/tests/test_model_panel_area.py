@@ -1,0 +1,367 @@
+"""The model panel does not show the mesh area when separate bodies touch or overlap.
+
+The faces where two bodies touch, or the faces of a body inside another, are surface of
+the mesh but not of the casting (the modulus leaves them out of its cooling area), so the
+panel withholds the area with a note instead of showing the larger mesh area. The model
+files are generated in ``tmp_path`` (no CAD files are committed).
+"""
+
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+import trimesh
+from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtWidgets import QApplication
+
+from mrfoundry.app import touching_faces as touching_faces_module
+from mrfoundry.app.model_panel import ModelPanel
+from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.touching_faces import TouchingFaces, check_touching_faces
+from mrfoundry.geometry import ImportWarningCode, SurfaceMesh
+from mrfoundry.workflow import ImportResult, import_casting_model
+
+_BOX_MM = (10.0, 20.0, 30.0)
+_WITHHELD = "Surface area: not available (separate bodies touch or overlap)"
+_NOT_CHECKED = "Surface area: not available (could not check whether separate bodies touch)"
+
+
+def _answer(touching: bool) -> TouchingFaces:
+    """The answer of a search that ended."""
+    return TouchingFaces.FOUND if touching else TouchingFaces.NOT_FOUND
+
+
+@pytest.fixture
+def panel(qapp: QApplication) -> Iterator[ModelPanel]:
+    model_panel = ModelPanel()
+    yield model_panel
+    model_panel.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def _import(path: Path, mesh: trimesh.Trimesh) -> ImportResult:
+    mesh.export(path, file_type="stl")
+    return import_casting_model(path, "mm", registry=build_reader_registry())
+
+
+def _two_boxes(tmp_path: Path, shift_mm: float) -> ImportResult:
+    """Two 10 x 20 x 30 mm boxes, the second shifted along x by ``shift_mm``."""
+    second = trimesh.creation.box(extents=_BOX_MM)
+    second.apply_translation((shift_mm, 0.0, 0.0))
+    both = trimesh.util.concatenate([trimesh.creation.box(extents=_BOX_MM), second])
+    assert isinstance(both, trimesh.Trimesh)
+    return _import(tmp_path / f"boxes_{shift_mm:g}.stl", both)
+
+
+@pytest.mark.parametrize("shift_mm", [10.0, 5.0], ids=["touching", "overlapping"])
+def test_touching_or_overlapping_bodies_withhold_the_area(
+    panel: ModelPanel, tmp_path: Path, shift_mm: float
+) -> None:
+    result = _two_boxes(tmp_path, shift_mm)
+    # The mesh area counts the faces inside the material: 4400 mm2 for both models.
+    assert result.mesh.area_m2 == pytest.approx(4400e-6)
+    panel.set_result(result)
+    text = panel.info_text()
+    assert _WITHHELD in text
+    assert "44 cm²" not in text
+
+
+def test_separate_bodies_apart_keep_the_area(panel: ModelPanel, tmp_path: Path) -> None:
+    result = _two_boxes(tmp_path, 15.0)  # a 5 mm gap between the boxes
+    panel.set_result(result)
+    assert "Surface area: 44 cm²" in panel.info_text()
+
+
+def test_a_single_body_keeps_the_area(panel: ModelPanel, tmp_path: Path) -> None:
+    result = _import(tmp_path / "box.stl", trimesh.creation.box(extents=_BOX_MM))
+    panel.set_result(result)
+    assert "Surface area: 22 cm²" in panel.info_text()
+
+
+def test_a_body_with_a_void_keeps_the_area(panel: ModelPanel, tmp_path: Path) -> None:
+    void = trimesh.creation.box(extents=(4.0, 8.0, 12.0))
+    void.invert()  # the surface of a void faces into it, away from the material
+    body = trimesh.util.concatenate([trimesh.creation.box(extents=_BOX_MM), void])
+    assert isinstance(body, trimesh.Trimesh)
+    result = _import(tmp_path / "hollow.stl", body)
+    assert not result.warnings
+    panel.set_result(result)
+    # 2200 mm2 outside plus 2 * (4 * 8 + 4 * 12 + 8 * 12) = 352 mm2 of the void.
+    assert "Surface area: 25.52 cm²" in panel.info_text()
+
+
+def _stop_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lower the work limit of the touching-face search to nothing."""
+    monkeypatch.setattr(touching_faces_module, "_BASE_WORK_LIMIT", 0)
+    monkeypatch.setattr(touching_faces_module, "_WORK_PER_TRIANGLE", 0)
+
+
+@pytest.mark.parametrize(
+    ("stopped", "note"),
+    [
+        (False, "(oddzielne bryły stykają się lub nachodzą na siebie)"),
+        (True, "(nie udało się sprawdzić, czy oddzielne bryły się stykają)"),
+    ],
+    ids=["touching", "not checked"],
+)
+def test_the_polish_note_is_translated(
+    panel: ModelPanel, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped: bool, note: str
+) -> None:
+    from PySide6.QtCore import QTranslator
+
+    from mrfoundry.app.languages import translation_binary
+
+    if stopped:
+        _stop_at_once(monkeypatch)
+    panel.set_result(_two_boxes(tmp_path, 10.0))
+    translator = QTranslator()
+    assert translator.load(str(translation_binary("pl")))
+    assert QCoreApplication.installTranslator(translator)
+    try:
+        QCoreApplication.processEvents()
+        assert f"Pole powierzchni: niedostępne {note}" in panel.info_label.full_text()
+    finally:
+        QCoreApplication.removeTranslator(translator)
+        QCoreApplication.processEvents()
+
+
+def _box(extents_mm: tuple[float, float, float], at_mm: tuple[float, float, float]) -> Any:
+    """A box with these extents whose center is at ``at_mm``."""
+    box = trimesh.creation.box(extents=extents_mm)
+    box.apply_translation(at_mm)
+    return box
+
+
+def _model(tmp_path: Path, name: str, *parts: trimesh.Trimesh) -> ImportResult:
+    joined = trimesh.util.concatenate(list(parts))
+    assert isinstance(joined, trimesh.Trimesh)
+    return _import(tmp_path / f"{name}.stl", joined)
+
+
+def _void(extents_mm: tuple[float, float, float], at_mm: tuple[float, float, float]) -> Any:
+    void = _box(extents_mm, at_mm)
+    void.invert()  # the surface of a void faces into it, away from the material
+    return void
+
+
+# Pairs of bodies, each with whether some of their faces touch. The partial contacts are
+# smaller than a face triangle and miss its centroid and corners.
+_TOUCHING_CASES = {
+    "boxes side by side": (
+        (_box(_BOX_MM, (0, 0, 0)), _box(_BOX_MM, (10, 0, 0))),
+        True,
+    ),
+    "boxes apart": ((_box(_BOX_MM, (0, 0, 0)), _box(_BOX_MM, (15, 0, 0))), False),
+    "boxes along an edge": ((_box(_BOX_MM, (0, 0, 0)), _box(_BOX_MM, (10, 20, 0))), False),
+    "boxes on a small patch": (
+        (_box(_BOX_MM, (0, 0, 0)), _box(_BOX_MM, (10, 18, 28))),
+        True,
+    ),
+    "stacked bars across": (
+        (_box((100, 10, 10), (0, 0, 0)), _box((10, 100, 10), (0, 0, 10))),
+        True,
+    ),
+    "plates on a corner": (
+        (_box((100, 100, 10), (0, 0, 0)), _box((100, 100, 10), (90, 90, 10))),
+        True,
+    ),
+    "riser off center on a block": (
+        (_box((100, 100, 20), (0, 0, 0)), _box((20, 20, 10), (25, -30, 15))),
+        True,
+    ),
+    "block with a void": ((_box((100, 100, 20), (0, 0, 0)), _void((40, 40, 10), (0, 0, 0))), False),
+    "core on the floor of a void": (
+        (
+            _box((100, 100, 40), (0, 0, 0)),
+            _void((60, 60, 20), (0, 0, 0)),
+            _box((20, 20, 10), (10, 5, -5)),
+        ),
+        True,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(_TOUCHING_CASES))
+def test_check_touching_faces(tmp_path: Path, case: str) -> None:
+    parts, touching = _TOUCHING_CASES[case]
+    result = _model(tmp_path, case.replace(" ", "_"), *parts)
+    assert result.mesh.is_watertight
+    assert not result.warnings
+    assert check_touching_faces(result.mesh) is _answer(touching)
+
+
+def test_bodies_that_touch_on_a_small_patch_withhold_the_area(
+    panel: ModelPanel, tmp_path: Path
+) -> None:
+    parts, _ = _TOUCHING_CASES["stacked bars across"]
+    panel.set_result(_model(tmp_path, "stacked", *parts))
+    assert _WITHHELD in panel.info_text()
+
+
+def test_crossing_bodies_withhold_the_area(panel: ModelPanel, tmp_path: Path) -> None:
+    # The bars cross half way: no face touches another, but the bodies overlap.
+    result = _model(
+        tmp_path, "crossing", _box((100, 10, 10), (0, 0, 0)), _box((10, 100, 10), (0, 0, 5))
+    )
+    assert ImportWarningCode.OVERLAPPING_SHELLS in [w.code for w in result.warnings]
+    assert check_touching_faces(result.mesh) is TouchingFaces.NOT_FOUND
+    panel.set_result(result)
+    assert _WITHHELD in panel.info_text()
+
+
+def _fine_plate(at_mm: tuple[float, float, float]) -> Any:
+    """A 100 x 100 x 10 mm plate of 12288 triangles."""
+    plate = _box((100, 100, 10), at_mm)
+    for _ in range(5):
+        plate = plate.subdivide()
+    return plate
+
+
+def _disc_in_ring(disc_radius_mm: float) -> tuple[Any, Any]:
+    """A ring with a 50 mm hole radius, and a disc whose bottom lies in the plane of its top."""
+    ring = trimesh.creation.annulus(r_min=50, r_max=80, height=10, sections=2000)
+    disc = trimesh.creation.cylinder(radius=disc_radius_mm, height=10, sections=2000)
+    disc.apply_translation((0, 0, 10))
+    return ring, disc
+
+
+# Models with thousands of triangles in one plane that face opposite ways.
+_LARGE_CASES: dict[str, tuple[Callable[[], tuple[Any, Any]], bool]] = {
+    "plates apart": (lambda: (_fine_plate((0, 0, 0)), _fine_plate((120, 0, 10))), False),
+    "plates along an edge": (lambda: (_fine_plate((0, 0, 0)), _fine_plate((100, 0, 10))), False),
+    "plates that touch": (lambda: (_fine_plate((0, 0, 0)), _fine_plate((99, 0, 10))), True),
+    # The bounding boxes of the long triangles overlap; only their outlines are apart.
+    "disc inside a ring": (lambda: _disc_in_ring(49.9), False),
+    "disc on a ring": (lambda: _disc_in_ring(50.5), True),
+}
+
+
+@pytest.mark.parametrize("angle_rad", [0.0, 0.6], ids=["straight", "turned"])
+@pytest.mark.parametrize("case", list(_LARGE_CASES))
+def test_the_touching_test_does_not_compare_every_pair(
+    monkeypatch: pytest.MonkeyPatch, case: str, angle_rad: float
+) -> None:
+    """The work stays in proportion to the triangles, not to the square of their number.
+
+    The work limit pins this without a clock: a search that compared every pair would pass
+    the limit and answer ``STOPPED`` for the bodies apart. For the bodies that touch, the spy
+    checks that a real overlap was found, not the limit.
+    """
+    build, touching = _LARGE_CASES[case]
+    joined = trimesh.util.concatenate(list(build()))
+    assert isinstance(joined, trimesh.Trimesh)
+    turn = trimesh.transformations.rotation_matrix(angle_rad, (0, 0, 1))  # type: ignore[no-untyped-call]
+    joined.apply_transform(turn)
+    mesh = SurfaceMesh(vertices_m=joined.vertices * 1e-3, faces=joined.faces)
+    assert len(mesh.faces) ** 2 / 100 > touching_faces_module._BASE_WORK_LIMIT
+    found: list[bool] = []
+    compare = touching_faces_module._Outlines.any_pair_overlaps
+
+    def spy(self: Any, a: Any, b: Any, tolerance: float) -> bool:
+        found.append(compare(self, a, b, tolerance))
+        return found[-1]
+
+    monkeypatch.setattr(touching_faces_module._Outlines, "any_pair_overlaps", spy)
+    assert check_touching_faces(mesh) is _answer(touching)
+    assert any(found) is touching
+
+
+def test_a_stopped_check_withholds_the_area_with_its_own_note(
+    panel: ModelPanel, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The panel must not say that bodies touch when the search stopped before it knew."""
+    result = _model(tmp_path, "limit", _box((50, 50, 10), (0, 0, 0)), _box((9, 9, 10), (60, 0, 10)))
+    assert check_touching_faces(result.mesh) is TouchingFaces.NOT_FOUND
+    _stop_at_once(monkeypatch)
+    assert check_touching_faces(result.mesh) is TouchingFaces.STOPPED
+    panel.set_result(result)
+    text = panel.info_text()
+    assert _NOT_CHECKED in text
+    numbers = panel._mesh_numbers()
+    assert numbers is not None
+    assert numbers.area_m2 is None
+    assert _WITHHELD not in text
+    assert "cm²" not in text.partition("Volume:")[0]
+
+
+def test_an_overlap_warning_keeps_its_note_when_the_check_would_stop(
+    panel: ModelPanel, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _model(
+        tmp_path,
+        "overlap",
+        _box((50, 50, 10), (0, 0, 0)),
+        _box((50, 50, 10), (25, 0, 0)),
+        _box((9, 9, 10), (90, 0, 10)),
+    )
+    assert ImportWarningCode.OVERLAPPING_SHELLS in [w.code for w in result.warnings]
+    _stop_at_once(monkeypatch)
+    assert check_touching_faces(result.mesh) is TouchingFaces.STOPPED
+    panel.set_result(result)
+    assert _WITHHELD in panel.info_text()
+
+
+def _turned_plates_apart() -> tuple[Any, Any]:
+    """Two bodies apart, with triangles in one plane whose bounding boxes overlap."""
+    turn = trimesh.transformations.rotation_matrix(np.pi / 4, (0, 0, 1))  # type: ignore[no-untyped-call]
+    lower, upper = _box((50, 50, 10), (0, 0, 0)), _box((50, 50, 10), (52, 0, 10))
+    lower.apply_transform(turn)
+    upper.apply_transform(turn)
+    return lower, upper
+
+
+def test_a_check_that_stops_before_comparing_pairs_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The limit is also tested after the pairs are counted, not only at the start."""
+    result = _model(tmp_path, "pairs", *_turned_plates_apart())
+    _stop_at_once(monkeypatch)
+    counted: list[bool] = []
+    count = touching_faces_module._kind_counts
+
+    def spy(is_first: Any, region: Any, regions: int) -> Any:
+        counted.append(True)
+        return count(is_first, region, regions)
+
+    monkeypatch.setattr(touching_faces_module, "_kind_counts", spy)
+    # Room for the triangles of the first round, but not for their pairs.
+    monkeypatch.setattr(touching_faces_module, "_WORK_PER_TRIANGLE", 1)
+    assert check_touching_faces(result.mesh) is TouchingFaces.STOPPED
+    assert len(counted) == 1
+
+
+def test_a_stopped_check_is_kept_for_the_panel(
+    panel: ModelPanel, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _two_boxes(tmp_path, 10.0)
+    with monkeypatch.context() as lowered:
+        _stop_at_once(lowered)
+        touching_faces_module.precompute_touching_faces(result)
+    panel.set_result(result)  # the limit is back; only the kept answer says that it stopped
+    assert _NOT_CHECKED in panel.info_text()
+
+
+def test_triangles_that_meet_at_one_point_do_not_touch() -> None:
+    """100 thin spikes around one point, every other one upside down, with gaps between.
+
+    Halving through the common point leaves one side long and the other one ever smaller; the
+    search must not go on cutting the small side until the work limit.
+    """
+    count = 100
+    step = 2 * np.pi / count
+    vertices = []
+    for k in range(count):
+        start, end = k * step, (k + 0.6) * step
+        middle, up = (start + end) / 2, 1 if k % 2 else -1
+        vertices += [
+            (0.0, 0.0, 0.0),
+            (0.1 * np.cos(start), 0.1 * np.sin(start), 0.0),
+            (0.1 * np.cos(end), 0.1 * np.sin(end), 0.0),
+            (0.06 * np.cos(middle), 0.06 * np.sin(middle), up * 0.005),
+        ]
+    outward = np.array([[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]])
+    faces = np.concatenate([4 * k + (outward if k % 2 else outward[:, ::-1]) for k in range(count)])
+    mesh = SurfaceMesh(vertices_m=np.array(vertices), faces=faces)
+    assert check_touching_faces(mesh) is TouchingFaces.NOT_FOUND

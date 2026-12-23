@@ -3,8 +3,11 @@ name = "mrf-project"
 version = "0.0.0"
 description = "Project model and the .mrcast project file format."
 requires-python = ">=3.13"
+license = "PolyForm-Noncommercial-1.0.0"
+license-files = ["LICENSE"]
 dependencies = [
     "pydantic>=2.10",
+    "pydantic-core>=2.27",
     "mrf-core",
 ]
 

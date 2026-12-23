@@ -13,10 +13,14 @@ tool chain on the placeholder solids: generate STEP files, import them into `.mr
 projects, analyze, list the hot spots, write the HTML report and export the stored solid to
 STEP, all with the [`mrf` command-line tool](cli.md). It needs no CAD files and no display.
 
-The command blocks are run by `tools/tests/test_demo_placeholders.py`, so a command that
-stops working fails the test and the document cannot go stale. Every `$ ` line of a `console`
-block is one command. A `text` block right after a `console` block shows output from a real
-run: the test checks that each of its lines appears in the actual output of the commands
+The command blocks are run by `test_commands_of_the_placeholder_demo_run` in
+`tools/tests/test_demo_placeholders.py`, a slow test. The pull request CI skips slow tests
+(`pytest -m "not slow"`); the nightly test run (`.github/workflows/nightly.yml`) runs them, so
+a command that stops working is caught by the nightly run on `main`, usually after the change
+has been merged. To check the document before changing it, run
+`uv run pytest tools/tests/test_demo_placeholders.py`. Every `$ ` line of a `console` block is
+one command. A `text` block right after a `console` block shows output from a real run: the
+test checks that each of its lines appears in the actual output of the commands
 above it, except for the lines that change from run to run (dates, timings).
 
 ## What the numbers mean (read this before the demo)
@@ -78,7 +82,7 @@ $ uv run mrf analyze demo-placeholders/t1.mrcast --spacing-mm 5
 ```text
 analysis: mrfoundry.analysis.distance_field v4
 grid: 62 x 62 x 22 voxels
-spacing: 4.99646 x 4.99823 x 5 mm
+spacing: 4.996 x 4.998 x 5 mm
 max distance: 47.14 mm
 modulus: 16.7 mm (V = 3300 cm3, A = 1976 cm2)
 modulus voxel volume deviation: +0.3 % from the model volume (the modulus carries this error; tolerance 8 %)
@@ -95,7 +99,7 @@ $ uv run mrf hot-spots demo-placeholders/t1.mrcast
 
 ```text
 zones: 1
-zone 1: position (2.605, 2.499, 52.5) mm, r = 47.14 mm, prominence -, V = 3300 cm3, M = 16.7 mm, A cooling = 1976 cm2, A contact = 0 cm2, k = 2.822, warnings: 0
+zone 1: position (-2.392, -2.499, 47.5) mm, r = 47.14 mm, prominence -, V = 3300 cm3, M = 16.7 mm, A cooling = 1976 cm2, A contact = 0 cm2, k = 2.822, warnings: 0
 necks: 0
 k = r / M is a number for comparison only, not a classification
 ```
@@ -105,7 +109,7 @@ solid to STEP:
 
 ```console
 $ uv run mrf report demo-placeholders/t1.mrcast -o demo-placeholders/t1.html
-$ uv run mrf export-step demo-placeholders/t1.mrcast demo-placeholders/t1-out.step
+$ uv run mrf export-step demo-placeholders/t1.mrcast -o demo-placeholders/t1-out.step
 ```
 
 ```text
@@ -136,7 +140,7 @@ triangles: 188
 watertight: yes
 volume: 0.009024 m3
 grid: 122 x 82 x 16 voxels
-spacing: 5 x 5 x 5 mm
+spacing: 5 mm
 max distance: 20 mm
 modulus: 12.52 mm (V = 9024 cm3, A = 7208 cm2)
 warnings: 0
@@ -145,12 +149,12 @@ warnings: 0
 ```console
 $ uv run mrf hot-spots demo-placeholders/t4.mrcast
 $ uv run mrf report demo-placeholders/t4.mrcast -o demo-placeholders/t4.html
-$ uv run mrf export-step demo-placeholders/t4.mrcast demo-placeholders/t4-out.step
+$ uv run mrf export-step demo-placeholders/t4.mrcast -o demo-placeholders/t4-out.step
 ```
 
 ```text
 zones: 1
-zone 1: position (-2.5, -2.5, 17.5) mm, r = 20 mm, prominence -, V = 9024 cm3, M = 12.52 mm, A cooling = 7208 cm2, A contact = 0 cm2, k = 1.598, warnings: 0
+zone 1: position (-2.5, -62.5, 17.5) mm, r = 20 mm, prominence -, V = 9024 cm3, M = 12.52 mm, A cooling = 7208 cm2, A contact = 0 cm2, k = 1.598, warnings: 0
 wrote demo-placeholders/t4.html
 wrote demo-placeholders/t4-out.step
 solid: cad/t4_placeholder.step

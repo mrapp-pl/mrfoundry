@@ -286,6 +286,98 @@ def test_bundle_with_gpl_only_qml_folder_fails(
     assert "_internal/PySide6/qml/QtCharts/qmldir  (Qt Charts)" in out
 
 
+def _linux_name(windows_name: str) -> str:
+    """Name of the same file in the Linux PySide6 6.12.1 wheel."""
+    if windows_name.endswith(".pyd"):
+        return windows_name.removesuffix(".pyd") + ".abi3.so"  # QtCharts.abi3.so
+    return "lib" + windows_name.removesuffix(".dll") + ".so.6"  # libQt6Charts.so.6
+
+
+@pytest.mark.parametrize(("name", "module"), GPL_ONLY_SHIPPED_DLLS.items())
+def test_every_shipped_gpl_only_library_is_flagged_on_linux(
+    tool: ModuleType, name: str, module: str
+) -> None:
+    linux = _linux_name(name)
+    folder = "PySide6" if linux.endswith(".abi3.so") else "PySide6/Qt/lib"
+    assert tool.gpl_only_module(linux) == module
+    assert tool.gpl_only_module_in_path(f"_internal/{folder}/{linux}") == module
+
+
+@pytest.mark.parametrize("name", [n for n in LGPL_SHIPPED_FILES if n != "QtAxContainer.pyd"])
+def test_shipped_lgpl_libraries_are_not_flagged_on_linux(tool: ModuleType, name: str) -> None:
+    # QtAxContainer (ActiveQt) is Windows only.
+    linux = _linux_name(name)
+    folder = "PySide6" if linux.endswith(".abi3.so") else "PySide6/Qt/lib"
+    assert tool.gpl_only_module_in_path(f"_internal/{folder}/{linux}") is None
+
+
+# Names as in the Linux PySide6 6.12.1 wheel (PySide6/Qt/{lib,plugins,qml}/).
+GPL_ONLY_LINUX_PATHS = {
+    "_internal/PySide6/Qt/lib/libQt6Charts.so.6": "Qt Charts",
+    "_internal/PySide6/Qt/lib/libQt6Charts.so.6.12.1": "Qt Charts",
+    "_internal/PySide6/Qt/lib/libQt6WaylandCompositor.so.6": "Qt Wayland Compositor",
+    "_internal/PySide6/Qt/plugins/platforminputcontexts/libqtvirtualkeyboardplugin.so": (
+        "Qt Virtual Keyboard"
+    ),
+    "_internal/PySide6/Qt/plugins/assetimporters/libassimp.so": "Qt Quick 3D",
+    "_internal/PySide6/Qt/plugins/qmltooling/libqmldbg_quick3dprofiler.so": "Qt Quick 3D",
+    "_internal/PySide6/Qt/plugins/vectorimageformats/libqlottievectorimage.so": (
+        "Qt Lottie Animation"
+    ),
+    "_internal/PySide6/Qt/qml/QtCharts/libqtchartsqml2plugin.so": "Qt Charts",
+    "_internal/PySide6/Qt/qml/QtCharts/qmldir": "Qt Charts",
+    "_internal/PySide6/Qt/qml/QtGraphs/libgraphsplugin.so": "Qt Graphs",
+    "_internal/PySide6/Qt/qml/QtQuick/VirtualKeyboard/libqtvkbplugin.so": "Qt Virtual Keyboard",
+    "_internal/PySide6/Qt/qml/QtQuick/Timeline/qmldir": "Qt Quick Timeline",
+}
+
+NOT_GPL_LINUX_PATHS = [
+    "_internal/PySide6/Qt/lib/libQt6Core.so.6",
+    "_internal/PySide6/Qt/lib/libQt6FFmpegStub-crypto.so.3",
+    "_internal/PySide6/Qt/lib/libQt6WaylandClient.so.6",
+    "_internal/PySide6/Qt/plugins/designer/libqquickwidget.so",
+    "_internal/PySide6/Qt/plugins/platforminputcontexts/libcomposeplatforminputcontextplugin.so",
+    "_internal/PySide6/Qt/plugins/qmltooling/libqmldbg_quickprofiler.so",
+    "_internal/PySide6/Qt/qml/QtQuick/Controls/designer/qmldir",
+    "_internal/PySide6/Qt/qml/QtQuick/qmldir",
+    "_internal/PySide6/QtCharts.pyi",
+    "_internal/libassimp.so",
+    "_internal/vtkmodules/libvtkChartsCore.so",
+    "_internal/vtkmodules/vtkChartsCore.cpython-313-x86_64-linux-gnu.so",
+    "_internal/somepackage/Qt/qml/QtCharts/qmldir",
+]
+
+
+@pytest.mark.parametrize(("path", "module"), GPL_ONLY_LINUX_PATHS.items())
+def test_gpl_only_linux_paths_are_flagged(tool: ModuleType, path: str, module: str) -> None:
+    assert tool.gpl_only_module_in_path(path) == module
+
+
+@pytest.mark.parametrize("path", NOT_GPL_LINUX_PATHS)
+def test_other_linux_paths_are_not_flagged(tool: ModuleType, path: str) -> None:
+    assert tool.gpl_only_module_in_path(path) is None
+
+
+def test_linux_bundle_with_gpl_only_modules_fails(
+    tool: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The fake Linux bundle of issue #737; the check printed OK for it before.
+    for rel in [
+        "PySide6/Qt/lib/libQt6Core.so.6",
+        "PySide6/Qt/lib/libQt6Charts.so.6",
+        "PySide6/Qt/lib/libQt6VirtualKeyboard.so.6",
+        "PySide6/Qt/lib/libQt6DataVisualization.so.6",
+        "PySide6/Qt/qml/QtCharts/libqtchartsqml2plugin.so",
+        "PySide6/Qt/plugins/platforminputcontexts/libqtvirtualkeyboardplugin.so",
+    ]:
+        _touch(tmp_path, f"_internal/{rel}")
+    assert tool.main([str(tmp_path)]) == 1
+    out = capsys.readouterr().out
+    assert "::error::5 file(s)" in out
+    assert "_internal/PySide6/Qt/lib/libQt6Charts.so.6  (Qt Charts)" in out
+    assert "libQt6Core" not in out
+
+
 def test_spec_filters_with_the_shared_rule() -> None:
     spec = (TOOL.parents[1] / "installer" / "mrfoundry.spec").read_text(encoding="utf-8")
     assert '"check_qt_gpl_only.py"' in spec

@@ -97,8 +97,9 @@ _BULBS_ROW_BOXES_MM = (
     ((270.0, 40.0, 40.0), (340.0, 60.0, 60.0)),
     ((340.0, 25.0, 25.0), (390.0, 75.0, 75.0)),
 )
-"""``bulbs_row``: cubes of 100, 70 and 50 mm joined by 20 mm x 20 mm bars, a row along x
-(the dumbbell of the workflow tests, extended). Three thick zones joined by thin necks."""
+"""``bulbs_row``: cubes of 100, 70 and 50 mm joined by two 20 mm x 20 mm bars (100 mm and 70 mm
+long; 390 mm in total), a row along x (the dumbbell of the workflow tests, extended). Three thick
+zones joined by thin necks."""
 _TILT_DEGREES = (23.0, 31.0)
 """Rotation about x and y of the tilted shapes: generic angles, not multiples of 90."""
 
@@ -536,34 +537,44 @@ def run_case(case: Case, repeat: int, limit_bytes: int, poll_s: float) -> CaseRe
     aborted = ""
     peak_seen = 0
     child_reader: Any = None
-    while proc.poll() is None:
-        if child_reader is None:
-            with lock:
-                pid = state["pid"]
-            if not pid:
-                time.sleep(poll_s)
-                continue
-            child_reader = open_reader(pid)
-        current = child_reader.current_bytes()
-        if current is not None:
-            peak_seen = max(peak_seen, current)
-            with lock:
-                phase = state["phase"]
-                if phase:
-                    base, top = state["peaks"].get(phase, (state["baseline"], 0))
-                    state["peaks"][phase] = (base, max(top, current))
-            if current > limit_bytes:
-                aborted = (
-                    f"memory {current / BYTES_PER_GB:.2f} GB passed "
-                    f"the limit of {limit_bytes / BYTES_PER_GB:.2f} GB"
-                )
+    # Whatever leaves the loop (the limit, the child's end, or an error in reading its
+    # memory or in sleeping), the child does not outlive it: it is stopped before the
+    # error goes on, and the memory reader is closed.
+    try:
+        while proc.poll() is None:
+            if child_reader is None:
+                with lock:
+                    pid = state["pid"]
+                if not pid:
+                    time.sleep(poll_s)
+                    continue
+                child_reader = open_reader(pid)
+            current = child_reader.current_bytes()
+            if current is not None:
+                peak_seen = max(peak_seen, current)
+                with lock:
+                    phase = state["phase"]
+                    if phase:
+                        base, top = state["peaks"].get(phase, (state["baseline"], 0))
+                        state["peaks"][phase] = (base, max(top, current))
+                if current > limit_bytes:
+                    aborted = (
+                        f"memory {current / BYTES_PER_GB:.2f} GB passed "
+                        f"the limit of {limit_bytes / BYTES_PER_GB:.2f} GB"
+                    )
+                    break  # the ``finally`` below stops the child
+            time.sleep(poll_s)
+    finally:
+        try:
+            if proc.poll() is None:
                 stop_tree(proc)
-                break
-        time.sleep(poll_s)
-    proc.wait()
-    reader.join(timeout=5)
-    if child_reader is not None:
-        child_reader.close()
+        finally:
+            proc.wait()
+            reader.join(timeout=5)
+            if proc.stdout is not None:
+                proc.stdout.close()
+            if child_reader is not None:
+                child_reader.close()
     results = state["results"]
     if results:
         info = results[0].get("info", {})
@@ -620,19 +631,55 @@ def summarize(result: CaseResult) -> dict[str, Any]:
     }
 
 
+def _positive_float(text: str) -> float:
+    """``argparse`` type: a finite number above zero."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError(f"must be a positive number, got {text!r}")
+    return value
+
+
+def _positive_int(text: str) -> int:
+    """``argparse`` type: a whole number of at least 1."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a whole number: {text!r}") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {text!r}")
+    return value
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse and check the options before any child starts.
+
+    A bad ``--voxels``, ``--repeat``, ``--limit-gb`` or ``--poll-s``, or an ``--out`` whose
+    folder is missing, ends with exit code 2 and a usage message, not after every case has run.
+    """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--shape", nargs="+", choices=SHAPES, default=list(SHAPES))
-    parser.add_argument("--voxels", nargs="+", type=float, default=list(DEFAULT_VOXELS))
+    parser.add_argument("--voxels", nargs="+", type=_positive_float, default=list(DEFAULT_VOXELS))
     parser.add_argument("--step", choices=STEPS, default="zones")
-    parser.add_argument("--repeat", type=int, default=3)
-    parser.add_argument("--limit-gb", type=float, default=DEFAULT_LIMIT_GB)
-    parser.add_argument("--poll-s", type=float, default=0.005)
+    parser.add_argument("--repeat", type=_positive_int, default=3)
+    parser.add_argument("--limit-gb", type=_positive_float, default=DEFAULT_LIMIT_GB)
+    parser.add_argument("--poll-s", type=_positive_float, default=0.005)
     parser.add_argument("--min-free-gb", type=float, default=0.0)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--child", nargs=3, metavar=("SHAPE", "VOXELS", "REPEAT"))
     parser.add_argument("--child-step", choices=STEPS, default="zones", help=argparse.SUPPRESS)
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.out is not None:
+        folder = args.out.parent
+        if not folder.exists():
+            parser.error(f"argument --out: folder '{folder}' does not exist")
+        if not folder.is_dir():
+            parser.error(f"argument --out: '{folder}' is not a directory")
+        if args.out.is_dir():
+            parser.error(f"argument --out: '{args.out}' is a directory, not a file")
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -651,7 +698,7 @@ def main(argv: list[str] | None = None) -> int:
         for target in args.voxels:
             free_gb = free_physical_bytes() / BYTES_PER_GB
             if free_gb < args.min_free_gb:
-                print(f"skip {shape} {target:.0e}: free {free_gb:.2f} GB < {args.min_free_gb}")
+                print(f"skip {shape} {target:.17g}: free {free_gb:.2f} GB < {args.min_free_gb}")
                 continue
             result = run_case(
                 Case(shape, target, args.step),
@@ -661,7 +708,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             summary = summarize(result)
             print(
-                f"{args.step} {shape} target {target:.0e}: {result.status} {result.detail} "
+                f"{args.step} {shape} target {target:.17g}: {result.status} {result.detail} "
                 f"inside={result.inside_voxels} cells={result.cells} {summary} load={result.load}",
                 flush=True,
             )

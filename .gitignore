@@ -47,3 +47,6 @@ Thumbs.db
 !tests/fixtures/**/*.stl
 !tests/fixtures/**/*.step
 !tests/fixtures/**/*.stp
+
+# Exception: stored project files written by older schema versions (see its README.md)
+!packages/mrf-project/tests/data/*.mrcast

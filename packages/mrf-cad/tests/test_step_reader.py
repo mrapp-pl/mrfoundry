@@ -7,13 +7,18 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from OCP.Bnd import Bnd_Box
+from OCP.BRep import BRep_Builder
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeVertex
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
 from OCP.Interface import Interface_Static
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
-from OCP.TopoDS import TopoDS_Shape
+from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape
 
 from mrfoundry.cad import (
     StepReader,
+    TessellationError,
     make_box_with_cylinder,
     read_step_with_unit,
     register_step_reader,
@@ -21,6 +26,7 @@ from mrfoundry.cad import (
     volume_m3,
     write_step,
 )
+from mrfoundry.cad import step_reader as step_reader_module
 from mrfoundry.geometry.model_readers import (
     ModelImportError,
     ReaderRegistry,
@@ -73,6 +79,13 @@ def test_tessellate_box_returns_its_corners_in_meters() -> None:
 )
 def test_tessellate_rejects_bad_deflections(linear_m: float, angular_rad: float) -> None:
     with pytest.raises(ValueError, match="positive and finite"):
+        tessellate(_box(), linear_m, angular_rad)
+
+
+@pytest.mark.parametrize(("linear_m", "angular_rad"), [(True, 0.5), (1e-4, True), (False, 0.5)])
+def test_tessellate_rejects_bool_deflections(linear_m: float, angular_rad: float) -> None:
+    # ``bool`` is an ``int``, so ``True`` would otherwise pass as a deflection of 1.
+    with pytest.raises(ValueError, match="not a bool"):
         tessellate(_box(), linear_m, angular_rad)
 
 
@@ -164,3 +177,105 @@ def test_workflow_imports_step_and_stores_it_in_a_project(tmp_path: Path) -> Non
     np.testing.assert_array_equal(again.mesh.vertices_m, result.mesh.vertices_m)
     assert result.mesh.source_unit == "cm"
     assert result.mesh.provenance == result.provenance
+
+
+# --- Models below about 0.1 mm (#242, finding 4) -------------------------------------------
+
+
+def test_tessellate_wraps_an_occt_exception() -> None:
+    # OCCT rejects a deflection below its tolerance with Standard_NumericError.
+    with pytest.raises(TessellationError, match="Standard_NumericError"):
+        tessellate(_box(), 1e-9, 0.5)
+
+
+@pytest.mark.parametrize(
+    "edge_m",
+    [
+        # A 50 mm cube drawn in meters (0.05) in a file that declares millimeters.
+        5e-5,
+        1e-5,
+    ],
+)
+def test_step_reader_reports_a_model_below_0_1_mm_as_implausible(
+    tmp_path: Path, edge_m: float
+) -> None:
+    path = _write_step_in(
+        BRepPrimAPI_MakeBox(edge_m, edge_m, edge_m).Shape(), tmp_path / "tiny.step", "MM"
+    )
+    result = StepReader().read(path, None)
+    assert result.source_unit == "mm"
+    assert ImportWarningCode.IMPLAUSIBLE_SIZE in {w.code for w in result.warnings}
+    np.testing.assert_allclose(result.mesh.extent_m, [edge_m] * 3, rtol=SIZE_RTOL)
+    assert result.mesh.is_watertight
+    # The relative tolerance would be below OCCT's smallest one, which is used instead.
+    linear_deflection_m = result.parameters["linear_deflection_m"]
+    assert isinstance(linear_deflection_m, float)
+    assert linear_deflection_m > 1e-3 * result.mesh.diagonal_m
+
+
+def test_step_reader_rejects_a_vertex_only_file_with_model_import_error(tmp_path: Path) -> None:
+    vertex = BRepBuilderAPI_MakeVertex(gp_Pnt(0.01, 0.02, 0.03)).Shape()
+    path = _write_step_in(vertex, tmp_path / "vertex.step", "MM")
+    with pytest.raises(ModelImportError, match="cannot tessellate") as caught:
+        StepReader().read(path, None)
+    # The message points at the size, since a unit mix-up is the likely cause.
+    assert "check the length unit" in str(caught.value)
+
+
+def test_step_reader_rejects_geometry_collapsed_below_the_occt_tolerance(
+    tmp_path: Path,
+) -> None:
+    # A 1 x 2 x 3 m box in a millimeter file with every coordinate scaled from E+03 to E-12:
+    # a valid file whose model (1e-15 m to 3e-15 m) collapses below the OCCT tolerance, so
+    # OCCT gives an open bounding box with corners at its "infinite" value (#1200).
+    source = tmp_path / "box.step"
+    write_step(BRepPrimAPI_MakeBox(1.0, 2.0, 3.0).Shape(), source)
+    text = source.read_text(encoding="ascii")
+    assert "E+03" in text
+    path = tmp_path / "collapsed.step"
+    path.write_text(text.replace("E+03", "E-12"), encoding="ascii")
+    with pytest.raises(ModelImportError, match="is degenerate") as caught:
+        StepReader().read(path, None)
+    message = str(caught.value)
+    assert "collapsed below the OCCT tolerance or unbounded" in message
+    assert "check the length unit of the file and the model in CAD" in message
+    # No size is given: the box corners are not the model's size.
+    assert "diagonal" not in message
+    assert "e+100" not in message
+
+
+def test_step_reader_measures_only_the_faces_so_an_infinite_line_does_not_open_the_box(
+    tmp_path: Path,
+) -> None:
+    # An infinite construction line next to a solid opens the bounding box of the whole
+    # shape, but only the faces are tessellated, so the solid keeps its real size.
+    compound = TopoDS_Compound()
+    builder = BRep_Builder()
+    builder.MakeCompound(compound)
+    builder.Add(compound, _box())
+    builder.Add(compound, BRepBuilderAPI_MakeEdge(gp_Lin(gp_Pnt(0, 0, 0), gp_Dir(1, 0, 0))).Edge())
+    path = tmp_path / "box_and_line.step"
+    write_step(compound, path)
+    result = StepReader().read(path, None)
+    np.testing.assert_allclose(result.mesh.extent_m, BOX_M, rtol=SIZE_RTOL)
+    assert result.mesh.is_watertight
+
+
+class _HugeBox(Bnd_Box):  # type: ignore[misc]  # OCP has no type stubs
+    """A closed bounding box whose corners are so far apart that the diagonal overflows."""
+
+    def CornerMin(self) -> gp_Pnt:
+        return gp_Pnt(-1.5e308, -1.5e308, -1.5e308)
+
+    def CornerMax(self) -> gp_Pnt:
+        return gp_Pnt(1.5e308, 1.5e308, 1.5e308)
+
+
+def test_step_reader_rejects_a_bounding_box_diagonal_that_is_not_finite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _write_step_in(_box(), tmp_path / "box.step", "MM")
+    monkeypatch.setattr(step_reader_module, "Bnd_Box", _HugeBox)
+    with pytest.raises(ModelImportError, match="is degenerate") as caught:
+        StepReader().read(path, None)
+    assert "diagonal" not in str(caught.value)

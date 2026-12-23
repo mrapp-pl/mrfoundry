@@ -13,8 +13,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 from OCP.BRep import BRep_Builder
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Sewing, BRepBuilderAPI_Transform
-from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
 from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.STEPCAFControl import STEPCAFControl_Writer
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
@@ -186,6 +187,62 @@ def test_compound_of_overlapping_solids_warns_about_the_overlap(tmp_path: Path) 
     assert _codes(result) == [ImportWarningCode.OVERLAPPING_SHELLS]
     # The enclosed volume counts the overlap twice.
     assert result.mesh.volume_m3 == pytest.approx(2 * BOX_VOLUME_M3, rel=RTOL)
+
+
+Corner = tuple[float, float, float]
+
+
+def _box_between(lo_mm: Corner, hi_mm: Corner) -> TopoDS_Shape:
+    return BRepPrimAPI_MakeBox(gp_Pnt(*lo_mm), gp_Pnt(*hi_mm)).Shape()
+
+
+def _boxes_between(*corners: tuple[Corner, Corner]) -> list[TopoDS_Shape]:
+    return [_box_between(lo, hi) for lo, hi in corners]
+
+
+def _riser_and_sleeve() -> list[TopoDS_Shape]:
+    """A riser cylinder (r 30 mm) and a sleeve tube around it (r 30-40 mm), 100 mm high."""
+    riser = BRepPrimAPI_MakeCylinder(30.0, 100.0).Shape()
+    outer = BRepPrimAPI_MakeCylinder(40.0, 100.0).Shape()
+    sleeve = BRepAlgoAPI_Cut(outer, BRepPrimAPI_MakeCylinder(30.0, 100.0).Shape()).Shape()
+    return [riser, sleeve]
+
+
+@pytest.mark.parametrize(
+    ("corners", "volume_m3", "shared_edges"),
+    [
+        ((((0, 0, 0), (100, 100, 100)), ((0, 0, 100), (100, 100, 150))), 1.5e-3, 5),
+        ((((0, 0, 0), (100, 100, 100)), ((100, 100, 0), (200, 200, 100))), 2e-3, 1),
+        ((((0, 0, 0), (50, 100, 20)), ((50, 0, 0), (100, 100, 20))), 2e-4, 5),
+    ],
+    ids=["same-footprint-riser", "shared-edge", "split-plate"],
+)
+def test_compound_of_touching_boxes_is_watertight(
+    tmp_path: Path,
+    corners: tuple[tuple[Corner, Corner], ...],
+    volume_m3: float,
+    shared_edges: int,
+) -> None:
+    # Issue #242, finding 1: the solids share vertices along the edges where they touch.
+    result = _read(_write_shape(tmp_path / "touching.step", _compound(_boxes_between(*corners))))
+
+    assert result.warnings == ()
+    assert result.mesh.is_watertight
+    assert result.mesh.volume_m3 == pytest.approx(volume_m3, rel=RTOL)
+    assert result.parameters["touching_body_edges_separated"] == shared_edges
+
+
+def test_riser_and_sleeve_sharing_the_cylinder_face_are_watertight(tmp_path: Path) -> None:
+    # Issue #242, finding 1: the sleeve's inner face is the riser's cylinder face.
+    result = _read(_write_shape(tmp_path / "sleeve.step", _compound(_riser_and_sleeve())))
+
+    assert result.warnings == ()
+    assert result.mesh.is_watertight
+    # The tessellation of the cylinder faces loses a little volume.
+    assert result.mesh.volume_m3 == pytest.approx(np.pi * 0.04**2 * 0.1, rel=1e-2)
+    separated = result.parameters["touching_body_edges_separated"]
+    assert isinstance(separated, int)
+    assert separated > 0
 
 
 def test_closed_shell_without_a_solid_reads_like_the_solid(tmp_path: Path) -> None:

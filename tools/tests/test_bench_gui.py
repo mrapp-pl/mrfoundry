@@ -8,13 +8,17 @@ without a usable Qt platform) and prints the measured maxima (use ``-s`` to see 
 from __future__ import annotations
 
 import importlib.util
+import json
+import subprocess
 import sys
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
 TOOL = Path(__file__).resolve().parents[1] / "bench_gui.py"
+CHILD_TIMEOUT_S = 120.0
+"""Limit for a child process that ends within seconds unless it hangs."""
 
 
 def _load_tool() -> ModuleType:
@@ -97,7 +101,6 @@ def test_peak_working_set_is_a_positive_number_of_bytes() -> None:
 def test_profile_writes_a_parsable_dump_and_leaves_the_json_unchanged(
     qapp: object, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    import json
     import pstats
 
     tool = _load_tool()
@@ -121,3 +124,199 @@ def test_profile_covers_import_and_open_project_only() -> None:
     tool = _load_tool()
     assert tool.DEFAULT_PROFILE_TOP == 20
     assert set(tool._PROFILED) == {"import_stl", "import_step", "open_project"}
+
+
+def _stub_measure(tool: ModuleType, monkeypatch: pytest.MonkeyPatch, blocked_s: float) -> None:
+    """Replace Qt and the interactions with fixed samples, so ``measure`` needs no display."""
+
+    class FakeApplication:
+        @staticmethod
+        def instance() -> FakeApplication:
+            return FakeApplication()
+
+        @staticmethod
+        def platformName() -> str:
+            return "stub"
+
+    # Both modules that ``measure`` imports load the real Qt widgets, which need libEGL on Linux.
+    for module_name, attribute, value in (
+        ("PySide6.QtWidgets", "QApplication", FakeApplication),
+        ("mrfoundry.app.analysis_resolution", "AnalysisResolution", SimpleNamespace),
+    ):
+        module = ModuleType(module_name)
+        setattr(module, attribute, value)
+        monkeypatch.setitem(sys.modules, module_name, module)
+    names = tool.interactions_for(None)
+
+    def measure_once(*args: object, **kwargs: object) -> object:
+        samples = [tool.Measurement(name, blocked_s, 0.0, blocked_s) for name in names]
+        return tool.Run(samples, 12, (2, 3, 4))
+
+    monkeypatch.setattr(tool, "measure_once", measure_once)
+
+
+@pytest.mark.parametrize(("threshold", "code"), [("5", 0), ("1.5", 1)])
+def test_the_result_records_the_threshold_that_decides_the_exit_code(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    threshold: str,
+    code: int,
+) -> None:
+    tool = _load_tool()
+    _stub_measure(tool, monkeypatch, blocked_s=2.0)
+    out = tmp_path / "r.json"
+    argv = ["--no-3d", "--repeat", "1", "--threshold-s", threshold, "--out", str(out)]
+    assert tool.main(argv) == code
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    assert saved["threshold_s"] == float(threshold)
+    assert json.loads(capsys.readouterr().out) == saved
+
+
+def test_main_passes_the_threshold_to_measure(monkeypatch: pytest.MonkeyPatch) -> None:
+    tool = _load_tool()
+    seen: list[object] = []
+
+    def measure(*args: object, **kwargs: object) -> dict[str, object]:
+        seen.append(kwargs.get("threshold_s"))
+        return {"interactions": {"save": {"max_blocked_s": 2.0}}}
+
+    monkeypatch.setattr(tool, "measure", measure)
+    assert tool.main(["--threshold-s", "5"]) == 0
+    assert tool.main([]) == 1
+    assert seen == [5.0, tool.THRESHOLD_S]
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [
+        ("--threshold-s", "0"),
+        ("--threshold-s", "-1"),
+        ("--threshold-s", "nan"),
+        ("--threshold-s", "inf"),
+        ("--threshold-s", "abc"),
+        ("--repeat", "0"),
+        ("--repeat", "-1"),
+        ("--repeat", "1.5"),
+        ("--generate", "-1"),
+        ("--generate", "10"),
+        ("--generate", "abc"),
+        ("--spacing-mm", "0"),
+        ("--spacing-mm", "-1"),
+        ("--spacing-mm", "nan"),
+        ("--spacing-mm", "inf"),
+        ("--spacing-mm", "abc"),
+        ("--profile-top", "0"),
+        ("--profile-top", "-3"),
+        ("--profile-top", "1.5"),
+    ],
+)
+def test_an_option_out_of_range_is_a_usage_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], option: str, value: str
+) -> None:
+    tool = _load_tool()
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        pytest.fail("the measurement started")
+
+    monkeypatch.setattr(tool, "measure", refuse)
+    monkeypatch.setattr(tool, "write_tessellated_block", refuse)
+    with pytest.raises(SystemExit) as error:
+        tool.main([f"{option}={value}"])
+    assert error.value.code == 2
+    message = capsys.readouterr().err
+    assert f"argument {option}: " in message
+    assert repr(value) in message
+
+
+@pytest.mark.parametrize("subdivisions", [0, 9])
+def test_generate_accepts_both_ends_of_its_range(
+    monkeypatch: pytest.MonkeyPatch, subdivisions: int
+) -> None:
+    tool = _load_tool()
+    written: list[int] = []
+
+    def write_block(path: Path, level: int) -> int:
+        written.append(level)
+        return 0
+
+    monkeypatch.setattr(tool, "write_tessellated_block", write_block)
+    monkeypatch.setattr(tool, "measure", lambda *args, **kwargs: {"interactions": {}})
+    assert tool.main(["--repeat", "1", "--generate", str(subdivisions)]) == 0
+    assert written == [subdivisions]
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize(
+    ("arguments", "start", "cause"),
+    [
+        # Valid, but far more cells than the grid generator allows, so it fails at once.
+        (
+            ["--spacing-mm", "0.001"],
+            "error: start_analysis: The distance field could not be computed: ",
+            "CellLimitError: ",
+        ),
+        (["--unit", "foo"], "error: set-up project: ", "unknown length unit 'foo'"),
+    ],
+)
+def test_a_failed_interaction_ends_the_tool_with_one_error_line(
+    tmp_path: Path, arguments: list[str], start: str, cause: str
+) -> None:
+    """The app reports the failure in a modal dialog, which nobody closes here.
+
+    A child process, because the old code hung in the dialog and could only be killed.
+    """
+    out = tmp_path / "r.json"
+    argv = ["--generate", "0", "--repeat", "1", "--no-3d", *arguments, "--out", str(out)]
+    child = subprocess.run(
+        [sys.executable, str(TOOL), *argv],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=CHILD_TIMEOUT_S,
+        check=False,
+    )
+    assert child.returncode == 1, child.stderr
+    assert child.stdout == ""
+    assert not out.exists()
+    errors = [line for line in child.stderr.splitlines() if line.startswith("error:")]
+    assert len(errors) == 1, child.stderr
+    assert errors[0].startswith(start)
+    assert cause in errors[0]
+    assert "Traceback" not in child.stderr
+
+
+@pytest.mark.gui
+def test_message_boxes_are_recorded_and_then_restored(qapp: object) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    tool = _load_tool()
+    names = ("exec", "warning", "critical", "information", "question")
+    before = {name: getattr(QMessageBox, name) for name in names}
+    with tool._recorded_dialogs() as shown:
+        box = QMessageBox(QMessageBox.Icon.Warning, "title", "from a box")
+        box.setDetailedText("with its detail")
+        box.exec()
+        QMessageBox.warning(None, "title", "from a static call")
+        answer = QMessageBox.question(None, "title", "from a question")
+    assert answer == QMessageBox.StandardButton.Discard
+    assert shown == ["from a box with its detail", "from a static call", "from a question"]
+    assert {name: getattr(QMessageBox, name) for name in names} == before
+
+
+def test_a_dialog_makes_the_interaction_fail_with_its_text() -> None:
+    tool = _load_tool()
+    dialogs: list[str] = []
+    with tool._dialog_is_failure("save", dialogs):
+        pass
+    with (
+        pytest.raises(tool.InteractionError, match="did not run"),
+        tool._dialog_is_failure("save", dialogs),
+    ):
+        raise tool.InteractionError("save: the interaction did not run")
+    dialogs.append("Not saved:\ndisk full")
+    with (
+        pytest.raises(tool.InteractionError, match=r"^save: Not saved: disk full$"),
+        tool._dialog_is_failure("save", dialogs),
+    ):
+        raise tool.InteractionError("save: the interaction did not run")

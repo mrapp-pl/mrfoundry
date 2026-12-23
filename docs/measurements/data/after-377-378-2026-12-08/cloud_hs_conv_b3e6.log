@@ -1,0 +1,3 @@
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+convergence block target 3e+06: ok  inside=3000000 cells=3131808 {'median_total_s': 12.515035339999997, 'min_total_s': 12.309059601000001, 'max_total_s': 12.709766661999993, 'median_hot_spots_s': 0.0, 'median_zone_moduli_s': 0.0, 'median_peak_delta_mib': 1464.98046875, 'bytes_per_inside_voxel': 512.0477866666666, 'bytes_per_cell': 490.49729740775933} load={'python_processes': 1, 'pytest_processes': 0, 'free_mib': 15605}
+  {'coarse_inside_voxels': 3000000, 'fine_inside_voxels': 24000000, 'coarse_cells': 3131808, 'fine_cells': 24523608, 'coarse_hot_spots': 1, 'fine_hot_spots': 1, 'matches': 1, 'warnings': 0}

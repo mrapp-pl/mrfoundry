@@ -105,17 +105,19 @@ def test_round_trip_twice_is_stable(tmp_path: Path) -> None:
 
 def test_write_step_into_missing_directory_raises_and_creates_nothing(tmp_path: Path) -> None:
     target = tmp_path / "missing" / "out.step"
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(FileNotFoundError) as caught:
         write_step(make_t0_solid(SOLIDS["cube"]), target)
+    assert caught.value.filename == str(target)
     assert list(tmp_path.iterdir()) == []
 
 
 def test_write_step_to_a_directory_target_fails_and_removes_temp_file(tmp_path: Path) -> None:
     target = tmp_path / "out.step"
     target.mkdir()
-    expected = PermissionError if os.name == "nt" else IsADirectoryError
-    with pytest.raises(expected):
+    # Rejected before any temporary file exists, so the type is the same on Windows (#692).
+    with pytest.raises(IsADirectoryError) as caught:
         write_step(make_t0_solid(SOLIDS["cube"]), target)
+    assert caught.value.filename == str(target)
     assert [p.name for p in tmp_path.iterdir()] == ["out.step"]
     assert target.is_dir()
 

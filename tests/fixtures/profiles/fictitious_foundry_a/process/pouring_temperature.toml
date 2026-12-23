@@ -1,0 +1,14 @@
+# FICTITIOUS pouring temperature.
+[[parameters]]
+id = "pouring_temperature_target_k"
+entry_id = "a_pouring_temperature_steel_a"
+value = 1888.0
+unit = "K"
+valid_range = { min = 1800.0, max = 1900.0, unit = "K" }
+applies_to = { alloy_id = "fictitious_steel_a" }
+description = "FICTITIOUS target pouring temperature of the fictitious steel A."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test fixture value."

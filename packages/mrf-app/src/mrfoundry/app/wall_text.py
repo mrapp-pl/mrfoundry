@@ -4,16 +4,26 @@ This module does not import Qt, so the command-line interface can use it; the de
 uses the same functions, so both show the same digits. The words around the numbers are
 translated in the app (:mod:`mrfoundry.app.field_panel`, :mod:`mrfoundry.app.project_panel`).
 
-* An **estimated** thinnest wall is shown with its stated uncertainty, ``38.3 ± 5.8`` mm.
-  The uncertainty is rounded to two significant digits when its first three digits are 100
-  to 354, and to one significant digit otherwise (355 to 999 rounds up to the next power of
-  ten with two digits), and the value to the same decimal place: a common convention
-  (the rounding rule of the Particle Data Group's Review of Particle Physics), so an
-  uncertainty of millimeters never comes with two decimals. An estimate of fewer than four
-  voxels has no stated uncertainty (it may come from a step of the voxelized surface) and
-  shows the value alone, next to the warning that the grid is too coarse and the estimate
-  unreliable; so do analyses stored before the uncertainty was recorded.
+* An **estimated** thinnest wall is shown with its stated uncertainty, ``38.3 ± 2.4`` mm.
+  The rounding of the uncertainty depends on its first three significant digits: 100 to 354
+  keep two significant digits, 355 to 949 keep one, and 950 to 999 round up to the next power
+  of ten with two digits (0.95 is ``1.0``). The value is rounded to the same decimal place. This is
+  a common convention (the rounding rule of the Particle Data Group's Review of Particle
+  Physics), so an uncertainty of millimeters never comes with two decimals. An estimate of
+  fewer than four voxels has no stated uncertainty (it may come from a step of the voxelized
+  surface) and shows the value alone, next to the warning that the grid is too coarse and
+  the estimate unreliable; so do analyses stored before the uncertainty was recorded.
 * A **given** thinnest wall is shown as given, without an uncertainty.
+* The **voxels across** the thinnest wall that the analysis flags as too few (the warning
+  ``VOXELS_ACROSS_WALL_QUANTITY``) are never shown as the minimum: :func:`voxel_count_below`
+  adds decimals until the shown count is smaller than the minimum (3.996 against 4 is
+  ``3.996``, not ``4``), so the line says why the grid is too coarse. Nor is a count above zero
+  shown as zero: below 0.01 it has three significant digits (``0.0002``, not ``0.00``), as in the
+  thinnest-wall line of ``mrf analyze`` and ``mrf info``. A count that passed the
+  check is rounded as usual: the grid generator asks for exactly the minimum across a given
+  wall, the layout rounding may leave a hair less (3.9999999), and the voxel-count check
+  accepts that as rounding (:func:`mrfoundry.mesh.resolution.voxels_across_wall`), so such a
+  count reads ``4``.
 * A thinnest wall is **not determined** when the grid does not resolve the whole solid (the
   fill-check warnings of :mod:`mrfoundry.mesh.fill_check`): the estimate cannot see a wall
   that vanished from the grid, so no figure is shown. This also covers analyses stored
@@ -26,15 +36,16 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Final
 
-from mrfoundry.core.units import m_to_mm
+from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.mesh.fill_check import (
     UNRESOLVED_GAP_QUANTITY,
     UNRESOLVED_SURFACE_QUANTITY,
     VOLUME_DEVIATION_QUANTITY,
 )
+from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import AnalysisWarning
 
 __all__ = [
@@ -42,6 +53,9 @@ __all__ = [
     "UNRESOLVED_SOLID_QUANTITIES",
     "format_length_mm",
     "format_with_uncertainty_mm",
+    "voxel_count_below",
+    "voxel_count_flagged",
+    "voxels_across_wall_text",
     "wall_not_determined",
 ]
 
@@ -61,6 +75,12 @@ _SIGNIFICANT_DIGITS: Final = 4
 
 _PLAIN_MM_RANGE: Final = (1e-9, 1e12)
 """Lengths in mm written in plain digits; outside this range the exponent form is kept."""
+
+_VOXEL_COUNT_DECIMALS: Final = 2
+"""Decimals of a voxel count, unless they would show it as the minimum or as zero."""
+
+_SMALL_VOXEL_COUNT_DIGITS: Final = 3
+"""Significant digits of a voxel count too small for its decimals, as in the ``mrf`` command."""
 
 # The rounding convention of the module docstring: the first three significant digits of
 # the uncertainty decide whether it keeps two significant digits or one.
@@ -108,21 +128,42 @@ def _decimals(uncertainty_mm: float) -> int:
 
 
 def _rounded(value: float, decimals: int) -> str:
-    """``value`` rounded half up to ``decimals`` places (negative: to tens, hundreds)."""
+    """``value`` rounded half up to ``decimals`` places (negative: to tens, hundreds).
+
+    The precision of the decimal context is raised to every digit of the result, so a large
+    value or many decimals (1e30 to a thousandth) are not an ``InvalidOperation``.
+    """
+    exact = Decimal(repr(value))
     step = Decimal(1).scaleb(-decimals)
-    rounded = Decimal(repr(value)).quantize(step, rounding=ROUND_HALF_UP)
+    # Digits before the point, after it, and one for a carry (999.5 rounds to 1000).
+    digits = max(exact.adjusted(), 0) + 1 + max(decimals, 0) + 1
+    with localcontext() as context:
+        context.prec = max(context.prec, digits)
+        rounded = exact.quantize(step, rounding=ROUND_HALF_UP)
     return f"{rounded:f}" if decimals > 0 else str(int(rounded))
 
 
 def format_with_uncertainty_mm(value_m: float, uncertainty_m: float) -> tuple[str, str]:
     """Return the value and its uncertainty as millimeter texts (module docstring).
 
+    Every finite value and uncertainty whose millimeters are finite too gives a text, also
+    an absurd one: 1e30 m with an uncertainty of 1 mm keeps all its 34 digits before the
+    point, and an uncertainty of 1e-300 m shows about 300 decimals.
+
     Raises:
-        ValueError: ``uncertainty_m`` is not positive and finite.
+        ValueError: ``uncertainty_m`` is not positive and finite, ``value_m`` is not finite,
+            or either is too large to be converted to millimeters (above about 1.8e305 m).
     """
     if not (math.isfinite(uncertainty_m) and uncertainty_m > 0.0):
         raise ValueError(f"uncertainty must be positive and finite, got {uncertainty_m!r}")
+    if not math.isfinite(value_m):
+        raise ValueError(f"value must be finite, got {value_m!r}")
     value_mm, uncertainty_mm = m_to_mm(value_m), m_to_mm(uncertainty_m)
+    if not (math.isfinite(value_mm) and math.isfinite(uncertainty_mm)):
+        raise ValueError(
+            f"value {value_m!r} m or uncertainty {uncertainty_m!r} m is too large "
+            "to be shown in millimeters"
+        )
     decimals = _decimals(uncertainty_mm)
     return _rounded(value_mm, decimals), _rounded(uncertainty_mm, decimals)
 
@@ -140,3 +181,50 @@ def wall_not_determined(
     if thinnest_wall_source != "estimated":
         return False
     return any(w.quantity in UNRESOLVED_SOLID_QUANTITIES for w in warnings)
+
+
+def voxel_count_below(value: float, minimum: float | None) -> str:
+    """Return a voxel count with two decimals, or more where two would mislead.
+
+    A count above zero but below 0.01 would round to "0.00" or to a single digit, so it has
+    three significant digits instead (``0.0002``, ``0.00346``), as in the
+    thinnest-wall line of ``mrf analyze`` (:func:`mrfoundry.core.units.format_significant`).
+
+    A count just below the ``minimum`` of a warning would round to the minimum itself
+    (3.996 against 4 is "4.00"), so the warning would not say why it fires; decimals are
+    added until the shown number is smaller than ``minimum`` (and not zero, which a minimum far
+    below 0.01 would allow). This always ends: with enough
+    decimals the text is the exact value of the float, which is below ``minimum`` (a count
+    one ulp below 4 reads ``3.9999999999999996``).
+    """
+    decimals = _VOXEL_COUNT_DECIMALS
+    if 0.0 < value < 10.0**-decimals:
+        text = format_significant(value, _SMALL_VOXEL_COUNT_DIGITS)
+    else:
+        text = f"{value:.{decimals}f}"
+    if minimum is None or not value < minimum:
+        return text
+    while not float(text) < minimum or (value > 0.0 and float(text) == 0.0):
+        decimals += 1
+        text = f"{value:.{decimals}f}"
+    return text
+
+
+def voxel_count_flagged(warnings: Iterable[AnalysisWarning]) -> bool:
+    """Whether the analysis warns that too few voxels lie across the thinnest wall."""
+    return any(w.quantity == VOXELS_ACROSS_WALL_QUANTITY for w in warnings)
+
+
+def voxels_across_wall_text(
+    value: float, minimum: float | None, warnings: Iterable[AnalysisWarning]
+) -> str:
+    """Return the voxel count of the info line: one decimal, or more when flagged as too few.
+
+    A count that the analysis flags (:func:`voxel_count_flagged`) is never shown as the
+    minimum itself (3.996 against 4 would read "4.0 (at least 4)"), so it is formatted as in
+    the warning. A count that passed the check is rounded to one decimal, also when rounding
+    left it a hair below the minimum (3.9999999 reads "4.0", module docstring).
+    """
+    if minimum is not None and value < minimum and voxel_count_flagged(warnings):
+        return voxel_count_below(value, minimum)
+    return f"{value:.1f}"

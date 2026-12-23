@@ -1,7 +1,10 @@
 """Tests for mrfoundry.core.units: boundary conversions and SI unit strings."""
 
 import math
+import re
 from collections.abc import Callable
+from fractions import Fraction
+from pathlib import Path
 
 import pytest
 from hypothesis import given
@@ -81,6 +84,111 @@ def test_below_absolute_zero_is_rejected() -> None:
 
 
 @pytest.mark.parametrize(
+    ("function", "unit"),
+    [(units.degc_to_k, "degC"), (units.k_to_degc, "K")],
+)
+@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
+def test_non_finite_temperature_is_rejected(
+    function: Callable[[float], float], unit: str, value: float
+) -> None:
+    # NaN compares false with everything, so the absolute-zero guard alone lets it through.
+    with pytest.raises(ValueError, match=rf"^temperature {value} {unit} is not finite$"):
+        function(value)
+
+
+# Each linear conversion with its exact factor (by definition of the units) as a fraction.
+# Each function multiplies or divides by an integer (10^k, 60, 3600), which a float holds
+# exactly, so it rounds once.
+EXACT_INTEGER_FACTORS: list[tuple[Callable[[float], float], Fraction]] = [
+    (units.mm_to_m, Fraction(1, 10**3)),
+    (units.m_to_mm, Fraction(10**3)),
+    (units.cm_to_m, Fraction(1, 10**2)),
+    (units.m_to_cm, Fraction(10**2)),
+    (units.mm2_to_m2, Fraction(1, 10**6)),
+    (units.m2_to_mm2, Fraction(10**6)),
+    (units.cm2_to_m2, Fraction(1, 10**4)),
+    (units.m2_to_cm2, Fraction(10**4)),
+    (units.mm3_to_m3, Fraction(1, 10**9)),
+    (units.m3_to_mm3, Fraction(10**9)),
+    (units.cm3_to_m3, Fraction(1, 10**6)),
+    (units.m3_to_cm3, Fraction(10**6)),
+    (units.g_per_cm3_to_kg_per_m3, Fraction(10**3)),
+    (units.kg_per_m3_to_g_per_cm3, Fraction(1, 10**3)),
+    (units.min_to_s, Fraction(60)),
+    (units.s_to_min, Fraction(1, 60)),
+    (units.h_to_s, Fraction(3600)),
+    (units.s_to_h, Fraction(1, 3600)),
+]
+# 1 in = 0.0254 m = 254/10000 m exactly; 0.0254 itself is not exact as a float.
+INCH_FACTORS: list[tuple[Callable[[float], float], Fraction]] = [
+    (units.in_to_m, Fraction(254, 10**4)),
+    (units.m_to_in, Fraction(10**4, 254)),
+]
+
+# Round values such as 7, 350 or 1e9 (exact as floats) and 0.3 or 0.025 (not exact).
+ROUND_WHOLE_VALUES = [float(f"{digits}e{power}") for digits in range(1, 100) for power in range(10)]
+ROUND_DECIMAL_VALUES = [
+    float(f"{digits}e-{power}") for digits in range(1, 100) for power in range(1, 7)
+]
+
+
+def _nearest_float(value: float, factor: Fraction) -> float:
+    """The float nearest to the exact product of ``value`` and ``factor``."""
+    return float(Fraction(value) * factor)
+
+
+@pytest.mark.parametrize(("function", "factor"), EXACT_INTEGER_FACTORS + INCH_FACTORS)
+def test_round_whole_values_convert_to_the_nearest_float(
+    function: Callable[[float], float], factor: Fraction
+) -> None:
+    wrong = [
+        (value, function(value))
+        for value in ROUND_WHOLE_VALUES
+        if function(value) != _nearest_float(value, factor)
+    ]
+    assert wrong == []
+
+
+@pytest.mark.parametrize(("function", "factor"), EXACT_INTEGER_FACTORS)
+def test_exact_factors_give_the_nearest_float_for_any_input(
+    function: Callable[[float], float], factor: Fraction
+) -> None:
+    # One multiplication or division by an exact factor rounds once, so the result is the
+    # nearest float even when the input (0.3, 0.025) is itself not exact.
+    wrong = [
+        (value, function(value))
+        for value in ROUND_DECIMAL_VALUES
+        if function(value) != _nearest_float(value, factor)
+    ]
+    assert wrong == []
+
+
+@pytest.mark.parametrize(
+    ("function", "value", "expected"),
+    [
+        # Finding 9 of #247 and #565: the result must be exact, not 1 ULP off.
+        (units.cm3_to_m3, 1e6, 1.0),
+        (units.cm3_to_m3, 1.0, 1e-6),
+        (units.mm3_to_m3, 1e9, 1.0),
+        (units.mm3_to_m3, 3.0, 3e-9),
+        (units.cm2_to_m2, 1e4, 1.0),
+        (units.cm2_to_m2, 3.0, 3e-4),
+        (units.mm2_to_m2, 1e6, 1.0),
+        (units.mm2_to_m2, 5.0, 5e-6),
+        (units.mm_to_m, 9.0, 0.009),
+        (units.cm_to_m, 35.0, 0.35),
+        (units.in_to_m, 3.0, 0.0762),
+        (units.m_to_in, 0.3048, 12.0),
+        (units.m_to_in, 0.0762, 3.0),
+    ],
+)
+def test_round_values_convert_exactly(
+    function: Callable[[float], float], value: float, expected: float
+) -> None:
+    assert function(value) == expected
+
+
+@pytest.mark.parametrize(
     "unit",
     [
         "1",
@@ -102,6 +210,13 @@ def test_below_absolute_zero_is_rejected() -> None:
         "1/s",
         "Pa",
         "ohm",
+        "kg^0.5",
+        "s/kg^0.5",
+        "s*kg^-0.5",
+        "m^1.5",
+        "m^-1.5",
+        "1/kg^0.5",
+        "s/(kg^0.5*m)",
     ],
 )
 def test_si_units_accepted(unit: str) -> None:
@@ -131,10 +246,120 @@ def test_si_units_accepted(unit: str) -> None:
         "1*m",
         "/m",
         "m/",
+        "kg0.5",
+        "kg^.5",
+        "kg^0.25",
+        "kg^0.50",
+        "kg^00.5",
+        "kg^1.0",
+        "kg^0.5.5",
+        "g^0.5",
+        "s/kg^ 0.5",
     ],
 )
 def test_non_si_units_rejected(unit: str) -> None:
     assert not units.is_si_unit(unit)
+
+
+# ---------------------------------------------------------------------------
+# Identifier suffixes of SI unit strings (finding 4 of #247, issue #638)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("unit", "suffix"),
+    [
+        ("1", ""),
+        ("m", "m"),
+        ("m1", "m"),
+        ("m^1", "m"),
+        ("m2", "m2"),
+        ("m^2", "m2"),
+        ("m3", "m3"),
+        ("s", "s"),
+        ("kg", "kg"),
+        ("K", "k"),
+        ("Pa", "pa"),
+        ("rad", "rad"),
+        ("T", "t"),
+        ("kg/m3", "kg_per_m3"),
+        ("kg/m2", "kg_per_m2"),
+        ("kg/s", "kg_per_s"),
+        ("m/s", "m_per_s"),
+        ("m/s2", "m_per_s2"),
+        ("m3/s", "m3_per_s"),
+        ("K/s", "k_per_s"),
+        ("J/kg", "j_per_kg"),
+        ("J/(kg*K)", "j_per_kg_k"),
+        ("W/(m*K)", "w_per_m_k"),
+        ("W/(m2*K)", "w_per_m2_k"),
+        ("W/(m2·K)", "w_per_m2_k"),
+        ("Pa*s", "pa_s"),
+        ("N·m", "n_m"),
+        ("1/K", "per_k"),
+        ("1/s", "per_s"),
+        ("kg^0.5", "sqrt_kg"),
+        ("s/kg^0.5", "s_per_sqrt_kg"),
+        ("1/kg^0.5", "per_sqrt_kg"),
+    ],
+)
+def test_si_unit_id_suffix(unit: str, suffix: str) -> None:
+    """The suffixes match the names the code already uses, e.g. ``density_kg_per_m3``."""
+    assert units.si_unit_id_suffix(unit) == suffix
+
+
+@pytest.mark.parametrize(
+    ("unit", "reason"),
+    [
+        ("m^-1", "negative exponent"),
+        ("m-1", "negative exponent"),
+        ("s*kg^-0.5", "negative exponent"),
+        ("m^1.5", "only ^0.5"),
+        ("m^-1.5", "negative exponent"),
+        ("S", "'S' (siemens) would read as 's' (second)"),
+        ("S/m", "'S' (siemens) would read as 's' (second)"),
+        # Finding 4 of #247: a Celsius or Fahrenheit temperature written as "C" or "F" is an
+        # SI unit string (coulomb, farad), so these symbols get no suffix word at all.
+        ("C", "'C' (coulomb) would read as 'c' (degree Celsius)"),
+        ("F", "'F' (farad) would read as 'f' (degree Fahrenheit)"),
+        ("H", "'H' (henry) would read as 'h' (hour, as in s_to_h)"),
+        ("C/s", "'C' (coulomb)"),
+        ("mm", "not an SI unit"),
+        ("degC", "not an SI unit"),
+        ("", "not an SI unit"),
+    ],
+)
+def test_si_unit_id_suffix_rejects_what_it_cannot_map(unit: str, reason: str) -> None:
+    with pytest.raises(ValueError, match="no identifier suffix") as info:
+        units.si_unit_id_suffix(unit)
+    assert repr(unit) in str(info.value)
+    assert reason in str(info.value)
+
+
+def test_every_unambiguous_si_symbol_has_a_distinct_id_suffix() -> None:
+    """Siemens, coulomb, farad and henry are left out: their lowercase ``s``, ``c``, ``f``
+    and ``h`` already read as the second, degree Celsius, degree Fahrenheit and hour."""
+    assert set(units.SI_SYMBOL_ID_SUFFIXES) == units.SI_UNIT_SYMBOLS - {"S", "C", "F", "H"}
+    suffixes = list(units.SI_SYMBOL_ID_SUFFIXES.values())
+    assert len(set(suffixes)) == len(suffixes)
+    for symbol, suffix in units.SI_SYMBOL_ID_SUFFIXES.items():
+        assert suffix == symbol.lower()
+        assert units.si_unit_id_suffix(symbol) == suffix
+
+
+def test_constants_readme_lists_every_symbol_suffix() -> None:
+    """``data/constants/README.md`` documents the mapping the checker uses."""
+    readme = Path(__file__).resolve().parents[3] / "data" / "constants" / "README.md"
+    text = readme.read_text(encoding="utf-8")
+    for symbol, suffix in units.SI_SYMBOL_ID_SUFFIXES.items():
+        assert f"| `{symbol}` | `_{suffix}` |" in text, symbol
+    rows = re.findall(r"^\| `([^`]+)` \| (?:`_([a-z0-9_]+)`|none) \|", text, flags=re.MULTILINE)
+    assert ("1", "") in rows
+    assert ("s/kg^0.5", "s_per_sqrt_kg") in rows
+    for symbol in units.SI_UNIT_SYMBOLS - set(units.SI_SYMBOL_ID_SUFFIXES):
+        assert f"- `{symbol}` (" in text, symbol
+    for unit, suffix in rows:
+        assert units.si_unit_id_suffix(unit) == suffix, unit
 
 
 # ---------------------------------------------------------------------------
@@ -183,6 +408,40 @@ def test_temperature_difference_has_no_offset() -> None:
 def test_length_unit_names_are_exact_and_case_sensitive(unit: str) -> None:
     with pytest.raises(ValueError, match="unknown length unit"):
         units.length_unit_scale_to_m(unit)
+
+
+@pytest.mark.parametrize(
+    ("unit", "exact_scale_to_m"),
+    [
+        ("mm", Fraction(1, 10**3)),
+        ("cm", Fraction(1, 10**2)),
+        ("m", Fraction(1)),
+        ("in", Fraction(254, 10**4)),
+    ],
+)
+def test_length_unit_scales_are_the_nearest_floats(
+    unit: units.LengthUnit, exact_scale_to_m: Fraction
+) -> None:
+    assert units.LENGTH_UNIT_SCALES_TO_M[unit] == float(exact_scale_to_m)
+
+
+def test_multiplying_by_a_length_scale_can_be_one_step_off_the_conversion_functions() -> None:
+    # Documented in the module docstring and on LENGTH_UNIT_SCALES_TO_M: the scales are not
+    # exact as floats, so their callers do not always round like mm_to_m and in_to_m.
+    assert 9.0 * units.length_unit_scale_to_m("mm") == 0.009000000000000001
+    assert units.mm_to_m(9.0) == 0.009
+    assert 3.0 * units.length_unit_scale_to_m("in") == 0.07619999999999999
+    assert units.in_to_m(3.0) == 0.0762
+
+
+def test_celsius_offset_error_is_absolute_not_one_rounding_step() -> None:
+    # Documented in the module docstring: the float 273.15 is about 2.3e-14 K below the exact
+    # offset, and that absolute error is many float steps for results near 0 K or 0 degC.
+    offset_error_k = Fraction(units.CELSIUS_ZERO_K) - Fraction(27315, 100)
+    assert -2.3e-14 < offset_error_k < -2.2e-14
+    assert units.degc_to_k(-273.0) == 0.14999999999997726
+    assert units.k_to_degc(274.0) == 0.8500000000000227
+    assert units.degc_to_k(-18.0) == 255.14999999999998
 
 
 def test_length_unit_scale_agrees_with_the_conversion_functions() -> None:

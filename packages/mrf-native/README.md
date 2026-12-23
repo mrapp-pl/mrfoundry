@@ -1,7 +1,173 @@
 # mrf-native
 
-Placeholder for native (C++20) extensions of mrFOUNDRY, bound to Python with nanobind.
+Native (C++20) extensions of mrFOUNDRY, bound to Python with
+[nanobind](https://github.com/wjakob/nanobind) and built with
+[scikit-build-core](https://github.com/scikit-build/scikit-build-core).
 
-There is no code here yet. Native code is added only where a measurement shows that a
-Python implementation is a bottleneck. Until then this directory is not a uv workspace
-member.
+The package is a uv workspace member: `uv sync --all-packages --locked` compiles it. Native
+code is added only where a measurement shows that a Python implementation is a bottleneck. The
+module exposes:
+
+- `TriangleBvh(vertices_m, faces)`, a bounding box tree over the triangles of a mesh. Its
+  method `nearest(points_m, threads=1)` returns the exact unsigned distance from every point to
+  the mesh and the nearest triangle (see below);
+- `add(a, b)` and `cpp_standard`, which prove that the build and the binding work.
+
+## The exact distance query
+
+```python
+bvh = TriangleBvh(vertices_m, faces)  # float64 (v, 3) and int32 or int64 (t, 3)
+distance_m, triangle = bvh.nearest(points_m, threads=4)  # float64 (n,) and int32 (n,)
+```
+
+- **Exact up to rounding.** The distance is the minimum over all triangles, computed in float64;
+  the tree only skips triangles that cannot win. The proof is in `src/triangle_bvh.cpp`. The
+  result is float64: whoever stores float32 rounds it once.
+- **Ties** go to the triangle with the lowest row in `faces`. The result does not depend on the
+  number of threads or on the shape of the tree.
+- **Any list of triangles** is accepted, open or closed. A triangle without an area counts as the
+  segment or the point it is. Bad arguments raise `ValueError` or `TypeError`; nothing is
+  converted silently.
+- **Memory** is proportional to the number of triangles, plus 12 bytes per point for the result.
+- The arguments and results are NumPy arrays, so NumPy is a runtime dependency. The C++ code is
+  not compiled against it.
+
+No other package uses the query yet. `tools/bench_bvh_distance.py` measures its time and memory.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `CMakeLists.txt` | Builds the nanobind module `_native` as C++20. |
+| `src/native.cpp` | The bindings: argument checks and arrays. |
+| `src/triangle_bvh.hpp`, `src/triangle_bvh.cpp` | The exact distance query, plain C++ without Python. |
+| `src/mrfoundry/native/__init__.py` | Re-exports the public names of `mrfoundry.native._native`. |
+| `src/mrfoundry/native/_native.pyi` | Hand-written type stub for mypy. Update it with every change to the bindings. |
+| `tests/` | pytest tests run against the compiled module. |
+
+## What the machine needs
+
+- **A C++20 compiler.** CMake, Ninja, nanobind and scikit-build-core come from PyPI as
+  build requirements pinned in `pyproject.toml` (CMake and Ninja through
+  `[tool.scikit-build]`); nothing else has to be installed.
+  - **Linux:** GCC or Clang with C++20 support (`g++` or `clang++` on `PATH`; set `CXX` to
+    choose). Tested with GCC 13.3 and Clang 18.1 (Ubuntu 24.04);
+    the `ubuntu-latest` CI runners build it with GCC 15.2.
+  - **Windows:** MSVC from Visual Studio or its Build Tools, with the "Desktop development
+    with C++" workload. scikit-build-core finds it through CMake's Visual Studio generator,
+    so no developer prompt is needed. The `windows-latest` CI runners build it with Visual
+    Studio 2026 (image `windows-2025-vs2026`, read from the CI logs on 2026-12-22).
+- **Minimum versions.** `src/native.cpp` has a `static_assert` that the compiler reports
+  C++20 (`__cplusplus`, or `_MSVC_LANG` on MSVC, at least `202002L`). As far as we know
+  from the compilers' documentation, that means GCC 11, Clang 10, or MSVC 19.29
+  (Visual Studio 2019 16.11) or newer. GCC 10 reports `201709L` in C++20 mode, so it stops
+  at that assert. We have only tested the versions that the Linux and Windows entries
+  above name.
+- The module is installed only by `uv sync --all-packages`, which the repo's README and CI
+  use. A plain `uv sync` leaves it out, because no other package depends on it yet.
+
+## Rebuilding after a C++ change
+
+`pyproject.toml` lists `CMakeLists.txt`, `pyproject.toml` and the C++ sources and headers
+under `src/` (`.cpp`, `.h`, `.hpp`) as uv cache keys, so after editing them a plain
+
+```sh
+uv sync --all-packages --locked
+```
+
+rebuilds the module (about 4 s on the cloud container). uv compares only the newest
+timestamp of these files, so it can miss a deleted file and, on Windows, a file copied in with
+an old modification time. To force a rebuild in these cases, or without a change (for example
+after updating the compiler):
+
+```sh
+uv sync --all-packages --locked --reinstall-package mrf-native
+```
+
+Then run the tests:
+
+```sh
+uv run pytest packages/mrf-native
+```
+
+The Python files under `src/mrfoundry/native/` are installed in editable mode and need no
+rebuild. Do not run CMake by hand in this directory: the build needs the settings that
+scikit-build-core passes to it.
+
+## Compiler warnings
+
+`uv sync` hides the output of a successful build. To see the compiler warnings of the C++ files
+in `src/`, build a wheel that is thrown away:
+
+```sh
+uv build --wheel --package mrf-native --out-dir dist/warnings --config-setting cmake.define.MRF_NATIVE_WARNINGS=ON
+```
+
+This compiles our own files with `-Wall -Wextra` (GCC, Clang) or `/W4` (MSVC) and turns every
+warning into an error. nanobind's own sources keep their options, and warnings from its headers are
+left out. The `checks` jobs of CI run the same build on Linux and Windows, so a new warning fails
+them. A normal `uv sync` does not use these options.
+
+## Licenses of the build tools
+
+The versions are the ones pinned in `pyproject.toml`. Each license below was read from the
+project's own repository at that version; the links point to the files that were read.
+
+| Tool | Version | License | License file | Code in the compiled module? |
+|---|---|---|---|---|
+| scikit-build-core | 1.1.2 | Apache-2.0 | [`LICENSE`](https://github.com/scikit-build/scikit-build-core/blob/v1.1.2/LICENSE) | No, build time only. See the note on the editable install below. |
+| nanobind | 3.1.0 | BSD-3-Clause | [`LICENSE`](https://github.com/wjakob/nanobind/blob/v3.1.0/LICENSE) | **Yes.** Its headers and C++ sources are compiled and linked statically (`NB_STATIC`). |
+| CMake | 4.4.5 | BSD-3-Clause | [`LICENSE.rst`](https://github.com/Kitware/CMake/blob/v4.4.5/LICENSE.rst) | No, build time only. |
+| Ninja (not used by the Visual Studio generator on Windows) | 1.13.2 | Apache-2.0 | [`COPYING`](https://github.com/ninja-build/ninja/blob/v1.13.2/COPYING) | No, build time only. |
+
+CMake and Ninja come from PyPI as repackaged builds, so two more projects are involved, both
+at build time only:
+
+- The [`cmake` package](https://github.com/scikit-build/cmake-python-distributions/tree/4.4.5)
+  4.4.5: the packaging is Apache-2.0
+  ([`LICENSE_Apache_20`](https://github.com/scikit-build/cmake-python-distributions/blob/4.4.5/LICENSE_Apache_20))
+  and CMake itself is BSD-3-Clause
+  ([`LICENSE_BSD_3`](https://github.com/scikit-build/cmake-python-distributions/blob/4.4.5/LICENSE_BSD_3)).
+  Its Windows and macOS builds repackage Kitware's binaries; its Linux build compiles
+  Kitware's source.
+- The [`ninja` package](https://github.com/scikit-build/ninja-python-distributions/tree/1.13.2)
+  1.13.2 is Apache-2.0
+  ([`LICENSE_Apache_20`](https://github.com/scikit-build/ninja-python-distributions/blob/1.13.2/LICENSE_Apache_20)).
+  It builds its binary from Kitware's fork of Ninja, not from the upstream tag; the fork at the
+  commit the package uses is Apache-2.0 too
+  ([`COPYING`](https://github.com/Kitware/ninja/blob/7659b3d8f4f6204f6f9a1b3a5c9832334fa2834f/COPYING)).
+
+The CMake repository also holds LGPL texts in `Licenses/` for the Qt GUI. The Windows wheel
+of the `cmake` package (`win_amd64`) contains `cmake-gui.exe` and `LGPLv3.txt`, so the GUI
+is installed on a Windows build machine. The build does not use it and mrFOUNDRY does not
+distribute it.
+
+### Third-party code that nanobind brings into the module
+
+| Code | Version | License | Where it is stated |
+|---|---|---|---|
+| [robin-map](https://github.com/Tessil/robin-map), nanobind's only submodule (`ext/robin_map`) | 1.4.0 (commit `4ec1bf1`) | MIT | [`LICENSE`](https://github.com/Tessil/robin-map/blob/v1.4.0/LICENSE) |
+| MurmurHash3 finalizers (Austin Appleby), adapted | copied into nanobind 3.1.0 | Public domain | Header comment of [`src/hash.h`](https://github.com/wjakob/nanobind/blob/v3.1.0/src/hash.h); there is no separate license file. |
+
+Some nanobind files refer to other projects and carry nanobind's own license header. For
+example, `stl/detail/traits.h`, `eval.h` and `make_iterator.h` were adapted or ported from
+pybind11 (`src/native.cpp` includes none of them today). `src/native.cpp` does include
+`ndarray.h`, whose API is "based on the DLPack project".
+
+`src/nb_datetime.cpp`, one of the sources of nanobind's static library, names a second
+copyright holder next to Wenzel Jakob: Hudson River Trading LLC
+([header](https://github.com/wjakob/nanobind/blob/v3.1.0/src/nb_datetime.cpp)). nanobind's
+`LICENSE` does not name it.
+
+A binary that is distributed with this module in it has to carry the copyright notices and
+license texts of nanobind (BSD-3-Clause, clause 2) and robin-map (MIT). The Windows bundle has
+them in `licenses\THIRD-PARTY-NOTICES.txt`; the texts are in `tools/notices_native.py`, which has
+to be updated together with the nanobind pin.
+
+The editable install that `uv sync` creates also puts an import redirect generated from
+scikit-build-core (`_editable_skbc_mrf_native.py`) into the virtual environment. It is not
+part of the compiled module.
+
+Not covered here: the Python dependencies of the build tools, the libraries bundled into
+the CMake and Ninja binaries, and the CPython headers and the
+C++ runtime of the compiler.

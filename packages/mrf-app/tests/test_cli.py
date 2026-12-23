@@ -70,7 +70,7 @@ def test_cli_builds_the_registry_of_the_composition_root() -> None:
 
 def test_console_script_is_declared() -> None:
     scripts = metadata.entry_points(group="console_scripts")
-    assert any(ep.name == "mrf" and ep.value == "mrfoundry.app.cli:main" for ep in scripts)
+    assert any(ep.name == "mrf" and ep.value == "mrfoundry.app.cli_entry:main" for ep in scripts)
 
 
 @pytest.mark.parametrize(("unit", "scale_to_unit"), [("mm", 1000.0), ("cm", 100.0), ("m", 1.0)])
@@ -399,7 +399,7 @@ def test_a_closed_gap_is_not_determined_and_hints_only_at_the_spacing(tmp_path: 
 
     assert analyzed.returncode == 0, analyzed.stderr
     assert "thinnest wall: not determined" in analyzed.stdout
-    assert "thinnest wall: not found" not in analyzed.stdout
+    assert "thinnest wall: not found" not in analyzed.stdout.replace(str(tmp_path), "")
     assert "warning: part of the solid is not resolved by the voxel grid" in analyzed.stderr
     assert "gaps narrower than a voxel" in analyzed.stderr
     assert "hint: a gap narrower than a voxel is closed" in analyzed.stderr
@@ -442,7 +442,7 @@ def test_no_thinnest_wall_is_printed_when_part_of_the_solid_is_lost(tmp_path: Pa
     assert analyzed.returncode == 0, analyzed.stderr
     not_determined = "thinnest wall: not determined (part of the solid is not resolved)"
     assert _line(analyzed.stdout, "thinnest wall: ") == not_determined
-    assert "voxels across" not in analyzed.stdout
+    assert "voxels across" not in analyzed.stdout.replace(str(tmp_path), "")
     # The warnings are kept, with the hint at a finer spacing. The modulus of the whole
     # casting is computed on the same grid, so it warns too (rule 11): its voxel volume is
     # far below the model's and much of the casting surface has no voxel near it.
@@ -708,6 +708,39 @@ def test_missing_output_folder_names_the_folder_not_a_temporary_file(tmp_path: P
         assert result.returncode == 1, args
         assert result.stderr.strip() == f"error: output folder not found: {missing}", args
     assert not missing.exists()
+
+
+def test_output_path_that_is_a_folder_is_reported_plainly(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+    folder = tmp_path / "outdir"
+    folder.mkdir()
+
+    for args in (
+        ("import", model, "--unit", "mm", "-o", folder),
+        ("report", project, "-o", folder, "--force"),
+        ("export-step", project, folder),
+    ):
+        result = _mrf(*args)
+        assert result.returncode == 1, args
+        assert result.stderr.strip() == f"error: output path is a folder: {folder}", args
+    assert list(folder.iterdir()) == []  # no temporary file was left behind
+
+
+def test_empty_output_path_is_reported_as_no_file_given(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+
+    for args in (
+        ("import", model, "--unit", "mm", "-o", ""),
+        ("report", project, "-o", ""),
+        ("export-step", project, ""),
+    ):
+        result = _mrf(*args)
+        assert result.returncode == 1, args
+        assert result.stderr.strip() == "error: no output file given", args
 
 
 def test_absurd_spacing_hint_does_not_mention_max_cells(tmp_path: Path) -> None:

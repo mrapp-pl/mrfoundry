@@ -1,0 +1,27 @@
+# FICTITIOUS loss coefficient. Same parameter id as in profile A, another value.
+[[parameters]]
+id = "loss_coefficient"
+entry_id = "b_loss_coefficient_steel"
+value = 0.333
+unit = "1"
+valid_range = { min = 0.3, max = 0.4, unit = "1" }
+applies_to = { alloy_family = "cast_steel" }
+description = "FICTITIOUS loss coefficient of foundry B."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FB"
+date = "2026-12-02"
+reason = "FICTITIOUS test fixture value."
+
+[[parameters]]
+id = "loss_coefficient"
+entry_id = "b_loss_coefficient_any"
+value = 0.344
+unit = "1"
+valid_range = { min = 0.3, max = 0.4, unit = "1" }
+description = "FICTITIOUS loss coefficient of foundry B for any alloy."
+confidence = "low"
+origin = "foundry_practice"
+author = "FB"
+date = "2026-12-02"
+reason = "FICTITIOUS test fixture value."

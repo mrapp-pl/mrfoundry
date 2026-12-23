@@ -7,6 +7,7 @@ from typing import Any
 from mrfoundry.project import (
     AnalysisInputRef,
     AnalysisRecord,
+    AnalysisWarning,
     CastingModelRef,
     Project,
     Provenance,
@@ -24,6 +25,7 @@ def _record(
     wall_m: float | None = 0.04,
     uncertainty_m: float | None = 0.008,
     grid: dict[str, Any] | None = None,
+    warnings: tuple[AnalysisWarning, ...] = (),
 ) -> AnalysisRecord:
     return AnalysisRecord.model_validate(
         {
@@ -40,6 +42,7 @@ def _record(
             "thinnest_wall_source": wall_source,
             "thinnest_wall_uncertainty_m": uncertainty_m,
             "min_voxels_across_wall": 4.0,
+            "warnings": list(warnings),
         }
     )
 
@@ -90,7 +93,10 @@ def test_stl_unit_chosen_by_user_and_given_wall(tmp_path: Path) -> None:
     assert "chosen by the user" not in text
     assert "<td>Thinnest wall: given or estimated</td><td>given</td>" in text
     assert "<td>Voxel spacing source</td><td>explicit (given)</td>" in text
-    assert "<td>Voxels required across the wall</td><td>4</td>" in text
+    assert (
+        '<td>Voxels required across the wall</td><td><span data-si="4.0" title="4.0">4</span></td>'
+        in text
+    )
     assert "grid.generation.spacing_mode" in text
     assert page.index("<h2>Assumptions</h2>") < page.index("<h2>Sources and validity")
 
@@ -108,6 +114,30 @@ def test_step_declared_assumed_and_ignored_unit(tmp_path: Path) -> None:
         step={"reader": "step", "requested_unit": "in", "warnings": "unit_ignored"},
     )
     assert "the requested unit in was ignored" in _section(ignored)
+
+
+def test_step_without_a_unit_read_in_the_requested_unit(tmp_path: Path) -> None:
+    # A STEP file without a unit is read in the unit given at import (#242, finding 6).
+    base: dict[str, Any] = {"reader": "step", "warnings": "unit_unknown"}
+    assumed = _section(_page(tmp_path, analyses=[], step={**base, "requested_unit": None}))
+    assert "millimeters were assumed" in assumed
+    given = _section(_page(tmp_path, analyses=[], step={**base, "requested_unit": "in"}))
+    assert "the requested unit in was used" in given
+    assert "millimeters were assumed" not in given
+    partly = _section(
+        _page(
+            tmp_path,
+            analyses=[],
+            step={
+                "reader": "step",
+                "requested_unit": "in",
+                "warnings": "unit_unknown,unit_ignored",
+            },
+        )
+    )
+    assert "some parts only" in partly
+    assert "was used" not in partly
+    assert "the requested unit in was ignored" in partly
 
 
 def test_estimated_wall_auto_spacing_shows_uncertainty(tmp_path: Path) -> None:
@@ -154,3 +184,28 @@ def test_millimeter_default_is_named_only_for_the_millimeter_unit(tmp_path: Path
     cm = _section(_page(tmp_path, analyses=[], step={**step, "requested_unit": "cm"}, unit="cm"))
     assert "the import was run with cm (given with --unit or in the app)" in cm
     assert "millimeter default" not in cm
+
+
+def _unresolved(quantity: str = "unresolved_surface_fraction") -> AnalysisWarning:
+    return AnalysisWarning(code="out_of_range", message="x", quantity=quantity, value=0.5)
+
+
+def test_an_estimate_not_determined_shows_no_uncertainty(tmp_path: Path) -> None:
+    # An older record: the grid misses part of the solid, but a wall and its uncertainty
+    # are still stored. The analysis table reads "not determined", and so does this row.
+    record = _record(uncertainty_m=0.003, warnings=(_unresolved(),))
+    text = _section(_page(tmp_path, analyses=[record], step=None))
+    assert "<td>Thinnest wall: given or estimated</td><td>estimated, not determined</td>" in text
+    assert "±" not in text
+
+
+def test_a_current_record_not_determined_reads_the_same(tmp_path: Path) -> None:
+    record = _record(wall_m=None, uncertainty_m=None, warnings=(_unresolved(),))
+    text = _section(_page(tmp_path, analyses=[record], step=None))
+    assert "<td>Thinnest wall: given or estimated</td><td>estimated, not determined</td>" in text
+
+
+def test_a_given_wall_is_never_not_determined(tmp_path: Path) -> None:
+    record = _record(wall_source="given", uncertainty_m=None, warnings=(_unresolved(),))
+    text = _section(_page(tmp_path, analyses=[record], step=None))
+    assert "<td>Thinnest wall: given or estimated</td><td>given</td>" in text

@@ -3,6 +3,7 @@
 import logging
 import os
 import shutil
+import stat
 import sys
 from pathlib import Path
 
@@ -34,6 +35,25 @@ def test_compile_directory_builds_loadable_files(i18n_copy: Path) -> None:
     translator = QTranslator()
     assert translator.load(str(built[0]))
     assert not list(i18n_copy.glob(".*"))  # no temporary file left behind
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes only")
+@pytest.mark.parametrize(
+    ("umask", "expected_mode"),
+    [(0o022, 0o644), (0o002, 0o664), (0o077, 0o600)],
+    ids=["umask-022", "umask-002", "umask-077"],
+)
+def test_compiled_file_mode_follows_the_umask(
+    i18n_copy: Path, umask: int, expected_mode: int
+) -> None:
+    # Several umasks with different results, so neither the 0o600 of mkstemp nor any other
+    # fixed mode can pass every case.
+    mask = os.umask(umask)
+    try:
+        (binary,) = translation_build.compile_directory(i18n_copy)
+    finally:
+        os.umask(mask)
+    assert stat.S_IMODE(binary.stat().st_mode) == expected_mode
 
 
 def test_only_stale_keeps_an_up_to_date_file(i18n_copy: Path) -> None:

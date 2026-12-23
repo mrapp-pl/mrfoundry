@@ -7,9 +7,14 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from mrfoundry.app import field_panel as field_panel_module
+from mrfoundry.app.cli_project_edit import _parting_plane_text
 from mrfoundry.app.field_panel import FieldPanel, format_mm
+from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.project_panel import ProjectPanel
-from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.resolution import (
+    GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
+    VOXELS_ACROSS_WALL_QUANTITY,
+)
 from mrfoundry.project import (
     AnalysisWarning,
     CastingModelRef,
@@ -42,7 +47,7 @@ def test_layer_position_at_a_float_residue_is_zero(
     panel = FieldPanel()
     panel.decimal_point = lambda: point
     monkeypatch.setattr(field_panel_module, "slice_position_m", lambda *_: -6.939e-18)
-    grid = SimpleNamespace(shape=(3, 3, 3))
+    grid = SimpleNamespace(shape=(3, 3, 3), spacing_m=(0.001, 0.001, 0.001))
     panel._result = cast("ShownAnalysis", SimpleNamespace(field=SimpleNamespace(grid=grid)))
     assert panel.position_text() == f"Layer 1 of 3, Y = {text} mm"
 
@@ -66,6 +71,41 @@ def test_parting_plane_line_shows_zero(qapp: "QApplication", offset_m: float, po
     panel.decimal_point = lambda: point
     panel.set_project(_project(offset_m), None)
     assert "Parting plane: 0 mm along the mold top" in panel.info_text()
+
+
+@pytest.mark.parametrize(
+    ("offset_m", "text"),
+    [
+        (2.5123456, "2512.35"),  # four significant digits would read 2512
+        (0.1234, "123.4"),
+        (0.12, "120"),
+        (12.0, "12000"),
+        (12.34567, "12345.67"),
+        # Exact ties: Qt rounds them away from zero, Python's format to even.
+        (2.512125, "2512.13"),
+        (-2.512125, "-2512.13"),
+        (-0.000001, "0"),  # rounds to zero: no minus sign
+    ],
+)
+@pytest.mark.parametrize(("language", "point"), [("en", "."), ("pl", ",")])
+def test_parting_plane_line_agrees_with_the_parting_plane_panel(
+    qapp: "QApplication", offset_m: float, text: str, language: str, point: str
+) -> None:
+    # `mrf info` and `mrf set-mold` print the same digits, always with a decimal point.
+    assert _parting_plane_text(PartingPlane(offset_m=offset_m)) == (
+        f"{text} mm along the mold top (flat)"
+    )
+    text = text.replace(".", point)
+    panel = ProjectPanel()
+    panel.decimal_point = lambda: point
+    panel.set_project(_project(offset_m), None)
+    assert f"Parting plane: {text} mm along the mold top" in panel.info_text()
+
+    parting_panel = PartingPlanePanel()
+    parting_panel.set_ui_language(language)
+    parting_panel.set_state((-20.0, 20.0), offset_m, has_orientation=True, editable=True)
+    shown = parting_panel.offset_spin.cleanText()
+    assert shown.rstrip("0").rstrip(point) == text
 
 
 @pytest.mark.parametrize(("point", "count"), [(".", "3.996"), (",", "3,996")])
@@ -95,3 +135,44 @@ def test_voxel_warnings_do_not_round_up_to_the_minimum(
     # Ordinary values keep two decimals.
     plain = wall.model_copy(update={"value": 2.5})
     assert "Only 2.50 voxels" in panel.warning_message(plain).replace(",", ".")
+
+
+@pytest.mark.parametrize(
+    ("point", "wall_m", "extent_m", "wall", "extent"),
+    [
+        # Just above the extent: 4 significant digits would show both as 100 mm.
+        (".", 0.10001, 0.1, "100.01", "100"),
+        (",", 0.10001, 0.1, "100,01", "100"),
+        # Just above an extent with decimals: 12.34 mm against 12.34 mm otherwise.
+        (".", 0.0123401, 0.01234, "12.3401", "12.34"),
+        # At the tolerance of the check (COUNT_RTOL = 1e-9): ten significant digits.
+        (".", 0.1000000002, 0.1, "100.0000002", "100"),
+        # The extent rounds up to the shown 100 mm: it gets digits too.
+        (".", 0.099997, 0.099996, "99.997", "99.996"),
+        (",", 0.0999962, 0.0999961, "99,9962", "99,996"),
+        (".", 0.0099999, 0.0099996, "9.9999", "9.9996"),
+        # Above 10000 mm both read 12346 without decimals.
+        (".", 12.3457, 12.3456, "12345.7", "12345.6"),
+        # Ordinary cases keep their usual text.
+        (".", 0.12, 0.04, "120", "40"),
+        (",", 0.0125, 0.01, "12,5", "10"),
+        (".", 0.0999, 0.1, "99.9", "100"),
+    ],
+)
+def test_given_wall_above_extent_reads_larger_than_the_extent(
+    qapp: "QApplication", point: str, wall_m: float, extent_m: float, wall: str, extent: str
+) -> None:
+    panel = FieldPanel()
+    panel.decimal_point = lambda: point
+    warning = AnalysisWarning(
+        code="out_of_range",
+        message="x",
+        quantity=GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
+        value=wall_m,
+        valid_min=0.0,
+        valid_max=extent_m,
+    )
+    assert panel.warning_message(warning).startswith(
+        f"The given thinnest wall of {wall} mm is thicker than the model ({extent} mm "
+        "at its smallest dimension)"
+    )

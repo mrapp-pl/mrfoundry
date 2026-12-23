@@ -9,6 +9,7 @@ import pytest
 import trimesh
 
 from mrfoundry.analysis.edt_field import DistanceField
+from mrfoundry.analysis.modulus import MODULUS_VOLUME_DEVIATION_QUANTITY
 from mrfoundry.app import analysis_worker
 from mrfoundry.app.analysis_resolution import AUTOMATIC
 from mrfoundry.app.background_jobs import JobWorker, create_project
@@ -83,6 +84,18 @@ def test_another_mesh_than_the_field_is_an_error_not_a_result() -> None:
         analyze_shown_feeding_zones(shown, far, None, _Stages())
 
 
+def test_another_mesh_that_encloses_the_field_gives_a_warning_not_an_error() -> None:
+    # The mesh check is only one of bounding boxes: a box around the whole dumbbell holds all
+    # its solid voxels, so the job returns zones, and the voxel-volume warning points at it.
+    shown = _shown(DUMBBELL)
+    big_box = _surface(t0.boxes_union_mesh((((-0.01, -0.01, -0.01), (0.17, 0.07, 0.07)),)))
+    result = analyze_shown_feeding_zones(shown, big_box, None, _Stages())
+    assert len(result.zones) >= 2
+    assert MODULUS_VOLUME_DEVIATION_QUANTITY in {w.quantity for w in result.warnings}
+    right = analyze_shown_feeding_zones(shown, DUMBBELL, None, _Stages())
+    assert MODULUS_VOLUME_DEVIATION_QUANTITY not in {w.quantity for w in right.warnings}
+
+
 def test_the_worker_reports_a_value_error_as_a_failure() -> None:
     shown = _shown(DUMBBELL)
     far = _surface(t0.boxes_union_mesh((((1.0, 1.0, 1.0), (1.04, 1.04, 1.04)),)))
@@ -117,7 +130,9 @@ def test_stored_field_gives_the_zones_of_the_field_in_memory(tmp_path: Path) -> 
     registry = ReaderRegistryProvider()
     opened = create_project(stl, "m", tmp_path / "d.mrcast", registry, _Stages())
     # The same analysis the window stores: automatic resolution, field stored as float32.
-    stored = analysis_worker.analyze_project(opened.path, registry, AUTOMATIC, _Stages())
+    stored = analysis_worker.analyze_project(
+        opened.path, opened.loaded, registry, AUTOMATIC, _Stages()
+    )
     record = stored.loaded.project.analyses[0]
     opened_stored = type(opened)(path=opened.path, loaded=stored.loaded, result=opened.result)
 

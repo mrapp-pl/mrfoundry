@@ -1,13 +1,26 @@
 """Workspace-wide pytest configuration.
 
-Tests marked ``gui`` are skipped automatically when no usable Qt platform is available,
-for example on a headless Linux machine without ``DISPLAY``, ``WAYLAND_DISPLAY`` or
-``QT_QPA_PLATFORM`` (set ``QT_QPA_PLATFORM=offscreen`` to run them headless).
+Tests that need Qt are skipped when the machine cannot run them. There are three skip paths:
+
+- Tests marked ``gui`` are skipped at collection when no usable Qt platform is available:
+  PySide6 is not installed, or a Linux machine has none of ``DISPLAY``, ``WAYLAND_DISPLAY``
+  and ``QT_QPA_PLATFORM`` set to a non-empty value (set ``QT_QPA_PLATFORM=offscreen`` to
+  run them headless). The reason comes from ``_gui_skip_reason``.
+- The ``qapp`` fixture skips any test that requests it in the same case, with the same
+  reason, whether or not the test is marked ``gui``.
+- The ``pdf_fonts`` fixture skips a test that renders a PDF when the Qt platform has no
+  fonts (``QT_QPA_PLATFORM=offscreen`` on Windows); it requests ``qapp``, so it also skips
+  without a usable Qt platform.
+
+It also holds the fixtures shared by the test packages, such as ``qapp``, ``pdf_fonts`` and
+``dispose_window``.
 """
 
+import gc
 import importlib.util
 import os
 import sys
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
@@ -16,7 +29,7 @@ import pytest
 
 if TYPE_CHECKING:
     from PySide6.QtCore import QCoreApplication
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QWidget
 
 
 def _gui_skip_reason() -> str | None:
@@ -63,7 +76,15 @@ def _in_app_package(path: Path, rootpath: Path) -> bool:
 
 @pytest.fixture(scope="session")
 def qapp() -> "QApplication":
-    """The session-wide ``QApplication`` shared by all Qt tests."""
+    """The session-wide ``QApplication`` shared by all Qt tests.
+
+    Without a usable Qt platform the test is skipped with the reason of
+    :func:`_gui_skip_reason`, like a test marked ``gui``, so a test that needs a
+    ``QApplication`` but lacks the marker is skipped instead of erroring at setup.
+    """
+    reason = _gui_skip_reason()
+    if reason is not None:
+        pytest.skip(reason)
     from PySide6.QtWidgets import QApplication
 
     app = _qt_application()
@@ -134,6 +155,106 @@ def _no_unexpected_modal_dialog(request: pytest.FixtureRequest) -> Iterator[None
         guard.setattr(QDialog, "exec", refuse_exec)
         guard.setattr(QMessageBox, "exec", refuse_exec)
         yield
+
+
+@pytest.fixture
+def pdf_fonts(qapp: "QApplication") -> None:
+    """Skip a test that renders a PDF when this Qt platform has no fonts.
+
+    The PDF report refuses to render without fonts (``PdfFontsMissingError``). Qt's
+    ``offscreen`` platform on Windows has none, so those runs skip with this reason; the
+    native CI (Windows without ``QT_QPA_PLATFORM``, and Linux with its installed fonts) runs
+    the tests. Use it with ``@pytest.mark.usefixtures("pdf_fonts")``.
+    """
+    from PySide6.QtGui import QFontDatabase
+
+    if not QFontDatabase.families():
+        pytest.skip(
+            "no fonts on this Qt platform: the PDF report needs fonts "
+            "(QT_QPA_PLATFORM=offscreen on Windows has none); runs on native CI"
+        )
+
+
+_DISPOSE_JOB_WAIT_S = 30.0
+"""How long ``dispose_window`` waits for a window's background job (a test limit)."""
+_DISPOSE_POLL_INTERVAL_S = 0.001
+"""Pause between the event-loop passes while ``dispose_window`` waits (a test limit)."""
+
+
+def _running_job(window: "QWidget") -> str | None:
+    """Return the kind of the background job ``window`` runs, or ``None`` when it runs none.
+
+    Only a ``MainWindow`` runs jobs (``is_busy``); any other widget runs none.
+    """
+    if not getattr(window, "is_busy", False):
+        return None
+    kind = getattr(window, "_worker_kind", None)
+    return str(kind) if kind is not None else "unknown"
+
+
+def _wait_for_job(qapp: "QApplication", window: "QWidget") -> str | None:
+    """Run the event loop until ``window``'s job has finished or the wait limit has passed.
+
+    Return the kind of the job that still runs after the limit, or ``None``. The job's end
+    reaches the window as a queued signal, so the events must be processed while waiting.
+    """
+    deadline = time.monotonic() + _DISPOSE_JOB_WAIT_S
+    while (job := _running_job(window)) is not None:
+        if time.monotonic() > deadline:
+            return job
+        qapp.processEvents()
+        time.sleep(_DISPOSE_POLL_INTERVAL_S)
+    return None
+
+
+def _dispose_window(qapp: "QApplication", window: "QWidget") -> None:
+    """Close ``window``, delete it, and run the pending events and the deferred delete.
+
+    A window whose background job still runs is not deleted: the job's thread would keep
+    running with its signals connected to the deleted window. The job is waited for (at most
+    ``_DISPOSE_JOB_WAIT_S``), and so is a job that closing the window starts; if it still runs
+    then, the test fails with a message naming the job and the window is left alive.
+    """
+    from PySide6.QtCore import QEvent
+    from shiboken6 import isValid
+
+    if not isValid(window):
+        return
+    job = _wait_for_job(qapp, window)
+    if job is None and not window.close():
+        # Closing can start a job itself: the save of unsaved changes.
+        job = _wait_for_job(qapp, window)
+    if job is not None:
+        pytest.fail(
+            f"dispose_window: the window's background job {job!r} still runs after "
+            f"{_DISPOSE_JOB_WAIT_S:g} s; the window is not deleted under a running job"
+        )
+    window.deleteLater()
+    qapp.processEvents()
+    qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    qapp.processEvents()
+    gc.collect()
+
+
+@pytest.fixture
+def dispose_window() -> Callable[["QApplication", "QWidget"], None]:
+    """The teardown ``dispose_window(qapp, window)`` for fixtures that create a ``MainWindow``.
+
+    ``close()`` alone only hides the window: the Qt object, its widgets and its VTK plotter
+    stay alive until the process ends, so every test of a window-heavy file added to the
+    resident set (``test_app_projects.py`` needed about 5.3 GB, #244). ``dispose_window`` also
+    schedules the deletion and delivers the deferred-delete event, which a plain
+    ``processEvents`` does not do outside an event loop. A fixture, like ``qapp``, so the test
+    modules get it without importing a helper module through ``sys.path``.
+
+    A ``MainWindow`` refuses to close while a background job runs, so ``dispose_window``
+    first waits for the job (at most ``_DISPOSE_JOB_WAIT_S``, running the event loop). A job
+    that closing the window starts (the save of unsaved changes) is waited for in the same
+    way, with a limit of its own. If a job still runs after its limit, the test fails with a
+    message naming the job instead of deleting the window under the job's thread (#1623); the
+    window is then left alive.
+    """
+    return _dispose_window
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

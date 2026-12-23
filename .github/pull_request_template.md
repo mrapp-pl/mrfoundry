@@ -20,4 +20,4 @@ uv run ruff check, uv run ruff format --check, uv run mypy, uv run pytest -m "no
 
 ## Written by
 
-<!-- Human, or which agent (e.g. Claude, for Maciej). -->
+<!-- Human, or which agent (e.g. Claude, for partner B). -->

@@ -10,19 +10,22 @@ thread, which keeps the window responsive; :data:`AnalysisWorker` is that worker
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from pathlib import Path
 
 from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.app.background_jobs import Job, JobWorker, RegistrySource
+from mrfoundry.app.cli_analysis import analysis_threads
+from mrfoundry.app.report_export import ProjectReplacedError, read_project_once
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.project import LoadedProject, load_project
 from mrfoundry.workflow import (
     CastingModelAnalysis,
     DistanceAnalysisRun,
+    ProjectMismatchError,
     StageReporter,
     analyze_casting_model,
+    check_same_model,
     run_distance_analysis,
 )
 
@@ -54,41 +57,67 @@ class ProjectAnalysis:
     loaded: LoadedProject
 
 
-def _threads() -> int:
-    return os.cpu_count() or 1
+def _require_same_model(loaded: LoadedProject, held: LoadedProject) -> None:
+    """Raise :class:`ProjectReplacedError` when ``loaded`` holds another model than ``held``.
+
+    Analyses another program added to the same model are not a mismatch.
+    """
+    try:
+        check_same_model(loaded, held)
+    except ProjectMismatchError as error:
+        raise ProjectReplacedError(str(error)) from error
 
 
 def analyze_project(
     project: Path,
+    held: LoadedProject,
     registry: RegistrySource,
     resolution: AnalysisResolution,
     report_stage: StageReporter,
+    *,
+    threads: int | None = None,
 ) -> ProjectAnalysis:
     """Run and store the analysis of a project's casting model, then read the project back.
 
     ``resolution`` carries ``--spacing-mm`` and ``--thinnest-wall-mm`` of ``mrf analyze``;
     :data:`~mrfoundry.app.analysis_resolution.AUTOMATIC` is the call without options. The
     distance field is stored. ``registry`` is called here, in the background thread.
+    ``threads`` is the number of threads, ``None`` for all available
+    (:func:`~mrfoundry.app.cli_analysis.analysis_threads`); the result does not depend on it.
+
+    ``held`` is the project the window shows; the file must hold the same casting model
+    (:class:`~mrfoundry.app.report_export.ProjectReplacedError` otherwise), checked before
+    the analysis starts and again on the project read back, as for save and exports.
     """
+    _require_same_model(read_project_once(project)[0], held)
     run = run_distance_analysis(
         project,
         resolution.spacing_m,
         registry=registry(),
         thinnest_wall_m=resolution.thinnest_wall_m,
-        parallel=_threads(),
+        parallel=analysis_threads() if threads is None else threads,
         report_stage=report_stage,
     )
-    return ProjectAnalysis(run=run, loaded=load_project(project))
+    loaded = load_project(project)
+    _require_same_model(loaded, held)
+    return ProjectAnalysis(run=run, loaded=loaded)
 
 
 def analyze_model(
-    mesh: SurfaceMesh, resolution: AnalysisResolution, report_stage: StageReporter
+    mesh: SurfaceMesh,
+    resolution: AnalysisResolution,
+    report_stage: StageReporter,
+    *,
+    threads: int | None = None,
 ) -> CastingModelAnalysis:
-    """Analyze a surface mesh without a project; nothing is stored."""
+    """Analyze a surface mesh without a project; nothing is stored.
+
+    ``threads`` is as in :func:`analyze_project`.
+    """
     return analyze_casting_model(
         mesh,
         resolution.spacing_m,
         thinnest_wall_m=resolution.thinnest_wall_m,
-        parallel=_threads(),
+        parallel=analysis_threads() if threads is None else threads,
         report_stage=report_stage,
     )

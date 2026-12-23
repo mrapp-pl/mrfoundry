@@ -1,0 +1,54 @@
+# FICTITIOUS measured pours.
+[[records]]
+kind = "pour"
+id = "a_pour_001"
+casting_reference = "FICTITIOUS-A-001"
+alloy_id = "fictitious_steel_a"
+casting_mass_kg = 55.0
+gross_poured_mass_kg = 66.0
+pour_time_s = 11.1
+pour_time_definition = "a_sqrt_mass_stopper_to_riser"
+pouring_temperature_k = 1888.0
+sprue_height_m = 0.25
+height_above_ingate_m = 0.05
+casting_height_m = 0.1
+choke_area_m2 = 0.000999
+system = "unpressurized"
+mold_type = "a_green_sand"
+ladle = "a_ladle_1"
+basin = "a_basin_1"
+filter = "a_filter_1"
+description = "FICTITIOUS pour."
+confidence = "medium"
+date = "2026-11-01"
+sample_reference = "FICTITIOUS-A-001"
+origin = "foundry_measurement"
+method = "FICTITIOUS stopwatch reading"
+instrument = "FICTITIOUS stopwatch"
+author = "FA"
+
+[[records]]
+kind = "pour"
+id = "a_pour_002"
+casting_reference = "FICTITIOUS-A-002"
+alloy_id = "fictitious_steel_a"
+casting_mass_kg = 60.0
+gross_poured_mass_kg = 77.0
+pour_time_s = 12.2
+pour_time_definition = "a_sqrt_mass_stopper_to_riser"
+pouring_temperature_k = 1877.0
+h_eff_m = 0.222
+h_eff_method = "FICTITIOUS: read from the drawing"
+choke_area_m2 = 0.000888
+system = "unpressurized"
+mold_type = "a_green_sand"
+ladle = "a_ladle_1"
+filter = "a_filter_1"
+description = "FICTITIOUS pour."
+confidence = "medium"
+date = "2026-11-02"
+sample_reference = "FICTITIOUS-A-002"
+origin = "foundry_measurement"
+method = "FICTITIOUS stopwatch reading"
+instrument = "FICTITIOUS stopwatch"
+author = "FA"
