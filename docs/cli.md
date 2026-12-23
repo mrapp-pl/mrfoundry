@@ -411,7 +411,7 @@ The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as 
 
 A stored analysis whose modulus was computed with an older modulus method version gets one more
 line, right after its `modulus:` line, for example
-`modulus note: computed with an older modulus method (v1, current v2); run the analysis again (mrf analyze)`.
+`modulus note: computed with an older modulus method (v2, current v3); run the analysis again (mrf analyze)`.
 It is absent for a current modulus and for an analysis without a modulus.
 
 The output ends with exactly ten `workflow step` lines, one per step of the casting
