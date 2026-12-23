@@ -463,7 +463,7 @@ in the log file; `mrf report` prints it after `error:`.
   `<reason>` names, or write the HTML report instead (`-o x.html`), which does not need Qt.
 
 The report shows the project as saved in its file. If it lacks something you just did (the mold
-top, the parting plane), save first.
+top, the parting plane, the alloy), save first.
 
 ## Hot spots (`mrf hot-spots`)
 
