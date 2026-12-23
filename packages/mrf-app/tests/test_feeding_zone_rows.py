@@ -7,13 +7,17 @@ from mrfoundry.app.feeding_zone_rows import (
     MISSING,
     MISSING_ASCII,
     POSITION_SEPARATOR,
+    ZoneRow,
     length_mm_text,
     neck_rows,
+    position_mm_texts,
     zone_row,
     zone_rows,
 )
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow import FeedingZone
+
+_SPACING_M = (0.001, 0.001, 0.001)
 
 
 def _zone(**changes: object) -> FeedingZone:
@@ -34,8 +38,12 @@ def _zone(**changes: object) -> FeedingZone:
     return FeedingZone(**values)  # type: ignore[arg-type]
 
 
+def _row(zone: FeedingZone, **options: str) -> ZoneRow:
+    return zone_row(zone, _SPACING_M, **options)
+
+
 def test_units_and_rounding() -> None:
-    row = zone_row(_zone(prominence_m=0.0123456))
+    row = _row(_zone(prominence_m=0.0123456))
     assert row.zone == "1"
     assert row.position_mm == ("12.5", "-50", "100")
     assert row.inscribed_radius_mm == "25"
@@ -49,7 +57,7 @@ def test_units_and_rounding() -> None:
 
 
 def test_no_exponent_for_large_and_small_values() -> None:
-    row = zone_row(_zone(volume_m3=0.123456, cooling_area_m2=1.0e-7, contact_area_m2=1.0e-9))
+    row = _row(_zone(volume_m3=0.123456, cooling_area_m2=1.0e-7, contact_area_m2=1.0e-9))
     assert row.volume_cm3 == "123500"  # 123456 cm3 to four significant digits
     assert row.cooling_area_cm2 == "0.001"
     assert row.contact_area_cm2 == "0.00001"
@@ -57,16 +65,16 @@ def test_no_exponent_for_large_and_small_values() -> None:
 
 
 def test_highest_hot_spot_has_no_prominence() -> None:
-    assert zone_row(_zone(prominence_m=None)).prominence_mm == MISSING
-    assert zone_row(_zone(prominence_m=0.002)).prominence_mm == "2"
+    assert _row(_zone(prominence_m=None)).prominence_mm == MISSING
+    assert _row(_zone(prominence_m=0.002)).prominence_mm == "2"
 
 
 def test_zero_prominence_is_a_number_not_missing() -> None:
-    assert zone_row(_zone(prominence_m=0.0)).prominence_mm == "0"
+    assert _row(_zone(prominence_m=0.0)).prominence_mm == "0"
 
 
 def test_undefined_modulus_and_shape_factor_show_the_missing_mark() -> None:
-    row = zone_row(_zone(modulus_m=None, shape_factor=None))
+    row = _row(_zone(modulus_m=None, shape_factor=None))
     assert row.modulus_mm == MISSING
     assert row.shape_factor == MISSING
     text = " ".join(row.cells()).lower()
@@ -75,33 +83,33 @@ def test_undefined_modulus_and_shape_factor_show_the_missing_mark() -> None:
 
 
 def test_non_finite_values_never_print_as_nan_or_inf() -> None:
-    row = zone_row(_zone(modulus_m=float("nan"), shape_factor=float("inf")))
+    row = _row(_zone(modulus_m=float("nan"), shape_factor=float("inf")))
     assert row.modulus_mm == MISSING
     assert row.shape_factor == MISSING
 
 
 def test_negative_zero_is_shown_as_zero() -> None:
-    row = zone_row(_zone(position_m=(-0.0, 0.0, 1e-9)))
+    row = _row(_zone(position_m=(-0.0, 0.0, 1e-9)))
     assert row.position_mm[0] == "0"
     assert row.position_mm[1] == "0"
     assert row.position_mm[2] == "0.000001"
 
 
 def test_decimal_point_of_the_ui_language() -> None:
-    row = zone_row(_zone(prominence_m=0.0125), decimal_point=",")
+    row = _row(_zone(prominence_m=0.0125), decimal_point=",")
     assert row.position_mm == ("12,5", "-50", "100")
     assert row.prominence_mm == "12,5"
     assert row.modulus_mm == "12,5"
-    assert zone_row(_zone(shape_factor=2.76), decimal_point=",").shape_factor == "2,76"
+    assert _row(_zone(shape_factor=2.76), decimal_point=",").shape_factor == "2,76"
 
 
 def test_warning_count() -> None:
     warning = AnalysisWarning(code="out_of_range", message="x")
-    assert zone_row(_zone(warnings=(warning, warning, warning))).warning_count == "3"
+    assert _row(_zone(warnings=(warning, warning, warning))).warning_count == "3"
 
 
 def test_cells_in_column_order_with_one_position_cell() -> None:
-    cells = zone_row(_zone(prominence_m=0.005, warnings=())).cells()
+    cells = _row(_zone(prominence_m=0.005, warnings=())).cells()
     assert cells == (
         "1",
         POSITION_SEPARATOR.join(("12.5", "-50", "100")),
@@ -118,10 +126,10 @@ def test_cells_in_column_order_with_one_position_cell() -> None:
 
 def test_rows_keep_the_order_of_the_zones() -> None:
     zones = (_zone(zone=1), _zone(zone=2, prominence_m=0.01), _zone(zone=3, modulus_m=None))
-    rows = zone_rows(zones)
+    rows = zone_rows(zones, _SPACING_M)
     assert [row.zone for row in rows] == ["1", "2", "3"]
     assert rows[2].modulus_mm == MISSING
-    assert zone_rows(()) == ()
+    assert zone_rows((), _SPACING_M) == ()
 
 
 def test_modulus_order_can_differ_from_radius_order() -> None:
@@ -130,7 +138,8 @@ def test_modulus_order_can_differ_from_radius_order() -> None:
         (
             _zone(zone=1, inscribed_radius_m=0.03, modulus_m=0.01, shape_factor=3.0),
             _zone(zone=2, inscribed_radius_m=0.02, modulus_m=0.012, shape_factor=1.667),
-        )
+        ),
+        _SPACING_M,
     )
     assert (rows[0].inscribed_radius_mm, rows[0].modulus_mm) == ("30", "10")
     assert (rows[1].inscribed_radius_mm, rows[1].modulus_mm) == ("20", "12")
@@ -154,9 +163,7 @@ def test_non_finite_neck_radius_is_missing(value_m: float) -> None:
 
 
 def test_ascii_missing_marker_for_the_console() -> None:
-    row = zone_row(
-        _zone(prominence_m=None, modulus_m=None, shape_factor=None), missing=MISSING_ASCII
-    )
+    row = _row(_zone(prominence_m=None, modulus_m=None, shape_factor=None), missing=MISSING_ASCII)
     assert (row.prominence_mm, row.modulus_mm, row.shape_factor) == ("-", "-", "-")
     neck = neck_rows((ZoneConnection(1, 2, float("nan")),), missing=MISSING_ASCII)[0]
     assert neck.neck_radius_mm == "-"
@@ -167,7 +174,7 @@ def test_length_mm_text_and_picometer_residue() -> None:
     assert length_mm_text(0.0069282) == "6.928"
     assert length_mm_text(None) == MISSING
     assert length_mm_text(1e-19) == "0"
-    assert zone_row(_zone(position_m=(4.3e-19, -1e-19, 0.1))).position_mm == ("0", "0", "100")
+    assert _row(_zone(position_m=(4.3e-19, -1e-19, 0.1))).position_mm == ("0", "0", "100")
 
 
 def test_value_not_finite_after_the_conversion_is_missing() -> None:
@@ -175,7 +182,7 @@ def test_value_not_finite_after_the_conversion_is_missing() -> None:
     assert length_mm_text(1e306) == MISSING
     assert length_mm_text(-1e306) == MISSING
     assert length_mm_text(1e306, missing=MISSING_ASCII) == MISSING_ASCII
-    row = zone_row(_zone(volume_m3=1e306, cooling_area_m2=1e306, contact_area_m2=-1e306))
+    row = _row(_zone(volume_m3=1e306, cooling_area_m2=1e306, contact_area_m2=-1e306))
     assert (row.volume_cm3, row.cooling_area_cm2, row.contact_area_cm2) == (
         MISSING,
         MISSING,
@@ -190,3 +197,37 @@ def test_exponent_boundary_of_the_shown_unit() -> None:
     assert length_mm_text(9.999e11) == "999900000000000"
     assert length_mm_text(1e12) == "1e+15"
     assert length_mm_text(2e12) == "2e+15"
+
+
+def test_position_far_from_the_origin_is_fine_enough_for_the_spacing() -> None:
+    # the examples of issue #1942: four significant digits gave 12020 for all three x
+    dumbbell = _zone(position_m=(12.02125, -2.97915, 2.519))
+    assert zone_row(dumbbell, (0.0025,) * 3).position_mm == ("12021", "-2979", "2519")
+    first = _zone(position_m=(12.01575, 0.00375, 0.00375))
+    second = _zone(position_m=(12.02375, 0.00275, 0.00275))
+    rows = zone_rows((first, second), (0.0005,) * 3)
+    assert [row.position_mm for row in rows] == [
+        ("12015.8", "3.75", "3.75"),
+        ("12023.8", "2.75", "2.75"),
+    ]
+    # a size keeps its four significant digits
+    assert zone_row(_zone(inscribed_radius_m=12.02125), (0.0005,) * 3).inscribed_radius_mm == (
+        "12020"
+    )
+
+
+def test_each_coordinate_uses_the_spacing_of_its_axis() -> None:
+    position_m = (1.00026, 1.00026, 1.00026)
+    assert position_mm_texts(position_m, (0.0005, 0.003, 0.00005)) == (
+        "1000.3",
+        "1000",
+        "1000.26",
+    )
+    assert position_mm_texts(position_m, (0.0005,) * 3, ",") == ("1000,3",) * 3
+
+
+def test_position_that_is_not_finite_is_missing() -> None:
+    # 1e306 m is finite, 1e309 mm is not
+    position_m = (float("nan"), float("-inf"), 1e306)
+    assert position_mm_texts(position_m, _SPACING_M) == (MISSING,) * 3
+    assert position_mm_texts(position_m, _SPACING_M, missing=MISSING_ASCII) == ("-",) * 3
