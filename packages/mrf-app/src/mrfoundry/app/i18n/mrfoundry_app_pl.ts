@@ -1010,6 +1010,10 @@
         <translation>Poziomy i forma</translation>
     </message>
     <message>
+        <source>The levels are right</source>
+        <translation>Poziomy są poprawne</translation>
+    </message>
+    <message>
         <source>Reference gate level (mm)</source>
         <translation>Poziom odniesienia wlewów doprowadzających (mm)</translation>
     </message>
@@ -1296,6 +1300,22 @@
     <message>
         <source>Volume (cm³)</source>
         <translation>Objętość (cm³)</translation>
+    </message>
+    <message>
+        <source>Both levels are heights along the mold top, from the origin of the model. The mold top is not chosen yet.</source>
+        <translation>Oba poziomy to wysokości w kierunku góry formy, liczone od początku układu współrzędnych modelu. Góra formy nie jest jeszcze wybrana.</translation>
+    </message>
+    <message>
+        <source>Both levels are heights along the mold top, {direction}, from the origin of the model.</source>
+        <translation>Oba poziomy to wysokości w kierunku góry formy, {direction}, liczone od początku układu współrzędnych modelu.</translation>
+    </message>
+    <message>
+        <source>The bottom of the casting is at {low} mm, its top at {high} mm.</source>
+        <translation>Dół odlewu jest na wysokości {low} mm, a góra na {high} mm.</translation>
+    </message>
+    <message>
+        <source>The mold top was {before} when the levels were entered, and is {now} now. The same numbers mean other heights in the casting. Correct the levels, or confirm that they are right.</source>
+        <translation>Gdy wpisywano poziomy, górą formy był kierunek {before}, a teraz jest {now}. Te same liczby oznaczają inne wysokości w odlewie. Popraw poziomy albo potwierdź, że są poprawne.</translation>
     </message>
     <message>
         <source>Empty: the calculation takes the height of the parting plane of the project, {level} mm. The file is saved without a gate level.</source>
@@ -2757,6 +2777,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Aby obliczyć, najpierw wybierz górę formy w menu Orientacja.</translation>
     </message>
     <message>
+        <source>To calculate, check the levels in the panel Gating inputs: they were entered for another mold top.</source>
+        <translation>Aby obliczyć, sprawdź poziomy w panelu Dane układu wlewowego: wpisano je dla innej góry formy.</translation>
+    </message>
+    <message>
         <source>To calculate, fill in the panel Gating inputs: what is missing or wrong is named below each field.</source>
         <translation>Aby obliczyć, uzupełnij panel Dane układu wlewowego: braki i błędy są opisane pod polami.</translation>
     </message>
@@ -2769,8 +2793,16 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Układ wlewowy obliczony. Ostrzeżenia: {count}.</translation>
     </message>
     <message>
-        <source>The result was removed: an input, the model, the mold top or the parting plane has changed since. Calculate again.</source>
-        <translation>Wynik został usunięty: od tego czasu zmieniły się dane, model, góra formy albo płaszczyzna podziału. Oblicz ponownie.</translation>
+        <source>The result was removed: an input, the model, the mold top or the parting plane has changed since.</source>
+        <translation>Wynik został usunięty: od tego czasu zmieniły się dane, model, góra formy albo płaszczyzna podziału.</translation>
+    </message>
+    <message>
+        <source>The levels in the panel Gating inputs were entered for another mold top. Correct or confirm them there before you calculate again.</source>
+        <translation>Poziomy w panelu Dane układu wlewowego wpisano dla innej góry formy. Popraw je tam albo potwierdź przed ponownym obliczeniem.</translation>
+    </message>
+    <message>
+        <source>Calculate again.</source>
+        <translation>Oblicz ponownie.</translation>
     </message>
     <message>
         <source>The reference gate level is the height of the parting plane of the project, because the field in the panel Gating inputs is empty.</source>
