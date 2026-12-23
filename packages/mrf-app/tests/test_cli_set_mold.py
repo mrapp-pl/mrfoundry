@@ -239,3 +239,95 @@ def test_no_option_is_a_usage_error_and_changes_nothing(
 def test_missing_project_is_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["set-mold", str(tmp_path / "no.mrcast"), "--top", "+z"]) == cli.EXIT_ERROR
     assert capsys.readouterr().err.startswith("error:")
+
+
+def _box_project(tmp_path: Path, capsys: pytest.CaptureFixture[str], top_mm: float) -> Path:
+    """A 100 x 80 x 50 mm box moved so that its top is at z = ``top_mm``, as an STL."""
+    box = trimesh.creation.box(extents=(100.0, 80.0, 50.0))
+    box.apply_translation((0.0, 0.0, top_mm - 25.0))
+    stl = tmp_path / "box.stl"
+    box.export(stl, file_type="stl")
+    path = tmp_path / "box.mrcast"
+    assert cli.main(["import", str(stl), "--unit", "mm", "-o", str(path)]) == cli.EXIT_OK
+    capsys.readouterr()
+    return path
+
+
+def test_a_height_above_10_m_is_printed_with_the_decimals_of_the_panel(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _box_project(tmp_path, capsys, top_mm=12370.0)
+    args = ["set-mold", str(path), "--top", "+z", "--parting-height", "12345.67"]
+    assert cli.main(args) == cli.EXIT_OK
+    line = "parting plane: 12345.67 mm along the mold top (flat)"
+    assert line in capsys.readouterr().out.splitlines()
+    assert cli.main(["info", str(path)]) == cli.EXIT_OK
+    assert line in capsys.readouterr().out.splitlines()
+
+
+@pytest.mark.parametrize(
+    ("top_mm", "height_mm", "message"),
+    [
+        # At six significant digits both heights read 12370 mm.
+        (
+            12370.0,
+            "12370.02",
+            "height 12370.02 mm is outside the model along the mold top: 12320 to 12370 mm",
+        ),
+        # The top is 40.01499939 mm as float32; at six digits both read 40.015 mm.
+        (
+            40.015,
+            "40.015",
+            "height 40.02 mm is outside the model along the mold top: -9.98 to 40.01 mm",
+        ),
+    ],
+)
+def test_a_refused_height_never_reads_as_the_model_edge(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    top_mm: float,
+    height_mm: str,
+    message: str,
+) -> None:
+    path = _box_project(tmp_path, capsys, top_mm)
+    args = ["set-mold", str(path), "--top", "+z", "--parting-height", height_mm]
+    assert cli.main(args) == cli.EXIT_ERROR
+    assert message in capsys.readouterr().err
+
+
+def test_a_height_that_reads_as_the_edge_on_the_panel_gets_no_note(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Both heights are 12345.65 mm on the panel, but 12345.6 and 12345.7 mm at six digits.
+    path = _box_project(tmp_path, capsys, top_mm=12345.6465)
+    args = ["set-mold", str(path), "--top", "+z", "--parting-height", "12345.654"]
+    assert cli.main(args) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert "note:" not in captured.err
+    assert "parting plane: 12345.65 mm along the mold top (flat)" in captured.out
+
+
+def test_the_note_also_gives_the_edge_as_the_parting_plane_line_prints_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _box_project(tmp_path, capsys, top_mm=119.9951)
+    args = ["set-mold", str(path), "--top", "+z", "--parting-height", "120"]
+    assert cli.main(args) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert captured.err.splitlines() == [
+        "note: the parting height 120 mm was adjusted to the model edge, 119.995 mm "
+        "(shown as 120 mm)"
+    ]
+    assert "parting plane: 120 mm along the mold top (flat)" in captured.out
+
+
+@pytest.mark.parametrize("height_mm", ["-0", "-1e-10"])
+def test_a_negative_zero_height_gets_no_note(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], height_mm: str
+) -> None:
+    path = _box_project(tmp_path, capsys, top_mm=40.0)
+    args = ["set-mold", str(path), "--top", "+z", f"--parting-height={height_mm}"]
+    assert cli.main(args) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert "note:" not in captured.err
+    assert "parting plane: 0 mm along the mold top (flat)" in captured.out

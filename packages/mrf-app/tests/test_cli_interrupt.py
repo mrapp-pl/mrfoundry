@@ -11,6 +11,7 @@ import textwrap
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import FrameType
 from typing import cast
 
 import pytest
@@ -43,6 +44,15 @@ _INTERRUPTED_MRF = textwrap.dedent(
     sys.argv = ["mrf", "info", "unused.mrcast"]
     raise SystemExit(cli.main())
     """
+)
+
+# Started as a program: replaces itself with the command in its arguments, with SIGINT at its
+# default action. A POSIX shell cannot do this itself: a signal that is ignored when a
+# non-interactive shell starts stays ignored in it.
+_WITH_DEFAULT_SIGINT = (
+    "import os, signal, sys; "
+    "signal.signal(signal.SIGINT, signal.SIG_DFL); "
+    "os.execvp(sys.argv[1], sys.argv[1:])"
 )
 
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="sends SIGINT to a process")
@@ -95,13 +105,31 @@ def test_the_shell_reports_exit_code_130() -> None:
 
 @posix_only
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
-def test_ctrl_c_stops_a_shell_loop_at_the_first_command() -> None:
-    """Ctrl-C reaches the shell and ``mrf``; the loop stops instead of starting the next one."""
+@pytest.mark.parametrize(
+    "handler",  # of the parent: a child inherits only whether SIGINT is ignored
+    [signal.default_int_handler, signal.SIG_IGN],
+    ids=["sigint-default", "sigint-ignored"],
+)
+def test_ctrl_c_stops_a_shell_loop_at_the_first_command(
+    handler: Callable[[int, FrameType | None], object] | signal.Handlers,
+) -> None:
+    """Ctrl-C reaches the shell and ``mrf``; the loop stops instead of starting the next one.
+
+    When the tests themselves were started with SIGINT ignored, as by ``pytest &`` in a script,
+    ``bash`` would inherit that, never see the Ctrl-C and go on with the loop. So it gets the
+    default action back first, whatever it inherits.
+    """
     loop = 'for i in 1 2; do "$0" -c "$1" group; echo "exit $?"; done; echo finished'
-    result = _run(["bash", "-c", loop, sys.executable, _INTERRUPTED_MRF])
-    assert result.stderr == "error: interrupted\n"
-    assert result.stdout == ""
-    assert result.returncode == -signal.SIGINT
+    shell = ["bash", "-c", loop, sys.executable, _INTERRUPTED_MRF]
+    previous = signal.signal(signal.SIGINT, handler)
+    try:
+        result = _run([sys.executable, "-c", _WITH_DEFAULT_SIGINT, *shell])
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    seen = (result.stdout, result.stderr, result.returncode)
+    assert seen == ("", "error: interrupted\n", -signal.SIGINT), (
+        f"stdout {result.stdout!r}, stderr {result.stderr!r}, return code {result.returncode}"
+    )
 
 
 # Started as a program: ``mrf`` through its entry function, with SIGINT sent while Python
