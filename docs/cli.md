@@ -469,8 +469,10 @@ reason. The words are fixed identifiers, not translated:
   `modulus_analysis`, `risers`, `gating`, `yield`, `step_export`, `report` (steps 1 to 11).
 - `<state>`: `done` (the project stores the result of the step), `not_set` (the program can
   do the step, but the project does not hold its result yet), `not_available_yet` (the
-  program cannot do the step yet) or `not_tracked` (the project file does not store the
-  step, so its state is unknown).
+  program cannot do the step in a project yet) or `not_tracked` (the project file does not store
+  the step, so its state is unknown). Steps 7, 8 and 9 are always `not_available_yet`:
+  `mrf size-riser` and `mrf gating` calculate, but the program does not design risers or a gating
+  system in a project yet, and the project file stores neither them nor a yield.
 - `<reason>`: `mold_top_not_set` (step 3: the parting plane is measured along the mold top,
   which is not set), `alloy_not_set` (step 4), `mesh_not_stored` (step 5: a generated mesh
   is not stored in the project), `analysis_needs_rerun` (step 6: analyses are
@@ -1073,7 +1075,9 @@ warning: the volume profile covers the casting alone: the risers fill together w
   the exit code is 0. The inputs of the steps left out are marked `(not used)`: they had no effect
   and were not checked.
 - An input that the calculation refuses is an `error:` line that names the input file, with exit
-  code 1.
+  code 1. An error about the value of one key names it as in the file where possible,
+  with list entries counted from 1: `riser_volumes_m3[2]` is the second riser volume and
+  `ingates[1].area_m2` the area of the first ingate.
 - `--json` also writes the result to a file. Every value is there in SI, not rounded, as `value` and
   `unit` (`"1"` for a number without a unit); `null` is a value that does not exist. It also has the
   warnings and the source keys; `null` in a `valid_range` is an open end. `inputs` has the inputs
