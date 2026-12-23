@@ -106,13 +106,13 @@ from __future__ import annotations
 import math
 from collections.abc import Iterator
 from dataclasses import dataclass
-from decimal import Decimal
 from typing import Literal
 
 import edt
 import numpy as np
 from numpy.typing import NDArray
 
+from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh.alignment import (
     COUNT_RTOL,
@@ -258,23 +258,10 @@ def _voxel_count(thickness_m: float, largest_m: float) -> float:
 
 
 def _too_few_texts(count: float, min_voxels: float) -> tuple[str, str]:
-    """A count below ``min_voxels`` and that minimum, as written in a warning message.
-
-    Two decimals and six significant digits, as long as the count then reads below the
-    minimum. Otherwise the count gets more decimals: 3.996 of 4 voxels reads ``3.996``, not
-    ``4.00`` (issue #965). The minimum gets all its digits only where six would write it at
-    or below the count.
-    """
-    text, limit = f"{count:.2f}", f"{min_voxels:g}"
-    if Decimal(text) >= Decimal(limit) and count >= float(limit):
-        limit = repr(float(min_voxels))
-    decimals = 2
-    # Compared as decimals, not floats: every float has a finite decimal expansion, so the
-    # loop ends for any count below the minimum.
-    while Decimal(text) >= Decimal(limit):
-        decimals += 1
-        text = f"{count:.{decimals}f}"
-    return text, limit
+    """A count below ``min_voxels`` and that minimum, as written in a warning message."""
+    return outside_limit_texts(
+        count, min_voxels, side="below", value_spec=".2f", limit_in_full=True
+    )
 
 
 def wall_count_band_voxels(grid: VoxelGrid) -> float:
@@ -452,14 +439,18 @@ def model_extent_warnings(
     count_text, min_text = f"{count:.2f}", f"{min_voxels:g}"
     if too_few:
         count_text, min_text = _too_few_texts(count, min_voxels)
+    extent_text = f"{min_extent_m:.6g}"
+    if wall_above:
+        assert given_wall_m is not None  # wall_above implies a given wall
+        wall_text, extent_text = outside_limit_texts(given_wall_m, min_extent_m, side="above")
     only = "only " if too_few else ""
     details = [
         f"{only}{count_text} voxels across the model, whose smallest bounding-box extent is "
-        f"{min_extent_m:.6g} m (voxel {largest:.6g} m)"
+        f"{extent_text} m (voxel {largest:.6g} m)"
     ]
     if wall_above:
         details.append(
-            f"the given thinnest wall of {given_wall_m:.6g} m is thicker than the model, so "
+            f"the given thinnest wall of {wall_text} m is thicker than the model, so "
             "it cannot be its thinnest wall"
         )
     elif given_wall_m is not None:
@@ -956,14 +947,15 @@ def thinner_section_warning(section_m: float, estimate: WallEstimate) -> RuleWar
         section_m: The thickness of the section.
         estimate: The thinnest-wall estimate that leaves it out.
     """
+    section_text, estimate_text = outside_limit_texts(section_m, estimate.thickness_m, side="below")
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=HIDDEN_SECTION_QUANTITY,
         value=section_m,
         valid_range=ValidityRange(min=estimate.thickness_m, max=math.inf, unit="m"),
         message=(
-            f"a section of about {section_m:.6g} m next to a thicker one is not counted as "
-            f"a wall, so the thinnest-wall estimate ({estimate.thickness_m:.6g} m) may be "
+            f"a section of about {section_text} m next to a thicker one is not counted as "
+            f"a wall, so the thinnest-wall estimate ({estimate_text} m) may be "
             f"too large; if that section is relevant, {EXPLICIT_INPUT_ADVICE}"
         ),
     )

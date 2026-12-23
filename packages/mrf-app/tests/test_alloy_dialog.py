@@ -6,10 +6,13 @@ made in ``tmp_path`` with ``mrf import`` called in-process. The dialog's ``exec`
 it selects an alloy (or none) and closes the dialog as the user would.
 """
 
+import errno
 import io
+import os
 import time
 from collections.abc import Callable, Iterator
 from contextlib import redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,7 +23,7 @@ from mrfoundry.app.workflow_status import WorkflowStep
 
 if TYPE_CHECKING:
     from PySide6.QtCore import QSettings
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QWidget
 
     from mrfoundry.app.alloy_dialog import AlloyDialog
     from mrfoundry.app.main_window import MainWindow
@@ -444,7 +447,7 @@ def test_the_dialog_checks_the_profile_again_when_it_opens(
 
     def status_text() -> str:
         """The whole status bar text: the label may cut it, its tool tip starts with it."""
-        return window.profile_label.toolTip().splitlines()[0]
+        return _shown_tool_tip(window.profile_label.toolTip()).splitlines()[0]
 
     assert status_text() == released
 
@@ -519,6 +522,45 @@ def test_without_a_profile_or_public_materials_nothing_can_be_chosen(
     loaded = window.loaded_project
     assert loaded is not None
     assert loaded.project.alloy_id is None
+    assert not window.is_modified
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["no_profile", "stored_profile"])
+def test_public_materials_that_cannot_be_read_offer_no_alloy(
+    make_window: Callable[[], "MainWindow"],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    stored: bool,
+) -> None:
+    project = _block_project(tmp_path)
+    window = make_window()
+    if stored:
+        assert window.set_profile_dir(PROFILE_A) is not None
+    _open(window, project)
+    shown = _patch_exec(monkeypatch, None)
+    public = REPO_ROOT / "data"
+    path_stat = Path.stat
+
+    def refusing_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if path.is_relative_to(public):
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return path_stat(path, follow_symlinks=follow_symlinks)
+
+    caplog.clear()
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", refusing_stat)
+        assert not window.choose_alloy_dialog()
+    [dialog] = shown
+    assert dialog.offer.choices == ()
+    assert dialog.notice_label.text() == (
+        "There is no alloy to choose: this installation has no public materials, so no "
+        "foundry profile can be loaded."
+    )
+    records = [r for r in caplog.records if r.name == "mrfoundry.app.main_window_profile"]
+    assert len(records) == 1  # the reason, logged once
+    error = PermissionError(errno.EACCES, "Permission denied", str(PUBLIC_MATERIALS))
+    assert records[0].getMessage().endswith(f": {error}")
     assert not window.is_modified
 
 
@@ -622,3 +664,140 @@ def test_the_current_alloy_line_without_materials_or_with_a_blank_id(
             assert dialog.current_text() == expected
         finally:
             dialog.deleteLater()
+
+
+# -- the width of the dialog -------------------------------------------------------------
+
+
+def _set_screen(monkeypatch: pytest.MonkeyPatch, widget: "QWidget", width_px: int) -> None:
+    """Let ``widget`` be on a screen ``width_px`` wide, whatever screen the test runs on."""
+    from PySide6.QtCore import QRect
+
+    class Screen:
+        def availableGeometry(self) -> QRect:
+            return QRect(0, 0, width_px, 800)
+
+    monkeypatch.setattr(widget, "screen", Screen)
+
+
+def _columns_width(dialog: "AlloyDialog") -> int:
+    """The width all columns need for their headers and texts, in the font of the platform."""
+    tree = dialog.alloy_list
+    return sum(
+        max(tree.sizeHintForColumn(column), tree.header().sectionSizeHint(column))
+        for column in range(tree.columnCount())
+    )
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_the_dialog_opens_wide_enough_for_all_columns_and_can_be_made_smaller(
+    make_window: Callable[[], "MainWindow"],
+    monkeypatch: pytest.MonkeyPatch,
+    qapp: "QApplication",
+    language: str,
+) -> None:
+    from PySide6.QtWidgets import QTreeWidget
+
+    from mrfoundry.app.alloy_dialog import AlloyDialog, alloy_offer
+
+    window = make_window()
+    _set_screen(monkeypatch, window, 100_000)
+    window.set_language(language)
+    offer = alloy_offer(_profile_check(PROFILE_A), has_public_materials=True)
+    dialog = AlloyDialog(
+        offer, profile_text=lambda: "profile", current_alloy_id=None, parent=window
+    )
+    try:
+        # A larger font than the platform's, so the columns never fit the default width of a
+        # list, however narrow the platform font is.
+        font = dialog.font()
+        font.setPixelSize(20)
+        dialog.setFont(font)
+        dialog.show()
+        qapp.processEvents()
+        tree = dialog.alloy_list
+        assert _columns_width(dialog) > QTreeWidget().sizeHint().width()
+        assert tree.viewport().width() >= _columns_width(dialog)
+        assert tree.horizontalScrollBar().maximum() == 0
+
+        opened_px = dialog.width()
+        dialog.resize(1, dialog.height())  # as narrow as the dialog allows
+        qapp.processEvents()
+        narrow_px = dialog.width()
+        assert narrow_px < opened_px
+        assert tree.viewport().width() < _columns_width(dialog)
+        dialog.hide()
+        dialog.show()
+        qapp.processEvents()
+        assert dialog.width() == narrow_px  # shown again, it keeps the size the user gave it
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
+@pytest.mark.parametrize("long_text", ["sources", "alloy id", "profile", "profile, no alloys"])
+def test_the_dialog_stays_within_the_screen_for_long_texts(
+    monkeypatch: pytest.MonkeyPatch, qapp: "QApplication", long_text: str
+) -> None:
+    from mrfoundry.app.alloy_dialog import AlloyDialog, AlloyOffer, AlloyProblem, alloy_offer
+
+    screen_px = 640
+    word = "w" * 1000  # no place to wrap; wider than the screen in any readable font
+    offer = alloy_offer(_profile_check(PROFILE_A), has_public_materials=True)
+    choice = offer.choices[0]
+    current: str | None = None
+    profile = "profile"
+    if long_text == "sources":
+        offer = replace(offer, choices=(replace(choice, source_keys=(word,)),))
+    elif long_text == "alloy id":
+        offer = replace(offer, choices=(replace(choice, alloy_id=word),))
+        current = word
+    else:
+        profile = word
+        if long_text == "profile, no alloys":
+            offer = AlloyOffer((), AlloyProblem.NO_ALLOYS, is_draft=False)
+    dialog = AlloyDialog(offer, profile_text=lambda: profile, current_alloy_id=current)
+    _set_screen(monkeypatch, dialog, screen_px)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        assert dialog.width() <= screen_px
+        if long_text in ("sources", "alloy id"):  # the columns still take what there is
+            assert dialog.width() > screen_px * 0.9
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
+def test_the_dialog_opens_centered_on_its_parent_within_the_screen_of_the_parent(
+    monkeypatch: pytest.MonkeyPatch, qapp: "QApplication"
+) -> None:
+    from PySide6.QtWidgets import QWidget
+
+    from mrfoundry.app.alloy_dialog import AlloyDialog, alloy_offer
+
+    offer = alloy_offer(_profile_check(PROFILE_A), has_public_materials=True)
+    offer = replace(offer, choices=(replace(offer.choices[0], source_keys=("w" * 1000,)),))
+    parent = QWidget()
+    parent.resize(300, 200)
+    parent.move(parent.screen().availableGeometry().center() - parent.rect().center())
+    parent.show()
+    qapp.processEvents()
+    dialog = AlloyDialog(
+        offer, profile_text=lambda: "profile", current_alloy_id=None, parent=parent
+    )
+    # The parent is on the narrower of two screens; before it is shown, the dialog still
+    # reports the primary one.
+    _set_screen(monkeypatch, parent, 640)
+    _set_screen(monkeypatch, dialog, 100_000)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        assert 640 * 0.9 < dialog.width() <= 640
+        # Centered by the width it opens with, not by the default width before the fit.
+        offset_px = dialog.geometry().center().x() - parent.geometry().center().x()
+        assert abs(offset_px) <= 20  # Qt allows for a window frame
+    finally:
+        dialog.close()
+        parent.close()
+        parent.deleteLater()

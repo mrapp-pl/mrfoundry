@@ -1,8 +1,10 @@
-"""Where a project stands in the casting engineer's ten-step workflow.
+"""Where a project stands in the casting engineer's eleven-step workflow.
 
-PLAN.md section 8 ("Casting engineer's workflow", the table of ten steps) lists the
-steps from import to report. :func:`workflow_status` answers one question for a loaded
-project: for each of the ten steps, what does the project file itself say?
+The steps are the ten of PLAN.md section 8 ("Casting engineer's workflow") and the step
+"Mesh", which comes right before the modulus analysis, so the steps from the modulus
+analysis on have a number one higher than in that table. :func:`workflow_status` answers
+one question for a loaded project: for each of the eleven steps, what does the project
+file itself say?
 
 This module has no Qt, no ``tr()`` and no UI text: steps, states and reasons are
 identifiers, and :mod:`mrfoundry.app.workflow_steps_panel` maps them to words.
@@ -23,18 +25,19 @@ from mrfoundry.project import CastingModelRef, LoadedProject, ModulusRecord
 
 
 class WorkflowStep(IntEnum):
-    """The ten steps of PLAN.md section 8; the value is the step number in the table."""
+    """The eleven steps, in order; the value is the step number the program shows."""
 
     IMPORT = 1
     ORIENTATION = 2
     PARTING = 3
     ALLOY_AND_MOLD = 4
-    MODULUS_ANALYSIS = 5
-    RISERS = 6
-    GATING = 7
-    YIELD = 8
-    STEP_EXPORT = 9
-    REPORT = 10
+    MESH = 5
+    MODULUS_ANALYSIS = 6
+    RISERS = 7
+    GATING = 8
+    YIELD = 9
+    STEP_EXPORT = 10
+    REPORT = 11
 
 
 class StepState(StrEnum):
@@ -51,30 +54,34 @@ class StepState(StrEnum):
 
 
 class StepReason(StrEnum):
-    """Why a step is not done: not set (steps 3, 4, 5 and 9), not available yet or not tracked."""
+    """Why a step is not done: not set (steps 3, 4, 6, 10), not available yet or not tracked."""
 
     MOLD_TOP_NOT_SET = "mold_top_not_set"
-    """PLAN section 8, step 3: the parting plane is measured along the mold top of step 2
+    """Step 3: the parting plane is measured along the mold top of step 2
     (``CastingModelRef.mold_orientation``), and the project stores no mold top."""
     ALLOY_NOT_SET = "alloy_not_set"
-    """PLAN section 8, step 4: the project stores no alloy (``Project.alloy_id``)."""
+    """Step 4: the project stores no alloy (``Project.alloy_id``)."""
+    MESH_NOT_STORED = "mesh_not_stored"
+    """Step 5: a voxel grid is generated on its own (``mrf mesh``) or inside an analysis, but
+    not written into the ``.mrcast`` file as a mesh of its own, so the project cannot tell
+    whether one was made."""
     ANALYSIS_NEEDS_RERUN = "analysis_needs_rerun"
-    """PLAN section 8, step 5: analyses are stored, but each of them ran on another model
+    """Step 6: analyses are stored, but each of them ran on another model
     than the project's casting model or has no modulus of the current method version."""
     NEEDS_RISER_RULES = "needs_riser_rules"
-    """PLAN section 8, step 6: the riser rules (modulus method, feeding distance, neck)."""
+    """Step 7: the riser rules (modulus method, feeding distance, neck)."""
     NEEDS_GATING_RULES = "needs_gating_rules"
-    """PLAN section 8, step 7: the gating rules (pour time, choke, gating ratios)."""
+    """Step 8: the gating rules (pour time, choke, gating ratios)."""
     NEEDS_RISERS_AND_GATING = "needs_risers_and_gating"
-    """PLAN section 8, step 8: the yield is the balance of casting, risers and gating."""
+    """Step 9: the yield is the balance of casting, risers and gating."""
     MODEL_NOT_STEP = "model_not_step"
-    """PLAN section 8, step 9: the casting model is not a STEP file (an STL file, for
+    """Step 10: the casting model is not a STEP file (an STL file, for
     example), so the project holds only a surface mesh and never a solid to export."""
     STEP_SOLID_NOT_STORED = "step_solid_not_stored"
-    """PLAN section 8, step 9: the casting model is a STEP file, but its solid was not
+    """Step 10: the casting model is a STEP file, but its solid was not
     stored under ``cad/`` when the project was made, and the program stores it only then."""
     REPORT_NOT_STORED = "report_not_stored"
-    """PLAN section 8, step 10: a report is generated on demand and not written into the
+    """Step 11: a report is generated on demand and not written into the
     ``.mrcast`` file, so the project cannot tell whether one was made."""
 
 
@@ -86,8 +93,8 @@ class StepStatus:
     state: StepState
     reason: StepReason | None = None
     """Set for ``NOT_AVAILABLE_YET`` and ``NOT_TRACKED``; for step 4 when it is
-    ``NOT_SET``; for step 3 when it is ``NOT_SET`` because no mold top is set; for step 5
-    when it is ``NOT_SET`` although analyses are stored; for step 9 when it is ``NOT_SET``
+    ``NOT_SET``; for step 3 when it is ``NOT_SET`` because no mold top is set; for step 6
+    when it is ``NOT_SET`` although analyses are stored; for step 10 when it is ``NOT_SET``
     and the project has a casting model. ``None`` otherwise."""
 
 
@@ -131,7 +138,7 @@ def _has_current_analysis(loaded: LoadedProject) -> bool:
 
 
 def _modulus_analysis_status(loaded: LoadedProject | None) -> StepStatus:
-    """The status of step 5."""
+    """The status of step 6."""
     step = WorkflowStep.MODULUS_ANALYSIS
     if loaded is None or not loaded.project.analyses:
         return StepStatus(step, StepState.NOT_SET)
@@ -141,7 +148,7 @@ def _modulus_analysis_status(loaded: LoadedProject | None) -> StepStatus:
 
 
 def _step_export_reason(model: CastingModelRef | None) -> StepReason | None:
-    """Why step 9 is not done, from the casting model (``None``: there is no model)."""
+    """Why step 10 is not done, from the casting model (``None``: there is no model)."""
     if model is None:
         return None
     if PurePosixPath(model.path).suffix.lower() not in STEP_SUFFIXES:
@@ -150,7 +157,7 @@ def _step_export_reason(model: CastingModelRef | None) -> StepReason | None:
 
 
 def workflow_status(loaded: LoadedProject | None) -> list[StepStatus]:
-    """The status of the ten workflow steps of PLAN.md section 8, in table order.
+    """The status of the eleven workflow steps, in step order.
 
     ``loaded`` is the open project, or ``None`` when there is none (then every step the
     program can do is ``NOT_SET``). A step is ``DONE`` only when the project stores its
@@ -164,14 +171,14 @@ def workflow_status(loaded: LoadedProject | None) -> list[StepStatus]:
     4. Alloy and mold: an alloy is stored (``Project.alloy_id``, not blank). Otherwise the
        step is ``NOT_SET`` with the reason ``ALLOY_NOT_SET``. The mold is not stored in
        the project yet, so only the alloy counts.
-    5. Modulus analysis: at least one stored analysis (``Project.analyses``) is current. It
+    6. Modulus analysis: at least one stored analysis (``Project.analyses``) is current. It
        ran on the project's casting model: the same ``path``, and the SHA-256 of that file
        when ``LoadedProject.files`` holds it. It also has a modulus of the current method
        version (:func:`~mrfoundry.app.modulus_text.current_modulus_version`); an analysis
        stored without a modulus, or with an undefined one (``ModulusRecord.modulus_m`` is
        ``None``), does not count. When analyses are stored but none is current, the step is
        ``NOT_SET`` with the reason ``ANALYSIS_NEEDS_RERUN``.
-    9. STEP: a STEP solid is stored under ``cad/``: ``LoadedProject.cad_files`` holds a
+    10. STEP: a STEP solid is stored under ``cad/``: ``LoadedProject.cad_files`` holds a
        name whose suffix is in ``STEP_SUFFIXES``, in any letter case. A file of another
        format there does not count: STEP export cannot use it. Otherwise, with a casting
        model, the step is ``NOT_SET`` with a reason why the project has no solid:
@@ -179,9 +186,11 @@ def workflow_status(loaded: LoadedProject | None) -> list[StepStatus]:
        when it is one but its solid was not stored. Both stay so for good: the program
        stores a solid only when a project is made from a STEP model.
 
-    Steps 6, 7 and 8 are ``NOT_AVAILABLE_YET`` with a reason, whatever the project
-    holds: the program lacks the rules for them. Step 10 is ``NOT_TRACKED``: the report
-    is not stored in the project file, so no state is claimed for it.
+    Steps 7, 8 and 9 are ``NOT_AVAILABLE_YET`` with a reason, whatever the project
+    holds: the program lacks the rules for them. Steps 5 (mesh) and 11 (report) are
+    ``NOT_TRACKED`` with a reason: the project file stores neither a generated mesh nor a
+    report, so no state is claimed for them. The grid values stored with an analysis belong
+    to step 6 and do not count for step 5.
     """
     model = loaded.project.casting_model if loaded is not None else None
     cad_files = loaded.cad_files if loaded is not None else {}
@@ -205,6 +214,7 @@ def workflow_status(loaded: LoadedProject | None) -> list[StepStatus]:
             _stored(alloy_set),
             None if alloy_set else StepReason.ALLOY_NOT_SET,
         ),
+        StepStatus(WorkflowStep.MESH, StepState.NOT_TRACKED, StepReason.MESH_NOT_STORED),
         _modulus_analysis_status(loaded),
         StepStatus(WorkflowStep.RISERS, StepState.NOT_AVAILABLE_YET, StepReason.NEEDS_RISER_RULES),
         StepStatus(WorkflowStep.GATING, StepState.NOT_AVAILABLE_YET, StepReason.NEEDS_GATING_RULES),

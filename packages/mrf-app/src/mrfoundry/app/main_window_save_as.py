@@ -25,6 +25,7 @@ from PySide6.QtCore import QCoreApplication
 
 from mrfoundry.app import background_jobs
 from mrfoundry.app.error_texts import describe_error, show_error_dialog
+from mrfoundry.app.file_suffix import file_stem
 from mrfoundry.app.project_file_name import PROJECT_SUFFIX
 from mrfoundry.workflow import ProjectMismatchError
 
@@ -46,7 +47,7 @@ def save_as_dialog(window: "MainWindow") -> bool:
     The dialog starts at the open project's file, or at the model's name with ``.mrcast``.
     ``.mrcast`` is added to a name without it, and the user is asked before an existing file
     is replaced (``MainWindow._ask_save_path``). Returns whether the save started: ``False``
-    when there is nothing to save, the dialog is cancelled or another job runs.
+    when there is nothing to save, the dialog gives no file to write or another job runs.
     """
     window.parting_plane_panel.commit_pending_input()
     if window.is_busy or not can_save_as(window):
@@ -57,13 +58,14 @@ def save_as_dialog(window: "MainWindow") -> bool:
     else:
         assert result is not None  # can_save_as
         # As for New project (``MainWindow.ask_project_target``): the model's suffix replaced
-        # by ``.mrcast``. Not ``with_suffix("")``, which raises for a model named ``..stl``.
-        start = result.source_path.with_suffix(PROJECT_SUFFIX)
+        # by ``.mrcast``, so a model named ``..stl`` gives ``..mrcast``.
+        start = result.source_path.with_name(file_stem(result.source_path) + PROJECT_SUFFIX)
     target = window._ask_save_path(
         QCoreApplication.translate("MainWindow", "Save project as"),
         start,
         window.project_file_filters(),
         lambda chosen, _selected_filter: window.project_output_path(chosen),
+        partial(window._show_project_error, saving=True),
     )
     return target is not None and window.save_project_as(target)
 

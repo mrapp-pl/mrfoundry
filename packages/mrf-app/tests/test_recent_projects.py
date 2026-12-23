@@ -291,6 +291,110 @@ def test_an_entry_with_a_nul_character_can_be_loaded_added_and_removed(tmp_path:
     assert load_recent_projects(_settings(path)) == [project]
 
 
+# ``os.fsdecode`` makes the lone surrogate U+DCFF of the byte 0xFF, which UTF-8 never holds.
+# The tests do not create the file, as not every file system accepts such a name.
+_NON_UTF8_NAME = "pro\udcff.mrcast"
+
+
+def test_a_path_that_is_not_utf8_is_not_stored_and_logs_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from mrfoundry.app.recent_projects import (
+        MAX_RECENT_PROJECTS,
+        RECENT_PROJECTS_SETTINGS_KEY,
+        add_recent_project,
+        load_recent_projects,
+    )
+
+    path = tmp_path / "settings.ini"
+    settings = _settings(path)
+    listed = [_project_file(tmp_path / f"{n}.mrcast") for n in range(MAX_RECENT_PROJECTS)]
+    for project in reversed(listed):
+        add_recent_project(settings, project)
+
+    with caplog.at_level("WARNING", logger="mrfoundry.app.recent_projects"):
+        # The full list keeps its oldest entry too.
+        assert add_recent_project(settings, tmp_path / _NON_UTF8_NAME) == listed
+
+    assert load_recent_projects(settings) == listed
+    assert load_recent_projects(_settings(path)) == listed
+    [record] = caplog.records
+    message = record.getMessage()
+    assert record.levelname == "WARNING"
+    assert "pro\\udcff.mrcast" in message  # the escape, so that a UTF-8 log can hold it
+    assert RECENT_PROJECTS_SETTINGS_KEY in message
+    message.encode("utf-8")
+
+
+def test_a_path_that_is_not_utf8_leaves_an_empty_list_empty(tmp_path: Path) -> None:
+    from mrfoundry.app.recent_projects import add_recent_project, load_recent_projects
+
+    settings = _settings(tmp_path / "settings.ini")
+
+    assert add_recent_project(settings, tmp_path / _NON_UTF8_NAME) == []
+    assert load_recent_projects(settings) == []
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs a file name that is not UTF-8")
+def test_a_symlink_to_a_path_that_is_not_utf8_is_stored_as_given(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from mrfoundry.app.recent_projects import (
+        add_recent_project,
+        load_recent_projects,
+        remove_recent_project,
+    )
+
+    path = tmp_path / "settings.ini"
+    link = tmp_path.resolve() / "link.mrcast"
+    link.symlink_to(_project_file(tmp_path / _NON_UTF8_NAME))
+
+    with caplog.at_level("WARNING", logger="mrfoundry.app.recent_projects"):
+        assert add_recent_project(_settings(path), link) == [link]
+        assert add_recent_project(_settings(path), link) == [link]
+
+    assert load_recent_projects(_settings(path)) == [link]
+    assert link.exists()
+    assert caplog.records == []
+    assert remove_recent_project(_settings(path), link) == []
+
+
+def test_a_path_with_characters_outside_ascii_is_stored(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from mrfoundry.app.recent_projects import add_recent_project, load_recent_projects
+
+    path = tmp_path / "settings.ini"
+    project = _project_file(tmp_path / "wa\u0142 \U0001f600.mrcast")
+
+    with caplog.at_level("WARNING", logger="mrfoundry.app.recent_projects"):
+        assert add_recent_project(_settings(path), project) == [project]
+
+    assert load_recent_projects(_settings(path)) == [project]
+    assert caplog.records == []
+
+
+def test_removing_an_entry_does_not_store_one_that_is_not_utf8(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from mrfoundry.app import recent_projects
+
+    # A relative entry (only written by hand) in a current directory that is not UTF-8.
+    first, second = tmp_path / "a.mrcast", tmp_path / "b.mrcast"
+    damaged = tmp_path / _NON_UTF8_NAME
+    settings = _settings(tmp_path / "settings.ini")
+    monkeypatch.setattr(
+        recent_projects, "load_recent_projects", lambda _settings: [first, damaged, second]
+    )
+
+    with caplog.at_level("WARNING", logger="mrfoundry.app.recent_projects"):
+        assert recent_projects.remove_recent_project(settings, first) == [second]
+
+    monkeypatch.undo()
+    assert recent_projects.load_recent_projects(settings) == [second]
+    assert len(caplog.records) == 1
+
+
 def _settings_that_cannot_be_written(folder: Path, project: Path) -> "QSettings":
     """Settings that hold ``project`` in their file, which then cannot be written.
 
@@ -623,15 +727,21 @@ def test_a_project_whose_path_cannot_be_checked_gives_a_message_and_is_kept(
     )
     uncaught: list[BaseException] = []
     monkeypatch.setattr(sys, "excepthook", lambda _type, value, _tb: uncaught.append(value))
-    # Not Path.exists: on Python 3.14 it returns False instead of raising (issue #1826).
+    # The system refuses the status of the project. Path.exists is patched to return False for
+    # it, as Python 3.14 does (issue #1826): opening must not rely on it to raise.
     original_stat = Path.stat
+    original_exists = Path.exists
 
     def stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
         if path == first:
             raise error
         return original_stat(path, follow_symlinks=follow_symlinks)
 
+    def exists(path: Path, *, follow_symlinks: bool = True) -> bool:
+        return path != first and original_exists(path, follow_symlinks=follow_symlinks)
+
     monkeypatch.setattr(Path, "stat", stat)
+    monkeypatch.setattr(Path, "exists", exists)
 
     window.recent_project_actions[1].trigger()
     assert not window.open_recent_project(first)

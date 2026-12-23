@@ -94,6 +94,20 @@ The Python files under `src/mrfoundry/native/` are installed in editable mode an
 rebuild. Do not run CMake by hand in this directory: the build needs the settings that
 scikit-build-core passes to it.
 
+## Compiler warnings
+
+`uv sync` hides the output of a successful build. To see the compiler warnings of the C++ files
+in `src/`, build a wheel that is thrown away:
+
+```sh
+uv build --wheel --package mrf-native --out-dir dist/warnings --config-setting cmake.define.MRF_NATIVE_WARNINGS=ON
+```
+
+This compiles our own files with `-Wall -Wextra` (GCC, Clang) or `/W4` (MSVC) and turns every
+warning into an error. nanobind's own sources keep their options, and warnings from its headers are
+left out. The `checks` jobs of CI run the same build on Linux and Windows, so a new warning fails
+them. A normal `uv sync` does not use these options.
+
 ## Licenses of the build tools
 
 The versions are the ones pinned in `pyproject.toml`. Each license below was read from the

@@ -13,11 +13,13 @@ import os
 import stat
 from pathlib import Path
 
+from mrfoundry.app.file_suffix import file_suffix
 from mrfoundry.app.modulus_text import current_modulus_version
+from mrfoundry.app.path_checks import path_exists, path_is_file
 from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.project import LoadedProject, load_project_bytes
 from mrfoundry.project.archive import existing_regular_file, keep_owner_and_mode
-from mrfoundry.report import render_html, render_project_file
+from mrfoundry.report import render_html
 
 __all__ = [
     "REPORT_FORMATS",
@@ -79,7 +81,7 @@ def report_format(output: Path, requested: str | None = None) -> str:
     """``requested`` if given, else ``pdf`` for a ``.pdf`` suffix, else ``html``."""
     if requested is not None:
         return requested
-    return "pdf" if output.suffix.lower() == ".pdf" else "html"
+    return "pdf" if file_suffix(output).lower() == ".pdf" else "html"
 
 
 def write_project_report(
@@ -93,7 +95,8 @@ def write_project_report(
     :class:`OutputIsProjectFileError` (a ``ValueError``) when ``output`` is the project
     file itself, ``FileExistsError`` when
     ``output`` exists and ``overwrite`` is false, ``ProjectFileError`` for an unreadable
-    project and ``OSError`` when writing fails. A PDF raises :class:`PdfQtMissingError`
+    project and ``OSError`` when reading the project (it names ``project``, see
+    :func:`read_project_once`) or writing fails. A PDF raises :class:`PdfQtMissingError`
     when the Qt renderer cannot be imported (for example a missing system library such as
     ``libEGL.so.1``) and :class:`PdfFontsMissingError` when Qt has no fonts; neither writes
     ``output``. ``fmt`` is ``html`` or ``pdf`` (draft); by default it follows the suffix of
@@ -127,9 +130,8 @@ def render_report_html(
     :func:`write_project_report` raises before it writes anything.
     """
     kind = check_report_arguments(project, output, overwrite=overwrite, fmt=fmt)
-    return render_project_file(
-        project, for_print=kind == "pdf", current_modulus_version=current_modulus_version()
-    )
+    loaded, project_sha256 = read_project_once(project)
+    return render_loaded_report_html(loaded, project_sha256, kind)
 
 
 def check_report_arguments(
@@ -139,15 +141,15 @@ def check_report_arguments(
     kind = report_format(output, fmt)
     if kind not in REPORT_FORMATS:
         raise ValueError(f"unknown report format: {kind!r}")
-    if not project.is_file():
+    if not path_is_file(project):
         raise FileNotFoundError(f"project file not found: {project}")
     if output.resolve() == project.resolve() or (
-        output.exists() and os.path.samefile(output, project)
+        path_exists(output) and os.path.samefile(output, project)
     ):
         raise OutputIsProjectFileError(
             f"the report file must differ from the project file: {output}"
         )
-    if output.exists() and not overwrite:
+    if path_exists(output) and not overwrite:
         raise FileExistsError(f"report file already exists: {output} (use --force)")
     return kind
 
@@ -156,9 +158,21 @@ def read_project_once(project: Path) -> tuple[LoadedProject, str]:
     """Read the ``.mrcast`` file once; return the loaded project and the SHA-256 of its bytes.
 
     The project and the hash come from the same bytes, so a file replaced while the caller
-    works cannot make them disagree. Raises what ``load_project`` raises.
+    works cannot make them disagree. Raises what ``load_project`` raises: in particular, an
+    ``OSError`` from opening or reading the file, for example ``errno.EIO`` from a disk or a
+    network share, has ``project`` as its ``filename``. The file itself may be intact.
     """
-    content = project.read_bytes()
+    # Checked up front because Windows reports opening a folder as PermissionError.
+    if os.path.isdir(project):
+        raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(project))
+    try:
+        content = project.read_bytes()
+    except OSError as error:
+        if error.filename is not None:
+            raise
+        # An error from opening the file names it; an error from reading it does not.
+        reason = error.strerror or str(error)
+        raise OSError(error.errno, reason, str(project)) from error
     return load_project_bytes(content, name=project), hashlib.sha256(content).hexdigest()
 
 
@@ -194,10 +208,11 @@ def write_report_bytes(
 
     An existing regular file that is replaced keeps its permission bits (not set-user-ID,
     set-group-ID or sticky), owner and group as far as the process may set them, as
-    ``save_project`` does (see :func:`~mrfoundry.project.archive.keep_owner_and_mode`). So a
-    process that may not keep the owner and replaces another user's ``0o600`` report leaves
-    a ``0o600`` file of its own, which the original owner cannot read. On Windows nothing is
-    copied.
+    ``save_project`` does (see :func:`~mrfoundry.project.archive.keep_owner_and_mode`). If
+    the group is not kept, the new group gets no more than the old bits for others
+    (``0o660`` becomes ``0o600``). A process that may not keep the owner and replaces another
+    user's ``0o600`` report leaves a ``0o600`` file of its own, which the original owner
+    cannot read. On Windows nothing is copied.
 
     The temporary file is flushed and ``fsync``-ed before it is moved into place, as
     ``save_project`` does, so a crash right after the rename cannot leave ``output``

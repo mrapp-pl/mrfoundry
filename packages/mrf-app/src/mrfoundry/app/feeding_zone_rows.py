@@ -9,8 +9,12 @@ the numbers are translated by the panel that shows the table.
 Units (rule 1): the result is in SI; the lengths (position, inscribed radius, prominence,
 modulus, neck radius) are shown in millimeters, the volume in cubic centimeters and the
 areas in square centimeters, the units of :mod:`mrfoundry.app.modulus_text`. The conversions
-happen here and nowhere else. The numbers have four significant digits, as the modulus has
-there, and are plain decimals without an exponent for a magnitude in the shown unit from
+happen here and in :mod:`mrfoundry.app.position_text`. The coordinates of a position are rounded
+to at most half the voxel spacing of their axis
+(:func:`~mrfoundry.app.position_text.format_position_mm`, as the layer position of the
+distance-field panel): four significant digits where that is fine enough, more digits far from
+the origin. The other numbers have four significant digits, as the modulus has there, and are
+plain decimals without an exponent for a magnitude in the shown unit from
 :data:`~mrfoundry.core.units.PLAIN_DECIMAL_MIN` (1e-15) up to below
 :data:`~mrfoundry.core.units.PLAIN_DECIMAL_MAX` (1e15), and for zero; outside that range
 :func:`mrfoundry.core.units.format_significant` keeps the exponent (``2e+15``) rather than
@@ -38,6 +42,7 @@ from typing import Final
 
 from mrfoundry.analysis.hot_spots import ZoneConnection
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
+from mrfoundry.app.position_text import format_position_mm
 from mrfoundry.core.units import (
     LENGTH_ZERO_BELOW_M,
     display_zero,
@@ -56,6 +61,7 @@ __all__ = [
     "ZoneRow",
     "length_mm_text",
     "neck_rows",
+    "position_mm_texts",
     "zone_row",
     "zone_rows",
 ]
@@ -73,7 +79,8 @@ POSITION_SEPARATOR: Final = "; "
 decimal comma of some UI languages."""
 
 _SIGNIFICANT_DIGITS: Final = 4
-"""Significant digits of every number, as in :mod:`mrfoundry.app.modulus_text`."""
+"""Significant digits of every number except the coordinates of a position, as in
+:mod:`mrfoundry.app.modulus_text`."""
 
 
 @dataclass(frozen=True)
@@ -82,7 +89,8 @@ class ZoneRow:
 
     Attributes:
         zone: Label of the zone, ``"1"``, ``"2"``, ...
-        position_mm: ``x``, ``y`` and ``z`` of the hot spot in millimeters.
+        position_mm: ``x``, ``y`` and ``z`` of the hot spot in millimeters, each fine enough
+            for the voxel spacing of its axis (:func:`position_mm_texts`).
         inscribed_radius_mm: Radius ``r`` of the largest inscribed sphere in millimeters.
         prominence_mm: Prominence of the hot spot in millimeters, :data:`MISSING` for the
             highest hot spot of a connected body.
@@ -180,19 +188,42 @@ def length_mm_text(
     return _number(length_m, m_to_mm, decimal_point, missing, LENGTH_ZERO_BELOW_M)
 
 
+def position_mm_texts(
+    position_m: tuple[float, float, float],
+    spacing_m: tuple[float, float, float],
+    decimal_point: str = C_DECIMAL_POINT,
+    missing: str = MISSING,
+) -> tuple[str, str, str]:
+    """``x``, ``y`` and ``z`` of a hot spot in millimeters (no unit text).
+
+    ``spacing_m`` is the voxel spacing along the three axes of the grid the hot spot was found
+    on: each coordinate is rounded to at most half of it
+    (:func:`~mrfoundry.app.position_text.format_position_mm`). A coordinate that is not finite,
+    in meters or in millimeters, is shown as ``missing``.
+    """
+
+    def text(axis: int) -> str:
+        if not math.isfinite(m_to_mm(position_m[axis])):
+            return missing
+        return format_position_mm(position_m[axis], spacing_m[axis], decimal_point=decimal_point)
+
+    return text(0), text(1), text(2)
+
+
 def zone_row(
-    zone: FeedingZone, decimal_point: str = C_DECIMAL_POINT, missing: str = MISSING
+    zone: FeedingZone,
+    spacing_m: tuple[float, float, float],
+    decimal_point: str = C_DECIMAL_POINT,
+    missing: str = MISSING,
 ) -> ZoneRow:
     """The display texts of one feeding zone; ``missing`` stands for a value that does not
-    exist."""
-    x_m, y_m, z_m = zone.position_m
+    exist.
+
+    ``spacing_m`` is the voxel spacing of the grid of the analysis (:func:`position_mm_texts`).
+    """
     return ZoneRow(
         zone=str(zone.zone),
-        position_mm=(
-            length_mm_text(x_m, decimal_point, missing),
-            length_mm_text(y_m, decimal_point, missing),
-            length_mm_text(z_m, decimal_point, missing),
-        ),
+        position_mm=position_mm_texts(zone.position_m, spacing_m, decimal_point, missing),
         inscribed_radius_mm=length_mm_text(zone.inscribed_radius_m, decimal_point, missing),
         prominence_mm=length_mm_text(zone.prominence_m, decimal_point, missing),
         volume_cm3=_number(zone.volume_m3, m3_to_cm3, decimal_point, missing),
@@ -205,10 +236,16 @@ def zone_row(
 
 
 def zone_rows(
-    zones: Iterable[FeedingZone], decimal_point: str = C_DECIMAL_POINT, missing: str = MISSING
+    zones: Iterable[FeedingZone],
+    spacing_m: tuple[float, float, float],
+    decimal_point: str = C_DECIMAL_POINT,
+    missing: str = MISSING,
 ) -> tuple[ZoneRow, ...]:
-    """One row per zone, in the order given (the order of the zone labels)."""
-    return tuple(zone_row(zone, decimal_point, missing) for zone in zones)
+    """One row per zone, in the order given (the order of the zone labels).
+
+    ``spacing_m`` is the voxel spacing of the grid of the analysis (:func:`position_mm_texts`).
+    """
+    return tuple(zone_row(zone, spacing_m, decimal_point, missing) for zone in zones)
 
 
 def neck_rows(

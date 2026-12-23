@@ -12,7 +12,7 @@ The window accepts a drag of exactly one local file:
   project by the rule that names a new project file
   (:func:`mrfoundry.app.project_file_name.project_output_path`, see :func:`is_project_path`),
   so a file named just ``.mrcast`` (in any case) is a project too, although
-  :attr:`pathlib.PurePath.suffix` of such a dot-file name is empty;
+  :func:`mrfoundry.app.file_suffix.file_suffix` of such a dot-file name is empty;
 - a casting model whose suffix the reader registry knows (STL, STEP, see
   :func:`mrfoundry.app.model_readers.model_format_for`) starts File > New project from model
   with that file.

@@ -43,10 +43,13 @@ still depends on what is open, so each panel stays hidden until it has something
    STEP file declares its own unit and the question does not appear.
 3. Name the project file in "Save the new project". The suffix `.mrcast` is added if missing.
 4. Look at the **Casting model** panel: "Size" must be the size you expect, and "Watertight"
-   should read yes. The import warnings are listed under it
-   ([The panels](../desktop-app.md#the-panels), [Warnings](../desktop-app.md#warnings)).
-5. The "Workflow steps" panel (on the left by default) lists the ten steps of the casting engineer's workflow
-   with the state of each in the open project: "Done", "Not set", "Not available yet" or "Not
+   should read yes ([The panels](../desktop-app.md#the-panels)). The import warnings are listed
+   under it. What they mean and what to do:
+   [the size](troubleshooting.md#the-model-is-1000-times-too-large-or-too-small),
+   [not watertight](troubleshooting.md#the-surface-is-not-watertight),
+   [the other warnings](troubleshooting.md#other-import-warnings).
+5. The "Workflow steps" panel (on the left by default) lists the eleven steps of the casting engineer's
+   workflow with the state of each in the open project: "Done", "Not set", "Not available yet" or "Not
    tracked", and for some steps a reason, such as "No alloy is set in the project." It is read
    only and appears when a project is opened or created. What each step means and what the program does
    for it: [The workflow steps panel](workflow-steps.md#the-workflow-steps-panel).
@@ -82,7 +85,9 @@ Details: [Mold top and parting plane](../desktop-app.md#mold-top-and-parting-pla
    thinnest wall thickness (mm):" or "Explicit voxel spacing (mm):" (or both) to override. The
    dialog starts with the choice of the project's last analysis, and `.` and `,` both work as
    the decimal separator. The same choices exist as `--thinnest-wall-mm` and `--spacing-mm` in
-   [`mrf analyze`](../cli.md#mrf-analyze).
+   [`mrf analyze`](../cli.md#mrf-analyze). To leave part of the processor to other programs,
+   choose fewer threads in **Analysis > Computation settings** first
+   ([Threads](computer-resources.md#threads)).
 2. The status bar follows the stages. While the job runs, the actions that would conflict are
    disabled ([Analysis](../desktop-app.md#analysis),
    [Closing while the app works](../desktop-app.md#closing-while-the-app-works)). With a project
@@ -93,14 +98,15 @@ Details: [Mold top and parting plane](../desktop-app.md#mold-top-and-parting-pla
 ## 5. Read the field
 
 The **Distance field** panel has the numbers, and its slider moves the slice through the model.
-Read every warning there before you trust a number: the common ones are explained in
-[Warnings](../desktop-app.md#warnings) and in [troubleshooting.md](troubleshooting.md#analysis).
+Read every warning there before you trust a number: the analysis warnings are explained in
+[troubleshooting.md](troubleshooting.md#analysis-warnings). The import warnings of the
+model, explained in step 2, are listed there too.
 The meaning of each number is in [The panels](../desktop-app.md#the-panels).
 
 ## 6. Save
 
-Analyses are saved when they finish. The mold top and the parting plane are saved when you
-start an analysis (**Analyze** saves a modified project first; if that save fails, no analysis
+Analyses are saved when they finish. The mold top, the parting plane and the alloy are saved when
+you start an analysis (**Analyze** saves a modified project first; if that save fails, no analysis
 starts), or when you press **File > Save** (status bar: "Project saved: \<file>"). If you quit or open another project with
 unsaved changes, the app asks "The project \<name> has unsaved changes. Save them?"
 ([Saving](../desktop-app.md#saving-and-the-mrcast-file)).
@@ -110,7 +116,7 @@ unsaved changes, the app asks "The project \<name> has unsaved changes. Save the
 file, and the old file is not changed. The status bar says "Project saved: \<file>"
 ([Save as](../desktop-app.md#save-as)). On Windows the shortcut of Save as is Ctrl+Shift+S, and
 the shortcut of **File > Quit** is Ctrl+Q; on other systems both use the system's standard keys
-([File menu](../desktop-app.md#file-menu)). Quit and its shortcut are disabled while the app
+([Keyboard shortcuts](keyboard-shortcuts.md)). Quit and its shortcut are disabled while the app
 works, and Quit asks about unsaved changes as above.
 
 ## 7. Export the report

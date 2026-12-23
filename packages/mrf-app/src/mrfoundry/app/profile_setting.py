@@ -14,6 +14,10 @@ A stored value that is not a non-empty string (for example written by hand or by
 version) reads as nothing stored, and so does a damaged entry that PySide cannot read (see
 :func:`mrfoundry.app.recent_projects.read_setting`). The module imports neither VTK nor any widget.
 
+A path that is not valid UTF-8 (possible on Linux) is not stored, and a warning names it:
+``QSettings`` would silently store the path of another directory (see
+:func:`mrfoundry.app.recent_projects.is_storable_path`).
+
 When a change cannot be written to the settings file (for example a read-only configuration
 folder or a full disk), a warning names the file and the key. The functions still return
 normally: ``QSettings`` keeps the change in memory for the rest of the session, but it is lost
@@ -32,7 +36,8 @@ from typing import Final
 
 from PySide6.QtCore import QSettings
 
-from mrfoundry.app.recent_projects import read_setting
+from mrfoundry.app.path_checks import path_exists, path_is_dir
+from mrfoundry.app.recent_projects import is_storable_path, printable_path, read_setting
 from mrfoundry.core.profile import Profile, ProfileLoadError, load_profile
 
 __all__ = [
@@ -103,13 +108,22 @@ def load_profile_dir(settings: QSettings) -> Path | None:
     return Path(value).absolute()
 
 
-def save_profile_dir(settings: QSettings, path: Path) -> Path:
+def save_profile_dir(settings: QSettings, path: Path) -> Path | None:
     """Store ``path`` as the chosen profile directory in ``settings``; return what was stored.
 
-    The path is stored resolved (absolute when it cannot be resolved). It is not checked to be
-    a profile: :func:`check_profile_setting` does that.
+    The path is stored resolved (absolute when it cannot be resolved or stored that way). It is
+    not checked to be a profile: :func:`check_profile_setting` does that. A path that cannot be
+    stored unchanged is not stored: a warning is logged, the directory stored before stays, and
+    the result is ``None``.
     """
     stored = _resolved(path)
+    if not is_storable_path(stored):
+        _log.warning(
+            "the profile directory %s is not stored (%s): its path is not valid UTF-8",
+            printable_path(stored),
+            PROFILE_DIR_SETTINGS_KEY,
+        )
+        return None
     settings.setValue(PROFILE_DIR_SETTINGS_KEY, str(stored))
     _sync(settings, stored)
     return stored
@@ -136,13 +150,14 @@ def check_profile_setting(
             None, problem=ProfileProblem.NOT_SET, message="no profile directory is chosen"
         )
     try:
-        exists = directory.is_dir()
+        is_dir = path_is_dir(directory)
+        exists = is_dir or path_exists(directory)
     except OSError as error:  # for example no permission on a parent or an unreachable share
         return ProfileSettingCheck(
             directory, problem=ProfileProblem.MISSING_DIRECTORY, message=str(error)
         )
-    if not exists:
-        if _exists(directory):
+    if not is_dir:
+        if exists:
             return ProfileSettingCheck(
                 directory,
                 problem=ProfileProblem.NOT_A_DIRECTORY,
@@ -197,20 +212,15 @@ def _sync(settings: QSettings, stored: Path | None) -> None:
     )
 
 
-def _exists(path: Path) -> bool:
-    try:
-        return path.exists()
-    except OSError:  # it cannot be told apart from a missing path, so it reads as missing
-        return False
-
-
 def _resolved(path: Path) -> Path:
-    """Return ``path`` resolved, or only made absolute when it cannot be resolved.
+    """Return ``path`` resolved, or only made absolute when it cannot be resolved or stored.
 
     Resolving fails, for example, on a symlink loop (``OSError`` or ``RuntimeError``) and on
-    a path with a NUL character (``ValueError`` on POSIX).
+    a path with a NUL character (``ValueError`` on POSIX). A symlink can resolve to a path that
+    is not valid UTF-8; its own path names the same directory and can be stored.
     """
     try:
-        return path.resolve()
+        resolved = path.resolve()
     except (OSError, RuntimeError, ValueError):
         return path.absolute()
+    return resolved if is_storable_path(resolved) else path.absolute()

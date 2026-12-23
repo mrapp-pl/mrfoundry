@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
 from mrfoundry.app.cli_args import EXIT_OK, positive_length
+from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.app.time_text import format_seconds, total_time_s
 from mrfoundry.core.units import format_significant, mm_to_m
 from mrfoundry.project import AnalysisRecord, AnalysisWarning
@@ -115,7 +116,7 @@ def _run_analysis_step(args: argparse.Namespace) -> tuple[Path, AnalysisRecord]:
     # The check and its text are the ones of cli._require_project_file (``cli`` imports this
     # module, so it cannot be imported from there), as in cli_hot_spots.run_hot_spots.
     project = Path(args.project)
-    if not project.is_file():
+    if not path_is_file(project):
         raise FileNotFoundError(f"project file not found: {project}")
     spacing_mm: float | None = args.spacing_mm
     wall_mm: float | None = args.thinnest_wall_mm

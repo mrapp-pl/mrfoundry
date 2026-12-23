@@ -66,7 +66,9 @@ a new window starts with its panels hidden and the tool bar shown. A stored layo
 read is ignored and the window opens at its default size.
 
 **Help > User guide** (F1) opens the user guide ([docs/user/](user/README.md)) in a window of its
-own, at its contents page. It works offline: the pages are part of the installed app. **Back**,
+own. The first time after the app starts, it opens at the contents page of the guide. After that
+it comes back at the page you left open, even if you closed the window; **Contents** leads to the
+contents page. The guide works offline: the pages are part of the installed app. **Back**,
 **Forward** and **Contents** move between the pages, and a link to another page of the guide
 opens it (at the heading the link names, if any). A link to a page outside the guide (such as this reference page) is not followed: the
 window says the page is not available offline. A link to a network address is never opened; the
@@ -75,10 +77,12 @@ runs.
 
 **Help > Keyboard shortcuts** ("List the keyboard shortcuts of the window") opens a window,
 "Keyboard shortcuts", that lists the shortcut table of the app: one row per action in the
-table, with the columns "Action" (the menu text of the action) and "Keys" (its keys on the
-system in use). An action without a key on this system shows "No key on this system". The
-window is not modal, so it can stay open next to the main window, and it follows the chosen
-language. The same table is described in [Keyboard shortcuts](user/keyboard-shortcuts.md).
+table, with the columns "Action" (the menu text of the action), "Keys" (its keys on the
+system in use) and "Condition". An action without a key on this system shows "No key on this
+system". The condition reads "Only while the 3D view has the focus" for keys that act only then,
+and is empty for all other keys. The window is not modal, so it can stay open next to the main
+window, and it follows the chosen language. The same table is described in
+[Keyboard shortcuts](user/keyboard-shortcuts.md).
 The entry has the key Ctrl+F1, and it stays available while an analysis or another job runs.
 
 **Help > About** shows the version, the license and, when the app could write one, the path of its log file.
@@ -162,7 +166,8 @@ separate settings menu.
 
 The profile is loaded at start, after every change and when **Material > Alloy...** opens, and the
 right corner of the status bar shows the result. It stays there while other messages come and go,
-and needs no dialog:
+and needs no dialog. Only a chosen directory whose path is not valid UTF-8 (possible on Linux)
+opens a message: it is not stored, and the directory chosen before stays set. The status bar shows:
 
 | Status bar | When |
 | --- | --- |
@@ -171,7 +176,7 @@ and needs no dialog:
 | "Foundry profile directory not found: \<directory>" | The chosen directory was moved, deleted or cannot be reached. |
 | "Foundry profile path is not a directory: \<directory>" | The stored path exists but is a file, not a directory, for example the profile's `profile.toml` instead of the directory that holds it. |
 | "Foundry profile cannot be loaded: \<message>" | The directory is not a valid profile. The first line of the error is shown; the tool tip has all of it. |
-| "Foundry profile not loaded: this installation has no public materials" | The profile's materials load on top of the public materials of the source checkout, as for `mrf profile check` without `--public-materials`. The Windows installation and an installed package do not include them; the directory is then not checked either. |
+| "Foundry profile not loaded: this installation has no public materials" | The profile's materials load on top of the public materials of the source checkout, as for `mrf profile check` without `--public-materials`. The Windows installation and an installed package do not include them; the directory is then not checked either. The message also appears when the app has no access to `data/` of a source checkout; the log then has the reason. |
 | "No foundry profile" | No directory is chosen. |
 
 A long text is cut in the middle so the other status bar messages keep their room; the tool tip
@@ -263,6 +268,22 @@ The analysis runs in the background, so the window stays responsive.
 When it ends, the status bar says "Distance field ready. Voxel spacing \<spacing> mm, warnings:
 \<count>." If it fails, a dialog "Analysis failed" gives the reason. To keep results, use File >
 New project from model first.
+
+### Computation settings
+
+**Analysis > Computation settings** opens the dialog "Computation settings". It shows the
+processor cores, the memory and the OpenCL devices of the computer, and asks how many threads the
+analysis uses: "All available threads" (the default) or "Number of threads:" with a whole number
+from 1 to the number available. Fewer threads leave more of the processor to other programs; the
+result is the same. OK keeps the choice for the next analyses and the next start of the app;
+Cancel changes nothing.
+
+The number applies to **Analysis > Analyze** only: Find hot spots, Check convergence (h/2),
+Feeding routes and the `mrf` commands do not read it. If the stored number is above the number
+available (for example after the settings were moved from another computer), the analysis uses the
+available threads and writes a warning to the log; the dialog says so too and shows the reduced
+number, which OK then stores. The menu item is disabled while the app works, because a running
+analysis keeps the number it started with.
 
 ### Find hot spots
 
@@ -359,7 +380,7 @@ disabled and the dialog says why:
 | Dialog | When |
 | --- | --- |
 | "There is no alloy to choose: no foundry profile is loaded. Choose one with File > Foundry profile." | No profile directory is chosen, or the chosen one does not load. |
-| "There is no alloy to choose: this installation has no public materials, so no foundry profile can be loaded." | The Windows installation and an installed package (see [Foundry profile](#foundry-profile)). |
+| "There is no alloy to choose: this installation has no public materials, so no foundry profile can be loaded." | The Windows installation and an installed package (see [Foundry profile](#foundry-profile)). Also a source checkout when the app has no access to its `data/`; in that case the log has the reason. |
 | "There is no alloy to choose: the loaded materials hold no alloy." | The profile loaded, but neither it nor the public materials define an alloy. |
 
 Choosing an alloy changes only the alloy of the project: the Project panel shows "Alloy:
@@ -413,12 +434,12 @@ Describes the imported file, one item per line:
   "Surface area: not available (separate bodies touch or overlap)" when the import warnings say
   that separate bodies overlap, or when flat faces of separate bodies are found to touch: the
   area would then count surface that lies inside the metal.
-  It reads the same when the search for touching faces would take too much work for this model
-  and stops before it has checked everything. No contact was found then, and the bodies may
-  well be apart, but the area is withheld because it could be too large; the panel does not
-  tell this case from a real contact. It can happen when very many triangles that face opposite
-  ways lie close together in the same planes, for example between many neighboring bodies with
-  small gaps, and more easily when the triangles are long and thin.
+  It reads "Surface area: not available (could not check whether separate bodies touch)" when
+  the search for touching faces would take too much work for this model and stops before it has
+  checked everything. No contact was found then, and the bodies may well be apart, but the area
+  is withheld because it could be too large. It can happen when very many triangles that face
+  opposite ways lie close together in the same planes, for example between many neighboring
+  bodies with small gaps, and more easily when the triangles are long and thin.
 - "Volume: \<volume> cm³": the enclosed volume, in cubic centimeters. It reads "Volume: not
   available (the surface is not watertight)" for an open surface, and "Volume: not available
   (see the import warnings)" when the volume would be wrong, for example after an inconsistent
@@ -440,10 +461,11 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **Voxels inside the solid**: how many voxels lie inside the casting.
 - **Thinnest wall**: shown as "(estimate)" with a plus-minus uncertainty when the app estimated
   it, or "(given)" when a thickness was supplied (in the dialog "Analysis resolution", or with
-  `mrf analyze`). It reads "not
+  `mrf analyze`). Without a given thickness, it reads "not
   determined (part of the solid is not resolved)" when the grid does not capture the whole
-  solid or closes a gap between two parts of it, because then no reliable figure exists. The uncertainty is rounded to one or two
-  significant digits and the value to the same decimal place.
+  solid or closes a gap between two parts of it, because then no reliable figure exists, and
+  "not found" when no voxel center lies inside the solid, because the voxels are too large. The
+  uncertainty is rounded to one or two significant digits and the value to the same decimal place.
 - **Voxels across the thinnest wall**: how many voxels fit across the thinnest wall, with the
   required minimum in brackets ("at least 4" in the screenshot below). Fewer voxels than the
   minimum trigger a warning.
@@ -489,8 +511,8 @@ field cannot be read, "Cannot show analysis". The list is disabled while the app
 
 ### Workflow steps
 
-Appears when a project is open. It lists the ten workflow steps of the project with the columns
-"Step", "State" and "Reason", read only. What each state means is described in
+Appears when a project is open. It lists the eleven workflow steps of the project with the
+columns "Step", "State" and "Reason", read only. What each state means is described in
 [user/workflow-steps.md](user/workflow-steps.md#the-workflow-steps-panel).
 
 ### Feeding zones
@@ -544,6 +566,8 @@ status bar and in the project list.
   volume or surface check); a gap narrower than a voxel is closed (the gap check; only a finer
   voxel spacing helps); too much of the surface lies on sections with too few voxels across
   them (the thin-section check); a section next to a thicker one is not counted as a wall; the
+  model lies far from the origin compared with the voxel spacing, so the same model stored with
+  other precision may give a different voxel mask (move the model nearer the origin); the
   modulus is unreliable, may be too large, or is undefined. Most say what to do, for example to
   give a finer voxel spacing, which you can do in the dialog "Analysis resolution" (Analysis >
   Analyze) or with `mrf analyze` (see [cli.md](cli.md)).
@@ -554,8 +578,8 @@ status bar and in the project list.
 A project is one `.mrcast` file holding the casting model and the stored analyses with their
 distance fields. Analyses are saved when they finish, so the file is normally current already.
 
-A change of the mold top or of the parting plane is not written until you save. **File > Save**
-reads the file again and merges: every analysis already in the file is kept
+A change of the mold top, of the parting plane or of the alloy is not written until you save.
+**File > Save** reads the file again and merges: every analysis already in the file is kept
 (for example one added meanwhile by `mrf analyze`), and one the window holds but the file lacks
 is added back. If the file is gone, the window's state is written. The status bar then says
 "Project saved: \<file>". A warning dialog appears if the file cannot be read, holds another
@@ -569,10 +593,11 @@ after a question (see [Replacing files](#replacing-files)). The status bar then 
 "Project saved: \<file>".
 
 - **With a project open** the dialog starts at the project's file. The project as the window
-  holds it, unsaved changes of the mold top and the parting plane included, is written to the
-  new file, merged with the analyses of the open file as **File > Save** merges them. The window
-  then holds the new file: its name is in the title bar and **File > Save** writes to it. The old
-  file is read but not changed. Choosing the open file itself is the same as **File > Save**.
+  holds it, unsaved changes of the mold top, the parting plane and the alloy included, is
+  written to the new file, merged with the analyses of the open file as **File > Save** merges
+  them. The window then holds the new file: its name is in the title bar and **File > Save**
+  writes to it. The old file is read but not changed. Choosing the open file itself is the same
+  as **File > Save**.
   If the open file is gone, the project as the window holds it is written, without a warning.
   In two other cases the analyses of the open file cannot be merged. The project as the window
   holds it is then still written to the new file, and "Analyses not merged" says why:
@@ -610,8 +635,8 @@ thread right after it. It writes the report of the project **as saved in its fil
 bar says
 "Report written: \<file>".
 
-Edits that are not saved yet (mold top, parting plane) would be missing from the report. With
-unsaved changes the app therefore first asks, in the dialog "Unsaved changes": "The project
+Edits that are not saved yet (mold top, parting plane, alloy) would be missing from the report.
+With unsaved changes the app therefore first asks, in the dialog "Unsaved changes": "The project
 \<name> has unsaved changes that the report would not show. Save them before exporting?" The
 buttons are "Save and export" (the default), "Export saved version" (the report shows the file
 as it was saved) and Cancel. The file dialog comes after this question; cancelling either one
@@ -671,11 +696,11 @@ was not changed gets no second question. Declining writes nothing.
 Opening, creating, saving and exporting, importing a model, the analysis, Find hot spots,
 Check convergence (h/2) and Feeding routes run in the background, one at a time. While one
 runs, the progress bar is shown and the actions that would conflict (New project, Open project,
-Open recent, Open model, Analyze, Find hot spots, Save, Save as, Export report, Export STEP,
-Quit, the mold-top choices of the Orientation menu, Material > Alloy, the Parting plane panel,
-the analyses list and the "Check convergence (h/2)" and "Feeding routes" buttons of the Feeding
-zones panel) are disabled, and files dropped on the window are refused. A job cannot be
-interrupted.
+Open recent, Open model, Analyze, Find hot spots, Computation settings, Save, Save as,
+Export report, Export STEP, Quit, the mold-top choices of the Orientation menu,
+Material > Alloy, the Parting plane panel, the analyses list and the "Check convergence (h/2)"
+and "Feeding routes" buttons of the Feeding zones panel) are disabled, and files dropped on the
+window are refused. A job cannot be interrupted.
 
 If you close the window with its close button during a job, the app does not close; the status
 bar says "Please wait until the current operation has finished, then close." This holds for

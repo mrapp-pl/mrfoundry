@@ -82,12 +82,12 @@ options:
   --force              overwrite the project file if it exists
 ```
 
-`--name` must be a non-blank, single-line text without Unicode format characters
-(category `Cf`, such as U+200B ZERO WIDTH SPACE or U+202E RIGHT-TO-LEFT OVERRIDE); a usage error
-names what is wrong otherwise. Without `--name`, the project name is the model file name without
-its suffix, with format characters dropped and line breaks and tabs turned into spaces. The `-o`
-file must differ from the model file; `mrf import` stops with `error:` and leaves the model
-untouched otherwise.
+`--name` must be a non-blank, single-line text that is valid UTF-8 and has no Unicode format
+characters (category `Cf`, such as U+200B ZERO WIDTH SPACE or U+202E RIGHT-TO-LEFT OVERRIDE); a
+usage error names what is wrong otherwise. Without `--name`, the project name is the model file
+name without its suffix, with format characters dropped and line breaks and tabs turned into
+spaces. The `-o` file must differ from the model file; `mrf import` stops with `error:` and leaves
+the model untouched otherwise.
 
 The `-o` file name gets the suffix `.mrcast` when it does not end in it, as the desktop app's
 Save as does: `-o project` writes `project.mrcast`, and `-o project.zip` writes
@@ -214,11 +214,33 @@ Spacing, wall thickness and distances are printed in millimeters. The solidifica
 of the whole casting is printed in millimeters with its volume and cooling area; the
 shape-factor values `r/k` are only a comparison, not the modulus. The thinnest wall is either
 the value given with `--thinnest-wall-mm`, or an estimate that the grid generation refines
-until it settles; when the grid does not resolve the whole solid it prints
-`not determined`. Warnings are printed on stderr as `warning: ...`, with a `hint:` line when
-a finer `--spacing-mm` or a given `--thinnest-wall-mm` would help (for a closed gap only a
-finer `--spacing-mm` helps). Warnings do not change the
-exit code.
+until it settles. Instead of an estimate it prints `not determined` when the grid does not
+resolve the whole solid, and `not found` when no voxel center lies inside the solid.
+
+Warnings are printed on stderr as `warning: ...` and do not change the exit code. One `hint:`
+line that names the options to use follows them, for the first of these cases that applies:
+
+- a gap narrower than a voxel is closed on the grid (only a finer `--spacing-mm` helps),
+- part of the solid is missing from the grid (a finer `--spacing-mm` or a given
+  `--thinnest-wall-mm`),
+- the *estimated* thinnest wall is unreliable, for example with too few voxels across it (a
+  given `--thinnest-wall-mm` or `--spacing-mm`).
+
+Other warnings come without a hint, even when a finer spacing would help; many of them name the
+remedy themselves. A *given* thinnest wall with too few voxels across it, for example, gives
+only a warning: use a finer `--spacing-mm`. Two 10 mm cubes 90 mm apart with a far too coarse
+spacing give four warnings and no hint:
+
+```text
+$ mrf analyze gap.mrcast --spacing-mm 1000
+...
+thinnest wall: not found
+...
+warning: only 0.09 voxels across the model, whose smallest bounding-box extent is 0.01 m (voxel 0.11 m); at least 4 voxels are needed across the model, so the distance field is unreliable; give a finer voxel spacing
+warning: no voxel center lies inside the solid; the spacing is too coarse
+warning: region 1 has no voxel; its modulus is undefined
+warning: the modulus may be too large: 100.0% of the casting surface has no voxel of a region within one voxel (at most 1% allowed), so its cooling area is not counted; give a finer voxel spacing
+```
 
 ### `mrf run`
 
@@ -357,7 +379,7 @@ surface: plate_voxels.stl (5580 triangles, vertices in mm)
 
 Prints the project: name, schema version, units, dates, the casting model reference and its
 properties, one `cad file:` line for every file in the `cad/` folder, the provenance steps and
-every stored analysis (same block as above, indented), and last the state of the ten workflow
+every stored analysis (same block as above, indented), and last the state of the eleven workflow
 steps (see below). A `cad file:` line has the archive path, the size of the stored bytes and
 their SHA-256, for example
 `cad file: cad/casting.step (4096 bytes, SHA-256 <64 hex digits>)`. A project without solids
@@ -399,12 +421,13 @@ workflow step 1 import: done
 workflow step 2 orientation: not_set
 workflow step 3 parting: not_set (mold_top_not_set)
 workflow step 4 alloy_and_mold: not_set (alloy_not_set)
-workflow step 5 modulus_analysis: not_set
-workflow step 6 risers: not_available_yet (needs_riser_rules)
-workflow step 7 gating: not_available_yet (needs_gating_rules)
-workflow step 8 yield: not_available_yet (needs_risers_and_gating)
-workflow step 9 step_export: not_set (model_not_step)
-workflow step 10 report: not_tracked (report_not_stored)
+workflow step 5 mesh: not_tracked (mesh_not_stored)
+workflow step 6 modulus_analysis: not_set
+workflow step 7 risers: not_available_yet (needs_riser_rules)
+workflow step 8 gating: not_available_yet (needs_gating_rules)
+workflow step 9 yield: not_available_yet (needs_risers_and_gating)
+workflow step 10 step_export: not_set (model_not_step)
+workflow step 11 report: not_tracked (report_not_stored)
 ```
 
 The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` indented by two spaces.
@@ -414,27 +437,28 @@ line, right after its `modulus:` line, for example
 `modulus note: computed with an older modulus method (v2, current v3); run the analysis again (mrf analyze)`.
 It is absent for a current modulus and for an analysis without a modulus.
 
-The output ends with exactly ten `workflow step` lines, one per step of the casting
+The output ends with exactly eleven `workflow step` lines, one per step of the casting
 engineer's workflow, in step order, after everything above: the same states the desktop app's
-workflow steps panel shows (see [the ten workflow steps](user/workflow-steps.md)), read only
+workflow steps panel shows (see [the eleven workflow steps](user/workflow-steps.md)), read only
 from what the project file stores. A line is
 `workflow step <number> <step>: <state>`, followed by ` (<reason>)` when the step has a
 reason. The words are fixed identifiers, not translated:
 
-- `<step>`: `import`, `orientation`, `parting`, `alloy_and_mold`, `modulus_analysis`,
-  `risers`, `gating`, `yield`, `step_export`, `report` (steps 1 to 10).
+- `<step>`: `import`, `orientation`, `parting`, `alloy_and_mold`, `mesh`,
+  `modulus_analysis`, `risers`, `gating`, `yield`, `step_export`, `report` (steps 1 to 11).
 - `<state>`: `done` (the project stores the result of the step), `not_set` (the program can
   do the step, but the project does not hold its result yet), `not_available_yet` (the
   program cannot do the step yet) or `not_tracked` (the project file does not store the
   step, so its state is unknown).
 - `<reason>`: `mold_top_not_set` (step 3: the parting plane is measured along the mold top,
-  which is not set), `alloy_not_set` (step 4), `analysis_needs_rerun` (step 5: analyses are
+  which is not set), `alloy_not_set` (step 4), `mesh_not_stored` (step 5: a generated mesh
+  is not stored in the project), `analysis_needs_rerun` (step 6: analyses are
   stored, but each ran on another model than the project's or has no modulus of the current
   method version), `needs_riser_rules`, `needs_gating_rules`,
-  `needs_risers_and_gating` (steps 6, 7 and 8), `model_not_step` (step 9: the casting model
+  `needs_risers_and_gating` (steps 7, 8 and 9), `model_not_step` (step 10: the casting model
   is not a STEP file, so the project holds no solid to export), `step_solid_not_stored`
-  (step 9: a STEP model whose solid was not stored under `cad/`) and `report_not_stored`
-  (step 10: a report is made on demand and not stored in the project).
+  (step 10: a STEP model whose solid was not stored under `cad/`) and `report_not_stored`
+  (step 11: a report is made on demand and not stored in the project).
 
 ### `mrf set-mold`
 
@@ -620,6 +644,7 @@ necks: 1
 neck: zones 1-2, radius 4 mm
 k = r / M is a number for comparison only, not a classification
 total time: 0.016 s
+warning: only about 2.00 voxels across the thinnest wall of the casting (estimated 0.008 m, voxel 0.004 m; at least 4 are needed): the distance field in that wall is unreliable, so the hot spots, feeding zones and necks in it and next to it depend on the grid; give a finer voxel spacing
 ```
 
 `--convergence` also runs the hot-spot search at the voxel spacing h of the analysis and at h/2
@@ -642,7 +667,7 @@ voxels at h and more; fewer voxels took less". The convergence check rebuilds th
 the casting model, so the zone numbers in its
 `match:` lines refer to that grid, not necessarily to the zone table above. Both
 parts print after the zone table, on stdout; their warnings go to stderr. Nothing is stored.
-For the dumbbell above:
+For the dumbbell above (only stdout is shown; the run also prints warnings):
 
 ```text
 $ mrf hot-spots dumbbell.mrcast --convergence --riser-zone 1
@@ -659,8 +684,14 @@ neck: zones 1-2, radius 4 mm, far peak zone 2 r = 20 mm, deficit 16 mm
 unfed zones: none
 ```
 
-Lengths are printed in millimeters, volumes in cm3 and areas in cm2 (the project stores SI), with four significant digits and no exponent, as in the zone table of the desktop app. Per
-zone: the position of the hot spot, the inscribed radius `r`, the prominence, the volume `V` and
+Lengths are printed in millimeters, volumes in cm3 and areas in cm2 (the project stores SI), with
+four significant digits and no exponent, as in the zone table of the desktop app. The coordinates
+of a position (in the `zone`, `match:` and `unmatched:` lines) are the exception: each is rounded
+to at most half the voxel spacing of its axis, like the layer position in the Distance field panel.
+Four digits stay where they are fine enough for that; far from the origin, as in a part exported
+in assembly coordinates, a position takes more (`12021`, not `12020`).
+
+Per zone: the position of the hot spot, the inscribed radius `r`, the prominence, the volume `V` and
 modulus `M` of the zone, the cooling area and the contact area, the
 shape factor `k` and the number of warnings of the zone. A value that is missing is printed as
 `-`: zone 1 above has no prominence, and the same
@@ -668,8 +699,8 @@ holds for `M` and `k` when they cannot be determined. `k = r / M` is a number fo
 only, not a classification of the shape. A neck line gives the two zones it joins and the neck radius.
 Warnings of the analysis are printed on stderr as
 `warning: ...` and do not change the exit code. The coarse spacing of the example is for
-speed; the analysis run before it warned that only about 2 voxels cross the thinnest wall, so
-use a finer `--spacing-mm` for real work.
+speed: both the analysis run before it and `mrf hot-spots` itself warn that only about 2 voxels
+cross the thinnest wall, so use a finer `--spacing-mm` for real work.
 
 Exit codes are the ones of the other commands: 0 success (warnings allowed), 1 error, 2 invalid
 command line, 130 interrupted with Ctrl-C.
@@ -687,8 +718,16 @@ mrf hot-spots: error: argument --min-prominence-mm: must be 0 or more and finite
 (exit 2)
 ```
 
-The other errors with exit code 1 are a project file that does not exist, a project without any
-analysis (`run 'mrf analyze' first`) and a project whose analyses stored no distance field.
+Other errors with exit code 1 include a project file that does not exist, a project without any
+analysis (`run 'mrf analyze' first`), a project whose analyses stored no distance field, and a
+stored field without any voxel inside the solid, as after the run of `gap.mrcast` under
+[`mrf analyze`](#mrf-analyze):
+
+```text
+$ mrf hot-spots gap.mrcast
+error: the grid has no voxel inside the solid
+(exit 1)
+```
 
 ### `mrf report`
 
@@ -803,7 +842,7 @@ validity check: passed
 read-back check: passed
 volume: 0.000384 m3
 
-$ mrf export-step block.mrcast -o out.step       # imported from an STL file
+$ mrf export-step block.mrcast -o block.step     # imported from an STL file
 error: the project has no STEP solid in 'cad/': its model 'input/block.stl' is not a STEP file, so it has only a surface mesh
 (exit 1)
 ```

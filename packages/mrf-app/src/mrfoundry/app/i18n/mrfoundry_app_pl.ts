@@ -631,6 +631,10 @@
         <translation>Najcieńsza ścianka: nie wyznaczono (część bryły nie jest odwzorowana)</translation>
     </message>
     <message>
+        <source>Thinnest wall: not found</source>
+        <translation>Najcieńsza ścianka: nie znaleziono</translation>
+    </message>
+    <message>
         <source>Maximum distance: {distance} mm</source>
         <translation>Największa odległość: {distance} mm</translation>
     </message>
@@ -789,6 +793,10 @@
     <message>
         <source>Bodies or voids of the model overlap, so the volumes of the fill profile, and an effective head computed from them, are not those of the casting. Merge the bodies in CAD if they form one casting.</source>
         <translation>Bryły lub pustki modelu nachodzą na siebie, więc objętości w profilu objętości wypełniania i obliczona z nich efektywna wysokość ciśnienia metalostatycznego nie są wartościami dla odlewu. Połącz bryły w programie CAD, jeśli tworzą jeden odlew.</translation>
+    </message>
+    <message>
+        <source>The fill profile does not resolve all the flat or nearly flat parts of the casting, so an effective head computed from it can be too high by up to {percent} %, and the choke too small.</source>
+        <translation>Profil objętości wypełniania nie odwzorowuje wszystkich płaskich lub prawie płaskich części odlewu, więc obliczona z niego efektywna wysokość ciśnienia metalostatycznego może być zawyżona nawet o {percent} %, a przekrój zwężki za mały.</translation>
     </message>
     <message>
         <source>The effective head leaves out the risers: only their volume is known, not their shape. Their mass is in the poured mass.</source>
@@ -1137,6 +1145,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Find the hot spots and feeding zones of the shown distance field; the result is not saved in the project</source>
         <translation>Znajdź gorące węzły i strefy zasilania pokazanego pola odległości; wyniku nie zapisuje się w projekcie</translation>
+    </message>
+    <message>
+        <source>&amp;Computation settings...</source>
+        <translation>&amp;Ustawienia obliczeń...</translation>
+    </message>
+    <message>
+        <source>Choose how many processor threads the analysis uses</source>
+        <translation>Wybierz, ilu wątków procesora używa analiza</translation>
     </message>
     <message>
         <source>&amp;Orientation</source>
@@ -1663,6 +1679,28 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Wybierz katalog profilu odlewni</translation>
     </message>
     <message>
+        <source>The foundry profile directory {directory} was not stored: its path contains characters that are not valid UTF-8.
+
+No foundry profile is set.</source>
+        <translation>Katalog profilu odlewni {directory} nie został zapamiętany: jego ścieżka zawiera znaki, które nie są poprawnym UTF-8.
+
+Nie jest ustawiony żaden profil odlewni.</translation>
+    </message>
+    <message>
+        <source>The foundry profile directory {directory} was not stored: its path contains characters that are not valid UTF-8.
+
+The directory chosen before stays set: {kept}
+{status}</source>
+        <translation>Katalog profilu odlewni {directory} nie został zapamiętany: jego ścieżka zawiera znaki, które nie są poprawnym UTF-8.
+
+Nadal ustawiony jest katalog wybrany wcześniej: {kept}
+{status}</translation>
+    </message>
+    <message>
+        <source>Foundry profile not changed</source>
+        <translation>Profil odlewni nie został zmieniony</translation>
+    </message>
+    <message>
         <source>Foundry profile not loaded: this installation has no public materials</source>
         <translation>Profil odlewni nie został wczytany: ta instalacja nie zawiera publicznych materiałów</translation>
     </message>
@@ -1748,6 +1786,10 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
     <message>
         <source>Surface area: not available (separate bodies touch or overlap)</source>
         <translation>Pole powierzchni: niedostępne (oddzielne bryły stykają się lub nachodzą na siebie)</translation>
+    </message>
+    <message>
+        <source>Surface area: not available (could not check whether separate bodies touch)</source>
+        <translation>Pole powierzchni: niedostępne (nie udało się sprawdzić, czy oddzielne bryły się stykają)</translation>
     </message>
     <message>
         <source>Volume: {volume} cm³</source>
@@ -1972,6 +2014,14 @@ wall [mm]</source>
         <source>No key on this system</source>
         <translation>Brak skrótu w tym systemie</translation>
     </message>
+    <message>
+        <source>Condition</source>
+        <translation>Warunek</translation>
+    </message>
+    <message>
+        <source>Only while the 3D view has the focus</source>
+        <translation>Tylko gdy widok 3D ma fokus</translation>
+    </message>
 </context>
 <context>
     <name>TimeSeriesView</name>
@@ -2086,6 +2136,10 @@ wall [mm]</source>
         <translation>Stop i forma</translation>
     </message>
     <message>
+        <source>Mesh</source>
+        <translation>Siatka</translation>
+    </message>
+    <message>
         <source>Modulus analysis</source>
         <translation>Analiza modułu krzepnięcia</translation>
     </message>
@@ -2132,6 +2186,10 @@ wall [mm]</source>
     <message>
         <source>No alloy is set in the project.</source>
         <translation>W projekcie nie ustawiono stopu.</translation>
+    </message>
+    <message>
+        <source>A generated mesh is not saved in the project file, so its state is unknown.</source>
+        <translation>Wygenerowana siatka nie jest zapisywana w pliku projektu, więc jej stan jest nieznany.</translation>
     </message>
     <message>
         <source>No stored analysis fits the current model and modulus method; run the analysis again.</source>

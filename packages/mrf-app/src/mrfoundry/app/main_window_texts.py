@@ -7,10 +7,11 @@ only for type checking, one-line members in ``MainWindow`` that call the functio
 translated texts in the ``MainWindow`` context as literal
 ``QCoreApplication.translate("MainWindow", "...")`` calls.
 
-The functions only build the texts from the state of the window; ``MainWindow`` shows them.
-``APP_NAME``, ``format_elapsed`` and the ``JOB_*`` keys defined in
-:mod:`mrfoundry.app.main_window` are looked up there when a function runs, because that module
-imports this one.
+The functions only build the texts from the state of the window; ``MainWindow`` and the modules
+of its other blocks show them. ``APP_NAME`` and ``format_elapsed``, defined in
+:mod:`mrfoundry.app.main_window`, are looked up there when a function runs, because that module
+imports this one. So are the ``JOB_*`` keys of :mod:`mrfoundry.app.main_window_project`, which
+``main_window`` re-exports.
 """
 
 from typing import TYPE_CHECKING

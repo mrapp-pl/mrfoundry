@@ -7,8 +7,9 @@ only for type checking, one-line members in ``MainWindow`` that call the functio
 translated texts in the ``MainWindow`` context as literal
 ``QCoreApplication.translate("MainWindow", "...")`` calls.
 
-The window creates the submenu (``MainWindow.recent_menu``) and its "Clear list" action; the
-functions here fill the submenu and handle its entries. The stored list itself is kept by
+The submenu (``MainWindow.recent_menu``) and its "Clear list" action are created by
+:func:`mrfoundry.app.main_window_menus.build_menus`; the functions here fill the submenu and
+handle its entries. The stored list itself is kept by
 :mod:`mrfoundry.app.recent_projects`.
 """
 
@@ -22,8 +23,8 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app import recent_projects as stored_projects
-from mrfoundry.app.background_jobs import path_exists
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
+from mrfoundry.app.path_checks import path_exists
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow

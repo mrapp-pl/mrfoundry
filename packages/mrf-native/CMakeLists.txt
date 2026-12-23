@@ -45,4 +45,22 @@ if(MSVC)
   target_link_options(_native PRIVATE /NODEFAULTLIB:libucrt.lib /DEFAULTLIB:ucrt.lib)
 endif()
 
+# Compiler warnings of our own C++ files, as errors. Off by default, so a new compiler never breaks
+# a local `uv sync`; CI turns it on. This block stays below all targets: it covers every target
+# defined above except nanobind's library, whose headers count as system headers (no warnings).
+option(MRF_NATIVE_WARNINGS "Compile the sources of mrf-native with warnings as errors" OFF)
+if(MRF_NATIVE_WARNINGS)
+  set_target_properties(nanobind-static PROPERTIES SYSTEM ON)
+  get_property(own_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+  list(REMOVE_ITEM own_targets nanobind-static)
+  foreach(target IN LISTS own_targets)
+    if(MSVC)
+      target_compile_options(${target} PRIVATE /W4)
+    else()
+      target_compile_options(${target} PRIVATE -Wall -Wextra)
+    endif()
+    set_target_properties(${target} PROPERTIES COMPILE_WARNING_AS_ERROR ON)
+  endforeach()
+endif()
+
 install(TARGETS _native LIBRARY DESTINATION mrfoundry/native)

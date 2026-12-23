@@ -318,6 +318,35 @@ def test_memory_above_the_total_warns_and_is_accepted(open_dialog: OpenDialog) -
     assert dialog.compute_settings.memory_mode == CustomBudget(sys.maxsize)
 
 
+def test_a_hidden_memory_group_keeps_the_memory_mode(qapp: "QApplication") -> None:
+    from mrfoundry.app.compute_settings_dialog import ComputeSettingsDialog
+
+    initial = ComputeSettings(threads=2, memory_mode=CustomBudget(2 * _TOTAL_BYTES + 1))
+    dialog = ComputeSettingsDialog(_hardware(), initial, show_memory=False)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        assert dialog.memory_box.isHidden()
+        dialog.all_threads_radio.click()
+        _click_ok(dialog)
+        assert _accepted(dialog)
+        assert dialog.compute_settings == ComputeSettings(None, initial.memory_mode)
+    finally:
+        dialog.deleteLater()
+
+
+def test_the_available_threads_can_be_fewer_than_the_cores(qapp: "QApplication") -> None:
+    from mrfoundry.app.compute_settings_dialog import ComputeSettingsDialog
+
+    initial = ComputeSettings(threads=_CORES)
+    dialog = ComputeSettingsDialog(_hardware(), initial, available_threads=4)
+    try:
+        assert dialog.threads_edit.text() == "4"
+        assert f"({_CORES})" in dialog.threads_warning_label.text()
+    finally:
+        dialog.deleteLater()
+
+
 def test_a_stored_memory_above_the_total_warns_at_once(open_dialog: OpenDialog) -> None:
     dialog = open_dialog(ComputeSettings(memory_mode=CustomBudget(_TOTAL_BYTES + 1)))
     assert dialog.memory_warning_label.isVisible()

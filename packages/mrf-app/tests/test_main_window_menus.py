@@ -37,7 +37,12 @@ _MENUS: Final[dict[str, list[str]]] = {
         _SEPARATOR,
         "quit_action",
     ],
-    "analysis_menu": ["analyze_action", "find_hot_spots_action"],
+    "analysis_menu": [
+        "analyze_action",
+        "find_hot_spots_action",
+        _SEPARATOR,
+        "compute_settings_action",
+    ],
     "orientation_menu": [
         "mold_top_actions[+x]",
         "mold_top_actions[-x]",

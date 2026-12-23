@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
 
     from mrfoundry.app.main_window import MainWindow
+    from mrfoundry.app.shortcuts_dialog import ShortcutsDialog
 
 REPO = Path(__file__).resolve().parents[3]
 PAGE = REPO / "docs/user/keyboard-shortcuts.md"
@@ -152,7 +153,7 @@ def test_the_rows_are_the_table_with_menu_texts_and_native_keys(window: MainWind
     ):
         keys = _native(key_sequences(shortcut))
         assert keys, label  # every action of the table has a key on this platform
-        action_text, keys_text = dialog.row_texts(index)
+        action_text, keys_text, _condition = dialog.row_texts(index)
         assert action_text == label
         assert "&" not in action_text
         assert keys_text.split("; ") == keys
@@ -234,16 +235,112 @@ def test_an_entry_with_a_custom_key_is_listed_with_it(
     dialog = ShortcutsDialog(actions, window, shortcuts=table)
     try:
         assert dialog.row_count() == len(table)
-        assert dialog.row_texts(1) == ["User guide", _native([QKeySequence(custom)])[0]]
+        assert dialog.row_texts(1) == ["User guide", _native([QKeySequence(custom)])[0], ""]
         assert dialog.row_texts(0)[1].split("; ") == _native(
             key_sequences(table["save_project_action"])
         )
         window.set_language("pl")
         qapp.processEvents()  # the LanguageChange event that reaches the dialog
-        assert dialog.row_texts(1) == ["Podręcznik użytkownika", _native([QKeySequence(custom)])[0]]
+        assert dialog.row_texts(1) == [
+            "Podręcznik użytkownika",
+            _native([QKeySequence(custom)])[0],
+            "",
+        ]
     finally:
         dialog.deleteLater()
     # The window's own shortcuts are unchanged.
     assert window.user_guide_action.shortcuts() == key_sequences(
         WINDOW_SHORTCUTS["user_guide_action"]
     )
+
+
+_CONDITION = {
+    "en": "Only while the 3D view has the focus",
+    "pl": "Tylko gdy widok 3D ma fokus",
+}
+
+
+def _assert_conditions(dialog: ShortcutsDialog, expected: list[str]) -> None:
+    """Check the condition of each row, on the screen and as a screen reader gets it.
+
+    The screen reader gets the keys and the condition with the action, the only cell of the
+    row that the arrow keys reach.
+    """
+    from PySide6.QtGui import QAccessible
+
+    interface = QAccessible.queryAccessibleInterface(dialog.shortcut_list)
+    columns = dialog.shortcut_list.columnCount()
+    assert dialog.row_count() == len(expected)
+    for index, condition in enumerate(expected):
+        action, keys, shown = dialog.row_texts(index)
+        assert shown == condition, action
+        cell = interface.child((index + 1) * columns)  # the header is the first row
+        assert cell.text(QAccessible.Text.Name) == action
+        assert cell.text(QAccessible.Text.Description) == (
+            f"{keys}. {condition}" if condition else keys
+        )
+
+
+@pytest.mark.gui
+def test_the_keys_that_need_the_focused_3d_view_are_marked(
+    window: MainWindow, qapp: QApplication
+) -> None:
+    window.show_keyboard_shortcuts()
+    dialog = window.shortcuts_dialog
+    assert dialog is not None
+    limited = [shortcut.view_3d_only for shortcut in WINDOW_SHORTCUTS.values()]
+    assert any(limited)
+    assert not all(limited)
+    for language, header in (("en", "Condition"), ("pl", "Warunek"), ("en", "Condition")):
+        window.set_language(language)
+        qapp.processEvents()  # the LanguageChange event that Qt posts too
+        assert dialog.shortcut_list.headerItem().text(2) == header
+        _assert_conditions(dialog, [_CONDITION[language] if only else "" for only in limited])
+
+
+@pytest.mark.gui
+def test_the_mark_comes_from_the_entry_and_not_from_its_name(window: MainWindow) -> None:
+    from mrfoundry.app.shortcuts import Shortcut
+    from mrfoundry.app.shortcuts_dialog import ShortcutsDialog
+
+    # The marks are the other way round than in the window's table.
+    table = {
+        "rotate_left_15_action": Shortcut(fallback="Left"),
+        "user_guide_action": Shortcut("HelpContents", view_3d_only=True),
+    }
+    actions = {name: getattr(window, name) for name in table}
+    dialog = ShortcutsDialog(actions, window, shortcuts=table)
+    try:
+        _assert_conditions(dialog, ["", _CONDITION["en"]])
+    finally:
+        dialog.deleteLater()
+
+
+@pytest.mark.gui
+def test_every_column_is_visible_without_scrolling(window: MainWindow, qapp: QApplication) -> None:
+    window.show_keyboard_shortcuts()
+    dialog = window.shortcuts_dialog
+    assert dialog is not None
+    for language in ("en", "pl"):
+        window.set_language(language)
+        qapp.processEvents()  # the layout follows the new texts
+        assert dialog.shortcut_list.horizontalScrollBar().maximum() == 0, language
+    # The width is no minimum: the user can make the dialog narrower, and the list scrolls.
+    fitted = dialog.width()
+    dialog.resize(dialog.minimumSizeHint())
+    qapp.processEvents()
+    assert dialog.width() < fitted
+    assert dialog.shortcut_list.horizontalScrollBar().maximum() > 0
+
+
+@pytest.mark.gui
+def test_a_large_font_does_not_make_the_dialog_wider_than_the_screen(window: MainWindow) -> None:
+    window.show_keyboard_shortcuts()
+    dialog = window.shortcuts_dialog
+    assert dialog is not None
+    font = dialog.font()
+    font.setPointSizeF(font.pointSizeF() * 3)
+    dialog.setFont(font)
+    before = dialog.width()
+    dialog.retranslate_ui()
+    assert before < dialog.width() <= dialog.screen().availableGeometry().width()

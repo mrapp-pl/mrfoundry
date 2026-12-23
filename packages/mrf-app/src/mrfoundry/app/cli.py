@@ -105,6 +105,7 @@ from mrfoundry.app.cli_args import (
     require_output_folder,
 )
 from mrfoundry.app.cli_encoding import use_utf8_when_redirected
+from mrfoundry.app.cli_entry import SigintNote, run_noting_sigint
 from mrfoundry.app.cli_hardware import add_hardware_parser
 from mrfoundry.app.cli_hot_spots import add_hot_spots_parser
 from mrfoundry.app.cli_mesh import add_mesh_parser
@@ -116,6 +117,7 @@ from mrfoundry.app.cli_project_edit import (
 )
 from mrfoundry.app.cli_step import add_step_parser
 from mrfoundry.app.logging_setup import configure_cli_logging
+from mrfoundry.app.path_checks import path_exists, path_is_dir, path_is_file
 from mrfoundry.app.project_file_name import project_output_path
 from mrfoundry.app.version import app_version
 from mrfoundry.core.units import LENGTH_UNITS, format_significant
@@ -185,6 +187,19 @@ def _main(argv: Sequence[str] | None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     configure_cli_logging(verbose=args.verbose)
+    # The command imports trimesh, which catches the KeyboardInterrupt of a Ctrl-C while it
+    # loads its optional dependencies: noted, so that the command ends there all the same.
+    return run_noting_sigint(
+        lambda sigint: _run_command(args, sigint, started_as_program=argv is None)
+    )
+
+
+def _run_command(args: argparse.Namespace, sigint: SigintNote, *, started_as_program: bool) -> int:
+    """Run the chosen command, report its error or Ctrl-C, and return the exit code.
+
+    A command that returned its code has finished its work: its code stands, also when a
+    library swallowed a SIGINT while it ran.
+    """
     out = _StdoutGuard(sys.stdout) if sys.stdout is not None else None
     code = EXIT_OK
     try:
@@ -201,15 +216,15 @@ def _main(argv: Sequence[str] | None) -> int:
         return code
     # ModelImportError is a ValueError: caught here without importing the model readers.
     except (OSError, ValueError, MemoryError, ProjectFileError) as exc:
-        if _caused_by_interrupt(exc):
-            return _interrupted(started_as_program=argv is None)
+        if sigint.came or _caused_by_interrupt(exc):
+            return _interrupted(started_as_program=started_as_program)
         _print_error(f"error: {exc}")
         return EXIT_ERROR
     except KeyboardInterrupt:  # Ctrl-C: not an Exception, so it is caught on its own
-        return _interrupted(started_as_program=argv is None)
+        return _interrupted(started_as_program=started_as_program)
     except Exception as exc:
-        if _caused_by_interrupt(exc):  # e.g. OCP's ImportError raised from a Ctrl-C
-            return _interrupted(started_as_program=argv is None)
+        if sigint.came or _caused_by_interrupt(exc):  # e.g. OCP's ImportError raised from a Ctrl-C
+            return _interrupted(started_as_program=started_as_program)
         _log.exception("unexpected error in 'mrf %s'", args.command)
         _print_error(f"error: unexpected {type(exc).__name__}: {exc}")
         return EXIT_ERROR
@@ -480,7 +495,7 @@ def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     # A folder gets its own error, as import_casting_model gives it one (worded "folder" like
     # the other CLI errors); the project commands keep "not found" for a folder, see
     # _require_project_file.
-    if model.is_dir():
+    if path_is_dir(model):
         raise IsADirectoryError(f"casting model path is a folder, not a file: {model}")
     require_casting_model_file(model)  # not found, or not a regular file (a named pipe, ...)
     # The given name is checked before ``.mrcast`` is added (as the desktop app's Save as
@@ -488,10 +503,12 @@ def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     require_output_folder(given)
     output = project_output_path(given)
     for path in (given, output):
-        if path.resolve() == model.resolve() or (path.exists() and os.path.samefile(path, model)):
+        if path.resolve() == model.resolve() or (
+            path_exists(path) and os.path.samefile(path, model)
+        ):
             raise ValueError(f"the project file must differ from the casting model file: {path}")
     require_output_folder(output)
-    if output.exists() and not args.force:
+    if path_exists(output) and not args.force:
         raise FileExistsError(f"project file already exists: {output} (use --force)")
     registry = build_registry()
     unit: str | None = args.unit
@@ -539,7 +556,7 @@ def _require_project_file(project: str | Path) -> Path:
     code 1.
     """
     path = Path(project)
-    if not path.is_file():
+    if not path_is_file(path):
         raise FileNotFoundError(f"project file not found: {path}")
     return path
 

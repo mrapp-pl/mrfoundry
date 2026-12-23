@@ -5,7 +5,8 @@ those modules, so they take the shared names from here, not from ``cli``. The de
 uses :func:`positive_length` too (:mod:`mrfoundry.app.analysis_resolution`), and importing
 it from here does not load the CLI and its command modules.
 
-This module imports only the standard library and does not import Qt.
+This module imports only the standard library and :mod:`mrfoundry.app.path_checks` (standard
+library only as well), and does not import Qt.
 """
 
 from __future__ import annotations
@@ -16,6 +17,8 @@ import sys
 import unicodedata
 from pathlib import Path
 from typing import Final
+
+from mrfoundry.app.path_checks import path_is_dir
 
 __all__ = [
     "EXIT_ERROR",
@@ -82,15 +85,22 @@ def project_name(text: str) -> str:
 
     Format characters (Unicode category ``Cf``, such as U+200B ZERO WIDTH SPACE, U+FEFF and
     U+202E RIGHT-TO-LEFT OVERRIDE) mostly do not show on screen, and some reorder the text.
+    Bytes on the command line that are not valid UTF-8 reach Python as lone surrogates, which
+    a project file cannot hold.
 
     Raises:
-        argparse.ArgumentTypeError: ``text`` is empty, blank, has a line break or has a
-            format character; the message names the first format character's code point.
+        argparse.ArgumentTypeError: ``text`` is empty, blank, has a line break, has a lone
+            surrogate or has a format character; the message names the first format
+            character's code point.
     """
     if not text.strip():
         raise argparse.ArgumentTypeError("must not be empty")
     if text.splitlines() != [text]:
         raise argparse.ArgumentTypeError("must be a single line")
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise argparse.ArgumentTypeError("must be valid text (UTF-8)") from None
     for char in text:
         if unicodedata.category(char) == "Cf":
             raise argparse.ArgumentTypeError(
@@ -106,8 +116,8 @@ def require_output_folder(output: Path) -> None:
     """
     if output == Path("."):
         raise ValueError("no output file given")
-    if output.is_dir():
+    if path_is_dir(output):
         raise ValueError(f"output path is a folder: {output}")
     folder = output.parent
-    if not folder.is_dir():
+    if not path_is_dir(folder):
         raise FileNotFoundError(f"output folder not found: {folder}")
