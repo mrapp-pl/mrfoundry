@@ -3,6 +3,9 @@
 A count that passed the voxel-count check is rounded as usual: a given wall gets exactly the
 minimum across it, the layout rounding may leave a hair less (3.9999999), and the analysis has
 no warning, so the line reads "4.0", not "3.9999999" (issue #962).
+
+A count far below the minimum never reads as zero either, in the info line and in the warnings
+(issue #1996).
 """
 
 from collections.abc import Iterator
@@ -13,10 +16,14 @@ import numpy as np
 import pytest
 
 from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.analysis.hot_spots import HOT_SPOT_VOXELS_ACROSS_QUANTITY
 from mrfoundry.app.field_analysis import ShownAnalysis
 from mrfoundry.app.wall_text import voxel_count_below
 from mrfoundry.mesh import VoxelGrid
-from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.resolution import (
+    VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
+    VOXELS_ACROSS_WALL_QUANTITY,
+)
 from mrfoundry.project import AnalysisInputRef, AnalysisRecord, AnalysisWarning
 
 if TYPE_CHECKING:
@@ -96,7 +103,7 @@ def _voxel_line(
 @pytest.mark.gui
 @pytest.mark.parametrize(
     ("voxels", "shown"),
-    [(3.996, "3.996"), (3.5, "3.50"), (3.9999999996, "3.9999999996")],
+    [(3.996, "3.996"), (3.5, "3.50"), (3.9999999996, "3.9999999996"), (0.0002, "0.0002")],
 )
 def test_a_flagged_voxel_count_does_not_look_like_the_minimum(
     qapp: "QApplication", voxels: float, shown: str
@@ -131,8 +138,43 @@ def test_the_polish_voxel_count_below_the_minimum_has_a_comma(
 
     template = QCoreApplication.translate("FieldPanel", _TEMPLATE)
     assert template != _TEMPLATE, "no Polish translation"
-    line = _voxel_line(3.996, flagged=True, template=template, decimal_point=",")
-    assert line == template.format(count="3,996", minimum="4")
+    for voxels, shown in ((3.996, "3,996"), (0.0002, "0,0002")):
+        line = _voxel_line(voxels, flagged=True, template=template, decimal_point=",")
+        assert line == template.format(count=shown, minimum="4")
+
+
+def _warning_message(quantity: str, decimal_point: str) -> str:
+    """The panel's message for a count of 0.0002 voxels, far below the minimum."""
+    from mrfoundry.app.field_panel import FieldPanel
+
+    panel = FieldPanel()
+    panel.decimal_point = lambda: decimal_point
+    return panel.warning_message(_too_few(0.0002).model_copy(update={"quantity": quantity}))
+
+
+_COUNT_WARNINGS = [
+    VOXELS_ACROSS_WALL_QUANTITY,
+    VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
+    HOT_SPOT_VOXELS_ACROSS_QUANTITY,
+]
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("quantity", _COUNT_WARNINGS)
+def test_a_warning_never_shows_a_small_voxel_count_as_zero(
+    qapp: "QApplication", quantity: str
+) -> None:
+    assert "only 0.0002 voxels" in _warning_message(quantity, ".").lower()
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("quantity", _COUNT_WARNINGS)
+def test_a_polish_warning_never_shows_a_small_voxel_count_as_zero(
+    qapp: "QApplication", polish: None, quantity: str
+) -> None:
+    message = _warning_message(quantity, ",")
+    assert "voxels" not in message, "no Polish translation"
+    assert " 0,0002 " in message
 
 
 @pytest.mark.parametrize(
@@ -148,3 +190,31 @@ def test_voxel_count_below_never_reads_as_the_minimum(value: float, shown: str) 
     text = voxel_count_below(value, _MINIMUM)
     assert text == shown
     assert float(text) < _MINIMUM
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        (0.0002, "0.0002"),
+        (0.00346, "0.00346"),
+        (0.0049999, "0.005"),
+        (0.0000234, "0.0000234"),
+        (0.009999, "0.01"),
+        # From 0.01 up two decimals, as before; no voxels at all is a true zero.
+        (0.01, "0.01"),
+        (0.0149, "0.01"),
+        (0.09, "0.09"),
+        (0.0, "0.00"),
+    ],
+)
+@pytest.mark.parametrize("minimum", [_MINIMUM, None])
+def test_a_voxel_count_above_zero_never_reads_as_zero(
+    value: float, shown: str, minimum: float | None
+) -> None:
+    text = voxel_count_below(value, minimum)
+    assert text == shown
+    assert (float(text) > 0.0) == (value > 0.0)
+
+
+def test_a_small_voxel_count_never_reads_as_a_small_minimum() -> None:
+    assert voxel_count_below(0.009999, 0.01) == "0.009999"
