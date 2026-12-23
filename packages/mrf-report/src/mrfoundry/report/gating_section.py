@@ -192,6 +192,13 @@ def _check_same_calculation(inputs: GatingInputs, calculation: GatingCalculation
         velocities = sizing.velocities
         pairs.append(
             (
+                "effective_head_method of the loss coefficient",
+                inputs.loss_coefficient.effective_head_method,
+                sizing.loss_coefficient_head_method,
+            )
+        )
+        pairs.append(
+            (
                 "velocity_limit",
                 float(inputs.velocity_limit.velocity_limit_m_per_s.value),
                 velocities.velocity_limit_m_per_s,
@@ -339,6 +346,14 @@ def _inputs_table(inputs: GatingInputs, *, used: bool) -> str:
             _number(mu.value),
             _keys(mu.source_keys),
             _NO_RANGE if mu.valid_range is None else _e(mu.valid_range.format_bounds()),
+        ),
+        (
+            "Effective-head method of mu",
+            "<strong>not stated</strong>"
+            if mu.effective_head_method is None
+            else _e(mu.effective_head_method),
+            _keys(mu.source_keys),
+            _NOT_APPLICABLE,
         ),
         _sourced("Gravity g", inputs.gravity_m_per_s2, "m/s2"),
         _given("Mold class", _e(inputs.mold_class)),

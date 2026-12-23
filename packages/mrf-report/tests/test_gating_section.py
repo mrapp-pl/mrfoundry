@@ -60,6 +60,7 @@ def _inputs(**changes: Any) -> GatingInputs:
             value=0.5,
             source_keys=("FakeMu2000", "FakeMu2001"),
             valid_range=ValidityRange(min=0.4, max=0.6, unit="1"),
+            effective_head_method="fill_profile",
         ),
         gravity_m_per_s2=SourcedValue(10.0, ("FakeGravity2000",)),
         mold_class="sand",
@@ -161,6 +162,10 @@ def test_every_input_is_shown_with_its_source_and_range() -> None:
     assert _row(out, "Number of ingates") == ["2", *given]
     assert _row(out, "Liquid density") == ["7000.0 kg/m3", "FakeLiquid2000", "none stated"]
     assert _row(out, "Loss coefficient mu") == ["0.5", "FakeMu2000, FakeMu2001", "[0.4, 0.6]"]
+    assert _row(out, "Effective-head method of mu")[:2] == [
+        "fill_profile",
+        "FakeMu2000, FakeMu2001",
+    ]
     assert _row(out, "Gravity g") == ["10.0 m/s2", "FakeGravity2000", "none stated"]
     assert _row(out, "Mold class") == ["sand", *given]
     ratio = "Gating ratio (sprue bottom : runner : ingates)"
@@ -212,6 +217,7 @@ def test_every_parameter_without_a_source_is_shown_as_such() -> None:
     ):
         assert _row(out, label)[1] == TODO, label
     assert _row(out, "Loss coefficient mu")[2] == "none stated"
+    assert _row(out, "Effective-head method of mu")[0] == "not stated"
     assert _row(out, "Velocity limit verified for the alloy family")[0] == "no"
     assert "not verified for the alloy family" in out
     for label in ("Face area per filter from the capacity", "Face area per filter from the choke"):
@@ -691,6 +697,13 @@ def test_the_same_input_gives_the_same_bytes() -> None:
             )
         },
         {"filters": None},
+        {
+            "loss_coefficient": LossCoefficientInput(
+                value=0.5,
+                source_keys=("FakeMu2000", "FakeMu2001"),
+                effective_head_method="two_heights",
+            )
+        },
     ],
     ids=lambda changes: next(iter(changes)),
 )
