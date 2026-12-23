@@ -168,6 +168,9 @@ def test_reader_that_returns_a_null_shape_is_reported(
         def ReadFile(self, _path: str) -> Any:
             return IFSelect_RetDone
 
+        def ReadStream(self, _name: str, _stream: object) -> Any:
+            return IFSelect_RetDone
+
         def SetSystemLengthUnit(self, _unit: float) -> None:
             pass
 

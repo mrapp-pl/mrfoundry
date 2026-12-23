@@ -15,18 +15,21 @@ has no ``data/``) a stored profile is not loaded and the status bar says why. A 
 cannot be read counts as not there, and the log has the reason.
 
 The result is a permanent label in the status bar: the profile name and revision when it
-loads, a draft warning when it is a draft, and the problem when it does not load.
+loads, a draft warning when it is a draft, and the problem when it does not load. Only a chosen
+directory that cannot be stored (its path is not valid UTF-8) gets a message box, because the
+status bar goes on showing the profile stored before.
 Material > Alloy (:mod:`mrfoundry.app.alloy_dialog`) offers the alloys of this profile; nothing
 else in the app uses it yet.
 """
 
 import logging
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtGui import QFontMetrics
-from PySide6.QtWidgets import QFileDialog
+from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from mrfoundry.app.cli_profile import public_layer
 from mrfoundry.app.profile_setting import (
@@ -50,6 +53,10 @@ PROFILE_LABEL_OBJECT_NAME: Final = "profileStatusLabel"
 PROFILE_LABEL_MAX_WIDTH_PX: Final = 480
 """Widest the status bar label gets; a longer text is cut in the middle (the tool tip has all
 of it), so a long path or error leaves room for the other status bar messages."""
+
+_REPLACEMENT_CHARACTER: Final = "\ufffd"
+"""What Qt puts in a path it decodes for each byte that is not valid UTF-8. The result names
+another file, unless a file name really holds this character."""
 
 
 def check_profile(window: "MainWindow") -> ProfileSettingCheck | None:
@@ -90,14 +97,64 @@ def choose_profile_dialog(window: "MainWindow") -> bool:
     )
     if not path:
         return False
-    set_profile_dir(window, Path(path))
+    directory = Path(path)
+    if _REPLACEMENT_CHARACTER in path and not os.path.exists(directory):
+        # Storing it would replace the stored directory with one that does not exist.
+        check_profile(window)
+        _show_not_stored(window, directory)
+    else:
+        set_profile_dir(window, directory)
     return True
 
 
 def set_profile_dir(window: "MainWindow", directory: Path) -> ProfileSettingCheck | None:
-    """Store ``directory`` as the foundry profile directory and check it."""
-    save_profile_dir(window._settings, directory)
-    return check_profile(window)
+    """Store ``directory`` as the foundry profile directory and check it.
+
+    When the directory cannot be stored, the one stored before stays and is checked, and a
+    message box says so.
+    """
+    stored = save_profile_dir(window._settings, directory)
+    check = check_profile(window)
+    if stored is None:
+        _show_not_stored(window, directory)
+    return check
+
+
+def _show_not_stored(window: "MainWindow", directory: Path) -> None:
+    """Tell the user that ``directory`` was not stored and which profile stays in use.
+
+    The text holds paths, so the box shows it as plain text: Qt would read a name that looks
+    like markup as rich text. A lone surrogate, which Qt would drop, is written as an escape.
+    """
+    kept = load_profile_dir(window._settings)
+    if kept is None:
+        text = QCoreApplication.translate(
+            "MainWindow",
+            "The foundry profile directory {directory} was not stored: its path contains "
+            "characters that are not valid UTF-8.\n\nNo foundry profile is set.",
+        ).format(directory=directory)
+    else:
+        text = QCoreApplication.translate(
+            "MainWindow",
+            "The foundry profile directory {directory} was not stored: its path contains "
+            "characters that are not valid UTF-8.\n\nThe directory chosen before stays set: "
+            "{kept}\n{status}",
+        ).format(
+            directory=directory,
+            kept=kept,
+            status=profile_status_text(window),
+        )
+    box = QMessageBox(
+        QMessageBox.Icon.Warning,
+        QCoreApplication.translate("MainWindow", "Foundry profile not changed"),
+        "",
+        QMessageBox.StandardButton.Ok,
+        window,
+    )
+    box.setTextFormat(Qt.TextFormat.PlainText)
+    box.setText(text.encode("utf-8", "backslashreplace").decode("utf-8"))
+    box.exec()
+    box.deleteLater()
 
 
 def forget_profile_dir(window: "MainWindow") -> None:

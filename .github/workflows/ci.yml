@@ -55,6 +55,15 @@ jobs:
       - name: mypy
         run: uv run mypy
 
+      # `uv sync` hides the output of a successful build and may reuse a cached one. `uv build`
+      # prints the compiler output and always compiles. The wheel is thrown away: the tests run
+      # on the module that `uv sync` installed.
+      - name: Compiler warnings of mrf-native (as errors)
+        run: >-
+          uv build --wheel --package mrf-native
+          --out-dir "${{ runner.temp }}/mrf-native-warnings"
+          --config-setting cmake.define.MRF_NATIVE_WARNINGS=ON
+
       - name: pytest (not slow)
         run: uv run pytest -m "not slow"
 
