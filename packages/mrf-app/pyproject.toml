@@ -18,6 +18,7 @@ dependencies = [
     "mrf-geometry",
     "mrf-mesh",
     "mrf-analysis",
+    "mrf-rules",
     "mrf-cad",
     "mrf-workflow",
     "mrf-report",
