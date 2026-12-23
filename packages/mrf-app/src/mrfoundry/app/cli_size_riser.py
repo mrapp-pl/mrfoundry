@@ -86,7 +86,7 @@ def add_size_riser_parser(commands: argparse._SubParsersAction[argparse.Argument
     )
     parser.add_argument(
         "--margin",
-        type=_positive_number,
+        type=positive_length,
         required=True,
         metavar="X",
         help="safety margin of the riser over the zone, dimensionless; 1 means no margin",
@@ -99,13 +99,13 @@ def add_size_riser_parser(commands: argparse._SubParsersAction[argparse.Argument
     )
     parser.add_argument(
         "--chvorinov-exponent",
-        type=_positive_number,
+        type=positive_length,
         metavar="N",
         help="exponent of Chvorinov's rule; required with --margin-basis time, and only there",
     )
     parser.add_argument(
         "--height-to-diameter",
-        type=_positive_number,
+        type=positive_length,
         required=True,
         metavar="R",
         help="height of the riser divided by its diameter",
@@ -121,13 +121,13 @@ def add_size_riser_parser(commands: argparse._SubParsersAction[argparse.Argument
     )
     parser.add_argument(
         "--fed-volume-cm3",
-        type=_positive_number,
+        type=positive_length,
         metavar="V",
         help="volume of the fed zone, in cm3 (feed volume check)",
     )
     parser.add_argument(
         "--feed-efficiency",
-        type=_positive_number,
+        type=positive_length,
         metavar="E",
         help=(
             "largest fraction of the riser volume the shrinkage cavity may take up, the riser's "
@@ -160,28 +160,16 @@ def add_size_riser_parser(commands: argparse._SubParsersAction[argparse.Argument
     parser.set_defaults(handler=run_size_riser)
 
 
-def _positive_number(text: str) -> float:
-    value = _finite_number(text)
-    if value <= 0.0:
-        raise argparse.ArgumentTypeError(f"must be positive and finite, got {text!r}")
-    return value
-
-
 def _non_negative_number(text: str) -> float:
-    value = _finite_number(text)
-    if value < 0.0:
-        raise argparse.ArgumentTypeError(f"must be 0 or more and finite, got {text!r}")
-    return value
-
-
-def _finite_number(text: str) -> float:
     try:
         value = float(text)
     except ValueError:
-        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
-    if not math.isfinite(value):
-        raise argparse.ArgumentTypeError(f"must be finite, got {text!r}")
-    return value
+        value = math.nan  # positive_length reports it
+    if value == 0.0:
+        return 0.0  # also for "-0", so that no "-0" is printed
+    if value < 0.0:
+        raise argparse.ArgumentTypeError(f"must be 0 or more and finite, got {text!r}")
+    return positive_length(text)
 
 
 def run_size_riser(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:

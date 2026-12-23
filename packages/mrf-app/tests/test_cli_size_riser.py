@@ -191,6 +191,13 @@ def test_the_feed_volume_check_is_that_of_the_rule(
     )
 
 
+def test_a_negative_zero_shrinkage_is_printed_as_zero(capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main([*_argv(SIZING, _without(CHECK, "--shrinkage")), "--shrinkage=-0.0"]) == 0
+    captured = capsys.readouterr()
+    assert _values(captured.out)["feed volume required"] == "0 cm3"
+    assert "-0" not in captured.out + captured.err
+
+
 def test_with_every_source_no_warning_is_printed_and_the_keys_are_listed(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -302,7 +309,7 @@ _NUMBERS = [
     [
         (option, value)
         for option in _NUMBERS
-        for value in ("0", "-1", "nan", "inf", "-inf", "many")
+        for value in ("0", "-1", "nan", "inf", "-inf", "many", "1e-310")
         if (option, value) != ("--shrinkage", "0")  # no shrinkage is a valid input of the rule
     ],
 )
@@ -322,7 +329,7 @@ def test_an_invalid_number_is_an_error_line_that_names_the_option(
     [
         ({"--feed-efficiency": "1.5"}, "feed_efficiency = 1.5 is above 1"),
         ({"--shrinkage": "1"}, "shrinkage = 1.0 must be below 1"),
-        ({"--margin": "1e-310"}, "must be a normal float"),
+        ({"--zone-modulus-mm": "1e-306"}, "must be a normal float"),
         ({"--zone-modulus-mm": "1e200"}, "outside the normal floating-point range"),
         ({"--zone-modulus-mm": "1e104"}, "too large to show"),
         ({"--margin-source": "two words"}, "not a valid BibTeX key"),
