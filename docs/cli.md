@@ -912,7 +912,8 @@ and is not a filling simulation. What it leaves out is listed in the module docs
 
 ```text
 $ mrf gating --help
-usage: mrf gating [-h] --inputs FILE [--json PATH] [--force] project
+usage: mrf gating [-h] --inputs FILE [--json PATH] [--html PATH] [--force]
+                  project
 
 Calculate the choke, the areas of the gating system and the ingate velocities
 for the casting model and the mold top of the project, with the inputs of a
@@ -928,7 +929,10 @@ options:
   --inputs FILE  the TOML file with the inputs, in SI units
   --json PATH    also write the result as JSON, in SI units, with the inputs,
                  the warnings and the source keys
-  --force        overwrite the JSON file if it exists
+  --html PATH    also write the calculation as one self-contained HTML page,
+                 with the inputs, the warnings, the sources and the limits of
+                 the model
+  --force        overwrite the JSON or HTML file if it exists
 ```
 
 The project needs a mold top; without one the command stops and names `mrf set-mold`. The gate
@@ -995,7 +999,7 @@ capacity_kg_per_m2 = { value = 10000.0, source_keys = ["FakeFilter2000"] }
 ```
 
 ```text
-$ mrf gating block.mrcast --inputs gating.toml --json gating.json
+$ mrf gating block.mrcast --inputs gating.toml --json gating.json --html gating.html
 model: quasi-steady hydraulic calculation, not validated against measured pours and not a filling simulation
 stored: nothing is stored in the project
 mold top: +z
@@ -1049,6 +1053,7 @@ ingate 2: moved 0 mm to the casting surface, level above the reference gate leve
 source keys: FakeSolid2000, FakeS2000, FakeMu2000, FakeGravity2000, FakeLiquid2000, FakeRatio2000, FakeLimit2000, FakeFilter2000
 warnings: 1
 wrote gating.json
+wrote gating.html
 warning: the volume profile covers the casting alone: the risers fill together with it, but only their volume is known, not their shape, so the effective head leaves them out; their mass is in the poured mass
 ```
 
@@ -1083,6 +1088,17 @@ warning: the volume profile covers the casting alone: the risers fill together w
   marked `(not used)`, and `null` is an input that was not given. An existing file is replaced only
   with `--force`, and the project and the input file never. When the file cannot be written, nothing
   is printed but the `error:` line (exit code 1).
+- `--html` also writes the calculation to one self-contained HTML page with the styles of the
+  project report; nothing in it is loaded from the network. It shows the same result and warnings
+  as the terminal, with the project name, the inputs with their sources and validity ranges, and
+  the limits of the model. The page says that the model is not validated against measured pours and
+  that the calculation is not stored in the project. A result without a pour time gives a page too.
+  The file is written by the rules of the JSON file, and the two must be different files. The
+  content is HTML whatever the suffix of the file; a PDF is not written.
+- With `--json` and `--html` in one call, both paths are checked and both texts are made before
+  anything is written. The JSON file is written first. When it fails, the HTML file is not written.
+  When the HTML file fails after it, the JSON file is complete and stays, and the `error:` line says
+  so (exit code 1, no result printed). An HTML file from before is then unchanged.
 
 ### `mrf report`
 

@@ -6,6 +6,7 @@ source keys that name no real source.
 
 from __future__ import annotations
 
+import html
 import io
 import json
 import os
@@ -27,6 +28,7 @@ from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.core.profile import MassBasis
 from mrfoundry.core.validity import Result
 from mrfoundry.project import Project, load_project, save_project
+from mrfoundry.report.gating_section import render_gating_section
 from mrfoundry.rules.gating import FilterCriterion, GatingElement
 from mrfoundry.workflow import (
     ENTERED_INGATE_AREA_QUANTITY,
@@ -385,8 +387,20 @@ def test_the_warnings_of_the_model_import_are_printed_and_written(
         lambda *args, **kwargs: _Imported(real(*args, **kwargs)),
     )
     output = project.with_name("out.json")
-    code, out, err = _main(capsys, "gating", project, "--inputs", _write(project), "--json", output)
+    page = project.with_name("out.html")
+    argv: list[str | Path] = [
+        "gating",
+        project,
+        "--inputs",
+        _write(project),
+        "--json",
+        output,
+        "--html",
+        page,
+    ]
+    code, out, err = _main(capsys, *argv)
     assert code == cli.EXIT_OK
+    assert "<li>fictitious import warning</li>" in page.read_text("utf-8")
     assert err.splitlines()[0] == "warning: fictitious import warning"
     assert _lines(out)["warnings"] == str(len(err.splitlines()))
     document = json.loads(output.read_text("utf-8"))
@@ -845,6 +859,191 @@ def test_a_failed_write_prints_no_result_and_keeps_the_old_file(
     assert (code, out) == (cli.EXIT_ERROR, "")
     assert "cannot write the JSON file: No space left on device" in err
     assert output.read_text("utf-8") == "old"
+
+
+# ---------------------------------------------------------------------------
+# HTML
+# ---------------------------------------------------------------------------
+
+
+def test_the_html_page_has_the_section_of_the_printed_result(
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import mrfoundry.workflow as workflow
+
+    results: list[tuple[GatingInputs, Result[GatingCalculation]]] = []
+
+    def calculate(mesh: Any, up: Any, inputs: GatingInputs) -> Result[GatingCalculation]:
+        results.append((inputs, calculate_gating(mesh, up, inputs)))
+        return results[-1][1]
+
+    monkeypatch.setattr(workflow, "calculate_gating", calculate)
+    inputs = _write(project, _changed(('["FakeRatio2000"]', "[]")) + FILTERS)
+    plain = _main(capsys, "gating", project, "--inputs", inputs)
+    results.clear()
+    output = project.with_name("out.html")
+    before = project.read_bytes()
+    code, out, err = _main(capsys, "gating", project, "--inputs", inputs, "--html", output)
+    assert code == cli.EXIT_OK, err
+    assert (out, err) == (plain[1] + f"wrote {output}\n", plain[2])
+    assert project.read_bytes() == before
+
+    ((used, result),) = results  # calculated once
+    page = output.read_text("utf-8")
+    assert render_gating_section(used, result) in page
+    assert result.warnings
+    assert all(html.escape(warning.message) in page for warning in result.warnings)
+    name = load_project(project).project.name
+    assert f"<title>{name} - mrFOUNDRY gating calculation</title>" in page
+    assert "<td>+z</td>" in page
+    assert "<td>the input file</td>" in page
+    assert "not validated against measured pours" in page
+    assert "not stored in the project" in page
+
+
+def test_the_html_page_says_that_the_gate_level_is_that_of_the_parting_plane(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _set_mold(capsys, project, "--parting-height", "20")
+    output = project.with_name("out.html")
+    inputs = _write(project, _changed((GATE_LEVEL, "")))
+    code, _, err = _main(capsys, "gating", project, "--inputs", inputs, "--html", output)
+    assert code == cli.EXIT_OK, err
+    assert "<td>the parting plane of the project (the input" in output.read_text("utf-8")
+
+
+def test_a_result_without_a_sizing_gives_a_page(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    inputs = _write(project, _changed((MANUAL, CHART)))
+    output = project.with_name("out.html")
+    code, out, err = _main(capsys, "gating", project, "--inputs", inputs, "--html", output)
+    assert code == cli.EXIT_OK, err
+    assert "not calculated" in _lines(out)
+    result = _expected(project, inputs)
+    assert result.value.sizing is None
+    page = output.read_text("utf-8")
+    assert render_gating_section(read_gating_input_file(inputs).to_inputs(), result) in page
+    assert page.endswith("</body></html>\n")
+
+
+def test_a_hostile_project_name_is_escaped_in_the_html_page(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    name = "</title><script>alert('x')</script>&\u202e"
+    loaded = load_project(project)
+    save_project(loaded.project.model_copy(update={"name": name}), project, loaded.files)
+    output = project.with_name("out.html")
+    code, _, err = _main(capsys, "gating", project, "--inputs", _write(project), "--html", output)
+    assert code == cli.EXIT_OK, err
+    page = output.read_text("utf-8")
+    assert "<script" not in page
+    assert page.count(html.escape(name) + "\u202c") == 3  # title, heading and project table
+
+
+def test_an_existing_html_file_is_replaced_only_with_force(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    output, json_output = project.with_name("out.html"), project.with_name("out.json")
+    output.write_text("old", encoding="utf-8")
+    argv: list[str | Path] = ["gating", project, "--inputs", _write(project)]
+    argv += ["--json", json_output, "--html", output]
+    code, out, err = _main(capsys, *argv)
+    assert (code, out) == (cli.EXIT_ERROR, "")
+    assert err == f"error: HTML file already exists: {output} (use --force)\n"
+    assert output.read_text("utf-8") == "old"
+    assert not json_output.exists()
+    code, out, _ = _main(capsys, *argv, "--force")
+    assert code == cli.EXIT_OK
+    assert out.splitlines()[-2:] == [f"wrote {json_output}", f"wrote {output}"]
+    assert output.read_text("utf-8").startswith("<!DOCTYPE html>")
+    assert json.loads(json_output.read_text("utf-8"))["values"]
+
+
+@pytest.mark.parametrize("name", ["project", "input"])
+def test_the_html_file_never_replaces_a_file_the_command_reads(
+    project: Path, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    inputs = _write(project)
+    target = project if name == "project" else inputs
+    alias = project.with_name("alias.html")
+    os.link(target, alias)  # another name of the same file
+    before = target.read_bytes()
+    for output in (target, alias):
+        code, out, err = _main(
+            capsys, "gating", project, "--inputs", inputs, "--html", output, "--force"
+        )
+        assert (code, out) == (cli.EXIT_ERROR, "")
+        assert err == f"error: the HTML file must differ from the {name} file: {output}\n"
+        assert target.read_bytes() == before
+
+
+@pytest.mark.parametrize("exists", [False, True])
+def test_the_html_file_must_differ_from_the_json_file(
+    project: Path, capsys: pytest.CaptureFixture[str], exists: bool
+) -> None:
+    output = project.with_name("out")
+    if exists:
+        output.write_text("old", encoding="utf-8")
+    same = project.parent / ".." / project.parent.name / "out"
+    argv: list[str | Path] = [
+        "gating",
+        project,
+        "--inputs",
+        _write(project),
+        "--json",
+        output,
+        "--html",
+        same,
+    ]
+    code, out, err = _main(capsys, *argv, "--force")
+    assert (code, out) == (cli.EXIT_ERROR, "")
+    assert err == f"error: the HTML file must differ from the JSON file: {same}\n"
+    assert output.exists() is exists
+    assert not exists or output.read_text("utf-8") == "old"
+
+
+def test_when_the_html_file_fails_the_json_file_stays_and_the_error_says_so(
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real, calls = os.fsync, []
+
+    def full_disk(fd: int) -> None:
+        calls.append(fd)
+        if len(calls) == 2:
+            raise OSError(28, "No space left on device")
+        real(fd)
+
+    output, json_output = project.with_name("out.html"), project.with_name("out.json")
+    output.write_text("old", encoding="utf-8")
+    argv: list[str | Path] = ["gating", project, "--inputs", _write(project), "--force"]
+    files = sorted([*project.parent.iterdir(), json_output])
+    monkeypatch.setattr(os, "fsync", full_disk)
+    code, out, err = _main(capsys, *argv, "--html", output, "--json", json_output)
+    assert (code, out) == (cli.EXIT_ERROR, "")
+    (line,) = err.splitlines()
+    assert "cannot write the HTML file: No space left on device" in line
+    assert f"(the JSON file was written: {json_output})" in line
+    assert output.read_text("utf-8") == "old"
+    assert json.loads(json_output.read_text("utf-8"))["values"]
+    assert sorted(project.parent.iterdir()) == files  # no temporary file
+
+
+def test_when_the_json_file_fails_the_html_file_is_not_written(
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full_disk(_fd: int) -> None:
+        raise OSError(28, "No space left on device")
+
+    output, json_output = project.with_name("out.html"), project.with_name("out.json")
+    argv: list[str | Path] = ["gating", project, "--inputs", _write(project)]
+    monkeypatch.setattr(os, "fsync", full_disk)
+    code, out, err = _main(capsys, *argv, "--json", json_output, "--html", output)
+    assert (code, out) == (cli.EXIT_ERROR, "")
+    assert "cannot write the JSON file: No space left on device" in err
+    assert "was written" not in err
+    assert not output.exists()
+    assert not json_output.exists()
 
 
 # ---------------------------------------------------------------------------
