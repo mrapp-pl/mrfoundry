@@ -1,8 +1,9 @@
-"""Read the inputs of a gating calculation from a TOML file.
+"""Read and write the inputs of a gating calculation as a TOML file.
 
 :func:`read_gating_input_file` reads and checks one file. The :class:`GatingInputFile` it returns
 gives the :class:`~mrfoundry.workflow.gating.GatingInputs` of
-:func:`~mrfoundry.workflow.gating.calculate_gating`. The casting mesh and the mold-top direction
+:func:`~mrfoundry.workflow.gating.calculate_gating`. :func:`write_gating_input_file` writes such a
+content to a file that reads back to the same values. The casting mesh and the mold-top direction
 are not in the file, and nothing is stored in the project.
 
 Format
@@ -92,13 +93,22 @@ has no formula and does not repeat those checks. An error of the calculation is 
 that does not name the file, so the caller adds it. When a pour time chart does not cover the mass,
 the calculation stops before the choke and does not check the inputs of the steps that are left out
 (:mod:`mrfoundry.workflow.gating` lists them). This module does not import Qt.
+
+Writing
+-------
+
+The writer reads its own text back before it touches the file, so it writes nothing that the
+reader refuses or reads as another value. Every number is written with all the digits it needs. A
+file is written as a whole: comments and the order of the keys of a file it replaces are lost.
 """
 
 from __future__ import annotations
 
 import itertools
+import json
 import math
 import re
+import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -130,7 +140,12 @@ from mrfoundry.workflow import (
     VelocityLimitInput,
 )
 
-__all__ = ["GatingInputFile", "GatingInputFileError", "read_gating_input_file"]
+__all__ = [
+    "GatingInputFile",
+    "GatingInputFileError",
+    "read_gating_input_file",
+    "write_gating_input_file",
+]
 
 _KEY_RE: Final = re.compile(BIBTEX_KEY_PATTERN)
 _BARE_TOML_KEY_RE: Final = re.compile(r"[A-Za-z0-9_-]+")
@@ -147,7 +162,7 @@ _TOML_TYPE_NAMES: Final[Mapping[type, str]] = {
 
 
 class GatingInputFileError(Exception):
-    """A gating input file cannot be read, or a value in it is missing or not valid.
+    """A gating input file cannot be read or written, or a value in it is missing or not valid.
 
     Attributes:
         path: The file.
@@ -166,7 +181,7 @@ class GatingInputFile:
     """The checked content of a gating input file.
 
     Attributes:
-        path: The file it was read from.
+        path: The file it was read from, or is to be written to.
         gate_level_m: The reference gate level, or ``None`` when the file does not give it.
 
     The other attributes are the fields of the same name of
@@ -229,7 +244,12 @@ def read_gating_input_file(path: Path) -> GatingInputFile:
         GatingInputFileError: The file cannot be read, is not valid TOML, or has a key or a value
             that is missing, unknown or not valid.
     """
-    root = _Table(path, "", load_toml_file(path, GatingInputFileError))
+    return _content(path, load_toml_file(path, GatingInputFileError))
+
+
+def _content(path: Path, values: Mapping[str, object]) -> GatingInputFile:
+    """Check the parsed content of the file at ``path``."""
+    root = _Table(path, "", values)
     root.only_keys(
         "gate_level_m",
         "metal_level_m",
@@ -265,6 +285,145 @@ def read_gating_input_file(path: Path) -> GatingInputFile:
         flow_split=root.numbers("flow_split") if root.has("flow_split") else None,
         filters=_filters(root.table("filters")) if root.has("filters") else None,
     )
+
+
+# ---------------------------------------------------------------------------
+# Writing
+# ---------------------------------------------------------------------------
+
+_HEADER: Final = "# Inputs of a gating calculation (mrFOUNDRY). Every quantity is in SI units."
+
+
+def write_gating_input_file(content: GatingInputFile) -> None:
+    """Write ``content`` to ``content.path``, replacing the file.
+
+    :func:`read_gating_input_file` then gives the same values back. The file is replaced only
+    once the new one is complete; an error leaves it as it was.
+
+    Raises:
+        GatingInputFileError: The file cannot be written, or the format cannot hold a value of
+            ``content`` (for example NaN, an area for only some ingates or a source key with a
+            blank).
+    """
+    # Imported here: only the writer needs it, and it brings in the report.
+    from mrfoundry.app.report_export import write_report_bytes
+
+    path = content.path
+    text = _text(content)
+    if _content(path, tomllib.loads(text)) != content:
+        raise GatingInputFileError(path, "a value would not be read back as it is")
+    try:
+        write_report_bytes(path, text.encode("utf-8"), error_prefix="")
+    except UnicodeEncodeError as error:
+        raise GatingInputFileError(path, "a source key is not valid text") from error
+    except (OSError, ValueError) as error:  # ValueError: a NUL character in the path
+        reason = (error.strerror if isinstance(error, OSError) else None) or str(error)
+        raise GatingInputFileError(path, f"cannot write file: {reason}") from error
+
+
+def _text(content: GatingInputFile) -> str:
+    """The TOML text of ``content``."""
+    lines = [_HEADER, ""]
+    if content.gate_level_m is not None:
+        lines.append(f"gate_level_m = {_number(content.gate_level_m)}")
+    lines += [
+        f"metal_level_m = {_number(content.metal_level_m)}",
+        f"gating_mass_kg = {_number(content.gating_mass_kg)}",
+        f"mold_class = {_string(content.mold_class)}",
+    ]
+    if content.riser_volumes_m3:
+        lines.append(f"riser_volumes_m3 = {_numbers(content.riser_volumes_m3)}")
+    if content.flow_split is not None:
+        lines.append(f"flow_split = {_numbers(content.flow_split)}")
+    lines += [
+        f"density_liquid_kg_per_m3 = {_sourced(content.density_liquid_kg_per_m3)}",
+        f"density_solid_kg_per_m3 = {_sourced(content.density_solid_kg_per_m3)}",
+        f"gravity_m_per_s2 = {_sourced(content.gravity_m_per_s2)}",
+    ]
+
+    mu = content.loss_coefficient
+    lines += ["", "[loss_coefficient]", f"value = {_number(mu.value)}", _source_line(mu)]
+    if mu.valid_range is not None:
+        low, high = _number(mu.valid_range.min), _number(mu.valid_range.max)
+        lines.append(f"valid_range = {{ min = {low}, max = {high} }}")
+    if mu.effective_head_method is not None:
+        lines.append(f"effective_head_method = {_string(mu.effective_head_method)}")
+
+    lines += ["", *_pour_time_lines(content.pour_time)]
+    ratio = content.gating_ratio
+    lines += [
+        "",
+        "[gating_ratio]",
+        f"ratio = {_numbers(ratio.ratio)}",
+        f"system_type = {_string(ratio.system_type)}",
+        _source_line(ratio),
+        "",
+        "[velocity_limit]",
+        f"velocity_limit_m_per_s = {_sourced(content.velocity_limit.velocity_limit_m_per_s)}",
+        f"verified = {'true' if content.velocity_limit.verified else 'false'}",
+    ]
+    for ingate in content.ingates:
+        lines += ["", "[[ingates]]", f"point_m = {_numbers(ingate.point_m)}"]
+        if ingate.area_m2 is not None:
+            lines.append(f"area_m2 = {_number(ingate.area_m2)}")
+    filters = content.filters
+    if filters is not None:
+        lines += ["", "[filters]", f"count = {filters.count}"]
+        if filters.capacity_kg_per_m2 is not None:
+            lines.append(f"capacity_kg_per_m2 = {_sourced(filters.capacity_kg_per_m2)}")
+        if filters.filter_to_choke_ratio is not None:
+            lines.append(f"filter_to_choke_ratio = {_sourced(filters.filter_to_choke_ratio)}")
+    return "\n".join(lines) + "\n"
+
+
+def _pour_time_lines(pour_time: PourTimeInput) -> list[str]:
+    match pour_time:
+        case SqrtMassPourTime():
+            return [
+                f"[pour_time.{PourTimeMethod.SQRT_MASS}]",
+                f"coefficient_s_per_sqrt_kg = {_sourced(pour_time.coefficient_s_per_sqrt_kg)}",
+                f"mass_basis = {_string(pour_time.mass_basis)}",
+            ]
+        case ChartPourTime():
+            return [
+                f"[pour_time.{PourTimeMethod.CHART}]",
+                f"mass_kg = {_numbers(pour_time.chart.x)}",
+                f"pour_time_s = {_numbers(pour_time.chart.y)}",
+                f"mass_basis = {_string(pour_time.mass_basis)}",
+                _source_line(pour_time),
+            ]
+        case ManualPourTime():
+            return [
+                f"[pour_time.{PourTimeMethod.MANUAL}]",
+                f"pour_time_s = {_number(pour_time.pour_time_s)}",
+            ]
+
+
+def _number(value: float) -> str:
+    """The shortest text that reads back to the same float (``nan`` and ``inf`` are TOML too)."""
+    return repr(float(value))
+
+
+def _numbers(values: Sequence[float]) -> str:
+    return f"[{', '.join(_number(value) for value in values)}]"
+
+
+def _string(text: str) -> str:
+    """A TOML basic string: the escapes of JSON, and DEL, which only TOML does not allow as is."""
+    return json.dumps(str(text), ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def _strings(texts: Sequence[str]) -> str:
+    return f"[{', '.join(_string(text) for text in texts)}]"
+
+
+def _source_line(value: LossCoefficientInput | ChartPourTime | GatingRatioInput) -> str:
+    return f"source_keys = {_strings(value.source_keys)}"
+
+
+def _sourced(value: SourcedValue) -> str:
+    keys = _strings(value.source_keys)
+    return f"{{ value = {_number(value.value)}, source_keys = {keys} }}"
 
 
 # ---------------------------------------------------------------------------
