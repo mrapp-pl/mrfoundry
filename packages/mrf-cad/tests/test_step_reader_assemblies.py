@@ -356,11 +356,35 @@ def test_ball_in_a_matching_socket_can_be_analyzed(tmp_path: Path) -> None:
     assert modulus.surface_area_m2 == pytest.approx(BALL_AND_BLOCK_AREA_M2, rel=TESSELLATION_RTOL)
 
 
-def test_open_solid_next_to_a_ball_in_a_socket_is_still_not_watertight(tmp_path: Path) -> None:
+@pytest.mark.xfail(
+    strict=True,
+    reason="#2192: the modulus merges the vertices of all bodies again and counts the "
+    "surface between them as cooling surface",
+)
+def test_cooling_area_of_a_ball_in_a_socket_leaves_out_the_surface_between_them(
+    tmp_path: Path,
+) -> None:
+    mesh = _read_shapes(tmp_path / "ball.step", _ball_in_socket()).mesh
+    modulus = analyze_casting_model(mesh, 2.5e-3).modulus
+
+    # The socket and the lower half of the ball touch: together one whole sphere.
+    contact_area_m2 = float(4.0 * np.pi * BALL_RADIUS_MM**2) * 1e-6
+    assert modulus.cooling_area_m2 == pytest.approx(
+        BALL_AND_BLOCK_AREA_M2 - contact_area_m2, rel=2e-2
+    )
+
+
+# Two boxes at the same place share every edge whatever the tessellation tolerance is, so
+# with them the reader always has to merge the vertices of each solid on its own.
+
+
+def test_open_solid_next_to_solids_that_share_edges_is_still_not_watertight(
+    tmp_path: Path,
+) -> None:
     shell = _open_shell(_moved(_box(), _translation(GAP_MM, 0, 0)))
     solid = BRepBuilderAPI_MakeSolid(TopoDS.Shell(shell)).Solid()
     assert solid.ShapeType() == TopAbs_SOLID
-    result = _read_shapes(tmp_path / "open_solid.step", [*_ball_in_socket(), solid])
+    result = _read_shapes(tmp_path / "open_solid.step", [_box(), _box(), solid])
 
     assert not result.mesh.is_watertight
     assert _codes(result) == [ImportWarningCode.NOT_WATERTIGHT]
@@ -368,12 +392,10 @@ def test_open_solid_next_to_a_ball_in_a_socket_is_still_not_watertight(tmp_path:
     assert "(4 edges" in result.warnings[0].message
 
 
-def test_loose_closed_shell_next_to_a_ball_in_a_socket_is_kept(tmp_path: Path) -> None:
+def test_loose_closed_shell_next_to_solids_that_share_edges_is_kept(tmp_path: Path) -> None:
     # The faces outside every solid are read too, and merged with each other.
     shell = TopExp_Explorer(_moved(_box(), _translation(GAP_MM, 0, 0)), TopAbs_SHELL).Current()
-    result = _read_shapes(tmp_path / "shell.step", [*_ball_in_socket(), shell])
+    result = _read_shapes(tmp_path / "shell.step", [_box(), _box(), shell])
 
     assert result.mesh.is_watertight
-    assert result.mesh.volume_m3 == pytest.approx(
-        BALL_AND_BLOCK_VOLUME_M3 + BOX_VOLUME_M3, rel=TESSELLATION_RTOL
-    )
+    assert result.mesh.volume_m3 == pytest.approx(3 * BOX_VOLUME_M3, rel=RTOL)
