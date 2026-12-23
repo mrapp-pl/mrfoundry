@@ -783,8 +783,9 @@ Size a cylindrical riser by the modulus method for a zone whose modulus you
 enter, and check its feed volume when --fed-volume-cm3, --feed-efficiency and
 --shrinkage are given. No value has a default: enter the ones of your alloy,
 riser type and foundry practice, with the BibTeX keys of their sources. A
-value without a source key is used with a warning. No project is read or
-written.
+value without a source key is used with a warning. The exponent, the height-
+to-diameter ratio and a margin above 1 have no validity range: a mistyped one
+gives a wrong riser without a warning about it. No project is read or written.
 
 options:
   -h, --help            show this help message and exit
@@ -844,6 +845,17 @@ has low confidence. A source key for a value that is not given is a usage error.
   `--chvorinov-exponent`, which is a usage error on the `modulus` basis.
 - `--cooling-faces`: the end faces of the riser that count as cooling surface, `none`, `top`,
   `bottom` or `both`. The side always counts.
+
+Which values are checked against a range:
+
+- A margin below 1 gives a `warning:`, on either basis: the riser then solidifies before the zone it
+  should feed. The riser is still printed and the exit code is 0.
+- A feed efficiency above 1 and a shrinkage of 1 or more are errors (exit code 1).
+- The exponent of Chvorinov's rule, the height-to-diameter ratio and a margin above 1 have no
+  validity range, because no source for one is known yet. They only have to be positive numbers. A
+  mistyped one, for example a margin in percent, gives a wrong riser without a warning about it,
+  also when the value has a source key. A run without warnings does not mean that these values are
+  right.
 
 The lines that start with `input` show every value the calculation used, as the rules got it, with
 up to 12 significant digits. Check them first: a value in the wrong unit can change the riser or the
