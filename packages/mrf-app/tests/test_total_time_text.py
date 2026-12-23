@@ -108,7 +108,7 @@ def test_format_seconds_matches_the_report(seconds: float) -> None:
 def _cli_lines(monkeypatch: pytest.MonkeyPatch, command: str, record: AnalysisRecord) -> list[str]:
     """Return the output lines of the CLI ``command`` for the stored analysis ``record``."""
     monkeypatch.setattr(
-        cli_analysis, "_run_analysis_step", lambda _args: (Path("p.mrcast"), record)
+        cli_analysis, "_run_analysis_step", lambda _args, _err: (Path("p.mrcast"), record)
     )
     out = io.StringIO()
     assert getattr(cli_analysis, command)(argparse.Namespace(), out, io.StringIO()) == 0
@@ -180,7 +180,7 @@ def test_cli_stage_times_of_negative_zero_have_no_minus_sign(
 ) -> None:
     record = _record({"grid": -0.0, "edt": 0.25})
     monkeypatch.setattr(
-        cli_analysis, "_run_analysis_step", lambda _args: (Path("p.mrcast"), record)
+        cli_analysis, "_run_analysis_step", lambda _args, _err: (Path("p.mrcast"), record)
     )
     out = io.StringIO()
     cli_analysis._analyze(argparse.Namespace(), out, io.StringIO())
