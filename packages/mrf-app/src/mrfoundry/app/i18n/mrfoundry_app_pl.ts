@@ -831,8 +831,8 @@
         <translation>Nie wszystkie wlewy doprowadzające leżą na poziomie odniesienia: najdalszy jest od niego oddalony o {offset} mm. Efektywną wysokość ciśnienia metalostatycznego i zwężkę obliczono tylko dla poziomu odniesienia wlewów doprowadzających.</translation>
     </message>
     <message>
-        <source>An ingate lies at the metal level or above it, so no metal flows through it. The flow and the ingate velocities are calculated as if it did.</source>
-        <translation>Wlew doprowadzający leży na poziomie metalu lub powyżej niego, więc metal przez niego nie płynie. Przepływ i prędkości we wlewach doprowadzających obliczono tak, jakby płynął.</translation>
+        <source>An ingate lies at the metal level or above it, so no metal flows through it. It is left out and has no velocity; the flow is divided among the ingates below the metal level, if there are any. The element areas from the gating ratio, the choke and the pour time are not adjusted.</source>
+        <translation>Wlew doprowadzający leży na poziomie metalu lub powyżej niego, więc metal przez niego nie płynie. Został pominięty i nie ma prędkości; przepływ podzielono między wlewy doprowadzające leżące poniżej poziomu metalu, jeśli takie są. Nie skorygowano pól przekroju elementów wynikających z przełożenia układu, zwężki ani czasu zalewania.</translation>
     </message>
     <message>
         <source>With the entered ingate areas the smallest element of the gating system is not the calculated choke, so the pour does not take the requested pour time.</source>

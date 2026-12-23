@@ -746,7 +746,9 @@ class FieldPanel(QDockWidget):
         if warning.quantity == INGATE_ABOVE_METAL_QUANTITY:
             return self.tr(
                 "An ingate lies at the metal level or above it, so no metal flows through it. "
-                "The flow and the ingate velocities are calculated as if it did."
+                "It is left out and has no velocity; the flow is divided among the ingates below "
+                "the metal level, if there are any. The element areas from the gating ratio, the "
+                "choke and the pour time are not adjusted."
             )
         if warning.quantity == ENTERED_INGATE_AREA_QUANTITY:
             return self.tr(

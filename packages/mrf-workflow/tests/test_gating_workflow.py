@@ -124,6 +124,12 @@ def _sizing(result: Result[GatingCalculation]) -> GatingSizing:
     return result.value.sizing
 
 
+def _velocities(result: Result[GatingCalculation]) -> rules.IngateVelocities:
+    velocities = _sizing(result).velocities
+    assert velocities is not None
+    return velocities
+
+
 def _found(result: Result[GatingCalculation]) -> list[tuple[WarningCode, str]]:
     return [(warning.code, warning.quantity) for warning in result.warnings]
 
@@ -182,7 +188,7 @@ def test_a_box_by_hand_from_end_to_end() -> None:
     assert sizing.areas.runner_m2 == pytest.approx(2.0 * choke)
     assert sizing.areas.ingate_areas_m2 == pytest.approx((choke, choke))
     # Twice the choke area: half of mu sqrt(2 g H_eff) = 0.85355 m/s.
-    assert [i.velocity_m_per_s for i in sizing.velocities.ingates] == pytest.approx(
+    assert [i.velocity_m_per_s for i in _velocities(result).ingates] == pytest.approx(
         [0.4267767] * 2, rel=1e-6
     )
 
@@ -640,6 +646,143 @@ def test_a_single_ingate_above_the_metal_gives_a_warning() -> None:
     assert (WarningCode.LOW_CONFIDENCE, INGATE_LEVEL_QUANTITY) in _found(result)
 
 
+def _with_dry_ingates(
+    *ingates: tuple[float | None, bool], **changes: Any
+) -> Result[GatingCalculation]:
+    """Ingates of (area, dry) on :data:`BOX` with the metal level at half of its height.
+
+    ``Q = 25 / (7000 * 8)`` m3/s, as in the calculation by hand above.
+    """
+    points = tuple(
+        IngateInput((0.0, 0.02 * number, 0.08 if dry else 0.0), area)
+        for number, (area, dry) in enumerate(ingates, start=1)
+    )
+    return calculate_gating(BOX, UP_Z, _inputs(metal_level_m=0.05, ingates=points, **changes))
+
+
+def test_a_dry_ingate_gets_no_flow_and_the_others_share_it_by_area() -> None:
+    result = _with_dry_ingates((6e-4, False), (5e-4, True), (3e-4, False))
+    velocities = _velocities(result)
+
+    assert [placement.left_out for placement in result.value.ingates] == [False, True, False]
+    # 4.4642857e-4 m3/s through 6e-4 + 3e-4 m2, not through 14e-4 m2.
+    assert velocities.flow_m3_per_s == pytest.approx(4.4642857e-4)
+    assert [i.area_m2 for i in velocities.ingates] == [6e-4, 3e-4]
+    assert [i.flow_m3_per_s for i in velocities.ingates] == pytest.approx(
+        [2.9761905e-4, 1.4880952e-4]
+    )
+    assert [i.velocity_m_per_s for i in velocities.ingates] == pytest.approx([0.49603175] * 2)
+
+    warning = _warning(result, INGATE_ABOVE_METAL_QUANTITY)
+    assert warning.message.startswith("ingate 2 of 3")
+    assert "left out" in warning.message
+    assert "as if it did" not in warning.message
+    assert Result[GatingCalculation].model_validate_json(result.model_dump_json()) == result
+
+
+def test_the_flow_split_of_the_engineer_is_scaled_to_the_ingates_that_are_left() -> None:
+    result = _with_dry_ingates(
+        (6e-4, False), (5e-4, True), (3e-4, False), flow_split=(0.2, 0.5, 0.3)
+    )
+    velocities = _velocities(result)
+    # 0.2 : 0.3 becomes 0.4 : 0.6.
+    assert [i.flow_m3_per_s for i in velocities.ingates] == pytest.approx(
+        [1.7857143e-4, 2.6785714e-4]
+    )
+    assert [i.velocity_m_per_s for i in velocities.ingates] == pytest.approx(
+        [0.29761905, 0.89285714]
+    )
+    # The limit is 0.5 m/s, and the warning names the ingate by its number in the input.
+    (exceeded,) = [w for w in result.warnings if w.code is WarningCode.INGATE_VELOCITY_EXCEEDED]
+    assert exceeded.message.startswith("ingate 3 of 3: ")
+
+
+def test_a_dry_ingate_keeps_its_area_from_the_gating_ratio() -> None:
+    result = _with_dry_ingates((None, False), (None, True))
+    sizing = _sizing(result)
+    # H_eff = 0.05 / 4 m, so sqrt(2 g H_eff) = 0.5 m/s and the choke is Q / (0.5 * 0.5).
+    assert sizing.choke_area_m2 == pytest.approx(1.7857143e-3)
+    # Ratio 1 : 2 : 2: each of the two ingates has the area of the choke.
+    assert sizing.areas.ingate_areas_m2 == pytest.approx((1.7857143e-3,) * 2)
+    (ingate,) = _velocities(result).ingates
+    assert ingate.flow_m3_per_s == pytest.approx(4.4642857e-4)
+    assert ingate.velocity_m_per_s == pytest.approx(0.25)
+
+
+@pytest.mark.parametrize("area", [None, 5e-4], ids=["area from the ratio", "entered area"])
+def test_without_an_ingate_below_the_metal_there_are_no_velocities(area: float | None) -> None:
+    result = _with_dry_ingates((area, True), (area, True))
+    sizing = _sizing(result)
+
+    assert sizing.velocities is None
+    assert sizing.choke_area_m2 == pytest.approx(1.7857143e-3)
+    assert sizing.flow_m3_per_s == pytest.approx(4.4642857e-4)
+    assert sizing.filters is not None
+    assert all(placement.left_out for placement in result.value.ingates)
+    dry = [w for w in result.warnings if w.quantity == INGATE_ABOVE_METAL_QUANTITY]
+    assert len(dry) == 2
+    assert all("no ingate lies below the metal level" in w.message for w in dry)
+    # Nothing is said about velocities, or a total area, that do not exist.
+    found = {w.quantity for w in result.warnings}
+    assert not found & {rules.INGATE_VELOCITY_QUANTITY, ENTERED_INGATE_AREA_QUANTITY}
+    assert Result[GatingCalculation].model_validate_json(result.model_dump_json()) == result
+
+
+@pytest.mark.parametrize("dry", [False, True])
+def test_the_choke_checks_take_the_ingates_the_metal_flows_through(dry: bool) -> None:
+    # The choke is 1.79e-3 m2: three ingates of 8e-4 m2 are wider, two of them are narrower.
+    result = _with_dry_ingates((8e-4, False), (8e-4, False), (8e-4, dry))
+    found = _found(result)
+    assert ((WarningCode.OUT_OF_RANGE, ENTERED_INGATE_AREA_QUANTITY) in found) is dry
+    assert ((WarningCode.FILTER_REQUIRES_SPRUE_CHOKE, rules.CHOKE_QUANTITY) in found) is dry
+    if dry:
+        warning = _warning(result, ENTERED_INGATE_AREA_QUANTITY)
+        assert warning.value == pytest.approx(16e-4)
+        assert "below the metal level" in warning.message
+
+
+@pytest.mark.parametrize(("dry_count", "at_the_ingates"), [(0, False), (1, False), (2, True)])
+def test_the_filter_check_counts_the_ratio_areas_the_metal_flows_through(
+    dry_count: int, at_the_ingates: bool
+) -> None:
+    # Ratio 1 : 2 : 2 with three ingates: each has 2/3 of the choke area.
+    result = _with_dry_ingates(*((None, number < dry_count) for number in range(3)))
+    expected = (WarningCode.FILTER_REQUIRES_SPRUE_CHOKE, rules.CHOKE_QUANTITY)
+    assert (expected in _found(result)) is at_the_ingates
+
+
+@pytest.mark.parametrize(
+    ("dry_area", "flow_split", "message"),
+    [
+        (1e-4, (0.5, 0.6), "add up to"),
+        (1e-4, (1.0,), "1 fractions for 2 ingates"),
+        (-1e-4, None, r"ingate_areas_m2\[1\]"),
+    ],
+    ids=["sum of the split", "length of the split", "area"],
+)
+def test_the_input_of_a_dry_ingate_is_still_checked(
+    dry_area: float, flow_split: tuple[float, ...] | None, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        _with_dry_ingates((1e-4, False), (dry_area, True), flow_split=flow_split)
+
+
+def test_a_dry_ingate_is_shown_without_a_pour_time() -> None:
+    chart = PiecewiseLinearTable(x=(1.0, 20.0), y=(5.0, 15.0), x_unit="kg", y_unit="s")
+    pour_time = ChartPourTime(chart=chart, mass_basis="gross_poured", source_keys=("Fake2000",))
+    result = _with_dry_ingates((None, False), (None, True), pour_time=pour_time)
+    assert result.value.sizing is None
+    assert [placement.left_out for placement in result.value.ingates] == [False, True]
+
+
+def test_a_result_stored_without_the_left_out_ingates_still_reads() -> None:
+    result = calculate_gating(BOX, UP_Z, _inputs())
+    stored = json.loads(result.model_dump_json())
+    for placement in stored["value"]["ingates"]:
+        assert placement.pop("left_out") is False
+    assert Result[GatingCalculation].model_validate_json(json.dumps(stored)) == result
+
+
 @pytest.mark.parametrize("height", [0.0, 10.0], ids=["at the origin", "10 m above it"])
 def test_the_rounding_of_single_precision_coordinates_is_not_another_level(height: float) -> None:
     # The rounding grows with the distance from the origin, not with the size of the casting.
@@ -668,14 +811,16 @@ def test_entered_ingate_areas_and_the_flow_split_set_the_velocities() -> None:
     result = calculate_gating(BOX, UP_Z, _inputs(ingates=_entered(6e-4, 3e-4)))
     sizing = _sizing(result)
     velocity = sizing.flow_m3_per_s / 9e-4
-    assert [i.area_m2 for i in sizing.velocities.ingates] == [6e-4, 3e-4]
-    assert [i.velocity_m_per_s for i in sizing.velocities.ingates] == pytest.approx([velocity] * 2)
+    assert [i.area_m2 for i in _velocities(result).ingates] == [6e-4, 3e-4]
+    assert [i.velocity_m_per_s for i in _velocities(result).ingates] == pytest.approx(
+        [velocity] * 2
+    )
     # The areas from the ratio stay next to them.
     assert sizing.areas.ingate_total_m2 == pytest.approx(2.0 * sizing.choke_area_m2)
     assert ENTERED_INGATE_AREA_QUANTITY not in {w.quantity for w in result.warnings}
 
     split = calculate_gating(BOX, UP_Z, _inputs(flow_split=(0.25, 0.75)))
-    flows = [i.flow_m3_per_s for i in _sizing(split).velocities.ingates]
+    flows = [i.flow_m3_per_s for i in _velocities(split).ingates]
     assert flows == pytest.approx([0.25 * sizing.flow_m3_per_s, 0.75 * sizing.flow_m3_per_s])
 
 
@@ -776,8 +921,8 @@ def test_castings_from_millimeters_to_meters(scale: float) -> None:
     assert _sizing(scaled).choke_to_literature_choke_ratio == pytest.approx(
         _sizing(base).choke_to_literature_choke_ratio, rel=1e-9
     )
-    assert _sizing(scaled).velocities.ingates[0].velocity_m_per_s == pytest.approx(
-        _sizing(base).velocities.ingates[0].velocity_m_per_s * math.sqrt(scale), rel=1e-9
+    assert _velocities(scaled).ingates[0].velocity_m_per_s == pytest.approx(
+        _velocities(base).ingates[0].velocity_m_per_s * math.sqrt(scale), rel=1e-9
     )
     assert scaled.value.masses.yield_fraction == pytest.approx(0.64)
     assert INGATE_LEVEL_QUANTITY not in {w.quantity for w in scaled.warnings}
