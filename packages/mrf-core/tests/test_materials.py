@@ -4,6 +4,7 @@ Every material, value and BibTeX key here is fictitious, made up for the tests. 
 real material data and none of it may be copied into data/materials.
 """
 
+import math
 import re
 from pathlib import Path
 
@@ -1583,7 +1584,13 @@ def test_liquidus_and_solidus_equal_the_melting_temperature(tmp_path: Path, prop
     """All liquid just above T_m, all solid just below it: so T_L = T_S = T_m by definition."""
     same = ISOTHERMAL + temperature_property(prop, 1000.0)
     assert len(load_material_file(write(tmp_path, "a.toml", same)).properties) == 3
-    for value in (999.0, 1001.0):
+    # Equal means equal: the neighboring floats are refused too, so no tolerance hides in the check.
+    for value in (
+        999.0,
+        math.nextafter(1000.0, 0.0),
+        math.nextafter(1000.0, math.inf),
+        1001.0,
+    ):
         text = ISOTHERMAL + temperature_property(prop, value)
         with pytest.raises(MaterialLoadError) as raised:
             load_material_file(write(tmp_path, "b.toml", text))
@@ -1641,3 +1648,24 @@ def test_user_liquidus_must_match_the_public_melting_temperature(tmp_path: Path)
     write(user, ISOTHERMAL_FILE, ISOTHERMAL_HEADER + liquidus + melting)
     alloy = load_materials(public, user)[ISOTHERMAL_ID]
     assert alloy.scalar("liquidus_temperature_k").value == 990.0
+
+
+@pytest.mark.parametrize("prop", ["liquidus_temperature_k", "solidus_temperature_k"])
+def test_user_melting_temperature_must_match_the_public_liquidus_and_solidus(
+    tmp_path: Path, prop: str
+) -> None:
+    """The error names a way out that works when the other value comes from the public layer."""
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    write(public, ISOTHERMAL_FILE, ISOTHERMAL + temperature_property(prop, 1000.0))
+    melting = temperature_property("melting_temperature_k", 990.0)
+    write(user, ISOTHERMAL_FILE, ISOTHERMAL_HEADER + melting)
+    with pytest.raises(MaterialLoadError, match="differs from melting_temperature_k") as raised:
+        load_materials(public, user)
+    # The user file has no such value to leave out: it has to override the public one.
+    assert f"override a {prop} of the public layer together with melting_temperature_k" in (
+        raised.value.message
+    )
+    write(user, ISOTHERMAL_FILE, ISOTHERMAL_HEADER + melting + temperature_property(prop, 990.0))
+    alloy = load_materials(public, user)[ISOTHERMAL_ID]
+    assert alloy.scalar(prop).value == 990.0

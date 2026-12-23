@@ -540,6 +540,36 @@ def test_cp_latent_alloy_that_does_not_say_where_it_freezes_is_a_warning(tmp_pat
     assert check_materials(materials, bib).warnings == []
 
 
+def test_only_a_cp_latent_alloy_is_asked_where_it_freezes(tmp_path: Path) -> None:
+    # An enthalpy table already holds the latent heat, at the temperatures where it is released.
+    enthalpy = (
+        GOOD.replace(
+            'real material."',
+            'real material."\nthermal_model = "enthalpy"\nreference_temperature_k = 300.0',
+        )
+        + """
+[[tables]]
+property = "enthalpy_j_per_kg"
+unit = "J/kg"
+temperature_k = [300.0, 1000.0]
+values = [0.0, 7.0e5]
+description = "Fictitious."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Fixture2000", page = "1" }
+"""
+    )
+    materials, bib = make_repo(tmp_path, named(enthalpy))
+    report = check_materials(materials, bib)
+    assert (report.errors, report.warnings) == ([], [])
+
+    # An alloy without thermal data declares no model, so there is no latent heat to place.
+    path = materials / "example_fictitious_alloy.toml"
+    path.write_text(GOOD, encoding="utf-8")
+    report = check_materials(materials, bib)
+    assert (report.errors, report.warnings) == ([], [])
+
+
 def test_where_an_alloy_freezes_is_checked_after_merging_the_layers(tmp_path: Path) -> None:
     materials, bib = make_repo(tmp_path, named(MELTING_ALLOY))
     user = tmp_path / "user"
