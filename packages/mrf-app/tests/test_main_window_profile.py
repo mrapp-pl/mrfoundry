@@ -387,15 +387,15 @@ def test_a_directory_that_cannot_be_checked_keeps_the_error_in_the_tool_tip(
 ) -> None:
     share = tmp_path / "share"
     error = PermissionError(13, "Permission denied", str(share))
-    is_dir = Path.is_dir
+    path_stat = Path.stat
 
-    def no_access(self: Path) -> bool:
+    def no_access(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
         if self == share.resolve():
             raise error
-        return is_dir(self)
+        return path_stat(self, follow_symlinks=follow_symlinks)
 
     window = make_window()
-    monkeypatch.setattr(Path, "is_dir", no_access)
+    monkeypatch.setattr(Path, "stat", no_access)
     window.set_profile_dir(share)
     tool_tip = _shown_tool_tip(window)
     monkeypatch.undo()
@@ -465,16 +465,16 @@ def test_the_tool_tip_shows_a_directory_and_error_with_markup_literally(
 ) -> None:
     share = tmp_path / "<b>share"
     error = PermissionError(13, "Permission <i>denied</i>", str(share))
-    is_dir = Path.is_dir
+    path_stat = Path.stat
 
-    def no_access(self: Path) -> bool:
+    def no_access(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
         if self == share.resolve():
             raise error
-        return is_dir(self)
+        return path_stat(self, follow_symlinks=follow_symlinks)
 
     window = make_window()
     with monkeypatch.context() as patch:
-        patch.setattr(Path, "is_dir", no_access)
+        patch.setattr(Path, "stat", no_access)
         window.set_profile_dir(share)
     window.set_language(language)
     lines = [

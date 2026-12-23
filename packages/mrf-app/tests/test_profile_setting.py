@@ -4,6 +4,7 @@ Tested on a temporary ``QSettings`` INI file with the fictitious profiles of
 ``tests/fixtures/profiles`` that the ``mrf profile`` tests use.
 """
 
+import os
 import shutil
 import sys
 from collections.abc import Callable
@@ -186,10 +187,10 @@ def test_a_stored_directory_that_cannot_be_checked_gives_the_reason(
     settings = _settings(tmp_path)
     save_profile_dir(settings, PROFILE_A)
 
-    def _denied(self: Path) -> bool:
+    def _denied(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
         raise PermissionError(13, "Permission denied", str(self))
 
-    monkeypatch.setattr(Path, "is_dir", _denied)
+    monkeypatch.setattr(Path, "stat", _denied)
     check = check_profile_setting(settings, public_materials_dir=PUBLIC_MATERIALS)
     assert check.problem is ProfileProblem.MISSING_DIRECTORY
     assert check.profile is None
