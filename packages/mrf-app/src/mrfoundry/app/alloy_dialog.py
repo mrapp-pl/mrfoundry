@@ -27,7 +27,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
 from PySide6.QtCore import QCoreApplication, QEvent, QItemSelectionModel, QModelIndex, QObject, Qt
-from PySide6.QtGui import QKeyEvent
+from PySide6.QtGui import QKeyEvent, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -60,6 +60,8 @@ __all__ = [
 
 _COLUMN_COUNT: Final = 6
 _LIST_MIN_HEIGHT_PX: Final = 160
+_SCREEN_MARGIN_PX: Final = 16
+"""Width of the screen left free beside a dialog as wide as the screen, for its frame."""
 
 
 class AlloyProblem(StrEnum):
@@ -120,6 +122,7 @@ class AlloyDialog(QDialog):
         self.offer = offer
         self._profile_text = profile_text
         self._current_alloy_id = current_alloy_id
+        self._is_width_fitted = False
 
         layout = QVBoxLayout(self)
         self.profile_label = QLabel(self)
@@ -215,6 +218,44 @@ class AlloyDialog(QDialog):
         ok = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
         if ok is not None:
             ok.setEnabled(self.selected_choice is not None)
+
+    # -- size --------------------------------------------------------------------------
+
+    def showEvent(self, event: QShowEvent) -> None:
+        # Only the first time: a dialog shown again keeps the size the user gave it. Before
+        # the base class, which centers the dialog on its parent by its width.
+        if not self._is_width_fitted:
+            self._is_width_fitted = True
+            self._fit_width()
+        super().showEvent(event)
+
+    def _fit_width(self) -> None:
+        """Widen the dialog to all columns of the list, but keep it within the screen.
+
+        This sets the size and no minimum for the columns, so the user can make the dialog
+        smaller again; the list then scrolls.
+        """
+        layout = self.layout()
+        assert layout is not None  # set in __init__
+        width = self.width()
+        if self.offer.choices:
+            tree = self.alloy_list
+            header = tree.header()
+            margins = self.contentsMargins() + layout.contentsMargins()
+            columns = margins.left() + margins.right()
+            columns += 2 * tree.frameWidth() + tree.verticalScrollBar().sizeHint().width()
+            for column in range(_COLUMN_COUNT):
+                tree.resizeColumnToContents(column)
+                columns += max(tree.sizeHintForColumn(column), header.sectionSizeHint(column))
+            width = max(width, columns)
+        limit = self.screen().availableGeometry().width() - _SCREEN_MARGIN_PX
+        if self.minimumSizeHint().width() > limit:
+            # A label cannot wrap inside a word, so a long alloy id or profile path would
+            # keep the dialog wider than the screen. Let the labels cut such a word off.
+            for label in (self.profile_label, self.notice_label, self.current_label):
+                label.setMinimumWidth(1)
+            layout.activate()
+        self.resize(min(width, limit), self.height())
 
     # -- texts -------------------------------------------------------------------------
 

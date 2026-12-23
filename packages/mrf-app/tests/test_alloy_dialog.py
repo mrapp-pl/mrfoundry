@@ -10,6 +10,7 @@ import io
 import time
 from collections.abc import Callable, Iterator
 from contextlib import redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -622,3 +623,108 @@ def test_the_current_alloy_line_without_materials_or_with_a_blank_id(
             assert dialog.current_text() == expected
         finally:
             dialog.deleteLater()
+
+
+# -- the width of the dialog -------------------------------------------------------------
+
+
+def _set_screen(monkeypatch: pytest.MonkeyPatch, width_px: int) -> None:
+    """Let the dialog see a screen ``width_px`` wide, whatever screen the test runs on."""
+    from PySide6.QtCore import QRect
+
+    from mrfoundry.app.alloy_dialog import AlloyDialog
+
+    class Screen:
+        def availableGeometry(self) -> QRect:
+            return QRect(0, 0, width_px, 800)
+
+    monkeypatch.setattr(AlloyDialog, "screen", lambda _dialog: Screen())
+
+
+def _columns_width(dialog: "AlloyDialog") -> int:
+    """The width all columns need for their headers and texts, in the font of the platform."""
+    tree = dialog.alloy_list
+    return sum(
+        max(tree.sizeHintForColumn(column), tree.header().sectionSizeHint(column))
+        for column in range(tree.columnCount())
+    )
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_the_dialog_opens_wide_enough_for_all_columns_and_can_be_made_smaller(
+    make_window: Callable[[], "MainWindow"],
+    monkeypatch: pytest.MonkeyPatch,
+    qapp: "QApplication",
+    language: str,
+) -> None:
+    from PySide6.QtWidgets import QTreeWidget
+
+    from mrfoundry.app.alloy_dialog import AlloyDialog, alloy_offer
+
+    _set_screen(monkeypatch, 100_000)
+    window = make_window()
+    window.set_language(language)
+    offer = alloy_offer(_profile_check(PROFILE_A), has_public_materials=True)
+    dialog = AlloyDialog(
+        offer, profile_text=lambda: "profile", current_alloy_id=None, parent=window
+    )
+    try:
+        # A larger font than the platform's, so the columns never fit the default width of a
+        # list, however narrow the platform font is.
+        font = dialog.font()
+        font.setPixelSize(20)
+        dialog.setFont(font)
+        dialog.show()
+        qapp.processEvents()
+        tree = dialog.alloy_list
+        assert _columns_width(dialog) > QTreeWidget().sizeHint().width()
+        assert tree.viewport().width() >= _columns_width(dialog)
+        assert tree.horizontalScrollBar().maximum() == 0
+
+        opened_px = dialog.width()
+        dialog.resize(1, dialog.height())  # as narrow as the dialog allows
+        qapp.processEvents()
+        narrow_px = dialog.width()
+        assert narrow_px < opened_px
+        assert tree.viewport().width() < _columns_width(dialog)
+        dialog.hide()
+        dialog.show()
+        qapp.processEvents()
+        assert dialog.width() == narrow_px  # shown again, it keeps the size the user gave it
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
+@pytest.mark.parametrize("long_text", ["sources", "alloy id", "profile", "profile, no alloys"])
+def test_the_dialog_stays_within_the_screen_for_long_texts(
+    monkeypatch: pytest.MonkeyPatch, qapp: "QApplication", long_text: str
+) -> None:
+    from mrfoundry.app.alloy_dialog import AlloyDialog, AlloyOffer, AlloyProblem, alloy_offer
+
+    screen_px = 640
+    _set_screen(monkeypatch, screen_px)
+    word = "w" * 1000  # no place to wrap; wider than the screen in any readable font
+    offer = alloy_offer(_profile_check(PROFILE_A), has_public_materials=True)
+    choice = offer.choices[0]
+    current: str | None = None
+    profile = "profile"
+    if long_text == "sources":
+        offer = replace(offer, choices=(replace(choice, source_keys=(word,)),))
+    elif long_text == "alloy id":
+        offer = replace(offer, choices=(replace(choice, alloy_id=word),))
+        current = word
+    else:
+        profile = word
+        if long_text == "profile, no alloys":
+            offer = AlloyOffer((), AlloyProblem.NO_ALLOYS, is_draft=False)
+    dialog = AlloyDialog(offer, profile_text=lambda: profile, current_alloy_id=current)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        assert dialog.width() <= screen_px
+        if long_text in ("sources", "alloy id"):  # the columns still take what there is
+            assert dialog.width() > screen_px * 0.9
+    finally:
+        dialog.close()
+        dialog.deleteLater()
