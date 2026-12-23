@@ -6,9 +6,11 @@ The section is an HTML fragment rendered from objects that already exist in ``mr
 project report: a project does not store a gating calculation.
 
 No number is calculated here. Every number comes from the inputs or from the result; the only
-arithmetic is the display conversion of lengths, areas and volumes (mm, cm2, cm3) that the rest of
-the report uses, with the exact SI value next to it. Inputs without a conversion are shown exactly,
-results are rounded to six significant digits.
+arithmetic is the display conversion, with the exact SI value next to it: lengths, areas and
+volumes in mm, cm2 and cm3 as in the rest of the report, volume flows in cm3/s, and the share of
+the casting volume that fills and the yield in percent. Inputs without a conversion are shown
+exactly, results are rounded to six significant digits; a share or a yield below 100 % gets more
+digits where six would round it to 100 %.
 
 A parameter without a source key reads ``TODO(source)``, as in the rest of the report. The limits
 repeat those of the module docstring of :mod:`mrfoundry.workflow.gating`; a test compares the two.
@@ -24,6 +26,7 @@ from mrfoundry.core.units import (
     LENGTH_ZERO_BELOW_M,
     display_zero,
     format_significant,
+    m3_to_cm3,
     m_to_mm,
 )
 from mrfoundry.core.validity import Result, RuleWarning
@@ -522,7 +525,7 @@ def _heads_table(calculation: GatingCalculation) -> str:
             ("Metal head above the gate", _length(calculation.head_m)),
             ("Levels of the volume profile", _exact(len(profile.levels_above_gate_m))),
             ("Effective head from the real shape", _length(fill.effective_head_m)),
-            ("Share of the casting volume that fills", _rounded(fill.filled_volume_fraction)),
+            ("Share of the casting volume that fills", _percent(fill.filled_volume_fraction)),
             ("Highest level reached above the gate", _length(fill.level_reached_above_gate_m)),
             ("Peak flow over mean flow", _rounded(fill.peak_to_mean_flow_ratio)),
             (
@@ -543,7 +546,7 @@ def _masses_table(calculation: GatingCalculation) -> str:
             ("Riser masses", risers or "no risers"),
             ("Gating system mass", _rounded(masses.gating_mass_kg, "kg")),
             ("Gross poured mass", _rounded(masses.gross_poured_mass_kg, "kg")),
-            ("Yield (casting mass over gross poured mass)", _rounded(masses.yield_fraction)),
+            ("Yield (casting mass over gross poured mass)", _percent(masses.yield_fraction)),
         ]
     )
 
@@ -594,7 +597,7 @@ def _sizing_table(sizing: GatingSizing, *, areas_entered: bool) -> str:
             ("Sprue bottom area", _area(areas.sprue_bottom_m2)),
             ("Runner area", _area(areas.runner_m2)),
             ("Total ingate area from the gating ratio", _area(areas.ingate_total_m2)),
-            ("Mean flow", _rounded(sizing.flow_m3_per_s, "m3/s")),
+            ("Mean flow", _flow(sizing.flow_m3_per_s)),
         ]
     )
     return table + note
@@ -617,7 +620,7 @@ def _velocities_table(inputs: GatingInputs, sizing: GatingSizing) -> str:
                 _exact(number),
                 _area(ratio_area),
                 _area(ingate.area_m2),
-                _rounded(ingate.flow_m3_per_s, "m3/s"),
+                _flow(ingate.flow_m3_per_s),
                 _rounded(ingate.velocity_m_per_s, "m/s"),
                 "<strong>yes</strong>" if ingate.exceeds_limit else "no",
             )
@@ -693,6 +696,23 @@ def _rounded(value: float, unit: str = "") -> str:
     """A result, rounded for display, with its exact value."""
     number = format_significant(display_zero(value))
     return _exact(value, unit, shown=f"{number} {unit}" if unit else number)
+
+
+def _percent(fraction: float) -> str:
+    """A fraction of a whole in percent, with its exact value; below 1 it never reads 100 %."""
+    percent = 100.0 * display_zero(fraction)
+    digits = 6
+    number = format_significant(percent, digits)
+    # Ends at 17 digits at the latest: they tell the largest float below 1, in percent, from 100.
+    while fraction < 1.0 and float(number) >= 100.0:
+        digits += 1
+        number = format_significant(percent, digits)
+    return _exact(fraction, shown=f"{number} %")
+
+
+def _flow(flow_m3_per_s: float) -> str:
+    """A volume flow in cm3/s."""
+    return _scaled(flow_m3_per_s, m3_to_cm3(flow_m3_per_s), "m3/s", "cm3/s")
 
 
 def _length(length_m: float) -> str:
