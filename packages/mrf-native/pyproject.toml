@@ -5,7 +5,10 @@ description = "Native (C++20) extensions of mrFOUNDRY, bound to Python with nano
 requires-python = ">=3.13"
 license = "PolyForm-Noncommercial-1.0.0"
 license-files = ["LICENSE"]
-dependencies = []
+# TriangleBvh takes and returns NumPy arrays. The C++ code is not compiled against NumPy.
+dependencies = [
+    "numpy>=2.2",
+]
 
 # The build tools are pinned exactly: uv.lock does not cover build requirements, so these
 # pins keep `uv sync` reproducible. scikit-build-core adds CMake and Ninja from PyPI itself
