@@ -213,3 +213,17 @@ def test_set_alloy_refuses_another_casting_model_stored_meanwhile(
     assert _set_alloy(project) == cli.EXIT_ERROR
     assert "another casting model" in capsys.readouterr().err
     assert load_project(project) == stored[0]
+
+
+def test_set_alloy_reads_the_project_before_the_materials(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The first read comes before the slow work, so its error is the one reported."""
+    damaged = tmp_path / "damaged.mrcast"
+    damaged.write_bytes(b"not a zip archive")
+    missing = tmp_path / "no_such_profile"
+    args = ["set-alloy", str(damaged), "--alloy", ALLOY, "--profile", str(missing)]
+    assert cli.main(args) == cli.EXIT_ERROR
+    err = capsys.readouterr().err
+    assert "damaged.mrcast" in err
+    assert "no_such_profile" not in err

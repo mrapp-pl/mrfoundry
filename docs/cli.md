@@ -471,8 +471,9 @@ that copy, so an analysis or a setting (for example the alloy) that another comm
 desktop app stored while the command ran is kept. In two cases it stops with `error:` (exit 1)
 and leaves the file as it is: the file then holds another casting model, or
 `--parting-height` was given without `--top` and the mold top in the file changed meanwhile
-(the height was checked along the earlier one). There is no file lock: a change written in the
-few milliseconds between that second read and the save is still lost.
+(the height was checked along the earlier one). There is no file lock: a change written
+between that second read and the end of the save is still lost. That takes milliseconds for a
+small project and can take seconds for one with a large model.
 
 - `--top AXIS`: the model axis that points to the mold top, one of `+x -x +y -y +z -z`. A
   negative axis must be written with an equals sign: `--top=-z`. Another mold top removes
