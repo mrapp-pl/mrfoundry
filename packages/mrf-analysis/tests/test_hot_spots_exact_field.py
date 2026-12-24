@@ -13,6 +13,7 @@ import math
 import numpy as np
 import pytest
 import trimesh
+from scipy.spatial.transform import Rotation
 
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference, distance_field_m
 from mrfoundry.analysis.hot_spots import (
@@ -80,6 +81,23 @@ def test_voxels_across_a_wall_do_not_depend_on_where_the_grid_lies(
         assert count == pytest.approx(voxels, rel=1e-6)
     else:
         assert count is None
+
+
+@pytest.mark.parametrize(
+    ("normal", "excess"), [((1, 1, 0), 1.0 - 0.5**0.5), ((1, 1, 1), 1.0 - 3.0**-0.5)]
+)
+def test_voxels_across_a_tilted_wall_are_too_many_by_a_known_part(
+    normal: tuple[int, int, int], excess: float
+) -> None:
+    """Module docstring, "Warnings": up to ``1 - cos(t)`` voxels too many. The smallest count of
+    the core is reported, and at the rim of the plate it can be a little lower."""
+    voxels = 3.1
+    solid = trimesh.creation.box((0.12, 0.12, voxels * H))
+    align = trimesh.geometry.align_vectors([0, 0, 1], normal)  # type: ignore[no-untyped-call]
+    solid.apply_transform(align)
+    count = _wall_count(find_hot_spots(_field(_surface(solid), H, Alignment.none())))
+    assert count is not None
+    assert voxels + 0.8 * excess < count <= voxels + excess + 1e-3
 
 
 def test_a_thin_fin_without_a_hot_spot_warns_like_the_grid_generator() -> None:
@@ -153,3 +171,20 @@ def test_spurious_prominence_is_at_most_half_a_voxel_diagonal(kind: str) -> None
         assert seen <= half_diagonal
         assert len(find_hot_spots(every.field).hot_spots) == 1
     assert seen > 0.0  # the tilted ridges do give spurious maxima
+
+
+@pytest.mark.parametrize("spacing_m", [0.0024, None, 0.0032])
+def test_a_slightly_tilted_plate_gives_no_false_alarm(spacing_m: float | None) -> None:
+    # With 8, 6 and 6 whole voxels across, the field of a bare grid steps by one voxel edge
+    # and warns (issue #2381, test_hot_spots.py). The exact field has no
+    # such step: its spurious prominence is at most half a voxel diagonal.
+    plate = t0.plate(0.02, 0.2, 0.2).mesh
+    vertices_m = Rotation.from_euler("xyz", (1, 2, 0), degrees=True).apply(plate.vertices_m)
+    mesh = SurfaceMesh.from_arrays(vertices_m, plate.faces, merge_vertices=False)
+    generated = generate_voxel_grid(mesh, spacing_m)
+    assert find_hot_spots(distance_field_m(generated.grid)).hot_spots[0].warnings
+
+    field = distance_field_m(generated)
+    assert field.reference is DistanceReference.SURFACE
+    (spot,) = find_hot_spots(field).hot_spots
+    assert not spot.warnings

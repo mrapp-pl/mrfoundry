@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Final
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import ValidityRange
 from mrfoundry.project import ProvenanceStep
 
@@ -67,6 +68,10 @@ class ImportWarningCode(StrEnum):
     """The caller passed a length unit, but the file declares its own unit."""
     UNIT_UNKNOWN = "unit_unknown"
     """The file declares no length unit or an inconsistent one; an assumption was made."""
+    HIDDEN_BODIES = "hidden_bodies"
+    """The file has bodies that are hidden in CAD; they were read as part of the casting."""
+    SEVERAL_REPRESENTATIONS = "several_representations"
+    """A part of the file has two shapes in the same place; both were read."""
 
 
 VOLUME_UNRELIABLE_CODES: Final = frozenset(
@@ -135,13 +140,16 @@ class SurfaceMesh:
         Args:
             vertices_m: Vertex coordinates in meters, shape ``(n, 3)``.
             faces: Triangle vertex indices, shape ``(m, 3)``.
-            merge_vertices: Merge vertices with equal coordinates, so that triangles that
-                share an edge also share its vertices. Needed for the watertightness check.
+            merge_vertices: Merge vertices whose coordinates are equal after rounding to the
+                merge tolerance of trimesh (1e-8 m), so that triangles that share an edge
+                also share its vertices. Needed for the watertightness check.
             source_unit: Length unit the source file was drawn in, if any.
 
         Raises:
             ValueError: The arrays have the wrong shape, contain non-finite coordinates or
-                out-of-range indices, or there are no triangles.
+                out-of-range indices, there are no triangles, or a triangle with
+                three different corners lies too far from the origin (about 9e10 m) for its
+                vertices to be merged.
         """
         vertices = np.array(vertices_m, dtype=np.float64, copy=True)
         triangles = np.array(faces, dtype=np.int64, copy=True)
@@ -149,8 +157,11 @@ class SurfaceMesh:
         if merge_vertices:
             import trimesh  # heavy: keep it off the import path of the CLI
 
+            _require_mergeable(vertices[triangles])
             merged = trimesh.Trimesh(vertices=vertices, faces=triangles, process=False)
-            merged.merge_vertices()
+            # Only a triangle that has collapsed already can still be too far away.
+            with np.errstate(invalid="ignore"):
+                merged.merge_vertices()
             vertices = np.array(merged.vertices, dtype=np.float64, copy=True)
             triangles = np.array(merged.faces, dtype=np.int64, copy=True)
         return cls(vertices, triangles, source_unit=source_unit)
@@ -217,7 +228,7 @@ class SurfaceMesh:
         Only meaningful when :attr:`is_watertight` is true. Computed once, like
         :attr:`is_watertight`.
         """
-        return float(self.to_trimesh().volume)
+        return _signed_volume_m3(self.to_trimesh())
 
     def precompute_properties(self) -> None:
         """Compute and keep :attr:`is_watertight`, :attr:`area_m2` and :attr:`volume_m3`.
@@ -233,7 +244,18 @@ class SurfaceMesh:
         cache["is_watertight"] = watertight = bool(tri.is_watertight)
         cache["area_m2"] = float(tri.area)
         if watertight:
-            cache["volume_m3"] = float(tri.volume)
+            cache["volume_m3"] = _signed_volume_m3(tri)
+
+
+def _signed_volume_m3(tri: trimesh.Trimesh) -> float:
+    """Signed volume of a trimesh surface, without NumPy warnings when it is exactly zero.
+
+    trimesh computes the center of mass together with the volume and divides by the volume.
+    For a volume of zero, for example two equal bodies of opposite orientation, that prints a
+    ``RuntimeWarning`` about a center nobody asked for. The volume itself is not affected.
+    """
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return float(tri.volume)
 
 
 def check_surface_mesh(mesh: SurfaceMesh, *, source_unit: str) -> list[ImportWarning]:
@@ -255,10 +277,15 @@ def check_surface_mesh(mesh: SurfaceMesh, *, source_unit: str) -> list[ImportWar
     diagonal_m = mesh.diagonal_m
     if not PLAUSIBLE_DIAGONAL_RANGE_M.contains(diagonal_m):
         limits = PLAUSIBLE_DIAGONAL_RANGE_M
+        diagonal_text, _ = (
+            outside_limit_texts(diagonal_m, limits.max, side="above")
+            if diagonal_m > limits.max
+            else outside_limit_texts(diagonal_m, limits.min, side="below")
+        )
         found.append(
             ImportWarning(
                 ImportWarningCode.IMPLAUSIBLE_SIZE,
-                f"the model's bounding-box diagonal is {diagonal_m:.6g} m when read in "
+                f"the model's bounding-box diagonal is {diagonal_text} m when read in "
                 f"'{source_unit}', outside the plausible range {limits.min:g} m to "
                 f"{limits.max:g} m; check the length unit of the file",
             )
@@ -287,25 +314,22 @@ def check_surface_mesh(mesh: SurfaceMesh, *, source_unit: str) -> list[ImportWar
         from mrfoundry.geometry.shells import find_shells
 
         structure = find_shells(mesh)
-        if tri.volume <= 0.0:
-            found.append(
-                ImportWarning(
-                    ImportWarningCode.INVERTED,
-                    "the surface is closed but its normals point inwards (volume is not positive)",
-                )
-            )
-        else:
-            inverted = _inverted_body_warning(mesh, structure)
-            if inverted is not None:
-                found.append(inverted)
+        inverted = _inverted_warning(mesh, structure)
+        if inverted is not None:
+            found.append(inverted)
         overlap = _overlap_warning(mesh, structure)
         if overlap is not None:
             found.append(overlap)
     return found
 
 
-def _inverted_body_warning(mesh: SurfaceMesh, structure: ShellStructure) -> ImportWarning | None:
-    """Warning that some bodies are inverted although the whole surface encloses a volume.
+def _inverted_warning(mesh: SurfaceMesh, structure: ShellStructure) -> ImportWarning | None:
+    """Warning that the bodies of a closed surface, all or some of them, are inverted.
+
+    The advice for the whole surface would turn the correct bodies inside out when only some
+    are inverted, even if those are larger and the signed volume of the surface is negative
+    (issue #2252). The whole surface is also named when no body is inverted but the surface
+    encloses no volume, for example because its voids are larger than the bodies.
 
     A shell that faces inwards and lies inside no body is an inverted body, not a void
     (:mod:`mrfoundry.geometry.shells`), so the signed volume of the surface subtracts it.
@@ -317,9 +341,14 @@ def _inverted_body_warning(mesh: SurfaceMesh, structure: ShellStructure) -> Impo
         for shell in structure.shells
         if shell.role is ShellRole.BODY and shell.volume_m3 <= 0.0
     ]
+    bodies = sum(shell.role is ShellRole.BODY for shell in structure.shells)
+    if len(inverted) == bodies or (not inverted and mesh.volume_m3 <= 0.0):
+        return ImportWarning(
+            ImportWarningCode.INVERTED,
+            "the surface is closed but its normals point inwards (volume is not positive)",
+        )
     if not inverted:
         return None
-    bodies = sum(shell.role is ShellRole.BODY for shell in structure.shells)
     verb = "has" if len(inverted) == 1 else "have"
     return ImportWarning(
         ImportWarningCode.INVERTED,
@@ -376,6 +405,30 @@ def _validate_arrays(vertices: NDArray[np.float64], faces: NDArray[np.int64]) ->
         raise ValueError("vertex coordinates must be finite")
     if faces.min() < 0 or faces.max() >= len(vertices):
         raise ValueError("face indices must refer to existing vertices")
+
+
+def _require_mergeable(corners_m: NDArray[np.float64]) -> None:
+    """Reject triangles so far from the origin that trimesh would merge different corners.
+
+    trimesh divides every coordinate by its merge tolerance and casts the result to a 64-bit
+    integer. All values past the int64 range become the same integer, so separate bodies
+    would be merged into one (issue #2253). A triangle with two equal corners has collapsed
+    anyway and the readers remove it, so it may lie anywhere.
+    """
+    import trimesh
+
+    first, second, third = corners_m[:, 0], corners_m[:, 1], corners_m[:, 2]
+    collapsed = (
+        (first == second).all(axis=1) | (second == third).all(axis=1) | (third == first).all(axis=1)
+    )
+    scale = 10.0 ** trimesh.util.decimal_to_digits(trimesh.tol.merge)
+    limit_m = float(np.iinfo(np.int64).max) / scale
+    farthest_m = float(np.abs(corners_m[~collapsed]).max(initial=0.0))
+    if farthest_m >= limit_m:
+        raise ValueError(
+            f"a vertex has a coordinate of {farthest_m:.3g} m, beyond the {limit_m:.3g} m up to "
+            "which vertices can be merged; check the coordinates and the length unit of the model"
+        )
 
 
 def _count_open_edges(faces: NDArray[np.int64]) -> int:

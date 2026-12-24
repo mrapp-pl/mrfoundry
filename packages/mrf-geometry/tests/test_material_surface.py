@@ -193,6 +193,26 @@ def test_float32_coordinates_keep_the_contact() -> None:
     assert _area(material_surface(rounded)) == pytest.approx(0.072, rel=1e-5)
 
 
+@pytest.mark.parametrize("seed", range(12))
+def test_float32_coordinates_leave_no_sliver_where_three_bodies_meet(seed: int) -> None:
+    """A body inside the block that ends flush under the riser: its sides end in the rounding gap
+    between block and riser, and no strip of them may stay as a surface inside the metal."""
+    block = _box((0.0, 0.0, 0.0), (0.1, 0.1, 0.05))
+    riser = _box((0.02, 0.02, 0.05), (0.08, 0.08, 0.12))
+    inner = _box((0.04, 0.04, 0.0), (0.06, 0.06, 0.05))
+    mesh = _rotated(_bodies(block, riser, inner), seed)
+    # The corners of the inner body's top, where the wrong strips were.
+    inner_top = mesh.vertices_m[-len(inner.vertices) :][inner.vertices[:, 2] > 0.04]
+    rounded = SurfaceMesh.from_arrays(
+        mesh.vertices_m.astype(np.float32), mesh.faces, merge_vertices=False
+    )
+    surface = material_surface(rounded)
+    kept = surface.triangles_m.reshape(-1, 3)
+    distance = np.linalg.norm(kept[:, None, :] - inner_top[None, :, :], axis=2)
+    assert distance.min() > 0.019  # the outline of the riser's foot is 20 mm away
+    assert _area(surface) == pytest.approx(_area(material_surface(mesh)), rel=1e-5)
+
+
 def test_the_given_shell_structure_is_used() -> None:
     mesh = _bodies(CUBE, _box((0.03, 0.02, 0.1), (0.07, 0.08, 0.16)))
     given = material_surface(mesh, find_shells(mesh))

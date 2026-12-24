@@ -11,6 +11,13 @@ runs :func:`mrfoundry.workflow.analyze_hot_spots` (ADR 0011, geometric method). 
 zones to stdout and the warnings to stderr, like ``mrf analyze``. Nothing is stored in the
 project: the ``.mrcast`` schema has no place for zones yet.
 
+The warnings are those stored with the chosen analysis (its grid and its import), those of
+reading the model now, and those of the hot spot step and of the two checks below, in this
+order. A warning with the same text as an earlier one is left out, and so is the stored one on
+too few voxels across the thinnest wall when the hot spot step reports the same wall. The
+``warnings:`` line counts what is printed. The count at the end of a zone line is only about that
+zone.
+
 Two checks run only on request, as in the feeding-zone panel of the window. They print to stdout
 after the zones and store nothing either:
 
@@ -19,7 +26,9 @@ after the zones and store nothing either:
   grid at h/2 has about eight times as many voxels, hence the flag. Every match line gives the
   offset and its limit, and a last ``result:`` line gives the verdict of the panel
   (``HotSpotComparison.agrees``; the shift alone does not decide). From the size where the
-  window asks, a ``note:`` with the indicative cost goes to stderr before the slow run.
+  window asks, a ``note:`` with the indicative cost goes to stderr before the slow run. When the
+  grid at h/2 would exceed the cell limit, everything found at h is printed first and the
+  command then ends with an error (exit code 1).
 * ``--riser-zone N`` (repeatable, no default) runs
   :func:`~mrfoundry.app.feeding_zone_extras_job.run_feeding_routes`: the feeding route of every
   other zone to the riser zones and the Heuvers check at its necks. A number that is not a zone
@@ -40,13 +49,13 @@ from __future__ import annotations
 
 import argparse
 import math
+from collections.abc import Iterable
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, TextIO
+from typing import TYPE_CHECKING, Final, Protocol, TextIO
 
-from mrfoundry.app.cli_args import EXIT_OK, EXIT_USAGE
+from mrfoundry.app.cli_args import EXIT_ERROR, EXIT_OK, EXIT_USAGE
 from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.core.units import mm_to_m
-from mrfoundry.core.validity import RuleWarning
 from mrfoundry.project import AnalysisRecord, load_project
 
 if TYPE_CHECKING:
@@ -56,11 +65,19 @@ if TYPE_CHECKING:
     from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
     from mrfoundry.app.feeding_zone_rows import ZoneRow
     from mrfoundry.app.hot_spot_cost import HotSpotCost
+    from mrfoundry.mesh.errors import CellLimitError
 
 __all__ = ["add_hot_spots_parser", "run_hot_spots"]
 
 _POSITION_SEPARATOR: Final = ", "
 """Joins the three coordinates in the line of a zone (the table cell uses ``"; "``)."""
+
+
+class _HasMessage(Protocol):
+    """A warning of any step: stored, of the import or of a rule."""
+
+    @property
+    def message(self) -> str: ...
 
 
 def add_hot_spots_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -145,10 +162,20 @@ def _no_stage(_stage: str) -> None:
 
 
 def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    """Run ``mrf hot-spots``; errors are raised as the exceptions ``cli.main`` reports."""
-    from mrfoundry.app.feeding_zone_rows import MISSING_ASCII, neck_rows, zone_rows
+    """Run ``mrf hot-spots``; errors are raised as the exceptions ``cli.main`` reports.
+
+    Two errors are printed here and returned as an exit code instead: a riser zone that does
+    not exist, and a convergence check over the cell limit, which comes after the results at h.
+    """
+    from mrfoundry.app.feeding_zone_rows import (
+        MISSING_ASCII,
+        neck_rows,
+        without_repeated_wall,
+        zone_rows,
+    )
     from mrfoundry.app.hot_spot_cost import convergence_check_cost
     from mrfoundry.app.model_readers import build_reader_registry
+    from mrfoundry.mesh.errors import CellLimitError
     from mrfoundry.workflow import (
         analyze_hot_spots,
         import_casting_model_from_project,
@@ -161,7 +188,8 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     loaded = load_project(path)
     number, record = _select_analysis(loaded.project.analyses, args.analysis)
     field = load_distance_field(loaded, record)
-    mesh = import_casting_model_from_project(loaded, build_reader_registry()).mesh
+    imported = import_casting_model_from_project(loaded, build_reader_registry())
+    mesh = imported.mesh
     prominence_mm: float | None = args.min_prominence_mm
     result = analyze_hot_spots(
         field, mesh, min_prominence_m=None if prominence_mm is None else mm_to_m(prominence_mm)
@@ -181,19 +209,30 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
         routes = run_feeding_routes(result.hot_spots, riser_zones, _no_stage)
     convergence: HotSpotConvergence | None = None
+    cell_limit_error: CellLimitError | None = None
     if args.convergence:
         from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
         from mrfoundry.app.field_analysis import ShownAnalysis
 
         shown = ShownAnalysis.from_record(record, field)
         _print_convergence_cost(convergence_check_cost(shown.inside_count), err)
-        convergence = run_hot_spot_convergence(
-            shown,
-            mesh,
-            result.requested_min_prominence_m,
-            _no_stage,
-        )
+        try:
+            convergence = run_hot_spot_convergence(
+                shown,
+                mesh,
+                result.requested_min_prominence_m,
+                _no_stage,
+            )
+        except CellLimitError as exc:
+            cell_limit_error = exc  # reported after the results at h, which are complete
 
+    messages = _distinct_messages(
+        without_repeated_wall(record.warnings, result.warnings),
+        imported.warnings,
+        result.warnings,
+        convergence.warnings if convergence is not None else (),
+        routes.warnings if routes is not None else (),
+    )
     print(f"hot spots of {path} (analysis {number}, geometric method)", file=out)
     print(f"min prominence: {_mm(result.min_prominence_m)} mm", file=out)
     print(f"zones: {len(result.zones)}", file=out)
@@ -204,14 +243,34 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     for neck in neck_rows(result.necks, missing=MISSING_ASCII):
         print(f"neck: zones {neck.zone_a}-{neck.zone_b}, radius {neck.neck_radius_mm} mm", file=out)
     print("k = r / M is a number for comparison only, not a classification", file=out)
+    print(f"warnings: {len(messages)}", file=out)
     print(f"total time: {result.total_time_s:.3f} s", file=out)
-    for warning in result.warnings:
-        print(f"warning: {warning.message}", file=err)
     if convergence is not None:
-        _print_convergence(convergence, out, err)
+        _print_convergence(convergence, out)
     if routes is not None:
-        _print_routes(routes, out, err)
+        _print_routes(routes, out)
+    for message in messages:
+        print(f"warning: {message}", file=err)
+    if cell_limit_error is not None:
+        # not raised: main() flushes stdout, which now holds results, only when a code is returned
+        print(f"error: {_convergence_cell_limit_text(cell_limit_error)}", file=err)
+        return EXIT_ERROR
     return EXIT_OK
+
+
+def _convergence_cell_limit_text(error: CellLimitError) -> str:
+    """The cell-limit error of the convergence check with a hint for this command.
+
+    The analysis at h is stored, so the error comes from the check's own grid at h/2. The grid
+    generator's text ends in a hint about its ``max_cells`` argument, which the command does not
+    have; only the part before it is kept.
+    """
+    reason = str(error).split(";", 1)[0]
+    return (
+        f"the convergence check needs a finer grid (h/2), which would exceed the cell limit: "
+        f"{reason}; the results at h are printed on stdout; for the check, run a coarser "
+        f"analysis first (mrf analyze --spacing-mm), or run without --convergence"
+    )
 
 
 def _print_convergence_cost(cost: HotSpotCost, err: TextIO) -> None:
@@ -233,6 +292,9 @@ def _print_convergence_cost(cost: HotSpotCost, err: TextIO) -> None:
             f"the whole check took about {low_s:.1f} to {high_s:.1f} s on the measurement "
             f"computer for 1 million voxels at h and more; fewer voxels took less"
         )
+        parts.append(
+            "the measured shapes have few triangles; a model with many triangles takes longer"
+        )
     parts.append(
         f"memory estimate about {cost.memory_estimate_bytes / BYTES_PER_GIB:.1f} GiB "
         f"(the highest measured use per voxel at h, for 1 million voxels and more)"
@@ -250,7 +312,7 @@ def _print_convergence_cost(cost: HotSpotCost, err: TextIO) -> None:
     print("; ".join(parts), file=err)
 
 
-def _print_convergence(result: HotSpotConvergence, out: TextIO, err: TextIO) -> None:
+def _print_convergence(result: HotSpotConvergence, out: TextIO) -> None:
     comparison = result.comparison
     coarse_spacing = result.study.coarse.field.grid.spacing_m
     fine_spacing = result.study.fine.field.grid.spacing_m
@@ -300,10 +362,9 @@ def _print_convergence(result: HotSpotConvergence, out: TextIO, err: TextIO) -> 
         )
     else:
         print("result: not converged: the hot spots depend on the grid", file=out)
-    _print_warnings(result.warnings, err)
 
 
-def _print_routes(result: FeedingAnalysis, out: TextIO, err: TextIO) -> None:
+def _print_routes(result: FeedingAnalysis, out: TextIO) -> None:
     risers = ", ".join(str(zone) for zone in result.riser_zones)
     print(f"feeding routes: riser zones {risers}", file=out)
     for route in result.routes:
@@ -318,7 +379,6 @@ def _print_routes(result: FeedingAnalysis, out: TextIO, err: TextIO) -> None:
             )
     unfed = ", ".join(str(zone) for zone in result.unfed_zones) or "none"
     print(f"unfed zones: {unfed}", file=out)
-    _print_warnings(result.warnings, err)
 
 
 def _route_line(route: FeedingRoute) -> str:
@@ -339,9 +399,9 @@ def _route_line(route: FeedingRoute) -> str:
     return line
 
 
-def _print_warnings(warnings: tuple[RuleWarning, ...], err: TextIO) -> None:
-    for warning in warnings:
-        print(f"warning: {warning.message}", file=err)
+def _distinct_messages(*sources: Iterable[_HasMessage]) -> list[str]:
+    """The texts of the warnings of ``sources`` in their order, each text once."""
+    return list(dict.fromkeys(warning.message for source in sources for warning in source))
 
 
 def _position(position_m: tuple[float, float, float], spacing_m: tuple[float, float, float]) -> str:

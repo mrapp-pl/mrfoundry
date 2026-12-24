@@ -130,6 +130,10 @@
         <translation>Wątki</translation>
     </message>
     <message>
+        <source>The distance field uses this number of threads; the other steps use one.</source>
+        <translation>Pole odległości używa tej liczby wątków; pozostałe kroki używają jednego.</translation>
+    </message>
+    <message>
         <source>&amp;All available threads</source>
         <translation>&amp;Wszystkie dostępne wątki</translation>
     </message>
@@ -154,8 +158,8 @@
         <translation>Wła&amp;sna wartość (GiB):</translation>
     </message>
     <message>
-        <source>The chosen number of threads ({chosen}) is above the number available ({available}); {available} will be used.</source>
-        <translation>Wybrana liczba wątków ({chosen}) jest większa niż dostępna ({available}); użyta zostanie liczba {available}.</translation>
+        <source>The chosen number of threads ({chosen}) is above the number available ({available}); it is reduced to {available}.</source>
+        <translation>Wybrana liczba wątków ({chosen}) jest większa niż dostępna ({available}); zmniejszono ją do {available}.</translation>
     </message>
     <message>
         <source>This value is above the total memory of this computer ({total}); the maximum will be used.</source>
@@ -442,6 +446,10 @@
     <message>
         <source>The whole check took about {low} to {high} s on the measurement computer for 1 million voxels at h and more; fewer voxels took less.</source>
         <translation>Całe sprawdzenie trwało na komputerze pomiarowym około {low} do {high} s dla 1 miliona wokseli przy h i więcej; dla mniejszej liczby wokseli krócej.</translation>
+    </message>
+    <message>
+        <source>The measured shapes have few triangles; a model with many triangles takes longer.</source>
+        <translation>Kształty użyte w pomiarze mają mało trójkątów; model z wieloma trójkątami wymaga więcej czasu.</translation>
     </message>
     <message>
         <source>The memory estimate is about {memory} GiB (the highest measured use per voxel, so it overestimates large models).</source>
@@ -739,12 +747,32 @@
         <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela wewnątrz bryły, więc brakuje ścianek cieńszych niż woksel. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
     </message>
     <message>
-        <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel outside the solid nearby, so gaps narrower than a voxel are closed and the distance field next to them is too large. Give a finer voxel spacing.</source>
-        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela na zewnątrz bryły, więc szczeliny węższe niż woksel są zamknięte, a pole odległości obok nich jest za duże. Podaj mniejszy rozmiar woksela.</translation>
+        <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel outside the solid nearby, so gaps narrower than a voxel are closed and the distance field next to them can be too large. Give a finer voxel spacing.</source>
+        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela na zewnątrz bryły, więc szczeliny węższe niż woksel są zamknięte, a pole odległości obok nich może być za duże. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
-        <source>{share} % of the surface lies on sections with fewer voxels across them than required, so the distance field there and the thinnest-wall estimate are unreliable. Give a finer voxel spacing or the thinnest wall thickness.</source>
-        <translation>{share} % powierzchni leży na przekrojach, w poprzek których jest mniej wokseli niż wymagane, więc pole odległości w nich i szacunek najcieńszej ścianki są niepewne. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
+        <source>Separate bodies of the model lie less than one voxel diagonal ({diagonal} mm) apart, or touch or overlap and meet in a sharp notch, so the distance field of the whole casting is measured to voxel centers outside it and not to its surface: distances can be too large by up to about one voxel diagonal, and by more next to gaps, holes, voids and notches that the grid does not resolve. A finer voxel spacing may help with a gap, but not with a notch. Merge the bodies in CAD if they form one casting.</source>
+        <translation>Osobne bryły modelu leżą bliżej siebie niż jedna przekątna woksela ({diagonal} mm) albo stykają się lub zachodzą na siebie, tworząc ostry karb, więc pole odległości całego odlewu jest mierzone do środków wokseli na zewnątrz, a nie do jego powierzchni: odległości mogą być za duże nawet o około jedną przekątną woksela, a obok szczelin, otworów, pustek i karbów, których siatka nie odwzorowuje, jeszcze bardziej. Mniejszy rozmiar woksela może pomóc przy szczelinie, ale nie przy karbie. Połącz bryły w CAD, jeśli tworzą jeden odlew.</translation>
+    </message>
+    <message>
+        <source>The distance fields at h and h/2 are not measured the same way: separate bodies lie less than one voxel diagonal apart on one of the two grids only, so part of the difference between the grids comes from that and not from the voxel size. Use a voxel spacing at which neither grid warns about such a gap.</source>
+        <translation>Pola odległości przy h i h/2 nie są mierzone w ten sam sposób: osobne bryły leżą bliżej siebie niż jedna przekątna woksela tylko na jednej z dwóch siatek, więc część różnicy między siatkami wynika z tego, a nie z rozmiaru woksela. Użyj rozmiaru woksela, przy którym żadna z siatek nie ostrzega o takiej szczelinie.</translation>
+    </message>
+    <message>
+        <source>{share} % of the surface lies on sections with fewer voxels across them than required, so the distance field there and the thinnest-wall estimate are unreliable.</source>
+        <translation>{share} % powierzchni leży na przekrojach, w poprzek których jest mniej wokseli niż wymagane, więc pole odległości w nich i szacunek najcieńszej ścianki są niepewne.</translation>
+    </message>
+    <message>
+        <source>Give a finer voxel spacing or the thinnest wall thickness.</source>
+        <translation>Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>Give a voxel spacing of at most {spacing} mm or the thinnest wall thickness.</source>
+        <translation>Podaj rozmiar woksela najwyżej {spacing} mm albo grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>Give a voxel spacing of at most {spacing} mm (it may need a further refinement) or the thinnest wall thickness.</source>
+        <translation>Podaj rozmiar woksela najwyżej {spacing} mm (może być potrzebne dalsze zagęszczenie siatki) albo grubość najcieńszej ścianki.</translation>
     </message>
     <message>
         <source>A section of about {thickness} mm next to a thicker one is not counted as a wall, so the thinnest-wall estimate may be too large. If that section matters, give the thinnest wall thickness explicitly.</source>
@@ -759,8 +787,16 @@
         <translation>Nie można sprawdzić modułów stref zasilania: siatka powierzchniowa jest otwarta albo odwrócona, więc nie daje objętości odniesienia dla objętości wokselowej stref. Napraw model.</translation>
     </message>
     <message>
+        <source>The solidification modulus cannot be checked: it is not known how much the bodies of the model overlap, or the voxel grid counts more overlap than the bodies have volume, so the voxel volume has no reference volume. Repair the model or give a finer voxel spacing.</source>
+        <translation>Nie można sprawdzić modułu krzepnięcia: nie wiadomo, w jakim stopniu bryły modelu nachodzą na siebie, albo siatka wokseli liczy większą część wspólną brył, niż wynosi ich objętość, więc nie ma objętości odniesienia dla objętości wokselowej. Napraw model albo podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
         <source>The solidification modulus may be too large: {share} % of the casting surface has no voxel of the casting nearby, so its cooling area is not counted. Give a finer voxel spacing.</source>
         <translation>Moduł krzepnięcia może być za duży: {share} % powierzchni odlewu nie ma w pobliżu woksela odlewu, więc ta część powierzchni oddawania ciepła nie jest liczona. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The surface of the casting is large for this voxel spacing: the borders between the parts of the surface are resolved to {width} voxel edges instead of 1, so the cooling area and the modulus of a small feeding zone can be wrong. A finer voxel spacing does not help.</source>
+        <translation>Powierzchnia odlewu jest duża jak na ten rozmiar woksela: granice między częściami powierzchni są wyznaczane z dokładnością do {width} krawędzi woksela zamiast 1, więc powierzchnia oddawania ciepła i moduł małej strefy zasilania mogą być błędne. Mniejszy rozmiar woksela nie pomoże.</translation>
     </message>
     <message>
         <source>The solidification modulus is undefined: the region touches no casting surface.</source>
@@ -803,6 +839,30 @@
         <translation>Model leży daleko od początku układu współrzędnych w porównaniu z rozmiarem woksela: pasmo zaokrąglenia jego współrzędnych wynosi {band} (więcej niż {limit}), w jednostkach rozmiaru woksela. Zaokrąglenie współrzędnych do float32, tak jak zapisuje je plik STL, może przesunąć ścianę na drugą stronę środka woksela, więc ten sam model zapisany z inną precyzją może dać inną maskę wokseli. Przesuń model bliżej początku układu współrzędnych.</translation>
     </message>
     <message>
+        <source>A body has no voxel in the voxel grid of the casting and the mold: the spacing is too coarse for it, other bodies cover it, or it lies outside the sand thickness.</source>
+        <translation>Bryła nie ma żadnego woksela w siatce wokselowej odlewu z formą: rozmiar woksela jest dla niej zbyt duży, zakrywają ją inne bryły albo leży poza grubością masy.</translation>
+    </message>
+    <message>
+        <source>The voxel grid of the casting and the mold cuts off part of a chill or a sleeve (voxels: {count}). Give a larger sand thickness on that side.</source>
+        <translation>Siatka wokselowa odlewu z formą obcina część ochładzalnika lub otuliny (liczba wokseli: {count}). Podaj większą grubość masy z tej strony.</translation>
+    </message>
+    <message>
+        <source>Bodies of different mold materials overlap, and no rule says which one comes first (voxels: {count}). The body given first keeps them. Make the bodies not overlap.</source>
+        <translation>Bryły z różnych materiałów formy nachodzą na siebie i żadna reguła nie mówi, która ma pierwszeństwo (liczba wokseli: {count}). Zachowuje je bryła podana wcześniej. Popraw bryły tak, aby na siebie nie nachodziły.</translation>
+    </message>
+    <message>
+        <source>The triangles of a body are not consistently oriented, so overlapping parts of it cancel out. If it is a metal body, the surface of the metal towards the mold is not known either. Repair the model.</source>
+        <translation>Trójkąty bryły nie są zgodnie zorientowane, więc jej nachodzące na siebie części się znoszą. Jeśli jest to bryła metalu, nie jest znana także powierzchnia metalu od strony formy. Napraw model.</translation>
+    </message>
+    <message>
+        <source>The voxel faces between the metal and the mold have {ratio} times the area of the metal surface, so a solidification simulation takes the heat transfer coefficient there wrong by this factor. A finer voxel spacing does not change the factor for an oblique or curved surface.</source>
+        <translation>Pole ścian wokseli między metalem a formą jest {ratio} razy takie jak pole powierzchni metalu, więc symulacja krzepnięcia przyjmuje tam współczynnik wymiany ciepła z błędem o ten czynnik. Mniejszy rozmiar woksela nie zmienia tego czynnika dla powierzchni ukośnej lub zakrzywionej.</translation>
+    </message>
+    <message>
+        <source>Where metal bodies meet, the metal surface is known only to {percent} %, so the area of the voxel faces between the metal and the mold cannot be checked against it. A solidification simulation may take the heat transfer coefficient there wrong without a number for the error. Give a finer voxel spacing.</source>
+        <translation>W miejscach styku brył metalu powierzchnia metalu jest znana tylko z dokładnością do {percent} %, więc nie można z nią porównać pola ścian wokseli między metalem a formą. Symulacja krzepnięcia może przyjąć tam błędny współczynnik wymiany ciepła, a wielkość błędu nie jest znana. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
         <source>The loss coefficient of a pour is {value}, outside ({low}, {high}], so its data are inconsistent; the pour is left out of the calibration.</source>
         <translation>Współczynnik wydatku jednego zalania wynosi {value}, poza przedziałem ({low}, {high}], więc jego dane są niespójne; to zalanie pominięto w kalibracji.</translation>
     </message>
@@ -815,32 +875,40 @@
         <translation>Bryły lub pustki modelu nachodzą na siebie, więc objętości w profilu objętości wypełniania i obliczona z nich efektywna wysokość ciśnienia metalostatycznego nie są wartościami dla odlewu. Połącz bryły w programie CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
-        <source>The fill profile does not resolve all the flat or nearly flat parts of the casting, so an effective head computed from it can be too high by up to {percent} %, and the choke too small.</source>
-        <translation>Profil objętości wypełniania nie odwzorowuje wszystkich płaskich lub prawie płaskich części odlewu, więc obliczona z niego efektywna wysokość ciśnienia metalostatycznego może być zawyżona nawet o {percent} %, a przekrój zwężki za mały.</translation>
+        <source>The fill profile does not resolve all the flat or nearly flat parts of the casting, so an effective head computed from it can be too high or too low by up to {percent} %, and the choke too small or too large.</source>
+        <translation>Profil objętości wypełniania nie odwzorowuje wszystkich płaskich lub prawie płaskich części odlewu, więc obliczona z niego efektywna wysokość ciśnienia metalostatycznego może być zawyżona lub zaniżona nawet o {percent} %, a przekrój zwężki odpowiednio za mały lub za duży.</translation>
     </message>
     <message>
         <source>The effective head leaves out the risers: only their volume is known, not their shape. Their mass is in the poured mass.</source>
         <translation>Efektywna wysokość ciśnienia metalostatycznego nie uwzględnia nadlewów: znana jest tylko ich objętość, a nie kształt. Ich masa jest wliczona w masę zalewaną.</translation>
     </message>
     <message>
-        <source>The metal level is too low to fill the casting, but the poured mass is that of the whole casting. The choke, the flow and the ingate velocities are larger than needed to fill the part that fills in the pour time.</source>
-        <translation>Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego odlewu. Zwężka, przepływ i prędkości we wlewach doprowadzających są większe, niż potrzeba, aby w czasie zalewania wypełnić tę część odlewu, która się wypełnia.</translation>
+        <source>The metal level is too low to fill the casting, but the poured mass is that of the whole casting.</source>
+        <translation>Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego odlewu.</translation>
+    </message>
+    <message>
+        <source>With the entered ingate areas the smallest element of the gating system is not the calculated choke, so at the calculated effective head the flow is not the calculated flow.</source>
+        <translation>Przy podanych polach przekroju wlewów doprowadzających najmniejszy element układu wlewowego nie odpowiada obliczonej zwężce, więc przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest inny niż obliczony.</translation>
+    </message>
+    <message>
+        <source>The ingates below the metal level, with their areas from the gating ratio, are together narrower than the calculated choke. They are the smallest element of the gating system, because the choke by the gating ratio counts all ingates, also those left out. At the calculated effective head the flow is smaller than the calculated flow, for which the ingate velocities are given.</source>
+        <translation>Wlewy doprowadzające leżące poniżej poziomu metalu, o polach przekroju wynikających z przełożenia układu, mają łącznie przekrój mniejszy niż obliczona zwężka. Są najmniejszym elementem układu wlewowego, bo zwężka według przełożenia układu uwzględnia wszystkie wlewy doprowadzające, także pominięte. Przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest mniejszy niż obliczony, dla którego podano prędkości we wlewach doprowadzających.</translation>
     </message>
     <message>
         <source>Not every ingate lies at the reference gate level: the farthest is {offset} mm away from it. The effective head and the choke are those of the reference gate level alone.</source>
         <translation>Nie wszystkie wlewy doprowadzające leżą na poziomie odniesienia: najdalszy jest od niego oddalony o {offset} mm. Efektywną wysokość ciśnienia metalostatycznego i zwężkę obliczono tylko dla poziomu odniesienia wlewów doprowadzających.</translation>
     </message>
     <message>
-        <source>An ingate lies at the metal level or above it, so no metal flows through it. The flow and the ingate velocities are calculated as if it did.</source>
-        <translation>Wlew doprowadzający leży na poziomie metalu lub powyżej niego, więc metal przez niego nie płynie. Przepływ i prędkości we wlewach doprowadzających obliczono tak, jakby płynął.</translation>
+        <source>An ingate lies at the metal level or above it, so no metal flows through it. It is left out and has no velocity; a calculated flow is divided among the ingates below the metal level, if there are any. The pour time, the choke and the element areas from the gating ratio do not take this into account.</source>
+        <translation>Wlew doprowadzający leży na poziomie metalu lub powyżej niego, więc metal przez niego nie płynie. Został pominięty i nie ma prędkości; obliczony przepływ dzieli się między wlewy doprowadzające leżące poniżej poziomu metalu, jeśli takie są. Czas zalewania, zwężka i pola przekroju elementów wynikające z przełożenia układu tego nie uwzględniają.</translation>
     </message>
     <message>
         <source>The loss coefficient was calibrated with another method of the effective head than the one that sizes the choke, or its method is not stated. The choke area is right only if the two methods give the same effective head.</source>
         <translation>Współczynnik wydatku skalibrowano inną metodą wyznaczania efektywnej wysokości ciśnienia metalostatycznego niż ta, z której obliczono zwężkę, albo metody nie podano. Pole przekroju zwężki jest poprawne tylko wtedy, gdy obie metody dają tę samą wysokość.</translation>
     </message>
     <message>
-        <source>With the entered ingate areas the smallest element of the gating system is not the calculated choke, so the pour does not take the requested pour time.</source>
-        <translation>Przy podanych polach przekroju wlewów doprowadzających najmniejszy element układu wlewowego nie odpowiada obliczonej zwężce, więc zalewanie nie potrwa tyle, ile wynosi zadany czas zalewania.</translation>
+        <source>The entered areas of all ingates together are larger than the whole surface of the casting. Ingates of this size cannot exist: check the unit in which the areas were entered. An ingate velocity calculated from a wrong area, and its velocity check, have no meaning until the areas are corrected.</source>
+        <translation>Podane pola przekroju wszystkich wlewów doprowadzających są łącznie większe niż cała powierzchnia odlewu. Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź jednostkę, w której podano pola przekroju. Prędkość we wlewie doprowadzającym obliczona z błędnego pola i jej ocena nie mają znaczenia, dopóki pola nie zostaną poprawione.</translation>
     </message>
 </context>
 <context>
@@ -974,12 +1042,44 @@
         <translation>Zastąp plik</translation>
     </message>
     <message>
+        <source>{name} cannot be read, so changes by another program or comments in it may be lost: {reason}</source>
+        <translation>Nie można odczytać pliku {name}, więc zmiany wprowadzone przez inny program lub komentarze w nim mogą zostać utracone: {reason}</translation>
+    </message>
+    <message>
+        <source>Another program changed {name} after it was loaded or saved here. Saving replaces those changes with the inputs in the panel.</source>
+        <translation>Inny program zmienił plik {name} po tym, jak został tu wczytany lub zapisany. Zapis zastąpi te zmiany danymi z panelu.</translation>
+    </message>
+    <message>
+        <source>{name} has comments. Saving removes them, because the panel writes only the inputs.</source>
+        <translation>Plik {name} zawiera komentarze. Zapis je usunie, ponieważ panel zapisuje tylko dane.</translation>
+    </message>
+    <message>
+        <source>Cancel writes nothing and keeps the inputs in the panel.</source>
+        <translation>Przycisk Anuluj niczego nie zapisuje i zachowuje dane w panelu.</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>Zastąp</translation>
+    </message>
+    <message>
+        <source>Choose another file...</source>
+        <translation>Wybierz inny plik...</translation>
+    </message>
+    <message>
         <source>{name} already exists. Do you want to replace it?</source>
         <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
     </message>
     <message>
+        <source>All files (*)</source>
+        <translation>Wszystkie pliki (*)</translation>
+    </message>
+    <message>
         <source>Unsaved changes</source>
         <translation>Niezapisane zmiany</translation>
+    </message>
+    <message>
+        <source>Discard them?</source>
+        <translation>Czy je odrzucić?</translation>
     </message>
     <message>
         <source>The gating inputs have unsaved changes. Save them?</source>
@@ -1345,6 +1445,10 @@
         <source>Values that are missing or wrong: {count}. Each one is named below its field.</source>
         <translation>Wartości brakujące lub błędne: {count}. Każda jest opisana pod swoim polem.</translation>
     </message>
+    <message>
+        <source>Foundry profile</source>
+        <translation>Profil odlewni</translation>
+    </message>
 </context>
 <context>
     <name>GatingResultPanel</name>
@@ -1577,6 +1681,10 @@
         <translation>{quantity} (tylko do porównania)</translation>
     </message>
     <message>
+        <source>left out</source>
+        <translation>pominięty</translation>
+    </message>
+    <message>
         <source>above the limit</source>
         <translation>powyżej limitu</translation>
     </message>
@@ -1689,6 +1797,38 @@
     <message>
         <source>The loss coefficient of {value} is outside the validity range stated with it, {low} to {high}.</source>
         <translation>Współczynnik wydatku {value} leży poza podanym z nim zakresem ważności, od {low} do {high}.</translation>
+    </message>
+    <message>
+        <source>The entered areas of all ingates together, {total} cm², are larger than the whole surface of the casting, {surface} cm². Ingates of this size cannot exist: check the unit in which the areas were entered (cm² in the input panel, m² in the input file). An ingate velocity calculated from a wrong area, and its velocity check, have no meaning until the areas are corrected.</source>
+        <translation>Podane pola przekroju wszystkich wlewów doprowadzających, łącznie {total} cm², są większe niż cała powierzchnia odlewu, {surface} cm². Wlewy doprowadzające tej wielkości nie mogą istnieć: sprawdź jednostkę, w której podano pola przekroju (cm² w panelu danych układu wlewowego, m² w pliku danych). Prędkość we wlewie doprowadzającym obliczona z błędnego pola i jej ocena nie mają znaczenia, dopóki pola nie zostaną poprawione.</translation>
+    </message>
+    <message>
+        <source>The ingates below the metal level, with their areas from the gating ratio {total} cm² in total, are narrower than the calculated choke of {choke} cm². They are the smallest element of the gating system, because the choke by the gating ratio counts all ingates, also those left out. At the calculated effective head the flow is smaller than the calculated flow, for which the ingate velocities are given.</source>
+        <translation>Wlewy doprowadzające leżące poniżej poziomu metalu, o polach przekroju wynikających z przełożenia układu, łącznie {total} cm², mają przekrój mniejszy niż przekrój obliczonej zwężki, {choke} cm². Są najmniejszym elementem układu wlewowego, bo zwężka według przełożenia układu uwzględnia wszystkie wlewy doprowadzające, także pominięte. Przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest mniejszy niż obliczony, dla którego podano prędkości we wlewach doprowadzających.</translation>
+    </message>
+    <message>
+        <source>With the entered areas of the ingates below the metal level, {total} cm² in total, the smallest element of the gating system is narrower than the calculated choke of {choke} cm², so at the calculated effective head the flow is smaller than the calculated flow.</source>
+        <translation>Przy podanych polach przekroju wlewów doprowadzających leżących poniżej poziomu metalu, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój mniejszy niż przekrój obliczonej zwężki, {choke} cm², więc przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest mniejszy niż obliczony.</translation>
+    </message>
+    <message>
+        <source>With the entered areas of the ingates below the metal level, {total} cm² in total, the smallest element of the gating system is wider than the calculated choke of {choke} cm², so at the calculated effective head the flow is larger than the calculated flow.</source>
+        <translation>Przy podanych polach przekroju wlewów doprowadzających leżących poniżej poziomu metalu, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój większy niż przekrój obliczonej zwężki, {choke} cm², więc przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest większy niż obliczony.</translation>
+    </message>
+    <message>
+        <source>With the entered ingate areas, {total} cm² in total, the smallest element of the gating system is narrower than the calculated choke of {choke} cm², so at the calculated effective head the flow is smaller than the calculated flow.</source>
+        <translation>Przy podanych polach przekroju wlewów doprowadzających, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój mniejszy niż przekrój obliczonej zwężki, {choke} cm², więc przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest mniejszy niż obliczony.</translation>
+    </message>
+    <message>
+        <source>With the entered ingate areas, {total} cm² in total, the smallest element of the gating system is wider than the calculated choke of {choke} cm², so at the calculated effective head the flow is larger than the calculated flow.</source>
+        <translation>Przy podanych polach przekroju wlewów doprowadzających, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój większy niż przekrój obliczonej zwężki, {choke} cm², więc przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest większy niż obliczony.</translation>
+    </message>
+    <message>
+        <source>The metal level is too low to fill the casting, but the poured mass is that of the whole casting. At the calculated effective head the choke and the flow are larger than needed to fill the part that fills in the pour time.</source>
+        <translation>Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego odlewu. Przy obliczonej efektywnej wysokości ciśnienia metalostatycznego zwężka i przepływ są większe, niż potrzeba, aby w czasie zalewania wypełnić tę część odlewu, która się wypełnia.</translation>
+    </message>
+    <message>
+        <source>The metal level is too low to fill the casting, but the poured mass is that of the whole casting. At the calculated effective head the choke, the flow and the ingate velocities are larger than needed to fill the part that fills in the pour time.</source>
+        <translation>Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego odlewu. Przy obliczonej efektywnej wysokości ciśnienia metalostatycznego zwężka, przepływ i prędkości we wlewach doprowadzających są większe, niż potrzeba, aby w czasie zalewania wypełnić tę część odlewu, która się wypełnia.</translation>
     </message>
     <message>
         <source>density of the liquid metal, {value} kg/m³</source>
@@ -1925,6 +2065,10 @@
         <translation>Pasek narzędzi</translation>
     </message>
     <message>
+        <source>3D view</source>
+        <translation>Widok 3D</translation>
+    </message>
+    <message>
         <source>Job progress</source>
         <translation>Postęp zadania</translation>
     </message>
@@ -2095,8 +2239,8 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>&amp;Ustawienia obliczeń...</translation>
     </message>
     <message>
-        <source>Choose how many processor threads the analysis uses</source>
-        <translation>Wybierz, ilu wątków procesora używa analiza</translation>
+        <source>Choose how many processor threads the distance field of the analysis uses</source>
+        <translation>Wybierz, ilu wątków procesora używa pole odległości w analizie</translation>
     </message>
     <message>
         <source>&amp;Orientation</source>
@@ -2769,6 +2913,14 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>&amp;Oblicz układ wlewowy</translation>
     </message>
     <message>
+        <source>&amp;Export gating calculation...</source>
+        <translation>&amp;Eksportuj obliczenie układu wlewowego...</translation>
+    </message>
+    <message>
+        <source>Write the shown gating calculation to an HTML or PDF file (available when the panel Gating calculation has a result)</source>
+        <translation>Zapisuje pokazane obliczenie układu wlewowego do pliku HTML lub PDF (dostępne, gdy w panelu Obliczenie układu wlewowego jest wynik)</translation>
+    </message>
+    <message>
         <source>The panel Workflow steps was closed to make room for the 3D view. The View menu shows it again.</source>
         <translation>Panel Kroki pracy został zamknięty, aby zrobić miejsce na widok 3D. Można go pokazać ponownie w menu Widok.</translation>
     </message>
@@ -2878,6 +3030,32 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <source>An input is far too large or too small to calculate with. Check the numbers and their units.</source>
         <translation>Jedna z danych jest o wiele za duża albo za mała, aby z niej obliczać. Sprawdź liczby i ich jednostki.</translation>
     </message>
+    <message>
+        <source>Export gating calculation</source>
+        <translation>Eksport obliczenia układu wlewowego</translation>
+    </message>
+    <message>
+        <source>Gating calculation written: {file}</source>
+        <translation>Zapisano obliczenie układu wlewowego: {file}</translation>
+    </message>
+    <message>
+        <source>The name ends in .mrcast, the suffix of a project, or is a link to such a file.</source>
+        <translation>Nazwa kończy się na .mrcast, czyli rozszerzeniem projektu, albo jest dowiązaniem do takiego pliku.</translation>
+    </message>
+    <message>
+        <source>The output file must differ from the file of the gating inputs.</source>
+        <translation>Plik wynikowy musi być inny niż plik z danymi układu wlewowego.</translation>
+    </message>
+    <message>
+        <source>The gating calculation {name} could not be written:
+{reason}</source>
+        <translation>Nie udało się zapisać obliczenia układu wlewowego {name}:
+{reason}</translation>
+    </message>
+    <message>
+        <source>Cannot export gating calculation</source>
+        <translation>Nie można wyeksportować obliczenia układu wlewowego</translation>
+    </message>
 </context>
 <context>
     <name>ModelPanel</name>
@@ -2977,6 +3155,93 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <source>The file declares no length unit or inconsistent units; an assumption was made.</source>
         <translation>Plik nie deklaruje jednostki długości lub deklaruje niespójne jednostki; przyjęto założenie.</translation>
     </message>
+    <message>
+        <source>The file has bodies that are hidden in CAD; they were read as part of the casting. If they do not belong to it, delete them in CAD and export the model again.</source>
+        <translation>Plik zawiera bryły ukryte w programie CAD; zostały wczytane jako część odlewu. Jeśli do niego nie należą, usuń je w programie CAD i wyeksportuj model ponownie.</translation>
+    </message>
+    <message>
+        <source>The file has a part with two shape representations in the same place; both were read. If they show the same part, the model has it twice: export the part again with only one of them.</source>
+        <translation>Plik zawiera część z dwiema reprezentacjami kształtu w tym samym miejscu; wczytano obie. Jeśli przedstawiają tę samą część, model zawiera ją podwójnie: wyeksportuj ją ponownie tylko z jedną z nich.</translation>
+    </message>
+</context>
+<context>
+    <name>OfferBox</name>
+    <message>
+        <source>(not chosen)</source>
+        <translation>(nie wybrano)</translation>
+    </message>
+    <message>
+        <source>From the foundry profile</source>
+        <translation>Z profilu odlewni</translation>
+    </message>
+    <message>
+        <source>Use this value</source>
+        <translation>Użyj tej wartości</translation>
+    </message>
+    <message>
+        <source>The value was changed by hand, so the source key of the profile was removed.</source>
+        <translation>Wartość zmieniono ręcznie, więc usunięto klucz źródła z profilu.</translation>
+    </message>
+    <message>
+        <source>Only one number of it is in the fields: {value}</source>
+        <translation>W polach jest tylko jedna z jej liczb: {value}</translation>
+    </message>
+    <message>
+        <source>In the fields: {value}</source>
+        <translation>W polach: {value}</translation>
+    </message>
+    <message>
+        <source>The source key in the fields names a foundry profile, but the loaded profile does not offer this value for the present inputs. Check whether it still holds.</source>
+        <translation>Klucz źródła w polach wskazuje profil odlewni, ale wczytany profil nie proponuje tej wartości dla obecnych danych. Sprawdź, czy nadal obowiązuje.</translation>
+    </message>
+    <message>
+        <source>Chosen, not in the fields: {value}</source>
+        <translation>Wybrano, ale nie ma w polach: {value}</translation>
+    </message>
+    <message>
+        <source>The foundry profile has no value here that fits the present inputs.</source>
+        <translation>Profil odlewni nie ma tu wartości pasującej do obecnych danych.</translation>
+    </message>
+    <message>
+        <source>Not offered:</source>
+        <translation>Nie zaproponowano:</translation>
+    </message>
+    <message>
+        <source>Not offered, because the profile states it for one of its mold types, which cannot be chosen here: {entries}</source>
+        <translation>Nie zaproponowano, bo profil podaje to dla jednego ze swoich typów form, którego nie można tu wybrać: {entries}</translation>
+    </message>
+    <message>
+        <source>high</source>
+        <translation>wysoka</translation>
+    </message>
+    <message>
+        <source>medium</source>
+        <translation>średnia</translation>
+    </message>
+    <message>
+        <source>low</source>
+        <translation>niska</translation>
+    </message>
+    <message>
+        <source>Confidence: {confidence}</source>
+        <translation>Wiarygodność: {confidence}</translation>
+    </message>
+    <message>
+        <source>Warnings of the profile:</source>
+        <translation>Ostrzeżenia profilu:</translation>
+    </message>
+    <message>
+        <source>The profile gives no warning for it.</source>
+        <translation>Profil nie zgłasza do niej ostrzeżeń.</translation>
+    </message>
+    <message>
+        <source>chart, {count} points</source>
+        <translation>wykres, liczba punktów: {count}</translation>
+    </message>
+    <message>
+        <source>The profile does not say which of its velocities is the limit for the ingates: every parameter in m/s is listed. Pick one only if it is this limit.</source>
+        <translation>Profil nie mówi, która z jego prędkości jest limitem dla wlewów doprowadzających: na liście jest każdy parametr w m/s. Wybierz go tylko wtedy, gdy to ten limit.</translation>
+    </message>
 </context>
 <context>
     <name>PartingPlanePanel</name>
@@ -3023,6 +3288,49 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>The plane lies outside the model along the mold top: {low} to {high} mm.</source>
         <translation>Płaszczyzna leży poza modelem w kierunku góry formy: od {low} do {high} mm.</translation>
+    </message>
+</context>
+<context>
+    <name>ProfilePicker</name>
+    <message>
+        <source>No foundry profile is loaded, so no value is offered. The status bar says more. Choose a profile with File &gt; Foundry profile, or enter the values yourself.</source>
+        <translation>Nie wczytano profilu odlewni, więc nie ma proponowanych wartości. Więcej informacji jest na pasku stanu. Wybierz profil w menu Plik &gt; Profil odlewni albo wpisz wartości samodzielnie.</translation>
+    </message>
+    <message>
+        <source>Foundry profile: {name} (r{revision})</source>
+        <translation>Profil odlewni: {name} (r{revision})</translation>
+    </message>
+    <message>
+        <source>It offers no value: {problem}</source>
+        <translation>Nie proponuje żadnej wartości: {problem}</translation>
+    </message>
+    <message>
+        <source>Its values are offered below, above the fields, for the inputs known so far. Nothing is filled in until you press the button.</source>
+        <translation>Jego wartości są proponowane poniżej, nad polami, dla danych znanych do tej pory. Nic nie zostanie wpisane, dopóki nie naciśniesz przycisku.</translation>
+    </message>
+    <message>
+        <source>Alloy: not chosen. Values for one alloy or alloy family are missing until you choose it with Material &gt; Alloy.</source>
+        <translation>Stop: nie wybrano. Dopóki nie wybierzesz go w menu Materiał &gt; Stop, brakuje wartości dla jednego stopu lub rodziny stopów.</translation>
+    </message>
+    <message>
+        <source>Alloy: {alloy}</source>
+        <translation>Stop: {alloy}</translation>
+    </message>
+    <message>
+        <source>Casting mass: not known yet</source>
+        <translation>Masa odlewu: jeszcze nieznana</translation>
+    </message>
+    <message>
+        <source>Casting mass: {mass} kg</source>
+        <translation>Masa odlewu: {mass} kg</translation>
+    </message>
+    <message>
+        <source>Gross poured mass: not known yet</source>
+        <translation>Masa zalewana brutto: jeszcze nieznana</translation>
+    </message>
+    <message>
+        <source>Gross poured mass: {mass} kg</source>
+        <translation>Masa zalewana brutto: {mass} kg</translation>
     </message>
 </context>
 <context>
@@ -3338,12 +3646,12 @@ wall [mm]</source>
         <translation>Program nie wyznacza jeszcze wymiarów nadlewów.</translation>
     </message>
     <message>
-        <source>The program does not design the gating system yet.</source>
-        <translation>Program nie projektuje jeszcze układu wlewowego.</translation>
+        <source>A gating calculation is not saved in the project file, so its state is unknown.</source>
+        <translation>Obliczenie układu wlewowego nie jest zapisywane w projekcie, więc stan jest nieznany.</translation>
     </message>
     <message>
-        <source>The yield needs the risers and the gating system.</source>
-        <translation>Uzysk wymaga nadlewów i układu wlewowego.</translation>
+        <source>The yield for the entered gating mass and riser volumes is not saved.</source>
+        <translation>Uzysk dla podanej masy układu wlewowego i objętości nadlewów nie jest zapisywany.</translation>
     </message>
     <message>
         <source>The model is not a STEP file, so the project has no solid to export.</source>

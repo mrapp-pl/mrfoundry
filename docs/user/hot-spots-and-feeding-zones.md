@@ -52,7 +52,7 @@ For each zone the step gives:
 | Quantity | Meaning |
 | --- | --- |
 | Zone | Label 1, 2, ... in the order of decreasing inscribed radius `r`. Ordering by `r` is not ordering by modulus. |
-| Position | The reported place of the hot spot, taken at the peak: among the voxels with the highest value, those with the most of the thick section around them (the largest sum of the field over their neighbors), and of those the one nearest to their middle. Where the highest value covers a flat area that the grid samples evenly (the mid-plane of a plate or the axis of a bar parallel to the grid axes), that is the middle of the area. On a plate, a bar or a junction of plates tilted against the grid (a tilt of 1 or 2 degrees is enough) the position lies on the mid-plane, the axis or the junction line, but not necessarily in its middle: on the test solids up to about 55 mm from it. On a plate or a bar the core centroid (the middle of the voxels that cannot be told from the peak on this grid) is the better summary there. The core centroid is not used for the position because at a junction of plates the core follows the mid-planes of the plates and its centroid can lie far from the junction. |
+| Position | The reported place of the hot spot, taken at the peak: among the voxels with the highest value, those with the most of the thick section around them (the largest sum of the field over their neighbors), and of those the one nearest to their middle. Where the highest value covers a flat area that the grid samples evenly (the mid-plane of a plate or the axis of a bar parallel to the grid axes), that is the middle of the area. On a plate, a bar or a junction of plates tilted against the grid (a tilt of 1 or 2 degrees is enough) the position lies on the mid-plane, the axis or the junction line, but not necessarily in its middle: on the test solids up to about 120 mm from it, on a plate of 200 mm x 200 mm x 20 mm. On a plate or a bar the core centroid (the middle of the voxels that cannot be told from the peak on this grid) is the better summary there. The core centroid is not used for the position because at a junction of plates the core follows the mid-planes of the plates and its centroid can lie far from the junction. |
 | `r` (inscribed radius) | The distance field at the hot spot: the radius of the largest sphere inscribed there. |
 | Prominence | How far the field has to descend from this hot spot before a higher one can be reached. Empty for the highest hot spot of each connected body. |
 | Volume | Voxel volume of the zone. |
@@ -78,14 +78,28 @@ with 20 voxels across, a sphere of radius 50 mm gave `k = 2.71` against 3.0 and 
 thick gave `k = 1.14` against 1.2; with 19 voxels across, the plate gave `k` exact and the sphere
 2.91. An analysis stored by a version of mrFOUNDRY before analysis version 5 measured the distance
 to the nearest voxel center outside the casting instead, so its `r` can also be too high, by up
-to one voxel diagonal; run **Analyze** again to replace it.
+to one voxel diagonal; run **Analyze** again and use the new analysis (the old entry stays in the
+list).
+
+A model with separate bodies that touch on a curved face, such as a riser cut to the round of a
+cylinder, is still measured the old way, and so is any model whose separate bodies are less than one
+voxel diagonal apart. The surface meshes of such bodies do not fit exactly, and the narrow slits
+between them would look like cuts through the metal. With a voxel spacing close to the width of the
+slits the grid itself shows them: the neck between the bodies is then too small. Merge the bodies in
+CAD to avoid both. Bodies that touch on flat faces or overlap are not affected, unless their
+surfaces meet in a notch sharper than about 45 degrees. At such a notch a finer voxel spacing makes
+the error smaller but does not bring the distance to the surface back. The analysis warns when it measured the old way: "Separate
+bodies of the model lie less than one voxel diagonal ..."
+([troubleshooting.md](troubleshooting.md#analysis-warnings)).
 
 ## Settings
 
 There is one setting, the **prominence threshold**: how prominent a maximum must be to count as
 a hot spot. The default is one voxel diagonal, a numerical tolerance tied to the grid and not
-a physical constant. It was checked by measurement: on 120 solids with random orientation the
-largest spurious prominence was 0.45 of the default threshold. A larger threshold gives fewer
+a physical constant. For the distance to the surface, grid noise reaches at most half of it. The
+distance to voxel centers (above) can give more: on 120 solids with random orientation the largest
+spurious prominence was 0.45 of the default threshold, and on a plate tilted by 1 and 2 degrees it
+was 0.58. A larger threshold gives fewer
 hot spots, and a smaller one risks hot spots that are only grid noise. The value used is
 recorded in the provenance of the result. In [`mrf hot-spots`](../cli.md#mrf-hot-spots) the
 threshold is set with `--min-prominence-mm`, and the value used is printed.
@@ -97,19 +111,29 @@ The texts below are the English texts of the app's warning panel. When a warning
 zone, the panel puts the zone in front of the text, for example "Zone 1: A feeding zone holds a
 local maximum 8.75 mm high ...". A warning about the whole casting has no zone in front.
 
+The panel first lists the warnings of the analysis the zones come from, the same ones as in the
+Distance field panel: those of the import of the model, of the voxel grid and of the casting
+modulus. They matter for the zones too. For example, a gap narrower than a voxel that the grid
+closed can join two sections into one zone, and the hot spot step cannot see that. Those of the
+grid and of the modulus are explained in [troubleshooting.md](troubleshooting.md#analysis-warnings).
+After them come the warnings of the hot spot step, described below. The same text is listed once.
+[`mrf hot-spots`](../cli.md#mrf-hot-spots) prints the warnings of the analysis first too.
+
 **A hot spot is too small for the grid.** The inscribed diameter of a hot spot is less than 4
 voxels. "A hot spot has an inscribed diameter of only N voxels (at least 4 are needed); its
 position and its existence depend on the grid. Give a finer voxel spacing."
 
 **The thinnest wall is too thin for the grid.** The thinnest wall of the casting, estimated on
-the distance field, has fewer than 4 voxels across, also where it holds no hot spot (a fin, or a
+the voxel grid, has fewer than 4 voxels across, also where it holds no hot spot (a fin, or a
 plate that drains into a thicker section). The distance field in that wall, and so the zones,
 the necks and any hot spot a finer grid would show there, depend on the grid. "Only N voxels
 across the thinnest wall (at least 4 are needed); the distance field may be inaccurate." The
-Distance field panel can show the same warning from the voxel grid. When you gave the thinnest
-wall yourself, its count there comes from your value and here from the estimate, so the two
-counts can differ. A thin rib only a few voxels long on a thicker section is not recognized as
-a wall and gives no warning; check such ribs with a finer voxel spacing.
+Distance field panel can show the same warning from the voxel grid; with the same count, the
+Feeding zones panel lists it once. When you gave the thinnest wall yourself, the count from the
+grid comes from your value and the one of this step from the estimate, so the two counts can
+differ; the Feeding zones panel then lists each one that is below 4. A thin rib only a few voxels
+long on a thicker section is not recognized as a wall and gives no warning; check such ribs with a
+finer voxel spacing.
 
 **A zone holds a maximum just below the threshold.** A maximum whose prominence is above half
 of the threshold, but not above the threshold, is not a hot spot. It may still be a real one
@@ -127,6 +151,12 @@ model by N % (at most 8 % allowed), and the modulus carries this error. Give a f
 spacing." If the surface is open or inverted, the volume cannot be checked at all: "The moduli
 of the feeding zones cannot be checked: the surface mesh is open or inverted, so it gives no
 reference volume for the voxel volume of the zones. Repair the model."
+Where separate bodies of the model overlap, the overlap counts once, as the voxel grid counts it.
+If one body lies inside another, a coarse grid can give the first warning although the voxel volume
+is right; a finer spacing clears it. "The solidification modulus cannot be checked: it is not
+known how much the bodies of the model overlap, or the voxel grid counts more overlap than the
+bodies have volume, so the voxel volume has no reference volume. Repair the model or give a finer
+voxel spacing."
 
 **Surface without a zone.** "The solidification modulus may be too large: N % of the casting
 surface has no voxel of the casting nearby, so its cooling area is not counted. Give a finer
@@ -148,9 +178,10 @@ Whether the hot spots depend on the grid is tested by finding them on two grids 
 casting, with the voxel spacing `h` and with `h / 2`, and comparing the two sets. Matched hot
 spots are paired by position, and the comparison warns in these cases (the app puts the hot spot,
 its grid and its position in front of the text, except for the number of hot spots). The result
-also lists the warnings above for both grids: those about one zone start with its hot spot, for
-example "Hot spot 1 at h, position X; Y; Z mm", and those about the whole casting with "Grid at h"
-or "Grid at h/2". The position is always that of the named hot spot. The comparison warnings are:
+also lists the warnings of the grid and of its hot spots for both grids: those about one zone start
+with its hot spot, for example "Hot spot 1 at h, position X; Y; Z mm", and those about the whole
+casting with "Grid at h" or "Grid at h/2". The position is always that of the named hot spot. The
+comparison warnings are:
 
 - **The number of hot spots changes** when the spacing is halved. "The number of hot spots
   changes when the voxel spacing is halved; the hot spots depend on the grid. Use the finer
@@ -243,7 +274,8 @@ opens at the bottom of the window. It shows:
 - the necks, "Necks between touching zones (the neck radius is the highest pass between the hot
   spots, in mm):", as a table with "Zone A", "Zone B" and "Neck radius (mm)", or "Necks: no two
   zones touch.";
-- the warnings, as "Warnings:" and a list, or "No warnings.".
+- the warnings, as "Warnings:" and a list, or "No warnings.": those of the analysis first, then
+  those of the hot spot step (see [Warnings](#warnings)).
 
 Numbers have four significant digits, with two exceptions. The coordinates of the hot spot are
 rounded to at most half the voxel spacing of their axis, like the layer position in the Distance
@@ -303,23 +335,22 @@ eight times as many voxels (the cube of the refinement factor, 2). Its time and 
 measured for the whole check (grids and distance fields at h and h/2, the hot spots on both,
 the comparison), first in the table "Result: `--step convergence`" of
 [hot-spots.md](../measurements/hot-spots.md#convergence-step-h-vs-h2-and-feeding-routes-g2)
-(the sizes and the threshold below come from it) and again on one Windows PC on
-2026-12-23 (the times and the memory below). The app first asks, in a dialog titled "Check convergence (h/2)" with Yes and No (No is the
+(the sizes and the threshold below come from it) and again on 2026-12-24 with the exact distance
+field (the times and the memory below). The app first asks, in a dialog titled "Check convergence (h/2)" with Yes and No (No is the
 default), when the solid has at least 625 000 inside voxels at h (the same threshold as above,
 5 x 10^6 at h/2, divided by 8). The text gives: "At h/2 the solid has about N voxels: M at h
 times 8, the cube of the refinement factor of the check."; the time range, "The whole check
 took about L to H s on the measurement computer for 1 million voxels at h and more; fewer
-voxels took less." (4.5 to 16.4 s, the rows from 1 x 10^6 inside voxels at h of the
-measurement on one Windows PC of 2026-12-23,
-[hot-spots.md](../measurements/hot-spots.md#convergence-step-on-one-windows-pc-2026-12-23): block 4.50 s,
-tilted plate 14.98 s, tilted cylinder 16.35 s, block at 3 x 10^6 12.73 s; they added 475 to
-899 MiB at 1 x 10^6 and 1435 MiB for the block at 3 x 10^6. How busy that PC was is not
-recorded; another PC, or a busy one, can need more: an earlier run on a loaded machine had
-medians up to 22.59 s, its slowest single run took 31.18 s); the memory estimate, "The
+voxels took less.", followed by "The measured shapes have few triangles; a model with many
+triangles takes longer." (4.6 to 40.5 s, the rows from 1 x 10^6 inside voxels at h of
+[hot-spots.md](../measurements/hot-spots.md#convergence-step-with-the-exact-distance-field-2026-12-24):
+block 4.57 s on four threads and 5.78 s on one, tilted plate 14.21 and 15.75 s, tilted cylinder
+24.18 and 40.48 s, block at 3 x 10^6 13.88 and 16.52 s; another PC, or a busy one, can need more);
+the memory estimate, "The
 memory estimate for the whole check is about G GiB (the highest measured use per voxel at h,
-for 1 million voxels and more)." (934 bytes per inside voxel at h, the highest figure from
-1.0 x 10^6 inside voxels at h in the same table, 933.6, rounded up: tilted cylinder at
-1 010 137, 899 MiB); above 1 009 714 and up to 3 000 000 inside voxels at h "Sizes like this
+for 1 million voxels and more)." (1411 bytes per inside voxel at h, the highest figure from
+1.0 x 10^6 inside voxels at h in the same tables, 1410.9, rounded up: tilted cylinder at
+1 010 137, 1359 MiB); above 1 009 714 and up to 3 000 000 inside voxels at h "Sizes like this
 were measured only on a plain block; shapes with many maxima need more time and memory.", and
 above 3 000 000 "The solid is outside the measured sizes, so these figures are an
 extrapolation." (from 625 000 up to 1 009 714 there is no such sentence; below 625 000 the

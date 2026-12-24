@@ -30,7 +30,6 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
-from itertools import combinations
 from typing import Final
 
 from mrfoundry.app.feeding_zone_rows import MISSING
@@ -43,6 +42,7 @@ from mrfoundry.core.units import (
     m3_to_cm3,
     m_to_mm,
 )
+from mrfoundry.report.digits import level_digits
 from mrfoundry.workflow import GatingCalculation, GatingSizing, PourTimeMethod
 
 __all__ = [
@@ -62,10 +62,6 @@ _SIGNIFICANT_DIGITS: Final = 4
 
 _EXACT_DIGITS: Final = 17
 """Significant digits that tell any two different floats apart."""
-
-_STEP_RTOL: Final = 1e-6
-"""Relative tolerance of a difference of one step of the casting height, for the float residue
-of two levels far from the origin."""
 
 
 class GatingRowGroup(StrEnum):
@@ -185,6 +181,9 @@ class IngateRow:
         velocity: The mean velocity in it.
         velocity_limit: The limit the velocity is checked against.
         exceeds_limit: Whether the velocity is above the limit; ``None`` without a velocity.
+        left_out: Whether the calculation leaves the ingate out, because it lies at the metal level
+            or above it. Only its level has a value then, and the warning on
+            ``INGATE_ABOVE_METAL_QUANTITY`` says why.
     """
 
     number: int
@@ -194,6 +193,7 @@ class IngateRow:
     velocity: GatingCell
     velocity_limit: GatingCell
     exceeds_limit: bool | None
+    left_out: bool = False
 
 
 @dataclass(frozen=True)
@@ -208,7 +208,9 @@ class GatingRows:
             ``mrfoundry.rules.gating.GatingElement`` (``"sprue_bottom"``, ``"runner"``,
             ``"ingate"``); ``None`` without a sizing. With entered ingate areas another element
             can be the smallest: the warning of the calculation on
-            ``ENTERED_INGATE_AREA_QUANTITY`` says so, and the caller must show it.
+            ``ENTERED_INGATE_AREA_QUANTITY`` says so, and the caller must show it. With areas from
+            the gating ratio the ingates that are not left out can be the smallest: the warning on
+            ``OPEN_INGATE_AREA_QUANTITY`` says that.
         governing_filter_criterion: The criterion that gives the required filter area, a value
             of ``mrfoundry.rules.gating.FilterCriterion`` (``"capacity"``, ``"choke"``);
             ``None`` without filters or without a sizing.
@@ -233,14 +235,6 @@ def _same(value: float) -> float:
 
 def _percent(fraction: float) -> float:
     return 100.0 * fraction
-
-
-def _decimal_exponent(value: float, digits: int) -> int:
-    """The power of ten of the first digit of ``value`` rounded to ``digits`` significant digits;
-    0 for zero and for a value that is not finite."""
-    if not math.isfinite(value):
-        return 0
-    return int(f"{value:.{digits - 1}e}".partition("e")[2])
 
 
 @dataclass(frozen=True)
@@ -281,29 +275,16 @@ class _Cells:
         return GatingCell(value, unit.si, text, unit.shown)
 
     def levels(self, values: tuple[float, ...], height: float) -> tuple[GatingCell, ...]:
-        """Levels in model coordinates, each at least as fine as the usual digits of ``height``.
-
-        Two levels that differ by a step of the last digit of ``height`` or more never read the
-        same: where rounding would write them so, all levels get one more digit.
-        """
-        height_exponent = _decimal_exponent(height, _SIGNIFICANT_DIGITS)
-        digits = [
-            _SIGNIFICANT_DIGITS + max(0, _decimal_exponent(value, _EXACT_DIGITS) - height_exponent)
-            for value in values
-        ]
-        cells = self._level_cells(values, digits)
-        step = 10.0 ** (height_exponent - _SIGNIFICANT_DIGITS + 1) * (1.0 - _STEP_RTOL)
-        if any(
-            first.text == second.text and abs(value - other) >= step
-            for (value, first), (other, second) in combinations(zip(values, cells, strict=True), 2)
-        ):
-            cells = self._level_cells(values, [count + 1 for count in digits])
-        return cells
-
-    def _level_cells(self, values: tuple[float, ...], digits: list[int]) -> tuple[GatingCell, ...]:
+        """Levels in model coordinates, each at least as fine as the usual digits of ``height``
+        (:func:`~mrfoundry.report.digits.level_digits`)."""
+        digits = level_digits(
+            [_LENGTH.convert(display_zero(value, _LENGTH.zero_below)) for value in values],
+            _LENGTH.convert(height),
+            height_digits=_SIGNIFICANT_DIGITS,
+            min_digits=_SIGNIFICANT_DIGITS,
+        )
         return tuple(
-            self.cell(value, _LENGTH, min(count, _EXACT_DIGITS))
-            for value, count in zip(values, digits, strict=True)
+            self.cell(value, _LENGTH, count) for value, count in zip(values, digits, strict=True)
         )
 
     def pair(self, value: float, limit: float, unit: _Unit) -> tuple[GatingCell, GatingCell]:
@@ -440,25 +421,26 @@ def _sizing_rows(sizing: GatingSizing, cells: _Cells) -> list[GatingRow]:
 
 
 def _ingate_rows(calculation: GatingCalculation, cells: _Cells) -> tuple[IngateRow, ...]:
-    levels = [
-        cells.cell(placement.level_above_gate_m, _LENGTH) for placement in calculation.ingates
-    ]
-    if calculation.sizing is None:
-        return tuple(
-            IngateRow(
-                number=number,
-                level_above_gate=level,
-                area=cells.cell(None, _AREA),
-                flow=cells.cell(None, _FLOW),
-                velocity=cells.cell(None, _VELOCITY),
-                velocity_limit=cells.cell(None, _VELOCITY),
-                exceeds_limit=None,
-            )
-            for number, level in enumerate(levels, start=1)
-        )
-    velocities = calculation.sizing.velocities
+    velocities = None if calculation.sizing is None else calculation.sizing.velocities
     rows = []
-    for number, (level, ingate) in enumerate(zip(levels, velocities.ingates, strict=True), start=1):
+    for number, (placement, ingate) in enumerate(
+        zip(calculation.ingates, calculation.ingate_flows, strict=True), start=1
+    ):
+        level = cells.cell(placement.level_above_gate_m, _LENGTH)
+        if velocities is None or ingate is None:
+            rows.append(
+                IngateRow(
+                    number=number,
+                    level_above_gate=level,
+                    area=cells.cell(None, _AREA),
+                    flow=cells.cell(None, _FLOW),
+                    velocity=cells.cell(None, _VELOCITY),
+                    velocity_limit=cells.cell(None, _VELOCITY),
+                    exceeds_limit=None,
+                    left_out=placement.left_out,
+                )
+            )
+            continue
         velocity, limit = cells.pair(
             ingate.velocity_m_per_s, velocities.velocity_limit_m_per_s, _VELOCITY
         )

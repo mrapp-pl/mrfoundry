@@ -4,7 +4,8 @@
 :class:`~mrfoundry.workflow.FeedingZoneAnalysis` into rows of text, and :func:`neck_rows`
 does the same for its necks (:class:`~mrfoundry.analysis.hot_spots.ZoneConnection`). The
 module has no Qt, no ``tr()`` and no state: the column headers and every sentence around
-the numbers are translated by the panel that shows the table.
+the numbers are translated by the panel that shows the table. :func:`without_repeated_wall`
+picks the stored warnings that the panel and the ``mrf hot-spots`` command list with a result.
 
 Units (rule 1): the result is in SI; the lengths (position, inscribed radius, prominence,
 modulus, neck radius) are shown in millimeters, the volume in cubic centimeters and the
@@ -43,6 +44,7 @@ from typing import Final
 from mrfoundry.analysis.hot_spots import ZoneConnection
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.position_text import format_position_mm
+from mrfoundry.app.wall_text import voxel_count_below
 from mrfoundry.core.units import (
     LENGTH_ZERO_BELOW_M,
     display_zero,
@@ -51,6 +53,8 @@ from mrfoundry.core.units import (
     m3_to_cm3,
     m_to_mm,
 )
+from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow import FeedingZone
 
 __all__ = [
@@ -62,6 +66,7 @@ __all__ = [
     "length_mm_text",
     "neck_rows",
     "position_mm_texts",
+    "without_repeated_wall",
     "zone_row",
     "zone_rows",
 ]
@@ -260,3 +265,35 @@ def neck_rows(
         )
         for neck in necks
     )
+
+
+def _wall_count_key(warning: AnalysisWarning) -> tuple[str | None, float | None]:
+    """The count of a thinnest-wall warning as it is shown, and the count it requires."""
+    if warning.value is None:
+        return None, warning.valid_min
+    return voxel_count_below(warning.value, warning.valid_min), warning.valid_min
+
+
+def without_repeated_wall(
+    stored: Iterable[AnalysisWarning], hot_spots: Iterable[AnalysisWarning]
+) -> list[AnalysisWarning]:
+    """``stored`` without a thinnest-wall warning that ``hot_spots`` gives again.
+
+    ``stored`` are the warnings of the analysis, ``hot_spots`` those of the hot spot step on its
+    field. Both steps check the voxels across the thinnest wall and word it differently. Two
+    warnings whose counts read the same (:func:`~mrfoundry.app.wall_text.voxel_count_below`) are
+    about the same wall, and the one of the hot spot step stays: its advice (a finer voxel spacing)
+    fits this step, which takes no wall thickness. The texts are compared, not the numbers: the
+    count of a given wall and that of the estimate on the grid differ by rounding (2.0 and
+    2.0000000949949026, issue #2317). A stored warning that requires another count is kept.
+    """
+    walls = {
+        _wall_count_key(warning)
+        for warning in hot_spots
+        if warning.quantity == VOXELS_ACROSS_WALL_QUANTITY
+    }
+    return [
+        warning
+        for warning in stored
+        if warning.quantity != VOXELS_ACROSS_WALL_QUANTITY or _wall_count_key(warning) not in walls
+    ]

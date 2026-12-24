@@ -13,21 +13,27 @@ import numpy as np
 import pytest
 
 from mrfoundry.analysis.modulus import (
+    MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.app.analysis_resolution import AnalysisResolution
+from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
 from mrfoundry.app.feeding_zone_rows import length_mm_text, position_mm_texts
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.workflow import STAGE_HOT_SPOTS, STAGE_ZONE_MODULI
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
 if TYPE_CHECKING:
+    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
+    from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
     from mrfoundry.app.feeding_zone_panel import FeedingZonePanel
+    from mrfoundry.app.field_analysis import ShownAnalysis
     from mrfoundry.app.main_window import MainWindow
     from mrfoundry.project import AnalysisWarning
+    from mrfoundry.workflow import StageReporter
 
 pytestmark = pytest.mark.gui
 
@@ -528,10 +534,11 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     assert title == "Check convergence (h/2)"
     assert "At h/2 the solid has about 8,000,000 voxels: 1,000,000 at h times 8" in text
     assert (
-        "The whole check took about 4.5 to 16.4 s on the measurement computer "
-        "for 1 million voxels at h and more; fewer voxels took less."
+        "The whole check took about 4.6 to 40.5 s on the measurement computer "
+        "for 1 million voxels at h and more; fewer voxels took less. "
+        "The measured shapes have few triangles; a model with many triangles takes longer."
     ) in text
-    assert "about 0.9 GiB" in text  # 1e6 voxels x 934 B (measured at about 1e6: 475 to 899 MiB)
+    assert "about 1.3 GiB" in text  # 1e6 voxels x 1411 B (measured at about 1e6: up to 1359 MiB)
     assert "measured only on a plain block" not in text  # 1e6 at h: all shapes were measured
     assert "extrapolation" not in text
     assert "do not include that" not in text
@@ -574,7 +581,7 @@ def _failed_convergence_dialogs(
     """Title, text and detailed text of the dialogs shown when the convergence job fails."""
     from PySide6.QtWidgets import QMessageBox
 
-    def fail(*_args: object) -> None:
+    def fail(*_args: object, **_options: object) -> None:
         raise error
 
     monkeypatch.setattr("mrfoundry.app.main_window_zones.run_hot_spot_convergence", fail)
@@ -588,6 +595,31 @@ def _failed_convergence_dialogs(
     _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
     assert _panel(analyzed).convergence is None
     return shown
+
+
+def test_the_convergence_check_uses_the_chosen_number_of_threads(
+    analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app import main_window_zones
+
+    seen: list[object] = []
+
+    def check(
+        shown: ShownAnalysis,
+        mesh: SurfaceMesh,
+        prominence_m: float | None,
+        stage: StageReporter,
+        **options: object,
+    ) -> HotSpotConvergence:
+        seen.append(options["threads"])
+        return run_hot_spot_convergence(shown, mesh, prominence_m, stage)
+
+    monkeypatch.setattr(main_window_zones, "chosen_threads", lambda _window: 3)
+    monkeypatch.setattr(main_window_zones, "run_hot_spot_convergence", check)
+    _find(analyzed)
+    _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
+    assert seen == [3]
+    assert _panel(analyzed).convergence is not None
 
 
 def test_a_cell_limit_in_the_convergence_check_names_the_finer_grid_of_the_check(
@@ -926,6 +958,7 @@ def _shared_warning(quantity: str) -> AnalysisWarning:
 @pytest.mark.parametrize(
     "quantity",
     [
+        MODULUS_REFERENCE_VOLUME_QUANTITY,
         MODULUS_VOLUME_DEVIATION_QUANTITY,
         MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
         ZONE_REFERENCE_VOLUME_QUANTITY,
@@ -943,6 +976,149 @@ def test_a_warning_about_the_whole_casting_names_no_zone(
     panel.set_analysis(replace(result, zones=zones, warnings=(warning,)))
     (item,) = _warning_items(panel.warnings_label.text())
     assert not item.startswith("Zone")
+
+
+# Two separate 40 mm cubes with a gap of 1 mm, which a grid of 4.5 mm closes (issue #2262).
+_TWO_CUBES = (
+    ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
+    ((0.041, 0.0, 0.0), (0.081, 0.04, 0.04)),
+)
+# Two 60 mm legs with 13 mm walls: at 9 mm the voxel volume is far from the model volume.
+_ANGLE = (
+    ((0.0, 0.0, 0.0), (0.06, 0.013, 0.06)),
+    ((0.0, 0.013, 0.0), (0.013, 0.06, 0.06)),
+)
+# Two 40 mm cubes joined by a 10 mm bar: at 4 mm both steps find the bar too thin.
+_THIN_BAR = (
+    ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
+    ((0.08, 0.0, 0.0), (0.12, 0.04, 0.04)),
+    ((0.04, 0.015, 0.015), (0.08, 0.025, 0.025)),
+)
+# A 0.4 mm cube: its size suggests a wrong length unit, which the import warns about.
+_TINY_CUBE = (((0.0, 0.0, 0.0), (0.0004, 0.0004, 0.0004)),)
+
+_Boxes = tuple[tuple[tuple[float, float, float], tuple[float, float, float]], ...]
+
+
+def _zones_of(window: MainWindow, boxes: _Boxes, spacing_mm: float) -> FeedingZonePanel:
+    mesh = t0.boxes_union_mesh(boxes)
+    window.show_surface(SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False))
+    assert window.start_analysis(AnalysisResolution(spacing_mm=spacing_mm))
+    _wait_idle(window)
+    _find(window)
+    return _panel(window)
+
+
+def _project_of(window: MainWindow, folder: Path, boxes: _Boxes, spacing_mm: float) -> None:
+    """Import ``boxes`` into a new project of ``window`` and analyze them."""
+    model = folder / "model.stl"
+    t0.boxes_union_mesh(boxes).export(model, file_type="stl")
+    assert window.create_project(model, "m", folder / "model.mrcast")
+    _wait_idle(window)
+    assert window.start_analysis(AnalysisResolution(spacing_mm=spacing_mm))
+    _wait_idle(window)
+
+
+def test_the_warning_about_a_closed_gap_is_shown_with_the_zones(window: MainWindow) -> None:
+    """Issue #2262: the panel said "No warnings." although the grid had closed the gap."""
+    panel = _zones_of(window, _TWO_CUBES, 4.5)
+    assert panel.analysis is not None
+    assert len(panel.analysis.zones) == 1  # the two cubes became one
+    assert panel.analysis.warnings == ()  # the hot spot step cannot see it
+    for language, start, gap_start in (
+        (
+            "en",
+            "Part of the solid is not resolved by the voxel grid: 10.1 % of its surface",
+            "Separate bodies of the model lie less than one voxel diagonal (7.73 mm) apart",
+        ),
+        (
+            "pl",
+            "Część bryły nie jest odwzorowana na siatce wokselowej: 10,1 % jej powierzchni",
+            "Osobne bryły modelu leżą bliżej siebie niż jedna przekątna woksela (7,73 mm)",
+        ),
+    ):
+        window.set_language(language)
+        item, gap = _warning_items(panel.warnings_label.text())
+        assert item.startswith(start)
+        assert gap.startswith(gap_start)
+        assert panel.warnings_label.text() == window.field_panel.warnings_label.text()
+
+
+def test_the_stored_warnings_are_those_of_the_selected_analysis(
+    window: MainWindow, tmp_path: Path
+) -> None:
+    _project_of(window, tmp_path, _TWO_CUBES, 4.5)
+    # A voxel diagonal below the gap of 1 mm, so this analysis has nothing to warn about.
+    assert window.start_analysis(AnalysisResolution(spacing_mm=0.55))
+    _wait_idle(window)
+    panel = _panel(window)
+    for index, zones, warnings in ((0, 1, 2), (1, 2, 0), (0, 1, 2)):
+        window.show_stored_analysis(index)
+        _wait_idle(window)
+        assert panel.warnings_label.text() == ""  # the zones of the other analysis are gone
+        _find(window)
+        assert panel.analysis is not None
+        assert len(panel.analysis.zones) == zones
+        assert len(_warning_items(panel.warnings_label.text())) == warnings
+        assert (panel.warnings_label.text() == "No warnings.") is (warnings == 0)
+
+
+@pytest.mark.parametrize(
+    ("language", "start"),
+    [
+        ("en", "The distance fields at h and h/2 are not measured the same way:"),
+        ("pl", "Pola odległości przy h i h/2 nie są mierzone w ten sam sposób:"),
+    ],
+)
+def test_a_check_with_two_kinds_of_field_has_its_own_text(
+    window: MainWindow, language: str, start: str
+) -> None:
+    from mrfoundry.analysis.convergence import DISTANCE_REFERENCE_QUANTITY
+    from mrfoundry.project import AnalysisWarning
+
+    window.set_language(language)
+    warning = AnalysisWarning(
+        code="low_confidence", quantity=DISTANCE_REFERENCE_QUANTITY, message="English only"
+    )
+    assert window.field_panel.warning_message(warning).startswith(start)
+
+
+def test_stored_warnings_come_first_and_the_same_text_once(window: MainWindow) -> None:
+    panel = _zones_of(window, _ANGLE, 9.0)
+    shown, analysis = window.shown_analysis, panel.analysis
+    assert shown is not None
+    assert analysis is not None
+    # Both steps check the voxel volume; the messages differ, the translated sentence does not.
+    for warnings in (shown.warnings, analysis.warnings):
+        assert MODULUS_VOLUME_DEVIATION_QUANTITY in [w.quantity for w in warnings]
+    items = _warning_items(panel.warnings_label.text())
+    assert len(items) == len(set(items))
+    stored = _warning_items(window.field_panel.warnings_label.text())
+    kept = [item for item in stored if "across the thinnest wall" not in item]
+    assert items[: len(kept)] == kept
+    assert len([item for item in items if "across the thinnest wall" in item]) <= 1
+
+
+def test_a_thin_wall_found_by_both_steps_is_listed_once(window: MainWindow) -> None:
+    panel = _zones_of(window, _THIN_BAR, 4.0)
+    shown, analysis = window.shown_analysis, panel.analysis
+    assert shown is not None
+    assert analysis is not None
+    assert len(shown.warnings) == len(analysis.warnings) == 1
+    (item,) = _warning_items(panel.warnings_label.text())
+    assert item.startswith("Only 2.00 voxels across the thinnest wall")
+
+
+def test_a_stored_import_warning_is_shown_with_the_zones(
+    window: MainWindow, tmp_path: Path
+) -> None:
+    _project_of(window, tmp_path, _TINY_CUBE, 0.05)
+    _find(window)
+    panel = _panel(window)
+    for language in ("en", "pl"):
+        window.set_language(language)
+        (item,) = _warning_items(panel.warnings_label.text())
+        assert [item] == _warning_items(window.field_panel.warnings_label.text())
 
 
 def test_a_moved_and_an_unfed_hot_spot_are_named(analyzed: MainWindow) -> None:
@@ -1245,3 +1421,158 @@ def test_new_zones_are_shown_from_the_top_after_a_result_scrolled_the_panel(
     _find_and_lay_out(window)
     assert bar.maximum() > 0
     assert bar.value() == 0
+
+
+def test_several_long_stored_warnings_leave_the_height_and_can_be_scrolled_to(
+    sized_window: Callable[[tuple[int, int] | None], MainWindow],
+) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    window = _zones_with_panel_height(sized_window, 200)
+    panel = _panel(window)
+    bar = panel.scroll_area.verticalScrollBar()
+    before = bar.maximum()
+    warning = _shared_warning("other")
+    warnings = [
+        warning.model_copy(update={"message": f"Warning {number}. " + 40 * "long text "})
+        for number in range(8)
+    ]
+    panel.set_analysis(panel.analysis, warnings)
+    # The label gets its new height in the first pass and the scroll area its range in the next.
+    for _pass in range(3):
+        QApplication.processEvents()
+    assert len(_warning_items(panel.warnings_label.text())) == len(warnings)
+    assert panel.height() == 200
+    assert bar.value() == 0
+    label = panel.warnings_label
+    assert label.height() >= label.heightForWidth(label.width())  # nothing is cut off
+    assert bar.maximum() > before
+    bar.setValue(bar.maximum())
+    assert label.visibleRegion().boundingRect().bottom() == label.height() - 1
+
+
+# -- a parting height typed without Enter ----------------------------------------------
+
+
+@pytest.fixture
+def window_with_plane(
+    qapp: QApplication,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    dispose_window: Callable[[QApplication, MainWindow], None],
+) -> Iterator[MainWindow]:
+    """An active window with the analyzed dumbbell in a saved project, parting plane at 0 mm."""
+    import trimesh
+    from PySide6.QtCore import QSettings
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app.main import create_main_window
+
+    mesh = _dumbbell()
+    model = tmp_path / "dumbbell.stl"
+    trimesh.Trimesh(mesh.vertices_m * 1000.0, mesh.faces).export(model, file_type="stl")
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    # Without the 3D view the window can also be shown on the Windows CI runner.
+    main_window = create_main_window(qapp, settings, language="en", view_3d=False)
+    try:
+        main_window.show()
+        main_window.activateWindow()
+        assert QTest.qWaitForWindowActive(main_window), "the keys need an active window"
+        assert main_window.create_project(model, "mm", tmp_path / "dumbbell.mrcast")
+        _wait_idle(main_window)
+        assert main_window.set_mold_top("+z")
+        assert main_window.set_parting_plane(0.0)
+        # Saves the project first, then analyzes it.
+        assert main_window.start_analysis(AnalysisResolution(spacing_mm=_SPACING_MM))
+        _wait_idle(main_window)
+        assert main_window.shown_analysis is not None
+        assert not main_window.is_modified
+        yield main_window
+    finally:
+        _wait_idle(main_window)
+        discard = QMessageBox.StandardButton.Discard
+        monkeypatch.setattr(main_window, "_ask_save_changes", lambda _path: discard)
+        dispose_window(qapp, main_window)
+
+
+def _type_height(window: MainWindow, text: str) -> None:
+    """Type ``text`` into the height of the parting plane and leave it unconfirmed."""
+    from PySide6.QtTest import QTest
+
+    # The window may no longer be active: spin.hasFocus() was once False here on Windows CI,
+    # probably because of another window. The focus and the shortcuts need the active window.
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window), "the keys need an active window"
+    spin = window.parting_plane_panel.offset_spin
+    spin.setFocus()
+    assert spin.hasFocus()
+    spin.selectAll()
+    QTest.keyClicks(spin, text)
+    assert window.parting_plane is not None
+    assert window.parting_plane.offset_m == 0.0  # not taken over while typing
+
+
+def _assert_height_taken_over(window: MainWindow) -> None:
+    assert window.parting_plane is not None
+    assert window.parting_plane.offset_m == pytest.approx(0.007)
+    assert window.parting_plane_panel.offset_spin.text() == "7.00 mm"
+    assert window.is_modified
+
+
+def _press_in_height_field(
+    window: MainWindow, key: Qt.Key, modifier: Qt.KeyboardModifier, job: str
+) -> None:
+    """Press ``modifier`` + ``key`` in the height field and wait for the end of ``job``."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    finished: list[str] = []
+    window.job_finished.connect(lambda kind, _succeeded: finished.append(kind))
+    QTest.keyClick(window.parting_plane_panel.offset_spin, key, modifier)
+    # Qt keeps the modifier of the last key event as pressed, also for later tests: a row
+    # selected with Shift "held" is not the same selection.
+    QTest.keyRelease(window, Qt.Key.Key_Shift)
+    assert QApplication.keyboardModifiers() == Qt.KeyboardModifier.NoModifier
+    deadline = time.monotonic() + _WAIT_TIMEOUT_S
+    while not finished:  # a button is pressed for a moment before it is clicked
+        assert time.monotonic() < deadline, f"the key did not run the job {job}"
+        QTest.qWait(1)
+    assert finished == [job]
+
+
+def test_a_typed_parting_height_is_kept_when_shift_f5_finds_the_hot_spots(
+    window_with_plane: MainWindow,
+) -> None:
+    from PySide6.QtCore import Qt
+
+    from mrfoundry.app.main_window_zones import JOB_HOT_SPOTS
+
+    window = window_with_plane
+    _type_height(window, "7")
+    _press_in_height_field(window, Qt.Key.Key_F5, Qt.KeyboardModifier.ShiftModifier, JOB_HOT_SPOTS)
+    _assert_height_taken_over(window)
+    assert _panel(window).analysis is not None
+
+
+@pytest.mark.parametrize(
+    ("button_name", "job"),
+    [("convergence_button", "hot_spot_convergence"), ("routes_button", "feeding_routes")],
+)
+def test_a_typed_parting_height_is_kept_when_alt_and_a_letter_press_a_button(
+    window_with_plane: MainWindow, button_name: str, job: str
+) -> None:
+    """The mnemonic of a button presses it without giving it the focus."""
+    from PySide6.QtCore import Qt
+
+    window = window_with_plane
+    _find(window)
+    _panel(window).select_zone(1)
+    button = getattr(_panel(window), button_name)
+    assert button.isEnabled()
+    letter = button.text()[button.text().index("&") + 1]
+    _type_height(window, "7")
+    key = getattr(Qt.Key, f"Key_{letter.upper()}")
+    _press_in_height_field(window, key, Qt.KeyboardModifier.AltModifier, job)
+    _assert_height_taken_over(window)

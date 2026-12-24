@@ -29,6 +29,11 @@ The check fails (exit code 1) when:
 A composition whose mass fractions sum above 1 is reported as a warning with the sum, never as
 an error (issue #720); for a user layer, also after merging with the public layer.
 
+An alloy with ``thermal_model = "cp_latent"`` that has neither ``melting_temperature_k`` nor a
+``solid_fraction`` table is reported as a warning: it does not say where its latent heat is
+released, so it cannot be simulated yet (ADR 0014). It still loads, since a file may hold part
+of the data. A user layer is checked after merging with the public layer.
+
 Exit code 0 means every material passed. Exit code 2 means wrong command-line arguments.
 """
 
@@ -52,6 +57,7 @@ from mrfoundry.core.materials import (
     MaterialLoadError,
     Origin,
     ResolvedMaterial,
+    ThermalModel,
     composition_sum_warning,
     load_material_file,
     load_materials,
@@ -254,9 +260,11 @@ def _check_layering(
     """Merge the layers as the loader does: identity, reference temperature, interface pairs."""
     try:
         if public_layer:
-            load_materials(materials_dir)
+            _warn_latent_heat_release(report, load_materials(materials_dir), Layer.PUBLIC)
         elif public_dir is not None:
-            _warn_merged_composition(report, load_materials(public_dir, materials_dir), public_dir)
+            registry = load_materials(public_dir, materials_dir)
+            _warn_merged_composition(report, registry, public_dir)
+            _warn_latent_heat_release(report, registry, Layer.USER)
         else:
             report.warnings.append(
                 f"{materials_dir}: checked without a public layer; layering and interface pairs "
@@ -283,6 +291,26 @@ def _warn_merged_composition(
         if warning is not None:
             report.warnings.append(
                 f"{material_id} merged with the public layer ({public_dir}): {warning.message}"
+            )
+
+
+def _warn_latent_heat_release(
+    report: CheckReport, registry: Mapping[str, ResolvedMaterial], layer: Layer
+) -> None:
+    """Warn about ``cp_latent`` alloys that do not say where their latent heat is released.
+
+    Only materials with an entry from ``layer``, the one being checked, are reported.
+    """
+    for material_id, resolved in registry.items():
+        if resolved.material.thermal_model is not ThermalModel.CP_LATENT:
+            continue
+        if all(item.layer is not layer for item in resolved.entries.values()):
+            continue
+        names = {item.entry.prop for item in resolved.entries.values()}
+        if names.isdisjoint({"melting_temperature_k", "solid_fraction"}):
+            report.warnings.append(
+                f"{material_id}: thermal_model 'cp_latent' has neither melting_temperature_k nor "
+                "a solid_fraction table, so it does not say where the latent heat is released"
             )
 
 

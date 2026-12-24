@@ -19,19 +19,15 @@ from mrfoundry.analysis.modulus import attribute_surface, casting_modulus, regio
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
 from mrfoundry.mesh import VoxelGrid, generate_voxel_grid
+from mrfoundry.mesh.surface_attribution import SURFACE_BORDER_WIDTH_QUANTITY
 
-modulus_module: ModuleType = importlib.import_module("mrfoundry.analysis.modulus")
+attribution_module: ModuleType = importlib.import_module("mrfoundry.mesh.surface_attribution")
 
 SPACING_M = 0.001
 
 AREA_RTOL = 1e-9
 """Relative tolerance of a cooling area that must equal the mesh area: floating-point
 summation only. A numerical tolerance, not a physical constant."""
-
-BYTES_PER_SAMPLE = 8 + 8 + 1 + 8
-"""Bound of the memory per surface sample (module docstring, "Memory"): its area and its
-region (8 bytes each), the mask of the unattributed samples (1) and their areas (at most 8
-more). While the areas are built, their parts and the joined array take 16."""
 
 BYTES_PER_CELL = 4
 """Bound of the one-byte arrays of the grid that checking the labels and counting the
@@ -65,18 +61,23 @@ def _bodies(*boxes_m: tuple[tuple[float, float, float], tuple[float, float, floa
     return separated
 
 
+def _sample_count(triangles_m: NDArray[np.float64], edge_m: float) -> int:
+    samples = attribution_module._SurfaceSamples.of(triangles_m, edge_m)
+    return sum(len(block.points) for block in samples.blocks(SMALL_CHUNK))
+
+
 def _halves(grid: VoxelGrid) -> NDArray[np.int64]:
     xs = grid.centers_m(0)
     labels: NDArray[np.int64] = np.where(grid.mask, np.where(xs[:, None, None] < 0.0, 1, 2), 0)
     return labels
 
 
-def test_peak_memory_is_bounded_per_sample_and_cell(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_peak_memory_is_bounded_per_cell(monkeypatch: pytest.MonkeyPatch) -> None:
     solid, grid = _thin_plate(150)
     triangles = solid.mesh.triangles_m
-    samples = len(modulus_module._SurfaceSamples.of(triangles, SPACING_M).weights)
-    assert samples > 2 * grid.mask.size  # a thin plate: more samples than cells
-    monkeypatch.setattr(modulus_module, "_CHUNK", SMALL_CHUNK)
+    samples = _sample_count(triangles, SPACING_M)
+    assert samples > grid.mask.size  # a thin plate: more samples than cells
+    monkeypatch.setattr(attribution_module, "_CHUNK", SMALL_CHUNK)
     tracemalloc.start()
     try:
         result = casting_modulus(grid, triangles, reference_volume_m3=solid.volume_m3)
@@ -85,10 +86,10 @@ def test_peak_memory_is_bounded_per_sample_and_cell(monkeypatch: pytest.MonkeyPa
         tracemalloc.stop()
     assert result.cooling_area_m2 == pytest.approx(solid.area_m2, rel=AREA_RTOL)
     # Before the fix: about 350 bytes per sample (226 MB for 200 x 200 x 4 voxels).
-    assert peak <= BYTES_PER_SAMPLE * samples + BYTES_PER_CELL * grid.mask.size + SLACK_BYTES
+    assert peak <= BYTES_PER_CELL * grid.mask.size + SLACK_BYTES
 
 
-def test_peak_memory_of_touching_bodies_is_bounded_per_sample_and_cell(
+def test_peak_memory_of_touching_bodies_is_bounded_per_cell(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # The thin plate split into two bodies: the internal-surface test runs block by block
@@ -100,8 +101,8 @@ def test_peak_memory_of_touching_bodies_is_bounded_per_sample_and_cell(
     )
     grid = generate_voxel_grid(mesh, SPACING_M).grid
     triangles = mesh.triangles_m
-    samples = len(modulus_module._SurfaceSamples.of(triangles, SPACING_M).weights)
-    monkeypatch.setattr(modulus_module, "_CHUNK", SMALL_CHUNK)
+    assert _sample_count(triangles, SPACING_M) > grid.mask.size
+    monkeypatch.setattr(attribution_module, "_CHUNK", SMALL_CHUNK)
     tracemalloc.start()
     try:
         result = casting_modulus(grid, triangles, reference_volume_m3=mesh.volume_m3)
@@ -112,7 +113,7 @@ def test_peak_memory_of_touching_bodies_is_bounded_per_sample_and_cell(
     assert result.cooling_area_m2 == pytest.approx(
         mesh.area_m2 - result.internal_area_m2, rel=AREA_RTOL
     )
-    assert peak <= BYTES_PER_SAMPLE * samples + BYTES_PER_CELL * grid.mask.size + SLACK_BYTES
+    assert peak <= BYTES_PER_CELL * grid.mask.size + SLACK_BYTES
 
 
 @pytest.mark.parametrize("chunk", [7, 97])
@@ -129,7 +130,7 @@ def test_internal_surface_is_the_same_in_any_blocks(
     grid = generate_voxel_grid(mesh, 5 * mm).grid
     expected = attribute_surface(grid, grid.mask, mesh.triangles_m)
     assert expected.internal_area_m2 > 0.0
-    monkeypatch.setattr(modulus_module, "_CHUNK", chunk)
+    monkeypatch.setattr(attribution_module, "_CHUNK", chunk)
     assert attribute_surface(grid, grid.mask, mesh.triangles_m) == expected
 
 
@@ -141,21 +142,21 @@ def test_attribution_is_the_same_in_any_blocks(monkeypatch: pytest.MonkeyPatch, 
     labels = _halves(grid)
     expected = attribute_surface(grid, labels, solid.mesh.triangles_m)
     assert len(expected.area_by_label_m2) == 2
-    monkeypatch.setattr(modulus_module, "_CHUNK", chunk)
+    monkeypatch.setattr(attribution_module, "_CHUNK", chunk)
     assert attribute_surface(grid, labels, solid.mesh.triangles_m) == expected
 
 
 def test_coarsened_sampling_keeps_the_area_exact(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Above MAX_SURFACE_SAMPLES the subdivision gets coarser: fewer samples, the same total
-    # area, and the whole surface still attributed to a casting that owns all of it.
+    # Above MAX_SURFACE_SAMPLES the samples get larger: fewer of them, the same total area, and
+    # the whole surface still attributed to a casting that owns all of it.
     solid = t0.plate(0.02, 0.12, 0.1)
     grid = generate_voxel_grid(solid.mesh, 0.0032).grid
     triangles = solid.mesh.triangles_m
-    full = len(modulus_module._SurfaceSamples.of(triangles, min(grid.spacing_m)).weights)
+    full = _sample_count(triangles, min(grid.spacing_m))
     cap = full // 20
-    monkeypatch.setattr(modulus_module, "MAX_SURFACE_SAMPLES", cap)
-    coarse = len(modulus_module._SurfaceSamples.of(triangles, min(grid.spacing_m)).weights)
-    assert coarse <= cap
+    monkeypatch.setattr(attribution_module, "MAX_SURFACE_SAMPLES", cap)
+    coarse = _sample_count(triangles, min(grid.spacing_m))
+    assert 0.5 * cap < coarse <= cap + len(triangles)
     whole = casting_modulus(grid, triangles, reference_volume_m3=solid.volume_m3)
     assert whole.cooling_area_m2 == pytest.approx(solid.area_m2, rel=AREA_RTOL)
     assert whole.unattributed_area_m2 == 0.0
@@ -165,6 +166,44 @@ def test_coarsened_sampling_keeps_the_area_exact(monkeypatch: pytest.MonkeyPatch
         solid.area_m2, rel=AREA_RTOL
     )
     assert halves.unattributed_area_m2 == 0.0
+    # A part of the surface has a border, so the larger samples give a warning (rule 11).
+    assert halves.border_width_voxels > 1.0
+    (warning,) = region_modulus(grid, _halves(grid), 1, triangles).warnings
+    assert warning.quantity == SURFACE_BORDER_WIDTH_QUANTITY
+    assert warning.value == halves.border_width_voxels
+
+
+def test_the_warning_does_not_depend_on_the_samples_hitting_a_region(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A region of one voxel column that the large samples can miss: the labels have a border.
+    solid = t0.plate(0.02, 0.12, 0.1)
+    grid = generate_voxel_grid(solid.mesh, 0.0032).grid
+    monkeypatch.setattr(attribution_module, "MAX_SURFACE_SAMPLES", 10)
+    for column in ((3, 3), (10, 12), (17, 8)):
+        labels = grid.mask.astype(np.int64)
+        labels[column[0], column[1]] *= 2
+        result = region_modulus(grid, labels, 1, solid.mesh.triangles_m)
+        assert SURFACE_BORDER_WIDTH_QUANTITY in {w.quantity for w in result.warnings}
+
+
+@pytest.mark.parametrize("void", [True, False])
+def test_only_a_second_body_makes_large_samples_uncertain(
+    monkeypatch: pytest.MonkeyPatch, void: bool
+) -> None:
+    # The surface of a void in the one body is all cooling surface, whatever the samples.
+    outer = trimesh.creation.box(extents=(0.1, 0.1, 0.1))
+    inner = trimesh.creation.box(extents=(0.05, 0.05, 0.05))
+    if void:
+        inner.invert()
+    mesh = SurfaceMesh.from_arrays(
+        np.concatenate([outer.vertices, inner.vertices]),
+        np.concatenate([outer.faces, inner.faces + len(outer.vertices)]),
+    )
+    grid = generate_voxel_grid(mesh, 0.005).grid
+    monkeypatch.setattr(attribution_module, "MAX_SURFACE_SAMPLES", 500)
+    quantities = {w.quantity for w in casting_modulus(grid, mesh.triangles_m).warnings}
+    assert (SURFACE_BORDER_WIDTH_QUANTITY in quantities) == (not void)
 
 
 @pytest.mark.parametrize("dtype", [np.bool_, np.uint8, np.int16, np.int32, np.uint64])

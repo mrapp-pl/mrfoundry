@@ -1,6 +1,6 @@
 """Hot spots and feeding zones of a casting from its distance field (ADR 0011, proposed).
 
-A **hot spot** is a local maximum of the distance field (EDT, :mod:`.edt_field`): a place
+A **hot spot** is a local maximum of the distance field (:mod:`.edt_field`): a place
 that is farther from the casting surface than everything around it, so the last to
 solidify in the geometric approximation. A **feeding zone** is the part of the casting
 that drains toward one hot spot along the paths of steepest ascent of the field
@@ -92,15 +92,18 @@ Threshold
 ---------
 
 The field of a casting is the exact distance to its surface
-(:attr:`~mrfoundry.analysis.edt_field.DistanceReference.SURFACE`), so a spurious maximum (true
+(:attr:`~mrfoundry.analysis.edt_field.DistanceReference.SURFACE`; the exception, bodies that nearly
+touch, is in :mod:`mrfoundry.analysis.edt_field`), so a spurious maximum (true
 prominence 0) comes only from where the voxel centers lie: along a ridge that is not parallel to
 the grid axes, they come nearer to it at some places than at others. Its prominence is at most
 half a voxel diagonal. From a point where the true field has no maximum, a path leads to a higher
 one without going down. Every point of the path lies within half a diagonal of the center of its
 voxel, and the true distance changes by no more than the way, so the values at those centers are
-at most half a diagonal below the start (own reasoning). The default threshold of one voxel
-diagonal is twice that. It was set for the field of a bare voxel grid, described next, and is
-kept until it is decided again for the exact field (issue #1069).
+at most half a diagonal below the start (own reasoning). This needs a solid that is thick enough:
+where the grid breaks a thin wall or a sharp edge into separate pieces, each piece has a hot spot
+of its own, whatever the threshold, and the warnings about too few voxels name it. The default
+threshold of one voxel diagonal is twice that. It was set for the field of a bare voxel grid,
+described next, and is kept until it is decided again for the exact field (issue #1069).
 
 **Bare voxel grid.** Its field is the distance to the nearest outside voxel center
 (:attr:`~mrfoundry.analysis.edt_field.DistanceReference.OUTSIDE_VOXEL_CENTER`). A voxel is
@@ -176,7 +179,7 @@ on the T0 solids of ``tests/test_hot_spots.py``:
   steps of 0.05 mm: the position lies within 3.6 mm (L) and 4.3 mm (T, at a requested
   4.9 mm) of the axis of the largest inscribed spheres, at most 0.52 voxel diagonals,
   against 15 to 21 mm for version 2. At 4 mm, an L with 400 mm legs: 2.9 mm, a T with a
-  300 mm web: 2.5 mm (version 2: 94 mm for both). The slow test
+  300 mm web: 2.5 mm (version 2: 94 mm for both). All on the field of a bare grid. The slow test
   ``test_position_on_junctions_over_a_sweep_of_spacings`` repeats this; the fast tests
   check the default grid and 2.5 mm.
 * Cube, sphere, cylinder, plate and X junction, at the default grid and at 5, 2.5 and 2 mm:
@@ -193,16 +196,16 @@ and the position is one of them: it lies on the flat maximum, but anywhere along
 Measured on the T0 cylinder, plate, L, T and X junction rotated about the center of their
 bounding box by the extrinsic x, y, z angles (1, 2, 0), (5, 3, 0), (33, -12, 7) and
 (10, 20, 30) degrees, at the default grid and at 2.5 mm (``test_position_on_tilted_solids``,
-slow; one case, the plate rotated by (1, 2, 0) degrees at 2.5 mm, holds an unresolved
-maximum and warns, and is left out), on the field of a bare grid except for the convergence
-check, which uses the exact field:
+slow; the plate rotated by (1, 2, 0) degrees holds an unresolved maximum and warns on both
+grids, see "Warnings", and is left out), on the field of a bare grid except for the
+convergence check, which uses the exact field:
 
 * The position lies within 4.7 mm of the axis of the cylinder (at its default grid, 15.8 mm
   voxels) and within 2.0 mm of the mid-plane of the plate and of the junction lines.
 * It lies up to 53 mm from the middle of the axis of the cylinder, 55 mm from the center of
   the plate and 38, 34 and 31 mm from the middle of the junction line of the L, T and X
   junction. The rule of version 2 (the core voxel nearest to the core centroid) gives 14,
-  3, 22, 18 and 3 mm on the same cores.
+  3, 21, 18 and 3 mm on the same cores.
 * The convergence check h vs h/2 at 4 mm (:mod:`.hot_spot_convergence`;
   ``test_convergence_on_tilted_solids``, slow): the position moves by up to 128 mm (the
   plate) and 59 mm (the cylinder). The coarse position still lies in the fine core, so the
@@ -228,16 +231,21 @@ seldom lies on the ridge. It is counted as ``d_peak + d_1 + h``, where ``d_1`` i
 the neighbor across the ridge (on the axis on which the field falls fastest from the voxel, the
 higher of the two face neighbors) and ``h`` the voxel edge along that axis. Across a flat wall
 parallel to a grid plane the two centers lie on both sides of the mid-plane, one voxel edge
-apart, so the sum is the thickness of the wall wherever its faces lie. Where the surface curves
-away it is smaller than the diameter, never larger. On the field of a bare grid ``d`` is
-measured to outside voxel centers beyond the surface, and the diameter is ``d_peak + d_1``: with
+apart, so the sum is the thickness of the wall wherever its faces lie. A wall of one voxel has no
+neighbor inside (``d_1 = 0``), so the sum is too large by less than ``h``. Across a wall tilted
+against the grid the neighbor lies only ``h cos(t)`` further across, with ``t`` the angle between
+the axis and the normal of the wall, so the sum is too large by ``h (1 - cos(t))``: 0 to
+``(1 - 1/sqrt(3)) h = 0.42 h``, the most for a normal along the space diagonal of a cubic voxel. A
+tilted wall of 3.6 to 4 voxels can therefore stay without this warning. On the field of a bare
+grid ``d`` is measured to outside voxel centers beyond the surface, and the diameter is
+``d_peak + d_1``: with
 ``n`` voxel centers inside a flat wall ``d_peak`` is ``n h / 2`` for even ``n`` but
 ``(n + 1) h / 2`` for odd ``n``, and the sum is ``n h`` for both. This is the estimate of the
 thinnest wall in :mod:`mrfoundry.mesh.resolution`. When the faces lie on voxel faces, all these
 give the same count. It is taken at every core voxel with the peak value and the smallest
 counts: on a plateau (the mid-plane of a plate) the axis across is ambiguous at the rim of
 the plateau, where the field falls as fast along the plate as across it. Since the field
-changes by at most one voxel edge between face neighbors, the diameter lies between
+changes by at most one voxel edge between face neighbors, the estimate lies between
 ``2 d_peak`` and ``2 d_peak + h`` (between ``2 d_peak - h`` and ``2 d_peak`` on the field of a
 bare grid).
 
@@ -255,7 +263,10 @@ spots. The field of a bare grid is used as it is; for a field measured to the su
 estimate computes the other one from the grid; the count and its
 rounding tolerance are those of :func:`mrfoundry.mesh.resolution.wall_resolution_check`.
 So this warning agrees with the thinnest-wall warning of the grid generator when the
-generator estimates the wall (it uses the same estimate). A section that the estimate
+generator estimates the wall (it uses the same estimate), except next to an acute edge: the
+generator leaves out the steps of the voxelized edge by the surface mesh ("Acute edges" in
+:mod:`mrfoundry.mesh.resolution`), which this analysis does not have, so it can warn of a wall
+of about one voxel there that the generator does not report. A section that the estimate
 leaves out gives no warning here, and neither does it in the generator: the estimate takes
 ridges only, so a thin rib that is short and ends in a thicker section is not counted as a
 wall (:mod:`mrfoundry.mesh.resolution`, "Hidden ridges" and "Limitations"). Measured on a
@@ -273,12 +284,28 @@ estimate gives no place.
 
 A maximum whose prominence is larger than :data:`UNRESOLVED_PROMINENCE_FRACTION` (one half)
 of ``min_prominence_m`` but not larger than ``min_prominence_m`` is not a hot spot. With the
-default threshold it is above the largest spurious prominence measured (0.45 of the
-threshold), so it may be a real hot spot that the grid does not resolve, for example a
-thick section joined to an equally thick one by a neck only slightly thinner. The hot spot
-whose zone holds it carries a warning (:data:`HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY`, the
-largest such prominence in meters): its zone, and the zone modulus, may cover two hot
-spots.
+default threshold it is above the bound of a spurious prominence on the exact field (half a
+voxel diagonal, see "Threshold"), so it may be a real hot spot that the grid does not resolve,
+for example a thick section joined to an equally thick one by a neck only slightly thinner. The
+hot spot whose zone holds it carries a warning
+(:data:`HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY`, the largest such prominence in meters):
+its zone, and the zone modulus, may cover two hot spots.
+
+On the field of a bare grid the warning can also be a false alarm, on a plate tilted slightly
+against the grid. A line of voxels across it holds ``n`` centers at some places and ``n + 1``
+at others, where ``n`` is the whole part of the thickness along that line in voxel edges ``h``.
+Where the count stays the same over a wide enough area, the field on the mid-plane is
+``ceil(k / 2) h`` for ``k`` centers: the same for both counts when ``n`` is odd, and one edge
+higher where there are ``n + 1`` when ``n`` is even. Each such place is then a maximum of prominence
+``h``, 0.58 voxel diagonals of a cubic voxel, which is above the limit of one half although the
+plate has a single flat maximum. Measured on the T0 plate rotated by (1, 2, 0) degrees: it
+warns at exactly the spacings with an even ``n``, 30 of the 101 from 1.5 to 4 mm in steps of
+0.025 mm. This is not a rule for every tilt: with less tilt the count may not change across the
+plate, and with more tilt the areas of one count are narrower, so the prominence can be smaller
+for an even ``n``. For an odd ``n`` it can be larger than 0, also on this plate, but there it
+stayed below the limit. The exact field does not have this false alarm: a spurious prominence
+is at most half a voxel diagonal there (see "Threshold"), which is not above the limit. On the
+same plate and spacings it was at most 0.28 voxel diagonals.
 
 Memory and time
 ---------------
@@ -387,7 +414,8 @@ UNRESOLVED_PROMINENCE_FRACTION: Final = 0.5
 larger than ``min_prominence_m``, is not a hot spot but may be a real one that the grid does
 not resolve: the hot spot whose zone holds it carries a warning (module docstring,
 "Warnings"). A numerical tolerance: with the default threshold it is half a voxel diagonal,
-above the largest spurious prominence measured; not a physical constant."""
+the bound of a spurious prominence on a field measured to the surface; on the field of a bare grid
+a spurious one can exceed it. Not a physical constant."""
 
 HOT_SPOT_VOXELS_ACROSS_QUANTITY: Final = "hot_spot_voxels_across"
 """Quantity name of the warning about a hot spot that the grid does not resolve."""
@@ -508,13 +536,13 @@ class ZoneConnection:
         neck_radius_m: Highest pass between the zones: the largest ``min(d_u, d_v)`` over
             neighboring voxels ``u`` in one zone and ``v`` in the other. A value of the
             distance field, with the grid error of :attr:`HotSpot.inscribed_radius_m`. On a
-            field measured to the surface it is at most the true radius of the neck. On the
-            field of a bare grid the error has either sign: high by up to about one voxel
-            diagonal where
-            the field overestimates the distance to the surface, more at a re-entrant edge
-            (0 to ``h / 2`` where the faces of the neck lie on voxel faces), low by up to
-            half a voxel diagonal where the voxel centers lie off the axis of the neck; not
-            corrected.
+            field measured to the surface it is mostly low, by up to about half a voxel diagonal.
+            It can be high where the neck is shorter than about a voxel, because the centers of
+            two neighboring voxels can lie on both sides of it. On the field of a bare grid the
+            error has either sign: high by up to about one voxel diagonal where the field
+            overestimates the distance to the surface, more at a re-entrant edge (0 to ``h / 2``
+            where the faces of the neck lie on voxel faces), low by up to half a voxel diagonal
+            where the voxel centers lie off the axis of the neck. Not corrected.
     """
 
     zone_a: int
@@ -937,9 +965,10 @@ def _thin_wall_warnings(
 
     The wall is the thinnest-wall estimate of :mod:`mrfoundry.mesh.resolution`, and the count
     and its tolerance are those of :func:`~mrfoundry.mesh.resolution.wall_resolution_check`,
-    so the grid generator and this analysis warn for the same walls. The estimate is defined
-    on the distance to the nearest outside voxel center: a field of that kind is used as it
-    is, and for a field measured to the surface the estimate computes its own.
+    so the grid generator and this analysis warn for the same walls, except next to an acute
+    edge (module docstring). The estimate is defined on the distance to the nearest outside
+    voxel center: a field of that kind is used as it is, and for a field measured to the
+    surface the estimate computes its own.
 
     Args:
         field: The distance field.
@@ -1273,8 +1302,8 @@ def find_hot_spots(
     absorbed_index = index_of(roots[[b for b, _ in absorbed]])
 
     # Inscribed diameter of every hot spot for the voxels-across warning: the smallest
-    # d + d_1 over the top of its core (the voxels at the peak value; module docstring,
-    # "Warnings"). On the top of a plateau (the mid-plane of a plate) the axis across the
+    # diameter across the ridge over the top of its core (the voxels at the peak value; module
+    # docstring, "Warnings"). On the top of a plateau (the mid-plane of a plate) the axis across the
     # ridge is ambiguous only at its rim, where d_1 is too large.
     top = values[core_ids] == zone_peak[core_zone]
     diameter = np.full(zone_count, np.inf)
@@ -1402,8 +1431,10 @@ def zone_moduli(
         analysis: Result of :func:`find_hot_spots`.
         triangles_m: Triangles of the closed surface mesh of the casting, shape
             ``(n, 3, 3)``, in meters.
-        reference_volume_m3: The volume enclosed by the surface mesh, for the volume check;
-            ``None`` skips it. The ``reference_volume_m3`` of every returned modulus stays
+        reference_volume_m3: The volume enclosed by the surface mesh, for the volume check
+            (where bodies overlap, that of
+            :func:`~mrfoundry.analysis.modulus.union_reference_volume_m3`); ``None`` skips
+            it. The ``reference_volume_m3`` of every returned modulus stays
             ``None``: it would compare one zone with the whole casting.
 
     Returns:

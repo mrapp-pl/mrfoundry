@@ -640,25 +640,19 @@ def test_layout_whose_cell_volume_is_not_finite_and_positive_is_rejected(
         cut_cell_fractions_of_triangles(mesh.triangles_m, layout, find_shells(mesh))
 
 
-# trimesh's vertex grouping casts coordinates of about 1e103 m to int64 and warns.
-_HUGE_COORDINATES = pytest.mark.filterwarnings(
-    "ignore:invalid value encountered in cast:RuntimeWarning"
-)
-
-
 def _huge_box_layout(spacing_m: float) -> tuple[SurfaceMesh, GridLayout]:
     """A box that covers all 512 cells of an 8 x 8 x 8 layout of the given spacing.
 
     The unit box is scaled after it is built, so that trimesh never squares the huge
-    coordinates (its face normals would overflow and warn). The box fills every cell, so the
-    layout has no empty padding layer.
+    coordinates (its face normals would overflow and warn). Its vertices are shared already;
+    merging them is refused this far from the origin. The box fills every cell, so the layout
+    has no empty padding layer.
     """
     vertices, faces = _box([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])
-    mesh = _mesh((vertices * (8.0 * spacing_m), faces))
+    mesh = SurfaceMesh.from_arrays(vertices * (8.0 * spacing_m), faces, merge_vertices=False)
     return mesh, GridLayout((0.0, 0.0, 0.0), (spacing_m,) * 3, (8, 8, 8), Alignment(), 0)
 
 
-@_HUGE_COORDINATES
 def test_volume_that_overflows_raises() -> None:
     """A total volume that overflows to inf raises, though the cell volume is finite (#1595).
 
@@ -676,7 +670,6 @@ def test_volume_that_overflows_raises() -> None:
         _ = result.upper_volume_m3
 
 
-@_HUGE_COORDINATES
 def test_volume_overflow_message_matches_the_voxel_grid() -> None:
     """The fractions and the voxel grid raise the same message for the same total volume."""
     mesh, layout = _huge_box_layout(3e102)

@@ -123,9 +123,15 @@ def _method(record_id: str, method: str, extra: str = "") -> str:
     )
 
 
-def _table(extra: str = "", *, x_quantity: str = "mass_kg", y: str = "[1.0, 2.0]") -> str:
+def _table(
+    extra: str = "",
+    *,
+    x_quantity: str = "mass_kg",
+    x: str = "[1.0, 9.0]",
+    y: str = "[1.0, 2.0]",
+) -> str:
     return (
-        f'[[tables]]\nid = "chart"\nx_quantity = "{x_quantity}"\nx = [1.0, 9.0]\ny = {y}\n'
+        f'[[tables]]\nid = "chart"\nx_quantity = "{x_quantity}"\nx = {x}\ny = {y}\n'
         f'y_unit = "s"\n{extra}\n{ORIGIN}'
     )
 
@@ -431,6 +437,11 @@ CHART = 'mass_basis = "casting"\ntable = "chart"'
         (_method("m", "chart", CHART) + _table(x_quantity="h_eff_m"), "m", "is over h_eff_m"),
         (_method("m", "chart", CHART) + _table(y="[0.0, 1.0]"), "m", "not positive"),
         (
+            _method("m", "chart", CHART) + _table(x="[-10.0, 9.0]"),
+            "m",
+            "chart chart has a negative mass, -10.0 kg",
+        ),
+        (
             _parameter("own_s", -1.0, "s/kg^0.5", 'mass_basis = "casting"'),
             "own_s",
             "not positive",
@@ -444,6 +455,14 @@ def test_what_is_not_a_pour_time_input_is_left_out_with_a_reason(
     assert found.candidates == ()
     assert _reasons(found) == [(entry_id, LeftOutReason.NOT_AN_INPUT)]
     assert message in found.left_out[0].message
+
+
+def test_a_chart_that_starts_at_zero_mass_is_a_candidate(
+    written: Callable[..., ProfileResolver],
+) -> None:
+    text = _method("m", "chart", CHART) + _table(x="[0.0, 9.0]")
+    found = pour_time_candidates(written({"process/pour_time.toml": text}), ProfileQuery())
+    assert _only(found).valid_range == ValidityRange(min=0.0, max=9.0, unit="kg")
 
 
 def test_a_chart_in_another_unit_is_refused_and_a_manual_method_is_nothing(

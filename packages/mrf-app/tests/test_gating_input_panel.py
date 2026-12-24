@@ -5,7 +5,9 @@ a real alloy, foundry or filter, and source keys that name no real source.
 """
 
 import dataclasses
-from collections.abc import Iterator
+import errno
+import tomllib
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +16,7 @@ from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QApplication,
     QComboBox,
     QFileDialog,
@@ -29,7 +32,7 @@ from mrfoundry.app.gating_input_file import (
     read_gating_input_file,
     write_gating_input_file,
 )
-from mrfoundry.app.gating_input_panel import GatingInputPanel
+from mrfoundry.app.gating_input_panel import GatingInputPanel, _toml_comments
 from mrfoundry.app.languages import LanguageSwitcher, language_decimal_point
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.validity import ValidityRange
@@ -166,22 +169,40 @@ class _Dialogs:
         self.questions: list[str] = []
         self.errors: list[str] = []
         self.formats: list[Qt.TextFormat] = []
+        self.losses: list[str] = []
+        """The questions before a file is replaced that name what would be lost."""
+        self.loss_answers: list[QMessageBox.ButtonRole] = []
+        """The answers to them, in order; Cancel when there is none left."""
+        self._clicked: QAbstractButton | None = None
+        self.while_asking: Callable[[], object] = lambda: None
         self.file_dialogs = 0
+        self.filters: list[str] = []
         monkeypatch.setattr(QMessageBox, "question", self._question)
-        monkeypatch.setattr(QMessageBox, "exec", lambda box: self._error(box))
+        monkeypatch.setattr(QMessageBox, "exec", lambda box: self._message(box))
+        monkeypatch.setattr(QMessageBox, "clickedButton", lambda box: self._clicked)
         monkeypatch.setattr(QFileDialog, "getOpenFileName", self._file)
         monkeypatch.setattr(QFileDialog, "getSaveFileName", self._file)
 
-    def _error(self, box: QMessageBox) -> None:
-        self.errors.append(box.text())
+    def _message(self, box: QMessageBox) -> None:
         self.formats.append(box.textFormat())
+        if not box.buttons():
+            self.errors.append(box.text())
+            return
+        self.losses.append(box.text())
+        cancel = box.button(QMessageBox.StandardButton.Cancel)
+        assert box.defaultButton() is cancel
+        assert box.escapeButton() is cancel
+        role = self.loss_answers.pop(0) if self.loss_answers else QMessageBox.ButtonRole.RejectRole
+        (self._clicked,) = (button for button in box.buttons() if box.buttonRole(button) == role)
+        self.while_asking()
 
     def _question(self, *args: Any) -> QMessageBox.StandardButton:
         self.questions.append(args[2])
         return self.answer
 
-    def _file(self, *_args: Any) -> tuple[str, str]:
+    def _file(self, *args: Any) -> tuple[str, str]:
         self.file_dialogs += 1
+        self.filters.append(args[3])
         return self.chosen, ""
 
 
@@ -534,6 +555,74 @@ def test_a_field_that_is_not_used_has_no_note(panel: GatingInputPanel) -> None:
     assert panel.filter_capacity.number.note == ""
 
 
+@pytest.mark.parametrize(
+    ("text", "wrong"),
+    [
+        ("Fake 2015 p. 12", "Fake 2015 p. 12"),
+        ("see handbook", "see handbook"),
+        ("own measurement", "own measurement"),
+        ("FakeA2000 FakeB2000", "FakeA2000 FakeB2000"),
+        ("FakeA2000, see handbook ,FakeB2000", "see handbook"),
+    ],
+)
+def test_a_source_typed_with_blanks_is_no_list_of_keys(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs, text: str, wrong: str
+) -> None:
+    _enter_full(panel)
+    assert panel.inputs() is not None
+    panel.density_liquid.source.edit.setText(text)
+    assert panel.density_liquid.source.problem == f"{wrong} is not a valid source key."
+    assert panel.inputs() is None
+    target = tmp_path / "out.toml"
+    assert not panel.save_file(target)
+    assert dialogs.errors
+    assert not target.exists()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "FakeA2000,FakeB2000",
+        "FakeA2000, FakeB2000",
+        "FakeA2000 , FakeB2000,",
+        " ,FakeA2000,, \tFakeB2000 ",
+    ],
+)
+def test_source_keys_are_separated_by_commas_with_or_without_blanks(
+    panel: GatingInputPanel, tmp_path: Path, text: str
+) -> None:
+    _enter_full(panel)
+    panel.density_liquid.source.edit.setText(text)
+    assert panel.density_liquid.source.problem == ""
+    target = tmp_path / "out.toml"
+    assert panel.save_file(target)
+    saved = read_gating_input_file(target).density_liquid_kg_per_m3
+    assert saved.source_keys == ("FakeA2000", "FakeB2000")
+
+
+def test_a_negative_mass_of_a_chart_point_is_named(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    assert panel.load_file(_write(tmp_path / "in.toml", _CASES["chart"]))
+    mass = panel.chart_points.rows[0].mass
+    mass.edit.setText("-10")
+    assert mass.problem == "Must not be negative."
+    assert panel.inputs() is None
+    assert not panel.save_file(tmp_path / "out.toml")
+    assert dialogs.errors
+    mass.edit.setText("0")  # a chart may start at the origin of the mass axis
+    assert mass.problem == ""
+    assert panel.inputs() is not None
+
+    # A file with such a mass is loaded, and the mass is named in the same way.
+    chart = PiecewiseLinearTable(x=(-10.0, 20.0), y=(4.0, 6.0), x_unit="kg", y_unit="s")
+    pour_time = dataclasses.replace(_CHART, chart=chart)
+    assert panel.save_file(tmp_path / "saved.toml")
+    assert panel.load_file(_write(tmp_path / "negative.toml", _FULL, pour_time=pour_time))
+    assert panel.chart_points.rows[0].mass.problem == "Must not be negative."
+    assert panel.inputs() is None
+
+
 def test_values_that_do_not_fit_together_are_named(panel: GatingInputPanel) -> None:
     _enter_full(panel)
     first, second = panel.ingates.rows
@@ -800,6 +889,8 @@ def test_the_save_dialog_adds_the_suffix_and_asks_before_it_replaces(
     assert panel.save_dialog()
     assert dialogs.questions == []
     assert target.exists()
+    target = tmp_path / "other.toml"
+    dialogs.chosen = str(tmp_path / "other")
     target.write_text("other", "utf-8")
     dialogs.answer = QMessageBox.StandardButton.No
     assert not panel.save_dialog()
@@ -807,6 +898,237 @@ def test_the_save_dialog_adds_the_suffix_and_asks_before_it_replaces(
     dialogs.answer = QMessageBox.StandardButton.Yes
     assert panel.save_dialog()
     assert read_gating_input_file(target).to_inputs() == _FULL
+
+
+# -- saving over a file ----------------------------------------------------------------
+
+_REPLACE = QMessageBox.ButtonRole.AcceptRole
+_OTHER_FILE = QMessageBox.ButtonRole.ActionRole
+_CHANGED = "Another program changed in.toml"
+_COMMENTS = "in.toml has comments."
+
+
+def _edit_outside(path: Path, old: str = "metal_level_m = 0.2", new: str = "") -> bytes:
+    """Change the file as another program does, with the same line ends; return its content."""
+    text = path.read_text("utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new or "metal_level_m = 0.5"), "utf-8", newline="\n")
+    return path.read_bytes()
+
+
+@pytest.mark.parametrize("saved_before", [False, True])
+def test_a_save_asks_before_it_replaces_changes_of_another_program(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs, saved_before: bool
+) -> None:
+    path = _write(tmp_path / "in.toml", _FULL)
+    dialogs.chosen = str(path)
+    assert panel.load_file(path)
+    if saved_before:
+        panel.gating_mass.edit.setText("6")
+        assert panel.save_dialog()
+    changed = _edit_outside(path)
+    panel.gating_mass.edit.setText("7")
+    assert dialogs.losses == []
+
+    assert not panel.save_dialog()
+    (question,) = dialogs.losses
+    assert _CHANGED in question
+    assert "comments" not in question
+    assert path.read_bytes() == changed
+    assert panel.is_modified
+    assert panel.gating_mass.edit.text() == "7"
+    assert dialogs.formats == [Qt.TextFormat.PlainText]
+
+    dialogs.loss_answers = [_REPLACE]
+    assert panel.save_dialog()
+    assert read_gating_input_file(path).to_inputs() == dataclasses.replace(
+        _FULL, gating_mass_kg=7.0
+    )
+    panel.gating_mass.edit.setText("8")
+    assert panel.save_dialog()
+    assert len(dialogs.losses) == 2
+    assert dialogs.errors == []
+
+
+def test_saving_first_stops_at_changes_of_another_program(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    path = _write(tmp_path / "in.toml", _FULL)
+    panel.load_file(path)
+    changed = _edit_outside(path)
+    panel.gating_mass.edit.setText("7")
+    dialogs.answer, dialogs.chosen = QMessageBox.StandardButton.Save, str(path)
+    assert not panel.maybe_save_changes()
+    assert len(dialogs.losses) == 1
+    assert path.read_bytes() == changed
+    assert panel.is_modified
+
+
+def test_inputs_that_another_program_replaced_in_the_file_are_unsaved_after_cancel(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    path = _write(tmp_path / "in.toml", _FULL)
+    panel.load_file(path)
+    _edit_outside(path)
+    assert not panel.save_file(path)  # nothing was edited in the panel
+    assert panel.is_modified
+    assert panel.file_label.full_text() == "File: in.toml\nUnsaved changes"
+    assert not panel.maybe_save_changes()
+    assert dialogs.questions == ["The gating inputs have unsaved changes. Save them?"]
+    dialogs.loss_answers = [_REPLACE]
+    assert panel.save_file(path)
+    assert not panel.is_modified
+
+
+def test_a_name_that_is_too_long_gives_the_error_only(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _enter_full(panel)
+
+    def refuse(_path: Path) -> bytes:
+        raise OSError(errno.ENAMETOOLONG, "File name too long")
+
+    monkeypatch.setattr(Path, "read_bytes", refuse)
+    assert not panel.save_file(tmp_path / f"{'x' * 300}.toml")
+    assert dialogs.losses == []
+    assert len(dialogs.errors) == 1
+
+
+def test_every_hash_counts_in_a_text_that_is_not_toml() -> None:
+    assert _toml_comments("note = it's 5 # don't lose\n") == {"# don't lose"}
+
+
+def test_a_file_without_a_loss_is_replaced_without_a_question(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    path = _write(tmp_path / "in.toml", _FULL)  # has a source key with "#"
+    assert b"@r1#density" in path.read_bytes()
+    panel.load_file(path)
+    panel.gating_mass.edit.setText("6")
+    assert panel.save_file(path)
+    path.unlink()
+    assert panel.save_file(path)
+    # The other program entered the same change: nothing of it is lost.
+    _edit_outside(path)
+    panel.metal_level.edit.setText("500")
+    assert panel.save_file(path)
+    other = _write(tmp_path / "other.toml", _SMALL)
+    assert panel.save_file(other)
+    assert (dialogs.losses, dialogs.questions, dialogs.errors) == ([], [], [])
+
+
+def test_a_save_asks_before_it_removes_comments(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    path = _write(tmp_path / "in.toml", _FULL)
+    commented = _edit_outside(path, "metal_level_m = 0.2", "metal_level_m = 0.2  # see sheet 12")
+    panel.load_file(path)
+    panel.gating_mass.edit.setText("6")
+    assert not panel.save_file(path)
+    (question,) = dialogs.losses
+    assert _COMMENTS in question
+    assert _CHANGED not in question
+    assert path.read_bytes() == commented
+    assert panel.is_modified
+
+    # Now not the file of the panel, and chosen by a name without the suffix.
+    dialogs.answer = QMessageBox.StandardButton.Discard
+    assert panel.load_file(_write(tmp_path / "loaded.toml", _SMALL))
+    dialogs.questions.clear()
+    dialogs.chosen = str(tmp_path / "in")
+    assert not panel.save_dialog()
+    assert len(dialogs.losses) == 2
+    dialogs.loss_answers = [_REPLACE]
+    assert panel.save_dialog()
+    assert dialogs.questions == []  # asked once, in the same question
+    assert "in.toml already exists. Do you want to replace it?" in dialogs.losses[-1]
+    assert read_gating_input_file(path).to_inputs() == _SMALL
+
+
+def test_both_losses_are_asked_about_once_and_another_file_can_be_chosen(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    path, other = _write(tmp_path / "in.toml", _FULL), tmp_path / "other.toml"
+    panel.load_file(path)
+    changed = _edit_outside(path, new="metal_level_m = 0.5  # measured again")
+    dialogs.chosen, dialogs.loss_answers = str(other), [_OTHER_FILE]
+    assert panel.save_file(path)
+    (question,) = dialogs.losses
+    assert _CHANGED in question
+    assert _COMMENTS in question
+    assert path.read_bytes() == changed
+    assert read_gating_input_file(other).to_inputs() == _FULL
+    assert panel.path == other
+
+
+def test_a_change_while_the_question_is_open_is_asked_about_too(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    path = _write(tmp_path / "in.toml", _FULL)
+    panel.load_file(path)
+    _edit_outside(path)
+    panel.gating_mass.edit.setText("7")
+
+    def change_again() -> None:
+        dialogs.while_asking = lambda: None
+        _edit_outside(path, "metal_level_m = 0.5", "metal_level_m = 0.6")
+
+    dialogs.while_asking, dialogs.loss_answers = change_again, [_REPLACE]
+    assert not panel.save_file(path)
+    assert len(dialogs.losses) == 2
+    assert read_gating_input_file(path).metal_level_m == 0.6
+
+
+def test_a_file_that_cannot_be_read_is_not_replaced_silently(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _write(tmp_path / "in.toml", _FULL)
+    before = path.read_bytes()
+    panel.load_file(path)
+    panel.gating_mass.edit.setText("7")
+
+    def refuse(_path: Path) -> bytes:
+        raise PermissionError(13, "Permission denied")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", refuse)
+        assert not panel.save_file(path)
+    (question,) = dialogs.losses
+    assert question.startswith("in.toml cannot be read")
+    assert "Permission denied" in question
+    assert path.read_bytes() == before
+    assert panel.is_modified
+
+
+def test_the_question_before_a_save_is_translated(
+    shown: _Window, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    shown.set_language("pl")
+    path = _write(tmp_path / "in.toml", _FULL)
+    shown.panel.load_file(path)
+    _edit_outside(path, new="metal_level_m = 0.5  # measured again")
+    assert not shown.panel.save_file(path)
+    (question,) = dialogs.losses
+    assert "Inny program zmienił plik in.toml" in question
+    assert "Plik in.toml zawiera komentarze." in question
+
+
+@pytest.mark.parametrize(
+    ("text", "comments"),
+    [
+        ("a = 1 # one\r\n#two\n", {"# one", "#two"}),
+        ('a = "x # no" # yes', {"# yes"}),
+        (r'a = "x \" # no" # yes', {"# yes"}),
+        (r"a = 'x \' # yes", {"# yes"}),
+        ('a = """\n# no "" # no\n\\""" # no""""" # yes', {"# yes"}),
+        ("a = '''\n# no ' # no'''' # yes", {"# yes"}),
+        ('a = "" # "yes', {'# "yes'}),
+        ("a = 1", set()),
+    ],
+)
+def test_comments_are_told_from_strings(text: str, comments: set[str]) -> None:
+    tomllib.loads(text)
+    assert _toml_comments(text) == comments
 
 
 # -- unsaved changes -------------------------------------------------------------------
@@ -856,6 +1178,42 @@ def test_values_that_the_file_leaves_out_are_not_lost_without_a_question(
     dialogs.answer = QMessageBox.StandardButton.Discard
     assert panel.load_file(source)
     assert not panel.is_modified
+
+
+@pytest.mark.parametrize(
+    ("language", "filters", "question_end", "unsaved"),
+    [
+        ("en", "Gating inputs (*.toml);;All files (*)", " Discard them?", "Unsaved changes"),
+        (
+            "pl",
+            "Dane układu wlewowego (*.toml);;Wszystkie pliki (*)",
+            " Czy je odrzucić?",
+            "Niezapisane zmiany",
+        ),
+    ],
+)
+def test_the_texts_about_files_follow_the_language(
+    shown: _Window,
+    tmp_path: Path,
+    dialogs: _Dialogs,
+    language: str,
+    filters: str,
+    question_end: str,
+    unsaved: str,
+) -> None:
+    shown.set_language(language)
+    panel = shown.panel
+    assert not panel.load_dialog()  # no file chosen
+    assert dialogs.filters == [filters]
+
+    panel.load_file(_write(tmp_path / "in.toml", _FULL))
+    panel.gating_mass.edit.setText("7")
+    assert panel.file_label.full_text().splitlines()[1:] == [unsaved]
+
+    panel.filters_check.setChecked(False)
+    assert panel.save_file(tmp_path / "out.toml")
+    assert not panel.maybe_save_changes()
+    assert dialogs.questions == [panel._left_out_text() + question_end]
 
 
 def test_loading_asks_about_unsaved_changes(
@@ -1141,6 +1499,118 @@ def test_an_offered_gate_level_stands_in_for_an_empty_field_only(
     panel.gate_level.edit.setText("")
     panel.set_offered_gate_level(None)
     assert panel.inputs() is None
+
+
+_EMPTY_LEVEL = {
+    "en": (
+        "Empty: the calculation takes the height of the parting plane of the project, 12.5 mm. "
+        "The file is saved without a gate level."
+    ),
+    "pl": (
+        "Puste pole: obliczenie przyjmuje wysokość płaszczyzny podziału z projektu, 12,5 mm. "
+        "Plik jest zapisywany bez poziomu odniesienia."
+    ),
+}
+_CHECK_START = {
+    "en": "The mold top was +Z when the levels were entered, and is \N{MINUS SIGN}Z now.",
+    "pl": "Gdy wpisywano poziomy, górą formy był kierunek +Z, a teraz jest \N{MINUS SIGN}Z.",
+}
+_PLACING_START = {
+    "en": "Click on the casting to place an ingate.",
+    "pl": "Kliknij odlew, aby umieścić wlew doprowadzający.",
+}
+
+
+def _other(language: str) -> str:
+    return "pl" if language == "en" else "en"
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_a_screen_reader_is_told_which_level_an_empty_field_stands_for(
+    shown: _Window, tmp_path: Path, language: str
+) -> None:
+    panel = shown.panel
+    shown.set_language(language)
+    panel.load_file(_write(tmp_path / "in.toml", _FULL, gate_level_m=None))
+    editor = panel.gate_level.editor
+    assert editor.accessibleDescription() == panel.gate_level.problem != ""
+    panel.set_offered_gate_level(0.0125)
+    assert editor.accessibleDescription() == _EMPTY_LEVEL[language]
+    assert panel.gate_level_note.text() == _EMPTY_LEVEL[language]
+    shown.set_language(_other(language))
+    assert editor.accessibleDescription() == _EMPTY_LEVEL[_other(language)]
+    shown.set_language(language)
+
+    panel.gate_level.edit.setText("-10")
+    assert editor.accessibleDescription() == ""
+    panel.gate_level.edit.setText("")
+    assert editor.accessibleDescription() == _EMPTY_LEVEL[language]
+    panel.set_offered_gate_level(None)
+    assert editor.accessibleDescription() == panel.gate_level.problem != ""
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_a_screen_reader_is_told_what_is_confirmed_about_the_levels(
+    shown: _Window, tmp_path: Path, language: str
+) -> None:
+    panel = shown.panel
+    shown.set_language(language)
+    panel.set_mold_top(MoldOrientation.from_axis("+z"), None)
+    panel.load_file(_write(tmp_path / "in.toml", _FULL))
+    controls = (panel.confirm_levels_button, panel.gate_level.editor, panel.metal_level.editor)
+    assert [control.accessibleDescription() for control in controls] == ["", "", ""]
+
+    panel.set_mold_top(MoldOrientation.from_axis("-z"), None)
+    for now in (_other(language), language):
+        shown.set_language(now)
+        check = panel.levels_check_label.text()
+        assert check.startswith(_CHECK_START[now])
+        assert [control.accessibleDescription() for control in controls] == [check] * 3
+
+    # A problem, the note about a reading and the note about the empty field stay.
+    panel.gate_level.edit.setText("100")
+    panel.metal_level.edit.setText("1,200")
+    entry = panel.metal_level
+    assert entry.problem
+    assert entry.note
+    panel.set_mold_top(MoldOrientation.from_axis("+z"), None)
+    panel.set_mold_top(MoldOrientation.from_axis("-x"), None)
+    check = panel.levels_check_label.text()
+    assert check
+    assert entry.editor.accessibleDescription() == f"{entry.problem} {entry.note} {check}"
+    panel.gate_level.edit.setText("")
+    panel.set_offered_gate_level(0.0125)
+    panel.set_mold_top(MoldOrientation.from_axis("+x"), None)
+    check = panel.levels_check_label.text()
+    assert check
+    empty = _EMPTY_LEVEL[language]
+    assert panel.gate_level.editor.accessibleDescription() == f"{empty} {check}"
+
+    panel.confirm_levels_button.click()
+    assert panel.levels_check_label.isHidden()
+    assert panel.confirm_levels_button.accessibleDescription() == ""
+    assert panel.gate_level.editor.accessibleDescription() == empty
+    assert panel.metal_level.editor.accessibleDescription() == " ".join(
+        filter(None, (entry.problem, entry.note))
+    )
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_a_screen_reader_is_told_how_to_place_while_placing(shown: _Window, language: str) -> None:
+    panel = shown.panel
+    shown.set_language(language)
+    button = panel.place_button
+    panel.set_placing_state(available=True, active=False)
+    assert button.accessibleDescription() == ""
+    panel.set_placing_state(available=True, active=True)
+    for now in (_other(language), language):
+        shown.set_language(now)
+        assert button.accessibleDescription() == panel.place_note.text()
+        assert button.accessibleDescription().startswith(_PLACING_START[now])
+    panel.set_placing_state(available=True, active=False)
+    assert button.accessibleDescription() == ""
+    shown.set_language(_other(language))
+    assert button.accessibleDescription() == "", "a language switch brings no hidden note back"
 
 
 def test_ingate_points_come_and_go_from_outside(panel: GatingInputPanel, tmp_path: Path) -> None:

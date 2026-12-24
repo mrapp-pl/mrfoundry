@@ -16,12 +16,17 @@ command and by the desktop app when a project is open. It chains the layers:
    whole casting as one region (ADR 0005, option 1; feeding zones come with M1): the
    voxel volume over the area of the surface mesh, with a warning when the voxel volume
    deviates from the volume enclosed by the surface mesh by more than
-   :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_RTOL` (8 %);
+   :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_RTOL` (8 %). Where bodies
+   overlap, both volumes count the overlap once
+   (:func:`~mrfoundry.analysis.modulus.union_reference_volume_m3`); a mesh that gives no such
+   volume gets a warning that the check was not possible;
 5. optionally the distance field is written as a compressed ``.npz`` file under
    ``results/``;
 6. an :class:`~mrfoundry.project.AnalysisRecord` with the full provenance (the modulus in
    its ``modulus`` entry, a :class:`~mrfoundry.project.ModulusRecord`) is appended to
-   the project, a provenance step is recorded, and the project is saved in place.
+   the project, a provenance step is recorded, and the project is saved in place. All three
+   are added to the project as read again right before saving, so what another program
+   stored in the file during the calculation is kept.
 
 :func:`analyze_casting_model` on its own is the same analysis without a project: the
 desktop app calls it for a model opened without a project, and nothing is stored. Both
@@ -30,9 +35,10 @@ keys), so a caller can show progress. :func:`load_distance_field` reads a stored
 field back for display, without recomputing it.
 
 Everything is stored in SI units. The results file is a standard NumPy ``.npz`` archive
-with the arrays ``distance_m`` (float32, the precision the distance transform computes
-in), ``origin_m`` and ``spacing_m``; its entries carry a fixed timestamp, so the same
-input gives the same bytes.
+with the arrays ``distance_m`` (float32, the precision of the distance field), ``origin_m``
+and ``spacing_m``, and ``distance_reference``, the name of what the distance is measured to
+(:class:`~mrfoundry.analysis.edt_field.DistanceReference`); its entries carry a fixed
+timestamp, so the same input gives the same bytes.
 """
 
 from __future__ import annotations
@@ -43,7 +49,7 @@ import os
 import time
 import zipfile
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -65,9 +71,12 @@ from mrfoundry.analysis.modulus import (
     MODULUS_METHOD_VERSION,
     RegionModulus,
     casting_modulus,
+    reference_volume_warning,
+    union_reference_volume_m3,
 )
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.geometry.model_readers import ReaderRegistry
+from mrfoundry.geometry.shells import count_shells
 from mrfoundry.geometry.surface_mesh import ImportWarning, SurfaceMesh
 from mrfoundry.mesh import GeneratedVoxelGrid, VoxelGrid, generate_voxel_grid
 from mrfoundry.project import (
@@ -94,6 +103,7 @@ from mrfoundry.workflow.model_import import (
 __all__ = [
     "ANALYSIS_STEP_NAME",
     "DISTANCE_FIELD_ARRAYS",
+    "DISTANCE_REFERENCE_ARRAY",
     "STAGE_DISTANCE_FIELD",
     "STAGE_GRID_GENERATION",
     "STAGE_MODEL_IMPORT",
@@ -127,7 +137,12 @@ StageReporter = Callable[[str], None]
 """Called with a stage key (``STAGE_*``) before the stage starts."""
 
 DISTANCE_FIELD_ARRAYS = ("distance_m", "origin_m", "spacing_m")
-"""Arrays stored in a distance-field results file."""
+"""Arrays every distance-field results file holds."""
+
+DISTANCE_REFERENCE_ARRAY = "distance_reference"
+"""Array of a results file with one string, the
+:class:`~mrfoundry.analysis.edt_field.DistanceReference` of the field. Files of analyses up to
+version 4 do not have it."""
 
 _RESULTS_FILE_STEM = "distance_field"
 _FIXED_ZIP_DATE_TIME = (1980, 1, 1, 0, 0, 0)
@@ -135,8 +150,8 @@ _FIXED_ZIP_DATE_TIME = (1980, 1, 1, 0, 0, 0)
 _TRACKED_DISTRIBUTIONS = ("mrf-mesh", "mrf-analysis", "mrf-native", "edt", "numpy", "scipy")
 
 _VOXEL_CENTER_VERSIONS = frozenset({"1", "2", "3", "4"})
-"""Versions of the analysis (``ANALYSIS_VERSION``) whose field holds the distance to the
-nearest outside voxel center; later ones hold the distance to the surface."""
+"""Versions of the analysis (``ANALYSIS_VERSION``) whose field always holds the distance to the
+nearest outside voxel center; later ones store what it is measured to."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -186,7 +201,8 @@ def analyze_casting_model(
         spacing_m: Voxel edge length, or ``None`` to choose it from the thinnest wall.
         thinnest_wall_m: Known thickness of the thinnest relevant wall, used as given
             instead of the estimate.
-        parallel: Number of threads of the grid generation and the distance transforms.
+        parallel: Number of threads of the exact distance to the surface, at least 1. The
+            distance transforms do not use it (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
         report_stage: Called with :data:`STAGE_GRID_GENERATION`,
             :data:`STAGE_DISTANCE_FIELD` and :data:`STAGE_MODULUS` before each stage.
 
@@ -209,11 +225,12 @@ def analyze_casting_model(
     if report_stage is not None:
         report_stage(STAGE_MODULUS)
     start = time.perf_counter()
+    reference_volume_m3, reference_warnings = _reference_volume(generated, mesh)
     modulus = casting_modulus(
-        generated.grid,
-        mesh.triangles_m,
-        reference_volume_m3=_reference_volume_m3(generated, mesh),
+        generated.grid, mesh.triangles_m, reference_volume_m3=reference_volume_m3
     )
+    if reference_warnings:
+        modulus = replace(modulus, warnings=(*modulus.warnings, *reference_warnings))
     timings = {**analysis.timings_s, STAGE_MODULUS: time.perf_counter() - start}
     return CastingModelAnalysis(
         analysis=analysis,
@@ -223,12 +240,52 @@ def analyze_casting_model(
     )
 
 
-def _reference_volume_m3(generated: GeneratedVoxelGrid, mesh: SurfaceMesh) -> float | None:
-    """The volume enclosed by the surface mesh, as the grid's fill check counts it."""
-    if generated.fill_check is not None:
-        return generated.fill_check.mesh_volume_m3
-    volume = mesh.volume_m3
-    return volume if math.isfinite(volume) and volume > 0.0 else None
+def _reference_volume(
+    generated: GeneratedVoxelGrid, mesh: SurfaceMesh
+) -> tuple[float | None, tuple[RuleWarning, ...]]:
+    """The reference volume of the modulus check, or ``None`` with the warning that the mesh
+    gives none. The stacked voxel volume is the one of the grid's fill check."""
+    fill = generated.fill_check
+    if fill is None:
+        volume = mesh.volume_m3
+        return (volume if math.isfinite(volume) and volume > 0.0 else None), ()
+    # Without a consistent orientation the fill cannot tell an overlap (parity rule).
+    if count_shells(mesh) > 1 and not mesh.to_trimesh().is_winding_consistent:
+        return None, (unknown_overlap_warning("the modulus"),)
+    return union_reference_volume(
+        fill.mesh_volume_m3, fill.voxel_volume_m3, generated.grid, subject="the modulus"
+    )
+
+
+def unknown_overlap_warning(subject: str) -> RuleWarning:
+    """The warning that ``subject`` has no reference volume, as the overlap is not known."""
+    return reference_volume_warning(
+        subject=subject,
+        reason=(
+            "the triangles of the surface mesh are not consistently oriented, so the volume "
+            "of its bodies and of their overlap is not known"
+        ),
+    )
+
+
+def union_reference_volume(
+    enclosed_volume_m3: float, stacked_volume_m3: float, grid: VoxelGrid, *, subject: str
+) -> tuple[float | None, tuple[RuleWarning, ...]]:
+    """:func:`~mrfoundry.analysis.modulus.union_reference_volume_m3`, or ``None`` with a
+    warning about ``subject`` where the result is not a positive volume."""
+    volume = union_reference_volume_m3(enclosed_volume_m3, stacked_volume_m3, grid)
+    if volume > 0.0:
+        return volume, ()
+    return None, (
+        reference_volume_warning(
+            subject=subject,
+            reason=(
+                "the bodies of the model overlap, and the voxel grid counts more overlap than "
+                "the bodies have volume"
+            ),
+            value_m3=volume,
+        ),
+    )
 
 
 def modulus_record(modulus: RegionModulus) -> ModulusRecord:
@@ -323,6 +380,11 @@ def run_distance_analysis(
 ) -> DistanceAnalysisRun:
     """Analyze the casting model of a project and store the provenance in the project.
 
+    The project is read again right before saving, and only the new analysis, its results file
+    and its provenance step are added to that copy. What another program stored during the
+    calculation (an analysis, the mold setup, the alloy) is kept. There is no file lock: a
+    change written between that second read and the end of the save is still lost.
+
     Args:
         project: The ``.mrcast`` file; it is updated in place.
         spacing_m: Voxel edge length, or ``None`` to choose it from the thinnest wall.
@@ -332,7 +394,8 @@ def run_distance_analysis(
         thinnest_wall_m: Known thickness of the thinnest relevant wall, used as given
             instead of the estimate (for the spacing, when it is chosen, and for the check).
         now: Time of the analysis; the current UTC time when ``None``. Stored in UTC.
-        parallel: Number of threads of the distance transforms.
+        parallel: Number of threads of the exact distance to the surface, at least 1. The
+            distance transforms do not use it (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
         report_stage: Called with a stage key before each stage: :data:`STAGE_MODEL_IMPORT`,
             then those of :func:`analyze_casting_model`, then :data:`STAGE_RESULTS_FILE`
             (writing the results and saving the project).
@@ -346,7 +409,12 @@ def run_distance_analysis(
             is open).
         AnalysisTooLargeToStoreError: The analysis is done but the project with it would
             be over the size limit; the project file is unchanged.
-        mrfoundry.project.ProjectFileError: The project file cannot be read.
+        ProjectMismatchError: The file holds another casting model than at the start; it is
+            left as it is and the result is lost.
+        FileNotFoundError: The project file does not exist, or no longer exists after the
+            calculation (it is not created again and the result is lost).
+        mrfoundry.project.ProjectFileError: The project file cannot be read, at the start or
+            after the calculation (it is left as it is and the result is lost).
         mrfoundry.geometry.model_readers.ModelImportError: The stored model cannot be read.
     """
     _check_positive("spacing_m", spacing_m)
@@ -377,16 +445,20 @@ def run_distance_analysis(
         raise RuntimeError("the analysis carries no generated grid")
 
     timings = {STAGE_MODEL_IMPORT: import_s, **result.timings_s}
-    files = dict(loaded.files)
-    results_file: str | None = None
+    field_npz: bytes | None = None
     if report_stage is not None:
         report_stage(STAGE_RESULTS_FILE)
     if store_field:
         start = time.perf_counter()
-        results_file = next_results_file(files)
-        files[results_file] = _distance_field_npz(analysis)
+        field_npz = _distance_field_npz(analysis)
         timings[STAGE_RESULTS_FILE] = time.perf_counter() - start
 
+    current = _read_again(path, loaded)
+    files = dict(current.files)
+    results_file: str | None = None
+    if field_npz is not None:
+        results_file = next_results_file(files)
+        files[results_file] = field_npz
     record = AnalysisRecord(
         name=ANALYSIS_NAME,
         version=ANALYSIS_VERSION,
@@ -410,8 +482,12 @@ def run_distance_analysis(
         results_file=results_file,
         modulus=result.modulus_record,
     )
-    updated = loaded.project.model_copy(
-        update={"analyses": [*loaded.project.analyses, record], "modified_at": created_at}
+    modified_at = created_at
+    if current.project.modified_at != loaded.project.modified_at:
+        # Another program saved after this run started: do not set its time back.
+        modified_at = max(current.project.modified_at, created_at)
+    updated = current.project.model_copy(
+        update={"analyses": [*current.project.analyses, record], "modified_at": modified_at}
     )
     step = ProvenanceStep(
         name=ANALYSIS_STEP_NAME,
@@ -425,10 +501,11 @@ def run_distance_analysis(
             "requested_spacing_m": spacing_m,
             "given_thinnest_wall_m": thinnest_wall_m,
             "store_field": store_field,
+            "distance_reference": analysis.field.reference.value,
         },
         outputs=[results_file] if results_file is not None else [],
     )
-    provenance = _with_step(loaded.provenance, step)
+    provenance = _with_step(current.provenance, step)
     try:
         save_project(updated, path, files, provenance=provenance)
     except ArchiveTooLargeError as exc:
@@ -442,6 +519,33 @@ def run_distance_analysis(
         analysis=analysis,
         import_result=imported,
     )
+
+
+def _read_again(path: Path, loaded: LoadedProject) -> LoadedProject:
+    """Return the project as it is in the file now, right before the analysis is stored.
+
+    Raises:
+        ProjectMismatchError: The file holds another casting model than ``loaded``.
+        FileNotFoundError: The file no longer exists.
+        mrfoundry.project.ProjectFileError: The file cannot be read.
+    """
+    # Imported here because ``project_merge`` imports this module.
+    from mrfoundry.workflow.project_merge import ProjectMismatchError, check_same_model
+
+    try:
+        current = load_project(path)
+        check_same_model(current, loaded)
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(
+            "the project file was removed while the analysis ran, "
+            f"so the analysis was not stored: {path}"
+        ) from exc
+    except ProjectMismatchError as exc:
+        raise ProjectMismatchError(
+            "the project file was replaced by one with another casting model while the "
+            f"analysis ran, so the analysis was not stored (the file is unchanged): {path}"
+        ) from exc
+    return current
 
 
 def read_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> dict[str, NDArray[Any]]:
@@ -463,18 +567,20 @@ def load_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> Distan
     The mask is rebuilt from the distance: the field is exactly 0 outside the solid and
     positive inside it (see :mod:`mrfoundry.analysis.edt_field`), so the voxels with a
     positive distance are the voxels inside the solid. The distance is returned as float64,
-    converted from the stored float32 without loss. The version of the analysis in ``record``
-    tells what it is measured to: the nearest outside voxel center up to version 4
-    (:data:`_VOXEL_CENTER_VERSIONS`), the surface of the casting from version 5 on. The
+    converted from the stored float32 without loss. The file names what it is measured to
+    (:data:`DISTANCE_REFERENCE_ARRAY`); in an analysis up to version 4
+    (:data:`_VOXEL_CENTER_VERSIONS`) that is always the nearest outside voxel center. The
     nearest triangles are not stored.
 
     Raises:
         ValueError: ``record`` has no results file, or the stored arrays are incomplete or
-            do not match the grid shape recorded in ``record``.
+            do not match the grid shape recorded in ``record``, or name an unknown reference.
         KeyError: The results file is not in the project.
     """
     arrays = read_distance_field(loaded, record)
-    missing = [name for name in DISTANCE_FIELD_ARRAYS if name not in arrays]
+    from_voxel_centers = record.version in _VOXEL_CENTER_VERSIONS
+    needed = DISTANCE_FIELD_ARRAYS + (() if from_voxel_centers else (DISTANCE_REFERENCE_ARRAY,))
+    missing = [name for name in needed if name not in arrays]
     if missing:
         raise ValueError(f"results file {record.results_file} lacks {', '.join(missing)}")
     stored = np.asarray(arrays["distance_m"])
@@ -496,8 +602,8 @@ def load_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> Distan
         computed_dtype=stored.dtype,
         reference=(
             DistanceReference.OUTSIDE_VOXEL_CENTER
-            if record.version in _VOXEL_CENTER_VERSIONS
-            else DistanceReference.SURFACE
+            if from_voxel_centers
+            else DistanceReference(arrays[DISTANCE_REFERENCE_ARRAY].item())
         ),
     )
 
@@ -523,6 +629,7 @@ def _distance_field_npz(analysis: DistanceAnalysis) -> bytes:
         "distance_m": analysis.field.values_m.astype(np.float32),
         "origin_m": np.asarray(grid.origin_m, dtype=np.float64),
         "spacing_m": np.asarray(grid.spacing_m, dtype=np.float64),
+        DISTANCE_REFERENCE_ARRAY: np.array([analysis.field.reference.value]),
     }
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:

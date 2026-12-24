@@ -60,6 +60,7 @@ from typing import Final, NamedTuple
 
 from pydantic import BaseModel, ConfigDict
 
+from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.validity import (
     Result,
@@ -88,12 +89,14 @@ __all__ = [
     "HEAD_QUANTITY",
     "HEAD_RATIO_QUANTITY",
     "INGATE_VELOCITY_QUANTITY",
+    "INGATE_VELOCITY_RTOL",
     "LOSS_COEFFICIENT_LIMITS",
     "LOSS_COEFFICIENT_QUANTITY",
     "MAX_COUNT",
     "MIN_HEAD_RATIO",
     "MOLD_CLASS_QUANTITY",
     "POUR_TIME_CHART_MASS_QUANTITY",
+    "POUR_TIME_CHART_MASS_RTOL",
     "POUR_TIME_CHART_QUANTITY",
     "POUR_TIME_COEFFICIENT_QUANTITY",
     "RISER_TOP_QUANTITY",
@@ -258,6 +261,22 @@ POUR_TIME_CHART_QUANTITY: Final = "pour_time_chart"
 POUR_TIME_CHART_MASS_QUANTITY: Final = "pour_time_chart_mass_kg"
 """Quantity of the warning that the mass is outside a mass-time chart (``G2``)."""
 
+POUR_TIME_CHART_MASS_RTOL: Final = 3 * 2.0**-24
+"""Relative distance (about 1.8e-7) at which a mass just outside a mass-time chart is taken as
+the end point of the chart (``G2``, :func:`pour_time_chart_s`).
+
+A numerical tolerance, not a physical, measured or literature value. It is derived from the
+number format of an STL file, whose coordinates are single precision: rounding to the nearest
+one changes a coordinate by at most the unit roundoff ``2**-24``, relative to the coordinate. A
+volume, and so a mass, is a sum of products of three coordinates, and to first order the three
+relative roundings add up, hence ``3 * 2**-24``. The rounding of the double-precision
+calculation that follows is much smaller and is not added.
+
+The derivation holds for a casting whose dimensions are comparable to its coordinates, such as
+a compact one centered on the origin. For a casting that is small, or has walls that are thin,
+next to its coordinates, the rounding of its volume can be larger, and its mass can still be
+reported as outside."""
+
 LOSS_COEFFICIENT_QUANTITY: Final = "loss_coefficient"
 """Quantity of the warnings about the loss coefficient ``mu`` (``G3``, ``G8``)."""
 
@@ -281,6 +300,21 @@ VELOCITY_LIMIT_QUANTITY: Final = "ingate_velocity_limit_m_per_s"
 
 INGATE_VELOCITY_QUANTITY: Final = "ingate_velocity_m_per_s"
 """Quantity of the ``ingate_velocity_exceeded`` warnings (``G6``)."""
+
+INGATE_VELOCITY_RTOL: Final = POUR_TIME_CHART_MASS_RTOL
+"""Relative distance (about 1.8e-7) above the velocity limit at which an ingate velocity is
+still taken as at the limit (``G6``, :func:`ingate_velocities`).
+
+A numerical tolerance, not a physical, measured or literature value, and not a margin on the
+limit. It is the rounding of a mesh volume, derived at :data:`POUR_TIME_CHART_MASS_RTOL`: the
+velocity ``v = m / (rho_l tau A)`` is proportional to the mass, so at a given pour time and
+ingate area it has the relative rounding of the mass. A pour time ``tau = s sqrt(m)`` halves
+it. The double-precision rounding of the split and of the divisions is much smaller and is not
+added.
+
+The limits of that derivation hold here too. In addition, a pour time from a chart that falls
+with the mass, or rises faster than its square, enlarges the rounding. In these cases a
+velocity that is nominally at the limit can still be reported as above it."""
 
 FILTER_CAPACITY_QUANTITY: Final = "filter_capacity_kg_per_m2"
 """Quantity of the ``missing_source`` warning about ``f_c`` (``G7``)."""
@@ -462,7 +496,8 @@ def _split(split: Sequence[float] | None, *, count: int, name: str) -> tuple[flo
     fractions = tuple(_positive(part, name=f"{name}[{index}]") for index, part in enumerate(parts))
     total = _sum(fractions, name=f"the sum of {name}")
     if abs(total - 1.0) > SPLIT_SUM_TOLERANCE:
-        raise ValueError(f"the fractions of {name} add up to {total}, not 1")
+        total_text, _ = outside_limit_texts(total, 1.0, side="above" if total > 1.0 else "below")
+        raise ValueError(f"the fractions of {name} add up to {total_text}, not 1")
     # A total above 1 can make a fraction near the smallest normal float subnormal; that
     # fraction would pass its lost precision on to an area or a flow that is normal again.
     return tuple(
@@ -507,7 +542,8 @@ def effective_head_m(
       the casting and there is nothing to calculate: that is an error.
     * **Close to the top of the casting**, ``0 < P`` and ``H / P`` below
       :data:`MIN_HEAD_RATIO`: the formula makes the choke of a casting with a constant
-      cross-section too small, so the real pour takes longer than the requested pour time.
+      cross-section too small. This need not make the pour longer than requested: a casting
+      that fills only in part takes less metal.
       ``H / P`` uses the given ``P`` too, and is compared without a rounding tolerance.
       The accuracy at this limit is stated for ``0 < P <= C`` only. With the gate below the
       casting the formula can overestimate the head much more, without this warning.
@@ -622,8 +658,7 @@ def effective_head_m(
                     f"the metal head over the casting height above the gate level, H / P = "
                     f"{ratio}, is below {MIN_HEAD_RATIO}: with a metal level this low the "
                     "effective head formula makes the choke of a casting with a constant "
-                    "cross-section too small, so the pour takes longer than the requested "
-                    "pour time"
+                    "cross-section too small"
                 ),
             )
         )
@@ -732,27 +767,31 @@ def pour_time_chart_s(
 
     The chart is a foundry's own points (ADR 0017 ``process/pour_time``), interpolated
     linearly and never extrapolated (:class:`~mrfoundry.core.tables.PiecewiseLinearTable`).
+    A mass outside the chart by no more than the rounding of a mesh volume
+    (:data:`POUR_TIME_CHART_MASS_RTOL`, relative) is taken as the end point it is next to and
+    gets the time of that point, without a warning.
 
     Args:
         mass_kg: Mass ``m`` on the basis ``mass_basis``.
         mass_basis: What ``mass_kg`` is: ``casting`` or ``gross_poured``.
         chart: Pour time over mass, ``x_unit`` ``"kg"`` and ``y_unit`` ``"s"``, every time
-            positive.
+            positive and no mass negative. A point at 0 kg is allowed, because a chart may
+            start at the origin of the mass axis; its time must be positive too.
         chart_mass_basis: The mass basis of the chart's abscissae.
         chart_source_keys: Source keys of the chart; ``()`` when it has none.
 
     Returns:
         ``tau`` in ``"s"``; ``None`` with an ``out_of_range`` warning on
-        :data:`POUR_TIME_CHART_MASS_QUANTITY` when the mass is outside the chart. A
-        ``missing_source`` warning on :data:`POUR_TIME_CHART_QUANTITY` when the chart has
-        no source keys.
+        :data:`POUR_TIME_CHART_MASS_QUANTITY` when the mass is outside the chart by more than
+        that rounding. A ``missing_source`` warning on :data:`POUR_TIME_CHART_QUANTITY` when
+        the chart has no source keys.
 
     Raises:
-        ValueError: if ``m`` is not a positive finite number, the chart has other units or
-            a time that is not positive or is subnormal, a mass basis is unknown, the two
-            mass bases differ, a source key is invalid, or the interpolated time overflows
-            (chart points so far apart that the linear interpolation leaves the float
-            range).
+        ValueError: if ``m`` is not a positive finite number, the chart has other units,
+            a time that is not positive or is subnormal, or a negative mass, a mass basis
+            is unknown, the two mass bases differ, a source key is invalid, or the
+            interpolated time overflows (chart points so far apart that the linear
+            interpolation leaves the float range).
         TypeError: if ``m`` is not a number or the source keys are a string.
     """
     mass = _positive(mass_kg, name="mass_kg")
@@ -765,9 +804,20 @@ def pour_time_chart_s(
     # The times are finite (the table checks that) and positive here, so a subnormal one
     # is the smallest. The message is the one of every other subnormal input.
     _not_subnormal(min(chart.y), name="min(chart.y)")
+    # The table allows any abscissa, but a time interpolated from a negative mass has no
+    # meaning. The masses increase, so the first one is the smallest.
+    if chart.x_min < 0.0:
+        raise ValueError(
+            f"the masses of the pour time chart must not be negative, got {chart.x_min} kg"
+        )
     _check_mass_basis(mass_basis, chart_mass_basis)
     keys = check_source_keys(chart_source_keys, parameter="chart")
-    result = chart.evaluate_result(mass, quantity=POUR_TIME_CHART_MASS_QUANTITY)
+    # The chart mass closest to m: m itself inside the chart, else the end point next to it.
+    # Only a mass within rounding of that end point is replaced by it; any other mass outside
+    # reaches the table as it is, which gives no time and a warning with that mass.
+    nearest = min(max(mass, chart.x_min), chart.x_max)
+    at = nearest if math.isclose(mass, nearest, rel_tol=POUR_TIME_CHART_MASS_RTOL) else mass
+    result = chart.evaluate_result(at, quantity=POUR_TIME_CHART_MASS_QUANTITY)
     if result.value is not None:
         # Between positive chart times the exact time is positive and finite, but the
         # table's interpolation can overflow in a partial product; never return that.
@@ -1174,7 +1224,8 @@ class IngateFlow(BaseModel):
         area_m2: Ingate area ``A_i``.
         flow_m3_per_s: Volume flow ``Q_i`` through it.
         velocity_m_per_s: ``v_i = Q_i / A_i``.
-        exceeds_limit: Whether ``v_i`` is above the velocity limit.
+        exceeds_limit: Whether ``v_i`` is above the velocity limit by more than rounding
+            (:data:`INGATE_VELOCITY_RTOL`, relative).
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -1221,6 +1272,10 @@ def ingate_velocities(
     0.5 m/s; for cast steel and cast irons no verified value exists, so the caller states
     whether the limit it passes is verified.
 
+    A velocity above the limit by no more than the rounding of a mesh volume
+    (:data:`INGATE_VELOCITY_RTOL`, relative) counts as at the limit: ``exceeds_limit`` is
+    false and there is no warning. The velocity itself is returned as calculated.
+
     Args:
         flow_m3_per_s: Total flow ``Q``, from :func:`pour_flow_m3_per_s`.
         ingate_areas_m2: Area of each ingate, from 1 to :data:`MAX_COUNT` of them.
@@ -1236,7 +1291,8 @@ def ingate_velocities(
         warnings:
 
         * ``ingate_velocity_exceeded`` on :data:`INGATE_VELOCITY_QUANTITY` for each ingate
-          above the limit, naming the ingate (1-based) and the limit's sources;
+          above the limit by more than that rounding (``exceeds_limit``), naming the
+          ingate (1-based) and the limit's sources;
         * ``unverified_threshold`` on :data:`VELOCITY_LIMIT_QUANTITY` when the limit is
           not verified;
         * ``missing_source`` on :data:`VELOCITY_LIMIT_QUANTITY` without source keys.
@@ -1294,7 +1350,9 @@ def ingate_velocities(
     for index, (area, fraction) in enumerate(zip(areas, fractions, strict=True)):
         ingate_flow = _computed(flow * fraction, name=f"flow of ingate {index + 1}")
         velocity = _computed(ingate_flow / area, name=f"velocity of ingate {index + 1}")
-        exceeds = velocity > limit
+        exceeds = velocity > limit and not math.isclose(
+            velocity, limit, rel_tol=INGATE_VELOCITY_RTOL
+        )
         ingates.append(
             IngateFlow(
                 area_m2=area,

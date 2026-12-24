@@ -2,16 +2,16 @@
 
 The release SBOMs of ``release.yml`` come from Syft reading ``uv.lock``. They list Python
 distributions. They do not list what the wheels bundle as native libraries: the DLLs in
-``vtk.libs`` and ``cadquery_ocp_novtk.libs``, the CPython runtime DLL or the Microsoft Visual
-C++ runtime DLLs. This tool writes a second CycloneDX JSON file for those, from facts the
-repository already holds:
+``vtk.libs`` and ``cadquery_ocp_novtk.libs``, the libraries in the h5py wheel, the CPython
+runtime DLL or the Microsoft Visual C++ runtime DLLs. This tool writes a second
+CycloneDX JSON file for those, from facts the repository already holds:
 
 * the native binaries inventory (``native-binaries.json`` of ``tools/native_binaries_inventory.py``,
   the ``native-binaries-inventory`` artifact of the Windows build): path, size and SHA-256 of
   every native file in the bundle;
 * the notices modules (``tools/notices_vtk.py``, ``tools/notices_ocp.py``,
-  ``tools/notices_qt.py``, ``tools/notices_native.py``): library name, version and the license
-  text the upstream file states, with the source of each version.
+  ``tools/notices_qt.py``, ``tools/notices_native.py``, ``tools/notices_h5py.py``): library
+  name, version and the license text the upstream file states, with the source of each version.
 
 Rules:
 
@@ -29,7 +29,9 @@ Usage (standard library only)::
 
     python3 tools/sbom_native.py native-binaries.json mrfoundry-sbom-native.cdx.json
 
-Prints a summary and, on stderr, the notices DLLs the inventory does not contain.
+Prints a summary and, on stderr, the notices DLLs the inventory does not contain. Exit code 1
+when a file that a component is compiled into is missing, or when a library of the h5py wheel
+has no entry in ``tools/notices_h5py.py``.
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 # Loaded by name (tools/ is not a package); typed Any on purpose.
+notices_h5py: Any = importlib.import_module("notices_h5py")
 notices_native: Any = importlib.import_module("notices_native")
 notices_ocp: Any = importlib.import_module("notices_ocp")
 notices_qt: Any = importlib.import_module("notices_qt")
@@ -421,6 +424,68 @@ def native_components(files: list[Entry], missing: list[str]) -> list[dict[str, 
     return result
 
 
+def h5py_files(files: list[Entry]) -> list[Entry]:
+    """The native files of the h5py wheel: owned by h5py, or in one of its folders."""
+    folders = tuple(f"_internal/{folder}/" for folder in notices_h5py.FOLDERS)
+    return [
+        f
+        for f in files
+        if str(f["owner"]).lower().startswith("h5py ") or f["path"].lower().startswith(folders)
+    ]
+
+
+def h5py_components(files: list[Entry], missing: list[str]) -> list[dict[str, Any]]:
+    """Libraries of the h5py wheel, from ``notices_h5py.LIBRARIES``; none without h5py."""
+    own = h5py_files(files)
+    if not own:
+        return []
+    windows = any(f["path"].lower().endswith((".pyd", ".dll")) for f in own)
+    wheel = _owner_version(own, "h5py")
+    checked = wheel == notices_h5py.H5PY_VERSION
+    result = []
+    for lib in notices_h5py.LIBRARIES:
+        if not (lib.compiled_into or (lib.windows if windows else lib.linux)):
+            continue  # not in the wheel of this platform
+        names = [(f, f["path"].rsplit("/", 1)[-1]) for f in own]
+        found = [f for f, name in names if lib.holds(name)]
+        carriers = [f for f, name in names if lib.is_compiled_into(name)]
+        if not found and not carriers:
+            pattern = lib.compiled_into or (lib.windows if windows else lib.linux)
+            missing.append(f"{lib.name}: {pattern}{CARRIER_SUFFIX if lib.compiled_into else ''}")
+        source = notices_h5py.SOURCES[lib.text]
+        props = [
+            ("source", "tools/notices_h5py.py"),
+            ("bundled-in", f"h5py {notices_h5py.H5PY_VERSION} (wheel)"),
+            ("version-source", lib.version_source),
+            ("license-source", source.url),
+        ]
+        props += [("compiled-into-file", f["path"]) for f in carriers]
+        if not checked:
+            props.append(
+                (
+                    "version-withheld",
+                    f"inventory has h5py {wheel}, notices checked for {notices_h5py.H5PY_VERSION}",
+                )
+            )
+        result.append(
+            _library(
+                f"native:h5py:{lib.name}",
+                lib.name,
+                _usable_version(lib.version) if checked else None,
+                lib.license_name,
+                found,
+                props,
+            )
+        )
+    return result
+
+
+def unmapped_h5py_libraries(files: list[Entry]) -> list[str]:
+    """Libraries of the h5py wheel without an entry in ``notices_h5py`` (an error in ``main``)."""
+    unmapped: list[str] = notices_h5py.unmapped_libraries(f["path"] for f in h5py_files(files))
+    return unmapped
+
+
 # One line per notices module: add its function here, with the same (files, missing)
 # signature as the others.
 SOURCES: tuple[Callable[[list[Entry], list[str]], list[dict[str, Any]]], ...] = (
@@ -428,6 +493,7 @@ SOURCES: tuple[Callable[[list[Entry], list[str]], list[dict[str, Any]]], ...] = 
     ocp_components,
     qt_components,
     native_components,
+    h5py_components,
 )
 
 
@@ -546,7 +612,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"warning: not in the inventory: {item}", file=sys.stderr)
     for item in carriers:
         print(f"error: compiled-into file not in the inventory: {item}", file=sys.stderr)
-    return 1 if carriers else 0
+    unmapped = unmapped_h5py_libraries(inventory)
+    for path in unmapped:
+        print(
+            f"error: library of the h5py wheel without an entry in tools/notices_h5py.py: {path}",
+            file=sys.stderr,
+        )
+    return 1 if carriers or unmapped else 0
 
 
 if __name__ == "__main__":

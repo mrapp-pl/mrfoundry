@@ -14,7 +14,7 @@ from mrfoundry.app.compute_settings import ComputeSettings, threads_to_use
 from mrfoundry.app.hardware import CpuInfo, HardwareInfo, MemoryInfo, OpenCLDevice
 
 if TYPE_CHECKING:
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QWidget
 
     from mrfoundry.app.compute_settings_dialog import ComputeSettingsDialog
 
@@ -110,6 +110,11 @@ def _accepted(dialog: "ComputeSettingsDialog") -> bool:
     return dialog.result() == dialog.DialogCode.Accepted
 
 
+def _assert_focus(dialog: "ComputeSettingsDialog", widget: "QWidget") -> None:
+    # Not hasFocus(), which also needs the window to be active: not guaranteed on Windows CI.
+    assert dialog.focusWidget() is widget
+
+
 def _click_ok(dialog: "ComputeSettingsDialog") -> None:
     dialog.buttons.button(dialog.buttons.StandardButton.Ok).click()
 
@@ -153,10 +158,10 @@ def test_hardware_that_is_not_reported_says_so(open_dialog: OpenDialog) -> None:
 def test_a_number_of_threads_and_a_custom_memory_are_chosen(open_dialog: OpenDialog) -> None:
     dialog = open_dialog()
     dialog.threads_radio.click()
-    assert dialog.threads_edit.hasFocus()
+    _assert_focus(dialog, dialog.threads_edit)
     dialog.threads_edit.setText("6")
     dialog.custom_radio.click()
-    assert dialog.memory_edit.hasFocus()
+    _assert_focus(dialog, dialog.memory_edit)
     dialog.memory_edit.setText("7.5")
     _click_ok(dialog)
     assert _accepted(dialog)
@@ -214,7 +219,7 @@ def test_a_bad_number_of_threads_is_refused(open_dialog: OpenDialog, bad: str) -
     assert dialog.error_label.text() == (
         "Invalid number of threads: enter a whole number from 1 to 16."
     )
-    assert dialog.threads_edit.hasFocus()
+    _assert_focus(dialog, dialog.threads_edit)
     assert dialog.threads_edit.selectedText() == bad
     dialog.threads_edit.setText("16")
     assert dialog.error_label.isHidden()
@@ -233,7 +238,7 @@ def test_a_bad_memory_size_is_refused(open_dialog: OpenDialog, bad: str) -> None
     assert dialog.error_label.text() == (
         "Invalid memory size: enter a positive number, for example 7.5."
     )
-    assert dialog.memory_edit.hasFocus()
+    _assert_focus(dialog, dialog.memory_edit)
     assert dialog.memory_edit.selectedText() == bad
 
 
@@ -261,6 +266,25 @@ def test_cancel_keeps_the_initial_choice(open_dialog: OpenDialog) -> None:
     assert dialog.compute_settings == stored
 
 
+@pytest.mark.parametrize(
+    ("language", "text"),
+    [
+        ("en", "The distance field uses this number of threads; the other steps use one."),
+        ("pl", "Pole odległości używa tej liczby wątków; pozostałe kroki używają jednego."),
+    ],
+)
+def test_the_threads_group_says_what_uses_the_number(
+    open_dialog: OpenDialog, set_language: Callable[[str], None], language: str, text: str
+) -> None:
+    dialog = open_dialog()
+    set_language(language)
+    assert dialog.threads_hint_label.isVisible()
+    assert dialog.threads_box.isAncestorOf(dialog.threads_hint_label)
+    assert dialog.threads_hint_label.text() == text
+    dialog.threads_radio.click()
+    assert dialog.threads_hint_label.isVisible()
+
+
 def test_threads_above_the_available_count_are_shown_reduced(open_dialog: OpenDialog) -> None:
     stored = ComputeSettings(threads=64)
     dialog = open_dialog(stored)
@@ -269,6 +293,7 @@ def test_threads_above_the_available_count_are_shown_reduced(open_dialog: OpenDi
     warning = threads_to_use(stored, available_threads=_CORES).warning
     assert warning is not None
     assert dialog.threads_warning_label.isVisible()
+    assert "will be used" not in warning
     # The same warning, as a sentence.
     assert dialog.threads_warning_label.text() == f"{warning[0].upper()}{warning[1:]}."
 
@@ -389,7 +414,9 @@ def test_an_open_dialog_follows_the_language(
     assert not {text for text in english if text} & set(polish)
     assert dialog.memory_label.text() == "Pamięć: łącznie: 32,00 GiB, teraz dostępne: 20,50 GiB"
     assert "(32,00 GiB)" in dialog.memory_warning_label.text()
-    assert "(64)" in dialog.threads_warning_label.text()
+    assert dialog.threads_warning_label.text() == (
+        "Wybrana liczba wątków (64) jest większa niż dostępna (16); zmniejszono ją do 16."
+    )
     assert dialog.memory_edit.text() == "32,5"
     assert dialog.threads_edit.accessibleName() == "Liczba wątków:"
     assert dialog.memory_edit.accessibleName() == "Własna wartość (GiB):"

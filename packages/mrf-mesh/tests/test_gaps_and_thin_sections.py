@@ -993,3 +993,47 @@ def test_without_a_proposal_the_warning_keeps_its_plain_advice() -> None:
     for bad in (0.0, -1.0, math.nan, math.inf):
         with pytest.raises(ValueError, match="denser_spacing_m"):
             thin_section_warnings(check, denser_spacing_m=bad)
+
+
+def test_the_result_carries_the_proposed_edge_of_the_warning() -> None:
+    # The app shows the edge in the user's units, so it needs the number and not the message
+    # (issue #1700).
+    generated = generate_voxel_grid(_web(0.008, 0.012), 0.004)
+    message = _thin_section_warning(generated)
+    assert generated.denser_spacing_m == _proposed_edge_m(message)
+    assert generated.denser_spacing_confirmed is True
+    assert "is within this tolerance" in message
+    generation = generated.to_provenance()["generation"]
+    assert generation["denser_spacing_m"] == generated.denser_spacing_m
+    assert generation["denser_spacing_confirmed"] is True
+
+
+def test_the_result_says_that_the_proposed_edge_is_not_confirmed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(generate, "MAX_ESTIMATE_PASSES", 1)
+    generated = generate_voxel_grid(_prism(math.radians(44.0), 0.05, 0.0125), 0.0015)
+    message = _thin_section_warning(generated)
+    assert generated.denser_spacing_m == _proposed_edge_m(message)
+    assert generated.denser_spacing_confirmed is False
+    assert "may need a further refinement" in message
+    assert generated.to_provenance()["generation"]["denser_spacing_confirmed"] is False
+
+
+@pytest.mark.parametrize(
+    ("spacing_m", "thinnest_wall_m"),
+    [
+        (0.002, None),  # fine enough for the web
+        (0.004, 0.03),  # a given wall leaves the thin-section measure out
+    ],
+)
+def test_without_a_thin_section_warning_the_result_proposes_no_edge(
+    spacing_m: float, thinnest_wall_m: float | None
+) -> None:
+    generated = generate_voxel_grid(_web(0.008, 0.012), spacing_m, thinnest_wall_m=thinnest_wall_m)
+    assert THIN_SECTION_QUANTITY not in {w.quantity for w in generated.warnings}
+    assert generated.denser_spacing_m is None
+    assert generated.denser_spacing_confirmed is None
+    generation = generated.to_provenance()["generation"]
+    assert generation["denser_spacing_m"] is None
+    assert generation["denser_spacing_confirmed"] is None

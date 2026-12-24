@@ -110,9 +110,7 @@ the surface of the casting; these distances together are the *distance field*.
    thinnest wall thickness (mm):" or "Explicit voxel spacing (mm):" (or both) to override. The
    dialog starts with the choice of the project's last analysis, and `.` and `,` both work as
    the decimal separator. The same choices exist as `--thinnest-wall-mm` and `--spacing-mm` in
-   [`mrf analyze`](../cli.md#mrf-analyze). To leave part of the processor to other programs,
-   choose fewer threads in **Analysis > Computation settings** first
-   ([Threads](computer-resources.md#threads)).
+   [`mrf analyze`](../cli.md#mrf-analyze).
 2. The status bar follows the stages. While the job runs, the actions that would conflict are
    disabled ([Analysis](../desktop-app.md#analysis),
    [Closing while the app works](../desktop-app.md#closing-while-the-app-works)). With a project
@@ -136,7 +134,8 @@ The numbers a first session needs:
   figure.
 - "Voxels across the thinnest wall": how many voxels fit across that wall, with the required
   minimum in brackets. Fewer voxels than the minimum give a warning.
-- "Maximum distance": the largest distance from a point inside the casting to its surface. The
+- "Maximum distance": the largest distance from a voxel center inside the casting to its surface. It
+  can be up to half a voxel diagonal below the radius of the largest inscribed sphere. The
   colors of the slice run from 0 at the surface to this value.
 - "Solidification modulus": the main result, M = V/A of the whole casting. V is the volume of the
   voxels inside the casting and A is its cooling area: the surface of the model without the faces

@@ -284,7 +284,10 @@ def test_a_metal_level_below_the_casting_top_gives_the_head_of_the_part_that_fil
     assert stated is not None
     assert float(stated.group(1)) == pytest.approx(filled_m, rel=1e-14)
     # The low-head warning uses the given P, and so does the one about the gate level.
-    assert warning_on(result, HEAD_RATIO_QUANTITY).value == head_m / above_m
+    low_head = warning_on(result, HEAD_RATIO_QUANTITY)
+    assert low_head.value == head_m / above_m
+    # It draws no conclusion on the pour time: only a part of the metal is poured (issue #2336).
+    assert low_head.message.endswith("a constant cross-section too small")
     quantities = {HEAD_QUANTITY, HEAD_RATIO_QUANTITY}
     if above_m > height_m:
         quantities.add(CASTING_HEIGHT_ABOVE_GATE_QUANTITY)
@@ -601,6 +604,89 @@ def test_chart_interpolates() -> None:
     assert result.source_keys == KEY
 
 
+def chart_time(mass_kg: float, chart: PiecewiseLinearTable = CHART) -> Result[float | None]:
+    return pour_time_chart_s(
+        mass_kg,
+        mass_basis=MassBasis.CASTING,
+        chart=chart,
+        chart_mass_basis=MassBasis.CASTING,
+        chart_source_keys=KEY,
+    )
+
+
+# Three coordinates of an STL file, each rounded to single precision (unit roundoff 2**-24).
+CHART_MASS_RTOL = 3 * 2.0**-24
+
+
+@pytest.mark.parametrize(
+    ("mass_kg", "time_s"),
+    [
+        (math.nextafter(10.0, 0.0), 5.0),
+        (10.0 * (1.0 - 0.99 * CHART_MASS_RTOL), 5.0),
+        (math.nextafter(100.0, math.inf), 14.0),
+        (100.0 * (1.0 + 0.99 * CHART_MASS_RTOL), 14.0),
+    ],
+)
+def test_a_mass_within_rounding_of_a_chart_end_gets_its_time(mass_kg: float, time_s: float) -> None:
+    result = chart_time(mass_kg)
+    assert result.value == time_s
+    assert result.unit == "s"
+    assert result.warnings == ()
+    assert result.source_keys == KEY
+
+
+@pytest.mark.parametrize(
+    "mass_kg",
+    [10.0 * (1.0 - 1.01 * CHART_MASS_RTOL), 100.0 * (1.0 + 1.01 * CHART_MASS_RTOL)],
+)
+def test_a_mass_past_the_rounding_of_a_chart_end_is_outside(mass_kg: float) -> None:
+    result = chart_time(mass_kg)
+    assert result.value is None
+    # The warning of the table itself, with the mass as given.
+    assert (
+        result.warnings
+        == CHART.evaluate_result(mass_kg, quantity=POUR_TIME_CHART_MASS_QUANTITY).warnings
+    )
+    (warning,) = result.warnings
+    assert warning.code is WarningCode.OUT_OF_RANGE
+    assert warning.value == mass_kg
+    assert warning.message == (
+        "pour_time_chart_mass_kg is tabulated only for [10.0, 100.0] kg; "
+        f"{mass_kg} kg is outside the table and it is not extrapolated"
+    )
+
+
+def test_a_mass_inside_the_chart_is_not_moved_to_its_end() -> None:
+    # Two points closer than the tolerance: the mass between them is still interpolated.
+    chart = PiecewiseLinearTable.from_points(
+        (1.0, 1.0 + 2.0**-26), (5.0, 6.0), x_unit="kg", y_unit="s"
+    )
+    assert chart_time(1.0 + 2.0**-27, chart).value == 5.5
+
+
+@pytest.mark.parametrize(
+    ("edge_mm", "end"),
+    [(100.2, "lower"), (100.3, "upper")],
+)
+def test_a_chart_that_ends_at_the_nominal_mass_of_an_stl_cube_covers_it(
+    edge_mm: float, end: str
+) -> None:
+    # A cube centered on the origin, 8000 kg/m3 (fictitious), with the corners in mm as an STL
+    # file keeps them: the first edge is rounded down and the second one up, by much more than
+    # a few units in the last place of a double.
+    nominal_kg = 8000.0 * (edge_mm * 1e-3) ** 3
+    mass_kg = 8000.0 * (2.0 * float(np.float32(edge_mm / 2.0)) * 1e-3) ** 3
+    error = mass_kg / nominal_kg - 1.0
+    assert error < -1e-9 if end == "lower" else error > 1e-9
+    masses_kg = (nominal_kg, 20.0) if end == "lower" else (1.0, nominal_kg)
+    chart = PiecewiseLinearTable.from_points(masses_kg, (4.0, 6.0), x_unit="kg", y_unit="s")
+    assert chart_time(mass_kg, chart).value == (4.0 if end == "lower" else 6.0)
+
+
+def test_the_chart_mass_tolerance_is_three_single_precision_roundings() -> None:
+    assert gating.POUR_TIME_CHART_MASS_RTOL == CHART_MASS_RTOL
+
+
 def test_chart_does_not_extrapolate() -> None:
     result = pour_time_chart_s(
         200.0,
@@ -628,6 +714,56 @@ def test_chart_rejects_wrong_units_and_times() -> None:
                 chart_mass_basis=MassBasis.CASTING,
                 chart_source_keys=KEY,
             )
+
+
+@pytest.mark.parametrize(
+    ("masses_kg", "smallest_kg"),
+    [
+        ((-10.0, 20.0), "-10.0"),
+        ((-10.0, -5.0, 20.0), "-10.0"),
+        # The mass of 8 kg lies between two correct points; the chart is still wrong.
+        ((-10.0, 5.0, 20.0), "-10.0"),
+        ((-5e-324, 20.0), "-5e-324"),
+    ],
+)
+def test_chart_rejects_a_negative_mass(masses_kg: tuple[float, ...], smallest_kg: str) -> None:
+    times_s = tuple(4.0 + index for index in range(len(masses_kg)))
+    chart = PiecewiseLinearTable.from_points(masses_kg, times_s, x_unit="kg", y_unit="s")
+    match = rf"^the masses of the pour time chart must not be negative, got {smallest_kg} kg$"
+    with pytest.raises(ValueError, match=match):
+        pour_time_chart_s(
+            8.0,
+            mass_basis=MassBasis.CASTING,
+            chart=chart,
+            chart_mass_basis=MassBasis.CASTING,
+            chart_source_keys=KEY,
+        )
+
+
+@pytest.mark.parametrize("origin_kg", [0.0, -0.0])
+def test_chart_may_start_at_zero_mass(origin_kg: float) -> None:
+    chart = PiecewiseLinearTable.from_points((origin_kg, 20.0), (4.0, 6.0), x_unit="kg", y_unit="s")
+    result = pour_time_chart_s(
+        10.0,
+        mass_basis=MassBasis.CASTING,
+        chart=chart,
+        chart_mass_basis=MassBasis.CASTING,
+        chart_source_keys=KEY,
+    )
+    assert result.value == 5.0
+    assert result.warnings == ()
+
+
+def test_chart_rejects_a_zero_time_at_zero_mass() -> None:
+    chart = PiecewiseLinearTable.from_points((0.0, 20.0), (0.0, 6.0), x_unit="kg", y_unit="s")
+    with pytest.raises(ValueError, match=r"must have positive times, got 0\.0 s"):
+        pour_time_chart_s(
+            10.0,
+            mass_basis=MassBasis.CASTING,
+            chart=chart,
+            chart_mass_basis=MassBasis.CASTING,
+            chart_source_keys=KEY,
+        )
 
 
 def test_a_chart_interpolation_that_overflows_is_rejected() -> None:
@@ -932,6 +1068,26 @@ def test_a_bad_ingate_split_is_rejected(split: tuple[float, ...], count: int, ma
             system_type=SystemType.UNPRESSURIZED,
             ratio_source_keys=KEY,
             ingate_count=count,
+            ingate_split=split,
+        )
+
+
+@pytest.mark.parametrize(
+    ("split", "text"),
+    [
+        ((0.3, 0.6), "add up to 0.9, not 1"),  # the float sum is 0.8999999999999999
+        ((0.5, 0.50000001), "add up to 1.00000001, not 1"),
+        ((0.5, 0.49999999), "add up to 0.99999999, not 1"),
+    ],
+)
+def test_the_sum_of_a_bad_split_is_readable(split: tuple[float, ...], text: str) -> None:
+    with pytest.raises(ValueError, match=re.escape(text)):
+        gating_areas(
+            1e-4,
+            ratio=(1.0, 2.0, 2.0),
+            system_type=SystemType.UNPRESSURIZED,
+            ratio_source_keys=KEY,
+            ingate_count=2,
             ingate_split=split,
         )
 
@@ -1514,6 +1670,79 @@ def test_an_accepted_flow_split_is_renormalized() -> None:
 def test_a_velocity_at_the_limit_does_not_exceed_it() -> None:
     result = velocities((1e-3,), limit=1.0)
     assert result.warnings == ()
+
+
+def assert_same_verdict(result: Result[IngateVelocities], *, exceeds: bool) -> None:
+    """Every ingate has the verdict ``exceeds``, and the warnings name the same ingates."""
+    ingates = result.value.ingates
+    assert [ingate.exceeds_limit for ingate in ingates] == [exceeds] * len(ingates)
+    exceeded = (WarningCode.INGATE_VELOCITY_EXCEEDED, INGATE_VELOCITY_QUANTITY)
+    assert [(w.code, w.quantity) for w in result.warnings] == [exceeded] * (
+        len(ingates) if exceeds else 0
+    )
+
+
+@pytest.mark.parametrize(
+    ("flow", "areas"),
+    [
+        (0.000165, (0.00011,) * 3),
+        (0.0009005, (0.000237, 0.000682, 0.000882)),
+    ],
+)
+def test_ingates_sized_exactly_for_the_limit_do_not_exceed_it(
+    flow: float, areas: tuple[float, ...]
+) -> None:
+    result = velocities(areas, limit=0.5, flow=flow)
+    # The reported velocity is not moved to the limit.
+    assert max(i.velocity_m_per_s for i in result.value.ingates) == math.nextafter(0.5, 1.0)
+    assert_same_verdict(result, exceeds=False)
+
+
+@pytest.mark.parametrize("limit", [0.5, 0.6, 0.8])
+def test_equal_ingates_sized_for_the_limit_never_exceed_it(limit: float) -> None:
+    for area_mm2 in range(100, 1001, 10):
+        for count in range(1, 7):
+            areas = (area_mm2 * 1e-6,) * count
+            result = velocities(areas, limit=limit, flow=limit * math.fsum(areas))
+            assert_same_verdict(result, exceeds=False)
+
+
+@pytest.mark.parametrize("split", [None, (0.5, 0.5)])
+@pytest.mark.parametrize(
+    ("roundings", "exceeds"), [(-1.01, False), (0.99, False), (1.01, True), (100.0, True)]
+)
+def test_the_velocity_check_allows_the_rounding_of_a_mesh_volume_only(
+    roundings: float, exceeds: bool, split: tuple[float, ...] | None
+) -> None:
+    # The flow is off its nominal value by this share of the rounding of an STL volume.
+    flow = 1e-3 * (1.0 + roundings * CHART_MASS_RTOL)
+    result = velocities((1e-3, 1e-3), limit=0.5, flow=flow, split=split)
+    assert_same_verdict(result, exceeds=exceeds)
+    for ingate in result.value.ingates:
+        assert ingate.velocity_m_per_s == pytest.approx(flow / 2e-3, rel=1e-15, abs=0.0)
+    assert [w.value for w in result.warnings] == [
+        i.velocity_m_per_s for i in result.value.ingates if i.exceeds_limit
+    ]
+
+
+def test_the_velocity_tolerance_is_the_rounding_of_a_mesh_volume() -> None:
+    assert gating.INGATE_VELOCITY_RTOL == CHART_MASS_RTOL
+
+
+def test_an_ingate_sized_for_the_nominal_mass_of_an_stl_cube_does_not_exceed_the_limit() -> None:
+    # A cube centered on the origin with its corners in mm rounded as an STL file keeps them,
+    # poured in 4 s (fictitious values): this edge is rounded up.
+    edge_mm = 100.3
+    density = 8000.0
+    nominal_m3 = (edge_mm * 1e-3) ** 3
+    mesh_m3 = (2.0 * float(np.float32(edge_mm / 2.0)) * 1e-3) ** 3
+    flow = pour_flow_m3_per_s(
+        density * mesh_m3, liquid_density_kg_per_m3=density, pour_time_s=4.0
+    ).value
+    result = velocities((nominal_m3 / 4.0 / 0.5,), limit=0.5, flow=flow)
+    (ingate,) = result.value.ingates
+    assert ingate.velocity_m_per_s > 0.5 * (1.0 + 1e-9)
+    assert_same_verdict(result, exceeds=False)
 
 
 def test_an_unverified_limit_without_source_warns() -> None:
