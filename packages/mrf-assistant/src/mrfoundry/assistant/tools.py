@@ -83,6 +83,9 @@ class ToolRefusedError(ValueError):
     """
 
 
+_OWN_ERRORS: Final = (UnknownToolError, ConfirmationRequiredError, ToolRefusedError)
+
+
 @dataclass(frozen=True)
 class EnteredGating:
     """The gating inputs the engineer entered.
@@ -294,6 +297,10 @@ class ToolRegistry:
         return [tool.definition() for tool in self._tools.values()]
 
 
+_NOTHING: Final = object()
+"""The result of a tool that has not returned."""
+
+
 def _utc_now() -> datetime:
     return datetime.now(UTC)
 
@@ -303,7 +310,12 @@ def _tool_error(exc: BaseException) -> ToolError:
         message = str(exc)
     except Exception:
         message = "the error has no readable message"
-    return ToolError(type=type(exc).__name__, message=message)
+    kind = type(exc)
+    name = kind.__name__
+    if name in {trusted.__name__ for trusted in _OWN_ERRORS} and kind not in _OWN_ERRORS:
+        # Another class of the same name: its message may quote anything.
+        name = f"{kind.__module__}.{name}"
+    return ToolError(type=name, message=message)
 
 
 def execute(
@@ -320,7 +332,7 @@ def execute(
 
     Args:
         registry: The tools.
-        log: The log the record is appended to.
+        log: The log the record is appended to. The tool must not write to it itself.
         context: What the application gives to the tools.
         name: Name the caller asked for.
         arguments: Arguments the caller gave, not checked yet.
@@ -360,6 +372,8 @@ def execute(
             duration_s=time.perf_counter() - start_s,
         )
 
+    records_before = len(log)
+    result: Any = _NOTHING
     try:
         tool = registry.get(name)
         version = tool.version
@@ -371,13 +385,6 @@ def execute(
             # The time of the call, not of the person who thought about it.
             started_at, start_s = _aware(now()), time.perf_counter()
         result = tool.run(parsed, context, confirmation)
-    except Exception as exc:
-        return append(error=_tool_error(exc))
-    except BaseException as exc:
-        append(error=_tool_error(exc))
-        raise
-    records_before = len(log)
-    try:
         if not isinstance(result.output, tool.output_model):
             raise TypeError(f"the output is a {type(result.output).__name__}")
         return append(
@@ -386,20 +393,23 @@ def execute(
             source_keys=result.source_keys,
         )
     except BaseException as exc:
-        # The tool ran, so there must be a record, above all after a side effect.
-        if len(log) == records_before:
-            cause = _tool_error(exc)
-            error = ToolError(
-                type=RESULT_NOT_LOGGED,
-                message=(
-                    "the tool ran, but the log cannot keep its result: "
-                    f"{cause.type}: {cause.message}"
-                ),
-            )
-            try:
-                append(error=error, warnings=result.warnings)
-            except Exception:  # the warnings can be what the log refuses
+        if len(log) == records_before:  # else the interrupt came right after the record
+            error = _tool_error(exc)
+            if result is _NOTHING:
                 append(error=error)
+            else:
+                # The tool ran, so the record must say so, above all after a side effect.
+                lost = ToolError(
+                    type=RESULT_NOT_LOGGED,
+                    message=(
+                        "the tool ran, but the log cannot keep its result: "
+                        f"{error.type}: {error.message}"
+                    ),
+                )
+                try:
+                    append(error=lost, warnings=result.warnings)
+                except Exception:  # the warnings can be what the log refuses
+                    append(error=lost)
         if isinstance(exc, Exception):
             return log.records[-1]
         raise

@@ -5,6 +5,8 @@ Every gating input is fictitious: round numbers, and source keys that name no re
 
 import dataclasses
 import json
+import math
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -12,7 +14,13 @@ from typing import Any
 import pytest
 
 from mrfoundry.assistant.call_log import CallLog, ToolCallRecord
-from mrfoundry.assistant.read_tools import OLD_MODULUS_METHOD_CODE, _warnings, read_only_registry
+from mrfoundry.assistant.read_tools import (
+    OLD_MODULUS_METHOD_CODE,
+    PROGRAM_QUANTITIES,
+    PROGRAM_WARNING_CODES,
+    _warnings,
+    read_only_registry,
+)
 from mrfoundry.assistant.tool_data import logged_warning
 from mrfoundry.assistant.tools import EnteredGating, ToolContext, execute
 from mrfoundry.core.tables import PiecewiseLinearTable
@@ -147,8 +155,7 @@ def test_zone_names_its_warnings(warned: ToolContext) -> None:
     (zone,) = _expected(warned).zones
     assert zone.warnings
     assert shown["zone_warnings"] == tuple(
-        {"code": warning.code, "quantity": {"untrusted_text": warning.quantity}}
-        for warning in zone.warnings
+        {"code": warning.code, "quantity": warning.quantity} for warning in zone.warnings
     )
 
 
@@ -161,6 +168,22 @@ def test_gating_has_the_warnings_of_the_import(dumbbell: ToolContext) -> None:
     calculated = calculate_gating(context.imported.mesh, UP, _gating()).warnings
     assert calculated
     assert record.warnings == (logged_warning(warning), *map(logged_warning, calculated))
+
+
+def test_codes_and_quantities_of_the_program_are_known(
+    warned: ToolContext, dumbbell: ToolContext
+) -> None:
+    mold = _with_mold(dumbbell, gating=_entered(_gating(ingates=(IngateInput((0.0, 0.05, 0.03)),))))
+    warnings = [
+        *_run(warned, "feeding_zones").warnings,
+        *_run(mold, "gating_calculation").warnings,
+    ]
+    quantities = {warning.quantity for warning in warnings if warning.quantity is not None}
+    assert {warning.code for warning in warnings} <= PROGRAM_WARNING_CODES
+    assert {"density_solid_kg_per_m3", "loss_coefficient"} <= quantities
+    assert quantities <= PROGRAM_QUANTITIES
+    assert OLD_MODULUS_METHOD_CODE in PROGRAM_WARNING_CODES
+    assert all(re.fullmatch(r"[a-z0-9_]+", name) for name in PROGRAM_QUANTITIES)
 
 
 def test_there_are_four_tools_and_all_are_read_only() -> None:
@@ -299,6 +322,26 @@ def test_analysis_of_another_model_is_refused(
     assert "another casting model" in record.error.message
 
 
+def test_scale_with_another_rounding_is_the_same_unit(dumbbell: ToolContext) -> None:
+    (analysis,) = dumbbell.loaded.project.analyses
+    scale = math.nextafter(analysis.input_model.scale_to_m, 1.0)
+    rounded = analysis.input_model.model_copy(update={"scale_to_m": scale})
+    context = _with_analyses(dumbbell, analysis.model_copy(update={"input_model": rounded}))
+    assert _run(context, "feeding_zones").error is None
+
+
+def test_refusal_does_not_quote_the_project(dumbbell: ToolContext) -> None:
+    project = dumbbell.loaded.project.model_copy(update={"casting_model": None})
+    assert project.name == INJECTION
+    context = dataclasses.replace(
+        dumbbell, loaded=dataclasses.replace(dumbbell.loaded, project=project)
+    )
+    record = _run(context, "model_summary")
+    assert record.error is not None
+    assert record.error.type == "ToolRefusedError"
+    assert record.error.message == "the project has no casting model"
+
+
 def test_modulus_of_an_older_method_has_a_warning(dumbbell: ToolContext) -> None:
     (analysis,) = dumbbell.loaded.project.analyses
     assert analysis.modulus is not None
@@ -369,7 +412,19 @@ def test_entered_gating_numbers_are_no_results(dumbbell: ToolContext, wet: bool)
     )
     record = _run(_with_mold(dumbbell, gating=_entered(inputs)), "gating_calculation")
     entered, computed = _origins(record, "entered"), _origins(record, "computed")
-    odd = {0.2017, 0.0703, 5.0301, 7.0701, 0.001103, 0.002203, 0.000503, *second, 0.0013, 0.0517}
+    odd = {
+        0.0031,
+        0.2017,
+        0.0703,
+        5.0301,
+        7.0701,
+        0.001103,
+        0.002203,
+        0.000503,
+        *second,
+        0.0013,
+        0.0517,
+    }
     # Snapping to a face along an axis keeps two coordinates and can move by the third.
     repeated = {path for path, value in computed.items() if value in odd and "/snap" not in path}
     assert not repeated
@@ -377,6 +432,7 @@ def test_entered_gating_numbers_are_no_results(dumbbell: ToolContext, wet: bool)
     points = {f"/ingates/{i}/given_point_m/{axis}" for i in range(2) for axis in range(3)}
     areas = {"/ingates/0/area_m2"} | ({"/ingates/1/area_m2"} if wet else set())
     assert outside == points | areas | {
+        "/reference_level_m",
         "/metal_level_m",
         "/gating_mass_kg",
         "/sizing/pour_time_s",
@@ -592,7 +648,9 @@ def test_loss_coefficient_range_in_another_unit_is_an_error(dumbbell: ToolContex
     mu = LossCoefficientInput(
         value=0.5, source_keys=(), valid_range=ValidityRange(min=0.1, max=0.9, unit="m")
     )
-    inputs = _gating(loss_coefficient=mu)
+    # The calculation leaves the coefficient out, so it does not check the range.
+    chart = ChartPourTime(chart=CHART, mass_basis="casting", source_keys=())
+    inputs = _gating(loss_coefficient=mu, pour_time=chart)
     record = _run(_with_mold(dumbbell, gating=_entered(inputs)), "gating_calculation")
     assert record.error is not None
 

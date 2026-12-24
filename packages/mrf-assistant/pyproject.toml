@@ -12,6 +12,7 @@ dependencies = [
     "mrf-project",
     "mrf-geometry",
     "mrf-analysis",
+    "mrf-rules",
     "mrf-workflow",
 ]
 
