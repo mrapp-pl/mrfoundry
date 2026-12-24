@@ -419,7 +419,7 @@ Feeding-zone moduli
 :func:`zone_moduli` gives the modulus ``V/A`` of every zone with
 :func:`mrfoundry.analysis.modulus.region_modulus` (ADR 0005, option 1): the cooling area of
 a zone is the casting surface attributed to it, without the necks to neighboring zones.
-Given the volume enclosed by the surface mesh, it also checks the voxel volume of all zones
+Given the volume enclosed by the surface mesh, it also checks the volume of all zones
 together against it and puts the warning of a large deviation on every zone modulus.
 
 All quantities are SI. Nothing here is a physical constant.
@@ -443,7 +443,9 @@ from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
 from mrfoundry.analysis.modulus import (
     RegionModulus,
+    VolumeAttribution,
     _region_moduli,
+    attribute_volume,
     volume_deviation_warning,
 )
 from mrfoundry.core.limit_text import outside_limit_texts
@@ -595,7 +597,8 @@ class HotSpot:
             the core when the core is curved, and far from the hot spot when the core
             follows the mid-planes of plates that meet at a junction).
         zone_voxel_count: Number of voxels in the feeding zone.
-        zone_volume_m3: Voxel volume of the feeding zone.
+        zone_volume_m3: Number of voxels of the feeding zone times the voxel volume. The
+            volume of the zone modulus is more exact (:func:`zone_moduli`).
         unresolved_saddle_m: Highest saddle of an unresolved maximum of the zone (module
             docstring, "Warnings"): the core keeps only the voxels above it (module
             docstring, "Core and position"), which changes the core only when it lies
@@ -1801,6 +1804,7 @@ def zone_moduli(
     surface: SurfaceMesh | ArrayLike,
     *,
     reference_volume_m3: float | None = None,
+    volumes: VolumeAttribution | None = None,
 ) -> tuple[RegionModulus, ...]:
     """Modulus ``V/A`` of every feeding zone (ADR 0005, option 1).
 
@@ -1811,14 +1815,14 @@ def zone_moduli(
     :func:`~mrfoundry.analysis.modulus.region_modulus` of the zone.
 
     A zone has no reference volume of its own, but the zones together fill the casting: when
-    the voxel volume of all zones together deviates from ``reference_volume_m3`` by more
+    the volume of all zones together deviates from ``reference_volume_m3`` by more
     than :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_RTOL`, every zone
     modulus carries the warning
     :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_QUANTITY` (rule 11), the same
     check, with the same value, as that of
-    :func:`~mrfoundry.analysis.modulus.casting_modulus` on the same grid. The voxel-volume
-    error is not spread evenly over the zones, so the error of one zone modulus can be
-    larger or smaller than the deviation of the whole.
+    :func:`~mrfoundry.analysis.modulus.casting_modulus` on the same grid. Where the volume is
+    counted in voxels, its error is not spread evenly over the zones, so the error of one zone
+    modulus can be larger or smaller than the deviation of the whole.
 
     Args:
         analysis: Result of :func:`find_hot_spots`.
@@ -1826,9 +1830,11 @@ def zone_moduli(
             :func:`~mrfoundry.analysis.modulus.region_modulus`.
         reference_volume_m3: The volume enclosed by the surface mesh, for the volume check
             (where bodies overlap, that of
-            :func:`~mrfoundry.analysis.modulus.union_reference_volume_m3`); ``None`` skips
+            :func:`~mrfoundry.analysis.modulus.region_reference_volume_m3`); ``None`` skips
             it. The ``reference_volume_m3`` of every returned modulus stays
             ``None``: it would compare one zone with the whole casting.
+        volumes: A precomputed :func:`~mrfoundry.analysis.modulus.attribute_volume` of the grid,
+            the zone labels and the surface.
 
     Returns:
         One modulus per zone, in the order of the zone labels.
@@ -1839,13 +1845,12 @@ def zone_moduli(
             finite (issue #1600).
     """
     grid = analysis.field.grid
+    if volumes is None:
+        volumes = attribute_volume(grid, analysis.zones, surface)
     deviation_warning: RuleWarning | None = None
     if reference_volume_m3 is not None:
-        voxel_volume_m3 = checked_total_volume_m3(
-            int(np.count_nonzero(analysis.zones)), grid.voxel_volume_m3, "voxel_volume_m3"
-        )
         deviation_warning = volume_deviation_warning(
-            voxel_volume_m3,
+            volumes.attributed_volume_m3,
             reference_volume_m3,
             subject=(
                 "the zone moduli are unreliable: the voxel volume of all feeding zones together"
@@ -1857,7 +1862,7 @@ def zone_moduli(
             ),
         )
     moduli = _region_moduli(
-        grid, analysis.zones, [spot.zone for spot in analysis.hot_spots], surface
+        grid, analysis.zones, [spot.zone for spot in analysis.hot_spots], surface, volumes
     )
     if deviation_warning is None:
         return moduli
