@@ -53,7 +53,7 @@ The numbers above are not real data.
 | `designation`, `standard` | no | Free text. |
 | `alloy_id`, `mold_id` | interfaces only | The metal-mold pair: ids of an `alloy` and a `mold` material in the loaded layers. |
 | `binder` | no, molds only | Binder type, free text. Its mass fraction is the property `binder_mass_fraction`. |
-| `thermal_model` | alloys with thermal data | `cp_latent`: `specific_heat_j_per_kg_k`, `latent_heat_j_per_kg` and `solid_fraction`. `enthalpy`: `enthalpy_j_per_kg`. Never both, so latent heat is counted only once. Only an alloy takes it: a `mold` material gives its `specific_heat_j_per_kg_k` table (sensible heat only, no latent heat) without a `thermal_model`. |
+| `thermal_model` | alloys with thermal data | `cp_latent`: `specific_heat_j_per_kg_k`, `latent_heat_j_per_kg` and either `solid_fraction` or `melting_temperature_k` (see Freezing at one temperature). `enthalpy`: `enthalpy_j_per_kg`. Never both, so latent heat is counted only once. Only an alloy takes it: a `mold` material gives its `specific_heat_j_per_kg_k` table (sensible heat only, no latent heat) without a `thermal_model`. |
 | `reference_temperature_k` | with `enthalpy` | The temperature where H = 0 in the `enthalpy_j_per_kg` table. It must be one of the table's `temperature_k` points, with the value 0 there; add that point if needed (a point on the line between two others does not change the interpolated table). |
 
 ### Properties
@@ -66,6 +66,7 @@ All units are SI (rule 1) and must be given exactly as listed. Temperatures are 
 | `carbon_equivalent` | `1` | scalar | alloy | `definition` (from a closed list, each tied to a sourced equation; none yet) |
 | `liquidus_temperature_k` | `K` | scalar | alloy | |
 | `solidus_temperature_k` | `K` | scalar | alloy | |
+| `melting_temperature_k` | `K` | scalar | alloy | |
 | `density_solid_kg_per_m3` | `kg/m3` | scalar | alloy, mold | `at_temperature_k` |
 | `density_liquid_kg_per_m3` | `kg/m3` | scalar | alloy | `at_temperature_k` |
 | `solidification_shrinkage` | `1` | scalar | alloy | `definition`: `relative_to_liquid_density` or `relative_to_solid_density` |
@@ -85,6 +86,16 @@ All units are SI (rule 1) and must be given exactly as listed. Temperatures are 
 Some values are impossible by definition and are rejected: composition, `moisture_mass_fraction`, `binder_mass_fraction`, `critical_liquid_fraction` and `solid_fraction` lie from 0 to 1; `solidification_shrinkage` lies from 0 (included) to 1 (excluded); temperatures, densities, specific heat, latent heat, conductivity, viscosity and the heat transfer coefficient are above 0; the solidus is not above the liquidus. Enthalpy, pattern allowance and carbon equivalent have no such bound. Plausible ranges for a grade need a source and are not checked.
 
 The mass fractions of a composition should not sum above 1. A sum above 1 is never an error, because a rounded analysis may exceed 1 slightly, but every `composition` result of that material carries an `out_of_range` warning with the sum, and the checker reports it. A sum well above 1 usually means a value entered in wt% instead of as a mass fraction.
+
+### Freezing at one temperature
+
+A pure metal or a eutectic freezes at one temperature, so its solid fraction jumps there from 0 to 1. A `solid_fraction` table cannot hold that jump, because its temperatures increase strictly. Such an alloy gives the scalar `melting_temperature_k` instead of the table: the solid fraction is 0 above it and 1 below it, on a mass and on a volume basis alike, and all latent heat is released at it (ADR 0014).
+
+- It belongs to `thermal_model = "cp_latent"`. An `enthalpy_j_per_kg` table already holds the latent heat, so it takes no melting temperature.
+- Giving both `melting_temperature_k` and a `solid_fraction` table, whatever its `basis`, is an error.
+- Giving neither still loads, because a file may hold only part of the data. The checker warns about it, since such an alloy does not say where its latent heat is released.
+- A `liquidus_temperature_k` or `solidus_temperature_k` next to it must have the same value; it may also be left out.
+- An alloy with a freezing range followed by a eutectic plateau is not covered: neither form describes it exactly.
 
 ### Solidification shrinkage
 
@@ -144,6 +155,7 @@ A user layer may add materials and override public ones. For a material in both 
 - `binder` may be left out in the user layer (the public value stays) or added, but not changed: a mold with another binder is another material with its own id.
 - `thermal_model` works the same way (alloys only; a mold's specific heat table needs no `thermal_model`). Leave it out when the user layer gives no thermal entries (the public value stays); add it to give thermal data for a public alloy that has none. Changing it is an error: an alloy described by the other model is another material with its own id.
 - `reference_temperature_k` belongs to the enthalpy table. The user layer may change it only together with its own `enthalpy_j_per_kg` table; a different value next to the public table is an error.
+- An alloy with a public `solid_fraction` table cannot get a `melting_temperature_k` from the user layer, nor the other way round: described the other way, it is another material with its own id. Overriding a public `melting_temperature_k` with another value is allowed, together with the liquidus and solidus if the public material gives them.
 - The merged material must pass every check of a single file (for example, the solidus may not end up above the liquidus).
 
 Every interface's `alloy_id` and `mold_id` must name an alloy and a mold in the loaded layers.
@@ -164,4 +176,4 @@ uv run python tools/check_materials.py --path DIR --user-layer       # a user/fo
 uv run python tools/check_materials.py --path DIR --user-layer --public-path PUBLIC_DIR
 ```
 
-The public-layer check runs in CI next to the constants check. In the public layer every entry needs a source, no entry may be a measurement or a CALPHAD value and no entry may declare a data license. A composition whose mass fractions sum above 1 is a warning, not an error. A user layer is checked merged on top of the public layer (`--public-path`, default `data/materials`), so the layering rules and interface pairs above are checked too.
+The public-layer check runs in CI next to the constants check. In the public layer every entry needs a source, no entry may be a measurement or a CALPHAD value and no entry may declare a data license. A composition whose mass fractions sum above 1 is a warning, not an error, and so is a `cp_latent` alloy with neither `melting_temperature_k` nor `solid_fraction`. A user layer is checked merged on top of the public layer (`--public-path`, default `data/materials`), so the layering rules and interface pairs above are checked too.
