@@ -27,6 +27,7 @@ from mrfoundry.mesh import MaterialCategory, MaterialDomain, MaterialEntry, Mate
 from mrfoundry.solid import (
     Adiabatic,
     InstantFill,
+    IsolationCause,
     LiquidRegion,
     LiquidRegions,
     LiquidRegionsResult,
@@ -201,7 +202,16 @@ def life(region: LiquidRegion) -> tuple[Any, ...]:
     )
 
 
+def isolations(region: LiquidRegion) -> list[tuple[Any, ...]]:
+    """Cause, last time before, time, cells left and the time a riser cell was back."""
+    return [
+        (event.cause, event.seen_s, event.time_s, event.cell_count, event.fed_again_s)
+        for event in region.isolations
+    ]
+
+
 START, SPLIT, MERGE, REMELT = RegionOrigin
+NO_RISER, CUT_OFF, RISER_FROZE, REMELTED, INHERITED = IsolationCause
 SOLID, HAS_SPLIT, MERGED = RegionEnd
 
 
@@ -334,6 +344,8 @@ def test_a_split_records_its_time_the_volumes_and_the_part_with_the_riser() -> N
     assert fed.start_volume_m3 == pytest.approx(3 * CELL_M3)
     assert (cold.start_riser_cell_count, fed.start_riser_cell_count) == (0, 1)
     assert (cold.isolated, fed.isolated) == (True, False)
+    assert isolations(cold) == [(CUT_OFF, 1.0, 2.0, 2, None)]
+    assert fed.isolations == ()
     assert result.isolated_regions == (cold,)
     assert cold.last_to_freeze is not None
     np.testing.assert_array_equal(cold.last_to_freeze.cells, [0])
@@ -379,7 +391,7 @@ def test_a_region_that_appears_while_another_one_vanishes_is_a_new_one() -> None
     gone, new = result.regions
     assert life(gone) == (START, 0.0, 2, (), SOLID, 1.0)
     assert life(new) == (REMELT, 1.0, 2, (), SOLID, 2.0)
-    assert new.isolated
+    assert isolations(new) == [(REMELTED, 0.0, 1.0, 2, None)]
     assert result.splits == ()
 
 
@@ -413,36 +425,91 @@ def test_a_region_can_split_while_one_of_its_parts_joins_another_region() -> Non
 def test_a_body_without_a_riser_is_isolated_from_the_start() -> None:
     result = track("CCsCR", "##.##", "#..##", ".....")
     alone, fed = result.regions
-    assert (alone.origin, alone.isolated, alone.without_riser_since_s) == (START, True, 0.0)
-    assert (fed.origin, fed.isolated) == (START, False)
+    assert alone.origin is fed.origin is START
+    # There is no earlier time at which it could have had a riser.
+    assert isolations(alone) == [(NO_RISER, None, 0.0, 2, None)]
+    assert not fed.isolated
     assert result.splits == ()
 
 
-def test_a_region_whose_riser_froze_first_is_not_isolated_but_says_since_when() -> None:
-    result = track("CCCCR", "#####", "#####", "####.", "##...", ".....")
+def test_a_region_is_isolated_once_its_riser_froze_without_a_split() -> None:
+    # The riser is too small: it is solid while four, then two cells of the casting are not.
+    result = track("CCCCRR", "######", "#####.", "#####.", "####..", ".##...", "......")
     (region,) = result.regions
+    assert result.splits == ()
+    assert life(region) == (START, 0.0, 6, (), SOLID, 5.0)
+    assert result.isolated_regions == (region,)
+    # One riser cell is enough to feed it, so nothing happens at time 1.
+    assert isolations(region) == [(RISER_FROZE, 2.0, 3.0, 4, None)]
+    (event,) = region.isolations
+    assert event.volume_m3 == pytest.approx(4 * CELL_M3)
+    # The middle of the cells y = 0 to 3.
+    assert event.centroid_m == pytest.approx((1.005, 2.04, 3.015))
+
+
+def test_a_single_cell_that_is_left_after_the_riser_froze_is_reported() -> None:
+    (region,) = track("CCCR", "####", "#...", "....").regions
+    assert isolations(region) == [(RISER_FROZE, 0.0, 1.0, 1, None)]
+
+
+def test_a_riser_that_freezes_in_the_same_step_as_the_casting_leaves_no_isolated_region() -> None:
+    (region,) = track("CCCR", "####", "..##", "....").regions
+    assert region.isolations == ()
     assert not region.isolated
-    assert region.without_riser_since_s == 2.0
-    # The parts of a later split are isolated all the same: their riser cell is solid by then.
-    split = track("CCCCR", "#####", "####.", "#.##.", ".....").splits[0]
-    assert [part.isolated for part in split.parts] == [True, True]
 
 
-def test_a_riser_that_is_solid_at_the_split_does_not_count() -> None:
+def test_a_split_in_the_step_in_which_the_riser_froze_cut_nothing_off() -> None:
+    # No part holds a riser cell, so neither was cut off from one.
     result = track("CCCCR", "#####", "#.##.", ".....")
-    assert [part.isolated for part in result.splits[0].parts] == [True, True]
+    assert result.regions[0].isolations == ()
+    assert [isolations(part) for part in result.splits[0].parts] == [
+        [(RISER_FROZE, 0.0, 1.0, 1, None)],
+        [(RISER_FROZE, 0.0, 1.0, 2, None)],
+    ]
 
 
-def test_the_time_without_a_riser_ends_when_a_riser_cell_melts_again() -> None:
-    back = track("CCR", "###", "##.", "###", "...").regions[0]
-    assert back.without_riser_since_s is None
-    lost = track("CCR", "###", "##.", "###", "##.", "...").regions[0]
-    assert lost.without_riser_since_s == 3.0
-    # An isolated region that reaches a riser again stays isolated at its start.
-    reached = track("CCsCR", "##..#", "##...", ".....").regions[0]
-    assert (reached.isolated, reached.without_riser_since_s) == (True, 0.0)
+def test_the_parts_of_an_isolated_region_were_isolated_before_they_separated() -> None:
+    result = track("CCCCR", "#####", "####.", "#.##.", ".....")
+    whole, *parts = result.regions
+    assert isolations(whole) == [(RISER_FROZE, 0.0, 1.0, 4, None)]
+    assert [isolations(part) for part in parts] == [
+        [(INHERITED, 1.0, 2.0, 1, None)],
+        [(INHERITED, 1.0, 2.0, 2, None)],
+    ]
+    # The parent leads to the event that took the riser away.
+    assert [part.parents for part in parts] == [(0,), (0,)]
+
+
+def test_a_merged_region_without_a_riser_is_isolated() -> None:
+    # Two bodies that never had a riser: metal melts again between them.
+    two = track("CCCCCR", "##.##.", "#####.", "......").regions[2]
+    assert (two.origin, isolations(two)) == (MERGE, [(INHERITED, 0.0, 1.0, 5, None)])
+    # One of the two had a riser, which is solid by the time they are one.
+    last = track("CCCCCR", "##.###", "#####.", "......").regions[2]
+    assert (last.origin, isolations(last)) == (MERGE, [(RISER_FROZE, 0.0, 1.0, 5, None)])
+
+
+def test_a_riser_cell_that_melts_again_ends_the_isolation_but_does_not_erase_it() -> None:
+    (region,) = track("CCR", "###", "##.", "##.", "###", "#..", "...").regions
+    assert isolations(region) == [
+        (RISER_FROZE, 0.0, 1.0, 2, 3.0),
+        (RISER_FROZE, 3.0, 4.0, 1, None),
+    ]
+    assert region.isolated
+    twice = track("CCR", "###", "##.", "###", "##.", "###", "...").regions[0]
+    assert [event.fed_again_s for event in twice.isolations] == [2.0, 4.0]
     grown = track("CCR", "##.", "###", "...").regions[0]
-    assert (grown.isolated, grown.without_riser_since_s) == (True, None)
+    assert isolations(grown) == [(NO_RISER, None, 0.0, 2, 1.0)]
+
+
+def test_labeling_every_second_step_finds_a_frozen_riser_later_and_with_less_left() -> None:
+    states = ("CCCCR", "#####", "####.", "###..", ".#...", ".....")
+    (fine,), (coarse,) = track(*states).regions, track(*states, every_steps=2).regions
+    assert isolations(fine) == [(RISER_FROZE, 0.0, 1.0, 4, None)]
+    assert isolations(coarse) == [(RISER_FROZE, 0.0, 2.0, 3, None)]
+    # Frozen riser and solid casting between two labelings: the isolation is not seen.
+    (missed,) = track("CCR", "###", "##.", "...", every_steps=2).regions
+    assert missed.isolations == ()
 
 
 # --- How often the regions are labeled ------------------------------------------------------
@@ -581,10 +648,11 @@ def test_random_states_are_tracked_like_sets_of_cells(connectivity: int) -> None
     rng = np.random.default_rng(7)
     shape = (6, 7, 5)
     seen: set[Any] = set()
-    for keep, melt in [(0.7, 0.0), (0.7, 0.05), (0.5, 0.1), (0.3, 0.03)]:
+    causes: set[IsolationCause] = set()
+    for first, keep, melt in [(1, 0.7, 0.0), (0.1, 0.7, 0.05), (1, 0.5, 0.1), (0.2, 0.3, 0.03)]:
         ids = np.where(rng.random(shape) < 0.2, RISER, CASTING)
         ids[rng.random(shape) < 0.1] = SAND
-        masks = [ids != SAND]
+        masks = [(ids != SAND) & (rng.random(shape) < first)]
         for _ in range(9):
             random = rng.random(shape)
             masks.append(np.where(masks[-1], random < keep, random < melt) & (ids != SAND))
@@ -592,7 +660,8 @@ def test_random_states_are_tracked_like_sets_of_cells(connectivity: int) -> None
         result, warnings = drive(ids, masks, LiquidRegions(connectivity=connectivity))
         assert warnings == ()
 
-        # Expected: number -> [start, cells, parents, riser cells, end, end time, last cells]
+        # Expected: number -> [start, cells, parents, riser cells, end, end time, last cells,
+        # isolations as [cause, time, cells, fed again]]
         expected: list[list[Any]] = []
         splits: list[tuple[int, float, list[int]]] = []
         alive: dict[int, frozenset[int]] = {}
@@ -609,11 +678,29 @@ def test_random_states_are_tracked_like_sets_of_cells(connectivity: int) -> None
                 parents = sorted(n for n in alive if part in touched[n])
                 if len(parents) == 1 and len(touched[parents[0]]) == 1:
                     now[parents[0]] = part
+                    events = expected[parents[0]][7]
+                    if alive[parents[0]] & riser and not part & riser:
+                        events.append([RISER_FROZE, time, len(part), None])
+                    elif part & riser and not alive[parents[0]] & riser:
+                        events[-1][3] = time
                     continue
                 number = len(expected)
                 expected.append(
-                    [time, len(part), tuple(parents), len(part & riser), None, None, None]
+                    [time, len(part), tuple(parents), len(part & riser), None, None, None, []]
                 )
+                if not part & riser:
+                    fed = [n for n in parents if alive[n] & riser]
+                    if time == 0:
+                        cause = NO_RISER
+                    elif not parents:
+                        cause = REMELTED
+                    elif not fed:
+                        cause = INHERITED
+                    elif any(other & riser for n in fed for other in touched[n]):
+                        cause = CUT_OFF
+                    else:
+                        cause = RISER_FROZE
+                    expected[number][7].append([cause, time, len(part), None])
                 now[number] = part
                 for parent in parents:
                     split_into.setdefault(parent, []).append(number)
@@ -621,7 +708,7 @@ def test_random_states_are_tracked_like_sets_of_cells(connectivity: int) -> None
                 if n in now:
                     continue
                 end = [SOLID, MERGED][len(touched[n])] if len(touched[n]) < 2 else HAS_SPLIT
-                expected[n][4:] = [end, time, sorted(old) if end is SOLID else None]
+                expected[n][4:7] = [end, time, sorted(old) if end is SOLID else None]
                 if end is HAS_SPLIT:
                     splits.append((n, time, split_into[n]))
             alive = now
@@ -634,6 +721,7 @@ def test_random_states_are_tracked_like_sets_of_cells(connectivity: int) -> None
                 region.end,
                 region.end_s,
                 None if region.last_to_freeze is None else region.last_to_freeze.cells.tolist(),
+                [[e.cause, e.time_s, e.cell_count, e.fed_again_s] for e in region.isolations],
             ]
             for region in result.regions
         ]
@@ -643,9 +731,11 @@ def test_random_states_are_tracked_like_sets_of_cells(connectivity: int) -> None
             for split in result.splits
         ) == sorted(splits)
         seen |= {(region.origin, region.end) for region in result.regions}
+        causes |= {event.cause for region in result.regions for event in region.isolations}
     # The states went through every way to begin and to end.
     assert {origin for origin, _ in seen} == set(RegionOrigin)
     assert {end for _, end in seen} == set(RegionEnd)
+    assert causes == set(IsolationCause)
 
 
 # --- Whole runs -----------------------------------------------------------------------------
@@ -692,7 +782,8 @@ def test_a_dumbbell_splits_when_its_neck_is_frozen_through() -> None:
     assert split.time_s < 0.5 * run.end_time_s  # long before the cubes are solid
 
     left, right = split.parts
-    assert (left.isolated, right.isolated) == (True, False)
+    assert isolations(left) == [(CUT_OFF, split.seen_s, split.time_s, left.start_cell_count, None)]
+    assert not right.isolated
     # Each part ends in the cells of its own half that froze last.
     for part, half in ((left, np.s_[:11]), (right, np.s_[11:])):
         last = part.last_to_freeze
@@ -704,6 +795,26 @@ def test_a_dumbbell_splits_when_its_neck_is_frozen_through() -> None:
         np.testing.assert_array_equal(last.cells, np.flatnonzero(times > last.seen_s))
     assert not any(w.quantity == liquid_regions.OPEN_REGIONS_QUANTITY for w in run.warnings)
     assert run.provenance["observers"]["liquid_regions"]["connectivity"] == 6
+
+
+def test_a_riser_that_is_too_small_freezes_first_and_leaves_the_casting_isolated() -> None:
+    # A riser of 2 x 2 x 2 cells on a block of 6 x 6 x 6 cells, in sand.
+    ids = np.full((12, 12, 14), SAND, dtype=np.uint8)
+    ids[3:9, 3:9, 3:9] = CASTING
+    ids[5:7, 5:7, 9:11] = RISER
+    regions, run = simulate(ids)
+    assert run.remelted_cells == 0
+    assert regions.splits == ()
+    (region,) = regions.regions
+    (event,) = region.isolations
+    assert event.cause is RISER_FROZE
+    # The solver's own times say when the last riser cell was solid and what was left then.
+    freezing_s = run.solidification_time_s
+    assert event.seen_s is not None
+    assert event.seen_s < freezing_s[ids == RISER].max() <= event.time_s
+    left = freezing_s[ids == CASTING] > event.time_s
+    assert event.cell_count == np.count_nonzero(left) > 0
+    assert event.volume_m3 == pytest.approx(event.cell_count * 1e-6)
 
 
 def test_a_symmetric_dumbbell_has_two_equal_parts() -> None:

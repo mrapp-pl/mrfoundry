@@ -18,8 +18,8 @@ What is here today:
 - `mrfoundry.solid.observers`: a look at every step of a run (`observers=`), for results that the
   output times are too coarse for.
 - `mrfoundry.solid.liquid_regions`: an observer that follows the connected regions of metal that
-  is not fully solid. It records every split with the volume of the parts, which regions began
-  without a riser cell (isolated regions), and the cells of each region that froze last.
+  is not fully solid. It records every split with the volume of the parts, when and why a region
+  was without a riser (isolated regions), and the cells of each region that froze last.
 - `mrfoundry.solid.enthalpy`: the volumetric enthalpy H(T) of a resolved material (an alloy
   with `thermal_model` `cp_latent` or `enthalpy`, or a mold material), its exact inverse T(H)
   and the solid fraction (mass basis) at a given enthalpy, also for an alloy that freezes at
@@ -44,13 +44,17 @@ The regions come from an observer passed to the same call:
 regions = LiquidRegions()  # connectivity=6, every_steps=1
 simulate_solidification(..., observers=[regions])
 for region in regions.result.isolated_regions:
-    region.start_s, region.start_volume_m3, region.last_to_freeze
+    for event in region.isolations:
+        event.cause, event.seen_s, event.time_s, event.volume_m3
+    region.last_to_freeze
 ```
 
-An isolated region is a result of the thermal calculation, not a verdict on porosity. Regions of
-a few cells can be an effect of the voxel grid; they are reported with their cell count and not
-filtered. An event is known to the time between two labelings, not better: `seen_s` is the
-last time the old state was seen.
+A region is isolated while it holds no riser cell that is not fully solid: because a split cut it
+off, because its riser froze first, or because it never had one (`IsolationCause`). If a riser
+cell melts again, the record stays and says when (`fed_again_s`). An isolated region is a result
+of the thermal calculation, not a verdict on porosity. Regions of a few cells can be an effect of
+the voxel grid; they are reported with their cell count and not filtered. An event is known to the
+time between two labelings, not better: `seen_s` is the last time the old state was seen.
 
 Limits of the solver:
 

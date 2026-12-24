@@ -21,6 +21,8 @@ from mrfoundry.solid.conditions import (
 from mrfoundry.solid.conduction import ConductionProblem
 from mrfoundry.solid.enthalpy import EnthalpyTable, build_enthalpy_table
 from mrfoundry.solid.liquid_regions import (
+    Isolation,
+    IsolationCause,
     LastToFreeze,
     LiquidRegion,
     LiquidRegions,
@@ -61,6 +63,8 @@ __all__ = [
     "Convection",
     "EnthalpyTable",
     "InstantFill",
+    "Isolation",
+    "IsolationCause",
     "LastToFreeze",
     "LiquidRegion",
     "LiquidRegions",

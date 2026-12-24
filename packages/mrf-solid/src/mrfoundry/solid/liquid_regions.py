@@ -2,8 +2,8 @@
 
 While a casting freezes, the metal that is not fully solid falls apart into separate regions.
 :class:`LiquidRegions` watches a run (:mod:`mrfoundry.solid.observers`), follows these regions
-from step to step and says when a region split, how large the parts were, which of them held a
-riser cell, and which cells of each region froze last::
+from step to step and says when a region split, how large the parts were, which regions were
+without a riser and why, and which cells of each region froze last::
 
     regions = LiquidRegions()
     simulate_solidification(..., observers=[regions])
@@ -43,20 +43,32 @@ Time of an event
 An event has the time of the labeling that shows it, the end of a step. It happened after the
 last time the old state was seen, which is recorded next to it (``seen_s``). Between the two
 nothing is known: a part that separates and freezes within that time is not seen as a part, and
-the region only shrinks. ``every_steps`` above 1 makes that time longer: splits are found later
-and with smaller parts, some are missed, and the last-to-freeze regions are larger.
+the region only shrinks. ``every_steps`` above 1 makes that time longer: splits and frozen
+risers are found later and with fewer cells left, some are missed, and the last-to-freeze regions
+are larger.
 
 Isolated regions
 ----------------
 
-A region is **isolated** when it holds no riser cell that is not solid at the time it begins.
-For a part of a split this is the definition of ADR 0014. The same test is used for a region
-that begins in another way: a body without a riser is isolated from time zero, all of a casting
-without any riser included, and so is a pocket that melted again without a riser cell.
+A region is **isolated** while it holds no riser cell that is not solid. Each time a region
+comes into that state, an :class:`Isolation` records the time, the cells left then, and one
+:class:`IsolationCause`:
 
-A region that begins with a riser cell is not called isolated later, when that riser cell is
-solid and the rest is still liquid. The riser no longer reaches it then, so
-:attr:`LiquidRegion.without_riser_since_s` gives the time from which it held none.
+* ``no_riser``: it was there at time zero without a riser cell. All of a casting without any
+  riser is such a region.
+* ``cut_off``: it is a part of a split. The region that split held a riser cell, and so does
+  another part.
+* ``riser_froze``: the last riser cell of the region was solid while other cells were not. No
+  split is needed. The cause is the same when the region split or merged in that same step and
+  none of the parts holds a riser cell.
+* ``remelted``: solid metal melted again, without a riser cell.
+* ``inherited``: it came, by a split or a merge, from regions that were all isolated already.
+  Its ``parents`` lead to the event that took the riser away; the split did not.
+
+When a riser cell melts again in an isolated region, the region has a riser again. The record
+stays and gets that time as ``fed_again_s``; if the riser cell freezes once more, a second record
+follows. :attr:`LiquidRegion.isolated` says whether there is any record. A region in which the
+riser and all the rest were solid at the same labeling was never seen isolated and has none.
 
 An isolated region is a result of the thermal calculation. It is not a verdict on porosity, and
 no warning is given for it. No region is left out because it is small: on a voxel grid a region
@@ -94,7 +106,7 @@ are labeled only when the set of cells that are not solid changed.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Final
 
@@ -109,6 +121,8 @@ from mrfoundry.solid.update_step import ThermalState
 __all__ = [
     "LIQUID_REGIONS_VERSION",
     "OPEN_REGIONS_QUANTITY",
+    "Isolation",
+    "IsolationCause",
     "LastToFreeze",
     "LiquidRegion",
     "LiquidRegions",
@@ -157,6 +171,45 @@ class RegionEnd(StrEnum):
     """It became one with another region."""
 
 
+class IsolationCause(StrEnum):
+    """Why a region held no riser cell that was not solid (module docstring)."""
+
+    NO_RISER = "no_riser"
+    """It had none at time zero."""
+    CUT_OFF = "cut_off"
+    """A split separated it from the part with the riser."""
+    RISER_FROZE = "riser_froze"
+    """Its riser froze first."""
+    REMELTED = "remelted"
+    """It is solid metal that melted again."""
+    INHERITED = "inherited"
+    """All regions it came from were isolated already."""
+
+
+@dataclass(frozen=True)
+class Isolation:
+    """A region came to hold no riser cell that was not solid.
+
+    Attributes:
+        cause: why.
+        seen_s: the last time the state before was seen; ``None`` for a region at time zero.
+        time_s: the time of the labeling that showed the region without a riser cell.
+        cell_count: number of cells of the region at ``time_s``.
+        volume_m3: volume of these cells.
+        centroid_m: mean of their centers, in the coordinates of the model.
+        fed_again_s: the time of the labeling at which the region held a riser cell again,
+            because one melted; ``None`` if that did not happen before the region ended.
+    """
+
+    cause: IsolationCause
+    seen_s: float | None
+    time_s: float
+    cell_count: int
+    volume_m3: float
+    centroid_m: tuple[float, float, float]
+    fed_again_s: float | None = None
+
+
 @dataclass(frozen=True, eq=False)
 class LastToFreeze:
     """The cells of a region that froze last (module docstring, "Last-to-freeze region").
@@ -194,8 +247,8 @@ class LiquidRegion:
         start_volume_m3: volume of these cells.
         start_centroid_m: mean of their centers, in the coordinates of the model.
         start_riser_cell_count: how many of them were riser cells.
-        without_riser_since_s: the time from which on the region held no riser cell that was not
-            solid, until it ended; ``None`` if it held one at its last labeling.
+        isolations: when and why it was without a riser cell that was not solid, by time; empty
+            if it always held one.
         end: how it ended; ``None`` if it was not solid when the run ended.
         end_s: the time of the labeling that showed its end, or ``None``.
         last_to_freeze: its last cells, if it ended solid.
@@ -209,15 +262,15 @@ class LiquidRegion:
     start_volume_m3: float
     start_centroid_m: tuple[float, float, float]
     start_riser_cell_count: int
-    without_riser_since_s: float | None
+    isolations: tuple[Isolation, ...]
     end: RegionEnd | None
     end_s: float | None
     last_to_freeze: LastToFreeze | None
 
     @property
     def isolated(self) -> bool:
-        """Whether it began without a riser cell that was not solid (module docstring)."""
-        return self.start_riser_cell_count == 0
+        """Whether it was isolated at any time (module docstring)."""
+        return bool(self.isolations)
 
 
 @dataclass(frozen=True, eq=False)
@@ -258,7 +311,7 @@ class LiquidRegionsResult:
 
     @property
     def isolated_regions(self) -> tuple[LiquidRegion, ...]:
-        """The regions that began without a riser cell that was not solid."""
+        """The regions that were isolated at any time."""
         return tuple(region for region in self.regions if region.isolated)
 
 
@@ -302,7 +355,7 @@ class _Track:
     cell_count: int
     centroid_m: tuple[float, float, float]
     riser_cell_count: int
-    without_riser_since_s: float | None
+    isolations: list[Isolation] = field(default_factory=list)
     end: RegionEnd | None = None
     end_s: float | None = None
     last: LastToFreeze | None = None
@@ -425,7 +478,7 @@ class LiquidRegions:
                 start_volume_m3=track.cell_count * cell_m3,
                 start_centroid_m=track.centroid_m,
                 start_riser_cell_count=track.riser_cell_count,
-                without_riser_since_s=track.without_riser_since_s,
+                isolations=tuple(track.isolations),
                 end=track.end,
                 end_s=track.end_s,
                 last_to_freeze=track.last,
@@ -517,10 +570,15 @@ def _follow(watch: _Watch, old: _Labeling, new: _Labeling) -> None:
     same = (relatives_before[before] == 1) & (relatives_after[after] == 1)
     kept, still = before[same], after[same]
     new.regions[still] = old.regions[kept]
-    changed = (old.riser_cells[kept] > 0) != (new.riser_cells[still] > 0)
-    for label in still[changed]:
-        lost = new.riser_cells[label] == 0
-        watch.tracks[new.regions[label]].without_riser_since_s = now_s if lost else None
+    fed_before, fed_now = old.riser_cells > 0, new.riser_cells > 0
+    for label in still[~fed_before[kept] & fed_now[still]]:
+        events = watch.tracks[new.regions[label]].isolations
+        events[-1] = replace(events[-1], fed_again_s=now_s)
+    lost = np.zeros(new.count + 1, dtype=np.bool_)
+    lost[still] = fed_before[kept] & ~fed_now[still]
+    for label, cells in _cells_of(watch, new, lost).items():
+        event = _isolation(watch, IsolationCause.RISER_FROZE, cells)
+        watch.tracks[new.regions[label]].isolations.append(event)
 
     came_from: defaultdict[int, list[int]] = defaultdict(list)
     became: defaultdict[int, list[int]] = defaultdict(list)
@@ -538,19 +596,29 @@ def _follow(watch: _Watch, old: _Labeling, new: _Labeling) -> None:
             origin = RegionOrigin.REMELT
         else:
             origin = RegionOrigin.SPLIT if len(parents) == 1 else RegionOrigin.MERGE
-        riser_cell_count = int(new.riser_cells[label])
-        new.regions[label] = len(watch.tracks)
-        watch.tracks.append(
-            _Track(
-                origin=origin,
-                parents=tuple(sorted(int(old.regions[parent]) for parent in parents)),
-                start_s=now_s,
-                cell_count=int(cells.size),
-                centroid_m=_centroid_m(watch.run, cells),
-                riser_cell_count=riser_cell_count,
-                without_riser_since_s=now_s if riser_cell_count == 0 else None,
-            )
+        track = _Track(
+            origin=origin,
+            parents=tuple(sorted(int(old.regions[parent]) for parent in parents)),
+            start_s=now_s,
+            cell_count=int(cells.size),
+            centroid_m=_centroid_m(watch.run, cells),
+            riser_cell_count=int(new.riser_cells[label]),
         )
+        if not fed_now[label]:
+            fed_parents = [parent for parent in parents if fed_before[parent]]
+            if first:
+                cause = IsolationCause.NO_RISER
+            elif not parents:
+                cause = IsolationCause.REMELTED
+            elif not fed_parents:
+                cause = IsolationCause.INHERITED
+            elif any(fed_now[part] for parent in fed_parents for part in became[parent]):
+                cause = IsolationCause.CUT_OFF
+            else:
+                cause = IsolationCause.RISER_FROZE
+            track.isolations.append(_isolation(watch, cause, cells))
+        new.regions[label] = len(watch.tracks)
+        watch.tracks.append(track)
 
     if seen_s is None:
         return
@@ -577,6 +645,18 @@ def _follow(watch: _Watch, old: _Labeling, new: _Labeling) -> None:
             seen_s=seen_s,
             solid_by_s=now_s,
         )
+
+
+def _isolation(watch: _Watch, cause: IsolationCause, cells: IndexArray) -> Isolation:
+    """The region of ``cells`` holds no riser cell that is not solid now."""
+    return Isolation(
+        cause=cause,
+        seen_s=watch.seen_s,
+        time_s=watch.now_s,
+        cell_count=int(cells.size),
+        volume_m3=cells.size * watch.run.problem.cell_volume_m3,
+        centroid_m=_centroid_m(watch.run, cells),
+    )
 
 
 def _related(old: _Labeling, new: _Labeling) -> tuple[IndexArray, IndexArray]:

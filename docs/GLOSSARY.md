@@ -66,7 +66,7 @@ Add new terms here in the same PR that first uses them.
 | TODO(term) | step limit | `StepLimit`, `limit_s` | Largest time step of the solidification solver for which no temperature leaves the range of the initial and outer temperatures. |
 | TODO(term) | liquid region | `LiquidRegion` | Connected metal cells that are not fully solid at one time of a solidification run (`mrfoundry.solid.liquid_regions`). |
 | TODO(term) | split (of a liquid region) | `RegionSplit` | A liquid region falls apart into two or more parts while it freezes. |
-| TODO(term) | isolated liquid region | `isolated`, `isolated_regions` | A liquid region that begins, usually at a split, without a riser cell that is not fully solid. A thermal result, not a verdict on porosity. Not the isolated hot spot below, which comes from the geometry alone. |
+| TODO(term) | isolated liquid region | `Isolation`, `isolated_regions` | A liquid region without a riser cell that is not fully solid: a split cut it off, its riser froze first, or it never had one (`IsolationCause`). A thermal result, not a verdict on porosity. Not the isolated hot spot below, which comes from the geometry alone. |
 | TODO(term) | last-to-freeze region | `LastToFreeze` | The cells of a liquid region that were not fully solid the last time the region was seen. |
 | TODO(term) | connectivity | `connectivity` | Which neighbors count as connected: 6 (shared face) or 26 (shared edge or corner as well). |
 | wirtualna termopara | virtual thermocouple | `Thermocouple` | Point where a solidification run records the temperature of every step. |
