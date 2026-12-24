@@ -1715,3 +1715,34 @@ def test_a_level_mold_is_no_side_without_sand() -> None:
     )
     with pytest.raises(ValueError, match="set mold_above_open_top_m to 0"):
         run_solidification(CUBE.mesh, given)
+
+
+def test_the_warning_gives_the_height_that_repeats_the_run() -> None:
+    # An open riser that ends 0.02 m below the covered casting, with the top towards the minimum.
+    riser = MoldAssemblyBody(
+        "riser", BodyRole.RISER, box((0.0, 0.02, -0.02), (0.02, 0.06, 0.02)), open_top=True
+    )
+    given: dict[str, Any] = {
+        "bodies": (riser,),
+        "up": (-1.0, 0.0, 0.0),
+        "outer": OuterConditions(open_metal=Adiabatic()),
+        "spacing_m": 0.01,
+    }
+    # 0.025 m of sand become 3 voxels; the riser lies 2 voxels deeper.
+    sand = [(0.025, 0.06), (0.04, 0.04), (0.04, 0.04)]
+    default = run_solidification(CUBE.mesh, inputs(**given, sand_thickness_m=sand))
+    [warning] = [w for w in default.warnings if w.quantity == MOLD_HEIGHT_QUANTITY]
+    assert warning.value == pytest.approx(0.05)
+    assert "mold_above_open_top_m" in warning.message
+    assert default.provenance["inputs"]["mold_above_open_top_m"] is None
+
+    height_m = np.float32(0.05)
+    again = run_solidification(
+        CUBE.mesh, inputs(**given, sand_thickness_m=sand, mold_above_open_top_m=height_m)
+    )
+    np.testing.assert_array_equal(
+        again.domain.domain.material_ids, default.domain.domain.material_ids
+    )
+    assert json.loads(json.dumps(again.provenance))["inputs"]["mold_above_open_top_m"] == (
+        pytest.approx(0.05)
+    )

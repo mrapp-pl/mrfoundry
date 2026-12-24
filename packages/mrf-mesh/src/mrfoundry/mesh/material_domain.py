@@ -24,7 +24,8 @@ the same alloy.
 The box
 -------
 
-The domain is the box of all metal cells, enlarged by the sand thickness on each side. The
+The domain is the box of all metal cells, enlarged by the sand thickness on each side, except
+where ``mold_above_open_top_m`` says how high the mold is ("Open tops" below). The
 thickness is a required input without a default; 0 means that the model is cut on that side
 ("Cut faces" below). It is rounded up to whole cells and counted
 from the outermost metal *cells*, so between those cells and the end of the box it is never
@@ -143,7 +144,7 @@ Warnings (rule 11)
   :mod:`mrfoundry.mesh.fill_check`, taken for every body before the overlaps are decided.
 * A body has no cell in the domain.
 * The domain cuts off part of a chill or a sleeve, other than at a cut side. Sand is cut
-  without a warning, because the sand thickness states where the mold ends.
+  without a warning, because the inputs state where the mold ends.
 * Bodies of the same priority with different materials overlap.
 * The triangles of a body are not consistently oriented, so the parity rule fills it. For a
   metal body the surface areas and ratios are then not known (see above).
@@ -931,7 +932,8 @@ class GeneratedMaterialDomain:
         domain: The grid of material IDs.
         sand_thickness_m: The sand thickness asked for, for the minimum and the maximum side
             of each axis.
-        sand_cells: The same in whole cells; the thickness used is this times the spacing.
+        sand_cells: The sand in whole cells; the thickness used is this times the spacing. Above an
+            open top it follows from ``mold_above_open_top_m`` when that is given.
         lattice_offset: Cell ``(i, j, k)`` of the lattice the domain was built on is cell
             ``(i, j, k) + lattice_offset`` of the domain.
         bodies: What became of each body, in the order given.
@@ -1358,7 +1360,10 @@ def generate_material_domain(
         int(last) + after - first
         for last, (_, after), first in zip(metal_high, sand, low, strict=True)
     ]
-    _check_cell_limit(shape, max_cells, "the domain", "less sand")
+    remedy = "less sand"
+    if mold_height is not None:
+        remedy = "less sand, a smaller mold_above_open_top_m (it is in meters)"
+    _check_cell_limit(shape, max_cells, "the domain", remedy)
 
     layout = grid.layout(low, shape)
     ids = np.zeros(layout.shape, dtype=np.uint8)
@@ -1778,7 +1783,8 @@ def _sand_above_metal(
         raise ValueError(
             f"the mold ends {_cells_text(above)} above the highest open top, but the metal of "
             f"{', '.join(bare)} reaches that height without an open top; it needs mold above it, "
-            "so give a larger mold_above_open_top_m, or open the top of that body as well"
+            "so give a larger mold_above_open_top_m, open the top of that body as well, or use a "
+            "finer grid if the metal is only a little below the end of the mold"
         )
     return end - max(heights)
 

@@ -60,6 +60,10 @@ condition for it, :class:`~mrfoundry.solid.Adiabatic` or a
 :class:`~mrfoundry.solid.Convection` with its source. Covers and radiation are not modeled, and
 the result says so.
 
+The sand thickness also stands above the open top, unless ``mold_above_open_top_m`` says how high
+the mold is there. Without it a warning says so, because a mold that is really level with the top
+takes up less heat (#2503).
+
 Half a casting
 --------------
 
@@ -104,6 +108,7 @@ from mrfoundry.mesh import (
     generate_voxel_grid,
 )
 from mrfoundry.mesh.generate import MAX_CELLS
+from mrfoundry.mesh.material_domain import OUTSIDE_DOMAIN_ID
 from mrfoundry.project import AnalysisWarning, LoadedProject, load_project
 from mrfoundry.rules.sources import check_finite, check_source_keys, missing_source_warning
 from mrfoundry.solid import (
@@ -310,7 +315,8 @@ class SolidificationInputs:
         mold_temperature_k: temperature of sand, cores, chills and sleeves at time zero.
         sand_thickness_m: sand around all metal: one value, or a pair (minimum side, maximum
             side) for each axis. 0 on a side means that the casting is cut there at a plane of
-            symmetry; ``outer`` must then hold a ``SymmetryPlane`` for it.
+            symmetry; ``outer`` must then hold a ``SymmetryPlane`` for it. A value above 0 is needed
+            on the side of an open top too, where ``mold_above_open_top_m`` can replace it.
         bodies: the bodies besides the casting.
         materials: the resolved materials by id; from the profile when left out.
         mold_type: mold type for the parameters of the profile, if they depend on it.
@@ -1359,15 +1365,17 @@ def _mold_height_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarning,
     if not domain.open_tops or domain.mold_above_open_top_m is not None:
         return ()
     top = domain.open_tops[0]
-    height_m = domain.sand_cells[top.axis][top.upwards] * domain.domain.spacing_m[top.axis]
+    # The cells above an open top are not in the domain: the highest top has the fewest of them.
+    above = np.count_nonzero(domain.domain.material_ids == OUTSIDE_DOMAIN_ID, axis=top.axis)
+    height_m = int(above[above > 0].min()) * domain.domain.spacing_m[top.axis]
     return (
         RuleWarning(
             code=WarningCode.OUT_OF_RANGE,
             quantity=MOLD_HEIGHT_QUANTITY,
             value=height_m,
             message=(
-                f"the mold ends {height_m:.3g} m above the highest metal, as the sand thickness "
-                "says, because its height above the open top was not given. If the open top is "
+                f"the mold ends {height_m:.3g} m above the highest open top, as the sand thickness "
+                "says, because its height there was not given. If the open top is "
                 "level with the mold, the mold above it takes up heat that it would not take up in "
                 "reality, and the metal freezes too soon. Give mold_above_open_top_m, 0 for a "
                 "level top"

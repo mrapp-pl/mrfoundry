@@ -2187,3 +2187,42 @@ def test_a_covered_top_is_an_error_for_every_height_of_the_mold(
     # A gate inside the casting, up to its top: all its cells belong to the casting.
     gate = generate(_body("gate", GATING, turned((1, 1, 1), (3, 3, 4))))
     np.testing.assert_array_equal(gate.domain.material_ids > 0, generate().domain.material_ids > 0)
+
+
+def test_the_height_of_the_mold_is_counted_along_the_up_axis() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (4, 4, 4)))
+    result = generate_material_domain(
+        [casting],
+        GridLayout((0.0, 0.0, 0.0), (H, H, H / 2), (1, 1, 1), Alignment(), 0),
+        sand_thickness_m=2 * H,
+        sand_material=FILLING_SAND,
+        open_tops=["casting"],
+        up=(0.0, 0.0, 1.0),
+        mold_above_open_top_m=1.2 * H,  # 2.4 cells of half the size
+    )
+    assert result.sand_cells == ((2, 2), (2, 2), (4, 3))
+
+
+def test_the_error_about_covered_metal_names_every_body() -> None:
+    casting = _body("casting", CASTING, _box((0, 0, 0), (4, 4, 4)))
+    gates = [
+        _body(name, GATING, _box((x, 0, 0), (x + 4, 4, 4))) for name, x in (("a", 4), ("b", -4))
+    ]
+    tiny = _body("tiny", GATING, _box((8.6, 0.6, 0.6), (8.9, 0.9, 0.9)))
+
+    def generate(*bodies: DomainBody) -> GeneratedMaterialDomain:
+        return generate_material_domain(
+            [casting, *bodies],
+            _lattice(),
+            sand_thickness_m=2 * H,
+            sand_material=FILLING_SAND,
+            open_tops=["casting"],
+            up=(0.0, 0.0, 1.0),
+            mold_above_open_top_m=0.0,
+        )
+
+    with pytest.raises(ValueError, match="the metal of 'a', 'b' reaches that height"):
+        generate(*gates)
+    # A body without a cell needs no mold; it has a warning of its own.
+    found = {w.quantity for w in generate(tiny).warnings}
+    assert material_domain.BODY_CELLS_QUANTITY in found

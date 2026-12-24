@@ -167,7 +167,7 @@ The check that finds the hot spots again on a grid with half the voxel spacing (
 | woksel | voxel | `voxel` | One cell of a voxel grid; edge lengths as `spacing_m`. |
 | obszar obliczeniowy (odlew z formą) | material domain | `MaterialDomain`, `generate_material_domain` | The voxel grid of the casting enlarged by the mold: one material ID per cell. Input of the solidification solver (ADR 0014). |
 | TODO(term) | material ID | `material_ids`, `MaterialTable` | A number from 0 to 255 in each cell of a material domain; 0 is outside the domain. Not the `id` text of a material in the materials data: the material table of the run maps one to the other. |
-| grubość masy (wokół odlewu) | sand thickness | `sand_thickness_m` | Sand between the metal cells and each side of the material domain. Always given by the user; there is no default. |
+| grubość masy (wokół odlewu) | sand thickness | `sand_thickness_m` | Sand between the metal cells and each side of the material domain. Always given by the user; there is no default. Above an open top `mold_above_open_top_m` can replace it. |
 | TODO(term) | voxel interface area ratio | `MetalInterface.area_ratio` | Area of the voxel faces between metal and mold over the area of the metal surface. 1 for a surface along the grid, up to √3 for an oblique one. |
 | rozmiar woksela | voxel spacing | `spacing_m` | Edge length of a voxel along each axis. |
 | pole odległości | distance field | `DistanceField`, `distance_m` | Distance from the center of each voxel inside the solid to the surface of the casting, 0 outside (for a voxel grid without a surface mesh, or with separate bodies less than a voxel diagonal apart or meeting in a sharp notch: to the center of the nearest voxel outside). Not the modulus. |
