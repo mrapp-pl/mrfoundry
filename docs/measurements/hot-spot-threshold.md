@@ -6,9 +6,9 @@ maximum. All prominences are in voxel diagonals `g`; `h` is the voxel edge.
 
 **Result.** With a threshold of 0.5 `g` no run gave a false hot spot. The runs that miss a real one fell from 124 to 60
 of 672 (solids) and from 321 to 150 of 528 (necks), compared with the threshold of 1 `g` used before. On cubic voxels
-the largest prominence that comes only from the grid was 0.41 `g`. The warning about a possible second hot spot starts
-at 0.85 of the threshold, 0.425 `g`, just above that value. It was never false on cubic voxels; on uneven voxels it can
-be.
+the largest prominence on the exact field that comes only from the grid was 0.41 `g`. The warning about a possible
+second hot spot starts at 0.85 of the threshold, 0.425 `g`, just above that value. On the exact field it was never false
+on cubic voxels; on uneven voxels it can be.
 
 This page is the evidence for the constants `SURFACE_MIN_PROMINENCE_DIAGONALS` (0.5) and
 `SURFACE_UNRESOLVED_PROMINENCE_FRACTION` (0.85) in `packages/mrf-analysis/src/mrfoundry/analysis/hot_spots.py`. They are
@@ -25,14 +25,16 @@ matters in the foundry is not measured here.
   rim, taper, and a T, L or X junction beside a section twice as thick. The true hot spots, their radii and prominences
   are known from the geometry.
 - **Grids:** 4, 6, 8 and 12 voxels per wall, with a random offset. Per solid and grid 3 poses along the grid, 4 tilted by
-  up to 3 degrees about each axis, and 5 freely turned. That gives 672 runs.
+  up to 3 degrees about each axis, and 5 freely turned. That gives 672 runs. All solids get the same poses and offsets,
+  so the runs of a set share 48 different grid settings.
 - **Necks:** two equal cubes of edge 2 walls, joined by a bar that is thinner by 0.05 to 0.5 wall on each side; 4 and 8
-  voxels per wall, 528 runs.
-- **Uneven voxels:** the solids with edge ratios 1 : 1 : 0.5 and 1 : 0.6 : 1.4, 672 runs.
+  voxels per wall, 8 poses each along the grid, tilted and turned, 528 runs.
+- **Uneven voxels:** the solids with edge ratios 1 : 1 : 0.5 and 1 : 0.6 : 1.4; 4 and 6 voxels per wall, 6 tilted
+  and 6 turned poses, 672 runs.
 - **Bare grid:** the 672 runs of the solids on the field of a bare voxel grid, which keeps the threshold of 1 `g`.
 - A maximum belongs to a true hot spot when it lies closer to it than its radius. Every other maximum, and every second
   one at the same hot spot, comes only from the grid.
-- The script reads all prominences once and applies each threshold and fraction to them. For the constants of the
+- The script reads all prominences above 0.04 `g` once and applies each threshold and fraction to them. For the constants of the
   program it also calls `find_hot_spots` with its default threshold and stops if the number of hot spots or the warning
   differs. That did not happen in any run.
 
@@ -41,7 +43,7 @@ matters in the foundry is not measured here.
 | Set | Runs | Largest, in `g` | Where |
 |---|---:|---:|---|
 | Solids, exact field | 672 | 0.331 | cylinder, 12 voxels, turned |
-| Necks, exact field | 528 | 0.265 | neck of 0.05 wall, 8 voxels, tilted |
+| Necks, exact field | 528 | 0.265 | every neck, 8 voxels, tilted |
 | Solids, uneven voxels, exact field | 672 | 0.374 | plate, 4 voxels, tilted |
 | Solids, bare grid | 672 | 0.577 | taper, 12 voxels, tilted |
 
@@ -49,7 +51,9 @@ Random poses do not hit the worst case, so two more measurements look for it.
 
 **A constructed case.** A cylinder of 10 voxels diameter and 70 voxels length leaves the grid axis by one step across
 the diagonal of a voxel face in 60 voxels, a tilt of 1.35 degrees. Midway its axis runs between four columns of voxel
-centers, `h / sqrt(2)` from the nearest of them.
+centers, `h / sqrt(2)` from the nearest of them. No axis along the grid can be farther from the nearest column. In voxel diagonals
+this distance is 0.408 for cubic voxels, 0.471 for a voxel height of 0.5 `h` and 0.492 for 0.25 `h`; the measured values
+lie just below.
 
 | Voxel height | Largest prominence from the grid, in `g` | Hot spots found | Warning |
 |---|---:|---:|---|
@@ -71,7 +75,7 @@ The worst case of each search was then repeated with the field of the program an
 | Bar | uneven | 2704 | 0.467 |
 | Cylinder | uneven | 2704 | 0.468 |
 
-The largest values are therefore 0.41 `g` on cubic voxels and 0.49 `g` on uneven ones. None exceeds 0.5 `g`, the bound
+On the exact field the largest values are therefore 0.41 `g` on cubic voxels and 0.49 `g` on uneven ones. None exceeds 0.5 `g`, the bound
 derived in the docstring of `mrfoundry.analysis.hot_spots` ("Threshold").
 
 ## Missed and false hot spots

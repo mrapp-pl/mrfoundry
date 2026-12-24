@@ -33,16 +33,29 @@ def test_the_rule(tool: ModuleType) -> None:
     assert tool.judge(record, 0.2, 0.5) == tool.Verdict(3, 0, 1, False)
 
 
-def test_the_solids_have_the_radii_they_claim(tool: ModuleType) -> None:
-    """The true tops against the field of the analysis on one fine enough grid."""
-    for name in ("dumbbell", "hub with rim", "boss + T", "taper"):
-        solid = tool.solids()[name]
-        spacing = np.full(3, tool.WALL_M / 8)
-        record = tool.measure(solid, np.eye(3), spacing, np.zeros(3), bare=False)
+def test_the_solids_have_the_hot_spots_they_claim(tool: ModuleType) -> None:
+    """The true radii and prominences against the field of the analysis on a fine grid.
+
+    A voxel center lies at most half a voxel diagonal from any point, so the largest value is
+    below the radius by at most that much, and a prominence is off by at most that much.
+    """
+    edge = tool.WALL_M / 12
+    half_diagonal = 0.5 * edge * np.sqrt(3)
+    for name, solid in {**tool.solids(), "neck": tool.neck_pair(0.2)}.items():
+        low = solid.vertices_m.min(axis=0)
+        field = tool._field(solid.vertices_m, solid.faces, np.full(3, edge), low)
+        radius = max(truth.radius_m for truth in solid.truths)
+        largest = float(field.values_m.max())
+        assert radius - half_diagonal <= largest <= radius * 1.004, name  # facets: 0.3 %
+        record = tool.measure(solid, np.eye(3), np.full(3, edge), np.zeros(3), bare=False)
         assert record["reference"] == DistanceReference.SURFACE.value
-        assert len(record["real"]) == len(solid.truths)
-        assert "highest" in record["real"]
-        assert all(p < 0.5 for p in record["spurious"])
+        assert record["real"].count("highest") == 1, name
+        found = [p * 2 * half_diagonal for p in record["real"] if p != "highest"]
+        true = [t.prominence_m for t in solid.truths if t.prominence_m is not None]
+        if name == "neck":  # two equal cubes: both have a prominence, one of them is the highest
+            true = [0.2 * tool.WALL_M]
+        assert len(found) == len(true), name
+        np.testing.assert_allclose(found, true, rtol=0, atol=half_diagonal, err_msg=name)
 
 
 def test_the_two_distance_fields_agree(tool: ModuleType) -> None:

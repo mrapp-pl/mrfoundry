@@ -206,7 +206,7 @@ def solids() -> dict[str, Solid]:
 
 
 def _hub_with_rim(half_diagonal: float) -> Solid:
-    """A hub of radius 1.25 joined to a rim of 2 x 2 by a web of thickness 1."""
+    """A hub of radius 1.5 and height 2.5 joined to a rim of 2 x 2 by a web of thickness 1."""
     profile = [(0, -1.25), (1.5, -1.25), (1.5, -0.5), (4, -0.5), (4, -1), (6, -1)]
     profile += [(r, -z) for r, z in reversed(profile)]
     solid = trimesh.creation.revolve(np.array(profile, float) * WALL_M, sections=96)
