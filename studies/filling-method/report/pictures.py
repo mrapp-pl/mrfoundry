@@ -88,7 +88,8 @@ def moments(name: str, n: int, picks: tuple[int, ...]) -> None:
         index = f["cell_type"].shape[axis] // 2
         kind = _middle(f["cell_type"], axis, index)
         for ax, k in zip(row, picks, strict=True):
-            ax.imshow(_middle(f["snapshots"][k], axis, index), origin="lower", cmap="Blues", vmin=0, vmax=1)  # fmt: skip
+            liquid = _middle(f["snapshots"][k], axis, index)
+            ax.imshow(liquid, origin="lower", cmap="Blues", vmin=0, vmax=1)
             wall = (kind == CellType.WALL) | (kind == CellType.SLIP)
             ax.imshow(np.where(wall, 0.6, np.nan), origin="lower", cmap="gray", vmin=0, vmax=1)
             ax.set_title(f"{method}, {f['snapshot_times_s'][k]:.3g} s", fontsize=9)
