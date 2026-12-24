@@ -10,7 +10,8 @@ from typing import Annotated, Any, Literal
 import pytest
 from pydantic import ValidationError
 
-from mrfoundry.assistant.call_log import CallLog, LoggedWarning
+from mrfoundry.assistant import tools
+from mrfoundry.assistant.call_log import CallLog, LoggedData, LoggedWarning
 from mrfoundry.assistant.tool_data import (
     Count,
     Meters,
@@ -24,6 +25,7 @@ from mrfoundry.assistant.tool_data import (
     logged_warning,
 )
 from mrfoundry.assistant.tools import (
+    RESULT_NOT_LOGGED,
     Confirmation,
     ConfirmationRequiredError,
     PendingCall,
@@ -75,6 +77,7 @@ class Spy:
             ),
             warnings=(LoggedWarning(code="c", message="m"),),
             source_keys=("Fake2000",),
+            origins={"/length_m": "argument"},
         )
 
 
@@ -126,6 +129,39 @@ def test_every_number_gets_the_unit_of_its_type() -> None:
         "/pair/0": "m",
         "/pair/1": "s",
     }
+
+
+class Nested(ToolOutput):
+    lengths_m: tuple[Meters, ...]
+    length_m: Meters
+
+
+class Origins(ToolOutput):
+    part: Nested
+    parts_m: Meters
+
+
+def test_origin_is_that_of_the_longest_path() -> None:
+    model = Origins(part=Nested(lengths_m=(1.0, 2.0), length_m=3.0), parts_m=4.0)
+    logged = logged_data(model, {"/part/lengths_m/1": "argument", "/part": "entered"})
+    assert {number.path: number.origin for number in logged.numbers()} == {
+        "/part/lengths_m/0": "entered",
+        "/part/lengths_m/1": "argument",
+        "/part/length_m": "entered",
+        "/parts_m": "computed",
+    }
+
+
+@pytest.mark.parametrize("path", ["/par", "part", "/part/length_m/0"])
+def test_origin_of_no_number_is_refused(path: str) -> None:
+    model = Origins(part=Nested(lengths_m=(), length_m=3.0), parts_m=4.0)
+    with pytest.raises(ValueError, match="no number at"):
+        logged_data(model, {path: "entered"})
+
+
+def test_inputs_are_arguments() -> None:
+    (number,) = logged_data(EchoInput(length_m=1.0)).numbers()
+    assert number.origin == "argument"
 
 
 def test_number_without_a_unit_in_its_type_is_refused() -> None:
@@ -193,7 +229,9 @@ def test_call_is_recorded(context: ToolContext) -> None:
     assert record.inputs is not None
     assert record.inputs.data == {"length_m": 0.1, "corner_m": (1.0, 2.0)}
     assert record.output is not None
-    assert [(n.path, n.value, n.unit) for n in record.output.numbers()] == [("/length_m", 0.1, "m")]
+    assert [(n.path, n.value, n.unit, n.origin) for n in record.output.numbers()] == [
+        ("/length_m", 0.1, "m", "argument")
+    ]
     assert record.output.data["name"] == {"untrusted_text": "part 80"}
     assert record.warnings == (LoggedWarning(code="c", message="m"),)
     assert record.source_keys == ("Fake2000",)
@@ -279,6 +317,7 @@ def test_error_without_a_readable_message_is_recorded(context: ToolContext) -> N
         {"source_keys": ("Smith 2000",)},
         {"warnings": ("w",)},
         {"output": UntrustedText(untrusted_text="another model")},
+        {"origins": {"/missing": "entered"}},
     ],
 )
 def test_side_effect_with_a_result_the_log_refuses_is_recorded(
@@ -289,7 +328,9 @@ def test_side_effect_with_a_result_the_log_refuses_is_recorded(
     def save(inputs: EchoInput, _context: ToolContext) -> ToolResult[Any]:
         ran.append(inputs)
         output = EchoOutput(length_m=1.0, name=UntrustedText(untrusted_text="x"))
-        return ToolResult(**({"output": output} | result))
+        warnings = (LoggedWarning(code="c", message="m"),)
+        fields: dict[str, Any] = {"output": output, "warnings": warnings}
+        return ToolResult(**(fields | result))
 
     log = CallLog()
     tool = dataclasses.replace(_tool(Spy(), side_effects=True), function=save)
@@ -298,7 +339,28 @@ def test_side_effect_with_a_result_the_log_refuses_is_recorded(
     )
     assert len(ran) == len(log) == 1
     assert record.error is not None
+    assert record.error.type == RESULT_NOT_LOGGED
     assert record.error.message.startswith("the tool ran, but")
+    assert len(record.warnings) == (0 if "warnings" in result else 1)
+
+
+def test_interrupt_after_the_tool_ran_is_recorded(
+    context: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log, spy = CallLog(), Spy()
+
+    def interrupted(model: ToolInput | ToolOutput, *_origins: Any) -> LoggedData:
+        if isinstance(model, ToolOutput):
+            raise KeyboardInterrupt
+        return logged_data(model)
+
+    monkeypatch.setattr(tools, "logged_data", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        execute(ToolRegistry([_tool(spy)]), log, context, "echo", {"length_m": 1.0})
+    assert spy.calls == len(log) == 1
+    assert log.records[0].error is not None
+    assert log.records[0].error.type == RESULT_NOT_LOGGED
+    assert log.records[0].warnings
 
 
 def test_clock_without_a_zone_stops_before_the_tool_runs(context: ToolContext) -> None:
@@ -313,6 +375,17 @@ def test_clock_without_a_zone_stops_before_the_tool_runs(context: ToolContext) -
             now=lambda: datetime(2026, 1, 2),
         )
     assert spy.calls == 0
+
+
+def test_clock_without_a_zone_after_the_confirmation_is_recorded(context: ToolContext) -> None:
+    clock, log, spy = iter([NOW, datetime(2026, 1, 2)]), CallLog(), Spy()
+    registry = ToolRegistry([_tool(spy, side_effects=True)])
+    arguments = {"length_m": 1.0}
+    execute(
+        registry, log, context, "echo", arguments, confirm=Confirmation, now=lambda: next(clock)
+    )
+    assert spy.calls == 0
+    assert log.records[0].error is not None
 
 
 def test_logged_inputs_can_be_the_arguments_of_another_call(context: ToolContext) -> None:

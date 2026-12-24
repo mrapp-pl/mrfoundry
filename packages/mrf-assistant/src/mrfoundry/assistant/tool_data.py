@@ -19,7 +19,12 @@ from pydantic import BaseModel, ConfigDict, Field, GetJsonSchemaHandler
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema
 
-from mrfoundry.assistant.call_log import LoggedData, LoggedWarning, NumberSpec
+from mrfoundry.assistant.call_log import (
+    LoggedData,
+    LoggedWarning,
+    NumberOrigin,
+    NumberSpec,
+)
 from mrfoundry.core.units import is_si_unit
 from mrfoundry.core.validity import RuleWarning, ValidityRange
 from mrfoundry.geometry.surface_mesh import ImportWarning
@@ -125,17 +130,19 @@ def _item_types(annotation: Any, count: int) -> tuple[Any, ...]:
     raise TypeError(f"{annotation} is not the type of a tuple")
 
 
-def _convert(value: object, annotation: Any, path: str, specs: list[NumberSpec]) -> object:
+def _convert(
+    value: object, annotation: Any, path: str, specs: list[NumberSpec], origin: NumberOrigin
+) -> object:
     if isinstance(value, BaseModel):
         hints = _hints(type(value))
         return {
-            name: _convert(getattr(value, name), hints[name], f"{path}/{name}", specs)
+            name: _convert(getattr(value, name), hints[name], f"{path}/{name}", specs, origin)
             for name in type(value).model_fields
         }
     if isinstance(value, tuple):
         item_types = _item_types(annotation, len(value))
         return [
-            _convert(item, item_type, f"{path}/{index}", specs)
+            _convert(item, item_type, f"{path}/{index}", specs, origin)
             for index, (item, item_type) in enumerate(zip(value, item_types, strict=True))
         ]
     if isinstance(value, int | float) and not isinstance(value, bool):
@@ -143,29 +150,48 @@ def _convert(value: object, annotation: Any, path: str, specs: list[NumberSpec])
         unit = units.pop() if len(units) == 1 else None
         if unit is None:
             raise TypeError(f"the type of the number at {path} names no unit")
-        specs.append(NumberSpec(path=path, unit=unit.symbol))
+        specs.append(NumberSpec(path=path, unit=unit.symbol, origin=origin))
     return value
 
 
-def logged_data(model: ToolInput | ToolOutput) -> LoggedData:
-    """Return the fields of ``model`` for the call log, each number with its unit.
+def logged_data(
+    model: ToolInput | ToolOutput, origins: Mapping[str, NumberOrigin] | None = None
+) -> LoggedData:
+    """Return the fields of ``model`` for the call log, each number with its unit and origin.
+
+    Every number of a :class:`ToolInput` is an ``argument``. A number of a :class:`ToolOutput`
+    is ``computed`` unless ``origins`` says otherwise.
+
+    Args:
+        model: The inputs or the output of a tool.
+        origins: Origin of the number at a path, or of all numbers below it. The longest path
+            that fits a number counts.
 
     Raises:
         TypeError: if the type of a number names no unit.
+        ValueError: if a path in ``origins`` has no number.
         pydantic.ValidationError: if a value cannot be kept in the log, e.g. a list.
     """
-    specs: list[NumberSpec] = []
-    data = _convert(model, type(model), "", specs)
+    found: list[NumberSpec] = []
+    default: NumberOrigin = "argument" if isinstance(model, ToolInput) else "computed"
+    data = _convert(model, type(model), "", found, default)
     assert isinstance(data, dict)
-    return LoggedData(number_specs=tuple(specs), data=data)
+    specs = {spec.path: spec for spec in found}
+    for prefix, origin in sorted((origins or {}).items(), key=lambda item: len(item[0])):
+        below = [path for path in specs if path == prefix or path.startswith(f"{prefix}/")]
+        if not below:
+            raise ValueError(f"there is no number at {prefix}, whose origin is {origin}")
+        for path in below:
+            specs[path] = specs[path].model_copy(update={"origin": origin})
+    return LoggedData(number_specs=tuple(specs.values()), data=data)
 
 
 def logged_warning(warning: RuleWarning | AnalysisWarning | ImportWarning) -> LoggedWarning:
     """Return a warning of a rule, a stored analysis or an import for the log.
 
     A stored analysis writes an open end of a validity range as ``None``; the log has the
-    infinity it stands for. A damaged project can hold a value or a range without an SI unit.
-    The warning is kept then, and its message says that the numbers were left out.
+    infinity it stands for. A damaged project can hold a unit that is not SI or a range without
+    a unit. The warning is kept then, and its message says that the numbers were left out.
     """
     if isinstance(warning, RuleWarning):
         return LoggedWarning.from_rule_warning(warning)

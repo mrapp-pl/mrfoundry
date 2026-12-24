@@ -6,13 +6,13 @@ numbers are the ones of that function; nothing is rounded, converted or calculat
 
 import math
 from collections.abc import Iterable
-from typing import Annotated, Final, Literal, cast
+from typing import Final, Literal, cast
 
 from pydantic import Field
 
 from mrfoundry.analysis.hot_spots import HOT_SPOT_METHOD, HOT_SPOT_METHOD_VERSION
 from mrfoundry.analysis.modulus import MODULUS_METHOD_VERSION
-from mrfoundry.assistant.call_log import LoggedWarning
+from mrfoundry.assistant.call_log import LoggedWarning, NumberOrigin
 from mrfoundry.assistant.tool_data import (
     Count,
     CubicMeters,
@@ -32,8 +32,13 @@ from mrfoundry.assistant.tool_data import (
     UntrustedText,
     logged_warning,
 )
-from mrfoundry.assistant.tools import Tool, ToolContext, ToolRegistry, ToolResult
-from mrfoundry.core.constants import BIBTEX_KEY_PATTERN
+from mrfoundry.assistant.tools import (
+    Tool,
+    ToolContext,
+    ToolRefusedError,
+    ToolRegistry,
+    ToolResult,
+)
 from mrfoundry.core.profile import EffectiveHeadMethod, MassBasis, MoldClass, SystemType
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.geometry.surface_mesh import VOLUME_UNRELIABLE_CODES, ImportWarning
@@ -70,9 +75,13 @@ OLD_MODULUS_METHOD_CODE: Final = "old_modulus_method"
 
 Point = tuple[Meters, Meters, Meters]
 Direction = tuple[Ratio, Ratio, Ratio]
-SourceKeys = tuple[Annotated[str, Field(pattern=BIBTEX_KEY_PATTERN)], ...]
-"""A pattern, so that a sentence cannot pass as a key: the calculation does not check the keys of
-a step that it leaves out."""
+SourceKeys = tuple[UntrustedText, ...]
+"""Untrusted, because the engineer can enter any key, and the key of a value from a foundry
+profile holds the id of the profile."""
+
+
+def _keys(source_keys: Iterable[str]) -> SourceKeys:
+    return tuple(UntrustedText(untrusted_text=key) for key in source_keys)
 
 
 def _warnings(
@@ -125,7 +134,7 @@ class ModelSummary(ToolOutput):
 def _model_reference(context: ToolContext) -> CastingModelRef:
     project = context.loaded.project
     if project.casting_model is None:
-        raise ValueError(f"project {project.name!r} has no casting model")
+        raise ToolRefusedError("the project has no casting model")
     return project.casting_model
 
 
@@ -141,6 +150,11 @@ def _model_summary(_inputs: NoInput, context: ToolContext) -> ToolResult[ModelSu
     )
     plane, orientation = reference.parting_plane, reference.mold_orientation
     alloy = project.alloy_id
+    origins: dict[str, NumberOrigin] = {}
+    if orientation is not None:
+        origins["/mold_top"] = "entered"
+    if plane is not None:
+        origins["/parting_plane_offset_m"] = "entered"
     return ToolResult(
         output=ModelSummary(
             project_name=UntrustedText(untrusted_text=project.name),
@@ -157,6 +171,7 @@ def _model_summary(_inputs: NoInput, context: ToolContext) -> ToolResult[ModelSu
             surface_area_m2=mesh.area_m2,
             volume_m3=mesh.volume_m3 if reliable else None,
         ),
+        origins=origins,
         warnings=_warnings(imported.warnings),
     )
 
@@ -238,6 +253,11 @@ class ModulusAndHotSpots(ToolOutput):
     hot_spots: tuple[HotSpotOutput, ...]
 
 
+class ZoneWarning(ToolOutput):
+    code: str
+    quantity: str | None
+
+
 class FeedingZoneOutput(ToolOutput):
     zone: Count
     position_m: Point = Field(description="Position of the hot spot of the zone.")
@@ -249,8 +269,8 @@ class FeedingZoneOutput(ToolOutput):
     shape_factor: Ratio | None = Field(
         description="Inscribed radius over modulus, for comparison only, not a classification."
     )
-    warning_codes: tuple[str, ...] = Field(
-        description="Codes of the warnings that concern this zone."
+    zone_warnings: tuple[ZoneWarning, ...] = Field(
+        description="Which warnings of the call concern this zone."
     )
 
 
@@ -276,14 +296,16 @@ def _select_analysis(
     analyses: list[AnalysisRecord], requested: int | None
 ) -> tuple[int, AnalysisRecord]:
     if not analyses:
-        raise ValueError("the project has no analysis")
+        raise ToolRefusedError("the project has no analysis")
     if requested is None:
         for number in range(len(analyses), 0, -1):
             if analyses[number - 1].results_file is not None:
                 return number, analyses[number - 1]
-        raise ValueError("no analysis of the project stored a distance field")
+        raise ToolRefusedError("no analysis of the project stored a distance field")
     if requested > len(analyses):
-        raise ValueError(f"the project has no analysis {requested}, the last is {len(analyses)}")
+        raise ToolRefusedError(
+            f"the project has no analysis {requested}, the last is {len(analyses)}"
+        )
     return requested, analyses[requested - 1]
 
 
@@ -292,10 +314,11 @@ def _hot_spots(
 ) -> tuple[int, AnalysisRecord, FeedingZoneAnalysis, tuple[LoggedWarning, ...]]:
     number, record = _select_analysis(context.loaded.project.analyses, inputs.analysis_number)
     imported = context.imported
-    if record.input_model.sha256 != imported.sha256:
-        raise ValueError(
-            f"analysis {number} was made with another casting model than the one in the project; "
-            "run the analysis again"
+    analyzed = record.input_model
+    if (analyzed.sha256, analyzed.scale_to_m) != (imported.sha256, imported.scale_to_m):
+        raise ToolRefusedError(
+            f"analysis {number} was made with another casting model or length unit than the one "
+            "in the project; run the analysis again"
         )
     field = load_distance_field(context.loaded, record)
     result = analyze_hot_spots(field, imported.mesh, min_prominence_m=inputs.min_prominence_m)
@@ -306,6 +329,15 @@ def _hot_spots(
         *(zone.warnings for zone in result.zones),
     )
     return number, record, result, warnings
+
+
+def _argument_origins(inputs: AnalysisInput) -> dict[str, NumberOrigin]:
+    # Both are chosen by the program when the caller gives none.
+    return {
+        f"/{name}": "argument"
+        for name in ("analysis_number", "min_prominence_m")
+        if getattr(inputs, name) is not None
+    }
 
 
 def _casting_modulus(record: AnalysisRecord) -> CastingModulus | None:
@@ -328,6 +360,9 @@ def _modulus_and_hot_spots(
     inputs: AnalysisInput, context: ToolContext
 ) -> ToolResult[ModulusAndHotSpots]:
     number, record, result, warnings = _hot_spots(inputs, context)
+    origins = _argument_origins(inputs)
+    if record.thinnest_wall_source == "given" and record.thinnest_wall_m is not None:
+        origins["/thinnest_wall_m"] = "entered"
     return ToolResult(
         output=ModulusAndHotSpots(
             analysis_number=number,
@@ -353,6 +388,7 @@ def _modulus_and_hot_spots(
             ),
         ),
         warnings=(*warnings, *_old_modulus_warnings(record)),
+        origins=origins,
     )
 
 
@@ -392,7 +428,10 @@ def _feeding_zones(inputs: AnalysisInput, context: ToolContext) -> ToolResult[Fe
                     cooling_area_m2=zone.cooling_area_m2,
                     contact_area_m2=zone.contact_area_m2,
                     shape_factor=zone.shape_factor,
-                    warning_codes=tuple(warning.code for warning in zone.warnings),
+                    zone_warnings=tuple(
+                        ZoneWarning(code=warning.code, quantity=warning.quantity)
+                        for warning in zone.warnings
+                    ),
                 )
                 for zone in result.zones
             ),
@@ -402,6 +441,7 @@ def _feeding_zones(inputs: AnalysisInput, context: ToolContext) -> ToolResult[Fe
             ),
         ),
         warnings=warnings,
+        origins=_argument_origins(inputs),
     )
 
 
@@ -587,15 +627,15 @@ def _entered(inputs: GatingInputs) -> EnteredGatingInputs:
     capacity = None if filters is None else filters.capacity_kg_per_m2
     choke_ratio = None if filters is None else filters.filter_to_choke_ratio
     coefficient = chart = basis = manual = None
-    pour_time_keys: tuple[str, ...] = ()
+    pour_time_keys: SourceKeys = ()
     match pour_time:
         case SqrtMassPourTime():
             coefficient = pour_time.coefficient_s_per_sqrt_kg.value
-            pour_time_keys = tuple(pour_time.coefficient_s_per_sqrt_kg.source_keys)
+            pour_time_keys = _keys(pour_time.coefficient_s_per_sqrt_kg.source_keys)
             basis = str(pour_time.mass_basis)
         case ChartPourTime():
             chart = PourTimeChart(mass_kg=pour_time.chart.x, pour_time_s=pour_time.chart.y)
-            pour_time_keys = tuple(pour_time.source_keys)
+            pour_time_keys = _keys(pour_time.source_keys)
             basis = str(pour_time.mass_basis)
         case ManualPourTime():
             manual = pour_time.pour_time_s
@@ -606,17 +646,17 @@ def _entered(inputs: GatingInputs) -> EnteredGatingInputs:
         gate_level_m=inputs.gate_level_m,
         metal_level_m=inputs.metal_level_m,
         density_liquid_kg_per_m3=inputs.density_liquid_kg_per_m3.value,
-        density_liquid_source_keys=tuple(inputs.density_liquid_kg_per_m3.source_keys),
+        density_liquid_source_keys=_keys(inputs.density_liquid_kg_per_m3.source_keys),
         density_solid_kg_per_m3=inputs.density_solid_kg_per_m3.value,
-        density_solid_source_keys=tuple(inputs.density_solid_kg_per_m3.source_keys),
+        density_solid_source_keys=_keys(inputs.density_solid_kg_per_m3.source_keys),
         gating_mass_kg=inputs.gating_mass_kg,
         loss_coefficient=mu.value,
-        loss_coefficient_source_keys=tuple(mu.source_keys),
+        loss_coefficient_source_keys=_keys(mu.source_keys),
         loss_coefficient_min=None if mu.valid_range is None else mu.valid_range.min,
         loss_coefficient_max=None if mu.valid_range is None else mu.valid_range.max,
         loss_coefficient_head_method=mu.effective_head_method,
         gravity_m_per_s2=inputs.gravity_m_per_s2.value,
-        gravity_source_keys=tuple(inputs.gravity_m_per_s2.source_keys),
+        gravity_source_keys=_keys(inputs.gravity_m_per_s2.source_keys),
         mold_class=cast("MoldClass", str(inputs.mold_class)),
         pour_time_coefficient_s_per_sqrt_kg=coefficient,
         pour_time_chart=chart,
@@ -625,9 +665,9 @@ def _entered(inputs: GatingInputs) -> EnteredGatingInputs:
         manual_pour_time_s=manual,
         gating_ratio=(sprue_bottom, runner, ingate),
         system_type=cast("SystemType", str(inputs.gating_ratio.system_type)),
-        gating_ratio_source_keys=tuple(inputs.gating_ratio.source_keys),
+        gating_ratio_source_keys=_keys(inputs.gating_ratio.source_keys),
         velocity_limit_m_per_s=limit.velocity_limit_m_per_s.value,
-        velocity_limit_source_keys=tuple(limit.velocity_limit_m_per_s.source_keys),
+        velocity_limit_source_keys=_keys(limit.velocity_limit_m_per_s.source_keys),
         velocity_limit_verified=limit.verified,
         ingates=tuple(
             EnteredIngate(point_m=_point(ingate.point_m), area_m2=ingate.area_m2)
@@ -637,10 +677,10 @@ def _entered(inputs: GatingInputs) -> EnteredGatingInputs:
         flow_split=None if inputs.flow_split is None else tuple(inputs.flow_split),
         filter_count=None if filters is None else int(filters.count),
         filter_capacity_kg_per_m2=None if capacity is None else capacity.value,
-        filter_capacity_source_keys=() if capacity is None else tuple(capacity.source_keys),
+        filter_capacity_source_keys=() if capacity is None else _keys(capacity.source_keys),
         filter_to_choke_ratio=None if choke_ratio is None else choke_ratio.value,
         filter_to_choke_ratio_source_keys=(
-            () if choke_ratio is None else tuple(choke_ratio.source_keys)
+            () if choke_ratio is None else _keys(choke_ratio.source_keys)
         ),
     )
 
@@ -688,16 +728,27 @@ def _ingate_outputs(value: GatingCalculation) -> tuple[IngateOutput, ...]:
     )
 
 
+def _gating_origins(value: GatingCalculation, inputs: GatingInputs) -> dict[str, NumberOrigin]:
+    paths = ["/entered", "/mold_top", "/metal_level_m", "/gating_mass_kg"]
+    if value.sizing is not None and isinstance(inputs.pour_time, ManualPourTime):
+        paths.append("/sizing/pour_time_s")
+    for index, (ingate, flow) in enumerate(zip(inputs.ingates, value.ingate_flows, strict=True)):
+        paths.append(f"/ingates/{index}/given_point_m")
+        if ingate.area_m2 is not None and flow is not None:
+            paths.append(f"/ingates/{index}/area_m2")
+    return dict.fromkeys(paths, "entered")
+
+
 def _gating_calculation(_inputs: NoInput, context: ToolContext) -> ToolResult[GatingOutput]:
     reference = _model_reference(context)
     if reference.mold_orientation is None:
-        raise ValueError("the project has no mold top, which the levels are measured along")
+        raise ToolRefusedError("the project has no mold top, which the levels are measured along")
     if context.gating is None:
-        raise ValueError("no gating inputs were entered")
+        raise ToolRefusedError("no gating inputs were entered")
     inputs, up = context.gating.inputs, reference.mold_orientation.up
     entered_up = context.gating.mold_top.up
     if math.dist(entered_up, up) > UNIT_LENGTH_TOLERANCE:
-        raise ValueError(
+        raise ToolRefusedError(
             f"the gating levels were entered for the mold top {entered_up}, but the mold top of "
             f"the project is {up}, where the same numbers mean other heights in the casting"
         )
@@ -734,6 +785,7 @@ def _gating_calculation(_inputs: NoInput, context: ToolContext) -> ToolResult[Ga
         ),
         warnings=_warnings(imported.warnings, result.warnings),
         source_keys=result.source_keys,
+        origins=_gating_origins(value, inputs),
     )
 
 
