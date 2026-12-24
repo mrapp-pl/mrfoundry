@@ -1433,6 +1433,88 @@ def test_an_open_riser_leaves_only_the_real_sides_of_the_box(
     assert "part of the input" in warning.message
 
 
+# --- heat through held and convective sides of the mold box (issue #2532) ---------------------
+
+HEAT_SHARE = "outer_mold_heat_share"
+
+
+def wall_between_sides(sand: int, side: OuterCondition) -> SolidificationResult:
+    """20 cells of 1 mm of metal between sand, with the same condition on both ends of the box."""
+    planes = (Side.Y_MIN, Side.Y_MAX, Side.Z_MIN, Side.Z_MAX)
+    return simulate_solidification(
+        bar([SAND] * sand + [METAL] * 20 + [SAND] * sand, 0.001),
+        cube_materials(),
+        initial=FILL,
+        settings=RunSettings(end_time_s=2000.0, stop_when_solid=True),
+        outer=OuterConditions(
+            {**dict.fromkeys(planes, SymmetryPlane()), Side.X_MIN: side, Side.X_MAX: side}
+        ),
+    )
+
+
+def test_a_near_side_at_the_mold_temperature_warns_although_its_cells_stay_cool() -> None:
+    held_side = PrescribedTemperature(MOLD_K)
+    near, far = wall_between_sides(32, held_side), wall_between_sides(120, held_side)
+    [warning] = [w for w in near.warnings if w.quantity == HEAT_SHARE]
+    assert warning.value is not None
+    assert warning.value > 0.03
+    assert warning.valid_range is not None
+    assert (warning.valid_range.min, warning.valid_range.max) == (-0.03, 0.03)
+    assert "left through an outer side" in warning.message
+    assert "too small" in warning.message
+    assert "outer_mold_temperature_rise_k" not in quantities(near)
+    assert HEAT_SHARE not in quantities(far)
+    # The near sides draw heat off, so the metal freezes sooner.
+    assert np.nanmax(near.solidification_time_s) < 0.999 * np.nanmax(far.solidification_time_s)
+
+
+def test_the_heat_share_is_the_heat_of_the_run_per_area() -> None:
+    # One row of cells: the metal has two faces toward the sand, and each end of the box has one.
+    # So the share is the heat through both ends over the heat the metal gives off.
+    result = wall_between_sides(32, PrescribedTemperature(MOLD_K))
+    [warning] = [w for w in result.warnings if w.quantity == HEAT_SHARE]
+    metal_m3 = 20 * 0.001 * 0.01 * 0.01
+    # From 1000 K to the solidus at 760 K, with the latent heat (``alloy``).
+    heat_j = metal_m3 * (CAPACITY * (POUR_K - 760.0) + LATENT)
+    assert warning.value == pytest.approx(-result.outputs[-1].outer_heat_j / heat_j, rel=1e-9)
+
+
+@pytest.mark.parametrize("coefficient", [5.0, 500.0])
+def test_convection_draws_as_much_heat_as_it_lets_pass(coefficient: float) -> None:
+    weak = wall_between_sides(32, Convection(coefficient, MOLD_K, "fictitious"))
+    found = quantities(weak) & {HEAT_SHARE, "outer_mold_temperature_rise_k"}
+    assert found  # a weak side is like an insulated one, a strong one like a held one
+
+
+def test_a_near_side_at_another_temperature_can_be_the_cause() -> None:
+    # 0.9 K below the mold at 300 K is within the 7 K that count as the temperature of the mold.
+    [same] = [
+        w
+        for w in wall_between_sides(32, PrescribedTemperature(MOLD_K - 0.9)).warnings
+        if w.quantity == HEAT_SHARE
+    ]
+    assert "too small" in same.message
+    found = wall_between_sides(60, PrescribedTemperature(MOLD_K + 60.0)).warnings
+    texts = [w.message for w in found if w.quantity.startswith("outer_mold")]
+    assert texts  # the temperature has said it, so the heat does not repeat it
+    assert len(texts) == len(set(texts)) == 1
+    assert "(360 K; the mold starts at 300 K)" in texts[0]
+
+
+def test_heat_after_the_metal_is_solid_does_not_count() -> None:
+    planes = dict.fromkeys((Side.Y_MIN, Side.Y_MAX, Side.Z_MIN, Side.Z_MAX), SymmetryPlane())
+    ends = dict.fromkeys((Side.X_MIN, Side.X_MAX), PrescribedTemperature(MOLD_K))
+    result = simulate_solidification(
+        bar([SAND] * 80 + [METAL] * 20 + [SAND] * 80, 0.001),
+        cube_materials(),
+        initial=FILL,
+        settings=RunSettings(end_time_s=200.0),  # solid after 11 s
+        outer=OuterConditions({**planes, **ends}),
+    )
+    assert result.outputs[-1].outer_heat_j < 0.0
+    assert HEAT_SHARE not in quantities(result)
+
+
 def test_the_sides_of_the_mold_may_warm_once_all_metal_is_solid() -> None:
     result = simulate_solidification(
         box((4, 4, 4), 5),  # the accepted box of the test above
