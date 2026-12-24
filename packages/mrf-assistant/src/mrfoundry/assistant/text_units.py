@@ -14,21 +14,29 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import cache
 from typing import Final
 
 from mrfoundry.assistant.lexicon import UNIT_WORDS, UnitPhrase
 from mrfoundry.core import units
 
-__all__ = ["DIMENSIONLESS", "TextUnit", "read_unit"]
+__all__ = ["DIMENSIONLESS", "Exponents", "TextUnit", "read_unit", "unit_exponents"]
+
+Exponents = tuple[tuple[str, Fraction], ...]
+"""SI symbols and their exponents, sorted; empty for a dimensionless unit."""
+
+
+@cache
+def unit_exponents(unit: str) -> Exponents:
+    """Return :func:`~mrfoundry.core.units.si_unit_exponents` in a form that can be compared."""
+    return tuple(sorted(units.si_unit_exponents(unit).items()))
 
 
 @dataclass(frozen=True, slots=True)
 class TextUnit:
     """A unit in a text."""
 
-    exponents: tuple[tuple[str, Fraction], ...]
-    """SI symbols and their exponents, sorted, as :func:`~mrfoundry.core.units.si_unit_exponents`
-    gives them; empty for a dimensionless unit."""
+    exponents: Exponents
     per_si: Fraction
     """How many of this unit one SI unit is: 1000 for ``mm``."""
     is_celsius: bool = False

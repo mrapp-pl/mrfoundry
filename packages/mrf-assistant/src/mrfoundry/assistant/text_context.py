@@ -18,7 +18,7 @@ from typing import Final
 from mrfoundry.assistant.lexicon import LEXICONS, OBJECT_WORDS, QUANTITY_WORDS
 from mrfoundry.assistant.lexicon_types import GENERIC_KINDS, KINDS
 from mrfoundry.assistant.text_numbers import NumberKind, TextNumber, is_joined
-from mrfoundry.core.units import si_unit_exponents
+from mrfoundry.assistant.text_units import unit_exponents
 
 __all__ = ["Binding", "NamedQuantity", "TextContext"]
 
@@ -56,9 +56,7 @@ def _joined(field: str) -> str:
     return "|".join(getattr(lexicon, field) for lexicon in LEXICONS.values())
 
 
-_SENTENCE_END_RE: Final = re.compile(
-    r"\n|[;!?](?= |\n|$)|(?<!\d)\.(?= |\n|$)|(?<=\d)\.(?= +[^\W\d_a-zà-ž]|\n|$)"
-)
+_SENTENCE_END_RE: Final = re.compile(r"\n|[;!?.](?= |\n|$)")
 _ABBREVIATION_RE: Final = re.compile(
     r"(?<!\w)(?:approx|ok|np|nr|no|tys|sek|godz|proc|st|kw|sześc|dia|deg|e\.g|i\.e|vs|ca)$",
     re.IGNORECASE,
@@ -140,12 +138,19 @@ class TextContext:
     def _sentences(self) -> tuple[tuple[int, int], ...]:
         spans, start = [], 0
         for match in _SENTENCE_END_RE.finditer(self.text):
-            if match[0] == "." and _ABBREVIATION_RE.search(self.text, start, match.start()):
+            if match[0] == "." and self._is_inside(match.start(), start):
                 continue
             spans.append((start, match.end()))
             start = match.end()
         spans.append((start, len(self.text)))
         return tuple(spans)
+
+    def _is_inside(self, point: int, start: int) -> bool:
+        """Whether a point ends an abbreviation or an ordinal (``2. strefa``), no sentence."""
+        if _ABBREVIATION_RE.search(self.text, start, point):
+            return True
+        following = self.text[point + 1 :].lstrip(" ")[:1]
+        return self.text[point - 1 : point].isdigit() and following.islower()
 
     def sentence(self, place: int) -> tuple[int, int]:
         """Return the sentence, the line or the table cell around ``place``."""
@@ -290,6 +295,10 @@ class TextContext:
                 return tuple(cell)
         if after:
             return (after[0],)
+        # "Zone 2 is thin. Its modulus is 12 mm": the part of the sentence before, unless this
+        # one names a part itself.
+        if any(start <= term.start < end for term in self._object_terms):
+            return ()
         paragraph = self.text.rfind("\n\n", 0, start) + 1
         carried = [label for label in self._labels if paragraph <= label.start < start]
         return (carried[-1],) if carried else ()
@@ -331,4 +340,4 @@ class TextContext:
 def _fits_unit(kind: str, number: TextNumber) -> bool:
     exponents = () if number.unit is None else number.unit.exponents
     kinds = GENERIC_KINDS.get(kind, frozenset({kind}))
-    return any(tuple(sorted(si_unit_exponents(KINDS[k].unit).items())) == exponents for k in kinds)
+    return any(unit_exponents(KINDS[k].unit) == exponents for k in kinds)

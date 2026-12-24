@@ -70,7 +70,8 @@ from mrfoundry.assistant.text_numbers import (
     names_with_digits,
     read_numbers,
 )
-from mrfoundry.core.units import CELSIUS_ZERO_K, LENGTH_ZERO_BELOW_M, si_unit_exponents
+from mrfoundry.assistant.text_units import unit_exponents
+from mrfoundry.core.units import CELSIUS_ZERO_K, LENGTH_ZERO_BELOW_M
 
 __all__ = [
     "MIN_SIGNIFICANT_DIGITS",
@@ -369,9 +370,7 @@ class _Checker:
         """Return the kind the user asked for when it has the unit of ``number``."""
         exponents = () if number.unit is None else number.unit.exponents
         return frozenset(
-            kind
-            for kind in self._asked
-            if tuple(sorted(si_unit_exponents(KINDS[kind].unit).items())) == exponents
+            kind for kind in self._asked if unit_exponents(KINDS[kind].unit) == exponents
         )
 
     def _comparison_problem(
@@ -569,11 +568,7 @@ def _fits_question(kinds: frozenset[str], question: NamedQuantity, given: TextNu
     if kinds & {"size", *GENERIC_KINDS["size"]}:
         return True
     exponents = () if given.unit is None else given.unit.exponents
-    same_unit = [
-        name
-        for name, kind in KINDS.items()
-        if tuple(sorted(si_unit_exponents(kind.unit).items())) == exponents
-    ]
+    same_unit = [name for name, kind in KINDS.items() if unit_exponents(kind.unit) == exponents]
     return bool(exponents) and len(same_unit) == 1 and same_unit[0] in kinds
 
 

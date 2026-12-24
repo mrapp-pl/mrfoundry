@@ -380,7 +380,7 @@ def _read_labels(reader: _Reader) -> None:
     _read_ordinals(reader)
 
 
-_NUMERIC_ORDINAL_RE: Final = re.compile(r"(?<![\w.,-])(?P<number>\d{1,2})(?:st|nd|rd|th|\.)(?= )")
+_NUMERIC_ORDINAL_RE: Final = re.compile(r"(?<![\w.,^-])(?P<number>\d{1,2})(?:st|nd|rd|th|\.)(?= )")
 
 
 def _read_ordinals(reader: _Reader) -> None:

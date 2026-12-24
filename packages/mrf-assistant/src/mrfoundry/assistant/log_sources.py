@@ -10,16 +10,13 @@ import math
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
-from fractions import Fraction
 from typing import Any, Final
 
 from mrfoundry.assistant.call_log import CallLog, LoggedData, LoggedNumber, ToolCallRecord
 from mrfoundry.assistant.lexicon_types import KINDS, OBJECT_LOG_NAMES, QUALIFIER_LOG_NAMES
-from mrfoundry.core.units import si_unit_exponents
+from mrfoundry.assistant.text_units import Exponents, unit_exponents
 
 __all__ = ["LogSource", "log_sources", "log_texts"]
-
-Exponents = tuple[tuple[str, Fraction], ...]
 
 _ID_KEYS: Final = ("label", "id", "number")
 _SAME_NUMBERS: Final = {"hot_spot": "zone"}
@@ -55,17 +52,15 @@ class LogSource:
     """An argument of the call or a copy of one. It is no evidence for an answer."""
 
 
-def _exponents(unit: str) -> Exponents:
-    return tuple(sorted(si_unit_exponents(unit).items()))
-
-
 def _keys(path: str) -> list[str]:
     return [key.replace("~1", "/").replace("~0", "~") for key in path.split("/")[1:]]
 
 
 def _kinds(names: list[str], exponents: Exponents) -> frozenset[str]:
     """Return the kinds the nearest name states, else the only kind with this unit."""
-    possible = {name: kind for name, kind in KINDS.items() if _exponents(kind.unit) == exponents}
+    possible = {
+        name: kind for name, kind in KINDS.items() if unit_exponents(kind.unit) == exponents
+    }
     for name in names:
         if found := frozenset(k for k, kind in possible.items() if kind.log_name.search(name)):
             return found
@@ -156,7 +151,7 @@ def _parent(path: str) -> str:
 
 
 def _source(record: ToolCallRecord, data: Mapping[str, Any], number: LoggedNumber) -> LogSource:
-    exponents = _exponents(number.unit)
+    exponents = unit_exponents(number.unit)
     keys = [key.lower() for key in reversed(_keys(number.path)) if not key.isdigit()]
     names = [*keys, record.tool_name.lower()]
     leaf = names[0]
@@ -243,7 +238,7 @@ def _record_sources(record: ToolCallRecord) -> Iterator[LogSource]:
         if warning.valid_range is None:
             continue
         name = (warning.quantity or record.tool_name).lower()
-        exponents = _exponents(warning.valid_range.unit)
+        exponents = unit_exponents(warning.valid_range.unit)
         for mark, bound in (("min", warning.valid_range.min), ("max", warning.valid_range.max)):
             if math.isfinite(bound):
                 yield LogSource(
