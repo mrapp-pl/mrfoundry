@@ -7,7 +7,7 @@ true statement about something else, not a false value. Units and rounding are i
 
 import contextlib
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
 from typing import Any, Final
@@ -21,6 +21,7 @@ _ID_KEYS: Final = ("label", "id", "number")
 """Keys with the number that an item of a list gives itself."""
 _PART_KEYS: Final[Mapping[str, str]] = {
     "analysis_number": "analysis",
+    "ingate": "ingates",
     "zone": "zones",
     "zone_a": "zones",
     "zone_b": "zones",
@@ -179,8 +180,10 @@ class CallView:
 
     @cached_property
     def quantities(self) -> frozenset[str]:
-        """The keys of all numbers of the output."""
-        return frozenset(_last_name(path) for path in self._outputs)
+        """The keys of all numbers of the call, with and without their units."""
+        numbers = [*self._outputs.values(), *self._inputs.values()]
+        keys = [(_last_name(number.path), number.unit) for number in numbers]
+        return frozenset(name for key, unit in keys for name in (key, without_unit(key, unit)))
 
     def has_name(self, name: str, wording: Wording) -> bool:
         """Return whether a value of this call is shown under a name."""
@@ -211,7 +214,7 @@ class CallView:
         for path in self._inputs:
             entry = _entry(self.record.inputs, self._inputs, path)
             assert entry is not None
-            with contextlib.suppress(UnclearPartError):
+            if entry.key in _PART_KEYS:
                 names.append(part_name(entry, wording))
         return [name for name in names if name is not None]
 
@@ -222,37 +225,47 @@ class CallView:
             for data in (self.record.inputs, self.record.output)
         )
 
-    def run_name(self, number: int, first: "CallView", wording: Wording) -> str:
+    def run_name(self, number: int, calls: "Sequence[CallView]", wording: Wording) -> str:
         """Return the mark of this call as the call ``number`` of its tool, with its inputs.
 
-        A text comes from a file or the model, so only the name of the input is shown, when its
-        text is not that of the ``first`` call.
+        ``calls`` are all calls of the tool. A text comes from a file or the model, so only the
+        name of the input is shown, when its text is not that of the first call.
         """
         tool = tool_name(self.record, wording)
         given: list[tuple[bool, str]] = []
-        inputs = self.record.inputs
-        for path in () if inputs is None else _statements(inputs.data):
-            assert inputs is not None
-            entry = _entry(inputs, self._inputs, path)
-            assert entry is not None
-            try:
-                name = entry_name(entry, wording)
-            except UnclearPartError:
-                name = entry_name(entry, wording, with_part=False)
-            value = entry.value
-            is_same = value == first.input_value(path)
-            if entry.number is not None and is_finite(entry.number.value):
-                unit = entry.number.unit
-                shown = write_value(entry.number.value, unit, entry.quantity, wording)
+        for path in dict.fromkeys(path for call in (self, calls[0]) for path in call.input_paths):
+            value, first = self.input_value(path), calls[0].input_value(path)
+            is_same = all(call.input_value(path) == value for call in calls)
+            source = self if path in self.input_paths else calls[0]
+            name = source.input_name(path, wording)
+            logged = self._inputs.get(path)
+            if logged is not None and is_finite(logged.value):
+                quantity = without_unit(_last_name(path), logged.unit)
+                shown = write_value(logged.value, logged.unit, quantity, wording)
                 given.append((is_same, f"{name}: {shown}"))
             elif isinstance(value, bool):
                 given.append((is_same, f"{name}: {wording.yes if value else wording.no}"))
-            elif isinstance(value, str) and not is_same:
+            elif value != first and (isinstance(value, str) or isinstance(first, str)):
                 given.append((is_same, wording.other_text.format(name)))
         if len(given) > MAX_SHOWN_INPUTS:
-            given.sort(key=lambda item: item[0])  # what differs from the first call comes first
+            given.sort(key=lambda item: item[0])  # what differs between the calls comes first
             given = [*given[:MAX_SHOWN_INPUTS], (True, "\u2026")]
         return ", ".join([wording.run.format(tool=tool, number=number), *(x for _, x in given)])
+
+    @cached_property
+    def input_paths(self) -> tuple[str, ...]:
+        """The JSON Pointers of all lists and single values of the inputs."""
+        return () if self.record.inputs is None else tuple(_statements(self.record.inputs.data))
+
+    def input_name(self, path: str, wording: Wording) -> str:
+        """Return the name of the input at a JSON Pointer of :attr:`input_paths`."""
+        assert self.record.inputs is not None
+        entry = _entry(self.record.inputs, self._inputs, path)
+        assert entry is not None
+        try:
+            return entry_name(entry, wording)
+        except UnclearPartError:
+            return entry_name(entry, wording, with_part=False)
 
     def input_value(self, path: str) -> object:
         """Return the input at a JSON Pointer, ``None`` without one."""
@@ -381,7 +394,8 @@ def _number_key(item: object, list_key: str) -> str | None:
     if key is None:
         singular = list_key.removesuffix("s")
         for other, value in item.items():
-            if value is not None and (other == singular or _OTHER_ID_RE.search(other)):
+            is_id = isinstance(value, int | str)
+            if is_id and (other == singular or _OTHER_ID_RE.search(other)):
                 raise UnclearPartError(f"{other} may be the number of the item")
     return key
 

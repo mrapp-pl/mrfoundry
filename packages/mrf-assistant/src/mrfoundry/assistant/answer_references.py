@@ -366,12 +366,12 @@ def _sentences(text: str) -> list[str]:
     """
     sentences, start = [], 0
     for match in _USER_SENTENCE_END_RE.finditer(text):
-        is_paragraph = match[0].count("\n") > 1
+        is_paragraph = match[0].count("\n") > 1 and text[: match.start()].rstrip()[-1:] != ":"
         following = text[match.end() : match.end() + 1]
         if is_paragraph or (following.isupper() and following not in _DIAMETER_SIGNS):
-            sentences.append(text[start : match.start()])
+            sentences.append(" ".join(text[start : match.start()].split()))
             start = match.end()
-    return [*sentences, text[start:]]
+    return [*sentences, " ".join(text[start:].split())]
 
 
 def _typed_numbers(texts: Sequence[str]) -> frozenset[Decimal]:
@@ -417,7 +417,7 @@ class _Resolver:
         named, self._named_part = self._named_part, None
         if match := _QUOTE_RE.fullmatch(reference):
             self._require_place(before, after)
-            return self._quote(match["text"].strip())
+            return self._quote(" ".join(match["text"].split()))
         match = _LOG_RE.fullmatch(reference)
         if match is None:
             raise _RejectedError(ReferenceProblem.BROKEN)
@@ -563,7 +563,7 @@ class _Resolver:
             for number, other in enumerate(views, 1):
                 is_same = all(result == results[0] for result in results)
                 self._runs[other.record.call_id] = (
-                    "" if is_same else other.run_name(number, views[0], self._wording)
+                    "" if is_same else other.run_name(number, views, self._wording)
                 )
         return self._runs[record.call_id]
 
@@ -575,7 +575,7 @@ class _Resolver:
                 if text in sentence and whole.search(sentence):
                     if len(sentence) > MAX_QUOTE_LENGTH:
                         raise _RejectedError(ReferenceProblem.LONG_QUOTE)
-                    shown = self._wording.quote.format(" ".join(sentence.split()))
+                    shown = self._wording.quote.format(sentence)
                     return Segment(SegmentKind.USER_QUOTE, shown)
         raise _RejectedError(ReferenceProblem.NOT_QUOTED)
 
@@ -622,7 +622,7 @@ class _Resolver:
         text = words.message.format(" ".join(warning.message.split()))
         if warning.quantity is not None and limits is not None:
             name = without_unit(warning.quantity, limits.unit)
-            is_known = name in words.quantities or warning.quantity in view.quantities
+            is_known = name in words.quantities or name in view.quantities
             shown_range = write_range(limits, name, words)
             if is_known and shown_range is not None:
                 value = "?"
