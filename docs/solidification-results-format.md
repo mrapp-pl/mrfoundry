@@ -69,7 +69,7 @@ The names in `run_json`:
 
 - `materials`: the material table, one object per material ID with `material_id`, `material` and `category` (`casting`, `riser`, `gating`, `chill`, `sleeve` or `sand`).
 - `alignment`: `bounding_box` and `planes` (`name`, `axis`, `coordinate_m`, and `placement`: `voxel_faces` or `voxel_centers`, for a plane on a layer of cell faces or through a layer of cell centers).
-- `thermocouples`: one object per curve with `name`, `position_m`, `cell`, `material` and `interpolated`. If `interpolated` is `true`, the temperature is interpolated between cell centers to `position_m`; if it is `false`, a cell of another material or outside the domain is near and the curve is that of the whole cell.
+- `thermocouples`: one object per curve with `name`, `position_m`, `cell`, `material` and `interpolated`. If `interpolated` is `true`, the temperature is interpolated between cell centers to `position_m` (within half a cell of a side of the box, where no center lies beyond the point, it is the value of the nearest centers); if it is `false`, a cell of another material or outside the domain is near and the curve is that of the whole cell.
 - `time_step`: `time_step_s`, `limit_s` (a number, or the text `"Infinity"` when no heat can flow), `safety_factor`, `limiting_material` (or `null`) and `step_count`.
 - `end_time_s`, `remelted_cells`, `assumptions` and `source_keys`.
 
@@ -109,7 +109,7 @@ Limits, both software safety limits and not physical constants:
 - `DEFAULT_MAX_RESULTS_BYTES`, 8 GiB for all datasets. Everything that is read stays in memory, and a load needs memory for one more field while it turns the axes. It holds four output states with a solid fraction on the largest grid that `mrf-mesh` builds by default (1e8 cells). Pass `max_uncompressed_bytes` for more; saving has the same limit, so that a file which was saved also opens with the default. A file saved with a raised limit needs the raised limit to load as well.
 - `MAX_JSON_BYTES`, 16 MiB per document, because parsed JSON can take tens of times the memory of its text. The documents grow with the materials, the thermocouples, the warnings and the requested output times (they are in the provenance): a run with a million irregular output times gives 18 MB and is refused when it is saved. This limit cannot be raised.
 
-What the checks do not cover: whether the values are plausible (a temperature of 1e9 K or a solid fraction of 2 loads), and whether the provenance agrees with the rest of the file. It is returned as it is. Also, the structures of the file are parsed by the HDF5 library itself, so its own defects remain a risk for a file made to attack it. A SHA-256 finds damage; it does not prove who wrote the file.
+What the checks do not cover: whether the values are plausible (a temperature of 1e9 K or a solid fraction of 2 loads), whether the freezing times agree with the solid fraction of the output states, and whether the provenance agrees with the rest of the file. It is returned as it is. Also, the structures of the file are parsed by the HDF5 library itself, so its own defects remain a risk for a file made to attack it. A SHA-256 finds damage; it does not prove who wrote the file.
 
 ## 6. Opening it in a viewer
 
