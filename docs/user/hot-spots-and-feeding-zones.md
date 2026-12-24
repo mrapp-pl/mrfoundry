@@ -232,7 +232,9 @@ the list shows it once for all of them, with the zones in front ("Zones 1, 2, 3,
 375 more") and the largest value in the text. Nothing is lost: every zone still counts its warning
 in the last column of the zone table, and the text for that zone appears when you point at the
 number. [`mrf hot-spots`](../cli.md#mrf-hot-spots) prints the values at every zone. The convergence
-check does the same for the undecided metal at h/2.
+check names the hot spots with undecided metal at h/2 in the same way. These numbers belong to the
+finer grid, so they can differ from those in the zone table. The command also prints the share of
+each of them; the panel does not.
 
 **The voxel volume does not match the model.** This warning is for models whose volume is counted in
 whole voxels ([How the volume is taken](#how-the-volume-is-taken)); the exact volume matches the

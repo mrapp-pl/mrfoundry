@@ -852,9 +852,10 @@ class FieldPanel(QDockWidget):
                 "The moduli of many feeding zones include their thinner parts (walls, bars or a "
                 "taper): the thick part alone has a modulus up to {percent} % higher. A riser "
                 "sized from the modulus of the zone can freeze before the thick part, so use the "
-                "modulus of the thick part for the riser. The volume to feed stays that of the "
-                "whole zone. The last column of the zone table shows the text for each zone when "
-                "you point at it."
+                "modulus of the thick part for the riser. That is usually on the safe side and can "
+                "make the riser larger than needed, much larger where walls join the thick part "
+                "on several sides. The volume to feed stays that of the whole zone. The last "
+                "column of the zone table shows the text for each zone when you point at it."
             ).format(percent=self.number(f"{warning.value * 100.0:.0f}"))
         if warning.quantity == HOT_SPOT_UNDECIDED_ZONES_QUANTITY and warning.value is not None:
             return self.tr(

@@ -18,7 +18,12 @@ from scipy.spatial.transform import Rotation
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.feeding_convergence import FeedingRouteComparison
 from mrfoundry.analysis.hot_spot_convergence import NeckComparison, compare_hot_spots
-from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots
+from mrfoundry.analysis.hot_spots import (
+    HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+    HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
+    HotSpotAnalysis,
+    find_hot_spots,
+)
 from mrfoundry.app import cli
 from mrfoundry.app.cli_hot_spots import (
     _neck_comparison_line,
@@ -27,6 +32,7 @@ from mrfoundry.app.cli_hot_spots import (
     _print_route_comparison,
     _spacing,
     _uncertainty,
+    _undecided_lines,
     run_hot_spots,
 )
 from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
@@ -893,3 +899,15 @@ def test_many_zones_with_undecided_metal_print_the_share_and_the_other_zones(
 def test_an_undecided_share_just_above_the_limit_does_not_read_as_the_limit() -> None:
     assert undecided_percent_text(0.104) == "10.4"
     assert undecided_percent_text(0.243) == "24"
+
+
+def test_undecided_lines_come_only_with_one_warning_for_all() -> None:
+    own = SimpleNamespace(quantity=HOT_SPOT_UNDECIDED_VOLUME_QUANTITY, value=0.24)
+    one = SimpleNamespace(quantity=HOT_SPOT_UNDECIDED_ZONES_QUANTITY, value=0.24)
+    spots = (SimpleNamespace(zone=3, warnings=(own,), undecided_with=(1, 2)),)
+    separate = SimpleNamespace(hot_spots=spots, warnings=(own,))
+    assert _undecided_lines(separate) == []  # type: ignore[arg-type]
+    collected = SimpleNamespace(hot_spots=spots, warnings=(one,))
+    assert _undecided_lines(collected) == [  # type: ignore[arg-type]
+        "undecided: zone 3 at h/2: 24 % of V (could be in: 1, 2)"
+    ]
