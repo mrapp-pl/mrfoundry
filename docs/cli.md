@@ -409,8 +409,9 @@ the voxel grid and, with `--surface-out`, writing the surface, before each of th
 Prints the project: name, schema version (the one stored in the file, also when it is older than
 the current one), units, dates, the casting model reference and its
 properties, one `cad file:` line for every file in the `cad/` folder, the provenance steps and
-every stored analysis (same block as above, indented), and last the state of the eleven workflow
-steps (see below). A `cad file:` line has the archive path, the size of the stored bytes and
+every stored analysis (the lines of `mrf analyze`, indented, without `analyzed <file>`, `timings:`
+and `total time:`), and last the state of the eleven workflow steps (see below).
+A `cad file:` line has the archive path, the size of the stored bytes and
 their SHA-256, for example
 `cad file: cad/casting.step (4096 bytes, SHA-256 <64 hex digits>)`. A project without solids
 (an STL import) has no such line.
@@ -460,7 +461,7 @@ workflow step 10 step_export: not_set (model_not_step)
 workflow step 11 report: not_tracked (report_not_stored)
 ```
 
-The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` indented by two spaces.
+The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` from `analysis:` to `results file:` indented by two spaces. The first line `analyzed <file>` and the last two, `timings:` and `total time:`, are left out. The `warnings:` line is only a count here: `mrf info` does not list the texts of the warnings stored with an analysis. It reads the casting model again and prints the warnings of that reading on stderr as `warning: ...`; the same warning can also be one of those counted.
 
 A stored analysis whose modulus was computed with an older modulus method version gets one more
 line, right after its `modulus:` line, for example
@@ -726,6 +727,18 @@ neck: zones 1-2, radius 4 mm, far peak zone 2 r = 20 mm, deficit 16 mm
 unfed zones: none
 ```
 
+The grid at h/2 can exceed the limit of 100 million cells although the analysis at h fits. The
+command then prints everything it found at h (the zones, the necks, the warnings and, with
+`--riser-zone`, the feeding routes) without the `convergence:` part, and ends with this error and
+exit code 1:
+
+```text
+error: the convergence check needs a finer grid (h/2), which would exceed the cell limit: the grid would have N cells, more than max_cells=100000000; the results at h are printed on stdout; for the check, run a coarser analysis first (mrf analyze --spacing-mm), or run without --convergence
+```
+
+The limit cannot be changed. To check the convergence, run `mrf analyze` with a larger
+`--spacing-mm` and then `mrf hot-spots --convergence` on that new analysis.
+
 Lengths are printed in millimeters, volumes in cm3 and areas in cm2 (the project stores SI), with
 four significant digits and no exponent, as in the zone table of the desktop app. The coordinates
 of a position (in the `zone`, `match:` and `unmatched:` lines) are the exception: each is rounded
@@ -822,8 +835,9 @@ options:
                         height of the riser divided by its diameter
   --cooling-faces {none,top,bottom,both}
                         end faces of the riser that give off heat (the side
-                        always does); the bottom of a riser standing on the
-                        casting does not
+                        always does); the bottom of a riser with its whole
+                        base on the casting does not, the ring around a neck
+                        does
   --fed-volume-cm3 V    volume of the fed zone, in cm3 (feed volume check)
   --feed-efficiency E   largest fraction of the riser volume the shrinkage
                         cavity may take up, the riser's own shrinkage
@@ -865,6 +879,17 @@ has low confidence. A source key for a value that is not given is a usage error.
   `--chvorinov-exponent`, which is a usage error on the `modulus` basis.
 - `--cooling-faces`: the end faces of the riser that count as cooling surface, `none`, `top`,
   `bottom` or `both`. The side always counts.
+  `none` and `top` are exact only when the whole base of the riser is on metal. On a neck, or on a
+  pad narrower than the riser, the ring of the base around the contact cools too, and the printed
+  riser modulus is too high: by 15 % for a riser as high as its diameter, with a cooling top, on a
+  contact of half its diameter. Counting the bottom as well is then on the safe side for the riser
+  modulus: `both` instead of `top`, or `bottom` instead of `none` when the top does not cool. These
+  figures are volume over cooling area only, without the side of the neck.
+- `--zone-modulus-mm`: used as given. The contact with the riser takes cooling surface from the
+  zone, so with the riser on it the zone has a higher modulus than the `M` of the casting alone that
+  `mrf hot-spots` lists. A cube of 100 mm has 16.67 mm, and 18.19 mm with a riser contact of 80 mm
+  diameter on one face. The command does not correct for this, so the real margin is smaller than the
+  one entered, and counting the bottom does not always make up for it.
 
 Which values are checked against a range:
 
@@ -1542,24 +1567,28 @@ such a character instead of the escapes above.
 | --- | --- |
 | 0 | Success (warnings allowed) |
 | 1 | Error |
-| 2 | Invalid command line (printed by the argument parser), or a `--surface-out` path of `mrf mesh` with an unknown suffix or that cannot be written |
+| 2 | Invalid command line: reported by the argument parser (usage text and an `error:` line), or by the command itself (one `error:` line without the usage text, for example a `--riser-zone` of `mrf hot-spots` that is not a zone label, or a combination of `mrf size-riser` options that is not valid); or a `--surface-out` path of `mrf mesh` with an unknown suffix or that cannot be written |
 | 130 | Interrupted with Ctrl-C (prints `error: interrupted`) |
 
 When the reader of stdout goes away before `mrf` has written everything (for example
 `mrf info block.mrcast | head -1`, or a pipe whose reading end is closed early), `mrf` stops
 writing and exits quietly: no `error:` line and no message from Python on stderr, and exit
-code 0. When only the last write of a finished command fails, the command's own exit code is
-kept. The output that had no reader is lost. `mrf` normally keeps its short output in a buffer
-until the command has finished; with unbuffered output (`PYTHONUNBUFFERED`) the command stops at
-the write that failed, so what it would have done after that write (for example storing the
-solid of a STEP import, or printing the warnings of an analysis) is not done. A closed stderr is
-not treated this way: the command stops with exit code 1. This includes a stderr that is closed
-when `mrf` starts (`2>&-`): the command stops at its first `warning:`, `hint:` or `note:` line,
-so what it would have done after that line is not done (for example, `mrf import` of an STL file
-without `--unit` stops at its `note:` and creates no project). No line meant for stderr, the
-`error:` line included, goes to stdout. A command that has nothing to write on stderr runs as
-usual. The lines that name the running stage do not count: one that cannot be written is dropped,
-and the command goes on.
+code 0. The same holds for `mrf --help` and `mrf --version`. When only the last write of a
+finished command fails, the command's own exit code is kept. The output that had no reader is
+lost. `mrf` normally keeps its short output in a buffer until the command has finished; with
+unbuffered output (`PYTHONUNBUFFERED`) the command stops at the write that failed, so what it
+would have done after that write (for example storing the solid of a STEP import, or printing
+the warnings of an analysis) is not done. A closed stderr is not treated this way: the command
+stops with exit code 1. This includes a stderr that is closed when `mrf` starts (`2>&-`): the
+command stops at its first `warning:`, `hint:` or `note:` line, so what it would have done
+after that line is not done (for example, `mrf import` of an STL file without `--unit` stops at
+its `note:` and creates no project). No line meant for stderr, the `error:` line included, goes
+to stdout. A command that has nothing to write on stderr runs as usual. The lines that name the
+running stage do not count: one that cannot be written is dropped, and the command goes on.
+
+A stdout that cannot be written for another reason, such as a full disk, is an error: one
+`error:` line and exit code 1, also for `mrf --help` and `mrf --version`. What the command had
+done before that error, such as creating the project of `mrf import`, stays done.
 
 When a command is interrupted with Ctrl-C, `mrf` prints the one line `error: interrupted` on
 stderr, without a Python traceback, and exits with code 130 (128 plus the number of SIGINT, the

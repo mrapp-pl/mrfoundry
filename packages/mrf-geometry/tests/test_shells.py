@@ -521,6 +521,58 @@ def test_several_inverted_bodies_are_counted() -> None:
     assert "2 of the 3 bodies (closed shells) of the surface have normals" in warning.message
 
 
+@pytest.mark.parametrize("edge_m", [0.03, 0.05, 0.051])
+def test_only_the_inverted_one_of_two_bodies_is_named_whatever_the_sizes(edge_m: float) -> None:
+    # Issue #2252: next to a correct cube smaller than the inverted one of 0.05 m, the warning
+    # said that the whole surface points inwards. Flipping it would invert the correct cube.
+    mesh = _mesh(
+        _box([0.0] * 3, [edge_m] * 3), _box([0.2, 0.0, 0.0], [0.25, 0.05, 0.05], inward=True)
+    )
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.INVERTED
+    assert warning.message.startswith(
+        "1 of the 2 bodies (closed shells) of the surface has normals"
+    )
+    assert f"the bodies enclose {edge_m**3 + 0.05**3:.6g} m3" in warning.message
+
+
+def test_all_bodies_inverted_is_a_matter_of_the_whole_surface() -> None:
+    mesh = _mesh(
+        _box([0.0] * 3, [0.03] * 3, inward=True),
+        _box([0.2, 0.0, 0.0], [0.25, 0.05, 0.05], inward=True),
+    )
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.INVERTED
+    assert warning.message.startswith("the surface is closed but its normals point inwards")
+
+
+def test_equal_bodies_of_opposite_orientation_are_not_a_matter_of_the_whole_surface() -> None:
+    mesh = _mesh(_box([0.0] * 3, [1.0] * 3), _box([2.0] * 3, [3.0] * 3, inward=True))
+    assert mesh.volume_m3 == 0.0
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.message.startswith(
+        "1 of the 2 bodies (closed shells) of the surface has normals"
+    )
+
+
+def test_a_surface_without_thickness_is_reported_whatever_the_rounding_of_its_volume(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A double-sided triangle. Its volume is zero, but the volume of the surface is summed from
+    # another origin than that of the shell and can be rounded to a value above zero. The value is
+    # set here, because the rounding differs between platforms.
+    corners_m = np.array([[0.1, 0.2, 0.3], [0.15, 0.21, 0.3], [0.1, 0.27, 0.3]])
+    mesh = SurfaceMesh.from_arrays(corners_m, np.array([[0, 1, 2], [0, 2, 1]]))
+    monkeypatch.setattr("mrfoundry.geometry.surface_mesh._signed_volume_m3", lambda surface: 1e-22)
+    assert find_shells(mesh).shells[0].volume_m3 == 0.0
+    (warning,) = [
+        found
+        for found in check_surface_mesh(mesh, source_unit="m")
+        if found.code is ImportWarningCode.INVERTED
+    ]
+    assert warning.message.startswith("the surface is closed but its normals point inwards")
+
+
 def test_void_is_not_an_inverted_body() -> None:
     # A hollow box: the inner shell faces inwards but is a void, not an inverted body.
     mesh = _mesh(_box_100mm(), _box([0.02, 0.02, 0.02], [0.08, 0.08, 0.08], inward=True))
@@ -548,6 +600,7 @@ def test_inverted_hollow_body_keeps_its_void() -> None:
     # Only the orientation is wrong: there are no bodies to merge in CAD.
     (warning,) = check_surface_mesh(mesh, source_unit="m")
     assert warning.code is ImportWarningCode.INVERTED
+    assert warning.message.startswith("the surface is closed but its normals point inwards")
     points = mesh.triangles_m.mean(axis=1)
     assert on_material_boundary(mesh, structure, points, np.arange(len(points))).all()
 

@@ -1501,6 +1501,118 @@ def test_an_offered_gate_level_stands_in_for_an_empty_field_only(
     assert panel.inputs() is None
 
 
+_EMPTY_LEVEL = {
+    "en": (
+        "Empty: the calculation takes the height of the parting plane of the project, 12.5 mm. "
+        "The file is saved without a gate level."
+    ),
+    "pl": (
+        "Puste pole: obliczenie przyjmuje wysokość płaszczyzny podziału z projektu, 12,5 mm. "
+        "Plik jest zapisywany bez poziomu odniesienia."
+    ),
+}
+_CHECK_START = {
+    "en": "The mold top was +Z when the levels were entered, and is \N{MINUS SIGN}Z now.",
+    "pl": "Gdy wpisywano poziomy, górą formy był kierunek +Z, a teraz jest \N{MINUS SIGN}Z.",
+}
+_PLACING_START = {
+    "en": "Click on the casting to place an ingate.",
+    "pl": "Kliknij odlew, aby umieścić wlew doprowadzający.",
+}
+
+
+def _other(language: str) -> str:
+    return "pl" if language == "en" else "en"
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_a_screen_reader_is_told_which_level_an_empty_field_stands_for(
+    shown: _Window, tmp_path: Path, language: str
+) -> None:
+    panel = shown.panel
+    shown.set_language(language)
+    panel.load_file(_write(tmp_path / "in.toml", _FULL, gate_level_m=None))
+    editor = panel.gate_level.editor
+    assert editor.accessibleDescription() == panel.gate_level.problem != ""
+    panel.set_offered_gate_level(0.0125)
+    assert editor.accessibleDescription() == _EMPTY_LEVEL[language]
+    assert panel.gate_level_note.text() == _EMPTY_LEVEL[language]
+    shown.set_language(_other(language))
+    assert editor.accessibleDescription() == _EMPTY_LEVEL[_other(language)]
+    shown.set_language(language)
+
+    panel.gate_level.edit.setText("-10")
+    assert editor.accessibleDescription() == ""
+    panel.gate_level.edit.setText("")
+    assert editor.accessibleDescription() == _EMPTY_LEVEL[language]
+    panel.set_offered_gate_level(None)
+    assert editor.accessibleDescription() == panel.gate_level.problem != ""
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_a_screen_reader_is_told_what_is_confirmed_about_the_levels(
+    shown: _Window, tmp_path: Path, language: str
+) -> None:
+    panel = shown.panel
+    shown.set_language(language)
+    panel.set_mold_top(MoldOrientation.from_axis("+z"), None)
+    panel.load_file(_write(tmp_path / "in.toml", _FULL))
+    controls = (panel.confirm_levels_button, panel.gate_level.editor, panel.metal_level.editor)
+    assert [control.accessibleDescription() for control in controls] == ["", "", ""]
+
+    panel.set_mold_top(MoldOrientation.from_axis("-z"), None)
+    for now in (_other(language), language):
+        shown.set_language(now)
+        check = panel.levels_check_label.text()
+        assert check.startswith(_CHECK_START[now])
+        assert [control.accessibleDescription() for control in controls] == [check] * 3
+
+    # A problem, the note about a reading and the note about the empty field stay.
+    panel.gate_level.edit.setText("100")
+    panel.metal_level.edit.setText("1,200")
+    entry = panel.metal_level
+    assert entry.problem
+    assert entry.note
+    panel.set_mold_top(MoldOrientation.from_axis("+z"), None)
+    panel.set_mold_top(MoldOrientation.from_axis("-x"), None)
+    check = panel.levels_check_label.text()
+    assert check
+    assert entry.editor.accessibleDescription() == f"{entry.problem} {entry.note} {check}"
+    panel.gate_level.edit.setText("")
+    panel.set_offered_gate_level(0.0125)
+    panel.set_mold_top(MoldOrientation.from_axis("+x"), None)
+    check = panel.levels_check_label.text()
+    assert check
+    empty = _EMPTY_LEVEL[language]
+    assert panel.gate_level.editor.accessibleDescription() == f"{empty} {check}"
+
+    panel.confirm_levels_button.click()
+    assert panel.levels_check_label.isHidden()
+    assert panel.confirm_levels_button.accessibleDescription() == ""
+    assert panel.gate_level.editor.accessibleDescription() == empty
+    assert panel.metal_level.editor.accessibleDescription() == " ".join(
+        filter(None, (entry.problem, entry.note))
+    )
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_a_screen_reader_is_told_how_to_place_while_placing(shown: _Window, language: str) -> None:
+    panel = shown.panel
+    shown.set_language(language)
+    button = panel.place_button
+    panel.set_placing_state(available=True, active=False)
+    assert button.accessibleDescription() == ""
+    panel.set_placing_state(available=True, active=True)
+    for now in (_other(language), language):
+        shown.set_language(now)
+        assert button.accessibleDescription() == panel.place_note.text()
+        assert button.accessibleDescription().startswith(_PLACING_START[now])
+    panel.set_placing_state(available=True, active=False)
+    assert button.accessibleDescription() == ""
+    shown.set_language(_other(language))
+    assert button.accessibleDescription() == "", "a language switch brings no hidden note back"
+
+
 def test_ingate_points_come_and_go_from_outside(panel: GatingInputPanel, tmp_path: Path) -> None:
     panel.load_file(_write(tmp_path / "inputs.toml", _FULL))
     first, second = (ingate.point_m for ingate in _FULL.ingates)

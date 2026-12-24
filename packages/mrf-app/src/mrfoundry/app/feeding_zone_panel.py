@@ -59,6 +59,7 @@ from PySide6.QtWidgets import (
 from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
 from mrfoundry.analysis.modulus import (
+    MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
@@ -82,8 +83,10 @@ from mrfoundry.app.side_panel import (
     BodyScrollArea,
     SelectableLabel,
     fit_width_to_body,
+    name_after_panel,
 )
 from mrfoundry.core.validity import RuleWarning
+from mrfoundry.mesh.surface_attribution import SURFACE_BORDER_WIDTH_QUANTITY
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow import FeedingZoneAnalysis
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
@@ -108,8 +111,10 @@ _GRID_H = "h"
 _GRID_H_HALF = "h/2"
 _CASTING_QUANTITIES = frozenset(
     {
+        MODULUS_REFERENCE_VOLUME_QUANTITY,
         MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
         MODULUS_VOLUME_DEVIATION_QUANTITY,
+        SURFACE_BORDER_WIDTH_QUANTITY,
         ZONE_REFERENCE_VOLUME_QUANTITY,
     }
 )
@@ -280,6 +285,7 @@ class FeedingZonePanel(QDockWidget):
         self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll_area.setWidget(body)
         self.setWidget(self.scroll_area)
+        name_after_panel(self.scroll_area, self)
         fit_width_to_body(self.scroll_area)
 
         # Several rows may be chosen: they are the riser zones of the feeding routes.

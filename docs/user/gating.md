@@ -164,9 +164,13 @@ An ingate is the point where the metal enters the casting. Type its coordinates 
    it.
 4. **Delete:** click the marker, so that it is red, and press Delete. The ingates after it move up by
    one number. The panel always keeps one ingate, so deleting the only one empties its fields.
-5. Press Esc, or the button again, to end the placing. The markers stay.
+5. Press Esc, or the button again, to end the placing. The markers stay. After Esc in the 3D view,
+   the keyboard focus is on the button again if you can see the panel.
 
 You can still turn the view while you place ingates: drag anywhere but on a marker.
+
+Placing, moving and deleting in the 3D view need the mouse. With the keyboard, do the same in the
+panel: type or change the coordinates in the fields, and delete an ingate with "Remove".
 
 "Add an ingate" adds one without a point, and "Remove" beside an ingate deletes it. The calculation
 moves every point to the nearest point of the casting surface, however far away that is. The result
