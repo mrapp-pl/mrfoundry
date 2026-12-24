@@ -467,9 +467,13 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "Part of the solid is not resolved by the voxel grid: ..." Walls thinner than a voxel may be
   missing. Give a finer spacing or the thinnest wall.
 - "Part of the solid is not resolved by the voxel grid: N % of its surface has no voxel outside
-  the solid nearby ..." (gap check) A gap narrower than a voxel is closed, so the distance field
-  next to it is too large and an estimated thinnest wall reads "not determined". Only a finer voxel
-  spacing helps; giving the thinnest wall does not.
+  the solid nearby ..." (gap check) A gap narrower than a voxel is closed on the grid, which joins the
+  metal on both sides, and an estimated thinnest wall reads "not determined". A finer voxel spacing
+  helps; giving the thinnest wall does not. The text says that the distance field next to the gap is
+  too large. That holds for a gap between two separate bodies, where the distance is measured on the
+  grid. Next to a slot in one body it is measured to the faces of the slot and is right. Separate
+  bodies that touch on a curved face give this warning too, because their surface meshes leave
+  narrow slits between them: merge them in CAD.
 - "N % of the surface lies on sections with fewer voxels across them than required ..."
   (thin-section check) The distance field there and the thinnest-wall estimate are unreliable.
   Give a finer spacing or the thinnest wall.
