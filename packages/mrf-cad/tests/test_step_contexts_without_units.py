@@ -267,6 +267,88 @@ def test_an_unused_representation_does_not_change_the_unit_of_a_mapped_body(
     assert not unit.partly_in_meters
 
 
+def _with_entities(path: Path, entities: str) -> Path:
+    text = path.read_text(encoding="latin-1")
+    assert text.count("ENDSEC;\nEND-ISO") == 1
+    return _saved(path.parent, text.replace("ENDSEC;\nEND-ISO", entities + "ENDSEC;\nEND-ISO"))
+
+
+def _assert_warns_about_meters(path: Path, *expected: tuple[float, float]) -> None:
+    shape, unit = read_step_with_unit(path)
+    _assert_solids(shape, *expected)
+    assert unit.partly_in_meters
+    (message,) = _unit_messages(path)
+    assert "read as meters" in message
+
+
+@pytest.mark.parametrize("form", _FORMS)
+def test_a_component_without_units_that_is_mapped_too_is_read_as_meters(
+    tmp_path: Path, form: str
+) -> None:
+    # OCCT builds the body once, as the component, and places that one again.
+    path = _two_bodies(tmp_path, {LARGE_BODY}, form)
+    text = path.read_text(encoding="latin-1")
+    root = "SHAPE_REPRESENTATION('',(#11,#15,#19),"
+    assert text.count(root) == 1
+    _saved(tmp_path, text.replace(root, "SHAPE_REPRESENTATION('',(#11,#15,#19,#9001),"))
+    path = _with_entities(
+        path, "#9001 = MAPPED_ITEM('',#9002,#19);\n#9002 = REPRESENTATION_MAP(#11,#36);\n"
+    )
+    shape, unit = read_step_with_unit(path)
+    assert sorted(volume for volume, _x in _solids(shape)) == pytest.approx(
+        [SMALL[0], LARGE_IN_METERS[0], LARGE_IN_METERS[0]], rel=RTOL
+    )
+    assert unit.partly_in_meters
+    (message,) = _unit_messages(path)
+    assert "read as meters" in message
+
+
+_OPERATOR = (
+    "#9050 = CARTESIAN_TRANSFORMATION_OPERATOR_3D('','',$,#9051,#9052,#9053,1.,#9054);\n"
+    "#9051 = DIRECTION('',(1.,0.,0.));\n#9052 = DIRECTION('',(0.,1.,0.));\n"
+    "#9053 = CARTESIAN_POINT('',(100.,0.,0.));\n#9054 = DIRECTION('',(0.,0.,1.));\n"
+)
+
+
+@pytest.mark.parametrize("form", _FORMS)
+def test_a_position_given_by_an_operator_without_units_is_in_meters(
+    tmp_path: Path, form: str
+) -> None:
+    path = _two_bodies(tmp_path, {ROOT}, form)
+    text = path.read_text(encoding="latin-1")
+    placement = "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#723)"
+    assert text.count(placement) == 1
+    _saved(tmp_path, text.replace(placement, placement.replace("#723", "#9050")))
+    _assert_warns_about_meters(_with_entities(path, _OPERATOR), LARGE, (SMALL[0], 100.02))
+
+
+@pytest.mark.parametrize("form", _FORMS)
+def test_a_mapped_body_placed_by_an_operator_without_units_is_in_meters(
+    tmp_path: Path, form: str
+) -> None:
+    # The body is in millimeters here, and the representation that places it has no unit.
+    text = _mapped_body(tmp_path, "simple").read_text(encoding="latin-1")
+    (context,) = _CONTEXT_3D.findall(text)
+    text = text.replace(context, _FORMS[form]).replace(
+        f"#9006 {_FORMS['simple']}", f"#9006 {context}"
+    )
+    text = text.replace("MAPPED_ITEM('',#9002,#9003)", "MAPPED_ITEM('',#9002,#9050)")
+    _assert_warns_about_meters(
+        _with_entities(_saved(tmp_path, text), _OPERATOR), (LARGE[0], 100.03)
+    )
+
+
+@pytest.mark.parametrize("form", _FORMS)
+def test_an_unused_representation_of_a_used_body_is_not_read_as_meters(
+    tmp_path: Path, form: str
+) -> None:
+    path = _with_entities(
+        _two_bodies(tmp_path, set()),
+        f"#9001 = SHAPE_REPRESENTATION('',(#11,#37),#9002);\n#9002 {_FORMS[form]}\n",
+    )
+    _assert_read_in_the_unit_of_the_parts(path)
+
+
 @pytest.mark.parametrize("form", _FORMS)
 def test_a_cone_without_units_keeps_its_angle(tmp_path: Path, form: str) -> None:
     # The angle of a cone is a number in the file too: without a unit it is in radians.

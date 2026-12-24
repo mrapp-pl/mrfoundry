@@ -2350,9 +2350,10 @@ def _replace_unresolved_contexts(reader: STEPControl_Reader) -> None:
     OCCT does not resolve some contexts (``ContextOfItems`` is ``None``), for example the
     complex entity ``( GEOMETRIC_REPRESENTATION_CONTEXT(3) REPRESENTATION_CONTEXT(...) )``. It
     then drops the component of an assembly without a message, and reads the positions of the
-    parts in an assembly as meters. With a context it does resolve it does neither, so the
+    parts in an assembly as meters. With the context set here the component is built, and the
     representation is read as if the file had the simple entity
-    ``GEOMETRIC_REPRESENTATION_CONTEXT('','',3)`` there.
+    ``GEOMETRIC_REPRESENTATION_CONTEXT('','',3)`` there; :func:`_some_numbers_in_meters` says
+    in which unit.
     """
     context = StepGeom_GeometricRepresentationContext()
     context.Init(TCollection_HAsciiString(""), TCollection_HAsciiString(""), 3)
@@ -2369,11 +2370,14 @@ def _some_numbers_in_meters(entities: list[object], built: set[int]) -> bool:
     What OCCT does with such a representation was measured with the OCP build in uv.lock:
 
     - A context with units but without a length: always meters.
-    - A context without units: the geometry is in meters, unless a ``MAPPED_ITEM`` of a
+    - A context without units: the geometry is in meters, unless only a ``MAPPED_ITEM`` of a
       representation with a unit places it; then it is in that unit. The position of a part
       in an assembly is in the unit of the representation of the part that the placement
       names. If that one has no unit either, the position is in meters, and so is always the
-      origin of a part without a unit.
+      origin of a part without a unit. A position given by a
+      ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` is in meters too.
+
+    When it depends on the order in which OCCT builds the shapes, the answer is True.
 
     ``entities`` and ``built`` are the result of :func:`_transfer_results`. A representation
     that no product uses is not read, so it does not count.
@@ -2382,6 +2386,8 @@ def _some_numbers_in_meters(entities: list[object], built: set[int]) -> bool:
     without: list[StepShape_ShapeRepresentation] = []
     placed_by: dict[int, list[StepRepr_Representation]] = {}
     placements: list[StepRepr_RepresentationRelationshipWithTransformation] = []
+    # Representations OCCT can build without a mapped item.
+    own_shape: set[int] = set()
     for entity in entities:
         if isinstance(entity, StepShape_ShapeRepresentation):
             if _length_factor_mm(entity.ContextOfItems()) is None:
@@ -2393,13 +2399,21 @@ def _some_numbers_in_meters(entities: list[object], built: set[int]) -> bool:
                     placed_by.setdefault(id(mapped), []).append(entity)
         elif isinstance(entity, StepRepr_RepresentationRelationshipWithTransformation):
             placements.append(entity)
+        elif isinstance(entity, StepRepr_ShapeRepresentationRelationship):
+            own_shape.update((id(entity.Rep1()), id(entity.Rep2())))
+        elif isinstance(entity, StepShape_ShapeDefinitionRepresentation):
+            own_shape.add(id(entity.UsedRepresentation()))
 
     tied: set[int] = set()
     for placement in placements:
         part, assembly = id(placement.Rep1()), id(placement.Rep2())
         tied.update((part, assembly))
         operator = placement.TransformationOperator().ItemDefinedTransformation()
-        if operator is None or part in declared:
+        if operator is None:  # a CARTESIAN_TRANSFORMATION_OPERATOR_3D
+            if part not in declared or assembly not in declared:
+                return True
+            continue
+        if part in declared:
             continue
         if _is_away_from_origin(operator.TransformItem1()) or (
             assembly not in declared and _is_away_from_origin(operator.TransformItem2())
@@ -2409,8 +2423,9 @@ def _some_numbers_in_meters(entities: list[object], built: set[int]) -> bool:
     def in_unit_of_placing(representation: StepRepr_Representation) -> bool:
         pending, seen = [representation], {id(representation)}
         while pending:
-            placing = placed_by.get(id(pending.pop()), [])
-            if not placing:
+            key = id(pending.pop())
+            placing = placed_by.get(key, [])
+            if not placing or key in own_shape or key in tied:
                 return False
             for shape in placing:
                 if id(shape) in declared or id(shape) in seen:
@@ -2427,6 +2442,13 @@ def _some_numbers_in_meters(entities: list[object], built: set[int]) -> bool:
             if key in built or key in tied:
                 return True
             continue
+        if key not in built:
+            continue
+        if any(
+            isinstance(item.MappingTarget(), StepGeom_CartesianTransformationOperator3d)
+            for item, _mapped in _mapped_items(representation)
+        ):
+            return True
         items = map(representation.ItemsValue, range(1, representation.NbItems() + 1))
         if any(
             id(item) in built and not isinstance(item, StepRepr_MappedItem) for item in items
