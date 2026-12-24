@@ -1,6 +1,7 @@
 """``mrf hot-spots`` on small T0 projects (two cubes joined by a bar, a single cube)."""
 
 import argparse
+import dataclasses
 import io
 import os
 import re
@@ -9,13 +10,22 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
+from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.analysis.feeding_convergence import FeedingRouteComparison
+from mrfoundry.analysis.hot_spot_convergence import NeckComparison, compare_hot_spots
+from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots
 from mrfoundry.app import cli
 from mrfoundry.app.cli_hot_spots import (
+    _neck_comparison_line,
     _print_convergence,
     _print_convergence_cost,
+    _print_route_comparison,
     _spacing,
+    _uncertainty,
     run_hot_spots,
 )
 from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
@@ -24,8 +34,9 @@ from mrfoundry.app.field_analysis import ShownAnalysis
 from mrfoundry.app.hot_spot_cost import convergence_check_cost
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.position_text import format_position_mm
+from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.geometry.t0 import boxes_union_mesh
-from mrfoundry.mesh import CellLimitError
+from mrfoundry.mesh import CellLimitError, generate_voxel_grid
 from mrfoundry.project import load_project, save_project
 from mrfoundry.workflow import (
     analyze_hot_spots,
@@ -94,6 +105,13 @@ def _project(
     return project
 
 
+# Half a voxel diagonal is 3.464 mm at 4 mm, more than the radius of 3 mm.
+NECK_UNCERTAINTY = (
+    "(the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid; "
+    "the grid cannot tell whether the zones are connected here)"
+)
+
+
 @pytest.fixture(scope="module")
 def dumbbell(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return _project(tmp_path_factory.mktemp("hs"), DUMBBELL, "dumbbell")
@@ -117,7 +135,7 @@ def test_dumbbell_lists_two_zones_in_mm(dumbbell: Path, capsys: pytest.CaptureFi
         "zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 65.28 cm3, "
         "M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0",
         "necks: 1",
-        "neck: zones 1-2, radius 3 mm",
+        f"neck: zones 1-2, radius 3 mm {NECK_UNCERTAINTY}",
         "k = r / M is a number for comparison only, not a classification",
         "warnings: 1",
     ]
@@ -403,10 +421,13 @@ def test_convergence_prints_h_and_half_h(
         "shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 18 -> 19 mm",
         "match: zone 2 at h = zone 2 at h/2: position (98, 18, 18) mm -> (99, 19, 19) mm, "
         "shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 18 -> 19 mm",
+        "neck match: zones 1-2 at h = zones 1-2 at h/2: radius 3 -> 4 mm, change 1 mm "
+        "(limit 3.859 mm), true radius 0 to 6.464 mm by the grid at h, 3.606 to 5.732 mm at h/2",
         "largest shift 1.732 mm, largest offset 1.732 mm, limit 5.196 mm",
         "result: converged: every hot spot has a counterpart on the other grid and its "
         "position is within its offset limit (the shift can exceed the limit where the "
-        "geometry does not fix one position)",
+        "geometry does not fix one position); the necks change by no more than their limits, "
+        "which does not show that a radius is accurate (see the true radius that each grid allows)",
     ]
     assert "zones: 2" in out
     assert not any(line.startswith("feeding routes") for line in out)
@@ -518,12 +539,85 @@ def test_riser_zone_prints_routes(dumbbell: Path, capsys: pytest.CaptureFixture[
     assert out[start:] == [
         "feeding routes: riser zones 1",
         "route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 3 mm, max deficit 15 mm",
-        "neck: zones 1-2, radius 3 mm, far peak zone 2 r = 18 mm, deficit 15 mm",
+        f"neck: zones 1-2, radius 3 mm {NECK_UNCERTAINTY}, far peak zone 2 r = 18 mm, "
+        "deficit 15 mm",
         "unfed zones: none",
     ]
     assert not any(line.startswith("convergence") for line in out)
     assert "Heuvers criterion" in captured.err  # the warning of the route goes to stderr
     assert captured.out.replace(str(dumbbell), "").isascii()  # the folder can have any name
+
+
+def test_both_checks_compare_the_routes(dumbbell: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    args = ["hot-spots", str(dumbbell), "--convergence", "--riser-zone", "1"]
+    assert cli.main(args) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    # the values of the example in docs/cli.md
+    assert captured.out.splitlines()[-4:] == [
+        "unfed zones: none",
+        "route match: zone 2 at h = zone 2 at h/2: same route 2 -> 1, max deficit 15 -> 15 mm",
+        "route limit: zone 2: change of the max deficit up to 8.196 mm, true deficit "
+        "11.54 to 21.46 mm by the grid at h, 13.27 to 17.13 mm at h/2",
+        "route result: converged: every zone is fed on both grids or on none, and no largest "
+        "deficit changes by more than its limit",
+    ]
+
+
+def test_with_a_riser_on_every_zone_there_is_no_route_to_compare(
+    dumbbell: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    risers = ["--riser-zone", "1", "--riser-zone", "2"]
+    assert cli.main(["hot-spots", str(dumbbell), "--convergence", *risers]) == cli.EXIT_OK
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "route result: no zone without a riser, so there is no route to compare"
+    )
+
+
+def test_a_route_that_depends_on_the_grid_is_printed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The plate of issue #2491: at h the route of zone 4 takes the way past the largest block.
+    boxes = [
+        ((0.0, 0.0, 0.0), (0.13, 0.13, 0.0084)),
+        ((0.0, 0.0, 0.0), (0.053, 0.053, 0.053)),
+        ((0.0, 0.098, 0.0), (0.032, 0.13, 0.032)),
+        ((0.096, 0.0, 0.0), (0.13, 0.034, 0.034)),
+        ((0.101, 0.101, 0.0), (0.13, 0.13, 0.029)),
+    ]
+    mesh = boxes_union_mesh(boxes)
+    mesh.vertices = Rotation.random(random_state=np.random.default_rng(13)).apply(mesh.vertices)
+    stl, project = tmp_path / "plate.stl", tmp_path / "plate.mrcast"
+    mesh.export(stl, file_type="stl")
+    assert cli.main(["import", str(stl), "--unit", "m", "-o", str(project)]) == cli.EXIT_OK
+    assert cli.main(["analyze", str(project), "--spacing-mm", "4.5"]) == cli.EXIT_OK
+    capsys.readouterr()
+    args = ["hot-spots", str(project), "--convergence", "--riser-zone", "3"]
+    assert cli.main(args) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    out = captured.out.splitlines()
+    assert any(line.startswith("result: converged") for line in out)
+    assert any("route 4 -> 1 -> 3 at h, 4 -> 3 at h/2 (zone numbers at h)" in line for line in out)
+    assert out[-1] == "route result: not converged: the feeding depends on the grid (zones: 4)"
+    last = _warning_lines(captured.err)[-1]
+    assert "zone 4: largest deficit " in last
+    assert _warning_total(captured.out) == len(_warning_lines(captured.err))
+
+
+def test_routes_that_cannot_be_compared_are_said_so(capsys: pytest.CaptureFixture[str]) -> None:
+    result = FeedingRouteComparison(
+        riser_zones=(3,), fine=None, routes=(), unmatched_zones=(), not_compared="reason"
+    )
+    _print_route_comparison(result, sys.stdout)
+    assert capsys.readouterr().out == "route result: not compared: reason\n"
+    result = dataclasses.replace(
+        result, not_compared=None, unmatched_zones=(2,), unmatched_fine_zones=(5,)
+    )
+    _print_route_comparison(result, sys.stdout)
+    assert capsys.readouterr().out.splitlines() == [
+        "unmatched route: zone 2 at h has no counterpart at h/2",
+        "unmatched route: zone 5 at h/2 has no counterpart at h",
+        "route result: not fully checked: see the lines above",
+    ]
 
 
 def test_both_riser_zones_leave_no_route(
@@ -647,6 +741,9 @@ def test_unmatched_positions_use_the_spacing_of_their_own_grid() -> None:
         unmatched_coarse=(spot("coarse"),),
         unmatched_fine=(spot("fine"),),
         max_shift_m=None,
+        necks=(),
+        hot_spots_agree=False,
+        necks_agree=True,
         agrees=False,
     )
     result = SimpleNamespace(
@@ -660,3 +757,65 @@ def test_unmatched_positions_use_the_spacing_of_their_own_grid() -> None:
         "unmatched: zone 1 at h: position (12021, 0, 0) mm, r = 20 mm",
         "unmatched: zone 1 at h/2: position (12021.3, 0, 0) mm, r = 20 mm",
     ]
+
+
+def _printed_convergence(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> list[str]:
+    study = SimpleNamespace(coarse=coarse, fine=fine)
+    result = SimpleNamespace(comparison=compare_hot_spots(coarse, fine), study=study)
+    out = io.StringIO()
+    _print_convergence(result, out)  # type: ignore[arg-type]
+    return [line for line in out.getvalue().splitlines() if "neck" in line]
+
+
+def test_a_neck_on_one_grid_only_is_printed_as_not_converged() -> None:
+    mesh = boxes_union_mesh(DUMBBELL)
+    surface = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
+    coarse, fine = (
+        find_hot_spots(distance_field_m(generate_voxel_grid(surface, h))) for h in (0.004, 0.002)
+    )
+    assert _printed_convergence(dataclasses.replace(coarse, connections=()), fine) == [
+        "neck match: zones 1-2 at h = zones 1-2 at h/2: radius - -> 4 mm, widest way 0 -> 4 mm, "
+        "its change 4 mm (joined on one grid only)",
+        "result: not converged: the necks depend on the grid",
+    ]
+
+
+def test_necks_without_a_known_uncertainty_are_said_to_be_unchecked() -> None:
+    mesh = boxes_union_mesh(DUMBBELL)
+    surface = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
+    # Bare grids: their distances are measured to voxel centers.
+    coarse, fine = (
+        find_hot_spots(distance_field_m(generate_voxel_grid(surface, h).grid))
+        for h in (0.004, 0.002)
+    )
+    neck_line, verdict = _printed_convergence(coarse, fine)
+    assert neck_line.endswith("(no limit known, not checked)")
+    assert verdict.startswith("result: converged: ")
+    assert verdict.endswith("; not checked: the radius of 1 of 1 necks (no limit is known)")
+    resolved = find_hot_spots(distance_field_m(generate_voxel_grid(surface, 0.002))).connections[0]
+    assert _uncertainty(resolved) == (
+        "(the true radius can be up to 0.3944 mm smaller or 1.732 mm larger because of the voxel "
+        "grid)"
+    )
+    assert _uncertainty(coarse.connections[0]) == (
+        "(uncertainty not known: the distances were not measured to the surface)"
+    )
+
+
+def test_a_neck_beside_a_wider_way_prints_that_way() -> None:
+    neck = NeckComparison(
+        coarse_zones=(1, 4),
+        fine_zones=(1, 3),
+        coarse_radius_m=0.002,
+        fine_radius_m=None,
+        coarse_way_m=0.0035,
+        fine_way_m=0.00475,
+        coarse_range_m=(0.0, 0.008),
+        fine_range_m=(0.004, 0.007),
+        limit_m=0.005,
+    )
+    assert _neck_comparison_line(neck) == (
+        "neck match: zones 1-4 at h = zones 1-3 at h/2: radius 2 -> - mm, "
+        "widest way 3.5 -> 4.75 mm, its change 1.25 mm (limit 5 mm), "
+        "true radius 0 to 8 mm by the grid at h, 4 to 7 mm at h/2"
+    )

@@ -17,7 +17,8 @@ from mrfoundry.analysis import modulus as analysis_modulus
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
 from mrfoundry.analysis.hot_spots import HOT_SPOT_METHOD, HOT_SPOT_METHOD_VERSION
 from mrfoundry.analysis.modulus import MODULUS_METHOD_VERSION
-from mrfoundry.assistant.call_log import LoggedWarning, NumberOrigin
+from mrfoundry.assistant.call_log import CallLog, LoggedWarning, NumberOrigin
+from mrfoundry.assistant.comparison import EVEN_FLOW_CODE, UNKNOWN_ERROR_CODE, comparison_tool
 from mrfoundry.assistant.tool_data import (
     Count,
     CubicMeters,
@@ -101,6 +102,7 @@ OLDER_ANALYSIS_CODE: Final = "older_analysis"
 PROGRAM_WARNING_CODES: Final = frozenset(
     {*(code.value for code in WarningCode), *(code.value for code in ImportWarningCode)}
     | {OLD_MODULUS_METHOD_CODE, INCONSISTENT_MODULUS_CODE, OLDER_ANALYSIS_CODE}
+    | {UNKNOWN_ERROR_CODE, EVEN_FLOW_CODE}
 )
 """Every code that a warning of these tools has. A stored analysis can hold any other text."""
 
@@ -921,6 +923,14 @@ GATING_CALCULATION: Final = Tool(
 )
 
 
-def read_only_registry() -> ToolRegistry:
-    """Return a new registry with the read-only tools."""
-    return ToolRegistry([MODEL_SUMMARY, MODULUS_AND_HOT_SPOTS, FEEDING_ZONES, GATING_CALCULATION])
+def read_only_registry(log: CallLog | None = None) -> ToolRegistry:
+    """Return a new registry with the read-only tools.
+
+    With the ``log`` of the conversation, there is also the tool that compares results in it.
+    """
+    registry = ToolRegistry(
+        [MODEL_SUMMARY, MODULUS_AND_HOT_SPOTS, FEEDING_ZONES, GATING_CALCULATION]
+    )
+    if log is not None:
+        registry.register(comparison_tool(log))
+    return registry

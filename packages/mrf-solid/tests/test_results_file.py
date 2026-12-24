@@ -243,11 +243,12 @@ def test_random_floats_and_nan_payloads_survive(tmp_path: Path) -> None:
     field = frozen(np.where(ids == 0, odd_nan, finite))
     metal_only = frozen(np.where(ids == METAL, finite, odd_nan))
     end_s = float(np.nextafter(2.0, 3.0))
+    begun_s, solid_s = np.sort(end_s * rng.random((2, *shape)), axis=0)
     expected = result(
         domain=MaterialDomain(ids, (0.0, 0.0, 0.0), (0.1, 0.1, 0.1), TABLE),
         outputs=(OutputState(end_s, field, metal_only, *rng.random(2).tolist()),),
-        liquidus_time_s=metal_only,
-        solidification_time_s=metal_only,
+        liquidus_time_s=frozen(np.where(ids == METAL, begun_s, odd_nan)),
+        solidification_time_s=frozen(np.where(ids == METAL, solid_s, odd_nan)),
         thermocouples=(),
         end_time_s=end_s,
         provenance={"floats": rng.random(500).tolist()},
@@ -264,7 +265,8 @@ def test_arrays_that_are_not_contiguous_are_saved(tmp_path: Path) -> None:
     assert not field.flags.c_contiguous
     given = result(
         domain=grid(ids),
-        outputs=(OutputState(2.0, field, None, 0.0, 0.0),),
+        outputs=(OutputState(400.0, field, None, 0.0, 0.0),),
+        end_time_s=400.0,
         liquidus_time_s=field,
         solidification_time_s=field,
         thermocouples=(),
@@ -413,7 +415,7 @@ def in_three_directions(
         domain=replace(grid(), material_ids=ids),
         outputs=tuple(
             OutputState(
-                time_s=float(n),
+                time_s=1000.0 * (n + 1),  # the last one after every freezing time
                 temperature_k=frozen(1000.0 * (n + 1) + cell),
                 solid_fraction=frozen(np.where(metal, cell / 1000.0 + n, NAN)),
                 stored_heat_change_j=0.0,
@@ -421,7 +423,7 @@ def in_three_directions(
             )
             for n in range(output_count)
         ),
-        end_time_s=float(output_count - 1),
+        end_time_s=1000.0 * output_count,
         liquidus_time_s=frozen(np.where(metal, cell + 0.25, NAN)),
         solidification_time_s=frozen(np.where(metal, cell + 0.5, NAN)),
         thermocouples=(),
@@ -645,6 +647,35 @@ def test_the_same_result_gives_the_same_bytes(tmp_path: Path) -> None:
 
 # --- what is refused before it is written ---------------------------------------------------
 
+
+def times(first_s: float, second_s: float) -> NDArray[np.float64]:
+    """Freezing times of the two metal cells of :func:`grid`."""
+    return frozen([[[NAN], [first_s], [second_s], [NAN]]])
+
+
+@pytest.mark.parametrize(
+    ("liquidus_s", "solid_s"),
+    [
+        (0.0, 0.0),
+        (2.0, 2.0),
+        (np.nextafter(2.0, 3.0), np.nextafter(2.0, 3.0)),  # the rounding of the last step
+        (np.nextafter(1.0, 2.0), 1.0),
+        (1.0, NAN),
+        (NAN, NAN),
+    ],
+)
+def test_freezing_times_at_the_limits_are_those_of_a_run(
+    tmp_path: Path, liquidus_s: float, solid_s: float
+) -> None:
+    given = result(
+        liquidus_time_s=times(0.5, liquidus_s), solidification_time_s=times(1.5, solid_s)
+    )
+    save_solidification_result(given, tmp_path / "results.h5")
+    assert_same(load_solidification_result(tmp_path / "results.h5"), given)
+
+
+LATE = 1.0 + 8.0 * float(np.finfo(np.float64).eps)
+"""Later by more than the rounding of the solver, as a factor."""
 BAD_FIELD = frozen(np.zeros((1, 4, 1)))
 TWO_D: Any = (0.0, 0.0)
 BAD_RESULTS: dict[str, tuple[dict[str, Any], str]] = {
@@ -659,6 +690,27 @@ BAD_RESULTS: dict[str, tuple[dict[str, Any], str]] = {
     "infinite time": (
         {"solidification_time_s": frozen([[[NAN], [math.inf], [NAN], [NAN]]])},
         "infinite",
+    ),
+    "time before the start": ({"liquidus_time_s": times(-1e-9, NAN)}, "must not be negative"),
+    "solid before the start": (
+        {"solidification_time_s": times(-1.0, NAN)},
+        "solidification_time_s must not be negative",
+    ),
+    "time after the end": (
+        {"liquidus_time_s": times(NAN, LATE * 2.0)},
+        "liquidus_time_s must not be after the end",
+    ),
+    "solid after the end": (
+        {"solidification_time_s": times(LATE * 2.0, NAN)},
+        "solidification_time_s must not be after the end",
+    ),
+    "solid before it began to freeze": (
+        {"liquidus_time_s": times(LATE / 3.0, NAN)},
+        "liquidus_time_s must not be after solidification_time_s",
+    ),
+    "solid without having begun": (
+        {"liquidus_time_s": times(NAN, NAN)},
+        "needs a liquidus_time_s",
     ),
     "temperature outside the domain": (
         {"outputs": (replace(state(2.0), temperature_k=BAD_FIELD),)},
@@ -1708,7 +1760,8 @@ def result_to_fill_a_disk(cells: int) -> SolidificationResult:
     ids = np.full(field.shape, METAL, dtype=np.uint8)
     return result(
         domain=replace(grid(), material_ids=ids),
-        outputs=(OutputState(2.0, field, field, 0.0, 0.0),),
+        outputs=(OutputState(900.0, field, field, 0.0, 0.0),),
+        end_time_s=900.0,
         liquidus_time_s=field,
         solidification_time_s=field,
         thermocouples=(),

@@ -1583,3 +1583,84 @@ def test_a_typed_parting_height_is_kept_when_alt_and_a_letter_press_a_button(
     key = getattr(Qt.Key, f"Key_{letter.upper()}")
     _press_in_height_field(window, key, Qt.KeyboardModifier.AltModifier, job)
     _assert_height_taken_over(window)
+
+
+def test_the_verdict_names_the_necks_and_their_warnings_are_translated(
+    analyzed: MainWindow,
+) -> None:
+    from mrfoundry.analysis.hot_spot_convergence import (
+        NECK_RADIUS_CHANGE_QUANTITY,
+        NECK_RADIUS_UNCHECKED_QUANTITY,
+        NECK_UNMATCHED_QUANTITY,
+    )
+    from mrfoundry.core.validity import RuleWarning, WarningCode
+
+    _find(analyzed)
+    panel = _panel(analyzed)
+    _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
+    result = panel.convergence
+    assert result is not None
+    assert "Result: every hot spot has a counterpart" in panel.convergence_label.text()
+    (neck,) = result.comparison.necks
+    warnings = tuple(
+        RuleWarning(code=WarningCode.OUT_OF_RANGE, quantity=quantity, value=value, message="raw")
+        for quantity, value in (
+            (NECK_RADIUS_CHANGE_QUANTITY, 0.0025),
+            (NECK_UNMATCHED_QUANTITY, 0.0035),
+            (NECK_RADIUS_UNCHECKED_QUANTITY, 3.0),
+        )
+    )
+    lost = replace(neck, fine_way_m=0.0, fine_radius_m=None, warning=warnings[1])
+    panel.set_convergence(
+        replace(result, comparison=replace(result.comparison, necks=(lost,), warnings=warnings))
+    )
+    text = panel.convergence_label.text()
+    assert "Result: the necks depend on the grid." in text
+    changed, unmatched, unchecked = _warning_items(text)
+    assert changed.startswith(
+        "When the voxel spacing is halved, the radius of a neck changes by 2.5 mm, "
+    )
+    assert unmatched.startswith(
+        "A neck with a radius of 3.5 mm found at one voxel spacing does not exist at the other"
+    )
+    assert "was not checked (necks: 3)" in unchecked
+
+    analyzed.set_language("pl")
+    text = panel.convergence_label.text()
+    assert "Wynik: przewężenia zależą od siatki." in text
+    changed, unmatched, unchecked = _warning_items(text)
+    assert "promień przewężenia zmienia się o 2,5 mm" in changed
+    assert "Przewężenie o promieniu 3,5 mm" in unmatched
+    assert "(przewężenia: 3)" in unchecked
+
+
+def test_the_warnings_of_the_route_comparison_have_a_message_in_both_languages(
+    analyzed: MainWindow,
+) -> None:
+    from mrfoundry.analysis.feeding_convergence import (
+        FEEDING_DEFICIT_CHANGE_QUANTITY,
+        FEEDING_FED_ON_ONE_GRID_QUANTITY,
+        FEEDING_ROUTES_UNCHECKED_QUANTITY,
+    )
+    from mrfoundry.project import AnalysisWarning
+
+    warnings = [
+        AnalysisWarning(code="out_of_range", quantity=quantity, value=value, message="raw")
+        for quantity, value in (
+            (FEEDING_DEFICIT_CHANGE_QUANTITY, 0.0125),
+            (FEEDING_FED_ON_ONE_GRID_QUANTITY, 0.004),
+            (FEEDING_ROUTES_UNCHECKED_QUANTITY, 3.0),
+        )
+    ]
+    message = analyzed.field_panel.warning_message
+    changed, one_grid, unchecked = map(message, warnings)
+    assert "feeding route of a zone changes by 12.5 mm, more than" in changed
+    assert "Plan for at least the larger deficit, or check on a finer grid." in changed
+    assert one_grid.startswith("A feeding zone is fed at one voxel spacing and unfed at the other.")
+    assert "was not checked (zones: 3)" in unchecked
+
+    analyzed.set_language("pl")
+    changed, one_grid, unchecked = map(message, warnings)
+    assert "drodze zasilania strefy zmienia się o 12,5 mm" in changed
+    assert one_grid.startswith("Strefa zasilania jest zasilana przy jednym rozmiarze woksela")
+    assert "(strefy: 3)" in unchecked
