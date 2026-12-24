@@ -1649,6 +1649,8 @@ def test_the_result_arrays_are_read_only() -> None:
         (700.0, 500.0, {"liquidus", "solidus"}),
         (851.0, 750.0, {"liquidus"}),
         (850.0, 749.0, {"solidus"}),
+        (850.001, 750.0, {"liquidus"}),
+        (850.0 + 1e-10, 750.0, set()),
     ],
 )
 def test_a_freezing_range_that_contradicts_the_table_warns(

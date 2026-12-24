@@ -292,14 +292,17 @@ def _require_liquid(
         given = _entry(alloy, name)
         if given is None or not isinstance(given.entry, ScalarProperty):
             continue
-        # Only rounding is let through. How far two sources may differ is not known here.
+        # Only rounding is let through. How far the two may differ is an open question of issue
+        # #2495.
+        # An enthalpy table is made with these two values, so there they always agree.
         if not math.isclose(given.entry.value, frozen_by_k, rel_tol=_ROUNDING_RTOL):
             notes.warn(
                 WarningCode.LOW_CONFIDENCE,
                 f"{alloy.id}.{name}",
-                f"{alloy.id} contradicts itself: its {name} is {given.entry.value:.10g} K, but in "
-                f"the table that the run uses freezing {what} at {frozen_by_k:.10g} K; if the "
-                "table is the wrong one of the two, all solidification times are wrong",
+                f"the {name} of {alloy.id} is {given.entry.value:.10g} K, but in the "
+                f"solid_fraction table freezing {what} at {frozen_by_k:.10g} K, a difference of "
+                f"{abs(given.entry.value - frozen_by_k):.3g} K; the run uses the table, so its "
+                "solidification times are only as good as that",
                 given.entry.value,
             )
 
