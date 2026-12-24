@@ -5,7 +5,8 @@
 IDs of :mod:`mrfoundry.rules.gating`:
 
 1. the heights of the casting (:func:`~mrfoundry.analysis.gating_inputs.casting_heights`) and
-   its fill volume profile (:func:`~mrfoundry.analysis.fill_profile.fill_volume_profile`);
+   its fill volume profile (:func:`~mrfoundry.analysis.fill_profile.fill_volume_profile`),
+   checked at the metal level;
 2. the effective head from the real shape
    (:func:`~mrfoundry.rules.fill_profile.effective_head_from_fill_profile`), and the
    literature head ``G1`` next to it for comparison;
@@ -592,7 +593,13 @@ def calculate_gating(
         )
     head = metal_level - heights.reference_level_m
     profile = steps.take(
-        fill_volume_profile(mesh, up, gate_level_m=inputs.gate_level_m, layer_count=layer_count)
+        fill_volume_profile(
+            mesh,
+            up,
+            gate_level_m=inputs.gate_level_m,
+            metal_level_m=metal_level,
+            layer_count=layer_count,
+        )
     )
     fill_head = steps.take(
         effective_head_from_fill_profile(

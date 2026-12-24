@@ -13,7 +13,12 @@ from typing import Any
 import numpy as np
 import pytest
 
-from mrfoundry.analysis.fill_profile import FILL_VOLUME_QUANTITY, fill_volume_profile
+from mrfoundry.analysis.fill_profile import (
+    FILL_HEAD_ERROR_QUANTITY,
+    FILL_VOLUME_QUANTITY,
+    MAX_LAYER_COUNT,
+    fill_volume_profile,
+)
 from mrfoundry.analysis.gating_inputs import (
     CASTING_HEIGHT_ABOVE_GATE_QUANTITY,
     casting_heights,
@@ -987,3 +992,42 @@ def test_overlapping_bodies_have_no_mass_so_they_are_an_error() -> None:
     assert [w.quantity for w in profile.warnings] == [FILL_VOLUME_QUANTITY]
     with pytest.raises(ValueError, match="does not enclose the casting volume"):
         calculate_gating(mesh, UP_Z, _inputs())
+
+
+def _stem_with_nearly_flat_plate() -> SurfaceMesh:
+    """A stem 0.2 m high and, in its lower half, a plate 0.1 mm thick that rises by 1e-6 m."""
+    stem = _box((-0.02, 0.0, 0.0), (-0.01, 0.01, 0.2))
+    plate = _box((0.0, 0.0, 0.0), (1.0, 0.01, 1.0))
+    x, y, z = plate.vertices_m.T
+    vertices = np.column_stack([x, y, 0.0501 + 1e-4 * z + 1e-6 * x])
+    return SurfaceMesh.from_arrays(
+        np.vstack([stem.vertices_m, vertices]),
+        np.vstack([stem.faces, plate.faces + len(stem.vertices_m)]),
+        merge_vertices=False,
+    )
+
+
+def test_the_profile_is_checked_at_the_metal_level() -> None:
+    # Issue #1894: the metal stops 1e-6 m above the plate. As a slab the plate starts to fill
+    # half its rise higher.
+    metal, stem, plate = 0.050202, 1e-4, 1e-2
+    lower = 0.0501 + 5e-7
+    volume = stem * metal + plate * 1e-4
+    time = 2.0 * stem * math.sqrt(metal)
+    time += 2.0 * plate * (math.sqrt(metal - lower) - math.sqrt(metal - lower - 1e-4))
+    exact = (volume / time) ** 2
+    inputs = _inputs(metal_level_m=metal, ingates=(IngateInput((-0.015, 0.0, 0.0)),))
+    mesh = _stem_with_nearly_flat_plate()
+
+    result = calculate_gating(mesh, UP_Z, inputs)
+    assert result.value.head_m in result.value.volume_profile.levels_above_gate_m
+    assert result.value.fill_head.effective_head_m == pytest.approx(exact, rel=0.01)
+    assert FILL_HEAD_ERROR_QUANTITY not in [warning.quantity for warning in result.warnings]
+
+    # With no level left for the plate, one warning names the metal level.
+    result = calculate_gating(mesh, UP_Z, inputs, layer_count=MAX_LAYER_COUNT)
+    warning = _warning(result, FILL_HEAD_ERROR_QUANTITY)
+    assert warning.code is WarningCode.LOW_CONFIDENCE
+    assert "at the given metal level, 0.050202 m along up" in warning.message
+    assert warning.value is not None
+    assert abs(result.value.fill_head.effective_head_m / exact - 1.0) < warning.value

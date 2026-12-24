@@ -6,6 +6,7 @@ model with the cross-sections in closed form. That checks the mathematics, not t
 there are no measured pours to compare with.
 """
 
+import itertools
 import math
 from collections.abc import Callable
 
@@ -807,3 +808,302 @@ def test_a_metal_level_close_to_the_bottom_has_the_documented_error() -> None:
     exact = head * (5.0 / 16.0) ** 2
     assert value == pytest.approx(exact, rel=0.017)
     assert value != pytest.approx(exact, rel=0.01)
+
+
+# ---------------------------------------------------------------------------
+# A given metal level (issue #1894)
+# ---------------------------------------------------------------------------
+
+
+def _cross_section(mesh: SurfaceMesh, level: float) -> float:
+    """Cross-section at a level that no corner lies at: the projected faces below it."""
+    corners = mesh.triangles_m
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    a, b, c = np.sort(corners[:, :, 2], axis=1).T
+    with np.errstate(divide="ignore", invalid="ignore"):
+        lower = (level - a) ** 2 / ((b - a) * (c - a))
+        upper = 1.0 - (c - level) ** 2 / ((c - b) * (c - a))
+    share = np.where(level < b, lower, upper)
+    share = np.where(level <= a, 0.0, np.where(level >= c, 1.0, share))
+    return float(-np.sum(normals[:, 2] / 2.0 * share))
+
+
+def _exact_head(mesh: SurfaceMesh, head: float, gate: float = 0.0) -> float:
+    """Effective head of the part of the mesh below the metal level, integrated exactly.
+
+    Between two corners the cross-section is a parabola in the level. With the root of the head
+    ``r`` as the variable the volume has an integrand of degree 5 and the time one of degree 4,
+    which three Gauss points integrate exactly.
+    """
+    metal = gate + head
+    corners = np.unique(mesh.vertices_m[:, 2])
+    levels = np.unique(np.concatenate([corners[corners < metal], [min(metal, corners[-1])]]))
+    if levels[0] < gate < levels[-1]:
+        levels = np.union1d(levels, [gate])
+    points, weights = np.polynomial.legendre.leggauss(3)
+    volume = time = 0.0
+    for lower, upper in itertools.pairwise(levels):
+        # Below the gate the metal enters at the full head.
+        if upper <= gate:
+            z = (lower + upper) / 2.0 + (upper - lower) / 2.0 * points
+            part = sum(w * _cross_section(mesh, level) for w, level in zip(weights, z, strict=True))
+            volume += part * (upper - lower) / 2.0
+            time += part * (upper - lower) / 2.0 / math.sqrt(head)
+            continue
+        start, end = math.sqrt(metal - lower), math.sqrt(metal - upper)
+        half = (upper - lower) / (start + end) / 2.0
+        for point, weight in zip(points, weights, strict=True):
+            step = half * (1.0 - point)
+            root = start - step
+            area = _cross_section(mesh, lower + step * (start + root))
+            volume += weight * half * 2.0 * root * area
+            time += weight * half * 2.0 * area
+    return (volume / time) ** 2
+
+
+def _turned(mesh: SurfaceMesh, angle_deg: float) -> SurfaceMesh:
+    """The mesh turned about the x axis and put on the ground."""
+    angle = math.radians(angle_deg)
+    rotation = np.array(
+        [
+            [1.0, 0.0, 0.0],
+            [0.0, math.cos(angle), -math.sin(angle)],
+            [0.0, math.sin(angle), math.cos(angle)],
+        ]
+    )
+    vertices = mesh.vertices_m @ rotation.T
+    vertices[:, 2] -= vertices[:, 2].min()
+    return SurfaceMesh.from_arrays(vertices, mesh.faces, merge_vertices=False)
+
+
+def _cylinder(radius: float, height: float, sections: int = 48) -> SurfaceMesh:
+    angles = 2.0 * np.pi * np.arange(sections) / sections
+    x, y = radius * np.cos(angles), radius * np.sin(angles)
+    ring = np.vstack([np.column_stack([x, y, 0.0 * x + z]) for z in (0.0, height)])
+    vertices = np.vstack([ring, [[0.0, 0.0, 0.0], [0.0, 0.0, height]]])
+    k = np.arange(sections)
+    n = (k + 1) % sections
+    faces = np.vstack(
+        [
+            np.column_stack([k, n, sections + n]),
+            np.column_stack([k, sections + n, sections + k]),
+            np.column_stack([0 * k + 2 * sections, n, k]),
+            np.column_stack([0 * k + 2 * sections + 1, sections + k, sections + n]),
+        ]
+    )
+    return SurfaceMesh.from_arrays(vertices, faces)
+
+
+def _stem_with_plate(rise: float) -> SurfaceMesh:
+    """A stem 0.2 m high with a plate 0.1 mm thick in its lower half, 100 times its area."""
+    box = _box((0.0, 0.0, 0.0), (1.0, 0.01, 1.0))
+    x, y, z = box.vertices_m.T
+    plate = SurfaceMesh.from_arrays(
+        np.column_stack([x, y, PLATE_BOTTOM_M + PLATE_THICKNESS_M * z + rise * x]),
+        box.faces,
+        merge_vertices=False,
+    )
+    return _merge(_box((-0.02, 0.0, 0.0), (-0.01, 0.01, 0.2)), plate)
+
+
+PLATE_BOTTOM_M = 0.0501
+PLATE_THICKNESS_M = 1e-4
+PLATE_TOP_M = PLATE_BOTTOM_M + PLATE_THICKNESS_M
+SOLIDS: dict[str, Callable[[], SurfaceMesh]] = {
+    "box": lambda: _box((0.0, 0.0, 0.0), (0.1, 0.1, 0.2)),
+    "flat plate": lambda: _stem_with_plate(0.0),
+    "nearly flat plate": lambda: _stem_with_plate(1e-5),
+    "tilted plate": lambda: _turned(_box((0.0, 0.0, 0.0), (0.2, 0.3, 0.01)), 20.0),
+    "standing cylinder": lambda: _cylinder(0.05, 0.2),
+    "lying cylinder": lambda: _turned(_cylinder(0.05, 0.2), 90.0),
+    "tilted cylinder": lambda: _turned(_cylinder(0.05, 0.2), 40.0),
+    "sphere": lambda: _turned(sphere(0.05, 2).mesh, 10.0),
+}
+
+
+def test_the_exact_integration_of_the_tests_agrees_with_closed_forms() -> None:
+    slabs = [(0.0, 0.2, 1e-4), (PLATE_BOTTOM_M, PLATE_TOP_M, 1e-2)]
+    for head in (PLATE_BOTTOM_M + 5e-5, 0.052, 0.2, 0.3):
+        assert _exact_head(SOLIDS["flat plate"](), head) == pytest.approx(
+            _slabs_head(slabs, head), rel=1e-9
+        )
+    mesh, ramps = _nearly_flat_plate(1.6e-3, 1e-4, 4.0, whole=True)
+    assert _exact_head(mesh, 0.2) == pytest.approx(_ramps_head(ramps, 0.2), rel=1e-9)
+    # int 3 z^2 dz / sqrt(H - z) from 0 to H is 16 H^2.5 / 5: quadratic cross-sections.
+    cone = SHAPES["point_down"][0]()
+    assert _exact_head(cone, 0.1) == pytest.approx(0.1 * (5.0 / 16.0) ** 2, rel=1e-9)
+    # The full head below the gate.
+    assert _exact_head(cone, 0.1, gate=0.2) == pytest.approx(0.1, rel=1e-12)
+
+
+@pytest.mark.parametrize("rise", [1e-9, 1e-6, 1e-5, 1e-4])
+@pytest.mark.parametrize("above_m", [1e-6, 1e-5, 1e-4])
+def test_a_nearly_flat_plate_just_below_a_metal_level_in_the_lower_half(
+    rise: float, above_m: float
+) -> None:
+    mesh = _stem_with_plate(rise)
+    head = PLATE_TOP_M + rise + above_m
+    exact = _exact_head(mesh, head)
+    result = fill_volume_profile(mesh, UP_Z, gate_level_m=0.0, metal_level_m=head)
+    assert not result.warnings
+    assert head in result.value.levels_above_gate_m
+    assert _head_of(result.value, head) == pytest.approx(exact, rel=0.01)
+
+
+def test_without_the_metal_level_that_plate_has_a_large_error_and_no_warning() -> None:
+    # The case of issue #1894: the reason to give the metal level.
+    mesh = _stem_with_plate(1e-6)
+    head = PLATE_TOP_M + 2e-6
+    profile = _profile(mesh)
+    assert _head_of(profile, head) > 3.0 * _exact_head(mesh, head)
+
+
+@pytest.mark.parametrize("solid", SOLIDS)
+@pytest.mark.parametrize("gate_share", [-0.3, 0.0, 0.37])
+@pytest.mark.parametrize("layers", [1, 7, 40])
+def test_the_bound_at_the_metal_level_is_an_upper_bound(
+    solid: str, gate_share: float, layers: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # No room for more levels and no limit, so the warning always shows the bound.
+    monkeypatch.setattr("mrfoundry.analysis.fill_profile._MAX_LEVELS", layers + 3)
+    monkeypatch.setattr("mrfoundry.analysis.fill_profile._HEAD_ERROR_LIMIT", 1e-15)
+    mesh = SOLIDS[solid]()
+    height = float(mesh.vertices_m[:, 2].max())
+    gate = gate_share * height
+    borders = np.linspace(0.0, height, layers + 1)[[layers // 3, (2 * layers) // 3, layers]]
+    metals = [border + step for border in borders for step in (0.0, 1e-16, 1e-12, 1e-9, 1e-5)]
+    metals += [border - step for border in borders for step in (1e-16, 1e-12, 1e-9, 1e-5)]
+    metals += [PLATE_TOP_M + 2e-5, 0.03 * height, 0.51 * height, 1.3 * height]
+    checked = 0
+    for metal in metals:
+        if metal <= max(gate, 0.0) + 1e-6:
+            continue
+        result = fill_volume_profile(
+            mesh, UP_Z, gate_level_m=gate, metal_level_m=metal, layer_count=layers
+        )
+        assert len(result.value.levels_above_gate_m) <= layers + 3
+        bound = 0.0
+        if result.warnings:
+            (warning,) = result.warnings
+            assert warning.value is not None
+            if "with the metal level" not in warning.message:
+                bound = warning.value
+        error = _head_of(result.value, metal - gate) / _exact_head(mesh, metal - gate, gate) - 1.0
+        # Rounding of a level counts with its root.
+        assert abs(error) <= bound * (1.0 + 1e-9) + 1e-6, metal
+        checked += 1
+    assert checked >= 6
+
+
+def test_the_bound_is_reached_by_a_jump_at_the_middle_root(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # One layer below the metal level, and the cross-section doubles where the root of the head
+    # is half of that at the bottom: the worst shape of the derivation.
+    monkeypatch.setattr("mrfoundry.analysis.fill_profile._MAX_LEVELS", 3)
+    head = 0.08
+    mesh = _slabs_mesh([(0.0, 0.2, 1e-3), (0.75 * head, 0.2, 1e-3)])
+    result = fill_volume_profile(mesh, UP_Z, gate_level_m=0.0, metal_level_m=head, layer_count=1)
+    assert result.value.levels_above_gate_m == (0.0, head, 0.2)
+    (warning,) = result.warnings
+    error = _head_of(result.value, head) / _exact_head(mesh, head) - 1.0
+    assert warning.value == pytest.approx(error, rel=1e-9)
+
+
+def test_a_bound_above_the_limit_gives_one_warning_that_names_the_metal_level() -> None:
+    # The equal layers and the metal level take all the levels.
+    gate, metal = 0.0333, PLATE_TOP_M + 2e-6
+    mesh = _stem_with_plate(1e-6)
+    result = fill_volume_profile(
+        mesh, UP_Z, gate_level_m=gate, metal_level_m=metal, layer_count=MAX_LAYER_COUNT
+    )
+    (warning,) = result.warnings
+    assert warning.code is WarningCode.LOW_CONFIDENCE
+    assert warning.quantity == FILL_HEAD_ERROR_QUANTITY
+    assert "at the given metal level, 0.050202 m along up and 0.016902 m above the gate" in (
+        warning.message
+    )
+    assert "fewer equal layers than 998" in warning.message
+    assert "worst of those checked" not in warning.message
+    assert warning.valid_range is not None
+    assert warning.valid_range.max is not None
+    assert warning.value is not None
+    assert warning.value > warning.valid_range.max
+    error = _head_of(result.value, metal - gate) / _exact_head(mesh, metal - gate, gate) - 1.0
+    assert abs(error) <= warning.value
+    # The advice helps.
+    assert not fill_volume_profile(
+        mesh, UP_Z, gate_level_m=gate, metal_level_m=metal, layer_count=900
+    ).warnings
+
+
+def test_the_metal_level_takes_the_place_of_a_level_when_all_are_in_use() -> None:
+    gate, metal = 0.0333, 0.0777
+    result = fill_volume_profile(
+        _box((0.0, 0.0, 0.0), (0.1, 0.1, 0.2)),
+        UP_Z,
+        gate_level_m=gate,
+        metal_level_m=metal,
+        layer_count=MAX_LAYER_COUNT,
+    )
+    levels = result.value.levels_above_gate_m
+    assert len(levels) == MAX_LAYER_COUNT + 2
+    assert 0.0 in levels
+    assert metal - gate in levels
+    assert levels[0] == -gate
+    assert levels[-1] == 0.2 - gate
+    volumes = [0.01 * (level + gate) for level in levels]
+    assert result.value.cumulative_volumes_m3 == pytest.approx(volumes, rel=1e-12, abs=1e-18)
+
+
+def test_the_given_metal_level_gets_its_levels_before_the_others() -> None:
+    # The plates need more levels than there are, but the given metal level lies far above them.
+    mesh, _ = _nearly_flat_plates(60)
+    (warning,) = fill_volume_profile(mesh, UP_Z, gate_level_m=0.0).warnings
+    assert "given metal level" not in warning.message
+    (with_metal,) = fill_volume_profile(mesh, UP_Z, gate_level_m=0.0, metal_level_m=0.6).warnings
+    # The profile is still coarse for other metal levels, and the message says which is which.
+    assert "the worst of those checked; at the given metal level, 0.6 m along up" in (
+        with_metal.message
+    )
+    # Just above one of them it is refined there.
+    metal = 0.11 + 5e-5 + 2e-9
+    result = fill_volume_profile(mesh, UP_Z, gate_level_m=0.0, metal_level_m=metal)
+    (other,) = result.warnings
+    assert "the worst of those checked; at the given metal level" in other.message
+    assert _head_of(result.value, metal) == pytest.approx(_exact_head(mesh, metal), rel=0.01)
+
+
+@pytest.mark.parametrize(("gate", "metal"), [(0.0, 0.0), (0.0, -0.1), (0.1, 0.1), (0.1, 0.05)])
+def test_a_metal_level_that_fills_nothing_changes_nothing(gate: float, metal: float) -> None:
+    mesh = _stem_with_plate(1e-6)
+    assert fill_volume_profile(
+        mesh, UP_Z, gate_level_m=gate, metal_level_m=metal
+    ) == fill_volume_profile(mesh, UP_Z, gate_level_m=gate)
+
+
+@pytest.mark.parametrize("metal", [0.2, 0.2 + 1e-16, 0.05, 0.05 - 7e-18, 0.21, 5.0])
+def test_a_metal_level_at_a_level_or_above_the_top_adds_no_level(metal: float) -> None:
+    mesh = SOLIDS["box"]()
+    assert fill_volume_profile(mesh, UP_Z, gate_level_m=0.0, metal_level_m=metal) == (
+        fill_volume_profile(mesh, UP_Z, gate_level_m=0.0)
+    )
+
+
+def test_the_metal_level_is_absolute_along_up_like_the_gate_level() -> None:
+    mesh = _stem_with_plate(1e-6)
+    lifted = SurfaceMesh.from_arrays(
+        mesh.vertices_m + np.array([0.0, 0.0, 1.0]), mesh.faces, merge_vertices=False
+    )
+    metal = PLATE_TOP_M + 2e-6
+    low = fill_volume_profile(mesh, UP_Z, gate_level_m=0.0, metal_level_m=metal).value
+    high = fill_volume_profile(lifted, UP_Z, gate_level_m=1.0, metal_level_m=1.0 + metal).value
+    assert _head_of(high, metal) == pytest.approx(_head_of(low, metal), rel=1e-5)
+
+
+def test_an_invalid_metal_level_is_an_error() -> None:
+    box = SOLIDS["box"]()
+    with pytest.raises(ValueError, match="metal_level_m = nan is not a finite number"):
+        fill_volume_profile(box, UP_Z, gate_level_m=0.0, metal_level_m=math.nan)
+    with pytest.raises(TypeError, match="metal_level_m must be a number"):
+        fill_volume_profile(box, UP_Z, gate_level_m=0.0, metal_level_m=True)
