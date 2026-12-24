@@ -19,7 +19,9 @@ from OCP.StepGeom import (
 from OCP.StepRepr import (
     StepRepr_ItemDefinedTransformation,
     StepRepr_MappedItem,
+    StepRepr_PropertyDefinitionRepresentation,
     StepRepr_Representation,
+    StepRepr_RepresentationRelationship,
     StepRepr_RepresentationRelationshipWithTransformation,
     StepRepr_ShapeRepresentationRelationshipWithTransformation,
 )
@@ -75,7 +77,7 @@ def _placement_operator_problems(model: StepData_StepModel) -> list[str]:
       mirrors, or whose origin is not a 3D point (:func:`_operator_problems`);
     - OCCT does not resolve the target of the mapped item (it is ``None``), for example an
       operator written as a complex entity: OCCT leaves the whole transformation out;
-    - the target of a mapped item that places a shape is of another type, or its origin is not
+    - the target of a mapped item that places a 3D shape is of another type, or its origin is not
       one OCCT reads (:func:`_mapped_shape_problems`);
     - the operator of the relationship is something else than a
       ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` or an ``ITEM_DEFINED_TRANSFORMATION`` between
@@ -84,10 +86,11 @@ def _placement_operator_problems(model: StepData_StepModel) -> list[str]:
     - the relationship that places a component is itself not in the form OCCT reads
       (:func:`_component_problems`).
 
-    Every placement of the file is checked, also one no shape uses, for example in a drawing
-    next to the model. A mapped item with another resolved target is reported only if it
-    places a 3D shape (:func:`_shape_placing_items`): a 2D operator, for example, is
-    valid in a drawing. The transformation is not corrected, because OCCT builds the shape.
+    A mapped item is checked only if OCCT builds a shape from it (:func:`_shape_placing_items`):
+    a drawing next to the model can show a view or a symbol at a scale (#2290). A target that is
+    resolved and is no 3D operator is reported only for a 3D shape (:func:`_is_3d`), because a 2D
+    operator is valid in a 2D one. Every assembly placement is checked, also one no shape uses.
+    The transformation is not corrected, because OCCT builds the shape.
     """
     problems: list[str] = []
     placing = _shape_placing_items(model)
@@ -96,6 +99,8 @@ def _placement_operator_problems(model: StepData_StepModel) -> list[str]:
         entity = model.Value(index)
         found: list[str] = []
         if isinstance(entity, StepRepr_MappedItem):
+            if id(entity) not in placing:
+                continue
             target = entity.MappingTarget()
             if target is None:
                 found = [
@@ -104,7 +109,7 @@ def _placement_operator_problems(model: StepData_StepModel) -> list[str]:
                 ]
             elif isinstance(target, StepGeom_CartesianTransformationOperator3d):
                 found = _operator_problems(target)
-            elif id(entity) in placing:
+            elif _is_3d(entity.MappingSource().MappedRepresentation()):
                 found = _mapped_shape_problems(entity)
         elif isinstance(entity, StepRepr_RepresentationRelationshipWithTransformation):
             found = _relationship_problems(entity)
@@ -115,24 +120,38 @@ def _placement_operator_problems(model: StepData_StepModel) -> list[str]:
 
 
 def _shape_placing_items(model: StepData_StepModel) -> dict[int, StepRepr_MappedItem]:
-    """The mapped items of ``model`` that place a 3D shape, by the ``id`` of the Python object.
+    """The mapped items of ``model`` that place a shape, by the ``id`` of the Python object.
 
     OCCT builds a shape only from a mapped item in a shape representation that maps another
-    shape representation. One in a drawing (``DRAUGHTING_MODEL``) or in a presentation view is
-    left out, and so is one that maps a 2D drawing (:func:`_is_3d`), which may use a 2D
-    operator. Whether a product of the file uses the representation is not checked.
+    shape representation, and only when the first one is used: a definition
+    (``SHAPE_DEFINITION_REPRESENTATION``) or a relationship names it, or a mapped item that
+    places a shape maps it. An item in a drawing (``DRAUGHTING_MODEL``) or in a presentation
+    view is left out, and so is one in a symbol that only a drawing uses. A definition or a
+    relationship counts whatever it belongs to, also when OCCT does not follow it.
 
-    OCP returns the same Python object for the same OCCT entity while it is alive; the values
-    of the result keep the items alive.
+    OCP returns the same Python object for the same OCCT entity while it is alive; ``entities``
+    keeps them alive here, and the values of the result keep the items alive.
     """
+    entities = [model.Value(index) for index in range(1, model.NbEntities() + 1)]
+    pending: list[StepRepr_Representation | None] = []
+    for entity in entities:
+        if isinstance(entity, StepRepr_PropertyDefinitionRepresentation):
+            pending.append(entity.UsedRepresentation())
+        elif isinstance(entity, StepRepr_RepresentationRelationship):
+            pending.extend((entity.Rep1(), entity.Rep2()))
     placing: dict[int, StepRepr_MappedItem] = {}
-    for index in range(1, model.NbEntities() + 1):
-        entity = model.Value(index)
-        if not isinstance(entity, StepShape_ShapeRepresentation):
+    seen: set[int] = set()
+    while pending:
+        representation = pending.pop()
+        if not isinstance(representation, StepShape_ShapeRepresentation):
             continue
-        for item, mapped in _mapped_items(entity):
-            if isinstance(mapped, StepShape_ShapeRepresentation) and _is_3d(mapped):
+        if id(representation) in seen:
+            continue
+        seen.add(id(representation))
+        for item, mapped in _mapped_items(representation):
+            if isinstance(mapped, StepShape_ShapeRepresentation):
                 placing[id(item)] = item
+                pending.append(mapped)
     return placing
 
 
