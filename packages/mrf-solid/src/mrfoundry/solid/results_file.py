@@ -31,18 +31,27 @@ import hashlib
 import json
 import math
 import os
+import stat
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, BinaryIO, Final, Literal, NoReturn
+from typing import Annotated, Any, BinaryIO, Final, Literal, NoReturn
 
 import h5py
 import numpy as np
 from numpy.typing import NDArray
-from pydantic import BaseModel, ConfigDict, TypeAdapter
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    FailFast,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
 
 from mrfoundry.core.tempfiles import create_temp_file
-from mrfoundry.core.validity import RuleWarning
+from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import (
     Alignment,
     MaterialCategory,
@@ -95,8 +104,10 @@ MAX_JSON_BYTES: Final = 16 * 1024**2
 
 A software safety limit, not a physical constant. Parsed JSON can take tens of times the memory
 of its text (every empty list is an object of its own), so the byte limit of the whole file is
-too loose for it. The documents of a run are a few hundred kilobytes at most; they grow with the
-number of materials and thermocouples, not with the grid or the steps.
+too loose for it. The documents grow with the materials, the thermocouples, the warnings and the
+requested output times, which the provenance lists, but not with the grid or the steps. Those of
+an ordinary run take kilobytes; a million output times take more than the cap, so such a result
+is refused when it is saved.
 """
 
 _HDF5_SIGNATURE: Final = b"\x89HDF\r\n\x1a\n"
@@ -105,6 +116,9 @@ _HDF5_SIGNATURE: Final = b"\x89HDF\r\n\x1a\n"
 _HDF5_VERSION_BOUNDS: Final = ("v108", "v108")
 # Longest text attribute that is read; the longest one written is a SHA-256 of 64 characters.
 _MAX_ATTRIBUTE_BYTES: Final = 256
+# Longest part of a message that can hold text of the file, so that no file fills a log. Long
+# enough for the name and the reason of any error of a file that is only damaged.
+_MAX_REASON_CHARS: Final = 300
 # What h5py makes of the errors of the HDF5 library, and what a damaged value can raise in the
 # checks of the classes a result is built from.
 _CONTENT_ERRORS: Final = (
@@ -192,9 +206,26 @@ _DOCUMENTS: Final = (_RUN, _WARNINGS, _PROVENANCE)
 
 
 class _Document(BaseModel):
-    """Part of ``run_json``: exact types, no unknown names, finite numbers."""
+    """Part of a JSON document: exact types, no unknown names, finite numbers.
+
+    pydantic keeps about 2 kB for every fault it finds, so a small file with millions of faults
+    could take all memory. A list therefore stops at its first bad item (``FailFast``), and
+    unknown names are one fault, however many there are.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True, allow_inf_nan=False)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _known_names(cls, given: object) -> object:
+        if isinstance(given, dict):
+            for name in given:
+                if name not in cls.model_fields:
+                    raise ValueError(f"unknown name {_shortened(repr(name))}")
+        return given
+
+
+type _ListOf[T] = Annotated[list[T], FailFast()]
 
 
 class _MaterialDocument(_Document):
@@ -212,20 +243,21 @@ class _PlaneDocument(_Document):
 
 class _AlignmentDocument(_Document):
     bounding_box: bool
-    planes: list[_PlaneDocument]
+    # One per axis at most. Alignment checks that too, but takes minutes for a file full of planes.
+    planes: Annotated[_ListOf[_PlaneDocument], Field(max_length=3)]
 
 
 class _ThermocoupleDocument(_Document):
     name: str
-    position_m: list[float]
-    cell: list[int]
+    position_m: _ListOf[float]
+    cell: _ListOf[int]
     material: str
     interpolated: bool
 
 
 class _TimeStepDocument(_Document):
     time_step_s: float
-    # JSON has no infinity; the text is the one RuleWarning writes.
+    # JSON has no infinity; the text is the one of RuleWarning.
     limit_s: float | Literal["Infinity"]
     safety_factor: float
     limiting_material: str | None
@@ -235,17 +267,35 @@ class _TimeStepDocument(_Document):
 class _RunDocument(_Document):
     """Everything of a result that is neither an array, a warning nor the provenance."""
 
-    materials: list[_MaterialDocument]
+    materials: _ListOf[_MaterialDocument]
     alignment: _AlignmentDocument
-    thermocouples: list[_ThermocoupleDocument]
+    thermocouples: _ListOf[_ThermocoupleDocument]
     time_step: _TimeStepDocument
     end_time_s: float
     remelted_cells: int
-    assumptions: list[str]
-    source_keys: list[str]
+    assumptions: _ListOf[str]
+    source_keys: _ListOf[str]
 
 
-_WARNING_LIST: Final = TypeAdapter(tuple[RuleWarning, ...])
+class _RangeDocument(_Document):
+    min: float | Literal["-Infinity", "Infinity"]
+    max: float | Literal["-Infinity", "Infinity"]
+    unit: str
+
+
+class _WarningDocument(_Document):
+    """A RuleWarning in ``warnings_json``, whose own fields take other types as well."""
+
+    code: str
+    message: str
+    quantity: str
+    value: float | Literal["-Infinity", "Infinity", "NaN"] | None
+    valid_range: _RangeDocument | None
+
+
+_RUN_DOCUMENT: Final = TypeAdapter(_RunDocument)
+_WARNING_DOCUMENTS: Final = TypeAdapter(_ListOf[_WarningDocument])
+_WARNINGS_TO_WRITE: Final = TypeAdapter(tuple[RuleWarning, ...])
 
 
 # --- what a result must keep --------------------------------------------------------------
@@ -254,6 +304,23 @@ _WARNING_LIST: Final = TypeAdapter(tuple[RuleWarning, ...])
 def _require(condition: object, message: str) -> None:
     if not condition:
         raise ValueError(message)
+
+
+def _shortened(text: str) -> str:
+    """``text`` cut to a length that fits a message."""
+    return text if len(text) <= _MAX_REASON_CHARS else text[:_MAX_REASON_CHARS] + "..."
+
+
+def _reason(error: Exception) -> str:
+    """Why ``error`` was raised, in a text of bounded length.
+
+    The text of a ValidationError lists every fault with its input; the first one is enough.
+    """
+    if isinstance(error, ValidationError):
+        first = error.errors(include_url=False, include_context=False, include_input=False)[0]
+        where = ".".join(str(part) for part in first["loc"])
+        return _shortened(f"{where}: {first['msg']}" if where else first["msg"])
+    return _shortened(str(error))
 
 
 def _check_array(array: object, name: str, shape: Shape) -> None:
@@ -581,6 +648,14 @@ def _arrays_of(result: SolidificationResult) -> dict[str, _Array]:
 
 def _documents_of(result: SolidificationResult) -> dict[str, bytes]:
     domain, step = result.domain, result.time_step
+    for plane in domain.alignment.planes:
+        _check_text(plane.name, "the name of a reference plane")
+    for record in result.thermocouples:
+        _check_text(record.name, "the name of a thermocouple")
+    for text in result.assumptions:
+        _check_text(text, "an assumption")
+    for text in result.source_keys:
+        _check_text(text, "a source key")
     run = _RunDocument(
         materials=[
             _MaterialDocument(
@@ -637,9 +712,17 @@ def _documents_of(result: SolidificationResult) -> dict[str, bytes]:
     return {
         _RUN: _to_json(run.model_dump()),
         # RuleWarning writes its own non-finite numbers as text.
-        _WARNINGS: _WARNING_LIST.dump_json(result.warnings),
+        _WARNINGS: _WARNINGS_TO_WRITE.dump_json(result.warnings),
         _PROVENANCE: provenance,
     }
+
+
+def _check_text(text: str, what: str) -> None:
+    """Refuse half of a surrogate pair, which Python keeps in a text but UTF-8 cannot write."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError(f"{what} is not valid text: {text!r}") from error
 
 
 def _to_json(value: object) -> bytes:
@@ -765,8 +848,8 @@ def load_solidification_result(
         IsADirectoryError: ``path`` is a directory.
         OSError: the file cannot be opened or read (for example :class:`PermissionError`, or
             ``errno.EIO`` from a disk); its content may be intact.
-        CorruptedResultsFileError: the file is not a solidification results file, or it is
-            damaged, incomplete or changed.
+        CorruptedResultsFileError: the file is not a solidification results file or not a
+            regular file (a named pipe, a device), or it is damaged, incomplete or changed.
         ResultsFileTooLargeError: the file declares more than ``max_uncompressed_bytes`` of data,
             or a JSON document above :data:`MAX_JSON_BYTES`. Nothing of it was read.
         UnsupportedResultsVersionError: the format version is unknown or, as the subclass
@@ -776,14 +859,18 @@ def load_solidification_result(
     name = os.fspath(path)
     if os.path.isdir(name):
         raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), name)
-    with open(name, "rb") as handle:
+    with open(name, "rb", opener=_open_without_waiting) as handle:
+        status = os.fstat(handle.fileno())
+        if not stat.S_ISREG(status.st_mode):
+            raise CorruptedResultsFileError(
+                f"{name} is not a results file: it is not a regular file"
+            )
         stream = _Stream(handle)
         try:
             if stream.read(len(_HDF5_SIGNATURE)) != _HDF5_SIGNATURE:
                 raise CorruptedResultsFileError(f"{name} is not a results file: it is not HDF5")
-            file_bytes = os.fstat(handle.fileno()).st_size
             with h5py.File(stream, "r") as file:
-                result = _Reader(file, name).read(file_bytes, max_uncompressed_bytes)
+                result = _Reader(file, name).read(status.st_size, max_uncompressed_bytes)
             stream.raise_error()
         except (*_CONTENT_ERRORS, ResultsFileError) as error:
             if stream.error is not None:
@@ -792,8 +879,23 @@ def load_solidification_result(
                 raise OSError(stream.error.errno, reason, name) from error
             if isinstance(error, ResultsFileError):
                 raise
-            raise CorruptedResultsFileError(f"{name} is damaged: {error}") from error
+            # A traceback prints the text of the cause too, so a cause with a long one is left out.
+            cause = None if isinstance(error, ValidationError) or _is_long(error) else error
+            raise CorruptedResultsFileError(f"{name} is damaged: {_reason(error)}") from cause
     return result
+
+
+def _open_without_waiting(path: str, flags: int) -> int:
+    """Open a file for :func:`open`, but do not wait for the other end of a named pipe.
+
+    What was opened is checked afterwards, on the open file: a check before could be of another
+    file. Windows has neither the flag nor named pipes in folders.
+    """
+    return os.open(path, flags | getattr(os, "O_NONBLOCK", 0))
+
+
+def _is_long(error: Exception) -> bool:
+    return len(str(error)) > _MAX_REASON_CHARS
 
 
 class _Reader:
@@ -807,6 +909,7 @@ class _Reader:
     def read(self, file_bytes: int, max_uncompressed_bytes: int) -> SolidificationResult:
         # The version first: a newer file may differ in everything else.
         self._check_version()
+        _check_attributes(self._file, "the root group", ("format", "format_version"))
         self._open_datasets()
         sizes = {name: _byte_count(self._shape(name), name) for name in self._arrays()}
         sizes |= {name: self._datasets[name].id.get_type().get_size() for name in _DOCUMENTS}
@@ -817,7 +920,7 @@ class _Reader:
             sum(sizes.values()) <= file_bytes,
             f"it declares {sum(sizes.values())} bytes of data but has only {file_bytes} bytes",
         )
-        run = _RunDocument.model_validate(self._json(_RUN))
+        run = self._validated(_RUN, _RUN_DOCUMENT)
         self._check_shapes(run)
         result = self._result(run)
         _check_result(result)
@@ -886,6 +989,9 @@ class _Reader:
                     and _is_scalar(dataset.id),
                     f"{name} must be one text of fixed length",
                 )
+            _check_attributes(
+                dataset, name, ("sha256", "units") if name in _ARRAYS else ("sha256",)
+            )
             self._datasets[name] = dataset
 
     def _check_shapes(self, run: _RunDocument) -> None:
@@ -982,10 +1088,27 @@ class _Reader:
             ),
             end_time_s=run.end_time_s,
             assumptions=tuple(run.assumptions),
-            warnings=_WARNING_LIST.validate_json(self._document(_WARNINGS)),
+            warnings=self._warnings(),
             source_keys=tuple(run.source_keys),
             provenance=provenance,
         )
+
+    def _warnings(self) -> tuple[RuleWarning, ...]:
+        documents = self._validated(_WARNINGS, _WARNING_DOCUMENTS)
+        try:
+            return tuple(_warning_of(document) for document in documents)
+        except ValidationError as error:
+            reason = _reason(error)
+        raise ValueError(f"{_WARNINGS}: {reason}")
+
+    def _validated[T](self, name: str, adapter: TypeAdapter[T]) -> T:
+        """The JSON document ``name``, with a short error that names it."""
+        value = self._json(name)
+        try:
+            return adapter.validate_python(value)
+        except ValidationError as error:
+            reason = _reason(error)
+        raise ValueError(f"{name}: {reason}")
 
     def _arrays(self) -> list[str]:
         return [name for name in _ARRAYS if name in self._datasets]
@@ -1028,6 +1151,7 @@ class _Reader:
             self._document(name).decode("utf-8"),
             parse_constant=_reject_constant,
             parse_float=_finite_float,
+            object_pairs_hook=_unique_names,
         )
         _to_json(value)  # an escaped half of a surrogate pair is no text and could not be saved
         return value
@@ -1053,6 +1177,28 @@ class _Reader:
         return bytes(value[()]).decode("ascii")
 
 
+def _check_attributes(owner: h5py.HLObject, what: str, names: tuple[str, ...]) -> None:
+    # Counted, so that a file with millions of attributes is not listed.
+    _require(
+        h5py.h5a.get_num_attrs(owner.id) == len(names)
+        and all(h5py.h5a.exists(owner.id, name.encode("ascii")) for name in names),
+        f"{what} must have these attributes and no other: {', '.join(names)}",
+    )
+
+
+def _warning_of(given: _WarningDocument) -> RuleWarning:
+    bounds = given.valid_range
+    return RuleWarning(
+        code=WarningCode(given.code),
+        message=given.message,
+        quantity=given.quantity,
+        value=None if given.value is None else float(given.value),
+        valid_range=None
+        if bounds is None
+        else ValidityRange(min=float(bounds.min), max=float(bounds.max), unit=bounds.unit),
+    )
+
+
 def _is_scalar(item: h5py.h5a.AttrID | h5py.h5d.DatasetID) -> bool:
     return bool(item.get_space().get_simple_extent_type() == h5py.h5s.SCALAR)
 
@@ -1070,5 +1216,12 @@ def _reject_constant(literal: str) -> NoReturn:
 def _finite_float(literal: str) -> float:
     # A number too large for a float (1e999) would become infinity.
     value = float(literal)
-    _require(math.isfinite(value), f"the number {literal} is out of range")
+    _require(math.isfinite(value), f"the number {literal[:20]} is out of range")
+    return value
+
+
+def _unique_names(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    # json.loads keeps the last of several values; other programs may take the first.
+    value = dict(pairs)
+    _require(len(value) == len(pairs), "a JSON object has a name twice")
     return value

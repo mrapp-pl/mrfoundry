@@ -43,18 +43,18 @@ Little-endian, SI units. `(nx, ny, nz)` is the shape of the grid, `n` the number
 | `thermocouple_time_s` | float64 | `s` | `(s + 1,)` | Time zero and the end of every step. Missing without thermocouples. |
 | `thermocouple_temperature_k` | float64 | `K` | `(c, s + 1)` | One curve per thermocouple, in the order of `run_json`. Missing without thermocouples. |
 
-Every dataset, the JSON documents included, has the attribute `sha256`: the SHA-256 of its bytes in C order, as 64 hexadecimal digits. HDF5 does not protect the data of a contiguous dataset, so without it a damaged field would load as other temperatures.
+A dataset has no other attributes than the ones named here, and neither has the root group. Every dataset, the JSON documents included, has the attribute `sha256`: the SHA-256 of its bytes in C order, as 64 hexadecimal digits. HDF5 does not protect the data of a contiguous dataset, so without it a damaged field would load as other temperatures.
 
 Each dataset is one contiguous block without compression. Which precision and which compression to use is an open question of ADR 0014; until it is settled the file takes the simplest storage that loses nothing. A run with `n` output states on `N` cells needs about `16 · n · N` bytes for the fields.
 
 ## 3. JSON documents
 
-Scalar datasets with one text of fixed length, UTF-8, strict JSON (no `NaN` or `Infinity` literals).
+Scalar datasets with one text of fixed length, UTF-8, strict JSON: no `NaN` or `Infinity` literals, no number beyond the range of float64, and no name twice in one object. Types are exact: a number is never written as text (apart from the texts for non-finite numbers below), and `true` is not a number.
 
 | Dataset | Content |
 |---|---|
 | `run_json` | Everything that is neither an array, a warning nor the provenance; see below. |
-| `warnings_json` | A list of the warnings (`mrfoundry.core.validity.RuleWarning`). A non-finite number is the text `"Infinity"`, `"-Infinity"` or `"NaN"`. |
+| `warnings_json` | A list of the warnings (`mrfoundry.core.validity.RuleWarning`), each with `code`, `message`, `quantity`, `value` (or `null`) and `valid_range` (`null`, or `min`, `max` and `unit`). A non-finite number is the text `"Infinity"`, `"-Infinity"` or `"NaN"`. |
 | `provenance_json` | `SolidificationResult.provenance`: the solver, the resolved materials, the initial and outer conditions and the settings of the run. |
 
 The names in `run_json`:
@@ -82,24 +82,26 @@ A file may come from anywhere, so everything it declares is checked before its d
 | `path` does not exist | `FileNotFoundError` |
 | `path` is a directory | `IsADirectoryError` |
 | The file cannot be opened, or the disk or network share fails while it is read | `OSError` that names `path` |
-| Not an HDF5 file, or an HDF5 file without the right `format` | `CorruptedResultsFileError` |
+| Not a regular file (a named pipe, a device), not an HDF5 file, or an HDF5 file without the right `format` | `CorruptedResultsFileError` |
 | `format_version` newer than the code knows; checked before anything but `format` | `NewerResultsVersionError` |
 | Any other unknown `format_version` | `UnsupportedResultsVersionError` |
 | A dataset is missing or unexpected, is a group or a soft or external link, or is not one contiguous block in this file (chunked, compressed, virtual, stored in another file) | `CorruptedResultsFileError` |
-| Wrong data type or unit | `CorruptedResultsFileError` |
+| Wrong data type or unit, or an attribute that is missing or that the format does not have | `CorruptedResultsFileError` |
 | All datasets together declare more than `max_uncompressed_bytes`, or a JSON document more than `MAX_JSON_BYTES` | `ResultsFileTooLargeError` with `size_bytes` and `limit_bytes` |
 | The datasets declare more bytes than the file has | `CorruptedResultsFileError` |
 | A shape does not match the grid, the number of outputs, thermocouples or steps | `CorruptedResultsFileError` |
-| A checksum does not match, JSON is not valid or has an unknown name, or the file is truncated | `CorruptedResultsFileError` |
+| A checksum does not match, JSON is not strict or has a wrong type, an unknown name or a name twice, or the file is truncated | `CorruptedResultsFileError` |
 | The values are not those of a run: NaN in the wrong cells, times not increasing, a material ID or a material that the table does not hold, a thermocouple outside the grid | `CorruptedResultsFileError` (`ValueError` when saving) |
 | HDF5 cannot read its own structures | `CorruptedResultsFileError` |
 
+A message names the first problem only and quotes at most a short piece of the file, however many problems there are.
+
 Limits, both software safety limits and not physical constants:
 
-- `DEFAULT_MAX_RESULTS_BYTES`, 8 GiB for all datasets. Everything that is read stays in memory. It holds four output states with a solid fraction on the largest grid that `mrf-mesh` builds by default (1e8 cells). Pass `max_uncompressed_bytes` for more; saving has the same limit, so that a file which was saved also opens.
-- `MAX_JSON_BYTES`, 16 MiB per document, because parsed JSON can take tens of times the memory of its text.
+- `DEFAULT_MAX_RESULTS_BYTES`, 8 GiB for all datasets. Everything that is read stays in memory. It holds four output states with a solid fraction on the largest grid that `mrf-mesh` builds by default (1e8 cells). Pass `max_uncompressed_bytes` for more; saving has the same limit, so that a file which was saved also opens with the default. A file saved with a raised limit needs the raised limit to load as well.
+- `MAX_JSON_BYTES`, 16 MiB per document, because parsed JSON can take tens of times the memory of its text. The documents grow with the materials, the thermocouples, the warnings and the requested output times (they are in the provenance): a run with a million irregular output times gives 18 MB and is refused when it is saved. This limit cannot be raised.
 
-What the checks do not cover: the structures of the file are parsed by the HDF5 library itself, so its own defects remain a risk for a file made to attack it. A SHA-256 finds damage; it does not prove who wrote the file.
+What the checks do not cover: whether the values are plausible (a temperature of 1e9 K or a solid fraction of 2 loads), and whether the provenance agrees with the rest of the file. It is returned as it is. Also, the structures of the file are parsed by the HDF5 library itself, so its own defects remain a risk for a file made to attack it. A SHA-256 finds damage; it does not prove who wrote the file.
 
 ## 6. Not in the file
 

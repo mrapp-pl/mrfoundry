@@ -10,10 +10,12 @@ import json
 import math
 import os
 import random
+import re
 import struct
 import subprocess
 import sys
 import textwrap
+import traceback
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import fields, replace
@@ -193,7 +195,9 @@ def saved(tmp_path: Path) -> Path:
 def in_a_new_process(script: str, *arguments: object) -> subprocess.CompletedProcess[str]:
     """Run ``script`` with the folder of this file and ``arguments`` in ``sys.argv``."""
     command = [sys.executable, "-c", textwrap.dedent(script), Path(__file__).parent, *arguments]
-    return subprocess.run([str(part) for part in command], capture_output=True, text=True)
+    return subprocess.run(
+        [str(part) for part in command], capture_output=True, text=True, timeout=60
+    )
 
 
 # --- round trip ---------------------------------------------------------------------------
@@ -380,6 +384,124 @@ def test_the_layout_is_the_documented_one(saved: Path) -> None:
         assert f"`{name}`" in text
 
 
+def test_every_name_in_the_file_holds_what_it_says(saved: Path) -> None:
+    """Read without the module: a round trip cannot see two names swapped on both sides."""
+    given = result(
+        outputs=(state(0.0), replace(state(2.0), stored_heat_change_j=3.25, outer_heat_j=-4.5)),
+        thermocouples=(
+            replace(curve("first", 1000.0), interpolated=True),
+            replace(curve("second", 300.0), cell=(0, 3, 0), material="fictitious_sand"),
+        ),
+        source_keys=("Fixture2000", "Fixture2001"),
+    )
+    save_solidification_result(given, saved)
+    first, second = given.outputs
+    domain, curves = given.domain, given.thermocouples
+    expected: dict[str, tuple[str, Any]] = {
+        "material_ids": ("1", domain.material_ids),
+        "origin_m": ("m", domain.origin_m),
+        "spacing_m": ("m", domain.spacing_m),
+        "output_time_s": ("s", [0.0, 2.0]),
+        "temperature_k": ("K", [first.temperature_k, second.temperature_k]),
+        "solid_fraction": ("1", [first.solid_fraction, second.solid_fraction]),
+        "stored_heat_change_j": ("J", [first.stored_heat_change_j, 3.25]),
+        "outer_heat_j": ("J", [first.outer_heat_j, -4.5]),
+        "liquidus_time_s": ("s", given.liquidus_time_s),
+        "solidification_time_s": ("s", given.solidification_time_s),
+        "thermocouple_time_s": ("s", curves[0].time_s),
+        "thermocouple_temperature_k": ("K", [record.temperature_k for record in curves]),
+    }
+    values = [np.asarray(value).tobytes() for _, value in expected.values()]
+    assert len(set(values)) == len(values), "two datasets with the same values prove nothing"
+    with h5py.File(saved, "r") as file:
+        assert set(file) == {*expected, "run_json", "warnings_json", "provenance_json"}
+        for name, (unit, value) in expected.items():
+            assert file[name].attrs["units"] == unit.encode(), name
+            np.testing.assert_array_equal(file[name][()], np.asarray(value), err_msg=name)
+        run = json.loads(file["run_json"][()])
+        warnings = json.loads(file["warnings_json"][()])
+        assert json.loads(file["provenance_json"][()]) == given.provenance
+    assert run == {
+        "materials": [
+            {"material_id": 1, "material": "fictitious_alloy", "category": "casting"},
+            {"material_id": 7, "material": "fictitious_sand", "category": "sand"},
+        ],
+        "alignment": {
+            "bounding_box": True,
+            "planes": [
+                {
+                    "name": "plan de joint n° 1",
+                    "axis": "z",
+                    "coordinate_m": 0.1 + 0.2,
+                    "placement": "voxel_centers",
+                }
+            ],
+        },
+        "thermocouples": [
+            {
+                "name": "first",
+                "position_m": [0.1, 0.2, 1.0 / 3.0],
+                "cell": [0, 1, 0],
+                "material": "fictitious_alloy",
+                "interpolated": True,
+            },
+            {
+                "name": "second",
+                "position_m": [0.1, 0.2, 1.0 / 3.0],
+                "cell": [0, 3, 0],
+                "material": "fictitious_sand",
+                "interpolated": False,
+            },
+        ],
+        "time_step": {
+            "time_step_s": 0.7,
+            "limit_s": 1.4,
+            "safety_factor": 0.5,
+            "limiting_material": "fictitious_alloy",
+            "step_count": 3,
+        },
+        "end_time_s": 2.0,
+        "remelted_cells": 1,
+        "assumptions": ["The mold is full.", "Nothing moves."],
+        "source_keys": ["Fixture2000", "Fixture2001"],
+    }
+    assert warnings == [
+        {
+            "code": "out_of_range",
+            "message": "too few cells: 细胞 < 1",
+            "quantity": "cells",
+            "value": 0.0,
+            "valid_range": {"min": 1.0, "max": "Infinity", "unit": "1"},
+        },
+        {
+            "code": "non_finite",
+            "message": "infinite",
+            "quantity": "t",
+            "value": "-Infinity",
+            "valid_range": None,
+        },
+        {
+            "code": "low_confidence",
+            "message": "no value",
+            "quantity": "t",
+            "value": None,
+            "valid_range": None,
+        },
+    ]
+
+
+def test_the_file_has_checksums_of_its_structures_and_no_times(saved: Path) -> None:
+    # The version of the superblock is the byte after the signature; 2 came with HDF5 1.8 and is
+    # the first with a checksum. The headers of the objects have a signature from then on.
+    content = saved.read_bytes()
+    assert content[8] == 2
+    headers = [match.start() for match in re.finditer(b"OHDR", content)]
+    with h5py.File(saved, "r") as file:
+        assert len(headers) == 1 + len(file)  # the root group and every dataset
+    # The flags are two bytes after the signature; bit 5 says that times are stored.
+    assert [content[start + 5] & 0x20 for start in headers] == [0] * len(headers)
+
+
 def test_the_json_in_the_file_is_strict(saved: Path) -> None:
     def refuse(literal: str) -> None:
         raise AssertionError(literal)
@@ -552,6 +674,28 @@ BAD_RESULTS: dict[str, tuple[dict[str, Any], str]] = {
     "provenance not a dict": ({"provenance": ["a"]}, "changed"),
     "object in the provenance": ({"provenance": {"a": np.int64(1)}}, "strict JSON"),
     "half a character": ({"provenance": {"a": "\ud800"}}, "strict JSON"),
+    "half a character in a thermocouple": (
+        {"thermocouples": (replace(curve("a", 1.0), name="a\ud800"),)},
+        r"the name of a thermocouple is not valid text: 'a\\ud800'",
+    ),
+    "half a character in a plane": (
+        {
+            "domain": grid(
+                alignment=Alignment.with_bounding_box(
+                    ReferencePlane("\udc00", "z", 0.0, PlanePlacement.VOXEL_CENTERS)
+                )
+            )
+        },
+        "the name of a reference plane is not valid text",
+    ),
+    "half a character in an assumption": (
+        {"assumptions": ("\ud800",)},
+        "an assumption is not valid text",
+    ),
+    "half a character in a source key": (
+        {"source_keys": ("\ud800",)},
+        "a source key is not valid text",
+    ),
 }
 
 
@@ -674,6 +818,38 @@ def many_names(file: h5py.File) -> None:
         file[f"more_{number}"] = file["origin_m"]
 
 
+def with_raw(name: str, value: bytes) -> Change:
+    """``run_json`` with ``value`` written as it is for a name like ``time_step__limit_s``."""
+
+    def change(file: h5py.File) -> None:
+        edit_run(**{name: "@@"})(file)
+        put_text(file, "run_json", file["run_json"][()].replace(b'"@@"', value))
+
+    return change
+
+
+PLANE = b'{"name":"p","axis":"x","coordinate_m":0.0,"placement":"voxel_faces"}'
+
+
+def warning_with(**changes: bytes) -> Change:
+    """One warning, valid but for ``changes``, which are written as they are."""
+    given = {
+        "code": b'"non_finite"',
+        "message": b'"m"',
+        "quantity": b'"q"',
+        "value": b"1.0",
+        "valid_range": b"null",
+        **changes,
+    }
+    text = b",".join(b'"%s":%s' % (name.encode(), value) for name, value in given.items())
+    return text_of("warnings_json", b"[{%s}]" % text)
+
+
+def another_attribute(file: h5py.File) -> None:
+    del file["run_json"].attrs["sha256"]
+    file["run_json"].attrs["md5"] = np.bytes_("0" * 32)
+
+
 def silently_other_data(file: h5py.File) -> None:
     file["temperature_k"][0, 0, 1, 0] = 999.0
 
@@ -723,6 +899,26 @@ DAMAGE: dict[str, tuple[Change, str]] = {
     "no unit": (lambda file: file["temperature_k"].attrs.__delitem__("units"), "damaged"),
     "version a float": (attribute("/", "format_version", 1.0), "one integer"),
     "version a list": (attribute("/", "format_version", [1]), "one integer"),
+    "unknown attribute": (
+        attribute("temperature_k", "scale", 2.0),
+        "temperature_k must have these attributes and no other: sha256, units",
+    ),
+    "unknown attribute of a document": (
+        attribute("run_json", "units", np.bytes_("1")),
+        "run_json must have these attributes and no other: sha256$",
+    ),
+    "unknown attribute of the file": (
+        attribute("/", "offset_k", 273.15),
+        "the root group must have these attributes and no other: format, format_version",
+    ),
+    "another attribute instead of the checksum": (
+        another_attribute,
+        "run_json must have these attributes",
+    ),
+    "no checksum": (
+        lambda file: file["run_json"].attrs.__delitem__("sha256"),
+        "run_json must have these attributes",
+    ),
     "other data": (silently_other_data, "temperature_k does not match its SHA-256"),
     "other text": (
         attribute("run_json", "sha256", np.bytes_("0" * 64)),
@@ -786,13 +982,61 @@ DAMAGE: dict[str, tuple[Change, str]] = {
         text_of("warnings_json", b'[{"code":"x","message":"m","quantity":"q"}]'),
         "damaged",
     ),
-    "unknown name in the run": (edit_run(more=1), "more"),
+    "warning value beyond float": (warning_with(value=b"1e999"), "out of range"),
+    "NaN literal in a warning": (warning_with(value=b"NaN"), "NaN is not a JSON number"),
+    "infinite literal in a warning": (warning_with(value=b"-Infinity"), "not a JSON number"),
+    "bool for the value of a warning": (warning_with(value=b"true"), r"warnings_json: 0\.value"),
+    "text for the value of a warning": (warning_with(value=b'"5"'), r"warnings_json: 0\.value"),
+    "text for a bound": (
+        warning_with(valid_range=b'{"min":"1","max":2.0,"unit":"1"}'),
+        r"warnings_json: 0\.valid_range\.min",
+    ),
+    "NaN for a bound": (
+        warning_with(valid_range=b'{"min":"NaN","max":2.0,"unit":"1"}'),
+        r"warnings_json: 0\.valid_range\.min",
+    ),
+    "bounds the wrong way round": (
+        warning_with(valid_range=b'{"min":3.0,"max":2.0,"unit":"1"}'),
+        "warnings_json: .*greater than max",
+    ),
+    "unit that is not SI": (
+        warning_with(valid_range=b'{"min":1.0,"max":2.0,"unit":"inch"}'),
+        "warnings_json: .*not an SI unit",
+    ),
+    "warning without a message": (warning_with(message=b'""'), "warnings_json: .*message"),
+    "warning without a value": (
+        text_of("warnings_json", b'[{"code":"non_finite","message":"m","quantity":"q"}]'),
+        r"warnings_json: 0\.value: Field required",
+    ),
+    "unknown name in a warning": (warning_with(more=b"1"), "warnings_json: .*name 'more'"),
+    "a name twice in the run": (
+        text_of("run_json", b'{"end_time_s":1.0,"end_time_s":2.0}'),
+        "a name twice",
+    ),
+    "a name twice in the provenance": (
+        text_of("provenance_json", b'{"a":[{"b":1,"b":1}]}'),
+        "a name twice",
+    ),
+    "a name twice in a warning": (
+        text_of("warnings_json", b'[{"code":"non_finite","code":"non_finite"}]'),
+        "a name twice",
+    ),
+    "unknown name in the run": (edit_run(more=1), "run_json: .*unknown name 'more'"),
+    "unknown name inside the run": (
+        edit_run(time_step__more=1),
+        "run_json: time_step: .*unknown name 'more'",
+    ),
+    "integer beyond float": (edit_run(end_time_s=10**400), "damaged"),
     "text for a number": (edit_run(end_time_s="2.0"), "end_time_s"),
     "bool for a count": (edit_run(remelted_cells=True), "remelted_cells"),
     "bad limit": (edit_run(time_step__limit_s="-Infinity"), "limit_s"),
     "unknown category": (edit_run(materials__0__category="x"), "MaterialCategory"),
     "material ID used twice": (edit_run(materials__0__material_id=7), "used once"),
     "unknown placement": (edit_run(alignment__planes__0__placement="x"), "PlanePlacement"),
+    "more planes than axes": (
+        with_raw("alignment__planes", b"[" + b",".join([PLANE] * 4) + b"]"),
+        r"run_json: alignment\.planes: .*at most 3 items",
+    ),
     "cell in 2-D": (edit_run(thermocouples__0__cell=[0, 1]), "damaged"),
     "steps do not fit the curves": (edit_run(time_step__step_count=4), "has the shape"),
 }
@@ -800,7 +1044,9 @@ DAMAGE: dict[str, tuple[Change, str]] = {
 
 def put_empty(file: h5py.File, name: str) -> None:
     del file[name]
-    file.create_dataset(name, data=h5py.Empty("<f8")).attrs["units"] = np.bytes_("m")
+    dataset = file.create_dataset(name, data=h5py.Empty("<f8"))
+    dataset.attrs["units"] = np.bytes_("m")
+    dataset.attrs["sha256"] = np.bytes_("0" * 64)
 
 
 @pytest.mark.parametrize("case", DAMAGE)
@@ -811,6 +1057,84 @@ def test_a_changed_file_is_refused(saved: Path, case: str) -> None:
     with pytest.raises(CorruptedResultsFileError, match=message) as caught:
         load_solidification_result(saved)
     assert str(saved) in str(caught.value)
+
+
+MANY = 30_000
+EMPTY_ITEMS = b"[" + b",".join([b"{}"] * MANY) + b"]"
+MANY_NAMES = b"{" + b",".join(b'"x%d":1' % number for number in range(MANY)) + b"}"
+LONG = b'"' + b"x" * 300_000 + b'"'
+FLOOD: dict[str, Change] = {
+    "materials": with_raw("materials", EMPTY_ITEMS),
+    "planes": with_raw("alignment__planes", EMPTY_ITEMS),
+    "valid planes": with_raw("alignment__planes", b"[" + b",".join([PLANE] * MANY) + b"]"),
+    "thermocouples": with_raw("thermocouples", EMPTY_ITEMS),
+    "position": with_raw("thermocouples__0__position_m", EMPTY_ITEMS),
+    "cell": with_raw("thermocouples__0__cell", EMPTY_ITEMS),
+    "assumptions": with_raw("assumptions", EMPTY_ITEMS),
+    "source keys": with_raw("source_keys", EMPTY_ITEMS),
+    "warnings": text_of("warnings_json", EMPTY_ITEMS),
+    "names in the run": text_of("run_json", MANY_NAMES),
+    "names in the time step": with_raw("time_step", MANY_NAMES),
+    "names in a material": with_raw("materials", b"[" + MANY_NAMES + b"]"),
+    "names in a warning": text_of("warnings_json", b"[" + MANY_NAMES + b"]"),
+    "names in a range": warning_with(valid_range=MANY_NAMES),
+    "long name": with_raw("time_step", b"{" + LONG + b":1}"),
+    "long number": with_raw("end_time_s", b"1" * 300_000 + b".0"),
+    "long integer": with_raw("end_time_s", b"1" * 300_000),
+    "long code": warning_with(code=LONG),
+    "long unit": warning_with(valid_range=b'{"min":1.0,"max":2.0,"unit":%s}' % LONG),
+    "long category": with_raw("materials__0__category", LONG),
+    "long material": with_raw("materials__0__material", LONG),
+    "long axis": with_raw("alignment__planes__0__axis", LONG),
+    "long placement": with_raw("alignment__planes__0__placement", LONG),
+    "long limiting material": with_raw("time_step__limiting_material", LONG),
+    "long material of a curve": with_raw("thermocouples__0__material", LONG),
+}
+
+
+@pytest.mark.parametrize("case", FLOOD)
+def test_no_file_can_make_a_long_message(saved: Path, case: str) -> None:
+    with changed(saved) as file:
+        FLOOD[case](file)
+    with pytest.raises(CorruptedResultsFileError) as caught:
+        load_solidification_result(saved)
+    assert len(str(caught.value)) < len(str(saved)) + 500
+    # What a log would show, with the errors behind it.
+    printed = "".join(traceback.format_exception(caught.value))
+    assert len(printed) < 20_000
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="reads the memory of the process from /proc")
+def test_many_faults_do_not_take_much_memory(saved: Path) -> None:
+    """One error per fault took 2 kB each: 10 GB for a file of 17 MB."""
+    script = """
+        import sys
+        sys.path.insert(0, sys.argv[1])
+        from test_results_file import (
+            ResultsFileError, changed, load_solidification_result, text_of, with_raw
+        )
+
+        def peak_bytes():
+            with open("/proc/self/status") as status:
+                line = next(line for line in status if line.startswith("VmHWM"))
+            return int(line.split()[1]) * 1024
+
+        items = b"[" + b",".join([b"{}"] * 300_000) + b"]"
+        # The run is read before the warnings, so its faults come second.
+        for change in (text_of("warnings_json", items), with_raw("materials", items)):
+            with changed(sys.argv[2]) as file:
+                change(file)
+            before = peak_bytes()
+            try:
+                load_solidification_result(sys.argv[2])
+            except ResultsFileError as error:
+                print(str(error).split()[-3], peak_bytes() - before)
+    """
+    done = in_a_new_process(script, saved)
+    assert done.returncode == 0, done.stderr
+    warnings, warnings_bytes, materials, materials_bytes = done.stdout.split()
+    assert (warnings, materials) == ("0.code:", "materials.0.material_id:")
+    assert max(int(warnings_bytes), int(materials_bytes)) < 150e6
 
 
 @pytest.mark.parametrize("case", ["external link", "external storage", "virtual dataset"])
@@ -830,6 +1154,7 @@ def huge(file: h5py.File, **options: Any) -> None:
     del file["temperature_k"]
     dataset = file.create_dataset("temperature_k", (2, 1 << 18, 1 << 18, 1 << 18), "<f8", **options)
     dataset.attrs["units"] = np.bytes_("K")
+    dataset.attrs["sha256"] = np.bytes_("0" * 64)
 
 
 @pytest.mark.parametrize(
@@ -974,6 +1299,27 @@ def test_a_file_that_is_not_hdf5_is_refused(tmp_path: Path, content: bytes) -> N
         load_solidification_result(path)
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="POSIX named pipes only")
+def test_a_named_pipe_is_refused_without_waiting(tmp_path: Path) -> None:
+    path = tmp_path / "results.h5"
+    os.mkfifo(path)
+    # In a process of its own, because the failure would be to wait forever.
+    script = """
+        import sys
+        sys.path.insert(0, sys.argv[1])
+        from test_results_file import load_solidification_result
+        load_solidification_result(sys.argv[2])
+    """
+    done = in_a_new_process(script, path)
+    assert "is not a results file: it is not a regular file" in done.stderr.splitlines()[-1]
+
+
+@pytest.mark.skipif(not os.path.exists("/dev/zero"), reason="POSIX devices only")
+def test_a_device_is_refused() -> None:
+    with pytest.raises(CorruptedResultsFileError, match="it is not a regular file"):
+        load_solidification_result("/dev/zero")
+
+
 # --- damage -----------------------------------------------------------------------------------
 
 
@@ -1046,8 +1392,8 @@ class FailingFile:
 
 
 def failing_open(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fail(path: str, mode: str) -> FailingFile:
-        return FailingFile(open(path, mode))
+    def fail(path: str, mode: str, **options: Any) -> FailingFile:
+        return FailingFile(open(path, mode, **options))
 
     monkeypatch.setattr(results_file, "open", fail, raising=False)
 
@@ -1077,7 +1423,7 @@ def test_a_kept_error_does_not_crash_the_process_at_its_end(saved: Path, damage:
         sys.path.insert(0, sys.argv[1])
         from test_results_file import FailingFile, load_solidification_result, results_file
         if sys.argv[3] == "disk":
-            results_file.open = lambda path, mode: FailingFile(open(path, mode))
+            results_file.open = lambda *a, **k: FailingFile(open(*a, **k))
         try:
             load_solidification_result(sys.argv[2])
         except Exception as error:
@@ -1092,8 +1438,8 @@ def test_a_kept_error_does_not_crash_the_process_at_its_end(saved: Path, damage:
 def test_the_file_is_closed_after_loading(saved: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     handles: list[Any] = []
 
-    def recorded(path: str, mode: str) -> Any:
-        handles.append(open(path, mode))  # noqa: SIM115 - closed by the code under test
+    def recorded(path: str, mode: str, **options: Any) -> Any:
+        handles.append(open(path, mode, **options))  # noqa: SIM115 - closed by the code under test
         return handles[-1]
 
     monkeypatch.setattr(results_file, "open", recorded, raising=False)
@@ -1179,8 +1525,8 @@ def test_any_failed_call_of_the_file_is_an_error_of_the_disk(
         else:
             load_solidification_result(saved)
 
-    def opened(path: str, mode: str) -> FailingCall:
-        return FailingCall(open(path, mode))
+    def opened(path: str, mode: str, **options: Any) -> FailingCall:
+        return FailingCall(open(path, mode, **options))
 
     monkeypatch.setattr(results_file, "open", opened, raising=False)
     run()
