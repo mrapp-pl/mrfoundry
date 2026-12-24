@@ -735,9 +735,9 @@ class FieldPanel(QDockWidget):
         if warning.quantity == INTERFACE_RATIO_UNCERTAINTY_QUANTITY and warning.value is not None:
             return self.tr(
                 "Where metal bodies meet, the metal surface is known only to {percent} %, so the "
-                "area of the voxel faces between the metal and the mold cannot be checked against it. "
-                "A solidification simulation may take the heat transfer coefficient there wrong "
-                "without a number for the error. Give a finer voxel spacing."
+                "area of the voxel faces between the metal and the mold cannot be checked "
+                "against it. A solidification simulation may take the heat transfer coefficient "
+                "there wrong without a number for the error. Give a finer voxel spacing."
             ).format(percent=self.number(format_significant(100.0 * warning.value, 2)))
         if warning.quantity == LOSS_COEFFICIENT_QUANTITY and warning.value is not None:
             low, high = warning.valid_min, warning.valid_max

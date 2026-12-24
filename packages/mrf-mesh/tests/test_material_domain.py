@@ -711,7 +711,7 @@ def test_staircase_of_a_short_round_gate_is_never_silent(
         assert warning.valid_range.max == pytest.approx(abs(interface.area_ratio - 1.0))
         relative = interface.surface_tolerance_m2 / interface.surface_area_m2
         assert warning.value == pytest.approx(relative, abs=1e-5)
-        assert warning.value > warning.valid_range.max
+        assert warning.valid_range.max < relative
 
 
 def test_staircase_of_a_short_turned_gate_is_never_silent() -> None:
