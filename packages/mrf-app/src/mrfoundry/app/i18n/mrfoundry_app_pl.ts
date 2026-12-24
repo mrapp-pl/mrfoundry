@@ -811,8 +811,8 @@
         <translation>Płaszczyzna symetrii w symulacji krzepnięcia leży w formie, a nie w metalu. Jeśli model to odlew przecięty tam na pół, obliczone czasy mogą być o wiele za krótkie: ustaw po tej stronie grubość masy równą 0. Taka płaszczyzna jest poprawna tylko tam, gdzie po jej drugiej stronie forma zawiera lustrzane odbicie odlewu.</translation>
     </message>
     <message>
-        <source>A metal body, or a part of it, ends just before the plane where other metal is cut, and gets mold beside its end. If all are cut at the same plane, make the faces of the cut lie in one plane.</source>
-        <translation>Bryła metalu albo jej część kończy się tuż przed płaszczyzną, w której przecięty jest inny metal, więc przy jej końcu jest masa formierska. Jeśli wszystkie bryły są przecięte w tej samej płaszczyźnie, wyrównaj ich powierzchnie przecięcia do jednej płaszczyzny.</translation>
+        <source>A body, or a part of it, ends just before the plane where metal is cut, and gets mold beside its end. If all are cut at the same plane, make the faces of the cut lie in one plane.</source>
+        <translation>Bryła albo jej część kończy się tuż przed płaszczyzną, w której przecięty jest metal, więc przy jej końcu jest masa formierska. Jeśli wszystkie bryły są przecięte w tej samej płaszczyźnie, wyrównaj ich powierzchnie przecięcia do jednej płaszczyzny.</translation>
     </message>
     <message>
         <source>On a side with a sand thickness of 0 one metal body ends with a flat face at the middle of another. If that face is the plane of symmetry, cut all metal bodies there; otherwise the calculated times are wrong.</source>

@@ -812,9 +812,9 @@ class FieldPanel(QDockWidget):
             ).format(count=self.number(f"{warning.value:.0f}"))
         if warning.quantity == CUT_GAP_QUANTITY:
             return self.tr(
-                "A metal body, or a part of it, ends just before the plane where other metal is "
-                "cut, and gets mold beside its end. If all are cut at the same plane, make the "
-                "faces of the cut lie in one plane."
+                "A body, or a part of it, ends just before the plane where metal is cut, and gets "
+                "mold beside its end. If all are cut at the same plane, make the faces of the cut "
+                "lie in one plane."
             )
         if warning.quantity == WHOLE_BODY_QUANTITY:
             return self.tr(

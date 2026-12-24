@@ -1827,19 +1827,26 @@ def test_a_body_that_ends_just_before_the_plane_gives_a_warning(at_maximum: bool
         riser = _body("riser", RISER, _box((low, 0, 4), (high, 8, 8)))
         return _cut(casting, riser, sides=((0, at_maximum),))
 
-    def warned(result: GeneratedMaterialDomain) -> bool:
-        return material_domain.CUT_GAP_QUANTITY in {w.quantity for w in result.warnings}
+    def layers(result: GeneratedMaterialDomain) -> list[float | None]:
+        return [w.value for w in result.warnings if w.quantity == material_domain.CUT_GAP_QUANTITY]
 
     # A gap of up to half a cell still has the cells of the last layer.
     for gap in (0.0, 0.25):
         both = with_riser(gap)
         assert {face.name for face in both.cut_faces} == {"casting", "riser"}
-        assert not warned(both)
-    # One layer of mold, then two.
-    for gap, expected in ((0.75, True), (1.0, True), (1.25, True), (2.0, False)):
+        assert layers(both) == []
+    # One layer of mold, then two, then three.
+    for gap, expected in ((0.75, [1]), (1.0, [1]), (1.25, [1]), (1.6, [2]), (2.0, [2]), (3.0, [])):
         short = with_riser(gap)
         assert [face.name for face in short.cut_faces] == ["casting"]
-        assert warned(short) is expected
+        assert layers(short) == expected
+    # A sleeve that ends short, and one that crosses the plane.
+    for low, expected in ((1.0, [1]), (-2.0, [])):
+        ends = (4.0, 8.0 - low) if at_maximum else (low, 4.0)
+        sleeve = _body(
+            "sleeve", MaterialCategory.SLEEVE, _box((ends[0], 0, 4), (ends[1], 8, 8)), CHILL_METAL
+        )
+        assert layers(_cut(casting, sleeve, sides=((0, at_maximum),))) == expected
 
 
 def test_one_of_two_feet_that_ends_short_gives_a_warning() -> None:
@@ -1855,7 +1862,7 @@ def test_one_of_two_feet_that_ends_short_gives_a_warning() -> None:
         surface = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
         return _cut(_body("casting", CASTING, surface))
 
-    for short_by, expected in ((0, False), (1, True), (2, False)):
+    for short_by, expected in ((0, False), (1, True), (2, True), (3, False)):
         result = casting(short_by)
         assert [face.name for face in result.cut_faces] == ["casting"]
         found = [w for w in result.warnings if w.quantity == material_domain.CUT_GAP_QUANTITY]
