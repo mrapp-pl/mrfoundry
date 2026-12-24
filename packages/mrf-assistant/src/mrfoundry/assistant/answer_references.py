@@ -193,7 +193,7 @@ _EXPLANATIONS: Final = {
     ),
     ReferenceProblem.PLACE_OF_COMPARISON: (
         "is a comparison, which becomes a list of values; put it at the end of a paragraph of "
-        "its own, without another reference and not in a table"
+        "its own, with an empty line after it, without another reference and not in a table"
     ),
     ReferenceProblem.GLUED: "is written together with other text; put a space between them",
     ReferenceProblem.TOO_LONG: (
