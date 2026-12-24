@@ -630,7 +630,8 @@ FEEDING_ZONES: Final = Tool(
 
 _DEFICIT_ERROR: Final = (
     "How much larger the true deficit can be at most on this route, because of the voxel grid. "
-    "It can also be smaller, and no bound is given for that. Null when no bound is known."
+    "It can also be smaller, and no bound is given for that. A finer grid can give another route, "
+    "with a larger deficit. Null when no bound is known."
 )
 
 
@@ -680,9 +681,21 @@ class FeedingRouteOutput(ToolOutput):
     inversion_far_zone: Count | None = Field(
         description="A zone farther from the riser with a larger hot spot than "
         "inversion_near_zone, so that padding of the necks is not enough. Null when there is "
-        "none, or none larger than min_prominence_m."
+        "none, or none larger than inversion_tolerance_m."
     )
     inversion_near_zone: Count | None
+    inversion_m: Meters | None = Field(
+        description="How much larger the inscribed radius of inversion_far_zone is."
+    )
+    undecided_inversion_far_zone: Count | None = Field(
+        description="A zone farther from the riser whose hot spot measures larger than that of "
+        "undecided_inversion_near_zone, but too little for the voxel grid to tell which is "
+        "larger. If it is larger, padding of the necks is not enough."
+    )
+    undecided_inversion_near_zone: Count | None
+    undecided_inversion_m: Meters | None = Field(
+        description="How much larger the inscribed radius of undecided_inversion_far_zone measures."
+    )
 
 
 class FeedingRoutes(ToolOutput):
@@ -698,6 +711,10 @@ class FeedingRoutes(ToolOutput):
         description="Zones with a riser, selected by the engineer. Each riser is taken to sit "
         "at the hot spot of its zone, and nothing is checked inside that zone."
     )
+    inversion_tolerance_m: Meters = Field(
+        description="The largest difference of two inscribed radii that is too small for the "
+        "voxel grid to tell which is larger."
+    )
     routes: tuple[FeedingRouteOutput, ...] = Field(
         description="One item for every zone without a riser."
     )
@@ -707,6 +724,7 @@ def _route_output(
     route: FeedingRoute, neck_numbers: Mapping[tuple[int, int], int]
 ) -> FeedingRouteOutput:
     far_zone, near_zone = route.inversion or (None, None)
+    undecided_far_zone, undecided_near_zone = route.undecided_inversion or (None, None)
     narrowest = route.bottleneck
     return FeedingRouteOutput(
         zone=route.zone,
@@ -746,6 +764,12 @@ def _route_output(
         max_deficit_error_m=route.max_deficit_error_m,
         inversion_far_zone=far_zone,
         inversion_near_zone=near_zone,
+        inversion_m=None if route.inversion is None else route.inversion_m,
+        undecided_inversion_far_zone=undecided_far_zone,
+        undecided_inversion_near_zone=undecided_near_zone,
+        undecided_inversion_m=(
+            None if route.undecided_inversion is None else route.undecided_inversion_m
+        ),
     )
 
 
@@ -782,6 +806,7 @@ def _feeding_routes(inputs: AnalysisInput, context: ToolContext) -> ToolResult[F
             min_prominence_m=result.min_prominence_m,
             max_radius_shortfall_m=shortfall_m,
             riser_zones=feeding.riser_zones,
+            inversion_tolerance_m=feeding.inversion_tolerance_m,
             routes=tuple(_route_output(route, numbers) for route in feeding.routes),
         ),
         warnings=(*map(logged_warning, feeding.warnings), *warnings),  # the stored ones last

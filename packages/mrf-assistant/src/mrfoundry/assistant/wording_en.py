@@ -60,6 +60,13 @@ ENGLISH: Final = Wording(
         "far_zone": "zone on the side away from the riser",
         "is_connection_shown": "connection shown by the voxel grid",
         "is_connected_to_riser": "connection to a zone with a riser",
+        "inversion": "excess of the larger hot spot farther from the riser",
+        "inversion_tolerance": "largest difference of two radii that the grid cannot tell",
+        "undecided_inversion": (
+            "difference to the hot spot nearer to the riser, too small for the grid to tell"
+        ),
+        "undecided_inversion_far_zone": "zone farther from the riser, perhaps the thicker one",
+        "undecided_inversion_near_zone": "zone nearer to the riser, perhaps the thinner one",
         "inversion_far_zone": "zone farther from the riser with the larger hot spot",
         "inversion_near_zone": "zone nearer to the riser with the smaller hot spot",
         "max_deficit": "largest deficit of radius",
@@ -167,11 +174,13 @@ ENGLISH: Final = Wording(
     ),
     deficit_bound=(
         "Deficit of radius (zones with a riser: {risers}): taken from the voxel grid. It can be "
-        "too large, with no bound given, or too small, by at most this: {value}"
+        "too large, with no bound given, or too small, by at most this: {value}. The bound holds "
+        "for this route; a finer grid can give another one, with a larger deficit."
     ),
     deficit_without_bound=(
         "Deficit of radius (zones with a riser: {risers}): taken from the voxel grid. It can be "
-        "too small or too large, and no bound for that is known."
+        "too small or too large, and no bound for that is known. A finer grid can also give "
+        "another route."
     ),
     riser_selection="Feeding routes for the selected zones with a riser: {risers}",
     quote="you wrote: \u201c{}\u201d",

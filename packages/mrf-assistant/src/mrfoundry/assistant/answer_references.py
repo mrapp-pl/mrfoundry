@@ -636,7 +636,9 @@ class _Resolver:
             name = f"{entry_name(entry, words)} " if chosen else ""
             marks += [x for x in chosen if f"{x} " not in name]
         analysis = self._analysis(view)
-        if analysis and analysis not in marks:
+        # The mark of one of several calls names the inputs, so also a chosen analysis.
+        is_named = run and view.input_value("/analysis_number") is not None
+        if analysis and analysis not in marks and not is_named:
             marks.append(analysis)
         if self._is_in_other_tool(view, entry, phrase):
             marks.append(tool_name(record, words))

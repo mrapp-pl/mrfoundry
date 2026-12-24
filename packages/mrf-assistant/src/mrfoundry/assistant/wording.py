@@ -102,8 +102,9 @@ class Wording:
     ``{value}`` names the neck, e.g. ``radius of neck 1 (zones 1 and 3): 2.00 mm``."""
     deficit_bound: str
     """A deficit of radius on a feeding route was taken from the voxel grid. It can be too large,
-    with no bound given, or too small by at most the ``{value}``, which has its name. ``{risers}``
-    stands for the numbers of the zones selected as having a riser."""
+    with no bound given, or too small by at most the ``{value}``, which has its name. A finer grid
+    can give another route, for which the bound does not hold. ``{risers}`` stands for the numbers
+    of the zones selected as having a riser."""
     deficit_without_bound: str
     """As :attr:`deficit_bound`, when no bound is known in either direction."""
     riser_selection: str

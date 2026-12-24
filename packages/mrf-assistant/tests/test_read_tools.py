@@ -1220,6 +1220,8 @@ def test_feeding_routes_agree_with_the_hand_calculation(four_cubes: ToolContext)
     # The cube of 80 mm is fed through that of 60 mm.
     assert through_the_small_cube["inversion_far_zone"] == 2
     assert through_the_small_cube["inversion_near_zone"] == 3
+    assert through_the_small_cube["inversion_m"] == pytest.approx(0.01)
+    assert through_the_small_cube["undecided_inversion_m"] is None
     assert direct["inversion_far_zone"] is None
     # Nothing reads like a route without a deficit.
     assert alone["is_connected_to_riser"] is False
@@ -1234,6 +1236,33 @@ def test_feeding_routes_agree_with_the_hand_calculation(four_cubes: ToolContext)
         "max_deficit_error_m",
     ):
         assert alone[key] is None
+
+
+def test_an_inversion_that_the_grid_cannot_tell_is_passed_on(tmp_path: Path) -> None:
+    """Cubes of 100, 60 and 64 mm in a row: their radii differ by 2 mm at a voxel of 5 mm."""
+    solid = t0.boxes_union_mesh(
+        [
+            ((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)),
+            ((0.1, 0.04, 0.04), (0.2, 0.06, 0.06)),
+            ((0.2, 0.02, 0.02), (0.26, 0.08, 0.08)),
+            ((0.26, 0.04, 0.04), (0.36, 0.06, 0.06)),
+            ((0.36, 0.018, 0.018), (0.424, 0.082, 0.082)),
+        ]
+    )
+    mesh = SurfaceMesh.from_arrays(solid.vertices, solid.faces)
+    loaded = _write_project(tmp_path, mesh, analyze=True)
+    context = ToolContext(loaded=loaded, readers=STL_ONLY)
+    record = _run(_with_risers(context, 1), "feeding_routes")
+    data = _output(record)
+    assert data["inversion_tolerance_m"] == pytest.approx(math.hypot(*data["spacing_m"]) / 2)
+    route = next(route for route in data["routes"] if route["zone"] == 2)
+    assert route["route_zones"] == (2, 3, 1)
+    assert route["inversion_far_zone"] is None
+    assert route["inversion_m"] is None
+    assert route["undecided_inversion_far_zone"] == 2
+    assert route["undecided_inversion_near_zone"] == 3
+    assert 0 < route["undecided_inversion_m"] <= data["inversion_tolerance_m"]
+    assert any("too little for this voxel grid" in one.message for one in record.warnings)
 
 
 def test_a_neck_has_the_same_number_in_both_tools(four_cubes: ToolContext) -> None:
@@ -1434,13 +1463,13 @@ def test_the_model_reads_the_right_direction_of_a_bound(model: type[ToolOutput],
     assert above.startswith("How much larger the true radius can be")
 
 
-def _answer_about_compared_necks(context: ToolContext) -> Answer:
+def _answer_about_compared_necks(context: ToolContext, path: str = "/ascending") -> Answer:
     log = CallLog()
     references = [f"[[call-1:/necks/{index}/neck_radius_m]]" for index in (0, 1)]
     turns = [
         AssistantMessage("", (ToolRequest("a", "feeding_zones", {}),)),
         AssistantMessage("", (ToolRequest("b", COMPARE_VALUES, {"references": references}),)),
-        AssistantMessage("[[call-2:/ascending]]"),
+        AssistantMessage(f"[[call-2:{path}]]"),
     ]
     result = answer_question(
         ScriptedProvider(turns),
@@ -1469,6 +1498,26 @@ def test_every_compared_neck_carries_its_error(
     texts = [part.text for part in _remarks(_answer_about_compared_necks(four_cubes))]
     (gap,) = [text for text in texts if text.startswith(_NOT_SHOWN)]
     assert "neck 1 (zones 1 and 3)" in gap
+
+
+def test_a_compared_neck_that_is_not_shown_carries_its_error_too(
+    four_cubes: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The error of the larger one decides whether the other really is the smallest."""
+
+    def hot_spots(*args: Any) -> Any:
+        *others, result, shortfall_m, warnings = original(*args)
+        first, second = result.necks
+        wide = dataclasses.replace(second, neck_radius_m=0.03, neck_radius_uncertainty_m=None)
+        return (*others, dataclasses.replace(result, necks=(first, wide)), shortfall_m, warnings)
+
+    original = read_tools._hot_spots
+    monkeypatch.setattr(read_tools, "_hot_spots", hot_spots)
+    answer = _answer_about_compared_necks(four_cubes, "/smallest")
+    texts = [part.text for part in _remarks(answer)]
+    assert "radius of neck 2" not in answer.text.split("\n")[0]
+    assert any("is known: radius of neck 2 (zones 2 and 3)" in text for text in texts)
+    assert any(text.startswith(_NOT_SHOWN) and "neck 2" in text for text in texts)
 
 
 def test_a_neck_of_an_older_log_has_no_known_bound(dumbbell: ToolContext) -> None:
