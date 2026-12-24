@@ -43,6 +43,9 @@ What is here today:
   and these two raise an `ImportError` that names the extra. `uv sync --all-packages` installs it
   with the `dev` group. The app's bundle does not contain it until a Windows bundle with `h5py`
   has been checked (#2435).
+- `mrfoundry.solid.save_xdmf_description`: a small XDMF file next to a results file, so that
+  ParaView can open it. It also needs `h5py`. Only results files with plain names can have one
+  (the same page says which).
 
 ```python
 result = simulate_solidification(
@@ -115,6 +118,9 @@ was 24 % too low to 19 % too high, and for alloys that release much of their hea
 kelvin up to about 60 % too low or 45 % too high in single cells.
 
 The numbers are in [docs/measurements/niyama.md](../../docs/measurements/niyama.md).
+
+How the method works, why the step has a limit and how large the errors are:
+[docs/theory/solidification-solver.md](../../docs/theory/solidification-solver.md).
 
 Limits of the solver:
 
