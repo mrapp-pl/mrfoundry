@@ -203,10 +203,11 @@ def test_a_solid_in_a_component_of_an_assembly_is_rejected(
 
 
 @pytest.mark.parametrize("solid", ["#9100", "#9101"])
-def test_a_relationship_occt_does_not_follow_does_not_reject_the_file(
+def test_a_solid_two_relationships_away_is_rejected_for_the_relationship(
     tmp_path: Path, solid: str
 ) -> None:
     # The box is related to #9201, and only that one to the representation with the extra solid.
+    # OCCT takes one step only, so the reason is not the type of the solid (#2301).
     text = _box_text(tmp_path)
     box = _instance(text, "ADVANCED_BREP_SHAPE_REPRESENTATION")
     extra = _representation(text, f"#9000,{solid}")
@@ -217,7 +218,8 @@ def test_a_relationship_occt_does_not_follow_does_not_reject_the_file(
         f"#9300 = SHAPE_REPRESENTATION_RELATIONSHIP('','',{box},#9201);\n"
         "#9301 = SHAPE_REPRESENTATION_RELATIONSHIP('','',#9201,#9200);"
     )
-    _assert_reads(_write(tmp_path, text, entities))
+    with pytest.raises(StepError, match=r"behind entities .* first: SHAPE_REPRESENTATION_RELA"):
+        read_step(_write(tmp_path, text, entities))
 
 
 def test_many_unresolved_items_do_not_slow_the_read_down(tmp_path: Path) -> None:

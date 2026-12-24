@@ -1021,7 +1021,10 @@ def test_the_panel_follows_the_keyboard_through_a_table(shown: _Window) -> None:
     panel = shown.panel
     panel.set_result(_result())
     shown.show(640, 400)
+    # Another window may be active. The panel scrolls to the current cell only while the table
+    # has the focus, and that needs the active window.
     shown.window.activateWindow()
+    assert QTest.qWaitForWindowActive(shown.window), "the keys need an active window"
     table = panel.value_table
     table.setFocus()
     shown.settle()

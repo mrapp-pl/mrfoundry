@@ -256,7 +256,7 @@ def test_the_output_checks_are_not_skipped_for_an_output_that_cannot_be_checked(
     project: Path, deny: Deny, check: Callable[..., object], refused: int, overwrite: bool
 ) -> None:
     """Called without ``require_output_folder``, as the desktop app calls the exports."""
-    output = project.with_name("existing.out")
+    output = project.with_name("existing.step")
     output.write_bytes(b"")
     deny(output, check=refused)
 

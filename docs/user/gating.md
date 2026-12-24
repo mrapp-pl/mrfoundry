@@ -153,7 +153,8 @@ from the casting, for example after a typing error, has no marker in the 3D view
 "Area (cm², optional)" and "Fraction of the flow, 0 to 1 (optional)" are each given for every ingate
 or for none, and a fraction must be greater than 0. Without areas, the ingates share the total area
 of the gating ratio equally. Without fractions, the flow is split by the areas. The fractions must
-add up to 1.
+add up to 1. An ingate at the metal level or above it gets no flow, and the other ingates share the
+whole flow; see [below](#an-ingate-that-the-metal-does-not-reach).
 
 ## Calculate and read the result
 
@@ -295,7 +296,32 @@ shows the name of the file and whether there are unsaved changes.
   listed at the top of the source file `gating_input_file.py`. The guide inside the app cannot open it;
   read it in a web browser at
   `https://github.com/mrapp-pl/mrfoundry/blob/main/packages/mrf-app/src/mrfoundry/app/gating_input_file.py`.
-- Saving from the panel does not keep comments.
+- Saving from the panel does not keep comments. See the next section.
+
+### When saving asks before it replaces a file
+
+Saving writes the whole file anew. After you chose the file, the dialog "Replace file" therefore opens
+if the save would lose something, even if you already agreed to replace the file:
+
+- "Another program changed \<name> after it was loaded or saved here. Saving replaces those changes
+  with the inputs in the panel." The panel notices this only for the file whose name it shows, the one
+  loaded or saved last.
+- "\<name> has comments. Saving removes them, because the panel writes only the inputs." The comment
+  line that the panel itself writes at the top does not count.
+- "\<name> cannot be read, so changes by another program or comments in it may be lost: \<reason>"
+
+If several of these apply, they are in one question. If the program added `.toml` to the name you
+typed, the question also says that the file already exists. Its buttons are:
+
+- "Replace" writes the inputs of the panel to the file. The changes or comments named are lost.
+- "Choose another file..." leaves this file as it is and opens the save dialog again, for example to
+  save under another name.
+- Cancel, the preselected button, writes nothing and keeps the inputs in the panel.
+
+After Cancel, the panel shows "Unsaved changes" if another program changed the file, even if you
+changed nothing in the panel. To take over the changes of the other program, choose Cancel, load the
+file again and answer the question about unsaved changes with Discard. The inputs in the panel are then
+replaced by those of the file.
 
 ## Worked example
 

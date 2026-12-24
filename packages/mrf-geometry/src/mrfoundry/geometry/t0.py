@@ -336,7 +336,7 @@ def cylinder(radius_m: float, height_m: float, sections: int = 256) -> T0Solid:
 
     The analytic values describe the ideal cylinder. The mesh is a prism over a regular
     polygon with ``sections`` sides inscribed in the circle, so its volume is smaller by a
-    factor ``sin(2 pi / n) / (2 pi / n)`` (below 0.01 % for the default 256 sides).
+    factor ``sin(2 pi / n) / (2 pi / n)`` (about 0.01 % for the default 256 sides).
     The inscribed radius is ``min(r, h / 2)``.
     """
     _require_positive(radius_m=radius_m, height_m=height_m)

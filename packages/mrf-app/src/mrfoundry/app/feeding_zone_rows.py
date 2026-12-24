@@ -44,6 +44,7 @@ from typing import Final
 from mrfoundry.analysis.hot_spots import ZoneConnection
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.position_text import format_position_mm
+from mrfoundry.app.wall_text import voxel_count_below
 from mrfoundry.core.units import (
     LENGTH_ZERO_BELOW_M,
     display_zero,
@@ -266,25 +267,33 @@ def neck_rows(
     )
 
 
+def _wall_count_key(warning: AnalysisWarning) -> tuple[str | None, float | None]:
+    """The count of a thinnest-wall warning as it is shown, and the count it requires."""
+    if warning.value is None:
+        return None, warning.valid_min
+    return voxel_count_below(warning.value, warning.valid_min), warning.valid_min
+
+
 def without_repeated_wall(
     stored: Iterable[AnalysisWarning], hot_spots: Iterable[AnalysisWarning]
 ) -> list[AnalysisWarning]:
     """``stored`` without a thinnest-wall warning that ``hot_spots`` gives again.
 
     ``stored`` are the warnings of the analysis, ``hot_spots`` those of the hot spot step on its
-    field. Both steps check the voxels across the thinnest wall and word it differently. As in
-    ``HotSpotConvergence.warnings``, two warnings with the same count are about the same wall, and
-    the one of the hot spot step stays: its advice (a finer voxel spacing) fits this step, which
-    takes no wall thickness. A stored warning that requires another count is kept.
+    field. Both steps check the voxels across the thinnest wall and word it differently. Two
+    warnings whose counts read the same (:func:`~mrfoundry.app.wall_text.voxel_count_below`) are
+    about the same wall, and the one of the hot spot step stays: its advice (a finer voxel spacing)
+    fits this step, which takes no wall thickness. The texts are compared, not the numbers: the
+    count of a given wall and that of the estimate on the grid differ by rounding (2.0 and
+    2.0000000949949026, issue #2317). A stored warning that requires another count is kept.
     """
     walls = {
-        (warning.value, warning.valid_min)
+        _wall_count_key(warning)
         for warning in hot_spots
         if warning.quantity == VOXELS_ACROSS_WALL_QUANTITY
     }
     return [
         warning
         for warning in stored
-        if warning.quantity != VOXELS_ACROSS_WALL_QUANTITY
-        or (warning.value, warning.valid_min) not in walls
+        if warning.quantity != VOXELS_ACROSS_WALL_QUANTITY or _wall_count_key(warning) not in walls
     ]

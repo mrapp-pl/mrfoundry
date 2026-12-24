@@ -72,6 +72,10 @@ def _wall_row(
         (3.99996, 4.0, "3.99996"),
         (3.9999999999999996, 4.0, "3.9999999999999996"),  # one ulp below the minimum
         (9.996, 10.0, "9.996"),
+        (999.92, 1000.0, "999.92"),  # two decimals, as in the mrf command, not "999.9"
+        (999.6, 1000.0, "999.60"),
+        (999.996, 1000.0, "999.996"),
+        (0.003996, 0.004, "0.003996"),  # two or three decimals would read as zero or the minimum
         (3.994, 4.0, "3.99"),  # three digits already read below the minimum
         (1.3333333333333333, 4.0, "1.33"),
     ],
@@ -104,6 +108,18 @@ def test_the_print_variant_keeps_the_exact_count(
     voxels: float, quantity: str | None, shown: str
 ) -> None:
     row = _wall_row(voxels, quantity=quantity, for_print=True)
+    assert f", {shown} voxels across)" in row
+
+
+@pytest.mark.parametrize(
+    ("voxels", "shown"),
+    [
+        (999.92, "999.92"),
+        (999.6, "999.60 (999.6)"),  # the text of the mrf command, then the exact value
+    ],
+)
+def test_the_print_variant_near_a_large_minimum(voxels: float, shown: str) -> None:
+    row = _wall_row(voxels, quantity=WALL_QUANTITY, minimum=1000.0, for_print=True)
     assert f", {shown} voxels across)" in row
 
 
