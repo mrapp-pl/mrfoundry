@@ -17,7 +17,7 @@ from fractions import Fraction
 from functools import cache
 from typing import Final
 
-from mrfoundry.assistant.lexicon import UNIT_WORDS, UnitPhrase
+from mrfoundry.assistant.lexicon import LEXICONS, UNIT_WORDS, UnitPhrase
 from mrfoundry.core import units
 
 __all__ = ["DIMENSIONLESS", "Exponents", "TextUnit", "read_unit", "unit_exponents"]
@@ -212,7 +212,8 @@ def _inverse(unit: TextUnit) -> TextUnit | None:
     return _power(unit, Fraction(-1))
 
 
-_PER_RE: Final = re.compile(r" ?/ ?| (?:per|na) ")
+_PER: Final = "|".join(lexicon.per_words for lexicon in LEXICONS.values())
+_PER_RE: Final = re.compile(rf" ?/ ?| (?:{_PER}) ")
 _ROOT_RE: Final = re.compile(r"√ ?(?:\((?P<inner>[A-Za-z]+)\)|(?P<bare>[A-Za-z]+))")
 
 

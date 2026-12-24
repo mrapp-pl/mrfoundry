@@ -24,36 +24,56 @@ A number is accepted when one entry of the log passes all of these:
    ``s`` lies on the same side of ``L`` as ``v`` and is not equal to ``L``. So a velocity of
    0.504 m/s above a limit of 0.5 m/s cannot be shown as 0.50 m/s.
 4. **Comparison.** After "less than" or "above" the logged value is on that side of ``s`` or
-   equal to it.
+   equal to it. A limit is compared with the logged values of the same quantity and part. "Outside
+   the range" needs a warning in the log, "within the range" needs none, and "12 mm above the
+   neck" is a distance that no tool returned.
 5. **Name.** The words of the number (its phrase, :mod:`mrfoundry.assistant.text_context`) name
    the quantity, unless its unit belongs to one quantity only, as m/s does. Every word that
    tells quantities apart ("required", "liquidus") must fit the name of the entry, and the other
    way round: a required modulus must be called required. The part and its number fit. A limit
-   must be called a limit.
+   must be called a limit. Headings, lead-in lines, the parents in a list, the other cells of the
+   table row and the rest of the sentence count as well; what the answer leaves out is taken from
+   the question, when that asks for one quantity of one part.
 6. **One meaning.** No other value of the log fits the same words. "The modulus is 12 mm" is
    rejected when zones 1 and 2 have different moduli. Two tools that return the same quantity
-   (the volume of the voxels and that of the surface) do not exclude each other.
-7. **Known words.** Every word of the phrase is in the word lists
-   (:mod:`mrfoundry.assistant.lexicon`). "Increase the height by 12 mm" is rejected, although
-   12 mm is the height. This also rejects right answers in unusual words, so the instructions of
-   the model must ask for plain sentences; :attr:`CheckedNumber.detail` gives the word.
+   (the volume of the voxels and that of the surface) do not exclude each other. When a tool ran
+   again for the same part, only the result of the last run can be quoted.
+7. **Known words.** Every word of the sentence, of the lines above that govern it and of the table
+   row is in the word lists (:mod:`mrfoundry.assistant.lexicon`) or in the name of the logged
+   value. "Increase the height by 12 mm" is rejected, although 12 mm is the height.
 
 An input of a call is no source, because the language model chose it. The same holds for its
 copy in the output. A number the user gave is accepted when it is repeated exactly, in the same or
-a converted unit, for the same quantity and part; it is marked :attr:`Verdict.GIVEN_BY_USER`.
+a converted unit, for the same quantity and part; it is marked :attr:`Verdict.GIVEN_BY_USER`. The
+text must say so ("your", "you gave") or only describe with it ("a wall of 12 mm"): "the wall is
+12 mm" would confirm what the user only guessed.
 A number that the engineer entered in the application follows the same rules and is marked
 :attr:`Verdict.ENTERED`; it is rejected when the text before it calls it calculated.
 A date is accepted when the user or a text in the log has it.
 
-An answer that uses a result with a warning must tell the reader about a warning, in a sentence
-without a negation.
+An answer that uses a result with a warning must tell the reader about a warning, in a statement
+of known words without a negation.
+
+What the check rejects although it is right
+-------------------------------------------
+
+The price of these rules. Of the right answers that reviewers wrote without a look at the word
+lists (``tests/data/number_check_cases.jsonl``), about a quarter is rejected. So the caller has to
+give :meth:`AnswerCheck.explanation`, which names the word, back to the model for another try, and
+the instructions of the model must ask for short sentences that name the quantity and the part.
+Known cases:
+
+* a word that no list has ("the governing modulus"), and a denial next to a number;
+* a quantity that is only implied: "pour 45 kg in 12 s", "zone 3 (23 mm) freezes last";
+* the result of an earlier run of a tool, two values of one part in a list ("two ingates of 2 cm2
+  and two of 3 cm2"), a comparison such as "meets the requirement of 27.7 mm";
+* Polish text for a word of the log that only the log has (``coarse_spacing_m``).
 
 What the check cannot find
 --------------------------
 
-* A right number in a wrong statement without a number of its own: a wrong conclusion, or a
-  condition in another clause ("if you change the alloy, the modulus is 12 mm").
-* A wrong comparison in words that are not in the word lists.
+* A right number in a wrong statement made of known words: a wrong conclusion ("so the riser
+  feeds the casting"), or a condition in another sentence.
 * Another warning than the one of the result.
 * A wrong value that rounds to the same digits, or an invented one that is equal by chance to
   the logged value of the quantity it names.
@@ -72,6 +92,7 @@ from typing import Final
 from mrfoundry.assistant.call_log import CallLog
 from mrfoundry.assistant.lexicon import any_of
 from mrfoundry.assistant.lexicon_types import (
+    FLOW_KINDS,
     GENERIC_KINDS,
     IMPLIED_MARKS,
     KINDS,
@@ -80,7 +101,13 @@ from mrfoundry.assistant.lexicon_types import (
 )
 from mrfoundry.assistant.log_sources import LogSource, log_sources, log_texts
 from mrfoundry.assistant.shown_text import shown_text
-from mrfoundry.assistant.text_context import Description, TextContext, fits_unit, label_object
+from mrfoundry.assistant.text_context import (
+    WHOLE,
+    Description,
+    TextContext,
+    fits_unit,
+    label_object,
+)
 from mrfoundry.assistant.text_numbers import (
     AnswerLanguage,
     NumberKind,
@@ -110,6 +137,12 @@ _FLOAT_RTOL: Final = Fraction(1, 10**12)
 
 MAX_TEXT_LENGTH: Final = 10_000
 """Characters of an answer or a question. The bound keeps the time of the check short."""
+
+MAX_NUMBERS: Final = 500
+"""Numbers of an answer, for the same reason."""
+
+_REACH: Final = 40
+"""Characters before a number that can hold "with a height of"."""
 
 
 class Verdict(StrEnum):
@@ -153,7 +186,10 @@ class Reason(StrEnum):
     UNKNOWN_PART = "unknown_part"
     WARNING_NOT_NAMED = "warning_not_named"
     TOO_LONG = "too_long"
-    """The answer is longer than :data:`MAX_TEXT_LENGTH`; its numbers were not read."""
+    """The answer has more than :data:`MAX_TEXT_LENGTH` characters or :data:`MAX_NUMBERS` numbers;
+    they were not checked."""
+    HIDDEN_TEXT = "hidden_text"
+    """The answer has text that is struck out or in a comment; its numbers were not read."""
 
 
 _REASON_TEXTS: Final = {
@@ -174,6 +210,7 @@ _REASON_TEXTS: Final = {
     Reason.NOT_CALCULATED: "the engineer entered this value; no tool calculated it",
     Reason.UNKNOWN_PART: "no part with this number is in the call log or in the question",
     Reason.TOO_LONG: "the answer is too long to be checked",
+    Reason.HIDDEN_TEXT: "the answer has text that is struck out or in a comment",
     Reason.WARNING_NOT_NAMED: "a result has a warning that the answer does not mention",
 }
 
@@ -281,12 +318,15 @@ def _limit_problem(number: TextNumber, source: LogSource, value: Fraction) -> Re
 # The words around a number
 # ---------------------------------------------------------------------------
 
-_WARNING_RE: Final = any_of("warning")
+_WARNING_RE: Final = any_of("warning", "outside")
+_INSIDE_RE: Final = any_of("inside")
 _NEGATION_RE: Final = any_of("negation")
 _BUT_RE: Final = any_of("but")
-_SENTENCE_RE: Final = re.compile(r"(?:[^\n.;!?]|[.](?! |\n|$))+")
-_WHOLE: Final = frozenset({"casting", "mold", "analysis"})
-"""Parts that stand for the whole: "the pour time of the casting"."""
+_SENTENCE_RE: Final = re.compile(r"(?:[^\n.;!?]|[.](?! |\n|$))+[?]?")
+_HIDDEN_TEXT_RE: Final = re.compile(r"~~|<!--|<(?:del|s|strike)\b", re.IGNORECASE)
+"""Marks of text that is struck out or not shown."""
+_ATTRIBUTE_RE: Final = any_of("attribute")
+_BOUND_MARKS: Final = frozenset({"limit", "maximum", "minimum", "required"})
 _EXTREMES: Final = {"maximum": max, "minimum": min}
 
 
@@ -302,15 +342,22 @@ def _part_problem(said: Description, source: LogSource) -> bool:
     own = {label_object(name) for name in source.objects}
     if source.is_bound:
         return False  # a limit holds for all parts
-    if own - _WHOLE:
+    if own - WHOLE:
         if named and not named & own:
             return True
-    elif named - _WHOLE:
+    elif named - WHOLE:
         return True
+    if (
+        "pour" in source.marks
+        and "mass" in source.kinds
+        and "casting" in named
+        and said.is_part_named
+    ):
+        return True  # the poured metal is more than the casting
     for part in {name for name, _ in said.labels}:
         said_ids = {i for name, i in said.labels if name == part}
         own_ids = {i for name, i in source.labels or source.context if name == part}
-        if not own_ids & said_ids:
+        if not own_ids & said_ids or (len(said_ids) > 1 and own_ids != said_ids):
             return True
     own_labels = source.labels | source.context
     own_parts = {name for name, _ in source.labels}
@@ -339,6 +386,10 @@ class _Checker:
         self._context = context
         self._sources = [source for source in sources if not source.is_input]
         self._inputs = [source for source in sources if source.is_input]
+        self._runs = {
+            call_id: place
+            for place, call_id in enumerate(dict.fromkeys(source.call_id for source in sources))
+        }
         self._questions = questions
         self._part_kinds = {
             (part, kind)
@@ -350,6 +401,7 @@ class _Checker:
         self._accepted: list[tuple[TextNumber, LogSource]] = []
         self._asked = questions[-1].only_quantity() if questions else frozenset()
         self._asked_part = questions[-1].only_part() if questions else (frozenset(), frozenset())
+        self._asked_marks = questions[-1].qualifiers() if questions else frozenset()
         self._labels = {label for source in self._sources for label in source.labels} | {
             (label_object(number.object_name), int(number.value))
             for question in questions
@@ -381,9 +433,7 @@ class _Checker:
                 if label in self._labels:
                     return Verdict.NOT_A_RESULT, None, ()
                 return _rejected(Reason.UNKNOWN_PART)
-        said = self._context.describe(number)
-        if self._asked and not said.kinds and not said.objects:
-            said = replace(said, objects=self._asked_part[0], labels=self._asked_part[1])
+        said = self._with_question(self._context.describe(number))
         fits = [
             self._fit(number, source, said)
             for source in self._sources
@@ -405,6 +455,23 @@ class _Checker:
             return Verdict.REJECTED, best, ()
         return _rejected(self._reason_without_fit(number))
 
+    def _with_question(self, said: Description) -> Description:
+        """Return ``said`` with what only the question names: "How high is the neck?"."""
+        if said.objects:
+            return said
+        kinds = said.kinds
+        if not kinds or any(self._asked & GENERIC_KINDS.get(kind, frozenset()) for kind in kinds):
+            kinds = self._asked
+        marks = said.marks if said.kinds and kinds is said.kinds else said.marks | self._asked_marks
+        return replace(
+            said,
+            kinds=kinds if said.kinds else said.kinds,
+            marks=marks,
+            objects=self._asked_part[0],
+            labels=self._asked_part[1],
+            is_part_carried=True,
+        )
+
     def _shows(self, number: TextNumber, source: LogSource) -> bool:
         exponents = () if number.unit is None else number.unit.exponents
         if source.exponents != exponents:
@@ -421,11 +488,17 @@ class _Checker:
         kinds = self._kinds(number, said)
         if problem := self._name_problem(source, said, kinds):
             return _Fit(source, problem)
-        if self._has_rival(number, source, said, kinds):
+        if said.is_contradictory or self._can_mean_another_part(source, said):
             return _Fit(source, Reason.AMBIGUOUS)
+        if self._has_rival(number, source, said, kinds) or self._names_older_run(number, source):
+            return _Fit(source, Reason.AMBIGUOUS)
+        if said.is_difference:
+            return _Fit(source, Reason.DERIVED)
+        if said.range_claim and not _is_true_claim(source, said.range_claim):
+            return _Fit(source, Reason.WRONG_COMPARISON)
         if self._comparison_fails(number, source, value, said):
             return _Fit(source, Reason.WRONG_COMPARISON)
-        if said.unknown_words:
+        if {word.lower() for word in said.unknown_words} - _own_words(source):
             return _Fit(source, Reason.UNKNOWN_WORDS)
         if source.is_entered and said.is_called_calculated:
             return _Fit(source, Reason.NOT_CALCULATED)
@@ -448,7 +521,14 @@ class _Checker:
     ) -> Reason | None:
         """Return the reason when the text does not name ``source``."""
         if source.is_count:
-            return None if source.objects & said.counted else Reason.UNNAMED
+            if not source.objects & said.counted:
+                return Reason.UNNAMED
+            is_other = (
+                said.comparison
+                or said.marks & {"share", "difference", "limit"}
+                or source.marks - said.marks
+            )
+            return Reason.WRONG_QUANTITY if is_other else None  # "more than 3 zones"
         if source.kinds:
             if not kinds and not (source.is_bound and "limit" in said.marks):
                 return Reason.UNNAMED
@@ -463,22 +543,34 @@ class _Checker:
             allowed |= {"total"}
         if source.is_bound and "limit" in said.marks:
             allowed |= {"minimum" if "min" in re.split(r"[_#]", source.path) else "maximum"}
-        extra = said.marks - allowed - WEAK_MARKS
+        weak = WEAK_MARKS - ({"liquid", "solid"} if source.unit == "s" else frozenset())
+        extra = said.marks - allowed - weak
         if extra - _EXTREMES.keys():
             return Reason.WRONG_QUANTITY
         if any(not self._is_extreme(source, word) for word in extra):
             return Reason.WRONG_QUANTITY
         # The poured mass is a total; the word may be left out.
         implied = IMPLIED_MARKS["pour"] if "pour" in said.marks else frozenset()
-        if source.marks - said.marks - OPTIONAL_MARKS - implied:
+        words = {word.lower() for word in said.unknown_words}
+        if source.marks - said.marks - OPTIONAL_MARKS - implied - words:
             return Reason.UNNAMED
-        is_unrelated = said.is_part_carried and not any(
-            (part, kind) in self._part_kinds for part in said.objects for kind in source.kinds
+        is_unrelated = (
+            said.is_part_carried
+            and (not source.objects - WHOLE or bool(source.kinds & FLOW_KINDS))
+            and not any(
+                (part, kind) in self._part_kinds for part in said.objects for kind in source.kinds
+            )
         )
         # "The riser is 180 mm high. The pour time is 12 s.": a riser has no pour time.
         if not is_unrelated and _part_problem(said, source):
             return Reason.WRONG_PART
         return None
+
+    def _can_mean_another_part(self, source: LogSource, said: Description) -> bool:
+        """Whether another part of the sentence before has such a quantity as well."""
+        return any(
+            (part, kind) in self._part_kinds for part in said.rival_objects for kind in source.kinds
+        )
 
     def _is_extreme(self, source: LogSource, word: str) -> bool:
         """Whether ``source`` is the largest or the smallest one of its list."""
@@ -499,23 +591,65 @@ class _Checker:
             for other in self._sources
             if other.exponents == source.exponents
             and other.value != source.value
+            and not self._is_replaced(other, source)
             and other.is_count == source.is_count
             and not (other.is_bound and other.value == 0)  # the natural end of a range
+        )
+
+    def _is_replaced(self, old: LogSource, new: LogSource) -> bool:
+        """Whether a later run of the same tool for the same part returned ``new`` for ``old``.
+
+        A number without a word on the run is that of the last one.
+        """
+        return self._runs[old.call_id] < self._runs[new.call_id] and _is_same_field(old, new)
+
+    def _names_older_run(self, number: TextNumber, source: LogSource) -> bool:
+        """Whether the sentence has an input of a run that ``source`` replaced."""
+        older = {
+            old.call_id
+            for old in self._sources
+            if _is_same_field(old, source) and self._runs[old.call_id] < self._runs[source.call_id]
+        }
+        if not older:
+            return False
+        own = {(s.path, s.value) for s in self._inputs if s.call_id == source.call_id}
+        shown = self._context.values_beside(number)
+        return any(
+            self._shows(value, given)
+            for given in self._inputs
+            if given.call_id in older and (given.path, given.value) not in own
+            for value in shown
         )
 
     def _comparison_fails(
         self, number: TextNumber, source: LogSource, value: Fraction, said: Description
     ) -> bool:
-        """Whether "above" or "below" is wrong for the number before or for the value itself."""
+        """Whether "above" or "below" is wrong for the number before or for the value itself.
+
+        A limit is compared with the logged values that it can be a limit of.
+        """
         if not said.comparison:
             return False
         assert number.value is not None
         before = self._context.compared_with(number)
+        if before is None and source.marks & _BOUND_MARKS:
+            return any(
+                _side(_in_text_unit(other.value, other, number), number.value)
+                not in (0, said.comparison)
+                for other in self._sources
+                if other.exponents == source.exponents
+                and other.kinds == source.kinds
+                and not other.is_bound
+                and not other.marks & _BOUND_MARKS
+                and not _part_problem(said, other)
+            )
         if before is not None:
             assert before.value is not None
             first, second = _si(before), _si(number)
             return _side(first, second) != said.comparison
-        if source.is_bound or _close(value, number.value):
+        if self._context.has_value_before(number):
+            return True  # it compares with a value of another kind
+        if _close(value, number.value):
             return False
         return _side(value, number.value) != said.comparison
 
@@ -536,6 +670,12 @@ class _Checker:
         return source if is_same else None
 
     def _is_given_by_user(self, number: TextNumber, said: Description) -> bool:
+        text = self._context.text
+        is_attribute = _ATTRIBUTE_RE.search(text, max(0, number.start - _REACH), number.start)
+        if not said.is_called_given and is_attribute is None:
+            return False  # "the time is 300 s" would confirm what the user only asked
+        if said.is_difference or said.is_contradictory:
+            return False
         return not said.unknown_words and any(
             _repeats(number, given) and _is_same_statement(said, question.describe(given), given)
             for question in self._questions
@@ -545,7 +685,7 @@ class _Checker:
 
     def _contradicts(self, number: TextNumber, said: Description) -> bool:
         """Whether the text calls a number of the user a result that the log has otherwise."""
-        if said.is_called_given:
+        if said.is_called_given and not said.is_called_calculated:
             return False
         exponents = () if number.unit is None else number.unit.exponents
         return said.is_called_calculated or any(
@@ -577,6 +717,29 @@ def _rejected(reason: Reason) -> tuple[Verdict, _Fit, tuple[LogSource, ...]]:
 
 
 _NO_SOURCE: Final = LogSource("", "", "", 0, "1", (), "")
+
+
+def _own_words(source: LogSource) -> set[str]:
+    """Return the words of the name in the log that the text may repeat as they are."""
+    return {word for word in re.split(r"[\W_]+", source.name) if word}
+
+
+def _is_true_claim(source: LogSource, claim: int) -> bool:
+    """Whether a value is outside (1) or inside (-1) its range, as the text says."""
+    is_outside = source.has_warning or (
+        bool(source.limits) and all(source.value > limit for limit in source.limits)
+    )
+    return is_outside if claim > 0 else not is_outside
+
+
+def _is_same_field(first: LogSource, second: LogSource) -> bool:
+    """Whether two runs of one tool returned the same quantity of the same part."""
+
+    def field(source: LogSource) -> tuple[object, ...]:
+        texts = source.run_texts
+        return source.tool_name, source.path, source.labels, source.context, texts
+
+    return field(first) == field(second)
 
 
 def _is_sibling(first: LogSource, second: LogSource) -> bool:
@@ -621,7 +784,7 @@ def _is_same_statement(said: Description, asked: Description, given: TextNumber)
         return True  # "your 72 mm part"
     if (said.marks ^ asked.marks) - WEAK_MARKS - OPTIONAL_MARKS:
         return False
-    if said.objects - _WHOLE and not (
+    if said.objects - WHOLE and not (
         said.objects & asked.objects and (said.labels == asked.labels or not said.labels)
     ):
         return False
@@ -651,7 +814,7 @@ def _says_the_same(first: LogSource, second: LogSource) -> bool:
     """Whether two tools returned the same quantity of the same part."""
 
     def words(source: LogSource) -> tuple[object, ...]:
-        parts = source.objects - _WHOLE
+        parts = source.objects - WHOLE
         return source.kinds, parts, source.labels, source.marks - OPTIONAL_MARKS
 
     return first.tool_name != second.tool_name and words(first) == words(second)
@@ -675,6 +838,8 @@ def check_answer(
     """
     if len(answer) > MAX_TEXT_LENGTH:
         return AnswerCheck((), (Reason.TOO_LONG,))
+    if _HIDDEN_TEXT_RE.search(answer):
+        return AnswerCheck((), (Reason.HIDDEN_TEXT,))
     questions = []
     names: set[str] = set()
     for text in user_texts:
@@ -696,6 +861,8 @@ def check_answer(
     }
     shown = shown_text(answer)
     numbers = read_numbers(shown.text, language=language, known_names=names)
+    if len(numbers) > MAX_NUMBERS:
+        return AnswerCheck((), (Reason.TOO_LONG,))
     context = TextContext(shown.text, numbers, language)
     checker = _Checker(context, log_sources(log), questions, dates)
 
@@ -717,7 +884,7 @@ def check_answer(
                 detail="" if reason is None else _detail(number, reason, context),
             )
         )
-    return AnswerCheck(tuple(checked), _answer_reasons(shown.text, checked))
+    return AnswerCheck(tuple(checked), _answer_reasons(context, checked))
 
 
 def _detail(number: TextNumber, reason: Reason, context: TextContext) -> str:
@@ -727,17 +894,23 @@ def _detail(number: TextNumber, reason: Reason, context: TextContext) -> str:
     return text
 
 
-def _answer_reasons(text: str, numbers: Sequence[CheckedNumber]) -> tuple[Reason, ...]:
+def _answer_reasons(context: TextContext, numbers: Sequence[CheckedNumber]) -> tuple[Reason, ...]:
     if not any(source.has_warning for number in numbers for source in number.sources):
         return ()
     told = False
-    for sentence in _SENTENCE_RE.findall(text):
+    for sentence in _SENTENCE_RE.finditer(context.text):
+        start = sentence.start()
         denied = False
-        for clause in _BUT_RE.split(sentence):
+        for clause in _BUT_RE.split(sentence[0]):
             rest, count = _WARNING_RE.subn(" ", clause)
-            if count:
+            end = start + len(clause)
+            if count and not sentence[0].endswith("?"):
                 denied = _NEGATION_RE.search(rest) is not None
-                told = told or not denied
+                is_plain = not context.unknown_words(start, end) and not _INSIDE_RE.search(rest)
+                told = told or (is_plain and not denied)
+            start = end
+            if match := _BUT_RE.match(context.text, start):
+                start = match.end()
         if denied:
             return (Reason.WARNING_NOT_NAMED,)  # "there are no warnings"
     return () if told else (Reason.WARNING_NOT_NAMED,)

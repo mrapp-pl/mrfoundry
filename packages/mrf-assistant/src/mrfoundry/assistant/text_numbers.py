@@ -28,7 +28,7 @@ from enum import StrEnum
 from fractions import Fraction
 from typing import Final, Literal
 
-from mrfoundry.assistant.lexicon import LEXICONS, OBJECT_WORDS, any_of
+from mrfoundry.assistant.lexicon import LEXICONS, OBJECT_WORDS, QUANTITY_WORDS, any_of
 from mrfoundry.assistant.lexicon_types import NumberWord
 from mrfoundry.assistant.shown_text import UNREADABLE
 from mrfoundry.assistant.text_tables import TextTables
@@ -126,7 +126,9 @@ _WORD_DATE_RES: Final = (
 
 _LIST_MARKER_RE: Final = re.compile(r"(?m)^[ ]*(?:[-+•>] )?(?P<number>\d{1,2})[.)](?= +\S)")
 _SIGNS: Final = "|".join(lexicon.label_signs for lexicon in LEXICONS.values())
-_AND: Final = r"(?:, | ?[-\u2013] ?|,? (?:and|or|to|i|oraz|lub|do) )"
+_AND_WORDS: Final = "|".join(lexicon.and_words for lexicon in LEXICONS.values())
+_TO_WORDS: Final = "|".join(lexicon.to_words for lexicon in LEXICONS.values())
+_AND: Final = rf"(?:, | ?[-\u2013] ?|,? (?:{_AND_WORDS}|{_TO_WORDS}) )"
 _LABEL_NUMBER: Final = r"\d{1,3}(?![\w%])(?![.,]\d)"
 _ROMAN: Final = {
     text: number
@@ -180,7 +182,7 @@ _CONNECTOR_RE: Final = re.compile(
     rf"(?:{'|'.join(lexicon.connectors for lexicon in LEXICONS.values())})(?!\w)) ?",
     re.IGNORECASE,
 )
-_TIME_GAP_RE: Final = re.compile(r" ?(?:,|and|i|oraz)? ?")
+_TIME_GAP_RE: Final = re.compile(rf" ?(?:,|{_AND_WORDS})? ?")
 _WORD_RE: Final = re.compile(rf"{_LETTER}+\.?")
 _TOKEN_RE: Final = re.compile(rf"\S*(?:\d|{UNREADABLE})\S*")
 _CHUNK_END: Final = ".,;:!?)]}\"'»”"
@@ -298,7 +300,13 @@ def names_with_digits(text: str) -> frozenset[str]:
         for match in _NAME_RE.finditer(text)
         if _has_digit(match[0]) and not _is_unit(text, match.start(), match.end())
     }
-    names.update(match[0].casefold() for match in _SPACED_NAME_RE.finditer(text))
+    names.update(
+        match[0].casefold()
+        for match in _SPACED_NAME_RE.finditer(text)
+        # "POUR TIME 30" is no name.
+        if not any(word.pattern.search(match[0]) for word in QUANTITY_WORDS)
+        and not any(word.pattern.search(match[0]) for word in OBJECT_WORDS)
+    )
     return frozenset(names)
 
 
@@ -386,8 +394,8 @@ _COUNT_BEFORE_RE: Final = re.compile(
     rf"(?:{'|'.join(lexicon.number_of for lexicon in LEXICONS.values())}) (?:\w+ )?$", re.IGNORECASE
 )
 _PLURAL_RE: Final = re.compile(r"(?<!analysi)s$")
-_INCHES_RE: Final = re.compile(
-    r" ?(?:in\.?|ft|feet|foot) (?:wide|high|long|thick|deep|tall|in dia|dia)", re.IGNORECASE
+_NOT_LABELS_RE: Final = re.compile(
+    rf" ?(?:{'|'.join(lexicon.not_labels for lexicon in LEXICONS.values())})(?!\w)", re.IGNORECASE
 )
 
 
@@ -407,7 +415,7 @@ def _read_labels(reader: _Reader) -> None:
                 continue
             numbers = [n for n in _label_numbers(text, sign.end())]
             if len(numbers) == 1 and (
-                _PLURAL_RE.search(noun[0]) or _INCHES_RE.match(text, numbers[0].end())
+                _PLURAL_RE.search(noun[0]) or _NOT_LABELS_RE.match(text, numbers[0].end())
             ):
                 continue  # "I found zones 2": a count, not a name
             for number in numbers:

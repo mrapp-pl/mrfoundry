@@ -153,6 +153,10 @@ OBJECT_LOG_NAMES: Final[Mapping[str, re.Pattern[str]]] = {
 }
 """The parts the number check can tell apart, with their names in the call log."""
 
+FLOW_KINDS: Final = frozenset({"velocity", "flow", "mass_flow", "pour_rate"})
+"""Quantities of moving metal. A riser has none, so "The velocity is ..." after a sentence on the
+riser starts a new subject."""
+
 MARK_TOKENS: Final[Mapping[str, str]] = {
     "min": "minimum",
     "thinnest": "minimum",
@@ -180,6 +184,24 @@ IMPLIED_MARKS: Final[Mapping[str, frozenset[str]]] = {
 }
 """Marks an answer may use for a value with another one: the poured mass is a total."""
 
+QUALIFIERS: Final = frozenset(
+    {
+        "available",
+        "average",
+        "difference",
+        "limit",
+        "maximum",
+        "minimum",
+        "peak",
+        "required",
+        "share",
+        "total",
+        "uncertainty",
+    }
+)
+"""Marks that change every value under them. They also count in the words that only surround a
+number: a heading ("Required values"), a note in brackets, another cell of the table row."""
+
 OPTIONAL_MARKS: Final = frozenset(
     {
         "voxel",
@@ -205,6 +227,12 @@ class Lexicon:
     number_words: Mapping[str, NumberWord]
     both: str
     """Words for two of two, which stand for the parts themselves without a noun."""
+    and_words: str
+    """Words between the last two items of a list."""
+    to_words: str
+    """The word between the two ends of a range: ``zones 1 to 3``."""
+    per_words: str
+    """The word before the lower unit of a ratio: ``meters per second``."""
     one: str
     """Words for 1 that are also pronouns; they count only before a unit or a part."""
     decimal_words: str
@@ -249,6 +277,8 @@ class Lexicon:
     """Words between a number and its quantity: ``12 mm in diameter``."""
     number_of: str
     """Words before a counted part: ``number of zones``."""
+    count_of: str
+    """Words after a counted part: ``zone count``."""
     copula: str
     """Words that tie a quantity directly to the number after them."""
     of_words: str
@@ -263,18 +293,34 @@ class Lexicon:
     """Words that separate what belongs to the number before them and to the one after."""
     clause_starts: str
     """Words after a number that start a clause of their own: ``because``."""
+    conclusions: str
+    """Words that start a clause with a reason or a result: ``so it needs no riser``."""
     count_adjectives: str
     """Words between a count and its noun: ``2 separate zones``."""
     plain: str
     """Words that do not change what a number next to them means. This list is closed on
     purpose: a word that is in no list leads to a rejection."""
+    attribute: str
+    """Words before a number that only describes a part: ``a riser with a height of 5 cm``."""
+    before_value: str
+    """Verbs that are plain only right before a value: "equals" in ``the yield equals 72 %``."""
+    amount: str
+    """Words right before a number that make it a change or a share: Polish "o" and "po"."""
+    not_labels: str
+    """Words after a number that make it no label: ``ingate 3 times wider``."""
+    within: str
+    """Words before the two ends of a range."""
     warning: str
-    """Phrases that tell the reader about a warning."""
+    """Words that announce a warning."""
+    outside: str
+    """Phrases that say that a value is outside a range or has no source. They warn as well."""
+    inside: str
+    """Phrases that say that a value is inside its range."""
     by_user: str
-    """Words before a number of the user: ``your``."""
+    """Words for what the user gave: ``your``, ``you said``."""
     but: str
     """Words that start a contrast: ``but``."""
     calculated: str
     """Words that call a number the result of a calculation."""
     negation: str
-    """Words that turn a phrase of :attr:`warning` into its opposite."""
+    """Words that turn a warning into its opposite."""

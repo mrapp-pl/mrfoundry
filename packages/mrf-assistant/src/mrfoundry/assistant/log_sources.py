@@ -23,8 +23,9 @@ from mrfoundry.core.units import si_unit_id_suffix
 __all__ = ["LogSource", "log_sources", "log_texts"]
 
 _ID_KEYS: Final = ("label", "id", "number")
-_FILLERS: Final = frozenset({"count", "to", "of", "per", "across", "is"})
+_FILLERS: Final = frozenset({"count", "to", "of", "per", "across", "is", "number"})
 """Words in a name that say nothing on their own."""
+_COUNT_NAME_RE: Final = re.compile(r"_count$|^number_of_")
 _TRAILING_DIGITS_RE: Final = re.compile(r"(\d+)$")
 _BOUND_MARKS: Final = frozenset({"required", "minimum", "maximum", "limit"})
 
@@ -51,6 +52,8 @@ class LogSource:
     """The numbered parts it belongs to, e.g. ``("zone", 2)``."""
     context: frozenset[tuple[str, int]] = frozenset()
     """Numbered parts in the arguments of the call: a riser for zone 3."""
+    run_texts: tuple[str, ...] = ()
+    """The texts in the arguments of the call, such as a name."""
     limits: tuple[float, ...] = ()
     """Limits of this value in the same result, in :attr:`unit`."""
     has_warning: bool = False
@@ -87,8 +90,10 @@ def _marks(leaf: str, unit: str) -> frozenset[str]:
     if unit != "1":
         with contextlib.suppress(ValueError):  # a unit without a suffix
             rest = leaf.removesuffix(f"_{si_unit_id_suffix(unit)}")
-    for kind in KINDS.values():
-        rest = kind.log_name.sub("_", rest)
+    kinds = [found for kind in KINDS.values() if (found := kind.log_name.search(rest))]
+    # The longest name first: "extension_factor" is one kind, not "factor" with a rest.
+    for name in sorted({found[0] for found in kinds}, key=len, reverse=True):
+        rest = re.sub(rf"(?<![a-z]){re.escape(name)}(?![a-z])", "_", rest)
     for pattern in OBJECT_LOG_NAMES.values():
         rest = pattern.sub("_", rest)
     words = (word for word in re.split(r"[\W_]+", rest) if len(word) > 1 and word not in _FILLERS)
@@ -194,7 +199,9 @@ def _source(record: ToolCallRecord, data: Mapping[str, Any], number: LoggedNumbe
         marks=marks,
         labels=labels,
         context=frozenset() if record.inputs is None else _own_labels(record.inputs.data),
+        run_texts=() if record.inputs is None else tuple(_texts(record.inputs.data)),
         has_warning=bool(record.warnings),
+        is_count=_COUNT_NAME_RE.search(leaf) is not None and isinstance(number.value, int),
         is_bound="limit" in marks,
         is_entered=number.origin == "entered",
     )

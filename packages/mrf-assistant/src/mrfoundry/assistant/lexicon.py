@@ -41,7 +41,7 @@ OBJECT_WORDS: Final[tuple[ObjectWord, ...]] = tuple(
 )
 
 
-def any_of(field: str) -> re.Pattern[str]:
-    """Return a pattern for the words of ``field`` of both languages, as whole words."""
-    sources = "|".join(getattr(lexicon, field) for lexicon in LEXICONS.values())
+def any_of(*fields: str) -> re.Pattern[str]:
+    """Return a pattern for the words of ``fields`` of both languages, as whole words."""
+    sources = "|".join(getattr(lex, field) for field in fields for lex in LEXICONS.values())
     return re.compile(rf"(?<!\w)(?:{sources})(?!\w)", re.IGNORECASE)
