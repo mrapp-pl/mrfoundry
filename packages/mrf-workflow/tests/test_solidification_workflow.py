@@ -576,21 +576,23 @@ def test_an_open_riser_on_a_casting_gets_up_from_the_project(tmp_path: Path) -> 
     loaded = load_project(path)
     assert loaded.project.casting_model is not None
     model = loaded.project.casting_model.model_copy(
-        update={"mold_orientation": MoldOrientation(up=UP)}
+        update={"mold_orientation": MoldOrientation(up=(0.0, -1.0, 0.0))}
     )
     project = loaded.project.model_copy(update={"casting_model": model})
     save_project(project, path, loaded.files, provenance=loaded.provenance)
-    riser = replace(on_cube("riser", BodyRole.RISER), open_top=True)
+    low, high = CUBE.mesh.bounds_m
+    block = box((low[0], low[1] - 0.02, low[2]), (high[0], low[1], high[2]))
+    riser = MoldAssemblyBody("riser", BodyRole.RISER, block, open_top=True)
     given = inputs(bodies=(riser,), outer=OuterConditions(open_metal=Adiabatic()))
     run = run_solidification(path, given, registry=STL_ONLY)
-    assert run.provenance["inputs"]["up"] == [0.0, 0.0, 1.0]
+    assert run.provenance["inputs"]["up"] == [0.0, -1.0, 0.0]
     [top] = run.domain.open_tops
     assert top.name == "riser"
     assert top.voxel_area_m2 == pytest.approx(0.04 * 0.04)
 
-    run_solidification(path, replace(given, up=(0.0, 0.0, 2.0)), registry=STL_ONLY)
+    run_solidification(path, replace(given, up=(0.0, -2.0, 0.0)), registry=STL_ONLY)
     with pytest.raises(ValueError, match="mold orientation of the project"):
-        run_solidification(path, replace(given, up=(0.0, 0.0, -1.0)), registry=STL_ONLY)
+        run_solidification(path, replace(given, up=(0.0, 1.0, 0.0)), registry=STL_ONLY)
 
 
 @pytest.mark.parametrize("axis", [0, 1, 2])
@@ -618,10 +620,12 @@ def test_the_casting_and_other_metal_can_be_open_together() -> None:
     low, high = CUBE.mesh.bounds_m
     beside = box((high[0] + 0.02, low[1], low[2]), (high[0] + 0.05, high[1], high[2]))
     gating = MoldAssemblyBody("sprue", BodyRole.GATING, beside, open_top=True)
+    behind = box((low[0], high[1] + 0.02, low[2]), (high[0], high[1] + 0.05, high[2]))
+    riser = MoldAssemblyBody("riser", BodyRole.RISER, behind, open_top=True)
     outer = OuterConditions(open_metal=Adiabatic())
-    given = inputs(bodies=(gating,), open_casting_top=True, up=UP, outer=outer)
+    given = inputs(bodies=(gating, riser), open_casting_top=True, up=UP, outer=outer)
     run = run_solidification(CUBE.mesh, given)
-    assert [top.name for top in run.domain.open_tops] == ["casting", "sprue"]
+    assert [top.name for top in run.domain.open_tops] == ["casting", "sprue", "riser"]
 
 
 def test_a_condition_on_another_side_is_not_that_of_the_open_top() -> None:

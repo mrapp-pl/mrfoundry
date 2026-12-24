@@ -990,20 +990,24 @@ def test_the_run_warns_when_the_mold_box_is_too_small_for_the_result() -> None:
     assert np.max(np.abs(difference)) < 0.01 * (POUR_K - MOLD_K)
 
 
-def test_the_mold_beside_an_open_top_is_not_a_side_of_the_box() -> None:
+@pytest.mark.parametrize("axis", [0, 1, 2])
+@pytest.mark.parametrize("upwards", [True, False])
+def test_the_mold_beside_an_open_top_is_not_a_side_of_the_box(axis: int, upwards: bool) -> None:
     # The accepted box of the test above without the sand over the metal. The sand around this
     # shaft warms next to the metal, which says nothing about the size of the box.
     closed = box((4, 4, 4), 5)
     ids = closed.material_ids.copy()
     ids[5:9, 5:9, 9:] = 0
+    turned = np.moveaxis(ids if upwards else ids[:, :, ::-1], 2, axis)
     result = simulate_solidification(
-        replace(closed, material_ids=ids),
+        replace(closed, material_ids=turned),
         cube_materials(),
         initial=FILL,
         settings=RunSettings(end_time_s=300.0, stop_when_solid=True),
         outer=OuterConditions(open_metal=Adiabatic()),
     )
-    assert result.outputs[-1].temperature_k[4, 6, 9] > MOLD_K + 0.1 * (POUR_K - MOLD_K)
+    beside_k = np.moveaxis(result.outputs[-1].temperature_k, axis, 2)[4, 6, 9 if upwards else 4]
+    assert beside_k > MOLD_K + 0.1 * (POUR_K - MOLD_K)
     assert "outer_mold_temperature_rise_k" not in quantities(result)
     [warning] = [w for w in result.warnings if w.quantity == "open_metal_surface_area_m2"]
     assert "Radiation is not modeled" in warning.message
