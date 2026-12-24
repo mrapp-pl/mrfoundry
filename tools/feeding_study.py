@@ -1,0 +1,494 @@
+"""The numbers of ``docs/measurements/feeding-from-simulation.md``.
+
+Usage::
+
+    uv run python tools/feeding_study.py PART [PART ...]
+    uv run python tools/feeding_study.py sweep --share 0/3 --out sweep0.json
+    uv run python tools/feeding_study.py sweep-report sweep0.json sweep1.json sweep2.json
+
+**Every material and every shrinkage here is fictitious.** The parts take up to a minute each:
+``box``, ``risers``, ``pipe``, ``bosses``, ``split``, ``height``, ``grid``, ``grid-fine`` (some
+minutes), ``sinking``, ``limit``, ``length``. ``sweep`` freezes invented castings with risers of
+rising size and takes about ten minutes for each of three shares.
+
+Lengths are printed in millimeters and volumes in cubic centimeters; the program calculates in SI
+units.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+import json
+import math
+import sys
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from mrfoundry.solid import LiquidRegions
+
+cases: Any = importlib.import_module("feeding_cases")
+prototype: Any = importlib.import_module("feeding_prototype")
+coupled: Any = importlib.import_module("feeding_coupled")
+Donor, Moving = prototype.Donor, prototype.Moving
+Model, Observer = prototype.FeedingModel, prototype.FeedingObserver
+C, R = cases.CASTING, cases.RISER
+SHRINKAGE = cases.SHRINKAGE
+TOTAL = 1.0 - (1.0 - SHRINKAGE.solidification) * (1.0 - SHRINKAGE.liquid_per_k * 50.0)
+"""Shrinkage from the pouring temperature to solid, over the poured volume."""
+
+VARIANTS: dict[str, Any] = {
+    "bookkeeping": Model(SHRINKAGE, Donor.BOOKKEEPING),
+    "highest, slurry": Model(SHRINKAGE, Donor.HIGHEST, Moving.SLURRY),
+    "highest, liquid only": Model(SHRINKAGE, Donor.HIGHEST, Moving.LIQUID),
+    "riser first, slurry": Model(SHRINKAGE, Donor.RISER_FIRST, Moving.SLURRY),
+    "highest, slurry, limit 0.7": Model(SHRINKAGE, Donor.HIGHEST, Moving.SLURRY, 0.7),
+}
+H_M = 0.005
+CUBE = cases.blocks((C, (0, 0, 0), (12, 12, 12)))
+MM, CM3 = 1e3, 1e6
+PIPE_AREA_M2 = 1e-4
+"""Void area in a layer of the riser that counts as the pipe, for its depth. Numerical."""
+
+
+def table(head: Sequence[str], rows: Sequence[Sequence[object]]) -> None:
+    """Print a Markdown table."""
+    print("| " + " | ".join(head) + " |")
+    print("|" + "---|" * len(head))
+    for row in rows:
+        print("| " + " | ".join(str(value) for value in row) + " |")
+    print()
+
+
+def freeze(case: Any, models: dict[str, Any], **kwargs: Any) -> tuple[Any, dict[str, Any]]:
+    """The result of the solver and the finished ledger of every model."""
+    every = kwargs.pop("every_steps", 4)
+    more = kwargs.pop("observers", [])
+    watching = {name: Observer(model, every, name) for name, model in models.items()}
+    result = cases.run(case, [*watching.values(), *more], **kwargs)
+    return result, {name: observer.ledger for name, observer in watching.items()}
+
+
+def last_solid_s(case: Any, result: Any, number: int) -> float:
+    """When the last cell of the casting or the riser is solid."""
+    return float(np.nanmax(result.solidification_time_s[case.domain.material_ids == number]))
+
+
+def on_cube(diameter: float, height: int, *, h_m: float = H_M, square: bool = False) -> Any:
+    """The cube of 60 mm with a riser, sizes in cells of 5 mm."""
+    metal = cases.with_riser(CUBE, (6.0, 6.0), diameter, height, square=square)
+    return cases.mold(f"{diameter:g} x {height}", metal, h_m, 8, open_top=True)
+
+
+def pipe_row(name: str, ledger: Any, parts: int = 1) -> list[object]:
+    """Volumes and depths of one ledger."""
+    pipe = prototype.riser_pipe(ledger)
+    return [
+        name,
+        f"{parts * pipe.riser_void_m3 * CM3:.2f}",
+        f"{parts * pipe.casting_void_m3 * CM3:.3f}",
+        f"{parts * pipe.late_void_m3 * CM3:.2f}",
+        f"{pipe.sink_m * MM:.1f}",
+        f"{pipe.margin_m * MM:.1f}",
+        f"{abs(ledger.imbalance):.0e}",
+    ]
+
+
+PIPE_HEAD = ("variant", "void in riser", "void in casting", "late void", "sink", "margin", "loss")
+
+
+# --- cases calculated by hand ---------------------------------------------------------------
+
+
+def box() -> None:
+    """A closed box: the void is the shrinkage."""
+    rows = []
+    for size in ((12, 12, 12), (24, 24, 4), (30, 6, 6)):
+        metal = cases.blocks((C, (0, 0, 0), size))
+        case = cases.mold("box", metal, H_M, 8, open_top=False)
+        expected = math.prod(size) * H_M**3 * TOTAL
+        for freezing_range_k in (50.0, 0.0):
+            _, ledgers = freeze(case, VARIANTS, freezing_range_k=freezing_range_k)
+            for name, ledger in ledgers.items():
+                pipe = prototype.riser_pipe(ledger)
+                total = pipe.casting_void_m3 + pipe.late_void_m3
+                rows.append(
+                    [
+                        " x ".join(f"{n * 5}" for n in size),
+                        f"{freezing_range_k:g}",
+                        name,
+                        f"{expected * CM3:.4f}",
+                        f"{total * CM3:.4f}",
+                        f"{total / expected - 1.0:+.0e}",
+                    ]
+                )
+    table(("box, mm", "range, K", "variant", "by hand, cm3", "found, cm3", "difference"), rows)
+
+
+def risers() -> None:
+    """The cube with risers from large to too small."""
+    for diameter, height in ((14, 16), (12, 12), (8, 10), (6, 6)):
+        case = on_cube(diameter, height)
+        result, ledgers = freeze(case, VARIANTS)
+        metal = np.count_nonzero(np.isin(case.domain.material_ids, (C, R))) * H_M**3
+        print(
+            f"Riser {diameter * 5} mm wide, {height * 5} mm high. The casting is solid after "
+            f"{last_solid_s(case, result, C):.0f} s, the riser after "
+            f"{last_solid_s(case, result, R):.0f} s. All void by hand: "
+            f"{metal * TOTAL * CM3:.2f} cm3.\n"
+        )
+        table(PIPE_HEAD, [pipe_row(name, ledger) for name, ledger in ledgers.items()])
+
+
+def bosses() -> None:
+    """Two equal bosses on a thin wall, one with a riser, with the cut-off liquid as a check."""
+    rows = []
+    for wall in (2, 4, 6, 8, 10):
+        metal = cases.blocks(
+            (C, (0, 0, 0), (10, 10, 10)), (C, (10, 0, 0), (8, 10, wall)), (C, (18, 0, 0), (10,) * 3)
+        )
+        metal = cases.with_riser(metal, (5.0, 5.0), 14, 14)
+        case = cases.mold(f"wall {wall}", metal, H_M, 8, open_top=True)
+        regions = LiquidRegions()
+        model = {"": Model(SHRINKAGE)}
+        result, ledgers = freeze(case, model, observers=[regions], every_steps=1)
+        ledger = ledgers[""]
+        x = np.unravel_index(ledger.cells, case.domain.shape)[0] * H_M
+        boss_x = float(np.max(x)) + H_M - 10 * H_M  # it ends where the metal ends
+        found = float(np.sum(ledger.open_void()[x >= boss_x - 1e-9])) * H_M**3
+        cut = [
+            event
+            for region in regions.result.isolated_regions
+            for event in region.isolations
+            if event.cause == "cut_off" and event.centroid_m[0] > boss_x
+        ]
+        if cut:
+            first = max(cut, key=lambda event: event.cell_count)
+            at_cut, _ = freeze(case, {}, end_time_s=first.time_s)
+            fraction = at_cut.outputs[-1].solid_fraction
+            late = np.zeros(case.domain.shape, dtype=np.bool_)
+            late[round(boss_x / H_M) :] = True
+            late &= np.isfinite(fraction) & (fraction < 1.0)
+            by_hand = SHRINKAGE.solidification * float(np.sum(1.0 - fraction[late])) * H_M**3
+            when, left = f"{first.time_s:.0f}", f"{by_hand * CM3:.2f}"
+        else:
+            when, left = "never", "0"
+        rows.append(
+            [
+                wall * 5,
+                f"{last_solid_s(case, result, C):.0f}",
+                when,
+                left,
+                f"{found * CM3:.2f}",
+                f"{100 * found / (1000 * H_M**3):.2f} %",
+            ]
+        )
+    table(
+        (
+            "wall, mm",
+            "casting solid, s",
+            "boss cut off, s",
+            "by hand, cm3",
+            "void in the boss, cm3",
+            "share of the boss",
+        ),
+        rows,
+    )
+
+
+def split() -> None:
+    """A closed dumbbell with unequal ends: the parts share the shrinkage after the split."""
+    metal = cases.blocks(
+        (C, (0, 0, 0), (12, 12, 12)), (C, (12, 4, 4), (8, 4, 4)), (C, (20, 2, 2), (8, 8, 8))
+    )
+    case = cases.mold("dumbbell", metal, H_M, 8, open_top=False)
+    total = np.count_nonzero(metal) * H_M**3 * TOTAL * CM3
+    _, ledgers = freeze(case, VARIANTS)
+    rows = []
+    for name, ledger in ledgers.items():
+        void = (ledger.open_void() + ledger.late_void()) * H_M**3 * CM3
+        x = np.unravel_index(ledger.cells, case.domain.shape)[0] - 8
+        parts = [float(np.sum(void[part])) for part in (x < 12, (x >= 12) & (x < 20), x >= 20)]
+        rows.append([name, *(f"{part:.3f}" for part in parts), f"{sum(parts):.3f}", f"{total:.3f}"])
+    table(("variant", "large end", "neck", "small end", "sum, cm3", "by hand, cm3"), rows)
+
+
+def height() -> None:
+    """A boss higher than the riser: who gives the metal?"""
+    metal = np.zeros((28, 10, 24), dtype=np.uint8)
+    metal[:10, :, :20] = C
+    metal[10:16, :, :8] = C
+    metal[16:26, :, :8] = C
+    metal[16:26, :, 8:14] = R
+    case = cases.mold("high boss", metal[:26, :, :20], H_M, 8, open_top=False)
+    _, ledgers = freeze(case, VARIANTS)
+    rows = []
+    for name, ledger in ledgers.items():
+        z = ledger.height
+        x = np.unravel_index(ledger.cells, case.domain.shape)[0] - 8
+        void = ledger.open_void() * H_M**3 * CM3
+        rows.append(
+            [
+                name,
+                f"{ledger.booked_on_riser * H_M**3 * CM3 + float(np.sum(void[ledger.riser])):.2f}",
+                f"{float(np.sum(void[x < 10])):.2f}",
+                f"{float(np.sum(void[(x >= 10) & ~ledger.riser])):.2f}",
+                f"{int(z.max()) * 5 + 5}",
+            ]
+        )
+    table(("variant", "riser, cm3", "high boss, cm3", "rest, cm3", "top of the boss, mm"), rows)
+
+
+# --- grid, sinking level, limit fraction, length --------------------------------------------
+
+
+def _grid(factors: Sequence[int]) -> None:
+    rows = []
+    for name, wide, high in (("large", 14, 16), ("just enough", 12, 12), ("too small", 8, 10)):
+        for k in factors:
+            cube = cases.blocks((C, (0, 0, 0), (12 * k,) * 3))
+            metal = cases.with_riser(cube, (6.0 * k,) * 2, wide * k, high * k)
+            case = cases.mold(name, metal, H_M / k, 8 * k, open_top=True, quarter=True)
+            chosen = {n: VARIANTS[n] for n in ("highest, slurry", "highest, liquid only")}
+            result, ledgers = freeze(case, chosen, every_steps=8)
+            for variant, ledger in ledgers.items():
+                pipe = prototype.riser_pipe(ledger)
+                rows.append(
+                    [
+                        f"{wide * 5} x {high * 5}",
+                        f"{5 / k:.2f}",
+                        variant,
+                        f"{last_solid_s(case, result, C):.0f}",
+                        f"{last_solid_s(case, result, R):.0f}",
+                        f"{4 * pipe.riser_void_m3 * CM3:.2f}",
+                        f"{4 * pipe.casting_void_m3 * CM3:.3f}",
+                        f"{pipe.sink_m * MM:.1f}",
+                        f"{prototype.pipe_depth_m(ledger, PIPE_AREA_M2 / 4) * MM:.1f}",
+                    ]
+                )
+    table(
+        (
+            "riser, mm",
+            "voxel, mm",
+            "variant",
+            "casting, s",
+            "riser, s",
+            "void in riser",
+            "void in casting",
+            "sink",
+            "depth at 1 cm2",
+        ),
+        rows,
+    )
+
+
+def grid() -> None:
+    """Voxels of 5 and 2.5 mm."""
+    _grid((1, 2))
+
+
+def grid_fine() -> None:
+    """Voxels of 1.67 mm."""
+    _grid((3,))
+
+
+def sinking() -> None:
+    """The run with and without the cells that ran empty."""
+    rows = []
+    model = Model(SHRINKAGE)
+    for diameter, height in ((14, 16), (12, 12), (8, 10)):
+        case = on_cube(diameter, height)
+        for label, top, wall, remove in (
+            ("stays full", None, 0.0, False),
+            ("sinks, pipe insulated", None, 0.0, True),
+            ("sinks, pipe loses 100 W/(m2 K)", None, 100.0, True),
+        ):
+            found = coupled.coupled_run(case, model, top=top, pipe_w_per_m2_k=wall, remove=remove)
+            riser = found.ledger.riser
+            pipe = prototype.riser_pipe(found.ledger)
+            rows.append(
+                [
+                    f"{diameter * 5} x {height * 5}",
+                    label,
+                    f"{np.nanmax(found.solid_s[~riser]):.0f}",
+                    f"{np.nanmax(found.solid_s[riser]):.0f}",
+                    f"{pipe.casting_void_m3 * CM3:.3f}",
+                    f"{pipe.sink_m * MM:.0f}",
+                    f"{prototype.pipe_depth_m(found.ledger, PIPE_AREA_M2) * MM:.0f}",
+                ]
+            )
+    table(
+        (
+            "riser, mm",
+            "riser metal",
+            "casting solid, s",
+            "riser solid, s",
+            "void in casting, cm3",
+            "sink, mm",
+            "depth at 1 cm2, mm",
+        ),
+        rows,
+    )
+
+
+def limit() -> None:
+    """The limit fraction of solid, for the riser that just suffices and one that does not."""
+    rows = []
+    for diameter, height in ((12, 12), (8, 10)):
+        case = on_cube(diameter, height)
+        models = {
+            f"{at:g}/{moving}": Model(SHRINKAGE, Donor.HIGHEST, moving, at)
+            for at in (1.0, 0.9, 0.7, 0.5, 0.3)
+            for moving in Moving
+        }
+        _, ledgers = freeze(case, models)
+        for name, ledger in ledgers.items():
+            at, moving = name.split("/")
+            row = pipe_row(moving, ledger)
+            rows.append([f"{diameter * 5} x {height * 5}", at, *row[:-1]])
+    table(("riser, mm", "limit", *PIPE_HEAD[:-1]), rows)
+
+
+def length() -> None:
+    """A bar with a riser at one end: does the model know a feeding distance?"""
+    rows = []
+    for bar in (16, 32, 48):
+        metal = cases.blocks((C, (0, 0, 0), (bar, 4, 4)))
+        metal = cases.with_riser(metal, (4.0, 2.0), 10, 10)
+        case = cases.mold("bar", metal, H_M, 6, open_top=True)
+        _, ledgers = freeze(case, VARIANTS)
+        for name, ledger in ledgers.items():
+            pipe = prototype.riser_pipe(ledger)
+            share = 100 * pipe.casting_void_m3 / (bar * 16 * H_M**3)
+            rows.append([bar * 5, f"{bar / 4:g}", name, f"{share:.3f} %"])
+    table(("bar of 20 x 20 mm, length", "length / thickness", "variant", "void in the bar"), rows)
+
+
+# --- many invented castings -----------------------------------------------------------------
+
+SWEEP_VARIANTS = {name: VARIANTS[name] for name in VARIANTS if name != "riser first, slurry"}
+
+
+def invented(seed: int) -> tuple[str, Any, tuple[float, float], float, float]:
+    """An invented casting in cells: kind, metal, place of the riser, modulus and volume.
+
+    The modulus is that of the block under the riser, volume over cooling surface, without the
+    faces where another block joins it. That is what the user guide tells the engineer to take.
+    """
+    rng = np.random.default_rng(seed)
+    kind = ("block", "plate", "block on plate", "two bosses", "step")[seed % 5]
+    a, b, c = (int(n) for n in rng.integers(6, 15, 3))
+    parts: list[tuple[int, tuple[int, int, int], tuple[int, int, int]]] = []
+    joined = 0
+    if kind == "plate":
+        a, b, c = int(rng.integers(16, 31)), int(rng.integers(16, 31)), int(rng.integers(4, 8))
+    if kind == "block on plate":
+        t = int(rng.integers(3, 6))
+        wide, deep = a + int(rng.integers(8, 17)), b + int(rng.integers(0, 9))
+        c = max(c, t + 4)
+        parts.append((C, (0, 0, 0), (wide, deep, t)))
+        joined = b * t + (a * t if deep > b else 0)
+    elif kind == "two bosses":
+        t, gap = int(rng.integers(3, 6)), int(rng.integers(4, 13))
+        second = int(rng.integers(5, 10))
+        parts.append((C, (a, 0, 0), (gap, b, t)))
+        parts.append((C, (a + gap, 0, 0), (second, b, int(rng.integers(5, c + 1)))))
+        joined = b * t
+    elif kind == "step":
+        low = int(rng.integers(3, max(4, c - 1)))
+        parts.append((C, (a, 0, 0), (int(rng.integers(5, 13)), b, low)))
+        joined = b * low
+    parts.append((C, (0, 0, 0), (a, b, c)))
+    metal = cases.blocks(*parts)
+    surface = 2 * (a * b + b * c + a * c) - joined
+    return kind, metal, (a / 2.0, b / 2.0), a * b * c / surface, float(np.count_nonzero(metal))
+
+
+def sweep(share: str, out: Path) -> None:
+    """Risers of rising size on invented castings; writes one record per run."""
+    number, of = (int(part) for part in share.split("/"))
+    records: list[dict[str, Any]] = []
+    for seed in range(number, 60, of):
+        kind, metal, center, modulus, volume = invented(seed)
+        top_open = bool(seed % 2)
+        for relative in (0.7, 0.85, 1.0, 1.15, 1.3, 1.5, 1.8):
+            # A square riser with H = 1.5 D: V/A is D / 4 with an open top that loses no heat and
+            # 1.5 D / 7 with a covered one. Nothing is lost through the foot.
+            diameter = relative * modulus * (4.0 if top_open else 7.0 / 1.5)
+            wide = max(2, 2 * round(diameter / 2.0))
+            high = round(1.5 * wide)
+            if records and records[-1]["seed"] == seed and records[-1]["wide"] == wide:
+                continue
+            with_riser = cases.with_riser(metal, center, wide, high, square=True)
+            case = cases.mold(kind, with_riser, H_M, 7, open_top=top_open)
+            result, ledgers = freeze(case, SWEEP_VARIANTS, every_steps=8)
+            riser_volume = float(np.count_nonzero(with_riser == R))
+            found = {}
+            for name, ledger in ledgers.items():
+                pipe = prototype.riser_pipe(ledger)
+                found[name] = {
+                    "casting_void_share": pipe.casting_void_m3 / (volume * H_M**3),
+                    "riser_void_share": pipe.riser_void_m3 / (riser_volume * H_M**3),
+                    "margin_share": pipe.margin_m / (high * H_M),
+                    "imbalance": ledger.imbalance,
+                }
+            faces = 4 * wide * high + (0 if top_open else wide * wide)
+            records.append(
+                {
+                    "seed": seed,
+                    "kind": kind,
+                    "open_top": top_open,
+                    "wide": wide,
+                    "high": high,
+                    "casting_modulus": modulus,
+                    "riser_modulus": wide * wide * high / faces,
+                    "casting_volume": volume,
+                    "riser_volume": riser_volume,
+                    "casting_solid_s": last_solid_s(case, result, C),
+                    "riser_solid_s": last_solid_s(case, result, R),
+                    "variants": found,
+                }
+            )
+            out.write_text(json.dumps(records, indent=1) + "\n", encoding="utf-8")
+        print(f"casting {seed} done", flush=True)
+
+
+PARTS: dict[str, Callable[[], None]] = {
+    "box": box,
+    "risers": risers,
+    "bosses": bosses,
+    "split": split,
+    "height": height,
+    "grid": grid,
+    "grid-fine": grid_fine,
+    "sinking": sinking,
+    "limit": limit,
+    "length": length,
+}
+
+
+def main(arguments: Sequence[str] | None = None) -> int:
+    """Run the parts that were asked for."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("parts", nargs="+", metavar="PART")
+    parser.add_argument("--share", default="0/1")
+    parser.add_argument("--out", type=Path, default=Path("sweep.json"))
+    given = parser.parse_args(arguments)
+    if given.parts == ["sweep"]:
+        sweep(given.share, given.out)
+        return 0
+    for part in given.parts:
+        if part not in PARTS:
+            parser.error(f"no part {part!r}")
+        print(f"### {part}\n")
+        PARTS[part]()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

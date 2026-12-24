@@ -25,10 +25,8 @@ from numpy.typing import NDArray
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from mrfoundry.solid import (
-    Adiabatic,
     InstantFill,
     NativeUpdateStep,
-    OuterConditions,
     ThermalState,
 )
 from mrfoundry.solid.conduction import ConductionProblem, OuterFaces, step_limit
@@ -93,13 +91,11 @@ def coupled_run(
     end_time_s: float = 2e5,
 ) -> CoupledRun:
     """Freeze ``case`` with the ledger of ``model``; ``remove=False`` keeps the emptied cells."""
-    condition = Adiabatic() if top is None else top
-    outer = OuterConditions(open_metal=condition) if case.open_top else OuterConditions()
     setup = set_up_run(
         case.domain,
         _CASES.materials(freezing_range_k),
         InstantFill(_CASES.POUR_K, _CASES.MOLD_K),
-        outer,
+        _CASES.outer_conditions(case, top),
     )
     original = problem = setup.problem
     ids = np.array(problem.material_ids)

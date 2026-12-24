@@ -256,16 +256,24 @@ class FeedingLedger:
             liquid, space * self._density[at], out=np.zeros_like(space), where=space > 0
         )
         share = np.divide(new[at] - old, 1.0 - old, out=np.zeros_like(old), where=~melting)
-        freezing = np.minimum(filled, 1.0) * space * share
+        wanted = filled * space * share
         there = np.bincount(region, liquid, count)
-        wanted = np.bincount(region, freezing, count)
-        scale = np.divide(there, wanted, out=np.ones(count), where=wanted > there)
-        freezing = freezing * scale[region]
+        needed = np.bincount(region, wanted, count)
+        # When there is too little liquid for all, the highest cells go without.
+        short = needed > there
+        served = self._fill(regions, np.where(short, there, needed), wanted)
+        freezing = np.where(short[region], served, 1.0) * wanted
         solid = solid + freezing
-        left = np.where(wanted >= there, 0.0, there - wanted)
+        left = np.where(short, 0.0, there - needed)
         room = np.where(new[at] < 1.0, np.maximum(1.0 - solid, 0.0) * density[at], 0.0)
         fill = self._fill(regions, left, room)
         self.solid[at], self.liquid[at] = solid, fill * room
+        # Metal that melted again needs more room; what finds none stays in the last cell.
+        rest = left - np.bincount(region, self.liquid[at], count)
+        stuck = rest > 1e-12 * left
+        if np.any(stuck):
+            ends = np.searchsorted(region, np.flatnonzero(stuck), side="right") - 1
+            self.liquid[at[ends]] += rest[stuck]
 
     def _from_below(self, regions: _Regions, amount: FloatArray, room: FloatArray) -> FloatArray:
         return self._fill(regions, np.bincount(regions.region, amount, regions.count), room)
@@ -390,6 +398,20 @@ def riser_pipe(ledger: FeedingLedger) -> RiserPipe:
         late_void_m3=float(np.sum(ledger.late_void())) * cell,
         lowest_casting_void_m=lowest_casting,
     )
+
+
+def pipe_depth_m(ledger: FeedingLedger, area_m2: float) -> float:
+    """From the top of the riser to the lowest layer in which the void of the riser has that area.
+
+    The tip of a pipe has no depth of its own: on a finer grid it is thinner and deeper.
+    """
+    domain, axis = ledger.domain, ledger.model.up_axis
+    face_m2 = domain.cell_volume_m3 / domain.spacing_m[axis]
+    height = ledger.height[ledger.riser]
+    low, high = int(height.min()), int(height.max())
+    void_m2 = np.bincount(height - low, ledger.open_void()[ledger.riser]) * face_m2
+    wide = np.flatnonzero(void_m2 >= area_m2)
+    return (high + 1 - low - int(wide[0])) * domain.spacing_m[axis] if wide.size else 0.0
 
 
 @dataclass(eq=False)

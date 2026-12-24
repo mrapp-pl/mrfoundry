@@ -30,7 +30,9 @@ from mrfoundry.solid import (
     OuterCondition,
     OuterConditions,
     RunSettings,
+    Side,
     SolidificationResult,
+    SymmetryPlane,
     simulate_solidification,
 )
 
@@ -95,15 +97,41 @@ class Case:
     name: str
     domain: MaterialDomain
     open_top: bool
+    quarter: bool = False
+    """Whether only the part from the two middle planes on is in the grid."""
 
 
-def mold(name: str, metal: Ids, spacing_m: float, sand_cells: int, *, open_top: bool) -> Case:
-    """Put ``metal`` (0 where there is none) into sand."""
-    pad = ((sand_cells,) * 2, (sand_cells,) * 2, (sand_cells, 0 if open_top else sand_cells))
-    ids = np.pad(metal, pad)
+def mold(
+    name: str,
+    metal: Ids,
+    spacing_m: float,
+    sand_cells: int,
+    *,
+    open_top: bool,
+    quarter: bool = False,
+) -> Case:
+    """Put ``metal`` (0 where there is none) into sand.
+
+    With ``quarter`` the metal must mirror in x and y and have an even number of cells there.
+    """
+    side = (sand_cells, sand_cells)
+    if quarter:
+        half = [n // 2 for n in metal.shape[:2]]
+        mirrored = all(np.array_equal(metal, np.flip(metal, axis)) for axis in (0, 1))
+        if not mirrored or any(n % 2 for n in metal.shape[:2]):
+            raise ValueError("this casting cannot be cut into quarters")
+        metal, side = metal[half[0] :, half[1] :], (0, sand_cells)
+    ids = np.pad(metal, (side, side, (sand_cells, 0 if open_top else sand_cells)))
     ids[ids == 0] = SAND
     domain = MaterialDomain(ids, (0.0, 0.0, 0.0), (spacing_m,) * 3, TABLE)
-    return Case(name, domain, open_top)
+    return Case(name, domain, open_top, quarter)
+
+
+def outer_conditions(case: Case, top: OuterCondition | None = None) -> OuterConditions:
+    """The open top loses no heat unless ``top`` says so."""
+    sides = (Side.X_MIN, Side.Y_MIN) if case.quarter else ()
+    condition = (Adiabatic() if top is None else top) if case.open_top else None
+    return OuterConditions({side: SymmetryPlane() for side in sides}, open_metal=condition)
 
 
 def blocks(*boxes: tuple[int, Sequence[int], Sequence[int]]) -> Ids:
@@ -144,8 +172,6 @@ def run(
     safety_factor: float | None = None,
 ) -> SolidificationResult:
     """Freeze ``case``; the open top loses no heat unless ``top`` says so."""
-    condition = Adiabatic() if top is None else top
-    outer = OuterConditions(open_metal=condition) if case.open_top else None
     return simulate_solidification(
         case.domain,
         materials(freezing_range_k),
@@ -153,7 +179,7 @@ def run(
         settings=RunSettings(
             end_time_s=end_time_s, stop_when_solid=True, safety_factor=safety_factor
         ),
-        outer=outer,
+        outer=outer_conditions(case, top),
         observers=observers,
         update_step=NativeUpdateStep,
     )
