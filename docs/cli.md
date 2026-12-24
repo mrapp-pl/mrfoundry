@@ -204,10 +204,10 @@ created: 2026-12-23T22:36:19.097712+00:00
 grid: 20 x 14 x 8 voxels
 spacing: 6.667 mm
 thinnest wall: 40 mm ± 13 mm (estimated, settled after 2 grid passes, 6 voxels across; at least 4 needed)
-max distance: 20 mm
+max distance: 16.67 mm
 modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
 modulus voxel volume deviation: +0.0 % from the model volume (the modulus carries this error; tolerance 8 %)
-shape-factor comparison, r = max distance (not the modulus): r/1 = 20 mm (plate), r/2 = 10 mm (cylinder), r/3 = 6.667 mm (sphere)
+shape-factor comparison, r = max distance (not the modulus): r/1 = 16.67 mm (plate), r/2 = 8.333 mm (cylinder), r/3 = 5.556 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
 timings: model_import 0.371 s, grid_generation 0.038 s, distance_field 0.001 s, modulus 0.005 s, results_file 0.000 s
@@ -306,10 +306,10 @@ created: 2026-12-23T22:36:20.744587+00:00
 grid: 20 x 14 x 8 voxels
 spacing: 6.667 mm
 thinnest wall: 40 mm ± 13 mm (estimated, settled after 2 grid passes, 6 voxels across; at least 4 needed)
-max distance: 20 mm
+max distance: 16.67 mm
 modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
 modulus voxel volume deviation: +0.0 % from the model volume (the modulus carries this error; tolerance 8 %)
-shape-factor comparison, r = max distance (not the modulus): r/1 = 20 mm (plate), r/2 = 10 mm (cylinder), r/3 = 6.667 mm (sphere)
+shape-factor comparison, r = max distance (not the modulus): r/1 = 16.67 mm (plate), r/2 = 8.333 mm (cylinder), r/3 = 5.556 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
 total time: 0.403 s
