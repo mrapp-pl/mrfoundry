@@ -17,7 +17,9 @@ use this, and neither changes the steps of the run:
 * **Output times.** The enthalpy is interpolated and the temperature recovered from it.
 * **Liquidus and solidification time.** A cell is fully liquid down to the enthalpy ``H_l`` at
   its liquidus, and fully solid from the enthalpy ``H_s`` downwards. The time at which its
-  enthalpy falls to one of them is interpolated linearly in the step.
+  enthalpy falls to one of them is interpolated linearly in the step. For an alloy that freezes at
+  one temperature the liquidus time is that at which :data:`FREEZING_BEGUN_SHARE` of the latent
+  heat is gone.
 
 A solid cell can melt again when hotter metal lies next to it. Its time is then taken back, and
 set again when it freezes again, so the times describe the last freezing. The result counts
@@ -94,7 +96,12 @@ that freezes at one temperature. A numerical parameter.
 A cell between neighbors at the melting temperature loses its superheat ever more slowly and never
 quite passes the liquid end. Whether rounding puts it on that end or just above it was chance, and
 the liquidus time jumped with it. The share lies far above rounding, so the time is always the
-later one, when the cell really begins to give off latent heat."""
+later one, when the cell begins to give off latent heat.
+
+An inner cell begins only when a neighbor is solid. Its local freezing time is therefore a matter of
+the grid and tends to zero on finer grids; it is not the time that a thermocouple there stays at
+the melting temperature. An alloy with a freezing range of 0.003 K or less has the same jump, and
+the share does not apply to it."""
 
 BOX_HEATING_TOLERANCE: Final = 0.01
 """Warming of an outer mold cell that is still accepted before all metal is solid, as a share of

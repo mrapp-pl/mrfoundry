@@ -40,7 +40,7 @@ Little-endian, SI units. `nx`, `ny` and `nz` are the numbers of cells along x, y
 | `solid_fraction` | float64 | `1` | `(n, nz, ny, nx)` | Solid fraction by mass; NaN outside the metal, and only there. Missing for an alloy that has none. |
 | `stored_heat_change_j` | float64 | `J` | `(n,)` | Change of the stored heat since time zero. |
 | `outer_heat_j` | float64 | `J` | `(n,)` | Heat that entered through the outer faces since time zero. |
-| `liquidus_time_s` | float64 | `s` | `(nz, ny, nx)` | When each metal cell began to freeze; NaN outside the metal and where it is not known. |
+| `liquidus_time_s` | float64 | `s` | `(nz, ny, nx)` | When each metal cell began to freeze; NaN outside the metal and where it is not known. For an alloy that freezes at one temperature: when a millionth of its latent heat was gone. |
 | `solidification_time_s` | float64 | `s` | `(nz, ny, nx)` | When each metal cell became fully solid; NaN outside the metal and where it is not known. |
 | `thermocouple_time_s` | float64 | `s` | `(s + 1,)` | Time zero and the end of every step. Missing without thermocouples. |
 | `thermocouple_temperature_k` | float64 | `K` | `(c, s + 1)` | One curve per thermocouple, in the order of `run_json`. Missing without thermocouples. |

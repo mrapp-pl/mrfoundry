@@ -124,7 +124,12 @@ class SolidificationResult:
 
     @property
     def local_freezing_time_s(self) -> FloatArray:
-        """Time each metal cell took from the liquidus to fully solid; NaN where not known."""
+        """Time each metal cell took from the liquidus to fully solid; NaN where not known.
+
+        For an alloy that freezes at one temperature this depends on the voxel size and is not how
+        long the cell stays at that temperature
+        (:data:`~mrfoundry.solid.solver.FREEZING_BEGUN_SHARE`).
+        """
         return self.solidification_time_s - self.liquidus_time_s
 
     @property
