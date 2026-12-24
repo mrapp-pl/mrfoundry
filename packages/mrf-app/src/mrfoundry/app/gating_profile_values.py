@@ -545,6 +545,11 @@ def _chart(
             method.id, f"chart {entry.entry_key} has a pour time that is not positive"
         )
     chart = entry.table()
+    # A point at 0 kg is allowed: a chart may start at the origin of the mass axis.
+    if chart.x_min < 0.0:
+        return _not_an_input(
+            method.id, f"chart {entry.entry_key} has a negative mass, {chart.x_min} kg"
+        )
     keys = resolved.result.source_keys
     return ProfileCandidate(
         id=_profile_id(profile.id, f"{method.id}/{entry.entry_key}"),
