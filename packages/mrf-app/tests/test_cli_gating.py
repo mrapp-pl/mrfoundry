@@ -1294,6 +1294,18 @@ def test_without_fonts_no_file_is_written(
     assert not json_output.exists()
 
 
+def test_the_error_without_fonts_is_one_line_and_not_an_unexpected_error(
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, qapp: object
+) -> None:
+    from PySide6.QtGui import QFontDatabase
+
+    monkeypatch.setattr(QFontDatabase, "families", staticmethod(lambda *_a, **_k: []))
+    output = project.with_name("out.pdf")
+    argv: list[str | Path] = ["gating", project, "--inputs", _write(project), "--pdf", output]
+    message = "the PDF report needs fonts, and this Qt platform has none installed"
+    assert _main(capsys, *argv) == (cli.EXIT_ERROR, "", f"error: {message}\n")
+
+
 @pytest.mark.parametrize("module", ["QtGui", "mrfoundry.app.report_export"])
 def test_a_pdf_without_the_qt_libraries_is_an_error_and_our_own_broken_import_is_not_hidden(
     project: Path,
