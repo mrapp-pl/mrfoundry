@@ -14,8 +14,9 @@ What is here today:
 
 There is no solver yet. A value outside the material's tables is an error, never an
 extrapolation; only an enthalpy that is outside by no more than the rounding of one time step
-counts as the end of the table. The package holds no property values: they come from the material files (format:
-`data/materials/README.md`), and its tests use fictitious materials only.
+counts as the end of the table. The package holds no property values: they come from the
+material files (format: `data/materials/README.md`), and its tests use fictitious materials
+only.
 
 The solver is written first in Python with NumPy. That version stays the reference for the
 tests of a later C++20 core.
