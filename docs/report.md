@@ -306,9 +306,10 @@ HTML report; the look is plainer. Known limitations:
   of the HTML is not drawn: Qt paints a background of a table or cell that is cut by a page
   break down to the foot of the page, over the margin and the page number, so the PDF has the
   frame only (a test renders the block across a page break and checks this).
-- Needs a Qt platform with fonts: on Windows and macOS the normal one, on headless Linux the
-  `offscreen` platform with fontconfig fonts. With no fonts, `mrf report` fails instead of
-  writing a PDF that shows boxes.
+- Needs a Qt platform with fonts: on Windows and macOS the normal one, on Linux the `offscreen`
+  platform with fontconfig fonts. On Linux `mrf report` and `mrf gating --pdf` use no display,
+  whatever `DISPLAY` and `WAYLAND_DISPLAY` say; a `QT_QPA_PLATFORM` that you set is used instead.
+  With no fonts, `mrf report` fails instead of writing a PDF that shows boxes.
 
 ## Not yet
 
