@@ -14,6 +14,8 @@ The panel writes the sentences for the warnings of the gating rules and for ever
 without a source itself, because a warning on the same quantity can mean something else in
 another place (the loss coefficient of a calibration pour, for example). The window translates
 the rest, those of the geometry steps and of the workflow (:attr:`GatingResultPanel.warning_text`).
+The panel also says itself whether the entered ingate areas make the pour longer or shorter; without
+the numbers for that, the general sentence of the window stays.
 A warning that nobody translates is shown with its English message, never left out.
 
 A sentence about one ingate does not say which one, so the panel puts the ingate in front of it.
@@ -57,7 +59,7 @@ from mrfoundry.app.side_panel import (
     fit_width_to_body,
     set_scrollable_body,
 )
-from mrfoundry.core.units import format_significant, m_to_mm
+from mrfoundry.core.units import format_significant, m2_to_cm2, m_to_mm
 from mrfoundry.core.validity import Result, RuleWarning, WarningCode
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow import GatingCalculation, PourTimeMethod
@@ -696,6 +698,22 @@ class GatingResultPanel(QDockWidget):
                 "The loss coefficient of {value} is outside the validity range stated with it, "
                 "{low} to {high}."
             ).format(value=shown, low=low, high=high)
+        # The total is compared as the calculation did: below the range the smallest element is
+        # narrower than the choke, above it wider. Its own area is only in the English message.
+        if warning.quantity == ENTERED_INGATE_AREA_QUANTITY and value < valid.min:
+            total, choke = self._numbers(m2_to_cm2(value), m2_to_cm2(valid.min))
+            return self.tr(
+                "With the entered ingate areas, {total} cm² in total, the smallest element of the "
+                "gating system is narrower than the calculated choke of {choke} cm², so the pour "
+                "takes more time than the requested pour time."
+            ).format(total=total, choke=choke)
+        if warning.quantity == ENTERED_INGATE_AREA_QUANTITY and value > valid.max:
+            total, choke = self._numbers(m2_to_cm2(value), m2_to_cm2(valid.max))
+            return self.tr(
+                "With the entered ingate areas, {total} cm² in total, the smallest element of the "
+                "gating system is wider than the calculated choke of {choke} cm², so the pour "
+                "takes less time than the requested pour time."
+            ).format(total=total, choke=choke)
         return None
 
     def parameter_text(self, quantity: str, value: float | None) -> str | None:
