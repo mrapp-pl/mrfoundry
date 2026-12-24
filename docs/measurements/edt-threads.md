@@ -2,8 +2,8 @@
 
 How the time of the distance transform (`edt` package) depends on the number of threads and on the shape of the grid
 (issue #1993). **Result: it runs on one thread on every grid** (`EDT_THREADS` in
-`packages/mrf-mesh/src/mrfoundry/mesh/resolution.py`, used by the thinnest-wall estimate and by the distance field of
-the analysis). The values of the field were bit-identical for every number of threads.
+`packages/mrf-mesh/src/mrfoundry/mesh/resolution.py`, used by the thinnest-wall estimate and by the distance field of a
+bare voxel grid; the exact distance to the surface of a casting does not come from this package). The values of the field were bit-identical for every number of threads.
 
 ## Machine and method
 

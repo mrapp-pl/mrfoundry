@@ -32,7 +32,8 @@ distance_m, triangle = bvh.nearest(points_m, threads=4)  # float64 (n,) and int3
 - The arguments and results are NumPy arrays, so NumPy is a runtime dependency. The C++ code is
   not compiled against it.
 
-No other package uses the query yet. `tools/bench_bvh_distance.py` measures its time and memory.
+`mrfoundry.mesh.surface_distance` uses the query for the distance field of a voxel grid.
+`tools/bench_bvh_distance.py` measures its time and memory.
 
 ## Layout
 

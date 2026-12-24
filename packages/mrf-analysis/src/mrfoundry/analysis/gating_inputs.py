@@ -41,18 +41,17 @@ Ingate snapping
 of the surface mesh and reports the snap distance. The nearest point of each triangle is
 the closest-point-on-triangle routine of Ericson (2005, *Real-Time Collision Detection*,
 section 5.1.5, ``ClosestPtPointTriangle``), the exact point-to-triangle distance that
-ADR 0015 (a draft under review) proposes for the distance to the surface. No package of
-the repository has that routine yet: the distance field is still the voxel EDT, and the
-only Ericson implementation, ``point_triangle_distances_m`` in
-``tools/bench_tessellation.py``, is a benchmark script that a package cannot import. So
+ADR 0015 uses for the distance to the surface. ``mrfoundry.native.TriangleBvh``, which gives
+the distance field of a casting (:mod:`mrfoundry.mesh.surface_distance`), returns the distance
+and the nearest triangle but not the nearest point, so
 the routine used is ``trimesh.triangles.closest_point`` of the ``trimesh`` package (MIT
 license) that :mod:`mrfoundry.geometry` already depends on. Every triangle is tested
 (brute force), so the result is the exact nearest surface point up to floating-point
 rounding; with a handful of ingates this costs one pass over the triangles per ingate. Of
 several equally near triangles the one with the lowest index is reported.
 
-TODO: once the exact point-to-triangle kernel of ADR 0015 exists in ``mrf-mesh``, switch
-:func:`snap_ingates` to it, so that the repository keeps one production implementation.
+TODO: once ``TriangleBvh`` also returns the nearest point, switch :func:`snap_ingates` to it,
+so that the repository keeps one production implementation.
 
 The level of a snapped ingate along ``up`` (``dot(up, snapped_point_m)``), which ADR 0016
 needs to warn about ingates at several levels, is left to the caller (``mrf-workflow``).

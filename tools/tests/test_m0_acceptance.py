@@ -181,22 +181,42 @@ def test_every_pending_decision_names_a_known_check_and_solid() -> None:
         assert name in tool.T0_NAMES
 
 
-def test_the_only_pending_decision_of_criterion_2_is_issue_22() -> None:
-    reasons = [r for (c, _), r in tool.PENDING_DECISIONS.items() if c == "2"]
-    assert reasons
-    assert all("#22" in reason for reason in reasons)
+def test_the_gaps_of_the_sampled_maximum_cite_issue_1068() -> None:
+    """The exact field (issue #1067) closed #22; what is left waits for the refined radius."""
+    gaps = {key: r for key, r in tool.PENDING_DECISIONS.items() if "issue #1068" in r}
+    assert sorted(gaps) == [
+        ("2", "x_junction"),
+        ("5-controlled", "cylinder"),
+        ("5-controlled", "sphere"),
+        ("5-controlled", "t_junction"),
+        ("5-default", "plate"),
+    ]
+    assert all("#22" not in reason for reason in tool.PENDING_DECISIONS.values())
 
 
-def test_every_default_path_convergence_gap_cites_issue_91_not_issue_22() -> None:
-    """Criterion 5 on the default grid is tracked in issue #91; #22 is about criterion 2."""
+@pytest.mark.parametrize("criterion", ["5-default", "5-controlled"])
+def test_the_volume_still_converges_where_only_the_maximum_is_pending(criterion: str) -> None:
+    """A gap of the maximum must not hide a volume that stops converging."""
+    checks = {"5-default": tool.check_convergence_default}
+    checks["5-controlled"] = tool.check_convergence_controlled
+    for (found, name), reason in tool.PENDING_DECISIONS.items():
+        if found == criterion and "issue #1068" in reason:
+            measured = checks[criterion](name).measured
+            assert measured.split("; V ")[1].endswith("(decreased)"), measured
+
+
+def test_every_default_path_convergence_gap_cites_issue_91() -> None:
+    """Criterion 5 on the default grid is tracked in issue #91."""
     reasons = {n: r for (c, n), r in tool.PENDING_DECISIONS.items() if c == "5-default"}
-    assert sorted(reasons) == ["cylinder", "sphere", "x_junction"]
-    assert all("issue #91" in reason and "#22" not in reason for reason in reasons.values())
+    assert sorted(reasons) == ["cylinder", "plate", "sphere", "x_junction"]
+    assert all("issue #91" in reason for reason in reasons.values())
 
 
-@pytest.mark.parametrize("name", ["cylinder", "sphere"])
-def test_criterion_2_on_round_solids_passes_only_through_the_odd_voxel_count(name: str) -> None:
-    """docs/m0-acceptance.md and issue #91: within 1/2 voxel at h, -0.60 voxel at h/2."""
+@pytest.mark.parametrize(("name", "at_half_spacing"), [("cylinder", -0.71), ("sphere", -0.87)])
+def test_criterion_2_on_round_solids_passes_only_through_the_odd_voxel_count(
+    name: str, at_half_spacing: float
+) -> None:
+    """docs/m0-acceptance.md and issue #91: within 1/2 voxel at h, beyond it at h/2."""
     from mrfoundry.mesh import DEFAULT_ALIGNMENT
 
     case = tool.t0_case(name)
@@ -211,7 +231,7 @@ def test_criterion_2_on_round_solids_passes_only_through_the_odd_voxel_count(nam
     assert coarse_across % 2 == 1
     assert abs(coarse_error) <= tool.EDT_TOLERANCE_VOXELS
     assert fine_across % 2 == 0
-    assert fine_error == pytest.approx(-0.60, abs=0.005)
+    assert fine_error == pytest.approx(at_half_spacing, abs=0.005)
 
 
 @pytest.mark.parametrize(
@@ -243,15 +263,15 @@ def test_report_lists_pending_decisions_and_exits_zero(
     capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     out = tmp_path / "m0.md"
-    status = tool.main(["--solids", "cube", "l_junction", "--out", str(out)])
+    status = tool.main(["--solids", "cube", "x_junction", "--out", str(out)])
     text = capsys.readouterr().out
     assert status == 0
     assert out.read_text(encoding="utf-8").strip() in text
     assert "| criterion | T0 solid | status | measured | required |" in text
-    assert "| 2 EDT max = r +- 1/2 voxel | l_junction | pending decision |" in text
+    assert "| 2 EDT max = r +- 1/2 voxel | x_junction | pending decision |" in text
     assert "| 2 EDT max = r +- 1/2 voxel | cube | pass |" in text
     assert "### Pending decisions" in text
-    assert "issue #22" in text
+    assert "issue #1068" in text
     assert "### Analysis time" in text
     assert "FAIL" not in text
 
@@ -262,7 +282,7 @@ def test_report_prints_the_measured_rows(capsys: pytest.CaptureFixture[str]) -> 
     for n in tool.FINE_EDT_VOXELS_ACROSS_WALL:
         assert f"| 2 EDT max at {n} voxels across the wall | x_junction | measured |" in text
     assert "| 5 modulus at h/2 (default path) | x_junction | measured |" in text
-    assert "| 2 EDT max = r +- 1/2 voxel | x_junction | pass | " in text
+    assert "| 2 EDT max = r +- 1/2 voxel | x_junction | pending decision | " in text
     assert "| 3 modulus = V/A | x_junction | pass | " in text
     assert "FAIL" not in text
 
