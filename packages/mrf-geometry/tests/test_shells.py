@@ -389,6 +389,31 @@ def test_several_inverted_bodies_are_counted() -> None:
     assert "2 of the 3 bodies (closed shells) of the surface have normals" in warning.message
 
 
+@pytest.mark.parametrize("edge_m", [0.03, 0.05, 0.051])
+def test_only_the_inverted_one_of_two_bodies_is_named_whatever_the_sizes(edge_m: float) -> None:
+    # Issue #2252: next to a correct cube no larger than the inverted one of 0.05 m, the warning
+    # said that the whole surface points inwards. Flipping it would invert the correct cube.
+    mesh = _mesh(
+        _box([0.0] * 3, [edge_m] * 3), _box([0.2, 0.0, 0.0], [0.25, 0.05, 0.05], inward=True)
+    )
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.INVERTED
+    assert warning.message.startswith(
+        "1 of the 2 bodies (closed shells) of the surface has normals"
+    )
+    assert f"the bodies enclose {edge_m**3 + 0.05**3:.6g} m3" in warning.message
+
+
+def test_all_bodies_inverted_is_a_matter_of_the_whole_surface() -> None:
+    mesh = _mesh(
+        _box([0.0] * 3, [0.03] * 3, inward=True),
+        _box([0.2, 0.0, 0.0], [0.25, 0.05, 0.05], inward=True),
+    )
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.INVERTED
+    assert warning.message.startswith("the surface is closed but its normals point inwards")
+
+
 def test_void_is_not_an_inverted_body() -> None:
     # A hollow box: the inner shell faces inwards but is a void, not an inverted body.
     mesh = _mesh(_box_100mm(), _box([0.02, 0.02, 0.02], [0.08, 0.08, 0.08], inward=True))
@@ -416,6 +441,7 @@ def test_inverted_hollow_body_keeps_its_void() -> None:
     # Only the orientation is wrong: there are no bodies to merge in CAD.
     (warning,) = check_surface_mesh(mesh, source_unit="m")
     assert warning.code is ImportWarningCode.INVERTED
+    assert warning.message.startswith("the surface is closed but its normals point inwards")
     points = mesh.triangles_m.mean(axis=1)
     assert on_material_boundary(mesh, structure, points, np.arange(len(points))).all()
 
