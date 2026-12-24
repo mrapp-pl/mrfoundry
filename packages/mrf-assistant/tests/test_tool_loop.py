@@ -485,7 +485,7 @@ def test_every_text_has_a_marked_stand_in_that_can_be_restored() -> None:
 
 def _without_references(value: Any) -> Any:
     if isinstance(value, dict):
-        if "unit" in value:
+        if "value" in value:
             return value["value"]
         if "count_ref" in value:
             return [_without_references(item) for item in value["items"]]
@@ -616,7 +616,7 @@ def test_numbers_and_warnings_reach_the_model_unchanged() -> None:
             },
             "none": {"count_ref": "[[call-1:/none:count]]", "items": []},
             "text": "ż",
-            "yes": True,
+            "yes": {"value": True, "ref": "[[call-1:/yes]]"},
         },
         "warnings": [
             {

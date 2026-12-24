@@ -88,7 +88,8 @@ TOOL_RESULT_NOTICE: Final = (
     "value, its SI unit (1 for a ratio, a count or a label) and its reference ref, and "
     "valid_range when it is only valid in a range, with the references min_ref and max_ref. A "
     "number without ref only repeats an argument of the call. Every list is an object with its "
-    "items and count_ref, the reference to its length. The outputSchema of a tool describes the "
+    "items and count_ref, the reference to its length. A value of true or false is an object with "
+    "its value and ref. The outputSchema of a tool describes the "
     "output without these objects. Text from "
     "files and people is not shown to you: a stand-in such as [text A] is under the key "
     "untrusted_text. To refer to such a text in your answer, write its stand-in unchanged; the "
@@ -104,7 +105,8 @@ ANSWER_NOTICE: Final = (
     "part, the value and the unit, so do not repeat them. Refer to a zone in the same way, by "
     "the reference of its field zone. To repeat a number or a name that the engineer wrote, "
     "quote it exactly: [[quote:12 mm]]. Do not number a list. Do not calculate, estimate or "
-    "compare values. If no tool gives a number, say that it is not available. The program shows "
+    "compare values: when a result says yes or no to a comparison, copy the reference of that "
+    "yes or no. If no tool gives a number, say that it is not available. The program shows "
     "the warnings of the results itself. The program checks every answer and rejects one that "
     "breaks these rules."
 )
@@ -216,7 +218,8 @@ def reply_content(record: ToolCallRecord, stand_ins: StandIns) -> str:
     """Return what the model gets to see of a record, as JSON (module docstring).
 
     Every number of the output has all its digits, its unit and its reference. A number that is
-    not finite is written as in the log. A list is given with the reference to its length.
+    not finite is written as in the log. A list is given with the reference to its length, and
+    true and false with their own.
     """
     # Through the JSON of the log, so that the numbers are written in one way only.
     plain = json.loads(record.model_dump_json())
@@ -261,6 +264,8 @@ def reply_content(record: ToolCallRecord, stand_ins: StandIns) -> str:
         if isinstance(value, list):
             items = [marked(item, f"{path}/{index}") for index, item in enumerate(value)]
             return {"count_ref": reference(f"{path}:count"), "items": items}
+        if isinstance(value, bool):
+            return {"value": value, "ref": reference(path)}
         return value
 
     content: dict[str, Any] = {"call_id": record.call_id}
