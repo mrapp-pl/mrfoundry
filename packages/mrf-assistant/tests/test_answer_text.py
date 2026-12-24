@@ -104,7 +104,7 @@ def test_other_typed_claims_are_rejected(text: str, problem: TextProblem) -> Non
         "The casting has several feeding zones. This means that it needs a riser.",
         "Which alloy do you pour? I can't size the riser without it.",
         "Steps:\n\n1. Choose an alloy.\n2. Check the model.",
-        "The mold often has a mix of mild sand. I can dim the lid.",
+        "The mold often has a mix of mild sand. I can dim the lid. You need a thermocouple.",
         "1) \x00\n2) \x00",
         "1. Choose an alloy.\n   It is up to you.\n\n2. Check the model.",
         "The alloy is open ... tell me which.\n\n---\n\n**Then** I size the riser.",

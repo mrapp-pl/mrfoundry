@@ -7,7 +7,7 @@ The model cannot influence either:
   its SI unit, a temperature difference too.
 * A computed value has :data:`DIGITS` significant digits, and all digits before the decimal mark
   unless it is so large that it is written with a power of ten.
-  It gets up to :data:`EXACT_DIGITS` when rounding hides on which side of a :class:`Limit` it is.
+  It gets up to :data:`COMPARED_DIGITS` when rounding hides on which side of a :class:`Limit` it is.
   A difference behind these digits is noise of the calculation and is not shown.
 * Entered values and limits have up to :data:`EXACT_DIGITS` digits, without zeros at the end.
 * Integers of a unit that is not converted, such as counts, are exact.
@@ -25,12 +25,15 @@ from mrfoundry.core import units
 from mrfoundry.core.validity import ValidityRange
 
 DIGITS: Final = 3
+COMPARED_DIGITS: Final = 6
+"""A smaller difference is noise: the gating rule takes a velocity within about 2e-7 of its limit
+as at the limit, because the volume of a mesh is not known better."""
 EXACT_DIGITS: Final = 9
 _PLAIN_EXPONENTS: Final = range(-4, 7)
 """Powers of ten that are written out; others look like ``1.23e-7``."""
 
 _TEMPERATURE_RE: Final = re.compile(
-    r"^(?!.*(?:delta|difference|superheat|drop|rise)).*(?<![a-z])temperature$"
+    r"^(?!.*(?:delta|difference|superheat|overheating|undercooling|uncertainty|change|drop|rise)).*(?<![a-z])temperature$"
 )
 _PERCENT_RE: Final = re.compile(r"(?:^|_)(?:fraction|yield|yield_ratio)$")
 
@@ -107,7 +110,7 @@ def _side(value: Decimal, limit: Decimal) -> int:
 
 def _is_clear(shown: Decimal, digits: int, limit: Decimal, *, is_exact: bool) -> bool:
     """Return whether ``shown`` with ``digits`` digits is on the right side of ``limit``."""
-    shown, limit = _rounded(shown, EXACT_DIGITS), _rounded(limit, EXACT_DIGITS)
+    shown, limit = _rounded(shown, COMPARED_DIGITS), _rounded(limit, COMPARED_DIGITS)
     side = _side(shown, limit)
     rounded = _rounded(shown, digits)
     return _side(rounded, _rounded(limit, digits)) == side and (
@@ -154,6 +157,8 @@ def write_value(
         written = _plain(_rounded(exact, EXACT_DIGITS).normalize())
     else:
         compared = [(number, True) for number in typed]
+        if unit == "1":  # 0.9996 of the whole is not the whole
+            compared.append((shown(1.0), True))
         for limit in limits:
             if is_same_unit(limit.unit, unit) and is_finite(limit.value):
                 try:
@@ -163,7 +168,7 @@ def write_value(
                 if end.is_finite():
                     compared.append((end, limit.is_exact))
         digits = DIGITS
-        while digits < EXACT_DIGITS and not all(
+        while digits < COMPARED_DIGITS and not all(
             _is_clear(exact, digits, limit, is_exact=is_exact) for limit, is_exact in compared
         ):
             digits += 1
