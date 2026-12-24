@@ -29,12 +29,10 @@ sees. It is computed here independently of the method under test:
 * L, T and X junctions: flat faces only, so r_mesh is the closed-form radius of
   :mod:`mrfoundry.geometry.t0`; also confirmed against the oracle below.
 
-Today's field (c0: the distance to the nearest outside voxel center, ``edt`` package) does
-not meet the restated tests. They are strict xfails naming the issue that makes them pass:
-#1067 (the exact distance by a BVH point-to-mesh query) for the field tests and #1068 (the
-sub-voxel refined radius, which needs #1067) for test 1b. A case that passes on c0 is a
-normal test. A strict xfail that starts to pass fails the run, so the PR that closes the gap
-removes its entry from :data:`PENDING_ON_C0` (or the xfail mark of the randomized test).
+The field of a generated grid is the exact distance (issue #1067), so test 1a holds on every
+case. Test 1b, the sub-voxel refined radius, waits for issue #1068: its cases are strict xfails
+that name the issue. A strict xfail that starts to pass fails the run, so the PR that closes the
+gap removes its entry from :data:`PENDING`.
 """
 
 from __future__ import annotations
@@ -65,10 +63,9 @@ FLOAT32_STORAGE_RTOL = 2.0**-24
 most half a unit in the last place, ``eps32 / 2 = 2**-24`` of the value. ADR 0015 decision 6
 states the tolerance of test 1a as the float32 rounding of the stored value.
 
-This tolerance is deliberately independent of ``DistanceField.rounding_rtol``, which ADR 0015
-lets #1067 re-derive: the field under test is held to the exact distance rounded once to
-float32. So #1067 must compute the distance in float64 (or exactly enough) and round only
-for storage; a field computed in float32 throughout would fail test 1a."""
+This tolerance is deliberately independent of ``DistanceField.rounding_rtol``, the bound the
+analyses use: the field under test is held to the exact distance rounded once to float32. A
+field computed in float32 throughout would fail test 1a."""
 
 FLOAT64_NOISE_EPS = 16.0
 """Absolute float64 allowance of one computed distance, in float64 epsilons times the largest
@@ -619,31 +616,20 @@ def field_mismatches(
 # Restated M0 test 1 (ADR 0015 decision 6) on the T0 solids
 # ---------------------------------------------------------------------------
 
-FIELD_REASON = (
-    "issue #1067: the field is still c0, the distance to the nearest outside voxel center "
-    "(edt package), not the exact distance to the surface mesh (ADR 0015 decision 1, "
-    "amendment 1)"
-)
-BOUND_REASON = (
-    "issue #1067: c0 is the distance to the nearest outside voxel center, which exceeds the "
-    "distance to the surface, so its sampled maximum can exceed r_mesh"
-)
 REFINED_REASON = (
-    "issue #1068 (after #1067): max_distance_m is still the sampled maximum of the c0 field, "
-    "not the sub-voxel refined inscribed radius (ADR 0015 decision 2)"
+    "issue #1068: max_distance_m is still the sampled maximum of the field, not the sub-voxel "
+    "refined inscribed radius (ADR 0015 decision 2)"
 )
 
 CASE_TESTS = ("1a-field", "1a-field-many", "1a-bound", "1a-bound-many", "1b", "1b-many")
 """Labels of the parametrized restated tests ("-many": the slow run on more placements)."""
 
-PENDING_ON_C0: dict[tuple[str, str], str] = {
-    **{(test, name): FIELD_REASON for test in ("1a-field", "1a-field-many") for name in T0_SOLIDS},
-    **{(test, name): BOUND_REASON for test in ("1a-bound", "1a-bound-many") for name in T0_SOLIDS},
-    **{(test, name): REFINED_REASON for test in ("1b", "1b-many") for name in T0_SOLIDS},
+PENDING: dict[tuple[str, str], str] = {
+    (test, name): REFINED_REASON for test in ("1b", "1b-many") for name in T0_SOLIDS
 }
-"""Cases of the restated test 1 that today's c0 field fails, keyed by (test label of
-:data:`CASE_TESTS`, T0 solid), with the issue that turns them into passes. Strict xfails: a
-case that passes fails the run, so this list cannot go stale."""
+"""Cases of the restated test 1 that fail today, keyed by (test label of :data:`CASE_TESTS`, T0
+solid), with the issue that turns them into passes. Strict xfails: a case that passes fails the
+run, so this list cannot go stale."""
 
 PLACEMENTS: tuple[Placement, ...] = (("bb", 5), ("random", 1), ("random", 2))
 """Grid placements per T0 solid in the default run."""
@@ -664,7 +650,7 @@ def _cases(test: str) -> list[Any]:
         raise ValueError(f"unknown test label {test!r}; add it to CASE_TESTS")
     params = []
     for name in T0_SOLIDS:
-        reason = PENDING_ON_C0.get((test, name))
+        reason = PENDING.get((test, name))
         marks = (
             [pytest.mark.xfail(strict=True, raises=AssertionError, reason=reason)] if reason else []
         )
@@ -673,18 +659,15 @@ def _cases(test: str) -> list[Any]:
 
 
 def test_every_pending_case_names_a_known_test_and_solid() -> None:
-    for test, name in PENDING_ON_C0:
+    for test, name in PENDING:
         assert test in CASE_TESTS
         assert name in T0_SOLIDS
 
 
-def test_pending_refined_radius_cases_cite_issue_1068_and_the_others_issue_1067() -> None:
-    for (test, name), reason in PENDING_ON_C0.items():
-        if test.startswith("1b"):
-            assert reason.startswith("issue #1068"), (test, name)
-        else:
-            assert reason.startswith("issue #1067"), (test, name)
-            assert "#1068" not in reason, (test, name)
+def test_only_the_refined_radius_is_pending_and_it_cites_issue_1068() -> None:
+    for (test, name), reason in PENDING.items():
+        assert test.startswith("1b"), (test, name)
+        assert reason.startswith("issue #1068"), (test, name)
 
 
 def test_case_parameters_reject_an_unknown_test_label() -> None:
@@ -1041,14 +1024,67 @@ def test_many_random_solids_are_closed_resolved_and_pass_with_the_exact_field(se
     _check_random_premises(seed)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=FIELD_REASON)
 @pytest.mark.parametrize("seed", RANDOM_SEEDS)
 def test_field_equals_the_oracle_on_random_solids(seed: int) -> None:
     _check_random_case(seed)
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=FIELD_REASON)
 @pytest.mark.parametrize("seed", SLOW_RANDOM_SEEDS)
 def test_field_equals_the_oracle_on_many_random_solids(seed: int) -> None:
     _check_random_case(seed)
+
+
+# ---------------------------------------------------------------------------
+# Bodies that touch or overlap: the distance is to the surface of their union
+# ---------------------------------------------------------------------------
+
+BODIES: dict[str, list[t0.Box]] = {
+    "riser_on_a_block": [
+        ((0.0, 0.0, 0.0), (0.05, 0.04, 0.03)),
+        ((0.012, 0.01, 0.03), (0.034, 0.029, 0.065)),
+    ],
+    "crossing_bars": [
+        ((-0.04, -0.009, -0.008), (0.04, 0.009, 0.008)),
+        ((-0.011, -0.04, -0.006), (0.011, 0.04, 0.006)),
+    ],
+    "overlapping_flush": [
+        ((0.0, 0.0, 0.0), (0.03, 0.03, 0.03)),
+        ((0.0, 0.0, 0.02), (0.03, 0.03, 0.06)),
+    ],
+}
+"""Fictitious castings of two bodies each, modeled as separate solids."""
+
+
+@pytest.mark.parametrize("rotated", [False, True])
+@pytest.mark.parametrize("name", BODIES)
+def test_field_of_touching_and_overlapping_bodies_is_that_of_their_union(
+    name: str, rotated: bool
+) -> None:
+    """The separate bodies and the fused solid have the same field.
+
+    The oracle takes the fused solid, which has no inner faces. The bodies are cut along each
+    other within the contact tolerance of ``material_surface``, 1e-6 of the diagonal, so the
+    tolerance here is twice that and not the float32 rounding.
+    """
+    solids = [t0.boxes_union_mesh([box]) for box in BODIES[name]]
+    first, second = (np.asarray(solid.vertices) for solid in solids)
+    vertices = np.concatenate([first, second])
+    faces = np.concatenate([solids[0].faces, np.asarray(solids[1].faces) + len(first)])
+    fused = t0.boxes_union_mesh(BODIES[name])
+    rng = np.random.default_rng(1067)
+    rotation = _random_rotation(rng) if rotated else np.eye(3)
+    shift = rng.uniform(-0.1, 0.1, 3) if rotated else np.zeros(3)
+    bodies = SurfaceMesh.from_arrays(vertices @ rotation.T + shift, faces, merge_vertices=False)
+    union = SurfaceMesh.from_arrays(
+        np.asarray(fused.vertices) @ rotation.T + shift, fused.faces, merge_vertices=False
+    )
+    spacing_m = 0.0023
+    field = _analysis(bodies, 0.012, spacing_m, _random_planes(rng, spacing_m)).field
+    index = np.argwhere(field.grid.mask)
+    centers = _voxel_centers_m(field, index)
+    exact = mesh_distance_m(centers, union)
+    values = field.values_m[tuple(index.T)]
+    assert np.abs(values - exact).max() <= 2e-6 * bodies.diagonal_m
+    # With the inner faces the distance would be wrong by more than a voxel somewhere.
+    assert (exact - mesh_distance_m(centers, bodies)).max() > spacing_m

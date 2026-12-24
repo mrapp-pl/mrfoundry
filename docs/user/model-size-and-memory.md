@@ -47,6 +47,10 @@ casting of the plan (1000 x 800 x 600 mm at 1 mm, 4.8 x 10^8 voxels) is far abov
 measured: see the extrapolation under
 [Analysis and the project file](#analysis-and-the-project-file).
 
+The rows of the distance field are from before analysis version 5 (2026-12-24). The exact distance
+to the surface used since then takes longer, above all for a model with many triangles; these rows
+were not measured again.
+
 ## The desktop app: how long it blocks
 
 The test measures the longest stretch in which the window processed no events during one action
@@ -210,14 +214,14 @@ changes #377 and #378; [hot-spots.md](../measurements/hot-spots.md#windows-step-
 - The convergence check at h/2 (the whole check: grids and distance fields at h and h/2, the
   hot spots on both, the comparison) was measured too
   ([hot-spots.md](../measurements/hot-spots.md#convergence-step-h-vs-h2-and-feeding-routes-g2);
-  the sizes and the threshold come from there). In the measurement on one Windows PC of 2026-12-23
-  ([hot-spots.md](../measurements/hot-spots.md#convergence-step-on-one-windows-pc-2026-12-23)), at 1.0 x 10^6
-  inside voxels at h it took 4.50 s (block) to 16.35 s (tilted cylinder) and added 475 to 899 MiB;
-  the block at 3.0 x 10^6 took 12.73 s and added 1435 MiB. The question in the app gives 4.5 to
-  16.4 s and 934 bytes per inside voxel at h (the highest value at 1 x 10^6 and above in the
-  same table, 933.6, rounded up), from 625 000 inside voxels at h. How busy that PC was is not
-  recorded; another PC, or a busy one, can need more: an earlier run on a loaded machine had
-  medians up to 22.59 s, its slowest single run took 31.18 s. Tilted shapes were measured up to
+  the sizes and the threshold come from there). With the exact distance field of analysis version 5
+  ([hot-spots.md](../measurements/hot-spots.md#convergence-step-with-the-exact-distance-field-2026-12-24),
+  2026-12-24, one Linux computer), at 1.0 x 10^6 inside voxels at h it took 4.57 s (block, four
+  threads) to 40.48 s (tilted cylinder, one thread) and added 650 to 1359 MiB; the block at
+  3.0 x 10^6 took 13.88 s on four threads and added 1561 MiB. The question in the app gives 4.6 to
+  40.5 s and 1411 bytes per inside voxel at h (the highest value at 1 x 10^6 and above in the
+  same tables, 1410.9, rounded up), from 625 000 inside voxels at h. Another PC, or a busy one, can
+  need more, and a model with many triangles takes longer: the measured shapes have at most 512. Tilted shapes were measured up to
   1.0 x 10^6 at h only, the block up to 3.0 x 10^6; beyond that the figures are an extrapolation.
 - The step loads the stored distance field and imports the model again first, so a run of
   `mrf hot-spots` takes longer than the step alone. That extra time was not measured.

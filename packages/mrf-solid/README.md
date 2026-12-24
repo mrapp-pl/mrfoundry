@@ -17,6 +17,9 @@ What is here today:
   replace it (`update_step=`); the rest of the run stays the same.
 - `mrfoundry.solid.observers`: a look at every step of a run (`observers=`), for results that the
   output times are too coarse for.
+- `mrfoundry.solid.liquid_regions`: an observer that follows the connected regions of metal that
+  is not fully solid. It records every split with the volume of the parts, when and why a region
+  was without a riser (isolated regions), and the cells of each region that froze last.
 - `mrfoundry.solid.niyama`: the thermal gradient, the cooling rate and the Niyama value
   G / sqrt(cooling rate) of every metal cell, as an observer. The evaluation point is a required
   input with a source; there is no threshold and no verdict.
@@ -37,6 +40,42 @@ result = simulate_solidification(
 result.solidification_time_s  # one value per cell; NaN outside the metal
 result.warnings  # must be shown with the result (rule 11)
 ```
+
+The regions come from an observer passed to the same call:
+
+```python
+regions = LiquidRegions()  # connectivity=6, every_steps=1
+simulate_solidification(..., observers=[regions])
+for region in regions.result.isolated_regions:
+    for event in region.isolations:
+        event.cause, event.seen_s, event.time_s, event.volume_m3
+    region.last_to_freeze
+```
+
+A region is isolated while it holds no riser cell that is not fully solid: because a split cut it
+off, because its riser froze first, or because it never had one (`IsolationCause`). If a riser
+cell melts again, the record stays and says when (`fed_again_s`). An isolated region is a result
+of the thermal calculation, not a verdict on porosity. Regions of a few cells can be an effect of
+the voxel grid; they are reported with their cell count and not filtered. An event is known to the
+time between two labelings, not better: `seen_s` is the last time the old state was seen.
+
+A riser that is too small shows up without any split. In a test with fictitious materials the
+riser of a block is solid after 3.17 s, while 244 of the 544 metal cells are not:
+
+```python
+(region,) = regions.result.regions
+(event,) = region.isolations
+event.cause  # IsolationCause.RISER_FROZE
+event.cell_count  # 244, with volume_m3 and centroid_m
+```
+
+`isolated_regions` lists a region and also the parts it split into later. They hold the same
+metal at different times, so do not add up their volumes. It also keeps a region that was fed
+again later.
+
+One riser cell that is not fully solid is enough for a region not to count as isolated, however
+little liquid is left in it. An empty list therefore does not show that the casting is fed, and is
+no sign of a sound casting.
 
 The Niyama value (K^0.5*s^0.5/m; `mrfoundry.core.units.niyama_per_m_to_per_mm` for reports):
 
