@@ -41,6 +41,10 @@ The input panel stays in front of the result while the user works in it: when an
 while the calculation ran, or when the user went to another field meanwhile. The next keys belong
 to that field. The status bar then says that the result is there, or to calculate again.
 
+Placing the ingates moves the focus to the 3D view. Esc gives it back to the button that started
+the placing, if the 3D view still has it and the input panel can be seen. No other end of the
+placing moves the focus.
+
 The gate level
 --------------
 
@@ -161,6 +165,8 @@ class GatingState:
     outdated: bool = False
     """Whether a result was removed, or not shown, because something it depends on changed."""
     picker: IngatePicker | None = None
+    window_ends_placing: bool = False
+    """Whether the window itself is ending the placing, and not Esc in the picker."""
     focus_goes_to_button: bool = False
     """Whether the scroll area of the input panel has the focus in place of the disabled button."""
     focus_at_start: QWidget | None = None
@@ -513,7 +519,7 @@ def update_gating(window: MainWindow) -> None:
     loading = _is_loading(window)
     panel.set_editable(not loading)
     if loading and state.picker is not None:
-        state.picker.stop()
+        _stop_placing(window, state.picker)
     window.gating_inputs_action.setEnabled(window._import_result is not None)
     window.calculate_gating_action.setEnabled(can_calculate)
     window.calculate_gating_action.setStatusTip(
@@ -847,8 +853,17 @@ def place_ingates(window: MainWindow, on: bool) -> None:
         if on:
             picker.start()
         else:
-            picker.stop()
+            _stop_placing(window, picker)
     _show_placing(window)
+
+
+def _stop_placing(window: MainWindow, picker: IngatePicker) -> None:
+    """End the placing for another reason than Esc, which moves no focus."""
+    window._gating.window_ends_placing = True
+    try:
+        picker.stop()
+    finally:
+        window._gating.window_ends_placing = False
 
 
 def _show_placing(window: MainWindow) -> None:
@@ -889,8 +904,31 @@ def on_ingate_placed(window: MainWindow, number: int, point_m: object) -> None:
 
 def on_placing_changed(window: MainWindow) -> None:
     """Follow the pick mode, which Esc or a new model can end."""
-    if not window._closed:
-        _show_placing(window)
+    if window._closed:
+        return
+    _show_placing(window)
+    state = window._gating
+    picker = state.picker
+    if picker is None or picker.is_active or picker.is_removed or state.window_ends_placing:
+        return
+    _return_to_place_button(window)  # Esc is the only end that is left
+
+
+def _return_to_place_button(window: MainWindow) -> None:
+    """Give the focus of the 3D view back to the button that started the placing.
+
+    Not when the user has gone to another widget meanwhile, or cannot see the input panel.
+    """
+    panel = window.gating_input_panel
+    if window.focusWidget() is not window.plotter or panel.visibleRegion().isEmpty():
+        return
+    # Esc also ends the placing from a floating panel, a window with a focus of its own.
+    if QApplication.activeWindow() not in (None, window):
+        return
+    if panel.isFloating():
+        panel.activateWindow()
+    panel.place_button.setFocus()
+    panel.scroll_area.ensureWidgetVisible(panel.place_button)
 
 
 def _show_markers(window: MainWindow) -> None:
@@ -909,4 +947,4 @@ def stop_placing_without_panel(window: MainWindow) -> None:
     """
     picker = window._gating.picker
     if picker is not None and window.gating_input_panel.isHidden():
-        picker.stop()
+        _stop_placing(window, picker)
