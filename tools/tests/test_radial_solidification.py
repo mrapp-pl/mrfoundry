@@ -101,7 +101,9 @@ def test_freezing_of_a_body_of_one_temperature(shape: str, exponent: int) -> Non
     """Very conductive metal in a mold that stays cold: the time has a closed form."""
     half_m, h = 0.02, 200.0
     metal = medium(conductivity=1e4, latent_heat_j_per_kg=50e3, solidus_k=800.0, liquidus_k=900.0)
-    mold = medium(density=1e10, conductivity=1e4)
+    # So heavy that it warms by about 0.1 K. With 1e10 kg/m3 the rounding of the heat stored in it
+    # is as large as the limit of the heat error below.
+    mold = medium(density=1e7, conductivity=1e4)
     case = tool.RadialCase(shape, half_m, 0.02, h, 1000.0, 300.0)
     solution = tool.solve(
         case,
