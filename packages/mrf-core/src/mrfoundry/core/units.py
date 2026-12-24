@@ -11,7 +11,7 @@ Every argument and return value name carries its unit suffix, for example
 units (for example 1 mm = 10^-3 m and 0 degC = 273.15 K), so they are not physical constants
 and do not belong in ``data/constants/``.
 
-Floating point: the length, area, volume, density and time conversion functions apply their
+Floating point: the length, area, volume, mass, density, time and percent functions apply their
 factors as integers, which a float holds exactly (10^3 is exact as a float, 10^-3 is not). A
 conversion to a larger unit divides by the integer, so it rounds once and gives the float
 nearest to the exact value: ``cm3_to_m3(1e6) == 1.0`` and ``mm_to_m(9.0) == 0.009``. The inch
@@ -45,31 +45,43 @@ __all__ = [
     "cm2_to_m2",
     "cm3_to_m3",
     "cm_to_m",
+    "deg_to_rad",
     "degc_to_k",
     "display_zero",
+    "dm_to_m",
     "format_significant",
     "g_per_cm3_to_kg_per_m3",
+    "g_to_kg",
     "h_to_s",
     "in_to_m",
     "is_si_unit",
     "k_to_degc",
     "kg_per_m3_to_g_per_cm3",
+    "kg_to_g",
+    "kg_to_t",
+    "l_to_m3",
     "length_unit_scale_to_m",
     "m2_to_cm2",
     "m2_to_mm2",
     "m3_to_cm3",
+    "m3_to_l",
     "m3_to_mm3",
     "m_to_cm",
+    "m_to_dm",
     "m_to_in",
     "m_to_mm",
     "min_to_s",
     "mm2_to_m2",
     "mm3_to_m3",
     "mm_to_m",
+    "percent_to_ratio",
+    "rad_to_deg",
+    "ratio_to_percent",
     "s_to_h",
     "s_to_min",
     "si_unit_exponents",
     "si_unit_id_suffix",
+    "t_to_kg",
     "temperature_difference_degc_to_k",
     "temperature_difference_k_to_degc",
 ]
@@ -79,12 +91,17 @@ _M_PER_MM: Final = 1e-3
 _MM_PER_M: Final = 1e3
 _M_PER_CM: Final = 1e-2
 _CM_PER_M: Final = 1e2
+_DM_PER_M: Final = 1e1
 # The international inch is defined as exactly 25.4 mm. 0.0254 m is not exact as a float, so
 # the conversion functions use 1 in = 254 and 1 m = 10000 tenths of a millimeter.
 _M_PER_IN: Final = 0.0254
 _TENTHS_OF_MM_PER_IN: Final = 254.0
 _TENTHS_OF_MM_PER_M: Final = 1e4
 _KG_PER_M3_PER_G_PER_CM3: Final = 1e3
+_L_PER_M3: Final = 1e3
+_G_PER_KG: Final = 1e3
+_KG_PER_T: Final = 1e3
+_PERCENT_PER_ONE: Final = 1e2
 _S_PER_MIN: Final = 60.0
 _S_PER_H: Final = 3600.0
 
@@ -114,6 +131,16 @@ def cm_to_m(length_cm: float) -> float:
 def m_to_cm(length_m: float) -> float:
     """Convert a length from meters to centimeters."""
     return length_m * _CM_PER_M
+
+
+def dm_to_m(length_dm: float) -> float:
+    """Convert a length from decimeters to meters."""
+    return length_dm / _DM_PER_M
+
+
+def m_to_dm(length_m: float) -> float:
+    """Convert a length from meters to decimeters."""
+    return length_m * _DM_PER_M
 
 
 def in_to_m(length_in: float) -> float:
@@ -172,6 +199,41 @@ def cm3_to_m3(volume_cm3: float) -> float:
 def m3_to_cm3(volume_m3: float) -> float:
     """Convert a volume from cubic meters to cubic centimeters."""
     return volume_m3 * _CM_PER_M**3
+
+
+def l_to_m3(volume_l: float) -> float:
+    """Convert a volume from liters (equal to dm3) to cubic meters."""
+    return volume_l / _L_PER_M3
+
+
+def m3_to_l(volume_m3: float) -> float:
+    """Convert a volume from cubic meters to liters (equal to dm3)."""
+    return volume_m3 * _L_PER_M3
+
+
+# ---------------------------------------------------------------------------
+# Mass
+# ---------------------------------------------------------------------------
+
+
+def g_to_kg(mass_g: float) -> float:
+    """Convert a mass from grams to kilograms."""
+    return mass_g / _G_PER_KG
+
+
+def kg_to_g(mass_kg: float) -> float:
+    """Convert a mass from kilograms to grams."""
+    return mass_kg * _G_PER_KG
+
+
+def t_to_kg(mass_t: float) -> float:
+    """Convert a mass from metric tons to kilograms."""
+    return mass_t * _KG_PER_T
+
+
+def kg_to_t(mass_kg: float) -> float:
+    """Convert a mass from kilograms to metric tons."""
+    return mass_kg / _KG_PER_T
 
 
 # ---------------------------------------------------------------------------
@@ -255,6 +317,31 @@ def h_to_s(time_h: float) -> float:
 def s_to_h(time_s: float) -> float:
     """Convert a time from seconds to hours."""
     return time_s / _S_PER_H
+
+
+# ---------------------------------------------------------------------------
+# Angle and ratio
+# ---------------------------------------------------------------------------
+
+
+def deg_to_rad(angle_deg: float) -> float:
+    """Convert an angle from degrees to radians."""
+    return math.radians(angle_deg)
+
+
+def rad_to_deg(angle_rad: float) -> float:
+    """Convert an angle from radians to degrees."""
+    return math.degrees(angle_rad)
+
+
+def percent_to_ratio(share_percent: float) -> float:
+    """Convert a share from percent to a ratio: 15 % is 0.15."""
+    return share_percent / _PERCENT_PER_ONE
+
+
+def ratio_to_percent(share: float) -> float:
+    """Convert a share from a ratio to percent: 0.15 is 15 %."""
+    return share * _PERCENT_PER_ONE
 
 
 # ---------------------------------------------------------------------------
