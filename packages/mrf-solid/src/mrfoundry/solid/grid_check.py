@@ -18,9 +18,9 @@ longest edge counts, also where it lies along the wall and does no harm.
 
 **The limit** :data:`MIN_HEATED_LAYER_VOXELS` is a numerical parameter, not a property of any
 material, and so is :data:`MAX_CONDUCTIVITY_OVER_LEAST`. Both come from test cases with fictitious
-materials. In all, 620 cases were compared with much finer grids or with one-dimensional solutions:
+materials. In all, 616 cases were compared with finer grids or with one-dimensional solutions:
 plates, square bars, cubes, cylinders and spheres in sand, with walls of a whole number of voxels
-(docs/measurements/solid-convergence.md). In the 204 cases with a layer of 4 voxels or more the last
+(docs/measurements/solid-convergence.md). In the 203 cases with a layer of 4 voxels or more the last
 solidification time was up to 8.7 % too long. :data:`LARGEST_MEASURED_ERRORS` gives the same for
 thinner layers. **These numbers are no bounds**: they grow with the number of cases. A claim that
 the error stays below 100 % with a layer of 1 to 2 voxels failed in a test with 60 new cases, and
@@ -55,9 +55,11 @@ the metal was never the thinner one.
 * Cylinders in a chill were less exact than plates and bars: without a warning their times were
   between 7 % too short and 14 % too long, with the larger area of the voxel faces taken out.
 * A wall that is not a whole number of voxels comes out too thick or too thin on the grid, by up to
-  one voxel. The layer does not show this: a plate of 5.5 voxels that got 6 had a layer of 4.0
-  voxels and a time 18 % too long, and one of 8.5 voxels that got 8 a time 8 % too short
+  one voxel. The layer does not show this: a plate of 8.5 voxels that got 9 had a layer of 4.1
+  voxels and a time 14.5 % too long, and one that got 8 had 4.6 voxels and a time 8 % too short
   (docs/measurements/solid-convergence.md).
+* The effect of :data:`MAX_CONDUCTIVITY_OVER_LEAST` was measured in sand only. For a chill or a
+  sleeve it can only add warnings.
 * A mold material that is itself thinner than the heated layer, such as a sleeve, was not measured.
 """
 
@@ -92,9 +94,9 @@ MAX_CONDUCTIVITY_OVER_LEAST: Final = 1.5
 material counts at most. A numerical parameter as well (module docstring)."""
 
 LARGEST_MEASURED_ERRORS: Final = (
-    (3.0, 86, 0.27),
-    (2.0, 113, 0.31),
-    (1.0, 152, 1.01),
+    (3.0, 85, 0.27),
+    (2.0, 112, 0.31),
+    (1.0, 151, 1.01),
     (0.0, 65, 3.86),
 )
 """How much too long the last solidification time was at most in the test cases with a layer of at

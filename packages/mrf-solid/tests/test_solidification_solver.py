@@ -12,6 +12,7 @@ L = 50 000 J/kg, so rho*L = 5e7 J/m3, and freezes at 800 K.
 """
 
 import copy
+import csv
 import importlib.metadata
 import json
 import math
@@ -1588,7 +1589,7 @@ def test_the_heated_layer_is_compared_with_the_voxel_size() -> None:
     assert warning.valid_range is not None
     assert warning.valid_range.min == MIN_HEATED_LAYER_VOXELS == 4.0
     assert "about 2.5 voxels" in warning.message
-    assert "In 113 test cases" in warning.message
+    assert "In 112 test cases" in warning.message
     assert "a layer of 2 to 3 voxels" in warning.message
     assert "up to 31 % too long, and it can be more" in warning.message
     assert "about 0.0063 m or smaller" in warning.message  # the layer of 0.025 m over 4
@@ -1619,6 +1620,11 @@ def test_the_heated_layer_counts_a_steep_conductivity_by_its_least_value() -> No
     assert warning.value == pytest.approx(math.sqrt(0.75 * 6.25))
     assert layer_warnings([METAL, SAND], 21.3, steep) != []
     assert layer_warnings([METAL, SAND], 21.4, steep) == []
+    # A chill counts in the same way.
+    chill = mold("fictitious_chill", k={300.0: 5.0, 900.0: 5.0, 1000.0: 40.0, 1300.0: 1.0})
+    contact = interface(1000.0, "fictitious_chill", "fictitious_chill_contact")
+    [warning] = layer_warnings([METAL, CHILL], 6.25, chill, contact)
+    assert warning.value == pytest.approx(math.sqrt(0.75 * 6.25))
     # The same where the sand conducts worst in the middle of the range.
     dip = mold(k={300.0: 40.0, 600.0: 5.0, 1000.0: 40.0, 1300.0: 40.0})
     [warning] = layer_warnings([METAL, SAND], 6.25, dip)
@@ -1725,6 +1731,19 @@ def test_every_thin_layer_has_a_measured_error() -> None:
     assert limits == sorted(limits, reverse=True)
     assert errors == sorted(errors)
     assert limits[0] < MIN_HEATED_LAYER_VOXELS
+    # The published list of cases gives the same counts and errors.
+    docs = Path(__file__).parents[3] / "docs" / "measurements" / "data"
+    with (docs / "solid-heated-layer-2026-12-24" / "cases.csv").open(encoding="utf-8") as file:
+        cases = [
+            (float(row["layer_limited_voxels"]), float(row["error_percent"]))
+            for row in csv.DictReader(file)
+        ]
+    for least, count, error in LARGEST_MEASURED_ERRORS:
+        found = [percent for voxels, percent in cases if least <= voxels < least + 1.0]
+        assert len(found) == count
+        assert math.ceil(max(found)) == round(100.0 * error)
+    silent = [percent for voxels, percent in cases if voxels >= MIN_HEATED_LAYER_VOXELS]
+    assert (len(cases), len(silent), max(silent)) == (616, 203, 8.7)
     assert limits[-1] == 0.0
 
 

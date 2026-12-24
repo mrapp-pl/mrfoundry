@@ -210,46 +210,42 @@ study,sphere,10,perfect,,1.826,1.541,11.42
 study,sphere,12,perfect,,2.139,1.805,6.11
 study,sphere,14,perfect,,2.488,2.1,5.51
 study,sphere,24,perfect,,4.158,3.508,0.24
-study,plate,4,300.0,,2.763,2.332,4.56
-study,plate,8,300.0,,5.437,4.588,1.22
-study,plate,4,3000.0,,2.245,1.895,10.03
-study,plate,8,3000.0,,4.342,3.664,2.88
-study,plate,4,300.0,latent heat x 0.5,1.967,1.66,7.82
-study,plate,8,300.0,latent heat x 0.5,3.829,3.231,2.11
-study,plate,4,3000.0,latent heat x 0.5,1.543,1.302,20.32
-study,plate,8,3000.0,latent heat x 0.5,2.896,2.444,5.92
-study,plate,4,300.0,latent heat x 2,4.3,3.628,2.2
-study,plate,8,300.0,latent heat x 2,8.532,7.199,0.59
-study,plate,4,3000.0,latent heat x 2,3.689,3.113,4.03
-study,plate,8,3000.0,latent heat x 2,7.275,6.139,1.15
-study,plate,4,300.0,solidus 1500 K instead of 1700 K,4.148,3.5,2.1
-study,plate,8,300.0,solidus 1500 K instead of 1700 K,8.232,6.947,0.54
-study,plate,4,3000.0,solidus 1500 K instead of 1700 K,3.6,3.038,3.66
-study,plate,8,3000.0,solidus 1500 K instead of 1700 K,7.109,5.999,1.03
-study,plate,4,300.0,metal conductivity x 0.5,2.808,2.369,3.87
-study,plate,8,300.0,metal conductivity x 0.5,5.54,4.675,1.1
-study,plate,4,3000.0,metal conductivity x 0.5,2.306,1.946,8.46
-study,plate,8,3000.0,metal conductivity x 0.5,4.485,3.785,2.54
-study,plate,4,300.0,metal conductivity x 4,2.73,2.304,5.12
-study,plate,8,300.0,metal conductivity x 4,5.36,4.523,1.33
-study,plate,4,3000.0,metal conductivity x 4,2.2,1.857,11.34
-study,plate,8,3000.0,metal conductivity x 4,4.236,3.575,3.18
-study,plate,4,300.0,sand conductivity x 0.5,2.472,2.086,7.18
-study,plate,8,300.0,sand conductivity x 0.5,4.82,4.068,1.92
-study,plate,4,3000.0,sand conductivity x 0.5,2.179,1.839,11.63
-study,plate,8,3000.0,sand conductivity x 0.5,4.194,3.539,3.33
-study,plate,4,300.0,sand conductivity x 2,3.236,2.731,2.23
-study,plate,8,300.0,sand conductivity x 2,6.421,5.418,0.63
-study,plate,4,3000.0,sand conductivity x 2,2.371,2.001,7.54
-study,plate,8,3000.0,sand conductivity x 2,4.623,3.901,2.23
-study,plate,4,300.0,sand conductivity 1 everywhere,2.18,2.18,1.65
-study,plate,8,300.0,sand conductivity 1 everywhere,4.334,4.334,0.46
-study,plate,4,3000.0,sand conductivity 1 everywhere,1.785,1.785,2.76
-study,plate,8,3000.0,sand conductivity 1 everywhere,3.534,3.534,0.74
-study,plate,4,300.0,heat peak in the sand at 380 K,2.604,2.083,5.0
-study,plate,8,300.0,heat peak in the sand at 380 K,5.117,4.093,1.37
-study,plate,4,3000.0,heat peak in the sand at 380 K,2.097,1.678,11.65
-study,plate,8,3000.0,heat peak in the sand at 380 K,4.036,3.229,3.39
+study,plate,4,300,latent heat x 0.5,1.967,1.66,7.82
+study,plate,8,300,latent heat x 0.5,3.829,3.231,2.11
+study,plate,4,3000,latent heat x 0.5,1.543,1.302,20.32
+study,plate,8,3000,latent heat x 0.5,2.896,2.444,5.92
+study,plate,4,300,latent heat x 2,4.3,3.628,2.2
+study,plate,8,300,latent heat x 2,8.532,7.199,0.59
+study,plate,4,3000,latent heat x 2,3.689,3.113,4.03
+study,plate,8,3000,latent heat x 2,7.275,6.139,1.15
+study,plate,4,300,solidus 1500 K instead of 1700 K,4.148,3.5,2.1
+study,plate,8,300,solidus 1500 K instead of 1700 K,8.232,6.947,0.54
+study,plate,4,3000,solidus 1500 K instead of 1700 K,3.6,3.038,3.66
+study,plate,8,3000,solidus 1500 K instead of 1700 K,7.109,5.999,1.03
+study,plate,4,300,metal conductivity x 0.5,2.808,2.369,3.87
+study,plate,8,300,metal conductivity x 0.5,5.54,4.675,1.1
+study,plate,4,3000,metal conductivity x 0.5,2.306,1.946,8.46
+study,plate,8,3000,metal conductivity x 0.5,4.485,3.785,2.54
+study,plate,4,300,metal conductivity x 4,2.73,2.304,5.12
+study,plate,8,300,metal conductivity x 4,5.36,4.523,1.33
+study,plate,4,3000,metal conductivity x 4,2.2,1.857,11.34
+study,plate,8,3000,metal conductivity x 4,4.236,3.575,3.18
+study,plate,4,300,sand conductivity x 0.5,2.472,2.086,7.18
+study,plate,8,300,sand conductivity x 0.5,4.82,4.068,1.92
+study,plate,4,3000,sand conductivity x 0.5,2.179,1.839,11.63
+study,plate,8,3000,sand conductivity x 0.5,4.194,3.539,3.33
+study,plate,4,300,sand conductivity x 2,3.236,2.731,2.23
+study,plate,8,300,sand conductivity x 2,6.421,5.418,0.63
+study,plate,4,3000,sand conductivity x 2,2.371,2.001,7.54
+study,plate,8,3000,sand conductivity x 2,4.623,3.901,2.23
+study,plate,4,300,sand conductivity 1 everywhere,2.18,2.18,1.65
+study,plate,8,300,sand conductivity 1 everywhere,4.334,4.334,0.46
+study,plate,4,3000,sand conductivity 1 everywhere,1.785,1.785,2.76
+study,plate,8,3000,sand conductivity 1 everywhere,3.534,3.534,0.74
+study,plate,4,300,heat peak in the sand at 380 K,2.604,2.083,5.0
+study,plate,8,300,heat peak in the sand at 380 K,5.117,4.093,1.37
+study,plate,4,3000,heat peak in the sand at 380 K,2.097,1.678,11.65
+study,plate,8,3000,heat peak in the sand at 380 K,4.036,3.229,3.39
 study,cube,4,perfect,latent heat x 0.5,0.793,0.669,75.73
 study,cube,8,perfect,latent heat x 0.5,1.373,1.159,31.57
 study,cube,4,perfect,sand conductivity x 0.5,0.978,0.825,91.56

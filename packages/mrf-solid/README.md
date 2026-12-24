@@ -132,7 +132,7 @@ Limits of the solver:
 - **Coarse grids make the times too long.** The heated layer of the sand is at first thinner than a
   voxel, so the first sand voxels take up heat too slowly. The run warns
   (`heated_mold_layer_voxels`) when that layer is thinner than 4 voxels at the last solidification
-  time, with what test cases with such a layer gave and a voxel size to try. In the 204 of 620 test
+  time, with what test cases with such a layer gave and a voxel size to try. In the 203 of 616 test
   cases without this warning the time was up to 8.7 % too long. That is a measured value, no bound.
   The number of voxels across the wall does not show this error. Four voxels across the wall, the
   minimum of the project, gave 3 to 11 % too long on plates and 29 to 66 % on a cube; eight gave 1
@@ -148,7 +148,7 @@ Limits of the solver:
   42 % too long (issue #2473).
 - **No such warning is no proof of exact times.** It speaks for the last solidification time;
   regions that are solid earlier are less exact. A wall that is not a whole number of voxels becomes
-  too thick or too thin on the grid, which the check does not see: a plate of 5.5 voxels came out 18
+  too thick or too thin on the grid, which the check does not see: a plate of 8.5 voxels came out 14.5
   % too long without a warning. On curved or oblique walls the times can be too short (issue #2408).
   A run that ends before all metal is solid is not checked.
 - A heat transfer coefficient given as a table over temperature is refused: which temperature
