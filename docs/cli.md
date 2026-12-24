@@ -736,16 +736,22 @@ parts print after the zone table, on stdout; their warnings go to stderr. Nothin
 
 With both options the feeding routes at h/2 are found as well, with the risers in the matched zones.
 Each `route match:` line gives both routes in the zone numbers at h (a zone without a match as
-`[N at h/2]`), both largest deficits, the limit of their change and the true deficits that each grid
-allows. The `route result:` line is a verdict of its own; `result:` does not depend on the risers. It
-is `not converged` when a zone is fed on one grid only, or when a largest deficit changes by more
-than the errors of the two grids allow. A warning then names the zone, both routes and both deficits,
-and says what to do: plan for the larger deficit, or check on a finer grid. It names the cause when
-the grids show it: two ways that are nearly equally wide, or zones that touch on one grid only.
-Another route with an agreeing deficit is printed but is no difference. The routes are `not compared`
-when a riser zone has no match at h/2, or when the check finds other zones at h than the stored
-analysis has, and `not fully checked` when another zone has no match or the distances were not
-measured to the surface.
+`[N at h/2]`) and both largest deficits. The `route limit:` line below it gives the largest change of
+the deficit that is no difference, and the true deficits that each grid allows for its own route. For
+the same route on both grids, the limit is the change with which both allow the same true deficit.
+For another route it is how much more than the smaller deficit the grid with that deficit allows at
+most.
+
+The `route result:` line is a verdict of its own; `result:` does not depend on the risers. It is `not
+converged` when a zone is fed on one grid only, or when a largest deficit changes by more than its
+limit. A warning then names the zone, the routes and the deficits, and says what to do: a riser of
+its own for a zone fed on one grid only; otherwise plan for at least the larger deficit, or check on
+a finer grid. It names the cause when the grids show it: two ways that are nearly equally wide, a
+zone that exists on one grid only, or zones that touch on one grid only. Another route with a deficit
+within the limit is printed but is no difference. The routes are `not compared` when a riser zone has
+no match at h/2, or when the check finds other zones at h than the stored analysis has. They are `not
+fully checked` when another zone of either grid has no match (an `unmatched route:` line names it) or
+the distances were not measured to the surface.
 
 For the dumbbell above (only stdout is shown; the run also prints warnings):
 
@@ -763,7 +769,8 @@ feeding routes: riser zones 1
 route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 3 mm, max deficit 15 mm
 neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid; the grid cannot tell whether the zones are connected here), far peak zone 2 r = 18 mm, deficit 15 mm
 unfed zones: none
-route match: zone 2 at h = zone 2 at h/2: same route 2 -> 1, max deficit 15 -> 15 mm (limit of the change 8.196 mm), true deficit 11.54 to 21.46 mm by the grid at h, 13.27 to 17.13 mm at h/2
+route match: zone 2 at h = zone 2 at h/2: same route 2 -> 1, max deficit 15 -> 15 mm
+route limit: zone 2: change of the max deficit up to 8.196 mm, true deficit 11.54 to 21.46 mm by the grid at h, 13.27 to 17.13 mm at h/2
 route result: converged: every zone is fed on both grids or on none, and no largest deficit changes by more than its limit
 ```
 

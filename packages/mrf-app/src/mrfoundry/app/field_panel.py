@@ -769,14 +769,14 @@ class FieldPanel(QDockWidget):
         if warning.quantity == FEEDING_DEFICIT_CHANGE_QUANTITY and warning.value is not None:
             return self.tr(
                 "When the voxel spacing is halved, the largest deficit on the feeding route of a "
-                "zone changes by {change} mm, more than the two voxel sizes allow. This can happen "
-                "when two ways to a riser are nearly equally wide. Plan for the larger deficit, or "
-                "check on a finer grid."
+                "zone changes by {change} mm, more than the grid error allows. This can happen "
+                "when two ways to a riser are nearly equally wide. Plan for at least the larger "
+                "deficit, or check on a finer grid."
             ).format(change=self.mm(warning.value))
         if warning.quantity == FEEDING_FED_ON_ONE_GRID_QUANTITY:
             return self.tr(
                 "A feeding zone is fed at one voxel spacing and unfed at the other. Give the zone "
-                "its own riser, or check on a finer grid."
+                "a riser of its own."
             )
         if warning.quantity == FEEDING_ROUTES_UNCHECKED_QUANTITY and warning.value is not None:
             return self.tr(

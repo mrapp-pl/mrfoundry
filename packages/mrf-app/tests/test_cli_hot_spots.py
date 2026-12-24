@@ -553,14 +553,24 @@ def test_both_checks_compare_the_routes(dumbbell: Path, capsys: pytest.CaptureFi
     assert cli.main(args) == cli.EXIT_OK
     captured = capsys.readouterr()
     # the values of the example in docs/cli.md
-    assert captured.out.splitlines()[-3:] == [
+    assert captured.out.splitlines()[-4:] == [
         "unfed zones: none",
-        "route match: zone 2 at h = zone 2 at h/2: same route 2 -> 1, max deficit 15 -> 15 mm "
-        "(limit of the change 8.196 mm), true deficit 11.54 to 21.46 mm by the grid at h, "
-        "13.27 to 17.13 mm at h/2",
+        "route match: zone 2 at h = zone 2 at h/2: same route 2 -> 1, max deficit 15 -> 15 mm",
+        "route limit: zone 2: change of the max deficit up to 8.196 mm, true deficit "
+        "11.54 to 21.46 mm by the grid at h, 13.27 to 17.13 mm at h/2",
         "route result: converged: every zone is fed on both grids or on none, and no largest "
         "deficit changes by more than its limit",
     ]
+
+
+def test_with_a_riser_on_every_zone_there_is_no_route_to_compare(
+    dumbbell: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    risers = ["--riser-zone", "1", "--riser-zone", "2"]
+    assert cli.main(["hot-spots", str(dumbbell), "--convergence", *risers]) == cli.EXIT_OK
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "route result: no zone without a riser, so there is no route to compare"
+    )
 
 
 def test_a_route_that_depends_on_the_grid_is_printed(
@@ -589,7 +599,7 @@ def test_a_route_that_depends_on_the_grid_is_printed(
     assert any("route 4 -> 1 -> 3 at h, 4 -> 3 at h/2 (zone numbers at h)" in line for line in out)
     assert out[-1] == "route result: not converged: the feeding depends on the grid (zones: 4)"
     last = _warning_lines(captured.err)[-1]
-    assert "the largest deficit of zone 4 is" in last
+    assert "zone 4: largest deficit " in last
     assert _warning_total(captured.out) == len(_warning_lines(captured.err))
 
 
@@ -599,10 +609,13 @@ def test_routes_that_cannot_be_compared_are_said_so(capsys: pytest.CaptureFixtur
     )
     _print_route_comparison(result, sys.stdout)
     assert capsys.readouterr().out == "route result: not compared: reason\n"
-    result = dataclasses.replace(result, not_compared=None, unmatched_zones=(2,))
+    result = dataclasses.replace(
+        result, not_compared=None, unmatched_zones=(2,), unmatched_fine_zones=(5,)
+    )
     _print_route_comparison(result, sys.stdout)
     assert capsys.readouterr().out.splitlines() == [
         "unmatched route: zone 2 at h has no counterpart at h/2",
+        "unmatched route: zone 5 at h/2 has no counterpart at h",
         "route result: not fully checked: see the lines above",
     ]
 

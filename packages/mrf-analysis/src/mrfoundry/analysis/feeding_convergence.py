@@ -21,10 +21,16 @@ What counts as a difference
   most ``g / 2`` above ``k`` (``neck_radius_uncertainty_above_m``) and at most
   ``neck_radius_uncertainty_m`` below it (:mod:`.feeding`, step 5). So the true largest deficit lies
   between the largest ``r - k - g / 2`` (or 0) and the largest ``r - k`` plus ``deficit_error_m`` of
-  the necks. The two grids agree when their ranges share a value. The **deficit limit** is the
-  change with which they still do: the way from the larger deficit down to the lower end of its
-  range, plus the way from the smaller one up to the upper end of its own, plus the rounding error
-  of the radii. A larger change cannot come from the grid error on one and the same route.
+  the necks. The **deficit limit** is the largest change that is no difference:
+
+  * *Same route.* The two ranges are for one and the same value, so the grids agree when the ranges
+    share a value. The limit is the way from the larger deficit down to the lower end of its range,
+    plus the way from the smaller one up to the upper end of its own.
+  * *Another route.* The ranges are for two different ways, so a shared value proves nothing. The
+    limit is ``max_deficit_error_m`` of the smaller deficit: how much more the grid with that
+    deficit says can be needed at most. Beyond it, the other grid contradicts that statement.
+
+  The rounding error of the radii is added to both.
 * **The route itself**, that is its zones and the riser zone it ends at, is reported, but a change
   is no difference by itself. Where zones meet around a point, the position of the grid decides
   which of them touch, and a route can gain or lose a zone without a change of the padding that is
@@ -34,12 +40,14 @@ What counts as a difference
 the grids show it:
 
 * *Two ways of nearly equal width.* The ways of the two routes are measured on one grid, at h/2 if
-  both exist there, otherwise at h. A ball that stays in the zones of a way whose narrowest neck has
-  the radius ``b`` can have a radius from ``sqrt(b^2 - g^2 / 4)`` (0 for ``b <= g / 2``) to
-  ``b + g / 2`` (:mod:`.hot_spots`, "Neck radius"; the bounds hold for the zones of one way as for
-  all of them). When the two ranges share a value, the grid cannot tell which way is wider.
+  both exist there, otherwise at h, without the necks that both share: those do not decide which way
+  is wider. A ball that stays in the zones of a way whose narrowest neck has the radius ``b`` can
+  have a radius from ``sqrt(b^2 - g^2 / 4)`` (0 for ``b <= g / 2``) to ``b + g / 2``
+  (:mod:`.hot_spots`, "Neck radius"; the bounds hold for the zones of one way as for all of them).
+  When the two ranges share a value, the grid cannot tell which way is wider.
+* *A zone on one of the routes that exists on one grid only.*
 * *Zones that touch on one grid only.* Neither grid has both ways, so their widths cannot be
-  compared. The warning names the zones.
+  compared.
 
 Not checked
 -----------
@@ -49,8 +57,9 @@ zones have one: without it the routes at h/2 would answer another question. The 
 routes at h come from zones other than those of the comparison (an analysis stored by an older
 version). On the field of a bare grid the deficit has no range, so only "fed on one grid only" is
 checked. In all these cases one warning gives the number of zones whose deficit was not checked. A
-zone without a match has a warning of its own in the comparison of the hot spots; it is listed
-(:attr:`FeedingRouteComparison.unmatched_zones`), not compared.
+zone of either grid without a match has a warning of its own in the comparison of the hot spots; it
+is listed (:attr:`FeedingRouteComparison.unmatched_zones`,
+:attr:`FeedingRouteComparison.unmatched_fine_zones`), not compared.
 
 A zone that agrees can still have a second way of nearly equal width that neither grid chose.
 
@@ -67,8 +76,7 @@ from typing import Any, Final
 from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute, feeding_routes
 from mrfoundry.analysis.hot_spot_convergence import HotSpotComparison
-from mrfoundry.analysis.hot_spots import HotSpotAnalysis, _neck_uncertainties_m
-from mrfoundry.core.limit_text import outside_limit_texts
+from mrfoundry.analysis.hot_spots import HotSpotAnalysis, ZoneConnection
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 
 __all__ = [
@@ -110,32 +118,33 @@ class RouteComparison:
         coarse: The route at h.
         fine: The route of the matched zone at h/2.
         fine_zones: The zones of ``fine`` in the labels at h; ``None`` for a zone without a match.
-        coarse_range_m: Lowest and highest true largest deficit that the grid at h allows;
-            ``None`` when unfed or on the field of a bare grid.
-        fine_range_m: The same for the grid at h/2.
-        limit_m: The largest change of the deficit with which both grids can be right; ``None``
-            without both ranges.
-        equal_ways: Whether a grid that has the ways of both routes cannot tell which is wider
-            (module docstring); ``None`` when the route is the same or no grid tells.
-        one_grid_contacts: The pairs of zones on the two routes that touch on one grid only, in the
-            labels at h, each with the grid (``"h"`` or ``"h/2"``).
+        limit_m: The largest change of the deficit that is no difference (module docstring, "What
+            counts as a difference"); ``None`` when unfed or on the field of a bare grid.
+        cause: Why the deficit differs, if the grids show it (module docstring); otherwise ``None``.
         warning: The warning (rule 11) when the grids disagree, otherwise ``None``.
     """
 
     coarse: FeedingRoute
     fine: FeedingRoute
     fine_zones: tuple[int | None, ...]
-    coarse_range_m: tuple[float, float] | None
-    fine_range_m: tuple[float, float] | None
     limit_m: float | None
-    equal_ways: bool | None = None
-    one_grid_contacts: tuple[tuple[int, int, str], ...] = ()
+    cause: str | None = None
     warning: RuleWarning | None = None
 
     @property
     def same_route(self) -> bool:
         """Whether both routes go through the same matched zones, in the same order."""
-        return self.fine_zones == self.coarse.zones and self.coarse.fed == self.fine.fed
+        return self.fine_zones == self.coarse.zones
+
+    @property
+    def coarse_range_m(self) -> tuple[float, float] | None:
+        """Lowest and highest true largest deficit of ``coarse``; ``None`` without bounds."""
+        return _deficit_range_m(self.coarse)
+
+    @property
+    def fine_range_m(self) -> tuple[float, float] | None:
+        """The same for ``fine``."""
+        return _deficit_range_m(self.fine)
 
     @property
     def fine_route_text(self) -> str:
@@ -164,7 +173,6 @@ class RouteComparison:
 
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable record of the comparison; the routes are named by their zones."""
-        ranges = {"coarse": self.coarse_range_m, "fine": self.fine_range_m}
         return {
             "zone": {"coarse": self.coarse.zone, "fine": self.fine.zone},
             "zones": {"coarse": list(self.coarse.zones), "fine": list(self.fine.zones)},
@@ -174,13 +182,9 @@ class RouteComparison:
                 "coarse": self.coarse.max_deficit_m if self.coarse.fed else None,
                 "fine": self.fine.max_deficit_m if self.fine.fed else None,
             },
-            "max_deficit_range_m": {
-                grid: None if ends is None else list(ends) for grid, ends in ranges.items()
-            },
             "deficit_change_m": self.deficit_change_m,
             "limit_m": self.limit_m,
-            "equal_ways": self.equal_ways,
-            "one_grid_contacts": [list(contact) for contact in self.one_grid_contacts],
+            "cause": self.cause,
             "agrees": self.agrees,
         }
 
@@ -195,6 +199,7 @@ class FeedingRouteComparison:
         routes: The zones without a riser that have a match at h/2, in the order of their labels
             at h; empty when they were not compared.
         unmatched_zones: The zones without a riser at h that have no match at h/2.
+        unmatched_fine_zones: The zones at h/2 that have no match at h, in the labels at h/2.
         not_compared: Why no route was compared, or ``None``.
         warnings: Warnings (rule 11): one per zone on which the grids disagree, then the number of
             zones whose deficit was not checked.
@@ -204,6 +209,7 @@ class FeedingRouteComparison:
     fine: FeedingAnalysis | None
     routes: tuple[RouteComparison, ...]
     unmatched_zones: tuple[int, ...]
+    unmatched_fine_zones: tuple[int, ...] = ()
     not_compared: str | None = None
     warnings: tuple[RuleWarning, ...] = ()
 
@@ -214,7 +220,8 @@ class FeedingRouteComparison:
         verdicts = [route.agrees for route in self.routes]
         if False in verdicts:
             return False
-        if self.not_compared is not None or self.unmatched_zones or None in verdicts:
+        unmatched = self.unmatched_zones or self.unmatched_fine_zones
+        if self.not_compared is not None or unmatched or None in verdicts:
             return None
         return True
 
@@ -229,7 +236,10 @@ class FeedingRouteComparison:
             },
             "agrees": self.agrees,
             "not_compared": self.not_compared,
-            "unmatched_zones": list(self.unmatched_zones),
+            "unmatched_zones": {
+                "coarse": list(self.unmatched_zones),
+                "fine": list(self.unmatched_fine_zones),
+            },
             "routes": [route.to_provenance() for route in self.routes],
             "warnings": [warning_provenance(w) for w in self.warnings],
         }
@@ -257,8 +267,8 @@ def _rounding_m(analysis: HotSpotAnalysis, route: FeedingRoute) -> float:
     )
 
 
-def _neck_radii_m(analysis: HotSpotAnalysis) -> dict[tuple[int, int] | None, float]:
-    return {(c.zone_a, c.zone_b): c.neck_radius_m for c in analysis.connections}
+def _necks(analysis: HotSpotAnalysis) -> dict[tuple[int, int] | None, ZoneConnection]:
+    return {(c.zone_a, c.zone_b): c for c in analysis.connections}
 
 
 def _pairs(way: tuple[int | None, ...]) -> list[tuple[int, int] | None]:
@@ -271,23 +281,59 @@ def _pairs(way: tuple[int | None, ...]) -> list[tuple[int, int] | None]:
 
 
 def _equal_ways(
-    analysis: HotSpotAnalysis, way: tuple[int | None, ...], route: FeedingRoute
+    analysis: HotSpotAnalysis, way: tuple[int | None, ...], other: tuple[int | None, ...]
 ) -> bool | None:
-    """Whether ``analysis`` cannot tell ``way`` from ``route`` by their narrowest necks (module
-    docstring); ``None`` when it does not have that way or its field has no bounds."""
-    radii = _neck_radii_m(analysis)
-    narrowest_m = math.inf
-    for pair in _pairs(way):
-        if pair not in radii:
-            return None
-        narrowest_m = min(narrowest_m, radii[pair])
-    widest_m = route.bottleneck_radius_m
-    assert widest_m is not None  # called for a fed zone only
-    _, above_m = _neck_uncertainties_m(analysis.field, narrowest_m, narrowest_m)
-    below_m, _ = _neck_uncertainties_m(analysis.field, widest_m, widest_m)
-    if above_m is None or below_m is None:
+    """Whether ``analysis`` cannot tell which of two ways is wider, by the necks that they do not
+    share (module docstring); ``None`` when it does not have both ways or its field has no
+    bounds."""
+    necks = _necks(analysis)
+    pairs, other_pairs = set(_pairs(way)), set(_pairs(other))
+    if not pairs | other_pairs <= necks.keys():
         return None
-    return narrowest_m + above_m >= widest_m - below_m
+    half_diagonal_m = math.hypot(*analysis.field.grid.spacing_m) / 2
+    ranges: list[tuple[float, float]] = []
+    for own in (pairs - other_pairs, other_pairs - pairs):
+        neck = min((necks[pair] for pair in own), key=lambda neck: neck.neck_radius_m, default=None)
+        if neck is None or neck.neck_radius_uncertainty_m is None:
+            return None
+        radius_m = neck.neck_radius_m
+        ranges.append((radius_m - neck.neck_radius_uncertainty_m, radius_m + half_diagonal_m))
+    (low_m, high_m), (other_low_m, other_high_m) = ranges
+    return low_m <= other_high_m and other_low_m <= high_m
+
+
+def _cause(
+    coarse: HotSpotAnalysis, fine: HotSpotAnalysis, route: RouteComparison, to_fine: dict[int, int]
+) -> str | None:
+    """Why the two routes differ, if the grids show it (module docstring)."""
+    coarse_way = tuple(to_fine.get(zone) for zone in route.coarse.zones)
+    equal = _equal_ways(fine, coarse_way, route.fine.zones)
+    if equal is None:
+        equal = _equal_ways(coarse, route.fine_zones, route.coarse.zones)
+    if equal:
+        return "two ways to the riser are nearly equally wide"
+    lost = [
+        f"zone {zone} at {on} has no counterpart at {other}"
+        for zones, matches, on, other in (
+            (route.coarse.zones, coarse_way, "h", "h/2"),
+            (route.fine.zones, route.fine_zones, "h/2", "h"),
+        )
+        for zone, match in zip(zones, matches, strict=True)
+        if match is None
+    ]
+    if lost:
+        return ", ".join(lost)
+    # In the labels at h: every zone on the two routes has a match.
+    contacts = [
+        f"{min(a, b)} and {max(a, b)} only at {on}"
+        for way, matched_way, on, analysis in (
+            (route.coarse.zones, coarse_way, "h", fine),
+            (route.fine_zones, route.fine_zones, "h/2", coarse),
+        )
+        for (a, b), pair in zip(itertools.pairwise(way), _pairs(matched_way), strict=True)
+        if a is not None and b is not None and pair not in _necks(analysis)
+    ]
+    return f"zones that touch on one grid only: {', '.join(contacts)}" if contacts else None
 
 
 def _route_warning(route: RouteComparison) -> RuleWarning | None:
@@ -306,33 +352,28 @@ def _route_warning(route: RouteComparison) -> RuleWarning | None:
             value=fed.max_deficit_m,
             message=(
                 f"zone {zone} is fed at {grid} (route {path}, largest deficit "
-                f"{fed.max_deficit_m * 1e3:.2f} mm) but unfed at {other}: whether metal joins it "
-                "to a riser depends on the grid; give the zone its own riser, or check on a finer "
-                "grid"
+                f"{fed.max_deficit_m * 1e3:.2f} mm) but unfed at {other}: give the zone a riser of "
+                "its own"
             ),
         )
     assert route.deficit_change_m is not None  # fed on both grids
     assert route.limit_m is not None  # without a limit it is unchecked
-    change_m = abs(route.deficit_change_m)
-    change_text, limit_text = outside_limit_texts(
-        change_m * 1e3, route.limit_m * 1e3, side="above", value_spec=".2f", limit_spec=".2f"
-    )
+    if route.same_route:
+        beyond = "the grid error explains"
+    else:
+        smaller = "h" if route.deficit_change_m > 0.0 else "h/2"
+        beyond = f"the grid at {smaller} allows for its route"
+    cause = "" if route.cause is None else f"; {route.cause}"
     message = (
-        f"the largest deficit of zone {zone} is {route.coarse.max_deficit_m * 1e3:.2f} mm at h "
-        f"(route {coarse_path}) but {route.fine.max_deficit_m * 1e3:.2f} mm at h/2 (route "
-        f"{route.fine_route_text}): the change of {change_text} mm is beyond the {limit_text} mm "
-        "that the two voxel sizes allow"
+        f"zone {zone}: largest deficit {route.coarse.max_deficit_m * 1e3:.2f} mm at h (route "
+        f"{coarse_path}) but {route.fine.max_deficit_m * 1e3:.2f} mm at h/2 (route "
+        f"{route.fine_route_text}), more than {beyond}{cause}: plan for at least the larger "
+        "deficit, or check on a finer grid"
     )
-    if route.equal_ways:
-        message += "; the two ways are nearly equally wide: the grid cannot tell which is wider"
-    elif route.one_grid_contacts:
-        contacts = ", ".join(f"{a} and {b} only at {on}" for a, b, on in route.one_grid_contacts)
-        message += f"; the routes differ because of zones that touch on one grid only: {contacts}"
-    message += "; plan for the larger deficit, or check on a finer grid"
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=FEEDING_DEFICIT_CHANGE_QUANTITY,
-        value=change_m,
+        value=abs(route.deficit_change_m),
         valid_range=ValidityRange(min=0.0, max=route.limit_m, unit="m"),
         message=message,
     )
@@ -346,45 +387,30 @@ def _compare_route(
     to_fine: dict[int, int],
 ) -> RouteComparison:
     to_coarse = {b: a for a, b in to_fine.items()}
-    ranges = coarse_range, fine_range = _deficit_range_m(coarse_route), _deficit_range_m(fine_route)
-    limit_m: float | None = None
-    if coarse_range is not None and fine_range is not None:
-        (larger, larger_range), (smaller, smaller_range) = sorted(
-            ((coarse_route, coarse_range), (fine_route, fine_range)),
-            key=lambda pair: -pair[0].max_deficit_m,
-        )
-        limit_m = math.fsum(
-            (
-                larger.max_deficit_m - larger_range[0],
-                smaller_range[1] - smaller.max_deficit_m,
-                _rounding_m(coarse.analysis, coarse_route),
-                _rounding_m(fine.analysis, fine_route),
-            )
-        )
     route = RouteComparison(
         coarse=coarse_route,
         fine=fine_route,
         fine_zones=tuple(to_coarse.get(zone) for zone in fine_route.zones),
-        coarse_range_m=ranges[0],
-        fine_range_m=ranges[1],
-        limit_m=limit_m,
+        limit_m=None,
     )
-    if not route.same_route and coarse_route.fed and fine_route.fed:
-        coarse_way = tuple(to_fine.get(zone) for zone in coarse_route.zones)
-        equal = _equal_ways(fine.analysis, coarse_way, fine_route)
-        if equal is None:
-            equal = _equal_ways(coarse.analysis, route.fine_zones, coarse_route)
-        contacts: list[tuple[int, int, str]] = []
-        for way, on, analysis in (
-            (coarse_way, "h", fine.analysis),
-            (route.fine_zones, "h/2", coarse.analysis),
-        ):
-            radii = _neck_radii_m(analysis)
-            for pair in _pairs(way):
-                if pair is not None and pair not in radii:
-                    a, b = pair if on == "h/2" else sorted((to_coarse[pair[0]], to_coarse[pair[1]]))
-                    contacts.append((a, b, on))
-        route = replace(route, equal_ways=equal, one_grid_contacts=tuple(contacts))
+    if route.deficit_change_m is None:  # unfed on a grid
+        return replace(route, warning=_route_warning(route))
+    larger, smaller = coarse_route, fine_route
+    if route.deficit_change_m > 0.0:
+        larger, smaller = smaller, larger
+    larger_range_m = _deficit_range_m(larger)
+    if larger_range_m is not None and smaller.max_deficit_error_m is not None:
+        limit_m = math.fsum(
+            (
+                smaller.max_deficit_error_m,
+                larger.max_deficit_m - larger_range_m[0] if route.same_route else 0.0,
+                _rounding_m(coarse.analysis, coarse_route),
+                _rounding_m(fine.analysis, fine_route),
+            )
+        )
+        route = replace(route, limit_m=limit_m)
+    if route.agrees is False and not route.same_route:
+        route = replace(route, cause=_cause(coarse.analysis, fine.analysis, route, to_fine))
     return replace(route, warning=_route_warning(route))
 
 
@@ -412,6 +438,7 @@ def compare_feeding_routes(
             older version), its routes are found again on ``comparison.coarse``.
     """
     risers = routes.riser_zones
+    unmatched_fine = tuple(spot.zone for spot in comparison.unmatched_fine)
     to_fine = {match.coarse_zone: match.fine_zone for match in comparison.matches}
     lost = [zone for zone in risers if zone not in to_fine]
     not_compared: str | None = None
@@ -436,6 +463,7 @@ def compare_feeding_routes(
             fine=None,
             routes=(),
             unmatched_zones=(),
+            unmatched_fine_zones=unmatched_fine,
             not_compared=not_compared,
             warnings=(warning,) if count else (),
         )
@@ -471,5 +499,6 @@ def compare_feeding_routes(
         fine=fine,
         routes=compared,
         unmatched_zones=tuple(r.zone for r in coarse.routes if r.zone not in to_fine),
+        unmatched_fine_zones=unmatched_fine,
         warnings=tuple(warnings),
     )

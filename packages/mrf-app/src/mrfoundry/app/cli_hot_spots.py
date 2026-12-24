@@ -494,9 +494,12 @@ def _route_line(route: FeedingRoute) -> str:
 
 def _print_route_comparison(result: FeedingRouteComparison, out: TextIO) -> None:
     for route in result.routes:
-        print(_route_comparison_line(route), file=out)
+        for line in _route_comparison_lines(route):
+            print(line, file=out)
     for zone in result.unmatched_zones:
         print(f"unmatched route: zone {zone} at h has no counterpart at h/2", file=out)
+    for zone in result.unmatched_fine_zones:
+        print(f"unmatched route: zone {zone} at h/2 has no counterpart at h", file=out)
     changed = [str(route.coarse.zone) for route in result.routes if route.agrees is False]
     if changed:
         verdict = f"not converged: the feeding depends on the grid (zones: {', '.join(changed)})"
@@ -504,6 +507,8 @@ def _print_route_comparison(result: FeedingRouteComparison, out: TextIO) -> None
         verdict = f"not compared: {result.not_compared}"
     elif result.agrees is None:
         verdict = "not fully checked: see the lines above"
+    elif not result.routes:
+        verdict = "no zone without a riser, so there is no route to compare"
     else:
         verdict = (
             "converged: every zone is fed on both grids or on none, and no largest deficit changes "
@@ -512,28 +517,29 @@ def _print_route_comparison(result: FeedingRouteComparison, out: TextIO) -> None
     print(f"route result: {verdict}", file=out)
 
 
-def _route_comparison_line(route: RouteComparison) -> str:
-    """Both routes of a zone in the zone numbers at h, both largest deficits and the limit."""
+def _route_comparison_lines(route: RouteComparison) -> list[str]:
+    """Both routes of a zone in the zone numbers at h and both largest deficits, then the limit."""
     line = f"route match: zone {route.coarse.zone} at h = zone {route.fine.zone} at h/2: "
     if route.deficit_change_m is None:
         fed_h, fed_h2 = ("fed" if fed else "unfed" for fed in (route.coarse.fed, route.fine.fed))
-        return line + f"{fed_h} at h, {fed_h2} at h/2"
+        return [line + f"{fed_h} at h, {fed_h2} at h/2"]
     path = " -> ".join(str(zone) for zone in route.coarse.zones)
     line += (
         f"same route {path}, "
         if route.same_route
         else f"route {path} at h, {route.fine_route_text} at h/2 (zone numbers at h), "
     )
-    line += f"max deficit {_mm(route.coarse.max_deficit_m)} -> {_mm(route.fine.max_deficit_m)} mm "
+    line += f"max deficit {_mm(route.coarse.max_deficit_m)} -> {_mm(route.fine.max_deficit_m)} mm"
     if route.limit_m is None or route.coarse_range_m is None or route.fine_range_m is None:
-        return line + "(no limit known, not checked)"
+        return [line + " (no limit known, not checked)"]
     coarse, fine = (
         f"{_mm(low)} to {_mm(high)} mm" for low, high in (route.coarse_range_m, route.fine_range_m)
     )
-    return line + (
-        f"(limit of the change {_mm(route.limit_m)} mm), true deficit {coarse} by the grid at h, "
-        f"{fine} at h/2"
-    )
+    return [
+        line,
+        f"route limit: zone {route.coarse.zone}: change of the max deficit up to "
+        f"{_mm(route.limit_m)} mm, true deficit {coarse} by the grid at h, {fine} at h/2",
+    ]
 
 
 def _distinct_messages(*sources: Iterable[_HasMessage]) -> list[str]:

@@ -262,18 +262,22 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
 `mrf hot-spots` with both `--convergence` and `--riser-zone` finds the routes on the grid at `h / 2`
 as well and compares them zone by zone. The app does not do this yet. A warning is given when
 
-- **a zone is fed on one grid and unfed on the other.** Give the zone its own riser, or check on a
-  finer grid.
-- **the largest deficit of a zone changes by more than the errors of the two grids allow.** This
-  can happen when two ways to a riser are nearly equally wide: a small change then turns the route to
-  the other way, which can pass a much larger hot spot. The warning names both routes and both
-  deficits. Plan for the larger deficit, or check on a finer grid.
+- **a zone is fed on one grid and unfed on the other.** Give the zone a riser of its own.
+- **the largest deficit of a zone changes by more than the grid error allows.** This can happen when
+  two ways to a riser are nearly equally wide: a small change then turns the route to the other way,
+  which can pass a much larger hot spot. The warning names both routes and both deficits. Plan for at
+  least the larger deficit, or check on a finer grid.
 
-A route that goes through other zones with a deficit that agrees is shown, but it is no warning:
-where several zones meet around a point, the position of the grid decides which of them touch. When a
-riser zone has no counterpart at `h / 2`, no route is compared, and a warning says so. When the
-distances were not measured to the surface, only the first point is checked, and a warning says so
-too. An agreement does not show that there is no second way of nearly the same width.
+When the route goes through the same zones on both grids, the change may be as large as the errors
+of both grids together. When it goes through other zones, the larger deficit must not exceed the
+smaller one by more than the "at most N mm more" of the smaller one. Within that, another route is
+shown, but it is no warning: where several zones meet around a point, the position of the grid
+decides which of them touch.
+
+When a riser zone has no counterpart at `h / 2`, no route is compared, and a warning says so. Any
+other zone that exists on one grid only is listed, and the result is then "not fully checked". When
+the distances were not measured to the surface, only the first point is checked, and a warning says
+so too. An agreement does not show that there is no second way of nearly the same width.
 
 ## In the desktop app
 
