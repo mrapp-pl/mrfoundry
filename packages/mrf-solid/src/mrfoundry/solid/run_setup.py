@@ -99,9 +99,8 @@ class RunSetup:
         initial_enthalpy_j_per_m3: enthalpy per material ID at time zero.
         initial_temperature_k: temperature per material ID at time zero.
         materials: the materials used, by id, interfaces included.
-        outer_mold_cells: flat indices of the mold cells on the sides of the box, other than a
-            symmetry plane. Mold next to a cell that is not in the domain ends there in reality,
-            so it does not count.
+        outer_mold_cells: flat indices of the mold cells with an outer face, other than one on
+            a symmetry plane or toward the shaft above an open metal surface.
         warnings: warnings of the inputs.
         source_keys: BibTeX keys of the properties used.
     """

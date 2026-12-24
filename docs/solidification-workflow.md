@@ -70,6 +70,7 @@ The result also holds the warnings of the import, the grid, the bodies (for exam
 
 ## Limits of the model
 
+- A casting cannot be cut in half at a plane of symmetry. There is always sand between the metal and the sides of the box, so the cut face would give off heat to it and the calculated time would be much too short (by a quarter for a compact casting). Model the whole casting. `SymmetryPlane` in `outer.sides` is only for a plane that lies in the sand, for example between two equal castings in one mold.
 - Insulating and exothermic covers of an open riser are not modeled, and neither is radiation.
 - The staircase area ratio is reported but not corrected.
 - The results stay in memory; nothing is stored in the project.

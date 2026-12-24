@@ -1055,6 +1055,7 @@ def test_an_open_top_may_be_cut_by_a_symmetry_plane() -> None:
     assert both is not None
     assert area == pytest.approx(0.5 * both)
     assert quantities(half) == quantities(result)
+    assert "outer_mold_temperature_rise_k" not in quantities(half)
 
 
 @pytest.mark.parametrize("side", [side for side in Side if side is not Side.OUTSIDE])

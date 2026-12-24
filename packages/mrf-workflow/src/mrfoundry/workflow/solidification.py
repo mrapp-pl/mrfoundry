@@ -287,7 +287,9 @@ class SolidificationInputs:
         thinnest_wall_m: known thickness of the thinnest wall, instead of the estimate.
         outer: conditions on the outer sides of the mold box, adiabatic when left out, and on
             the open tops, which have no default. The mold beside the shaft above an open top
-            gives off no heat to it, unless ``Side.OUTSIDE`` has a condition.
+            gives off no heat to it, unless ``Side.OUTSIDE`` has a condition. A ``SymmetryPlane``
+            lies in the sand: there is always sand between the metal and the sides of the box, so
+            half a casting with such a plane gives a time that is much too short.
         open_casting_top: whether the top of the casting is open to the air.
         up: the direction that is up, for the open tops; from the mold orientation of the
             project when left out. Without an open top it is not used and not checked.
