@@ -1072,6 +1072,26 @@ def test_a_bad_ingate_split_is_rejected(split: tuple[float, ...], count: int, ma
         )
 
 
+@pytest.mark.parametrize(
+    ("split", "text"),
+    [
+        ((0.3, 0.6), "add up to 0.9, not 1"),  # the float sum is 0.8999999999999999
+        ((0.5, 0.50000001), "add up to 1.00000001, not 1"),
+        ((0.5, 0.49999999), "add up to 0.99999999, not 1"),
+    ],
+)
+def test_the_sum_of_a_bad_split_is_readable(split: tuple[float, ...], text: str) -> None:
+    with pytest.raises(ValueError, match=re.escape(text)):
+        gating_areas(
+            1e-4,
+            ratio=(1.0, 2.0, 2.0),
+            system_type=SystemType.UNPRESSURIZED,
+            ratio_source_keys=KEY,
+            ingate_count=2,
+            ingate_split=split,
+        )
+
+
 @pytest.mark.parametrize("count", [0, -1])
 def test_gating_areas_need_an_ingate(count: int) -> None:
     with pytest.raises(ValueError, match="at least 1"):
