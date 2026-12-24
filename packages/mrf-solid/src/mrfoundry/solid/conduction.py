@@ -175,11 +175,13 @@ class ConductionProblem:
         flat = self.material_ids.reshape(-1)
         return {number: np.flatnonzero(flat == number) for number in sorted(self.enthalpy_tables)}
 
-    @cached_property
-    def _contact_resistance(self) -> tuple[FloatArray, ...]:
-        """Contact resistance of every face between two cells, one array per axis."""
-        ids, contact = self.material_ids, self.contact_resistance_m2_k_per_w
-        return tuple(contact[ids[lower_cells(axis)], ids[upper_cells(axis)]] for axis in AXES)
+    def contact_resistances_m2_k_per_w(self, axis: int) -> FloatArray:
+        """Contact resistance of every face between two cells along ``axis``.
+
+        Not kept here: only a step that wants the array should hold its memory.
+        """
+        ids = self.material_ids
+        return self.contact_resistance_m2_k_per_w[ids[lower_cells(axis)], ids[upper_cells(axis)]]
 
     def per_cell(self, value: Callable[[int, IndexArray], FloatArray | float]) -> FloatArray:
         """An array over all cells from ``value(material ID, flat indices of its cells)``.
@@ -204,16 +206,16 @@ class ConductionProblem:
         flat = temperature_k.reshape(-1)
         return self.per_cell(lambda number, cells: self.conductivity_tables[number].at(flat[cells]))
 
-    def inner_conductances_w_per_k(self, conductivity_w_per_m_k: FloatArray) -> list[FloatArray]:
-        """Conductance of every face between two cells, one array per axis."""
-        conductances = []
-        for axis in AXES:
-            half = self._half_cell_resistance(conductivity_w_per_m_k, axis)
-            total = (
-                half[lower_cells(axis)] + self._contact_resistance[axis] + half[upper_cells(axis)]
-            )
-            conductances.append(self.face_area_m2(axis) / total)
-        return conductances
+    def inner_conductances_w_per_k(
+        self, conductivity_w_per_m_k: FloatArray, axis: int, contact_m2_k_per_w: FloatArray
+    ) -> FloatArray:
+        """Conductance of every face between two cells along ``axis``.
+
+        ``contact_m2_k_per_w`` is what :meth:`contact_resistances_m2_k_per_w` gives for the axis.
+        """
+        half = self._half_cell_resistance(conductivity_w_per_m_k, axis)
+        total = half[lower_cells(axis)] + contact_m2_k_per_w + half[upper_cells(axis)]
+        return self.face_area_m2(axis) / total
 
     def outer_conductances_w_per_k(self, conductivity_w_per_m_k: FloatArray) -> list[FloatArray]:
         """Conductance of the faces of every entry of :attr:`outer_faces`."""
@@ -257,9 +259,10 @@ def step_limit(problem: ConductionProblem) -> StepLimit:
         lambda number, _: problem.conductivity_tables[number].maximum_w_per_m_k(low_k, high_k)
     )
     total = np.zeros(problem.shape, dtype=np.float64)
-    for axis, conductance in zip(
-        AXES, problem.inner_conductances_w_per_k(conductivity), strict=True
-    ):
+    for axis in AXES:
+        conductance = problem.inner_conductances_w_per_k(
+            conductivity, axis, problem.contact_resistances_m2_k_per_w(axis)
+        )
         total[lower_cells(axis)] += conductance
         total[upper_cells(axis)] += conductance
     flat = total.reshape(-1)

@@ -133,9 +133,8 @@ def set_up_run(
     }
     alloy = next(used[entry.material] for entry in present if entry.category.is_metal)
     tables = {name: build_enthalpy_table(material) for name, material in used.items()}
-    _require_liquid(alloy, tables[alloy.id], initial.pour_temperature_k)
-
     notes = _Notes()
+    _require_liquid(alloy, tables[alloy.id], initial.pour_temperature_k, notes)
     for name, material in used.items():
         notes.add(tables[name].warnings, tables[name].source_keys)
         notes.use(name, _require(material, _CONDUCTIVITY))
@@ -259,7 +258,9 @@ def _conductivity_table(material: ResolvedMaterial) -> ConductivityTable:
     return ConductivityTable(np.array(entry.temperature_k), np.array(entry.values))
 
 
-def _require_liquid(alloy: ResolvedMaterial, table: EnthalpyTable, pour_k: float) -> None:
+def _require_liquid(
+    alloy: ResolvedMaterial, table: EnthalpyTable, pour_k: float, notes: _Notes
+) -> None:
     """The metal must start fully liquid, and it must be able to become fully solid."""
     liquid, solid = table.fully_liquid_enthalpy_j_per_m3, table.fully_solid_enthalpy_j_per_m3
     if liquid is None or solid is None:
@@ -271,6 +272,7 @@ def _require_liquid(alloy: ResolvedMaterial, table: EnthalpyTable, pour_k: float
     given = _entry(alloy, _LIQUIDUS)
     if given is not None and isinstance(given.entry, ScalarProperty):
         limits.append(given.entry.value)
+        notes.use(alloy.id, given)
     if not pour_k > max(limits):
         raise ValueError(
             f"the pouring temperature {pour_k} K must be above the liquidus of {alloy.id}, "
@@ -421,7 +423,7 @@ def _add_model_warnings(
     present = [entry for entry in domain.table.entries if domain.cells_of(entry.material_id)]
     for entry in present:
         name = entry.material
-        if entry.category is MaterialCategory.SAND and not _is_dry(used[name]):
+        if entry.category is MaterialCategory.SAND and not _is_dry(used[name], notes):
             notes.warn(
                 WarningCode.LOW_CONFIDENCE,
                 MOISTURE_QUANTITY,
@@ -446,11 +448,17 @@ def _add_model_warnings(
         )
 
 
-def _is_dry(sand: ResolvedMaterial) -> bool:
-    """Whether the sand is stated to hold no moisture at all."""
+def _is_dry(sand: ResolvedMaterial, notes: _Notes) -> bool:
+    """Whether the sand is stated to hold no moisture at all.
+
+    That statement switches a warning off, so its own warnings and source go into ``notes``.
+    """
     moisture = _entry(sand, _MOISTURE)
-    return (
-        moisture is not None
-        and isinstance(moisture.entry, ScalarProperty)
-        and moisture.entry.value == 0.0
-    )
+    if (
+        moisture is None
+        or not isinstance(moisture.entry, ScalarProperty)
+        or moisture.entry.value != 0.0
+    ):
+        return False
+    notes.use(sand.id, moisture)
+    return True

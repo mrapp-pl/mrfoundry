@@ -29,8 +29,9 @@ type FloatArray = NDArray[np.float64]
 class ThermalState:
     """Enthalpy and temperature of every cell, C-contiguous ``float64`` of the grid's shape.
 
-    The values outside the domain have no meaning. The dataclass is frozen, its arrays are not:
-    a step writes into them.
+    The values outside the domain (material ID 0) have no meaning: a step may leave anything
+    there, and neither the caller nor the next step may let it change a result. The dataclass is
+    frozen, its arrays are not: a step writes into them.
     """
 
     enthalpy_j_per_m3: FloatArray
@@ -70,6 +71,7 @@ class NumpyUpdateStep:
 
     def __init__(self, problem: ConductionProblem) -> None:
         self._problem = problem
+        self._contact = [problem.contact_resistances_m2_k_per_w(axis) for axis in AXES]
 
     def advance(self, old: ThermalState, new: ThermalState, time_step_s: float) -> float:
         """See :meth:`UpdateStep.advance`."""
@@ -78,10 +80,16 @@ class NumpyUpdateStep:
         conductivity = problem.conductivity_w_per_m_k(temperature)
 
         heat_rate_w = np.zeros(problem.shape, dtype=np.float64)  # into each cell
-        inner = problem.inner_conductances_w_per_k(conductivity)
-        for axis, conductance in zip(AXES, inner, strict=True):
+        for axis, contact in zip(AXES, self._contact, strict=True):
             low, high = lower_cells(axis), upper_cells(axis)
-            through_face = conductance * (temperature[high] - temperature[low])
+            conductance = problem.inner_conductances_w_per_k(conductivity, axis, contact)
+            through_face = np.zeros_like(conductance)  # stays zero towards a cell outside
+            np.multiply(
+                conductance,
+                temperature[high] - temperature[low],
+                out=through_face,
+                where=conductance > 0.0,
+            )
             heat_rate_w[low] += through_face
             heat_rate_w[high] -= through_face
 

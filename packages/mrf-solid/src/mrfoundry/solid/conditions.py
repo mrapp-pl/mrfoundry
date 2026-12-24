@@ -140,7 +140,8 @@ class OuterConditions:
         open_metal: condition of every outer face of a metal cell, on any side.
     """
 
-    sides: Mapping[Side, OuterCondition] = field(default_factory=dict)
+    # Without a part in the hash, because a mapping has none; equality still compares it.
+    sides: Mapping[Side, OuterCondition] = field(default_factory=dict, hash=False)
     open_metal: OuterCondition | None = None
 
     def __post_init__(self) -> None:
@@ -150,6 +151,10 @@ class OuterConditions:
             if not isinstance(condition, Adiabatic | PrescribedTemperature | Convection):
                 raise TypeError(f"{condition!r} is not a condition of an outer face")
         object.__setattr__(self, "sides", MappingProxyType(sides))
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        """Pickle and copy through the constructor: the read-only view itself cannot be pickled."""
+        return type(self), (dict(self.sides), self.open_metal)
 
     def of(self, side: Side, *, metal: bool) -> OuterCondition | None:
         """The condition of the faces of one side; ``None`` for metal without a condition."""
@@ -227,6 +232,8 @@ class RunSettings:
             if factor > 1.0:
                 raise ValueError(f"safety_factor must be at most 1, not {factor}")
             object.__setattr__(self, "safety_factor", factor)
+        if not isinstance(self.stop_when_solid, bool):
+            raise TypeError(f"stop_when_solid must be a bool, not {self.stop_when_solid!r}")
         if self.time_step_s is not None:
             step = checked_positive(self.time_step_s, "time_step_s")
             object.__setattr__(self, "time_step_s", step)

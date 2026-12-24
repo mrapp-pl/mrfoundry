@@ -8,8 +8,11 @@ C = 1e5 J/(m3*K), and k = 10 W/(m*K), so the diffusivity k/C is 1e-4 m2/s. The a
 L = 50 000 J/kg, so rho*L = 5e7 J/m3, and freezes at 800 K.
 """
 
+import copy
+import importlib.metadata
 import json
 import math
+import pickle
 from collections.abc import Iterable, Sequence
 from itertools import pairwise, product
 from pathlib import Path
@@ -20,6 +23,7 @@ import pytest
 from numpy.typing import NDArray
 
 from mrfoundry.core.materials import Layer, Material, ResolvedEntry, ResolvedMaterial
+from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.mesh import (
     DomainBody,
@@ -398,9 +402,31 @@ def test_another_implementation_of_the_step_gives_the_same_result() -> None:
         assert ours.time_s == theirs.time_s
         np.testing.assert_allclose(ours.temperature_k, theirs.temperature_k, rtol=1e-11)
         assert ours.outer_heat_j == pytest.approx(theirs.outer_heat_j, rel=1e-10)
+        assert ours.stored_heat_change_j == pytest.approx(theirs.stored_heat_change_j, rel=1e-10)
     np.testing.assert_allclose(reference.liquidus_time_s, other.liquidus_time_s, rtol=1e-9)
     assert reference.provenance["solver"]["update_step"] != "test loop"
     assert other.provenance["solver"]["update_step"] == "test loop"
+
+
+@pytest.mark.parametrize("garbage", [1e9, math.nan])
+def test_what_a_step_leaves_outside_the_domain_does_not_count(garbage: float) -> None:
+    class LeavesGarbage(NumpyUpdateStep):
+        def __init__(self, problem: ConductionProblem) -> None:
+            super().__init__(problem)
+            self.outside = problem.material_ids == 0
+
+        def advance(self, old: ThermalState, new: ThermalState, time_step_s: float) -> float:
+            entered_j = super().advance(old, new, time_step_s)
+            new.enthalpy_j_per_m3[self.outside] = garbage
+            new.temperature_k[self.outside] = garbage
+            return entered_j
+
+    reference, other = mixed_case(NumpyUpdateStep), mixed_case(LeavesGarbage)
+    assert np.any(reference.domain.material_ids == 0)
+    for ours, theirs in zip(reference.outputs, other.outputs, strict=True):
+        np.testing.assert_array_equal(ours.temperature_k, theirs.temperature_k)
+        assert theirs.stored_heat_change_j == ours.stored_heat_change_j
+        assert theirs.stored_heat_change_j == pytest.approx(theirs.outer_heat_j, rel=1e-11)
 
 
 # --- conservation, bounds, symmetry -------------------------------------------------------
@@ -662,6 +688,26 @@ def test_the_freezing_of_one_cell_by_hand() -> None:
     assert after.solid_fraction[0, 0, 0] == 1.0
 
 
+def test_the_times_inside_a_long_step_by_hand() -> None:
+    # The cell of the test above in steps of 2 s; the heat flow is constant during each.
+    # Step 1: 4e4 * 700 = 2.8e7 W/m3. The 200 K down to 800 K are 2e7 J/m3, reached after
+    # 5/7 s. By the end 5.6e7 are gone, so 3.6e7 of the 5e7 J/m3 of latent heat.
+    # Step 2: 4e4 * 500 = 2e7 W/m3 takes the other 1.4e7 J/m3 in 0.7 s, that is at 2.7 s.
+    result = simulate_solidification(
+        grid([[[METAL]]]),
+        by_id(alloy()),
+        initial=FILL,
+        settings=RunSettings(end_time_s=4.0, time_step_s=2.0),
+        outer=OuterConditions(
+            {side: Adiabatic() for side in Side}
+            | {Side.X_MIN: Convection(500.0, MOLD_K, "fictitious")}
+        ),
+    )
+    assert result.time_step.step_count == 2
+    assert result.liquidus_time_s[0, 0, 0] == pytest.approx(5.0 / 7.0, rel=1e-12)
+    assert result.solidification_time_s[0, 0, 0] == pytest.approx(2.7, rel=1e-12)
+
+
 def chilled_slab(
     cells: int, dx: float, end_s: float, metal: ResolvedMaterial, **options: Any
 ) -> Any:
@@ -745,26 +791,82 @@ def test_both_thermal_models_give_the_same_run() -> None:
     assert "solid_fraction" not in {w.quantity for w in mushy.warnings}
 
 
-def test_metal_that_melts_again_gets_its_last_solidification_time() -> None:
-    # A thin gate between chills freezes at once; the hot casting next to it melts it again.
-    ids = [CHILL, METAL, *[RISER] * 12]
-    result = simulate_solidification(
-        bar(ids, 0.002),
+def chilled_gate(end_s: float, *, pour_k: float = POUR_K, **options: Any) -> SolidificationResult:
+    """A thin gate on a chill: it freezes at once, and the hot riser behind it melts it again."""
+    return simulate_solidification(
+        bar([CHILL, METAL, *[RISER] * 12], 0.002),
         by_id(
             alloy(latent=2000.0),
             mold("fictitious_chill", c_p=150.0),
             interface(1e6, "fictitious_chill"),
         ),
-        initial=FILL,
-        settings=RunSettings(end_time_s=20.0, output_times_s=(0.05,)),
-        outer=held(),
+        initial=InstantFill(pour_k, MOLD_K),
+        settings=RunSettings(
+            end_time_s=end_s, output_times_s=options.pop("output_times_s", (0.05,))
+        ),
+        **{"outer": held(), **options},
     )
+
+
+def test_metal_that_melted_again_and_is_liquid_has_no_times() -> None:
+    result = chilled_gate(20.0)
     early, late = result.outputs
     assert early.solid_fraction is not None
     assert early.solid_fraction[1, 0, 0] == 1.0
     assert late.temperature_k[1, 0, 0] > MELTING_K
     assert result.remelted_cells == 1
     assert np.isnan(result.solidification_time_s[1, 0, 0])
+    assert np.isnan(result.liquidus_time_s[1, 0, 0])
+
+
+def test_metal_that_melted_again_gets_its_last_solidification_time() -> None:
+    # The chill loses heat, so in the end everything freezes, the gate for the second time.
+    times = (0.05, *(0.5 * n for n in range(1, 81)))
+    result = chilled_gate(
+        40.0,
+        output_times_s=times,
+        outer=OuterConditions(
+            {side: Adiabatic() for side in Side}
+            | {Side.X_MIN: Convection(20.0, MOLD_K, "fictitious")}
+        ),
+    )
+    fractions = [
+        float(state.solid_fraction[1, 0, 0])
+        for state in result.outputs
+        if state.solid_fraction is not None
+    ]
+    assert len(fractions) == len(times)
+    assert fractions[0] == 1.0
+    assert min(fractions) == 0.0
+    last_not_solid = max(n for n, fraction in enumerate(fractions) if fraction < 1.0)
+    last_liquid = max(n for n, fraction in enumerate(fractions) if fraction == 0.0)
+    assert last_not_solid < len(times) - 1
+    solid_s = result.solidification_time_s[1, 0, 0]
+    assert times[last_not_solid] < solid_s <= times[last_not_solid + 1]
+    liquidus_s = result.liquidus_time_s[1, 0, 0]
+    assert times[last_liquid] <= liquidus_s <= times[last_liquid + 1]
+    assert result.remelted_cells == 1
+
+
+def test_metal_that_melts_again_only_in_part_counts_as_remelted() -> None:
+    # Poured at 852 K, the metal and the chill end at 800 K. Per volume the chill takes
+    # 1.5e5 * 500 = 7.5e7 J/m3 and the 13 metal cells give 13 * 1e5 * 52 = 6.76e7 J/m3 before they
+    # freeze. The other 7.4e6 J/m3 are the latent heat (2e6 J/m3) of 3.7 cells.
+    result = chilled_gate(20.0, pour_k=852.0, output_times_s=np.linspace(0.1, 20.0, 200).tolist())
+    fractions = np.array(
+        [
+            state.solid_fraction[1:, 0, 0]
+            for state in result.outputs
+            if state.solid_fraction is not None
+        ]
+    )
+    assert fractions[-1] == pytest.approx([1.0, 1.0, 1.0, 0.7, *[0.0] * 9], abs=1e-3)
+    # Five cells were solid before that. One of the two that are not any more is liquid; the
+    # other one never got back to the liquidus, so its liquidus time stays.
+    assert np.count_nonzero(np.any(fractions == 1.0, axis=0)) == 5
+    assert result.remelted_cells == 2
+    assert np.count_nonzero(np.isfinite(result.liquidus_time_s)) == 4
+    assert np.count_nonzero(np.isfinite(result.solidification_time_s)) == 3
 
 
 # --- time step, output times, end of the run ------------------------------------------------
@@ -885,6 +987,19 @@ def test_the_run_warns_when_the_mold_box_is_too_small_for_the_result() -> None:
         large.outputs[-1].temperature_k, 10
     )
     assert np.max(np.abs(difference)) < 0.01 * (POUR_K - MOLD_K)
+
+
+def test_the_sides_of_the_mold_may_warm_once_all_metal_is_solid() -> None:
+    result = simulate_solidification(
+        box((4, 4, 4), 5),  # the accepted box of the test above
+        cube_materials(),
+        initial=FILL,
+        settings=RunSettings(end_time_s=60.0),
+    )
+    assert np.nanmax(result.solidification_time_s) < 10.0
+    outer = np.nanmax(result.outputs[-1].temperature_k[0]) - MOLD_K
+    assert outer > 2.0 * 0.01 * (POUR_K - MOLD_K)
+    assert "outer_mold_temperature_rise_k" not in quantities(result)
 
 
 def test_a_run_without_any_heat_flow_takes_one_step() -> None:
@@ -1092,12 +1207,15 @@ def test_the_materials_must_be_given_and_of_the_right_kind() -> None:
 def test_an_open_metal_surface_needs_a_condition() -> None:
     with pytest.raises(ValueError, match="open surface on the side 'x_min'"):
         small_run(outer=OuterConditions())
-    # Towards a cell outside the domain, too.
+
+
+@pytest.mark.parametrize("hole", [(0, 1, 1), (2, 1, 1), (1, 0, 1), (1, 2, 1), (1, 1, 0), (1, 1, 2)])
+def test_metal_next_to_a_cell_outside_the_domain_is_open(hole: tuple[int, int, int]) -> None:
     ids = np.full((3, 3, 3), SAND)
-    ids[1, 1, 1], ids[1, 1, 2] = METAL, 0
+    ids[1, 1, 1], ids[hole] = METAL, 0
     arguments: dict[str, Any] = {
         "initial": FILL,
-        "settings": RunSettings(end_time_s=1.0),
+        "settings": RunSettings(end_time_s=0.1, time_step_s=0.1),
     }
     materials = by_id(alloy(), mold(), interface(1000.0))
     with pytest.raises(ValueError, match="open surface on the side 'outside'"):
@@ -1111,12 +1229,13 @@ def test_an_open_metal_surface_needs_a_condition() -> None:
     closed = simulate_solidification(
         grid(ids), materials, outer=OuterConditions(open_metal=Adiabatic()), **arguments
     )
-    assert closed.outputs[-1].outer_heat_j == 0.0
-    assert cooled.outputs[-1].outer_heat_j < 0.0
-    assert math.isnan(cooled.outputs[-1].temperature_k[1, 1, 2])
-    # One face of 1e-4 m2 is open.
+    # One face of 1e-4 m2 is open. Half a cell 5e-4 and h = 1000: 1.5e-3 m2*K/W, so 700 K drive
+    # 1e-4 * 700 / 1.5e-3 = 140/3 W, for 0.1 s.
     [warning] = [w for w in cooled.warnings if w.quantity == "open_metal_surface_area_m2"]
     assert warning.value == pytest.approx(1e-4)
+    assert cooled.outputs[-1].outer_heat_j == pytest.approx(-14.0 / 3.0, rel=1e-12)
+    assert closed.outputs[-1].outer_heat_j == 0.0
+    assert math.isnan(cooled.outputs[-1].temperature_k[hole])
 
 
 def test_the_condition_for_open_metal_wins_over_the_side() -> None:
@@ -1152,6 +1271,46 @@ def test_the_condition_for_open_metal_wins_over_the_side() -> None:
 def test_settings_that_cannot_be_used_are_refused(arguments: dict[str, Any], message: str) -> None:
     with pytest.raises(ValueError, match=message):
         RunSettings(**arguments)
+
+
+@pytest.mark.parametrize("value", ["no", 1, None])
+def test_stop_when_solid_must_be_a_bool(value: Any) -> None:
+    with pytest.raises(TypeError, match="stop_when_solid"):
+        RunSettings(end_time_s=1.0, stop_when_solid=value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        OuterConditions(),
+        OuterConditions(
+            {Side.X_MIN: Convection(5.0, 300.0, "fictitious"), Side.Z_MAX: Adiabatic()},
+            open_metal=PrescribedTemperature(400.0),
+        ),
+        FILL,
+        RunSettings(end_time_s=2.0, output_times_s=(0.0, 1.0), stop_when_solid=True),
+        Thermocouple("a", (0.0, 0.0, 0.0)),
+    ],
+)
+def test_the_inputs_can_be_sent_to_another_process(value: Any) -> None:
+    for twin in (pickle.loads(pickle.dumps(value)), copy.deepcopy(value)):
+        assert twin == value
+        assert hash(twin) == hash(value)
+        assert twin.__dict__.keys() == value.__dict__.keys()
+
+
+def test_the_conditions_of_the_sides_cannot_be_changed_after_a_copy() -> None:
+    twin = pickle.loads(pickle.dumps(OuterConditions({Side.X_MIN: Adiabatic()})))
+    with pytest.raises(TypeError):
+        twin.sides[Side.X_MIN] = PrescribedTemperature(400.0)
+
+
+def test_the_result_can_be_sent_to_another_process() -> None:
+    result = mixed_case(NumpyUpdateStep)
+    twin = pickle.loads(pickle.dumps(result))
+    assert twin.provenance == result.provenance
+    assert twin.warnings == result.warnings
+    np.testing.assert_array_equal(twin.solidification_time_s, result.solidification_time_s)
 
 
 def test_conditions_that_cannot_be_used_are_refused() -> None:
@@ -1193,6 +1352,34 @@ def test_a_dry_cast_steel_run_that_finishes_has_only_the_warnings_of_its_inputs(
     }
     assert result.source_keys == ("Fixture2000",)
     assert result.has_warnings
+
+
+def test_a_property_that_only_decides_about_the_run_brings_its_warnings_and_source() -> None:
+    # Moisture of zero switches a warning off, and the liquidus decides whether the pouring
+    # temperature is accepted. Neither may do so without a trace when it has no source.
+    mushy = {750.0: 1.0, 850.0: 0.0}
+    no_source: dict[str, Any] = {"source": "TODO(source)", "confidence": "low"}
+    unsourced = small_run(
+        alloy(entry("liquidus_temperature_k", 850.0, **no_source), freezing=mushy),
+        mold("fictitious_sand", entry("moisture_mass_fraction", 0.0, **no_source)),
+        interface(1000.0),
+    )
+    missing = {w.quantity for w in unsourced.warnings if w.code is WarningCode.MISSING_SOURCE}
+    assert missing == {
+        "fictitious_alloy.liquidus_temperature_k",
+        "fictitious_sand.moisture_mass_fraction",
+    }
+    assert "sand_moisture_evaporation_heat" not in quantities(unsourced)
+
+    def cited(key: str) -> dict[str, Any]:
+        return {"source": {"bibtex_key": key, "page": "1"}}
+
+    sourced = small_run(
+        alloy(entry("liquidus_temperature_k", 850.0, **cited("Liquidus2000")), freezing=mushy),
+        mold("fictitious_sand", entry("moisture_mass_fraction", 0.0, **cited("Moisture2000"))),
+        interface(1000.0),
+    )
+    assert {"Liquidus2000", "Moisture2000"} <= set(sourced.source_keys)
 
 
 def test_the_run_warns_about_what_it_leaves_out() -> None:
@@ -1259,6 +1446,17 @@ def test_the_provenance_is_json_and_holds_the_inputs() -> None:
     assert (contact["value"], contact["layer"]) == (800.0, "public")
     assert len(record["warnings"]) == len(result.warnings)
     assert record["assumptions"] == list(result.assumptions)
+
+
+def test_a_missing_package_version_does_not_cost_the_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A bundled application may come without the metadata of the packages in it.
+    def missing(name: str) -> str:
+        raise importlib.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(importlib.metadata, "version", missing)
+    assert small_run().provenance["solver"]["package_version"] == "unknown"
 
 
 def test_the_result_arrays_are_read_only() -> None:

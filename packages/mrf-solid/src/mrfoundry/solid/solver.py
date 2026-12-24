@@ -34,11 +34,11 @@ all metal is solid, the box is too small for the result, and the run warns.
 
 from __future__ import annotations
 
+import importlib.metadata
 import json
 import math
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from importlib.metadata import version
 from typing import Any, Final
 
 import numpy as np
@@ -193,7 +193,7 @@ def simulate_solidification(
                 "name": "mrfoundry.solid.simulate_solidification",
                 "version": SOLVER_VERSION,
                 "package": "mrf-solid",
-                "package_version": version("mrf-solid"),
+                "package_version": _package_version(),
                 "update_step": step.name,
             },
             "domain": domain.to_provenance(),
@@ -221,6 +221,17 @@ def simulate_solidification(
             "warnings": [_as_json(warning) for warning in unique],
         },
     )
+
+
+def _package_version() -> str:
+    """Installed version of ``mrf-solid``, or ``"unknown"`` where its metadata is missing.
+
+    A bundled application holds only the metadata it was told to collect.
+    """
+    try:
+        return importlib.metadata.version("mrf-solid")
+    except importlib.metadata.PackageNotFoundError:
+        return "unknown"
 
 
 def _locate(thermocouples: Sequence[Thermocouple], grid: MaterialDomain) -> list[Probe]:
@@ -304,7 +315,6 @@ class _Run:
             ),
         )
         self._new = ThermalState.empty(self._problem.shape)
-        self._initial_enthalpy = self._old.enthalpy_j_per_m3.copy()
         table = setup.metal_table
         assert table.fully_liquid_enthalpy_j_per_m3 is not None  # checked by set_up_run
         assert table.fully_solid_enthalpy_j_per_m3 is not None
@@ -398,7 +408,6 @@ class _Run:
         self._old, self._new = new, old
 
     def _store(self, time_s: float, state: ThermalState, outer_heat_j: float) -> None:
-        change = np.sum(state.enthalpy_j_per_m3 - self._initial_enthalpy)
         temperature = np.where(self._problem.material_ids == 0, np.nan, state.temperature_k)
         fraction: FloatArray | None = None
         if self._setup.metal_table.node_solid_fraction is not None:
@@ -409,10 +418,20 @@ class _Run:
                 time_s=time_s,
                 temperature_k=_read_only(temperature),
                 solid_fraction=fraction,
-                stored_heat_change_j=float(change) * self._problem.cell_volume_m3,
+                stored_heat_change_j=self._stored_heat_change_j(state),
                 outer_heat_j=outer_heat_j,
             )
         )
+
+    def _stored_heat_change_j(self, state: ThermalState) -> float:
+        """Heat stored in the cells of the domain, over that at time zero."""
+        flat = state.enthalpy_j_per_m3.reshape(-1)
+        initial = self._setup.initial_enthalpy_j_per_m3
+        changes = [
+            float(np.sum(flat[cells] - initial[number]))
+            for number, cells in self._problem.cells_of.items()
+        ]
+        return math.fsum(changes) * self._problem.cell_volume_m3
 
     def on_grid(self, metal_values: FloatArray) -> FloatArray:
         """Values of the metal cells on the whole grid, with NaN elsewhere."""
