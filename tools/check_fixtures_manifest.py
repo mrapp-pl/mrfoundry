@@ -16,7 +16,7 @@ A symbolic link to a file counts as that file and needs a row; where it leads is
 link without a target and a link to a directory are each a problem, with or without a row, and
 a link to a directory is not entered.
 
-A message about a row gives its line in the file (the last line of a row that spans several). A
+A message about a row gives its line in the file (the first line of a row that spans several). A
 manifest that the CSV parser refuses is one problem, and its files are then not checked.
 
 Any further columns are ignored (TODO(source): PLAN.md does not define source/author columns).
@@ -82,7 +82,7 @@ def _row_problems(
     bad_links: dict[str, str],
 ) -> list[str]:
     """Problems of one manifest row; adds the normalized file name to ``seen``."""
-    name = (row["file"] or "").strip()
+    name = row.get("file", "").strip()
     where = f"{MANIFEST_NAME}:{line} ({name or '?'})"
     if not name:
         return [f"{where}: empty file name"]
@@ -94,10 +94,10 @@ def _row_problems(
     if relative in seen:
         problems.append(f"{where}: duplicate row")
     seen.add(relative)
-    license_text = (row["license"] or "").strip()
+    license_text = row.get("license", "").strip()
     if not license_text or license_text.upper().startswith("TODO"):
         problems.append(f"{where}: license is empty or a TODO")
-    digest = (row["sha256"] or "").strip().lower()
+    digest = row.get("sha256", "").strip().lower()
     valid = _SHA256.fullmatch(digest) is not None
     if not valid:
         problems.append(f"{where}: sha256 is not 64 hex digits")
@@ -139,21 +139,23 @@ def check(directory: Path) -> list[str]:
         return [*problems, f"{MANIFEST_NAME}: not UTF-8 text; save it with UTF-8 encoding"]
 
     seen: set[str] = set()
-    line = 0  # last line of the manifest that was read without an error
+    line = 1  # first line of the record that is read next
     with io.StringIO(text, newline="") as handle:
-        reader = csv.DictReader(handle)
+        reader = csv.reader(handle)
         try:
-            missing = [c for c in REQUIRED_COLUMNS if c not in (reader.fieldnames or [])]
+            header = next(reader, [])
+            missing = [c for c in REQUIRED_COLUMNS if c not in header]
             if missing:
                 return [*problems, f"{MANIFEST_NAME}: missing column(s): {', '.join(missing)}"]
-            line = reader.reader.line_num
-            for row in reader:
-                # The inner reader counts lines, also the blank ones that ``DictReader`` skips.
-                line = reader.reader.line_num
-                problems.extend(_row_problems(directory, row, line, seen, bad_links))
+            line = reader.line_num + 1
+            for record in reader:
+                if record:  # a blank line is an empty record
+                    row = dict(zip(header, record, strict=False))
+                    problems.extend(_row_problems(directory, row, line, seen, bad_links))
+                line = reader.line_num + 1
         except csv.Error as error:
             problems.append(
-                f"{MANIFEST_NAME}: not readable as CSV from line {line + 1} on ({error}); "
+                f"{MANIFEST_NAME}: not readable as CSV from line {line} on ({error}); "
                 "look for a quote that is not closed"
             )
             return problems

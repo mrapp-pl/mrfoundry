@@ -102,10 +102,24 @@ def test_line_number_counts_blank_lines(tmp_path: Path, newline: str) -> None:
     ]
 
 
+def test_line_number_is_the_first_line_of_a_row_that_spans_several(tmp_path: Path) -> None:
+    text = f'{HEADER}\na.stl,"TODO\nask\n",{SHA}\nghost.stl,"MIT,{SHA}\nb.stl,MIT,{SHA}\n'
+    directory = _fixtures(tmp_path, text)
+    assert tool.check(directory) == [
+        "MANIFEST.csv:3 (a.stl): license is empty or a TODO",
+        "MANIFEST.csv:6 (ghost.stl): sha256 is not 64 hex digits",
+        "MANIFEST.csv:6 (ghost.stl): file does not exist",
+    ]
+
+
 @pytest.mark.parametrize(
     ("start", "line"),
-    [(f'{HEADER}a.stl,"MIT,{SHA}\n', 2), (f'{HEADER}{ROW}b.stl,"MIT\n', 3), ('file,"license\n', 1)],
-    ids=["first row", "second row", "header"],
+    [
+        (f'{HEADER}a.stl,"MIT,{SHA}\n', 2),
+        (f'{HEADER}{ROW}\n\nb.stl,"MIT\n', 5),
+        ('file,"license\n', 1),
+    ],
+    ids=["first row", "after blank lines", "header"],
 )
 def test_unclosed_quote_in_a_large_file_is_one_problem(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], start: str, line: int
