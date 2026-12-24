@@ -22,6 +22,17 @@ from mrfoundry.solid.conditions import (
 )
 from mrfoundry.solid.conduction import ConductionProblem
 from mrfoundry.solid.enthalpy import EnthalpyTable, build_enthalpy_table
+from mrfoundry.solid.liquid_regions import (
+    Isolation,
+    IsolationCause,
+    LastToFreeze,
+    LiquidRegion,
+    LiquidRegions,
+    LiquidRegionsResult,
+    RegionEnd,
+    RegionOrigin,
+    RegionSplit,
+)
 from mrfoundry.solid.niyama import (
     EvaluationSolidFraction,
     EvaluationTemperature,
@@ -78,6 +89,12 @@ __all__ = [
     "EvaluationSolidFraction",
     "EvaluationTemperature",
     "InstantFill",
+    "Isolation",
+    "IsolationCause",
+    "LastToFreeze",
+    "LiquidRegion",
+    "LiquidRegions",
+    "LiquidRegionsResult",
     "NewerResultsVersionError",
     "Niyama",
     "NiyamaResult",
@@ -89,6 +106,9 @@ __all__ = [
     "OuterConditions",
     "OutputState",
     "PrescribedTemperature",
+    "RegionEnd",
+    "RegionOrigin",
+    "RegionSplit",
     "ResultsFileError",
     "ResultsFileTooLargeError",
     "RunSettings",

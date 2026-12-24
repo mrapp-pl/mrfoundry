@@ -8,6 +8,7 @@ license-files = ["LICENSE"]
 dependencies = [
     "numpy>=2.2",
     "pydantic>=2.10",
+    "scipy>=1.14",
     "mrf-core",
     "mrf-mesh",
     "mrf-project",
