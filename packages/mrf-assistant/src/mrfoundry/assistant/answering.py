@@ -88,6 +88,9 @@ _INGATE_RE: Final = re.compile(
 )
 """The path of an ingate or of a value of one ingate."""
 
+_INSCRIBED_RADIUS_RE: Final = re.compile(r"/(?:hot_spots|zones)/\d+/inscribed_radius_m\Z")
+_NECK_RADIUS_RE: Final = re.compile(r"/necks/\d+/neck_radius_m\Z")
+
 _STAND_IN_RE: Final = re.compile(r"\[text [A-Z]+\]")
 _GLUED_STAND_IN_RE: Final = re.compile(r"\w\[text [A-Z]+\]|\[text [A-Z]+\]\w")
 """A blank text from a file would split a number word: ``fif[text A]teen``."""
@@ -114,7 +117,8 @@ class AnswerPartKind(StrEnum):
     """Written by the program: a warning of a call, with its message in quotes because that of a
     stored analysis comes from the project, or a tool that gave no result."""
     REMARK = "remark"
-    """Written by the program: how far the point of an ingate in the answer was moved."""
+    """Written by the program: how far the point of an ingate in the answer was moved, or how far
+    an inscribed radius or the radius of a neck in it can be from the true one."""
     NOTE = "note"
     """The note of the program. Always visible: an application that shortens or scrolls a long
     answer must not hide it."""
@@ -258,7 +262,11 @@ def answer_question(
             log.records[first_call:],
             stand_ins,
             stored,
-            _moved_points(accepted, log, wording, user_texts),
+            [
+                *_moved_points(accepted, log, wording, user_texts),
+                *_radius_errors(accepted, log, wording, user_texts),
+                *_neck_errors(accepted),
+            ],
             {definition["name"] for definition in registry.definitions()},
         ),
     )
@@ -400,7 +408,7 @@ def _shown(
     calls: Sequence[ToolCallRecord],
     stand_ins: StandIns,
     stored: Container[LoggedWarning],
-    moved_points: Sequence[AnswerPart],
+    remarks: Sequence[AnswerPart],
     tool_names: Container[str],
 ) -> Answer:
     """Return the parts of an answer; ``stored`` has the warnings of the project."""
@@ -421,7 +429,7 @@ def _shown(
         else:
             kind = AnswerPartKind(segment.kind.value)
             parts.append(AnswerPart(kind, segment.text, segment.call_id, segment.path))
-    parts += moved_points
+    parts += remarks
     parts += (
         warnings.part(warning, record.call_id) for record in calls for warning in record.warnings
     )
@@ -453,22 +461,76 @@ def _moved_points(
         if segment.path is not None and (match := _INGATE_RE.match(segment.path))
     )
     shown = {(segment.call_id, segment.path) for segment in resolved.segments}
+    return [
+        _remark("Entered point moved to the casting: {}", call_id, path, log, wording, user_texts)
+        for call_id, path in paths
+        if (call_id, path) not in shown
+    ]
+
+
+def _radius_errors(
+    resolved: ResolvedAnswer, log: CallLog, wording: Wording, user_texts: Sequence[str]
+) -> list[AnswerPart]:
+    """Say for every call with an inscribed radius in an answer how far off the radius can be.
+
+    The analysis knows the distance to the surface only at the voxel centers and gives no warning
+    for that.
+    """
+    call_ids = {
+        segment.call_id
+        for segment in resolved.segments
+        if segment.path is not None and _INSCRIBED_RADIUS_RE.match(segment.path)
+    }
     parts = []
-    for call_id, path in paths:
-        if (call_id, path) in shown:
+    for record in log.records:
+        if record.call_id not in call_ids or record.output is None:
             continue
-        # The numbers of the engineer are limits for the rounding.
-        phrases = resolve_answer(
-            f"[[{call_id}:{path}]]", log=log, wording=wording, user_texts=user_texts
-        )
-        parts += [
-            AnswerPart(
-                AnswerPartKind.REMARK,
-                f"Entered point moved to the casting: {segment.text}",
-                call_id,
-                path,
+        path = "/max_radius_shortfall_m"
+        data = record.output.data
+        name = f"Inscribed radius of analysis {data['analysis_number']}"
+        if data.get(path[1:]) is not None:
+            text = (
+                f"{name}: measured from a voxel center, so the true one can be larger, but apart "
+                "from rounding not smaller; {}"
             )
-            for segment in phrases.segments
-            if segment.kind is SegmentKind.LOGGED_VALUE
-        ]
-    return parts
+            parts.append(_remark(text, record.call_id, path, log, wording, user_texts))
+            continue
+        # A log of an earlier version of the tools does not say what the distance was measured to.
+        how = " to the voxels outside the casting" if path[1:] in data else ""
+        text = (
+            f"{name}: measured from a voxel center{how}. It can be too large or too small, and no "
+            "bound for that is known."
+        )
+        parts.append(AnswerPart(AnswerPartKind.REMARK, text, record.call_id, path))
+    # A call that was repeated gives the same text again.
+    return list({part.text: part for part in reversed(parts)}.values())[::-1]
+
+
+def _neck_errors(resolved: ResolvedAnswer) -> list[AnswerPart]:
+    """Say once that the radius of a neck in an answer has an error that no tool gives."""
+    text = (
+        "Radius of a neck: taken from the voxel grid. It can be too small or too large, and no "
+        "bound for that is given."
+    )
+    return [
+        AnswerPart(AnswerPartKind.REMARK, text, segment.call_id, segment.path)
+        for segment in resolved.segments
+        if segment.path is not None and _NECK_RADIUS_RE.match(segment.path)
+    ][:1]
+
+
+def _remark(
+    text: str,
+    call_id: str | None,
+    path: str,
+    log: CallLog,
+    wording: Wording,
+    user_texts: Sequence[str],
+) -> AnswerPart:
+    """Return a remark with the logged value at ``path`` in place of ``{}``."""
+    # The numbers of the engineer are limits for the rounding.
+    phrases = resolve_answer(
+        f"[[{call_id}:{path}]]", log=log, wording=wording, user_texts=user_texts
+    )
+    (value,) = (one.text for one in phrases.segments if one.kind is SegmentKind.LOGGED_VALUE)
+    return AnswerPart(AnswerPartKind.REMARK, text.format(value), call_id, path)
