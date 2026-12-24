@@ -15,6 +15,7 @@ import pytest
 import mrfoundry.analysis
 import mrfoundry.mesh
 import mrfoundry.workflow
+from mrfoundry.analysis.modulus import MODULUS_VOLUME_COUNTED_QUANTITIES
 from mrfoundry.project import AnalysisWarning
 
 if TYPE_CHECKING:
@@ -49,6 +50,21 @@ def _string_constants(tree: ast.Module) -> dict[str, str]:
     return constants
 
 
+def _string_tables(tree: ast.Module) -> dict[str, set[str]]:
+    """The values of the module-level dictionaries whose values are all plain strings."""
+    tables: dict[str, set[str]] = {}
+    for node in tree.body:
+        if not (isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)):
+            continue
+        if not (isinstance(node.value, ast.Dict) and node.value.values):
+            continue
+        values = [v.value if isinstance(v, ast.Constant) else None for v in node.value.values]
+        texts = {value for value in values if isinstance(value, str)}
+        if len(texts) == len(values):
+            tables[node.target.id] = texts
+    return tables
+
+
 def _emitted_quantities() -> tuple[set[str], list[str]]:
     """Return the quantity names of all ``RuleWarning`` calls, and the calls it cannot read.
 
@@ -73,6 +89,7 @@ def _emitted_quantities() -> tuple[set[str], list[str]]:
             shared[name] = value if shared.get(name, value) == value else None
     for source, tree in trees:
         local = _string_constants(tree)
+        tables = _string_tables(tree)
         constants = {
             **{name: value for name, value in shared.items() if value is not None},
             **local,
@@ -89,6 +106,13 @@ def _emitted_quantities() -> tuple[set[str], list[str]]:
                 names.add(quantity.value)
             elif isinstance(quantity, ast.Name) and quantity.id in constants:
                 names.add(constants[quantity.id])
+            elif (
+                isinstance(quantity, ast.Subscript)
+                and isinstance(quantity.value, ast.Name)
+                and quantity.value.id in tables
+            ):
+                # Which entry is not known here, so all of them count as emitted.
+                names |= tables[quantity.value.id]
             else:
                 unresolved.append(f"{source.name}:{node.lineno}")
     return names, unresolved
@@ -152,9 +176,11 @@ def _panel() -> "FieldPanel":
 def test_the_scan_reads_every_warning_quantity() -> None:
     names, unresolved = _emitted_quantities()
 
-    # Fails when RuleWarning is built with a quantity that is not a plain string or a
-    # module constant: extend the scan, or the test would silently miss that warning.
+    # Fails when RuleWarning is built with a quantity that is not a plain string, a module
+    # constant or an entry of a module table: extend the scan, or the test would silently
+    # miss that warning.
     assert not unresolved, unresolved
+    assert set(MODULUS_VOLUME_COUNTED_QUANTITIES.values()) <= names
     assert {"spacing_m", "inside_cells", "voxels_across_thinnest_wall"} <= names
 
 

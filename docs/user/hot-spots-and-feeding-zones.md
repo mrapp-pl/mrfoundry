@@ -65,11 +65,51 @@ For each zone the step gives:
 | Position | The reported place of the hot spot, taken at the peak: among the voxels with the highest value, those with the most of the thick section around them (the largest sum of the field over their neighbors), and of those the one nearest to their middle. Where the highest value covers a flat area that the grid samples evenly (the mid-plane of a plate or the axis of a bar parallel to the grid axes), that is the middle of the area. On a plate, a bar or a junction of plates tilted against the grid (a tilt of 1 or 2 degrees is enough) the position lies on the mid-plane, the axis or the junction line, but not necessarily in its middle: on the test solids up to about 120 mm from it, on a plate of 200 mm x 200 mm x 20 mm. On a plate or a bar the core centroid (the middle of the voxels that cannot be told from the peak on this grid) is the better summary there. The core centroid is not used for the position because at a junction of plates the core follows the mid-planes of the plates and its centroid can lie far from the junction. |
 | `r` (inscribed radius) | The distance field at the hot spot: the radius of the largest sphere inscribed there. |
 | Prominence | How far the field has to descend from this hot spot before a higher one can be reached. Empty for the highest hot spot of each connected body. |
-| Volume | Voxel volume of the zone. |
+| Volume | Volume of the metal in the zone, `V` in the modulus. A voxel that the surface cuts counts only with the part of it that is metal (see [How the volume is taken](#how-the-volume-is-taken)). |
 | Cooling area | Casting surface attributed to the zone. |
 | Contact area | Area of the sections shared with neighboring zones. Not cooling surface. |
 | `M` | Modulus `V / A` of the zone. Empty when it is undefined, and a warning says why. |
 | `k = r / M` | Shape factor, see below. |
+
+### How the volume is taken
+
+The volume of a zone is the exact volume of the metal in its voxels. A voxel that the surface cuts
+counts only with the part of it that is metal. If its center lies outside the metal, that part
+belongs to the zone of the nearest voxel whose center lies inside. The volumes of all zones add up
+to the volume of the model. What is left is the place of the border between two zones. It follows
+the voxels, and in a long neck of the same section all along, such as a bar, the method has no reason
+to put it in the middle: if the model lies at an angle to the grid, the border can be far from it.
+The two zones then share the bar unevenly, and their moduli can differ by several percent from those
+of an even split, without a warning. Compare the volumes of the zones before you compare moduli that
+are close to each other.
+
+Two cubes of 60 mm and 62 mm joined by a bar of 24 mm x 24 mm x 82.5 mm show what the exact volume
+changes, on the automatic grid, with the bar along a grid axis. `V / A` of the geometry, with the bar cut in the middle, is 9.60 mm and 9.91 mm.
+The program gives 9.64 mm and 9.86 mm. Before modulus method version 8 it counted every voxel whole
+or not at all and gave 10.20 mm and 9.59 mm: up to 6 % off, and the smaller cube had the larger
+modulus.
+
+The exact volume does not make the cooling area complete. A wall thinner than a voxel can lie
+between the voxel centers. Its metal is in the volume, but its surface has no voxel near it and is
+missing from the cooling area, so the modulus is too large. The warning about surface without a
+zone (see [Warnings](#warnings)) says by how much at most.
+
+**Models drawn as several bodies are often still counted in whole voxels**, for all zones and for
+the whole casting. It is enough that the surfaces of two bodies pass through the same voxel. That is
+the case in practice:
+
+- where a body reaches into another one, for example a riser drawn into the casting;
+- where bodies meet on a round face, for example a neck cut to the round of a cylinder: from a STEP
+  file as from an STL file, and however the model lies.
+
+Bodies that only touch on a flat face keep the exact volume from a STEP file. From an STL file, which
+rounds the coordinates, they mostly lose it when the contact face is tilted against the axes.
+
+Models whose surface is not closed or whose triangles do not all face the same way are counted in
+whole voxels too. A single zone can then be several percent off, in measured cases up to 10 %, and
+of two similar zones the smaller one can get the larger modulus. The program warns about it on the
+casting and on every zone, and the panel, `mrf analyze`, `mrf hot-spots` and the report say how the
+volume was taken. Join the bodies into one in the CAD program to get the exact volume.
 
 ### The shape factor `k` is a number for comparison only
 
@@ -82,14 +122,14 @@ end faces add cooling area, and a cube has `k = 3` like a sphere. No threshold i
 
 `k` also carries the errors of the voxel grid. The inscribed radius `r` is the distance to the
 surface at a voxel center, so it is never above the true radius and at most half a voxel diagonal
-below it, depending on where the grid falls. The modulus carries the voxel-volume error of its
-zone. The errors shrink in proportion to the voxel size. Examples measured by the code's authors:
-with 20 voxels across, a sphere of radius 50 mm gave `k = 2.71` against 3.0 and a plate 20 mm
-thick gave `k = 1.14` against 1.2; with 19 voxels across, the plate gave `k` exact and the sphere
-2.91. An analysis stored by a version of mrFOUNDRY before analysis version 5 measured the distance
-to the nearest voxel center outside the casting instead, so its `r` can also be too high, by up
-to one voxel diagonal; run **Analyze** again and use the new analysis (the old entry stays in the
-list).
+below it, depending on where the grid falls. The modulus carries the error of the border of its
+zone, or of its voxel count (above). The errors shrink in proportion to the voxel size. Examples
+measured by the code's authors: with 20 voxels across, a sphere of radius 50 mm gave `k = 2.74`
+against 3.0 and a plate 20 mm thick gave `k = 1.14` against 1.2; with 19 voxels across, both gave
+`k` within 0.1 %. An analysis stored by a version of mrFOUNDRY before analysis version 5 measured
+the distance to the nearest voxel center outside the casting instead, so its `r` can also be too
+high, by up to one voxel diagonal; run **Analyze** again and use the new analysis (the old entry
+stays in the list).
 
 A model with separate bodies that touch on a curved face, such as a riser cut to the round of a
 cylinder, is still measured the old way, and so is any model whose separate bodies are less than one
@@ -156,11 +196,13 @@ spots.
 **A zone holds a thick part and thinner ones.** The modulus of a zone counts everything that drains
 into its hot spot, thin walls and bars too, and they pull it down. A plate of 120 x 120 x 8 mm with
 a block of 40 x 40 mm in its middle, 40 mm high in total, is one zone with a modulus of about 4.4
-mm, although the block alone has about 7 mm. When the thick part has a modulus more than 10 % higher
+mm, although the block alone has about 7.7 mm. When the thick part has a modulus more than 10 % higher
 than the zone, the zone warns: "The modulus of a feeding zone includes its thinner parts (walls,
 bars or a taper): the thick part alone has a modulus of about N mm. A riser sized from the modulus
 of the zone can freeze before the thick part, so use the modulus of the thick part for the riser.
-The volume to feed stays that of the whole zone."
+The volume to feed stays that of the whole zone." The thick part also loses heat into the thin wall,
+which this modulus does not count. In our examples it was up to 35 % above the value of our own
+solidification solver, so the riser can come out larger than needed.
 
 **No warning is no proof.** The program does not split off a wall that is more than about half as
 thick as the thick part, and it finds no thick part where walls or ribs of similar thickness cross.
@@ -183,24 +225,34 @@ depend on the choice too, although only the zone that got the metal warns. For a
 the modulus of the thick part by hand. No warning is no proof that the zones are shared out evenly:
 equal bosses on a common wall can still get zones that differ by nearly a factor of 2.
 
-**The voxel volume does not match the model.** The zone moduli take their volume from voxels
-and their cooling area from the surface. If the voxel volume of all zones together differs
-from the volume enclosed by the surface by more than 8 %, the moduli and `k` are unreliable.
+**The voxel volume does not match the model.** This warning is for models whose volume is counted in
+whole voxels ([How the volume is taken](#how-the-volume-is-taken)); the exact volume matches the
+model on any grid. If the voxel volume of all zones together differs from the volume enclosed by the
+surface by more than 8 %, the moduli and `k` are unreliable.
 "The solidification modulus is unreliable: the voxel volume differs from the volume of the
 model by N % (at most 8 % allowed), and the modulus carries this error. Give a finer voxel
 spacing." If the surface is open or inverted, the volume cannot be checked at all: "The moduli
 of the feeding zones cannot be checked: the surface mesh is open or inverted, so it gives no
 reference volume for the voxel volume of the zones. Repair the model."
-Where separate bodies of the model overlap, the overlap counts once, as the voxel grid counts it.
-If one body lies inside another, a coarse grid can give the first warning although the voxel volume
-is right; a finer spacing clears it. "The solidification modulus cannot be checked: it is not
-known how much the bodies of the model overlap, or the voxel grid counts more overlap than the
-bodies have volume, so the voxel volume has no reference volume. Repair the model or give a finer
-voxel spacing."
+Where separate bodies of the model overlap, the overlap counts once.
+If one body lies largely inside another and the volume is counted in whole voxels, a coarse grid can
+give the first warning although the voxel volume is right; a finer spacing clears it. "The
+solidification modulus cannot be checked: it is not known how much the bodies of the model overlap,
+or the voxel grid counts more overlap than the bodies have volume, so the voxel volume has no
+reference volume. Repair the model or give a finer voxel spacing."
 
-**Surface without a zone.** "The solidification modulus may be too large: N % of the casting
-surface has no voxel of the casting nearby, so its cooling area is not counted. Give a finer
-voxel spacing." Two further messages say that the modulus is undefined because a zone
+**The volume is counted in whole voxels.** "The volume of the solidification modulus is counted in
+whole voxels, so the modulus of a feeding zone can be several percent too large or too small." The
+warning goes on with the reason and what to do; a model drawn as several bodies has to be joined
+into one body in the CAD program. A finer voxel spacing makes the error smaller but does not remove it.
+See [How the volume is taken](#how-the-volume-is-taken).
+
+**Surface without a zone.** "The solidification modulus may be too large: up to N % of its cooling
+surface has no voxel of the casting nearby and is not counted, so the modulus can be up to N % lower.
+Give a finer voxel spacing." The program cannot tell to which zone such surface belongs, so N is
+calculated for every zone as if all of it belonged to that zone. A zone far from the thin wall can
+therefore get the warning too, and a small zone gets a larger N than a big one. The warning appears
+above 1 %. Two further messages say that the modulus is undefined because a zone
 touches no casting surface or contains no voxel.
 
 **A mesh that is not the one of the distance field.** If a voxel inside the casting lies more
@@ -361,7 +413,9 @@ opens at the bottom of the window. It shows:
 - the label "Not stored in the project yet: these results are lost when the analysis changes or
   the project is closed." (Polish: "Jeszcze nie zapisywane w projekcie: wyniki znikną po zmianie
   analizy lub zamknięciu projektu.");
-- the summary "Feeding zones: N. Minimum prominence of a hot spot: T mm. Computed in S s.";
+- the summary "Feeding zones: \<count>. Minimum prominence of a hot spot: \<threshold> mm. \<volumes>
+  Computed in \<seconds> s.", where "The volumes of the zones are exact." or "The volumes of the zones
+  are counted in whole voxels (see the warnings)." says [how they were taken](#how-the-volume-is-taken);
   before any run: "No hot spots yet. Use Analysis > Find hot spots.";
 - the check box "Show markers in the 3D view" (on by default);
 - the zone table, with the columns Zone, "Hot spot x; y; z (mm)", "r (mm)", "Prominence (mm)",

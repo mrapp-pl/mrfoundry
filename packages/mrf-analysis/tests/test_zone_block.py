@@ -15,14 +15,16 @@ from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots, zone_m
 from mrfoundry.analysis.zone_block import (
     MAX_BLOCK_MODULUS_RATIO,
     ZONE_BLOCK_MODULUS_QUANTITY,
+    attribute_zones_and_blocks,
     block_moduli,
     block_modulus_warning,
-    zone_and_block_moduli,
     zone_blocks,
 )
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import VoxelGrid, generate_voxel_grid
+from mrfoundry.mesh.surface_attribution import attribute_surface
+from mrfoundry.mesh.volume_attribution import VolumeMethod, attribute_volume
 
 Box = tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
 
@@ -82,7 +84,7 @@ def test_a_boss_on_a_thin_plate_warns_with_both_moduli(pose: tuple[float, float,
     assert zone == pytest.approx(volume / area / 1e3, rel=0.05)
     # The block alone has 40/6 = 6.67 mm; without the cut through the plate on its four sides as
     # cooling surface 40^3 / (6 * 40^2 - 4 * 40 * 8) = 7.69 mm.
-    assert 40e-3 / 6 < block < 7.69e-3
+    assert block == pytest.approx(7.69e-3, rel=0.01)
     warning = block_modulus_warning(1, zone, block)
     assert warning is not None
     assert warning.quantity == ZONE_BLOCK_MODULUS_QUANTITY
@@ -230,13 +232,52 @@ def test_the_block_lies_in_its_zone_and_holds_the_peak() -> None:
     assert 0 < np.count_nonzero(blocks) < np.count_nonzero(analysis.zones)
 
 
-def test_one_pass_over_the_surface_gives_the_same_moduli_as_two() -> None:
+@pytest.mark.parametrize("method", list(VolumeMethod))
+def test_zones_and_blocks_take_surface_and_volume_the_same_way(method: VolumeMethod) -> None:
     mesh = _union(_boss(8), POSES[1])
-    analysis = find_hot_spots(distance_field_m(generate_voxel_grid(mesh, 0.002)))
-    zones, blocks = zone_and_block_moduli(analysis, mesh)
-    assert zones == zone_moduli(analysis, mesh)
-    assert blocks == block_moduli(analysis, mesh)
-    assert zones != blocks
+    grid = generate_voxel_grid(mesh, 0.002).grid
+    if method is VolumeMethod.VOXEL_COUNT:
+        # A second body that crosses the plate in a corner: its cut voxels are undetermined.
+        other = _union([((-49, -41), (-49, -41), (-2, 6))], (17.5, 31.0, 23.0))
+        faces = np.vstack([mesh.faces, other.faces + len(mesh.vertices_m)])
+        vertices = np.vstack([mesh.vertices_m, other.vertices_m])
+        mesh = SurfaceMesh.from_arrays(vertices, faces, merge_vertices=False)
+        grid = generate_voxel_grid(mesh, 0.002).grid
+    analysis = find_hot_spots(distance_field_m(grid))
+    parts = attribute_zones_and_blocks(analysis, mesh)
+    assert parts.zone_volumes.method is parts.block_volumes.method is method
+    # Each equals its own pass.
+    assert parts.zone_volumes == attribute_volume(grid, analysis.zones, mesh)
+    assert parts.block_volumes == attribute_volume(grid, parts.block_labels, mesh)
+    assert parts.zone_surface == attribute_surface(grid, analysis.zones, mesh)
+    assert parts.block_surface == attribute_surface(grid, parts.block_labels, mesh)
+    # The blocks and the rest make up the whole casting.
+    np.testing.assert_array_equal(parts.block_labels > 0, grid.mask)
+    assert sum(parts.block_volumes.cells_by_label.values()) == pytest.approx(
+        parts.zone_volumes.total_cells
+    )
+
+
+@pytest.mark.parametrize("pose", [*POSES, (40.0, -20.0, 5.0), (0.0, 0.0, 7.0)])
+def test_the_modulus_of_the_block_is_that_of_the_boss_in_every_pose(
+    pose: tuple[float, float, float],
+) -> None:
+    # The cube without the strip around it where the plate joins it. With counted voxels, or with
+    # the skin of the plate next to the cube, the modulus would be several percent off.
+    exact_m = 0.04**3 / (6 * 0.04**2 - 4 * 0.04 * 0.008)
+    _, _, block_m = _moduli(_union(_boss(8), pose), 0.002)
+    assert block_m == pytest.approx(exact_m, rel=0.01)
+
+
+def test_a_voxel_just_out_of_reach_of_the_spheres_is_not_rounded_into_the_block() -> None:
+    boxes: list[Box] = [
+        ((7, 35), (19, 45), (4, 13)),
+        ((6, 34), (5, 31), (26, 34)),
+        ((12, 28), (10, 33), (0, 21)),
+    ]
+    grid = generate_voxel_grid(_union(boxes), (1e-3, 2e-3, 2e-3))
+    # Compared as float32, 4 more voxels were in the block.
+    assert np.count_nonzero(zone_blocks(find_hot_spots(distance_field_m(grid)))) == 3800
 
 
 def test_the_blocks_do_not_need_the_ascent_of_the_zones() -> None:

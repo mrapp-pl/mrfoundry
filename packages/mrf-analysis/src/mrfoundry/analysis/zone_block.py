@@ -24,15 +24,21 @@ The block
    an edge with the angle ``a`` the field rises with the slope ``sin(a / 2)``, so an edge
    sharper than about 29 degrees counts as a thin wall.
 
-The numbers are our own choices for a numerical definition, not physical constants. Solids
-without a thin part (a cube, plates, bars, cylinders, a sphere, a prism with angles of 60 degrees,
-turned against the grid) got no warning: their block had the modulus of the zone within 0.2 %, the
-prism within 2.1 %. On a block of 40 mm on a plate of 120 x 120 mm it was 1.56 to 1.63 times that
-of the zone for a plate of 8 mm, 1.18 to 1.24 for 16 mm.
+The surface and the volume are split like those of the zones, with the rest of the solid as a
+region of its own (:func:`attribute_zones_and_blocks`).
 
-Compared with our solidification solver on 15 made-up castings that warn, each with a poor and a
-good conductor of heat (2 mm cells), the modulus of the block was 9 % below to 23 % above the
-solver. That of the zone was 6 to 34 % below it.
+The numbers are our own choices for a numerical definition, not physical constants. Solids
+without a thin part (a cube, a plate, a disk, bars, cylinders, a prism with angles of 60 degrees,
+turned against the grid) got no warning: their block had the modulus of the zone, that of the
+prism up to 4.1 % more. A block of 40 mm on a plate of 8 mm has 7.69 mm by hand, without the
+strip where the plate joins it, and 7.64 to 7.69 mm here with 2 mm voxels in 6 poses. That is 1.73
+to 1.75 times the modulus of the zone when the plate has 120 x 120 mm, and 1.34 to 1.36 times for
+a plate of 16 mm.
+
+Compared with our solidification solver on 16 made-up castings that warn, each with a poor and a
+good conductor of heat (2 mm cells), the modulus of the block was 7 % below to 18 % above the
+solver for the poor one and up to 35 % above it for the good one: the solver also counts the heat
+that flows into the thin wall, the block does not. That of the zone was 3 to 34 % below the solver.
 
 Limits
 ------
@@ -42,10 +48,11 @@ Limits
   own in this sense. There is no warning then, although the modulus can be too low: by up to 32 %
   against our solver (a pad of 60 x 60 x 18 mm on a plate of 10 mm), 31 % for crossing ribs of 12
   mm on a plate of 12 mm, 22 % for a T of plates of 16 mm.
-* Near the limit the warning depends on the voxel size and on the pose. With 4 mm voxels, 4 across
-  the wall, the block of 40 mm on a plate of 16 mm warned in 2 of 10 poses, with 2 and 3 mm in all.
+* Near the limit the warning depends on the voxel size and on the pose. The block of 40 mm on a
+  plate of 20 mm warned in 4 to 6 of 10 poses, with 2, 3 and 4 mm voxels.
 * The block is still a geometric estimate. Heat that flows from the block into a thin wall is
-  not in it, so for a metal that conducts heat well the true value lies below it.
+  not in it, so the true value lies mostly below it, most for a metal that conducts heat well. A
+  riser sized from it is then larger than needed.
 * Only the modulus is that of the thick part. The volume that the riser feeds stays that of the
   whole zone.
 * No warning is no proof that the modulus of the zone fits its thick part.
@@ -55,6 +62,7 @@ All quantities are SI.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Final
 
 import edt
@@ -70,21 +78,22 @@ from mrfoundry.analysis.hot_spots import (
     HotSpotAnalysis,
     _body_grid,
     _steepest_ascent_codes,
-    zone_moduli,
 )
 from mrfoundry.analysis.modulus import RegionModulus, _region_moduli
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.resolution import EDT_THREADS
-from mrfoundry.mesh.surface_attribution import attribute_label_arrays
+from mrfoundry.mesh.surface_attribution import SurfaceAttribution, attribute_label_arrays
+from mrfoundry.mesh.volume_attribution import VolumeAttribution, attribute_volumes
 
 __all__ = [
     "MAX_BLOCK_MODULUS_RATIO",
     "ZONE_BLOCK_MODULUS_QUANTITY",
+    "ZonesAndBlocks",
+    "attribute_zones_and_blocks",
     "block_moduli",
     "block_modulus_warning",
-    "zone_and_block_moduli",
     "zone_blocks",
 ]
 
@@ -105,9 +114,8 @@ Step 3 adds what they miss: 12 radii changed the moduli by up to 0.2 %."""
 
 MAX_BLOCK_MODULUS_RATIO: Final = 1.1
 """Largest modulus of the block, as a multiple of the modulus of the zone, without a warning.
-Our own choice, about the error of the modulus of a block against our solidification solver in a
-poor conductor (9 %; module docstring), and well above the 2 % that plain solids reach; not a
-physical constant."""
+Our own choice, well above the 4.1 % that plain solids reach (module docstring); not a physical
+constant."""
 
 ZONE_BLOCK_MODULUS_QUANTITY: Final = "zone_block_modulus"
 """Quantity name of the warning that the thick part of a zone has a clearly higher modulus than
@@ -208,9 +216,7 @@ def _inside(outer: _Box, inner: _Box) -> _Box:
     )
 
 
-def _widened(
-    box: tuple[slice, ...], by_m: float, spacing: NDArray[np.float64], shape: tuple[int, ...]
-) -> _Box:
+def _widened(box: _Box, by_m: float, spacing: NDArray[np.float64], shape: tuple[int, ...]) -> _Box:
     """``box`` with all cells up to ``by_m`` around it, inside ``shape``."""
     more = [int(by_m / h) + 1 for h in spacing]
     return tuple(
@@ -223,13 +229,14 @@ def _within(
     centers: NDArray[np.bool_], reach_m: float, spacing_m: tuple[float, float, float]
 ) -> NDArray[np.bool_]:
     """The cells at most ``reach_m`` from one of ``centers``."""
+    # Compared as float64: a plain float would be rounded to the float32 of the distances.
     distance = edt.edt(
         np.ascontiguousarray(~centers),
         anisotropy=spacing_m,
         black_border=False,
         parallel=EDT_THREADS,
     )
-    within: NDArray[np.bool_] = np.asarray(distance <= reach_m)
+    within: NDArray[np.bool_] = np.asarray(distance <= np.float64(reach_m))
     return within
 
 
@@ -276,28 +283,42 @@ def _not_climbing(
         pointer = following
 
 
-def zone_and_block_moduli(
-    analysis: HotSpotAnalysis,
-    surface: SurfaceMesh | ArrayLike,
-    *,
-    reference_volume_m3: float | None = None,
-) -> tuple[tuple[RegionModulus, ...], tuple[RegionModulus, ...]]:
-    """:func:`~mrfoundry.analysis.hot_spots.zone_moduli` and :func:`block_moduli`, with one pass
-    over the surface for both."""
+@dataclass(frozen=True)
+class ZonesAndBlocks:
+    """The surface and the volume of the casting split among the zones, and among their blocks."""
+
+    block_labels: NDArray[np.int32]
+    """The label of its zone in the block of a zone, a label above all zones in the rest of the
+    solid."""
+    zone_surface: SurfaceAttribution
+    block_surface: SurfaceAttribution
+    zone_volumes: VolumeAttribution
+    block_volumes: VolumeAttribution
+
+
+def attribute_zones_and_blocks(
+    analysis: HotSpotAnalysis, surface: SurfaceMesh | ArrayLike
+) -> ZonesAndBlocks:
+    """Split the surface and the volume among the zones and among the blocks, each in one pass.
+
+    The metal around the blocks has a label of its own, so a block gets no surface and no volume
+    from the skin of the wall next to it. The volumes of the zones and of the blocks are always
+    taken the same way.
+    """
     grid = analysis.field.grid
     blocks = zone_blocks(analysis)
-    of_zones, of_blocks = attribute_label_arrays(grid, (analysis.zones, blocks), surface)
-    zones = [spot.zone for spot in analysis.hot_spots]
-    return (
-        zone_moduli(
-            analysis, surface, reference_volume_m3=reference_volume_m3, attribution=of_zones
-        ),
-        _region_moduli(grid, blocks, zones, surface, of_blocks),
-    )
+    rest = max((spot.zone for spot in analysis.hot_spots), default=0) + 1
+    blocks[(blocks == 0) & (analysis.zones != 0)] = rest
+    labels = (analysis.zones, blocks)
+    zone_surface, block_surface = attribute_label_arrays(grid, labels, surface)
+    zone_volumes, block_volumes = attribute_volumes(grid, labels, surface)
+    return ZonesAndBlocks(blocks, zone_surface, block_surface, zone_volumes, block_volumes)
 
 
 def block_moduli(
-    analysis: HotSpotAnalysis, surface: SurfaceMesh | ArrayLike
+    analysis: HotSpotAnalysis,
+    surface: SurfaceMesh | ArrayLike,
+    parts: ZonesAndBlocks | None = None,
 ) -> tuple[RegionModulus, ...]:
     """Modulus ``V/A`` of the block of every zone, in the order of the zone labels.
 
@@ -307,9 +328,18 @@ def block_moduli(
     Args:
         analysis: Result of :func:`~mrfoundry.analysis.hot_spots.find_hot_spots`.
         surface: The closed surface mesh of the casting, or its triangles.
+        parts: A precomputed :func:`attribute_zones_and_blocks` of both.
     """
-    zones = [spot.zone for spot in analysis.hot_spots]
-    return _region_moduli(analysis.field.grid, zone_blocks(analysis), zones, surface)
+    if parts is None:
+        parts = attribute_zones_and_blocks(analysis, surface)
+    return _region_moduli(
+        analysis.field.grid,
+        parts.block_labels,
+        [spot.zone for spot in analysis.hot_spots],
+        surface,
+        parts.block_surface,
+        parts.block_volumes,
+    )
 
 
 def block_modulus_warning(

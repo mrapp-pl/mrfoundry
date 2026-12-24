@@ -140,6 +140,7 @@ __all__ = [
     "checked_labels",
     "checked_triangles",
     "coarse_samples_warning",
+    "joined_surface",
     "unknown_bodies_warning",
 ]
 
@@ -203,6 +204,43 @@ _COINCIDENT_FRACTION: Final = 5e-7
 # single-precision corners is narrower than about 1e-4 of its largest coordinate. The
 # exact test on the points then decides. A software parameter.
 _COPLANAR_SEARCH_RADIUS: Final = 1e-3
+
+
+def joined_surface(
+    surface: SurfaceMesh | NDArray[np.float64],
+) -> tuple[SurfaceMesh, NDArray[np.bool_]] | None:
+    """The surface as a mesh whose shells are the bodies and voids (module docstring).
+
+    A mesh that is closed vertex by vertex is taken as it is. Bare triangles, or another mesh,
+    are joined at equal corners, and touching bodies are separated.
+
+    Returns:
+        The mesh, and which of the triangles of ``surface`` it holds, in their order (those
+        whose corners coincide are left out of a joined one); ``None`` when no triangle is left.
+    """
+    faces = (
+        surface.faces
+        if isinstance(surface, SurfaceMesh)
+        else np.arange(3 * len(surface)).reshape(-1, 3)
+    )
+    if not len(faces):
+        return None
+    face_count = len(faces)
+    if isinstance(surface, SurfaceMesh) and _is_closed(faces):
+        return surface, np.ones(face_count, dtype=bool)
+    corners = surface.triangles_m if isinstance(surface, SurfaceMesh) else surface
+    mesh = SurfaceMesh.from_arrays(corners.reshape(-1, 3), np.arange(3 * face_count).reshape(-1, 3))
+    faces = mesh.faces
+    # Triangles whose corners coincide carry no area, and the separation needs them gone.
+    kept = (
+        (faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 0] != faces[:, 2])
+    )
+    if not kept.any():
+        return None
+    if not kept.all():
+        mesh = SurfaceMesh.from_arrays(mesh.vertices_m, faces[kept], merge_vertices=False)
+    mesh, _ = separate_touching_bodies(mesh)
+    return mesh, kept
 
 
 @dataclass(frozen=True)
@@ -660,34 +698,11 @@ class _MaterialBoundary:
         area, one shell) and when the bodies are not known (module docstring, "Internal
         surface").
         """
-        faces = (
-            surface.faces
-            if isinstance(surface, SurfaceMesh)
-            else np.arange(3 * len(surface)).reshape(-1, 3)
-        )
-        if not len(faces):
+        joined = joined_surface(surface)
+        if joined is None:
             return None, True
-        face_count = len(faces)
-        if isinstance(surface, SurfaceMesh) and _is_closed(faces):
-            mesh, kept = surface, np.ones(face_count, dtype=bool)
-        else:
-            corners = surface.triangles_m if isinstance(surface, SurfaceMesh) else surface
-            mesh = SurfaceMesh.from_arrays(
-                corners.reshape(-1, 3), np.arange(3 * face_count).reshape(-1, 3)
-            )
-            faces = mesh.faces
-            # Triangles whose corners coincide carry no area, and the separation needs them
-            # gone.
-            kept = (
-                (faces[:, 0] != faces[:, 1])
-                & (faces[:, 1] != faces[:, 2])
-                & (faces[:, 0] != faces[:, 2])
-            )
-            if not kept.any():
-                return None, True
-            if not kept.all():
-                mesh = SurfaceMesh.from_arrays(mesh.vertices_m, faces[kept], merge_vertices=False)
-            mesh, _ = separate_touching_bodies(mesh)
+        mesh, kept = joined
+        face_count = len(kept)
         structure = find_shells(mesh)
         shells = structure.shells
         weights = structure.face_weights
@@ -1266,13 +1281,14 @@ def _label_ranges_around(
         for _ in label_arrays
     ]
     grid_shape = (int(shape[0]), int(shape[1]), int(shape[2]))
+    flat = [labels.ravel() for labels in label_arrays]
     for offset in _NEIGHBOR_OFFSETS:
         neighbor = cells + offset
         beyond = np.flatnonzero(np.any((neighbor < 0) | (neighbor >= shape), axis=1))
         neighbor[beyond] = 0
         linear = np.ravel_multi_index((neighbor[:, 0], neighbor[:, 1], neighbor[:, 2]), grid_shape)
-        for labels, (highest, lowest) in zip(label_arrays, ranges, strict=True):
-            label = labels.ravel()[linear].astype(np.int64)
+        for labels, (highest, lowest) in zip(flat, ranges, strict=True):
+            label = labels[linear].astype(np.int64)
             label[beyond] = 0
             np.maximum(highest, label, out=highest)
             np.minimum(lowest, label, out=lowest, where=label != 0)
