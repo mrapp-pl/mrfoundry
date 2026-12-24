@@ -175,18 +175,16 @@ def _assert_same(analysis: HotSpotAnalysis, expected: HotSpotAnalysis) -> None:
     np.testing.assert_array_equal(analysis.zones, expected.zones)
 
 
-BLOCKS_AND_WEB = "two 30 mm blocks joined by a web 15 mm long"
-
-
 def _web_casting(web_voxels: float, *, merged: bool, rotation: Rotation) -> SurfaceMesh:
-    """:data:`BLOCKS_AND_WEB`: one shell, or three shells that overlap by 1 mm."""
+    """Two 30 mm blocks joined by a web 15 mm long: one shell, or three that overlap by 1 mm."""
     top = 0.014 + web_voxels * H
     blocks = [((0.0, 0.0, 0.0), (0.03, 0.03, 0.03)), ((0.045, 0.0, 0.0), (0.075, 0.03, 0.03))]
     if merged:
-        solid = t0.boxes_union_mesh([*blocks, ((0.03, 0.0, 0.014), (0.045, 0.03, top))])
+        solid: object = t0.boxes_union_mesh([*blocks, ((0.03, 0.0, 0.014), (0.045, 0.03, top))])
     else:
         boxes = [*blocks, ((0.029, 0.001, 0.014), (0.046, 0.029, top))]
         solid = trimesh.util.concatenate([trimesh.creation.box(bounds=box) for box in boxes])
+    assert isinstance(solid, trimesh.Trimesh)
     return _rotated(solid, rotation)
 
 
@@ -216,7 +214,7 @@ def test_a_corner_voxel_of_a_tilted_cube_belongs_to_the_cube() -> None:
     assert len(analysis.hot_spots) == 1
     assert analysis.warnings == ()
     _assert_same(analysis, _joined_everywhere(field))
-    assert hot_spot_convergence(mesh, H).agrees
+    assert hot_spot_convergence(mesh, H).comparison.agrees
 
     # Without the mesh nothing tells the corner from another body: it warns.
     first, *islands = find_hot_spots(replace(field, surface_mesh=None)).hot_spots
@@ -226,40 +224,23 @@ def test_a_corner_voxel_of_a_tilted_cube_belongs_to_the_cube() -> None:
         assert [w.quantity for w in island.warnings] == [HOT_SPOT_VOXELS_ACROSS_QUANTITY]
 
 
-def _tilted_boxes(
-    *boxes: tuple[tuple[float, float, float], float], void: int | None = None
-) -> SurfaceMesh:
-    """Cubes given by center and edge, in one mesh; ``void`` is the row of a cavity."""
-    parts = []
-    for number, (center, edge) in enumerate(boxes):
-        cube = trimesh.creation.box((edge, edge, edge))
-        cube.apply_translation(center)
-        if number == void:
-            cube.invert()
-        parts.append(cube)
-    rotation = Rotation.from_euler("z", 45, degrees=True)
-    return _rotated(trimesh.util.concatenate(parts), rotation)
-
-
 def test_a_body_in_the_cavity_of_another_is_separate() -> None:
-    middle = (0.0, 0.0, 0.0)
-    cavity = 0.03 + 2 * 1.2 * H
-    mesh = _tilted_boxes((middle, 0.06), (middle, cavity), (middle, 0.03), void=1)
+    wall, cavity, core = (
+        trimesh.creation.box((edge, edge, edge)) for edge in (0.06, 0.03 + 2 * 1.1 * H, 0.03)
+    )
+    cavity.invert()
+    both = trimesh.util.concatenate([wall, cavity, core])
+    assert isinstance(both, trimesh.Trimesh)
+    mesh = _rotated(both, Rotation.from_euler("xyz", (20, 33, 41), degrees=True))
     generated = generate_voxel_grid(mesh, H)
-    assert _face_parts(generated.grid) == 2
+    parts, count = ndimage.label(generated.grid.mask)
+    assert count == 2
     assert _corner_parts(generated.grid) == 1
     analysis = find_hot_spots(distance_field_m(generated))
-    zone_part = {
-        (int(part), int(analysis.zones[tuple(index)]))
-        for part, index in _voxels_of_parts(generated.grid)
-    }
-    assert len({zone for _, zone in zone_part}) == len(zone_part)  # no zone spans both
-    assert [spot.prominence_m for spot in analysis.hot_spots].count(None) == 2
-
-
-def _voxels_of_parts(grid: VoxelGrid) -> list[tuple[int, tuple[int, ...]]]:
-    labels = ndimage.label(grid.mask)[0]
-    return [(int(labels[tuple(i)]), tuple(i)) for i in np.argwhere(grid.mask).tolist()]
+    assert [spot.prominence_m for spot in analysis.hot_spots] == [None, None]
+    assert analysis.connections == ()
+    for spot in analysis.hot_spots:
+        assert len(np.unique(parts[analysis.zones == spot.zone])) == 1
 
 
 def test_the_stored_and_the_fresh_field_tell_the_bodies_apart_alike() -> None:
