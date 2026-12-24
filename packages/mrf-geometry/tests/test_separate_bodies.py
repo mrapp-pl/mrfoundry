@@ -10,6 +10,7 @@ from scipy.spatial.transform import Rotation
 
 from mrfoundry.geometry import separate_bodies as module
 from mrfoundry.geometry.separate_bodies import separate_bodies
+from mrfoundry.geometry.shells import Shell, ShellRole, ShellStructure, find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
 type Box = tuple[tuple[float, float, float], tuple[float, float, float]]
@@ -101,12 +102,37 @@ def test_a_body_that_touches_the_cavity_wall_is_joined_to_it() -> None:
     assert _labels(_mesh(*boxes, voids=(1,))) == [0, 0, 0]
 
 
+def test_a_shell_that_crosses_itself_counts_its_overlap_twice() -> None:
+    # Two overlapping boxes taken as one shell, a void of one of them in the overlap, and a box in
+    # the void. The other box fills the void (2 - 1 = 1), so all of it is one body. The same void
+    # where there is only one box is empty, and the box in it is a body of its own.
+    outer = [_box(ORIGIN, 0.1), _box((0.05, 0, 0), 0.1)]
+    for x, labels in ((0.025, [0, 0, 0, 0]), (-0.03, [0, 0, 0, 1])):
+        mesh = _mesh(*outer, _box((x, 0, 0), 0.03), _box((x, 0, 0), 0.01), voids=(2,))
+        apart = find_shells(mesh)
+        both = Shell(np.arange(24), 2e-3, ShellRole.BODY)
+        structure = ShellStructure(
+            (both, *apart.shells[2:]), np.repeat([0, 1, 2], [24, 12, 12]), oriented=True
+        )
+        assert separate_bodies(mesh, structure)[::12].tolist() == labels
+        assert _labels(mesh) == labels
+
+
 def test_a_mesh_without_a_consistent_orientation_follows_the_parity_rule() -> None:
     mesh = _mesh(*NESTED)
     faces = np.array(mesh.faces)
     faces[::5] = faces[::5, ::-1]
     mixed = SurfaceMesh.from_arrays(mesh.vertices_m, faces, merge_vertices=False)
     assert _labels(mixed) == [0, 0, 1, 1, 2]
+    # A small box below a slanted face of a larger one, inside its bounding box. That face is
+    # turned round, so both crossings of a ray upwards have the same sign, but they are still two.
+    turned = _mesh(_box((0, 0.02, -0.02), 0.002), _box(ORIGIN, 0.04))
+    vertices, faces = np.array(turned.vertices_m), np.array(turned.faces)
+    slanted = np.all(turned.triangles_m[:, :, 2] == -0.02, axis=1)
+    faces[slanted] = faces[slanted, ::-1]
+    vertices[8:] = Rotation.from_euler("x", 45.0, degrees=True).apply(vertices[8:])
+    mixed = SurfaceMesh.from_arrays(vertices, faces, merge_vertices=False)
+    assert _labels(mixed) == [0, 1]
 
 
 @pytest.mark.parametrize(("gap", "labels"), [(5e-9, [0, 0]), (5e-7, [0, 1])])

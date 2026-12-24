@@ -114,6 +114,10 @@ from mrfoundry.workflow.gating import (
     RISER_VOLUME_QUANTITY,
 )
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
+from mrfoundry.workflow.solidification import (
+    PROFILE_MATERIALS_QUANTITY,
+    SYMMETRY_PLANE_QUANTITY,
+)
 
 __all__ = [
     "DEFAULT_SLICE_AXIS",
@@ -696,6 +700,18 @@ class FieldPanel(QDockWidget):
                 "of 1, so the cooling area and the modulus of a small feeding zone can be wrong. "
                 "A finer voxel spacing does not help."
             ).format(width=self.number(width))
+        if warning.quantity == PROFILE_MATERIALS_QUANTITY:
+            return self.tr(
+                "The materials come from a foundry profile that is a draft: its values are not "
+                "reviewed and released."
+            )
+        if warning.quantity == SYMMETRY_PLANE_QUANTITY:
+            return self.tr(
+                "The symmetry plane of the solidification simulation lies in the mold, not in the "
+                "metal. If the model is a casting cut in half there, the calculated times can be "
+                "much too short. Model the whole casting. The plane is right only where the mold "
+                "holds the mirror image of the casting on the other side of it."
+            )
         if warning.quantity == SURFACE_BODIES_QUANTITY:
             return self.tr(
                 "The bodies of the surface mesh cannot be told apart. Where they touch or "
