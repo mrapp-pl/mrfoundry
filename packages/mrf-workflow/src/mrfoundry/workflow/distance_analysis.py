@@ -24,7 +24,9 @@ command and by the desktop app when a project is open. It chains the layers:
    ``results/``;
 6. an :class:`~mrfoundry.project.AnalysisRecord` with the full provenance (the modulus in
    its ``modulus`` entry, a :class:`~mrfoundry.project.ModulusRecord`) is appended to
-   the project, a provenance step is recorded, and the project is saved in place.
+   the project, a provenance step is recorded, and the project is saved in place. All three
+   are added to the project as read again right before saving, so what another program
+   stored in the file during the calculation is kept.
 
 :func:`analyze_casting_model` on its own is the same analysis without a project: the
 desktop app calls it for a model opened without a project, and nothing is stored. Both
@@ -188,7 +190,8 @@ def analyze_casting_model(
         spacing_m: Voxel edge length, or ``None`` to choose it from the thinnest wall.
         thinnest_wall_m: Known thickness of the thinnest relevant wall, used as given
             instead of the estimate.
-        parallel: Number of threads of the grid generation and the distance transforms.
+        parallel: Number of threads, at least 1. The distance transforms do not use it
+            (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
         report_stage: Called with :data:`STAGE_GRID_GENERATION`,
             :data:`STAGE_DISTANCE_FIELD` and :data:`STAGE_MODULUS` before each stage.
 
@@ -366,6 +369,11 @@ def run_distance_analysis(
 ) -> DistanceAnalysisRun:
     """Analyze the casting model of a project and store the provenance in the project.
 
+    The project is read again right before saving, and only the new analysis, its results file
+    and its provenance step are added to that copy. What another program stored during the
+    calculation (an analysis, the mold setup, the alloy) is kept. There is no file lock: a
+    change written between that second read and the end of the save is still lost.
+
     Args:
         project: The ``.mrcast`` file; it is updated in place.
         spacing_m: Voxel edge length, or ``None`` to choose it from the thinnest wall.
@@ -375,7 +383,8 @@ def run_distance_analysis(
         thinnest_wall_m: Known thickness of the thinnest relevant wall, used as given
             instead of the estimate (for the spacing, when it is chosen, and for the check).
         now: Time of the analysis; the current UTC time when ``None``. Stored in UTC.
-        parallel: Number of threads of the distance transforms.
+        parallel: Number of threads, at least 1. The distance transforms do not use it
+            (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
         report_stage: Called with a stage key before each stage: :data:`STAGE_MODEL_IMPORT`,
             then those of :func:`analyze_casting_model`, then :data:`STAGE_RESULTS_FILE`
             (writing the results and saving the project).
@@ -389,7 +398,12 @@ def run_distance_analysis(
             is open).
         AnalysisTooLargeToStoreError: The analysis is done but the project with it would
             be over the size limit; the project file is unchanged.
-        mrfoundry.project.ProjectFileError: The project file cannot be read.
+        ProjectMismatchError: The file holds another casting model than at the start; it is
+            left as it is and the result is lost.
+        FileNotFoundError: The project file does not exist, or no longer exists after the
+            calculation (it is not created again and the result is lost).
+        mrfoundry.project.ProjectFileError: The project file cannot be read, at the start or
+            after the calculation (it is left as it is and the result is lost).
         mrfoundry.geometry.model_readers.ModelImportError: The stored model cannot be read.
     """
     _check_positive("spacing_m", spacing_m)
@@ -420,16 +434,20 @@ def run_distance_analysis(
         raise RuntimeError("the analysis carries no generated grid")
 
     timings = {STAGE_MODEL_IMPORT: import_s, **result.timings_s}
-    files = dict(loaded.files)
-    results_file: str | None = None
+    field_npz: bytes | None = None
     if report_stage is not None:
         report_stage(STAGE_RESULTS_FILE)
     if store_field:
         start = time.perf_counter()
-        results_file = next_results_file(files)
-        files[results_file] = _distance_field_npz(analysis)
+        field_npz = _distance_field_npz(analysis)
         timings[STAGE_RESULTS_FILE] = time.perf_counter() - start
 
+    current = _read_again(path, loaded)
+    files = dict(current.files)
+    results_file: str | None = None
+    if field_npz is not None:
+        results_file = next_results_file(files)
+        files[results_file] = field_npz
     record = AnalysisRecord(
         name=ANALYSIS_NAME,
         version=ANALYSIS_VERSION,
@@ -453,8 +471,12 @@ def run_distance_analysis(
         results_file=results_file,
         modulus=result.modulus_record,
     )
-    updated = loaded.project.model_copy(
-        update={"analyses": [*loaded.project.analyses, record], "modified_at": created_at}
+    modified_at = created_at
+    if current.project.modified_at != loaded.project.modified_at:
+        # Another program saved after this run started: do not set its time back.
+        modified_at = max(current.project.modified_at, created_at)
+    updated = current.project.model_copy(
+        update={"analyses": [*current.project.analyses, record], "modified_at": modified_at}
     )
     step = ProvenanceStep(
         name=ANALYSIS_STEP_NAME,
@@ -471,7 +493,7 @@ def run_distance_analysis(
         },
         outputs=[results_file] if results_file is not None else [],
     )
-    provenance = _with_step(loaded.provenance, step)
+    provenance = _with_step(current.provenance, step)
     try:
         save_project(updated, path, files, provenance=provenance)
     except ArchiveTooLargeError as exc:
@@ -485,6 +507,33 @@ def run_distance_analysis(
         analysis=analysis,
         import_result=imported,
     )
+
+
+def _read_again(path: Path, loaded: LoadedProject) -> LoadedProject:
+    """Return the project as it is in the file now, right before the analysis is stored.
+
+    Raises:
+        ProjectMismatchError: The file holds another casting model than ``loaded``.
+        FileNotFoundError: The file no longer exists.
+        mrfoundry.project.ProjectFileError: The file cannot be read.
+    """
+    # Imported here because ``project_merge`` imports this module.
+    from mrfoundry.workflow.project_merge import ProjectMismatchError, check_same_model
+
+    try:
+        current = load_project(path)
+        check_same_model(current, loaded)
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(
+            "the project file was removed while the analysis ran, "
+            f"so the analysis was not stored: {path}"
+        ) from exc
+    except ProjectMismatchError as exc:
+        raise ProjectMismatchError(
+            "the project file was replaced by one with another casting model while the "
+            f"analysis ran, so the analysis was not stored (the file is unchanged): {path}"
+        ) from exc
+    return current
 
 
 def read_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> dict[str, NDArray[Any]]:

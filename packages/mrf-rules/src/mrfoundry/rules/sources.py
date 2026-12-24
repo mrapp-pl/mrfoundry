@@ -14,6 +14,7 @@ for ``data/constants/``. Here a key only has to look like a BibTeX key.
 
 import math
 import re
+import unicodedata
 from collections.abc import Iterable
 from numbers import Rational, Real
 from typing import Final
@@ -32,6 +33,12 @@ SourceKeys = tuple[str, ...]
 """BibTeX keys (entries of ``docs/theory/refs.bib``) that a parameter is taken from."""
 
 _KEY_RE: Final = re.compile(BIBTEX_KEY_PATTERN)
+
+_REFUSED_CATEGORIES: Final = frozenset({"Cc", "Cf", "Cs"})
+"""Unicode categories that no source key may contain, though ``BIBTEX_KEY_PATTERN`` lets them
+through: control characters (a terminal acts on them), format characters (invisible, or they
+reorder the text around them) and lone surrogates (not valid text, so a
+:class:`~mrfoundry.core.validity.Result` cannot hold them)."""
 
 # A binary sequence iterates as integers (b"ab" as 97 and 98) and an empty one would pass
 # as no keys, so it is rejected by its type like a string is. The gating rules share this
@@ -55,8 +62,10 @@ def check_source_keys(source_keys: Iterable[str], *, parameter: str) -> SourceKe
             empty one. A string is an ``Iterable[str]`` to a type checker, so the
             signature accepts it, but it is rejected at runtime because it would be read
             as one-letter keys.
-        ValueError: if a key is not a valid BibTeX key, e.g. blank, with a space, or the
-            ``TODO(source)`` placeholder (pass no key instead).
+        ValueError: if a key is not a valid BibTeX key, e.g. blank, with a space, with a
+            control character, an invisible format character or a lone surrogate, or the
+            ``TODO(source)`` placeholder (pass no key instead). The message shows the key
+            with ``repr``, which escapes those characters, so it is safe to print.
     """
     if isinstance(source_keys, str):
         raise TypeError(f"source keys of {parameter} must be a tuple of keys, not a string")
@@ -74,9 +83,14 @@ def check_source_keys(source_keys: Iterable[str], *, parameter: str) -> SourceKe
             raise ValueError(
                 f"source key {key!r} of {parameter}: pass no key instead of {TODO_SOURCE}"
             )
-        if _KEY_RE.fullmatch(key) is None:
+        if _KEY_RE.fullmatch(key) is None or _has_refused_character(key):
             raise ValueError(f"source key {key!r} of {parameter} is not a valid BibTeX key")
     return tuple(dict.fromkeys(keys))
+
+
+def _has_refused_character(key: str) -> bool:
+    """Whether ``key`` has a character of one of the ``_REFUSED_CATEGORIES``."""
+    return any(unicodedata.category(char) in _REFUSED_CATEGORIES for char in key)
 
 
 def missing_source_warning(*, quantity: str, value: float) -> RuleWarning:

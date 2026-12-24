@@ -1,0 +1,315 @@
+"""The worked example of ``docs/user/gating.md`` is what the program does.
+
+The test follows the page: it types the values of the two input tables into the window, calculates,
+changes the gating ratio, calculates again, and compares the numbers of the two result tables with
+the cells that the window shows. The input file and the output of ``mrf gating`` on the page are
+compared with the file that the panel saves and with a run of the command.
+
+The quoted names of fields and buttons are checked by ``test_docs_ui_quotes.py``; here the menu
+paths, which the page writes in bold, are looked up in the menus of the window.
+"""
+
+import re
+import shlex
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import pytest
+import trimesh
+from PySide6.QtCore import QSettings
+from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QMenu, QTableWidget, QWidget
+
+from mrfoundry.app import cli
+from mrfoundry.app.gating_input_file import read_gating_input_file
+from mrfoundry.app.main import create_main_window
+from mrfoundry.app.main_window import MainWindow
+
+pytestmark = pytest.mark.gui
+
+PAGE = Path(__file__).resolve().parents[3] / "docs" / "user" / "gating.md"
+_JOB_TIMEOUT_S = 120.0
+_POLL_INTERVAL_S = 0.001
+_SETTLE_PASSES = 10
+_INPUT_HEADER = ["Section", "Field", "Value", "Source key"]
+_RESULT_COLUMNS = ["Ratio 1 : 2 : 2", "Ratio 1 : 2 : 3", "Unit"]
+_INGATE_COLUMNS = {"Area": 2, "Flow": 3, "Velocity": 4, "Velocity check": 6}
+"""The column of the ingate table for each row of the page."""
+
+
+def _page() -> str:
+    return PAGE.read_text(encoding="utf-8")
+
+
+def _tables() -> list[list[list[str]]]:
+    """Every table of the page as rows of cells without their quotes; the header comes first."""
+    tables: list[list[list[str]]] = []
+    inside = False
+    for line in _page().splitlines():
+        if not line.startswith("|"):
+            inside = False
+            continue
+        if not inside:
+            tables.append([])
+            inside = True
+        cells = [cell.strip().strip('"') for cell in line.strip().strip("|").split("|")]
+        if set(cells) != {"---"}:
+            tables[-1].append(cells)
+    return tables
+
+
+def _results(first_header: str) -> list[list[str]]:
+    header = [first_header, *_RESULT_COLUMNS]
+    (table,) = [table for table in _tables() if table[0] == header]
+    return table[1:]
+
+
+def _fenced(language: str) -> str:
+    (block,) = re.findall(rf"^```{language}\n(.*?)^```$", _page(), re.MULTILINE | re.DOTALL)
+    return str(block)
+
+
+class _Session:
+    """The window with the project of the example."""
+
+    def __init__(self, app: QApplication, folder: Path) -> None:
+        self.app = app
+        self.project = folder / "block.mrcast"
+        model = folder / "block.stl"
+        block = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [120.0, 80.0, 40.0]])
+        block.export(model, file_type="stl")
+        settings = QSettings(str(folder / "settings.ini"), QSettings.Format.IniFormat)
+        self.window: MainWindow = create_main_window(app, settings, language="en", view_3d=False)
+        self.window.show()
+        assert self.window.create_project(model, "mm", self.project)
+        self.finish_job()
+        assert self.window.set_mold_top("+z")
+        self.window.set_parting_plane(0.02)
+        self.settle()
+
+    def finish_job(self) -> None:
+        deadline = time.monotonic() + _JOB_TIMEOUT_S
+        while self.window.is_busy:
+            assert time.monotonic() < deadline, "the background job did not finish"
+            self.app.processEvents()
+            time.sleep(_POLL_INTERVAL_S)
+        self.settle()
+
+    def settle(self) -> None:
+        for _ in range(_SETTLE_PASSES):
+            self.app.processEvents()
+
+    def enter(self, name: str, text: str) -> None:
+        """Enter ``text`` into the field with the accessible name ``name``."""
+        (editor,) = [
+            widget
+            for widget in self.window.gating_input_panel.findChildren(QWidget)
+            if widget.accessibleName() == name and isinstance(widget, QLineEdit | QComboBox)
+        ]
+        assert editor.isVisibleTo(self.window.gating_input_panel), name
+        if isinstance(editor, QLineEdit):
+            editor.setText(text)
+        else:
+            index = editor.findText(text)
+            assert index > 0, f"{name} has no choice {text!r}"
+            editor.setCurrentIndex(index)
+
+    def calculate(self) -> None:
+        panel = self.window.gating_input_panel
+        assert panel.calculate_button.isEnabled(), panel.calculate_label.text()
+        panel.calculate_button.click()
+        self.finish_job()
+
+
+@pytest.fixture
+def session(
+    qapp: QApplication,
+    tmp_path: Path,
+    dispose_window: Callable[[QApplication, MainWindow], None],
+) -> Iterator[_Session]:
+    started = _Session(qapp, tmp_path)
+    yield started
+    started.window.gating_input_panel.clear()
+    assert started.window.save_current_project()
+    started.finish_job()
+    dispose_window(qapp, started.window)
+
+
+def _enter_table(session: _Session, rows: list[list[str]]) -> None:
+    for section, field, value, key in rows:
+        one_ingate = re.fullmatch(r"Ingate \d+", section)
+        name = f"{section}: {field}" if one_ingate else field
+        session.enter(name, value)
+        if key:
+            owner = section if section == "Gating ratio" else field
+            session.enter(f"{owner}: Source keys, separated by commas", key)
+
+
+def _text(table: QTableWidget, row: int, column: int) -> str:
+    item = table.item(row, column)
+    return "" if item is None else item.text()
+
+
+def _shown_values(session: _Session) -> dict[str, tuple[str, str]]:
+    table = session.window.gating_result_panel.value_table
+    return {
+        _text(table, row, 0): (_text(table, row, 1), _text(table, row, 2))
+        for row in range(table.rowCount())
+        if _text(table, row, 1)
+    }
+
+
+def _check_results(session: _Session, column: int) -> None:
+    """Compare the window with the ``column`` (1 or 2) of the result tables of the page."""
+    values = _shown_values(session)
+    page = {row[0]: (row[column], row[3]) for row in _results("Quantity")}
+    assert page == {name: values[name] for name in page}
+
+    ingates = session.window.gating_result_panel.ingate_table
+    assert ingates.rowCount() == 2
+    rows = {row[0]: row for row in _results("Each ingate")}
+    assert rows.keys() == _INGATE_COLUMNS.keys()
+    for number in range(2):
+        shown = {
+            name: _text(ingates, number, ingate_column)
+            for name, ingate_column in _INGATE_COLUMNS.items()
+        }
+        assert {name: row[column] for name, row in rows.items()} == shown
+    for name in ("Area", "Flow", "Velocity"):
+        heading = ingates.horizontalHeaderItem(_INGATE_COLUMNS[name])
+        assert heading is not None
+        assert heading.text() == f"{name}\n({rows[name][3]})"
+
+
+def test_the_example_shows_what_the_program_calculates(
+    session: _Session, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = session.window
+    inputs, results = window.gating_input_panel, window.gating_result_panel
+    page = " ".join(_page().split())
+    # What _Session builds, and the change that is made below.
+    assert "a block of 120 x 80 x 40 mm with one corner at the origin of the model" in page
+    assert "choose **Orientation > Mold top: +Z**" in page
+    assert "set the height to 20 mm" in page
+    assert 'set "All ingates in total (relative area)" to 3.' in page
+    window.gating_inputs_action.trigger()
+    first, second = [table[1:] for table in _tables() if table[0] == _INPUT_HEADER]
+    _enter_table(session, first)
+    inputs.ingates.add_button.click()
+    session.settle()
+    _enter_table(session, second)
+    assert inputs.gate_level.is_blank
+    assert "parting plane of the project, 20 mm" in inputs.gate_level_note.text()
+    casting = "The bottom of the casting is at 0 mm, its top at 40 mm."
+    assert casting in inputs.levels_note.text()
+    assert f'the panel says "{casting}"' in page
+
+    session.calculate()
+    _check_results(session, 1)
+    assert "there is one warning for each" in page
+    warnings = results.warnings_text().splitlines()[1:]
+    assert len(warnings) == 2
+    assert f'"{warnings[0].removeprefix("• ")}"' in page
+
+    session.enter("All ingates in total (relative area)", "3")
+    assert results.result is None
+    removed = results.note_label.text().removesuffix(" Calculate again.")
+    assert f'"{removed}" and "Calculate again."' in page
+    session.calculate()
+    _check_results(session, 2)
+    assert results.warnings_text() == "No warnings."
+
+    folder = session.project.parent
+    saved, printed = folder / "gating.toml", folder / "page.toml"
+    assert inputs.save_file(saved)
+    printed.write_text(_fenced("toml"), encoding="utf-8")
+    assert _content(printed) == _content(saved)
+
+    assert window.save_current_project()
+    session.finish_job()
+    command, shown = _fenced("text").removeprefix("$ ").split("\n", 1)
+    monkeypatch.chdir(folder)
+    capsys.readouterr()
+    assert cli.main(shlex.split(command)[1:]) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    _check_excerpt(shown, captured.out + captured.err)
+
+
+def _check_excerpt(shown: str, printed: str) -> None:
+    """Check that ``shown`` is ``printed`` with some lines left out, each time at a ``...``."""
+    pattern = "".join(
+        r"(?:.*\n)+?" if line == "..." else re.escape(line) + r"\n" for line in shown.splitlines()
+    )
+    assert re.fullmatch(pattern, printed), f"{shown}\nis no excerpt of\n{printed}"
+
+
+def _content(path: Path) -> dict[str, object]:
+    return {
+        name: value for name, value in vars(read_gating_input_file(path)).items() if name != "path"
+    }
+
+
+def _plain(text: str) -> str:
+    """The text of a menu entry without its mnemonic, also without a number put there for one."""
+    return re.sub(r"^&\d ", "", text).replace("&", "")
+
+
+def _menu_paths(menu: QMenu, parents: str = "") -> Iterator[str]:
+    path = f"{parents}{_plain(menu.title())}"
+    yield path
+    for action in menu.actions():
+        submenu = action.menu()
+        if isinstance(submenu, QMenu):
+            yield from _menu_paths(submenu, f"{path} > ")
+        else:
+            yield f"{path} > {_plain(action.text())}"
+
+
+def test_the_menu_paths_exist(session: _Session) -> None:
+    menus = [action.menu() for action in session.window.menuBar().actions()]
+    paths = {path for menu in menus if isinstance(menu, QMenu) for path in _menu_paths(menu)}
+    text = " ".join(_page().split())
+    named = {path for path in re.findall(r"\*\*([^*]+)\*\*", text) if " > " in path}
+    assert "Analysis > Gating inputs" in named
+    assert "Analysis > Calculate gating system" in named
+    assert named <= paths
+    assert {"View", "Orientation"} <= paths
+
+
+def test_the_page_says_what_the_calculation_is_not() -> None:
+    text = " ".join(_page().split())
+    assert "**The model is not validated against measured pours.**" in text
+    assert "**The program has no default for any physical value.**" in text
+    assert "**Neither the inputs nor the result are stored in the project.**" in text
+    assert "**Every input in this example is invented.**" in text
+    # A key with this prefix names no source, as in the tests of the calculation.
+    keys = {row[3] for table in _tables() if table[0] == _INPUT_HEADER for row in table[1:]}
+    assert all(key.startswith("Fake") for key in keys - {""})
+
+
+def test_a_changed_mold_top_makes_the_calculation_wait(session: _Session) -> None:
+    """The section about the levels and the mold top, with the inputs of the example."""
+    window = session.window
+    inputs = window.gating_input_panel
+    first, second = [table[1:] for table in _tables() if table[0] == _INPUT_HEADER]
+    window.gating_inputs_action.trigger()
+    _enter_table(session, first)
+    inputs.ingates.add_button.click()
+    session.settle()
+    _enter_table(session, second)
+    session.enter("Reference gate level (mm)", "20")
+    session.calculate()
+    assert window.gating_result_panel.result is not None
+
+    assert window.set_mold_top("-z")
+    assert window.gating_result_panel.result is None
+    assert not inputs.calculate_button.isEnabled()
+    assert inputs.metal_level.edit.text() == "170", "the program never changes a level by itself"
+    session.enter("Metal level in the pouring basin (mm)", "160")
+    assert inputs.calculate_button.isEnabled()
+
+    assert window.set_mold_top("+z")
+    assert not inputs.calculate_button.isEnabled()
+    assert inputs.confirm_levels_button.text() == "The levels are right"
+    inputs.confirm_levels_button.click()
+    assert inputs.calculate_button.isEnabled()

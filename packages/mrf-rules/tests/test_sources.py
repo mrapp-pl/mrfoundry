@@ -117,6 +117,39 @@ def test_invalid_keys_are_rejected(key: str) -> None:
         check_source_keys((key,), parameter="p")
 
 
+@pytest.mark.parametrize(
+    ("key", "shown"),
+    [
+        ("x\x1b[31mRED", r"'x\x1b[31mRED'"),  # Cc: a terminal escape sequence
+        ("a\x07b", r"'a\x07b'"),  # Cc: bell
+        ("a\x00b", r"'a\x00b'"),  # Cc: null
+        ("a\x9bb", r"'a\x9bb'"),  # Cc: the one-character form of "escape ["
+        ("a\u202eb", r"'a\u202eb'"),  # Cf: right-to-left override
+        ("\u200b", r"'\u200b'"),  # Cf: only a zero width space, which looks like no key
+        ("Fixture2000\ufeff", r"'Fixture2000\ufeff'"),  # Cf: byte order mark, at the end
+        ("a\udce9b", r"'a\udce9b'"),  # Cs: a command line byte that is not UTF-8
+    ],
+)
+def test_control_format_and_surrogate_characters_are_rejected(key: str, shown: str) -> None:
+    # The message shows the character escaped, so printing it cannot act on a terminal.
+    message = f"source key {shown} of p is not a valid BibTeX key"
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        check_source_keys(("Fixture2000", key), parameter="p")
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "\u017belazo2000",  # one code point for the letter Z with a dot above
+        "Z\u0307elazo2000",  # the same letter as Z and a combining dot
+        "\u9244:2000",
+        "Fixture_2000-a/b.c+d",
+    ],
+)
+def test_letters_of_any_script_and_punctuation_are_accepted(key: str) -> None:
+    assert check_source_keys((key,), parameter="p") == (key,)
+
+
 def test_todo_placeholder_is_not_a_key() -> None:
     with pytest.raises(ValueError, match="pass no key"):
         check_source_keys(("TODO(source)",), parameter="margin")

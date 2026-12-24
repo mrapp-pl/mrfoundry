@@ -86,8 +86,8 @@ def test_info_of_a_fresh_project_ends_with_the_eleven_step_lines(
         "workflow step 5 mesh: not_tracked (mesh_not_stored)",
         "workflow step 6 modulus_analysis: not_set",
         "workflow step 7 risers: not_available_yet (needs_riser_rules)",
-        "workflow step 8 gating: not_available_yet (needs_gating_rules)",
-        "workflow step 9 yield: not_available_yet (needs_risers_and_gating)",
+        "workflow step 8 gating: not_tracked (gating_not_stored)",
+        "workflow step 9 yield: not_tracked (yield_not_stored)",
         "workflow step 10 step_export: not_set",
         "workflow step 11 report: not_tracked (report_not_stored)",
     ]
