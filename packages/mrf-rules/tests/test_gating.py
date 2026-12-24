@@ -601,6 +601,89 @@ def test_chart_interpolates() -> None:
     assert result.source_keys == KEY
 
 
+def chart_time(mass_kg: float, chart: PiecewiseLinearTable = CHART) -> Result[float | None]:
+    return pour_time_chart_s(
+        mass_kg,
+        mass_basis=MassBasis.CASTING,
+        chart=chart,
+        chart_mass_basis=MassBasis.CASTING,
+        chart_source_keys=KEY,
+    )
+
+
+# Three coordinates of an STL file, each rounded to single precision (unit roundoff 2**-24).
+CHART_MASS_RTOL = 3 * 2.0**-24
+
+
+@pytest.mark.parametrize(
+    ("mass_kg", "time_s"),
+    [
+        (math.nextafter(10.0, 0.0), 5.0),
+        (10.0 * (1.0 - 0.99 * CHART_MASS_RTOL), 5.0),
+        (math.nextafter(100.0, math.inf), 14.0),
+        (100.0 * (1.0 + 0.99 * CHART_MASS_RTOL), 14.0),
+    ],
+)
+def test_a_mass_within_rounding_of_a_chart_end_gets_its_time(mass_kg: float, time_s: float) -> None:
+    result = chart_time(mass_kg)
+    assert result.value == time_s
+    assert result.unit == "s"
+    assert result.warnings == ()
+    assert result.source_keys == KEY
+
+
+@pytest.mark.parametrize(
+    "mass_kg",
+    [10.0 * (1.0 - 1.01 * CHART_MASS_RTOL), 100.0 * (1.0 + 1.01 * CHART_MASS_RTOL)],
+)
+def test_a_mass_past_the_rounding_of_a_chart_end_is_outside(mass_kg: float) -> None:
+    result = chart_time(mass_kg)
+    assert result.value is None
+    # The warning of the table itself, with the mass as given.
+    assert (
+        result.warnings
+        == CHART.evaluate_result(mass_kg, quantity=POUR_TIME_CHART_MASS_QUANTITY).warnings
+    )
+    (warning,) = result.warnings
+    assert warning.code is WarningCode.OUT_OF_RANGE
+    assert warning.value == mass_kg
+    assert warning.message == (
+        "pour_time_chart_mass_kg is tabulated only for [10.0, 100.0] kg; "
+        f"{mass_kg} kg is outside the table and it is not extrapolated"
+    )
+
+
+def test_a_mass_inside_the_chart_is_not_moved_to_its_end() -> None:
+    # Two points closer than the tolerance: the mass between them is still interpolated.
+    chart = PiecewiseLinearTable.from_points(
+        (1.0, 1.0 + 2.0**-26), (5.0, 6.0), x_unit="kg", y_unit="s"
+    )
+    assert chart_time(1.0 + 2.0**-27, chart).value == 5.5
+
+
+@pytest.mark.parametrize(
+    ("edge_mm", "end"),
+    [(100.2, "lower"), (100.3, "upper")],
+)
+def test_a_chart_that_ends_at_the_nominal_mass_of_an_stl_cube_covers_it(
+    edge_mm: float, end: str
+) -> None:
+    # A cube centered on the origin, 8000 kg/m3 (fictitious), with the corners in mm as an STL
+    # file keeps them: the first edge is rounded down and the second one up, by much more than
+    # a few units in the last place of a double.
+    nominal_kg = 8000.0 * (edge_mm * 1e-3) ** 3
+    mass_kg = 8000.0 * (2.0 * float(np.float32(edge_mm / 2.0)) * 1e-3) ** 3
+    error = mass_kg / nominal_kg - 1.0
+    assert error < -1e-9 if end == "lower" else error > 1e-9
+    masses_kg = (nominal_kg, 20.0) if end == "lower" else (1.0, nominal_kg)
+    chart = PiecewiseLinearTable.from_points(masses_kg, (4.0, 6.0), x_unit="kg", y_unit="s")
+    assert chart_time(mass_kg, chart).value == (4.0 if end == "lower" else 6.0)
+
+
+def test_the_chart_mass_tolerance_is_three_single_precision_roundings() -> None:
+    assert gating.POUR_TIME_CHART_MASS_RTOL == CHART_MASS_RTOL
+
+
 def test_chart_does_not_extrapolate() -> None:
     result = pour_time_chart_s(
         200.0,
