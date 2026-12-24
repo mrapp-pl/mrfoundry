@@ -35,7 +35,13 @@ if TYPE_CHECKING:
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
     from mrfoundry.mesh.voxel_grid import VoxelGrid
 
-__all__ = ["MIN_INSIDE_DISTANCE_M", "NO_TRIANGLE", "SurfaceDistance", "surface_distance"]
+__all__ = [
+    "MIN_INSIDE_DISTANCE_M",
+    "NO_TRIANGLE",
+    "SurfaceDistance",
+    "nearest_triangle",
+    "surface_distance",
+]
 
 MIN_INSIDE_DISTANCE_M: Final = float(np.finfo(np.float32).tiny)
 """Stored distance of an inside voxel center that lies on the surface: the smallest normal
@@ -89,14 +95,7 @@ def surface_distance(
     """
     check_edt_float32_range(grid)
     require_mesh_in_grid(surface_mesh, grid)
-    surface = material_surface(surface_mesh)
-    if surface.cut_faces == 0 and surface.internal_faces == 0:
-        bvh = TriangleBvh(surface_mesh.vertices_m, surface_mesh.faces)
-        rows = None
-    else:
-        corners = surface.triangles_m.reshape(-1, 3)
-        bvh = TriangleBvh(corners, np.arange(len(corners), dtype=np.int64).reshape(-1, 3))
-        rows = surface.face_index.astype(np.int32)
+    bvh, rows = _surface_tree(surface_mesh)
     threads = min(parallel, _MAX_THREADS)
     distance = np.zeros(grid.shape, dtype=np.float32)
     triangle = np.full(grid.shape, NO_TRIANGLE, dtype=np.int32)
@@ -114,6 +113,41 @@ def surface_distance(
     distance.flags.writeable = False
     triangle.flags.writeable = False
     return SurfaceDistance(distance_m=distance, triangle=triangle)
+
+
+def nearest_triangle(
+    surface_mesh: SurfaceMesh, points_m: NDArray[np.float64], *, parallel: int = 1
+) -> NDArray[np.int32]:
+    """The triangle of the surface of the solid nearest to each point.
+
+    For a few points: the triangle that :attr:`SurfaceDistance.triangle` holds for a voxel
+    center, without the distances of the whole grid.
+
+    Args:
+        surface_mesh: The watertight surface mesh.
+        points_m: The points, shape ``(n, 3)``.
+        parallel: Number of threads, as in :func:`surface_distance`.
+
+    Returns:
+        Rows in ``SurfaceMesh.faces``, shape ``(n,)``.
+    """
+    bvh, rows = _surface_tree(surface_mesh)
+    _, found = bvh.nearest(points_m, threads=min(parallel, _MAX_THREADS))
+    triangle: NDArray[np.int32] = (found if rows is None else rows[found]).astype(np.int32)
+    return triangle
+
+
+def _surface_tree(surface_mesh: SurfaceMesh) -> tuple[TriangleBvh, NDArray[np.int32] | None]:
+    """The tree of the surface of the union of the bodies, and the row in
+    ``SurfaceMesh.faces`` of each of its triangles (``None``: the same rows)."""
+    surface = material_surface(surface_mesh)
+    if surface.cut_faces == 0 and surface.internal_faces == 0:
+        bvh = TriangleBvh(surface_mesh.vertices_m, surface_mesh.faces)
+        return bvh, None
+    corners = surface.triangles_m.reshape(-1, 3)
+    bvh = TriangleBvh(corners, np.arange(len(corners), dtype=np.int64).reshape(-1, 3))
+    rows = surface.face_index.astype(np.int32)
+    return bvh, rows
 
 
 def require_mesh_in_grid(surface_mesh: SurfaceMesh, grid: VoxelGrid) -> None:

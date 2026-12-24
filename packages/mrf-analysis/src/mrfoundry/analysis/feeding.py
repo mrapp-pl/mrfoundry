@@ -42,9 +42,9 @@ Method
    labels of the two zones, so the result is deterministic; among routes with the same
    bottleneck, the one in this forest is reported. Every route ends at the first riser
    zone it reaches, and the routes form a tree: the route of a zone continues with the
-   route of the next zone on it. No neck joins two bodies that share no voxel face
-   (:mod:`.hot_spots`, "Bodies"), so a zone whose body has no riser zone is
-   **unfed**.
+   route of the next zone on it. No neck joins two bodies with mold between them that
+   the grid separates (:mod:`.hot_spots`, "Bodies"), so a zone whose body has no riser
+   zone is **unfed**.
 
    The widest path is our own choice: no literature was found for how to choose the route,
    and like the partition into zones (:mod:`.hot_spots`) it needs validation on the T0 and

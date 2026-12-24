@@ -23,6 +23,7 @@ from mrfoundry.mesh.surface_distance import (
     MIN_INSIDE_DISTANCE_M,
     NO_TRIANGLE,
     SurfaceDistance,
+    nearest_triangle,
     surface_distance,
 )
 
@@ -255,3 +256,16 @@ def test_the_generated_grid_carries_its_surface_mesh() -> None:
     assert without == generated  # not part of the comparison, nor of the provenance
     assert "surface_mesh" not in repr(generated)
     assert without.to_provenance() == generated.to_provenance()
+
+
+@pytest.mark.parametrize("second_x_m", [0.05, 0.02], ids=["apart", "overlapping"])
+def test_the_nearest_triangle_of_a_few_points_is_that_of_the_grid(second_x_m: float) -> None:
+    mesh = _bodies(
+        ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
+        ((second_x_m, 0.0, 0.0), (second_x_m + 0.04, 0.03, 0.03)),
+    )
+    generated = generate_voxel_grid(mesh, 0.004)
+    whole = surface_distance(generated.grid, mesh)
+    np.testing.assert_array_equal(
+        nearest_triangle(mesh, _centers(generated.grid)), whole.triangle[generated.grid.mask]
+    )

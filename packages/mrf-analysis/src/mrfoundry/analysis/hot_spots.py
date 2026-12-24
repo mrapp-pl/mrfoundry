@@ -12,9 +12,9 @@ review found no literature for it, so it needs validation on the T0 and T3 casti
 Method
 ------
 
-A **body** is a part of the solid connected through voxel faces. Every step works within one
-body: "neighbor" below means one of the 26 voxels around a voxel that lies in the same body, and
-a voxel of another body counts as outside (see "Bodies").
+A **body** is one connected piece of metal. Every step works within one body: "neighbor" below
+means one of the 26 voxels around a voxel that lies in the same body, and a voxel of another body
+counts as outside (see "Bodies").
 
 1. **Steepest ascent.** Every voxel inside the solid points to the neighbor (26-connected)
    with the steepest ascent ``(d_neighbor - d_voxel) / distance``, among the neighbors with
@@ -56,37 +56,34 @@ Bodies
 Two bodies with mold between them can have voxels that touch at an edge or a corner, up to
 ``sqrt(3)`` voxel edges apart on a cubic grid. Up to method version 3 those voxels were
 neighbors, so the analysis gave a neck, and :mod:`.feeding` a feeding route, through the mold
-(issue #2190). Since version 4 nothing joins two bodies. On a solid that is one body the two
-versions give the same result.
+(issue #2190). The voxels alone do not tell such a gap from metal that is thinner than a voxel
+or from the tip of a corner tilted against the grid, whose voxels touch in the same way. The
+surface mesh does (:attr:`~mrfoundry.analysis.edt_field.DistanceField.surface_mesh`):
 
-The voxels do not tell a gap from metal thinner than a voxel, so one casting can fall into
-several bodies, each with its own hot spot and without a neck between them:
+* Voxels connected through voxel faces are one body. Bodies closer together than the grid can
+  separate are therefore joined, as before.
+* Two voxels that touch only at an edge or a corner are in the same body when they lie in the
+  same body of the surface mesh (:func:`mrfoundry.geometry.separate_bodies.separate_bodies`:
+  shells that touch or overlap are one body, a cavity belongs to the body around it). The body
+  of a voxel is that of the surface triangle nearest to its center: a straight way from the
+  center into another body leaves the first one through its own surface.
 
-* **A thin web tilted against the grid.** Measured on two 30 mm blocks joined by a web 15 mm
-  long, at 2 mm voxels, for 60 random rotations per thickness:
+No tolerance on the grid enters. A casting that is one body never falls apart here, neither at a
+tilted corner nor in a thin tilted web, and gives the result of version 3. Measured at 2 mm voxels:
 
-  ==============  =============  ===========  ===============
-  Web, in voxels  Grids split    Most bodies  Most hot spots
-  ==============  =============  ===========  ===============
-  0.6             53             55           55
-  0.9             20             36           36
-  1.1             3              3            4
-  1.5             2              3            4
-  ==============  =============  ===========  ===============
+* A 40 mm and a 30 mm cube 0.5 to 2 voxels apart, 60 random rotations: of the 49 grids that
+  separate the cubes by faces, version 3 gave a neck on 24 and this version on none.
+* 171 random rotations each of a cube, a plate and an L, T and X junction: 11 of the 855 grids
+  hold a corner voxel without a face link to the rest. All 855 results are those of version 3.
 
-  At 1.1 and 1.5 voxels no grid lost the neck between the blocks. The grid generator warned on
-  all 240 grids. The analysis itself can
-  be silent: at 0.6 and 0.9 voxels, 6 of the 51 grids that lost the neck between the blocks
-  gave no warning here, because the thinnest-wall estimate (see "Warnings") left the web out
-  and no fragment of it was left to warn.
-* **A sharp edge or corner tilted against the grid.** Single voxels at its tip can lose the
-  faces that join them to the rest, also on a solid that the grid resolves and gives no warning
-  for: at 2 mm voxels, 2 of 171 random rotations of a 40 mm cube did, with islands of one voxel.
-
-Such a fragment is a hot spot whatever its size, because it holds the highest maximum of its
-body. It always carries the warning about its inscribed diameter while that is below
-:data:`mrfoundry.mesh.resolution.MIN_VOXELS_ACROSS_WALL` voxels. No smallest body size is
-applied: there is no source for one.
+**Without a surface mesh** (a bare voxel grid, or a mesh that is not watertight) a body is a part
+of the solid connected through voxel faces only. The choice is between two errors. Joining voxels
+at edges and corners can feed a zone through the mold, without any warning. Not joining them can
+split one casting: at 0.6 voxels of web thickness, 45 of 60 tilted grids of two blocks joined by a
+web lost the neck between the blocks. Each fragment is then a hot spot of its own, however small,
+and an unfed zone in :mod:`.feeding`. That error can be seen, so it is the one taken. The
+analyses of a casting always have the mesh; :func:`mrfoundry.workflow.analyze_hot_spots` adds it to
+a field read from a file.
 
 Threshold
 ---------
@@ -285,8 +282,7 @@ Memory and time
 
 The two loops over all neighbor pairs (steepest ascent, passes between basins) run in
 blocks of the grid; the rest works on the inside voxels with int32 indices. Peak memory is
-about 30 bytes per inside voxel plus 8 bytes per grid cell on top of the field (measured 10 %
-more on two bodies, which keep a body label per inside voxel), more when
+about 30 bytes per inside voxel plus 8 bytes per grid cell on top of the field, more when
 the field has many spurious maxima (about 70 bytes per inside voxel on a tilted plate with
 one maximum per thousand voxels). The thinnest-wall estimate of the warning above (see
 "Warnings") runs before the loops; it needs about 9 bytes per grid cell (measured on a
@@ -296,6 +292,12 @@ adds about 10 to 20 % to the time of :func:`find_hot_spots` (0.08 to 0.15 s of 0
 0.75 s, measured on a block, a plate and a block with a fin of 160^3 cells). For a field
 measured to the surface it also runs the distance transform of the grid (13 bytes per grid cell
 and the time of one ``edt`` call more).
+
+The surface mesh is read only when voxels without a face link touch and the mesh has several
+shells. For two tilted boxes of 6.8 million cells and 24 triangles that took 0.4 to 0.5 s on top of
+1.7 s. It grows with the triangles: 1 million triangles in three nested spheres (4.3 million cells)
+took 9 s and 640 MB instead of 115 MB, and 37 s for a field without its nearest triangles (one read
+from a file), which are then looked up again.
 
 Feeding-zone moduli
 -------------------
@@ -330,6 +332,7 @@ from mrfoundry.analysis.modulus import (
 )
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
+from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.mesh import checked_total_volume_m3
 from mrfoundry.mesh.resolution import (
     MIN_VOXELS_ACROSS_WALL,
@@ -338,6 +341,7 @@ from mrfoundry.mesh.resolution import (
     voxels_across_wall_range,
     wall_resolution_check,
 )
+from mrfoundry.mesh.surface_distance import nearest_triangle
 
 __all__ = [
     "DEFAULT_MIN_PROMINENCE_DIAGONALS",
@@ -615,6 +619,81 @@ def _steepest_ascent_codes(
             np.copyto(best, slope, where=better)
             np.copyto(code, np.uint8(k), where=better)
     return codes
+
+
+def _body_grid(field: DistanceField) -> NDArray[np.int32] | None:
+    """Label of the body of every inside voxel, 0 outside (module docstring, "Bodies"), or
+    ``None`` when no voxel has a neighbor in another body."""
+    # heavy: keep them off the import path of the CLI
+    from scipy import ndimage
+    from scipy.sparse import coo_array
+    from scipy.sparse.csgraph import connected_components
+
+    grid = field.grid
+    parts: NDArray[np.int32]
+    parts, count = ndimage.label(grid.mask, output=np.int32)
+    if count < 2:
+        return None
+    cell_a, cell_b = _touching_parts(parts)
+    if cell_a.size == 0:
+        return None
+    first, second = parts.reshape(-1)[cell_a], parts.reshape(-1)[cell_b]
+    joined = _same_mesh_body(field, cell_a, cell_b)
+    links = coo_array(
+        (np.ones(np.count_nonzero(joined), dtype=bool), (first[joined], second[joined])),
+        shape=(count + 1, count + 1),
+    )
+    _, label = connected_components(links, directed=False)
+    if np.array_equal(label[first], label[second]):
+        return None
+    # Part 0 is the outside and has no link, so its label is its own.
+    bodies: NDArray[np.int32] = np.where(label == label[0], 0, label + 1).astype(np.int32)[parts]
+    return bodies
+
+
+def _touching_parts(
+    parts: NDArray[np.int32],
+) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+    """Flat grid indices of the voxel pairs that touch at an edge or a corner and lie in
+    different parts (labels above 0)."""
+    _, ny, nz = parts.shape
+    cells_a: list[NDArray[np.int64]] = []
+    cells_b: list[NDArray[np.int64]] = []
+    for i0, i1 in _blocks(parts.shape):
+        block = _padded_block(parts, i0, i1, 0)
+        here = _shifted(block, (0, 0, 0))
+        for offset in _HALF_OFFSETS:
+            if sum(map(abs, offset)) == 1:
+                continue  # voxels that share a face lie in one part
+            there = _shifted(block, offset)
+            cell = i0 * ny * nz + np.flatnonzero((here > 0) & (there > 0) & (there != here))
+            cells_a.append(cell)
+            cells_b.append(cell + (offset[0] * ny + offset[1]) * nz + offset[2])
+    return np.concatenate(cells_a), np.concatenate(cells_b)
+
+
+def _same_mesh_body(
+    field: DistanceField, cell_a: NDArray[np.int64], cell_b: NDArray[np.int64]
+) -> NDArray[np.bool_]:
+    """Whether the two voxels of each pair (flat grid indices) lie in the same body of the
+    surface mesh; ``False`` when no mesh tells (module docstring, "Bodies")."""
+    mesh = field.surface_mesh
+    if mesh is None or not mesh.is_watertight:
+        return np.zeros(cell_a.size, dtype=bool)
+    body_of_face = separate_bodies(mesh)
+    if not body_of_face.any():
+        return np.ones(cell_a.size, dtype=bool)
+    # The surface point nearest to a point of the solid lies on the body that holds the point.
+    cells, row = np.unique(np.concatenate([cell_a, cell_b]), return_inverse=True)
+    if field.triangle is not None:
+        triangle = field.triangle.reshape(-1)[cells]
+    else:
+        index = np.unravel_index(cells, field.grid.shape)
+        centers = [field.grid.centers_m(axis)[index[axis]] for axis in range(3)]
+        triangle = nearest_triangle(mesh, np.column_stack(centers))
+    body = body_of_face[triangle][row]
+    same: NDArray[np.bool_] = body[: cell_a.size] == body[cell_a.size :]
+    return same
 
 
 def _basin_passes(
@@ -936,17 +1015,12 @@ def find_hot_spots(
     # Before the steps below, so its working memory does not add to theirs.
     wall_warnings = _thin_wall_warnings(field, values)
 
-    # Bodies: the parts of the solid connected through voxel faces. None when there is only
-    # one, and then nothing below looks at them.
+    # Bodies: None when no two neighboring voxels lie in different bodies, and then nothing
+    # below looks at them.
     from scipy import ndimage  # heavy: keep it off the import path of the CLI
 
-    body_grid: NDArray[np.int32] | None
-    body_grid, body_count = ndimage.label(grid.mask, output=np.int32)
-    body: NDArray[np.int32] | None = None
-    if body_grid is not None and body_count > 1:
-        body = body_grid[grid.mask]
-    else:
-        body_grid = None
+    body_grid = _body_grid(field)
+    body: NDArray[np.int32] | None = None if body_grid is None else body_grid[grid.mask]
 
     def neighbors(
         ids: NDArray[np.integer[Any]] | None, offset: tuple[int, int, int]

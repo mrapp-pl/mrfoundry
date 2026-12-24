@@ -97,7 +97,7 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final
 
 import numpy as np
@@ -159,7 +159,7 @@ class FeedingZone:
         inscribed_radius_m: Distance field at the hot spot: the radius of the largest
             inscribed sphere.
         prominence_m: Prominence of the hot spot; ``None`` for the highest hot spot of a
-            body connected through voxel faces.
+            connected body.
         volume_m3: Voxel volume of the zone.
         modulus_m: Modulus ``V/A`` of the zone; ``None`` when it is undefined (a warning
             says why).
@@ -322,6 +322,9 @@ def analyze_hot_spots(
             f"got {type(source).__name__}"
         )
     _check_mesh_bounds(field, mesh)
+    if field.surface_mesh is None:
+        # A stored field: the mesh tells its bodies apart as it does for a fresh one.
+        field = replace(field, surface_mesh=mesh)
     if report_stage is not None:
         report_stage(STAGE_HOT_SPOTS)
     start = time.perf_counter()

@@ -1,10 +1,12 @@
-"""Bodies that share no voxel face are separate: no zone, neck or route joins them (issue #2190).
+"""No zone, neck or route joins two bodies through the mold, and one casting stays whole (#2190).
 
-Voxels that touch only at an edge or a corner are still neighbors within a body. Fictitious solids
-and synthetic fields only.
+Voxels that touch only at an edge or a corner are neighbors when the surface mesh has them in one
+body. Without a mesh they are not. Fictitious solids and synthetic fields only.
 """
 
 from __future__ import annotations
+
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -12,8 +14,10 @@ import trimesh
 from scipy import ndimage
 from scipy.spatial.transform import Rotation
 
+from mrfoundry.analysis import hot_spots
 from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
 from mrfoundry.analysis.feeding import FEEDING_UNFED_ZONE_QUANTITY, feeding_routes
+from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
     HotSpot,
@@ -22,7 +26,7 @@ from mrfoundry.analysis.hot_spots import (
 )
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.mesh import GeneratedVoxelGrid, VoxelGrid, generate_voxel_grid
+from mrfoundry.mesh import VoxelGrid, generate_voxel_grid
 
 H = 0.002
 """Grid spacing of the generated grids, in meters."""
@@ -84,7 +88,7 @@ def test_two_tilted_cubes_have_no_neck_when_no_voxel_face_joins_them() -> None:
 
 
 @pytest.mark.parametrize("offset", [(5, 5, 0), (5, 5, 5)], ids=["edge", "corner"])
-def test_blocks_that_touch_at_a_voxel_edge_or_corner_are_separate(
+def test_without_a_mesh_blocks_that_touch_at_a_voxel_edge_or_corner_are_separate(
     offset: tuple[int, int, int],
 ) -> None:
     mask = np.zeros((12, 12, 12), dtype=bool)
@@ -159,52 +163,118 @@ def test_every_body_gives_the_result_it_gives_alone(levels: int | None, threshol
     assert bodies_seen > 60
 
 
-def _web_casting(web_voxels: float, rotation: Rotation) -> GeneratedVoxelGrid:
-    """One body: two 30 mm blocks joined by a web 15 mm long."""
-    solid = t0.boxes_union_mesh(
-        [
-            ((0.0, 0.0, 0.0), (0.03, 0.03, 0.03)),
-            ((0.03, 0.0, 0.014), (0.045, 0.03, 0.014 + web_voxels * H)),
-            ((0.045, 0.0, 0.0), (0.075, 0.03, 0.03)),
-        ]
-    )
-    return generate_voxel_grid(_rotated(solid, rotation), H)
+def _joined_everywhere(field: DistanceField) -> HotSpotAnalysis:
+    """The analysis with every voxel a neighbor of its 26 (method version 3)."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(hot_spots, "_body_grid", lambda field: None)
+        return find_hot_spots(field)
 
 
-@pytest.mark.parametrize("web_voxels", [0.6, 0.9, 1.1, 1.5])
-def test_a_thin_tilted_web_can_split_and_the_grid_warns(web_voxels: float) -> None:
-    """The side effect stated in the module docstring, "Bodies"."""
+def _assert_same(analysis: HotSpotAnalysis, expected: HotSpotAnalysis) -> None:
+    assert analysis.to_provenance() == expected.to_provenance()
+    np.testing.assert_array_equal(analysis.zones, expected.zones)
+
+
+BLOCKS_AND_WEB = "two 30 mm blocks joined by a web 15 mm long"
+
+
+def _web_casting(web_voxels: float, *, merged: bool, rotation: Rotation) -> SurfaceMesh:
+    """:data:`BLOCKS_AND_WEB`: one shell, or three shells that overlap by 1 mm."""
+    top = 0.014 + web_voxels * H
+    blocks = [((0.0, 0.0, 0.0), (0.03, 0.03, 0.03)), ((0.045, 0.0, 0.0), (0.075, 0.03, 0.03))]
+    if merged:
+        solid = t0.boxes_union_mesh([*blocks, ((0.03, 0.0, 0.014), (0.045, 0.03, top))])
+    else:
+        boxes = [*blocks, ((0.029, 0.001, 0.014), (0.046, 0.029, top))]
+        solid = trimesh.util.concatenate([trimesh.creation.box(bounds=box) for box in boxes])
+    return _rotated(solid, rotation)
+
+
+@pytest.mark.parametrize("merged", [True, False], ids=["one_shell", "overlapping_shells"])
+@pytest.mark.parametrize("web_voxels", [0.6, 0.9])
+def test_a_thin_tilted_web_does_not_split_the_casting(web_voxels: float, merged: bool) -> None:
     rng = np.random.default_rng(5)
     split = 0
-    for _ in range(8):
-        generated = _web_casting(web_voxels, Rotation.random(random_state=rng))
-        assert generated.warnings  # the web has too few voxels across, split or not
-        labels, parts = ndimage.label(generated.grid.mask)
-        analysis = find_hot_spots(distance_field_m(generated))
-        assert len(analysis.hot_spots) >= parts
-        split += parts > 1
-        sizes = np.bincount(labels.ravel())
-        for spot in analysis.hot_spots:
-            if sizes[labels[spot.peak_index]] < 100:  # a fragment, not one of the blocks
-                assert HOT_SPOT_VOXELS_ACROSS_QUANTITY in {w.quantity for w in spot.warnings}
-    if web_voxels < 1.0:
-        assert split > 0
+    for _ in range(6):
+        mesh = _web_casting(web_voxels, merged=merged, rotation=Rotation.random(random_state=rng))
+        generated = generate_voxel_grid(mesh, H)
+        field = distance_field_m(generated)
+        split += _face_parts(generated.grid) > 1
+        _assert_same(find_hot_spots(field), _joined_everywhere(field))
+    assert split > 0  # the voxel faces alone do split it
 
 
-def test_an_island_at_the_corner_of_a_tilted_cube_is_a_hot_spot_that_warns() -> None:
+def test_a_corner_voxel_of_a_tilted_cube_belongs_to_the_cube() -> None:
     """The corner of a tilted cube can hold a voxel that no face joins to the rest."""
-    cube = t0.cube(0.04).mesh
-    # One of the few rotations that give an island: 2 of 171 random ones did.
+    # One of the few rotations that give one: 2 of 171 random ones did.
     rotation = Rotation.from_euler("xyz", (-18, -4, -146), degrees=True)
-    mesh = SurfaceMesh.from_arrays(
-        rotation.apply(cube.vertices_m), cube.faces, merge_vertices=False
-    )
+    mesh = _rotated(t0.cube(0.04).mesh.to_trimesh(), rotation)
     generated = generate_voxel_grid(mesh, H)
     assert _face_parts(generated.grid) == 3
-    first, *islands = find_hot_spots(distance_field_m(generated)).hot_spots
-    assert not generated.warnings
+    field = distance_field_m(generated)
+    analysis = find_hot_spots(field)
+    assert len(analysis.hot_spots) == 1
+    assert analysis.warnings == ()
+    _assert_same(analysis, _joined_everywhere(field))
+    assert hot_spot_convergence(mesh, H).agrees
+
+    # Without the mesh nothing tells the corner from another body: it warns.
+    first, *islands = find_hot_spots(replace(field, surface_mesh=None)).hot_spots
     assert not first.warnings
     assert islands
     for island in islands:
-        assert island.zone_voxel_count == 1
         assert [w.quantity for w in island.warnings] == [HOT_SPOT_VOXELS_ACROSS_QUANTITY]
+
+
+def _tilted_boxes(
+    *boxes: tuple[tuple[float, float, float], float], void: int | None = None
+) -> SurfaceMesh:
+    """Cubes given by center and edge, in one mesh; ``void`` is the row of a cavity."""
+    parts = []
+    for number, (center, edge) in enumerate(boxes):
+        cube = trimesh.creation.box((edge, edge, edge))
+        cube.apply_translation(center)
+        if number == void:
+            cube.invert()
+        parts.append(cube)
+    rotation = Rotation.from_euler("z", 45, degrees=True)
+    return _rotated(trimesh.util.concatenate(parts), rotation)
+
+
+def test_a_body_in_the_cavity_of_another_is_separate() -> None:
+    middle = (0.0, 0.0, 0.0)
+    cavity = 0.03 + 2 * 1.2 * H
+    mesh = _tilted_boxes((middle, 0.06), (middle, cavity), (middle, 0.03), void=1)
+    generated = generate_voxel_grid(mesh, H)
+    assert _face_parts(generated.grid) == 2
+    assert _corner_parts(generated.grid) == 1
+    analysis = find_hot_spots(distance_field_m(generated))
+    zone_part = {
+        (int(part), int(analysis.zones[tuple(index)]))
+        for part, index in _voxels_of_parts(generated.grid)
+    }
+    assert len({zone for _, zone in zone_part}) == len(zone_part)  # no zone spans both
+    assert [spot.prominence_m for spot in analysis.hot_spots].count(None) == 2
+
+
+def _voxels_of_parts(grid: VoxelGrid) -> list[tuple[int, tuple[int, ...]]]:
+    labels = ndimage.label(grid.mask)[0]
+    return [(int(labels[tuple(i)]), tuple(i)) for i in np.argwhere(grid.mask).tolist()]
+
+
+def test_the_stored_and_the_fresh_field_tell_the_bodies_apart_alike() -> None:
+    """A stored field has no nearest triangles; they are looked up where bodies touch."""
+    mesh = _two_cubes(0.0016, Rotation.from_euler("z", 45, degrees=True))
+    field = distance_field_m(generate_voxel_grid(mesh))
+    assert field.triangle is not None
+    _assert_same(find_hot_spots(replace(field, triangle=None)), find_hot_spots(field))
+
+
+def test_an_open_mesh_does_not_tell_bodies_apart() -> None:
+    mesh = _two_cubes(0.0016, Rotation.from_euler("z", 45, degrees=True))
+    field = distance_field_m(generate_voxel_grid(mesh))
+    opened = SurfaceMesh.from_arrays(mesh.vertices_m, mesh.faces[1:], merge_vertices=False)
+    _assert_same(
+        find_hot_spots(replace(field, surface_mesh=opened)),
+        find_hot_spots(replace(field, surface_mesh=None)),
+    )
