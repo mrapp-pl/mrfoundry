@@ -163,7 +163,9 @@ stored description of the grid as a table with one row per stored value, named b
 path (for example `generation.estimate_passes[0].fill_check.mesh_volume_m3`), in SI units: the
 generator name and version, the shape, spacing and origin, the number of inside cells, the
 SHA-256 of the voxel mask, the requested spacing, how the thinnest wall was estimated (every
-grid pass with its fill check), the voxels required across the wall, and the grid warnings.
+grid pass with its fill check), the voxels required across the wall, the voxel spacing that the
+thin-section warning proposes and whether it was confirmed (`null` without a proposal), and the
+grid warnings.
 Every number is the exact stored value, with its SI unit (`m`, `m3`, ...) from the suffix of
 its key, or none for a count or a ratio; a number under a key without a known unit is shown
 without one. It is there for checking and reproducing a result, not for reading line by line.
