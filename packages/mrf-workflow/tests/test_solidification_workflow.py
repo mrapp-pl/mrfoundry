@@ -1138,8 +1138,8 @@ def test_a_run_without_an_occasion_for_it_does_not_warn() -> None:
     found = _warned(
         settings=RunSettings(end_time_s=200.0, stop_when_solid=True),
         materials=by_id(alloy(), dry, contact(1000.0)),
-        sand_thickness_m=0.2,
-        spacing_m=0.01,
+        sand_thickness_m=0.1,
+        spacing_m=0.005,
     )
     assert found == {f"contact_{SAND}.heat_transfer_coefficient_w_per_m2_k"}
 
