@@ -108,10 +108,12 @@ class SelectedRisers:
         zones: The labels of the zones.
         analysis: The analysis of the project that the zones were found on. In another one the
             same numbers can mean other zones.
+        min_prominence_m: The hot spot threshold that they were found with, for the same reason.
     """
 
     zones: tuple[int, ...]
     analysis: AnalysisRecord
+    min_prominence_m: float
 
 
 @dataclass(frozen=True, eq=False)

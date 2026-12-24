@@ -604,7 +604,7 @@ FEEDING_ZONES: Final = Tool(
 
 _DEFICIT_ERROR: Final = (
     "How much larger the true deficit can be at most on this route, because of the voxel grid. "
-    "Null when no bound is known; that does not mean that there is no error."
+    "It can also be smaller, and no bound is given for that. Null when no bound is known."
 )
 
 
@@ -615,25 +615,28 @@ class RouteNeckOutput(ToolOutput):
     position_m: Point
     neck_radius_m: Meters
     far_peak_zone: Count = Field(
-        description="Zone with the largest hot spot that is fed through this neck."
+        description="Zone with the largest hot spot among the zones of this route before the neck."
     )
     far_peak_radius_m: Meters = Field(description="Inscribed radius of that hot spot.")
     deficit_m: Meters = Field(
-        description="How much smaller the radius of the neck is than that inscribed radius."
+        description="How much smaller the radius of the neck is than that inscribed radius. "
+        "Another route through the same neck can have a larger one."
     )
     deficit_error_m: Meters | None = Field(description=_DEFICIT_ERROR)
 
 
 class FeedingRouteOutput(ToolOutput):
     zone: Count = Field(description="A zone without a riser.")
-    has_route_to_riser: bool = Field(
+    is_connected_to_riser: bool = Field(
         description="Whether necks join the zone to one with a riser. It does not mean that the "
         "riser feeds the zone: see the deficit."
     )
     riser_zone: Count | None = Field(description="Zone with the riser at the end of the route.")
-    route_zones: tuple[Count, ...] = Field(description="Zones of the route, the riser zone last.")
-    necks: tuple[RouteNeckOutput, ...] = Field(
-        description="Necks of the route, the one next to the riser last."
+    route_zones: tuple[Count, ...] | None = Field(
+        description="Zones of the route, the riser zone last. Null without a route."
+    )
+    necks: tuple[RouteNeckOutput, ...] | None = Field(
+        description="Necks of the route, the one next to the riser last. Null without a route."
     )
     bottleneck_radius_m: Meters | None = Field(
         description="Radius of the narrowest neck of the route; null without a route."
@@ -645,7 +648,8 @@ class FeedingRouteOutput(ToolOutput):
     max_deficit_error_m: Meters | None = Field(description=_DEFICIT_ERROR)
     inversion_far_zone: Count | None = Field(
         description="A zone farther from the riser with a larger hot spot than "
-        "inversion_near_zone, so that padding of the necks is not enough. Null without one."
+        "inversion_near_zone, so that padding of the necks is not enough. Null when there is "
+        "none, or none larger than min_prominence_m."
     )
     inversion_near_zone: Count | None
 
@@ -674,9 +678,9 @@ def _route_output(
     far_zone, near_zone = route.inversion or (None, None)
     return FeedingRouteOutput(
         zone=route.zone,
-        has_route_to_riser=route.fed,
+        is_connected_to_riser=route.fed,
         riser_zone=route.riser_zone,
-        route_zones=route.zones if route.fed else (),
+        route_zones=route.zones if route.fed else None,
         necks=tuple(
             RouteNeckOutput(
                 number=neck_numbers[
@@ -692,7 +696,9 @@ def _route_output(
                 deficit_error_m=neck.deficit_error_m,
             )
             for neck in route.necks
-        ),
+        )
+        if route.fed
+        else None,
         bottleneck_radius_m=route.bottleneck_radius_m,
         # The function gives 0 without a route, which reads like a route without a deficit.
         max_deficit_m=route.max_deficit_m if route.fed else None,
@@ -703,19 +709,25 @@ def _route_output(
 
 
 def _feeding_routes(inputs: AnalysisInput, context: ToolContext) -> ToolResult[FeedingRoutes]:
+    _model_reference(context)
+    number, record = _select_analysis(context.loaded.project.analyses, inputs.analysis_number)
     risers = context.risers
     if risers is None or not risers.zones:
         raise ToolRefusedError(
             "no zones with a riser are selected, and there is no default; the engineer selects "
             "them in the Feeding zones panel"
         )
-    number, record = _select_analysis(context.loaded.project.analyses, inputs.analysis_number)
     if record != risers.analysis:
         raise ToolRefusedError(
             f"the zones with a riser were not selected for analysis {number}, where the same "
             "numbers can mean other zones; the engineer selects them again"
         )
     _, _, result, shortfall_m, warnings = _hot_spots(inputs, context)
+    if not math.isclose(result.min_prominence_m, risers.min_prominence_m):
+        raise ToolRefusedError(
+            "the zones with a riser were selected with another hot spot threshold, where the same "
+            "numbers can mean other zones; the engineer selects them again"
+        )
     feeding = feeding_routes(result.hot_spots, risers.zones)
     numbers = {(neck.zone_a, neck.zone_b): i for i, neck in enumerate(result.necks, 1)}
     return ToolResult(

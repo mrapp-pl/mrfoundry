@@ -530,8 +530,8 @@ def _neck_errors(resolved: ResolvedAnswer) -> list[AnswerPart]:
 def _deficit_errors(
     resolved: ResolvedAnswer, log: CallLog, wording: Wording, user_texts: Sequence[str]
 ) -> list[AnswerPart]:
-    """Say for every deficit of a feeding route in an answer how much larger it can be."""
-    records = {record.call_id: record for record in log.records}
+    """Say for every deficit of a feeding route in an answer how far off it can be."""
+    records: dict[str | None, ToolCallRecord] = {one.call_id: one for one in log.records}
     paths = dict.fromkeys(
         (segment.call_id, f"{match[1]}_error_m")
         for segment in resolved.segments
@@ -539,15 +539,18 @@ def _deficit_errors(
     )
     parts = []
     for call_id, path in paths:
-        entry = CallView(records[call_id]).entry(path) if call_id in records else None
+        record = records.get(call_id)
+        if record is None or record.output is None:
+            continue
+        # The engineer can change the selection between two calls.
+        risers = ", ".join(map(str, record.output.data["riser_zones"]))
+        text = f"Deficit of radius (zones with a riser: {risers}): taken from the voxel grid. "
+        entry = CallView(record).entry(path)
         if entry is None or entry.value is None:
-            text = (
-                "Deficit of radius: taken from the voxel grid. The true one can be larger, and no "
-                "bound for that is known."
-            )
+            text += "It can be too small or too large, and no bound for that is known."
             parts.append(AnswerPart(AnswerPartKind.REMARK, text, call_id, path))
         else:
-            text = "Deficit of radius: the voxel grid can make it too small on this route; {}"
+            text += "It can be too large, with no bound given, or too small, by at most this: {}"
             parts.append(_remark(text, call_id, path, log, wording, user_texts))
     return list({part.text: part for part in reversed(parts)}.values())[::-1]
 

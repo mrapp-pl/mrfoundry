@@ -250,7 +250,7 @@ def test_quantities_of_every_step_are_known(name: str) -> None:
     assert name in PROGRAM_QUANTITIES
 
 
-def test_there_are_four_tools_and_all_are_read_only() -> None:
+def test_there_are_five_tools_and_all_are_read_only() -> None:
     registry = read_only_registry()
     assert [tool.name for tool in registry.read_only] == [
         "model_summary",
@@ -1089,7 +1089,8 @@ def four_cubes(tmp_path_factory: pytest.TempPathFactory) -> ToolContext:
 
 def _with_risers(context: ToolContext, *zones: int) -> ToolContext:
     analysis = context.loaded.project.analyses[-1]
-    return dataclasses.replace(context, risers=SelectedRisers(zones, analysis))
+    threshold_m = math.hypot(*analysis.spacing_m)  # the default of the hot spots
+    return dataclasses.replace(context, risers=SelectedRisers(zones, analysis, threshold_m))
 
 
 def test_feeding_routes_are_those_of_the_calculation(four_cubes: ToolContext) -> None:
@@ -1106,7 +1107,7 @@ def test_feeding_routes_are_those_of_the_calculation(four_cubes: ToolContext) ->
     for shown, route in zip(data["routes"], expected.routes, strict=True):
         for key in ("riser_zone", "bottleneck_radius_m", "max_deficit_error_m"):
             assert shown[key] == getattr(route, key)
-        for neck, check in zip(shown["necks"], route.necks, strict=True):
+        for neck, check in zip(shown["necks"] or (), route.necks, strict=True):
             assert {key: getattr(check, key) for key in neck if key != "number"} == {
                 key: value for key, value in neck.items() if key != "number"
             }
@@ -1120,7 +1121,7 @@ def test_feeding_routes_agree_with_the_hand_calculation(four_cubes: ToolContext)
     assert through_the_small_cube["route_zones"] == (2, 3, 1)
     assert direct["route_zones"] == (3, 1)
     for route, true_deficit_m in ((through_the_small_cube, 0.03), (direct, 0.02)):
-        assert route["has_route_to_riser"] is True
+        assert route["is_connected_to_riser"] is True
         too_small_m = true_deficit_m - route["max_deficit_m"]
         rounding_m = 1e-8  # the distances are stored in single precision
         assert -rounding_m <= too_small_m <= route["max_deficit_error_m"]
@@ -1129,9 +1130,15 @@ def test_feeding_routes_agree_with_the_hand_calculation(four_cubes: ToolContext)
     assert through_the_small_cube["inversion_near_zone"] == 3
     assert direct["inversion_far_zone"] is None
     # Nothing reads like a route without a deficit.
-    assert alone["has_route_to_riser"] is False
-    assert (alone["route_zones"], alone["necks"]) == ((), ())
-    for key in ("riser_zone", "bottleneck_radius_m", "max_deficit_m", "max_deficit_error_m"):
+    assert alone["is_connected_to_riser"] is False
+    for key in (
+        "route_zones",
+        "necks",
+        "riser_zone",
+        "bottleneck_radius_m",
+        "max_deficit_m",
+        "max_deficit_error_m",
+    ):
         assert alone[key] is None
 
 
@@ -1140,7 +1147,7 @@ def test_a_neck_has_the_same_number_in_both_tools(four_cubes: ToolContext) -> No
     necks = _output(_run(context, "feeding_zones"))["necks"]
     routes = _output(_run(context, "feeding_routes"))["routes"]
     assert [neck["number"] for neck in routes[0]["necks"]] == [2, 1]
-    for neck in (neck for route in routes for neck in route["necks"]):
+    for neck in (neck for route in routes for neck in route["necks"] or ()):
         same = necks[neck["number"] - 1]
         assert {same["zone_a"], same["zone_b"]} == {neck["near_zone"], neck["far_zone"]}
         assert same["neck_radius_m"] == neck["neck_radius_m"]
@@ -1195,29 +1202,29 @@ def _answer_about_routes(context: ToolContext, answer: str) -> Answer:
     [
         (
             "/routes/0/max_deficit_m",
-            "largest deficit of radius of the route from zone 2: ",
-            "Deficit of radius: the voxel grid can make it too small on this route; largest "
-            "error of the largest deficit of radius of the route from zone 2: ",
+            "largest deficit of radius on the route of zone 2: 30.0 mm",
+            "Deficit of radius (zones with a riser: 1): taken from the voxel grid. It can be too "
+            "large, with no bound given, or too small, by at most this: largest shortfall of the "
+            "largest deficit on the route of zone 2: 5.71 mm",
         ),
         (
             "/routes/0/necks/1/deficit_m",
-            "deficit of radius of neck 1 of the route from zone 2: ",
-            "Deficit of radius: the voxel grid can make it too small on this route; ",
+            "deficit of radius on the route of neck 1 of zone 2: 30.0 mm",
+            "Deficit of radius (zones with a riser: 1): ",
         ),
         (
             "/routes/0/necks/1/neck_radius_m",
-            "radius of neck 1 of the route from zone 2: ",
+            "radius of neck 1 of zone 2: 7.50 mm",
             "Radius of a neck: ",
         ),
         (
             "/routes/1/bottleneck_radius_m",
-            "radius of the narrowest neck of the route from zone 3: ",
+            "radius of the narrowest neck on the route of zone 3: 7.50 mm",
             "Radius of a neck: ",
         ),
         (
             "/routes/0/necks/0/far_peak_radius_m",
-            "largest inscribed radius on the side away from the riser of neck 2 of the route "
-            "from zone 2: ",
+            "largest inscribed radius on the route before the neck of neck 2 of zone 2: 37.5 mm",
             "Inscribed radius of analysis 1: ",
         ),
     ],
@@ -1239,4 +1246,58 @@ def test_a_deficit_without_a_bound_says_so(
     assert _output(_run(context, "feeding_routes"))["routes"][0]["max_deficit_error_m"] is None
     answer = _answer_about_routes(context, "The result: [[call-1:/routes/0/max_deficit_m]].")
     (part,) = _remarks(answer)
-    assert "The true one can be larger, and no bound for that is known." in part.text
+    assert "It can be too small or too large, and no bound for that is known." in part.text
+
+
+def test_routes_through_one_neck_can_have_different_deficits(four_cubes: ToolContext) -> None:
+    routes = _output(_run(_with_risers(four_cubes, 1), "feeding_routes"))["routes"]
+    (_, shared), (alone,) = routes[0]["necks"], routes[1]["necks"]
+    assert shared["number"] == alone["number"] == 1
+    # By hand: 40 - 10 = 30 mm for the cube of 80 mm, 30 - 10 = 20 mm for that of 60 mm.
+    assert (shared["far_peak_zone"], alone["far_peak_zone"]) == (2, 3)
+    assert shared["deficit_m"] == pytest.approx(0.03)
+    assert alone["deficit_m"] == pytest.approx(0.02)
+
+
+def test_a_project_without_an_analysis_is_the_first_reason(tmp_path: Path) -> None:
+    solid = t0.cube(0.1)
+    loaded = _write_project(tmp_path, solid.mesh, analyze=False)
+    error = _run(ToolContext(loaded=loaded, readers=STL_ONLY), "feeding_routes").error
+    assert error is not None
+    assert "no analysis" in error.message
+
+
+def test_risers_of_another_threshold_are_not_used(four_cubes: ToolContext) -> None:
+    (analysis,) = four_cubes.loaded.project.analyses
+    context = dataclasses.replace(four_cubes, risers=SelectedRisers((3,), analysis, 0.025))
+    error = _run(context, "feeding_routes").error
+    assert error is not None
+    assert "another hot spot threshold" in error.message
+
+
+def test_a_changed_selection_is_named_with_the_deficits(four_cubes: ToolContext) -> None:
+    log = CallLog()
+    for zone in (1, 2):
+        context = _with_risers(four_cubes, zone)
+        execute(read_only_registry(), log, context, "feeding_routes", {})
+    text = "[[call-1:/routes/1/max_deficit_m]]\n[[call-2:/routes/1/max_deficit_m]]"
+    resolved = resolve_answer(text, log=log, wording=ENGLISH)
+    first, second = (x.text for x in answering._deficit_errors(resolved, log, ENGLISH, ()))
+    assert "(zones with a riser: 1)" in first
+    assert "(zones with a riser: 2)" in second
+
+
+@pytest.mark.parametrize(
+    ("path", "text"),
+    [
+        ("/riser_zones/0", "zone with a riser, entry 1: 1 (entered"),
+        ("/routes/0/route_zones/1", "zone on the route, entry 2 of zone 2: 3"),
+        ("/routes/0/route_zones:count", "number of zones on the route of zone 2: 3"),
+        ("/routes/2/is_connected_to_riser", "connection to a zone with a riser of zone 4: no"),
+    ],
+)
+def test_other_values_of_a_route_read_clearly(
+    four_cubes: ToolContext, path: str, text: str
+) -> None:
+    answer = _answer_about_routes(_with_risers(four_cubes, 1), f"The result: [[call-1:{path}]].")
+    assert f"The result: {text}" in answer.text
