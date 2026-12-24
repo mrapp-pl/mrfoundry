@@ -392,6 +392,27 @@ def test_the_name_of_an_ascii_solid_is_free_text(tmp_path: Path, name: str) -> N
     assert result.warnings == expected.warnings
 
 
+@pytest.mark.parametrize("last_line_end", ["", "\n"])
+@pytest.mark.parametrize("joined", ["first", "last", "last-after-endsolid"])
+def test_ascii_stl_with_a_solid_on_a_single_line_is_refused(
+    tmp_path: Path, joined: str, last_line_end: str
+) -> None:
+    # Such a file lost line ends. The text after the keyword is not a name but the geometry of a
+    # whole body, which must not be dropped without a word.
+    casting, riser = (text.rstrip("\n") for text in _two_solid_ascii_mm())
+    if joined == "first":
+        opening, closing = casting.rsplit("\n", 1)
+        text = f"{opening.replace(chr(10), ' ')}\n{closing}\n{riser}"
+    else:
+        opening, closing = riser.rsplit("\n", 1)
+        between = "\n" if joined == "last" else " "
+        text = f"{casting}{between}{opening.replace(chr(10), ' ')} {closing}"
+    path = tmp_path / "joined.stl"
+    path.write_text(text + last_line_end, encoding="ascii")
+    with pytest.raises(ModelImportError):
+        StlReader().read(path, "mm")
+
+
 def _ascii_block_stl() -> bytes:
     return trimesh.exchange.stl.export_stl_ascii(_block_m()).encode("ascii")
 
