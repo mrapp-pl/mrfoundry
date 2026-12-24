@@ -319,6 +319,7 @@ def _limit_problem(number: TextNumber, source: LogSource, value: Fraction) -> Re
 # ---------------------------------------------------------------------------
 
 _WARNING_RE: Final = any_of("warning", "outside")
+_FLAW_RE: Final = any_of("flaws")
 _INSIDE_RE: Final = any_of("inside")
 _NEGATION_RE: Final = any_of("negation")
 _BUT_RE: Final = any_of("but")
@@ -906,7 +907,10 @@ def _answer_reasons(context: TextContext, numbers: Sequence[CheckedNumber]) -> t
             end = start + len(clause)
             if count and not sentence[0].endswith("?"):
                 denied = _NEGATION_RE.search(rest) is not None
-                is_plain = not context.unknown_words(start, end) and not _INSIDE_RE.search(rest)
+                unknown = [
+                    w for w in context.unknown_words(start, end) if not _FLAW_RE.fullmatch(w)
+                ]
+                is_plain = not unknown and not _INSIDE_RE.search(rest)
                 told = told or (is_plain and not denied)
             start = end
             if match := _BUT_RE.match(context.text, start):

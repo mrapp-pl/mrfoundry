@@ -310,7 +310,6 @@ LEXICON: Final = Lexicon(
         r"suggested|proposed|chosen|well|slightly|clearly|far|fine|good|sits?|stands?|place|put|feeds?|"
         r"fed(?: by)?|given by|followed by|(?:do|does)(?: not|n't) need|enough|sufficient|"
         r"please|treat(?: it| this)? with (?:care|caution)|verify|check|confirm|sections?|other|"
-        r""
         r"comparison|enters? the mou?ld|into the mou?ld|whole|entire|single|feeding|thermal|"
         r"sphere|radius|bounding|"
         r"warning|warnings|note|answer|summary|details?|stored|open|first|last|"
@@ -333,6 +332,10 @@ LEXICON: Final = Lexicon(
     ),
     within=r"within|between|in the range(?: of| from)?|inside",
     warning=r"warnings?|warns?|caution|attention|unverified|low confidence",
+    flaws=(
+        r"too|coarse|few|thin|thick|small|large|low|high|fast|slow|thinner|estimated|grid|"
+        r"allows|exceeded|unreliable|uncertain|inaccurate"
+    ),
     outside=(
         r"outside (?:of )?(?:the |its |their )?(?:\w+ )?(?:validity |valid )?"
         r"(?:range|limits?)(?: of (?:the|this) rule)?|out of (?:the )?(?:\w+ )?range|"

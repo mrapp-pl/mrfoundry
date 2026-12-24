@@ -400,6 +400,10 @@ LEXICON: Final = Lexicon(
     not_labels=r"razy|szt\.?|sztuk\w*",
     within=r"między|pomiędzy|w zakresie(?: od)?|w granicach(?: od)?",
     warning=r"ostrzeże\w+|ostrzega\w*|uwaga|niezweryfikowan\w+|niepotwierdzon\w+",
+    flaws=(
+        r"za|zbyt|mało|dużo|grub\w+|cienk\w+|nisk\w+|wysok\w+|mał\w+|duż\w+|cieńsz\w+|"
+        r"oszacowan\w+|siatk\w+|dopuszcza|przekroczon\w+|niepewn\w+|niedokładn\w+"
+    ),
     outside=(
         r"wykracza\w* poza (?:\w+ )?(?:zakres\w*(?: ważności)?(?: reguły)?|granic\w*)|"
         r"poza (?:\w+ )?(?:zakres\w*(?: ważności)?(?: reguły)?|granic\w*)|"
