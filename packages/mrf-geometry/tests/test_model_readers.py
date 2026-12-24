@@ -380,6 +380,26 @@ def test_stl_too_far_from_the_origin_is_refused_instead_of_losing_a_body(tmp_pat
         StlReader().read(path, "m")
 
 
+@pytest.mark.parametrize(
+    "corners",
+    [[(1e30, 0.0, 0.0)] * 3, [(1e15, 0.0, 0.0), (1e15, 0.0, 0.0), (0.0, 0.0, 0.0)]],
+    ids=["point", "line"],
+)
+def test_a_collapsed_facet_far_away_does_not_stop_the_import(
+    tmp_path: Path, corners: list[tuple[float, float, float]]
+) -> None:
+    casting, _ = _two_solid_ascii_mm()
+    lines = [f"vertex {x} {y} {z}" for x, y, z in corners]
+    facet = "\n".join(["facet normal 0 0 0", "outer loop", *lines, "endloop", "endfacet"])
+    path = tmp_path / "far-facet.stl"
+    path.write_text(casting.replace("endsolid", f"{facet}\nendsolid", 1), encoding="ascii")
+    result = StlReader().read(path, "mm")
+    assert len(result.mesh.faces) == 12
+    assert result.mesh.is_watertight
+    assert result.parameters["collapsed_triangles_removed"] == 1
+    assert result.warnings == ()
+
+
 def _ascii_block_stl() -> bytes:
     return trimesh.exchange.stl.export_stl_ascii(_block_m()).encode("ascii")
 
