@@ -177,7 +177,9 @@ byte per cell of its own. The rest does not grow with the grid: the (triangle, c
 pairs of the fill and the ridge candidates handled at once (a few tens of MB each), and
 the surface samples of the fill check, at most 2e6 (293 MB measured at that cap,
 with and without thin sections). This fits a 16 GB workstation with room for the rest of
-the application.
+the application. The volume fractions that the modulus takes from the same grid later are
+computed a tile at a time in memory that does not grow with the grid, so they are not part of
+this bound (:mod:`mrfoundry.mesh.volume_attribution`, "Memory").
 Before issue #239 (finding 4) a large face triangle of a plate was filled in one piece and
 every ridge candidate held its own index arrays: 76 to 198 bytes per cell on plate-like
 grids, three to five times the 25 bytes per cell then documented.
