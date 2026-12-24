@@ -23,15 +23,16 @@ less than half of it. Cases with the error of oblique and curved surfaces (below
 corrected for it.
 
 **Next to a chill** the metal itself limits the heat flow, and the grid can be too coarse for the
-temperature drop in it although the layer in the chill is thick. The time is then mostly too short.
-The same measure shows it, with the least thermal diffusivity that the metal has between the mold
-temperature and the pouring temperature, without its latent heat
-(:data:`MIN_HEATED_METAL_LAYER_VOXELS`, issue #2473). The limit was set on random fictitious
-materials: plates between two chills, plates between a chill and sand, and square bars. It was then
-tried on 56 other such cases, all with at least 4 voxels in the chill: the 47 without a warning were
-between 6 % too short and 9 % too long, and the 9 with one between 14 % too short and 17 % too long.
-In sand this layer is always thicker than the one in the sand, so only
-castings that touch a chill are checked.
+temperature drop in it although the layer in the chill is thick. The time can then be too short or
+too long. The same measure shows it, with the least conductivity of the metal between the lowest
+temperature of the run and the pouring temperature, over its mean heat capacity there, without
+latent heat (:data:`MIN_HEATED_METAL_LAYER_VOXELS`, issue #2473). The limit was set on random
+fictitious materials: plates between two chills, plates between a chill and sand, and square bars.
+It was then tried on 54 new cases of the same kinds, all with at least 4 voxels in the chill: the 37
+without this warning were between 4 % too short and 7 % too long, and the 17 with it between 13 %
+too short and 13 % too long. Many of the warnings are needless: 11 of these 17 errors were below
+5 %. In sand this layer is always thicker than the one in the sand, so only castings that touch a
+chill are checked.
 
 **What it does not show.** No warning is no proof of a small error:
 
@@ -40,9 +41,11 @@ castings that touch a chill are checked.
 * The larger area of the voxel faces on a curved or oblique surface makes the times too short where
   the contact has a resistance: 24 % for a sphere at 288 W/(m2 K). A finer grid does not help
   there (issue #2408).
-* With a layer below 4 voxels in a chill the times were too short by up to
-  :data:`LARGEST_ERROR_NEXT_TO_A_CHILL`, in 27 runs of a plate between fictitious chills with 2 to
-  8 voxels across it, and by at most 2 % with 8 voxels.
+* With a layer below 4 voxels in a chill the times were wrong by up to
+  :data:`LARGEST_ERROR_NEXT_TO_A_CHILL`, too short or too long, for plates between fictitious
+  chills, and by at most :data:`ERROR_WITH_ENOUGH_WALL_VOXELS` with 8 voxels or more across them.
+* Cylinders in a chill were less exact than plates and bars: without a warning their times were
+  between 7 % too short and 14 % too long, with the larger area of the voxel faces taken out.
 * A mold material that is itself thinner than the heated layer, such as a sleeve, was not measured.
 """
 

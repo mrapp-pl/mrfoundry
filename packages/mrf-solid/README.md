@@ -120,10 +120,11 @@ Limits of the solver:
   when that layer is thinner than 4 voxels at the last solidification time, with the largest error
   that was measured for such a layer and a voxel size to try. The number of voxels across the wall
   does not show this error.
-- **Next to a chill coarse grids mostly make the times too short**, because the metal itself needs
-  more voxels. The run warns (`heated_metal_layer_voxels`) when the layer of metal that the heat
-  crosses until the last solidification time is thinner than 2 voxels. Without a warning the times
-  were at most 6 % too short in the test cases (issue #2473).
+- **Next to a chill coarse grids can make the times too short or too long**, because the metal itself
+  needs more voxels. The run warns (`heated_metal_layer_voxels`) when the layer of metal that the
+  heat crosses until the last solidification time is thinner than 2.5 voxels. In a separate set of
+  test cases, plates and square bars, the times without this warning were between 4 % too short and
+  7 % too long (issue #2473).
 - **No such warning is no proof of exact times.** It speaks for the last solidification time;
   regions that are solid earlier are less exact. On curved or oblique walls the times can be too
   short (issue #2408). A run that ends before all metal is solid is not checked.
