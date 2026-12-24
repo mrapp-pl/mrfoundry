@@ -96,7 +96,10 @@ from mrfoundry.mesh.resolution import (
     VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
     VOXELS_ACROSS_WALL_QUANTITY,
 )
-from mrfoundry.mesh.surface_attribution import SURFACE_BORDER_WIDTH_QUANTITY
+from mrfoundry.mesh.surface_attribution import (
+    SURFACE_BODIES_QUANTITY,
+    SURFACE_BORDER_WIDTH_QUANTITY,
+)
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow.gating import (
     ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
@@ -673,6 +676,13 @@ class FieldPanel(QDockWidget):
                 "of 1, so the cooling area and the modulus of a small feeding zone can be wrong. "
                 "A finer voxel spacing does not help."
             ).format(width=self.number(width))
+        if warning.quantity == SURFACE_BODIES_QUANTITY:
+            return self.tr(
+                "The bodies of the surface mesh cannot be told apart. Where they touch or "
+                "overlap, faces inside the casting count as casting surface, so the cooling "
+                "area can be too large and the solidification modulus too small. Join the "
+                "bodies into one in the CAD program."
+            )
         if warning.quantity == MODULUS_SURFACE_QUANTITY:
             return self.tr(
                 "The solidification modulus is undefined: the region touches no casting surface."

@@ -352,7 +352,7 @@ def analyze_hot_spots(
         report_stage(STAGE_ZONE_MODULI)
     start = time.perf_counter()
     reference_volume_m3, volume_warnings = _reference_volume(mesh, field.grid)
-    moduli = zone_moduli(hot_spots, mesh.triangles_m, reference_volume_m3=reference_volume_m3)
+    moduli = zone_moduli(hot_spots, mesh, reference_volume_m3=reference_volume_m3)
     moduli_s = time.perf_counter() - start
 
     voxel_volume_m3 = checked_total_volume_m3(

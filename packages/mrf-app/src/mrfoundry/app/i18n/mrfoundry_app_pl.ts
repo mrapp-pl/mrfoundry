@@ -787,6 +787,10 @@
         <translation>Powierzchnia odlewu jest duża jak na ten rozmiar woksela: granice między częściami powierzchni są wyznaczane z dokładnością do {width} krawędzi woksela zamiast 1, więc powierzchnia oddawania ciepła i moduł małej strefy zasilania mogą być błędne. Mniejszy rozmiar woksela nie pomoże.</translation>
     </message>
     <message>
+        <source>The bodies of the surface mesh cannot be told apart. Where they touch or overlap, faces inside the casting count as casting surface, so the cooling area can be too large and the solidification modulus too small. Join the bodies into one in the CAD program.</source>
+        <translation>Nie można rozdzielić brył siatki powierzchni. Tam, gdzie się stykają lub nakładają, ściany wewnątrz odlewu liczą się jako powierzchnia odlewu, więc powierzchnia oddawania ciepła może być za duża, a moduł krzepnięcia za mały. Połącz bryły w jedną w programie CAD.</translation>
+    </message>
+    <message>
         <source>The solidification modulus is undefined: the region touches no casting surface.</source>
         <translation>Moduł krzepnięcia jest nieokreślony: obszar nie styka się z powierzchnią odlewu.</translation>
     </message>
