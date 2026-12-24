@@ -361,7 +361,11 @@ def test_the_result_scales_with_the_length_and_not_with_the_volume(
     [
         ([0.0, 0.2, 0.1], [0.0, 1.0, 2.0], r"must increase, but levels_above_gate_m\[2\]"),
         ([0.0, 0.1, 0.1], [0.0, 1.0, 2.0], "must increase"),
-        ([0.0, 0.1, 0.2], [0.0, 2.0, 1.0], r"but cumulative_volumes_m3\[2\] = 1.0"),
+        (
+            [0.0, 0.1, 0.2],
+            [0.0, 2.0, 1.0],
+            r"must not decrease, but cumulative_volumes_m3\[2\] = 1\.0",
+        ),
         ([0.0, 0.1, 0.2], [0.0, -1.0, 1.0], "must not be negative"),
         ([0.0, 0.1], [0.5, 1.0], "must be 0"),
         ([0.0, 0.1], [0.0, 0.0], "has no volume"),

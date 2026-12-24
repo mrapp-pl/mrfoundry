@@ -890,7 +890,6 @@ def test_choke_warns_for_missing_sources_and_mu_outside_its_range() -> None:
     assert result.source_keys == ()
 
 
-# A fictitious stated range of mu, as in the test above.
 @pytest.mark.parametrize(
     ("mu_keys", "gravity_keys", "quantity", "value"),
     [((), G_KEY, LOSS_COEFFICIENT_QUANTITY, MU), (KEY, (), GRAVITY_QUANTITY, G_TEST)],
@@ -914,6 +913,7 @@ def test_the_source_of_one_choke_input_does_not_cover_the_other(
     assert warning.value == value
 
 
+# A fictitious stated range of mu, as in the test of the missing sources.
 MU_RANGE = ValidityRange(min=0.2, max=0.6, unit="1")
 
 
