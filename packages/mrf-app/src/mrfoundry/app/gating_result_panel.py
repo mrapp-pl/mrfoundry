@@ -15,7 +15,8 @@ without a source itself, because a warning on the same quantity can mean somethi
 another place (the loss coefficient of a calibration pour, for example). The window translates
 the rest, those of the geometry steps and of the workflow (:attr:`GatingResultPanel.warning_text`).
 The panel also says itself whether the entered ingate areas make the flow at the calculated
-effective head smaller or larger; without the numbers for that, the general sentence of the window stays.
+effective head smaller or larger; without the numbers for that, the general sentence of the
+window stays.
 A warning that nobody translates is shown with its English message, never left out.
 
 A sentence about one ingate does not say which one, so the panel puts the ingate in front of it.
