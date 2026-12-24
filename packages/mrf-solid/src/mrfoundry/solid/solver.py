@@ -47,6 +47,7 @@ from numpy.typing import NDArray
 from mrfoundry.core.materials import ResolvedMaterial, ScalarProperty, TableProperty
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import GeneratedMaterialDomain, MaterialDomain
+from mrfoundry.mesh.contact_area import ContactAreaFactors
 from mrfoundry.solid.conditions import (
     DEFAULT_SAFETY_FACTOR,
     InstantFill,
@@ -129,6 +130,7 @@ def simulate_solidification(
     outer: OuterConditions | None = None,
     thermocouples: Sequence[Thermocouple] = (),
     update_step: UpdateStepFactory = NumpyUpdateStep,
+    contact_area: ContactAreaFactors | None = None,
 ) -> SolidificationResult:
     """Simulate how the casting in ``domain`` freezes.
 
@@ -147,6 +149,9 @@ def simulate_solidification(
         thermocouples: points where the temperature of every step is recorded.
         update_step: makes the implementation of the time step
             (:mod:`mrfoundry.solid.update_step`).
+        contact_area: prototype for issue #2408: factors of the contact conductance from
+            :func:`mrfoundry.mesh.contact_area.contact_area_factors`; without them every voxel
+            face counts with its full area.
 
     Raises:
         ValueError: for an input the run cannot use (:mod:`mrfoundry.solid.run_setup`), a time step
@@ -156,7 +161,7 @@ def simulate_solidification(
     outer = OuterConditions() if outer is None else outer
     grid = domain.domain if isinstance(domain, GeneratedMaterialDomain) else domain
     probes = _locate(thermocouples, grid)
-    setup = set_up_run(grid, materials, initial, outer)
+    setup = set_up_run(grid, materials, initial, outer, contact_area)
     limit = step_limit(setup.problem)
     step_s = _time_step(settings, limit)
     step = update_step(setup.problem)
@@ -202,6 +207,7 @@ def simulate_solidification(
             ],
             "initial": initial.to_provenance(),
             "outer": outer.to_provenance(),
+            "contact_area": None if contact_area is None else contact_area.to_provenance(),
             "settings": {
                 "end_time_s": settings.end_time_s,
                 "output_times_s": list(settings.output_times_s),

@@ -24,7 +24,7 @@ from numpy.typing import NDArray
 
 from mrfoundry.core.materials import Layer, Material, ResolvedEntry, ResolvedMaterial
 from mrfoundry.core.validity import WarningCode
-from mrfoundry.geometry import t0
+from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import (
     DomainBody,
     MaterialCategory,
@@ -34,6 +34,7 @@ from mrfoundry.mesh import (
     generate_material_domain,
     generate_voxel_grid,
 )
+from mrfoundry.mesh.contact_area import ContactAreaFactors, contact_area_factors
 from mrfoundry.solid import (
     DEFAULT_SAFETY_FACTOR,
     Adiabatic,
@@ -1464,3 +1465,167 @@ def test_the_result_arrays_are_read_only() -> None:
     for array in (result.solidification_time_s, result.outputs[-1].temperature_k):
         with pytest.raises(ValueError, match="read-only"):
             array[0, 0, 0] = 0.0
+
+
+# ----------------------------------------------------------------------------
+# Contact area factors (prototype, issue #2408)
+# ----------------------------------------------------------------------------
+
+
+def factors_of(domain: MaterialDomain, value: Any) -> ContactAreaFactors:
+    """``value(shape)`` as the factors of the faces along each axis."""
+    shapes = [
+        tuple(n - 1 if a == axis else n for a, n in enumerate(domain.shape)) for axis in range(3)
+    ]
+    x, y, z = (np.asarray(value(shape), dtype=np.float64) for shape in shapes)
+    return ContactAreaFactors((x, y, z), 0.01, False, 1.0, 1.0, 1.0)
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_no_temperature_leaves_the_range_with_contact_area_factors_above_one(seed: int) -> None:
+    rng = np.random.default_rng(100 + seed)
+    ids = rng.choice([0, METAL, RISER, SAND, SAND, CHILL], size=(5, 5, 5))
+    ids[0, 0, 0], ids[0, 0, 1] = METAL, SAND
+    domain = grid(ids, (0.01, 0.007, 0.013))
+    # A poor contact with a good metal and mold: here the contact sets the step limit.
+    materials = by_id(
+        alloy(k=50.0),
+        mold(k=40.0),
+        mold("fictitious_chill", k=200.0),
+        interface(200.0),
+        interface(500.0, "fictitious_chill", "fictitious_chill_contact"),
+    )
+    factors = factors_of(domain, lambda shape: 10.0 ** rng.uniform(-2.0, 3.0, shape))
+    result = simulate_solidification(
+        domain,
+        materials,
+        initial=FILL,
+        settings=RunSettings(
+            end_time_s=2.0, output_times_s=np.linspace(0.0, 2.0, 41).tolist(), safety_factor=1.0
+        ),
+        outer=OuterConditions(open_metal=Adiabatic()),
+        contact_area=factors,
+    )
+    rounding_k = 1e-9
+    for state in result.outputs:
+        assert np.nanmin(state.temperature_k) >= MOLD_K - rounding_k
+        assert np.nanmax(state.temperature_k) <= POUR_K + rounding_k
+        given = abs(state.stored_heat_change_j)
+        assert given < 1e-9 * 1e8 * domain.cell_count * domain.cell_volume_m3
+
+
+def test_the_step_limit_follows_the_contact_area_factors() -> None:
+    # Two cells, metal and sand: V C / K with K = A / (d/k + 1/(f h) + d/k), by hand.
+    domain = bar([METAL, SAND])
+    materials = by_id(alloy(), mold(), interface(100.0))
+    for factor in (0.5, 1.0, 4.0):
+        result = simulate_solidification(
+            domain,
+            materials,
+            initial=FILL,
+            settings=RunSettings(end_time_s=1.0, safety_factor=1.0),
+            outer=OuterConditions(open_metal=Adiabatic()),
+            contact_area=factors_of(domain, lambda shape, f=factor: np.full(shape, f)),
+        )
+        resistance = 2 * 0.005 / CONDUCTIVITY + 1.0 / (factor * 100.0)
+        assert result.time_step.limit_s == pytest.approx(0.01 * CAPACITY * resistance)
+
+
+def test_a_factor_on_every_face_is_a_factor_of_the_coefficient() -> None:
+    domain = box((3, 3, 3), 2)
+    options: dict[str, Any] = {
+        "initial": FILL,
+        "settings": RunSettings(end_time_s=1e5, stop_when_solid=True),
+    }
+    with_factor = simulate_solidification(
+        domain,
+        by_id(alloy(), mold(), interface(400.0)),
+        contact_area=factors_of(domain, lambda shape: np.full(shape, 0.5)),
+        **options,
+    )
+    with_half = simulate_solidification(domain, by_id(alloy(), mold(), interface(200.0)), **options)
+    np.testing.assert_array_equal(
+        with_factor.solidification_time_s, with_half.solidification_time_s
+    )
+
+
+def test_factors_of_another_grid_are_refused() -> None:
+    domain, other = box((3, 3, 3), 2), box((3, 3, 4), 2)
+    with pytest.raises(ValueError, match="contact area factors"):
+        simulate_solidification(
+            domain,
+            by_id(alloy(), mold(), interface(400.0)),
+            initial=FILL,
+            settings=RunSettings(end_time_s=1.0),
+            contact_area=factors_of(other, np.ones),
+        )
+
+
+def test_half_a_casting_at_a_symmetry_plane_freezes_like_the_whole() -> None:
+    sphere = t0.sphere(0.02).mesh
+    lattice = generate_voxel_grid(sphere, spacing_m=0.0025).grid
+    whole = generate_material_domain(
+        [DomainBody("sphere", MaterialCategory.CASTING, "fictitious_alloy", sphere)],
+        lattice,
+        sand_thickness_m=0.01,
+        sand_material="fictitious_sand",
+    ).domain
+    count = whole.shape[0]
+    assert count % 2 == 0
+    np.testing.assert_array_equal(whole.material_ids, whole.material_ids[::-1])
+    half = MaterialDomain(
+        whole.material_ids[count // 2 :].copy(),
+        (whole.origin_m[0] + count // 2 * whole.spacing_m[0], *whole.origin_m[1:]),
+        whole.spacing_m,
+        whole.table,
+        whole.alignment,
+    )
+    materials = by_id(alloy(), mold(), interface(300.0))
+    times = []
+    for domain in (whole, half):
+        result = simulate_solidification(
+            domain,
+            materials,
+            initial=FILL,
+            settings=RunSettings(end_time_s=1e5, stop_when_solid=True),
+            outer=OuterConditions(open_metal=Adiabatic()),
+            contact_area=contact_area_factors(domain, [sphere]),
+        )
+        times.append(result.solidification_time_s)
+    # Next to the plane a face sees only half of its neighborhood, so the first times there
+    # differ by up to 6 % here; the last one by 0.7 %.
+    np.testing.assert_allclose(times[1], times[0][count // 2 :], rtol=0.08)
+    assert np.nanmax(times[1]) == pytest.approx(np.nanmax(times[0]), rel=0.01)
+
+
+def test_a_chill_like_sand_changes_nothing() -> None:
+    # The factor depends on the shape of the metal only, not on the mold material behind a face.
+    sphere, block = t0.sphere(0.02).mesh, t0.cube(0.04).mesh
+    lattice = generate_voxel_grid(sphere, spacing_m=0.0025).grid
+    casting = DomainBody("sphere", MaterialCategory.CASTING, "fictitious_alloy", sphere)
+    low, high = block.bounds_m
+    beside = SurfaceMesh.from_arrays(
+        block.vertices_m - 0.5 * (low + high) + [0.02, 0.0, 0.0], block.faces
+    )
+    chill = DomainBody("chill", MaterialCategory.CHILL, "fictitious_chill", beside)
+    materials = by_id(
+        alloy(),
+        mold(),
+        mold("fictitious_chill"),
+        interface(300.0),
+        interface(300.0, "fictitious_chill", "fictitious_chill_contact"),
+    )
+    times = []
+    for bodies in ([casting], [casting, chill]):
+        domain = generate_material_domain(
+            bodies, lattice, sand_thickness_m=0.01, sand_material="fictitious_sand"
+        )
+        result = simulate_solidification(
+            domain,
+            materials,
+            initial=FILL,
+            settings=RunSettings(end_time_s=1e5, stop_when_solid=True),
+            contact_area=contact_area_factors(domain.domain, [sphere]),
+        )
+        times.append(result.solidification_time_s)
+    np.testing.assert_allclose(times[1], times[0], rtol=1e-9)

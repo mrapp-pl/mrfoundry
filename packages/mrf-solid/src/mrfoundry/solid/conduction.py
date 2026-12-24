@@ -16,7 +16,9 @@ contact between them and half of N, one after the other. The resistances of a fa
 
 with ``d`` half the cell width across the face, ``k`` the conductivity of the cell and ``R``
 the contact resistance: ``1 / h`` on a face between metal and mold, zero elsewhere, and
-infinite towards a cell outside the domain, which makes ``K`` zero. An outer face at the
+infinite towards a cell outside the domain, which makes ``K`` zero. With contact area factors
+(prototype, issue #2408) a face between metal and mold with the factor ``f`` has ``R = 1 / (f h)``.
+Such a face never conducts more than one without any contact resistance. An outer face at the
 temperature ``T_b`` has one half cell only::
 
     K_b = A / (d_P / k_P + R_b)
@@ -143,6 +145,8 @@ class ConductionProblem:
             for ID 0.
         outer_faces: the outer faces that let heat pass.
         temperature_range_k: lowest and highest initial and outer temperature.
+        contact_area_factors: per axis the factor of the contact conductance of every face
+            between two cells, above zero; ``None`` for 1 everywhere.
     """
 
     material_ids: NDArray[np.uint8]
@@ -152,6 +156,18 @@ class ConductionProblem:
     contact_resistance_m2_k_per_w: FloatArray
     outer_faces: tuple[OuterFaces, ...]
     temperature_range_k: tuple[float, float]
+    contact_area_factors: tuple[FloatArray, FloatArray, FloatArray] | None = None
+
+    def __post_init__(self) -> None:
+        for axis, factors in enumerate(self.contact_area_factors or ()):
+            shape = tuple(n - 1 if a == axis else n for a, n in enumerate(self.shape))
+            if factors.shape != shape:
+                raise ValueError(
+                    f"the contact area factors of axis {axis} have the shape {factors.shape}, "
+                    f"but its faces have {shape}"
+                )
+            if not bool(np.all(np.isfinite(factors) & (factors > 0.0))):
+                raise ValueError("contact area factors must be finite and above zero")
 
     @property
     def shape(self) -> tuple[int, int, int]:
@@ -181,7 +197,12 @@ class ConductionProblem:
         Not kept here: only a step that wants the array should hold its memory.
         """
         ids = self.material_ids
-        return self.contact_resistance_m2_k_per_w[ids[lower_cells(axis)], ids[upper_cells(axis)]]
+        resistance = self.contact_resistance_m2_k_per_w[
+            ids[lower_cells(axis)], ids[upper_cells(axis)]
+        ]
+        if self.contact_area_factors is not None:
+            resistance = resistance / self.contact_area_factors[axis]
+        return np.asarray(resistance, dtype=np.float64)
 
     def per_cell(self, value: Callable[[int, IndexArray], FloatArray | float]) -> FloatArray:
         """An array over all cells from ``value(material ID, flat indices of its cells)``.
