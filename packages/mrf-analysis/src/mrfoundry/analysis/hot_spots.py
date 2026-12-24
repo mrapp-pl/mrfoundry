@@ -840,8 +840,8 @@ def _undecided_warning(zone: int, share: float, others: list[int]) -> RuleWarnin
             f"{share_text} % of the volume of zone {zone} (at most {limit_text} % allowed) could "
             f"as well belong to zone {names}: it has no hot spot of its own, and the grid cannot "
             "tell which zone it is joined to best; equal parts of the casting can get different "
-            "zones, so the volume and the modulus of these zones are unreliable, and a finer grid may "
-            "not change that"
+            "zones, so the volume and the modulus of these zones are unreliable, and a finer grid "
+            "may not change that"
         ),
     )
 
