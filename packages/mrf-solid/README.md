@@ -46,8 +46,15 @@ simulate_solidification(..., observers=[niyama])
 niyama.result.niyama_sqrt_k_sqrt_s_per_m  # NaN where it is not known
 ```
 
-It is too high where the freezing zone is thinner than a cell (the run warns), and unreliable in
-the cells next to the mold, above all at curved walls. The module docstring has the numbers.
+Not every value is a good one, and the run warns about each of these:
+
+- `unusable` marks cells where the grid does not resolve the freezing zone. Their value is as a
+  rule too high, which understates the risk of porosity.
+- `surface_layer` marks the four cell layers at the surface of the metal, which are uncertain,
+  above all at curved walls.
+- With an evaluation point at the very end of freezing the values are too low and scatter.
+
+The numbers are in [docs/measurements/niyama.md](../../docs/measurements/niyama.md).
 
 Limits of the solver:
 

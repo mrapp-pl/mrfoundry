@@ -178,7 +178,7 @@ class Stage(Niyama):
     """The observer of a run whose steps the test writes itself.
 
     The run that sets it up takes one step in which nothing passes the evaluation point. One
-    side is cold, only because a run must be able to reach the point.
+    side is cold, only because a run without sand must be able to reach the point.
     """
 
     def __init__(
@@ -187,10 +187,11 @@ class Stage(Niyama):
         metal: ResolvedMaterial,
         point: Point,
         dx: float | tuple[float, float, float] = 0.01,
+        cold_side: dict[Side, float] | None = COLD_SIDE,
     ) -> None:
         super().__init__(point)
         self._live = False
-        simulate(ids, metal, self, dx=dx, end_s=1e-9, held_k=COLD_SIDE)
+        simulate(ids, metal, self, dx=dx, end_s=1e-9, held_k=cold_side)
         self._live = True
 
     def start(self, run: ObservedRun) -> None:
@@ -247,20 +248,56 @@ def test_one_step_by_hand() -> None:
 def test_a_linear_field_gives_its_slope_in_every_direction() -> None:
     # T = 800 + 200 x - 300 y + 600 z (from the middle), so |grad T| = 700 K/m, and every cell
     # cools by 40 K in 4 s, so Ny = 700 / sqrt(10). One-sided differences are exact here too.
-    centers = (np.arange(3) - 1.0) * 0.01
+    # The 27 metal cells have sand all around.
+    ids = np.full((5, 5, 5), SAND)
+    ids[1:4, 1:4, 1:4] = METAL
+    centers = (np.arange(5) - 2.0) * 0.01
     x, y, z = np.meshgrid(centers, centers, centers, indexing="ij")
     field = 800.0 + 200.0 * x - 300.0 * y + 600.0 * z
-    stage = Stage(np.full((3, 3, 3), METAL), alloy(HOT_FREEZING), AT_800)
+    stage = Stage(ids, alloy(HOT_FREEZING), AT_800)
     stage.step(field + 20.0, field - 20.0, 4.0)
     result = stage.close()
-    np.testing.assert_allclose(result.gradient_k_per_m, 700.0, rtol=1e-9)
-    np.testing.assert_allclose(result.cooling_rate_k_per_s, 10.0, rtol=1e-9)
+    metal = ids == METAL
+    np.testing.assert_allclose(result.gradient_k_per_m[metal], 700.0, rtol=1e-9)
+    np.testing.assert_allclose(result.cooling_rate_k_per_s[metal], 10.0, rtol=1e-9)
     np.testing.assert_allclose(
-        result.niyama_sqrt_k_sqrt_s_per_m, 700.0 / math.sqrt(10.0), rtol=1e-9
+        result.niyama_sqrt_k_sqrt_s_per_m[metal], 700.0 / math.sqrt(10.0), rtol=1e-9
     )
-    inner = np.zeros((3, 3, 3), dtype=bool)
-    inner[1, 1, 1] = True
-    np.testing.assert_array_equal(result.one_sided, ~inner)
+    metal[2, 2, 2] = False
+    np.testing.assert_array_equal(result.one_sided, metal)
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+@pytest.mark.parametrize("flipped", [False, True])
+def test_an_adiabatic_side_is_a_mirror(axis: int, flipped: bool) -> None:
+    # T = 800 + a s^2 is symmetric about the adiabatic side at s = 0, and its slope at the first
+    # cell center, s = dx / 2, is a dx = 1000 K/m with a = 1e5 K/m2. The difference to the next
+    # cell over one cell width would be 2 a dx, the slope between the two. The other end is sand.
+    s = (np.arange(6) + 0.5) * 0.01
+    values = np.append(800.0 + 1e5 * s[:5] ** 2, 300.0)
+    ids = np.array([METAL] * 5 + [SAND])
+    if flipped:
+        values, ids = values[::-1], ids[::-1]
+    shape = [1, 1, 1]
+    shape[axis] = 6
+    # One cell thick along the other axes, between two adiabatic sides: no slope there.
+    stage = Stage(ids.reshape(shape), alloy(HOT_FREEZING), AT_800, cold_side=None)
+    field = values.reshape(shape)
+    first = 800.0 + 1e5 * s[0] ** 2
+    stage.step(field, field - (first - 800.0), 1.0)
+    result = stage.close()
+    at = [0, 0, 0]
+    at[axis] = 5 if flipped else 0
+    assert result.gradient_k_per_m[tuple(at)] == pytest.approx(1000.0, rel=1e-9)
+    assert not result.one_sided[tuple(at)]
+
+
+def test_metal_between_a_mirror_and_the_mold_has_no_gradient() -> None:
+    stage = Stage(np.array([METAL, SAND]).reshape(2, 1, 1), alloy(HOT_FREEZING), AT_800)
+    stage.step(820.0, 780.0, 1.0)
+    result = stage.close()
+    assert np.isnan(result.gradient_k_per_m[0, 0, 0])
+    assert "niyama_unresolved_volume_m3" in quantities(stage.report.warnings)
 
 
 def test_the_mold_does_not_enter_the_gradient() -> None:
@@ -286,14 +323,15 @@ def test_the_mold_does_not_enter_the_gradient() -> None:
 def test_metal_one_cell_thick_has_no_gradient(axis: int) -> None:
     # Across such a wall no second metal cell exists, so that part of the gradient is not known,
     # and a gradient without it would be too small.
-    shape = [3, 3, 3]
-    shape[axis] = 1
-    stage = Stage(np.full(shape, METAL), alloy(HOT_FREEZING), AT_800)
+    ids = np.full((3, 3, 3), METAL)
+    np.moveaxis(ids, axis, 0)[[0, 2]] = SAND
+    stage = Stage(ids, alloy(HOT_FREEZING), AT_800)
     stage.step(820.0, 780.0, 1.0)
     result = stage.close()
     assert np.all(np.isnan(result.gradient_k_per_m))
     assert np.all(np.isnan(result.niyama_sqrt_k_sqrt_s_per_m))
-    np.testing.assert_allclose(result.cooling_rate_k_per_s, 40.0)
+    assert not np.any(result.one_sided)
+    np.testing.assert_allclose(result.cooling_rate_k_per_s[ids == METAL], 40.0)
     (warning,) = [w for w in stage.report.warnings if w.quantity == "niyama_unresolved_volume_m3"]
     assert warning.code is WarningCode.OUT_OF_RANGE
     assert warning.value == pytest.approx(9e-6)
@@ -330,8 +368,10 @@ def test_a_cell_that_creeps_through_the_point_has_no_value() -> None:
     stage.observe(ObservedStep(0.0, 1.0, 1.0, old, new))
     result = stage.close()
     np.testing.assert_array_equal(result.cooling_rate_k_per_s[0], 0.0)
-    np.testing.assert_allclose(result.gradient_k_per_m[0], 2000.0, rtol=1e-9)
+    # 20 K over two cell widths, because x = 0 is a mirror.
+    np.testing.assert_allclose(result.gradient_k_per_m[0], 1000.0, rtol=1e-9)
     assert np.all(np.isnan(result.niyama_sqrt_k_sqrt_s_per_m))
+    assert not np.any(result.unusable)
     assert "niyama_unresolved_volume_m3" in quantities(stage.report.warnings)
 
 
@@ -342,8 +382,107 @@ def test_cells_of_unequal_width(slope_k_per_m: float, warned: bool) -> None:
     stage = Stage(np.full((3, 2, 2), METAL), alloy(HOT_FREEZING), AT_800, dx=(0.005, 0.01, 0.02))
     field = 800.0 + slope_k_per_m * 0.005 * along_x([-1.0, 0.0, 1.0])
     stage.step(field + 20.0, field - 20.0, 1.0)
-    np.testing.assert_allclose(stage.close().gradient_k_per_m, slope_k_per_m, rtol=1e-9)
+    result = stage.close()
+    # The first cell lies at a mirror, where the slope of the field is not the one of the metal.
+    np.testing.assert_allclose(result.gradient_k_per_m[1:], slope_k_per_m, rtol=1e-9)
+    ratio = slope_k_per_m * 0.02 / 30.0
+    np.testing.assert_allclose(result.cell_step_over_freezing_width[1:], ratio, rtol=1e-9)
+    assert result.freezing_width_k == pytest.approx(30.0)
+    assert np.all(result.unusable[1:] == warned)
+    assert not np.any(result.unusable[0])
     assert ("niyama_coarse_grid_volume_m3" in quantities(stage.report.warnings)) == warned
+    if warned:
+        (warning,) = [
+            w for w in stage.report.warnings if w.quantity == "niyama_coarse_grid_volume_m3"
+        ]
+        assert warning.value == pytest.approx(8 * 1e-6)
+        for part in ("8 of 12 cells", "understates the risk", "1.07 times", "(30 K)"):
+            assert part in warning.message
+
+
+@pytest.mark.parametrize(
+    ("freezing", "expected_k"),
+    [
+        # C = 1e5 J/(m3 K) and 5e7 J/m3 of latent heat. A straight line: the freezing range.
+        ({700.0: 1.0, 800.0: 0.0}, 100.0),
+        # 6e7 J/m3 are released in all, 40 % of the latent heat and 2e5 J/m3 in 2 K.
+        ({700.0: 1.0, 702.0: 0.6, 800.0: 0.0}, 6e7 / (2.02e7 / 2.0)),
+        # The same at the other end.
+        ({700.0: 1.0, 798.0: 0.4, 800.0: 0.0}, 6e7 / (2.02e7 / 2.0)),
+        # Freezing at one temperature.
+        (700.0, 0.0),
+    ],
+)
+def test_the_freezing_width(freezing: dict[float, float] | float, expected_k: float) -> None:
+    point = EvaluationTemperature(690.0, SOURCE)
+    result = Stage(np.full((2, 2, 2), METAL), alloy(freezing), point).close()
+    assert result.freezing_width_k == pytest.approx(expected_k)
+
+
+def test_the_freezing_width_of_an_alloy_with_an_enthalpy_table() -> None:
+    # Straight between solidus and liquidus.
+    point = EvaluationTemperature(710.0, SOURCE)
+    result = Stage(np.full((2, 2, 2), METAL), enthalpy_alloy(), point).close()
+    assert result.freezing_width_k == pytest.approx(100.0)
+
+
+def test_an_alloy_that_freezes_at_one_temperature_is_never_resolved() -> None:
+    point = EvaluationTemperature(790.0, SOURCE)
+    stage = Stage(np.full((3, 2, 2), METAL), alloy(800.0), point)
+    field = 790.0 + along_x([-5.0, 0.0, 5.0])
+    stage.step(field + 6.0, field - 6.0, 1.0)
+    result = stage.close()
+    assert np.all(np.isposinf(result.cell_step_over_freezing_width))
+    assert np.all(result.unusable)
+    (warning,) = [w for w in stage.report.warnings if w.quantity == "niyama_coarse_grid_volume_m3"]
+    assert "no grid resolves it" in warning.message
+    assert "smaller cells" not in warning.message
+
+
+def test_the_layers_at_the_surface() -> None:
+    # Metal from x = 0, which is a mirror and no surface, to the sand at x = 11. Four layers
+    # count from the sand. A single sand cell in the corner of the mirror side has the metal in
+    # reach of 1 to 4 cells around it, corners included.
+    ids = np.full((12, 7, 7), METAL)
+    ids[11] = SAND
+    ids[0, 0, 0] = SAND
+    layer = Stage(ids, alloy(HOT_FREEZING), AT_800).close().surface_layer
+    np.testing.assert_array_equal(layer[:, 6, 6], [0, 0, 0, 0, 0, 0, 0, 4, 3, 2, 1, 0])
+    np.testing.assert_array_equal(layer[0, 0], [0, 1, 2, 3, 4, 0, 0])
+    # Next to the corner cells that touch the sand cell with a face come those that do not.
+    assert layer[1, 1, 0] == 2
+    assert layer[1, 1, 1] == 2
+    assert layer[0, 3, 3] == 4
+    assert layer[0, 4, 4] == 0
+    assert layer[5, 5, 5] == 0
+
+
+def test_an_open_outer_face_is_a_surface() -> None:
+    layer = Stage(np.full((6, 2, 2), METAL), alloy(HOT_FREEZING), AT_800).close().surface_layer
+    np.testing.assert_array_equal(layer[:, 0, 0], [0, 0, 4, 3, 2, 1])
+
+
+@pytest.mark.parametrize(
+    ("old_k", "new_k", "mixed"),
+    [
+        (750.0, 705.0, False),
+        (750.0, 700.0, False),  # solid just at the end of the step
+        (750.0, 695.0, True),
+        (800.0, 705.0, False),  # still liquid at its start
+        (805.0, 705.0, True),
+    ],
+)
+def test_a_step_that_also_holds_an_end_of_freezing(old_k: float, new_k: float, mixed: bool) -> None:
+    point = EvaluationTemperature(710.0, SOURCE)
+    stage = Stage(np.full((2, 2, 2), METAL), alloy(MUSHY), point)
+    stage.step(old_k, new_k, 1.0)
+    stage.close()
+    found = [w for w in stage.report.warnings if w.quantity == "niyama_mixed_rate_volume_m3"]
+    assert [w.value for w in found] == ([pytest.approx(8e-6)] if mixed else [])
+    stage.step(new_k, 900.0, 1.0)  # forgotten when the cell warms up again
+    stage.step(750.0, 705.0, 1.0)
+    stage.close()
+    assert "niyama_mixed_rate_volume_m3" not in quantities(stage.report.warnings)
 
 
 # --- whole runs -----------------------------------------------------------------------------
@@ -433,10 +572,12 @@ def exact_value(freezing_range_k: float, at_k: float) -> float:
     return shoot(low)[1]
 
 
-def cooled_from_one_face(freezing_range_k: float) -> tuple[Array, Array, SolidificationResult]:
-    """Error of Ny per cell at a solid fraction of 0.9, and G * dx over the freezing range."""
+def cooled_from_one_face(
+    freezing_range_k: float, solid_fraction: float = 0.9
+) -> tuple[Array, Array, SolidificationResult]:
+    """Error of Ny per cell, and G * dx over the freezing range."""
     dx = 0.005
-    observer = Niyama(EvaluationSolidFraction(0.9, SOURCE))
+    observer = Niyama(EvaluationSolidFraction(solid_fraction, SOURCE))
     run = simulate(
         np.full((40, 2, 2), METAL),
         alloy({800.0 - freezing_range_k: 1.0, 800.0: 0.0}),
@@ -448,7 +589,7 @@ def cooled_from_one_face(freezing_range_k: float) -> tuple[Array, Array, Solidif
     value = observer.result.niyama_sqrt_k_sqrt_s_per_m[:, 0, 0]
     known = np.isfinite(value)
     ratio = observer.result.gradient_k_per_m[known, 0, 0] * dx / freezing_range_k
-    exact = exact_value(freezing_range_k, 800.0 - 0.9 * freezing_range_k)
+    exact = exact_value(freezing_range_k, 800.0 - solid_fraction * freezing_range_k)
     return value[known] / exact - 1.0, ratio, run
 
 
@@ -471,6 +612,26 @@ def test_a_freezing_zone_thinner_than_a_cell_gives_a_warning() -> None:
     assert warning.code is WarningCode.OUT_OF_RANGE
     # Four cells of 0.005 m in every layer.
     assert warning.value == pytest.approx(np.count_nonzero(ratio > 1.0) * 4 * 0.005**3)
+
+
+def test_a_point_at_the_end_of_freezing_gives_values_that_are_too_low() -> None:
+    error, _, run = cooled_from_one_face(200.0, solid_fraction=1.0)
+    assert np.min(error[1:]) == pytest.approx(-0.46, abs=0.03)
+    assert np.max(error[1:]) < 0.0
+    (warning,) = [w for w in run.warnings if w.quantity == "niyama_mixed_rate_volume_m3"]
+    assert "too low" in warning.message
+    assert warning.value == pytest.approx(error.size * 4 * 0.005**3)
+
+
+def test_much_heat_in_a_small_part_of_the_range_gives_a_warning() -> None:
+    # 40 % of the latent heat in the last 2 of 100 K. Measured against the freezing range the
+    # grid would look fine, and the values are more than twice too high.
+    steep = {700.0: 1.0, 702.0: 0.6, 800.0: 0.0}
+    result = half_infinite(40, 0.005, 40.0, EvaluationTemperature(701.5, SOURCE), alloy(steep))
+    known = np.isfinite(result.niyama_sqrt_k_sqrt_s_per_m[:, 0, 0])
+    assert np.count_nonzero(known) > 3
+    assert np.any(result.gradient_k_per_m[known, 0, 0] * 0.005 < 100.0)
+    assert np.all(result.unusable[known])
 
 
 def test_the_value_does_not_depend_on_the_size() -> None:
@@ -600,10 +761,15 @@ def quantities(warnings: Sequence[RuleWarning]) -> dict[str, WarningCode]:
     return {w.quantity: w.code for w in warnings if w.quantity.startswith("niyama")}
 
 
-def test_a_steel_with_a_sourced_point_has_no_warning_of_its_own() -> None:
+SURFACE = {"niyama_surface_volume_m3": WarningCode.OUT_OF_RANGE}
+
+
+def test_a_steel_with_a_sourced_point_warns_about_its_surface_only() -> None:
     run, result = block_in_sand(EvaluationTemperature(710.0, SOURCE), alloy(MUSHY))
-    assert quantities(run.warnings) == {}
-    assert result.warnings == ()
+    assert quantities(run.warnings) == SURFACE
+    (warning,) = result.warnings
+    # Every cell of 6 x 5 x 4 lies in the four layers at the surface.
+    assert warning.value == pytest.approx(120e-6)
 
 
 @pytest.mark.parametrize(
@@ -612,18 +778,25 @@ def test_a_steel_with_a_sourced_point_has_no_warning_of_its_own() -> None:
         ("gray_iron", "not a porosity verdict"),
         ("ductile_iron", "not a porosity verdict"),
         ("aluminum", "gas porosity"),
+        ("other", "could not be checked whether it is cast iron"),
     ],
 )
 def test_the_alloy_family_gives_its_warning(family: str, text: str) -> None:
     point = EvaluationTemperature(710.0, SOURCE)
     run, result = block_in_sand(point, alloy(MUSHY, family=family))
-    assert quantities(run.warnings) == {"niyama_alloy_family": WarningCode.LOW_CONFIDENCE}
+    assert quantities(run.warnings) == {
+        "niyama_alloy_family": WarningCode.LOW_CONFIDENCE,
+        **SURFACE,
+    }
     assert text in result.warnings[0].message
 
 
 def test_a_point_without_a_source_gives_a_warning() -> None:
     run, _ = block_in_sand(EvaluationTemperature(710.0, "TODO(source)"), alloy(MUSHY))
-    assert quantities(run.warnings) == {"niyama_evaluation_point": WarningCode.MISSING_SOURCE}
+    assert quantities(run.warnings) == {
+        "niyama_evaluation_point": WarningCode.MISSING_SOURCE,
+        **SURFACE,
+    }
 
 
 @pytest.mark.parametrize("temperature_k", [690.0, 810.0])
@@ -643,7 +816,7 @@ def test_the_ends_of_the_freezing_range_belong_to_it(temperature_k: float) -> No
     )
     stage.step(900.0, 600.0, 1.0)
     stage.close()
-    assert quantities(stage.report.warnings) == {}
+    assert "niyama_evaluation_temperature_k" not in quantities(stage.report.warnings)
 
 
 def test_metal_that_never_passed_the_point_gives_a_warning() -> None:
@@ -686,6 +859,9 @@ def test_the_fields_cannot_be_written() -> None:
         result.gradient_k_per_m,
         result.cooling_rate_k_per_s,
         result.niyama_sqrt_k_sqrt_s_per_m,
+        result.cell_step_over_freezing_width,
+        result.unusable,
         result.one_sided,
+        result.surface_layer,
     ):
         assert not field.flags.writeable

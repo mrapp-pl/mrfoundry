@@ -67,6 +67,7 @@ Add new terms here in the same PR that first uses them.
 | gradient temperatury | thermal gradient | `gradient_k_per_m` | In the metal, when a cell passes the evaluation point of the Niyama value. |
 | TODO(term) | cooling rate | `cooling_rate_k_per_s` | How fast a cell cools at that moment, above zero. |
 | kryterium Niyamy | Niyama value (criterion) | `niyama_sqrt_k_sqrt_s_per_m` | Thermal gradient over the square root of the cooling rate, in K^0.5*s^0.5/m. The literature uses (degC*s)^0.5/mm, which is 1000 times larger as a unit. A value, not a porosity verdict (`mrfoundry.solid.niyama`). |
+| TODO(term) | freezing width | `freezing_width_k` | Heat released from liquid to solid over the largest slope of H(T) on the way; the freezing range for a straight curve. Compared with the temperature step from cell to cell. |
 | TODO(term) | evaluation point | `EvaluationTemperature`, `EvaluationSolidFraction` | Temperature or solid fraction at which the Niyama value is taken. No agreed source yet, so always an input. |
 | wirtualna termopara | virtual thermocouple | `Thermocouple` | Point where a solidification run records the temperature of every step. |
 | moduł krzepnięcia | solidification modulus | `modulus_m` | Volume-to-cooling-surface ratio, in meters. |
