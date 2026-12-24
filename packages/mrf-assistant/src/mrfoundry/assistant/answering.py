@@ -39,6 +39,7 @@ from typing import Final
 
 from mrfoundry.assistant.answer_references import ResolvedAnswer, SegmentKind, resolve_answer
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning, ToolCallRecord
+from mrfoundry.assistant.comparison import COMPARE_VALUES
 from mrfoundry.assistant.languages import wording_for
 from mrfoundry.assistant.provider import (
     LLMProvider,
@@ -445,7 +446,8 @@ def _shown(
     worked = {record.tool_name for record in calls if record.output is not None}
     failed = {record.tool_name: record.call_id for record in calls if record.output is None}
     for tool_name, call_id in failed.items():
-        if tool_name not in worked:
+        # A comparison that was refused leaves no result out: its values are there.
+        if tool_name not in worked and tool_name != COMPARE_VALUES:
             # The model can ask for a tool with any name, also with a number in it.
             name = tool_name if tool_name in tool_names else wording.unknown_tool
             message = wording.no_result.format(name)
@@ -453,6 +455,16 @@ def _shown(
             parts.append(AnswerPart(AnswerPartKind.WARNING, text, call_id))
     parts.append(AnswerPart(AnswerPartKind.NOTE, note.text))
     return Answer(tuple(part for part in parts if part is not None))
+
+
+def _entries(resolved: ResolvedAnswer) -> list[tuple[str | None, str]]:
+    """Return the call and the path of every value in an answer, also of the compared ones."""
+    return [
+        (call_id, path)
+        for segment in resolved.segments
+        for call_id, path in ((segment.call_id, segment.path), *segment.compared)
+        if path is not None
+    ]
 
 
 def _moved_points(
@@ -463,9 +475,9 @@ def _moved_points(
     The calculation gives no warning for a large distance, so the answer has to show it.
     """
     paths = dict.fromkeys(
-        (segment.call_id, f"/ingates/{match['index']}/snap_distance_m")
-        for segment in resolved.segments
-        if segment.path is not None and (match := _INGATE_RE.match(segment.path))
+        (call_id, f"/ingates/{match['index']}/snap_distance_m")
+        for call_id, path in _entries(resolved)
+        if (match := _INGATE_RE.match(path))
     )
     shown = {(segment.call_id, segment.path) for segment in resolved.segments}
     return [
@@ -488,11 +500,7 @@ def _radius_errors(
     The analysis knows the distance to the surface only at the voxel centers and gives no warning
     for that.
     """
-    call_ids = {
-        segment.call_id
-        for segment in resolved.segments
-        if segment.path is not None and _INSCRIBED_RADIUS_RE.match(segment.path)
-    }
+    call_ids = {call_id for call_id, path in _entries(resolved) if _INSCRIBED_RADIUS_RE.match(path)}
     parts = []
     for record in log.records:
         if record.call_id not in call_ids or record.output is None:
@@ -516,9 +524,9 @@ def _radius_errors(
 def _neck_errors(resolved: ResolvedAnswer, wording: Wording) -> list[AnswerPart]:
     """Say once that the radius of a neck in an answer has an error that no tool gives."""
     return [
-        AnswerPart(AnswerPartKind.REMARK, wording.neck_without_bound, segment.call_id, segment.path)
-        for segment in resolved.segments
-        if segment.path is not None and _NECK_RADIUS_RE.match(segment.path)
+        AnswerPart(AnswerPartKind.REMARK, wording.neck_without_bound, call_id, path)
+        for call_id, path in _entries(resolved)
+        if _NECK_RADIUS_RE.match(path)
     ][:1]
 
 

@@ -1152,6 +1152,9 @@ def test_provenance_is_json() -> None:
             "zones": [1, 2],
             "neck_radius_m": analysis.connections[0].neck_radius_m,
             "voxels": [list(v) for v in (neck.voxel_a, neck.voxel_b) if v is not None],
+            "neck_radius_uncertainty_m": None,  # the field of a bare grid
+            "neck_radius_uncertainty_above_m": None,
+            "connection_shown": None,
         }
     ]
     assert len(record["connections"][0]["voxels"]) == 2

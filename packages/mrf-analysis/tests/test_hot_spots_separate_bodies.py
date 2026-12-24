@@ -15,6 +15,7 @@ from scipy import ndimage
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.analysis import hot_spots
+from mrfoundry.analysis import hot_spots as hot_spots_module
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference, distance_field_m
 from mrfoundry.analysis.feeding import FEEDING_UNFED_ZONE_QUANTITY, feeding_routes
 from mrfoundry.analysis.hot_spot_convergence import _position_regions_m, hot_spot_convergence
@@ -329,3 +330,12 @@ def test_an_open_mesh_does_not_tell_bodies_apart() -> None:
         find_hot_spots(replace(field, surface_mesh=opened)),
         find_hot_spots(replace(field, surface_mesh=None)),
     )
+
+
+def test_a_neck_does_not_get_the_voxels_of_zones_without_a_neck() -> None:
+    """Zones 1 and 7 of two bodies touch without a neck; only the necks of the list count."""
+    zones = np.zeros((3, 3, 9), dtype=np.int32)
+    zones[1, 1, [1, 2, 5, 6]] = [1, 7, 2, 3]
+    values = np.where(zones > 0, 1.0, 0.0)
+    pair = hot_spots_module._neck_voxels(zones, values, {(2, 3): 1.0})[(2, 3)]
+    assert [int(zones.ravel()[voxel]) for voxel in pair] == [2, 3]
