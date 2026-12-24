@@ -29,7 +29,8 @@ touch need one. When something else is missing already, but the alloy is known, 
 lists the pairs without a coefficient and says that they need one if they touch.
 
 A temperature without a source gives a ``missing_source`` warning, and so does a material property
-(rule 11). Materials from a draft profile give a warning, as its parameters do.
+(rule 11). Materials of the run that a draft profile holds or changes
+give a warning, as its parameters do.
 
 Estimate
 --------
@@ -365,6 +366,15 @@ class MissingInputsError(ValueError):
         )
 
 
+def _remedy(settings: RunSettings) -> str:
+    if settings.time_step_s is None:
+        return "A coarser grid, less sand or an earlier end time makes it smaller"
+    return (
+        f"The inputs give a time step of {settings.time_step_s:.6g} s: a longer one or an earlier "
+        "end time takes fewer steps; a coarser grid or less sand takes less memory and time"
+    )
+
+
 class RunRefusedError(ValueError):
     """The estimate of a run is above a limit the caller gave.
 
@@ -373,12 +383,13 @@ class RunRefusedError(ValueError):
         exceeded: one line for each limit it is above.
     """
 
-    def __init__(self, estimate: RunEstimate, exceeded: Sequence[str]) -> None:
+    def __init__(
+        self, estimate: RunEstimate, exceeded: Sequence[str], settings: RunSettings
+    ) -> None:
         self.estimate = estimate
         self.exceeded = tuple(exceeded)
         super().__init__(
-            f"the solidification run was not started: {'; '.join(exceeded)}. A coarser grid, less "
-            "sand or an earlier end time makes it smaller"
+            f"the solidification run was not started: {'; '.join(exceeded)}. {_remedy(settings)}"
         )
 
 
@@ -885,7 +896,12 @@ class _Given:
             own = any(
                 resolved.layer is Layer.USER
                 for material in materials.values()
-                if material.id in used or material.material.kind is MaterialKind.INTERFACE
+                if material.id in used
+                or (
+                    material.material.kind is MaterialKind.INTERFACE
+                    and material.material.alloy_id == alloy_id
+                    and material.material.mold_id in mold_ids
+                )
                 for resolved in material.entries.values()
             )
             if profile is not None and profile.is_draft and own:
@@ -1103,7 +1119,7 @@ def _estimate(
     )
     estimate = RunEstimate(cells=cells, metal_cells=metal_cells, memory_bytes=memory)
     # The trial takes the memory of the run, so this comes first.
-    _refuse_above(estimate, limits, inputs.settings.time_step_s)
+    _refuse_above(estimate, limits, inputs.settings)
 
     trial = _Trial(update_step, check_cancelled)
     try:
@@ -1124,7 +1140,7 @@ def _estimate(
         limiting_material=None if limiting is None else domain.domain.table[limiting].material,
         duration_s=steps * trial.seconds_per_step(),
     )
-    _refuse_above(estimate, limits, inputs.settings.time_step_s)
+    _refuse_above(estimate, limits, inputs.settings)
     return estimate
 
 
@@ -1142,7 +1158,7 @@ def _step_count(end_time_s: float, time_step_s: float) -> int:
     return steps
 
 
-def _refuse_above(estimate: RunEstimate, limits: RunLimits, given_step_s: float | None) -> None:
+def _refuse_above(estimate: RunEstimate, limits: RunLimits, settings: RunSettings) -> None:
     exceeded: list[str] = []
     if limits.max_memory_bytes is not None and estimate.memory_bytes > limits.max_memory_bytes:
         exceeded.append(
@@ -1151,11 +1167,11 @@ def _refuse_above(estimate: RunEstimate, limits: RunLimits, given_step_s: float 
         )
     steps = estimate.time_steps
     if limits.max_time_steps is not None and steps is not None and steps > limits.max_time_steps:
-        reason = (
-            f"the material {estimate.limiting_material} sets the step limit"
-            if given_step_s is None
-            else "the inputs give the time step"
-        )
+        reason = f"the material {estimate.limiting_material} sets the step limit"
+        if settings.time_step_s is not None:
+            reason = "the inputs give the time step"
+        elif settings.safety_factor is not None:
+            reason += f", times the safety factor {settings.safety_factor:.6g} of the inputs"
         exceeded.append(
             f"it needs {steps} time steps of {estimate.time_step_s:.6g} s ({reason}), "
             f"above the limit of {limits.max_time_steps} steps"
@@ -1168,7 +1184,7 @@ def _refuse_above(estimate: RunEstimate, limits: RunLimits, given_step_s: float 
             f"{longest:.6g} s"
         )
     if exceeded:
-        raise RunRefusedError(estimate, exceeded)
+        raise RunRefusedError(estimate, exceeded, settings)
 
 
 # --- the result -----------------------------------------------------------------------------
