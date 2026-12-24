@@ -216,7 +216,7 @@ def _row(figure: MeshFigure) -> str:
         case "grid_shape":
             text = f"{' x '.join(texts)} voxels"
         case "peak_memory":
-            text = f"at most {numbers[0]} (PEAK_BYTES_PER_CELL = {numbers[1]} per cell)"
+            text = f"at most {numbers[0]} (PEAK_BYTES_PER_CELL = {texts[1]} bytes per cell)"
         case "requested_spacing" | "thinnest_wall" if numbers:
             text = f"{f' {PLUS_MINUS} '.join(numbers)} ({state})"
         case "voxels_across_thinnest_wall":

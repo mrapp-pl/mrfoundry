@@ -123,7 +123,7 @@ class MeshValue:
 
     Attributes:
         text: The number in ``unit``, without the unit.
-        unit: Unit of ``text``; ``""`` for a count.
+        unit: Symbol of the unit of ``text``, in ASCII (``cm3``); ``""`` for a count.
     """
 
     text: str
@@ -220,7 +220,7 @@ def _grid_figures(generated: GeneratedVoxelGrid, values: _Values) -> tuple[MeshF
             MeshQuantity.PEAK_MEMORY,
             (
                 values.number(format_significant(memory_mb, _SIGNIFICANT_DIGITS), "MB"),
-                MeshValue(str(PEAK_BYTES_PER_CELL), "bytes"),
+                MeshValue(str(PEAK_BYTES_PER_CELL), "B"),
             ),
         ),
     )

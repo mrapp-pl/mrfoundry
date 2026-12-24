@@ -8,6 +8,7 @@ import dataclasses
 import subprocess
 import sys
 
+import numpy as np
 import pytest
 
 from mrfoundry.app import cli_mesh
@@ -73,7 +74,7 @@ def test_figures_of_a_given_wall(given_wall: GeneratedVoxelGrid) -> None:
         MeshFigure(_Q.INSIDE_COUNT, _counts(1600)),
         MeshFigure(
             _Q.PEAK_MEMORY,
-            (MeshValue("0.119", "MB"), MeshValue(str(PEAK_BYTES_PER_CELL), "bytes")),
+            (MeshValue("0.119", "MB"), MeshValue(str(PEAK_BYTES_PER_CELL), "B")),
         ),
         MeshFigure(_Q.THINNEST_WALL, (MeshValue("20", "mm"),), MeshState.GIVEN),
         MeshFigure(_Q.VOXELS_ACROSS_THINNEST_WALL, _counts(4), limit=MeshValue("4")),
@@ -197,6 +198,54 @@ def test_a_count_flagged_as_too_few_never_reads_as_the_minimum(
     assert _figures(generated)[_Q.VOXELS_ACROSS_THINNEST_WALL].values == (MeshValue("3.996"),)
     passed = dataclasses.replace(generated, warnings=())
     assert _figures(passed)[_Q.VOXELS_ACROSS_THINNEST_WALL].values == (MeshValue("4"),)
+
+
+def test_every_figure_shows_its_own_field(estimated: GeneratedVoxelGrid) -> None:
+    """Every field has another value, so a figure that takes a wrong one is seen."""
+    fill, located = estimated.fill_check, estimated.located_fill_check
+    assert fill is not None
+    assert located is not None
+    generated = dataclasses.replace(
+        estimated,
+        grid=dataclasses.replace(estimated.grid, spacing_m=(0.001, 0.002, 0.003)),
+        requested_spacing_m=(0.004, 0.004, 0.004),
+        thinnest_wall_uncertainty_m=0.0,
+        thinnest_wall_m=0.005,
+        fill_check=dataclasses.replace(
+            fill,
+            # Just beyond the tolerance of 30 %, so the deviation needs more than one decimal.
+            voxel_volume_m3=1.3004e-3,
+            mesh_volume_m3=1e-3,
+            unresolved_surface_fraction=0.0123456,
+            unresolved_gap_fraction=0.0234567,
+            thin_section_m=0.006,
+            thin_section_fraction=0.0345678,
+        ),
+        located_fill_check=dataclasses.replace(
+            located,
+            samples=np.array([10, 20, 30, 40]),
+            unresolved_surface_samples=np.array([5, 0, 0, 0]),
+            unresolved_gap_samples=np.array([3, 4, 0, 0]),
+            thin_section_samples=np.array([9, 9, 9, 9]),
+            thin_section_hits=np.array([6, 6, 1, 0]),
+        ),
+    )
+    lines = _lines(generated)
+    expected = {
+        "spacing (x, y, z)": "1 x 2 x 3 mm",
+        "requested spacing": "4 mm (chosen from the thinnest wall)",
+        "thinnest wall": "5 mm (estimated)",
+        "voxel volume": "1300.4 cm3",
+        "model volume": "1000 cm3",
+        "voxel volume deviation": "+30.04 %",
+        "surface with no inside voxel nearby": "1.23 %",
+        "surface with no outside voxel nearby": "2.35 %",
+        "surface on too thin sections (below 6 mm)": "3.46 %",
+        "located, no inside voxel nearby": "5 of 100 samples, on 1 triangles",
+        "located, no outside voxel nearby": "7 of 100 samples, on 2 triangles",
+        "located, too thin sections": "13 of 36 samples, on 3 triangles",
+    }
+    assert {label: lines.get(label) for label in expected} == expected
 
 
 def test_the_decimal_separator_changes_every_number_and_nothing_else(
