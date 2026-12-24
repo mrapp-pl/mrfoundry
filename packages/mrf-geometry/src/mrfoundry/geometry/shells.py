@@ -900,7 +900,11 @@ def _pierces(
     ends = np.stack(
         [corners[rows, start], corners[rows, np.where(single, (start + 1) % 3, start)]], axis=1
     )
-    return _passes_through_borders(segments[opposite][border], target, ends, offset_m)
+    # Every triangle at a corner finds the same crossing: test it once, or a corner of many
+    # triangles costs the square of their number.
+    crossings = np.hstack([segments[opposite][border].reshape(-1, 6), np.sort(ends, axis=1)])
+    _, once = np.unique(crossings, axis=0, return_index=True)
+    return _passes_through_borders(segments[opposite][border][once], target, ends[once], offset_m)
 
 
 def _passes_through_borders(

@@ -5,7 +5,7 @@ import itertools
 import numpy as np
 import pytest
 import trimesh
-from numpy.typing import ArrayLike
+from numpy.typing import ArrayLike, NDArray
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.geometry import ImportWarningCode, SurfaceMesh, check_surface_mesh, t0
@@ -382,6 +382,9 @@ def _box_with_face_centers() -> Part:
         ((0.05, 0.05, 0.15), (0.15, 0.15, 0.05), False),
         ((0.05, 0.04, 0.1), (0.15, 0.04, 0.1), False),
         ((0.02, 0.02, 0.1), (0.02, 0.02, 0.15), False),
+        # Past the face by more than the tolerance of 1e-10 m, but not by the offset of 1e-7 m.
+        ((0.05, 0.05, 0.05), (0.05, 0.05, 0.1 + 1e-8), False),
+        ((0.05, 0.05, 0.05), (0.05, 0.05, 0.1 + 1e-6), True),
     ],
     ids=[
         "corner-in-a-flat-face",
@@ -392,6 +395,8 @@ def _box_with_face_centers() -> Part:
         "grazes-a-box-corner",
         "runs-in-a-face",
         "ends-on-a-face",
+        "ends-within-the-offset-of-a-face",
+        "ends-just-past-the-offset-of-a-face",
     ],
 )
 def test_an_edge_passes_through_a_border_only_from_one_side_to_the_other(
@@ -404,6 +409,33 @@ def test_an_edge_passes_through_a_border_only_from_one_side_to_the_other(
         segments = np.repeat(np.array([ends], dtype=np.float64), len(faces), axis=0)
         every_face = np.arange(len(faces))
         assert shells_module._pierces(segments, box, every_face, 1e-10, 1e-7) is passes
+
+
+def test_a_crossing_at_a_corner_of_many_triangles_is_tested_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # An edge that grazes the tip of a cone is paired with every triangle at the tip. Testing
+    # each pair against all those triangles would cost the square of their number.
+    count = 100
+    angle = np.linspace(0.0, 2.0 * np.pi, count, endpoint=False)
+    rim = np.column_stack([0.05 * np.cos(angle), 0.05 * np.sin(angle), np.zeros(count)])
+    vertices = np.vstack([[[0.0, 0.0, 0.1]], rim])
+    index = np.arange(count)
+    faces = np.column_stack([np.zeros_like(index), 1 + index, 1 + (index + 1) % count])
+    cone = shells_module._ShellGeometry(vertices, faces, vertices[faces])
+    segments = np.repeat(np.array([[[-0.1, 0.0, 0.15], [0.1, 0.0, 0.05]]]), count, axis=0)
+    tested = []
+    original = shells_module._sides
+
+    def counting(
+        segments: NDArray[np.float64], triangles: NDArray[np.float64], tolerance_m: float
+    ) -> NDArray[np.int64]:
+        tested.append(len(segments))
+        return original(segments, triangles, tolerance_m)
+
+    monkeypatch.setattr(shells_module, "_sides", counting)
+    assert not shells_module._pierces(segments, cone, index, 1e-10, 1e-7)
+    assert tested == [count, count]
 
 
 def test_bodies_that_touch_along_crossing_edges_are_not_reported() -> None:
