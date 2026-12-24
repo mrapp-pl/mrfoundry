@@ -522,7 +522,7 @@ def _ratio(rng: random.Random, world: World, fact: Fact, language: Language) -> 
     name = fact.quantity.en if language == "en" else fact.quantity.pl
     if language == "en":
         return f"The {name} of zone {fact.zone} is {ratio} times that of zone {other.zone}."
-    return f"W strefie {fact.zone} {name} jest {ratio} razy większy niż w strefie {other.zone}."
+    return f"W strefie {fact.zone} {name} to {ratio} wartości w strefie {other.zone}."
 
 
 def _model_input(rng: random.Random, world: World, _: Fact, language: Language) -> str:
@@ -549,6 +549,60 @@ def _wrong_limit(rng: random.Random, _: World, fact: Fact, language: Language) -
     if language == "en":
         return rng.choice(("The {} limit is {}.", "The allowed {} is {}.")).format(name, value)
     return f"Granica: {name} {value}."
+
+
+_AROUND: Mapping[Language, Mapping[str, tuple[str, ...]]] = {
+    "en": {
+        "heading": (
+            "### Required values\n\n- {name}: {value}",
+            "**Limits**\n\n- {name}: {value}",
+            "Increase these values by:\n- {name}: {value}",
+            "### Differences\n\n- {name}: {value}",
+        ),
+        "note": (
+            "The {name} is {value} (maximum allowed).",
+            "The {name} is {value}, the required minimum.",
+            "The {name} is {value}, for each half.",
+            "On average, the {name} is {value}.",
+        ),
+        "column": (
+            "| Name | Kind | Value |\n|---|---|---|\n| {name} | required | {value} |",
+            "| Name | Value | Note |\n|---|---|---|\n| {name} | {value} | per ingate |",
+            "| Name | Value |\n|---|---|\n| Limits | |\n| {name} | {value} |",
+        ),
+        "denial": ("The {name} is not {value}.", "The {name} is never {value}."),
+    },
+    "pl": {
+        "heading": (
+            "### Wartości wymagane\n\n- {name}: {value}",
+            "Zwiększ o:\n- {name}: {value}",
+            "### Różnice\n\n- {name}: {value}",
+        ),
+        "note": (
+            "{name} wynosi {value} (dopuszczalne maksimum).",
+            "{name} wynosi {value}, na każdy wlew.",
+        ),
+        "column": (
+            "| Nazwa | Rodzaj | Wartość |\n|---|---|---|\n| {name} | wymagane | {value} |",
+            "| Nazwa | Wartość | Uwagi |\n|---|---|---|\n| {name} | {value} | na wlew |",
+        ),
+        "denial": ("{name} nie wynosi {value}.", "{name} to nie {value}."),
+    },
+}
+"""Text around a right statement that makes it wrong."""
+
+
+def _changed_around(place: str) -> Change:
+    def write(rng: random.Random, _: World, fact: Fact, language: Language) -> str:
+        value = write_shown(rng, choose_shown(rng, fact), language)
+        name = fact.quantity.en if language == "en" else fact.quantity.pl
+        if fact.zone:
+            name += f" of zone {fact.zone}" if language == "en" else f" strefy {fact.zone}"
+        elif fact.part == "riser":
+            name = f"riser {name}" if language == "en" else f"{name} nadlewu"
+        return rng.choice(_AROUND[language][place]).format(name=name, value=value)
+
+    return write
 
 
 def _change_by(rng: random.Random, _: World, fact: Fact, language: Language) -> str:
@@ -589,6 +643,10 @@ CHANGES: Mapping[str, Change] = {
     "two zones swapped, in a layout": _swapped_zones,
     "result called a limit": _wrong_limit,
     "result called a change": _change_by,
+    "heading that changes the meaning": _changed_around("heading"),
+    "note that changes the meaning": _changed_around("note"),
+    "table cell that changes the meaning": _changed_around("column"),
+    "denied result": _changed_around("denial"),
     "input the model chose": _model_input,
     "wrong count": _wrong_count,
 }

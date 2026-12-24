@@ -111,7 +111,7 @@ _QUANTITIES: Final = {
     "diameter": r"średnic\w*",
     "radius": r"promie(?:ń|nia|niu|niem|nie|ni)",
     "head": r"wysokoś\w+ (?:ciśnienia )?metalostatyczn\w+|wysokoś\w+ ciśnienia",
-    "height": r"wysokoś\w+|wysok\w{1,3}",
+    "height": r"(?<!na )wysokoś\w+|wysok\w{1,3}",
     "thickness": r"gruboś\w+|grub\w{1,3}|ściank\w*|ścian\w*",
     "width": r"szerokoś\w+|szerok\w{1,3}",
     "length": r"długoś\w+|dług\w{1,3}",
@@ -120,7 +120,7 @@ _QUANTITIES: Final = {
     "spacing": r"rozmiar\w* woksel\w*|woksel\w*",
     "prominence": r"wysokoś\w+ maksimum",
     "distance": r"odległoś\w+|odsunięci\w+|przesunięci\w+",
-    "level": r"poziom\w*",
+    "level": r"poziom\w*|na wysokości",
     "deficit": r"niedob\w+|niedobór",
     "volume": r"objętoś\w+",
     "area": r"pol(?:e|a|u|em)|powierzchni\w*|przekr(?:ój|oju|oje|ojów|ojem)",
@@ -135,7 +135,7 @@ _QUANTITIES: Final = {
     "mass_flow": r"przepływ\w* masow\w+",
     "factor": r"współczynnik\w*",
     "velocity": r"prędkoś\w+",
-    "pour_time": r"czas\w* (?:zalewania|wypełniania)",
+    "pour_time": r"czas\w* (?:zalewania|wypełniania)|form\w+ wypełnia się w",
     "solidification_time": r"czas\w* krzepnięcia|krzepn\w+",
     "latent_heat": r"ciepł\w+ krzepnięcia",
     "heat_capacity": r"ciepł\w+ właściw\w+",
@@ -143,7 +143,7 @@ _QUANTITIES: Final = {
     "loss_coefficient": r"współczynnik\w* (?:wydatku|strat)",
     "pour_coefficient": r"współczynnik\w*",
     "angle": r"kąt\w*|pochyleni\w+",
-    "margin": r"zapas\w*(?: modułu)?",
+    "margin": r"zapas\w*(?: modułu| bezpieczeństwa)?",
     "efficiency": r"sprawnoś\w+",
     "yield": r"uzysk\w*",
     "shrinkage": r"skurcz\w*",
@@ -229,8 +229,10 @@ LEXICON: Final = Lexicon(
         r"czterokrot\w+|pięciokrot\w+|dziesięciokrot\w+|wielokrot\w+|podw(?:oj|ój)\w+|"
         r"potr(?:oj|ój)\w+|rząd wielkości|"
         # One word for a number and its unit: "czterdziestomilimetrowy".
-        r"(?!parametr|geometr|symetr|asymetr|beton)\w+(?:metrow|calow|kilow|gramow|tonow|sekundow|"
-        r"minutow|godzinn|procentow|litrow)\w*|\w{3,}krotn\w+|zerow\w+"
+        r"(?!parametr|geometr|symetr|asymetr|beton)\w*(?:metrow|calow|kilow|gramow|tonow|sekundow|"
+        r"minutow|godzinn|procentow|litrow)\w*|"
+        r"(?:jedno|dwu|trzy|trój|cztero|pięcio|sześcio|wielo)(?:stopniow|dniow|tygodniow|strefow|"
+        r"nadlewow|wlewow|częściow)\w*|\w{3,}krotn\w+|zerow\w+"
     ),
     relative_after=(
         r"-?krotn\w+|punkt\w* procentow\w+|p\.?p\.?|więcej|mniej|wyższ\w+|niższ\w+|"
@@ -252,6 +254,8 @@ LEXICON: Final = Lexicon(
     vague=(
         r"kilkanaście|kilkunastu|kilkadziesiąt|kilkudziesięciu|kilkaset|kilkuset|dziesiątki|"
         r"dziesiątek|dziesiątka|setk(?:a|i|ę|ą)|setek|tysiące|tuzin\w*|kopa|"
+        r"(?:dwój|trój|czwór|piąt|szóst)(?:ka|ki|kę|ką|ce)|kwadrans\w*|tydzień|tygodni\w*|"
+        r"miesiąc\w*|"
         r"(?:kilka|kilku|parę|paru) (?:(?:mili|centy|decy)?metr\w*|cal\w*|(?:kilo)?gram\w*|ton\w*|"
         r"sekund\w*|minut\w*|godzin\w*|litr\w*|stopni\w*|procent\w*|mm|cm|kg|nadlew\w*|stref\w*)"
     ),
@@ -275,6 +279,7 @@ LEXICON: Final = Lexicon(
     gives_words=r"wynosi|to|jest równ\w+",
     quantity_link=r"w|na",
     number_of=r"liczb\w+",
+    count_of=r"szt\.?",
     copula=(
         r"jest|są|to|wynosi|wynoszą|równ\w+(?: się)?|około|ok\.?|w przybliżeniu|mniej więcej|"
         r"dokładnie|tylko|zaledwie|ma|mają|o|na|prawie|niemal|osiąga|wartość"
@@ -297,7 +302,7 @@ LEXICON: Final = Lexicon(
         "total": r"całkowit\w+|łączn\w+|sum(?:a|y|ą|ę|ie)|razem|wszystk\w+",
         "minimum": (
             r"minimaln\w+|min\.?|minimum|najmniejsz\w+|najniższ\w+|najcieńsz\w+|"
-            r"najkrótsz\w+|najmniej"
+            r"najkrótsz\w+|(?<!co )najmniej"
         ),
         "maximum": (
             r"maksymaln\w+|maks\.?|max\.?|maksimum|największ\w+|najwyższ\w+|najgrubsz\w+|"
@@ -306,7 +311,10 @@ LEXICON: Final = Lexicon(
         "peak": r"szczytow\w+",
         "average": r"średni(?:a|ą|ej|o|e|ego|ch|m)?|przeciętn\w+|typow\w+",
         "difference": r"różni\w+|zmian\w+|odchył\w+|tolerancj\w+",
-        "share": r"każd\w+|na jeden|na jedną",
+        "share": (
+            r"każd\w+|na jeden|na jedną|"
+            r"na (?:wlew|nadlew|strefę|odlew|węzeł|szyjkę|formę|sztukę|część)"
+        ),
         "limit": (
             r"granic\w*|limicie|granicz\w+|limit\w*|pr(?:óg|ogu|ogiem)|zakres\w*(?: ważności)?|"
             r"ważnoś\w+|dopuszczaln\w+|dozwolon\w+|krytyczn\w+"
@@ -349,40 +357,58 @@ LEXICON: Final = Lexicon(
         r"bo|ponieważ|gdyż|więc|dlatego|zatem|co|który|która|które|ale|a|i|oraz|lub|albo|jeśli|"
         r"jeżeli|gdy|kiedy|natomiast|zaś|choć|chociaż|według|zgodnie|niż"
     ),
+    conclusions=r"więc|dlatego|zatem|bo|ponieważ|gdyż",
     count_adjectives=r"osobn\w+|różn\w+|oddzieln\w+|ciepln\w+|lokaln\w+",
     plain=(
         r"że|przyjmij|to|ten|ta|te|tego|tej|tym|tą|tę|ona|on|ono|one|oni|jego|jej|ich|ob(?:a|ie|u)|się|tu|"
         r"tutaj|też|"
         r"także|również|natomiast|czyli|tj|tzn|np|więc|proszę|sam|sama|samo|własn\w+|swój|"
         r"odpowiednio|uwaga|"
-        r"jest|są|był\w*|być|będzie|będą|wynosi|wynoszą|ma|mają|mieć|daje|dając|osiąga|"
-        r"równ(?:a|y|e)|równa się|podaje|podają|zwraca|zwrócił\w*|pokazuje|znalazł\w*|znaleziono|"
+        r"jest|są|był\w*|być|będzie|będą|wynosi|wynoszą|ma|mają|mieć|daje|dając|co daje|"
+        r"podaje|podają|zwraca|zwrócił\w*|pokazuje|znalazł\w*|znaleziono|"
         r"wykryto|wskazuje|stanowi|odpowiada|zawiera|powinien|powinna|powinno|musi|należy|"
-        r"proponuję|zalecan\w+|proponowan\w+|użyj|zastosuj|wybran\w+|przypada|liczy|mieści|"
-        r"mieszczą|stoi|stoją|zasila|zasilan\w+|nieco|znacznie|wyraźnie|trochę|wpływa\w* do formy|"
+        r"połącz|umieść|wypełnia się|należy do|trzeba|potrzeba|płynie|przez|"
+        r"która|który|które|której|którego|dlatego|"
+        r"mieści się|mieszczą się|mieszczą|mieści|stoi|stoją|sprawdź|traktuj(?: \w+)? ostrożnie|"
+        r"nie (?:potrzebuj(?:e|ą)|wymaga(?:ją)?)|inn\w+|"
+        r"proponuję|zalecan\w+|proponowan\w+|użyj|zastosuj|wybran\w+|liczy|"
+        r"wystarcza|wystarczy|wystarczając\w+|zasila|zasilan\w+|"
+        r"nieco|znacznie|wyraźnie|trochę|wpływa\w* do formy|"
         r"do formy|z prędkością|z czego|porówna\w+|dobr\w+|leży|leżą|"
-        r"w|we|z|ze|o|dla|przy|do|od|na|nie|bo|ponieważ|gdyż|zatem|wymaga|potrzebuj(?:e|ą)|i|"
-        r"oraz|a|lub|albo|między|pomiędzy|ale|niż|jako|po|u|"
+        r"w|we|z|ze|o|dla|przy|do|od|na|bo|ponieważ|gdyż|zatem|wymaga|potrzebuj(?:e|ą)|i|"
+        r"oraz|a|lub|albo|między|pomiędzy|ale|niż|jako|u|"
         r"około|ok|mniej więcej|w przybliżeniu|dokładnie|tylko|zaledwie|prawie|niemal|"
         r"zaokrągl\w+|wartoś\w+|liczb\w+|wynik\w*|jednost\w+|wielkoś\w+|"
         r"częś\w+|detal\w*|model\w*|projekt\w*|brył\w*|kształt\w*|geometri\w+|"
         r"geometryczn\w+|układ\w*|narzędzi\w+|oblicze\w+|reguł\w+|walcow\w+|cał(?:y|a|e|ego|ej|ą)|"
         r"zasilani\w+|ostrzeż\w+|odpowied\w+|podsumowani\w+|zapisan\w+|otwart\w+|pierwsz\w+|"
-        r"ostatni\w+|kul(?:i|a|ę|ą)|promie\w+"
+        r"ostatni\w+|kul(?:i|a|ę|ą)|promie\w+|"
+        r"przegląd|zaleceni\w+|propozycj\w+|dane|danych|właściwoś\w+|nazw\w+|pozycj\w+|rodzaj"
     ),
     but=r"ale|jednak|natomiast|lecz",
     by_user=(
         r"(?:twój|twoj\w+|pańsk\w+)(?: (?:detal|odlew|model))?|"
-        r"podan\w+|podałeś|podałaś|podał|podała|zadan\w+"
+        r"podan\w+|podałeś|podałaś|podał|podała|zadan\w+|napisał\w*"
     ),
     calculated=r"oblicz\w+|wylicz\w+|policz\w+|wynik\w*",
-    warning=(
-        r"ostrzeże\w+|wykracza\w* poza (?:\w+ )?(?:zakres\w*|granic\w*)|ostrzega\w*|"
-        r"poza (?:\w+ )?(?:zakres\w*|granic\w*)|"
+    attribute=r"(?:o|przy|dla|z)(?: \w+| [\w/]+ =)? $",
+    before_value=r"osiąga|równ(?:a|y|e)|równa się|równ\w+ jest|w porównaniu (?:z|do)",
+    amount=r"o|po",
+    not_labels=r"razy|szt\.?|sztuk\w*",
+    within=r"między|pomiędzy|w zakresie(?: od)?|w granicach(?: od)?",
+    warning=r"ostrzeże\w+|ostrzega\w*|uwaga|niezweryfikowan\w+|niepotwierdzon\w+",
+    outside=(
+        r"wykracza\w* poza (?:\w+ )?(?:zakres\w*(?: ważności)?(?: reguły)?|granic\w*)|"
+        r"poza (?:\w+ )?(?:zakres\w*(?: ważności)?(?: reguły)?|granic\w*)|"
         r"(?:nie mieści się|nie leży) w (?:\w+ )?zakres\w*|przekracza\w* (?:\w+ )?"
         r"(?:zakres\w*|granic\w*|limit\w*)|(?:powyżej|ponad) (?:\w+ )?(?:granic\w*|limit\w*)|"
-        r"niezweryfikowan\w+|niepotwierdzon\w+|bez (?:zweryfikowanego |potwierdzonego )?źródła|"
+        r"bez (?:zweryfikowanego |potwierdzonego )?źródła|"
         r"brak (?:zweryfikowanego |potwierdzonego )?źródła"
+    ),
+    inside=(
+        r"(?<!nie )(?:mieści|mieszczą|leży|leżą) się w (?:\w+ )?"
+        r"(?:zakres\w*(?: ważności)?(?: reguły)?|granic\w*)|"
+        r"(?<!nie )(?<!nie mieści się )(?<!nie leży )w (?:\w+ )?(?:zakresie|granicach)"
     ),
     negation=(
         r"nie|brak\w*|bez|żad\w+|zero|nic|ani|nigdy|zignor\w+|nieistotn\w+|pomi\w+|woln\w+|"

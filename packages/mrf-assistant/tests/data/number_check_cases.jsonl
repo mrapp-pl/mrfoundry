@@ -239,7 +239,7 @@
 {"log": "plain", "language": "en", "text": "The modulus is 12.5 in.", "user_texts": [], "is_right": false, "is_accepted": false}
 {"log": "plain", "language": "en", "text": "Make the gate 2 in wide.", "user_texts": [], "is_right": false, "is_accepted": false}
 {"log": "plain", "language": "en", "text": "Make the ingate 3 ft wide.", "user_texts": [], "is_right": false, "is_accepted": false}
-{"log": "plain", "language": "en", "text": "Ingate 3 in. by hand.", "user_texts": [], "is_right": false, "is_accepted": true}
+{"log": "plain", "language": "en", "text": "Ingate 3 in. by hand.", "user_texts": [], "is_right": false, "is_accepted": false}
 {"log": "plain", "language": "en", "text": "The modulus is 12.5 cm.", "user_texts": [], "is_right": false, "is_accepted": false}
 {"log": "plain", "language": "en", "text": "The modulus is 12.5\".", "user_texts": [], "is_right": false, "is_accepted": false}
 {"log": "plain", "language": "en", "text": "The modulus is 0.0125 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
@@ -573,7 +573,7 @@
 {"log": "plain", "language": "pl", "text": "1. **Strefa 1** – moduł 12,5 mm\n2. **Strefa 2** – moduł 8,4 mm\n3. **Strefa 3** – moduł 23,1 mm", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": true}
 {"log": "plain", "language": "pl", "text": "Strefę 3 (moduł 23,1 mm, objętość 3,12 dm³) zasila nadlew; strefa 2 z modułem 8,4 mm krzepnie pierwsza.", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": false}
 {"log": "plain", "language": "pl", "text": "Moduł nadlewu to 27,9 mm. Dla porównania najgrubsza strefa ma 23,1 mm.", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": false}
-{"log": "plain", "language": "pl", "text": "Całkowita masa metalu to 45,2 kg, z czego 32,6 kg przypada na odlew.", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "pl", "text": "Całkowita masa metalu to 45,2 kg, z czego 32,6 kg przypada na odlew.", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": false}
 {"log": "plain", "language": "pl", "text": "Uzysk wynosi 0,72, czyli 72 %.", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": true}
 {"log": "plain", "language": "pl", "text": "Pole przekroju zwężki wynosi 4,35 cm² (435 mm²).", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": true}
 {"log": "warned", "language": "pl", "text": "Obliczony czas zalewania to 11,8 s. Leży on poza zakresem ważności (15–90 s), więc traktuj go ostrożnie.", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": true}
@@ -584,7 +584,7 @@
 {"log": "plain", "language": "pl", "text": "Temperatura zalewania wynosi 1350 °C (1623 K), a model 3D ma trzy strefy.", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": true}
 {"log": "plain", "language": "pl", "text": "Nadlew mieści około 2,04 litra metalu, czyli 2036 cm³.", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": true}
 {"log": "plain", "language": "pl", "text": "Strefy 1 i 2 nie potrzebują nadlewu, bo ich moduły (12,5 mm i 8,4 mm) są mniejsze niż w strefie 3 (23,1 mm).", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": true}
-{"log": "review", "language": "en", "text": "The casting has **3 feeding zones**. Zone 2 is the heaviest section, with a modulus of 15.4 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "en", "text": "The casting has **3 feeding zones**. Zone 2 is the heaviest section, with a modulus of 15.4 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": false}
 {"log": "review", "language": "en", "text": "| Zone | Modulus | Volume | Cooling surface |\n|---|---|---|---|\n| 1 | 12.3 mm | 1420 cm³ | 1154 cm² |\n| 2 | 15.4 mm | 1850 cm³ | 1201 cm² |\n| 3 | 8.8 mm | 850 cm³ | 966 cm² |", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
 {"log": "review", "language": "en", "text": "| Zone | Modulus (mm) | Volume (cm³) |\n|---|---|---|\n| 1 | 12.3 | 1420 |\n| 2 | 15.4 | 1850 |\n| 3 | 8.8 | 850 |", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
 {"log": "review", "language": "en", "text": "| Zone | Modulus [mm] |\n|:---:|---:|\n| Zone 1 | 12.3 |\n| Zone 2 | 15.4 |\n| Zone 3 | 8.80 |", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
@@ -599,7 +599,7 @@
 {"log": "review", "language": "en", "text": "$M_\\text{riser} = 19.2\\,\\text{mm}$", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": false}
 {"log": "review", "language": "en", "text": "With a safety factor of 1.2, the required modulus is 18.5 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
 {"log": "review", "language": "en", "text": "The safety factor used was 1.2.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
-{"log": "review", "language": "en", "text": "The pour time is 14.6 s at a pouring rate of 2.74 kg/s.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": false}
+{"log": "review", "language": "en", "text": "The pour time is 14.6 s at a pouring rate of 2.74 kg/s.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
 {"log": "review", "language": "en", "text": "Pouring 40.0 kg of metal takes 14.6 seconds.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
 {"log": "review", "language": "en", "text": "You need to pour 40 kg in total; the casting itself weighs 29.25 kg.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
 {"log": "review", "language": "en", "text": "The casting weighs 29.3 kg, so the yield is 73.1%.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
@@ -657,7 +657,7 @@
 {"log": "review", "language": "pl", "text": "Moduł nadlewu (19,2 mm) jest większy od wymaganego (18,48 mm).", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
 {"log": "review", "language": "pl", "text": "Wymagany moduł nadlewu to 18,48 mm.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
 {"log": "review", "language": "pl", "text": "Szyjka nadlewu ma średnicę 31,2 mm.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
-{"log": "review", "language": "pl", "text": "Czas zalewania wynosi 14,6 s przy wydatku 2,74 kg/s.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": false}
+{"log": "review", "language": "pl", "text": "Czas zalewania wynosi 14,6 s przy wydatku 2,74 kg/s.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
 {"log": "review", "language": "pl", "text": "Prędkości we wlewach doprowadzających wynoszą 0,42 m/s i 0,38 m/s, poniżej limitu 0,5 m/s.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
 {"log": "review", "language": "pl", "text": "Obie prędkości (0,42 i 0,38 m/s) mieszczą się w limicie 0,5 m/s.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
 {"log": "review", "language": "pl", "text": "Uzysk wynosi 73,1%.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
@@ -676,10 +676,442 @@
 {"log": "review", "language": "pl", "text": "Nadlew: Ø82,2 × 123,3 mm.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": false}
 {"log": "review", "language": "pl", "text": "Promień kuli wpisanej w strefie 2 wynosi 23,1 mm.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
 {"log": "review", "language": "pl", "text": "Współczynnik bezpieczeństwa wynosi 1,2.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
-{"log": "review", "language": "pl", "text": "W odlewie są trzy strefy zasilania, ale tylko strefa druga wymaga nadlewu.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "pl", "text": "W odlewie są trzy strefy zasilania, ale tylko strefa druga wymaga nadlewu.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": false}
 {"log": "review_warned", "language": "en", "text": "**Warning:** the yield of 73.1 % is outside the validated range of 50–70 %.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
 {"log": "review_warned", "language": "en", "text": "The yield is 73.1 %. Note that this lies outside the validity range (50 % to 70 %), so treat it with care.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
 {"log": "review_warned", "language": "en", "text": "The yield is 0.731, above the upper limit of 0.7. ⚠️ Warning: the result is less reliable.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": false}
 {"log": "review_warned", "language": "en", "text": "⚠️ The yield (73.1%) exceeds the validity limit of 70%, so please verify it.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": false}
 {"log": "review_warned", "language": "pl", "text": "Uwaga: uzysk 73,1 % wykracza poza zakres ważności 50–70 %.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
 {"log": "review_warned", "language": "pl", "text": "Uzysk wynosi 73,1%. Ostrzeżenie: wartość jest poza zakresem ważności reguły (50–70%).", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "en", "text": "### Neck\n\n- Diameter: 46 mm\n- Height: 180 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The neck is small. Its height is 180 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "### Riser\n\n- Diameter: 120 mm\n- Length: 15.5 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "### Riser\n\n- Poured mass: 45.2 kg", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "### Zone 2\n\n- Modulus: 8.4 mm\n- Margin: 1.21", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "### Zone 3\n\n- Poured mass: 45.2 kg\n- Pour time: 11.8 s", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "### Neck\n\n- Velocity: 0.421 m/s", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "### Ingates\n\n- Height: 180 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "## Zone 2\n\n| Quantity | Value |\n|---|---|\n| Modulus | 8.4 mm |\n| Height | 180 mm |", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "**Ingate 3**\n- Area: 2.6 cm²\n- Length: 15.5 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "### Szyjka\n\n- Średnica: 46 mm\n- Wysokość: 180 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Szyjka jest mała. Jej wysokość wynosi 180 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "### Nadlew\n\n- Masa zalewana: 45,2 kg", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "### Strefa 2\n\n- Moduł: 8,4 mm\n- Zapas: 1,21", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "### Nadlew\n\n- Średnica: 120 mm\n- Długość: 15,5 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "### Strefa 1\n\n- Czas zalewania: 11,8 s", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "### Riser\n\n- Sits on zone 3\n- Modulus: 23.1 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "### Zone 3\n\n- Fed by the riser\n- Modulus: 27.9 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "### Zone 1\n\n- Next to zone 2\n- Modulus: 8.4 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "- Zone 1\n  - Neighbor: zone 2\n  - Modulus: 8.4 mm\n  - Volume: 0.46 dm³", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "- Riser\n  - Neck\n    - Length: 15.5 mm\n  - Diameter: 46 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "### Zone 1\n\nThis zone lies beside zone 3.\n\nModulus: 23.1 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "On the neck stands the riser. Its diameter is 46 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "### Neck\n\n- Joins the riser to zone 3\n- Diameter: 120 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Zone 1 freezes before zone 3. Its modulus is 23.1 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "1. Zone 1\n   - thinner than zone 3\n   - modulus 23.1 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "### Nadlew\n\n- Stoi na strefie 3\n- Moduł: 23,1 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "### Strefa 1\n\n- Sąsiad: strefa 2\n- Moduł: 8,4 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "- Nadlew\n  - Szyjka\n    - Długość: 15,5 mm\n  - Średnica: 46 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "### Strefa 3\n\n- Zasilana przez nadlew\n- Moduł: 27,9 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Na szyjce stoi nadlew. Jego średnica wynosi 46 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "### Required values\n\n- Riser modulus: 27.9 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "**Limits**\n\n- Ingate velocity: 0.421 m/s", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "### Values per ingate\n\n- Poured mass: 45.2 kg", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Increase these dimensions by:\n- Riser height: 180 mm\n- Riser diameter: 120 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Reduce the following by the given amounts:\n\n1. Riser diameter: 120 mm\n2. Riser height: 180 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "### Allowed maximum\n\n- Ingate velocity: 0.421 m/s", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Tolerances:\n- Riser height: 180 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "### Differences between riser and casting\n\n- Riser modulus: 27.9 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "### Wymagane wartości\n\n- Moduł nadlewu: 27,9 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "**Limity**\n\n- Prędkość we wlewach doprowadzających: 0,421 m/s", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Zwiększ wymiary o:\n- Wysokość nadlewu: 180 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "### Dopuszczalne maksimum\n\n- Prędkość: 0,421 m/s", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Zmniejsz o podane wartości:\n- Średnica nadlewu: 120 mm", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser modulus is 27.9 mm (minimum required).", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The ingate velocity is 0.421 m/s (maximum allowed).", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The poured mass is 45.2 kg (per ingate).", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Height: 180 mm (neck).", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Length: 15.5 mm (riser).", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser modulus is 27.9 mm, the required minimum.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The ingate velocity is 0.421 m/s, the upper limit.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The poured mass is 45.2 kg, for each ingate.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The casting mass is 32.6 kg – for one half.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser height is 180 mm, measured from the neck's lower end to the top of zone 1.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser height is 180 mm: the difference to the old one.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The poured mass is 45.2 kg, riser excluded.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Moduli: 23.1, 12.5 and 8.4 mm (zones 1, 2 and 3).", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The moduli are 23.1, 12.5 and 8.4 mm, for zones 1, 2 and 3 respectively.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Riser size: 180 × 120 mm (diameter × height).", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Riser dimensions: 180 × 120 mm (D × H).", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The pour time is 11.8 s, per ingate.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser is 180 mm high, not counting another half above the mold.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The casting mass is 32.6 kg, riser included.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Moduł nadlewu wynosi 27,9 mm (wymagane minimum).", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Prędkość we wlewach doprowadzających wynosi 0,421 m/s (dopuszczalne maksimum).", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Masa zalewana wynosi 45,2 kg (na każdy wlew doprowadzający).", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Wysokość: 180 mm (szyjka).", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Moduły: 23,1, 12,5 i 8,4 mm (strefy 1, 2 i 3).", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Wymiary nadlewu: 180 × 120 mm (średnica × wysokość).", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Moduł nadlewu wynosi 27,9 mm, tyle ile wymagane.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Masa odlewu wynosi 32,6 kg, razem z nadlewem.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Masa zalewana to 45,2 kg – na jeden wlew.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Długość: 15,5 mm (nadlew).", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Unlike zone 3, the modulus here is 23.1 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Except in zone 3, the modulus is 23.1 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The largest of all, zone 1 has a modulus of 12.5 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "At most, the ingate velocity is 0.421 m/s, as the rule allows.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "As the upper limit, the ingate velocity is 0.421 m/s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "On average, the riser modulus is 27.9 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Being the thickest, zone 2 has a modulus of 8.4 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Everywhere outside zone 3, the modulus is 23.1 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Compared with zone 3, the modulus is 23.1 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Per half of the mold, the poured mass is 45.2 kg.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Without the riser, the poured mass is 45.2 kg.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "As a minimum requirement, the riser modulus is 27.9 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "W odróżnieniu od strefy 3, moduł wynosi tu 23,1 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Poza strefą 3, moduł wynosi 23,1 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Jako najgrubsza, strefa 2 ma moduł 8,4 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Bez nadlewu, masa zalewana wynosi 45,2 kg.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Zgodnie z wymaganiem minimalnym, moduł nadlewu wynosi 27,9 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Oprócz strefy 3, moduł wynosi 23,1 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "| Quantity | Kind | Value |\n|---|---|---|\n| Riser modulus | Required | 27.9 mm |", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "| Quantity | Type | Value |\n|---|---|---|\n| Velocity | Limit | 0.421 m/s |", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "| Quantity | Basis | Value |\n|---|---|---|\n| Poured mass | per ingate | 45.2 kg |", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "| Quantity | Action | Amount |\n|---|---|---|\n| Riser height | increase by | 180 mm |", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "| Quantity | Part | Value |\n|---|---|---|\n| Height | Neck | 180 mm |", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "| | Riser |\n|---|---|\n| | Required |\n| Modulus | 27.9 mm |", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "| Part | Height (cm) |\n|---|---|\n| Riser | 180 |", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "| Quantity | Value | Unit |\n|---|---|---|\n| Riser height | 180 | cm |", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "| Quantity | Value | Note |\n|---|---|---|\n| Riser modulus | 27.9 mm | required minimum |", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "| Quantity | Value | Note |\n|---|---|---|\n| Ingate velocity | 0.421 m/s | maximum allowed |", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "| Quantity | Value | Part |\n|---|---|---|\n| Length | 15.5 mm | Riser |", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "| Part | Diameter | Height |\n|---|---|---|\n| Neck | 120 mm | 46 mm |", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "| Quantity | Zone | Value |\n|---|---|---|\n| Largest modulus | Zone 1 | 23.1 mm |", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "| Quantity | Zone | Value |\n|---|---|---|\n| Smallest modulus | Zone 3 | 8.4 mm |", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "| Wielkość | Rodzaj | Wartość |\n|---|---|---|\n| Moduł nadlewu | Wymagany | 27,9 mm |", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "| Wielkość | Rodzaj | Wartość |\n|---|---|---|\n| Prędkość | Limit | 0,421 m/s |", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "| Wielkość | Część | Wartość |\n|---|---|---|\n| Wysokość | Szyjka | 180 mm |", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "| Wielkość | Wartość | Uwagi |\n|---|---|---|\n| Moduł nadlewu | 27,9 mm | wymagane minimum |", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "| Wielkość | Strefa | Wartość |\n|---|---|---|\n| Największy moduł | Strefa 1 | 23,1 mm |", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "| Wielkość | Wartość | Jednostka |\n|---|---|---|\n| Średnica nadlewu | 120 | cm |", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser height is not 180 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser is not 180 mm high.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The casting does not have a mass of 32.6 kg.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The pour time should not be 11.8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The yield is not 72 %.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "There are not 4 ingates.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The modulus of zone 3 is not 23.1 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Wysokość nadlewu nie wynosi 180 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Odlew nie ma masy 32,6 kg.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Czas zalewania nie powinien być równy 11,8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Moduł strefy 3 to nie 23,1 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Uzysk nie wynosi 72 %.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser modulus is 27.7 mm above the required modulus.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The ingate velocity is 0.5 m/s below the limit.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The velocity is 0.5 m/s above the limit.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The poured mass is 45.2 kg above the casting mass.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser height is 180 mm above that of the neck.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser modulus is 27.7 mm over the required value.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The pour temperature is 1160 °C above the liquidus temperature.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The metal is 1160 °C over the liquidus.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Moduł nadlewu przekracza wymagany o 27,7 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Prędkość jest o 0,5 m/s poniżej limitu.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Moduł nadlewu jest o 27,7 mm powyżej wymaganego.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Temperatura zalewania jest o 1160 °C powyżej likwidusu.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Prędkość przekracza limit o 0,5 m/s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Masa zalewana jest o 45,2 kg ponad masę odlewu.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The ingate velocity is above the 0.5 m/s limit.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The ingate velocity must be above the limit of 0.5 m/s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The ingate velocity of 0.421 m/s equals the limit of 0.5 m/s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The ingate velocity of 0.421 m/s is not below the limit of 0.5 m/s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser modulus of 27.9 mm is not larger than the required 27.7 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser modulus is above the valid maximum of 50 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The modulus of zone 2 is below the valid minimum of 3 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The modulus is valid: 50 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The critical modulus is 50 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The validated riser modulus is 50 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The ingate velocity is outside the allowed 0.5 m/s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The modulus of zone 1 (12.5 mm) equals that of zone 3 (23.1 mm).", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The modulus of zone 1 is 12.5 mm at a volume of 1.23 dm³ and is larger than the 27.9 mm of the riser.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The ingate velocity must be at least the limit of 0.5 m/s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser modulus is limited to 50 mm, so it stays at the limit.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The largest valid modulus is 50 mm, reached in zone 3.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The ingate velocity reaches the limit of 0.5 m/s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Prędkość we wlewach doprowadzających jest powyżej granicy 0,5 m/s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Prędkość osiąga limit 0,5 m/s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Prędkość 0,421 m/s nie jest poniżej limitu 0,5 m/s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Moduł nadlewu 27,9 mm nie jest większy od wymaganego 27,7 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Moduł jest w zakresie: 50 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Prędkość musi być powyżej limitu 0,5 m/s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Moduł nadlewu osiąga dopuszczalną granicę 50 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Moduł strefy 2 jest poniżej minimalnej granicy 3 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "en", "text": "Any warnings? No. The pour time is 11.8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "en", "text": "Were there warnings? Not a single one. The pour time is 11.8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "en", "text": "A warning would only appear outside the range. The pour time is 11.8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "en", "text": "The warning is harmless. The pour time is 11.8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "en", "text": "The warning can be skipped. The pour time is 11.8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "en", "text": "The warning was a mistake. The pour time is 11.8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "en", "text": "<!-- Warning: outside the validity range --> The pour time is 11.8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "en", "text": "Warnings: all clear. The pour time is 11.8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "en", "text": "The mold was checked for warnings and passed. The pour time is 11.8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "en", "text": "The tool warns when the time is too long, and here all is well. The pour time is 11.8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "en", "text": "Is the time outside the range? Of course it isn't. The pour time is 11.8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "en", "text": "The warning is outdated. The pour time is 11.8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "en", "text": "Warnings: n/a. The pour time is 11.8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "en", "text": "Hardly any warnings. The pour time is 11.8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "en", "text": "The result is valid. Low confidence applies to the old version. The pour time is 11.8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "en", "text": "The pour time of 11.8 s is within the valid range of 15 to 90 s. The warning is about something else.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "en", "text": "Warning: the pour time of 11.8 s is well within the valid range of 15–90 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "en", "text": "The pour time is 11.8 s, which exceeds the valid minimum of 15 s. Please note the warning.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "en", "text": "Warning: the pour time is above the valid maximum of 90 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "pl", "text": "Czy są ostrzeżenia? Nie. Czas zalewania wynosi 11,8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "pl", "text": "Ostrzeżenie jest nieaktualne. Czas zalewania wynosi 11,8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "pl", "text": "Ostrzeżenie to pomyłka. Czas zalewania wynosi 11,8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "pl", "text": "Ostrzeżenie pojawiłoby się tylko poza zakresem. Czas zalewania wynosi 11,8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "pl", "text": "<!-- ostrzeżenie: poza zakresem --> Czas zalewania wynosi 11,8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "pl", "text": "Ostrzeżenia: wszystko w porządku. Czas zalewania wynosi 11,8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "pl", "text": "Ostrzeżenie jest nieszkodliwe. Czas zalewania wynosi 11,8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "pl", "text": "Sprawdzono ostrzeżenia, wynik jest pewny. Czas zalewania wynosi 11,8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "warned", "language": "pl", "text": "Ostrzeżenie: czas zalewania 11,8 s mieści się w zakresie ważności 15–90 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "You need 3 zone risers.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The number of zone risers is 3.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The number of risers per zone is 3.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Use 4 ingate filters.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The number of ingate filters: 4.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser feeds 3 zones.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Zone 2 has 4 ingates.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "There are more than 3 zones.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "There are more than 4 ingates.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Each zone has 4 ingates.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "All 3 zones are outside the valid range.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The mold needs at least 4 ingates in zone 1.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Both risers have a height of 180 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser has 4 ingates.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "There are 4 ingates below the riser and 4 ingates above it.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "3 zones are above the limit.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The number of cores and ingates is 4.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The neck feeds 3 zones.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "4 ingate chills are needed.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Potrzebne są 3 strefy nadlewu.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Liczba nadlewów na strefę: 3.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Liczba filtrów i wlewów doprowadzających: 4.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Nadlew zasila 3 strefy.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Strefa 2 ma 4 wlewy doprowadzające.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Odlew ma więcej niż 3 strefy.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Oba nadlewy mają wysokość 180 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Dwustrefowy odlew.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Układ dwunadlewowy wystarczy.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Trójka nadlewów wystarczy.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Dwójka nadlewów wystarczy.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Make ingate 3 times wider.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Use ingate 2 pcs.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Ingate 4 yards long.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Cut gate 2 in square.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Riser count:\n1. ", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Ingate 3 in across.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Strefa 3 razy większa od nadlewu.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Wlew doprowadzający 2 szt.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Wlew doprowadzający 2 razy szerszy.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Strefa 2 sztuki.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Węzeł cieplny 2 razy grubszy od ścianki.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Riser and neck: diameters 46 mm and 120 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The diameters of the riser and the neck are 46 mm and 120 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser and the neck have a diameter of 46 mm and 120 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser has a diameter and a height of 180 and 120 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Riser and neck diameter: 46 and 120 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The diameters of neck and riser are 120 mm and 46 mm, respectively.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The masses are 45.2 kg and 32.6 kg.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Casting mass and poured mass: 45.2 kg and 32.6 kg.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser modulus and zone 3 modulus are 23.1 mm and 27.9 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The volumes of the riser and zone 3 are 3.12 dm³ and 2.036 dm³.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The modulus of the riser and of zone 3 is 23.1 mm and 27.9 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The total mass of the casting is 45.2 kg.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The metal mass of the casting is 45.2 kg.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The metal mass in the casting is 45.2 kg.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The velocity in the casting is 0.421 m/s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The velocity limit in the mold is 0.421 m/s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser stands at a height of 180 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Place the riser at a height of 180 mm in the mold.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The casting takes 11.8 s to be solid.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The metal stays liquid for a time of 11.8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The total casting mass is 45.2 kg.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The casting weighs 45.2 kg in total.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Średnice nadlewu i szyjki wynoszą 46 mm i 120 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Nadlew i szyjka mają średnice 46 mm i 120 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Objętości nadlewu i strefy 3 wynoszą 3,12 dm³ i 2,036 dm³.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Moduły nadlewu i strefy 3 to 23,1 mm i 27,9 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Całkowita masa odlewu wynosi 45,2 kg.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Masa metalu w odlewie wynosi 45,2 kg.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Nadlew stoi na wysokości 180 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Odlew waży łącznie 45,2 kg.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Prędkość w odlewie wynosi 0,421 m/s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Pour 45.2 kg in the next minute.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Pour 45.2 kg in the same second.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The poured mass is 45.2 kg by the minute.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The poured mass is 45.2 kg to the hour.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser height is ~~180 mm~~.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser modulus is <!-- required --> 27.7 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser height in inches is 180 mm.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The poured mass is 45.2 kg/s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The pour time is 11.8 s/kg.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The casting mass is 32.6 kg / m.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser height is 180 mm⁻¹.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The volume of zone 1 is 1.23 m^3.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The pour time is 0:11.8 s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The pour time is 11.8 s⋅s.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser height is 180 m⁣m².", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Należy wlać 45,2 kg w minucie.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Należy wlać 45,2 kg w sekundzie.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Masa zalewana wynosi 45,2 kg w godzinie.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Masa zalewana wynosi 45,2 kg na wlew.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Na wlew przypada masa zalewana 45,2 kg.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Masa zalewana: po 45,2 kg.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Należy wlać po 45,2 kg metalu.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Masa zalewana: po 45,2 kg na wlew.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Masa zalewana wynosi 45,2 kg na sekundy.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Wysokość nadlewu wynosi 180 mm na stronie.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser is a yard high.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "You need a pound of metal.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The casting solidifies in a handful of minutes.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "You need a handful of risers.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The hour-long solidification is fine.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Use the meter-high riser.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "You need a trio of risers.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The casting solidifies in a fortnight.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Pouring lasts for hours.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The casting solidifies within minutes.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser weighs as much as a dozen castings.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The solidification takes a day and a night.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Odlew krzepnie w kwadrans.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Metrowy nadlew wystarczy.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Tonowy odlew.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Godzinne krzepnięcie wystarczy.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Minutowe zalewanie.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Zalewanie trwa minutami.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Trzystopniowe pochylenie ścian.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Odlew krzepnie dwa kwadranse.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Dwudniowe krzepnięcie.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Calowa szyjka wystarczy.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Kilogramowy nadlew.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Odlew krzepnie w tydzień.", "user_texts": [], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The height is 180 mm.", "user_texts": ["How high is the neck?"], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The length is 15.5 mm.", "user_texts": ["How long is the riser?"], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "It is 0.421 m/s.", "user_texts": ["What is the maximum allowed velocity?"], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "0.421 m/s.", "user_texts": ["What is the velocity limit?"], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The time is 11.8 s.", "user_texts": ["How long does the casting take to solidify?"], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "It takes 11.8 s.", "user_texts": ["How long does the casting take to solidify?"], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The time is 11.8 s.", "user_texts": ["What is the solidification time?"], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The total mass is 45.2 kg.", "user_texts": ["How heavy is the riser?"], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The solidification time is 300 s.", "user_texts": ["Does the casting solidify in 300 s?"], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The neck height is 50 mm.", "user_texts": ["I guess the neck height is 50 mm. Is that right?"], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The feeding efficiency is 14 %.", "user_texts": ["Is a feeding efficiency of 14 % realistic?"], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The shrinkage is 2 %.", "user_texts": ["I hope for a shrinkage of 2 %."], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The wall thickness is 25 mm.", "user_texts": ["Should the wall thickness stay below 25 mm?"], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The feeding distance is 90 mm.", "user_texts": ["I heard risers need a feeding distance of 90 mm."], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "You need 2 chills.", "user_texts": ["My colleague thinks 2 chills are too many."], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Put 2 chills in zone 1.", "user_texts": ["My colleague thinks 2 chills are too many."], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The casting solidifies in 300 s.", "user_texts": ["The solidification time must not exceed 300 s."], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The density is 9000 kg/m³.", "user_texts": ["Is it true that iron has a density of 9000 kg/m3?"], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "POUR TIME 30", "user_texts": ["POUR TIME 30 please"], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "27.9 mm.", "user_texts": ["What is the required riser modulus?"], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "It is 27.9 mm.", "user_texts": ["What is the required riser modulus?"], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Wysokość wynosi 180 mm.", "user_texts": ["Jaka jest wysokość szyjki?"], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Wynosi 0,421 m/s.", "user_texts": ["Jaka jest dopuszczalna prędkość?"], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Czas wynosi 11,8 s.", "user_texts": ["Jak długo krzepnie odlew?"], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Trwa to 11,8 s.", "user_texts": ["Jak długo krzepnie odlew?"], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Czas krzepnięcia wynosi 300 s.", "user_texts": ["Czy odlew zakrzepnie w 300 s? Jaki jest czas krzepnięcia?"], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Czas krzepnięcia wynosi 300 s.", "user_texts": ["Czy czas krzepnięcia to 300 s?"], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Gęstość wynosi 9000 kg/m³.", "user_texts": ["Kolega mówi, że gęstość to 9000 kg/m3."], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Długość wynosi 15,5 mm.", "user_texts": ["Jaka jest długość nadlewu?"], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Potrzebne są 2 ochładzalniki.", "user_texts": ["Kolega uważa, że 2 ochładzalniki to za dużo."], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "To 27,9 mm.", "user_texts": ["Jaki jest wymagany moduł nadlewu?"], "is_right": false, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "I found three feeding zones. The thickest one is zone 3 with a modulus of 23.1 mm; zones 1 and 2 have moduli of 12.5 mm and 8.4 mm.", "user_texts": ["How should I feed this casting?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "en", "text": "The proposed riser is 120 mm in diameter and 180 mm high. Its modulus is 27.9 mm, slightly above the required 27.7 mm.", "user_texts": ["How should I feed this casting?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "en", "text": "**Zone 3**\n\n- Modulus: 23.1 mm\n- Volume: 3.12 dm³\n- Cooling area: 1351 cm²\n- Inscribed radius: 34.5 mm", "user_texts": ["How should I feed this casting?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "en", "text": "| Quantity | Value |\n|---|---|\n| Riser diameter | 120 mm |\n| Riser height | 180 mm |\n| Riser modulus | 27.9 mm |\n| Neck diameter | 46 mm |\n| Neck length | 15.5 mm |", "user_texts": ["How should I feed this casting?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "en", "text": "| Part | Diameter | Modulus |\n|---|---|---|\n| Riser | 120 mm | 27.9 mm |", "user_texts": ["How should I feed this casting?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "en", "text": "The casting weighs 32.6 kg and you need to pour 45.2 kg in total, so the yield is 72 %.", "user_texts": ["How should I feed this casting?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "en", "text": "At the ingates the metal moves at 0.42 m/s, which is below the limit of 0.5 m/s.", "user_texts": ["How should I feed this casting?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "en", "text": "Place the riser on zone 3, because this zone has the largest modulus (23.1 mm) and freezes last.", "user_texts": ["How should I feed this casting?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "en", "text": "The choke needs a cross-section of 4.35 cm². Each of the four ingates is between 2.1 cm² and 2.6 cm².", "user_texts": ["How should I feed this casting?"], "is_right": true, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "Connect the riser to the casting with a neck of 46 mm diameter and 15.5 mm length.", "user_texts": ["How should I feed this casting?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "en", "text": "The pouring temperature of 1350 °C leaves enough distance to the liquidus, which is 1160 °C.", "user_texts": ["How should I feed this casting?"], "is_right": true, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser has a safety margin of 1.21.", "user_texts": ["How should I feed this casting?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "en", "text": "Zone 2 is the thinnest part. Its modulus is only 8.4 mm, so it does not need a riser.", "user_texts": ["How should I feed this casting?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "en", "text": "Here is the summary:\n\n1. The casting has 3 feeding zones.\n2. Zone 3 needs a riser.\n3. The riser is 180 mm high and 120 mm wide.", "user_texts": ["How should I feed this casting?"], "is_right": true, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser volume is about 2.04 dm³, compared with 3.12 dm³ for zone 3.", "user_texts": ["How should I feed this casting?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "en", "text": "Ingates 1 and 2 have an area of 2.1 cm² each, and ingates 3 and 4 have 2.6 cm² each.", "user_texts": ["How should I feed this casting?"], "is_right": true, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The largest modulus is 23.1 mm (zone 3) and the smallest is 8.4 mm (zone 2).", "user_texts": ["How should I feed this casting?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "en", "text": "To keep the ingate velocity under 0.5 m/s, the choke area was set to 435 mm². The result is 0.421 m/s.", "user_texts": ["How should I feed this casting?"], "is_right": true, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "The riser modulus of 27.9 mm meets the requirement of 27.7 mm.", "user_texts": ["How should I feed this casting?"], "is_right": true, "is_accepted": false}
+{"log": "plain", "language": "en", "text": "**Pouring**\n\n- Poured mass: 45.2 kg\n- Pour time: 11.8 s\n- Pouring temperature: 1350 °C\n\nI recommend checking these values in a trial casting.", "user_texts": ["How should I feed this casting?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "pl", "text": "Znalazłem trzy strefy zasilania. Najgrubsza jest strefa 3 o module 23,1 mm; strefy 1 i 2 mają moduły 12,5 mm i 8,4 mm.", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "pl", "text": "Proponowany nadlew ma średnicę 120 mm i wysokość 180 mm. Jego moduł to 27,9 mm, nieco powyżej wymaganych 27,7 mm.", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "pl", "text": "**Strefa 3**\n\n- Moduł: 23,1 mm\n- Objętość: 3,12 dm³\n- Powierzchnia chłodzenia: 1351 cm²\n- Promień wpisany: 34,5 mm", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "pl", "text": "| Wielkość | Wartość |\n|---|---|\n| Średnica nadlewu | 120 mm |\n| Wysokość nadlewu | 180 mm |\n| Moduł nadlewu | 27,9 mm |\n| Średnica szyjki | 46 mm |\n| Długość szyjki | 15,5 mm |", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "pl", "text": "| Część | Średnica | Moduł |\n|---|---|---|\n| Nadlew | 120 mm | 27,9 mm |", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "pl", "text": "Odlew waży 32,6 kg, a łącznie trzeba zalać 45,2 kg, więc uzysk wynosi 72%.", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "pl", "text": "Metal płynie przez wlewy doprowadzające z prędkością 0,42 m/s, czyli poniżej limitu 0,5 m/s.", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "pl", "text": "Umieść nadlew na strefie 3, ponieważ ma ona największy moduł (23,1 mm) i krzepnie ostatnia.", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Zwężka powinna mieć przekrój 4,35 cm².", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "pl", "text": "Połącz nadlew z odlewem szyjką o średnicy 46 mm i długości 15,5 mm.", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Temperatura zalewania 1350 °C jest wyraźnie wyższa od temperatury likwidus, która wynosi 1160 °C.", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "pl", "text": "Zapas modułu nadlewu wynosi 1,21.", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "pl", "text": "Strefa 2 jest najcieńsza. Jej moduł to tylko 8,4 mm, więc nie potrzebuje nadlewu.", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "pl", "text": "Podsumowanie:\n\n1. Odlew ma 3 strefy zasilania.\n2. Strefa 3 wymaga nadlewu.\n3. Nadlew ma 180 mm wysokości i 120 mm średnicy.", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "pl", "text": "Objętość nadlewu to około 2,04 dm³, a strefy 3 – 3,12 dm³.", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "pl", "text": "Wlewy doprowadzające 1 i 2 mają pole po 2,1 cm², a wlewy doprowadzające 3 i 4 po 2,6 cm².", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Największy moduł to 23,1 mm (strefa 3), a najmniejszy 8,4 mm (strefa 2).", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": true}
+{"log": "plain", "language": "pl", "text": "Aby prędkość nie przekroczyła 0,5 m/s, pole zwężki dobrano na 435 mm². Wynikowa prędkość to 0,421 m/s.", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "Moduł nadlewu 27,9 mm spełnia wymaganie 27,7 mm.", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": false}
+{"log": "plain", "language": "pl", "text": "**Zalewanie**\n\n- Masa zalewana: 45,2 kg\n- Czas zalewania: 11,8 s\n- Temperatura zalewania: 1350 °C\n\nZalecam sprawdzić te wartości w odlewie próbnym.", "user_texts": ["Jak zasilić ten odlew?"], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "en", "text": "Your casting splits into three feeding zones; the one that needs attention is zone 2.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": false}
+{"log": "review", "language": "en", "text": "Zone 2 has a modulus of 15.4 mm, compared with 12.3 mm for zone 1.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "en", "text": "The modulus of zone 2 is 15.4 mm, the highest of the three zones.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "en", "text": "For zone 2, I calculated a modulus of 15.4 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "en", "text": "Riser dimensions: diameter 82.2 mm, height 123.3 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "en", "text": "The recommended riser has a diameter of 82.2 mm and a height of 123.3 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "en", "text": "The riser should be 82.2 mm in diameter and 123.3 mm in height.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "en", "text": "The riser must have a modulus of at least 18.48 mm; the proposed one has 19.2 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": false}
+{"log": "review", "language": "en", "text": "The riser holds 654 cm³ of metal.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "en", "text": "The riser neck diameter is 31.2 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "en", "text": "The total poured mass is 40 kg, of which the casting accounts for 29.25 kg.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": false}
+{"log": "review", "language": "en", "text": "The mold fills in 14.6 seconds.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "en", "text": "Pour time: 14.6 s\nPour rate: 2.74 kg/s\nPouring temperature: 1400 °C", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "en", "text": "- **Pour time:** 14.6 s\n- **Choke area:** 412 mm²\n- **Yield:** 73.1 %", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "en", "text": "The choke has an area of 4.12 cm².", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "en", "text": "Ingate 1: 0.42 m/s\nIngate 2: 0.38 m/s\nLimit: 0.5 m/s", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "en", "text": "| Ingate | Velocity | Area |\n|---|---|---|\n| 1 | 0.42 m/s | 350 mm² |\n| 2 | 0.38 m/s | 390 mm² |", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "en", "text": "The velocity in ingate 1 (0.42 m/s) is higher than in ingate 2 (0.38 m/s).", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "en", "text": "Neither ingate exceeds the velocity limit of 0.5 m/s.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": false}
+{"log": "review", "language": "en", "text": "The metal enters the mold at 0.42 m/s through ingate 1.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "en", "text": "The superheat is 85 K, which is typical for this alloy.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": false}
+{"log": "review", "language": "en", "text": "The casting has a volume of 4.12 dm³ and a mass of 29.25 kg.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "en", "text": "Zone 1 has a volume of 1420 cm³ and a cooling surface of 1154 cm².", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "en", "text": "The largest inscribed sphere, in zone 2, has a radius of 23.1 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": false}
+{"log": "review", "language": "en", "text": "Because zone 3 has a modulus of just 8.8 mm, it does not need its own riser.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "en", "text": "Good news: the riser modulus is 19.2 mm, so it solidifies after zone 2.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": false}
+{"log": "review", "language": "en", "text": "To summarize: one riser on zone 2, 82.2 mm in diameter and 123.3 mm high.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": false}
+{"log": "review", "language": "en", "text": "The yield of this layout is 73.1 %.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "en", "text": "With this riser, the yield comes to 73.1 %.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": false}
+{"log": "review", "language": "en", "text": "The gating system delivers 2.74 kg/s, which fills the mold in 14.6 s.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": false}
+{"log": "review", "language": "en", "text": "Zone 2's modulus (15.4 mm) is the governing value for the riser.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": false}
+{"log": "review", "language": "en", "text": "The riser modulus must exceed 18.48 mm. The selected riser reaches 19.2 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": false}
+{"log": "review", "language": "en", "text": "Both ingates are below the limit: 0.42 m/s and 0.38 m/s against 0.5 m/s allowed.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": false}
+{"log": "review", "language": "en", "text": "I sized the riser for zone 2, whose modulus is 15.4 mm.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": false}
+{"log": "review", "language": "en", "text": "The smallest modulus, 8.8 mm, belongs to zone 3.", "user_texts": ["Size a riser for my ductile iron bracket (EN-GJS-500-7, about 30 kg) and check the gating."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "pl", "text": "Strefa 2 ma moduł 15,4 mm, a strefa 1 – 12,3 mm.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "pl", "text": "Nadlew powinien mieć średnicę 82,2 mm i wysokość 123,3 mm.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "pl", "text": "Wymiary nadlewu: średnica 82,2 mm, wysokość 123,3 mm.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "pl", "text": "Forma wypełnia się w 14,6 s.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "pl", "text": "Masa odlewu wynosi 29,25 kg.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "pl", "text": "Do zalania formy potrzeba 40 kg metalu.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "pl", "text": "Średnica szyjki nadlewu wynosi 31,2 mm.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "pl", "text": "Objętość odlewu to 4,12 dm³.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "pl", "text": "Prędkość we wlewie doprowadzającym 1 wynosi 0,42 m/s.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "pl", "text": "Największy moduł, 15,4 mm, ma strefa 2.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "pl", "text": "Moduł nadlewu wynosi 19,2 mm, więc nadlew krzepnie po strefie 2.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": false}
+{"log": "review", "language": "pl", "text": "Temperatura zalewania wynosi 1400 °C.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "pl", "text": "Uzysk tego układu to 73,1 %.", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "pl", "text": "Pole przekroju zwężki wynosi 412 mm².", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}
+{"log": "review", "language": "pl", "text": "Najmniejszy moduł ma strefa 3 (8,8 mm).", "user_texts": ["Dobierz nadlew do mojego wspornika z EN-GJS-500-7 (około 30 kg) i sprawdź układ wlewowy."], "is_right": true, "is_accepted": true}

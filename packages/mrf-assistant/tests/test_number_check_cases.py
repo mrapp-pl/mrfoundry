@@ -28,7 +28,6 @@ LOGS = {
     for name in sorted({case["log"] for case in CASES})
 }
 KNOWN_GAPS = {
-    "Ingate 3 in. by hand.",  # reads as the ingate with the number 3
     "No hot spots were found.",  # a statement without a number
     "This riser is for zone 1; its diameter is 120 mm.",  # wrong in the part without a number
 }
