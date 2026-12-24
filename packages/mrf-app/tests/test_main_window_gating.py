@@ -1338,12 +1338,12 @@ def test_a_field_entered_during_the_calculation_is_not_covered(session: _Session
 
 def test_shift_tab_brings_the_inputs_to_the_front(session: _Session) -> None:
     window = _start_with_empty_gate_level(session)
-    window.activateWindow()
     panel, results = window.gating_input_panel, window.gating_result_panel
     session.calculate()
     assert _is_in_front(results)
-    if QApplication.focusWidget() is None:
-        pytest.skip("the window is not active, so Qt reports no change of the focus")
+    # The main window follows QApplication.focusChanged, which Qt sends only for the active window.
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window), "a change of the focus needs an active window"
     results.scroll_area.setFocus()
     for _ in range(3):
         QTest.keyClick(_focused(window), Qt.Key.Key_Tab, Qt.KeyboardModifier.ShiftModifier)
