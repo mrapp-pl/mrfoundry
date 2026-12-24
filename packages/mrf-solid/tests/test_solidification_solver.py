@@ -1,5 +1,8 @@
 """Tests of the solidification solver against hand calculations and conservation laws.
 
+Every test runs twice: with the NumPy step, and with the native step, whose result of every single
+step is compared with that of the NumPy step (:class:`NativeCheckedByNumpy`).
+
 Every material and value here is fictitious, chosen so that the results can be worked out by
 hand. None of it is real material data and none of it may be copied into data/materials.
 
@@ -41,6 +44,7 @@ from mrfoundry.solid import (
     ConductionProblem,
     Convection,
     InstantFill,
+    NativeUpdateStep,
     NumpyUpdateStep,
     OuterCondition,
     OuterConditions,
@@ -225,6 +229,47 @@ def held(**sides: float) -> OuterConditions:
 FILL = InstantFill(pour_temperature_k=POUR_K, mold_temperature_k=MOLD_K)
 
 
+class NativeCheckedByNumpy:
+    """The native step; each of its steps is compared with a NumPy step from the same state."""
+
+    name = NativeUpdateStep.name
+
+    def __init__(self, problem: ConductionProblem) -> None:
+        self.problem = problem
+        self.native = NativeUpdateStep(problem, threads=2)
+        self.numpy = NumpyUpdateStep(problem)
+
+    def advance(self, old: ThermalState, new: ThermalState, time_step_s: float) -> float:
+        p = self.problem
+        heat_j = self.native.advance(old, new, time_step_s)
+        reference = ThermalState.empty(p.shape)
+        reference_heat_j = self.numpy.advance(old, reference, time_step_s)
+        inside = p.material_ids != 0
+        for ours, theirs in (
+            (new.enthalpy_j_per_m3, reference.enthalpy_j_per_m3),
+            (new.temperature_k, reference.temperature_k),
+        ):
+            np.testing.assert_array_equal(ours[inside], theirs[inside])
+        # The tolerance of the heat is derived in mrfoundry.solid.native_step.
+        outer = p.outer_conductances_w_per_k(p.conductivity_w_per_m_k(old.temperature_k))
+        absolute_w = sum(
+            float(np.sum(k * np.abs(faces.temperature_k - old.temperature_k.flat[faces.cells])))
+            for faces, k in zip(p.outer_faces, outer, strict=True)
+        )
+        faces = max((faces.cells.size for faces in p.outer_faces), default=0)
+        tolerance_j = (faces + 4) * np.finfo(np.float64).eps * time_step_s * absolute_w
+        assert abs(heat_j - reference_heat_j) <= tolerance_j
+        return heat_j
+
+
+@pytest.fixture(autouse=True, params=[NumpyUpdateStep, NativeCheckedByNumpy])
+def default_update_step(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The step of every run that does not name one."""
+    defaults = simulate_solidification.__kwdefaults__
+    assert defaults is not None
+    monkeypatch.setitem(defaults, "update_step", request.param)
+
+
 # --- the step and its limit ---------------------------------------------------------------
 
 
@@ -394,6 +439,15 @@ def mixed_case(update_step: Any) -> SolidificationResult:
         thermocouples=(Thermocouple("metal", (0.02, 0.024, 0.02)),),
         update_step=update_step,
     )
+
+
+def test_a_run_with_the_native_step_gives_the_same_result() -> None:
+    reference, native = mixed_case(NumpyUpdateStep), mixed_case(NativeCheckedByNumpy)
+    for ours, theirs in zip(native.outputs, reference.outputs, strict=True):
+        np.testing.assert_array_equal(ours.temperature_k, theirs.temperature_k)
+        assert ours.outer_heat_j == pytest.approx(theirs.outer_heat_j, rel=1e-12)
+    np.testing.assert_array_equal(native.solidification_time_s, reference.solidification_time_s)
+    assert native.provenance["solver"]["update_step"] == NativeUpdateStep.name
 
 
 def test_another_implementation_of_the_step_gives_the_same_result() -> None:
@@ -869,6 +923,61 @@ def test_metal_that_melts_again_only_in_part_counts_as_remelted() -> None:
     assert result.remelted_cells == 2
     assert np.count_nonzero(np.isfinite(result.liquidus_time_s)) == 4
     assert np.count_nonzero(np.isfinite(result.solidification_time_s)) == 3
+
+
+def test_the_times_of_any_history_are_the_last_crossings_of_every_cell() -> None:
+    """A step that writes random enthalpies, against the definition for one cell at a time.
+
+    The enthalpies lie below, at and above both thresholds. The metal is mixed with sand and
+    empty cells, so its values are not next to each other in the grid.
+    """
+    rng = np.random.default_rng(7)
+    ids = rng.choice(np.array([0, METAL, RISER, SAND], np.uint8), (6, 7, 8))
+    table = build_enthalpy_table(alloy())
+    solid, liquid = table.fully_solid_enthalpy_j_per_m3, table.fully_liquid_enthalpy_j_per_m3
+    assert solid is not None
+    assert liquid is not None
+    values = np.array([solid - 5e6, solid, solid + 1e6, liquid - 1e6, liquid, liquid + 5e6])
+    histories: list[Array] = []
+
+    class Scripted(NumpyUpdateStep):
+        def advance(self, old: ThermalState, new: ThermalState, time_step_s: float) -> float:
+            histories.append(old.enthalpy_j_per_m3.copy())
+            new.enthalpy_j_per_m3[...] = rng.choice(values, ids.shape)
+            new.temperature_k[...] = MELTING_K
+            histories.append(new.enthalpy_j_per_m3.copy())
+            return 0.0
+
+    step_s, steps = 0.125, 9
+    result = simulate_solidification(
+        grid(ids),
+        by_id(alloy(), mold(), interface(1000.0)),
+        initial=FILL,
+        outer=OuterConditions(open_metal=Adiabatic()),
+        settings=RunSettings(end_time_s=steps * step_s, time_step_s=step_s),
+        update_step=Scripted,
+    )
+    assert result.time_step.step_count == steps
+    is_metal = np.isin(ids, [METAL, RISER])
+    remelted = 0
+    for cell in zip(*np.nonzero(is_metal), strict=True):
+        for threshold, times in (
+            (solid, result.solidification_time_s),
+            (liquid, result.liquidus_time_s),
+        ):
+            expected, reached, undone = math.nan, False, False
+            for n in range(steps):
+                before, after = float(histories[2 * n][cell]), float(histories[2 * n + 1][cell])
+                if after <= threshold and not reached:
+                    share = (before - threshold) / (before - after)
+                    expected, reached = n * step_s + step_s * share, True
+                elif after > threshold and reached:
+                    expected, reached, undone = math.nan, False, True
+            np.testing.assert_array_equal(times[cell], expected)
+            remelted += undone and threshold == solid
+    assert remelted > 0
+    assert result.remelted_cells == remelted
+    assert np.all(np.isnan(result.solidification_time_s[~is_metal]))
 
 
 # --- time step, output times, end of the run ------------------------------------------------

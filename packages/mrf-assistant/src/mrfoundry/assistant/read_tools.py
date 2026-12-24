@@ -78,8 +78,10 @@ from mrfoundry.workflow import hot_spots as workflow_hot_spots
 __all__ = [
     "FEEDING_ZONES",
     "GATING_CALCULATION",
+    "INCONSISTENT_MODULUS_CODE",
     "MODEL_SUMMARY",
     "MODULUS_AND_HOT_SPOTS",
+    "OLDER_ANALYSIS_CODE",
     "OLD_MODULUS_METHOD_CODE",
     "PROGRAM_QUANTITIES",
     "PROGRAM_WARNING_CODES",
@@ -89,9 +91,15 @@ __all__ = [
 OLD_MODULUS_METHOD_CODE: Final = "old_modulus_method"
 """Code of the warning that a stored modulus comes from an older version of its method."""
 
+INCONSISTENT_MODULUS_CODE: Final = "inconsistent_modulus"
+"""Code of the warning that a stored modulus is not its stored volume over its cooling area."""
+
+OLDER_ANALYSIS_CODE: Final = "older_analysis"
+"""Code of the warning that the values do not come from the last analysis of the project."""
+
 PROGRAM_WARNING_CODES: Final = frozenset(
     {*(code.value for code in WarningCode), *(code.value for code in ImportWarningCode)}
-    | {OLD_MODULUS_METHOD_CODE}
+    | {OLD_MODULUS_METHOD_CODE, INCONSISTENT_MODULUS_CODE, OLDER_ANALYSIS_CODE}
 )
 """Every code that a warning of these tools has. A stored analysis can hold any other text."""
 
@@ -245,17 +253,15 @@ class AnalysisInput(ToolInput):
             "distance field."
         ),
     )
-    min_prominence_m: Meters | None = Field(
-        default=None,
-        ge=0.0,
-        description="Prominence a maximum needs to be a hot spot; null for one voxel diagonal.",
-    )
+    # No prominence threshold here: a large one makes hot spots disappear, and the numbers of the
+    # others would still look like the whole result.
 
 
 _SPACING: Final = (
     "Voxel edge lengths along x, y and z, chosen by the engineer or by the program: the analysis "
     "does not store which."
 )
+_MIN_PROMINENCE: Final = "Prominence a maximum needs to be a hot spot: one voxel diagonal."
 _VOXEL_VOLUME: Final = "Volume of the voxels, not of the casting surface."
 _MESH_VOLUME: Final = "Volume the casting surface encloses; null when it gives no reliable one."
 
@@ -293,7 +299,7 @@ class ModulusAndHotSpots(ToolOutput):
     )
     hot_spot_method: str
     hot_spot_method_version: str
-    min_prominence_m: Meters
+    min_prominence_m: Meters = Field(description=_MIN_PROMINENCE)
     regional_maxima: Count = Field(
         description="Maxima of the distance field before the prominence threshold."
     )
@@ -332,7 +338,7 @@ class FeedingZones(ToolOutput):
     spacing_m: Point = Field(description=_SPACING)
     hot_spot_method: str
     hot_spot_method_version: str
-    min_prominence_m: Meters
+    min_prominence_m: Meters = Field(description=_MIN_PROMINENCE)
     voxel_volume_m3: CubicMeters = Field(description="Voxel volume of all zones together.")
     reference_volume_m3: CubicMeters | None = Field(description=_MESH_VOLUME)
     zones: tuple[FeedingZoneOutput, ...]
@@ -371,23 +377,35 @@ def _hot_spots(
             "in the project; run the analysis again"
         )
     field = load_distance_field(context.loaded, record)
-    result = analyze_hot_spots(field, imported.mesh, min_prominence_m=inputs.min_prominence_m)
+    result = analyze_hot_spots(field, imported.mesh)
+    # The stored ones last: a project can hold any number of them, also copies of the others.
     warnings = _warnings(
-        record.warnings,
         imported.warnings,
         result.warnings,
         *(zone.warnings for zone in result.zones),
+        record.warnings,
     )
-    return number, record, result, warnings
+    last = len(context.loaded.project.analyses)
+    return number, record, result, (*_older_analysis_warnings(number, last), *warnings)
+
+
+def _older_analysis_warnings(number: int, last: int) -> tuple[LoggedWarning, ...]:
+    if number == last:
+        return ()
+    return (
+        LoggedWarning(
+            code=OLDER_ANALYSIS_CODE,
+            message=(
+                f"the values come from analysis {number}; the last analysis of the project is "
+                f"analysis {last}"
+            ),
+        ),
+    )
 
 
 def _argument_origins(inputs: AnalysisInput) -> dict[str, NumberOrigin]:
-    # Both are chosen by the program when the caller gives none.
-    return {
-        f"/{name}": "argument"
-        for name in ("analysis_number", "min_prominence_m")
-        if getattr(inputs, name) is not None
-    }
+    # The program chooses the analysis when the caller names none.
+    return {} if inputs.analysis_number is None else {"/analysis_number": "argument"}
 
 
 def _casting_modulus(record: AnalysisRecord) -> CastingModulus | None:
@@ -437,7 +455,11 @@ def _modulus_and_hot_spots(
                 for zone in result.zones
             ),
         ),
-        warnings=(*warnings, *_old_modulus_warnings(record)),
+        warnings=(
+            *_old_modulus_warnings(record),
+            *_inconsistent_modulus_warnings(record),
+            *warnings,  # the stored ones last
+        ),
         origins=origins,
     )
 
@@ -452,6 +474,26 @@ def _old_modulus_warnings(record: AnalysisRecord) -> tuple[LoggedWarning, ...]:
             message=(
                 "the modulus of the casting was stored by an older version of the method; run "
                 "the analysis again to get the present one"
+            ),
+        ),
+    )
+
+
+def _inconsistent_modulus_warnings(record: AnalysisRecord) -> tuple[LoggedWarning, ...]:
+    """Find a modulus that was changed in the project file. The tool does not calculate it."""
+    modulus = record.modulus
+    if (
+        modulus is None
+        or modulus.modulus_m is None
+        or math.isclose(modulus.modulus_m * modulus.cooling_area_m2, modulus.volume_m3)
+    ):
+        return ()
+    return (
+        LoggedWarning(
+            code=INCONSISTENT_MODULUS_CODE,
+            message=(
+                "the stored modulus of the casting is not its stored volume divided by its "
+                "stored cooling area; run the analysis again"
             ),
         ),
     )
@@ -502,7 +544,7 @@ _GEOMETRIC_METHOD: Final = (
 
 MODULUS_AND_HOT_SPOTS: Final = Tool(
     name="modulus_and_hot_spots",
-    version="1",
+    version="2",
     description=f"Modulus of the whole casting and its hot spots. {_GEOMETRIC_METHOD}",
     input_model=AnalysisInput,
     output_model=ModulusAndHotSpots,
@@ -512,7 +554,7 @@ MODULUS_AND_HOT_SPOTS: Final = Tool(
 
 FEEDING_ZONES: Final = Tool(
     name="feeding_zones",
-    version="1",
+    version="2",
     description=(
         f"Feeding zones of the casting with their moduli, and the necks between them. "
         f"{_GEOMETRIC_METHOD}"
