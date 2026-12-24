@@ -667,6 +667,8 @@ available only when the project holds a STEP solid.
 | `error: STEP file already exists: <path> (use --force)` or `the STEP file must differ from the project file: <path>` | Choose another output name, or add `--force`. | `step_export.py` |
 | `error: unknown STEP file suffix (use .step or .stp): <path>` or `the STEP file is a link to a project file: <path>` | `mrf export-step` writes only to a name that ends in `.step` or `.stp`, also with `--force`. Give the full name; the suffix is not added. A symbolic link to a `.mrcast` file is refused too, because the file it points to would be replaced. | `step_export.py` (`check_step_arguments`) |
 | `error: a report file cannot end in .mrcast, the suffix of a project (nor be a link to such a file): <path>` | `mrf report` does not write over a project, also with `--force`. Choose another name, for example with `.html` or `.pdf`. | `report_export.py` (`check_report_arguments`) |
+| `error: the JSON file cannot end in .mrcast, the suffix of a project (nor be a link to such a file): <path>` (also `the HTML file` or `the PDF file`) | `mrf gating` does not write over a project, also with `--force`. No file is written. Choose another name, for example with `.json`, `.html` or `.pdf`. | `cli_gating.py` (`_require_replaceable`) |
+| `error: the surface file is a link to a project file: <path>` | `mrf mesh --surface-out` does not write through a link to a `.mrcast` file, also with `--force`, because the project it points to would be replaced. Choose another name. | `cli_mesh.py` (`_require_replaceable`) |
 
 ## Hot spots in the desktop app
 
