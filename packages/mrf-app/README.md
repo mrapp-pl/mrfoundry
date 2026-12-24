@@ -70,4 +70,4 @@ uv run pyside6-lupdate packages/mrf-app/src/mrfoundry/app/*.py \
 uv run python -m mrfoundry.app.translation_build
 ```
 
-Commit only the `.ts` file. `tests/test_translations.py` and `tools/check_translations.py` fail when the `.ts` file is out of date with the code (a `tr()` text missing, or a text no longer in the code) or has unfinished or empty entries. Do not call `tr()` inside an f-string: `pyside6-lupdate` does not read it there, and `tools/check_translations.py` refuses it. On a merge conflict in the `.ts` file keep the messages of both sides, then run both checks.
+Commit only the `.ts` file. `tests/test_translations.py` and `tools/check_translations.py` fail when the `.ts` file is out of date with the code (a `tr()` text missing, or a text no longer in the code) or has unfinished or empty entries. Do not call `tr()` inside an f-string: `pyside6-lupdate` misses most of these calls, and `tools/check_translations.py` refuses it. On a merge conflict in the `.ts` file keep the messages of both sides, then run both checks.

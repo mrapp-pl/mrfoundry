@@ -134,7 +134,8 @@ _NESTED_CODE = """
 _OTHER_CALLS_CODE = """
     def save(self, name, table):
         text = self.tr("Open")
-        return f"{text} {name.translate(table)} {self.trim('Save')} {self.texts()[0]('Save')}"
+        self.log(f"{name.translate(table)} {self.painter.translate(1, 2)}")
+        return f"{text} {self.trim('Save')} {self.texts()[0]('Save')}"
 """
 
 
@@ -155,7 +156,7 @@ def test_a_tr_call_in_an_f_string_is_reported(tmp_path: Path, call: str) -> None
     module = i18n.parent / "panel.py"
     module.write_text(f'{_CODE}\n    def save(self):\n        return f"{{{call}}} (*)"\n')
     (problem,) = tool.check_directory(i18n)
-    assert problem.startswith(f"{module}:9: ")
+    assert problem.startswith(f"{module}:9:")
     assert "'Save') is inside an f-string" in problem
     assert tool.main([str(i18n)]) == 1
 
@@ -166,8 +167,10 @@ def test_a_tr_call_in_a_nested_f_string_is_reported_once(tmp_path: Path) -> None
     module = i18n.parent / "panel.py"
     module.write_text(_CODE + _NESTED_CODE)
     problems = tool.check_directory(i18n)
-    assert len(problems) == 2
-    assert problems[0] == problems[1]
+    assert [problem.split(": ")[0] for problem in problems] == [
+        f"{module}:9:22",
+        f"{module}:9:42",
+    ]
 
 
 def test_other_calls_in_an_f_string_pass(tmp_path: Path) -> None:

@@ -9,8 +9,8 @@ Only the ``.ts`` files are committed; the compiled ``.qm`` files are built from 
   holds only whitespace),
 * is not valid XML, or is not valid for ``pyside6-lupdate`` or ``pyside6-lrelease``.
 
-It also fails when the code has a ``tr()`` call inside an f-string: ``pyside6-lupdate`` does not
-read it, so its text would stay untranslated without any other problem being reported.
+It also fails when the code has a ``tr()`` call inside an f-string: ``pyside6-lupdate`` misses
+most of these calls, so the text could stay untranslated without any other problem reported.
 
 A directory without ``.ts`` files, or without ``*.py`` modules to read the ``tr()`` texts
 from, is a problem too: the check could not compare anything.
@@ -96,8 +96,9 @@ def _code_sources(i18n_dir: Path) -> list[Path]:
 def _is_tr_call(node: ast.AST) -> TypeIs[ast.Call]:
     """Return whether ``node`` is a call that marks a text for translation.
 
-    ``translate`` counts only with a context and a text, as in ``QCoreApplication.translate``:
-    ``str.translate`` takes one argument.
+    ``translate`` counts only with a context and a text, one of them a string literal, as in
+    ``QCoreApplication.translate``: ``str.translate`` takes one argument and
+    ``QPainter.translate`` takes numbers.
     """
     if not isinstance(node, ast.Call):
         return False
@@ -109,7 +110,11 @@ def _is_tr_call(node: ast.AST) -> TypeIs[ast.Call]:
     else:
         return False
     if name == "translate":
-        return len(node.args) + len(node.keywords) > 1
+        arguments = [*node.args, *(keyword.value for keyword in node.keywords)]
+        return len(arguments) > 1 and any(
+            isinstance(argument, ast.Constant) and isinstance(argument.value, str)
+            for argument in arguments
+        )
     return name in _TR_FUNCTIONS
 
 
@@ -130,9 +135,9 @@ def _tr_in_f_strings(path: Path) -> list[str]:
         if _is_tr_call(node)
     }
     return [
-        f"{path}:{line}: {call} is inside an f-string, where pyside6-lupdate does not see it; "
-        "move the call out of the f-string"
-        for (line, _column), call in sorted(calls.items())
+        f"{path}:{line}:{column + 1}: {call} is inside an f-string, where "
+        "pyside6-lupdate can miss it; move the call out of the f-string"
+        for (line, column), call in sorted(calls.items())
     ]
 
 
@@ -283,7 +288,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {problem}", file=sys.stderr)
     if problems:
         print(
-            "Update the .ts files with pyside6-lupdate and translate every entry "
+            "Fix the code where a line above names a .py file. Then update the .ts files with "
+            "pyside6-lupdate and translate every entry "
             "(see mrfoundry.app.languages).",
             file=sys.stderr,
         )
