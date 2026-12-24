@@ -10,6 +10,7 @@ rho*L = 5e7 J/m3, is poured at 1000 K and freezes at 800 K; the sand starts at 3
 import hashlib
 import json
 import math
+import re
 import shutil
 import tracemalloc
 from collections.abc import Iterable
@@ -84,10 +85,12 @@ from mrfoundry.workflow import (
 )
 from mrfoundry.workflow import solidification as module
 from mrfoundry.workflow.solidification import (
+    MOLD_HEIGHT_QUANTITY,
     MOLD_TEMPERATURE_PARAMETER,
     POUR_TEMPERATURE_PARAMETER,
     PROFILE_MATERIALS_QUANTITY,
     SYMMETRY_PLANE_QUANTITY,
+    UNCUT_CASTING_QUANTITY,
     _step_count,
 )
 
@@ -1471,7 +1474,7 @@ def test_the_provenance_holds_every_input_as_json(tmp_path: Path) -> None:
     assert set(run.source_keys) == {"FakePour2000", "FakeMold2000", "Fixture2000"}
 
 
-def test_a_symmetry_plane_that_cannot_cut_the_casting_gives_a_warning() -> None:
+def test_a_symmetry_plane_in_the_mold_gives_a_warning() -> None:
     settings = RunSettings(end_time_s=1000.0, stop_when_solid=True)
     outer = OuterConditions({Side.X_MIN: SymmetryPlane(), Side.Y_MAX: Adiabatic()})
     both = OuterConditions({Side.X_MIN: SymmetryPlane(), Side.Z_MAX: SymmetryPlane()})
@@ -1490,7 +1493,7 @@ def test_a_symmetry_plane_that_cannot_cut_the_casting_gives_a_warning() -> None:
     [warning] = [w for w in half.warnings if w.quantity == SYMMETRY_PLANE_QUANTITY]
     assert "x_min" in warning.message
     assert "y_max" not in warning.message
-    assert "model the whole casting" in warning.message
+    assert "sand thickness of 0" in warning.message
     recorded = [w["quantity"] for w in half.provenance["warnings"]]
     assert recorded.count(SYMMETRY_PLANE_QUANTITY) == 1
     run = run_solidification(CUBE.mesh, inputs(outer=both))
@@ -1501,3 +1504,283 @@ def test_a_symmetry_plane_that_cannot_cut_the_casting_gives_a_warning() -> None:
     adiabatic = OuterConditions({Side.X_MIN: Adiabatic()})
     run = run_solidification(CUBE.mesh, inputs(outer=adiabatic))
     assert SYMMETRY_PLANE_QUANTITY not in quantities(run)
+
+
+def _cut(*sides: Side, sand_m: float = 0.02) -> dict[str, Any]:
+    """Inputs for a casting that is cut on these sides."""
+    order = [Side.X_MIN, Side.X_MAX, Side.Y_MIN, Side.Y_MAX, Side.Z_MIN, Side.Z_MAX]
+    thickness = [0.0 if side in sides else sand_m for side in order]
+    return {
+        "sand_thickness_m": np.reshape(thickness, (3, 2)).tolist(),
+        "outer": OuterConditions({side: SymmetryPlane() for side in sides}),
+    }
+
+
+@pytest.mark.parametrize(
+    ("low", "sides"),
+    [
+        ((0.0, -0.03, -0.02), [Side.X_MIN]),
+        ((0.0, 0.0, -0.02), [Side.X_MIN, Side.Y_MIN]),
+        ((0.0, 0.0, 0.0), [Side.X_MIN, Side.Y_MIN, Side.Z_MIN]),
+    ],
+    ids=["half", "quarter", "eighth"],
+)
+def test_a_cut_casting_freezes_like_the_whole(
+    low: tuple[float, float, float], sides: list[Side]
+) -> None:
+    settings = RunSettings(end_time_s=1000.0, stop_when_solid=True)
+    high = (0.04, 0.03, 0.02)
+    whole = run_solidification(box((-0.04, -0.03, -0.02), high), inputs(settings=settings))
+    part = run_solidification(box(low, high), inputs(settings=settings, **_cut(*sides)))
+    [whole_s] = [region.last_solidification_time_s for region in whole.regions]
+    [part_s] = [region.last_solidification_time_s for region in part.regions]
+    assert whole_s is not None
+    assert part_s == pytest.approx(whole_s, rel=1e-9)
+    # Every cell of the part has the time of the same cell of the whole.
+    shapes = zip(whole.domain.domain.shape, part.domain.domain.shape, strict=True)
+    corner = tuple(slice(n - m, None) for n, m in shapes)
+    np.testing.assert_allclose(
+        part.result.solidification_time_s,
+        whole.result.solidification_time_s[corner],
+        rtol=1e-9,
+    )
+    # The checks of the grid see only half of a wall that is cut along its middle.
+    extra = {
+        "thin_section_fraction",
+        "voxels_across_smallest_extent",
+        "voxels_across_thinnest_wall",
+    }
+    assert quantities(part) - extra == quantities(whole) - extra
+    assert [face.name for face in part.domain.cut_faces] == ["casting"] * len(sides)
+
+
+def test_a_cut_side_must_be_a_plane_of_symmetry() -> None:
+    given = _cut(Side.X_MIN, Side.Z_MAX)
+    for outer in (None, OuterConditions({Side.X_MIN: SymmetryPlane(), Side.Z_MAX: Adiabatic()})):
+        with pytest.raises(ValueError, match=r"(z_max|x_min) is 0") as error:
+            run_solidification(CUBE.mesh, inputs(**{**given, "outer": outer}))
+        assert "SymmetryPlane" in str(error.value)
+    # A plane on another side still lies in the mold.
+    outer = OuterConditions({Side.X_MIN: SymmetryPlane(), Side.Y_MIN: SymmetryPlane()})
+    run = run_solidification(CUBE.mesh, inputs(**{**_cut(Side.X_MIN), "outer": outer}))
+    [warning] = [w for w in run.warnings if w.quantity == SYMMETRY_PLANE_QUANTITY]
+    assert "y_min" in warning.message
+    assert "x_min" not in warning.message
+
+
+def test_an_uncut_runner_through_the_plane_gives_a_warning() -> None:
+    settings = RunSettings(end_time_s=1000.0, stop_when_solid=True)
+    half = box((0.0, -0.02, -0.02), (0.04, 0.02, 0.02))
+
+    def run_with(low_x_m: float) -> tuple[float, SolidificationRun]:
+        runner = box((low_x_m, -0.01, 0.02), (0.1, 0.01, 0.04))
+        run = run_solidification(
+            half,
+            inputs(
+                settings=settings,
+                bodies=(MoldAssemblyBody("runner", BodyRole.GATING, runner),),
+                **_cut(Side.X_MIN),
+            ),
+        )
+        [time_s] = [
+            region.last_solidification_time_s
+            for region in run.regions
+            if region.category is MaterialCategory.CASTING
+        ]
+        assert time_s is not None
+        return time_s, run
+
+    cut_s, cut = run_with(0.0)
+    uncut_s, uncut = run_with(-0.1)
+    assert uncut_s < 0.9 * cut_s
+    assert UNCUT_CASTING_QUANTITY not in quantities(cut)
+    [warning] = [w for w in uncut.warnings if w.quantity == UNCUT_CASTING_QUANTITY]
+    assert "x_min: runner" in warning.message
+
+
+@pytest.mark.parametrize("zero", [0, 0.0, -0.0, np.int64(0), np.float32(0.0)])
+def test_any_number_zero_cuts_the_casting(zero: float) -> None:
+    given = _cut(Side.X_MIN)
+    given["sand_thickness_m"][0][0] = zero
+    run = run_solidification(CUBE.mesh, inputs(**given))
+    assert [face.name for face in run.domain.cut_faces] == ["casting"]
+    assert SYMMETRY_PLANE_QUANTITY not in quantities(run)
+    with pytest.raises(ValueError, match="x_min is 0"):
+        run_solidification(CUBE.mesh, inputs(**{**given, "outer": None}))
+
+
+def test_the_warning_names_the_uncut_side_and_the_body_there() -> None:
+    # A quarter: the riser crosses the plane at y = 0.02 only, the runner is cut at x = 0.02.
+    quarter = box((-0.02, -0.02, -0.02), (0.02, 0.02, 0.02))
+    riser = MoldAssemblyBody("tall", BodyRole.RISER, box((-0.02, 0.0, 0.02), (0.0, 0.04, 0.04)))
+    runner = MoldAssemblyBody("bar", BodyRole.GATING, box((0.0, -0.02, 0.02), (0.02, -0.01, 0.03)))
+    run = run_solidification(
+        quarter, inputs(bodies=(riser, runner), **_cut(Side.X_MAX, Side.Y_MAX))
+    )
+    [warning] = [w for w in run.warnings if w.quantity == UNCUT_CASTING_QUANTITY]
+    assert "(y_max: tall)" in warning.message
+
+
+def test_a_riser_that_just_misses_the_plane_gives_a_warning() -> None:
+    half = box((0.0, -0.02, -0.02), (0.04, 0.02, 0.02))
+    riser = MoldAssemblyBody("riser", BodyRole.RISER, box((0.006, -0.02, 0.02), (0.04, 0.02, 0.06)))
+    run = run_solidification(half, inputs(bodies=(riser,), spacing_m=0.01, **_cut(Side.X_MIN)))
+    assert [face.name for face in run.domain.cut_faces] == ["casting"]
+    assert "cut_face_gap" in quantities(run)
+    assert UNCUT_CASTING_QUANTITY not in quantities(run)
+
+
+def test_the_mold_can_end_level_with_an_open_top() -> None:
+    given: dict[str, Any] = {
+        "open_casting_top": True,
+        "up": (0.0, 0.0, 1.0),
+        "outer": OuterConditions(open_metal=Adiabatic()),
+        "settings": RunSettings(end_time_s=1000.0, stop_when_solid=True),
+        "spacing_m": 0.01,
+        "sand_thickness_m": 0.03,
+    }
+    high = run_solidification(CUBE.mesh, inputs(**given))
+    [warning] = [w for w in high.warnings if w.quantity == MOLD_HEIGHT_QUANTITY]
+    assert warning.value == pytest.approx(0.03)
+
+    level = run_solidification(CUBE.mesh, inputs(**given, mold_above_open_top_m=0.0))
+    assert MOLD_HEIGHT_QUANTITY not in quantities(level)
+    assert UNCUT_CASTING_QUANTITY not in quantities(level)
+    assert level.provenance["inputs"]["mold_above_open_top_m"] == 0.0
+    # The same domain without the three layers above the metal, given to the solver directly.
+    ids = high.domain.domain.material_ids
+    np.testing.assert_array_equal(level.domain.domain.material_ids, ids[:, :, :-3])
+    [slow], [fast] = level.regions, high.regions
+    assert slow.last_solidification_time_s is not None
+    assert fast.last_solidification_time_s is not None
+    assert slow.last_solidification_time_s > fast.last_solidification_time_s
+
+    # A top without heat flow is a plane of symmetry: the block and its mirror image freeze alike.
+    double = box((0.0, 0.0, 0.0), (0.04, 0.04, 0.08))
+    del given["open_casting_top"], given["outer"]
+    whole = run_solidification(double, inputs(**given))
+    np.testing.assert_allclose(
+        level.result.solidification_time_s,
+        whole.result.solidification_time_s[:, :, : level.domain.domain.shape[2]],
+        rtol=1e-9,
+    )
+
+    with pytest.raises(ValueError, match="no body has an open top"):
+        run_solidification(CUBE.mesh, inputs(mold_above_open_top_m=0.0))
+
+
+def test_a_whole_casting_beside_a_cut_riser_gives_a_warning() -> None:
+    whole = box((-0.04, -0.02, -0.02), (0.04, 0.02, 0.02))
+    riser = MoldAssemblyBody("riser", BodyRole.RISER, box((0.0, -0.02, 0.02), (0.02, 0.02, 0.06)))
+    run = run_solidification(whole, inputs(bodies=(riser,), spacing_m=0.01, **_cut(Side.X_MIN)))
+    assert "whole_body_at_cut_side" in quantities(run)
+    half = box((0.0, -0.02, -0.02), (0.04, 0.02, 0.02))
+    run = run_solidification(half, inputs(bodies=(riser,), spacing_m=0.01, **_cut(Side.X_MIN)))
+    assert "whole_body_at_cut_side" not in quantities(run)
+
+
+def test_the_upper_side_of_a_level_mold_can_have_a_condition() -> None:
+    warming = "outer_mold_temperature_rise_k"
+
+    def run(sand_m: float, sides: dict[Side, Any]) -> SolidificationRun:
+        return run_solidification(
+            CUBE.mesh,
+            inputs(
+                open_casting_top=True,
+                up=(0.0, 0.0, 1.0),
+                outer=OuterConditions(sides, open_metal=Adiabatic()),
+                settings=RunSettings(end_time_s=1000.0, stop_when_solid=True),
+                spacing_m=0.01,
+                sand_thickness_m=sand_m,
+                mold_above_open_top_m=0.0,
+            ),
+        )
+
+    air = {Side.Z_MAX: Convection(20.0, 300.0, "fictitious")}
+    # The sand beside the top gets hot. That is an error of the box only without a condition.
+    assert warming in quantities(run(0.1, {}))
+    assert warming not in quantities(run(0.1, air))
+    # The same physics as without a condition, so the same warning.
+    adiabatic = run(0.1, {Side.Z_MAX: Adiabatic()})
+    assert warming in quantities(adiabatic)
+    # The other sides still count.
+    assert warming in quantities(run(0.01, air))
+
+    plane = {Side.Z_MAX: SymmetryPlane()}
+    with pytest.raises(ValueError, match="would close the open top"):
+        run(0.1, plane)
+    # A run without the workflow is refused as well.
+    with pytest.raises(ValueError, match="would close an open top"):
+        simulate_solidification(
+            adiabatic.domain,
+            MATERIALS,
+            initial=InstantFill(1000.0, 300.0),
+            settings=RunSettings(end_time_s=1.0),
+            outer=OuterConditions(plane, open_metal=Adiabatic()),
+        )
+
+
+def test_a_level_mold_is_no_side_without_sand() -> None:
+    given = inputs(
+        open_casting_top=True,
+        up=(0.0, 0.0, 1.0),
+        outer=OuterConditions(open_metal=Adiabatic()),
+        sand_thickness_m=[(0.03, 0.03), (0.03, 0.03), (0.03, 0.0)],
+    )
+    with pytest.raises(ValueError, match="set mold_above_open_top_m to 0"):
+        run_solidification(CUBE.mesh, given)
+
+
+def test_the_warning_gives_the_height_that_repeats_the_run() -> None:
+    # An open riser that ends 0.02 m below the covered casting, with the top towards the minimum.
+    riser = MoldAssemblyBody(
+        "riser", BodyRole.RISER, box((0.0, 0.04, -0.02), (0.02, 0.08, 0.02)), open_top=True
+    )
+    given: dict[str, Any] = {
+        "bodies": (riser,),
+        "up": (-1.0, 0.0, 0.0),
+        "outer": OuterConditions(open_metal=Adiabatic()),
+        "spacing_m": 0.01,
+    }
+    # 0.025 m of sand become 3 voxels; the riser lies 2 voxels deeper.
+    sand = [(0.025, 0.06), (0.04, 0.04), (0.04, 0.04)]
+    default = run_solidification(CUBE.mesh, inputs(**given, sand_thickness_m=sand))
+    [warning] = [w for w in default.warnings if w.quantity == MOLD_HEIGHT_QUANTITY]
+    assert warning.value == pytest.approx(0.05)
+    assert "mold_above_open_top_m" in warning.message
+    assert default.provenance["inputs"]["mold_above_open_top_m"] is None
+
+    height_m = np.float32(0.045)  # 5 voxels when rounded up
+    again = run_solidification(
+        CUBE.mesh, inputs(**given, sand_thickness_m=sand, mold_above_open_top_m=height_m)
+    )
+    np.testing.assert_array_equal(
+        again.domain.domain.material_ids, default.domain.domain.material_ids
+    )
+    assert json.loads(json.dumps(again.provenance))["inputs"]["mold_above_open_top_m"] == (
+        pytest.approx(0.045)
+    )
+
+
+@pytest.mark.parametrize("voxels_across", [3, 6, 7, 9, 11])
+def test_the_height_in_the_warning_can_be_copied(voxels_across: int) -> None:
+    spacing_m = 0.04 / voxels_across
+    given: dict[str, Any] = {
+        "open_casting_top": True,
+        "up": (0.0, 0.0, 1.0),
+        "outer": OuterConditions(open_metal=Adiabatic()),
+        "spacing_m": spacing_m,
+    }
+    for layers in range(1, 8):
+        sand = {"sand_thickness_m": layers * spacing_m}
+        prepared = prepare_solidification(CUBE.mesh, inputs(**given, **sand))
+        # The solver is not needed for this warning.
+        [warning] = [w for w in prepared._warnings if w.quantity == MOLD_HEIGHT_QUANTITY]
+        printed = re.search(r"the mold ends (\S+) m above", warning.message)
+        assert printed is not None
+        shown = float(printed[1])
+        assert shown == warning.value == pytest.approx(layers * spacing_m, abs=1e-5)
+        again = prepare_solidification(
+            CUBE.mesh, inputs(**given, **sand, mold_above_open_top_m=shown)
+        )
+        assert again.domain.domain.shape == prepared.domain.domain.shape

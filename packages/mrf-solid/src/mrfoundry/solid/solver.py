@@ -32,7 +32,8 @@ than :data:`BOX_HEATING_TOLERANCE` of the difference between pouring and mold te
 all metal is solid, the box is too small for the result, and the run warns. The mold beside the
 empty shaft above an open metal surface does not count: it is warm because the metal is near. A
 side given as :class:`~mrfoundry.solid.conditions.SymmetryPlane` is left out: the sand there may
-get hot.
+get hot. So is the upper side when the height of the mold above an open top and a
+:class:`~mrfoundry.solid.conditions.Convection` for that side are given: the mold ends there.
 """
 
 from __future__ import annotations
@@ -52,9 +53,12 @@ from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import GeneratedMaterialDomain, MaterialDomain
 from mrfoundry.solid.conditions import (
     DEFAULT_SAFETY_FACTOR,
+    Convection,
     InstantFill,
     OuterConditions,
     RunSettings,
+    Side,
+    SymmetryPlane,
     Thermocouple,
 )
 from mrfoundry.solid.conduction import StepLimit, step_limit
@@ -167,7 +171,7 @@ def simulate_solidification(
     observers = tuple(observers)
     observer_names = [observer.name for observer in observers]
     _require_own_names("observer", observer_names)
-    setup = set_up_run(grid, materials, initial, outer)
+    setup = set_up_run(grid, materials, initial, outer, _mold_end(domain, outer))
     limit = step_limit(setup.problem)
     step_s = _time_step(settings, limit)
     step = update_step(setup.problem)
@@ -533,6 +537,33 @@ def _domain_warnings(domain: GeneratedMaterialDomain | MaterialDomain) -> tuple[
     )
 
 
+def _mold_end(
+    domain: GeneratedMaterialDomain | MaterialDomain, outer: OuterConditions
+) -> Side | None:
+    """The upper side, when the height of the mold and a ``Convection`` for it are given.
+
+    ``Adiabatic`` does not count: a surface that takes no heat away gets as warm as the end of a
+    box that is too small, so the warning stays. ``PrescribedTemperature`` does not count either:
+    it is for verification cases, not for the surface of a mold.
+
+    Raises:
+        ValueError: if a symmetry plane lies there: the mold ends there, and the plane would close
+            a top at that level.
+    """
+    if not isinstance(domain, GeneratedMaterialDomain) or domain.mold_above_open_top_m is None:
+        return None
+    top = domain.open_tops[0]
+    side = Side(f"{'xyz'[top.axis]}_{'max' if top.upwards else 'min'}")
+    condition = outer.sides.get(side)
+    if isinstance(condition, SymmetryPlane):
+        raise ValueError(
+            f"the mold ends at the upper side {side.value}, so it cannot be a SymmetryPlane, "
+            "which would close an open top at that level; give the side a condition of the upper "
+            "surface of the mold"
+        )
+    return side if isinstance(condition, Convection) else None
+
+
 def _box_warnings(run: _Run, initial: InstantFill) -> list[RuleWarning]:
     difference_k = abs(initial.pour_temperature_k - initial.mold_temperature_k)
     accepted = ValidityRange(min=0.0, max=BOX_HEATING_TOLERANCE * difference_k, unit="K")
@@ -548,7 +579,9 @@ def _box_warnings(run: _Run, initial: InstantFill) -> list[RuleWarning]:
                 f"the outer mold cells warmed by up to {run.outer_warming_k:.6g} K before all "
                 f"metal was solid, more than the accepted {accepted.max:.6g} K; the mold box is "
                 "too small, so its outer sides change the result; if the box ends at a plane "
-                "of symmetry, give that side as a SymmetryPlane"
+                "of symmetry, give that side as a SymmetryPlane; if the mold really ends at the "
+                "level of an open top, give the domain mold_above_open_top_m and that side a "
+                "Convection"
             ),
         )
     ]
