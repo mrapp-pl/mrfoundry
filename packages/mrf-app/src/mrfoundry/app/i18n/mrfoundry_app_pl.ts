@@ -823,8 +823,8 @@
         <translation>Po stronie z grubością masy równą 0 jedna bryła metalu kończy się płaską powierzchnią w połowie innej bryły. Jeśli ta powierzchnia jest płaszczyzną symetrii, obliczone czasy są błędne: przetnij w niej wszystkie bryły metalu. Jeśli nie jest, zignoruj to ostrzeżenie.</translation>
     </message>
     <message>
-        <source>On the grid there is mold between two bodies that touch or almost touch in the model, so much too little heat flows between them. If they are meant to touch, make them touch in the model.</source>
-        <translation>Na siatce między dwiema bryłami, które w modelu stykają się lub prawie się stykają, jest masa formierska, więc przepływa między nimi o wiele za mało ciepła. Jeśli mają się stykać, popraw to w modelu.</translation>
+        <source>On the grid there is mold between two bodies that touch or almost touch in the model, so less heat flows between them than through a contact. If they are meant to touch, make them touch in the model.</source>
+        <translation>Na siatce między dwiema bryłami, które w modelu stykają się lub prawie się stykają, jest masa formierska, więc przepływa między nimi mniej ciepła niż przez styk. Jeśli mają się stykać, popraw to w modelu.</translation>
     </message>
     <message>
         <source>Two bodies touch on the grid although the model has a gap narrower than a voxel between them. Heat flows between them as if there were no gap. If the gap is meant, use a finer grid.</source>

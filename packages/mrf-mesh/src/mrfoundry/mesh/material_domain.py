@@ -1611,7 +1611,7 @@ def _contact_warnings(gaps: Sequence[PairGap], alone: Sequence[str]) -> list[Rul
                 value=float(count),
                 valid_range=_numbers(0.0, 0.0),
                 message="on the grid there is mold between bodies that touch or almost touch in "
-                f"the model: {pairs}. The heat flow between them is then much too low. If they are "
+                f"the model: {pairs}. Less heat then flows between them than through a contact. If they are "
                 "meant to touch, make them touch in the model, at best on a face of the grid",
             )
         )

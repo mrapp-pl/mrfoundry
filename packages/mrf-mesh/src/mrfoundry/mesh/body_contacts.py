@@ -24,7 +24,8 @@ points where one of the two has no cell. Then the grid
 
 Either is reported when it holds for more than :data:`GAP_AREA_SHARE` of the area where the bodies
 face each other, and of the voxel faces they share. The second condition leaves out the acute notch
-beside a riser that is sunk into the casting. Bodies whose triangles are not consistently oriented
+beside a riser that is sunk into the casting; one that is sunk by about a voxel or less can still
+be reported, because the grid does not show the size of its contact. Bodies whose triangles are not consistently oriented
 are not checked; they have a warning of their own.
 
 **Bodies without contact.** A chill or a sleeve that shares no voxel face with metal, also not

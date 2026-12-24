@@ -837,8 +837,8 @@ class FieldPanel(QDockWidget):
         if warning.quantity == BODY_GAP_OPENED_QUANTITY:
             return self.tr(
                 "On the grid there is mold between two bodies that touch or almost touch in "
-                "the model, so much too little heat flows between them. If they are meant to "
-                "touch, make them touch in the model."
+                "the model, so less heat flows between them than through a contact. If they "
+                "are meant to touch, make them touch in the model."
             )
         if warning.quantity == BODY_GAP_CLOSED_QUANTITY:
             return self.tr(
