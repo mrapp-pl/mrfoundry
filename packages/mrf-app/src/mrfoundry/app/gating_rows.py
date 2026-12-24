@@ -38,11 +38,11 @@ from mrfoundry.core.units import (
     LENGTH_ZERO_BELOW_M,
     display_zero,
     format_significant,
-    level_digits,
     m2_to_cm2,
     m3_to_cm3,
     m_to_mm,
 )
+from mrfoundry.report.digits import level_digits
 from mrfoundry.workflow import GatingCalculation, GatingSizing, PourTimeMethod
 
 __all__ = [
@@ -270,7 +270,7 @@ class _Cells:
 
     def levels(self, values: tuple[float, ...], height: float) -> tuple[GatingCell, ...]:
         """Levels in model coordinates, each at least as fine as the usual digits of ``height``
-        (:func:`~mrfoundry.core.units.level_digits`)."""
+        (:func:`~mrfoundry.report.digits.level_digits`)."""
         digits = level_digits(
             [_LENGTH.convert(display_zero(value, _LENGTH.zero_below)) for value in values],
             _LENGTH.convert(height),

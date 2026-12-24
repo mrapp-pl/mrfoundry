@@ -551,36 +551,3 @@ def test_display_zero_drops_negative_zero_and_residues() -> None:
     assert display_zero(5e-17) == 5e-17  # no tolerance given: only negative zero is replaced
     assert str(display_zero(-6.1e-17, VECTOR_COMPONENT_ZERO_BELOW)) == "0.0"
     assert display_zero(1e-6, VECTOR_COMPONENT_ZERO_BELOW) == 1e-6
-
-
-@pytest.mark.parametrize(
-    ("levels", "height", "min_digits", "digits"),
-    [
-        ((250.0, 40.0, 0.0), 40.0, 4, (5, 4, 4)),
-        ((250.0, 40.0, 0.0), 40.0, 6, (6, 6, 6)),
-        ((1234567.75, -1234567.75), 40.0, 4, (9, 9)),
-        ((1234567.75, -1234567.75), 40.0, 6, (9, 9)),
-        # A height a rounding residue below 100 counts as 100.
-        ((1234567.75,), 99.99999999, 4, (8,)),
-        ((1e14,), 1e-3, 4, (17,)),
-        ((math.inf, math.nan, 1.0), 40.0, 4, (4, 4, 4)),
-        ((), 40.0, 4, ()),
-    ],
-)
-def test_level_digits_follow_the_height(
-    levels: tuple[float, ...], height: float, min_digits: int, digits: tuple[int, ...]
-) -> None:
-    assert units.level_digits(levels, height, min_digits=min_digits) == digits
-
-
-def test_level_digits_tell_levels_one_step_of_the_height_apart() -> None:
-    # A height of 100 is shown in steps of 0.1. Both levels round to 1000.8.
-    levels = (1000.75, 1000.8499999999999)
-    assert len({units.format_significant(level, 5) for level in levels}) == 1
-    digits = units.level_digits(levels, 100.0)
-    texts = [
-        units.format_significant(level, count) for level, count in zip(levels, digits, strict=True)
-    ]
-    assert texts[0] != texts[1]
-    # Closer than a step, two levels may read the same.
-    assert units.level_digits((1000.21, 1000.22), 100.0) == (5, 5)

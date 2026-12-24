@@ -31,12 +31,12 @@ from mrfoundry.core.units import (
     LENGTH_ZERO_BELOW_M,
     display_zero,
     format_significant,
-    level_digits,
     m3_to_cm3,
     m_to_mm,
 )
 from mrfoundry.core.validity import Result, RuleWarning
 from mrfoundry.project import AnalysisWarning
+from mrfoundry.report.digits import level_digits
 from mrfoundry.report.html import (
     _FOR_PRINT,
     _area,
