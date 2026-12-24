@@ -105,7 +105,7 @@ def test_dumbbell_lists_two_zones_in_mm(dumbbell: Path, capsys: pytest.CaptureFi
     # the values of the example in docs/cli.md (the last line, the time, varies)
     assert out.splitlines()[:-1] == [
         f"hot spots of {dumbbell} (analysis 1, geometric method)",
-        "min prominence: 6.928 mm",
+        "min prominence: 3.464 mm",
         "zones: 2",
         "zone 1: position (22, 18, 18) mm, r = 18 mm, prominence -, V = 65.28 cm3, "
         "M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0",

@@ -314,13 +314,13 @@ def test_each_zone_gets_the_voxel_volume_warning_once() -> None:
 
 
 def test_a_hot_spot_just_below_the_threshold_is_named_in_a_warning() -> None:
-    result = analyze_hot_spots(analyze_casting_model(DUMBBELL, 0.012), DUMBBELL)
+    result = analyze_hot_spots(analyze_casting_model(DUMBBELL, 0.024), DUMBBELL)
     assert len(result.zones) == 1
     (warning,) = (
         w for w in result.warnings if w.quantity == HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY
     )
     assert warning.value is not None
-    assert warning.value == pytest.approx(0.0195, abs=1e-4)
+    assert warning.value == pytest.approx(0.0165, abs=1e-4)
     assert warning.value < result.hot_spots.min_prominence_m
 
 

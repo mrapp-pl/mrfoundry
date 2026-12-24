@@ -90,15 +90,16 @@ warns when it measured the old way: "Separate bodies of the model lie less than 
 
 ## Settings
 
-There is one setting, the **prominence threshold**: how prominent a maximum must be to count as
-a hot spot. The default is one voxel diagonal, a numerical tolerance tied to the grid and not
-a physical constant. For the distance to the surface, grid noise reaches at most half of it. The
-distance to voxel centers (above) can give more: on 120 solids with random orientation the largest
-spurious prominence was 0.45 of the default threshold, and on a plate tilted by 1 and 2 degrees it
-was 0.58. A larger threshold gives fewer
-hot spots, and a smaller one risks hot spots that are only grid noise. The value used is
-recorded in the provenance of the result. In [`mrf hot-spots`](../cli.md#mrf-hot-spots) the
-threshold is set with `--min-prominence-mm`, and the value used is printed.
+There is one setting, the **prominence threshold**: how prominent a maximum must be to count as a
+hot spot. The default is half a voxel diagonal, a numerical tolerance tied to the grid and not a
+physical constant. For the distance to the surface, grid noise does not reach above it, as long as
+the walls are not as thin as a voxel or so. The distance to voxel centers (above) can give more
+noise, so the default there is one voxel diagonal. A finer grid has a smaller default threshold, so
+it can show hot spots that are only a little thicker than the sections around them. A larger
+threshold gives fewer hot spots, and a smaller one risks hot spots that are only grid noise. The
+value used is recorded in the provenance of the result. In
+[`mrf hot-spots`](../cli.md#mrf-hot-spots) the threshold is set with `--min-prominence-mm`, and the
+value used is printed.
 
 ## Warnings
 
@@ -131,13 +132,13 @@ differ; the Feeding zones panel then lists each one that is below 4. A thin rib 
 long on a thicker section is not recognized as a wall and gives no warning; check such ribs with a
 finer voxel spacing.
 
-**A zone holds a maximum just below the threshold.** A maximum whose prominence is above half
-of the threshold, but not above the threshold, is not a hot spot. It may still be a real one
-that the grid does not resolve, for example a thick section joined to an equally thick one by
-a neck only slightly thinner. "A feeding zone holds a local maximum N mm high that is below
-the hot spot threshold; it may be a separate hot spot that the grid does not resolve. Repeat
-the analysis with a finer voxel spacing." The zone, and its modulus, may then cover two hot
-spots.
+**A zone holds a maximum just below the threshold.** A maximum whose prominence is above 85 % of the
+threshold (half of it for the distance to voxel centers), but not above the threshold, is not a hot
+spot. It may still be a real one that the grid does not resolve, for example a thick section joined
+to an equally thick one by a neck only slightly thinner. "A feeding zone holds a local maximum N mm
+high that is below the hot spot threshold; it may be a separate hot spot that the grid does not
+resolve. Repeat the analysis with a finer voxel spacing." The zone, and its modulus, may then cover
+two hot spots.
 
 **The voxel volume does not match the model.** The zone moduli take their volume from voxels
 and their cooling area from the surface. If the voxel volume of all zones together differs

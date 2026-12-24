@@ -1,7 +1,7 @@
 """Spurious hot-spot prominence on rotated L, T and X joints (issue #984).
 
 The default prominence threshold and the lower limit of the unresolved-maximum warning
-(:data:`~mrfoundry.analysis.hot_spots.UNRESOLVED_PROMINENCE_FRACTION`, one half of the
+(:data:`~mrfoundry.analysis.hot_spots.BARE_GRID_UNRESOLVED_PROMINENCE_FRACTION`, one half of the
 threshold) were checked on 120 cylinders, spheres and plates
 (``test_hot_spots.py::test_spurious_prominence_stays_below_the_default_threshold``). This
 module repeats that measurement on plate joints, where the distance field has a ridge
@@ -26,7 +26,7 @@ voxel center; hot-spot method version 3). Rerun the sweep when issue #1067 repla
 the exact distance to the surface.
 
 Prominences are reported in voxel edges ``h`` and in units of the default threshold
-(:data:`~mrfoundry.analysis.hot_spots.DEFAULT_MIN_PROMINENCE_DIAGONALS` voxel diagonals,
+(:data:`~mrfoundry.analysis.hot_spots.BARE_GRID_MIN_PROMINENCE_DIAGONALS` voxel diagonals,
 ``sqrt(3) h`` on these cubic grids), as in the 120-solid measurement.
 
 Run ``uv run pytest packages/mrf-analysis/tests/test_hot_spot_joint_prominence.py -m slow
@@ -45,8 +45,8 @@ from scipy.spatial.transform import Rotation
 
 from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
 from mrfoundry.analysis.hot_spots import (
+    BARE_GRID_UNRESOLVED_PROMINENCE_FRACTION,
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
-    UNRESOLVED_PROMINENCE_FRACTION,
     find_hot_spots,
 )
 from mrfoundry.geometry import t0
@@ -245,7 +245,7 @@ def test_a_rotated_l_joint_has_spurious_maxima_below_half_the_threshold() -> Non
     case = _measure("L", 8.0, (5.0, 3.0, 0.0), np.zeros(3))
     assert case.regional_maxima > 1
     assert case.worst_axis_distance_t is not None
-    assert 0.0 < case.worst_threshold_fraction < UNRESOLVED_PROMINENCE_FRACTION
+    assert 0.0 < case.worst_threshold_fraction < BARE_GRID_UNRESOLVED_PROMINENCE_FRACTION
     assert case.default_hot_spots == 1
     assert not case.unresolved_warning
 
@@ -303,7 +303,9 @@ def test_spurious_prominence_on_rotated_joints() -> None:
     assert worst.worst_axis_distance_t < 0.1
     assert worst.worst_threshold_fraction == pytest.approx(0.551, abs=0.001)
     assert worst.worst_edges == pytest.approx(0.955, abs=0.001)
-    above_half = [c for c in cases if c.worst_threshold_fraction > UNRESOLVED_PROMINENCE_FRACTION]
+    above_half = [
+        c for c in cases if c.worst_threshold_fraction > BARE_GRID_UNRESOLVED_PROMINENCE_FRACTION
+    ]
     assert [(c.kind, c.thickness_voxels) for c in above_half] == [
         ("T", 12.0),
         ("X", 12.0),
@@ -317,7 +319,7 @@ def test_spurious_prominence_on_rotated_joints() -> None:
         c.worst_axis_distance_t is not None and c.worst_axis_distance_t < 0.1 for c in above_half
     )
     assert [c.unresolved_warning for c in cases] == [
-        c.worst_threshold_fraction > UNRESOLVED_PROMINENCE_FRACTION for c in cases
+        c.worst_threshold_fraction > BARE_GRID_UNRESOLVED_PROMINENCE_FRACTION for c in cases
     ]
 
 

@@ -57,13 +57,24 @@ DUMBBELL = _boxes(
 # face of both grids (bounding-box alignment, coordinates in multiples of h/2 and even voxel
 # counts across every box), so the maximum of the distance field in every box is half a voxel
 # below half its width on both: the block's peak is 15 mm - h/2, the bar's pass 10 mm - h/2,
-# the block's prominence 5 mm. That lies between the default
-# thresholds of the two grids, one voxel diagonal: sqrt(3) * 5 mm = 8.66 mm at h and
-# 4.33 mm at h/2. The block is a hot spot only on the fine grid.
+# the block's prominence 5 mm. That lies above the default
+# thresholds of both grids, half a voxel diagonal: 4.33 mm at h and 2.17 mm at h/2.
 BLOCK_PROMINENCE_M = 0.005
-BLOCK_BETWEEN_THRESHOLDS = _boxes(
+BLOCK_ON_BOTH_GRIDS = _boxes(
     ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
     ((0.06, 0.02, 0.02), (0.1, 0.04, 0.04)),
+    ((0.1, 0.015, 0.015), (0.13, 0.045, 0.045)),
+)
+
+# The same with a bar of 25 mm x 25 mm: a prominence of 2.5 mm, between the two default
+# thresholds. The faces still lie on voxel faces of the fine grid. On the coarse one the bar is
+# five voxels wide, an odd number, so a layer of voxel centers lies on its axis and its distance is
+# 12.5 mm, that of the block at half a voxel from its center. The block is a hot spot only on the
+# fine grid.
+LOW_BLOCK_PROMINENCE_M = 0.0025
+BLOCK_BETWEEN_THRESHOLDS = _boxes(
+    ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
+    ((0.06, 0.02, 0.02), (0.1, 0.045, 0.045)),
     ((0.1, 0.015, 0.015), (0.13, 0.045, 0.045)),
 )
 
@@ -262,7 +273,7 @@ def test_hot_spot_found_only_on_the_finer_grid_warns() -> None:
     comparison = result.comparison
     coarse_threshold = result.coarse.min_prominence_m
     fine_threshold = result.fine.min_prominence_m
-    assert fine_threshold < BLOCK_PROMINENCE_M < coarse_threshold
+    assert fine_threshold < LOW_BLOCK_PROMINENCE_M < coarse_threshold
 
     assert comparison.coarse_count == 1
     assert comparison.fine_count == 2
@@ -277,7 +288,7 @@ def test_hot_spot_found_only_on_the_finer_grid_warns() -> None:
     # Half a voxel of the fine grid (h/2) below the true 15 mm.
     assert block.inscribed_radius_m == pytest.approx(0.015 - 0.25 * H, rel=1e-6)
     fine_block = result.fine.hot_spots[1]
-    assert fine_block.prominence_m == pytest.approx(BLOCK_PROMINENCE_M, rel=1e-6)
+    assert fine_block.prominence_m == pytest.approx(LOW_BLOCK_PROMINENCE_M, rel=1e-6)
     assert block.nearest_zone == 1
     assert block.nearest_distance_m is not None
     assert block.nearest_tolerance_m is not None
@@ -300,10 +311,10 @@ def test_hot_spot_found_only_on_the_finer_grid_warns() -> None:
 
 
 def test_common_threshold_resolves_the_block_on_both_grids() -> None:
-    # The same threshold on both grids, between the defaults: the block is a hot spot on
+    # The same threshold on both grids, just below the prominence: the block is a hot spot on
     # both, and the sets agree.
     threshold = 0.9 * BLOCK_PROMINENCE_M
-    result = hot_spot_convergence(BLOCK_BETWEEN_THRESHOLDS, H, min_prominence_m=threshold)
+    result = hot_spot_convergence(BLOCK_ON_BOTH_GRIDS, H, min_prominence_m=threshold)
     comparison = result.comparison
 
     assert result.coarse.min_prominence_m == result.fine.min_prominence_m == threshold
@@ -493,20 +504,23 @@ def test_position_region_stops_at_the_saddle_of_an_unresolved_maximum() -> None:
     _assert_consistent(comparison)
 
 
-@pytest.mark.parametrize(
-    ("mesh", "spacing_m", "alignment"),
-    [
-        (BAR_BETWEEN_CUBES, 0.0025, DEFAULT_ALIGNMENT),
-        (BAR_BETWEEN_NEAR_TWIN_CUBES, 0.002, Alignment.none()),
-    ],
-    ids=["cubes", "near twin cubes"],
-)
-def test_the_exact_field_agrees_where_the_bare_grids_do_not(
-    mesh: SurfaceMesh, spacing_m: float, alignment: Alignment
-) -> None:
-    comparison = hot_spot_convergence(mesh, spacing_m, alignment=alignment).comparison
+def test_the_exact_field_agrees_where_the_bare_grids_do_not() -> None:
+    comparison = hot_spot_convergence(
+        BAR_BETWEEN_NEAR_TWIN_CUBES, 0.002, alignment=Alignment.none()
+    ).comparison
     assert comparison.agrees
     assert len(comparison.matches) == 1
+    _assert_consistent(comparison)
+
+
+def test_the_exact_field_finds_the_smaller_cube_that_the_bare_grids_leave_out() -> None:
+    # The bar is 2 mm thinner in radius than the 40 mm cube: less than half a voxel diagonal of
+    # the coarse grid (2.17 mm), more than that of the fine one (1.08 mm).
+    comparison = hot_spot_convergence(BAR_BETWEEN_CUBES, 0.0025).comparison
+    assert comparison.fine_count == 2
+    larger, smaller = comparison.fine.hot_spots
+    assert 0.12 < larger.position_m[0] < 0.162
+    assert smaller.position_m[0] < 0.04
     _assert_consistent(comparison)
 
 

@@ -12,21 +12,25 @@ from typing import Any
 
 import numpy as np
 import pytest
+from numpy.typing import ArrayLike
 from scipy import ndimage
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.analysis import modulus as modulus_module
 from mrfoundry.analysis._provenance import warning_provenance
-from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
+from mrfoundry.analysis.edt_field import DistanceField, DistanceReference, distance_field_m
 from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
 from mrfoundry.analysis.hot_spots import (
-    DEFAULT_MIN_PROMINENCE_DIAGONALS,
+    BARE_GRID_MIN_PROMINENCE_DIAGONALS,
+    BARE_GRID_UNRESOLVED_PROMINENCE_FRACTION,
     HOT_SPOT_METHOD,
     HOT_SPOT_METHOD_VERSION,
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
-    UNRESOLVED_PROMINENCE_FRACTION,
+    SURFACE_MIN_PROMINENCE_DIAGONALS,
+    SURFACE_UNRESOLVED_PROMINENCE_FRACTION,
     HotSpotAnalysis,
+    default_min_prominence_m,
     find_hot_spots,
     zone_moduli,
 )
@@ -39,7 +43,8 @@ from mrfoundry.analysis.modulus import (
 from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.mesh import VoxelGrid, generate_voxel_grid, surface_attribution
+from mrfoundry.mesh import Alignment, VoxelGrid, generate_voxel_grid, surface_attribution
+from mrfoundry.mesh.alignment import AXES, PlanePlacement, ReferencePlane
 from mrfoundry.mesh.resolution import MIN_VOXELS_ACROSS_WALL, VOXELS_ACROSS_WALL_QUANTITY
 
 H = 0.0025
@@ -633,7 +638,7 @@ def test_unresolved_maximum_warns() -> None:
     assert warning.value == pytest.approx(0.0025, abs=1e-8)
     assert warning.valid_range is not None
     assert warning.valid_range.max == pytest.approx(
-        UNRESOLVED_PROMINENCE_FRACTION * coarse.min_prominence_m
+        BARE_GRID_UNRESOLVED_PROMINENCE_FRACTION * coarse.min_prominence_m
     )
     assert "(40, 6, 6)" in warning.message
     _assert_partition(coarse)
@@ -730,7 +735,7 @@ def test_spurious_maxima_of_a_tilted_cylinder_merge() -> None:
     assert not every.has_warnings
 
     assert default.min_prominence_m == pytest.approx(
-        DEFAULT_MIN_PROMINENCE_DIAGONALS * math.sqrt(3) * h
+        BARE_GRID_MIN_PROMINENCE_DIAGONALS * math.sqrt(3) * h
     )
     assert len(default.hot_spots) == 1
     assert default.regional_maxima == every.regional_maxima
@@ -1241,5 +1246,121 @@ def test_spurious_prominence_stays_below_the_default_threshold() -> None:
     # Two tilted cylinders of 5.0 and 4.6 voxels diameter: the thinnest-wall estimate gives
     # 3.97 and 3.65 voxels, within its error on curved walls (module docstring, "Warnings").
     assert thin_walls == [("cylinder", 1), ("cylinder", 36)]
-    assert worst < UNRESOLVED_PROMINENCE_FRACTION * DEFAULT_MIN_PROMINENCE_DIAGONALS * math.sqrt(3)
+    assert (
+        worst
+        < BARE_GRID_UNRESOLVED_PROMINENCE_FRACTION
+        * BARE_GRID_MIN_PROMINENCE_DIAGONALS
+        * math.sqrt(3)
+    )
     assert worst == pytest.approx(0.78, abs=0.01)
+
+
+def _exact_field(
+    mesh: SurfaceMesh, spacing_m: ArrayLike, plane_m: tuple[float, float, float]
+) -> DistanceField:
+    """The distance to the surface on a grid with voxel faces at the planes ``plane_m``."""
+    planes = tuple(
+        ReferencePlane(axis, axis, coordinate, PlanePlacement.VOXEL_FACES)
+        for axis, coordinate in zip(AXES, plane_m, strict=True)
+    )
+    field = distance_field_m(
+        generate_voxel_grid(mesh, spacing_m, alignment=Alignment(planes=planes))
+    )
+    assert field.reference is DistanceReference.SURFACE
+    return field
+
+
+def _turned(solid: t0.T0Solid, rotation: Rotation) -> SurfaceMesh:
+    """The solid with the center of its bounding box at the origin, then rotated."""
+    vertices = np.asarray(solid.mesh.vertices_m, dtype=np.float64)
+    center = (vertices.min(axis=0) + vertices.max(axis=0)) / 2
+    return SurfaceMesh.from_arrays(
+        rotation.apply(vertices - center), np.asarray(solid.mesh.faces), merge_vertices=False
+    )
+
+
+def _worst_prominence_diagonals(field: DistanceField) -> float:
+    every = find_hot_spots(field, min_prominence_m=0.0)
+    worst = max((s.prominence_m for s in every.hot_spots if s.prominence_m is not None), default=0)
+    return worst / math.hypot(*field.grid.spacing_m)
+
+
+def test_the_default_threshold_depends_on_what_the_field_is_measured_to() -> None:
+    # Two 30 mm cubes joined by a bar of 25 mm x 25 mm, on 2.5 mm voxels: a prominence of about
+    # 2.5 mm, above half a voxel diagonal (2.17 mm) and below a whole one (4.33 mm).
+    mesh = _boxes(
+        ((0.0, 0.0, 0.0), (0.03, 0.03, 0.03)),
+        ((0.03, 0.0, 0.0), (0.07, 0.025, 0.025)),
+        ((0.07, 0.0, 0.0), (0.1, 0.03, 0.03)),
+    )
+    generated = generate_voxel_grid(mesh, 0.0025)
+    diagonal_m = math.sqrt(3) * 0.0025
+
+    exact = distance_field_m(generated)
+    assert default_min_prominence_m(exact) == pytest.approx(
+        SURFACE_MIN_PROMINENCE_DIAGONALS * diagonal_m
+    )
+    found = find_hot_spots(exact)
+    assert found.min_prominence_m == default_min_prominence_m(exact)
+    assert len(found.hot_spots) == 2
+    assert not found.has_warnings
+
+    bare = distance_field_m(generated.grid)
+    assert default_min_prominence_m(bare) == pytest.approx(
+        BARE_GRID_MIN_PROMINENCE_DIAGONALS * diagonal_m
+    )
+    (spot,) = find_hot_spots(bare).hot_spots
+    assert [w.quantity for w in spot.warnings] == [HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY]
+
+
+def test_the_worst_known_cylinder_gives_neither_a_false_hot_spot_nor_a_warning() -> None:
+    # A slender cylinder about 1.35 degrees off a grid axis: halfway from one column of voxel
+    # centers to the next one across the diagonal its axis is h / sqrt(2) from every center, 0.408
+    # diagonals (module docstring, "Threshold"). The limit of the warning lies just above it.
+    axis = np.array([1.0, 1.0, 60.0]) / math.sqrt(3602.0)
+    rotation, _ = Rotation.align_vectors([axis], [[0.0, 0.0, 1.0]])
+    mesh = _turned(t0.cylinder(0.005, 0.07, sections=48), rotation)
+    field = _exact_field(mesh, 0.001, (0.0, 0.0, 0.0005))
+    worst = _worst_prominence_diagonals(field)
+    limit = SURFACE_UNRESOLVED_PROMINENCE_FRACTION * SURFACE_MIN_PROMINENCE_DIAGONALS
+    assert 0.39 < worst < limit
+    default = find_hot_spots(field)
+    assert len(default.hot_spots) == 1
+    assert not default.has_warnings
+
+
+@pytest.mark.slow
+def test_spurious_prominence_on_the_exact_field_stays_below_half_a_diagonal() -> None:
+    # 120 random solids as in the test above, on the distance to the surface, half of them with
+    # voxels of unequal edges.
+    rng = np.random.default_rng(1069)
+    h = 0.001
+    worst_cubic = 0.0
+    for i in range(120):
+        radius = rng.uniform(2.0, 8.0) * h
+        solid = (
+            t0.cylinder(radius, rng.uniform(4.0, 12.0) * radius, sections=48),
+            t0.sphere(radius, subdivisions=3),
+            t0.plate(2 * radius, 12 * radius, 8 * radius),
+        )[i % 3]
+        # Every other pose is only slightly tilted: the worst cases are there.
+        rotation = (
+            Rotation.random(random_state=rng)
+            if i % 4 < 2
+            else Rotation.from_euler("xyz", rng.uniform(-5, 5, 3), degrees=True)
+        )
+        cubic = i % 2 == 0
+        edges = np.ones(3) if cubic else rng.uniform(0.5, 1.0, 3)
+        shift = rng.uniform(0.0, h, 3)
+        plane = (float(shift[0]), float(shift[1]), float(shift[2]))
+        field = _exact_field(_turned(solid, rotation), h * edges, plane)
+        worst = _worst_prominence_diagonals(field)
+        assert worst < SURFACE_MIN_PROMINENCE_DIAGONALS
+        default = find_hot_spots(field)
+        assert len(default.hot_spots) == 1
+        if cubic:
+            worst_cubic = max(worst_cubic, worst)
+            quantities = [w.quantity for w in default.warnings]
+            assert HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY not in quantities
+    limit = SURFACE_UNRESOLVED_PROMINENCE_FRACTION * SURFACE_MIN_PROMINENCE_DIAGONALS
+    assert 0.25 < worst_cubic < limit

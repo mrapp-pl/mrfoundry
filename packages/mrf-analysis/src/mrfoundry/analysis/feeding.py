@@ -89,7 +89,9 @@ a chill. Its value, the largest deficit, is how much padding that would take.
 The inversion, by contrast, compares the hot spots of two zones, which can differ by any
 amount. A difference of two values of the distance field is only taken as real when it is
 larger than ``analysis.min_prominence_m``, the threshold that :func:`find_hot_spots` uses
-for the same purpose (by default one voxel diagonal; see "Threshold" in :mod:`.hot_spots`).
+for the same purpose (by default half a voxel diagonal, or one on the field of a bare grid; see
+"Threshold" in :mod:`.hot_spots`). On a field measured to the surface each of the two values is
+low by at most half a diagonal, so their difference is wrong by no more than that.
 An inversion not larger than that tolerance is not reported. The tolerance is recorded in the
 provenance.
 

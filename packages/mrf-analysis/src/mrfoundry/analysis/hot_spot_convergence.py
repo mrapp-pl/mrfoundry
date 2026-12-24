@@ -83,9 +83,10 @@ the voxel diagonal ``|spacing|`` of the grid, ``c`` the center of the voxel that
    and rotated cubes (radius 1.2 to 5 voxels, spacing anisotropic up to 1:3) and 60 T0-type
    solids the voxel holding the true center always lay in the position region, and the largest
    distance from the true center to the reported position was 0.42 of the reach.
-   ``test_reach_covers_the_true_hot_spot`` checks it on the T0 solids. With the default
-   prominence threshold (one diagonal) the position region is the core of the hot spot, also
-   when the zone holds an unresolved maximum.
+   ``test_reach_covers_the_true_hot_spot`` checks it on the T0 solids. On the field
+   of a bare grid with the default prominence threshold (one diagonal) the position region is
+   the core of the hot spot, also when the zone holds an unresolved maximum. On a field measured
+   to the surface the core is only half a diagonal deep by default, so the region is larger.
 
 Hence ``|p - x*| <= |p - c| + |c - x*| <= max over the region of |p - v| + g / 2``: the
 reach is the largest distance from the reported position to a voxel center of the
@@ -842,7 +843,8 @@ def hot_spot_convergence(
         spacing_m: Coarse voxel spacing h, one value or one per axis.
         alignment: Grid placement used for both grids.
         min_prominence_m: Prominence threshold for both grids; ``None`` uses the default of
-            each grid (one voxel diagonal of that grid), so a hot spot whose prominence lies
+            each grid (:func:`~mrfoundry.analysis.hot_spots.default_min_prominence_m`), so a hot
+            spot whose prominence lies
             between the two defaults is found only on the fine grid. Any real number is
             used and recorded as the ``float`` it converts to.
         min_voxels_across_wall: Required voxels across the thinnest wall (see

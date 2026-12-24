@@ -4,8 +4,8 @@ Measurement for issue #984. It extends the threshold measurement of `mrfoundry.a
 "Threshold": 120 cylinders, spheres and plates, worst spurious prominence 0.78 voxel edges, 0.45 of the default
 threshold; the issue also counts an independent repeat on 240 more solids, not in this repo, with the same worst value)
 to plate joints tilted against the grid. It checks whether the lower limit of the unresolved-maximum warning,
-`UNRESOLVED_PROMINENCE_FRACTION` = 0.5 of the threshold, stays above every spurious maximum. **This page only reports
-numbers. No threshold, constant or source file was changed.** Whether 0.5 stays is a decision for ADR 0011.
+`UNRESOLVED_PROMINENCE_FRACTION` (since issue #1069 `BARE_GRID_UNRESOLVED_PROMINENCE_FRACTION`) = 0.5 of the threshold,
+stays above every spurious maximum. **This page only reports numbers. No threshold, constant or source file was changed.** Whether 0.5 stays is a decision for ADR 0011.
 
 ## Method
 

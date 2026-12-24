@@ -36,7 +36,8 @@ Method
    ``None``.
 3. **Hot spots.** A maximum is a hot spot when its prominence is larger than
    ``min_prominence_m``, or it is the highest maximum of its body. The default threshold is
-   :data:`DEFAULT_MIN_PROMINENCE_DIAGONALS` voxel diagonals (see "Threshold").
+   half a voxel diagonal, or one on the field of a bare grid
+   (:func:`default_min_prominence_m`, see "Threshold").
 4. **Feeding zones.** The basins are flooded from the hot spots in the order of decreasing
    pass height: a basin without a hot spot joins the zone it meets over its highest pass,
    and two zones that both hold a hot spot never merge (watershed from markers on the basin
@@ -61,8 +62,13 @@ voxel, and the true distance changes by no more than the way, so the values at t
 at most half a diagonal below the start (own reasoning). This needs a solid that is thick enough:
 where the grid breaks a thin wall or a sharp edge into separate pieces, each piece has a hot spot
 of its own, whatever the threshold, and the warnings about too few voxels name it. The default
-threshold of one voxel diagonal is twice that. It was set for the field of a bare voxel grid,
-described next, and is kept until it is decided again for the exact field (issue #1069).
+threshold is this bound (:data:`SURFACE_MIN_PROMINENCE_DIAGONALS` = 0.5). By the same reasoning a
+real hot spot of prominence ``P`` has a prominence of at least ``P`` less one diagonal on the grid,
+so one of more than 1.5 diagonals is always found. The largest spurious prominence measured with
+cubic voxels is 0.41 diagonals, on a slender cylinder tilted by about 1.35 degrees against a grid
+axis: where its axis passes midway between four columns of voxel centers, it is
+``h / sqrt(2)`` from the nearest of them. On flat plates it was at most 0.28. With voxels
+of unequal edges it comes close to the bound (issue #1069).
 
 **Bare voxel grid.** Its field is the distance to the nearest outside voxel center
 (:attr:`~mrfoundry.analysis.edt_field.DistanceReference.OUTSIDE_VOXEL_CENTER`). A voxel is
@@ -78,8 +84,8 @@ narrower than a diagonal, the overestimate can be larger.
 
 These bounds on the field do not bound the prominence of a spurious maximum (true
 prominence 0): it depends on how much the overestimate varies between neighboring voxels,
-and on how far the voxel centers along a ridge lie from it. The default threshold of one
-voxel diagonal (:data:`DEFAULT_MIN_PROMINENCE_DIAGONALS` = 1, the bound of the
+and on how far the voxel centers along a ridge lie from it. The default threshold on this
+field, one voxel diagonal (:data:`BARE_GRID_MIN_PROMINENCE_DIAGONALS` = 1, the bound of the
 overestimate) is therefore checked by measurement, not derived. Measured on 120 solids with
 random orientation and position against the grid, on the field of a bare grid (40 each of
 cylinders, spheres and plates with radii or half thicknesses of 2 to 20 voxels, cubic voxels;
@@ -89,7 +95,7 @@ diagonals), against a threshold of ``sqrt(3) = 1.73`` voxel edges. It is a numer
 tolerance, not a physical constant; a caller can pass another ``min_prominence_m``, and it
 is recorded in the provenance. A real hot spot whose prominence is not larger than the
 threshold is not resolved by the grid: a finer grid (the convergence study h vs h/2) shows
-it, and a warning points to it when its prominence is larger than half the threshold (see
+it, and a warning points to it when its prominence is only a little below the threshold (see
 "Warnings").
 
 Core and position
@@ -103,15 +109,15 @@ saddle, so it does not reach across the neck to that maximum. Its voxel count an
 are reported, and so is the highest saddle of an unresolved maximum of the zone
 (:attr:`HotSpot.unresolved_saddle_m`), so that other analyses can stop at it as well.
 
-The core is not a good place to look for the position. Next to a junction of plates the
-true distance over the mid-planes of the plates is lower than at the junction by much less
-than the threshold (by ``0.086 t`` for an L junction and ``0.125 t`` for a T junction of
-plates of thickness ``t``, against one voxel diagonal, ``0.22 t`` to ``0.43 t`` at 8 to 4
-voxels across the plate), so the core holds the mid-planes of all the plates, as far as
-they reach. Its centroid then lies down one of the plates or outside the solid, and the
-core voxel nearest to it, the position of method version 2, was 15 to 21 mm from the
-junction on the T0 L and T junctions at every spacing from 2 to 5 mm, and 94 mm for an L
-with 400 mm legs (review of ``main`` at 8481fe6, issue #241).
+The core is not a good place to look for the position. Next to a junction of plates the true
+distance over the mid-planes of the plates is lower than at the junction by about as much as the
+threshold or less (by ``0.086 t`` for an L junction and ``0.125 t`` for a T junction of plates
+of thickness ``t``, against half a voxel diagonal, ``0.11 t`` to ``0.22 t`` at 8 to 4 voxels
+across the plate, and twice that on the field of a bare grid), so the core often holds the
+mid-planes of all the plates, as far as they reach. Its centroid then lies down one of the
+plates or outside the solid, and the core voxel nearest to it, the position of method version 2,
+was 15 to 21 mm from the junction on the T0 L and T junctions at every spacing from 2 to 5 mm,
+and 94 mm for an L with 400 mm legs (review of ``main`` at 8481fe6, issue #241).
 
 The reported **position** is therefore taken at the peak, not from the whole core:
 
@@ -240,14 +246,15 @@ that holds a hot spot and is also the thinnest gives both warnings, one about th
 and one about the wall. The warning belongs to the analysis, not to a hot spot, because the
 estimate gives no place.
 
-A maximum whose prominence is larger than :data:`UNRESOLVED_PROMINENCE_FRACTION` (one half)
-of ``min_prominence_m`` but not larger than ``min_prominence_m`` is not a hot spot. With the
-default threshold it is above the bound of a spurious prominence on the exact field (half a
-voxel diagonal, see "Threshold"), so it may be a real hot spot that the grid does not resolve,
-for example a thick section joined to an equally thick one by a neck only slightly thinner. The
-hot spot whose zone holds it carries a warning
-(:data:`HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY`, the largest such prominence in meters):
-its zone, and the zone modulus, may cover two hot spots.
+A maximum whose prominence is not larger than ``min_prominence_m`` but larger than a fraction of
+it is not a hot spot. The fraction is :data:`SURFACE_UNRESOLVED_PROMINENCE_FRACTION` (0.85), or
+:data:`BARE_GRID_UNRESOLVED_PROMINENCE_FRACTION` (one half) on the field of a bare grid. With
+the default threshold the limit on the exact field is 0.425 voxel diagonals, above the largest
+spurious prominence measured with cubic voxels (0.41, see "Threshold"), so the maximum may be a
+real hot spot that the grid does not resolve, for example a thick section joined to an equally
+thick one by a neck only slightly thinner. The hot spot whose zone holds it carries a warning
+(:data:`HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY`, the largest such prominence in meters): its
+zone, and the zone modulus, may cover two hot spots.
 
 On the field of a bare grid the warning can also be a false alarm, on a plate tilted slightly
 against the grid. A line of voxels across it holds ``n`` centers at some places and ``n + 1``
@@ -261,9 +268,10 @@ warns at exactly the spacings with an even ``n``, 30 of the 101 from 1.5 to 4 mm
 0.025 mm. This is not a rule for every tilt: with less tilt the count may not change across the
 plate, and with more tilt the areas of one count are narrower, so the prominence can be smaller
 for an even ``n``. For an odd ``n`` it can be larger than 0, also on this plate, but there it
-stayed below the limit. The exact field does not have this false alarm: a spurious prominence
-is at most half a voxel diagonal there (see "Threshold"), which is not above the limit. On the
-same plate and spacings it was at most 0.28 voxel diagonals.
+stayed below the limit. The exact field does not have this false alarm: on the same plate and
+spacings a spurious prominence was at most 0.28 voxel diagonals. A false alarm remains possible
+there with voxels of clearly unequal edges, because a spurious prominence can come close to half
+a diagonal then (see "Threshold").
 
 Memory and time
 ---------------
@@ -324,15 +332,18 @@ from mrfoundry.mesh.resolution import (
 )
 
 __all__ = [
-    "DEFAULT_MIN_PROMINENCE_DIAGONALS",
+    "BARE_GRID_MIN_PROMINENCE_DIAGONALS",
+    "BARE_GRID_UNRESOLVED_PROMINENCE_FRACTION",
     "HOT_SPOT_METHOD",
     "HOT_SPOT_METHOD_VERSION",
     "HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY",
     "HOT_SPOT_VOXELS_ACROSS_QUANTITY",
-    "UNRESOLVED_PROMINENCE_FRACTION",
+    "SURFACE_MIN_PROMINENCE_DIAGONALS",
+    "SURFACE_UNRESOLVED_PROMINENCE_FRACTION",
     "HotSpot",
     "HotSpotAnalysis",
     "ZoneConnection",
+    "default_min_prominence_m",
     "find_hot_spots",
     "zone_moduli",
 ]
@@ -340,30 +351,38 @@ __all__ = [
 HOT_SPOT_METHOD: Final = "mrfoundry.analysis.hot_spots.steepest_ascent_persistence"
 """Name of the hot spot and feeding zone method recorded in the provenance."""
 
-HOT_SPOT_METHOD_VERSION: Final = "3"
+HOT_SPOT_METHOD_VERSION: Final = "4"
 """Version of the method. Bump it whenever the same field would give different hot spots
 or zones."""
 
-DEFAULT_MIN_PROMINENCE_DIAGONALS: Final = 1.0
-"""Default prominence threshold of a hot spot, in voxel diagonals ``|spacing|``. A numerical
-tolerance: the bound of the overestimate of the distance field of a bare grid, and more than
-twice the largest spurious prominence measured on it; not a physical constant (module docstring,
-"Threshold")."""
+SURFACE_MIN_PROMINENCE_DIAGONALS: Final = 0.5
+"""Default prominence threshold of a hot spot on a field measured to the surface, in voxel
+diagonals ``|spacing|``. A numerical tolerance: the bound of a spurious prominence on that field;
+not a physical constant (module docstring, "Threshold")."""
 
-UNRESOLVED_PROMINENCE_FRACTION: Final = 0.5
+BARE_GRID_MIN_PROMINENCE_DIAGONALS: Final = 1.0
+"""The same on the field of a bare grid. A numerical tolerance: the bound of the overestimate of
+that field, and more than 1.7 times the largest spurious prominence measured on it (0.58 voxel
+diagonals); not a physical constant (module docstring, "Threshold" and "Warnings")."""
+
+SURFACE_UNRESOLVED_PROMINENCE_FRACTION: Final = 0.85
 """A maximum whose prominence is larger than this fraction of ``min_prominence_m``, but not
 larger than ``min_prominence_m``, is not a hot spot but may be a real one that the grid does
 not resolve: the hot spot whose zone holds it carries a warning (module docstring,
-"Warnings"). A numerical tolerance: with the default threshold it is half a voxel diagonal,
-the bound of a spurious prominence on a field measured to the surface; on the field of a bare grid
-a spurious one can exceed it. Not a physical constant."""
+"Warnings"). For a field measured to the surface. A numerical tolerance: with the default
+threshold it is 0.425 voxel diagonals, above the largest spurious prominence measured with cubic
+voxels; not a physical constant."""
+
+BARE_GRID_UNRESOLVED_PROMINENCE_FRACTION: Final = 0.5
+"""The same on the field of a bare grid. A numerical tolerance: a spurious prominence can exceed
+it there; not a physical constant (module docstring, "Warnings")."""
 
 HOT_SPOT_VOXELS_ACROSS_QUANTITY: Final = "hot_spot_voxels_across"
 """Quantity name of the warning about a hot spot that the grid does not resolve."""
 
 HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY: Final = "hot_spot_unresolved_prominence"
 """Quantity name of the warning about a zone that holds a maximum just below the threshold
-(:data:`UNRESOLVED_PROMINENCE_FRACTION`); its value is the largest such prominence, in
+(:data:`SURFACE_UNRESOLVED_PROMINENCE_FRACTION`); its value is the largest such prominence, in
 meters."""
 
 _STRUCTURE_26: Final = np.ones((3, 3, 3), dtype=bool)
@@ -818,6 +837,27 @@ def _thin_wall_warnings(
     ]
 
 
+def default_min_prominence_m(field: DistanceField) -> float:
+    """Default prominence threshold of a hot spot on ``field``, in meters:
+    :data:`SURFACE_MIN_PROMINENCE_DIAGONALS` voxel diagonals for a field measured to the surface,
+    :data:`BARE_GRID_MIN_PROMINENCE_DIAGONALS` for the field of a bare grid (module docstring,
+    "Threshold")."""
+    diagonals = (
+        SURFACE_MIN_PROMINENCE_DIAGONALS
+        if field.reference is DistanceReference.SURFACE
+        else BARE_GRID_MIN_PROMINENCE_DIAGONALS
+    )
+    return diagonals * math.sqrt(sum(step * step for step in field.grid.spacing_m))
+
+
+def _unresolved_prominence_fraction(field: DistanceField) -> float:
+    """Fraction of the threshold above which a maximum is unresolved (module docstring,
+    "Warnings")."""
+    if field.reference is DistanceReference.SURFACE:
+        return SURFACE_UNRESOLVED_PROMINENCE_FRACTION
+    return BARE_GRID_UNRESOLVED_PROMINENCE_FRACTION
+
+
 def find_hot_spots(
     field: DistanceField, *, min_prominence_m: float | None = None
 ) -> HotSpotAnalysis:
@@ -826,7 +866,7 @@ def find_hot_spots(
     Args:
         field: Distance field of the casting from :func:`.edt_field.distance_field_m`.
         min_prominence_m: Prominence a maximum needs to be a hot spot, in meters; by
-            default :data:`DEFAULT_MIN_PROMINENCE_DIAGONALS` voxel diagonals. Any real
+            default :func:`default_min_prominence_m` of the field. Any real
             number is used as the ``float`` it converts to.
 
     Returns:
@@ -844,8 +884,7 @@ def find_hot_spots(
         raise TypeError(f"find_hot_spots takes a DistanceField, got {type(field).__name__}")
     grid = field.grid
     if min_prominence_m is None:
-        diagonal = math.sqrt(sum(step * step for step in grid.spacing_m))
-        threshold_m = DEFAULT_MIN_PROMINENCE_DIAGONALS * diagonal
+        threshold_m = default_min_prominence_m(field)
     else:
         # Issue #1662: a bool is not a threshold; 10**400 is refused below, not an
         # OverflowError.
@@ -992,7 +1031,7 @@ def find_hot_spots(
 
     # 3. Hot spots, and the maxima below the threshold that may still be real.
     hot = [p is None or p > min_prominence_m for p in prominence]
-    unresolved_above = UNRESOLVED_PROMINENCE_FRACTION * min_prominence_m
+    unresolved_above = _unresolved_prominence_fraction(field) * min_prominence_m
     absorbed = [
         (b, p)
         for b, p in enumerate(prominence)

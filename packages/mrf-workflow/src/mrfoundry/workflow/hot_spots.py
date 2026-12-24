@@ -300,8 +300,8 @@ def analyze_hot_spots(
             triangles are the cooling surface of the zones, and its enclosed volume is the
             reference of the voxel-volume check (module docstring).
         min_prominence_m: Prominence a maximum needs to be a hot spot, in meters; ``None``
-            for the default of :func:`~mrfoundry.analysis.hot_spots.find_hot_spots` (one
-            voxel diagonal).
+            for the default of :func:`~mrfoundry.analysis.hot_spots.find_hot_spots` (half
+            a voxel diagonal, or one where separate bodies nearly touch).
         report_stage: Called with :data:`STAGE_HOT_SPOTS` and :data:`STAGE_ZONE_MODULI`
             before each stage.
 

@@ -655,7 +655,8 @@ options:
                         (default: the last one that stored a distance field)
   --min-prominence-mm X
                         prominence a maximum needs to be a hot spot, in mm
-                        (default: one voxel diagonal)
+                        (default: half a voxel diagonal, or one where separate
+                        bodies nearly touch)
   --convergence         also compare the hot spots at the spacing of the
                         analysis (h) with those at h/2 (about 8 times as many
                         voxels: slower, needs more memory)
@@ -669,7 +670,8 @@ the last analysis that stored a distance field is used; an analysis run with `--
 skipped. With `--analysis N` that names an analysis without a field, or a number beyond the
 stored analyses, the command stops with an error. `--min-prominence-mm X` is the prominence a
 maximum of the distance field needs to count as a hot spot; it must be 0 or more and finite.
-The default is one voxel diagonal, and the value used is printed.
+The default is half a voxel diagonal, or one where separate bodies nearly touch, and the value
+used is printed.
 
 The example is a 120 x 40 x 40 mm dumbbell (two 40 mm cubes joined by a 10 mm bar, made with the
 T0 generator `boxes_union_mesh`), imported in meters and analyzed with a coarse spacing:
@@ -679,7 +681,7 @@ $ mrf import dumbbell.stl --unit m -o dumbbell.mrcast
 $ mrf analyze dumbbell.mrcast --spacing-mm 4
 $ mrf hot-spots dumbbell.mrcast
 hot spots of dumbbell.mrcast (analysis 1, geometric method)
-min prominence: 6.928 mm
+min prominence: 3.464 mm
 zones: 2
 zone 1: position (22, 18, 18) mm, r = 18 mm, prominence -, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0
 zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0
