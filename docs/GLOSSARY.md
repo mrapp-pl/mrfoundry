@@ -64,6 +64,11 @@ Add new terms here in the same PR that first uses them.
 | TODO(term) | local freezing time | `local_freezing_time_s` | Solidification time minus liquidus time of a cell. |
 | TODO(term) | instant fill | `InstantFill` | Start of a solidification run with the mold already full: one temperature for the metal and one for the mold. |
 | TODO(term) | step limit | `StepLimit`, `limit_s` | Largest time step of the solidification solver for which no temperature leaves the range of the initial and outer temperatures. |
+| TODO(term) | liquid region | `LiquidRegion` | Connected metal cells that are not fully solid at one time of a solidification run (`mrfoundry.solid.liquid_regions`). |
+| TODO(term) | split (of a liquid region) | `RegionSplit` | A liquid region falls apart into two or more parts while it freezes. |
+| TODO(term) | isolated liquid region | `Isolation`, `isolated_regions` | A liquid region without a riser cell that is not fully solid: a split cut it off, its riser froze first, it never had one, its metal melted again, or it came from an isolated region (`IsolationCause`). A thermal result, not a verdict on porosity. Not the isolated hot spot below, which comes from the geometry alone. |
+| TODO(term) | last-to-freeze region | `LastToFreeze` | The cells of a liquid region that were not fully solid the last time the region was seen. |
+| TODO(term) | connectivity | `connectivity` | Which neighbors count as connected: 6 (shared face) or 26 (shared edge or corner as well). |
 | gradient temperatury | thermal gradient | `gradient_k_per_m` | In the metal, when a cell passes the evaluation point of the Niyama value. |
 | TODO(term) | cooling rate | `cooling_rate_k_per_s` | How fast a cell cools at that moment, above zero. |
 | kryterium Niyamy | Niyama value (criterion) | `niyama_sqrt_k_sqrt_s_per_m` | Thermal gradient over the square root of the cooling rate, in K^0.5*s^0.5/m. The literature uses (degC*s)^0.5/mm, which is 1000 times larger as a unit. A value, not a porosity verdict (`mrfoundry.solid.niyama`). |
@@ -92,7 +97,7 @@ Add new terms here in the same PR that first uses them.
 | kula wpisana | inscribed sphere | `inscribed_radius_m` | Largest sphere inside the casting around a point; its radius is the distance field there. |
 | przewężenie | neck | `neck_radius_m` | Narrowest passage between two touching feeding zones: the highest pass of the distance field between them. Not the riser neck. |
 | strefa z nadlewem | riser zone | `riser_zone` | The feeding zone a riser is assumed to sit in (at its hot spot); the zone a `FeedingRoute` ends at. Column "Riser zone" in the routes table. |
-| niedobór | deficit | `deficit_m`, `max_deficit_m` | Of a neck on a feeding route: `max(0, r_far_peak - r_neck)`, how much thinner the neck is than the thickest hot spot it has to feed, i.e. the padding it would need. A value, not a pass/fail check. |
+| niedobór | deficit | `deficit_m`, `max_deficit_m` | Of a neck on a feeding route: `max(0, r_far_peak - r_neck)`, how much thinner the neck is than the thickest hot spot it has to feed, i.e. the padding it would need. A value, not a pass/fail check. The voxel grid can make it too small, by at most `deficit_error_m` (`None` when the distances were not measured to the surface). |
 | odwrócenie | inversion | `inversion`, `inversion_m` | On a feeding route: a zone farther from the riser has a larger hot spot than a zone nearer to it. `inversion_m` is that excess of radius. |
 | kryterium Heuversa | Heuvers criterion | — | The inscribed spheres must grow toward the riser (Heuvers' circle method). |
 | izolowany gorący węzeł | isolated hot spot | — | A hot spot that cannot be fed by the Heuvers criterion: it needs its own riser, padding or a chill. |

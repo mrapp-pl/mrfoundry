@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 
+from mrfoundry.analysis.feeding import deficit_error_mm
 from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
@@ -21,6 +22,7 @@ from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
 from mrfoundry.app.feeding_zone_rows import length_mm_text, position_mm_texts
 from mrfoundry.geometry import SurfaceMesh, t0
+from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
 from mrfoundry.workflow import STAGE_HOT_SPOTS, STAGE_ZONE_MODULI
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
@@ -893,6 +895,10 @@ def test_route_warnings_name_their_zone_and_worst_neck(window: MainWindow) -> No
     for route, en, pl in zip(result.routes, english, polish, strict=True):
         assert en.startswith(f"Zone {route.zone}, worst neck between zones ")
         assert pl.startswith(f"Strefa {route.zone}, najgorsze przewężenie między strefami ")
+        assert route.max_deficit_error_m is not None
+        error = f"{deficit_error_mm(route.max_deficit_error_m):.2f}"
+        assert en.endswith(f" the deficit on this route can be larger, by at most {error} mm.")
+        assert pl.endswith(f" może być większy, o co najwyżej {error.replace('.', ',')} mm.")
 
 
 def test_the_worst_neck_of_a_route_need_not_be_its_first(window: MainWindow) -> None:
@@ -961,6 +967,7 @@ def _shared_warning(quantity: str) -> AnalysisWarning:
         MODULUS_REFERENCE_VOLUME_QUANTITY,
         MODULUS_VOLUME_DEVIATION_QUANTITY,
         MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        SURFACE_BODIES_QUANTITY,
         ZONE_REFERENCE_VOLUME_QUANTITY,
     ],
 )
