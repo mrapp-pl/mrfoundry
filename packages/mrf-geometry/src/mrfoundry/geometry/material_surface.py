@@ -22,13 +22,16 @@ Method
    leaves the plane and gives the edge.
 2. **Pieces.** ``T`` is split into convex pieces by the lines through those segments, one after
    the other, each only in the pieces the segment itself crosses. An extra cut does no harm;
-   no segment crosses the inside of a final piece.
+   no segment crosses the inside of a final piece. A segment closer than the contact tolerance
+   to the border of a piece does not cut it: the strip would lie in the rounding gap between
+   bodies that touch.
 3. **Choice.** So a piece lies wholly on the boundary of the material or wholly off it, and
    its centroid decides (:func:`~mrfoundry.geometry.shells.on_material_boundary`, the test of
    the fill check of ``mrfoundry.mesh`` and of the cooling surface of the modulus).
    A triangle whose pieces are all kept is returned uncut, with its own corners.
 
-Accuracy. The cut points carry rounding errors only. Surfaces closer than the contact
+Accuracy. The cut points carry rounding errors only, but a cut can be left out within the
+contact tolerance of another one. Surfaces closer than the contact
 tolerance (:data:`CONTACT_FRACTION` of the bounding-box diagonal, the offset of the material
 test: 0.3 um for a casting of 0.3 m) count as touching, so the position of a cut between two
 faces that meet at a very small angle is uncertain by that much across the faces.
@@ -129,10 +132,13 @@ def material_surface(mesh: SurfaceMesh, structure: ShellStructure | None = None)
     # The triangles no other shell cuts first, as whole triangles; then the pieces.
     noise_m = _noise_m(mesh)
     cuts = _cuts(mesh, structure, triangles, noise_m)
+    # A cut within the contact tolerance of a border would leave a strip that lies in the
+    # rounding gap between two touching bodies, where the material test finds no metal.
+    contact_m = max(CONTACT_FRACTION * mesh.diagonal_m, noise_m)
     pieces: list[NDArray[np.float64]] = []
     piece_face: list[int] = []
     for face, segments in cuts.items():
-        for polygon in _split(triangles[face], segments, noise_m):
+        for polygon in _split(triangles[face], segments, contact_m):
             pieces.append(polygon)
             piece_face.append(face)
     uncut = np.ones(count, dtype=bool)
@@ -318,12 +324,13 @@ def _meets_triangle(
 
 
 def _split(
-    triangle: NDArray[np.float64], segments: NDArray[np.float64], noise_m: float
+    triangle: NDArray[np.float64], segments: NDArray[np.float64], tolerance_m: float
 ) -> list[NDArray[np.float64]]:
     """Split a triangle into convex pieces that no segment crosses (module docstring).
 
     The work is done in the plane of the triangle; every point of a piece is carried along in
-    space, so the corners of the triangle stay as they are.
+    space, so the corners of the triangle stay as they are. A segment within ``tolerance_m`` of
+    the border of a piece runs along that border and does not cut it.
 
     Returns:
         The corners of the pieces, each of shape ``(m, 3)``, in the order around the piece.
@@ -337,7 +344,7 @@ def _split(
     done: list[NDArray[np.float64]] = []
     # Corners as (u, v, x, y, z).
     corners = np.hstack([(triangle - triangle[0]) @ frame, triangle])
-    todo = [(corners, _clip_to_convex(flat_segments, corners[:, :2], noise_m))]
+    todo = [(corners, _clip_to_convex(flat_segments, corners[:, :2], tolerance_m))]
     while todo:
         polygon, inside = todo.pop()
         if len(inside) > _MEDIAN_CUT_SEGMENTS:
@@ -345,7 +352,7 @@ def _split(
             axis = int(np.argmax(np.ptp(middles, axis=0)))
             level = float(np.median(middles[:, axis]))
             halves = _halves(
-                polygon, inside, polygon[:, axis] - level, inside[..., axis] - level, noise_m
+                polygon, inside, polygon[:, axis] - level, inside[..., axis] - level, tolerance_m
             )
             # Only when it splits the segments well: many through one point cannot be.
             if halves and 4 * max(len(rest) for _, rest in halves) <= 3 * len(inside):
@@ -361,7 +368,7 @@ def _split(
                 rest,
                 (polygon[:, :2] - start) @ across,
                 (rest - start) @ across,
-                noise_m,
+                tolerance_m,
             )
             if halves:
                 todo.extend(halves)
@@ -377,16 +384,16 @@ def _halves(
     segments: NDArray[np.float64],
     polygon_side: NDArray[np.float64],
     segments_side: NDArray[np.float64],
-    noise_m: float,
+    tolerance_m: float,
 ) -> list[tuple[NDArray[np.float64], NDArray[np.float64]]]:
     """Both halves of a convex polygon with the segments in it, cut where the signed distance
     ``..._side`` is 0; none when that line does not cross the polygon."""
-    if polygon_side.min() >= -noise_m or polygon_side.max() <= noise_m:
+    if polygon_side.min() >= -tolerance_m or polygon_side.max() <= tolerance_m:
         return []
     return [
         (
             _half_polygon(polygon, sign * polygon_side),
-            _half_segments(segments, sign * segments_side, noise_m),
+            _half_segments(segments, sign * segments_side, tolerance_m),
         )
         for sign in (1.0, -1.0)
     ]
@@ -405,11 +412,11 @@ def _half_polygon(polygon: NDArray[np.float64], side: NDArray[np.float64]) -> ND
 
 
 def _half_segments(
-    segments: NDArray[np.float64], side: NDArray[np.float64], noise_m: float
+    segments: NDArray[np.float64], side: NDArray[np.float64], tolerance_m: float
 ) -> NDArray[np.float64]:
     """The parts of plane segments where ``side`` (given at the ends) is >= 0, without the
-    parts shorter than ``noise_m`` and those that run along ``side = 0``."""
-    keep = side.max(axis=1) > noise_m
+    parts shorter than ``tolerance_m`` and those that run along ``side = 0``."""
+    keep = side.max(axis=1) > tolerance_m
     segments, side = segments[keep], side[keep]
     result = segments.copy()
     for k in (0, 1):
@@ -417,16 +424,16 @@ def _half_segments(
         a, b = side[out, k], side[out, 1 - k]
         result[out, k] += (a / (a - b))[:, None] * (segments[out, 1 - k] - segments[out, k])
     length = np.linalg.norm(result[:, 1] - result[:, 0], axis=1)
-    kept: NDArray[np.float64] = result[length > noise_m]
+    kept: NDArray[np.float64] = result[length > tolerance_m]
     return kept
 
 
 def _clip_to_convex(
-    segments: NDArray[np.float64], polygon: NDArray[np.float64], noise_m: float
+    segments: NDArray[np.float64], polygon: NDArray[np.float64], tolerance_m: float
 ) -> NDArray[np.float64]:
     """The parts of plane segments inside a convex polygon given counterclockwise."""
     for k in range(len(polygon)):
         edge = polygon[k] - polygon[k - 1]
         inward = np.array([-edge[1], edge[0]]) / np.linalg.norm(edge)
-        segments = _half_segments(segments, (segments - polygon[k - 1]) @ inward, noise_m)
+        segments = _half_segments(segments, (segments - polygon[k - 1]) @ inward, tolerance_m)
     return segments
