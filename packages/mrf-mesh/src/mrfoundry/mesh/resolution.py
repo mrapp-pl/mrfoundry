@@ -257,10 +257,10 @@ their limits and the exceptions (solid blocks on grids of 256³ and 512³ voxels
 ``docs/measurements/edt-threads.md``."""
 
 DISTANCE_FIELD_RTOL = 1e-6
-"""Relative precision of the distance field, which the ``edt`` package computes in single
-precision (about 6e-8). An estimated voxel count this close below the required one passes,
-so that a wall of exactly ``N`` voxels is not reported as too thin by rounding. The ridge
-test allows it too ("Rounding" in the module docstring)."""
+"""Relative precision of the distance transform of the wall estimate, which the ``edt`` package
+computes in single precision (about 6e-8). An estimated voxel count this close below the required
+one passes, so that a wall of exactly ``N`` voxels is not reported as too thin by rounding. The
+ridge test allows it too ("Rounding" in the module docstring)."""
 
 RIDGE_TOLERANCE_VOXELS = 1.0
 """Sampling tolerance, in voxels, of the ridge test (see the module docstring). A

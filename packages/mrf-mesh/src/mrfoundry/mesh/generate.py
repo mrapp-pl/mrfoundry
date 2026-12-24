@@ -244,6 +244,7 @@ from mrfoundry.mesh.resolution import (
     wall_count_band_voxels,
     wall_resolution_check,
 )
+from mrfoundry.mesh.surface_distance import require_mesh_in_grid
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 from mrfoundry.mesh.voxelization import MaterialFill, fill_material, require_watertight
 
@@ -406,6 +407,10 @@ class GeneratedVoxelGrid:
             :func:`generate_voxel_grid` was asked for it (``locate_quality=True``). Not part
             of the provenance, and left out of equality, hash and ``repr``: a result
             compares as its grid and parameters alone.
+        surface_mesh: The surface mesh the grid was generated from, for the analyses that
+            measure to the surface itself (:func:`~mrfoundry.mesh.surface_distance.
+            surface_distance`); ``None`` for a result built without it. Not part of the
+            provenance, and left out of equality, hash and ``repr``.
         denser_spacing_m: Largest voxel edge of the denser grid that the thin-section
             warning in :attr:`warnings` proposes, exactly as its message states it (rounded
             down to six significant digits); ``None`` when no denser grid is proposed.
@@ -431,6 +436,7 @@ class GeneratedVoxelGrid:
     located_fill_check: LocatedFillCheck | None = dataclasses.field(
         default=None, compare=False, repr=False
     )
+    surface_mesh: SurfaceMesh | None = dataclasses.field(default=None, compare=False, repr=False)
     denser_spacing_m: float | None = None
     denser_spacing_confirmed: bool | None = None
 
@@ -1345,6 +1351,7 @@ def generate_voxel_grid(
         fill_check=fill,
         thinnest_wall_uncertainty_m=uncertainty,
         located_fill_check=located,
+        surface_mesh=surface_mesh,
         denser_spacing_m=denser,
         denser_spacing_confirmed=confirmed,
     )
@@ -1389,15 +1396,7 @@ def locate_grid_quality(
     """
     require_watertight(surface_mesh)
     grid = generated.grid
-    low = np.asarray(grid.origin_m)
-    high = low + np.asarray(grid.shape) * np.asarray(grid.spacing_m)
-    bounds = surface_mesh.bounds_m
-    if np.any(bounds[0] < low) or np.any(bounds[1] > high):
-        raise ValueError(
-            "the surface mesh does not fit in the voxel grid: the grid was not generated "
-            f"from it (mesh bounds {bounds.tolist()}, grid from {low.tolist()} to "
-            f"{high.tolist()} m)"
-        )
+    require_mesh_in_grid(surface_mesh, grid)
     fill = generated.fill_check
     if fill is not None:
         thin_section_m = fill.thin_section_m
