@@ -679,49 +679,73 @@ def _both(metal: Any, wide: int, high: int) -> Any:
 
 
 def decision_report(paths: Sequence[Path]) -> None:
-    """The smallest riser that suffices, over the modulus of the zone and that of the block."""
+    """The smallest riser that suffices, over the modulus of the zone and that of the block.
+
+    The void allowed is a share of the whole casting, so a large plate makes it generous. The size
+    at which riser and casting are solid together does not depend on that share.
+    """
     records = [r for path in paths for r in json.loads(path.read_text(encoding="utf-8"))]
-    rows = []
+    sizes, small = [], []
     for name in dict.fromkeys(record["name"] for record in records):
         runs = sorted((r for r in records if r["name"] == name), key=lambda r: r["width_m"])
-        first = runs[0]
-        row = [
-            name,
-            f"{first['zone_modulus_m'] * MM:.1f}",
-            f"{first['block_modulus_m'] * MM:.1f}",
-        ]
+        zone, block = runs[0]["zone_modulus_m"], runs[0]["block_modulus_m"]
+
+        def ratios(modulus: float, zone: float = zone, block: float = block) -> str:
+            return f"{modulus * MM:.1f} ({modulus / zone:.2f}; {modulus / block:.2f})"
+
+        row = [name, f"{zone * MM:.1f}", f"{block * MM:.1f}"]
+        lead = [r["riser_solid_s"] / r["casting_solid_s"] for r in runs]
+        moduli = [r["riser_modulus_m"] for r in runs]
+        late = max((i for i, value in enumerate(lead) if value < 1.0), default=-1)
+        if late < 0:
+            row.append("below the scan")
+        elif late + 1 == len(runs):
+            row.append("above the scan")
+        else:
+            row.append(
+                ratios(float(np.interp(1.0, lead[late : late + 2], moduli[late : late + 2])))
+            )
         for variant, allowed in (
-            ("highest, slurry", 1e-2),
             ("highest, slurry", 1e-3),
-            ("highest, liquid only", 1e-3),
+            ("highest, slurry", 1e-4),
+            ("highest, liquid only", 1e-4),
         ):
             good = None
             for record in reversed(runs):
                 if record["void_share"][variant] > allowed:
                     break
                 good = record
-            if good is None:
-                least = 100 * min(r["void_share"][variant] for r in runs)
-                row.append(f"none (at best {least:.2f} %)")
-                continue
-            modulus = good["riser_modulus_m"]
-            row.append(
-                f"{good['width_m'] * MM:.0f} mm: {modulus * MM:.1f} = "
-                f"{modulus / first['zone_modulus_m']:.2f} zone = "
-                f"{modulus / first['block_modulus_m']:.2f} block"
+            least = 100 * min(r["void_share"][variant] for r in runs)
+            row.append(ratios(good["riser_modulus_m"]) if good else f"none (best {least:.2f} %)")
+        sizes.append(row)
+        for of, base in (("zone", zone), ("block", block)):
+            pick = next((r for r in runs if r["riser_modulus_m"] >= 1.2 * base - 1e-9), runs[-1])
+            void = " to ".join(f"{100 * v:.3f}" for v in pick["void_share"].values())
+            small.append(
+                [
+                    name,
+                    of,
+                    f"{pick['riser_modulus_m'] * MM:.1f}",
+                    f"{pick['riser_solid_s'] / pick['casting_solid_s']:.2f}",
+                    f"{void} %",
+                ]
             )
-        rows.append(row)
+    print("Riser modulus in mm (over that of the zone; over that of the block).\n")
     table(
         (
             "casting, mm",
             "M zone, mm",
             "M block, mm",
-            "slurry, 1 % void",
-            "slurry, 0.1 % void",
-            "liquid only, 0.1 % void",
+            "solid together",
+            "slurry, 0.1 %",
+            "slurry, 0.01 %",
+            "liquid only, 0.01 %",
         ),
-        rows,
+        sizes,
     )
+    print("The first riser of the scan with 1.2 times the modulus of the zone or of the block.\n")
+    head = ("casting, mm", "1.2 times", "riser, mm", "riser time / casting time", "void in casting")
+    table(head, small)
 
 
 def _smallest(runs: list[dict[str, Any]], variant: str, limit: float) -> dict[str, Any] | None:
