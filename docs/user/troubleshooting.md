@@ -212,8 +212,11 @@ line prints the reason itself after `error:`. The reason is one of:
   in CAD before the analysis. If the model has several separate bodies, overlaps between them
   were not checked." The volume then reads "Volume: not available (the surface is not
   watertight)". The command line also gives the number of open edges.
-- **Cause:** holes, or edges that are not shared by exactly two triangles.
-- **What to do:** repair the model in CAD. The analysis cannot run on an open surface; the
+- **Cause:** holes, or edges that are not shared by exactly two triangles. A STEP file that stores a
+  part in two forms gives this too, although the model is sound: the import then also warns about two
+  shape representations in the same place, see [Other import warnings](#other-import-warnings).
+- **What to do:** with that other warning, export the part again with only one of the two forms.
+  Otherwise repair the model in CAD. The analysis cannot run on an open surface; the
   dialog "Analysis failed" gives the reason "The model is not a closed solid, so it cannot be
   analyzed. Repair it in CAD first." The English message "voxelization needs a watertight surface
   mesh; repair the model in CAD first" is under **Show Details...**, in the log file, and printed
@@ -282,8 +285,8 @@ column):
 - "The file has a part with two shape representations in the same place; both were read. If they
   show the same part, the model has it twice: export the part again with only one of them." (STEP) A
   STEP file can store a part in several forms: its exact faces and a mesh of triangles, or the exact
-  shape and a simplified one. When the file says that both are the same shape, the part is read once
-  and there is no warning. Otherwise the app cannot know whether the second form is the same part or
+  shape and a simplified one. When the file lists the same body in both forms, or links the triangles
+  to the exact body, the part is read once and there is no warning. Otherwise the app cannot know whether the second form is the same part or
   another body, so it reads both. The volume is then too large, and the import can also say that the
   surface is not watertight or that bodies overlap. In that case do not repair the model: look in the
   export settings of the CAD program for the shape forms it writes, choose one, and export again. If

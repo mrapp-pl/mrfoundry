@@ -10,8 +10,12 @@ exact form, for which OCCT returns the exact shape again. For other pairs the fi
 whether the second representation repeats the first or adds another body, so both are kept, and
 :func:`overlapping_representations` names those that take up the same space.
 
-Not found: a mapped item or a component that puts a part in the place of the part itself, within one
-representation or in two products.
+Read twice with that warning, although the file has a link: triangles linked face by face only or
+to the shell of a void, two bodies on one shell, and a mapped item that puts a representation in its
+own place.
+
+Read twice without it: a simplified shape in the same representation as the exact one, and a shape
+of an assembly, exact or simplified, that repeats its components.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ from OCP.STEPControl import STEPControl_Reader
 from OCP.StepRepr import StepRepr_NextAssemblyUsageOccurrence
 from OCP.TopAbs import (
     TopAbs_COMPOUND,
+    TopAbs_FACE,
     TopAbs_ShapeEnum,
     TopAbs_SHELL,
     TopAbs_SOLID,
@@ -116,13 +121,16 @@ def overlapping_representations(reader: STEPControl_Reader, graph: _ShapeGraph) 
         # A body that several representations hold is the same one, and so is the shell of a solid.
         holders = Counter(body for own in bodies.values() for body in own)
         shared = {body for body, count in holders.items() if count > 1} | shells
-        boxes = {
-            representation: [box for body in own - shared if (box := _box(body.shape)) is not None]
-            for representation, own in bodies.items()
-        }
+        boxes = {representation: _boxes(own - shells) for representation, own in bodies.items()}
+        # Only the bodies that no other representation holds.
+        single = {representation: _boxes(own - shared) for representation, own in bodies.items()}
         for position, first in enumerate(reached):
             for second in reached[position + 1 :]:
-                if _any_overlap(boxes.get(first, []), boxes.get(second, [])):
+                if first not in bodies or second not in bodies:
+                    continue
+                if _any_overlap(single[first], boxes[second]) or _any_overlap(
+                    boxes[first], single[second]
+                ):
                     found[first, second] = " and ".join(
                         graph._description(index, graph._representation_type(index))
                         for index in (first, second)
@@ -255,8 +263,21 @@ def _explored(
 
 
 def _bodies(shape: TopoDS_Shape) -> set[_Placed]:
-    """The solids of ``shape`` and its shells outside them."""
-    return {*_explored(shape, TopAbs_SOLID), *_explored(shape, TopAbs_SHELL, TopAbs_SOLID)}
+    """The solids of ``shape``, its shells outside them and its faces outside any shell."""
+    return {
+        *_explored(shape, TopAbs_SOLID),
+        *_explored(shape, TopAbs_SHELL, TopAbs_SOLID),
+        *_explored(shape, TopAbs_FACE, TopAbs_SHELL),
+    }
+
+
+def _boxes(bodies: set[_Placed]) -> list[_Box]:
+    """The bounding boxes of ``bodies``; loose faces have one box together, as one surface."""
+    faces = [body.shape for body in bodies if body.shape.ShapeType() == TopAbs_FACE]
+    shapes = [body.shape for body in bodies if body.shape.ShapeType() != TopAbs_FACE]
+    if faces:
+        shapes.append(_compound(faces))
+    return [box for shape in shapes if (box := _box(shape)) is not None]
 
 
 def _box(shape: TopoDS_Shape) -> _Box | None:

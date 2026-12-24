@@ -171,6 +171,7 @@ def test_a_representation_defined_twice_is_read_once(tmp_path: Path) -> None:
     ("form", "kind", "volume"),
     [
         ("unlinked triangles", "TESSELLATED_SHAPE_REPRESENTATION", 2 * BOX_M3),
+        ("loose faces", "TESSELLATED_SHAPE_REPRESENTATION", 2 * BOX_M3),
         ("faceted", "FACETED_BREP_SHAPE_REPRESENTATION", 2 * BOX_M3),
         ("surface", "MANIFOLD_SURFACE_SHAPE_REPRESENTATION", 2 * BOX_M3),
         ("envelope", "ADVANCED_BREP_SHAPE_REPRESENTATION", BOX_M3 + 0.08 * 0.07 * 0.1),
@@ -182,6 +183,10 @@ def test_two_shapes_in_one_place_give_a_warning(
     path, part = _box_file(tmp_path)
     entities = {
         "unlinked triangles": [*_tessellated("TESSELLATED_SOLID", "$"), part.second("#9530", kind)],
+        "loose faces": [
+            *_tessellated("TESSELLATED_SOLID", "$")[:-1],
+            part.second(",".join(f"#{number}" for number in range(9520, 9526)), kind),
+        ],
         "faceted": [f"#9540=FACETED_BREP('',{part.shell});", part.second("#9540", kind)],
         "surface": [
             f"#9540=SHELL_BASED_SURFACE_MODEL('',({part.shell}));",
@@ -215,6 +220,14 @@ def test_two_different_bodies_are_both_read(tmp_path: Path, x_mm: float, with_fi
     assert volume_m3(read_step(path)) == pytest.approx(1.5 * BOX_M3)
     codes = [warning.code for warning in StepReader().read(path, None).warnings]
     assert ImportWarningCode.SEVERAL_REPRESENTATIONS not in codes
+
+
+def test_an_envelope_beside_the_repeated_body_gives_a_warning(tmp_path: Path) -> None:
+    path, part = _box_file(tmp_path)
+    envelope = _exact_box(tmp_path, (-10.0, -10.0, -10.0), 80.0, 70.0, 100.0)
+    _with_entities(path, *envelope, part.second(f"{part.solid},#20015"), part.defines)
+    codes = [warning.code for warning in StepReader().read(path, None).warnings]
+    assert codes[0] is ImportWarningCode.SEVERAL_REPRESENTATIONS
 
 
 def _placed(shape: TopoDS_Shape, x_mm: float, angle_rad: float = 0.0) -> TopoDS_Shape:

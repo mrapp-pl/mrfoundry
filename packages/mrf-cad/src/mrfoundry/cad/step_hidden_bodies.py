@@ -17,6 +17,9 @@ The count can be too high in two rare cases, where a body is hidden in a part of
 one component deep in a nested assembly (``SPECIFIED_HIGHER_USAGE_OCCURRENCE``) counts in every copy
 of its subassembly, and one of several mapped items, hidden in one placement of a component, counts
 as if the whole component were hidden there.
+
+A body also counts when only its exact form is hidden and linked triangles in another representation
+are not.
 """
 
 from __future__ import annotations
