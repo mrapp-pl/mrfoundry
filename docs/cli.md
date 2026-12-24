@@ -726,6 +726,18 @@ neck: zones 1-2, radius 4 mm, far peak zone 2 r = 20 mm, deficit 16 mm
 unfed zones: none
 ```
 
+The grid at h/2 can exceed the limit of 100 million cells although the analysis at h fits. The
+command then prints everything it found at h (the zones, the necks, the warnings and, with
+`--riser-zone`, the feeding routes) without the `convergence:` part, and ends with this error and
+exit code 1:
+
+```text
+error: the convergence check needs a finer grid (h/2), which would exceed the cell limit: the grid would have N cells, more than max_cells=100000000; the results at h are printed on stdout; for the check, run a coarser analysis first (mrf analyze --spacing-mm), or run without --convergence
+```
+
+The limit cannot be changed. To check the convergence, run `mrf analyze` with a larger
+`--spacing-mm` and then `mrf hot-spots --convergence` on that new analysis.
+
 Lengths are printed in millimeters, volumes in cm3 and areas in cm2 (the project stores SI), with
 four significant digits and no exponent, as in the zone table of the desktop app. The coordinates
 of a position (in the `zone`, `match:` and `unmatched:` lines) are the exception: each is rounded
@@ -1560,18 +1572,22 @@ such a character instead of the escapes above.
 When the reader of stdout goes away before `mrf` has written everything (for example
 `mrf info block.mrcast | head -1`, or a pipe whose reading end is closed early), `mrf` stops
 writing and exits quietly: no `error:` line and no message from Python on stderr, and exit
-code 0. When only the last write of a finished command fails, the command's own exit code is
-kept. The output that had no reader is lost. `mrf` normally keeps its short output in a buffer
-until the command has finished; with unbuffered output (`PYTHONUNBUFFERED`) the command stops at
-the write that failed, so what it would have done after that write (for example storing the
-solid of a STEP import, or printing the warnings of an analysis) is not done. A closed stderr is
-not treated this way: the command stops with exit code 1. This includes a stderr that is closed
-when `mrf` starts (`2>&-`): the command stops at its first `warning:`, `hint:` or `note:` line,
-so what it would have done after that line is not done (for example, `mrf import` of an STL file
-without `--unit` stops at its `note:` and creates no project). No line meant for stderr, the
-`error:` line included, goes to stdout. A command that has nothing to write on stderr runs as
-usual. The lines that name the running stage do not count: one that cannot be written is dropped,
-and the command goes on.
+code 0. The same holds for `mrf --help` and `mrf --version`. When only the last write of a
+finished command fails, the command's own exit code is kept. The output that had no reader is
+lost. `mrf` normally keeps its short output in a buffer until the command has finished; with
+unbuffered output (`PYTHONUNBUFFERED`) the command stops at the write that failed, so what it
+would have done after that write (for example storing the solid of a STEP import, or printing
+the warnings of an analysis) is not done. A closed stderr is not treated this way: the command
+stops with exit code 1. This includes a stderr that is closed when `mrf` starts (`2>&-`): the
+command stops at its first `warning:`, `hint:` or `note:` line, so what it would have done
+after that line is not done (for example, `mrf import` of an STL file without `--unit` stops at
+its `note:` and creates no project). No line meant for stderr, the `error:` line included, goes
+to stdout. A command that has nothing to write on stderr runs as usual. The lines that name the
+running stage do not count: one that cannot be written is dropped, and the command goes on.
+
+A stdout that cannot be written for another reason, such as a full disk, is an error: one
+`error:` line and exit code 1, also for `mrf --help` and `mrf --version`. What the command had
+done before that error, such as creating the project of `mrf import`, stays done.
 
 When a command is interrupted with Ctrl-C, `mrf` prints the one line `error: interrupted` on
 stderr, without a Python traceback, and exits with code 130 (128 plus the number of SIGINT, the
