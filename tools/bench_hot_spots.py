@@ -37,8 +37,8 @@ Unsupported systems (macOS, for one) exit with code 2.
 
 Steps (``--step``): ``zones`` (default) times ``analyze_hot_spots``; ``convergence`` times
 ``mrfoundry.analysis.hot_spot_convergence`` (h from ``--voxels``, so about eight times as many
-voxels at h/2); ``routes`` times ``mrfoundry.analysis.feeding_routes`` with the first zone as
-the riser zone.
+voxels at h/2, and the exact distance to the surface on ``--threads`` threads); ``routes`` times
+``mrfoundry.analysis.feeding_routes`` with the first zone as the riser zone.
 
 Shapes (all with ``--voxels`` inside voxels as the target; the spacing is set from the volume
 of the solid, so the real count is a little different and is reported):
@@ -413,7 +413,9 @@ def spacing_for_voxels_mm(volume_mm3: float, target_voxels: float) -> float:
     return float((volume_mm3 / target_voxels) ** (1.0 / 3.0))
 
 
-def run_child(shape: str, target_voxels: float, repeat: int, step: str = "zones") -> None:
+def run_child(
+    shape: str, target_voxels: float, repeat: int, step: str = "zones", threads: int = 1
+) -> None:
     """Build, analyze and measure one case; report through stdout lines (module docstring).
 
     ``zones`` times ``analyze_hot_spots`` on a finished distance-field analysis. ``routes``
@@ -422,7 +424,7 @@ def run_child(shape: str, target_voxels: float, repeat: int, step: str = "zones"
     spots of one untimed ``analyze_hot_spots``. ``convergence`` times ``hot_spot_convergence``
     (grids at h and h/2, both hot-spot sets, comparison) from the mesh, with h set by
     ``target_voxels``; nothing upstream is built, so its memory includes both grids and
-    distance fields.
+    distance fields. Only ``convergence`` uses ``threads``.
     """
     import numpy as np
 
@@ -460,7 +462,7 @@ def run_child(shape: str, target_voxels: float, repeat: int, step: str = "zones"
         print(f"{_PHASE_PREFIX}{index} {baseline}", flush=True)
         began = time.perf_counter()
         if step == "convergence":
-            last = hot_spot_convergence(mesh, spacing_mm * 1e-3)
+            last = hot_spot_convergence(mesh, spacing_mm * 1e-3, parallel=threads)
         elif step == "routes":
             last = feeding_routes(zones_result.hot_spots, riser_zones=[zones_result.zones[0].zone])
         else:
@@ -500,7 +502,9 @@ def run_child(shape: str, target_voxels: float, repeat: int, step: str = "zones"
 # ---------------------------------------------------------------------------
 
 
-def run_case(case: Case, repeat: int, limit_bytes: int, poll_s: float) -> CaseResult:
+def run_case(
+    case: Case, repeat: int, limit_bytes: int, poll_s: float, threads: int = 1
+) -> CaseResult:
     """Run one case in a child process and poll its memory."""
     result = CaseResult(case.shape, case.target_voxels, "ok", load=machine_load(), step=case.step)
     command = [
@@ -512,6 +516,8 @@ def run_case(case: Case, repeat: int, limit_bytes: int, poll_s: float) -> CaseRe
         str(repeat),
         "--child-step",
         case.step,
+        "--threads",
+        str(threads),
     ]
     proc = subprocess.Popen(command, stdout=subprocess.PIPE, text=True, bufsize=1)
     state: dict[str, Any] = {"phase": 0, "baseline": 0, "peaks": {}, "results": [], "pid": 0}
@@ -668,6 +674,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--poll-s", type=_positive_float, default=0.005)
     parser.add_argument("--min-free-gb", type=float, default=0.0)
     parser.add_argument("--out", type=Path)
+    parser.add_argument(
+        "--threads",
+        type=_positive_int,
+        default=1,
+        help="threads of the exact distance to the surface, for the step convergence only",
+    )
     parser.add_argument("--child", nargs=3, metavar=("SHAPE", "VOXELS", "REPEAT"))
     parser.add_argument("--child-step", choices=STEPS, default="zones", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
@@ -691,7 +703,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.child:
         shape, voxels, repeat = args.child
-        run_child(shape, float(voxels), int(repeat), args.child_step)
+        run_child(shape, float(voxels), int(repeat), args.child_step, args.threads)
         return 0
     results = []
     for shape in args.shape:
@@ -705,6 +717,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.repeat,
                 int(args.limit_gb * BYTES_PER_GB),
                 args.poll_s,
+                args.threads,
             )
             summary = summarize(result)
             print(

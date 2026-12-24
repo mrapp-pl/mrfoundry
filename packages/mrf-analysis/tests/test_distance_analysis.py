@@ -9,6 +9,7 @@ import pytest
 from mrfoundry.analysis import distance_analysis
 from mrfoundry.analysis.distance_analysis import (
     ANALYSIS_NAME,
+    ANALYSIS_VERSION,
     STAGE_DISTANCE_FIELD,
     STAGE_GRID_GENERATION,
     STAGE_THINNEST_WALL,
@@ -43,9 +44,7 @@ def test_fine_grid_resolves_the_plate_without_warnings() -> None:
     assert count == pytest.approx(analysis.thinnest_wall_m / h)
     assert count >= MIN_VOXELS_ACROSS_WALL
     # The field is the same as the one computed directly.
-    np.testing.assert_array_equal(
-        analysis.field.values_m, distance_field_m(generated.grid).values_m
-    )
+    np.testing.assert_array_equal(analysis.field.values_m, distance_field_m(generated).values_m)
     assert analysis.max_distance_m == analysis.field.max_m
 
 
@@ -137,6 +136,8 @@ def test_provenance_carries_the_grid_and_the_analysis() -> None:
     json.dumps(record)
     assert record["grid"] == generated.to_provenance()
     assert record["analysis"]["name"] == ANALYSIS_NAME
+    assert record["analysis"]["version"] == ANALYSIS_VERSION == "5"
+    assert record["analysis"]["distance_reference"] == "surface"
     assert record["analysis"]["max_distance_m"] == analysis.max_distance_m
     assert record["analysis"]["voxels_across_thinnest_wall"] == (
         analysis.voxels_across_thinnest_wall
@@ -144,6 +145,7 @@ def test_provenance_carries_the_grid_and_the_analysis() -> None:
     assert record["analysis"]["warnings"][0]["quantity"] == VOXELS_ACROSS_WALL_QUANTITY
     bare = analyze_distance_field(generated.grid).to_provenance()
     assert bare["grid"] == generated.grid.to_provenance()
+    assert bare["analysis"]["distance_reference"] == "outside_voxel_center"
 
 
 @pytest.mark.parametrize("name", ["min_voxels_across_wall", "grid_generation_s"])

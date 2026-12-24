@@ -75,35 +75,30 @@ Accuracy of ``k`` on the grid. The values above are those of the solids; the rep
 carries two grid errors, with no warning beyond those of the inscribed radius (too few
 voxels across) and of the voxel volume:
 
-* ``r`` is the distance field at a voxel center, the peak of the zone. Two grid errors
-  act on it, in opposite directions:
-
-  - The field overestimates the distance of a voxel center to the surface by up to one
-    voxel diagonal ``e`` (:mod:`mrfoundry.analysis.hot_spots`, "Threshold"); along one axis
-    alone this reaches almost a full voxel edge, when a face lies just beyond the outer
-    voxel centers. This makes ``r``, and ``k``, too **high**.
-  - The peak voxel center can miss the true center of the inscribed sphere by up to half a
-    diagonal, which makes ``r`` too **low**.
-
-  So ``r`` lies within ``e`` of the true inscribed radius, and the sign of the error
-  depends on where the grid falls. With the default bounding-box placement of a symmetric
-  part the faces sit half a voxel beyond the outer voxel centers, and where the true center
-  falls between voxel centers (a sphere, or the axis of a cylinder, with an even number of
-  voxels across) the second error dominates: ``r`` and ``k`` are biased low. Where the
-  voxel centers hit the center (the mid-plane of a plate with an odd number of voxels
-  across) ``r`` is exact. A plate whose faces lie just beyond its outer voxel centers gives
-  ``r`` too high by about one voxel edge.
+* ``r`` is the distance field at a voxel center, the peak of the zone. The field of a casting is
+  the exact distance to the surface, so ``r`` is never above the true inscribed radius, and at
+  most half a voxel diagonal below it, where the peak voxel center misses the center of the
+  inscribed sphere. With the default bounding-box placement that is the case for a wall or a
+  sphere, or the axis of a cylinder, with an even number of voxels across; with an odd number
+  ``r`` is exact. So ``k`` is biased **low**, or not at all, by this error. The field of
+  a casting whose separate bodies nearly touch (:mod:`mrfoundry.mesh.shell_gaps`), and one stored
+  by an analysis of version 1 to 4, holds the distance to the nearest outside voxel center
+  instead: it overestimates the distance to the surface by up to one voxel diagonal
+  (:mod:`mrfoundry.analysis.hot_spots`, "Threshold"), so its ``r`` can be too high as well.
 * The zone modulus carries the voxel-volume error of its zone (see the volume check
   above).
 
-So ``k`` lies between ``(1 - e/r) / (1 + d)`` and ``(1 + e/r) / (1 - d)`` times the ``k`` of
-the solid, with ``d`` the relative voxel-volume error of the zone and ``e`` one voxel
-diagonal. Measured with the
-default placement at 10 voxels per inscribed radius (``e / r = 8.7 %``, no warning):
-sphere of radius 50 mm, ``r`` -7.3 % and ``k = 2.76`` against 3.0; cylinder of radius
-20 mm and length 400 mm, ``r`` -5.7 % and ``k = 1.97`` against 2.1; plate 20 mm thick,
-``r`` exact and ``k = 1.2000001`` against 1.2. The bias shrinks in proportion to the voxel
-size.
+So ``k`` lies between ``(1 - e/r) / (1 + d)`` and ``1 / (1 - d)`` times the ``k`` of the solid,
+with ``d`` the relative voxel-volume error of the zone and ``e`` half a voxel diagonal. Measured
+with the default placement, no warning in any case (sphere of radius 50 mm; cylinder of radius
+20 mm and length 400 mm; plate 20 mm thick):
+
+* 20 voxels across the inscribed sphere (``e / r = 8.7 %``): sphere ``r`` -8.8 % (0.1 % of it
+  from the triangles) and ``k = 2.71`` against 3.0; cylinder ``r`` -7.1 % and ``k = 1.94``
+  against 2.1; plate ``r`` -5.0 % and ``k = 1.14`` against 1.2;
+* 19 voxels across: ``r`` within 0.2 % for all three, and ``k = 2.91``, 2.03 and 1.20.
+
+The bias shrinks in proportion to the voxel size.
 
 All quantities are SI.
 """
@@ -189,12 +184,13 @@ class FeedingZone:
             surface; counted from voxel faces).
         shape_factor: ``inscribed_radius_m / modulus_m``, the shape-factor descriptor
             ``k`` (module docstring); ``None`` without a modulus. A number for comparison
-            only, not a classification. On the grid its error has either sign: the
-            inscribed radius is high by up to about one voxel diagonal where the field
-            overestimates the distance to the surface (about one voxel edge where a face
-            lies just beyond the outer voxel centers) and low by up to half a diagonal where
-            the peak voxel center misses the center of the inscribed sphere, besides the
-            voxel-volume error of the modulus (module docstring, "Accuracy of k").
+            only, not a classification. The inscribed radius is low by up to half a voxel
+            diagonal where the peak voxel center misses the center of the inscribed sphere,
+            and on a field measured to the surface it is never high. On a field measured to
+            the nearest outside voxel center it can also be high, by up to about one voxel
+            diagonal, and by more next to gaps, holes and notches the grid does not resolve.
+            The voxel-volume error of the modulus adds to this (module docstring,
+            "Accuracy of k").
         warnings: Warnings of the hot spot, of the zone modulus and of the voxel volume of
             the casting (rule 11).
     """
@@ -352,7 +348,7 @@ def analyze_hot_spots(
         report_stage(STAGE_ZONE_MODULI)
     start = time.perf_counter()
     reference_volume_m3, volume_warnings = _reference_volume(mesh, field.grid)
-    moduli = zone_moduli(hot_spots, mesh.triangles_m, reference_volume_m3=reference_volume_m3)
+    moduli = zone_moduli(hot_spots, mesh, reference_volume_m3=reference_volume_m3)
     moduli_s = time.perf_counter() - start
 
     voxel_volume_m3 = checked_total_volume_m3(

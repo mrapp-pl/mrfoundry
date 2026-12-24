@@ -134,7 +134,8 @@ The numbers a first session needs:
   figure.
 - "Voxels across the thinnest wall": how many voxels fit across that wall, with the required
   minimum in brackets. Fewer voxels than the minimum give a warning.
-- "Maximum distance": the largest distance from a point inside the casting to its surface. The
+- "Maximum distance": the largest distance from a voxel center inside the casting to its surface. It
+  can be up to half a voxel diagonal below the radius of the largest inscribed sphere. The
   colors of the slice run from 0 at the surface to this value.
 - "Solidification modulus": the main result, M = V/A of the whole casting. V is the volume of the
   voxels inside the casting and A is its cooling area: the surface of the model without the faces
