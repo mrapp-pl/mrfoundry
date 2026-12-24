@@ -1,0 +1,329 @@
+"""The separate process that reads STEP files, and the pipe to it (#830).
+
+OCCT hangs or crashes on some damaged files, so :func:`_serve_step_reads` runs in a process of its
+own, which :class:`_StepReader` starts, asks and stops. The process is started with ``spawn``: it
+imports this module by its name, so :func:`_serve_step_reads` must stay at module level here.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import multiprocessing
+import os
+import pickle
+import signal
+import sys
+import threading
+import time
+from collections.abc import Iterator
+from multiprocessing.connection import Connection, wait
+from pathlib import Path
+
+from OCP.BinTools import BinTools
+from OCP.TopoDS import TopoDS_Shape
+
+from mrfoundry.cad.step_errors import StepError, StepReadCrashError, StepReadTimeoutError
+from mrfoundry.cad.step_read import _read_step_in_process
+from mrfoundry.cad.step_units import StepLengthUnit
+from mrfoundry.core.units import format_significant
+
+# Readers kept running between reads. Starting one costs seconds (a new Python process that
+# imports OCP), so one stays ready; concurrent reads start more, which stop after their read.
+_MAX_IDLE_STEP_READERS = 1
+
+# Seconds to wait for a reader that closed its end of the pipe to exit, so its exit code can
+# be reported; a process that closed the pipe is already exiting.
+_STEP_READER_EXIT_WAIT_S = 5.0
+
+# The longest single wait for a reader's answer, in seconds. A platform limit, not a physical
+# constant: ``multiprocessing.connection.wait`` passes its timeout in whole milliseconds to
+# ``poll`` (a C ``int``) on POSIX and to ``WaitForMultipleObjects`` (a 32-bit ``DWORD``) on
+# Windows, and raises ``OverflowError`` beyond that (#1199). This is the largest whole number of
+# seconds whose milliseconds fit a signed 32-bit integer (about 24.8 days); a longer time limit
+# is waited for in several waits of at most this length.
+_MAX_SINGLE_WAIT_S = float((2**31 - 1) // 1000)
+
+
+def _brep_bytes(shape: TopoDS_Shape) -> bytes:
+    """``shape`` in OCCT's binary BRep format (``BinTools::Write``), triangulations included."""
+    stream = io.BytesIO()
+    BinTools.Write_s(shape, stream)
+    return stream.getvalue()
+
+
+def _shape_from_brep(data: bytes, file_path: Path) -> TopoDS_Shape:
+    """The shape written by :func:`_brep_bytes`; ``file_path`` names the STEP file in errors."""
+    shape = TopoDS_Shape()
+    BinTools.Read_s(shape, io.BytesIO(data))
+    if shape.IsNull():
+        raise StepError(f"the shape read from the STEP file could not be restored: {file_path}")
+    return shape
+
+
+def _picklable(error: BaseException) -> BaseException:
+    """``error`` if it survives pickling, else a :class:`StepError` with its type and text."""
+    try:
+        pickle.loads(pickle.dumps(error))
+    except Exception:
+        return StepError(f"{type(error).__name__}: {error}")
+    return error
+
+
+# The lowest descriptor on POSIX that is not stdin, stdout or stderr.
+_FIRST_FREE_DESCRIPTOR = 3
+
+
+def _duplicate_above_standard_streams(descriptor: int) -> int:
+    """A duplicate of ``descriptor`` from 3 up (POSIX only), whatever other threads open."""
+    if sys.platform == "win32":
+        raise NotImplementedError("descriptors are not inherited on Windows")
+    import fcntl
+
+    return fcntl.fcntl(descriptor, fcntl.F_DUPFD_CLOEXEC, _FIRST_FREE_DESCRIPTOR)
+
+
+def _silence_standard_streams(closed_at_start: tuple[int, ...] = ()) -> None:
+    """Send this process's stdout and stderr (file descriptors 1 and 2) to the null device.
+
+    Used in the reader process: OCCT may print there in spite of
+    :func:`~mrfoundry.cad.step_occt._occt_messages_silenced`, and so does a crash. The caller's
+    output must stay clean.
+
+    ``closed_at_start`` holds those of the two that were closed when the caller started. Such
+    a descriptor can be a pipe of ``multiprocessing`` here: the caller sees the end of the one
+    this process holds open as the end of this process, and would then wait for it without
+    end (#1873). A duplicate, never closed, keeps the pipe open.
+    """
+    if sys.platform != "win32":
+        for descriptor in closed_at_start:
+            with contextlib.suppress(OSError):  # still closed
+                _duplicate_above_standard_streams(descriptor)
+    null = os.open(os.devnull, os.O_WRONLY)
+    try:
+        for descriptor in (1, 2):
+            with contextlib.suppress(OSError):
+                os.dup2(null, descriptor)
+    finally:
+        if null not in (1, 2):  # with closed streams the null device itself can be 1 or 2
+            os.close(null)
+
+
+def _serve_step_reads(connection: Connection, closed_at_start: tuple[int, ...]) -> None:
+    """Main loop of a reader process: read the STEP files the parent sends, one at a time.
+
+    Each request is ``(path, assumed_unit, working directory)``: the process changes to the
+    caller's working directory first (``None``: the caller's no longer exists), so a relative
+    path names the same file as in the caller and the messages name it the same way. The
+    answer is ``(BRep bytes, unit)`` or the
+    exception :func:`_read_step_in_process` raised. The loop ends when the parent closes the
+    pipe. Ctrl+C is left to the parent, which stops this process if it is interrupted.
+    ``closed_at_start``: see :func:`_silence_standard_streams`.
+    """
+    with contextlib.suppress(ValueError, OSError):  # no SIGINT outside the main thread
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+    _silence_standard_streams(closed_at_start)
+    while True:
+        try:
+            path, assumed_unit, working_directory = connection.recv()
+        except EOFError:
+            return
+        reply: tuple[bytes, StepLengthUnit] | BaseException
+        try:
+            if working_directory is not None:
+                os.chdir(working_directory)
+            shape, unit = _read_step_in_process(path, assumed_unit)
+            reply = (_brep_bytes(shape), unit)
+        except Exception as error:
+            reply = _picklable(error)
+        finally:
+            # Leave the caller's directory while idle: Windows cannot delete a directory that
+            # is a process's working directory. The interpreter's directory stays while the
+            # program runs.
+            with contextlib.suppress(OSError):
+                os.chdir(os.path.dirname(sys.executable))
+        connection.send(reply)
+
+
+_STEP_READ_CONTEXT = multiprocessing.get_context("spawn")
+
+
+def _above_standard_streams(connection: Connection) -> Connection:
+    """``connection``, moved to another descriptor if it has that of a standard stream.
+
+    A program started with closed standard streams (``>&- 2>&-``) has the descriptors 0 to 2
+    free, and the system gives the lowest free one to the next pipe. The reader process
+    inherits its end of the pipe under the same number, and :func:`_silence_standard_streams`
+    would replace it with the null device (#1873). POSIX only.
+    """
+    if connection.fileno() >= _FIRST_FREE_DESCRIPTOR:
+        return connection
+    try:
+        moved = _duplicate_above_standard_streams(connection.fileno())
+    finally:
+        connection.close()
+    return Connection(moved)
+
+
+def _output_descriptors_closed_at_start() -> tuple[int, ...]:
+    """Which of the descriptors 1 and 2 were closed when this program started.
+
+    Python then sets ``sys.__stdout__`` or ``sys.__stderr__`` to ``None``. The descriptors
+    themselves do not tell it: a file or pipe opened later can have the number.
+    """
+    streams = ((1, sys.__stdout__), (2, sys.__stderr__))
+    return tuple(descriptor for descriptor, stream in streams if stream is None)
+
+
+# One thread at a time fills the closed standard descriptors: a second one would see them open
+# and lose them when the first one closes them again.
+_STANDARD_DESCRIPTORS_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def _standard_descriptors_filled() -> Iterator[None]:
+    """Keep closed standard descriptors on the null device while the block runs.
+
+    So the pipes ``multiprocessing`` opens for a reader process do not stay on the closed
+    standard streams of the program (#1873). It cannot be relied on alone: another thread can
+    hold one of the descriptors while they are filled and close it right after. The reader
+    works then too, see :func:`_above_standard_streams` and :func:`_silence_standard_streams`.
+
+    Nothing to do on Windows, where ``multiprocessing`` passes handles, not descriptors.
+    """
+    if sys.platform == "win32":
+        yield
+        return
+    with _STANDARD_DESCRIPTORS_LOCK:
+        filled: list[int] = []
+        try:
+            while True:
+                descriptor = os.open(os.devnull, os.O_RDWR)
+                if descriptor >= _FIRST_FREE_DESCRIPTOR:
+                    os.close(descriptor)
+                    break
+                filled.append(descriptor)
+                os.set_inheritable(descriptor, True)
+            yield
+        finally:
+            for descriptor in filled:
+                os.close(descriptor)
+
+
+class _StepReader:
+    """A reader process (:func:`_serve_step_reads`) and the parent's end of its pipe.
+
+    ``spawn`` is used on every platform: it is the only start method on Windows, and forking
+    a process that runs threads (the Qt app) is unsafe.
+    """
+
+    def __init__(self) -> None:
+        with _standard_descriptors_filled():
+            here, there = _STEP_READ_CONTEXT.Pipe()
+            if sys.platform != "win32":  # Windows passes handles to the process, not descriptors
+                here, there = _above_standard_streams(here), _above_standard_streams(there)
+            self._process = _STEP_READ_CONTEXT.Process(
+                target=_serve_step_reads,
+                args=(there, _output_descriptors_closed_at_start()),
+                name="mrfoundry-step-reader",
+                daemon=True,
+            )
+            self._process.start()
+        there.close()
+        self._connection = here
+
+    def is_alive(self) -> bool:
+        return self._process.is_alive()
+
+    def read(
+        self, file_path: Path, assumed_unit: str | None, timeout_s: float
+    ) -> tuple[bytes, StepLengthUnit] | BaseException:
+        """Send one read and wait for its answer; raise if there is none within ``timeout_s``.
+
+        Raises:
+            StepReadTimeoutError: no answer within ``timeout_s``.
+            StepReadCrashError: the process ended without answering.
+        """
+        try:
+            working_directory: str | None = os.getcwd()
+        except OSError:  # deleted; an absolute path still names the file
+            working_directory = None
+        try:
+            self._connection.send((str(file_path), assumed_unit, working_directory))
+            ready = self._wait_for_answer(timeout_s)
+            if not ready:
+                raise StepReadTimeoutError(
+                    f"STEP file could not be read within {format_significant(timeout_s)} s; "
+                    f"the reader was stopped (export the file again from CAD): "
+                    f"{file_path}"
+                )
+            if self._connection not in ready and not self._connection.poll():
+                raise EOFError  # the process ended and left no answer
+            reply: tuple[bytes, StepLengthUnit] | BaseException = self._connection.recv()
+        except (EOFError, OSError):
+            crashed = True
+        else:
+            return reply
+        # Raised outside the handler, without the pipe error as its context: that traceback
+        # holds a buffer of the pickler, and freeing it later printed "Exception ignored ...
+        # BufferError" on stderr.
+        assert crashed
+        self._process.join(_STEP_READER_EXIT_WAIT_S)
+        raise StepReadCrashError(
+            f"the STEP reader stopped unexpectedly (exit code {self._process.exitcode}); "
+            f"OCCT cannot read the file: {file_path}"
+        )
+
+    def _wait_for_answer(self, timeout_s: float) -> list[object]:
+        """Wait up to ``timeout_s`` for an answer or the end of the process; what is ready.
+
+        A limit longer than :data:`_MAX_SINGLE_WAIT_S` is waited for in several waits, so any
+        finite limit works (#1199). An empty list means the limit has passed.
+        """
+        deadline = time.monotonic() + timeout_s
+        remaining_s = timeout_s
+        while True:
+            # The process sentinel too: on Windows the pipe does not report a dead reader, so
+            # a crash would otherwise wait out the whole time limit.
+            ready: list[object] = list(
+                wait(
+                    [self._connection, self._process.sentinel],
+                    min(remaining_s, _MAX_SINGLE_WAIT_S),
+                )
+            )
+            if ready:
+                return ready
+            remaining_s = deadline - time.monotonic()
+            if remaining_s <= 0.0:
+                return []
+
+    def close(self) -> None:
+        """Close the pipe and stop the process if it still runs."""
+        self._connection.close()
+        if self._process.is_alive():
+            self._process.kill()
+        self._process.join()
+
+
+_idle_step_readers: list[_StepReader] = []
+_IDLE_STEP_READERS_LOCK = threading.Lock()
+
+
+def _take_step_reader() -> _StepReader:
+    """An idle reader process that still runs, or a new one."""
+    with _IDLE_STEP_READERS_LOCK:
+        while _idle_step_readers:
+            reader = _idle_step_readers.pop()
+            if reader.is_alive():
+                return reader
+            reader.close()
+    return _StepReader()
+
+
+def _return_step_reader(reader: _StepReader) -> None:
+    """Keep ``reader`` for the next read, or stop it if enough readers are idle."""
+    with _IDLE_STEP_READERS_LOCK:
+        if len(_idle_step_readers) < _MAX_IDLE_STEP_READERS:
+            _idle_step_readers.append(reader)
+            return
+    reader.close()

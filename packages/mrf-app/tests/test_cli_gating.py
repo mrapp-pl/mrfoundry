@@ -37,6 +37,7 @@ from mrfoundry.rules.gating import MOLD_CLASS_QUANTITY, FilterCriterion, GatingE
 from mrfoundry.workflow import (
     ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
     ENTERED_INGATE_AREA_QUANTITY,
+    OPEN_INGATE_AREA_QUANTITY,
     GatingCalculation,
     GatingInputs,
     PourTimeMethod,
@@ -538,6 +539,35 @@ def test_the_warning_about_the_smallest_element_is_shown_with_entered_areas(
     ]
     assert f"warning: {warning.message}" in err.splitlines()
     assert "area 0.1 cm2" in _lines(out)["ingate 1"]
+
+
+def test_with_a_filter_a_warning_explains_that_the_open_ingates_are_the_smallest_element(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The metal level and two of three ingates are at the top of the block, 40 mm. 4.072 kg in 4 s
+    # are 4.072 / (7000 * 4) = 1.4542857e-4 m3/s. The effective head is 0.04 / 4 = 0.01 m, so the
+    # choke is that flow over 0.5 sqrt(0.2) m/s, 6.50376e-4 m2. With 1 : 2 : 2 each ingate has 2/3.
+    top = (
+        "\n[[ingates]]\npoint_m = [0.12, 0.04, 0.04]\n\n[[ingates]]\npoint_m = [0.12, 0.06, 0.04]\n"
+    )
+    changes = (("metal_level_m = 0.17", "metal_level_m = 0.04"), (POINT, POINT + top))
+    inputs = _write(project, _changed(*changes) + FILTERS)
+    code, out, err = _main(capsys, "gating", project, "--inputs", inputs)
+    assert code == cli.EXIT_OK, err
+    assert _lines(out)["choke by the gating ratio"] == "sprue bottom"
+    (warning,) = [
+        warning
+        for warning in _expected(project, inputs).warnings
+        if warning.quantity == OPEN_INGATE_AREA_QUANTITY
+    ]
+    printed = err.splitlines()
+    index = printed.index(f"warning: {warning.message}")
+    assert (
+        "0.000433584 m2 (4.33584 cm2) in total, are narrower than the calculated choke, "
+        in (printed[index])
+    )
+    assert "0.000650376 m2 (6.50376 cm2): they are the smallest element" in printed[index]
+    assert "chokes at the ingate;" in printed[index + 1]
 
 
 def test_warnings_with_the_same_text_are_printed_with_their_code(

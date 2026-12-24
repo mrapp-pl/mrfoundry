@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.app.alloy_choice import require_alloy
 from mrfoundry.app.cli import main
 from mrfoundry.app.gating_input_file import (
     GatingInputFile,
@@ -67,8 +68,11 @@ _JOB_TIMEOUT_S = 120.0
 _POLL_INTERVAL_S = 0.001
 _SETTLE_PASSES = 10
 _USABLE_VIEW_PX = 400
+_LOW_PANEL_HEIGHT_PX = 300
 _DEFAULT_WINDOW_WIDTH_PX = 1280
 _Z_UP = (0.0, 0.0, 1.0)
+_PROFILE_A = Path(__file__).resolve().parents[3] / "tests/fixtures/profiles/fictitious_foundry_a"
+"""A FICTITIOUS foundry."""
 
 _INPUTS = GatingInputs(
     gate_level_m=0.0,
@@ -762,6 +766,113 @@ def test_without_an_entered_level_nothing_is_asked(session: _Session, dialogs: _
     dialogs.answers = [QMessageBox.StandardButton.Discard]
     session.load(**_ON_THE_TURNED_BOX)
     _assert_does_not_wait(window)
+
+
+def _start_with_levels_to_check(session: _Session, language: str = "en") -> MainWindow:
+    window = session.start(language=language)
+    session.new_project()
+    window.gating_inputs_action.trigger()
+    session.load()
+    window.set_mold_top("-z")
+    session.settle()
+    _assert_waits(window)
+    return window
+
+
+def _press_levels_are_right(session: _Session, how: str) -> None:
+    """Confirm the levels as the user does, with the focus where that puts it."""
+    button = session.window.gating_input_panel.confirm_levels_button
+    button.setFocus()  # as the click does, but not on macOS
+    if how == "mouse":
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    else:
+        QTest.keyClick(button, Qt.Key.Key_Space)
+    session.settle()
+    assert button.isHidden()
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+@pytest.mark.parametrize("how", ["mouse", "keyboard"])
+def test_confirmed_levels_are_not_replaced_by_the_next_digit(
+    session: _Session, how: str, language: str
+) -> None:
+    window = _start_with_levels_to_check(session, language)
+    panel = window.gating_input_panel
+    _press_levels_are_right(session, how)
+    _assert_does_not_wait(window)
+    assert _focused(window) is panel.calculate_button
+    QTest.keyClicks(_focused(window), "7")
+    assert panel.inputs() == _INPUTS
+    assert not panel.is_modified
+
+
+@pytest.mark.parametrize("how", ["mouse", "keyboard"])
+def test_confirmed_levels_with_a_missing_value_give_no_field_the_focus(
+    session: _Session, how: str
+) -> None:
+    window = _start_with_levels_to_check(session)
+    panel = window.gating_input_panel
+    panel.gating_mass.edit.clear()
+    _press_levels_are_right(session, how)
+    assert not panel.calculate_button.isEnabled()
+    assert _focused(window) is panel.scroll_area
+    QTest.keyClicks(_focused(window), "7")
+    assert (panel.gate_level.value, panel.metal_level.value) == (0.0, 0.2)
+    assert panel.gating_mass.edit.text() == ""
+
+
+@pytest.mark.parametrize("how", ["mouse", "keyboard"])
+def test_levels_confirmed_in_a_floating_panel_give_no_field_the_focus(
+    session: _Session, how: str
+) -> None:
+    window = _start_with_levels_to_check(session)
+    panel = window.gating_input_panel
+    panel.setFloating(True)
+    session.settle()
+    _press_levels_are_right(session, how)
+    assert _focused(panel) is panel.calculate_button
+    QTest.keyClicks(_focused(panel), "7")
+    assert panel.inputs() == _INPUTS
+
+
+def test_the_button_that_gets_the_focus_of_the_confirmed_levels_is_in_view(
+    session: _Session,
+) -> None:
+    window = _start_with_levels_to_check(session)
+    panel = window.gating_input_panel
+    panel.setFloating(True)
+    panel.resize(panel.width(), _LOW_PANEL_HEIGHT_PX)
+    session.settle()
+    body = panel.scroll_area.widget()
+    assert body is not None
+    top = panel.confirm_levels_button.mapTo(body, QPoint(0, 0)).y()
+    panel.scroll_area.verticalScrollBar().setValue(top)
+    assert panel.calculate_button.visibleRegion().isEmpty()
+    _press_levels_are_right(session, "keyboard")
+    assert _focused(panel) is panel.calculate_button
+    assert not panel.calculate_button.visibleRegion().isEmpty()
+
+
+def test_levels_confirmed_without_the_focus_leave_it_where_it_is(session: _Session) -> None:
+    window = _start_with_levels_to_check(session)
+    panel = window.gating_input_panel
+    panel.manual_time.edit.setFocus()
+    panel.confirm_levels_button.click()  # as a click on macOS, which does not move the focus
+    session.settle()
+    _assert_does_not_wait(window)
+    assert _focused(window) is panel.manual_time.edit
+
+
+def test_the_former_mold_top_does_not_pass_the_focus_to_a_level(session: _Session) -> None:
+    window = _start_with_levels_to_check(session)
+    panel = window.gating_input_panel
+    panel.confirm_levels_button.setFocus()
+    window.set_mold_top("+z")
+    session.settle()
+    _assert_does_not_wait(window)
+    assert _focused(window) is panel.scroll_area
+    QTest.keyClicks(_focused(window), "7")
+    assert panel.gate_level.value == 0.0
 
 
 def test_an_entered_metal_level_alone_has_to_be_checked(session: _Session) -> None:
@@ -1871,3 +1982,60 @@ def test_the_language_changes_while_both_panels_show_data(session: _Session) -> 
     session.settle()
     assert results.result is before
     assert (results.note_label.text(), results.warnings_label.full_text()) == english
+
+
+# -- foundry profile -------------------------------------------------------------------
+
+
+def test_the_values_of_the_foundry_profile_are_offered_and_calculated(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    panel = window.gating_input_panel
+    session.load()
+    assert panel.profile_label.full_text().startswith("No foundry profile is loaded")
+
+    # The profile alone, then the alloy of the project: both reach the panel at once.
+    window.set_profile_dir(_PROFILE_A)
+    assert "Alloy: not chosen" in panel.profile_label.full_text()
+    assert not panel.loss_offer.offer.candidates
+    check = window._profile_check
+    assert check is not None
+    assert check.profile is not None
+    assert window.set_alloy(require_alloy(check.profile.materials, "fictitious_steel_a"))
+    # The box has 0.002 m3: 16 kg of the solid metal, and 5 kg are in the gating system.
+    assert "Casting mass: 16 kg\nGross poured mass: 21 kg" in panel.profile_label.full_text()
+    assert panel.inputs() == _INPUTS
+
+    session.calculate()
+    assert _shown(session) is not None
+    (loss,) = panel.loss_offer.offer.candidates
+    panel.loss_offer.choose(loss.id)
+    assert _shown(session) is not None
+    panel.loss_offer.button.click()
+    assert _shown(session) is None  # the result of the other loss coefficient is gone
+    inputs = panel.inputs()
+    assert isinstance(loss.value, LossCoefficientInput)
+    assert inputs == dataclasses.replace(_INPUTS, loss_coefficient=loss.value)
+    session.calculate()
+    assert inputs is not None
+    _assert_same(_shown(session), _expected(session, inputs))
+
+    window.forget_profile_dir()
+    assert panel.profile_label.full_text().startswith("No foundry profile is loaded")
+    assert panel.inputs() == inputs
+    assert _shown(session) is not None
+
+
+def test_the_mass_of_an_unreliable_volume_is_not_known(session: _Session) -> None:
+    overlapping = trimesh.util.concatenate(
+        trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [200.0, 100.0, 100.0]]),
+        trimesh.creation.box(bounds=[[50.0, 20.0, 20.0], [250.0, 80.0, 80.0]]),
+    )
+    assert isinstance(overlapping, trimesh.Trimesh)
+    overlapping.export(session.model, file_type="stl")
+    window = session.start()
+    session.new_project()
+    session.load()
+    window.set_profile_dir(_PROFILE_A)
+    text = window.gating_input_panel.profile_label.full_text()
+    assert "Casting mass: not known yet" in text

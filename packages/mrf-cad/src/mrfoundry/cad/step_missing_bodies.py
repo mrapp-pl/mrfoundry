@@ -1,20 +1,21 @@
-"""Bodies of a STEP file that OCCT leaves out although it follows every entity it reaches (#2301).
+"""Bodies of a STEP file that OCCT leaves out without a message.
 
-Two kinds, both without a message from OCCT:
+:func:`lost_solids` lists the solids behind entities OCCT does not follow: those that
+:class:`~mrfoundry.cad.step_shape_graph._ShapeGraph` finds, else those found here. Two kinds are
+found here, bodies left out although OCCT follows every entity it reaches (#2301):
 
 - a component of an assembly whose shape is in another file (:func:`external_components`);
 - a solid that only a chain of relationships ties to its product (:func:`distant_solids`).
 
-Both work on the :class:`~mrfoundry.cad.step_io._ShapeGraph` that ``step_io`` built for the file
-and are a part of it kept in a module of its own. Entities are named by their position in the file
-(1 for the first one), as there. The time grows with the size of the file.
+Both work on the graph that :mod:`mrfoundry.cad.step_read` built for the file. Entities are named
+by their position in the file (1 for the first one), as there. The time grows with the size of the
+file.
 """
 
 from __future__ import annotations
 
 import re
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING
 
 from OCP.StepAP214 import StepAP214_AppliedExternalIdentificationAssignment
 from OCP.StepBasic import (
@@ -53,8 +54,7 @@ from OCP.StepShape import (
 from OCP.StepVisual import StepVisual_TessellatedItem
 from OCP.TCollection import TCollection_HAsciiString
 
-if TYPE_CHECKING:
-    from mrfoundry.cad.step_io import _ShapeGraph
+from mrfoundry.cad.step_shape_graph import _ShapeGraph
 
 # The relationships that can tie two representations of one part. Their other subtypes, for
 # example ``CONSTRUCTIVE_GEOMETRY_REPRESENTATION_RELATIONSHIP`` and
@@ -91,6 +91,16 @@ _STEP_SUFFIXES = frozenset({".stp", ".step", ".p21", ".stpz"})
 # The ``DOCUMENT_TYPE`` of a ``DOCUMENT`` that stands for a CAD file: OCCT writes a component in
 # another file so with the AP203 schema.
 _CAD_FILE_TYPE = "cad_filename"
+
+
+def lost_solids(graph: _ShapeGraph) -> list[str]:
+    """The entities that OCCT does not follow and that have a solid of a product behind them.
+
+    In file order, each with its position. When a component is left out because of an entity
+    inside it, only that entity is reported, not the component.
+    """
+    lost = graph._lost_representations() or graph._lost_components() or distant_solids(graph)
+    return [lost[index] for index in sorted(lost)]
 
 
 def distant_solids(graph: _ShapeGraph) -> dict[int, str]:

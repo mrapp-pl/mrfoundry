@@ -208,7 +208,9 @@ class GatingRows:
             ``mrfoundry.rules.gating.GatingElement`` (``"sprue_bottom"``, ``"runner"``,
             ``"ingate"``); ``None`` without a sizing. With entered ingate areas another element
             can be the smallest: the warning of the calculation on
-            ``ENTERED_INGATE_AREA_QUANTITY`` says so, and the caller must show it.
+            ``ENTERED_INGATE_AREA_QUANTITY`` says so, and the caller must show it. With areas from
+            the gating ratio the ingates that are not left out can be the smallest: the warning on
+            ``OPEN_INGATE_AREA_QUANTITY`` says that.
         governing_filter_criterion: The criterion that gives the required filter area, a value
             of ``mrfoundry.rules.gating.FilterCriterion`` (``"capacity"``, ``"choke"``);
             ``None`` without filters or without a sizing.
