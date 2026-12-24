@@ -19,6 +19,7 @@ from mrfoundry.assistant import answering, read_tools
 from mrfoundry.assistant.answer_references import resolve_answer
 from mrfoundry.assistant.answering import Answer, AnswerPart, AnswerPartKind, answer_question
 from mrfoundry.assistant.call_log import CallLog, ToolCallRecord
+from mrfoundry.assistant.comparison import COMPARE_VALUES, EVEN_FLOW
 from mrfoundry.assistant.provider import (
     AssistantMessage,
     ScriptedProvider,
@@ -902,6 +903,16 @@ def test_moved_point_is_shown_once_for_each_ingate(
     assert kinds.count(AnswerPartKind.REMARK) == count
 
 
+def test_moved_point_is_in_the_words_of_the_language(
+    dumbbell: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wording = dataclasses.replace(ENGLISH, moved_point="M {}")
+    monkeypatch.setattr(answering, "wording_for", lambda _language: wording)
+    answer = _answer_about_ingates(dumbbell, "The result: [[call-1:/ingates/1/velocity_m_per_s]].")
+    (remark,) = (part for part in answer.parts if part.kind is AnswerPartKind.REMARK)
+    assert remark.text.startswith("M snap distance of ingate 2")
+
+
 def test_moved_point_is_not_rounded_onto_a_number_of_the_engineer(dumbbell: ToolContext) -> None:
     answer = _answer_about_ingates(
         dumbbell,
@@ -911,6 +922,34 @@ def test_moved_point_is_not_rounded_onto_a_number_of_the_engineer(dumbbell: Tool
     )
     (remark,) = (part for part in answer.parts if part.kind is AnswerPartKind.REMARK)
     assert "11.97 mm" in remark.text
+
+
+@pytest.mark.parametrize("flow_split", [None, (0.4, 0.6)])
+def test_flows_that_follow_from_the_areas_are_compared_with_a_warning(
+    dumbbell: ToolContext, flow_split: tuple[float, ...] | None
+) -> None:
+    ingates = (
+        IngateInput((0.0, 0.05, 0.0), area_m2=0.0003),
+        IngateInput((0.23, 0.05, 0.02), area_m2=0.0009),
+    )
+    gating = _entered(_gating(ingates=ingates, flow_split=flow_split))
+    log = CallLog()
+    registry, context = read_only_registry(log), _with_mold(dumbbell, gating=gating)
+    source = execute(registry, log, context, "gating_calculation", {})
+
+    def compare(path: str) -> ToolCallRecord:
+        references = [f"[[call-1:{path.format(index)}]]" for index in (0, 1)]
+        return execute(registry, log, context, COMPARE_VALUES, {"references": references})
+
+    for name in ("velocity_m_per_s", "flow_m3_per_s"):
+        own = () if flow_split else (EVEN_FLOW,)
+        assert compare(f"/ingates/{{}}/{name}").warnings == (*own, *source.warnings)
+    assert compare("/ingates/{}/area_m2").warnings == source.warnings
+    # An ingate without metal has these too.
+    for path in ("/entered/ingates/{}/area_m2", "/sizing/ingate_areas_m2/{}"):
+        error = compare(path).error
+        assert error is not None
+        assert "without metal" in error.message
 
 
 def _answer_about_radii(context: ToolContext, answer: str) -> Answer:
@@ -1059,3 +1098,21 @@ def test_the_radius_of_a_neck_is_never_shown_alone(dumbbell: ToolContext) -> Non
     both = f"The results: {neck}, [[call-2:/zones/0/inscribed_radius_m]]."
     starts = [part.text.split(":")[0] for part in _remarks(_answer_about_radii(dumbbell, both))]
     assert starts == ["Inscribed radius of analysis 1", "Radius of a neck"]
+
+
+def test_a_comparison_of_radii_carries_their_remarks(dumbbell: ToolContext) -> None:
+    log = CallLog()
+    registry = read_only_registry(log)
+    execute(registry, log, dumbbell, "feeding_zones", {})
+    for paths, starts in (
+        (("/zones/0/inscribed_radius_m", "/zones/1/inscribed_radius_m"), ["Inscribed radius of"]),
+        (("/zones/0/modulus_m", "/zones/1/modulus_m"), []),
+    ):
+        references = [f"[[call-1:{path}]]" for path in paths]
+        call_id = execute(
+            registry, log, dumbbell, COMPARE_VALUES, {"references": references}
+        ).call_id
+        text = f"Result: [[{call_id}:/smallest]]."
+        resolved = resolve_answer(text, log=log, wording=ENGLISH)
+        remarks = answering._radius_errors(resolved, log, ENGLISH, ())
+        assert [part.text[:19] for part in remarks] == starts

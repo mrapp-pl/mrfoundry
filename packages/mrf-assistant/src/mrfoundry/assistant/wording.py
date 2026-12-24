@@ -57,12 +57,47 @@ class Wording:
     between: str
     message: str
     """The message of a warning, with ``{}`` for it: in quotes, as it can hold any sentence."""
+    no_message: str
+    """Stands in the place of :attr:`message` when a warning has no text."""
+    program_warning: str
+    """A warning of the program, with ``{times}`` and a ``{message}``: :attr:`message`,
+    :attr:`no_message` or :attr:`no_result`."""
+    stored_warning: str
+    """A warning from the project, with ``{times}`` and a ``{message}``: :attr:`message` or
+    :attr:`no_message`."""
+    times: str
+    """How often a warning came, with ``{}`` for the number. It follows the word before
+    ``{times}`` directly, so it starts with its own space or comma. Empty for once."""
+    not_listed: str
+    """The line about warnings from the project that are left out, with ``{}`` for how many."""
+    no_result: str
+    """The message about a tool that only failed, with ``{}`` for its name in the log or
+    :attr:`unknown_tool`."""
+    unknown_tool: str
+    """Stands in :attr:`no_result` in the place of the name of a tool that does not exist."""
+    moved_point: str
+    """How far the entered point of an ingate was moved, with ``{}`` for the value and its name,
+    e.g. ``snap distance of ingate 2: 500 mm``."""
     quote: str
     """The user's own words, with ``{}`` for them."""
     run: str
     """The mark of one of several calls of a ``{tool}``, with the ``{number}`` of the call."""
     other_text: str
     """An input text that is not that of the first calculation, with ``{}`` for its name."""
+    smallest_of: str
+    """The result of a comparison, with ``{}`` for the number of values compared."""
+    largest_of: str
+    ascending_of: str
+    uncertain_order: str
+    """The mark of a comparison of values whose error is not known."""
+    not_compared: str
+    """The mark of a comparison that left out ``{}`` values of the list."""
+    without_value: str
+    """The mark of a comparison of a list where ``{}`` items have no value."""
+    like_it: str
+    """Before a value that is not distinguishable from the smallest or largest one."""
+    like_smaller: str
+    """Before a value that is not distinguishable from one before it in the order."""
     note: str
     """The last line of every answer: what was checked and what was not."""
 

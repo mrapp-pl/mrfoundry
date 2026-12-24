@@ -181,7 +181,8 @@ def _expected(value: ExpectedValue) -> str:
     # A smaller one allows for the rounding of the hand calculation only.
     tolerance = f" \u00b1 {percent:g} %" if percent >= _SHOWN_TOLERANCE_PERCENT else ""
     written = write_value(value.value, value.unit, name, ENGLISH)
-    return f"- Expected: {written}{tolerance}, in SI units: {value.calculation}"
+    rank = f", as the {value.compared_as} of the compared values" if value.compared_as else ""
+    return f"- Expected: {written}{tolerance}{rank}, in SI units: {value.calculation}"
 
 
 def _comment(path: Path) -> str:
