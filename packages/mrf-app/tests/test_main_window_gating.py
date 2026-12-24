@@ -64,6 +64,7 @@ _JOB_TIMEOUT_S = 120.0
 _POLL_INTERVAL_S = 0.001
 _SETTLE_PASSES = 10
 _USABLE_VIEW_PX = 400
+_LOW_PANEL_HEIGHT_PX = 300
 _DEFAULT_WINDOW_WIDTH_PX = 1280
 _Z_UP = (0.0, 0.0, 1.0)
 
@@ -706,7 +707,6 @@ def test_confirmed_levels_are_not_replaced_by_the_next_digit(
     _press_levels_are_right(session, how)
     _assert_does_not_wait(window)
     assert _focused(window) is panel.calculate_button
-    assert not panel.calculate_button.visibleRegion().isEmpty()
     QTest.keyClicks(_focused(window), "7")
     assert panel.inputs() == _INPUTS
     assert not panel.is_modified
@@ -725,6 +725,38 @@ def test_confirmed_levels_with_a_missing_value_give_no_field_the_focus(
     QTest.keyClicks(_focused(window), "7")
     assert (panel.gate_level.value, panel.metal_level.value) == (0.0, 0.2)
     assert panel.gating_mass.edit.text() == ""
+
+
+@pytest.mark.parametrize("how", ["mouse", "keyboard"])
+def test_levels_confirmed_in_a_floating_panel_give_no_field_the_focus(
+    session: _Session, how: str
+) -> None:
+    window = _start_with_levels_to_check(session)
+    panel = window.gating_input_panel
+    panel.setFloating(True)
+    session.settle()
+    _press_levels_are_right(session, how)
+    assert _focused(panel) is panel.calculate_button
+    QTest.keyClicks(_focused(panel), "7")
+    assert panel.inputs() == _INPUTS
+
+
+def test_the_button_that_gets_the_focus_of_the_confirmed_levels_is_in_view(
+    session: _Session,
+) -> None:
+    window = _start_with_levels_to_check(session)
+    panel = window.gating_input_panel
+    panel.setFloating(True)
+    panel.resize(panel.width(), _LOW_PANEL_HEIGHT_PX)
+    session.settle()
+    body = panel.scroll_area.widget()
+    assert body is not None
+    top = panel.confirm_levels_button.mapTo(body, QPoint(0, 0)).y()
+    panel.scroll_area.verticalScrollBar().setValue(top)
+    assert panel.calculate_button.visibleRegion().isEmpty()
+    _press_levels_are_right(session, "keyboard")
+    assert _focused(panel) is panel.calculate_button
+    assert not panel.calculate_button.visibleRegion().isEmpty()
 
 
 def test_levels_confirmed_without_the_focus_leave_it_where_it_is(session: _Session) -> None:
