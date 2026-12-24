@@ -16,7 +16,6 @@ from mrfoundry.geometry.shells import (
     ShellRole,
     ShellStructure,
     covered_by_own_shell,
-    enclosed_bodies,
     find_shells,
     on_material_boundary,
     overlapping_shells,
@@ -701,87 +700,59 @@ def test_open_inverted_surface_is_not_flipped() -> None:
     assert [shell.role for shell in structure.shells] == [ShellRole.BODY, ShellRole.BODY]
 
 
-def _hollow_block(*, wrong_normals: bool) -> SurfaceMesh:
-    """Issue #2522: a block of 120 x 80 x 40 mm with a void of 60 x 40 x 20 mm in its middle."""
-    void = _box([0.03, 0.02, 0.01], [0.09, 0.06, 0.03], inward=not wrong_normals)
-    return _mesh(_box([0.0, 0.0, 0.0], [0.12, 0.08, 0.04]), void)
+def _overlap_text(*parts: Part) -> str:
+    warnings = check_surface_mesh(_mesh(*parts), source_unit="mm")
+    (text,) = (w.message for w in warnings if w.code is ImportWarningCode.OVERLAPPING_SHELLS)
+    return text
 
 
-def test_a_void_with_wrong_normals_gets_the_advice_to_reverse_them() -> None:
-    assert _codes(_hollow_block(wrong_normals=False)) == set()
-    mesh = _hollow_block(wrong_normals=True)
-    assert enclosed_bodies(mesh, find_shells(mesh)) == (1,)
-    (warning,) = check_surface_mesh(mesh, source_unit="mm")
-    assert warning.code is ImportWarningCode.OVERLAPPING_SHELLS
-    assert "1 of the 2 closed shells" in warning.message
-    assert "completely inside another" in warning.message
-    # Merging deletes the void, so it must not be the only advice.
-    assert "void" in warning.message
-    assert "reverse its normals" in warning.message
-    assert "filled with metal" in warning.message
+BLOCK = _box([0.0, 0.0, 0.0], [0.12, 0.08, 0.04])
 
 
 @pytest.mark.parametrize(
-    "inner",
+    "bodies",
     [
-        pytest.param(_box([0.02, 0.02, 0.0], [0.05, 0.05, 0.05]), id="flush with a face"),
-        pytest.param(_box([0.02, 0.02, 0.02], [0.05, 0.05, 0.12]), id="reaches out"),
-        pytest.param(_box([0.02, 0.02, -0.02], [0.05, 0.05, 0.12]), id="passes through"),
+        pytest.param([BLOCK], id="in one body"),
+        pytest.param(
+            [
+                _box([0.0, 0.0, 0.0], [0.07, 0.08, 0.04]),
+                _box([0.05, 0.0, 0.0], [0.12, 0.08, 0.04]),
+            ],
+            id="in the union of two bodies",
+        ),
     ],
 )
-def test_a_body_partly_inside_another_is_not_taken_for_a_void(inner: Part) -> None:
-    mesh = _mesh(_box_100mm(), inner)
-    structure = find_shells(mesh)
-    assert overlapping_shells(mesh, structure) == (0, 1)
-    assert enclosed_bodies(mesh, structure) == ()
-    (warning,) = check_surface_mesh(mesh, source_unit="mm")
-    assert "merge the bodies" in warning.message
-    assert "void" not in warning.message
-
-
-def test_two_blocks_with_a_wrong_void_each_get_only_the_advice_for_voids() -> None:
-    blocks = [_box_100mm(), _box_100mm(dx_m=0.2)]
-    voids = [_box([x, 0.02, 0.02], [x + 0.05, 0.05, 0.05]) for x in (0.02, 0.22)]
-    mesh = _mesh(*blocks, *voids)
-    assert enclosed_bodies(mesh, find_shells(mesh)) == (2, 3)
-    (warning,) = check_surface_mesh(mesh, source_unit="mm")
-    assert "2 of the 4 closed shells of the surface lie completely inside" in warning.message
-    assert "merge the bodies" not in warning.message
-
-
-def test_an_enclosed_body_next_to_an_overlap_gets_both_texts() -> None:
-    mesh = _mesh(_box_100mm(), _box_100mm(dx_m=0.05), _box([0.01, 0.03, 0.03], [0.04, 0.06, 0.06]))
-    assert enclosed_bodies(mesh, find_shells(mesh)) == (2,)
-    (warning,) = check_surface_mesh(mesh, source_unit="mm")
-    assert "3 of the 3 closed shells" in warning.message
-    assert "1 of them lies completely inside another" in warning.message
-    # An engineer may stop at the first advice, and merging deletes a void.
-    advice = ("reverse its normals", "merge it with", "merge the other bodies")
-    places = [warning.message.index(text) for text in advice]
+def test_a_void_with_wrong_normals_is_named_before_the_advice_to_merge(bodies: list[Part]) -> None:
+    # Issue #2522: the void is filled as a second body, and merging the bodies deletes it.
+    text = _overlap_text(*bodies, _box([0.03, 0.02, 0.01], [0.09, 0.06, 0.03]))
+    advice = (
+        "a void whose normals point the wrong way is filled with metal",
+        "reverse its normals so that they point into the void",
+        "do not merge it, which would delete it",
+        "import the model again",
+        "merge the other bodies in CAD",
+    )
+    places = [text.index(part) for part in advice]
     assert places == sorted(places)
+    assert "first correct" not in text
+
+
+def test_an_inverted_body_around_a_sound_void_is_to_be_corrected_first() -> None:
+    # The normals of the void are right, and turning them would leave it filled.
+    vertices, faces = BLOCK
+    void = _box([0.03, 0.02, 0.01], [0.09, 0.06, 0.03], inward=True)
+    text = _overlap_text((vertices, faces[:, ::-1]), void, _box([0.2, 0.0, 0.0], [0.4, 0.2, 0.2]))
+    first = text.index("first correct the bodies whose normals point inwards")
+    assert first < text.index("reverse its normals")
 
 
 @pytest.mark.parametrize("low_m", [0.04, 0.02], ids=["loose", "on the wall of the void"])
-def test_a_body_in_a_sound_void_is_not_enclosed_by_metal(low_m: float) -> None:
+def test_a_body_in_a_sound_void_gives_no_warning(low_m: float) -> None:
     void = _box([0.02, 0.02, 0.02], [0.08, 0.08, 0.08], inward=True)
     core = _box([low_m, 0.04, 0.04], [0.06, 0.06, 0.06])
     hole = _box([0.045, 0.045, 0.045], [0.055, 0.055, 0.055], inward=True)
-    for inner in ((core,), (core, hole)):
-        mesh = _mesh(_box_100mm(), void, *inner)
-        assert enclosed_bodies(mesh, find_shells(mesh)) == ()
-        assert _codes(mesh) == set()
-
-
-def test_the_same_body_twice_is_not_taken_for_a_void() -> None:
-    vertices, faces = _box_100mm()
-    mesh = SurfaceMesh.from_arrays(
-        np.vstack([vertices, vertices]),
-        np.vstack([faces, faces + len(vertices)]),
-        merge_vertices=False,
-    )
-    structure = find_shells(mesh)
-    assert overlapping_shells(mesh, structure) == (0, 1)
-    assert enclosed_bodies(mesh, structure) == ()
+    for inner in ((), (core,), (core, hole)):
+        assert _codes(_mesh(_box_100mm(), void, *inner)) == set()
 
 
 def test_double_sided_triangle_next_to_a_body_is_reported() -> None:

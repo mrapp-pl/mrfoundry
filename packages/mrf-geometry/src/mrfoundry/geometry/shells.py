@@ -108,7 +108,6 @@ __all__ = [
     "ShellStructure",
     "count_shells",
     "covered_by_own_shell",
-    "enclosed_bodies",
     "find_shells",
     "on_material_boundary",
     "overlapping_shells",
@@ -403,69 +402,6 @@ def overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[in
         ):
             found.update((i, j))
     return tuple(sorted(found))
-
-
-def enclosed_bodies(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[int, ...]:
-    """Indices of the body shells that lie completely inside the metal of other shells.
-
-    They change nothing in the union of the bodies. Such a shell is a body modeled inside another
-    one, or a void whose normals point the wrong way: the triangles are the same (issue #2522). A
-    shell that touches the surface of another one from inside is not counted, because a void does
-    not do that.
-
-    The points tested lie next to the centroid of each triangle of the shell, on both sides of it.
-    Their number is that of :func:`overlapping_shells`, with the same limits.
-
-    Args:
-        mesh: A watertight, consistently oriented surface mesh.
-        structure: Its shells, from :func:`find_shells`.
-    """
-    shells = structure.shells
-    if len(shells) < 2:
-        return ()
-    triangles = mesh.triangles_m
-    diagonal = mesh.diagonal_m
-    tolerance = _PIERCE_TOLERANCE_FRACTION * diagonal
-    offset = _INSIDE_OFFSET_FRACTION * diagonal
-    geometry = [
-        _ShellGeometry(
-            mesh.vertices_m,
-            mesh.faces[shell.face_indices],
-            triangles[shell.face_indices],
-            shell.volume_m3,
-        )
-        for shell in shells
-    ]
-    low, high = np.moveaxis(np.array([shell.bounds for shell in geometry]), 1, 0)
-    bodies = np.array([shell.role is ShellRole.BODY for shell in shells])
-    found = []
-    for k in np.flatnonzero(bodies).tolist():
-        # Only a body whose box holds the box of this one can enclose it.
-        around = bodies & np.all((low < low[k]) & (high[k] < high), axis=1)
-        if not around.any():
-            continue
-        meeting = np.all((low <= high[k]) & (low[k] <= high), axis=1)
-        meeting[k] = False
-        points = np.concatenate(
-            [_test_points(geometry[k].triangles, side, diagonal) for side in (1.0, -1.0)]
-        )
-        count = np.zeros(len(points), dtype=np.int64)
-        enclosing = []
-        for j in np.flatnonzero(meeting).tolist():
-            enclosures = _enclosures(points, geometry[j], diagonal)
-            count += shells[j].role_sign * enclosures
-            if around[j] and np.all(enclosures > 0):
-                enclosing.append(j)
-        if not np.all(count > 0):
-            continue
-        # A corner can reach out between the test points.
-        if any(
-            not _surfaces_cross(geometry[k], geometry[j], tolerance, offset)
-            and not _surfaces_cross(geometry[j], geometry[k], tolerance, offset)
-            for j in enclosing
-        ):
-            found.append(k)
-    return tuple(found)
 
 
 class MaterialBoundary:

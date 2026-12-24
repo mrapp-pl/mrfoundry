@@ -263,8 +263,9 @@ column):
   be a void or the space of a core whose normals point the wrong way: the program cannot tell them
   apart, takes it for metal and fills it, so the volume and the modulus are too large. In that case
   reverse its normals, so that they point into the void, and do not merge it, because merging
-  deletes the void. Merge the other bodies in CAD if they form one casting. The command line says
-  how many bodies lie completely inside another one.
+  deletes the void. If the import also reports normals that point inwards, correct those bodies
+  first. Import the model again, and merge the bodies it still reports in CAD if they form one
+  casting.
 - "The file declares its own length unit; the chosen unit was ignored." (STEP) Nothing to do: the
   unit of the file was used.
 - "The file declares no length unit or inconsistent units; an assumption was made." (STEP) The
