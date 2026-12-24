@@ -727,13 +727,14 @@ def test_a_void_with_wrong_normals_is_named_before_the_advice_to_merge(bodies: l
     text = _overlap_text(*bodies, _box([0.03, 0.02, 0.01], [0.09, 0.06, 0.03]))
     advice = (
         "a void whose normals point the wrong way is filled with metal",
-        "reverse its normals so that they point into the void",
+        "its normals must point into the void: reverse them if they do not",
         "do not merge it, which would delete it",
-        "import the model again",
-        "merge the other bodies in CAD",
+        "merge the other bodies in CAD if they form one casting",
     )
     places = [text.index(part) for part in advice]
     assert places == sorted(places)
+    assert text.startswith(f"{len(bodies) + 1} of the {len(bodies) + 1} closed shells")
+    assert "is not that of the union" in text
     assert "first correct" not in text
 
 
@@ -743,7 +744,36 @@ def test_an_inverted_body_around_a_sound_void_is_to_be_corrected_first() -> None
     void = _box([0.03, 0.02, 0.01], [0.09, 0.06, 0.03], inward=True)
     text = _overlap_text((vertices, faces[:, ::-1]), void, _box([0.2, 0.0, 0.0], [0.4, 0.2, 0.2]))
     first = text.index("first correct the bodies whose normals point inwards")
-    assert first < text.index("reverse its normals")
+    assert first < text.index("its normals must point")
+
+
+def test_an_inverted_body_that_overlaps_nothing_does_not_change_the_text() -> None:
+    vertices, faces = _box([0.3, 0.0, 0.0], [0.35, 0.05, 0.05])
+    text = _overlap_text(
+        BLOCK, _box([0.03, 0.02, 0.01], [0.09, 0.06, 0.03]), (vertices, faces[:, ::-1])
+    )
+    assert text.startswith("2 of the 3 closed shells")
+    assert "first correct" not in text
+
+
+@pytest.mark.parametrize(
+    "bodies",
+    [
+        pytest.param(
+            [
+                _box([0.0, 0.0, 0.0], [0.07, 0.08, 0.04]),
+                _box([0.05, 0.0, 0.0], [0.12, 0.08, 0.04]),
+            ],
+            id="void in the union of two bodies",
+        ),
+        pytest.param([BLOCK, _box([0.05, 0.01, 0.005], [0.06, 0.07, 0.035])], id="rib"),
+    ],
+)
+def test_a_sound_void_that_overlaps_is_not_to_be_turned(bodies: list[Part]) -> None:
+    # Its volume is negative as it has to be: turning it would fill it again.
+    text = _overlap_text(*bodies, _box([0.03, 0.02, 0.01], [0.09, 0.06, 0.03], inward=True))
+    assert "first correct" not in text
+    assert "reverse them if they do not" in text
 
 
 @pytest.mark.parametrize("low_m", [0.04, 0.02], ids=["loose", "on the wall of the void"])

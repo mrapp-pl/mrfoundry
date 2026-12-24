@@ -264,8 +264,8 @@ column):
   apart, takes it for metal and fills it, so the volume and the modulus are too large. In that case
   reverse its normals, so that they point into the void, and do not merge it, because merging
   deletes the void. If the import also reports normals that point inwards, correct those bodies
-  first. Import the model again, and merge the bodies it still reports in CAD if they form one
-  casting.
+  first. Merge the other bodies in CAD if they form one casting, but keep the void: until they are
+  merged, a void stays filled where two bodies overlap in it. Then import the model again.
 - "The file declares its own length unit; the chosen unit was ignored." (STEP) Nothing to do: the
   unit of the file was used.
 - "The file declares no length unit or inconsistent units; an assumption was made." (STEP) The

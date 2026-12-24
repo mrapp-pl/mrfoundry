@@ -164,10 +164,10 @@ def test_overlapping_bodies_are_reported_in_both_languages(
     assert result is not None
     assert [warning.code for warning in result.warnings] == [ImportWarningCode.OVERLAPPING_SHELLS]
     source = (
-        "Separate bodies of the model overlap; the analysis uses their union, but the "
-        "volume of the surface counts the overlap more than once. If a body lies inside "
-        "another one and is meant as a void, reverse its normals and do not merge it: it is "
-        "filled with metal now. Merge the other bodies in CAD if they form one casting."
+        "Separate bodies of the model overlap; the analysis uses their union, but the volume of "
+        "the surface is not that of the union. If a body inside another one is meant as a void, "
+        "its normals must point into the void, or it is filled with metal; do not merge it. Merge "
+        "the other bodies in CAD if they form one casting."
     )
     assert source in window.model_panel.warnings_text()
 
