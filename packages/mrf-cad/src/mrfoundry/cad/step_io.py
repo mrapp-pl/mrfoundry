@@ -67,6 +67,7 @@ from OCP.StepRepr import (
     StepRepr_DefinitionalRepresentation,
     StepRepr_ItemDefinedTransformation,
     StepRepr_MappedItem,
+    StepRepr_NextAssemblyUsageOccurrence,
     StepRepr_Representation,
     StepRepr_RepresentationContext,
     StepRepr_RepresentationMap,
@@ -323,6 +324,10 @@ _SOLID_NAMES = frozenset(
     }
 )
 
+# The STEP names of representations that hold no part of a product, even when a
+# ``SHAPE_REPRESENTATION_RELATIONSHIP`` ties them to its shape: drawings and construction geometry.
+_AUXILIARY_REPRESENTATIONS = frozenset({"DRAUGHTING_MODEL", "CONSTRUCTIVE_GEOMETRY_REPRESENTATION"})
+
 # The entities OCCT follows when it builds a shape: those above, every representation, and the
 # mapped items and representation maps that place one representation in another. A reference
 # cycle through one of them rejects the file.
@@ -560,7 +565,9 @@ def read_step(path: str | Path, *, timeout_s: float = STEP_READ_TIMEOUT_S) -> To
             has syntax errors in an entity, has geometry OCCT cannot read (for example a
             reference cycle) or reports as left out of the shape (a solid or a face it
             failed to build), has a solid of a type OCCT does not translate (for example a
-            ``BLOCK`` or an ``EXTRUDED_AREA_SOLID``), or contains no transferable shape, or its
+            ``BLOCK`` or an ``EXTRUDED_AREA_SOLID``), has a solid behind an entity OCCT does not
+            follow (for example an ``ELEMENTARY_BREP_SHAPE_REPRESENTATION`` or a component
+            without a placement), or contains no transferable shape, or its
             length unit has a conversion factor that is zero, negative or not finite. Also when a
             ``MAPPED_ITEM`` or an assembly placement
             (``REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION``) places a shape with a
@@ -621,7 +628,9 @@ def read_step_with_unit(
             has syntax errors in an entity, has geometry OCCT cannot read (for example a
             reference cycle) or reports as left out of the shape (a solid or a face it
             failed to build), has a solid of a type OCCT does not translate (for example a
-            ``BLOCK`` or an ``EXTRUDED_AREA_SOLID``), or contains no transferable shape, or its
+            ``BLOCK`` or an ``EXTRUDED_AREA_SOLID``), has a solid behind an entity OCCT does not
+            follow (for example an ``ELEMENTARY_BREP_SHAPE_REPRESENTATION`` or a component
+            without a placement), or contains no transferable shape, or its
             length unit has a conversion factor that is zero, negative or not finite, or a
             ``MAPPED_ITEM`` places a shape with a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` that
             scales or whose axes form a left-handed frame (a mirror), which OCCT would build with
@@ -775,11 +784,18 @@ def _read_step_in_process(
             f"STEP file has geometry OCCT could not transfer ({len(losses)} reported, "
             f"first: {losses[0]}); the geometry would be incomplete: {file_path}"
         )
-    dropped = _dropped_solids(reader, file_path)
+    entities, built = _transfer_results(reader)
+    dropped = _dropped_solids(entities, built, file_path)
     if dropped:
         raise StepError(
             f"STEP file has solids of a type OCCT does not translate ({len(dropped)} found, "
             f"first: {dropped[0]}); the geometry would be incomplete: {file_path}"
+        )
+    lost = _ShapeGraph(entities, built, file_path).lost_solids()
+    if lost:
+        raise StepError(
+            f"STEP file has solids behind entities OCCT does not follow ({len(lost)} found, "
+            f"first: {lost[0]}); the geometry would be incomplete: {file_path}"
         )
     if not unit.declared:
         if assumed_unit is not None:
@@ -831,7 +847,25 @@ def _transfer_losses(reader: STEPControl_Reader) -> list[str]:
     return losses
 
 
-def _dropped_solids(reader: STEPControl_Reader, file_path: Path) -> list[str]:
+def _transfer_results(reader: STEPControl_Reader) -> tuple[list[object], set[int]]:
+    """The entities of the file in file order, and the ``id`` of each one OCCT built a shape from.
+
+    Compared by ``id``: OCP returns the same Python object for the same OCCT entity while it is
+    alive, and the list keeps all of them alive. Looking an entity up in the transfer (``Find``)
+    or in the model (``Number``) finds nothing with the OCP build in uv.lock.
+    """
+    model = reader.StepModel()
+    entities = [model.Value(index) for index in range(1, model.NbEntities() + 1)]
+    process = reader.WS().TransferReader().TransientProcess()
+    built: set[int] = set()
+    for number in range(1, process.NbMapped() + 1):
+        binder = process.MapItem(number)
+        if binder is not None and binder.HasResult():
+            built.add(id(process.Mapped(number)))
+    return entities, built
+
+
+def _dropped_solids(entities: list[object], built: set[int], file_path: Path) -> list[str]:
     """The solids a product of the file asks for and OCCT left without a result (#2267).
 
     OCCT records nothing at all for an item of a type it does not translate, so the items of
@@ -848,22 +882,11 @@ def _dropped_solids(reader: STEPControl_Reader, file_path: Path) -> list[str]:
     (a CSG model next to its B-rep), the file is still rejected, because that is not visible in
     the file.
 
-    Not found: a solid behind an entity OCCT does not resolve, for example in an
-    ``ELEMENTARY_BREP_SHAPE_REPRESENTATION``, or placed by a ``MAPPED_ITEM`` that is written as
-    a complex entity. OCCT leaves out everything in there, B-rep solids too.
+    Not found: a solid behind an entity OCCT does not resolve or does not follow, B-rep solids
+    included. :class:`_ShapeGraph` finds those. ``entities`` and ``built`` are the result of
+    :func:`_transfer_results`.
     """
-    model = reader.StepModel()
-    entities = [model.Value(index) for index in range(1, model.NbEntities() + 1)]
-    # Compared by ``id``: OCP returns the same Python object for the same OCCT entity while it is
-    # alive, and ``entities`` keeps all of them alive. Looking an entity up in the transfer
-    # (``Find``) or in the model (``Number``) finds nothing with the OCP build in uv.lock.
     position = {id(entity): index for index, entity in enumerate(entities, start=1)}
-    process = reader.WS().TransferReader().TransientProcess()
-    built: set[int] = set()
-    for number in range(1, process.NbMapped() + 1):
-        binder = process.MapItem(number)
-        if binder is not None and binder.HasResult():
-            built.add(id(process.Mapped(number)))
     dropped: dict[int, str] = {}
     unresolved: set[int] = set()
     for representation in _used_representations(entities, built):
@@ -959,6 +982,289 @@ def _unresolved_solids(
             if solid is not None:
                 solids[index] = f"{solid} (entity {index} in the file)"
     return solids
+
+
+# The STEP types of the entities that give a product its representation, from the representation
+# to the product; see :meth:`_ShapeGraph._shape_definitions`.
+_DEFINITION_PATH = (
+    "SHAPE_DEFINITION_REPRESENTATION",
+    "PRODUCT_DEFINITION_SHAPE",
+    "PRODUCT_DEFINITION",
+)
+
+
+class _ShapeGraph:
+    """How the products of a STEP file lead to their solids, read from the text of the file (#2277).
+
+    OCCT leaves out, without a message, everything behind an entity it does not resolve or does
+    not follow, B-rep solids too. Its own entities do not show that way: they return ``None`` for
+    what is not resolved. The references in the text do. Entities are named here by their
+    position in the file (1 for the first one).
+
+    ``entities`` and ``built`` are the result of :func:`_transfer_results`. No step searches the
+    file or a list of items again for each entity, so the time grows with the size of the file.
+    """
+
+    def __init__(self, entities: list[object], built: set[int], file_path: Path) -> None:
+        self._entities = entities
+        self._built = {index for index, entity in enumerate(entities, 1) if id(entity) in built}
+        # The STEP names of the entities OCCT does not resolve.
+        self._names = {
+            index: frozenset(_type_names(entity))
+            for index, entity in enumerate(entities, 1)
+            if isinstance(entity, StepData_UndefinedEntity)
+        }
+        references = _instance_references(file_path.read_bytes())
+        self._references: list[list[int]] = [[] for _ in range(len(entities) + 1)]
+        # The k-th entity instance in the file is entity k of the model, as in
+        # :func:`_shape_reference_cycle`.
+        if len(references) == len(entities):
+            position = {name: index for index, name in enumerate(references, 1)}
+            for index, names in enumerate(references.values(), 1):
+                self._references[index] = [position[name] for name in names if name in position]
+        self._representations = self._of_kind(StepRepr_Representation) | {
+            index
+            for index, names in self._names.items()
+            if any(name.endswith("REPRESENTATION") for name in names)
+        }
+        self._items = self._of_kind(StepRepr_MappedItem, "MAPPED_ITEM")
+        self._maps = self._of_kind(StepRepr_RepresentationMap, "REPRESENTATION_MAP")
+        self._products = self._of_kind(StepBasic_ProductDefinition, "PRODUCT_DEFINITION")
+        self._with_solid = self._representations_with_solid()
+        self._definitions = self._shape_definitions()
+        self._related = self._relationships()
+
+    def _of_kind(self, resolved: type | tuple[type, ...], *names: str) -> set[int]:
+        """The entities of an OCCT class, and the unresolved ones with one of the STEP names."""
+        found = {
+            index for index, entity in enumerate(self._entities, 1) if isinstance(entity, resolved)
+        }
+        found.update(index for index, own in self._names.items() if not own.isdisjoint(names))
+        return found
+
+    def _targets(self, index: int, kind: set[int]) -> list[int]:
+        """The entities of ``kind`` that entity ``index`` references."""
+        return [target for target in self._references[index] if target in kind]
+
+    def _mapped(self, item: int) -> list[int]:
+        """The representation that a mapped item places."""
+        return [
+            representation
+            for source in self._targets(item, self._maps)
+            for representation in self._targets(source, self._representations)
+        ]
+
+    def _representations_with_solid(self) -> set[int]:
+        """The representations that hold a solid of any type, also through mapped items."""
+        solids = self._of_kind(_SOLID_TYPES, *_SOLID_NAMES)
+        direct: list[int] = []
+        placed_in: dict[int, list[int]] = {}
+        for representation in self._representations:
+            if self._targets(representation, solids):
+                direct.append(representation)
+            for item in self._targets(representation, self._items):
+                for mapped in self._mapped(item):
+                    placed_in.setdefault(mapped, []).append(representation)
+        return _closure(direct, placed_in)
+
+    def _shape_definitions(self) -> list[tuple[tuple[int, int, int], int]]:
+        """The representations that define the shape of a product.
+
+        Each comes with the entities that tie it to the product: the
+        ``SHAPE_DEFINITION_REPRESENTATION``, the ``PRODUCT_DEFINITION_SHAPE`` and the
+        ``PRODUCT_DEFINITION``. The shape of a feature (``SHAPE_ASPECT``) or of a placement has
+        no product there and is left out.
+        """
+        definitions = self._of_kind(
+            StepShape_ShapeDefinitionRepresentation, "SHAPE_DEFINITION_REPRESENTATION"
+        )
+        return [
+            ((definition, shape, product), representation)
+            for definition in sorted(definitions)
+            for representation in self._targets(definition, self._representations)
+            if self._is_part(representation)
+            for shape in self._references[definition]
+            if shape != representation
+            for product in self._targets(shape, self._products)
+        ]
+
+    def _relationships(self) -> dict[int, list[tuple[int, int]]]:
+        """Each related representation: the relationship and the representation at its other end."""
+        related: dict[int, list[tuple[int, int]]] = {}
+        for relationship in self._of_kind(
+            StepRepr_ShapeRepresentationRelationship, "SHAPE_REPRESENTATION_RELATIONSHIP"
+        ):
+            ends = self._targets(relationship, self._representations)
+            if len(ends) == 2 and all(self._is_part(end) for end in ends):
+                related.setdefault(ends[0], []).append((relationship, ends[1]))
+                related.setdefault(ends[1], []).append((relationship, ends[0]))
+        return related
+
+    def _is_part(self, representation: int) -> bool:
+        """Whether a representation can be the shape of a part, not a drawing or an aid to one."""
+        names = self._names.get(representation)
+        if names is None:
+            entity = self._entities[representation - 1]
+            return (
+                isinstance(entity, StepShape_ShapeRepresentation)
+                or type(entity) is StepRepr_Representation
+            )
+        return names.isdisjoint(_AUXILIARY_REPRESENTATIONS) and any(
+            "SHAPE_REPRESENTATION" in name for name in names
+        )
+
+    def _is_followed(self, representation: int) -> bool:
+        """Whether OCCT builds a shape from a representation of this type."""
+        return isinstance(self._entities[representation - 1], StepShape_ShapeRepresentation)
+
+    def _with_transformation(self, relationship: int) -> bool:
+        return isinstance(
+            self._entities[relationship - 1],
+            StepRepr_RepresentationRelationshipWithTransformation,
+        ) or "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION" in self._names.get(relationship, ())
+
+    def lost_solids(self) -> list[str]:
+        """The entities that OCCT does not follow and that have a solid of a product behind them.
+
+        In file order, each with its position. When a component is left out because of an entity
+        inside it, only that entity is reported, not the component.
+        """
+        lost = self._lost_representations() or self._lost_components()
+        return [lost[index] for index in sorted(lost)]
+
+    def _lost_representations(self) -> dict[int, str]:
+        """The lost entities on the way from a product to the representations with its solids.
+
+        The way is the one OCCT takes: from the representations that define a product, through
+        mapped items, and from each representation reached so for one step along its
+        relationships. A second step is not taken, as in :func:`_used_representations`. Entities
+        that only lead to a representation OCCT built another way have lost nothing, except a
+        mapped item: each one places a copy.
+        """
+        lost: dict[int, str] = {}
+        defining = {representation for _path, representation in self._definitions}
+        pending: list[tuple[int, bool]] = []  # a representation, and whether to follow relations
+        for path, representation in self._definitions:
+            unresolved = [
+                (index, name)
+                for index, name in zip(path, _DEFINITION_PATH, strict=True)
+                if index in self._names
+            ]
+            if (
+                unresolved
+                and self._is_followed(representation)
+                and self._is_left_out(representation)
+            ):
+                index, name = unresolved[0]
+                lost[index] = self._description(index, name)
+                continue
+            pending.append((representation, True))
+        seen: set[tuple[int, bool]] = set()
+        while pending:
+            representation, with_relations = pending.pop()
+            if (representation, with_relations) in seen:
+                continue
+            seen.add((representation, with_relations))
+            if not self._is_followed(representation):
+                if representation in self._with_solid:
+                    lost[representation] = self._description(
+                        representation, self._representation_type(representation)
+                    )
+                continue
+            for item in self._targets(representation, self._items):
+                mapped = self._mapped(item)
+                if item not in self._names:
+                    pending.extend((target, True) for target in mapped)
+                elif not self._with_solid.isdisjoint(mapped):
+                    lost[item] = self._description(item, "MAPPED_ITEM")
+            for relationship, other in (
+                self._related.get(representation, ()) if with_relations else ()
+            ):
+                placed = self._with_transformation(relationship)
+                if relationship not in self._names and not placed:
+                    pending.append((other, False))
+                # A representation of another product is a component, see _lost_components.
+                elif self._is_left_out(other) and not (placed and other in defining):
+                    lost[relationship] = self._description(
+                        relationship, "SHAPE_REPRESENTATION_RELATIONSHIP"
+                    )
+        return lost
+
+    def _is_left_out(self, representation: int) -> bool:
+        """Whether a representation holds a solid and OCCT built no shape from it."""
+        return representation in self._with_solid and representation not in self._built
+
+    def _lost_components(self) -> dict[int, str]:
+        """The components of an assembly that hold a solid and that OCCT did not place.
+
+        OCCT places a component only with a ``CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`` and drops
+        one without it. An assembly can place its components with mapped items instead. A
+        component then has as many mapped items as it has uses, and nothing is missing.
+        """
+        copies: dict[int, int] = {}  # of a representation, placed by mapped items
+        for item in self._items & self._built:
+            for mapped in self._mapped(item):
+                copies[mapped] = copies.get(mapped, 0) + 1
+        # Whether a representation, with those related to it, has a solid, and its copies.
+        solid_copies: dict[int, tuple[bool, int]] = {}
+        mapped_uses: dict[int, int] = {}  # of each product with a solid of its own
+        for (_definition, _shape, product), representation in self._definitions:
+            if representation not in solid_copies:
+                shapes = {representation} | {
+                    other
+                    for relationship, other in self._related.get(representation, ())
+                    if not self._with_transformation(relationship)
+                }
+                solid_copies[representation] = (
+                    not shapes.isdisjoint(self._with_solid),
+                    sum(copies.get(shape, 0) for shape in shapes),
+                )
+            has_solid, count = solid_copies[representation]
+            if has_solid:
+                mapped_uses[product] = mapped_uses.get(product, 0) + count
+        used_in: dict[int, list[int]] = {}
+        missing: dict[int, list[int]] = {}
+        for use in sorted(self._of_kind(StepRepr_NextAssemblyUsageOccurrence)):
+            products = self._targets(use, self._products)
+            if len(products) != 2:
+                continue
+            assembly, component = products
+            used_in.setdefault(component, []).append(assembly)
+            if use not in self._built:
+                missing.setdefault(component, []).append(use)
+        # A subassembly holds the solids of its components, unless mapped items place those.
+        incomplete = _closure([part for part, uses in mapped_uses.items() if not uses], used_in)
+        lost: dict[int, str] = {}
+        for component, uses in missing.items():
+            if component not in incomplete:
+                uses = uses[mapped_uses[component] :] if component in mapped_uses else []
+            for use in uses:
+                use_type = _step_name(self._entities[use - 1])
+                lost[use] = f"{self._description(use, use_type)}, a component without a placement"
+        return lost
+
+    def _representation_type(self, representation: int) -> str:
+        """The STEP type of a representation; the most specific one of a complex entity."""
+        names = self._names.get(representation)
+        if names is None:
+            return _step_name(self._entities[representation - 1])
+        return max(sorted(name for name in names if "REPRESENTATION" in name), key=len)
+
+    @staticmethod
+    def _description(index: int, step_type: str) -> str:
+        return f"{step_type} (entity {index} in the file)"
+
+
+def _closure(start: list[int], following: dict[int, list[int]]) -> set[int]:
+    """Everything that can be reached from ``start`` along ``following``, ``start`` included."""
+    found = set(start)
+    pending = list(found)
+    while pending:
+        for index in following.get(pending.pop(), ()):
+            if index not in found:
+                found.add(index)
+                pending.append(index)
+    return found
 
 
 def _step_name(entity: object) -> str:
