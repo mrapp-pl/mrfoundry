@@ -1,0 +1,6 @@
+{"set": "search", "solid": "bar", "uneven": false, "evaluations": 2080, "worst": 0.351602, "same case, field of the analysis": 0.351602, "edge ratio": [1.0, 1.0, 1.0]}
+{"set": "search", "solid": "bar", "uneven": true, "evaluations": 2704, "worst": 0.466751, "same case, field of the analysis": 0.466751, "edge ratio": [0.259, 0.274, 1.0]}
+{"set": "search", "solid": "cylinder", "uneven": false, "evaluations": 2080, "worst": 0.390818, "same case, field of the analysis": 0.390818, "edge ratio": [1.0, 1.0, 1.0]}
+{"set": "search", "solid": "cylinder", "uneven": true, "evaluations": 2704, "worst": 0.46848, "same case, field of the analysis": 0.46848, "edge ratio": [1.0, 0.591, 0.259]}
+{"set": "search", "solid": "plate", "uneven": false, "evaluations": 2080, "worst": 0.283551, "same case, field of the analysis": 0.283551, "edge ratio": [1.0, 1.0, 1.0]}
+{"set": "search", "solid": "plate", "uneven": true, "evaluations": 2704, "worst": 0.467786, "same case, field of the analysis": 0.467786, "edge ratio": [0.255, 0.254, 1.0]}

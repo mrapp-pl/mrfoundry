@@ -68,7 +68,9 @@ so one of more than 1.5 diagonals is always found. The largest spurious prominen
 cubic voxels is 0.41 diagonals, on a slender cylinder tilted by about 1.35 degrees against a grid
 axis: where its axis passes midway between four columns of voxel centers, it is
 ``h / sqrt(2)`` from the nearest of them. On flat plates it was at most 0.28. With voxels
-of unequal edges it comes close to the bound (issue #1069).
+of unequal edges it comes close to the bound (0.49 with edges of 1 : 1 : 0.25). Measured by
+``tools/measure_hot_spot_threshold.py``; ``docs/measurements/hot-spot-threshold.md`` has these
+numbers and the missed and false hot spots for this threshold and the former one (issue #1069).
 
 **Bare voxel grid.** Its field is the distance to the nearest outside voxel center
 (:attr:`~mrfoundry.analysis.edt_field.DistanceReference.OUTSIDE_VOXEL_CENTER`). A voxel is

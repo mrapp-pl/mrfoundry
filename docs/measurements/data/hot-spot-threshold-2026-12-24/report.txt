@@ -1,0 +1,45 @@
+largest spurious prominence in voxel diagonals
+  solids (surface): 672 runs, largest 0.331 (cylinder, 12 voxels, turned); highest voxel away from every true hot spot in 0
+    plate 0.283, bar 0.324, cylinder 0.331, sphere 0.000, L junction 0.276, T junction 0.296, X junction 0.317, stepped bar 0.330, dumbbell 0.270, hub with rim 0.283, taper 0.270, boss + T 0.278, boss + L 0.286, boss + X 0.308
+  bare (outside_voxel_center): 672 runs, largest 0.577 (taper, 12 voxels, tilted); highest voxel away from every true hot spot in 2
+    plate 0.380, bar 0.293, cylinder 0.355, sphere 0.000, L junction 0.342, T junction 0.416, X junction 0.397, stepped bar 0.293, dumbbell 0.242, hub with rim 0.289, taper 0.577, boss + T 0.496, boss + L 0.370, boss + X 0.437
+  necks (surface): 528 runs, largest 0.265 (neck 0.05, 8 voxels, tilted); highest voxel away from every true hot spot in 0
+  uneven (surface): 672 runs, largest 0.374 (plate, 4 voxels, tilted); highest voxel away from every true hot spot in 0
+    plate 0.374, bar 0.323, cylinder 0.371, sphere 0.000, L junction 0.317, T junction 0.359, X junction 0.313, stepped bar 0.344, dumbbell 0.316, hub with rim 0.373, taper 0.261, boss + T 0.321, boss + L 0.319, boss + X 0.322
+  set: search, solid: bar, uneven: False, evaluations: 2080, worst: 0.351602, same case, field of the analysis: 0.351602, edge ratio: [1.0, 1.0, 1.0]
+  set: search, solid: bar, uneven: True, evaluations: 2704, worst: 0.466751, same case, field of the analysis: 0.466751, edge ratio: [0.259, 0.274, 1.0]
+  set: search, solid: cylinder, uneven: False, evaluations: 2080, worst: 0.390818, same case, field of the analysis: 0.390818, edge ratio: [1.0, 1.0, 1.0]
+  set: search, solid: cylinder, uneven: True, evaluations: 2704, worst: 0.46848, same case, field of the analysis: 0.46848, edge ratio: [1.0, 0.591, 0.259]
+  set: search, solid: plate, uneven: False, evaluations: 2080, worst: 0.283551, same case, field of the analysis: 0.283551, edge ratio: [1.0, 1.0, 1.0]
+  set: search, solid: plate, uneven: True, evaluations: 2704, worst: 0.467786, same case, field of the analysis: 0.467786, edge ratio: [0.255, 0.254, 1.0]
+  set: cases, solid: cylinder leaving the grid axis, tilt_deg: 1.35, voxel height: 1.0, worst: 0.407261, hot spots: 1, warned: False
+  set: cases, solid: cylinder leaving the grid axis, tilt_deg: 1.35, voxel height: 0.5, worst: 0.462427, hot spots: 1, warned: True
+  set: cases, solid: cylinder leaving the grid axis, tilt_deg: 1.35, voxel height: 0.25, worst: 0.487082, hot spots: 1, warned: True
+threshold, fraction: runs that miss a hot spot / of them warned / false warnings /
+  runs with a false hot spot
+  solids 1, 0.5: 124 / 64 / 0 / 0 of 672
+  solids 0.5, 0.5: 60 / 46 / 124 / 0 of 672
+  solids 0.5, 0.75: 60 / 26 / 0 / 0 of 672
+  solids 0.5, 0.85: 60 / 18 / 0 / 0 of 672
+  bare 1, 0.5: 117 / 78 / 2 / 2 of 672
+  bare 0.5, 0.5: 39 / 37 / 83 / 4 of 672
+  bare 0.5, 0.75: 39 / 29 / 8 / 4 of 672
+  bare 0.5, 0.85: 39 / 29 / 2 / 4 of 672
+  necks 1, 0.5: 321 / 171 / 0 / 0 of 528
+  necks 0.5, 0.5: 150 / 104 / 19 / 0 of 528
+  necks 0.5, 0.75: 150 / 48 / 0 / 0 of 528
+  necks 0.5, 0.85: 150 / 31 / 0 / 0 of 528
+  uneven 1, 0.5: 141 / 54 / 0 / 0 of 672
+  uneven 0.5, 0.5: 87 / 81 / 144 / 0 of 672
+  uneven 0.5, 0.75: 87 / 37 / 0 / 0 of 672
+  uneven 0.5, 0.85: 87 / 21 / 0 / 0 of 672
+share of true hot spots reported, by true prominence in voxel diagonals (exact field)
+  0 to 0.25: 84 hot spots; threshold 1: 0, threshold 0.5: 0
+  0.25 to 0.5: 156 hot spots; threshold 1: 0, threshold 0.5: 32
+  0.5 to 0.75: 132 hot spots; threshold 1: 0, threshold 0.5: 130
+  0.75 to 1: 96 hot spots; threshold 1: 23, threshold 0.5: 96
+  1 to inf: 300 hot spots; threshold 1: 300, threshold 0.5: 300
+runs that miss the junction beside the thicker section, of 12, by voxels per wall
+  boss + T: 4: 12 -> 12, 6: 12 -> 6, 8: 12 -> 2, 12: 7 -> 0
+  boss + L: 4: 12 -> 12, 6: 12 -> 10, 8: 12 -> 9, 12: 12 -> 0
+  boss + X: 4: 12 -> 9, 6: 12 -> 0, 8: 9 -> 0, 12: 0 -> 0
