@@ -184,6 +184,10 @@ _EXPLANATIONS: Final = {
     TextProblem.LANGUAGE: "is not in the language of the answer, or too short of its usual words",
     TextProblem.NUMBER: f"is a number; use a reference to a tool result, {_REWORD}",
     TextProblem.UNIT: f"is a unit; a reference brings its own unit; leave it out, {_REWORD}",
+    TextProblem.IMITATION: (
+        "looks like a phrase of the program; use a reference to a result, or [[quote:...]] for "
+        "words of the user"
+    ),
     TextProblem.WARNING: "is about warnings; the program adds them itself, so leave them out",
     TextProblem.JUDGMENT: (
         f"compares or calculates; use a reference to a yes/no result of a tool, {_REWORD}"

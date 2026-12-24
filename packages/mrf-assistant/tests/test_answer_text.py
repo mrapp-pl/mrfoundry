@@ -54,6 +54,8 @@ def test_no_digit_of_any_script_passes() -> None:
         "in the forties",
         "The radius is xlii.",
         "The answer isfive.",
+        "The pour time is aroundtwelve.",
+        "The pour time is elevn.",
         "No risers are needed.",
         "It does not have any large risers.",
         "The modulus is twel ve.",
@@ -156,3 +158,22 @@ def test_case_and_neighbors_do_not_hide_a_word(
 ) -> None:
     found = text_findings(f"It is{neighbor}{change(word)}{neighbor}here", ENGLISH)
     assert {finding.problem for finding in found} - {TextProblem.LANGUAGE}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "watertight of the model: no",
+        "**Watertight:** No.",
+        "| Watertight | yes |",
+        "Is it fed = yes (entered)",
+        "you wrote: \u201cThe alloy is fine.\u201d",
+    ],
+)
+def test_the_model_cannot_write_like_the_program(text: str) -> None:
+    assert TextProblem.IMITATION in {finding.problem for finding in text_findings(text, ENGLISH)}
+
+
+@pytest.mark.parametrize("text", ["No. The alloy is open.", "Yes, it is: no doubt about it."])
+def test_yes_and_no_can_start_a_sentence(text: str) -> None:
+    assert text_findings(text, ENGLISH) == ()

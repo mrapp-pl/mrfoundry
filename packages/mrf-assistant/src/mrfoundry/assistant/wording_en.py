@@ -121,7 +121,8 @@ ENGLISH: Final = Wording(
         r"the|an|is|are|were|been|of|and|or|for|with|without|from|as|it|its|this|that|these|"
         r"those|there|here|you|your|yours|our|have|has|had|does|did|can|cannot|could|would|"
         r"should|must|not|which|what|who|how|where|when|why|if|but|because|then|please|be|into|"
-        r"about|yet|only|also|shall|may|might|they|their|them|now|some|each|every|very|after|before|"
+        r"about|yet|only|also|shall|may|might|they|their|them|now|some|each|every|very|"
+        r"around|nearly|almost|roughly|exactly|just|after|before|"
         r"alloys?|calculat\w+|castings?|gates?|gating|heights?|ingates?|modul(?:us|i)|necks?|pour(?:ed)?|"
         r"results?|risers?|sized?|speeds?|velocity|zones?"
     ),
@@ -132,7 +133,7 @@ ENGLISH: Final = Wording(
         r"\w*(?:m|b|tr)illion\w*|"
         r"dozens?|scores?|couple|pairs?|half|halves|halv\w+|quarter\w*|doubl\w+|twice|thrice|"
         r"tripl\w+|treble\w*|tenish|fourt\w+|fivt\w+|twleve|tvelve|elven|quadrupl\w+|twofold|both|single|"
-        r"brace of|gross of|eigth|hunderd|sole|lone|solitary|dual|twin\w*|"
+        r"brace of|gross of|eigth|elevn|hunderd|sole|lone|solitary|dual|twin\w*|"
         r"trio|triad|trinity|duo|deuce|quartet|quintet|sextet|septet|octet|grand|unity|handful\w*|"
         r"nothing|none|neither|zilch|null|void|tenths?|(?!\w*mocouple)\w+uple[ds]?|"
         # A count of zero.
