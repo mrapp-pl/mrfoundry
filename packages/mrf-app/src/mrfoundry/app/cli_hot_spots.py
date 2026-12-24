@@ -26,9 +26,9 @@ after the zones and store nothing either:
   grid at h/2 has about eight times as many voxels, hence the flag. Every match line gives the
   offset and its limit, and a last ``result:`` line gives the verdict of the panel
   (``HotSpotComparison.agrees``; the shift alone does not decide). A ``neck match:`` line gives
-  both radii of a neck, their change and its limit. From the size where the
-  window asks, a ``note:`` with the indicative cost goes to stderr before the slow run. When the
-  grid at h/2 would exceed the cell limit, everything found at h is printed first and the
+  both radii of a neck, the change of the widest way between its zones and its limit. From the size
+  where the window asks, a ``note:`` with the indicative cost goes to stderr before the slow run.
+  When the grid at h/2 would exceed the cell limit, everything found at h is printed first and the
   command then ends with an error (exit code 1).
 * ``--riser-zone N`` (repeatable, no default) runs
   :func:`~mrfoundry.app.feeding_zone_extras_job.run_feeding_routes`: the feeding route of every
@@ -67,7 +67,11 @@ if TYPE_CHECKING:
     # Imported in the functions that run the command: they load trimesh and SciPy, which
     # ``mrf --help`` and the commands without a model do not need.
     from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute, NeckCheck
-    from mrfoundry.analysis.hot_spot_convergence import HotSpotComparison, HotSpotConvergence
+    from mrfoundry.analysis.hot_spot_convergence import (
+        HotSpotComparison,
+        HotSpotConvergence,
+        NeckComparison,
+    )
     from mrfoundry.analysis.hot_spots import ZoneConnection
     from mrfoundry.app.feeding_zone_rows import ZoneRow
     from mrfoundry.app.hot_spot_cost import HotSpotCost
@@ -357,25 +361,8 @@ def _print_convergence(result: HotSpotConvergence, out: TextIO) -> None:
             f"r = {_mm(spot.inscribed_radius_m)} mm",
             file=out,
         )
-    for neck in comparison.neck_matches:
-        limit_text = (
-            "no limit known, not checked"
-            if neck.limit_m is None
-            else f"limit {_mm(neck.limit_m)} mm"
-        )
-        print(
-            f"neck match: zones {_zones(neck.coarse_zones)} at h = zones "
-            f"{_zones(neck.fine_zones)} at h/2: radius {_mm(neck.coarse_radius_m)} -> "
-            f"{_mm(neck.fine_radius_m)} mm, change {_mm(neck.radius_change_m)} mm ({limit_text})",
-            file=out,
-        )
-    for unmatched in comparison.unmatched_necks:
-        print(
-            f"unmatched neck: zones {_zones(unmatched.zones)} at "
-            f"{'h' if unmatched.grid == 'coarse' else 'h/2'}: "
-            f"radius {_mm(unmatched.neck_radius_m)} mm",
-            file=out,
-        )
+    for neck in comparison.necks:
+        print(_neck_comparison_line(neck), file=out)
     # the same numbers and the same rule as the feeding zone panel (HotSpotComparison.agrees)
     offset = max((m.offset_m for m in comparison.matches), default=None)
     limit = max((m.offset_limit_m for m in comparison.matches), default=None)
@@ -405,14 +392,35 @@ def _print_convergence(result: HotSpotConvergence, out: TextIO) -> None:
 
 def _necks_verdict(comparison: HotSpotComparison) -> str:
     """What the verdict "converged" says about the necks; empty without necks."""
-    count, unchecked = len(comparison.neck_matches), comparison.unchecked_neck_count
+    count, unchecked = len(comparison.necks), comparison.unchecked_neck_count
     if not count:
         return ""
     if unchecked:
         return f"; not checked: the radius of {unchecked} of {count} necks (no limit is known)"
     return (
-        "; the radius of every neck changes by no more than its limit, which does not show that "
-        "it is accurate (see the uncertainty of each radius)"
+        "; the necks change by no more than their limits, which does not show that a radius is "
+        "accurate (see the true radius that each grid allows)"
+    )
+
+
+def _neck_comparison_line(neck: NeckComparison) -> str:
+    """The two radii, their change and its limit, and what each grid says about the true radius."""
+    line = (
+        f"neck match: zones {_zones(neck.coarse_zones)} at h = zones {_zones(neck.fine_zones)} at "
+        f"h/2: radius {_mm(neck.coarse_radius_m)} -> {_mm(neck.fine_radius_m)} mm, "
+    )
+    if (neck.coarse_way_m, neck.fine_way_m) != (neck.coarse_radius_m, neck.fine_radius_m):
+        line += f"widest way {_mm(neck.coarse_way_m)} -> {_mm(neck.fine_way_m)} mm, "
+    line += f"change {_mm(neck.way_change_m)} mm "
+    if neck.converged is False and 0.0 in (neck.coarse_way_m, neck.fine_way_m):
+        return line + "(joined on one grid only)"
+    if neck.limit_m is None or neck.coarse_range_m is None or neck.fine_range_m is None:
+        return line + "(no limit known, not checked)"
+    coarse, fine = (
+        f"{_mm(low)} to {_mm(high)} mm" for low, high in (neck.coarse_range_m, neck.fine_range_m)
+    )
+    return line + (
+        f"(limit {_mm(neck.limit_m)} mm), true radius {coarse} by the grid at h, {fine} at h/2"
     )
 
 

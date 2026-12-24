@@ -412,6 +412,10 @@
         <translation>Wynik: każdy gorący węzeł ma odpowiednik na drugiej siatce, a jego położenie jest zbieżne: odsunięcie mieści się w granicy. Przesunięcie może być większe niż granica tam, gdzie geometria nie wyznacza jednego położenia, na przykład w płaszczyźnie środkowej płyty.</translation>
     </message>
     <message>
+        <source>Result: the necks depend on the grid.</source>
+        <translation>Wynik: przewężenia zależą od siatki.</translation>
+    </message>
+    <message>
         <source>Result: the hot spots depend on the grid.</source>
         <translation>Wynik: gorące węzły zależą od siatki.</translation>
     </message>

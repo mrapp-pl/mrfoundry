@@ -83,13 +83,15 @@ bounded (own derivation):
   route (:mod:`.feeding`) is one. Beside a wider way through other zones ``b`` is larger than
   ``k``: a ball that takes the direct way cannot be larger than one that may take any.
 
+Both bounds also hold for the largest ball that stays on the direct way of a neck beside a wider
+one: the chain of the first bound lies in the two zones, so a ball of the lower radius passes along
+it, and no ball on the direct way is larger than the largest on any way. The upper bound is wide
+there, because it is the bound of the wider way.
+
 So the whole error is at most half a voxel diagonal to either side for a neck on the widest way,
 and on the side where the true neck is smaller it falls as ``g^2 / (8 k)`` once ``k`` is well above
 ``g``. Both values are limits, not estimates, and the radius is not corrected. Not covered are:
 
-* the direct neck beside a wider way, taken by itself: the bounds are on the largest ball that gets
-  from the one hot spot to the other, and the direct neck can be thinner or wider than reported
-  without changing that ball;
 * the field of a bare grid, also where a casting falls back to it (:mod:`.edt_field`). It can be too
   high by more than a diagonal at a re-entrant edge or in a narrow gap ("Threshold"), and a neck
   is such a place. Both values are ``None`` there;
@@ -763,6 +765,9 @@ def _neck_uncertainties_m(
         return None, None
     half_diagonal_m = math.hypot(*field.grid.spacing_m) / 2
     lowest_m = math.sqrt(max(0.0, neck_radius_m**2 - half_diagonal_m**2))
+    # Exactly half a diagonal, also when the single-precision field puts it a rounding error above.
+    if neck_radius_m <= half_diagonal_m * (1.0 + field.rounding_rtol(neck_radius_m)):
+        lowest_m = 0.0
     return neck_radius_m - lowest_m, widest_way_m - neck_radius_m + half_diagonal_m
 
 

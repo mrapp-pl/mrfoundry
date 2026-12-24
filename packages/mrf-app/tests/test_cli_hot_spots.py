@@ -13,10 +13,11 @@ from types import SimpleNamespace
 import pytest
 
 from mrfoundry.analysis.edt_field import distance_field_m
-from mrfoundry.analysis.hot_spot_convergence import compare_hot_spots
+from mrfoundry.analysis.hot_spot_convergence import NeckComparison, compare_hot_spots
 from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots
 from mrfoundry.app import cli
 from mrfoundry.app.cli_hot_spots import (
+    _neck_comparison_line,
     _print_convergence,
     _print_convergence_cost,
     _spacing,
@@ -417,12 +418,12 @@ def test_convergence_prints_h_and_half_h(
         "match: zone 2 at h = zone 2 at h/2: position (98, 18, 18) mm -> (99, 19, 19) mm, "
         "shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 18 -> 19 mm",
         "neck match: zones 1-2 at h = zones 1-2 at h/2: radius 3 -> 4 mm, change 1 mm "
-        "(limit 3.859 mm)",
+        "(limit 3.859 mm), true radius 0 to 6.464 mm by the grid at h, 3.606 to 5.732 mm at h/2",
         "largest shift 1.732 mm, largest offset 1.732 mm, limit 5.196 mm",
         "result: converged: every hot spot has a counterpart on the other grid and its "
         "position is within its offset limit (the shift can exceed the limit where the "
-        "geometry does not fix one position); the radius of every neck changes by no more than "
-        "its limit, which does not show that it is accurate (see the uncertainty of each radius)",
+        "geometry does not fix one position); the necks change by no more than their limits, "
+        "which does not show that a radius is accurate (see the true radius that each grid allows)",
     ]
     assert "zones: 2" in out
     assert not any(line.startswith("feeding routes") for line in out)
@@ -664,8 +665,7 @@ def test_unmatched_positions_use_the_spacing_of_their_own_grid() -> None:
         unmatched_coarse=(spot("coarse"),),
         unmatched_fine=(spot("fine"),),
         max_shift_m=None,
-        neck_matches=(),
-        unmatched_necks=(),
+        necks=(),
         hot_spots_agree=False,
         necks_agree=True,
         agrees=False,
@@ -698,7 +698,8 @@ def test_a_neck_on_one_grid_only_is_printed_as_not_converged() -> None:
         find_hot_spots(distance_field_m(generate_voxel_grid(surface, h))) for h in (0.004, 0.002)
     )
     assert _printed_convergence(dataclasses.replace(coarse, connections=()), fine) == [
-        "unmatched neck: zones 1-2 at h/2: radius 4 mm",
+        "neck match: zones 1-2 at h = zones 1-2 at h/2: radius - -> 4 mm, widest way 0 -> 4 mm, "
+        "change 4 mm (joined on one grid only)",
         "result: not converged: the necks depend on the grid",
     ]
 
@@ -722,4 +723,23 @@ def test_necks_without_a_known_uncertainty_are_said_to_be_unchecked() -> None:
     )
     assert _uncertainty(coarse.connections[0]) == (
         "(uncertainty not known: the distances were not measured to the surface)"
+    )
+
+
+def test_a_neck_beside_a_wider_way_prints_that_way() -> None:
+    neck = NeckComparison(
+        coarse_zones=(1, 4),
+        fine_zones=(1, 3),
+        coarse_radius_m=0.002,
+        fine_radius_m=None,
+        coarse_way_m=0.0035,
+        fine_way_m=0.00475,
+        coarse_range_m=(0.0, 0.008),
+        fine_range_m=(0.004, 0.007),
+        limit_m=0.005,
+    )
+    assert _neck_comparison_line(neck) == (
+        "neck match: zones 1-4 at h = zones 1-3 at h/2: radius 2 -> - mm, "
+        "widest way 3.5 -> 4.75 mm, change 1.25 mm (limit 5 mm), "
+        "true radius 0 to 8 mm by the grid at h, 4 to 7 mm at h/2"
     )

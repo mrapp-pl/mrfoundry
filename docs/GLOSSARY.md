@@ -127,7 +127,8 @@ The check that finds the hot spots again on a grid with half the voxel spacing (
 | obszar położenia | position region | `POSITION_REGION_DEPTH_DIAGONALS` | Of a hot spot: the connected set of voxels of its feeding zone, containing the peak, whose distance is at least the peak distance minus one voxel diagonal and, like the hot spot core, above the highest saddle of an unresolved maximum of the zone (`HotSpot.unresolved_saddle_m`). Without that cut the region would reach past the saddle into the other maximum, which may be a separate hot spot the grid does not resolve. |
 | odsunięcie | offset | `offset_m` | Distance from the position at h to the nearest voxel center of the position region at h/2. |
 | granica (odsunięcia) | offset limit | `offset_limit_m` | Half the sum of the two voxel diagonals. The position counts as converged when the offset is within it. Not the cell limit of the voxel grid ("limit liczby komórek"). |
-| TODO(term) | radius limit | `NeckMatch.limit_m` | Of a neck found on both grids: the largest change of its radius from h to h/2 with which the uncertainties of the two radii allow the same true radius. A change within it does not show that the radius is accurate. |
+| TODO(term) | widest way | `NeckComparison.coarse_way_m`, `NeckComparison.fine_way_m` | Between two feeding zones: the way through any zones whose narrowest neck is the widest; its radius is that of this neck, 0 when no way joins the zones. A feeding route is the widest way to a riser zone. |
+| TODO(term) | radius limit | `NeckComparison.limit_m` | The largest change of the widest way between two zones from h to h/2 with which both grids allow the same true radius. A change within it does not show that a radius is accurate. |
 
 ## Gating
 

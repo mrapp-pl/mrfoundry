@@ -11,12 +11,12 @@ two sets with :func:`compare_hot_spots`:
 * the matched pairs, with the shift of the reported position, whether the coarse position
   lies where the fine grid places the hot spot, and the change of the inscribed radius;
 * the hot spots without a match on either grid;
-* the necks between the matched hot spots, with the change of their radius.
+* the necks between the matched hot spots, with the change of the widest way between them.
 
 When the counts differ, a hot spot is unmatched or the position of a matched hot spot
 moves out of the place the fine grid gives it, the hot-spot set depends on the grid, and
-the comparison carries a warning (rule 11). So does a neck that exists on one grid only or
-whose radius changes by more than the grids allow.
+the comparison carries a warning (rule 11). So do two hot spots that only one
+grid joins, or whose widest way changes by more than the grids allow.
 
 Grids
 -----
@@ -137,33 +137,38 @@ convergence of the maximum of the distance field is the M0 study.
 Neck convergence
 ----------------
 
-A neck of the coarse grid and one of the fine grid are the same neck when the two zones of the
-one are matched to the two zones of the other. The limit on the change of its radius follows from
-the bounds on the true radius ``n`` in :mod:`.hot_spots`, "Neck radius". Each grid says that ``n``
-lies between ``k - below`` and ``k + above``, with ``k`` the radius it reports and ``below`` and
-``above`` its two uncertainties. The two grids agree when these two ranges share a value. When the
-radius falls from the coarse to the fine grid, the lower end of the coarse range must not lie above
-the upper end of the fine one, so the **radius limit** is ``below`` of the coarse grid plus
-``above`` of the fine one. When it rises, it is ``below`` of the fine grid plus ``above`` of the
-coarse one. The rounding error of the two field values is added. The limit is at most half the sum
-of the two voxel diagonals for a neck on the widest way between its zones. A neck beside a wider
-way has a larger one, because its bounds cover that way as well.
+The check compares, for every two matched hot spots whose zones have a neck on at least one grid,
+how large a ball can get from the one to the other. On each grid this is the **widest way** between
+the two zones through any zones: the largest radius ``b`` that the narrowest neck of a way has. For
+a neck of a feeding route it is the radius of the neck itself.
+
+It is not enough to compare the necks one by one. Where several zones meet around a point, the
+position of the grid decides which two of them touch across it, on every grid anew, while a way at
+least as wide leads around the point on both. So a neck that only one grid has is no disagreement
+by itself.
+
+The bounds of :mod:`.hot_spots`, "Neck radius", say that the true radius ``n`` lies between
+``sqrt(b^2 - g^2 / 4)`` (0 for ``b <= g / 2``) and ``b + g / 2``, with ``g`` the voxel diagonal of
+the grid. The two grids agree when their two ranges share a value. The distance from the larger
+``b`` down to the lower end of its range, plus ``g / 2`` of the other grid, is therefore the
+**radius limit** on the change of ``b``. The rounding error of the two field values is added. The
+limit is at most half the sum of the two voxel diagonals, apart from this rounding.
 
 This takes ``n`` to be the same number for both grids, although each measures it between its own two
 hot spot voxels. It is, when the two voxels of a matched pair are joined by a way on which the
 distance is nowhere below ``n``, as it is when both lie on the same hot spot. A larger change means
-that the necks, or the hot spots they join, are not the same. It cannot come from the grid error
+that the ways, or the hot spots they join, are not the same. It cannot come from the grid error
 alone, because both ranges hold ``n``. So a change within the limit does not show that the radius is
 accurate: a neck with less than one voxel across passes as well. How accurate a radius is, its
-uncertainty says.
+range says.
 
-* **A neck on one grid only** counts as not converged, whatever its radius: a feeding route can use
-  it on one grid and not on the other. When one of its zones has no match, the warning about that
-  hot spot stands for the neck as well.
+* **No way on one grid.** When one grid joins two hot spots and the other does not, the necks have
+  not converged, whatever the radius: a zone is fed on one grid and not on the other.
 * **No bound.** The field of a bare grid (:mod:`mrfoundry.analysis.edt_field`: also used when
   bodies face each other across less than a voxel diagonal) has no bound on the radius, so when
   either grid has such a field, there is no limit and the change is reported but not checked. It
   does not count as a disagreement, and one warning says how many necks were not checked.
+* **A hot spot without a match** has a warning of its own, so its necks are not compared.
 
 All quantities are SI. Nothing here is a physical constant.
 """
@@ -179,12 +184,14 @@ import numpy as np
 from mrfoundry.analysis._checks import real_number_as_float
 from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.convergence import REFINEMENT_FACTOR, ConvergenceStudy, convergence_study
+from mrfoundry.analysis.edt_field import DistanceField
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_METHOD,
     HOT_SPOT_METHOD_VERSION,
     HotSpot,
     HotSpotAnalysis,
-    ZoneConnection,
+    _neck_uncertainties_m,
+    _widest_ways_m,
     find_hot_spots,
 )
 from mrfoundry.core.limit_text import outside_limit_texts
@@ -210,9 +217,8 @@ __all__ = [
     "HotSpotComparison",
     "HotSpotConvergence",
     "HotSpotMatch",
-    "NeckMatch",
+    "NeckComparison",
     "UnmatchedHotSpot",
-    "UnmatchedNeck",
     "compare_hot_spots",
     "hot_spot_convergence",
     "position_reach_m",
@@ -249,12 +255,12 @@ the place the fine grid gives it (the offset of the pair, valid up to its offset
 module docstring, "Position convergence")."""
 
 NECK_RADIUS_CHANGE_QUANTITY: Final = "neck_radius_change"
-"""Quantity name of the warning about a neck whose radius changes by more than its limit (the
+"""Quantity name of the warning about a neck whose widest way changes by more than its limit (the
 size of the change in meters, valid up to the limit; module docstring, "Neck convergence")."""
 
 NECK_UNMATCHED_QUANTITY: Final = "neck_unmatched"
-"""Quantity name of the warning about a neck between two matched hot spots that only one of the
-grids has; its value is the radius of the neck on that grid, in meters."""
+"""Quantity name of the warning about a neck between two matched hot spots that are not joined at
+all on the other grid; its value is the radius of the neck, in meters."""
 
 NECK_RADIUS_UNCHECKED_QUANTITY: Final = "neck_radius_unchecked"
 """Quantity name of the warning about necks whose radius has no known limit, so that its change was
@@ -445,76 +451,73 @@ class UnmatchedHotSpot:
 
 
 @dataclass(frozen=True)
-class NeckMatch:
-    """A neck that both grids have between the same two matched hot spots (module docstring,
+class NeckComparison:
+    """Two matched hot spots whose zones have a neck on at least one grid (module docstring,
     "Neck convergence").
 
     Attributes:
-        coarse_zones: Labels of its two zones on the coarse grid, the smaller first.
+        coarse_zones: Labels of the two zones on the coarse grid.
         fine_zones: Labels of the zones matched to them on the fine grid, in the same order.
-        coarse_radius_m: Radius of the neck on the coarse grid.
-        fine_radius_m: Radius of the neck on the fine grid.
-        limit_m: The largest change of the radius in this direction with which the two grids can
-            both be right; ``None`` when no bound is known (the field of a bare grid).
-        warning: The warning about the change (rule 11) when it exceeds the limit, otherwise
-            ``None``.
+        coarse_radius_m: Radius of the neck between the zones on the coarse grid; ``None`` when
+            they do not touch there.
+        fine_radius_m: The same on the fine grid.
+        coarse_way_m: Narrowest neck on the widest way between the zones through any zones on the
+            coarse grid; 0 when no way joins them. Never below ``coarse_radius_m``.
+        fine_way_m: The same on the fine grid.
+        coarse_range_m: Lowest and highest true radius that the coarse grid allows for that way;
+            ``None`` when no bound is known (the field of a bare grid).
+        fine_range_m: The same for the fine grid.
+        limit_m: The largest change of the widest way with which both grids can be right;
+            ``None`` when no bound is known on one of them.
+        warning: The warning (rule 11) when the grids disagree, otherwise ``None``.
     """
 
     coarse_zones: tuple[int, int]
     fine_zones: tuple[int, int]
-    coarse_radius_m: float
-    fine_radius_m: float
+    coarse_radius_m: float | None
+    fine_radius_m: float | None
+    coarse_way_m: float
+    fine_way_m: float
+    coarse_range_m: tuple[float, float] | None
+    fine_range_m: tuple[float, float] | None
     limit_m: float | None
     warning: RuleWarning | None = None
 
     @property
-    def radius_change_m(self) -> float:
-        """Radius on the fine grid minus the one on the coarse grid."""
+    def radius_change_m(self) -> float | None:
+        """Radius of the neck on the fine grid minus the one on the coarse grid; ``None`` when
+        only one grid has it."""
+        if self.coarse_radius_m is None or self.fine_radius_m is None:
+            return None
         return self.fine_radius_m - self.coarse_radius_m
 
     @property
+    def way_change_m(self) -> float:
+        """The widest way on the fine grid minus the one on the coarse grid."""
+        return self.fine_way_m - self.coarse_way_m
+
+    @property
     def converged(self) -> bool | None:
-        """Whether the change is within its limit; ``None`` when there is no limit."""
-        return None if self.limit_m is None else abs(self.radius_change_m) <= self.limit_m
+        """Whether both grids join the zones and the widest way changes by no more than its
+        limit; ``None`` when both join them and there is no limit."""
+        if min(self.coarse_way_m, self.fine_way_m) == 0.0:
+            return False
+        return None if self.limit_m is None else abs(self.way_change_m) <= self.limit_m
 
     def to_provenance(self) -> dict[str, Any]:
-        """JSON-serializable record of the neck."""
+        """JSON-serializable record of the comparison."""
+        ranges = {"coarse": self.coarse_range_m, "fine": self.fine_range_m}
         return {
             "zones": {"coarse": list(self.coarse_zones), "fine": list(self.fine_zones)},
             "neck_radius_m": {"coarse": self.coarse_radius_m, "fine": self.fine_radius_m},
             "radius_change_m": self.radius_change_m,
+            "widest_way_m": {"coarse": self.coarse_way_m, "fine": self.fine_way_m},
+            "widest_way_range_m": {
+                grid: None if ends is None else list(ends) for grid, ends in ranges.items()
+            },
+            "widest_way_change_m": self.way_change_m,
             "limit_m": self.limit_m,
             "converged": self.converged,
-        }
-
-
-@dataclass(frozen=True)
-class UnmatchedNeck:
-    """A neck that only one of the two grids has.
-
-    Attributes:
-        grid: The grid the neck was found on.
-        zones: Labels of its two zones on that grid, the smaller first.
-        neck_radius_m: Its radius.
-        other_zones: Labels of the zones matched to them on the other grid, in the same order;
-            ``None`` for a zone without a match.
-        warning: The warning about the neck (rule 11); ``None`` when one of its zones has no
-            match, because that hot spot has a warning of its own.
-    """
-
-    grid: GridName
-    zones: tuple[int, int]
-    neck_radius_m: float
-    other_zones: tuple[int | None, int | None]
-    warning: RuleWarning | None = None
-
-    def to_provenance(self) -> dict[str, Any]:
-        """JSON-serializable record of the neck."""
-        return {
-            "grid": self.grid,
-            "zones": list(self.zones),
-            "neck_radius_m": self.neck_radius_m,
-            "other_zones": list(self.other_zones),
         }
 
 
@@ -532,11 +535,10 @@ class HotSpotComparison:
         unmatched_fine: Fine hot spots without a match, in the order of the zone labels.
         warnings: Warnings of the comparison (rule 11): the count change first, then the
             unmatched hot spots, coarse first, then the matches whose position did not
-            converge, then the necks: those whose radius did not converge, those without a
-            match, and the number of those not checked. The warnings of the two analyses are not
-            repeated here.
-        neck_matches: The necks that both grids have, in the order of the coarse analysis.
-        unmatched_necks: The necks that only one grid has, coarse first.
+            converge, then the necks that did not converge and the number of those not checked.
+            The warnings of the two analyses are not repeated here.
+        necks: The matched hot spots whose zones have a neck on at least one grid: those of the
+            coarse grid in the order of its analysis, then those that only the fine grid has.
     """
 
     coarse: HotSpotAnalysis
@@ -547,8 +549,7 @@ class HotSpotComparison:
     unmatched_coarse: tuple[UnmatchedHotSpot, ...]
     unmatched_fine: tuple[UnmatchedHotSpot, ...]
     warnings: tuple[RuleWarning, ...]
-    neck_matches: tuple[NeckMatch, ...] = ()
-    unmatched_necks: tuple[UnmatchedNeck, ...] = ()
+    necks: tuple[NeckComparison, ...] = ()
 
     @property
     def coarse_count(self) -> int:
@@ -573,14 +574,14 @@ class HotSpotComparison:
 
     @property
     def necks_agree(self) -> bool:
-        """Whether both grids have the same necks and no radius changes by more than its limit.
-        A neck without a limit does not count (:attr:`unchecked_neck_count`)."""
-        return not self.unmatched_necks and all(n.converged is not False for n in self.neck_matches)
+        """Whether no neck is known to depend on the grid (:attr:`NeckComparison.converged`). A
+        neck without a limit does not count (:attr:`unchecked_neck_count`)."""
+        return all(neck.converged is not False for neck in self.necks)
 
     @property
     def unchecked_neck_count(self) -> int:
-        """Number of matched necks whose change of radius has no limit to check it against."""
-        return sum(neck.converged is None for neck in self.neck_matches)
+        """Number of compared necks whose change has no limit to check it against."""
+        return sum(neck.converged is None for neck in self.necks)
 
     @property
     def hot_spots_agree(self) -> bool:
@@ -616,8 +617,7 @@ class HotSpotComparison:
                 "coarse": [u.to_provenance() for u in self.unmatched_coarse],
                 "fine": [u.to_provenance() for u in self.unmatched_fine],
             },
-            "necks": [n.to_provenance() for n in self.neck_matches],
-            "unmatched_necks": [n.to_provenance() for n in self.unmatched_necks],
+            "necks": [n.to_provenance() for n in self.necks],
             "agrees": self.agrees,
             "warnings": [warning_provenance(w) for w in self.warnings],
         }
@@ -770,94 +770,112 @@ def _position_warning(
     )
 
 
-def _radius_limit_m(
-    coarse: HotSpotAnalysis, fine: HotSpotAnalysis, neck: ZoneConnection, other: ZoneConnection
+def _way_range_m(field: DistanceField, way_m: float) -> tuple[float, float] | None:
+    """Lowest and highest true radius of a widest way (module docstring, "Neck convergence")."""
+    below_m, above_m = _neck_uncertainties_m(field, way_m, way_m)
+    return None if below_m is None or above_m is None else (way_m - below_m, way_m + above_m)
+
+
+def _way_limit_m(
+    coarse: DistanceField, fine: DistanceField, coarse_way_m: float, fine_way_m: float
 ) -> float | None:
-    """Largest change from ``neck`` on the coarse to ``other`` on the fine grid with which both can
-    be right (module docstring, "Neck convergence")."""
-    larger, smaller = neck, other
-    if other.neck_radius_m > neck.neck_radius_m:
-        larger, smaller = other, neck
-    below_m = larger.neck_radius_uncertainty_m
-    above_m = smaller.neck_radius_uncertainty_above_m
+    """Largest change of the widest way with which both grids can be right (module docstring,
+    "Neck convergence")."""
+    larger, smaller = sorted(((coarse_way_m, coarse), (fine_way_m, fine)), key=lambda x: -x[0])
+    below_m, _ = _neck_uncertainties_m(larger[1], larger[0], larger[0])
+    _, above_m = _neck_uncertainties_m(smaller[1], smaller[0], smaller[0])
     if below_m is None or above_m is None:
         return None
-    rounding_m = math.fsum(
-        analysis.field.rounding_rtol(n.neck_radius_m) * n.neck_radius_m
-        for analysis, n in ((coarse, neck), (fine, other))
-    )
+    rounding_m = math.fsum(field.rounding_rtol(way) * way for way, field in (larger, smaller))
     return below_m + above_m + rounding_m
 
 
-def _radius_warning(match: NeckMatch) -> RuleWarning | None:
-    if match.limit_m is None or match.converged:
+def _neck_warning(neck: NeckComparison) -> RuleWarning | None:
+    if neck.converged is not False:
         return None
-    change_m = abs(match.radius_change_m)
-    change_text, limit_text = outside_limit_texts(change_m, match.limit_m, side="above")
+    (a, b), (c, d) = neck.coarse_zones, neck.fine_zones
+    if min(neck.coarse_way_m, neck.fine_way_m) == 0.0:
+        grid, other = ("fine", "coarse") if neck.coarse_way_m == 0.0 else ("coarse", "fine")
+        radius_m = neck.fine_radius_m if grid == "fine" else neck.coarse_radius_m
+        assert radius_m is not None  # only the grid that joins the zones can have the neck
+        if grid == "fine":
+            a, b, c, d = c, d, a, b
+        return RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=NECK_UNMATCHED_QUANTITY,
+            value=radius_m,
+            message=(
+                f"the neck between zones {a} and {b} on the {grid} grid (radius {radius_m:.6g} m) "
+                f"does not exist on the {other} grid, and nothing else joins their hot spots there "
+                f"(zones {c} and {d}); the necks depend on the grid"
+            ),
+        )
+    assert neck.limit_m is not None  # without a limit the neck is unchecked
+    change_m = abs(neck.way_change_m)
+    change_text, limit_text = outside_limit_texts(change_m, neck.limit_m, side="above")
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=NECK_RADIUS_CHANGE_QUANTITY,
         value=change_m,
-        valid_range=ValidityRange(min=0.0, max=match.limit_m, unit="m"),
+        valid_range=ValidityRange(min=0.0, max=neck.limit_m, unit="m"),
         message=(
-            f"the neck between zones {match.coarse_zones[0]} and {match.coarse_zones[1]} on the "
-            f"coarse grid has a radius of {match.coarse_radius_m:.6g} m, but "
-            f"{match.fine_radius_m:.6g} m on the fine grid (zones {match.fine_zones[0]} and "
-            f"{match.fine_zones[1]}): the change of {change_text} m is beyond "
-            f"the {limit_text} m that the two voxel sizes allow; the radius of the neck "
-            "depends on the grid"
+            f"the narrowest neck on the widest way between zones {a} and {b} on the coarse grid "
+            f"has a radius of {neck.coarse_way_m:.6g} m, but {neck.fine_way_m:.6g} m on the fine "
+            f"grid (zones {c} and {d}): the change of {change_text} m is beyond the {limit_text} m "
+            "that the two voxel sizes allow; the radius of the neck depends on the grid"
         ),
     )
 
 
 def _compare_necks(
     coarse: HotSpotAnalysis, fine: HotSpotAnalysis, pairs: list[tuple[int, int]]
-) -> tuple[tuple[NeckMatch, ...], tuple[UnmatchedNeck, ...]]:
-    """The necks of both grids, matched through the pairs of zones (module docstring, "Neck
-    convergence"). ``pairs`` holds the indices of the matched hot spots."""
-    to_fine = {coarse.hot_spots[i].zone: fine.hot_spots[j].zone for i, j in pairs}
-    to_coarse = {fine_zone: coarse_zone for coarse_zone, fine_zone in to_fine.items()}
-    fine_necks = {frozenset((n.zone_a, n.zone_b)): n for n in fine.connections}
-    matches: list[NeckMatch] = []
-    unmatched: list[UnmatchedNeck] = []
+) -> tuple[NeckComparison, ...]:
+    """The necks between matched hot spots on both grids (module docstring, "Neck convergence").
+    ``pairs`` holds the indices of the matched hot spots, coarse and fine."""
+    to_fine = dict(pairs)
+    to_coarse = {j: i for i, j in pairs}
 
-    def add_unmatched(grid: GridName, neck: ZoneConnection, zone_map: dict[int, int]) -> None:
-        a, b = zone_map.get(neck.zone_a), zone_map.get(neck.zone_b)
-        warning = None
-        if a is not None and b is not None:
-            other = "fine" if grid == "coarse" else "coarse"
-            warning = RuleWarning(
-                code=WarningCode.OUT_OF_RANGE,
-                quantity=NECK_UNMATCHED_QUANTITY,
-                value=neck.neck_radius_m,
-                message=(
-                    f"the neck between zones {neck.zone_a} and {neck.zone_b} on the {grid} grid "
-                    f"(radius {neck.neck_radius_m:.6g} m) does not exist on the {other} grid, "
-                    f"where their hot spots are those of zones {a} and {b}; the necks depend "
-                    "on the grid"
-                ),
-            )
-        unmatched.append(
-            UnmatchedNeck(grid, (neck.zone_a, neck.zone_b), neck.neck_radius_m, (a, b), warning)
-        )
+    def radii_m(
+        analysis: HotSpotAnalysis, index: dict[int, int] | None
+    ) -> dict[tuple[int, int], float]:
+        """Radius of the necks by the indices of their coarse hot spots; ``index`` maps to them."""
+        radii: dict[tuple[int, int], float] = {}
+        for neck in analysis.connections:
+            ends = [neck.zone_a - 1, neck.zone_b - 1]
+            if index is not None:
+                ends = [index.get(end, -1) for end in ends]
+            if all(end in to_fine for end in ends):
+                radii[(min(ends), max(ends))] = neck.neck_radius_m
+        return radii
 
-    for neck in coarse.connections:
-        a, b = to_fine.get(neck.zone_a), to_fine.get(neck.zone_b)
-        other = None if a is None or b is None else fine_necks.pop(frozenset((a, b)), None)
-        if a is None or b is None or other is None:
-            add_unmatched("coarse", neck, to_fine)
-            continue
-        match = NeckMatch(
-            coarse_zones=(neck.zone_a, neck.zone_b),
-            fine_zones=(a, b),
-            coarse_radius_m=neck.neck_radius_m,
-            fine_radius_m=other.neck_radius_m,
-            limit_m=_radius_limit_m(coarse, fine, neck, other),
+    coarse_radii, fine_radii = radii_m(coarse, None), radii_m(fine, to_coarse)
+    between = list(coarse_radii | fine_radii)
+
+    def ways_m(analysis: HotSpotAnalysis, ends: list[tuple[int, int]]) -> list[float]:
+        """Widest way between every two hot spots of ``ends``, 0 without a way."""
+        necks = [(n.zone_a - 1, n.zone_b - 1, n.neck_radius_m) for n in analysis.connections]
+        # A neck of radius 0 between them is used only when there is no other way.
+        necks += [(a, b, 0.0) for a, b in ends]
+        return _widest_ways_m(necks, len(analysis.hot_spots))[len(analysis.connections) :]
+
+    fine_between = [(to_fine[a], to_fine[b]) for a, b in between]
+    result: list[NeckComparison] = []
+    for (a, b), (c, d), coarse_way_m, fine_way_m in zip(
+        between, fine_between, ways_m(coarse, between), ways_m(fine, fine_between), strict=True
+    ):
+        neck = NeckComparison(
+            coarse_zones=(a + 1, b + 1),
+            fine_zones=(c + 1, d + 1),
+            coarse_radius_m=coarse_radii.get((a, b)),
+            fine_radius_m=fine_radii.get((a, b)),
+            coarse_way_m=coarse_way_m,
+            fine_way_m=fine_way_m,
+            coarse_range_m=_way_range_m(coarse.field, coarse_way_m),
+            fine_range_m=_way_range_m(fine.field, fine_way_m),
+            limit_m=_way_limit_m(coarse.field, fine.field, coarse_way_m, fine_way_m),
         )
-        matches.append(replace(match, warning=_radius_warning(match)))
-    for neck in fine_necks.values():
-        add_unmatched("fine", neck, to_coarse)
-    return tuple(matches), tuple(unmatched)
+        result.append(replace(neck, warning=_neck_warning(neck)))
+    return tuple(result)
 
 
 def compare_hot_spots(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> HotSpotComparison:
@@ -948,10 +966,9 @@ def compare_hot_spots(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> HotSpot
     warnings.extend(u.warning for u in unmatched_coarse)
     warnings.extend(u.warning for u in unmatched_fine)
     warnings.extend(m.warning for m in matches if m.warning is not None)
-    neck_matches, unmatched_necks = _compare_necks(coarse, fine, pairs)
-    warnings.extend(n.warning for n in neck_matches if n.warning is not None)
-    warnings.extend(n.warning for n in unmatched_necks if n.warning is not None)
-    unchecked = sum(neck.converged is None for neck in neck_matches)
+    necks = _compare_necks(coarse, fine, pairs)
+    warnings.extend(n.warning for n in necks if n.warning is not None)
+    unchecked = sum(neck.converged is None for neck in necks)
     if unchecked:
         warnings.append(
             RuleWarning(
@@ -959,7 +976,7 @@ def compare_hot_spots(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> HotSpot
                 quantity=NECK_RADIUS_UNCHECKED_QUANTITY,
                 value=float(unchecked),
                 message=(
-                    f"the change of the radius of {unchecked} of {len(neck_matches)} necks between "
+                    f"the change of the radius of {unchecked} of {len(necks)} necks between "
                     "the two grids was not checked: on at least one grid the distances were not "
                     "measured to the surface of the casting, so the uncertainty of the neck radius "
                     "is not known"
@@ -975,8 +992,7 @@ def compare_hot_spots(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> HotSpot
         unmatched_coarse=unmatched_coarse,
         unmatched_fine=unmatched_fine,
         warnings=tuple(warnings),
-        neck_matches=neck_matches,
-        unmatched_necks=unmatched_necks,
+        necks=necks,
     )
 
 

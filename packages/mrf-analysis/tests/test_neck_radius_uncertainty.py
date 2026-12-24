@@ -26,6 +26,7 @@ from mrfoundry.analysis.hot_spot_convergence import (
 from mrfoundry.analysis.hot_spots import (
     HotSpotAnalysis,
     ZoneConnection,
+    _neck_uncertainties_m,
     _widest_ways_m,
     find_hot_spots,
 )
@@ -185,7 +186,7 @@ def test_a_bare_grid_has_no_bound_and_its_necks_are_not_checked() -> None:
 
     for pair in ((coarse, fine), (coarse, _analyze(mesh, H / 2)), (_analyze(mesh), fine)):
         comparison = compare_hot_spots(*pair)
-        (match,) = comparison.neck_matches
+        (match,) = comparison.necks
         assert match.limit_m is None
         assert match.converged is None
         assert comparison.unchecked_neck_count == 1
@@ -197,19 +198,27 @@ def test_a_bare_grid_has_no_bound_and_its_necks_are_not_checked() -> None:
 
 @pytest.mark.parametrize("kind", ["corner", "edge", "bar"])
 def test_the_change_of_a_radius_is_within_the_limit_of_the_two_bounds(kind: str) -> None:
-    comparison = _compare(_necked(kind, 0.006, seed=3), 0.006)
+    neck_m = 0.006
+    comparison = _compare(_necked(kind, neck_m, seed=3), 0.006)
     (coarse,), (fine,) = comparison.coarse.connections, comparison.fine.connections
-    (match,) = comparison.neck_matches
-    assert (match.coarse_radius_m, match.fine_radius_m) == (
-        coarse.neck_radius_m,
-        fine.neck_radius_m,
-    )
-    assert match.radius_change_m == fine.neck_radius_m - coarse.neck_radius_m
-    larger, smaller = (fine, coarse) if match.radius_change_m > 0 else (coarse, fine)
+    (match,) = comparison.necks
+    assert match.coarse_radius_m == match.coarse_way_m == coarse.neck_radius_m
+    assert match.fine_radius_m == match.fine_way_m == fine.neck_radius_m
+    assert match.radius_change_m == match.way_change_m == fine.neck_radius_m - coarse.neck_radius_m
+    assert match.coarse_range_m == _range_m(coarse)
+    assert match.fine_range_m == _range_m(fine)
+    for low, high in (match.coarse_range_m, match.fine_range_m):
+        assert low <= neck_m <= high
+    larger, smaller = (fine, coarse) if match.way_change_m > 0 else (coarse, fine)
     assert larger.neck_radius_uncertainty_m is not None
     assert smaller.neck_radius_uncertainty_above_m is not None
+    rounding_m = sum(
+        analysis.field.rounding_rtol(neck.neck_radius_m) * neck.neck_radius_m
+        for analysis, neck in ((comparison.coarse, coarse), (comparison.fine, fine))
+    )
     assert match.limit_m == pytest.approx(
-        larger.neck_radius_uncertainty_m + smaller.neck_radius_uncertainty_above_m
+        larger.neck_radius_uncertainty_m + smaller.neck_radius_uncertainty_above_m + rounding_m,
+        rel=1e-12,
     )
     assert match.converged
     assert comparison.agrees
@@ -222,16 +231,14 @@ def test_a_change_beyond_the_limit_is_not_converged(sign: float) -> None:
     (coarse,), (fine,) = comparison.coarse.connections, comparison.fine.connections
     low, high = _range_m(coarse)
     # The range of the fine grid is moved to just inside and just outside that of the coarse one.
-    below, above = fine.neck_radius_uncertainty_m, fine.neck_radius_uncertainty_above_m
-    assert below is not None
-    assert above is not None
-    edge_m = high + below if sign > 0 else low - above
-    for beyond_m, converged in ((-1e-5, True), (1e-5, False)):
+    half_diagonal_m = math.hypot(*comparison.fine.field.grid.spacing_m) / 2
+    edge_m = math.hypot(high, half_diagonal_m) if sign > 0 else low - half_diagonal_m
+    for beyond_m, converged in ((-1e-6, True), (1e-6, False)):
         moved = dataclasses.replace(fine, neck_radius_m=edge_m + sign * beyond_m)
         result = compare_hot_spots(
             comparison.coarse, dataclasses.replace(comparison.fine, connections=(moved,))
         )
-        (match,) = result.neck_matches
+        (match,) = result.necks
         assert match.converged is converged
         assert result.necks_agree is result.agrees is converged
         assert result.hot_spots_agree
@@ -240,25 +247,33 @@ def test_a_change_beyond_the_limit_is_not_converged(sign: float) -> None:
         )
         if not converged:
             (warning,) = result.warnings
-            assert warning.value == abs(match.radius_change_m)
+            assert warning.value == abs(match.way_change_m)
             assert warning.valid_range is not None
             assert warning.valid_range.max == match.limit_m
 
 
+@pytest.mark.parametrize("bare", [False, True])
 @pytest.mark.parametrize("lost_on", ["coarse", "fine"])
-def test_a_neck_on_one_grid_only_is_not_converged(lost_on: str) -> None:
-    comparison = _compare(_necked("bar", 0.01))
-    analyses = {"coarse": comparison.coarse, "fine": comparison.fine}
+def test_hot_spots_joined_on_one_grid_only_are_not_converged(lost_on: str, bare: bool) -> None:
+    mesh = _necked("bar", 0.01)
+    analyses = {}
+    for name, h in (("coarse", H), ("fine", H / 2)):
+        generated = generate_voxel_grid(mesh, h)
+        analyses[name] = find_hot_spots(distance_field_m(generated.grid if bare else generated))
     analyses[lost_on] = dataclasses.replace(analyses[lost_on], connections=())
     result = compare_hot_spots(analyses["coarse"], analyses["fine"])
-    assert result.neck_matches == ()
-    (neck,) = result.unmatched_necks
-    assert neck.grid == ("fine" if lost_on == "coarse" else "coarse")
-    assert neck.other_zones == (1, 2)
+    (neck,) = result.necks
+    radii = {"coarse": neck.coarse_radius_m, "fine": neck.fine_radius_m}
+    ways = {"coarse": neck.coarse_way_m, "fine": neck.fine_way_m}
+    assert radii[lost_on] is None
+    assert ways[lost_on] == 0.0
+    assert neck.radius_change_m is None
+    assert neck.converged is False
     assert not result.agrees
     assert result.hot_spots_agree
     (warning,) = result.warnings
     assert warning.quantity == NECK_UNMATCHED_QUANTITY
+    assert warning.value == max(ways.values())
     assert f"does not exist on the {lost_on} grid" in warning.message
 
 
@@ -270,6 +285,108 @@ def test_a_thin_tilted_bar_is_lost_on_the_coarse_grid() -> None:
     assert not comparison.agrees
 
 
+def test_zones_that_meet_around_a_point_agree_whichever_pair_touches() -> None:
+    # Four cubes of 40 mm, 28 mm apart, on a plate of 11 mm, turned by 45 degrees: the zones meet
+    # above the middle of the plate, and each grid joins another diagonal pair there.
+    spans = ((0.0, 0.04), (0.068, 0.108))
+    mesh = t0.boxes_union_mesh(
+        (
+            ((0.0, 0.0, 0.0), (0.108, 0.108, 0.011)),
+            *(((x0, y0, 0.0), (x1, y1, 0.04)) for x0, x1 in spans for y0, y1 in spans),
+        )
+    )
+    vertices = Rotation.from_euler("z", 45, degrees=True).apply(np.asarray(mesh.vertices))
+    comparison = _compare(
+        SurfaceMesh.from_arrays(vertices, mesh.faces, merge_vertices=False), 0.005
+    )
+    assert comparison.coarse_count == comparison.fine_count == 4
+    one_sided = [n for n in comparison.necks if None in (n.coarse_radius_m, n.fine_radius_m)]
+    assert {n.coarse_radius_m is None for n in one_sided} == {True, False}
+    for neck in comparison.necks:
+        assert min(neck.coarse_way_m, neck.fine_way_m) > 0.0
+        assert neck.converged
+    assert comparison.agrees
+    assert not comparison.warnings
+
+
+# Three blocks in a row, joined by bars with half widths of 10 mm and 6 mm.
+ROW = _solid(
+    ((0.0, -0.03, -0.03), (0.06, 0.03, 0.03)),
+    ((0.06, -0.01, -0.01), (0.09, 0.01, 0.01)),
+    ((0.09, -0.028, -0.028), (0.146, 0.028, 0.028)),
+    ((0.146, -0.006, -0.006), (0.176, 0.006, 0.006)),
+    ((0.176, -0.026, -0.026), (0.228, 0.026, 0.026)),
+)
+
+
+def _relabeled(analysis: HotSpotAnalysis, new_label: dict[int, int]) -> HotSpotAnalysis:
+    """The same analysis with other zone labels."""
+    lookup = np.array([0, *(new_label[zone] for zone in sorted(new_label))], dtype=np.int32)
+    necks = []
+    for neck in analysis.connections:
+        a, b = sorted((new_label[neck.zone_a], new_label[neck.zone_b]))
+        necks.append(dataclasses.replace(neck, zone_a=a, zone_b=b))
+    spots = [dataclasses.replace(s, zone=new_label[s.zone]) for s in analysis.hot_spots]
+    return dataclasses.replace(
+        analysis,
+        zones=lookup[analysis.zones],
+        hot_spots=tuple(sorted(spots, key=lambda spot: spot.zone)),
+        connections=tuple(sorted(necks, key=lambda neck: (neck.zone_a, neck.zone_b))),
+    )
+
+
+def test_the_necks_are_matched_through_the_zones_and_not_by_label() -> None:
+    coarse, fine = _analyze(ROW), _analyze(ROW, H / 2)
+    plain = compare_hot_spots(coarse, fine)
+    assert [n.coarse_zones for n in plain.necks] == [(1, 2), (2, 3)]
+    assert plain.agrees
+    new_label = {1: 2, 2: 3, 3: 1}
+    turned = compare_hot_spots(coarse, _relabeled(fine, new_label))
+    assert {m.coarse_zone: m.fine_zone for m in turned.matches} == new_label
+    assert turned.agrees
+    assert [n.fine_zones for n in turned.necks] == [(2, 3), (3, 1)]
+    for neck, same in zip(turned.necks, plain.necks, strict=True):
+        assert dataclasses.replace(neck, fine_zones=same.fine_zones) == same
+    # The two necks differ by more than the limits, so a mix-up would show.
+    wide, thin = plain.necks
+    assert wide.limit_m is not None
+    assert wide.coarse_way_m - thin.fine_way_m > 0.003
+    assert (wide.fine_radius_m, thin.fine_radius_m) == tuple(
+        neck.neck_radius_m for neck in fine.connections
+    )
+
+
+def test_only_the_neck_that_is_lost_is_named() -> None:
+    coarse, fine = _analyze(ROW), _analyze(ROW, H / 2)
+    kept, _lost = coarse.connections
+    comparison = compare_hot_spots(dataclasses.replace(coarse, connections=(kept,)), fine)
+    first, second = comparison.necks
+    assert (first.converged, second.converged) == (True, False)
+    assert second.coarse_zones == (2, 3)
+    assert [w.quantity for w in comparison.warnings] == [NECK_UNMATCHED_QUANTITY]
+
+
+def test_the_bottleneck_of_a_route_is_its_narrowest_neck() -> None:
+    analysis = _analyze(ROW)
+    route = feeding_routes(analysis, [1]).route(3)
+    assert route is not None
+    thin, wide = route.necks
+    assert thin.neck_radius_m < wide.neck_radius_m
+    assert route.bottleneck is thin
+    record = route.to_provenance()
+    assert record["bottleneck_radius_uncertainty_m"] == thin.neck_radius_uncertainty_m
+    assert thin.neck_radius_uncertainty_m != wide.neck_radius_uncertainty_m
+
+
+def test_a_neck_of_exactly_half_a_diagonal_does_not_show_a_connection() -> None:
+    field = _analyze(ROW).field
+    half_diagonal_m = math.hypot(*field.grid.spacing_m) / 2
+    for rounding, shown in ((-1.0, False), (0.0, False), (0.5, False), (3.0, True)):
+        radius_m = half_diagonal_m * (1.0 + rounding * field.rounding_rtol(half_diagonal_m))
+        neck = ZoneConnection(1, 2, radius_m, *_neck_uncertainties_m(field, radius_m, radius_m))
+        assert neck.connection_shown is shown
+
+
 def test_a_neck_of_an_unmatched_hot_spot_has_no_second_warning() -> None:
     # The block of 30 mm is a hot spot on the fine grid only (test_hot_spot_convergence.py).
     mesh = _solid(
@@ -278,23 +395,29 @@ def test_a_neck_of_an_unmatched_hot_spot_has_no_second_warning() -> None:
         ((0.1, 0.015, 0.015), (0.13, 0.045, 0.045)),
     )
     comparison = _compare(mesh, 0.005)
-    (neck,) = comparison.unmatched_necks
-    assert neck.grid == "fine"
-    assert None in neck.other_zones
-    assert neck.warning is None
+    assert len(comparison.fine.connections) == 1
+    assert comparison.necks == ()
     assert comparison.warnings[-1].quantity == HOT_SPOT_UNMATCHED_QUANTITY
 
 
 def test_the_provenance_states_the_radii_the_change_and_the_limit() -> None:
     comparison = _compare(_necked("bar", 0.01))
-    (match,) = comparison.neck_matches
+    (match,) = comparison.necks
+    assert match.coarse_range_m is not None
+    assert match.fine_range_m is not None
+    radii = {"coarse": match.coarse_radius_m, "fine": match.fine_radius_m}
     record = json.loads(json.dumps(comparison.to_provenance()))
-    assert record["unmatched_necks"] == []
     assert record["necks"] == [
         {
             "zones": {"coarse": [1, 2], "fine": [1, 2]},
-            "neck_radius_m": {"coarse": match.coarse_radius_m, "fine": match.fine_radius_m},
+            "neck_radius_m": radii,
             "radius_change_m": match.radius_change_m,
+            "widest_way_m": radii,
+            "widest_way_range_m": {
+                "coarse": list(match.coarse_range_m),
+                "fine": list(match.fine_range_m),
+            },
+            "widest_way_change_m": match.radius_change_m,
             "limit_m": match.limit_m,
             "converged": True,
         }
