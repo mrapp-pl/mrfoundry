@@ -1433,6 +1433,113 @@ def test_tab_goes_down_the_panel(shown: _Window, tmp_path: Path) -> None:
     assert len(places) > len(fields)
 
 
+def _tab_stops(shown: _Window) -> list[QWidget]:
+    """The widgets that Tab reaches, from the file name to the check box for the filter."""
+    panel = shown.panel
+    last: QWidget = panel.filters_check
+    panel.file_label.setFocus()
+    panel.scroll_area.verticalScrollBar().setValue(0)
+    stops: list[QWidget] = []
+    while not stops or stops[-1] is not last:
+        widget = shown.window.focusWidget()
+        assert widget is not None
+        assert widget not in stops
+        _assert_focus_in_view(shown, widget)
+        stops.append(widget)
+        QTest.keyClick(widget, Qt.Key.Key_Tab)
+        shown.settle()
+    return stops
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_tab_reaches_the_texts_of_the_panel_in_their_place(shown: _Window, language: str) -> None:
+    panel = shown.panel
+    shown.set_language(language)
+    shown.show(640, 400)
+    shown.window.activateWindow()
+    texts: set[QLabel] = {
+        panel.status_label,
+        panel.calculate_label,
+        panel.levels_note,
+        panel.levels_check_label,
+    }
+    always: set[QLabel] = {
+        panel.file_label,
+        panel.status_label,
+        panel.levels_note,
+        panel.profile_label,
+    }
+
+    def assert_reached(expected: set[QLabel]) -> None:
+        stops = _tab_stops(shown)
+        # No heading, and no problem or note that a field has as its description.
+        assert {stop for stop in stops if isinstance(stop, QLabel)} == expected
+        body = panel.scroll_area.widget()
+        assert body is not None
+        places = [stop.mapTo(body, QPoint(0, 0)) for stop in stops]
+        assert places == sorted(places, key=lambda place: (place.y(), place.x()))
+
+    # The two texts that are not shown are no Tab stops.
+    assert panel.calculate_label.isHidden()
+    assert panel.levels_check_label.isHidden()
+    assert_reached(always)
+
+    # They get their place when they are shown, without a new row that sets the order again.
+    panel.set_calculation_state(False, "Reason")
+    panel.gate_level.edit.setText("10")
+    panel.set_mold_top(MoldOrientation.from_axis("+z"), (0.0, 0.1))
+    panel.set_mold_top(MoldOrientation.from_axis("-z"), (-0.1, 0.0))
+    shown.settle()
+    assert_reached(always | texts)
+
+    for change in (panel.ingates.add_button, panel.ingates.rows[0].remove_button):
+        change.click()
+        shown.settle()
+        assert_reached(always | texts)
+
+    panel.confirm_levels()
+    panel.set_calculation_state(True, "")
+    shown.settle()
+    assert_reached(always)
+
+
+def test_the_keyboard_selects_the_texts_of_the_panel(shown: _Window) -> None:
+    panel = shown.panel
+    shown.show(640, 400)
+    shown.window.activateWindow()
+    panel.set_calculation_state(False, "Reason")
+    panel.gate_level.edit.setText("10")
+    panel.set_mold_top(MoldOrientation.from_axis("+z"), (0.0, 0.1))
+    panel.set_mold_top(MoldOrientation.from_axis("-z"), (-0.1, 0.0))
+    shown.settle()
+    stops = _tab_stops(shown)
+    for label in (
+        panel.status_label,
+        panel.calculate_label,
+        panel.levels_note,
+        panel.levels_check_label,
+    ):
+        # Without this the test would pass for any label: one gets the keys sent to it here.
+        assert label in stops
+        label.setFocus()
+        QTest.keyClick(label, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+        assert label.selectedText() == label.text() != ""
+
+
+def test_the_focus_goes_to_no_field_when_the_text_about_the_levels_hides(shown: _Window) -> None:
+    panel = shown.panel
+    shown.show(640, 400)
+    panel.gate_level.edit.setText("10")
+    panel.set_mold_top(MoldOrientation.from_axis("+z"), None)
+    panel.set_mold_top(MoldOrientation.from_axis("-z"), None)
+    panel.levels_check_label.setFocus()
+    assert shown.window.focusWidget() is panel.levels_check_label
+    panel.set_mold_top(MoldOrientation.from_axis("+z"), None)
+    assert panel.levels_check_label.isHidden()
+    # A field would select its text, and the next key would replace it.
+    assert shown.window.focusWidget() is panel.scroll_area
+
+
 def test_the_focus_stays_in_view_when_rows_come_and_go(shown: _Window) -> None:
     panel = shown.panel
     shown.show(640, 400)
