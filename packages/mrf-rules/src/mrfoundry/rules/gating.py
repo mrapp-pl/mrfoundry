@@ -94,6 +94,7 @@ __all__ = [
     "MIN_HEAD_RATIO",
     "MOLD_CLASS_QUANTITY",
     "POUR_TIME_CHART_MASS_QUANTITY",
+    "POUR_TIME_CHART_MASS_RTOL",
     "POUR_TIME_CHART_QUANTITY",
     "POUR_TIME_COEFFICIENT_QUANTITY",
     "RISER_TOP_QUANTITY",
@@ -257,6 +258,22 @@ POUR_TIME_CHART_QUANTITY: Final = "pour_time_chart"
 
 POUR_TIME_CHART_MASS_QUANTITY: Final = "pour_time_chart_mass_kg"
 """Quantity of the warning that the mass is outside a mass-time chart (``G2``)."""
+
+POUR_TIME_CHART_MASS_RTOL: Final = 3 * 2.0**-24
+"""Relative distance (about 1.8e-7) at which a mass just outside a mass-time chart is taken as
+the end point of the chart (``G2``, :func:`pour_time_chart_s`).
+
+A numerical tolerance, not a physical, measured or literature value. It is derived from the
+number format of an STL file, whose coordinates are single precision: rounding to the nearest
+one changes a coordinate by at most the unit roundoff ``2**-24``, relative to the coordinate. A
+volume, and so a mass, is a sum of products of three coordinates, and to first order the three
+relative roundings add up, hence ``3 * 2**-24``. The rounding of the double-precision
+calculation that follows is much smaller and is not added.
+
+The derivation holds for a casting whose dimensions are comparable to its coordinates, such as
+a compact one centered on the origin. For a casting that is small, or has walls that are thin,
+next to its coordinates, the rounding of its volume can be larger, and its mass can still be
+reported as outside."""
 
 LOSS_COEFFICIENT_QUANTITY: Final = "loss_coefficient"
 """Quantity of the warnings about the loss coefficient ``mu`` (``G3``, ``G8``)."""
@@ -732,6 +749,9 @@ def pour_time_chart_s(
 
     The chart is a foundry's own points (ADR 0017 ``process/pour_time``), interpolated
     linearly and never extrapolated (:class:`~mrfoundry.core.tables.PiecewiseLinearTable`).
+    A mass outside the chart by no more than the rounding of a mesh volume
+    (:data:`POUR_TIME_CHART_MASS_RTOL`, relative) is taken as the end point it is next to and
+    gets the time of that point, without a warning.
 
     Args:
         mass_kg: Mass ``m`` on the basis ``mass_basis``.
@@ -744,9 +764,9 @@ def pour_time_chart_s(
 
     Returns:
         ``tau`` in ``"s"``; ``None`` with an ``out_of_range`` warning on
-        :data:`POUR_TIME_CHART_MASS_QUANTITY` when the mass is outside the chart. A
-        ``missing_source`` warning on :data:`POUR_TIME_CHART_QUANTITY` when the chart has
-        no source keys.
+        :data:`POUR_TIME_CHART_MASS_QUANTITY` when the mass is outside the chart by more than
+        that rounding. A ``missing_source`` warning on :data:`POUR_TIME_CHART_QUANTITY` when
+        the chart has no source keys.
 
     Raises:
         ValueError: if ``m`` is not a positive finite number, the chart has other units,
@@ -774,7 +794,12 @@ def pour_time_chart_s(
         )
     _check_mass_basis(mass_basis, chart_mass_basis)
     keys = check_source_keys(chart_source_keys, parameter="chart")
-    result = chart.evaluate_result(mass, quantity=POUR_TIME_CHART_MASS_QUANTITY)
+    # The chart mass closest to m: m itself inside the chart, else the end point next to it.
+    # Only a mass within rounding of that end point is replaced by it; any other mass outside
+    # reaches the table as it is, which gives no time and a warning with that mass.
+    nearest = min(max(mass, chart.x_min), chart.x_max)
+    at = nearest if math.isclose(mass, nearest, rel_tol=POUR_TIME_CHART_MASS_RTOL) else mass
+    result = chart.evaluate_result(at, quantity=POUR_TIME_CHART_MASS_QUANTITY)
     if result.value is not None:
         # Between positive chart times the exact time is positive and finite, but the
         # table's interpolation can overflow in a partial product; never return that.

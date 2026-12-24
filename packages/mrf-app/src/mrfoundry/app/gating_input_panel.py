@@ -159,8 +159,11 @@ _FRACTION_DECIMALS = 6
 """Decimals of a flow fraction that decide whether it is above 1: enough for a typing error."""
 
 _KEY_RE: Final = re.compile(BIBTEX_KEY_PATTERN)
-_KEY_SEPARATOR_RE: Final = re.compile(r"[\s,]+")
-"""What separates two source keys: neither a comma nor white space can be part of one."""
+_KEY_SEPARATOR: Final = ","
+"""What separates two source keys: a comma only. Blanks around a key are left out.
+
+A blank inside a key stays in it, so a source typed as words is named as no valid key.
+"""
 _GROUPED_RE: Final = re.compile(r"[-+\u2212]?[1-9][0-9]{0,2}[.,][0-9]{3}")
 """A number whose decimal separator could be meant as a thousands separator, such as ``7,000``."""
 _COUNT_RE: Final = re.compile(r"[0-9]{1,9}")
@@ -431,11 +434,12 @@ class _CountEntry(_TextEntry):
 
 
 class _SourceEntry(_TextEntry):
-    """The source keys of a value, separated by commas or blanks; none is allowed."""
+    """The source keys of a value, separated by commas only; none is allowed."""
 
     @property
     def keys(self) -> tuple[str, ...]:
-        return tuple(key for key in _KEY_SEPARATOR_RE.split(self.edit.text()) if key)
+        parts = (part.strip() for part in self.edit.text().split(_KEY_SEPARATOR))
+        return tuple(part for part in parts if part)
 
     @property
     def wrong_key(self) -> str | None:
@@ -544,7 +548,7 @@ class _IngateRow(_Row):
 class _ChartRow(_Row):
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
-        self.mass = _NumberEntry(self, allowed=_Allowed.ANY)
+        self.mass = _NumberEntry(self, allowed=_Allowed.NOT_NEGATIVE)
         self.pour_time = _NumberEntry(self)
         self._set_entries(self.mass, self.pour_time, side_by_side=True)
 

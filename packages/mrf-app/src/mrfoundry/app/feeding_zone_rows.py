@@ -4,7 +4,8 @@
 :class:`~mrfoundry.workflow.FeedingZoneAnalysis` into rows of text, and :func:`neck_rows`
 does the same for its necks (:class:`~mrfoundry.analysis.hot_spots.ZoneConnection`). The
 module has no Qt, no ``tr()`` and no state: the column headers and every sentence around
-the numbers are translated by the panel that shows the table.
+the numbers are translated by the panel that shows the table. :func:`without_repeated_wall`
+picks the stored warnings that the panel and the ``mrf hot-spots`` command list with a result.
 
 Units (rule 1): the result is in SI; the lengths (position, inscribed radius, prominence,
 modulus, neck radius) are shown in millimeters, the volume in cubic centimeters and the
@@ -51,6 +52,8 @@ from mrfoundry.core.units import (
     m3_to_cm3,
     m_to_mm,
 )
+from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow import FeedingZone
 
 __all__ = [
@@ -62,6 +65,7 @@ __all__ = [
     "length_mm_text",
     "neck_rows",
     "position_mm_texts",
+    "without_repeated_wall",
     "zone_row",
     "zone_rows",
 ]
@@ -260,3 +264,27 @@ def neck_rows(
         )
         for neck in necks
     )
+
+
+def without_repeated_wall(
+    stored: Iterable[AnalysisWarning], hot_spots: Iterable[AnalysisWarning]
+) -> list[AnalysisWarning]:
+    """``stored`` without a thinnest-wall warning that ``hot_spots`` gives again.
+
+    ``stored`` are the warnings of the analysis, ``hot_spots`` those of the hot spot step on its
+    field. Both steps check the voxels across the thinnest wall and word it differently. As in
+    ``HotSpotConvergence.warnings``, two warnings with the same count are about the same wall, and
+    the one of the hot spot step stays: its advice (a finer voxel spacing) fits this step, which
+    takes no wall thickness. A stored warning that requires another count is kept.
+    """
+    walls = {
+        (warning.value, warning.valid_min)
+        for warning in hot_spots
+        if warning.quantity == VOXELS_ACROSS_WALL_QUANTITY
+    }
+    return [
+        warning
+        for warning in stored
+        if warning.quantity != VOXELS_ACROSS_WALL_QUANTITY
+        or (warning.value, warning.valid_min) not in walls
+    ]

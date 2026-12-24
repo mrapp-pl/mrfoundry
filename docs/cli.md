@@ -234,6 +234,13 @@ saving the results in the project...
 These lines appear only when stderr is a terminal. When stderr goes to a file or a pipe, they are
 left out, so logs and scripts that capture it do not change. Stdout is the same in both cases.
 
+Right before saving, `mrf analyze` reads the project file again and adds only the new analysis to
+it, as [`mrf set-mold`](#mrf-set-mold) does with its own change. An analysis, a mold top, a parting
+plane or an alloy that another command or the desktop app stored during the calculation is kept. If
+the file then holds another casting model, cannot be read or no longer exists, the command stops
+with `error:` (exit 1), leaves the file as it is, and the result is lost. There is no file lock: a
+change written between that second read and the end of the save is still lost.
+
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. One `hint:`
 line that names the options to use follows them, for the first of these cases that applies:
 
@@ -314,8 +321,8 @@ stages are named on stderr as with `mrf analyze`, only when stderr is a terminal
 ### `mrf mesh`
 
 Generates the voxel grid of the project's model and prints its figures, to see the grid an
-analysis would use before running one. It takes the grid options of `mrf analyze` and uses
-the same number of threads, and it stores nothing: the project file is not changed.
+analysis would use before running one. It takes the grid options of `mrf analyze`, and it stores
+nothing: the project file is not changed.
 
 ```text
 $ mrf mesh --help
@@ -1563,7 +1570,8 @@ error: the analysis finished, but its result is too large to store in the projec
 
 (The sizes in this example are illustrative, not measured.)
 
-`mrf import`, `mrf report`, `mrf export-step`, `mrf mesh --surface-out` and `mrf gating --json` refuse to overwrite an existing output
+`mrf import`, `mrf report`, `mrf export-step`, `mrf mesh --surface-out` and
+`mrf gating` with `--json`, `--html` or `--pdf` refuse to overwrite an existing output
 file unless `--force` is given. For an unexpected error, the line reads `error: unexpected <ExceptionType>: ...`; the
 traceback is logged and shown on stderr only with the global `--verbose`, which goes before
 the command: `mrf --verbose analyze block.mrcast`.
