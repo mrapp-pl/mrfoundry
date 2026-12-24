@@ -61,7 +61,7 @@ Add new terms here in the same PR that first uses them.
 | krzepnięcie | solidification | `solidification` | |
 | czas krzepnięcia | solidification time | `solidification_time_s` | Time from the filled mold until a cell is fully solid, for each metal cell (`mrfoundry.solid`). |
 | TODO(term) | liquidus time | `liquidus_time_s` | Time at which a metal cell begins to freeze. |
-| TODO(term) | local freezing time | `local_freezing_time_s` | Solidification time minus liquidus time of a cell. |
+| TODO(term) | local freezing time | `local_freezing_time_s` | Solidification time minus liquidus time of a cell. For an alloy that freezes at one temperature it depends on the voxel size and is not how long the cell stays at that temperature. |
 | TODO(term) | instant fill | `InstantFill` | Start of a solidification run with the mold already full: one temperature for the metal and one for the mold. |
 | TODO(term) | step limit | `StepLimit`, `limit_s` | Largest time step of the solidification solver for which no temperature leaves the range of the initial and outer temperatures. |
 | TODO(term) | safety factor (of the time step) | `safety_factor` | Time step over the step limit, at most 1. |
@@ -138,6 +138,7 @@ The check that finds the hot spots again on a grid with half the voxel spacing (
 | granica (odsunięcia) | offset limit | `offset_limit_m` | Half the sum of the two voxel diagonals. The position counts as converged when the offset is within it. Not the cell limit of the voxel grid ("limit liczby komórek"). |
 | TODO(term) | widest way | `NeckComparison.coarse_way_m`, `NeckComparison.fine_way_m` | Between two feeding zones: the way through any zones whose narrowest neck is the widest; its radius is that of this neck, 0 when no way joins the zones. A feeding route is the widest way to a riser zone. |
 | TODO(term) | radius limit | `NeckComparison.limit_m` | The largest change of the widest way between two zones from h to h/2 with which both grids allow the same true radius. A change within it does not show that a radius is accurate. |
+| TODO(term) | deficit limit | `RouteComparison.limit_m` | The largest change of the largest deficit of a zone from h to h/2 that is no difference. On the same route: the change with which both grids allow the same true deficit. On another route: how much more than the smaller deficit its own grid allows at most. |
 
 ## Gating
 
