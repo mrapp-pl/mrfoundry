@@ -251,12 +251,14 @@ Saving writes the whole file anew. After you chose the file, the dialog "Replace
 if the save would lose something, even if you already agreed to replace the file:
 
 - "Another program changed \<name> after it was loaded or saved here. Saving replaces those changes
-  with the inputs in the panel."
+  with the inputs in the panel." The panel notices this only for the file whose name it shows, the one
+  loaded or saved last.
 - "\<name> has comments. Saving removes them, because the panel writes only the inputs." The comment
   line that the panel itself writes at the top does not count.
 - "\<name> cannot be read, so changes by another program or comments in it may be lost: \<reason>"
 
-If several of these apply, they are in one question. Its buttons are:
+If several of these apply, they are in one question. If the program added `.toml` to the name you
+typed, the question also says that the file already exists. Its buttons are:
 
 - "Replace" writes the inputs of the panel to the file. The changes or comments named are lost.
 - "Choose another file..." leaves this file as it is and opens the save dialog again, for example to

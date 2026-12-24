@@ -789,14 +789,14 @@ replace an existing file. The system dialog asks about the name you typed. When 
 suffix afterwards (`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) and the resulting file exists,
 it asks again in a dialog "Replace file": "\<name> already exists. Do you want to replace it?"
 (preselected answer: No). Declining writes nothing. A name that was not changed gets no second
-question, except for the gating inputs.
+question, except for the gating inputs in the cases below.
 
 Saving the gating inputs also asks when the save would lose comments in the file, or changes that
-another program made to it after it was loaded or saved in the panel, and when the file cannot be read
-to find out. This dialog has the title "Replace file" too, and it opens even if you already agreed to
-replace the file in the system dialog. If the app added the suffix, both questions are in this one
-dialog. "Replace" writes the file, "Choose another file..." opens the save dialog again, and Cancel
-(preselected) writes nothing. The texts are in
+another program made to the file shown in the panel after it was loaded or saved there, and when
+the file cannot be read to find out. This dialog has the title "Replace file" too, and it opens
+even if you already agreed to replace the file in the system dialog. If the app added the suffix,
+both questions are in this one dialog. "Replace" writes the file, "Choose another file..." opens
+the save dialog again, and Cancel (preselected) writes nothing. The texts are in
 [user/gating.md](user/gating.md#when-saving-asks-before-it-replaces-a-file).
 
 ## Closing while the app works

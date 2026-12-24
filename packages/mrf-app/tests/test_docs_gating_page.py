@@ -536,7 +536,9 @@ def test_the_question_before_a_save_loses_something(
     assert "The comment line that the panel itself writes at the top does not count." in guide
 
     # Another program changes the file and adds a comment; nothing is changed in the panel.
-    changed = path.read_text("utf-8") + "# measured again\n"
+    saved = path.read_text("utf-8")
+    assert "metal_level_m = 0.17\n" in saved
+    changed = saved.replace("metal_level_m = 0.17", "metal_level_m = 0.16") + "# measured again\n"
     path.write_text(changed, "utf-8")
     chosen.append(path)
     clicks.append("Cancel")
@@ -559,16 +561,19 @@ def test_the_question_before_a_save_loses_something(
     assert panel.save_dialog()
     assert chosen == []
     assert path.read_text("utf-8") == changed
-    assert _content(other) == _content(path)
+    assert other.read_text("utf-8") == saved
     assert '"Choose another file..." leaves this file as it is and opens the save dialog' in guide
 
-    # Now the file of the panel is the other one. The app adds the suffix.
+    # Now the file of the panel is the other one: of the first one, only the comment is noticed.
+    # The app adds the suffix.
     chosen.append(path.with_suffix(""))
     clicks.append("Replace")
     assert panel.save_dialog()
     exists = r"\<name> already exists. Do you want to replace it?"
     assert texts[-1] == [exists, comments, consequence]
     assert path.read_bytes() == other.read_bytes()
+    assert "only for the file whose name it shows, the one loaded or saved last." in guide
+    assert "the question also says that the file already exists." in guide
     assert '"Replace" writes the inputs of the panel to the file.' in guide
 
     def refuse(_path: Path) -> bytes:
@@ -584,7 +589,7 @@ def test_the_question_before_a_save_loses_something(
     assert clicks == []
 
     # Loading the file of the other program again, as the guide says.
-    path.write_text(changed.replace("metal_level_m = 0.17", "metal_level_m = 0.18"), "utf-8")
+    path.write_text(changed.replace("metal_level_m = 0.16", "metal_level_m = 0.18"), "utf-8")
     chosen.append(path)
     clicks.append("Cancel")
     assert not panel.save_dialog()
@@ -596,7 +601,7 @@ def test_the_question_before_a_save_loses_something(
     assert "load the file again and answer the question about unsaved changes with Discard" in guide
 
     assert f'"{exists}" (preselected answer: No).' in desktop
-    assert "gets no second question, except for the gating inputs." in desktop
+    assert "gets no second question, except for the gating inputs in the cases below." in desktop
     assert "If the app added the suffix, both questions are in this one dialog." in desktop
     assert (
         '"Replace" writes the file, "Choose another file..." opens the save dialog again, and '
