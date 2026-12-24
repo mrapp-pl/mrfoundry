@@ -57,7 +57,7 @@ The enum of origins is `Origin` (`materials.py:103`). The origins a profile entr
 
 `lab_measurement` and `calphad` describe material properties and belong in `materials/`; a profile entry with them is rejected (`_Entry._check_provenance`, `profile.py:499`).
 
-Required metadata per origin is `REQUIRED_METADATA` (`materials.py:294`), checked by `missing_metadata` (`materials.py:330`) when an entry is validated. Confidence may not exceed the origin's ceiling (`CONFIDENCE_CEILINGS`, `materials.py:345`). For the profile origins:
+Required metadata per origin is `REQUIRED_METADATA` (`materials.py:305`), checked by `missing_metadata` (`materials.py:341`) when an entry is validated. Confidence may not exceed the origin's ceiling (`CONFIDENCE_CEILINGS`, `materials.py:356`). For the profile origins:
 
 | Origin | Required metadata | Highest `confidence` |
 |---|---|---|

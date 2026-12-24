@@ -219,6 +219,7 @@ PROPERTY_CATALOG: Final[Mapping[str, PropertySpec]] = {
     ),
     "liquidus_temperature_k": PropertySpec("K", PropertyForm.SCALAR, _ALLOY, {}, _POSITIVE),
     "solidus_temperature_k": PropertySpec("K", PropertyForm.SCALAR, _ALLOY, {}, _POSITIVE),
+    "melting_temperature_k": PropertySpec("K", PropertyForm.SCALAR, _ALLOY, {}, _POSITIVE),
     "density_solid_kg_per_m3": PropertySpec(
         "kg/m3", PropertyForm.SCALAR, _ALLOY_MOLD, {"at_temperature_k": None}, _POSITIVE
     ),
@@ -269,6 +270,11 @@ PROPERTY_CATALOG: Final[Mapping[str, PropertySpec]] = {
 }
 """Every property the format accepts (ADR 0010, section 1). New properties are added by PR.
 
+``melting_temperature_k`` is for an alloy of the ``cp_latent`` model that freezes at one
+temperature (a pure metal or a eutectic): the solid fraction is 0 above it and 1 below it, and all
+latent heat is released at it (ADR 0014, section 1). It replaces the ``solid_fraction`` table,
+which cannot hold a jump because its temperatures increase strictly.
+
 ``solidification_shrinkage`` is the relative volume change on solidification, written with the
 solid density rho_s and the liquid density rho_l, positive for contraction (issue #720):
 
@@ -287,7 +293,12 @@ surface, the mold surface or the interface) is not settled yet and needs a sourc
 """
 
 _THERMAL_CP_LATENT: Final = frozenset(
-    {"specific_heat_j_per_kg_k", "latent_heat_j_per_kg", "solid_fraction"}
+    {
+        "specific_heat_j_per_kg_k",
+        "latent_heat_j_per_kg",
+        "solid_fraction",
+        "melting_temperature_k",
+    }
 )
 _THERMAL_ENTHALPY: Final = frozenset({"enthalpy_j_per_kg"})
 
@@ -743,6 +754,22 @@ class Material(BaseModel):
             raise ValueError(
                 f"solidus_temperature_k {solidus} K is above liquidus_temperature_k {liquidus} K"
             )
+        melting = scalars.get("melting_temperature_k")
+        if melting is None:
+            return
+        # All liquid above the melting temperature and all solid below it: by definition the
+        # liquidus and the solidus are that temperature, so no tolerance is needed.
+        for name, value in (
+            ("liquidus_temperature_k", liquidus),
+            ("solidus_temperature_k", solidus),
+        ):
+            if value is not None and value != melting:
+                raise ValueError(
+                    f"{name} {value} K differs from melting_temperature_k {melting} K; an alloy "
+                    "that freezes at one temperature has its liquidus and solidus there (give "
+                    f"the same value or leave {name} out; override a {name} of the public layer "
+                    "together with melting_temperature_k)"
+                )
 
     def _check_entries(self) -> None:
         if not self.entries:
@@ -795,15 +822,25 @@ class Material(BaseModel):
         uses_enthalpy = bool(names & _THERMAL_ENTHALPY)
         if uses_cp and uses_enthalpy:
             raise ValueError(
-                "give either specific heat, latent heat and solid fraction (cp_latent) or an "
-                "enthalpy table (enthalpy), not both: latent heat would be counted twice"
+                "give either specific heat, latent heat and solid fraction or melting temperature "
+                "(cp_latent) or an enthalpy table (enthalpy), not both: latent heat would be "
+                "counted twice"
+            )
+        if {"solid_fraction", "melting_temperature_k"} <= names:
+            raise ValueError(
+                "give either melting_temperature_k or a solid_fraction table, not both: each says "
+                "where the latent heat is released; an alloy described the other way than in the "
+                "public layer needs its own id"
             )
         if (uses_cp or uses_enthalpy) and self.thermal_model is None:
             raise ValueError("thermal properties need thermal_model = 'cp_latent' or 'enthalpy'")
         if self.thermal_model is ThermalModel.CP_LATENT and uses_enthalpy:
             raise ValueError("thermal_model 'cp_latent' does not take an enthalpy table")
         if self.thermal_model is ThermalModel.ENTHALPY and uses_cp:
-            raise ValueError("thermal_model 'enthalpy' does not take cp, latent heat or fs tables")
+            raise ValueError(
+                "thermal_model 'enthalpy' does not take specific heat, latent heat, solid "
+                "fraction or melting temperature"
+            )
 
     @property
     def entries(self) -> tuple[ScalarProperty | TableProperty, ...]:
