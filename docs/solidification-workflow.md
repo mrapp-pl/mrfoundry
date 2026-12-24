@@ -71,16 +71,30 @@ inputs = SolidificationInputs(
 | Figure | How it is found |
 | --- | --- |
 | Time steps | from the step limit and the end time; an upper bound with `stop_when_solid` |
-| Memory | from the number of cells, metal cells, output times, time steps and thermocouples, measured for the NumPy step of the solver |
-| Duration | the first 3 steps are computed, timed and thrown away; only a guide, because it depends on what else runs |
+| Memory | from the number of cells, metal cells, output times, time steps and thermocouples, measured for each time step of the solver; one of the caller counts as the NumPy step. The process can take about 15 % more, because the system does not get freed memory back at once |
+| Duration | the first 3 steps are computed, timed and thrown away; only a guide, because it depends on what else runs, and an upper bound with `stop_when_solid` |
 
-A run above a limit of `RunLimits` is refused with `RunRefusedError`, which carries the estimate and names every limit that is exceeded. The memory of the fields is checked first, before any of it is taken; if that is above the limit, the steps and the duration are not known. A grid or domain above `max_cells` is refused by the mesh package with `CellLimitError`.
+A run above a limit of `RunLimits` is refused with `RunRefusedError`, which carries the estimate and names every limit that is exceeded. With `stop_when_solid`, steps and duration are those up to the end time, so an end time far above the real freezing time can refuse a run that would be short: give one not far above the time you expect. The memory of the fields is checked first, before any of it is taken; if that is above the limit, the steps and the duration are not known. A grid or domain above `max_cells` is refused by the mesh package with `CellLimitError`.
 
 `check_cancelled` is called before each stage and before every time step, also those of the estimate. It must raise to stop, and that exception reaches the caller; what it returns is ignored, so `event.is_set` cancels nothing. A cancel that comes during the step in which the run ends has no effect. `report_stage` is called with the name of each stage and is the only sign of life before the first step.
 
 `report_progress` is called with a `RunProgress` after the first step, then at most every 0.2 s, and after the last step. It holds the simulated time, the number of steps taken and the largest possible number, the solid share of the metal, and about how long the rest of the steps would take. With `stop_when_solid` the run usually ends much earlier, so show the solid share. The run is over when the function returns: in a run that ended early, the last report still names a remaining time. These functions are called in the thread of the run, which waits for them; an error they raise ends the run without a result.
 
 `stop_requested` is asked after every step but the last. When it returns `True`, the run ends there and returns a result up to that time. The warning `stopped_at_s` and `run.result.stopped_by_caller` mark it; cells that were not fully solid have no solidification time, and solid metal could still have melted again later. If a cancel and a stop are requested in the same step, the stop wins. Before the first step there is nothing to keep: a stop asked for then takes effect after that step.
+
+### Speed
+
+The steps are calculated in C++ with one thread. More threads give exactly the same result. They are faster on an idle machine, but can be slower when other programs use the processors, so they are a choice of the caller:
+
+```python
+from functools import partial
+
+from mrfoundry.solid import NativeUpdateStep
+
+run_solidification(..., update_step=partial(NativeUpdateStep, threads=4))
+```
+
+`NumpyUpdateStep`, the reference in plain NumPy, gives the same temperatures and times bit for bit and takes about three times as long.
 
 ## Warnings
 

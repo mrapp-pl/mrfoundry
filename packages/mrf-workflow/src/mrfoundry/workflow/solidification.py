@@ -36,10 +36,21 @@ Estimate
 --------
 
 The *time steps* follow from the step limit and the end time: an upper bound when the run may stop
-earlier because all metal is solid. The *memory* is that of the solver with its NumPy step
-(:data:`RUN_BYTES_PER_CELL`), checked before any of it is taken. The *duration* is measured: the
+earlier because all metal is solid. The *memory* is that of the solver with the native step
+(:data:`NATIVE_RUN_BYTES_PER_CELL`) or with another one (:data:`RUN_BYTES_PER_CELL`), checked before
+any of it is taken. The *duration* is measured: the
 first :data:`TRIAL_STEPS` steps are computed, timed and thrown away. It depends on the machine and
 on what else runs on it.
+
+Time step
+---------
+
+The default is :class:`~mrfoundry.solid.NativeUpdateStep` with one thread. It gives the same
+temperatures and times as the reference, :class:`~mrfoundry.solid.NumpyUpdateStep`, bit for bit, in
+about a third of the time. More threads never change a result and are faster on an idle machine, but
+can be slower than one when other programs use the processors, so the caller asks for them::
+
+    run_solidification(..., update_step=partial(NativeUpdateStep, threads=4))
 
 Cancelling
 ----------
@@ -103,6 +114,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
+from functools import partial
 from numbers import Real
 from pathlib import Path
 from typing import Any, Final
@@ -132,7 +144,7 @@ from mrfoundry.rules.sources import check_finite, check_source_keys, missing_sou
 from mrfoundry.solid import (
     ConductionProblem,
     InstantFill,
-    NumpyUpdateStep,
+    NativeUpdateStep,
     ObservedRun,
     ObservedStep,
     ObserverReport,
@@ -167,6 +179,7 @@ __all__ = [
     "METAL_BYTES_PER_CELL",
     "MOLD_HEIGHT_QUANTITY",
     "MOLD_TEMPERATURE_PARAMETER",
+    "NATIVE_RUN_BYTES_PER_CELL",
     "OUTPUT_BYTES_PER_CELL",
     "POUR_TEMPERATURE_PARAMETER",
     "PROFILE_MATERIALS_QUANTITY",
@@ -220,16 +233,30 @@ CASTING_BODY_NAME: Final = "casting"
 """Name of the body of the project or mesh in the domain."""
 
 RUN_BYTES_PER_CELL: Final = 121
-"""Peak memory of a run per cell of the domain, without outputs. A numerical parameter.
+"""Peak memory of a run with the NumPy step, or one of the caller, per cell of the domain, without
+outputs. A numerical parameter.
 
 The peak lies inside a time step, where the solver holds the output states stored so far. Measured
 with ``tracemalloc`` on blocks of metal in sand of 512 000 to 1 000 000 cells, 3 % to 100 % of
 them metal, with 0 and 2 output times: 121 bytes per cell, 28 more per metal cell and 8 per cell
-and stored field describe all of them within 1 %. Another implementation of the time step can
-take less or more."""
+and stored field describe all of them within 1 %. A step of the caller can take less or more."""
+
+NATIVE_RUN_BYTES_PER_CELL: Final = 74
+"""The same with the native step. A numerical parameter.
+
+73 bytes are arrays of NumPy, measured with ``tracemalloc`` on blocks of metal in sand of 118 000 to
+15 800 000 cells, 2 % to 70 % of them metal. The last one is the copy of the material numbers in the
+C++ core, which only the memory of the process shows. An outer side with a condition for heat takes
+about 24 bytes more per voxel face, which is not counted; it matters only for a domain a few cells
+thick. The process can hold 15 % more than all this for a while, because the C library keeps freed
+memory. The metal cells and the stored fields take the
+same as with the NumPy step, and the number of threads makes no difference. With outputs and more
+than 70 % metal the arrays take up to 5 % more than estimated. An alloy described by an
+enthalpy table has no solid fraction to keep, so its run can take up to 8 bytes per cell less."""
 
 METAL_BYTES_PER_CELL: Final = 28
-"""Memory a metal cell takes on top of :data:`RUN_BYTES_PER_CELL`; measured with it."""
+"""Memory a metal cell takes on top of :data:`RUN_BYTES_PER_CELL` or
+:data:`NATIVE_RUN_BYTES_PER_CELL`; measured with them."""
 
 OUTPUT_BYTES_PER_CELL: Final = np.dtype(np.float64).itemsize
 """Memory of one stored field per cell. A state stores the temperature and, unless the alloy is
@@ -420,7 +447,8 @@ class RunEstimate:
         time_step_s: length of a time step.
         time_steps: number of time steps up to the end time.
         limiting_material: material of the cell that sets the step limit.
-        duration_s: time the steps take on this machine.
+        duration_s: time these steps take on this machine; like their number an upper bound when
+            the run may stop earlier because all metal is solid.
     """
 
     cells: int
@@ -474,7 +502,9 @@ class MissingInputsError(ValueError):
         )
 
 
-def _remedy(settings: RunSettings) -> str:
+def _remedy(estimate: RunEstimate, settings: RunSettings) -> str:
+    if estimate.time_steps is None:  # refused for its memory, before the steps were known
+        return "A coarser grid or less sand takes less memory"
     if settings.time_step_s is None:
         text = "A coarser grid, less sand or an earlier end time makes it smaller"
         if settings.safety_factor is not None and settings.safety_factor < 1.0:
@@ -483,6 +513,15 @@ def _remedy(settings: RunSettings) -> str:
     return (
         f"The inputs give a time step of {settings.time_step_s:.6g} s: a longer one or an earlier "
         "end time takes fewer steps; a coarser grid or less sand takes less memory and time"
+    )
+
+
+def _early_stop(estimate: RunEstimate, settings: RunSettings) -> str:
+    if not settings.stop_when_solid or estimate.time_steps is None:
+        return ""
+    return (
+        f". The estimate is for all steps up to the end time of {settings.end_time_s:.6g} s, but "
+        "the run stops when all metal is solid: give an end time not far above the time you expect"
     )
 
 
@@ -500,7 +539,8 @@ class RunRefusedError(ValueError):
         self.estimate = estimate
         self.exceeded = tuple(exceeded)
         super().__init__(
-            f"the solidification run was not started: {'; '.join(exceeded)}. {_remedy(settings)}"
+            f"the solidification run was not started: {'; '.join(exceeded)}. "
+            f"{_remedy(estimate, settings)}{_early_stop(estimate, settings)}"
         )
 
 
@@ -647,7 +687,7 @@ def run_solidification(
     registry: ReaderRegistry | None = None,
     resolver: ProfileResolver | None = None,
     limits: RunLimits | None = None,
-    update_step: UpdateStepFactory = NumpyUpdateStep,
+    update_step: UpdateStepFactory = NativeUpdateStep,
     check_cancelled: CancelCheck | None = None,
     report_stage: StageReporter | None = None,
     report_progress: RunProgressReporter | None = None,
@@ -686,7 +726,7 @@ def prepare_solidification(
     registry: ReaderRegistry | None = None,
     resolver: ProfileResolver | None = None,
     limits: RunLimits | None = None,
-    update_step: UpdateStepFactory = NumpyUpdateStep,
+    update_step: UpdateStepFactory = NativeUpdateStep,
     check_cancelled: CancelCheck | None = None,
     report_stage: StageReporter | None = None,
     now: datetime | None = None,
@@ -699,7 +739,7 @@ def prepare_solidification(
         registry: readers for the model of a project; not needed for a surface mesh.
         resolver: the foundry profile, for temperatures and materials the inputs leave out.
         limits: limits of the run; without them only the number of cells is limited.
-        update_step: makes the implementation of the time step.
+        update_step: makes the implementation of the time step (module docstring, "Time step").
         check_cancelled: called before every stage and trial step; raises to stop.
         report_stage: called with the key of each stage before it starts.
         now: time of the run for the provenance; the current UTC time when left out.
@@ -1336,7 +1376,7 @@ def _estimate(
     model = given.materials[given.alloy_id].material.thermal_model
     fields = len(inputs.settings.output_times_s) * (1 if model is ThermalModel.ENTHALPY else 2)
     memory = (
-        cells * (RUN_BYTES_PER_CELL + OUTPUT_BYTES_PER_CELL * fields)
+        cells * (_bytes_per_cell(update_step) + OUTPUT_BYTES_PER_CELL * fields)
         + metal_cells * METAL_BYTES_PER_CELL
     )
     estimate = RunEstimate(cells=cells, metal_cells=metal_cells, memory_bytes=memory)
@@ -1366,6 +1406,13 @@ def _estimate(
     return estimate
 
 
+def _bytes_per_cell(update_step: UpdateStepFactory) -> int:
+    """Peak memory of a run per cell with this step; that of the NumPy step for an unknown one."""
+    if isinstance(update_step, partial):  # one of a partial is a single one too
+        update_step = update_step.func
+    return NATIVE_RUN_BYTES_PER_CELL if update_step is NativeUpdateStep else RUN_BYTES_PER_CELL
+
+
 def _step_count(end_time_s: float, time_step_s: float) -> int:
     """Steps of equal length up to the end time, the last one shorter, as the solver takes them."""
     quotient = end_time_s / time_step_s
@@ -1382,6 +1429,8 @@ def _step_count(end_time_s: float, time_step_s: float) -> int:
 
 def _refuse_above(estimate: RunEstimate, limits: RunLimits, settings: RunSettings) -> None:
     exceeded: list[str] = []
+    # The run may stop long before its end time; how long it takes until then is not known.
+    about = "at most about" if settings.stop_when_solid else "about"
     if limits.max_memory_bytes is not None and estimate.memory_bytes > limits.max_memory_bytes:
         exceeded.append(
             f"it needs about {estimate.memory_bytes} bytes of memory for {estimate.cells} cells, "
@@ -1394,15 +1443,16 @@ def _refuse_above(estimate: RunEstimate, limits: RunLimits, settings: RunSetting
             reason = "the inputs give the time step"
         elif settings.safety_factor is not None:
             reason += f", times the safety factor {settings.safety_factor:.6g} of the inputs"
+        steps_text = f"at most {steps}" if settings.stop_when_solid else str(steps)
         exceeded.append(
-            f"it needs {steps} time steps of {estimate.time_step_s:.6g} s ({reason}), "
+            f"it needs {steps_text} time steps of {estimate.time_step_s:.6g} s ({reason}), "
             f"above the limit of {limits.max_time_steps} steps"
         )
     duration = estimate.duration_s
     longest = limits.max_duration_s
     if longest is not None and duration is not None and duration > longest:
         exceeded.append(
-            f"it would take about {duration:.3g} s on this machine, above the limit of "
+            f"it would take {about} {duration:.3g} s on this machine, above the limit of "
             f"{longest:.6g} s"
         )
     if exceeded:

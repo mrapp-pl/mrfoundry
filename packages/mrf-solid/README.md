@@ -35,7 +35,8 @@ What is here today:
   `update_step=NativeUpdateStep` or, for four threads,
   `update_step=functools.partial(NativeUpdateStep, threads=4)`. The enthalpies and temperatures
   have the same bits as those of the NumPy step, for every number of threads. The module says why,
-  and derives the bound for the outer heat. The NumPy step stays the default and the reference.
+  and derives the bound for the outer heat. The NumPy step is the reference and the default
+  of `simulate_solidification`; `mrfoundry.workflow` uses this one.
 - `mrfoundry.solid.save_solidification_result` and `load_solidification_result`: the result in an
   HDF5 file and back, without any loss (`docs/solidification-results-format.md`). The results of
   observers are not part of it. The reader
