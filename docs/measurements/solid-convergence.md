@@ -218,7 +218,7 @@ from the surface.
 | | 32 | 22 | 50 | 44 | 22 |
 
 A thermocouple in the sand near the casting is the least reliable output on a coarse grid. The mean differences per
-contact are in the raw output.
+contact are in the raw output. The run warns when a thermocouple is less than half a voxel from another material.
 
 ## Time step
 
