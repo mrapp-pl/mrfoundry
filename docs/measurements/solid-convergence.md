@@ -1,7 +1,8 @@
 # Accuracy of the solidification solver
 
 How far the solidification times of `mrfoundry.solid` (ADR 0014) are from the solution of its own equations, and what
-the voxel size, the time step, the staircase of voxel faces and the sand box do to them (issue #2185).
+the voxel size, the time step, the staircase of voxel faces and the sand box do to them (issue #2185). How the solver
+works and where these errors come from: [How the solidification solver works](../theory/solidification-solver.md).
 
 > **All materials on this page are fictitious.** They have the size of steel and sand but describe no real material.
 > The page says how well the solver solves its equations. It does not say how well it predicts a real casting.
@@ -10,12 +11,17 @@ the voxel size, the time step, the staircase of voxel faces and the sand box do 
 
 - **The solver solves its equations.** On a flat wall along the grid it converges to a separate one-dimensional
   solution within 0.03 %. On the same cells the two programs differ by 0.003 %.
-- **Four voxels per wall are coarse.** The time is 3 to 12 % too long on a plate and **29 to 66 % too long on a cube**
-  (against the solver itself on finer grids). A sphere, with an independent reference, reaches +41 %. The 3 to 11 % of
+- **Four voxels per wall are coarse.** For these materials the time is 3 to 12 % too long on a plate and **29 to 66 %
+  too long on a cube** (against the solver itself on finer grids). A sphere, with an independent reference, reaches
+  +41 % at four voxels and +61 % at five. With half the sand conductivity the cube reaches +92 %. The 3 to 11 % of
   issue #2409 hold for plates.
-- **Curved walls with a contact resistance do not converge to the right time.** With h = 300 W/(m2 K) a sphere stays
-  13.6 % too short on the finest grid. This confirms issue #2408.
-- **The time step hardly matters:** at the default factor less than 0.05 %.
+- **A wall that is not a whole number of voxels is worse.** It gets up to one layer too many or too few. At 3.5 to 4.5
+  voxels per wall the time was from 29 % too short to 62 % too long on a plate, and up to 129 % too long on a cube.
+- **Curved and oblique walls with a contact resistance do not converge to the right time.** With h = 300 W/(m2 K) a
+  sphere stays 13.6 % too short on the finest grid, a cylinder 8.1 % and a cube turned by 45 degrees 5.8 %. This
+  confirms issue #2408.
+- **The time step hardly matters from 8 voxels per wall on:** the default factor changes the time by less than 0.05 %
+  there. At 4 voxels it is up to 0.32 %, at 2 voxels up to 3.9 %.
 - **The box warning comes early.** Where it was absent, the box changed the time by less than 0.0001 %. A change of
   0.1 % needed outer sand that warmed by about 300 K, and the warning starts at 15 K.
 
@@ -35,8 +41,11 @@ W/(m2 K); "perfect" means no contact resistance.
 
 - **The one-dimensional solution** is `tools/radial_solidification.py`. It is our own derivation, not from a handbook,
   and shares no code with `mrfoundry.solid`: shells that get finer towards the contact, an implicit integrator with an
-  error tolerance, and its own curve of the enthalpy. It shares the physical model and the idea of storing the
-  enthalpy, so an error in the model itself would not show.
+  error tolerance, and its own curve of the enthalpy.
+- **What the two share:** the physical model, the idea of storing the enthalpy, and the formula of the heat flow between
+  two cells (the two half cells and the contact in series, each half cell with the conductivity at the temperature of
+  its center). So an error in the model would not show, and the comparison on equal cells does not test the formula. The
+  convergence towards the fine shells does, because there every consistent formula has the same limit.
 - **Its own error:** 200 shells per material against 400 change the time by 0.004 to 0.041 %. Tests check it against
   fields whose heat balance is known and against a closed formula for a body of one temperature
   (`tools/tests/test_radial_solidification.py`).
@@ -51,23 +60,64 @@ Lowest and highest error for the fictitious materials below and h from 300 to pe
 | Voxels per wall | Plate along the grid | Cube along the grid | Cylinder along the grid | Sphere |
 |---:|---:|---:|---:|---:|
 | 2 | +11 to +40 % | - | - | - |
+| 3 | +6 to +21 % | - | - | - |
 | 4 | +3 to +12 % | +29 to +66 % | +2 to +29 % | 0 to +41 % |
-| 6 | +1 to +6 % | - | +12 to +32 % | +4 to +38 % |
-| 8 | +1 to +3 % | +9 to +22 % | 0 to +14 % | -7 to +17 % |
-| 12 | +0.3 to +1.6 % | - | -7 to +3 % | -11 to +6 % |
+| 5 | +2 to +9 % | +25 to +54 % | +12 to +37 % | +17 to +61 % |
+| 6 | +1 to +6 % | +16 to +36 % | +12 to +32 % | +4 to +38 % |
+| 7 | +1 to +5 % | +14 to +31 % | -5 to +10 % | -5 to +22 % |
+| 8 | +0.8 to +3.4 % | +9 to +22 % | 0 to +14 % | -7 to +17 % |
+| 9 | +0.7 to +3.0 % | +9 to +20 % | +4 to +18 % | -11 to +13 % |
+| 10 | +0.5 to +2.3 % | +7 to +16 % | -4 to +7 % | -9 to +11 % |
+| 12 | +0.3 to +1.6 % | +5 to +12 % | -7 to +3 % | -11 to +6 % |
+| 14 | +0.3 to +1.2 % | +4 to +9 % | -5 to +4 % | -11 to +6 % |
 | 16 | +0.2 to +1.0 % | +3 to +7 % | -4 to +6 % | -13 to +3 % |
+| 24 | +0.1 to +0.5 % | +1.4 to +3.8 % | -8 to -1 % | -14 to 0 % |
 | 32 | +0.1 to +0.3 % | +0.8 to +2.5 % | -7 to +1 % | -14 to 0 % |
+| 48 | - | - | -8 to -1 % | - |
 
 **Limits of this table.** Use it for the size of the error, not to correct a result:
 
+- **The wall must be a whole number of voxels.** The columns for the plate and the cube hold only then. The default
+  alignment of the grid ensures this for the outer dimensions of the casting, not for a wall inside it. The section
+  "Walls that are no whole number of voxels" shows what happens otherwise.
+- **The columns for curved walls jump from row to row**, because the volume of the voxels does. Do not read a number of
+  voxels as better because its row is: take the worst of the row and its neighbors.
 - **Other materials change it.** On the plate of 20 mm the error at 4 voxels went from +1.7 to +20 % when one property
-  at a time was changed, and at 8 voxels from +0.5 to +5.9 % (section "Other materials").
-- **The low end belongs to h = 300 or 400, the high end to perfect contact.** On a plate the error depends on the
-  product of h and the wall only, for given materials and temperatures: 8 mm at h = 2000 has the error of 40 mm at h =
-  400.
+  at a time was changed, and at 8 voxels from +0.5 to +5.9 %. The cube went up to +92 % at 4 voxels and to +32 % at 8
+  (section "Other materials").
+- **On the plate and the cube the low end belongs to h = 300 or 400 and the high end to perfect contact.** On a plate
+  the error depends on the product of h and the wall only, for given materials and temperatures:
+  8 mm at h = 2000 has the error of 40 mm at h = 400.
 - **For curved walls a small error can be luck.** Three errors of either sign add up there, see below.
 - It holds for the *last* solidification time. Temperatures and times close to the surface were not put into a table.
 - Two runs with different voxel sizes on the real casting say more than this table.
+
+### Walls that are no whole number of voxels
+
+A voxel is metal when its center is. A wall of 4.5 voxels gets 4 or 5 layers, whichever its place on the grid gives it.
+Here the voxel size was kept and the wall was moved on the grid:
+
+| Wall over voxel | Layers | Plate 20 mm, h = 300 | h = 3000 | perfect | Cube 40 mm, h = 300 | h = 3000 | perfect |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 3.5 | 3 | -15.2 % | -11.8 % | -10.9 % | +13.7 % | +44.1 % | +51.4 % |
+| 3.5 | 4 | +30.5 % | +42.6 % | +45.6 % | +63.7 % | +106.1 % | +116.3 % |
+| 3.9 | 3 | -28.9 % | -28.4 % | -28.2 % | -6.2 % | +16.4 % | +21.9 % |
+| 3.9 | 4 | +9.0 % | +15.6 % | +17.2 % | +35.1 % | +66.6 % | +74.2 % |
+| 4.1 | 4 | +0.4 % | +4.9 % | +6.1 % | +23.7 % | +50.9 % | +57.6 % |
+| 4.1 | 5 | +43.8 % | +58.2 % | +61.6 % | +76.7 % | +118.7 % | +128.8 % |
+| 4.5 | 4 | -13.7 % | -12.4 % | -11.9 % | +5.1 % | +25.7 % | +30.9 % |
+| 4.5 | 5 | +23.1 % | +32.0 % | +34.2 % | +49.9 % | +82.1 % | +90.0 % |
+| 5.5 | 5 | -11.3 % | -10.5 % | -10.2 % | +5.7 % | +22.8 % | +27.2 % |
+| 5.5 | 6 | +17.8 % | +24.1 % | +25.7 % | +34.4 % | +56.3 % | +61.8 % |
+| 8.5 | 8 | -8.2 % | -8.5 % | -8.4 % | -1.0 % | +6.4 % | +8.4 % |
+| 8.5 | 9 | +11.0 % | +14.5 % | +15.5 % | +19.9 % | +31.9 % | +35.0 % |
+| 16.5 | 16 | -4.6 % | -5.0 % | -5.1 % | -2.2 % | +0.2 % | +0.9 % |
+| 16.5 | 17 | +5.3 % | +6.7 % | +7.2 % | +8.1 % | +12.5 % | +13.8 % |
+
+- The error is that of the grid plus that of a wall that is too thin or too thick.
+- **Just beside a whole number is worst.** In one place of ten a wall of 4.1 voxels gets 5 layers and is 22 % too
+  thick, and one of 3.9 voxels gets 3 layers and is 23 % too thin.
+- All three edges of the cube have the same number of layers here. In a casting they can differ.
 
 ## Voxel size: h, h/2, h/4 and h/8
 
@@ -84,7 +134,7 @@ Observed order p: the error falls by `2**p` when the voxel is halved. It is take
 | extrapolated, s | 250.32 | | 157.06 | | 145.41 | |
 | **reference, s** | **250.33** | | **157.10** | | **145.45** | |
 
-The other plates, at more voxel numbers:
+The other plates, at more voxel numbers (5, 7, 9, 10, 14 and 24 are in the raw output):
 
 | Wall | h | Reference | 2 voxels | 3 | 4 | 6 | 8 | 12 | 16 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -96,8 +146,8 @@ The other plates, at more voxel numbers:
 | 60 mm | 400 | 1564.8 s | +30.2 % | +16.3 % | +8.4 % | +4.0 % | +2.4 % | +1.1 % | +0.6 % |
 | 60 mm | 2000 | 1362.0 s | +37.3 % | +20.1 % | +10.7 % | +5.2 % | +3.1 % | +1.5 % | +0.9 % |
 
-The six rows with h = 400 and 2000 are those of issue #2409. All 18 of its errors come out again within 0.1 percentage
-points.
+The six rows with h = 400 and 2000 are those of issue #2409. All 18 of its errors come out again within 0.11
+percentage points.
 
 **The error comes from the sand, not from the metal.** The reference program was run on the plate of 20 mm with shells
 as wide as 4 voxels per wall in one of the two materials only:
@@ -124,7 +174,10 @@ This confirms the cause that a comment in issue #2409 gives, where 12 plates wer
 | extrapolated, s | 149.93 | | 95.11 | | 87.92 | |
 
 The reference is the extrapolated value itself, so the last rows cannot test it. Extrapolated from 6, 12 and 24 voxels
-it is 149.9, 95.1 and 88.0 s. The order still rises with the grid, so the true limit may lie slightly beyond.
+it is 149.9, 95.1 and 88.0 s, within 0.1 % of the values here. The other sections use that second reference, so some
+errors differ in the last digit: +2.9 % there against +2.8 % here at 16 voxels and h = 300. On the plate, where the
+answer is known, the same extrapolation is 0.01 to 0.03 % too short. In the review of this page a solver written
+separately for the cube, which is not in the repository, gave +29.1, +58.3 and +65.8 % at 4 voxels.
 
 ### Cylinder and sphere of 40 mm, independent reference
 
@@ -168,7 +221,7 @@ contact are in the raw output.
 
 ## Time step
 
-Change of the time against a safety factor of 0.05, at 8 voxels per wall:
+Change of the time against a safety factor of 0.05, **at 8 voxels per wall**:
 
 | Solid | h | Factor 0.25 | Factor 0.5 (default) | Factor 0.999 | Half the voxel instead |
 |---|---:|---:|---:|---:|---:|
@@ -182,10 +235,22 @@ Change of the time against a safety factor of 0.05, at 8 voxels per wall:
 | | 3000 | -0.009 % | -0.021 % | -0.044 % | -11.2 % |
 | | perfect | -0.010 % | -0.023 % | -0.049 % | -12.3 % |
 
-- Half the voxel changes the time at least 69 times as much as the default step does. A smaller factor is not worth
-  its cost.
+The same for coarser grids, over the three contacts. The step limit grows with the square of the voxel size, and so does
+the effect of the step:
+
+| Solid | Voxels per wall | Factor 0.25 | Factor 0.5 (default) | Factor 0.999 | Half the voxel instead |
+|---|---:|---:|---:|---:|---:|
+| plate 20 mm | 4 | -0.03 to -0.05 % | -0.06 to -0.11 % | -0.12 to -0.23 % | -3.2 to -7.2 % |
+| | 2 | -0.2 to -0.3 % | -0.4 to -0.7 % | -0.9 to -1.4 % | -11 to -20 % |
+| cylinder 40 mm | 4 | -0.08 to -0.14 % | -0.19 to -0.32 % | -0.4 to -0.7 % | -2.8 to -12 % |
+| | 2 | -1.2 to -1.6 % | -2.8 to -3.9 % | -6.3 to -9.2 % | -39 to -46 % |
+| cube 40 mm | 4 | -0.03 to -0.05 % | -0.06 to -0.11 % | -0.13 to -0.24 % | -15 to -26 % |
+| | 2 | -1.0 to -1.4 % | -2.3 to -3.4 % | -5.1 to -7.7 % | -14 to -20 % |
+
+- Half the voxel changes the time at least 69 times as much as the default step does at 8 voxels, 14 times at 4 and 6
+  times at 2. A smaller factor is not worth its cost: a finer grid is.
 - Just below the limit the metal voxel at the contact, the only one checked, never became warmer from one step to the
-  next.
+  next, at 2, 4 and 8 voxels.
 - **Issue #2409 gives 0.012 % for a factor of 0.1 against 1** and does not name the case. Its plates gave 0.006 to
   0.018 % here at 8 voxels per wall, but 0.026 to 0.070 % at 4, with the steps of a block of voxels. A single column
   of voxels, as used for the plates on this page, has a step limit three times as long and changes by three times as
@@ -195,7 +260,8 @@ Change of the time against a safety factor of 0.05, at 8 voxels per wall:
 
 The voxel faces of such a wall have more area than the surface, so more heat passes a contact resistance. Issue #2408
 measures this in depth, with several ways to correct it. Its numbers were checked with the independent program and
-with runs of our own, 30 mm of sand, h = 300:
+with runs of our own at h = 300. The sand is 30 mm thick, but 60 mm in the cylinder runs with 16 and 24 voxels per
+radius; with 4 and 8 both thicknesses give the errors shown:
 
 | Case | Issue #2408 | Here |
 |---|---|---|
@@ -231,9 +297,17 @@ voxel belongs to the metal when its center does, so the volume jumps with the nu
 | time, h = 300 | -0.4 % | +16.9 % | +4.2 % | -5.4 % | -7.5 % | -10.8 % | -8.6 % | -11.4 % | -11.4 % | -13.0 % |
 | time, perfect | +40.8 % | +61.3 % | +38.5 % | +21.7 % | +16.5 % | +12.7 % | +11.4 % | +6.1 % | +5.5 % | +3.1 % |
 
-From 6 to 7 voxels the error of the cylinder falls by 17 to 22 percentage points. The volume is not the whole
-explanation: against a cylinder with the volume of the voxels the errors scatter about as much (raw output, "error
-from equal volume").
+From 6 to 7 voxels the error of the cylinder falls by 17 to 22 percentage points. **The volume explains most of these
+jumps.** Against a cylinder or sphere with the volume of the voxels the errors fall almost steadily with the voxel size:
+
+| Voxels per diameter | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 12 | 14 | 16 | 24 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| cylinder, h = 300 | +6.3 % | +6.1 % | +1.3 % | -2.1 % | -3.1 % | -2.6 % | -5.5 % | -6.5 % | -6.4 % | -6.3 % | -7.7 % |
+| cylinder, perfect | +35.2 % | +28.0 % | +16.6 % | +14.7 % | +9.9 % | +8.8 % | +4.8 % | +3.5 % | +2.7 % | +2.0 % | +0.3 % |
+| sphere, h = 300 | +2.0 % | +4.4 % | -5.5 % | -5.3 % | -9.6 % | -11.7 % | -11.2 % | -11.8 % | -12.6 % | -13.7 % | -13.4 % |
+| sphere, perfect | +45.0 % | +39.7 % | +22.3 % | +21.8 % | +13.0 % | +11.1 % | +7.4 % | +5.4 % | +3.7 % | +2.0 % | +0.4 % |
+
+With perfect contact they go towards zero. At h = 300 they go to the error of the larger area.
 
 ## Sand box
 
@@ -265,8 +339,9 @@ included:
   or less. The temperature of the outer sand itself does change; that was not measured.
 - Every box was at least as thick as half the plate or a quarter of the cube. With less sand the metal may never
   freeze, because no heat leaves the box.
-- A box that ends at a plane of symmetry gives a false warning (issue #2410). The parts of domains on this page would
-  give it too, so their warming was taken at the real outer sides only.
+- A box that ends at a plane of symmetry gives a false warning unless that side is given as a `SymmetryPlane` (issue
+  #2410). The runs on this page leave the cuts of a part adiabatic, which gives the same temperatures, and take the
+  warming at the real outer sides only.
 
 ## Other materials
 
@@ -286,6 +361,15 @@ fictitious as well**:
 | sand conductivity 1 W/(m K) at every temperature | +1.7 % | +0.5 % | +2.8 % | +0.7 % |
 | peak of the specific heat of the sand at 380 K | +5.0 % | +1.4 % | +11.7 % | +3.4 % |
 
+The two changes that raise the error of the plate most, on the cube of 40 mm with perfect contact (reference not
+independent):
+
+| Change | 4 voxels | 8 voxels |
+|---|---:|---:|
+| none | +65.6 % | +22.4 % |
+| latent heat x 0.5 | +75.7 % | +31.6 % |
+| sand conductivity x 0.5 | +91.6 % | +31.0 % |
+
 A sand conductivity that does not depend on the temperature gives the smallest error, so much of the error comes from
 its rise towards the hot side.
 
@@ -300,7 +384,8 @@ its rise towards the hot side.
   Both are the materials of issues #2408 and #2409.
 - **Run:** metal poured at 1800 K, mold at 300 K, adiabatic outer sides, default safety factor of 0.5. Perfect contact
   is h = 1e12 W/(m2 K). Sand: 100 mm around the plate of 20 mm, 60 mm around the cylinder, 30 mm around cube and
-  sphere, and five walls for the plates of the voxel table. "Oblique and curved walls" has 30 mm everywhere.
+  sphere, and five walls for the plates of the voxel table. The table with h divided by the area ratio has 30 mm for the
+  cylinder as well.
 - **Last solidification time:** the largest value of `solidification_time_s`, when the last voxel is fully solid.
 
 ## Repeat
@@ -309,12 +394,12 @@ its rise towards the hot side.
 uv run python tools/solid_convergence_study.py PART [--contacts 300 3000 perfect] [--voxels 4 8 16 32] [--out FILE]
 ```
 
-The 21 commands with their full output are in [`output.txt`](data/solid-convergence-2026-12-24/output.txt), all
-numbers in SI units in [`results.json`](data/solid-convergence-2026-12-24/results.json). Each command took 34 to 122 s
+The 32 commands with their full output are in [`output.txt`](data/solid-convergence-2026-12-24/output.txt), all
+numbers in SI units in [`results.json`](data/solid-convergence-2026-12-24/results.json). Each command took 11 to 116 s
 with three at the same time, and at most 469 MiB of memory.
 
 Machine ([`machine.txt`](data/solid-convergence-2026-12-24/machine.txt)): one Linux container with 4 virtual cores,
-one thread per process. Measured on 2026-12-24 at commit 88bb36a; since then only a help text of the tool changed.
+one thread per process. Measured on 2026-12-24 at commit 1a6bf5c.
 
 ## Not measured
 
