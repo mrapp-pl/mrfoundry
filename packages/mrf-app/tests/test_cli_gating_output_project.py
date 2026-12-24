@@ -200,3 +200,20 @@ def test_a_project_that_is_a_link_is_not_replaced_through_another_link(
     assert blob.read_bytes() == KEEP
     assert output.is_symlink()
     assert other.is_symlink()
+
+
+@COMMANDS
+def test_a_loop_of_links_ends_with_an_error_that_names_no_project(
+    project: Path, capsys: pytest.CaptureFixture[str], command: str, name: str
+) -> None:
+    middle = project.with_name("middle")
+    output = _link(project.with_name(name), middle)
+    _link(middle, output)
+
+    assert _export(project, command, output) != 0
+
+    error = capsys.readouterr().err
+    assert "error: " in error
+    assert "a link to" not in error
+    assert output.is_symlink()
+    assert middle.is_symlink()

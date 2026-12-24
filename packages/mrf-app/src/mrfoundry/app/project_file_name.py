@@ -54,5 +54,7 @@ def _link_chain(path: Path) -> list[Path]:
         chain.append(path)
         try:
             path = path.parent / path.readlink()
-        except OSError:  # not a link, or no such file
+        except (OSError, ValueError):
+            # Not a link, or no such file. Windows raises ValueError for a file with another kind
+            # of reparse point, for example a deduplicated one.
             return chain

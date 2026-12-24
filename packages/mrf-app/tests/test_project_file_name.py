@@ -99,3 +99,16 @@ def test_a_loop_of_links_ends(tmp_path: Path, target: str) -> None:
     output = _link(tmp_path / "out" / "x.html", target)
 
     assert not writes_to_project_name(output)
+
+
+def test_a_file_that_windows_cannot_read_as_a_link_is_not_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def readlink(_path: Path) -> Path:
+        # What Windows raises for a reparse point that is neither a link nor a junction.
+        raise ValueError("not a symbolic link")
+
+    monkeypatch.setattr(Path, "readlink", readlink)
+
+    assert not writes_to_project_name(tmp_path / "x.html")
+    assert writes_to_project_name(tmp_path / "two.mrcast")
