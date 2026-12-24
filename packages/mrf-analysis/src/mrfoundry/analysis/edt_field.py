@@ -32,6 +32,7 @@ from mrfoundry.mesh import VoxelGrid
 from mrfoundry.mesh.resolution import (
     EDT_MAX_SQUARED_EXTENT_M2,
     EDT_MIN_SQUARED_SPACING_M2,
+    EDT_THREADS,
     check_edt_float32_range,
 )
 
@@ -120,7 +121,8 @@ def distance_field_m(grid: VoxelGrid, *, parallel: int = 1) -> DistanceField:
 
     Args:
         grid: Voxel grid from ``mrfoundry.mesh``; anisotropic spacing is supported.
-        parallel: Number of threads used by the ``edt`` package.
+        parallel: Number of threads, at least 1. The transform of the ``edt`` package does
+            not use it: it runs on :data:`~mrfoundry.mesh.resolution.EDT_THREADS`.
 
     Returns:
         The distance field with its grid.
@@ -136,7 +138,7 @@ def distance_field_m(grid: VoxelGrid, *, parallel: int = 1) -> DistanceField:
     """
     if not isinstance(grid, VoxelGrid):
         raise TypeError(f"distance_field_m takes a VoxelGrid, got {type(grid).__name__}")
-    threads = thread_count(parallel)
+    thread_count(parallel)
     check_edt_float32_range(grid)
     # The edt package needs a writable buffer; the grid mask is read-only.
     data = np.array(grid.mask, order="C", copy=True)
@@ -144,7 +146,7 @@ def distance_field_m(grid: VoxelGrid, *, parallel: int = 1) -> DistanceField:
         data,
         anisotropy=grid.spacing_m,
         black_border=True,
-        parallel=threads,
+        parallel=EDT_THREADS,
     )
     values = np.asarray(field, dtype=np.float64)
     values.flags.writeable = False

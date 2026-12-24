@@ -185,7 +185,8 @@ def analyze_distance_field(
         grid_generation_s: Wall-clock time the caller spent generating the grid, recorded
             under :data:`STAGE_GRID_GENERATION` when given. Converted as
             ``min_voxels_across_wall``.
-        parallel: Number of threads of the distance transform.
+        parallel: Number of threads, at least 1. The distance transform does not use it
+            (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
 
     Returns:
         The analysis result.
