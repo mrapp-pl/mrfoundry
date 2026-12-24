@@ -1360,6 +1360,10 @@ def _symmetry_warnings(
     )
 
 
+_HEIGHT_DIGIT_M: Final = 1e-5
+"""Last digit of the height of the mold in its warning, 0.01 mm: what the app shows of a length."""
+
+
 def _mold_height_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarning, ...]:
     """The height of the mold above an open top was not given (#2503)."""
     if not domain.open_tops or domain.mold_above_open_top_m is not None:
@@ -1367,7 +1371,11 @@ def _mold_height_warnings(domain: GeneratedMaterialDomain) -> tuple[RuleWarning,
     top = domain.open_tops[0]
     # The cells above an open top are not in the domain: the highest top has the fewest of them.
     above = np.count_nonzero(domain.domain.material_ids == OUTSIDE_DOMAIN_ID, axis=top.axis)
-    height_m = int(above[above > 0].min()) * domain.domain.spacing_m[top.axis]
+    layers_m = int(above[above > 0].min()) * domain.domain.spacing_m[top.axis]
+    # Rounded down to what the message and the app show: a height given as input is rounded up to
+    # whole cells, so a copied number that is a little too large would add one.
+    height_m = math.floor(round(layers_m / _HEIGHT_DIGIT_M, 6)) * _HEIGHT_DIGIT_M
+    height_m = round(height_m, 5)
     return (
         RuleWarning(
             code=WarningCode.OUT_OF_RANGE,

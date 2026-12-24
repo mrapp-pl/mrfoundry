@@ -10,6 +10,7 @@ rho*L = 5e7 J/m3, is poured at 1000 K and freezes at 800 K; the sand starts at 3
 import hashlib
 import json
 import math
+import re
 import shutil
 import tracemalloc
 from collections.abc import Iterable
@@ -1709,7 +1710,7 @@ def test_the_upper_side_of_a_level_mold_can_have_a_condition() -> None:
     with pytest.raises(ValueError, match="would close the open top"):
         run(0.1, plane)
     # A run without the workflow is refused as well.
-    with pytest.raises(ValueError, match="would close the open top"):
+    with pytest.raises(ValueError, match="would close an open top"):
         simulate_solidification(
             adiabatic.domain,
             MATERIALS,
@@ -1759,3 +1760,27 @@ def test_the_warning_gives_the_height_that_repeats_the_run() -> None:
     assert json.loads(json.dumps(again.provenance))["inputs"]["mold_above_open_top_m"] == (
         pytest.approx(0.045)
     )
+
+
+@pytest.mark.parametrize("voxels_across", [3, 6, 7, 9, 11])
+def test_the_height_in_the_warning_can_be_copied(voxels_across: int) -> None:
+    spacing_m = 0.04 / voxels_across
+    given: dict[str, Any] = {
+        "open_casting_top": True,
+        "up": (0.0, 0.0, 1.0),
+        "outer": OuterConditions(open_metal=Adiabatic()),
+        "spacing_m": spacing_m,
+    }
+    for layers in range(1, 8):
+        sand = {"sand_thickness_m": layers * spacing_m}
+        prepared = prepare_solidification(CUBE.mesh, inputs(**given, **sand))
+        # The solver is not needed for this warning.
+        [warning] = [w for w in prepared._warnings if w.quantity == MOLD_HEIGHT_QUANTITY]
+        printed = re.search(r"the mold ends (\S+) m above", warning.message)
+        assert printed is not None
+        shown = float(printed[1])
+        assert shown == warning.value == pytest.approx(layers * spacing_m, abs=1e-5)
+        again = prepare_solidification(
+            CUBE.mesh, inputs(**given, **sand, mold_above_open_top_m=shown)
+        )
+        assert again.domain.domain.shape == prepared.domain.domain.shape

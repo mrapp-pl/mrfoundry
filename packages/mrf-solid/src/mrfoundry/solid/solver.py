@@ -540,13 +540,15 @@ def _domain_warnings(domain: GeneratedMaterialDomain | MaterialDomain) -> tuple[
 def _mold_end(
     domain: GeneratedMaterialDomain | MaterialDomain, outer: OuterConditions
 ) -> Side | None:
-    """The upper side, when the height of the mold and what its surface gives off are given.
+    """The upper side, when the height of the mold and a ``Convection`` for it are given.
 
     ``Adiabatic`` does not count: a surface that takes no heat away gets as warm as the end of a
-    box that is too small, so the warning stays.
+    box that is too small, so the warning stays. ``PrescribedTemperature`` does not count either:
+    it is for verification cases, not for the surface of a mold.
 
     Raises:
-        ValueError: if a symmetry plane lies there; it would close an open top at that level.
+        ValueError: if a symmetry plane lies there: the mold ends there, and the plane would close
+            a top at that level.
     """
     if not isinstance(domain, GeneratedMaterialDomain) or domain.mold_above_open_top_m is None:
         return None
@@ -555,8 +557,9 @@ def _mold_end(
     condition = outer.sides.get(side)
     if isinstance(condition, SymmetryPlane):
         raise ValueError(
-            f"the mold ends at the upper side {side.value}, so a SymmetryPlane there would close "
-            "the open top; give the side a condition of the upper surface of the mold"
+            f"the mold ends at the upper side {side.value}, so it cannot be a SymmetryPlane, "
+            "which would close an open top at that level; give the side a condition of the upper "
+            "surface of the mold"
         )
     return side if isinstance(condition, Convection) else None
 
@@ -578,7 +581,7 @@ def _box_warnings(run: _Run, initial: InstantFill) -> list[RuleWarning]:
                 "too small, so its outer sides change the result; if the box ends at a plane "
                 "of symmetry, give that side as a SymmetryPlane; if the mold really ends at the "
                 "level of an open top, give the domain mold_above_open_top_m and that side a "
-                "condition"
+                "Convection"
             ),
         )
     ]
