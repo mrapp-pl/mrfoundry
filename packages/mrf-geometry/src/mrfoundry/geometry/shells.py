@@ -55,7 +55,7 @@ the wrong way round (:mod:`mrfoundry.geometry.mesh_cleanup`), which gives such s
 test here therefore counts how often a shell encloses a point, with the direction of each
 crossing (issue #2461). The material count then does not depend on how the triangles were paired,
 with one exception: a shell separated the wrong way round can enclose more volume inwards than
-outwards. It is then taken for an inverted body, and the material count is wrong.
+outwards. It can then be taken for an inverted body, and the material count is wrong.
 
 **Overlap.** A body overlaps other shells when one of its test points lies in their
 material (their material count there is at least one). This catches bodies with flush
@@ -111,6 +111,7 @@ __all__ = [
     "find_shells",
     "on_material_boundary",
     "overlapping_shells",
+    "self_crossing_shells",
 ]
 
 # Numerical tolerances, not physical constants.
@@ -119,6 +120,10 @@ __all__ = [
 # of the bounding-box diagonal of the mesh: far above the rounding noise of the coordinates
 # (~1e-16 of the diagonal) and far below any wall a casting model has.
 _INSIDE_OFFSET_FRACTION: Final = 1e-6
+
+# Where :func:`self_crossing_shells` tests a triangle: this fraction of the way from the middle
+# of the shared edge to the centroid. A numerical parameter, not a physical constant.
+_NEXT_TO_EDGE: Final = 1e-3
 # Shift of the ray of a point-in-shell test in x and y, as a fraction of the diagonal, so
 # that the ray misses edges and vertices; irrational ratios keep it off grid-like models.
 _RAY_SHIFT_FRACTION: Final = (1e-9 * (math.sqrt(2.0) - 1.0), 1e-9 * (math.sqrt(3.0) - 1.0))
@@ -533,6 +538,74 @@ def covered_by_own_shell(
         geometry = _ShellGeometry(mesh.vertices_m, faces, mesh.vertices_m[faces], shell.volume_m3)
         covered[own] = _enclosures(off, geometry, diagonal) > 0
     return covered
+
+
+def self_crossing_shells(mesh: SurfaceMesh, structure: ShellStructure) -> NDArray[np.bool_]:
+    """Which shells enclose material just off their own surface, next to an edge they share.
+
+    Two bodies that share a closed loop of edges can be separated the wrong way round (module
+    docstring, "Material"). The shells that result can cross themselves, and one that does so
+    covers its own triangles at an edge that lies on an edge of another shell. Only those edges
+    are looked at, so a shell that crosses itself anywhere else is not found.
+
+    Args:
+        mesh: The surface mesh the shells were found in.
+        structure: Its shells, from :func:`find_shells`; consistently oriented.
+    """
+    corners = mesh.triangles_m
+    boxes = np.array(
+        [
+            [
+                corners[shell.face_indices].min(axis=(0, 1)),
+                corners[shell.face_indices].max(axis=(0, 1)),
+            ]
+            for shell in structure.shells
+        ]
+    )
+    reach = _INSIDE_OFFSET_FRACTION * mesh.diagonal_m
+    meeting = np.all(
+        (boxes[:, None, 0] <= boxes[None, :, 1] + reach)
+        & (boxes[None, :, 0] <= boxes[:, None, 1] + reach),
+        axis=2,
+    )
+    np.fill_diagonal(meeting, False)
+    crossing = np.zeros(len(boxes), dtype=bool)
+    if not meeting.any():
+        return crossing
+    faces = mesh.faces
+    vertices = mesh.vertices_m
+    shell_of_vertex = np.empty(len(vertices), dtype=np.int64)
+    shell_of_vertex[faces] = structure.face_shell[:, None]
+    # A shared edge lies in the boxes of both shells.
+    shared = np.zeros(len(vertices), dtype=bool)
+    for k in np.flatnonzero(meeting.any(axis=1)):
+        own = np.flatnonzero(shell_of_vertex == k)
+        for j in np.flatnonzero(meeting[k]):
+            shared[own] |= np.all(
+                (vertices[own] >= boxes[j, 0] - reach) & (vertices[own] <= boxes[j, 1] + reach),
+                axis=1,
+            )
+    side_faces, side = np.nonzero(shared[faces] & shared[np.roll(faces, -1, axis=1)])
+    if not len(side_faces):
+        return crossing
+    ends = np.stack([faces[side_faces, side], faces[side_faces, (side + 1) % 3]], axis=1)
+    # The same number for vertices of different shells at the same place.
+    used, compact = np.unique(ends, return_inverse=True)
+    _, place = np.unique(vertices[used], axis=0, return_inverse=True)
+    places = np.sort(place.ravel()[compact.reshape(-1, 2)], axis=1)
+    _, edge, uses = np.unique(
+        places[:, 0] * len(used) + places[:, 1], return_inverse=True, return_counts=True
+    )
+    crowded = np.flatnonzero(uses[edge] > 2)
+    if not len(crowded):
+        return crossing
+    face = side_faces[crowded]
+    middle = vertices[ends[crowded]].mean(axis=1)
+    # On the triangle, next to the edge.
+    points = middle + _NEXT_TO_EDGE * (vertices[faces[face]].mean(axis=1) - middle)
+    covered = covered_by_own_shell(mesh, structure, points, face)
+    crossing[structure.face_shell[face[covered]]] = True
+    return crossing
 
 
 def _edge_connected_components(faces: NDArray[np.int64]) -> NDArray[np.int64]:

@@ -14,12 +14,13 @@ of whole triangles. Every returned triangle knows the triangle of the mesh it is
 Method
 ------
 
-1. **Cuts.** For every triangle ``T`` the triangles ``S`` of the other shells near it are
-   found (broad phase of :mod:`.shells`). ``S`` cuts ``T`` along the segment in which it
-   crosses the plane of ``T``, and along each of its edges that lies on that plane within the
-   contact tolerance (the outline of a body that stands on ``T``). A triangle ``S`` that lies
-   in the plane of ``T`` as a whole gives no cut: where such a patch ends, a neighbor of ``S``
-   leaves the plane and gives the edge.
+1. **Cuts.** For every triangle ``T`` the triangles ``S`` of the other shells near it are found
+   (broad phase of :mod:`.shells`), and those of its own shell if that crosses itself
+   (:func:`~mrfoundry.geometry.shells.self_crossing_shells`, issue #2461). ``S`` cuts ``T``
+   along the segment in which it crosses the plane of ``T``, and along each of its edges that
+   lies on that plane within the contact tolerance (the outline of a body that stands on ``T``).
+   A triangle ``S`` that lies in the plane of ``T`` as a whole gives no cut: where such a patch
+   ends, a neighbor of ``S`` leaves the plane and gives the edge.
 2. **Pieces.** ``T`` is split into convex pieces by the lines through those segments, one after
    the other, each only in the pieces the segment itself crosses. An extra cut does no harm;
    no segment crosses the inside of a final piece. A segment closer than the contact tolerance
@@ -65,6 +66,7 @@ from mrfoundry.geometry.shells import (
     _box_pairs,
     find_shells,
     on_material_boundary,
+    self_crossing_shells,
 )
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
@@ -203,7 +205,8 @@ def _cuts(
     triangles: NDArray[np.float64],
     noise_m: float,
 ) -> dict[int, NDArray[np.float64]]:
-    """For every triangle that other shells cut, the segments of the cuts in its plane.
+    """For every triangle that other shells, or its own self-crossing shell, cut, the segments
+    of the cuts in its plane.
 
     Returns:
         Segments of shape ``(k, 2, 3)`` by triangle, in the order of the triangles. A segment
@@ -217,11 +220,12 @@ def _cuts(
     normals = normals / np.where(flat, 1.0, lengths)[:, None]
     members = [shell.face_indices for shell in structure.shells]
     shell_boxes = np.array([[boxes[m, 0].min(axis=0), boxes[m, 1].max(axis=0)] for m in members])
+    self_crossing = self_crossing_shells(mesh, structure)
     segment_parts: list[NDArray[np.float64]] = []
     face_parts: list[NDArray[np.int64]] = []
     for i, mine in enumerate(members):
         for j, others in enumerate(members):
-            if i == j or np.any(
+            if (i == j and not self_crossing[i]) or np.any(
                 (shell_boxes[i, 0] > shell_boxes[j, 1] + contact_m)
                 | (shell_boxes[j, 0] > shell_boxes[i, 1] + contact_m)
             ):
@@ -230,6 +234,9 @@ def _cuts(
                 target = mine[a]
                 keep = ~flat[target]
                 target, other = target[keep], others[b[keep]]
+                if i == j:
+                    apart = target != other
+                    target, other = target[apart], other[apart]
                 segments, row = _segments_in_plane(
                     triangles[target, 0], normals[target], triangles[other], contact_m, noise_m
                 )

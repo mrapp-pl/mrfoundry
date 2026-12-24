@@ -71,10 +71,10 @@ a shell encloses more volume inwards than outwards and so counts as an inverted 
 was 23 % off), nor where all the triangles end up in one shell.
 
 A surface with one shell has no internal surface. Of the others, only the sample points near
-another shell are tested, and all points of a shell that crosses itself at an edge it shares with
-another shell (:func:`_self_crossing_shells`). Example: a 100 mm cube with a riser of the same
-footprint, 50 mm high, as a second body: ``A`` is 800 cm2, as for the fused 100 x 100 x 150 mm
-block, not the 1000 cm2 of both surfaces.
+another shell are tested, and all points of a shell that crosses itself at an edge it shares
+with another shell (:func:`~mrfoundry.geometry.shells.self_crossing_shells`). Example: a 100 mm
+cube with a riser of the same footprint, 50 mm high, as a second body: ``A`` is 800 cm2, as for
+the fused 100 x 100 x 150 mm block, not the 1000 cm2 of both surfaces.
 
 Where the faces of two overlapping bodies coincide with the material on the same side (a
 riser flush with a side of the casting it reaches into), both copies lie on the boundary of
@@ -121,9 +121,9 @@ from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
 from mrfoundry.geometry.shells import (
     ShellRole,
     ShellStructure,
-    covered_by_own_shell,
     find_shells,
     on_material_boundary,
+    self_crossing_shells,
 )
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.voxel_grid import VoxelGrid
@@ -185,9 +185,6 @@ _NEIGHBOR_OFFSETS: Final = np.array(list(np.ndindex(3, 3, 3)), dtype=np.int64) -
 # above the offset of that test (1e-6 of the diagonal), so the filter never skips a point
 # the test could find internal; a software parameter for speed only.
 _NEAR_OTHER_SHELL_FRACTION: Final = 1e-3
-# Where :func:`_self_crossing_shells` tests a triangle: this fraction of the way from the middle
-# of the shared edge to the centroid. A numerical parameter, not a physical constant.
-_NEXT_TO_EDGE: Final = 1e-3
 # Largest distance, as a fraction of the bounding-box diagonal, at which a sample point lies
 # on a triangle of another shell (module docstring, "Internal surface"). It must stay below
 # the offset of the material-boundary test (1e-6 of the diagonal): a point is dropped only
@@ -723,7 +720,7 @@ class _MaterialBoundary:
         normals[with_area] /= lengths[with_area, None]
         normals[~with_area] = 0.0
         coincident = _COINCIDENT_FRACTION * mesh.diagonal_m
-        self_crossing = _self_crossing_shells(mesh, structure, boxes, meeting, reach)
+        self_crossing = self_crossing_shells(mesh, structure)
         partner_start, partner_faces = _coplanar_partners(
             corners,
             normals,
@@ -865,59 +862,6 @@ class _MaterialBoundary:
             result[point[hit]] = True
             start = stop
         return result
-
-
-def _self_crossing_shells(
-    mesh: SurfaceMesh,
-    structure: ShellStructure,
-    boxes: NDArray[np.float64],
-    meeting: NDArray[np.bool_],
-    reach: float,
-) -> NDArray[np.bool_]:
-    """Which shells enclose material just off their own surface, next to an edge they share.
-
-    Two bodies that share a closed loop of edges can be separated the wrong way round (module
-    docstring, "Internal surface"). The shells that result can cross themselves, and one that
-    does so covers its own triangles at an edge that lies on an edge of another shell. Only
-    those edges are looked at, so a shell that crosses itself anywhere else is not found.
-    """
-    crossing = np.zeros(len(boxes), dtype=bool)
-    if not meeting.any():
-        return crossing
-    faces = mesh.faces
-    vertices = mesh.vertices_m
-    shell_of_vertex = np.empty(len(vertices), dtype=np.int64)
-    shell_of_vertex[faces] = structure.face_shell[:, None]
-    # A shared edge lies in the boxes of both shells.
-    shared = np.zeros(len(vertices), dtype=bool)
-    for k in np.flatnonzero(meeting.any(axis=1)):
-        own = np.flatnonzero(shell_of_vertex == k)
-        for j in np.flatnonzero(meeting[k]):
-            shared[own] |= np.all(
-                (vertices[own] >= boxes[j, 0] - reach) & (vertices[own] <= boxes[j, 1] + reach),
-                axis=1,
-            )
-    side_faces, side = np.nonzero(shared[faces] & shared[np.roll(faces, -1, axis=1)])
-    if not len(side_faces):
-        return crossing
-    ends = np.stack([faces[side_faces, side], faces[side_faces, (side + 1) % 3]], axis=1)
-    # The same number for vertices of different shells at the same place.
-    used, compact = np.unique(ends, return_inverse=True)
-    _, place = np.unique(vertices[used], axis=0, return_inverse=True)
-    places = np.sort(place.ravel()[compact.reshape(-1, 2)], axis=1)
-    _, edge, uses = np.unique(
-        places[:, 0] * len(used) + places[:, 1], return_inverse=True, return_counts=True
-    )
-    crowded = np.flatnonzero(uses[edge] > 2)
-    if not len(crowded):
-        return crossing
-    face = side_faces[crowded]
-    middle = vertices[ends[crowded]].mean(axis=1)
-    # On the triangle, next to the edge.
-    points = middle + _NEXT_TO_EDGE * (vertices[faces[face]].mean(axis=1) - middle)
-    covered = covered_by_own_shell(mesh, structure, points, face)
-    crossing[structure.face_shell[face[covered]]] = True
-    return crossing
 
 
 def _coplanar_partners(

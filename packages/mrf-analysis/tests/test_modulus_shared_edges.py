@@ -215,3 +215,22 @@ def test_bodies_separated_the_wrong_way_round_keep_the_area(
         result = casting_modulus(grid, surface)
         assert result.cooling_area_m2 == pytest.approx(area_mm2 * MM**2, rel=AREA_RTOL)
         assert result.warnings == ()
+
+
+def test_bodies_separated_the_wrong_way_round_keep_the_field_and_the_zones() -> None:
+    # The shell that crosses itself has to be cut by its own triangles, too: uncut, whole
+    # triangles inside the metal stayed and the field was up to 14 mm too small.
+    separate, _ = _plate_with_boss_and_cup(35.0)
+    wrong, _ = separate_touching_bodies(
+        SurfaceMesh.from_arrays(separate.vertices_m, separate.faces)
+    )
+    analyses = [
+        find_hot_spots(distance_field_m(generate_voxel_grid(mesh, SPACING_M).grid))
+        for mesh in (separate, wrong)
+    ]
+    np.testing.assert_allclose(analyses[1].field.values_m, analyses[0].field.values_m, atol=1e-9)
+    moduli = [
+        [zone.modulus_m for zone in zone_moduli(analysis, mesh)]
+        for analysis, mesh in zip(analyses, (separate, wrong), strict=True)
+    ]
+    assert moduli[1] == pytest.approx(moduli[0], rel=AREA_RTOL)
