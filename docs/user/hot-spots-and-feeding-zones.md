@@ -45,6 +45,18 @@ here means *thickest place in the geometric sense*. Whatever you decide from it,
 label in mind; the report will have to carry it too (see [Not yet](#not-yet)). The panel of the app
 carries it already (see below).
 
+**Junctions of bars can be missed.** A place where several bars meet can freeze last although it is
+no thicker than the bars. The analysis may then find no hot spot there, and it gives no warning.
+Look for such junctions yourself, or check them with a solidification simulation (neither the app
+nor the `mrf` command offers one yet). A junction of walls is thicker than the walls, but a coarse
+grid can miss it; a finer voxel spacing finds it more reliably.
+
+**The modulus of a zone includes its thin walls.** They pull it down, and no warning says so. A plate
+of 120 x 120 x 8 mm with a block of 40 x 40 mm in its middle, 40 mm high in total, is one zone with
+a modulus of about 4.4 mm, while a separate block of 40 x 40 x 40 mm has 6.7 mm. A riser sized from
+the modulus of such a zone can freeze before the thick part. Calculate the modulus of the thick part
+by hand instead, and do not count the area where the wall joins it as cooling surface.
+
 ## How to read the table
 
 For each zone the step gives:
@@ -142,6 +154,19 @@ a neck only slightly thinner. "A feeding zone holds a local maximum N mm high th
 the hot spot threshold; it may be a separate hot spot that the grid does not resolve. Repeat
 the analysis with a finer voxel spacing." The zone, and its modulus, may then cover two hot
 spots.
+
+**The zones share metal in an arbitrary way.** Metal without a hot spot of its own, such as a wall
+that joins several bosses or a bar between two blocks, can go as a whole to one zone. When it is
+joined to several zones equally well, the choice is arbitrary, and equal bosses can get very
+different zones. Equally well means that the radii of the narrowest places on the way differ by no
+more than half a voxel diagonal. A zone with more than 10 % of such volume warns: "N % of the volume
+of a feeding zone could as well belong to another zone: the grid cannot tell to which one it is
+joined best. Equal parts of the casting can get different zones, so do not rely on the volume and
+the modulus of these zones. A finer voxel spacing may not change that."
+[`mrf hot-spots`](../cli.md#mrf-hot-spots) also names the other zones. Their volume and modulus
+depend on the choice too, although only the zone that got the metal warns. For a riser, calculate
+the modulus of the thick part by hand. No warning is no proof that the zones are shared out evenly:
+equal bosses on a common wall can still get zones that differ by nearly a factor of 2.
 
 **The voxel volume does not match the model.** The zone moduli take their volume from voxels
 and their cooling area from the surface. If the voxel volume of all zones together differs
@@ -351,16 +376,19 @@ result, and a new analysis or new zones drop them.
   zone carries a riser, it says "Every zone carries a riser, so there is no route to check." and
   shows no table.
 
-The route table has one row for each zone without a riser, with these columns (Polish headers
-in parentheses): Zone (Strefa), Riser zone (Strefa z nadlewem), Route (Droga), "Narrowest neck
+The route table has one row for each zone without a riser, with these columns (Polish headers in
+parentheses): Zone (Strefa), Riser zone (Strefa z nadlewem), Route (Droga), "Narrowest neck
 (mm)" (Najwęższe przewężenie (mm)), "Largest deficit (mm)" (Największy niedobór (mm)) and
 "Inversion (mm)" (Odwrócenie (mm)). The header tooltips explain them: the riser zone is the one
 the route ends at, empty for an unfed zone; the route is the zones from this zone to the riser
 zone, written "2 → 1"; the narrowest neck is the radius of the narrowest neck on the route; the
-largest deficit is how much thinner the worst neck of the route is than the thickest hot spot
-it has to feed, the padding it would need; the inversion is how much thicker a zone farther
-from the riser is than a zone nearer to it, empty when the hot spots grow toward the riser. An
-unfed zone shows an em dash in the last five columns.
+largest deficit is how much thinner the worst neck of the route is than the thickest hot spot it
+has to feed, the padding it would need; the inversion is how much thicker a zone farther from
+the riser is than a zone nearer to it. It is empty when there is no such difference, or when it
+is too small for the grid to tell: at most half a voxel diagonal, or at most the hot spot
+threshold (never more than a whole diagonal) when the distances were not measured to the
+surface. The grid cannot tell then which zone is thicker. The warnings of `mrf hot-spots` name
+that difference. An unfed zone shows an em dash in the last five columns.
 
 **A question before a large convergence check.** The check at h/2 builds a grid with about
 eight times as many voxels (the cube of the refinement factor, 2). Its time and memory were
