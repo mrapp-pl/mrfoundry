@@ -1331,9 +1331,8 @@ options:
   --force               overwrite the results file if it exists
 ```
 
-The input file is in SI units: meters, seconds and **kelvin**. The module docstring of
-[`mrfoundry.app.solidification_input_file`](../packages/mrf-app/src/mrfoundry/app/solidification_input_file.py)
-lists every key. No physical value has a default. The pour temperature and the mold temperature can
+The input file is in SI units: meters, seconds and **kelvin**. The user guide has
+[a template with every key](user/solidification.md#all-keys). No physical value has a default. The pour temperature and the mold temperature can
 also come from the profile; a value without source keys is used and gives a warning.
 
 **Every value in this example is fictitious**: none is a value of a real alloy, sand or foundry, and
@@ -1358,16 +1357,19 @@ unit = "mm"
 
 ```text
 $ mrf solidify cube.mrcast --inputs solidify.toml --profile profile -o cube.h5 --yes
+warning: the materials come from the foundry profile 'fictitious_solidification' r1, which is a draft: its values are not reviewed and released
 input pour temperature: 1000 K (726.85 degC), source keys: FakePour2000
 input mold temperature: 300 K (26.85 degC), source keys: FakeMold2000
 input sand: fictitious_sand, 20 mm on every side
 input end time: 1000 s, or when all metal is solid
-input body riser 1: riser, riser.stl
+input body riser 1: riser, 20 x 20 x 20 mm, riser.stl
+casting size in voxels: 40 x 40 x 40 mm
 voxel size: 5 x 5 x 5 mm
 estimate cells: 5120, 576 of them metal
 estimate memory: 2.3 MB
 estimate time steps: at most 48000 of 0.02083 s
-estimate duration: at most about 6.218 s on this computer
+estimate duration: at most about 5.906 s on this computer
+result: all metal is solid
 model: simulation of the heat flow, not compared with measured castings
 stored: nothing is stored in the project
 alloy: fictitious_alloy
@@ -1375,11 +1377,10 @@ pour temperature: 1000 K (726.85 degC), from the input file, source keys: FakePo
 mold temperature: 300 K (26.85 degC), from the input file, source keys: FakeMold2000
 all metal solid after: 6.416 s
 casting: solid after 6.416 s, volume 64 cm3
-risers: solid after 3.485 s, volume 8 cm3
+risers: the last one solid after 3.485 s, volume 8 cm3
 last place to freeze: x 17.5, y 17.5, z 22.5 mm, in the casting
-warnings: 4
+warnings: 4, 1 of them printed before the run
 wrote cube.h5
-warning: the materials come from the foundry profile 'fictitious_solidification' r1, which is a draft: its values are not reviewed and released
 warning: contact_fictitious_sand.heat_transfer_coefficient_w_per_m2_k has low confidence (origin: literature)
 warning: the heat that evaporates moisture in fictitious_sand is not modeled; it counts only if the specific heat and conductivity tables of the sand include it, which the materials data does not say
 warning: the grid is coarse for the heat that fictitious_sand takes up: its heated layer was about 0.5 voxels thick when the last metal became solid, and at least 4 are needed. In test cases with fictitious materials the last solidification time was then too long by up to 190 %. On curved or oblique walls, next to a chill and where a wall is not a whole number of voxels it can also be too short. In the last case, and in a mold that conducts several times better when hot, the error can be larger. Regions that are solid earlier are less exact. Try voxels of about 0.00063 m or smaller. A run without this warning can still be inexact: compare the times of two voxel sizes
@@ -1389,32 +1390,42 @@ note: warnings above that the results file does not hold: 1 of 4; keep this outp
 - **Order of the checks.** Before anything long starts, everything that is missing in the file, the
   project and the profile is named in one `error:` with a line for each value. Only a missing heat
   transfer coefficient between two materials is found later, when the grid shows that they touch.
-- **The lines before the run** show the inputs of the file, the voxel size and an estimate. Check the
-  temperatures and lengths there: they are repeated in degC and mm. The time steps and the duration
+- **The lines before the run** show the inputs of the file, the size of every body, the voxel size and
+  an estimate. Check the temperatures and lengths there: they are repeated in degC and mm. What the
+  program already finds wrong or doubtful is a `warning:` at this point. The time steps and the duration
   are upper limits, up to `end_time_s`; the run ends sooner when all metal is solid, unless the file
   has `stop_when_solid = false`. `--estimate-only` stops after these lines.
 - **The question.** On a terminal `mrf solidify` asks `start the run? [y/N]`; the answer no ends it
   with exit code 1. `--yes` starts without asking. A script has nobody to ask: without `--yes` or
   `--estimate-only` the command ends with exit code 2 before it reads a file. `--max-minutes` and
   `--max-memory-mb` refuse a run whose estimate is larger (exit code 1), also with `--yes`.
+- **`result:`** is the first line after the run. It says `INCOMPLETE` when not all metal was solid at
+  `end_time_s`, or when you stopped the run before that.
 - **Ctrl-C** during the simulation ends it after the current time step. The result so far is printed
   and written to the results file, with the line `stopped by Ctrl-C at:`, and the command still ends
-  with `error: interrupted` and exit code 130. A second Ctrl-C ends it without a result.
+  with `error: interrupted` and exit code 130. A Ctrl-C while the result is written waits for that. A
+  second Ctrl-C ends the command at once, without a result.
 - **The times** are those of a kind of metal, not of a single body: with two risers the line `risers:`
-  has the time of the later one.
+  has the time of the one that freezes last, and nothing says when the other one was solid
+  ([#2569](https://github.com/mrapp-pl/mrfoundry/issues/2569)).
 - **`last place to freeze`** is the center of the voxel with the latest time. When several places
   freeze at the same time, only one of them is given. In the example it is a voxel next to the axis of
   the cube, not a point on it.
 - **Not all metal solid** at `end_time_s` is not an error (exit code 0). The line `all metal solid
   after:` then says `not reached`, with the share of the metal that was not solid.
-- **The warnings** go to stderr in full; the `warnings:` line counts them. In the example the voxels
+- **The volume** is that of the voxels. It differs from the volume of the model when they are coarse.
+- **The warnings** go to stderr in full; the `warnings:` line counts them, those before the run
+  included. In the example the voxels
   are far too coarse, and a warning says so: the times printed are then wrong, not only less exact.
 - **The results file** (`-o`) holds the whole result as HDF5, described in
   [solidification-results-format.md](solidification-results-format.md). It does not hold the warnings
   about the inputs, the profile and the bodies
   ([#2551](https://github.com/mrapp-pl/mrfoundry/issues/2551)); a `note:` counts them. An existing file is
-  replaced only with `--force`, and the project, the input file and the models of the bodies never.
-  When it cannot be written after the run, the summary is still printed, followed by an `error:`.
+  replaced only with `--force`, and the project, the input file, the models of the bodies, the files of
+  the profile and anything that is not a regular file never. A file that another program makes under
+  the same name during the run is kept, and the result gets a number in its name. A folder that cannot
+  be written and too little disk space are an `error:` before the run. When writing fails all the same,
+  the summary is still printed, followed by an `error:`.
 - **The installed program** cannot write the results file yet, because it does not contain h5py
   ([#2435](https://github.com/mrapp-pl/mrfoundry/issues/2435)). `-o` is then refused before the run;
   `--no-file` prints the summary. In a checkout, `uv sync --all-packages` installs h5py.
@@ -1573,8 +1584,8 @@ an error, with the same message as `mrf profile check`). `mrf profile check` run
 `tools/check_profile.py`: schema, units, origins, sources, references, `applies_to` conflicts and
 the content hash, against the public materials and constants. Releasing a profile
 (`tools/check_profile.py --release`) writes into the profile and stays in the tool. Besides
-`mrf profile`, only `mrf set-alloy --profile DIR` takes a profile (see
-[`mrf set-alloy`](#mrf-set-alloy)).
+`mrf profile`, `mrf set-alloy --profile DIR` and `mrf solidify --profile DIR` take a profile (see
+[`mrf set-alloy`](#mrf-set-alloy) and [`mrf solidify`](#mrf-solidify)).
 
 ```text
 $ mrf profile --help

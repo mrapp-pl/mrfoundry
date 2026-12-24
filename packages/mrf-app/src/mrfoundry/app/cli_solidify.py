@@ -22,8 +22,12 @@ whose estimate is larger.
 While it runs, a line on stderr that is written again and again shows the progress, only when
 stderr is a terminal. Ctrl-C ends the run after the current step: the result up to that time is
 printed and stored like a finished one, with its warning, and the command then ends as interrupted,
-so that a script does not go on with it. A second Ctrl-C, or one before the run has started, ends
-the command without a result.
+so that a script does not go on with it. One that comes while the result is stored or printed waits
+for that. A second Ctrl-C, or one before the run has started, ends the command without a result.
+
+A place where the results file could not be written is refused before the run. After it, nothing
+that fails keeps the rest from being done: a stdout without a reader does not stop a run with
+``-o``, and a result that cannot be stored is still printed.
 
 ``-o`` stores the whole result as an HDF5 file (``docs/solidification-results-format.md``). It
 needs h5py, which the installed program does not have yet (issue #2435); this is checked first. The
@@ -38,10 +42,13 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import os
 import re
+import shutil
 import signal
 import sys
-from collections.abc import Callable, Iterator, Mapping
+import tempfile
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import partial
 from pathlib import Path
 from types import FrameType
@@ -51,7 +58,7 @@ from mrfoundry.app.cli_analysis import print_progress
 from mrfoundry.app.cli_args import EXIT_ERROR, EXIT_OK, EXIT_USAGE, positive_length
 from mrfoundry.app.cli_gating import _require_replaceable, _same_file
 from mrfoundry.app.cli_profile import public_layer
-from mrfoundry.app.path_checks import path_is_file
+from mrfoundry.app.path_checks import path_exists, path_is_file
 from mrfoundry.core.materials import MaterialLoadError, load_materials
 from mrfoundry.core.profile import (
     ProfileLoadError,
@@ -67,7 +74,11 @@ if TYPE_CHECKING:
     # ``mrf --help`` and the commands without a model do not need.
     from mrfoundry.app.solidification_input_file import SolidificationInputFile
     from mrfoundry.app.solidification_rows import EstimateRows, SolidificationRows, TimeCell
+    from mrfoundry.geometry.model_readers import ReaderRegistry
+    from mrfoundry.project import LoadedProject
+    from mrfoundry.solid import OuterCondition
     from mrfoundry.workflow import (
+        MoldAssemblyBody,
         PreparedSolidification,
         RunProgress,
         SolidificationRun,
@@ -104,6 +115,16 @@ _CLASS_NAMES: Final[Mapping[str, str]] = {
 }
 """Python classes that a text of the workflow can name, as the input file calls them."""
 
+_REMEDIES: Final[Mapping[str, str]] = {
+    "alloy_id:": "; mrf set-alloy stores it in the project",
+    "up:": "; mrf set-mold --top stores the mold top in the project",
+    "outer.open_metal:": (
+        "; give the table [outer.open_metal] with kind, heat_transfer_coefficient_w_per_m2_k, "
+        "environment_temperature_k and source"
+    ),
+}
+"""What helps for a missing input, by the start of its line in ``MissingInputsError``."""
+
 _KELVIN: Final = re.compile(r"\d K\b")
 
 _INPUT_DIGITS: Final = 12
@@ -111,6 +132,16 @@ _INPUT_DIGITS: Final = 12
 rounding of a unit conversion."""
 
 _BYTES_PER_MB: Final = 1_000_000
+
+_BYTES_PER_CELL_AND_STATE: Final = 16
+_BYTES_PER_CELL: Final = 17
+"""Size of the fields of a results file (``docs/solidification-results-format.md``)."""
+
+_STATES_WITHOUT_OUTPUT_TIMES: Final = 2
+"""The states a run stores besides those asked for, at most: its start and its end."""
+
+_DEFAULT_COLUMNS: Final = 80
+"""Width of a terminal that does not tell its own."""
 
 _NO_TERMINAL: Final = (
     "there is no terminal to ask whether to start the run: give --yes to start it without the "
@@ -200,37 +231,23 @@ def _thread_count(text: str) -> int:
     return count
 
 
-def run_solidify(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    """Run ``mrf solidify``; errors are raised as the exceptions ``cli.main`` reports."""
+def run_solidify(args: argparse.Namespace, out: TextIO | None, err: TextIO) -> int:
+    """Run ``mrf solidify``; errors are raised as the exceptions ``cli.main`` reports.
+
+    ``out`` is ``None`` when ``mrf`` runs without a stdout.
+    """
     if not args.yes and not args.estimate_only and not _can_ask(err):
         print(f"error: {_NO_TERMINAL}", file=err)
         return EXIT_USAGE
     try:
         from mrfoundry.app.solidification_input_file import (
             SolidificationInputFileError,
-            missing_inputs,
             read_solidification_input_file,
-        )
-        from mrfoundry.solid import (
-            NativeUpdateStep,
-            ResultsFileError,
-            save_solidification_result,
         )
     except ImportError as exc:
         raise ValueError(str(exc)) from exc  # reported like any other error, see cli.main()
     from mrfoundry.app.model_readers import build_reader_registry
-    from mrfoundry.app.solidification_rows import (
-        estimate_rows,
-        solidification_rows,
-        spacing_mm_texts,
-    )
-    from mrfoundry.mesh.errors import CellLimitError
-    from mrfoundry.workflow import (
-        MissingInputsError,
-        RunLimits,
-        RunRefusedError,
-        prepare_solidification,
-    )
+    from mrfoundry.app.solidification_rows import casting_size_m, estimate_rows, spacing_mm_texts
 
     # The check and its text are the ones of cli._require_project_file (``cli`` imports this
     # module, so it cannot be imported from there).
@@ -241,12 +258,7 @@ def run_solidify(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     if output is not None:
         _require_h5py()
         _require_replaceable("results", output, project, inputs_path, overwrite=args.force)
-    limits = RunLimits(
-        max_duration_s=None if args.max_minutes is None else min_to_s(args.max_minutes),
-        max_memory_bytes=(
-            None if args.max_memory_mb is None else max(1, int(args.max_memory_mb * _BYTES_PER_MB))
-        ),
-    )
+        _require_results_place(output, args)
 
     registry = build_reader_registry()
     try:
@@ -259,17 +271,79 @@ def run_solidify(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         loaded = load_project(project)
         resolver = _resolver(args)
         bodies = given.load_bodies(registry)
-        missing = missing_inputs(loaded, given, bodies.bodies, registry=registry, resolver=resolver)
-        if missing:
-            raise ValueError(_missing_text(missing, inputs_path, args))
-        inputs = given.to_inputs(bodies.bodies)
     except SolidificationInputFileError as exc:
         raise ValueError(str(exc)) from exc
+    prepared = _prepare(args, loaded, given, bodies.bodies, registry, resolver, err)
+    if output is not None:
+        _require_room(output, prepared, given)
 
+    shown = _unique([*bodies.warnings, *(warning.message for warning in prepared.warnings)])
+    _print_warnings(shown, err)
+    printer = _Printer(out)
+    printer.show(
+        [
+            *input_lines(given, bodies.bodies),
+            f"casting size in voxels: {_size(casting_size_m(prepared.domain.domain))}",
+            f"voxel size: {' x '.join(spacing_mm_texts(prepared.domain.domain))} mm",
+            *estimate_lines(
+                estimate_rows(prepared.estimate), may_end_earlier=given.stop_when_solid
+            ),
+        ]
+    )
+    if args.estimate_only:
+        printer.show([f"warnings: {len(shown)}"])
+        printer.raise_failure()
+        return EXIT_OK
+    if output is None:
+        printer.raise_failure()  # nobody would see the result
+    if not args.yes and not _confirmed(err):
+        printer.show(["not started"])
+        printer.raise_failure()
+        return EXIT_ERROR
+
+    with _stop_on_ctrl_c() as interrupted:
+        run = _simulate(prepared, err, interrupted)
+        _finish(run, shown, output, printer, err, overwrite=args.force)
+        if interrupted():
+            raise KeyboardInterrupt  # cli.main ends the program as for any other Ctrl-C
+    printer.raise_failure()
+    return EXIT_OK
+
+
+def _prepare(
+    args: argparse.Namespace,
+    project: LoadedProject,
+    given: SolidificationInputFile,
+    bodies: Sequence[MoldAssemblyBody],
+    registry: ReaderRegistry,
+    resolver: ProfileResolver | None,
+    err: TextIO,
+) -> PreparedSolidification:
+    """Check the inputs and make the grid; every error is in the words of the input file."""
+    from mrfoundry.app.solidification_input_file import missing_inputs
+    from mrfoundry.mesh.errors import CellLimitError
+    from mrfoundry.solid import NativeUpdateStep
+    from mrfoundry.workflow import (
+        MissingInputsError,
+        RunLimits,
+        RunRefusedError,
+        prepare_solidification,
+    )
+
+    inputs_path = args.inputs
+    limits = RunLimits(
+        max_duration_s=None if args.max_minutes is None else min_to_s(args.max_minutes),
+        max_memory_bytes=(
+            None if args.max_memory_mb is None else max(1, int(args.max_memory_mb * _BYTES_PER_MB))
+        ),
+    )
     try:
-        prepared = prepare_solidification(
-            loaded,
-            inputs,
+        missing = missing_inputs(project, given, bodies, registry=registry, resolver=resolver)
+        if missing:
+            raise MissingInputsError(missing)
+        return prepare_solidification(
+            project,
+            given.to_inputs(bodies),
             registry=registry,
             resolver=resolver,
             limits=limits,
@@ -284,8 +358,8 @@ def run_solidify(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         # The rest of its text is about an argument that the command does not have.
         reason = str(exc).split(";", 1)[0]
         raise ValueError(
-            f"{reason}; give a larger spacing_m or a smaller sand_thickness_m in {inputs_path} "
-            "(both are in meters)"
+            f"{reason}; check the unit of every body and of the casting, and spacing_m and "
+            f"sand_thickness_m (both in meters) in {inputs_path}"
         ) from exc
     except (ValueError, ProfileResolutionError) as exc:
         text = _in_file_words(str(exc))
@@ -293,44 +367,87 @@ def run_solidify(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             text += " (temperatures in the input file are in K, not in degC)"
         raise ValueError(f"solidification run with {inputs_path}: {text}") from exc
 
-    for line in [
-        *input_lines(given),
-        f"voxel size: {' x '.join(spacing_mm_texts(prepared.domain.domain))} mm",
-        *estimate_lines(estimate_rows(prepared.estimate), may_end_earlier=given.stop_when_solid),
-    ]:
-        print(line, file=out)
-    out.flush()  # before the question and the run, which can take hours
-    if args.estimate_only:
-        for text in bodies.warnings:
-            print(f"warning: {text}", file=err)
-        return EXIT_OK
-    if not args.yes and not _confirmed(err):
-        print("not started", file=out)
-        return EXIT_ERROR
 
-    run = _simulate(prepared, err)
+def _finish(
+    run: SolidificationRun,
+    shown: tuple[str, ...],
+    output: Path | None,
+    printer: _Printer,
+    err: TextIO,
+    *,
+    overwrite: bool,
+) -> None:
+    """Store and print the result, and its warnings that were not ``shown`` before the run.
+
+    Whatever fails, the rest is still done: the run can have taken hours.
+    """
+    from mrfoundry.app.solidification_rows import solidification_rows
+    from mrfoundry.solid import ResultsFileError, save_solidification_result
+
     not_saved: Exception | None = None
+    target = output
     if output is not None:
-        try:  # first: a closed stdout must not lose the result
-            save_solidification_result(run.result, output)
+        try:
+            target = output if overwrite else _free_name(output)
+            save_solidification_result(run.result, target)
         except (OSError, ValueError, MemoryError, ResultsFileError) as exc:
-            not_saved = exc  # the summary of a long run is printed all the same
-    warnings = tuple(dict.fromkeys([*bodies.warnings, *warning_texts(run)]))
-    lines = [*solidification_lines(run, solidification_rows(run)), f"warnings: {len(warnings)}"]
-    if output is not None and not_saved is None:
-        lines.append(f"wrote {output}")
-    for line in lines:
-        print(line, file=out)
-    for text in warnings:
-        print(f"warning: {text}", file=err)
+            not_saved = exc
+    warnings = _unique([*shown, *warning_texts(run)])
+    before = f", {len(shown)} of them printed before the run" if shown else ""
+    lines = [
+        *solidification_lines(run, solidification_rows(run)),
+        f"warnings: {len(warnings)}{before}",
+    ]
+    if target is not None and not_saved is None:
+        lines.append(f"wrote {target}")
+    printer.show(lines)
+    _print_warnings(warnings[len(shown) :], err)
     if not_saved is not None:
         raise ValueError(f"the results file was not written: {not_saved}") from not_saved
-    if output is not None:
+    if target is not None:
+        if target != output:
+            print(
+                f"note: {output} was made by another program during the run and is kept; the "
+                f"result is in {target}",
+                file=err,
+            )
         _print_warnings_not_in_file(run, warnings, err)
-    if run.result.stopped_by_caller:
-        out.flush()
-        raise KeyboardInterrupt  # cli.main ends the program as for any other Ctrl-C
-    return EXIT_OK
+
+
+class _Printer:
+    """Prints to stdout; a write that fails is kept, so that it does not stop what follows."""
+
+    def __init__(self, out: TextIO | None) -> None:
+        self._out = out
+        self._failure: OSError | ValueError | None = None
+
+    def show(self, lines: Sequence[str]) -> None:
+        if self._out is None or self._failure is not None:
+            return
+        try:
+            for line in lines:
+                print(line, file=self._out)
+            self._out.flush()  # the question or a run of hours can follow
+        except (OSError, ValueError) as exc:  # ValueError: a closed stream
+            self._failure = exc
+
+    def raise_failure(self) -> None:
+        """Raise the failure for ``cli.main``, which knows how to report it."""
+        if self._failure is not None:
+            raise self._failure
+
+
+def _unique(texts: Iterable[str]) -> tuple[str, ...]:
+    """``texts`` in the words of the input file, each once.
+
+    Two inputs can have the same warning, such as two temperatures of one draft profile.
+    """
+    return tuple(dict.fromkeys(_in_file_words(text) for text in texts))
+
+
+def _print_warnings(texts: Sequence[str], err: TextIO) -> None:
+    for text in texts:
+        print(f"warning: {text}", file=err)
 
 
 # --- before the run -------------------------------------------------------------------------
@@ -362,6 +479,65 @@ def _require_h5py() -> None:
         ) from exc
 
 
+def _require_results_place(output: Path, args: argparse.Namespace) -> None:
+    """Refuse, before the run, a place where the results file could not or must not be written."""
+    target = Path(os.path.realpath(output))
+    if path_exists(target) and not path_is_file(target):
+        # Checked for a device such as /dev/null, too: writing would replace it by a file.
+        raise ValueError(
+            f"the results file cannot replace {output}, which is not a regular file; use "
+            "--no-file for no results file"
+        )
+    for name, folder in (
+        ("--profile", args.profile),
+        ("--public-materials", args.public_materials),
+    ):
+        if folder is not None and target.is_relative_to(os.path.realpath(folder)):
+            raise ValueError(f"the results file cannot be in the folder of {name}: {output}")
+    try:
+        with tempfile.TemporaryFile(dir=target.parent):
+            pass
+    except OSError as exc:
+        raise ValueError(
+            f"the results file cannot be written to {target.parent}: {exc.strerror or exc}"
+        ) from exc
+
+
+def _require_room(
+    output: Path, prepared: PreparedSolidification, given: SolidificationInputFile
+) -> None:
+    """Refuse, before the run, a result that is too large for the file or for the disk."""
+    from mrfoundry.solid import DEFAULT_MAX_RESULTS_BYTES
+
+    states = len(given.output_times_s) + _STATES_WITHOUT_OUTPUT_TIMES
+    needed = (_BYTES_PER_CELL_AND_STATE * states + _BYTES_PER_CELL) * prepared.estimate.cells
+    limits = [(DEFAULT_MAX_RESULTS_BYTES, "the largest results file")]
+    with contextlib.suppress(OSError):
+        limits.append(
+            (shutil.disk_usage(Path(os.path.realpath(output)).parent).free, "the free disk space")
+        )
+    for limit, name in limits:
+        if needed > limit:
+            raise ValueError(
+                f"the results file would need up to {_megabytes(needed)} MB, more than {name}, "
+                f"{_megabytes(limit)} MB; give fewer output_times_s or a larger spacing_m in "
+                f"the input file, or use --no-file"
+            )
+
+
+def _free_name(output: Path) -> Path:
+    """``output``, or a name beside it when another program has made that file meanwhile."""
+    free, number = output, 2
+    while path_exists(free):
+        free = output.with_name(f"{output.stem}-{number}{output.suffix}")
+        number += 1
+    return free
+
+
+def _megabytes(size: float) -> str:
+    return format_significant(size / _BYTES_PER_MB)
+
+
 def _resolver(args: argparse.Namespace) -> ProfileResolver | None:
     """The materials and values of the profile, or of the public layer alone without one."""
     public_dir: Path | None = args.public_materials
@@ -383,21 +559,26 @@ def _resolver(args: argparse.Namespace) -> ProfileResolver | None:
         raise ValueError(str(exc)) from exc
 
 
-def _missing_text(missing: tuple[str, ...], inputs_path: Path, args: argparse.Namespace) -> str:
+def _missing_text(missing: tuple[str, ...], inputs_path: str, args: argparse.Namespace) -> str:
     materials = (
         "materials come from a foundry profile, given with --profile"
         if args.profile is None
-        else f"material data belongs in the foundry profile {args.profile}"
+        else f"material data belongs in the foundry profile '{args.profile}'"
     )
     head = f"inputs are missing in {inputs_path} (there are no defaults; {materials}):"
-    return "\n".join([head, *(f"- {line}" for line in missing)])
+    return "\n".join([head, *(f"- {line}{_remedy(line)}" for line in missing)])
+
+
+def _remedy(line: str) -> str:
+    """How to give the missing input that ``line`` names, when its text does not say it."""
+    return next((text for key, text in _REMEDIES.items() if line.startswith(key)), "")
 
 
 def _in_megabytes(text: str) -> str:
     """The text of a refused run with its sizes in MB, as ``--max-memory-mb`` takes them."""
     return re.sub(
         r"(\d+) bytes",
-        lambda found: f"{format_significant(int(found[1]) / _BYTES_PER_MB)} MB",
+        lambda found: f"{_megabytes(int(found[1]))} MB",
         text,
     )
 
@@ -406,23 +587,26 @@ def _in_file_words(text: str) -> str:
     """``text`` of the workflow with the kinds of the input file instead of its Python classes."""
     for name, kind in _CLASS_NAMES.items():
         text = re.sub(rf"\b{name}\b", kind, text)
-    return text
+    return text.replace("has no source yet (TODO(source))", "has no source").replace(
+        " (TODO(source))", ""
+    )
 
 
 # --- the run --------------------------------------------------------------------------------
 
 
-def _simulate(prepared: PreparedSolidification, err: TextIO) -> SolidificationRun:
+def _simulate(
+    prepared: PreparedSolidification, err: TextIO, stop_requested: Callable[[], bool]
+) -> SolidificationRun:
     line = _ProgressLine(err)
-    with _stop_on_ctrl_c() as stop_requested:
-        try:
-            return prepared.run(
-                report_stage=lambda stage: print_progress(_stage_text(stage), err),
-                report_progress=line.show,
-                stop_requested=stop_requested,
-            )
-        finally:
-            line.end()
+    try:
+        return prepared.run(
+            report_stage=lambda stage: print_progress(_stage_text(stage), err),
+            report_progress=line.show,
+            stop_requested=stop_requested,
+        )
+    finally:
+        line.end()
 
 
 @contextlib.contextmanager
@@ -464,13 +648,17 @@ class _ProgressLine:
 
         row = progress_row(progress)
         text = (
-            f"{row.time.seconds} s of at most {row.end.seconds} s simulated, "
-            f"{row.solid_percent} % of the metal solid, at most {_time(row.remaining)} left "
-            "(Ctrl-C stops)"
-        )
+            f"{row.solid_percent} % solid at {row.time.seconds} s, "
+            f"at most {_time(row.remaining)} left (Ctrl-C stops)"
+        )[: self._columns() - 1]  # a line that wraps could not be written again
         # The spaces cover the rest of a longer line before.
         self._write("\r" + text.ljust(self._width))
         self._width = len(text)
+
+    def _columns(self) -> int:
+        with contextlib.suppress(OSError, ValueError):
+            return os.get_terminal_size(self._err.fileno()).columns or _DEFAULT_COLUMNS
+        return _DEFAULT_COLUMNS
 
     def end(self) -> None:
         if self._width:
@@ -482,11 +670,8 @@ class _ProgressLine:
 
 
 def warning_texts(run: SolidificationRun) -> tuple[str, ...]:
-    """The warnings of ``run`` in the words of the input file, each once.
-
-    Two inputs can have the same warning, such as two temperatures of one draft profile.
-    """
-    return tuple(dict.fromkeys(_in_file_words(warning.message) for warning in run.warnings))
+    """The warnings of ``run`` in the words of the input file, each once."""
+    return _unique(warning.message for warning in run.warnings)
 
 
 def _print_warnings_not_in_file(
@@ -544,8 +729,27 @@ def _given_temperature(value: SourcedValue | None) -> str:
     return f"{_temperature(value.value)}, {_source_keys(tuple(value.source_keys))}"
 
 
-def input_lines(given: SolidificationInputFile) -> list[str]:
-    """The main inputs of the file, before the run, so that a wrong unit shows there."""
+def _size(size_m: Iterable[float]) -> str:
+    return f"{' x '.join(format_significant(m_to_mm(length)) for length in size_m)} mm"
+
+
+def _condition(condition: OuterCondition) -> str:
+    from mrfoundry.solid import Convection, SymmetryPlane
+
+    if isinstance(condition, Convection):
+        return (
+            f"{_shown(condition.heat_transfer_coefficient_w_per_m2_k)} W/(m2*K), environment "
+            f"{_temperature(condition.environment_temperature_k)}, "
+            + ("no source" if "TODO" in condition.source else f"source {condition.source}")
+        )
+    return "plane of symmetry" if isinstance(condition, SymmetryPlane) else "adiabatic"
+
+
+def input_lines(given: SolidificationInputFile, bodies: Sequence[MoldAssemblyBody]) -> list[str]:
+    """The inputs of the file, before the run, so that a wrong unit shows there.
+
+    ``bodies`` are the loaded models of ``given.bodies``.
+    """
     thickness = given.sand_thickness_m
     assert thickness is not None  # missing_inputs has named it otherwise
     if isinstance(thickness, tuple):
@@ -564,10 +768,18 @@ def input_lines(given: SolidificationInputFile) -> list[str]:
         f"input end time: {_shown(given.end_time_s)} s"
         + (", or when all metal is solid" if given.stop_when_solid else ""),
     ]
-    for body in given.bodies:
+    if given.outer is not None:
+        if given.outer.open_metal is not None:
+            lines.append(f"input open metal: {_condition(given.outer.open_metal)}")
+        for side, condition in given.outer.sides.items():
+            lines.append(f"input side {side.value}: {_condition(condition)}")
+    for body, model in zip(given.bodies, bodies, strict=True):
         material = "" if body.material is None else f", {body.material}"
         top = ", open top" if body.open_top else ""
-        lines.append(f"input body {body.name}: {body.role.value}{material}{top}, {body.path}")
+        lines.append(
+            f"input body {body.name}: {body.role.value}{material}{top}, "
+            f"{_size(model.surface_mesh.extent_m)}, {body.path}"
+        )
     return lines
 
 
@@ -583,10 +795,21 @@ def estimate_lines(rows: EstimateRows, *, may_end_earlier: bool) -> list[str]:
     ]
 
 
+def _outcome(rows: SolidificationRows) -> str:
+    """Whether the numbers below are those of a whole run, said before any of them."""
+    if rows.solid_after is None:
+        why = "stopped by Ctrl-C" if rows.stopped else "the run ended"
+        return f"INCOMPLETE, {why} before all metal was solid"
+    if rows.stopped:
+        return "all metal was solid, but the run was stopped by Ctrl-C before its end time"
+    return "all metal is solid"
+
+
 def solidification_lines(run: SolidificationRun, rows: SolidificationRows) -> list[str]:
     """The printed lines of a result, without its warnings and the voxel size."""
     inputs = run.provenance["inputs"]
     lines = [
+        f"result: {_outcome(rows)}",
         f"model: {NOT_VALIDATED}",
         f"stored: {NOT_STORED}",
         f"alloy: {inputs['alloy_id']}",
@@ -610,7 +833,9 @@ def solidification_lines(run: SolidificationRun, rows: SolidificationRows) -> li
     for kind in rows.kinds:
         name = _KINDS[kind.category.value]
         if kind.solid_after is not None:
-            text = f"solid after {_time(kind.solid_after)}"
+            # Several risers have one time (issue #2569).
+            last = "the last one " if kind.category.value == "riser" else ""
+            text = f"{last}solid after {_time(kind.solid_after)}"
         else:
             text = f"{kind.unfinished_percent} % not solid at the end"
         lines.append(f"{name}: {text}, volume {kind.volume_cm3} cm3")

@@ -193,7 +193,7 @@ def test_the_summary_in_polish_has_decimal_commas(
     assert "," in riser.solid_after.seconds
     assert lines == [
         f"Nie cały metal zakrzepł: {rows.unfinished_percent} % nie zakrzepło do chwili 4,5 s.",
-        f"Odlew: {casting.unfinished_percent} % niezakrzepłe na końcu, objętość 64 cm³",
+        f"Odlew: {casting.unfinished_percent} % niezakrzepłe na koniec symulacji, objętość 64 cm³",
         f"Nadlewy: czas krzepnięcia {riser.solid_after.seconds} s, objętość 8 cm³",
         f"Ostrzeżenia: {rows.warning_count}",
     ]
@@ -238,7 +238,7 @@ def test_the_progress_the_estimate_and_the_stages(switcher: LanguageSwitcher) ->
     )
     switcher.set_language("pl")
     assert texts.progress_text(progress) == (
-        "Czas symulowany: 90 s (1,5 min). Zakrzepły metal: 25,0 %. Pozostało najwyżej 12,5 s."
+        "Czas symulowany: 90 s (1,5 min). Zakrzepły metal: 25,0 %. Pozostały czas: najwyżej 12,5 s."
     )
     assert texts.estimate_texts(estimate, may_end_earlier=True) == [
         "Woksele: 10, w tym metal: 2",
@@ -247,7 +247,7 @@ def test_the_progress_the_estimate_and_the_stages(switcher: LanguageSwitcher) ->
     ]
     no_duration = dataclasses.replace(estimate, duration=None)
     assert len(texts.estimate_texts(no_duration, may_end_earlier=False)) == 2
-    assert texts.stage_text(STAGE_GRID_GENERATION) == "Tworzenie siatki wokseli..."
+    assert texts.stage_text(STAGE_GRID_GENERATION) == "Tworzenie siatki wokselowej..."
     switcher.set_language("en")
     assert texts.stage_text(STAGE_SOLIDIFICATION) == "Simulating the solidification..."
     assert texts.stage_text("a_later_stage") == "a_later_stage"

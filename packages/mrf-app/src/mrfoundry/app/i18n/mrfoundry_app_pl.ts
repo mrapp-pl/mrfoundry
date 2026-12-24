@@ -3577,7 +3577,7 @@ wall [mm]</source>
     </message>
     <message>
         <source>Generating the voxel grid...</source>
-        <translation>Tworzenie siatki wokseli...</translation>
+        <translation>Tworzenie siatki wokselowej...</translation>
     </message>
     <message>
         <source>Placing the bodies and the sand on the grid...</source>
@@ -3629,7 +3629,7 @@ wall [mm]</source>
     </message>
     <message>
         <source>Simulated: {time}. Solid metal: {percent} %. Time left: at most {remaining}.</source>
-        <translation>Czas symulowany: {time}. Zakrzepły metal: {percent} %. Pozostało najwyżej {remaining}.</translation>
+        <translation>Czas symulowany: {time}. Zakrzepły metal: {percent} %. Pozostały czas: najwyżej {remaining}.</translation>
     </message>
     <message>
         <source>Stopped by the user at {time}.</source>
@@ -3649,7 +3649,7 @@ wall [mm]</source>
     </message>
     <message>
         <source>{kind}: {percent} % not solid at the end, volume {volume} cm³</source>
-        <translation>{kind}: {percent} % niezakrzepłe na końcu, objętość {volume} cm³</translation>
+        <translation>{kind}: {percent} % niezakrzepłe na koniec symulacji, objętość {volume} cm³</translation>
     </message>
     <message>
         <source>Last place to freeze (x; y; z): {position} mm ({kind})</source>

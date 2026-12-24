@@ -41,6 +41,7 @@ __all__ = [
     "ProgressRow",
     "SolidificationRows",
     "TimeCell",
+    "casting_size_m",
     "estimate_rows",
     "progress_row",
     "solidification_rows",
@@ -205,6 +206,17 @@ def spacing_mm_texts(
 ) -> tuple[str, str, str]:
     """The voxel edges of ``domain`` along x, y and z in millimeters."""
     return position_mm_texts(domain.spacing_m, domain.spacing_m, decimal_point)
+
+
+def casting_size_m(domain: MaterialDomain) -> tuple[float, float, float]:
+    """The size of the box around the voxels of the casting along x, y and z."""
+    casting = domain.mask_of(MaterialCategory.CASTING)
+    sizes = []
+    for axis, spacing_m in enumerate(domain.spacing_m):
+        others = tuple(other for other in range(3) if other != axis)
+        layers = np.flatnonzero(casting.any(axis=others))
+        sizes.append(float((layers[-1] - layers[0] + 1) * spacing_m) if layers.size else 0.0)
+    return sizes[0], sizes[1], sizes[2]
 
 
 def _last_place(run: SolidificationRun, decimal_point: str) -> LastPlace:

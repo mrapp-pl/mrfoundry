@@ -8,6 +8,7 @@ from __future__ import annotations
 import importlib
 import io
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -22,6 +23,7 @@ from mrfoundry.app import cli, cli_solidify
 from mrfoundry.app.cli_args import EXIT_USAGE
 from mrfoundry.app.cli_profile import public_layer
 from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.solidification_input_file import _ROOT_KEYS, read_solidification_input_file
 from mrfoundry.core.profile import ProfileResolver, load_profile
 from mrfoundry.project import load_project
 from mrfoundry.solid import (
@@ -30,11 +32,14 @@ from mrfoundry.solid import (
     NativeUpdateStep,
     OuterConditions,
     RunSettings,
+    SolidificationResult,
     load_solidification_result,
+    save_solidification_result,
 )
 from mrfoundry.workflow import (
     BodyRole,
     MoldAssemblyBody,
+    RunProgress,
     SolidificationInputs,
     SolidificationRun,
     SourcedValue,
@@ -222,7 +227,11 @@ def test_the_result_is_that_of_a_direct_call(bench: Bench) -> None:
 
     printed = [line.removeprefix("warning: ") for line in err.splitlines()[:-1]]
     assert printed == [warning.message for warning in direct.warnings]
-    assert lines["warnings"] == str(len(printed))
+    in_file = {warning.message for warning in direct.result.warnings}
+    early = sum(text not in in_file for text in printed)
+    assert early
+    assert lines["warnings"].startswith(f"{len(printed)}, ")
+    assert out.index("result: all metal is solid\n") < out.index("model: ")
     assert err.splitlines()[-1].startswith("note: warnings above that the results file does not")
 
 
@@ -245,10 +254,14 @@ def test_a_riser_with_an_open_top_and_a_chill(bench: Bench) -> None:
     lines = _lines(out)
     for region, label in zip(direct.regions, ("casting", "risers"), strict=True):
         assert lines[label] == (
-            f"solid after {region.last_solidification_time_s:.4g} s, volume {VOLUME_CM3[label]} cm3"
+            f"{'the last one ' * (label == 'risers')}solid after "
+            f"{region.last_solidification_time_s:.4g} s, volume {VOLUME_CM3[label]} cm3"
         )
-    assert lines["input body riser 1"].startswith("riser, open top, ")
-    assert lines["input body chill 1"].startswith(f"chill, {fake.CHILL}, ")
+    assert lines["input body riser 1"].startswith("riser, open top, 20 x 20 x 20 mm, ")
+    assert lines["input body chill 1"].startswith(f"chill, {fake.CHILL}, 10 x 20 x 20 mm, ")
+    assert lines["input open metal"] == (
+        "10 W/(m2*K), environment 300 K (26.85 degC), source FakeAir2000"
+    )
     # The warning about the warm outer sides, in the words of the input file, not of Python.
     assert 'give that side as a condition of kind "symmetry_plane"' in err
     assert "SymmetryPlane" not in err
@@ -270,6 +283,8 @@ def test_half_a_casting_with_a_plane_of_symmetry_keeps_the_time_of_the_whole(ben
     half = _lines(bench.solidify("--no-file", "--yes")[1])
     assert half["all metal solid after"] == whole["all metal solid after"]
     assert half["casting"].endswith("volume 32 cm3")
+    assert half["casting size in voxels"] == "20 x 40 x 40 mm"
+    assert half["input side x_max"] == "plane of symmetry"
     assert half["input sand"] == (
         f"{fake.SAND}, x 20 / 0, y 20 / 20, z 20 / 20 mm (minimum / maximum side)"
     )
@@ -286,7 +301,7 @@ def test_the_temperatures_can_come_from_the_profile(bench: Bench) -> None:
     assert lines["pour temperature"].startswith("1000 K (726.85 degC), from the foundry profile, ")
     assert lines["casting"] == expected["casting"]
     warnings = err.splitlines()
-    assert len(set(warnings)) == len(warnings) == int(lines["warnings"])
+    assert len(set(warnings)) == len(warnings) == int(lines["warnings"].split(",")[0])
 
 
 def test_a_run_that_ends_before_all_metal_is_solid(bench: Bench) -> None:
@@ -294,6 +309,7 @@ def test_a_run_that_ends_before_all_metal_is_solid(bench: Bench) -> None:
     code, out, err = bench.solidify("--no-file", "--yes")
     assert code == cli.EXIT_OK
     lines = _lines(out)
+    assert lines["result"] == "INCOMPLETE, the run ended before all metal was solid"
     assert lines["all metal solid after"].startswith("not reached; ")
     assert lines["all metal solid after"].endswith(" % of the metal was not solid at 2 s")
     assert "last place to freeze" not in lines
@@ -313,7 +329,7 @@ def test_everything_that_is_missing_is_named_at_once(bench: Bench) -> None:
     bench.write("")
     message = bench.error("--no-file", "--yes")
     assert message.startswith(f"inputs are missing in {bench.inputs} (there are no defaults; ")
-    assert f"foundry profile {bench.profile}" in message
+    assert f"foundry profile '{bench.profile}'" in message
     names = [line[2:].split(":")[0] for line in message.splitlines()[1:]]
     assert names == [
         "end_time_s",
@@ -335,10 +351,21 @@ def test_without_a_profile_the_materials_are_missing(bench: Bench) -> None:
     ("text", "message"),
     [
         (INPUTS + "typo = 1", "typo: unknown key"),
+        (INPUTS + RISER + "end_time_s = 1", "bodies[1].end_time_s: stands below a table heading"),
+        (INPUTS + RISER.replace("[[bodies]]", "[bodies]"), "bodies: write [[bodies]] with double"),
+        (
+            "mold_temperature_k = 300",
+            'mold_temperature_k: write { value = 300, source_keys = ["..."] }',
+        ),
+        (
+            INPUTS.replace("= 0.02", "= [[0.02, 0], [0.02, 0.02], [0.02, 0.02]]"),
+            'give outer.sides a condition of kind "symmetry_plane"',
+        ),
+        (INPUTS + RISER.replace('"mm"', '"m"'), "check the unit of every body"),
         (INPUTS.replace("0.005", '"5 mm"'), "spacing_m: must be a number, not a string"),
         (INPUTS.replace("1000.0, source", "726.85, source"), "in K, not in degC"),
         (INPUTS.replace("300.0", "26.85"), "in K, not in degC"),
-        (INPUTS.replace("0.02", "20"), "give a larger spacing_m or a smaller sand_thickness_m in"),
+        (INPUTS.replace("0.02", "20"), "and spacing_m and sand_thickness_m (both in meters) in"),
         (INPUTS + RISER + "open_top = true", "- outer.open_metal: the condition of the open top"),
         (INPUTS + RISER.replace("riser.stl", "none.stl"), "bodies[1].file: file not found"),
         (INPUTS + RISER.replace('unit = "mm"', ""), "bodies[1].unit: missing"),
@@ -380,14 +407,16 @@ def test_a_damaged_project_is_one_error(bench: Bench) -> None:
 
 def test_the_estimate_alone_starts_nothing(bench: Bench) -> None:
     code, out, err = bench.solidify("--estimate-only")
-    assert (code, err) == (cli.EXIT_OK, "")
+    assert code == cli.EXIT_OK
     lines = _lines(out)
-    assert list(lines)[-5:] == [
+    assert lines["warnings"] == str(len(err.splitlines()))
+    assert list(lines)[-6:] == [
         "voxel size",
         "estimate cells",
         "estimate memory",
         "estimate time steps",
         "estimate duration",
+        "warnings",
     ]
     assert lines["estimate duration"].startswith("at most about ")
     bench.write("stop_when_solid = false\n" + INPUTS)
@@ -522,6 +551,7 @@ def test_ctrl_c_keeps_the_result_so_far_and_ends_as_interrupted(
     code, out, err = bench.solidify("-o", bench.results, "--yes")
     assert code == 130
     assert err.splitlines()[-1] == "error: interrupted"
+    assert _lines(out)["result"] == "INCOMPLETE, stopped by Ctrl-C before all metal was solid"
     assert _lines(out)["stopped by Ctrl-C at"].endswith(" s")
     assert out.endswith(f"wrote {bench.results}\n")
     stored = load_solidification_result(bench.results)
@@ -540,7 +570,7 @@ def test_a_second_ctrl_c_ends_without_a_result(
     monkeypatch.setattr(cli_solidify._ProgressLine, "show", twice)
     code, out, err = bench.solidify("-o", bench.results, "--yes")
     assert code == 130
-    assert err == "error: interrupted\n"
+    assert err.splitlines()[-1] == "error: interrupted"
     assert "all metal solid after" not in out
     assert not bench.results.exists()
 
@@ -604,6 +634,149 @@ def test_an_adiabatic_open_top_needs_no_other_value(bench: Bench) -> None:
     )
 
 
+def test_a_ctrl_c_during_the_save_keeps_the_finished_result(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupted(result: SolidificationResult, path: Path) -> None:
+        signal.raise_signal(signal.SIGINT)
+        save_solidification_result(result, path)
+
+    monkeypatch.setattr("mrfoundry.solid.save_solidification_result", interrupted)
+    code, out, err = bench.solidify("-o", bench.results, "--yes")
+    assert code == 130
+    assert _lines(out)["result"] == "all metal is solid"
+    assert err.splitlines()[-1] == "error: interrupted"
+    load_solidification_result(bench.results)
+
+
+# --- places the file cannot go to ---------------------------------------------------------
+
+
+@posix_only
+@pytest.mark.parametrize("kind", ["fifo", "dangling link", "link to a fifo"])
+def test_a_place_that_cannot_hold_the_file_is_refused_before_the_run(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    fifo = bench.folder / "fifo"
+    os.mkfifo(fifo)
+    place = {"fifo": fifo}.get(kind, bench.folder / "link.h5")
+    if kind != "fifo":
+        place.symlink_to(fifo if "fifo" in kind else bench.folder / "none" / "r.h5")
+    monkeypatch.setattr(cli_solidify, "_prepare", lambda *args: pytest.fail("too late"))
+    message = bench.error("-o", place, "--yes", "--force")
+    assert ("not a regular file" if "fifo" in kind else "cannot be written") in message
+    assert fifo.is_fifo()
+
+
+def test_the_profile_is_never_overwritten(bench: Bench) -> None:
+    material = bench.profile / "materials" / f"{fake.SAND}.toml"
+    before = material.read_bytes()
+    message = bench.error("-o", material, "--yes", "--force")
+    assert "cannot be in the folder of --profile" in message
+    assert material.read_bytes() == before
+
+
+def test_a_result_too_large_for_the_file_is_refused_before_the_run(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("mrfoundry.solid.DEFAULT_MAX_RESULTS_BYTES", 100_000)
+    message = bench.error("-o", bench.results, "--yes")
+    # 4096 cells with two states of 16 bytes and 17 bytes besides them.
+    assert "would need up to 0.200704 MB, more than the largest results file, 0.1 MB" in message
+
+
+def test_the_size_named_before_the_run_covers_the_fields_of_the_file(bench: Bench) -> None:
+    bench.write("output_times_s = [1, 2]\n" + INPUTS)
+    assert bench.solidify("-o", bench.results, "--yes")[0] == cli.EXIT_OK
+    result = load_solidification_result(bench.results)
+    assert len(result.outputs) <= 2 + cli_solidify._STATES_WITHOUT_OUTPUT_TIMES
+
+
+def test_a_file_made_during_the_run_is_kept(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        cli_solidify._ProgressLine, "show", lambda self, row: bench.results.write_text("theirs")
+    )
+    code, out, err = bench.solidify("-o", bench.results, "--yes")
+    assert code == cli.EXIT_OK
+    assert bench.results.read_text() == "theirs"
+    other = bench.folder / "r-2.h5"
+    load_solidification_result(other)
+    assert out.endswith(f"wrote {other}\n")
+    assert f"note: {bench.results} was made by another program during the run" in err
+
+
+# --- a stdout without a reader ------------------------------------------------------------
+
+
+def _process(bench: Bench, *args: str | Path, shell: str) -> subprocess.CompletedProcess[str]:
+    """``mrf solidify`` in a shell; ``shell`` follows the command."""
+    command = [sys.executable, "-m", "mrfoundry.app.cli", *bench.argv(*args)]
+    return subprocess.run(
+        ["bash", "-c", f'"$@" {shell}', "bash", *command],
+        capture_output=True,
+        text=True,
+        timeout=PROCESS_TIMEOUT_S,
+        check=False,
+    )
+
+
+@posix_only
+@pytest.mark.parametrize("shell", ["| true", ">&-"], ids=["no reader", "closed"])
+def test_the_results_file_is_written_without_a_stdout(bench: Bench, shell: str) -> None:
+    done = _process(bench, "-o", bench.results, "--yes", shell=shell)
+    assert done.returncode == 0, done.stderr
+    assert "error: " not in done.stderr
+    assert "the grid is coarse for the heat" in done.stderr
+    load_solidification_result(bench.results)
+
+
+class _Gone(io.StringIO):
+    """A stdout whose reader goes away after the lines before the run."""
+
+    def write(self, text: str) -> int:
+        if text.startswith("result: "):
+            raise BrokenPipeError
+        return super().write(text)
+
+
+def test_a_failed_save_is_reported_without_a_reader(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(result: object, path: Path) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("mrfoundry.solid.save_solidification_result", full)
+    monkeypatch.setattr(sys, "stdout", _Gone())
+    code, _, err = bench.solidify("-o", bench.results, "--yes")
+    assert code == cli.EXIT_ERROR
+    assert err.splitlines()[-1] == "error: the results file was not written: disk full"
+
+
+def test_an_unknown_mold_type_is_an_ordinary_error(bench: Bench) -> None:
+    bench.profile = fake.write_profile(bench.folder / "with_temperatures", temperatures=True)
+    lines = [line for line in INPUTS.splitlines() if "temperature_k" not in line]
+    bench.write("\n".join(['mold_type = "fake_mold"', *lines]))
+    message = bench.error("--no-file", "--yes")
+    assert message.startswith(f"solidification run with {bench.inputs}: ")
+    assert "fake_mold" in message
+
+
+def test_the_progress_line_fits_the_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Terminal(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    for columns in (80, 30):
+        err = Terminal()
+        line = cli_solidify._ProgressLine(err)
+        monkeypatch.setattr(cli_solidify._ProgressLine, "_columns", lambda self, n=columns: n)
+        line.show(RunProgress(1234.5678, 98765.4, 10, 20, 0.12345, 123456.7))
+        line.show(RunProgress(2.0, 98765.4, 10, 20, 0.5, 1.0))
+        first, second = err.getvalue().split("\r")[1:]
+        assert len(first) == len(second) < columns  # the second covers the first
+        assert first.startswith("12.3 % solid at 1235 s, at mo")
+
+
 # --- the documentation --------------------------------------------------------------------
 
 DOCS = Path(__file__).resolve().parents[3] / "docs"
@@ -640,7 +813,11 @@ def test_the_docs_example_prints_what_the_command_prints(
         """The duration depends on the computer."""
         return [line for line in text.splitlines() if not line.startswith("estimate duration: ")]
 
-    assert without_machine(out + err) == without_machine(expected)
+    # A terminal mixes the two streams; the docs show the lines as they come.
+    errors = [line for line in expected.splitlines() if line.startswith(("warning: ", "note: "))]
+    others = [line for line in without_machine(expected) if line not in errors]
+    assert err.splitlines() == errors
+    assert without_machine(out) == others
 
 
 def test_the_template_of_the_user_page_has_only_keys_of_the_file(bench: Bench) -> None:
@@ -662,3 +839,24 @@ def test_the_template_of_the_user_page_has_only_keys_of_the_file(bench: Bench) -
     bench.write(template)
     code, _, err = bench.solidify("--estimate-only")
     assert code == cli.EXIT_OK, err
+
+
+def test_the_template_with_all_keys_has_every_key_of_the_file(tmp_path: Path) -> None:
+    page = (DOCS / "user" / "solidification.md").read_text("utf-8")
+    template = page.split("## All keys\n")[1].split("```toml\n")[1].split("```")[0]
+    assert not re.search(r"= *[0-9]", template)  # no made-up number to copy
+    text = re.sub(r"^# ", "", template, flags=re.MULTILINE)
+    booleans = ("stop_when_solid", "open_casting_top", "open_top")
+    text = re.sub(rf"^({'|'.join(booleans)}) = \.\.\.", r"\1 = true", text, flags=re.MULTILINE)
+    text = text.replace('role = "..."', 'role = "riser"').replace('unit = "..."', 'unit = "mm"')
+    text = text.replace("[..., ...] ", "[1, 2] ").replace('"..."', '"Fake2000"')
+    # Only one of the two is allowed.
+    text = re.sub(r"^time_step_s.*$", "", text, flags=re.MULTILINE).replace("...", "0.5")
+    path = tmp_path / "all.toml"
+    path.write_text(text.replace("end_time_s = 0.5", "end_time_s = 9"), "utf-8")
+    given = read_solidification_input_file(path)
+    assert given.bodies[0].open_top
+    assert given.outer is not None
+    for key in _ROOT_KEYS:
+        heading = rf"\[+{key}[\].]"
+        assert re.search(rf"^# {key} = |^{key} = |^# {heading}", template, re.MULTILINE), key

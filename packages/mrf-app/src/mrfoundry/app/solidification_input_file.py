@@ -77,7 +77,7 @@ counted from 1. The workflow checks what the values mean. This module does not i
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -129,6 +129,27 @@ type FileCondition = Adiabatic | Convection | SymmetryPlane
 _BODY_ROLES: Final = tuple(role.value for role in BodyRole if role is not BodyRole.CASTING)
 
 _SETTING_KEYS: Final = ("output_times_s", "safety_factor", "time_step_s")
+
+_LISTS: Final = ("bodies", "thermocouples")
+
+_ROOT_KEYS: Final = (
+    "end_time_s",
+    "stop_when_solid",
+    *_SETTING_KEYS,
+    "alloy_id",
+    "sand_material",
+    "mold_type",
+    "pour_temperature_k",
+    "mold_temperature_k",
+    "sand_thickness_m",
+    "spacing_m",
+    "thinnest_wall_m",
+    "open_casting_top",
+    "up",
+    "mold_above_open_top_m",
+    "outer",
+    *_LISTS,
+)
 
 _ANY_END_TIME_S: Final = 1.0
 """Stands for a missing end time while the other inputs are checked; no run is made with it."""
@@ -314,25 +335,8 @@ def read_solidification_input_file(path: Path) -> SolidificationInputFile:
     """
     values = load_toml_file(path, SolidificationInputFileError)
     root = TomlTable(path, "", values, SolidificationInputFileError)
-    root.only_keys(
-        "end_time_s",
-        "stop_when_solid",
-        *_SETTING_KEYS,
-        "alloy_id",
-        "sand_material",
-        "mold_type",
-        "pour_temperature_k",
-        "mold_temperature_k",
-        "sand_thickness_m",
-        "spacing_m",
-        "thinnest_wall_m",
-        "open_casting_top",
-        "up",
-        "mold_above_open_top_m",
-        "bodies",
-        "outer",
-        "thermocouples",
-    )
+    root.only_keys(*_ROOT_KEYS)
+    _refuse_usual_mistakes(root, values)
     given = SolidificationInputFile(
         path=path,
         end_time_s=_number(root, "end_time_s"),
@@ -363,6 +367,26 @@ def read_solidification_input_file(path: Path) -> SolidificationInputFile:
         except ValueError as error:  # its text names the key
             raise SolidificationInputFileError(path, str(error)) from error
     return given
+
+
+def _refuse_usual_mistakes(root: TomlTable, values: Mapping[str, object]) -> None:
+    """Say what to write for the mistakes that TOML makes easy; the rest is checked later."""
+    for key in ("pour_temperature_k", "mold_temperature_k"):
+        value = values.get(key)
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            raise root.error(key, f'write {{ value = {value}, source_keys = ["..."] }}')
+    for key in _LISTS:
+        value = values.get(key)
+        if isinstance(value, dict):
+            raise root.error(key, f"write [[{key}]] with double brackets, one for each")
+        for number, entry in enumerate(value if isinstance(value, list) else (), start=1):
+            for name in entry if isinstance(entry, dict) else ():
+                if name in _ROOT_KEYS:
+                    raise root.error(
+                        f"{key}[{number}].{name}",
+                        "stands below a table heading, so it belongs to that table; move it "
+                        "above the first line in brackets",
+                    )
 
 
 # --- parts of the file ----------------------------------------------------------------------

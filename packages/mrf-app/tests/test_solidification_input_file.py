@@ -163,7 +163,10 @@ OPEN = '[outer.open_metal]\nkind = "convection"\n'
         ("stop_when_solid = 1", "stop_when_solid: must be true or false, not a whole number"),
         ('sand_material = " "', "sand_material: must not be empty"),
         ("sand_material = 1", "sand_material: must be a string, not a whole number"),
-        ("pour_temperature_k = 1000", "pour_temperature_k: must be a table, not a whole number"),
+        (
+            "pour_temperature_k = 1000",
+            'pour_temperature_k: write { value = 1000, source_keys = ["..."] }',
+        ),
         ("pour_temperature_k = {}", "pour_temperature_k.value: missing"),
         (
             'pour_temperature_k = { value = 1, source_keys = ["a b"] }',
