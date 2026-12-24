@@ -60,7 +60,7 @@ from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute, deficit_er
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
 from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
-    MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.app.feeding_zone_rows import (
@@ -115,7 +115,7 @@ _GRID_H_HALF = "h/2"
 _CASTING_QUANTITIES = frozenset(
     {
         MODULUS_REFERENCE_VOLUME_QUANTITY,
-        MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        *MODULUS_VOLUME_COUNTED_QUANTITIES.values(),
         MODULUS_VOLUME_DEVIATION_QUANTITY,
         SURFACE_BODIES_QUANTITY,
         SURFACE_BORDER_WIDTH_QUANTITY,
@@ -535,16 +535,23 @@ class FeedingZonePanel(QDockWidget):
         )
 
     def summary_text(self) -> str:
-        """Return the number of zones, the prominence threshold and the time."""
+        """Return the number of zones, the prominence threshold, how the volumes were taken and
+        the time."""
         analysis = self._analysis
         if analysis is None:
             return self.tr("No hot spots yet. Use Analysis > Find hot spots.")
         threshold = self.number(length_mm_text(analysis.min_prominence_m))
         seconds = self.number(f"{analysis.total_time_s:.2f}")
+        if analysis.volumes.fallback is None:
+            volumes = self.tr("The volumes of the zones are exact.")
+        else:
+            volumes = self.tr(
+                "The volumes of the zones are counted in whole voxels (see the warnings)."
+            )
         return self.tr(
             "Feeding zones: {count}. Minimum prominence of a hot spot: {threshold} mm. "
-            "Computed in {seconds} s."
-        ).format(count=len(analysis.zones), threshold=threshold, seconds=seconds)
+            "{volumes} Computed in {seconds} s."
+        ).format(count=len(analysis.zones), threshold=threshold, volumes=volumes, seconds=seconds)
 
     def necks_text(self) -> str:
         """Return the heading of the neck table, or a note that there are no necks."""
@@ -591,8 +598,14 @@ class FeedingZonePanel(QDockWidget):
         return "\n".join([self.tr("Warnings:"), *dict.fromkeys(lines)])
 
     def _zone_subject(self, analysis: FeedingZoneAnalysis, warning: AnalysisWarning) -> str | None:
-        """The zone ``warning`` of the zones is about; ``None`` for the whole casting."""
+        """The zone ``warning`` of the zones is about; ``None`` for the whole casting.
+
+        A warning stored with the analysis is about the whole casting: a casting of one zone has
+        the same warning for both, and it is listed once.
+        """
         if warning.quantity in _CASTING_QUANTITIES:
+            return None
+        if any(warning.message == stored.message for stored in self._stored_warnings):
             return None
         for zone in analysis.zones:
             if warning in zone.warnings:

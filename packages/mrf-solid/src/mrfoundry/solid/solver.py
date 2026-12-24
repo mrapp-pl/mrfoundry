@@ -80,7 +80,7 @@ from mrfoundry.solid.conditions import (
 from mrfoundry.solid.conduction import StepLimit, step_limit
 from mrfoundry.solid.grid_check import MIN_HEATED_LAYER_VOXELS, heated_layer_warnings
 from mrfoundry.solid.observers import ObservedRun, ObservedStep, StepObserver
-from mrfoundry.solid.probes import Probe, locate_probe
+from mrfoundry.solid.probes import Probe, contact_warnings, locate_probe
 from mrfoundry.solid.result import (
     OutputState,
     SolidificationResult,
@@ -105,11 +105,12 @@ __all__ = [
     "simulate_solidification",
 ]
 
-SOLVER_VERSION: Final = "3"
+SOLVER_VERSION: Final = "4"
 """Version of the method. Bump it whenever the same input would give other results. Since version 2
 every cell of a metal poured just above its liquidus has a liquidus time. Version 3 takes the
 liquidus time of an alloy that freezes at one temperature a little below the liquid end of its
-latent heat (:data:`FREEZING_BEGUN_SHARE`)."""
+latent heat (:data:`FREEZING_BEGUN_SHARE`). Version 4 reads a thermocouple on the contact of two
+materials in the metal, then in the chill or sleeve, then in the sand."""
 
 FREEZING_BEGUN_SHARE: Final = 1e-6
 """Share of the latent heat that a cell must have given off to count as freezing, for an alloy
@@ -230,7 +231,7 @@ def simulate_solidification(
     finished = [observer.finish() for observer in observers]
     reports = dict(zip(observer_names, finished, strict=True))
 
-    warnings = [*_domain_warnings(domain), *setup.warnings]
+    warnings = [*_domain_warnings(domain), *setup.warnings, *contact_warnings(probes)]
     warnings += _box_warnings(run, initial)
     if run.is_solid:
         last_solid_s = float(np.nanmax(run.solidus.time_s))
