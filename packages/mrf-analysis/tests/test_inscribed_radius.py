@@ -10,7 +10,9 @@ import numpy as np
 import pytest
 import trimesh
 from numpy.typing import NDArray
+from scipy.optimize import linprog
 
+from mrfoundry.analysis import inscribed_radius as inscribed_radius_module
 from mrfoundry.analysis.edt_field import DistanceReference, distance_field_m
 from mrfoundry.analysis.inscribed_radius import (
     INSCRIBED_RADIUS_ERROR_QUANTITY,
@@ -21,7 +23,7 @@ from mrfoundry.analysis.inscribed_radius import (
     inscribed_radius,
 )
 from mrfoundry.geometry import SurfaceMesh, t0
-from mrfoundry.mesh import VoxelGrid, generate_voxel_grid
+from mrfoundry.mesh import Alignment, ReferencePlane, VoxelGrid, generate_voxel_grid
 
 
 def _mesh(*parts: Any) -> SurfaceMesh:
@@ -201,10 +203,81 @@ def test_an_empty_grid_and_wrong_arguments() -> None:
     grid = generated.grid
     empty = VoxelGrid(np.zeros(grid.shape, dtype=bool), grid.origin_m, grid.spacing_m)
     result = inscribed_radius(distance_field_m(empty), solid.mesh)
-    assert (result.radius_m, result.center_m) == (0.0, None)
+    assert (result.radius_m, result.center_m, result.upper_bound_m) == (0.0, None, None)
     field = distance_field_m(generated)
     for tolerance in (0.0, -1.0, math.nan, math.inf):
         with pytest.raises(ValueError, match="tolerance_voxels"):
             inscribed_radius(field, solid.mesh, tolerance_voxels=tolerance)
     with pytest.raises(ValueError, match="max_program_cubes"):
         inscribed_radius(field, solid.mesh, max_program_cubes=-1)
+
+
+def test_a_solid_that_no_voxel_center_hits_gets_a_bound() -> None:
+    corner = 0.01 * np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+    faces = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
+    mesh = SurfaceMesh.from_arrays(corner, faces)
+    generated = generate_voxel_grid(mesh, 0.01, thinnest_wall_m=0.01)
+    assert not generated.grid.mask.any()
+    result = inscribed_radius(distance_field_m(generated), mesh)
+    # Inradius of the corner of a cube: a / (3 + sqrt(3)).
+    assert result.upper_bound_m is not None
+    assert result.radius_m == 0.0
+    assert result.upper_bound_m >= 0.01 / (3.0 + math.sqrt(3.0))
+    assert [w.quantity for w in result.warnings] == [INSCRIBED_RADIUS_ERROR_QUANTITY]
+
+
+@pytest.mark.parametrize("side", [-1.0, 1.0])
+def test_centers_next_to_a_face_do_not_let_the_search_leave_the_solid(side: float) -> None:
+    """Voxel centers within rounding of a face, far from the origin: the fill can count them as
+    inside although they are just outside."""
+    spacing_m = 0.01
+    thickness_m = 0.4 * spacing_m
+    for step in np.linspace(-4e-6, 4e-6, 9):
+        low = 1.0 + 0.5 * spacing_m + float(step) - (thickness_m if side < 0.0 else 0.0)
+        mesh = _mesh(_box((1.0, 1.0, low), (1.06, 1.05, low + thickness_m)))
+        planes = Alignment.reference_planes(ReferencePlane("base", "z", 1.0))
+        field = distance_field_m(
+            generate_voxel_grid(mesh, spacing_m, alignment=planes, thinnest_wall_m=thickness_m)
+        )
+        result = inscribed_radius(field, mesh)
+        assert result.upper_bound_m is not None
+        assert result.radius_m <= 0.5 * thickness_m + 1e-12
+        assert result.upper_bound_m >= 0.5 * thickness_m
+        assert result.warnings
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_random_convex_solids_against_a_linear_program(seed: int) -> None:
+    rng = np.random.default_rng([1068, 7, seed])
+    points = rng.normal(size=(12, 3)) * [0.03, 0.02, 0.012]
+    hull: Any = trimesh.convex.convex_hull(points)
+    vertices = hull.vertices + rng.uniform(-2.0, 2.0, 3)
+    mesh = SurfaceMesh.from_arrays(vertices, hull.faces, merge_vertices=False)
+    normals = hull.face_normals
+    offsets = np.einsum("ij,ij->i", normals, vertices[hull.faces[:, 0]])
+    program = linprog(
+        [0.0, 0.0, 0.0, -1.0],
+        A_ub=np.column_stack([normals, np.ones(len(normals))]),
+        b_ub=offsets,
+        bounds=[(None, None)] * 3 + [(0.0, None)],
+    )
+    exact_m = float(program.x[3])
+    field = distance_field_m(generate_voxel_grid(mesh, exact_m / rng.uniform(1.0, 5.0)))
+    tree = _Solid(mesh.triangles_m)
+    for limit in (0, 50, 40_000):
+        result = inscribed_radius(field, mesh, max_program_cubes=limit)
+        assert result.upper_bound_m is not None
+        assert result.radius_m <= exact_m + 1e-12 <= result.upper_bound_m + 2e-12
+        assert result.radius_m == tree.nearest(np.asarray(result.center_m))[0]
+
+
+def test_a_linear_program_without_a_solution_leaves_a_valid_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    solid = t0.x_junction(0.02, 0.08, 0.06)
+    assert solid.inscribed_radius_m is not None
+    field = distance_field_m(generate_voxel_grid(solid.mesh, 0.0043))
+    monkeypatch.setattr(inscribed_radius_module, "_weights", lambda *_: None)
+    result = inscribed_radius(field, solid.mesh, max_program_cubes=2000)
+    assert result.upper_bound_m is not None
+    assert result.radius_m <= solid.inscribed_radius_m + 1e-14 <= result.upper_bound_m + 2e-14

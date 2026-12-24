@@ -32,11 +32,17 @@ taken from the literature.
 The second bound does the work on flat walls: between two parallel faces, equal weights give
 half the wall thickness at once.
 
-**Voxels cut by the surface.** Let ``x`` be the center of the largest sphere and ``c`` that of
-its voxel. If ``c`` is outside the solid, the segment from ``x`` to ``c`` crosses the surface,
-so the radius is at most half a voxel diagonal. Such voxels are not searched; the upper bound
-is never below half a voxel diagonal instead. This matters only for a solid that is less than
-about two voxels thick everywhere.
+**Voxels cut by the surface.** The voxel fill does not test the center ``c`` of a voxel but a
+point ``p`` a tiny step beside it (:mod:`mrfoundry.mesh.voxelization`). Two things follow.
+
+* Let ``x`` be the center of the largest sphere, and its voxel not counted as inside. Then
+  ``p`` is outside the solid and the segment from ``x`` to ``p`` crosses the surface, so the
+  radius is at most half a voxel diagonal plus that step. Such voxels are not searched; the
+  upper bound is never below this length instead. It matters only for a solid that is less
+  than about two voxels thick everywhere.
+* The center of a voxel that counts as inside can lie just outside. It is known to be inside
+  only when it is farther from the surface than the step, and only then its distance counts
+  for ``r`` and a climb can start there.
 
 **Rounding.** The distances to triangles at the corners are those to points *on* the triangles,
 so their errors are a few roundings of a coordinate, however thin the triangle is. The upper
@@ -56,6 +62,7 @@ from scipy.optimize import linprog
 
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference, exact_field_surface
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
+from mrfoundry.mesh.alignment import coordinate_band_voxels
 from mrfoundry.native import TriangleBvh
 
 if TYPE_CHECKING:
@@ -79,9 +86,10 @@ tolerance, not a physical constant."""
 
 MAX_PROGRAM_CUBES: Final = 40_000
 """Number of cubes after which the search ends that needed a linear program for the second
-bound. A software limit, not a physical constant: such a cube takes about 0.2 ms, and every
+bound. A software limit, not a physical constant: such a cube takes 0.2 to 0.4 ms, and every
 other cube is decided in much less time and is not halved. Only curved walls of constant
-thickness have been seen to reach it."""
+thickness have been seen to reach it. The first pass over the voxels comes before the limit; it
+takes about 7 us for each voxel that can hold a larger sphere."""
 
 INSCRIBED_RADIUS_ERROR_QUANTITY: Final = "inscribed_radius_error_voxels"
 """Quantity of the warning about a radius whose error can be above the tolerance."""
@@ -92,6 +100,10 @@ ROUNDING_EPS64: Final = 256.0
 A numerical tolerance, not a physical constant. The center and corners of a cube, the closest
 point of a triangle, its distance and the weighted mean of up to 15 of them take some 60
 roundings of numbers up to about four times that coordinate, each of half an epsilon."""
+
+_MASK_STEP_BANDS: Final = 3.0
+"""Upper limit of the step from a voxel center to the point the voxel fill tests, in coordinate
+bands of the grid: its three components are at most 1.42, 1.74 and 1.24 bands."""
 
 _BATCH_CUBES: Final = 2048
 """Cubes examined between two climbs."""
@@ -119,7 +131,8 @@ class InscribedRadius:
     Attributes:
         radius_m: Distance from :attr:`center_m` to the surface, never above the radius of the
             largest sphere (up to float64 rounding).
-        center_m: Center of the sphere found; ``None`` for a solid without a voxel.
+        center_m: Center of the sphere found; ``None`` when no voxel center is known to be
+            inside the solid.
         upper_bound_m: No sphere inside the solid is larger. ``None`` when it is not known,
             because the field is not measured to the surface: then :attr:`radius_m` is the
             largest value of the field.
@@ -176,34 +189,37 @@ def inscribed_radius(
     grid = field.grid
     tolerance_m = tolerance_voxels * grid.max_spacing_m
     values = field.values_m
-    if not grid.mask.any():
-        return InscribedRadius(0.0, None, 0.0, tolerance_m, 0, 0, ())
-    peak = np.unravel_index(int(np.argmax(values)), grid.shape)
-    peak_m = np.array([grid.centers_m(axis)[peak[axis]] for axis in range(3)])
     if field.reference is DistanceReference.SURFACE and surface is None:
         surface = exact_field_surface(grid, surface_mesh)
     if field.reference is not DistanceReference.SURFACE or surface is None:
-        return InscribedRadius(field.max_m, _point(peak_m), None, tolerance_m, 0, 0, ())
+        peak_m = _centers_m(field, np.array([np.argmax(values)]))[0]
+        center = _point(peak_m) if grid.mask.any() else None
+        return InscribedRadius(field.max_m, center, None, tolerance_m, 0, 0, ())
 
     low = np.asarray(grid.origin_m)
     high = low + np.asarray(grid.shape) * np.asarray(grid.spacing_m)
     largest_m = float(np.maximum(np.abs(low), np.abs(high)).max())
     rounding_m = ROUNDING_EPS64 * float(np.finfo(np.float64).eps) * largest_m
+    band_m = float((coordinate_band_voxels(largest_m, grid.spacing_m) * grid.spacing_m).max())
+    mask_step_m = _MASK_STEP_BANDS * band_m + rounding_m
     solid = _Solid(np.asarray(surface.triangles_m, dtype=np.float64))
 
-    radius_m, _ = solid.nearest(peak_m)
-    center_m = peak_m
+    radius_m = 0.0
+    center_m: _Floats | None = None
+    if field.max_m > 2.0 * mask_step_m:
+        center_m = _centers_m(field, np.array([np.argmax(values)]))[0]
+        radius_m, _ = solid.nearest(center_m)
     # The voxels that can hold a larger sphere by the first bound.
     half_edges = 0.5 * np.asarray(grid.spacing_m)
     reach_m = float(np.linalg.norm(half_edges))
     stored = values * (1.0 + field.rounding_rtol(field.max_m)) + rounding_m
     index = np.nonzero(grid.mask & (stored + reach_m > radius_m + tolerance_m))
     cubes = _Cubes(
-        center_m=np.column_stack([grid.centers_m(axis)[index[axis]] for axis in range(3)]),
+        center_m=_centers_m(field, np.ravel_multi_index(index, grid.shape)),
         level=np.zeros(len(index[0]), dtype=np.int64),
         distance_m=values[index],
         bound_m=stored[index] + reach_m,
-        inside=np.ones(len(index[0]), dtype=bool),
+        inside=values[index] > 2.0 * mask_step_m,
     )
     examined = programs = 0
     # The second bound with equal weights of two triangles is cheap and decides most voxels of
@@ -239,20 +255,35 @@ def inscribed_radius(
         cubes = cubes.joined(solid.halved(batch, half_edges, rounding_m))
         inside_m = np.where(cubes.inside, cubes.distance_m, 0.0)
         if inside_m.max(initial=0.0) > radius_m:
-            best = int(np.argmax(inside_m))
-            radius_m, center_m = float(inside_m[best]), cubes.center_m[best]
+            # Asked again, because the distance of a voxel is a stored float32 value.
+            best_m = cubes.center_m[int(np.argmax(inside_m))]
+            found_m, _ = solid.nearest(best_m)
+            if found_m > radius_m:
+                radius_m, center_m = found_m, best_m
         cubes = cubes.take(np.flatnonzero(cubes.bound_m > radius_m + tolerance_m))
 
     upper_m = float(cubes.bound_m.max()) if len(cubes.level) > 0 else radius_m + tolerance_m
-    # The voxels cut by the surface whose center is outside.
-    upper_m = max(upper_m, reach_m + rounding_m)
+    # The voxels that do not count as inside.
+    upper_m = max(upper_m, reach_m + mask_step_m)
     warnings: tuple[RuleWarning, ...] = ()
     error_voxels = (upper_m - radius_m) / grid.max_spacing_m
     if upper_m > radius_m + tolerance_m:
         warnings = (_error_warning(radius_m, upper_m, error_voxels, tolerance_voxels),)
     return InscribedRadius(
-        radius_m, _point(center_m), upper_m, tolerance_m, examined, programs, warnings
+        radius_m,
+        None if center_m is None else _point(center_m),
+        upper_m,
+        tolerance_m,
+        examined,
+        programs,
+        warnings,
     )
+
+
+def _centers_m(field: DistanceField, voxels: NDArray[np.intp]) -> _Floats:
+    """Centers of the voxels with these positions in the flat grid."""
+    index = np.unravel_index(voxels, field.grid.shape)
+    return np.column_stack([field.grid.centers_m(axis)[index[axis]] for axis in range(3)])
 
 
 def _error_warning(
