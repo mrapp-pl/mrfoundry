@@ -349,7 +349,8 @@ def execute(
     Raises:
         ValueError: if ``now`` gives a time without a zone. Nothing has run then.
         BaseException: one that is no ``Exception``, such as ``KeyboardInterrupt``, is raised
-            again after its record was written.
+            again after its record was written. Only an interrupt during the few
+            microseconds in which the record of an error is written leaves no record.
     """
     version: str | None = None
     inputs: LoggedData | None = None

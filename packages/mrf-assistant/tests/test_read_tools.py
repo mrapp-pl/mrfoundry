@@ -223,6 +223,10 @@ def test_quantities_of_the_voxel_grid_are_known(
         "hidden_section_thickness_m",
         "thinnest_wall_estimate_change_voxels",
         "zone_moduli_reference_volume",
+        "spacing_m",
+        "coordinate_band_voxels",
+        "inside_cells",
+        "import",
     ],
 )
 def test_quantities_of_every_step_are_known(name: str) -> None:
