@@ -124,7 +124,7 @@ class InscribedRadius:
             because the field is not measured to the surface: then :attr:`radius_m` is the
             largest value of the field.
         tolerance_m: Error at which the search ended early or would have ended.
-        examined_cubes: Number of cubes examined.
+        examined_cubes: Number of cubes examined; a voxel left by the first pass counts twice.
         program_cubes: Number of them that needed a linear program.
         warnings: Warning when the error can be above the tolerance (rule 11).
     """
@@ -206,6 +206,15 @@ def inscribed_radius(
         inside=np.ones(len(index[0]), dtype=bool),
     )
     examined = programs = 0
+    # The second bound with equal weights of two triangles is cheap and decides most voxels of
+    # a flat wall, so every voxel gets it before the first linear program.
+    for first in range(0, len(cubes.level), _BATCH_CUBES):
+        part = slice(first, first + _BATCH_CUBES)
+        halves = np.broadcast_to(half_edges, cubes.center_m[part].shape)
+        bound_m, _ = solid.weighted_bound(cubes.center_m[part], halves, math.inf)
+        cubes.bound_m[part] = np.minimum(cubes.bound_m[part], bound_m + rounding_m)
+        examined += len(bound_m)
+    cubes = cubes.take(np.flatnonzero(cubes.bound_m > radius_m + tolerance_m))
     while len(cubes.level) > 0 and programs < max_program_cubes:
         count = min(_BATCH_CUBES, len(cubes.level))
         order = np.argsort(-cubes.bound_m, kind="stable")
