@@ -94,8 +94,8 @@ def _as_rule_warning(warning: AnalysisWarning, file_name: str | None) -> RuleWar
 
 
 def _workflow_provenance(run: SolidificationRun) -> dict[str, Any]:
-    """The part of ``run.provenance`` that belongs in the file, without the names of the project and the
-    model file."""
+    """The part of ``run.provenance`` that belongs in the file, without the names of the project
+    and the model file."""
     given = run.provenance
     casting = given["inputs"]["bodies"][0]  # the workflow puts the casting first
     return {
