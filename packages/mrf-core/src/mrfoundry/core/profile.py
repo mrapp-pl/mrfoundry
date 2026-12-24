@@ -271,8 +271,8 @@ _S_EXPONENTS: Final = si_unit_exponents(SQRT_MASS_COEFFICIENT_UNIT)
 
 
 def _one_spelling_of_s(unit: str) -> str:
-    """Refuse the unit of the pour time coefficient s in another spelling than
-    :data:`SQRT_MASS_COEFFICIENT_UNIT`: the checks of s compare text and would skip it."""
+    """Refuse s and kg written in another way than ``s/kg^0.5``: the checks of s compare text and
+    would skip it. An equal unit in other symbols (``1/(Hz*kg^0.5)``) is not recognized."""
     if unit != SQRT_MASS_COEFFICIENT_UNIT and si_unit_exponents(unit) == _S_EXPONENTS:
         raise ValueError(
             f"unit {unit!r} is {SQRT_MASS_COEFFICIENT_UNIT!r} in another spelling; "
