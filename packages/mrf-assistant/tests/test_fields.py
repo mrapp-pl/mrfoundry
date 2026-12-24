@@ -8,10 +8,10 @@ import pytest
 
 from mrfoundry.assistant.call_log import CallLog
 from mrfoundry.assistant.evaluation import build_context, load_scenarios
-from mrfoundry.assistant.lexicon_types import AnswerLanguage
 from mrfoundry.assistant.log_sources import LogSource, log_sources
 from mrfoundry.assistant.number_validator import Verdict, check_answer
 from mrfoundry.assistant.read_tools import read_only_registry
+from mrfoundry.assistant.text_numbers import AnswerLanguage
 from mrfoundry.assistant.tools import execute
 
 HERE = Path(__file__).parent
