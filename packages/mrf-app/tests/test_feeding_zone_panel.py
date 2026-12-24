@@ -1438,8 +1438,8 @@ def _type_height(window: MainWindow, text: str) -> None:
     """Type ``text`` into the height of the parting plane and leave it unconfirmed."""
     from PySide6.QtTest import QTest
 
-    # Another window may have become active since the fixture (seen on Windows CI). The focus
-    # and the shortcuts pressed later both need the active window.
+    # The window may no longer be active: spin.hasFocus() was once False here on Windows CI,
+    # probably because of another window. The focus and the shortcuts need the active window.
     window.activateWindow()
     assert QTest.qWaitForWindowActive(window), "the keys need an active window"
     spin = window.parting_plane_panel.offset_spin
