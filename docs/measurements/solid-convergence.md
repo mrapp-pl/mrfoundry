@@ -109,6 +109,9 @@ as wide as 4 voxels per wall in one of the two materials only:
 | perfect | +11.6 % | -0.6 % | +12.3 % |
 
 So the voxels per wall are only a stand-in for what counts: how well the voxels resolve the hot layer of the sand.
+This confirms the cause that a comment in issue #2409 gives, where 12 plates were measured and remedies were tried:
++1.7 to +12.3 % from the sand and -0.5 to 0 % from the metal at 4 voxels. The metal share is slightly larger here,
+-0.6 % on two of the three contacts.
 
 ### Cube of 40 mm, reference not independent
 
@@ -216,8 +219,8 @@ At 2.5 mm, with other contacts and with h divided by the area ratio of the voxel
 The larger area acts through the contact resistance only: it shortens the time much at h = 300, by about 3 % on the
 sphere at h = 3000, and not with perfect contact. The corrected errors are about those of the cube along the grid.
 
-**On coarse grids the volume of the voxels adds a third error**, which #2408 does not mention. A voxel belongs to the
-metal when its center does, so the volume jumps with the number of voxels:
+**On coarse grids the volume of the voxels adds a third error**; a comment in issue #2409 shows it on thin plates. A
+voxel belongs to the metal when its center does, so the volume jumps with the number of voxels:
 
 | Voxels per diameter | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 12 | 14 | 16 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
