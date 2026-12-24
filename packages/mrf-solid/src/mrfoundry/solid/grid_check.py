@@ -29,6 +29,10 @@ corrected for it.
 * The larger area of the voxel faces on a curved or oblique surface makes the times too short where
   the contact has a resistance: 24 % for a sphere at 288 W/(m2 K). A finer grid does not help
   there (issue #2408).
+* A wall that is not a whole number of voxels comes out too thick or too thin on the grid, by up to
+  one voxel. The layer does not show this: a plate of 5.5 voxels that got 6 had a layer of 4.0
+  voxels and a time 18 % too long, and one of 8.5 voxels that got 8 a time 8 % too short
+  (docs/measurements/solid-convergence.md).
 * A mold material that conducts several times better near the pouring temperature than below it was
   not among the measured cases. The layer then comes out too thick here, and the largest errors
   above do not hold. With a conductivity that rose from 0.6 to 4 W/(m K) between 1000 K and 1800 K
@@ -115,9 +119,10 @@ def heated_layer_warnings(
     else:
         share = next(share for least, share in LARGEST_MEASURED_ERRORS if voxels >= least)
         error = (
-            f"too long by up to {100.0 * share:.0f} %. On curved or oblique walls and next to a "
-            "chill it can also be too short, for other reasons. In a mold that conducts several "
-            "times better when hot the error can be larger"
+            f"too long by up to {100.0 * share:.0f} %. On curved or oblique walls, next to a "
+            "chill and where a wall is not a whole number of voxels it can also be too short. In "
+            "the last case, and in a mold that conducts several times better when hot, the error "
+            "can be larger"
         )
     return [
         RuleWarning(
@@ -131,8 +136,8 @@ def heated_layer_warnings(
                 f"and at least {MIN_HEATED_LAYER_VOXELS:g} are needed. In test cases with "
                 f"fictitious materials the last solidification time was then {error}. Regions "
                 "that are solid earlier are less exact. Try voxels of about "
-                f"{layer_m / MIN_HEATED_LAYER_VOXELS:.2g} m or smaller, and see whether this "
-                "warning is gone"
+                f"{layer_m / MIN_HEATED_LAYER_VOXELS:.2g} m or smaller. A run without "
+                "this warning can still be inexact: compare the times of two voxel sizes"
             ),
         )
     ]

@@ -136,11 +136,14 @@ Limits of the solver:
   walls the error can be larger, in both directions
   ([measurements](../../docs/measurements/solid-convergence.md)).
 - **No such warning is no proof of exact times.** It speaks for the last solidification time;
-  regions that are solid earlier are less exact. On curved or oblique walls the times can be too
-  short (issue #2408). When the mold conducts several times better near the pouring temperature than
-  below it, the check does not see it: the times were up to 34 % too long without a warning (issue
-  #2492). Next to a chill they can be too short or too long, because the metal itself needs more
-  voxels (issue #2473). A run that ends before all metal is solid is not checked.
+  regions that are solid earlier are less exact. A wall that is not a whole number of voxels becomes
+  too thick or too thin on the grid, which the check does not see: a plate of 5.5 voxels came out 18
+  % too long without a warning. On curved or oblique walls the times can be too short (issue #2408).
+  When the mold conducts several times better near the pouring temperature than below it, the check
+  can miss the error or name too small a one: in tests with fictitious materials the times were up
+  to 34 % too long without a warning (issue #2492). Next to a chill they can be too short or too
+  long, because the metal itself needs more voxels (issue #2473). A run that ends before all metal
+  is solid is not checked.
 - A heat transfer coefficient given as a table over temperature is refused: which temperature
   its axis means is not settled (`TODO(source)`, issue #720).
 - Every output state stays in memory until the run ends: 8 bytes per cell for the temperature
