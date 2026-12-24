@@ -82,8 +82,11 @@ With another mold top the same numbers mean other heights in the casting. If a l
 you change the mold top, "Calculate" therefore waits until you edit a level, or press "The levels are
 right" to confirm both. The program never changes a level by itself.
 
-The input file does not say for which mold top its levels were entered. Compare them with the line
-above the fields after you load a file, and before you use the file with `mrf gating`.
+The input file names the mold top that its levels were entered for, if one was chosen when you saved
+it. "Calculate" waits in the same way after you load a file that was saved for another mold top, and
+`mrf gating` stops with an error that names both. A file that names no mold top is used without a
+question: compare its levels with the line above the fields after you load it, and before you use it
+with `mrf gating`.
 
 ### Ingates in the 3D view
 
@@ -157,8 +160,8 @@ shows the name of the file and whether there are unsaved changes.
 - An empty gate level is not written, so the file takes that of the parting plane of the project it is
   used with. Any other value that is missing or wrong has to be corrected before the file can be
   saved.
-- The mold top, the parting plane and the casting model are in the project, not in this file. Check
-  that the levels fit the mold top of the project you use the file with.
+- The parting plane and the casting model are in the project, not in this file. The calculation uses
+  the mold top of the project; `mold_top` in the file only says for which one the levels were entered.
 - You can also write the file by hand. Saving from the panel does not keep comments.
 
 ## Worked example
@@ -245,6 +248,7 @@ a comment line:
 
 ```toml
 metal_level_m = 0.17
+mold_top = [0.0, 0.0, 1.0]
 gating_mass_kg = 1.0
 mold_class = "sand"
 density_liquid_kg_per_m3 = { value = 7000.0, source_keys = ["FakeLiquid2000"] }
