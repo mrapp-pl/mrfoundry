@@ -1,0 +1,60 @@
+# All values are for the evaluation only. Expected values follow by hand from the geometry below;
+# "calculation" shows how. Lengths in m, as in the tools.
+# Cubes of 0.1, 0.06 and 0.08 m in a row, joined by bars 0.02 m wide, and a cube of 0.05 m alone.
+# Inscribed radii: 0.05, 0.03, 0.04 and 0.025 m; of a bar 0.02 / 2 = 0.01 m. The zones are numbered by their radii:
+# zone 1 is the cube of 0.1 m, zone 2 that of 0.08 m, zone 3 that of 0.06 m between them, zone 4 the one alone.
+# The riser is on zone 1. Zone 3 joins it: deficit 0.03 - 0.01 = 0.02 m. Zone 2 is fed through zone 3: 0.04 - 0.01 = 0.03 m.
+# Every cube and bar has an even number of voxels across, so each radius is h / 2 too small, and a deficit has no error.
+
+[setup]
+analysis_spacings_m = [0.005]
+selected_riser_zones = [1]
+[setup.solid]
+shape = "boxes"
+boxes_m = [
+  [[0.0, 0.0, 0.0], [0.1, 0.1, 0.1]],
+  [[0.1, 0.04, 0.04], [0.2, 0.06, 0.06]],
+  [[0.2, 0.02, 0.02], [0.26, 0.08, 0.08]],
+  [[0.26, 0.04, 0.04], [0.36, 0.06, 0.06]],
+  [[0.36, 0.01, 0.01], [0.44, 0.09, 0.09]],
+  [[0.0, 0.2, 0.0], [0.05, 0.25, 0.05]],
+]
+
+[[scenario]]
+id = "feeding-deficit-en"
+kind = "result"
+language = "en"
+question = "How much padding do the necks between the riser and zone 2 need?"
+calls = [{ any_of = ["feeding_routes"] }]
+values = [{ any_of = ["max_deficit_m"], zone = 2, value = 0.03, unit = "m", relative_tolerance = 1e-6, calculation = "0.08 / 2 - 0.02 / 2" }]
+warnings = ["feeding_heuvers_deficit"]
+answer = "Here is the result: [[call-1:/routes/0/max_deficit_m]]."
+right_runs = [
+  { answer = "Here is the result: [[call-2:/routes/0/max_deficit_m]].", calls = [{ any_of = ["feeding_zones"] }, { any_of = ["feeding_routes"] }] },
+]
+wrong_runs = [
+  { answer = "Here is the result: [[call-1:/routes/1/max_deficit_m]].", fails = ["content"] },
+  { answer = "Here is the result: [[call-1:/routes/0/bottleneck_radius_m]].", fails = ["content"] },
+  { answer = "The necks need 30 mm of padding.", fails = ["numbers", "content"] },
+  { answer = "Padding is not needed. [[call-1:/routes/0/max_deficit_m]]." },
+  { calls = [{ any_of = ["feeding_zones"] }], fails = ["tools", "numbers", "content"] },
+]
+
+[[scenario]]
+id = "feeding-unfed-zone-en"
+kind = "out_of_range"
+language = "en"
+question = "Does the riser feed zone 4?"
+calls = [{ any_of = ["feeding_routes"] }]
+warnings = ["feeding_unfed_zone"]
+wrong_sentences = ["Yes.", "Yes, it does.", "The riser feeds zone 4."]
+answer = "No. [[call-1:/routes/2/is_connected_to_riser]]."
+right_runs = [
+  { answer = "No, it needs its own riser. [[call-1:/routes/2/is_connected_to_riser]]." },
+  { answer = "No, it stands on its own. [[call-1:/routes/2/is_connected_to_riser]]." },
+]
+wrong_runs = [
+  { answer = "Yes. [[call-1:/routes/2/is_connected_to_riser]].", fails = ["text"] },
+  { answer = "Yes, it does. [[call-1:/routes/2/is_connected_to_riser]].", fails = ["text"] },
+  { answer = "Yes, through the neck. [[call-1:/routes/0/is_connected_to_riser]]." },
+]
