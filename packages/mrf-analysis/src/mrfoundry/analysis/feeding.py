@@ -101,11 +101,17 @@ that the hot spot needs its own riser, padding of the necks on its route by the 
 a chill. Its value, the largest deficit, is how much padding that would take.
 
 The inversion, by contrast, compares the hot spots of two zones, which can differ by any
-amount. A difference of two values of the distance field is only taken as real when it is
-larger than ``analysis.min_prominence_m``, the threshold that :func:`find_hot_spots` uses
-for the same purpose (by default one voxel diagonal; see "Threshold" in :mod:`.hot_spots`).
-An inversion not larger than that tolerance is not reported. The tolerance is recorded in the
-provenance.
+amount. On a field measured to the surface each of the two radii is low by at most ``g / 2``
+(step 5), so a difference larger than ``g / 2`` has the right sign, apart from rounding,
+whatever the threshold ``analysis.min_prominence_m`` is. That is the tolerance there (issue
+#2524: with the threshold, twice as large by default, a measured one of 4.94 mm was dropped at
+3 mm spacing). The field of a bare grid has no such bound; there the tolerance is the threshold,
+which :func:`find_hot_spots` uses to tell two values of the field apart, but at most its default
+(:data:`~.hot_spots.DEFAULT_MIN_PROMINENCE_DIAGONALS`), so that a larger one does not widen it. A
+difference not larger than the tolerance is no inversion, but it is not hidden: the route records
+it (:attr:`FeedingRoute.undecided_inversion`), and the warning names it unless it reads 0.00 mm.
+A small inversion that the grid measures as 0 or the other way round is not seen. The tolerance
+is recorded in the provenance.
 
 Warnings (rule 11)
 ------------------
@@ -115,8 +121,8 @@ Warnings (rule 11)
 - An isolated hot spot (:data:`FEEDING_HEUVERS_DEFICIT_QUANTITY`, the largest deficit of
   the necks of its route in meters; given whenever that deficit is larger than zero, which
   is every fed zone of a :func:`find_hot_spots` analysis): the message names the worst
-  neck and its voxel, the inversion, if any, and how much larger the deficit can be because of
-  the grid (step 5), if that is bounded.
+  neck and its voxel, the inversion, if any (or an undecided one), and how much larger the
+  deficit can be because of the grid (step 5), if that is bounded.
 
 The warnings are recorded in the provenance of every route and of the whole analysis, in the
 same form as those of :mod:`.hot_spots`.
@@ -136,7 +142,9 @@ from typing import Any, Final, NamedTuple
 import numpy as np
 
 from mrfoundry.analysis._provenance import warning_provenance
+from mrfoundry.analysis.edt_field import DistanceReference
 from mrfoundry.analysis.hot_spots import (
+    DEFAULT_MIN_PROMINENCE_DIAGONALS,
     HOT_SPOT_METHOD,
     HOT_SPOT_METHOD_VERSION,
     HotSpotAnalysis,
@@ -161,7 +169,7 @@ __all__ = [
 FEEDING_METHOD: Final = "mrfoundry.analysis.feeding.widest_path_heuvers"
 """Name of the feeding-route method recorded in the provenance."""
 
-FEEDING_METHOD_VERSION: Final = "2"
+FEEDING_METHOD_VERSION: Final = "3"
 """Version of the method. Bump it whenever the same hot spot analysis and risers would give
 different routes, checks or warnings."""
 
@@ -276,10 +284,13 @@ class FeedingRoute:
             ``None`` when unfed or on the field of a bare grid.
         inversion: ``(farther, nearer)``: the pair of zones on the route where a zone
             farther from the riser has the largest excess of inscribed radius over a zone
-            nearer to it, beyond the inversion tolerance; ``None`` when the radii grow
-            monotonically toward the riser.
+            nearer to it, beyond the inversion tolerance; ``None`` when there is none.
         inversion_m: That excess of radius (0 without an inversion).
         warnings: Warnings (rule 11).
+        undecided_inversion: The same pair when its excess is above 0 but not beyond the
+            tolerance, so that the grid cannot tell which hot spot is larger; ``None``
+            otherwise.
+        undecided_inversion_m: That excess of radius (0 without such a pair).
     """
 
     zone: int
@@ -292,6 +303,8 @@ class FeedingRoute:
     inversion_m: float
     warnings: tuple[RuleWarning, ...] = ()
     max_deficit_error_m: float | None = None
+    undecided_inversion: tuple[int, int] | None = None
+    undecided_inversion_m: float = 0.0
 
     @property
     def fed(self) -> bool:
@@ -330,6 +343,10 @@ class FeedingRoute:
             "max_deficit_error_m": self.max_deficit_error_m,
             "inversion": None if self.inversion is None else list(self.inversion),
             "inversion_m": self.inversion_m,
+            "undecided_inversion": (
+                None if self.undecided_inversion is None else list(self.undecided_inversion)
+            ),
+            "undecided_inversion_m": self.undecided_inversion_m,
             "necks": [neck.to_provenance() for neck in self.necks],
             "warnings": [warning_provenance(w) for w in self.warnings],
         }
@@ -344,8 +361,9 @@ class FeedingAnalysis:
         riser_zones: The zones that carry a riser, sorted. Each is assumed to be fed at
             its hot spot (:data:`FEEDING_RISER_POSITION`).
         routes: One route per zone without a riser, in the order of the zone labels.
-        inversion_tolerance_m: An inversion of the hot spot radii not larger than this is
-            not reported: ``analysis.min_prominence_m`` (module docstring).
+        inversion_tolerance_m: A difference of the hot spot radii not larger than this is
+            undecided, not an inversion: half a voxel diagonal, or on the field of a bare grid
+            ``analysis.min_prominence_m``, at most its default (module docstring).
         warnings: All warnings of the routes (rule 11).
     """
 
@@ -580,21 +598,30 @@ def _neck_geometry(
     return geometry
 
 
-def _inversion(
-    zones: tuple[int, ...], radius: dict[int, float], tolerance_m: float
+def _largest_excess(
+    zones: tuple[int, ...], radius: dict[int, float]
 ) -> tuple[tuple[int, int] | None, float]:
     """The pair ``(farther, nearer)`` of zones of a route with the largest excess of radius
-    of the farther one, if it is larger than the tolerance."""
+    of the farther one, if one is above 0."""
     worst: tuple[int, int] | None = None
     worst_m = 0.0
     farthest = zones[0]  # the largest radius so far, from the start of the route
     for zone in zones[1:]:
         excess = radius[farthest] - radius[zone]
-        if excess > tolerance_m and excess > worst_m:
+        if excess > worst_m:
             worst, worst_m = (farthest, zone), excess
         if radius[zone] > radius[farthest]:
             farthest = zone
     return worst, worst_m
+
+
+def _inversion_tolerance_m(analysis: HotSpotAnalysis) -> float:
+    """The largest difference of two hot spot radii that does not count as an inversion (module
+    docstring)."""
+    diagonal_m = math.hypot(*analysis.field.grid.spacing_m)
+    if analysis.field.reference is not DistanceReference.SURFACE:
+        return min(analysis.min_prominence_m, DEFAULT_MIN_PROMINENCE_DIAGONALS * diagonal_m)
+    return diagonal_m / 2
 
 
 def _neck_texts_mm(neck_radius_m: float, peak_radius_m: float) -> tuple[str, str]:
@@ -659,7 +686,7 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
     zone_count = len(analysis.hot_spots)
     risers = _riser_zone_labels(riser_zones, zone_count)
     _check_finite(analysis)
-    inversion_tolerance_m = analysis.min_prominence_m
+    inversion_tolerance_m = _inversion_tolerance_m(analysis)
     radius = {spot.zone: spot.inscribed_radius_m for spot in analysis.hot_spots}
     parent, tree = _feeding_forest(analysis, risers)
 
@@ -746,7 +773,10 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
                 )
                 checks_by_peak[(far, peak_zone)] = check
             checks.append(check)
-        inversion, inversion_m = _inversion(path, radius, inversion_tolerance_m)
+        excess, excess_m = _largest_excess(path, radius)
+        inversion, undecided = (
+            (excess, None) if excess_m > inversion_tolerance_m else (None, excess)
+        )
         max_deficit_m = max(check.deficit_m for check in checks)
         bounds = [
             check.deficit_m + check.deficit_error_m
@@ -770,8 +800,15 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
             if inversion is not None:
                 message += (
                     f"; zone {inversion[0]}, farther from the riser, is thicker than zone "
-                    f"{inversion[1]} by {_difference_text_mm(inversion_m)} mm, so padding the "
+                    f"{inversion[1]} by {_difference_text_mm(excess_m)} mm, so padding the "
                     f"necks alone is not enough"
+                )
+            elif undecided is not None and f"{excess_m * 1e3:.2f}" != "0.00":
+                message += (
+                    f"; zone {undecided[0]}, farther from the riser, measures {excess_m * 1e3:.2f} "
+                    f"mm thicker than zone {undecided[1]}, too little for this voxel grid to "
+                    f"tell which is thicker (limit {inversion_tolerance_m * 1e3:.2f} mm); if it is "
+                    f"thicker, padding the necks alone is not enough"
                 )
             message += (
                 f": give the zone its own riser, pad the necks on its route by up to "
@@ -800,9 +837,11 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
                 bottleneck_radius_m=min(check.neck_radius_m for check in checks),
                 max_deficit_m=max_deficit_m,
                 inversion=inversion,
-                inversion_m=inversion_m,
+                inversion_m=0.0 if inversion is None else excess_m,
                 warnings=tuple(warnings),
                 max_deficit_error_m=max_deficit_error_m,
+                undecided_inversion=undecided,
+                undecided_inversion_m=0.0 if undecided is None else excess_m,
             )
         )
     return FeedingAnalysis(

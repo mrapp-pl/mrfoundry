@@ -376,16 +376,19 @@ result, and a new analysis or new zones drop them.
   zone carries a riser, it says "Every zone carries a riser, so there is no route to check." and
   shows no table.
 
-The route table has one row for each zone without a riser, with these columns (Polish headers
-in parentheses): Zone (Strefa), Riser zone (Strefa z nadlewem), Route (Droga), "Narrowest neck
+The route table has one row for each zone without a riser, with these columns (Polish headers in
+parentheses): Zone (Strefa), Riser zone (Strefa z nadlewem), Route (Droga), "Narrowest neck
 (mm)" (Najwęższe przewężenie (mm)), "Largest deficit (mm)" (Największy niedobór (mm)) and
 "Inversion (mm)" (Odwrócenie (mm)). The header tooltips explain them: the riser zone is the one
 the route ends at, empty for an unfed zone; the route is the zones from this zone to the riser
 zone, written "2 → 1"; the narrowest neck is the radius of the narrowest neck on the route; the
-largest deficit is how much thinner the worst neck of the route is than the thickest hot spot
-it has to feed, the padding it would need; the inversion is how much thicker a zone farther
-from the riser is than a zone nearer to it, empty when the hot spots grow toward the riser. An
-unfed zone shows an em dash in the last five columns.
+largest deficit is how much thinner the worst neck of the route is than the thickest hot spot it
+has to feed, the padding it would need; the inversion is how much thicker a zone farther from
+the riser is than a zone nearer to it. It is empty when there is no such difference, or when it
+is too small for the grid to tell: at most half a voxel diagonal, or at most the hot spot
+threshold (never more than a whole diagonal) when the distances were not measured to the
+surface. The grid cannot tell then which zone is thicker. The warnings of `mrf hot-spots` name
+that difference. An unfed zone shows an em dash in the last five columns.
 
 **A question before a large convergence check.** The check at h/2 builds a grid with about
 eight times as many voxels (the cube of the refinement factor, 2). Its time and memory were
