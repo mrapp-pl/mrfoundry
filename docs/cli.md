@@ -1142,9 +1142,12 @@ warning: the volume profile covers the casting alone: the risers fill together w
   scaled to add up to 1 again; the element areas from the gating ratio, the choke and the pour time
   are not adjusted. An entered area of such an ingate is marked `(not used)`. When every ingate is
   left out there are no ingate velocities, and the velocity limit and the flow split are marked too.
-- `choke by the gating ratio` is the smallest element when the ingates have the areas of the ratio.
-  With entered ingate areas (`area_m2`) another element can be the smallest: a warning then says so
-  with its area.
+- `choke by the gating ratio` is the smallest element when the ingates have the areas of the ratio and
+  none of them is left out. When ingates are left out, the others can together be narrower than the
+  choke. They are then the smallest element, and a warning gives both areas. With a filter there is
+  also the warning that the gating system `chokes at the ingate`, even when `choke by the gating ratio`
+  names the sprue bottom. With entered ingate areas (`area_m2`) another element can be the smallest: a
+  warning then says so with its area.
 - The entered areas of all ingates together cannot be larger than the whole surface of the casting.
   When they are, a warning gives both areas in m2 and cm2: `area_m2` was probably typed in cm2 or
   mm2. The numbers do not change, so the velocity can then be far too low and read `within the
