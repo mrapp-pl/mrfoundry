@@ -64,6 +64,7 @@ Add new terms here in the same PR that first uses them.
 | TODO(term) | local freezing time | `local_freezing_time_s` | Solidification time minus liquidus time of a cell. |
 | TODO(term) | instant fill | `InstantFill` | Start of a solidification run with the mold already full: one temperature for the metal and one for the mold. |
 | TODO(term) | step limit | `StepLimit`, `limit_s` | Largest time step of the solidification solver for which no temperature leaves the range of the initial and outer temperatures. |
+| TODO(term) | solidification results file | `save_solidification_result`, `load_solidification_result` | HDF5 file with the whole result of one solidification run; see [solidification-results-format.md](solidification-results-format.md). |
 | TODO(term) | liquid region | `LiquidRegion` | Connected metal cells that are not fully solid at one time of a solidification run (`mrfoundry.solid.liquid_regions`). |
 | TODO(term) | split (of a liquid region) | `RegionSplit` | A liquid region falls apart into two or more parts while it freezes. |
 | TODO(term) | isolated liquid region | `Isolation`, `isolated_regions` | A liquid region without a riser cell that is not fully solid: a split cut it off, its riser froze first, it never had one, its metal melted again, or it came from an isolated region (`IsolationCause`). A thermal result, not a verdict on porosity. Not the isolated hot spot below, which comes from the geometry alone. |
