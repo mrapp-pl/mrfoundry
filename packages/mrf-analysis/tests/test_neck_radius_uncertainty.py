@@ -104,6 +104,7 @@ def test_the_true_radius_lies_between_the_bounds(kind: str) -> None:
         assert low - rounding_m <= neck_m <= high + rounding_m
         assert high - neck.neck_radius_m == pytest.approx(half_diagonal_m)
         assert neck.neck_radius_m - low <= half_diagonal_m
+        assert neck.connection_shown is (neck.neck_radius_m > half_diagonal_m)
         checked += 1
     assert checked >= 5
 
@@ -113,7 +114,8 @@ def test_the_corner_neck_of_the_issue_is_reported_too_wide_within_its_uncertaint
     (neck,) = _analyze(_necked("corner", 0.0015), 0.055 / 6).connections
     low, high = _range_m(neck)
     assert neck.neck_radius_m > 0.0024
-    assert low == 0.0  # the grid does not show that the neck exists
+    assert low == 0.0
+    assert neck.connection_shown is False
     assert high > 0.0015
 
 
@@ -141,6 +143,7 @@ def test_a_neck_that_only_the_grid_has_is_covered() -> None:
     assert 0.0 < gap.neck_radius_m <= half_diagonal_m
     low, high = _range_m(gap)
     assert low == 0.0
+    assert gap.connection_shown is False
     # A ball gets from A to B through C, so the upper bound is that of the bars.
     widest_m = min(bar.neck_radius_m for bar in bars)
     assert gap.neck_radius_m < widest_m
@@ -178,6 +181,7 @@ def test_a_bare_grid_has_no_bound_and_its_necks_are_not_checked() -> None:
     (neck,) = coarse.connections
     assert neck.neck_radius_uncertainty_m is None
     assert neck.neck_radius_uncertainty_above_m is None
+    assert neck.connection_shown is None
 
     for pair in ((coarse, fine), (coarse, _analyze(mesh, H / 2)), (_analyze(mesh), fine)):
         comparison = compare_hot_spots(*pair)
@@ -308,6 +312,7 @@ def test_a_feeding_route_repeats_the_uncertainty_of_its_necks() -> None:
             connection = connections[(a, b)]
             assert neck.neck_radius_uncertainty_m == connection.neck_radius_uncertainty_m
             assert neck.neck_radius_uncertainty_above_m == pytest.approx(half_diagonal_m)
+            assert neck.connection_shown is connection.connection_shown
         assert route.bottleneck is not None
         assert route.bottleneck.neck_radius_m == route.bottleneck_radius_m
         record = route.to_provenance()

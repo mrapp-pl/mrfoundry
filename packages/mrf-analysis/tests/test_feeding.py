@@ -491,6 +491,7 @@ def _reference_route_records(
                     "neck_radius_uncertainty_above_m": connections[
                         edge
                     ].neck_radius_uncertainty_above_m,
+                    "connection_shown": connections[edge].connection_shown,
                 }
             )
         inversion, inversion_m = feeding_module._inversion(

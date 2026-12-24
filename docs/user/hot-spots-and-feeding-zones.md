@@ -205,7 +205,8 @@ spacing** and check again. A comparison without these warnings means that the se
 and the necks did not change between `h` and `h / 2` by more than the grids allow; it does not prove
 that the hot spots are where a casting engineer would put them, nor that the radius of a thin neck
 is accurate. `mrf hot-spots` prints next to each neck radius how much smaller or larger the true one
-can be. For a neck on a feeding route neither is more than half a voxel diagonal, so a finer grid
+can be, and says so when the grid cannot tell a neck from two parts that do not touch. For a neck on
+a feeding route neither is more than half a voxel diagonal, so a finer grid
 makes both smaller.
 
 When the distances were not measured to the surface (see [the shape

@@ -1150,6 +1150,7 @@ def test_provenance_is_json() -> None:
             "neck_radius_m": analysis.connections[0].neck_radius_m,
             "neck_radius_uncertainty_m": None,  # the field of a bare grid
             "neck_radius_uncertainty_above_m": None,
+            "connection_shown": None,
         }
     ]
 

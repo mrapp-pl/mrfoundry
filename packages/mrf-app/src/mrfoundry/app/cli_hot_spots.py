@@ -425,10 +425,13 @@ def _uncertainty(neck: ZoneConnection | NeckCheck) -> str:
     below_m, above_m = neck.neck_radius_uncertainty_m, neck.neck_radius_uncertainty_above_m
     if below_m is None or above_m is None:
         return "(uncertainty not known: the distances were not measured to the surface)"
-    return (
-        f"(the true radius can be up to {_mm(below_m)} mm smaller or {_mm(above_m)} mm larger "
-        "because of the voxel grid)"
+    text = (
+        f"the true radius can be up to {_mm(below_m)} mm smaller or {_mm(above_m)} mm larger "
+        "because of the voxel grid"
     )
+    if not neck.connection_shown:
+        text += "; the grid cannot tell whether the zones are connected here"
+    return f"({text})"
 
 
 def _print_routes(result: FeedingAnalysis, out: TextIO) -> None:

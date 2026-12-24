@@ -69,7 +69,8 @@ bounded (own derivation):
   for neighbors across a voxel corner. The mean of ``|u - p|^2`` and ``|v - p|^2``, weighted by
   ``t`` and ``s``, is ``|m - p|^2 + s t <= n^2 + g^2 / 4``, and ``k^2`` is not larger than the
   smaller of the two. For ``k <= g / 2`` this leaves ``n = 0`` possible: the two centers can lie
-  in parts of the solid that do not touch at all, and the neck exists only on the grid.
+  in parts of the solid that do not touch at all, and the neck exists only on the grid. The
+  grid cannot tell such a neck from a real one (:attr:`ZoneConnection.connection_shown`).
 * **The true radius can be larger**, by at most ``b - k + g / 2``
   (:attr:`ZoneConnection.neck_radius_uncertainty_above_m`), where ``b`` is the narrowest neck on
   the widest way between the two hot spots through any zones. Follow the center of the largest ball
@@ -84,9 +85,15 @@ bounded (own derivation):
 
 So the whole error is at most half a voxel diagonal to either side for a neck on the widest way,
 and on the side where the true neck is smaller it falls as ``g^2 / (8 k)`` once ``k`` is well above
-``g``. The field of a bare grid has no such bound: it can be too high by more than a diagonal at a
-re-entrant edge or in a narrow gap ("Threshold"), and a neck is such a place. Both values are
-``None`` there. They are limits, not estimates, and the radius is not corrected.
+``g``. Both values are limits, not estimates, and the radius is not corrected. Not covered are:
+
+* the direct neck beside a wider way, taken by itself: the bounds are on the largest ball that gets
+  from the one hot spot to the other, and the direct neck can be thinner or wider than reported
+  without changing that ball;
+* the field of a bare grid, also where a casting falls back to it (:mod:`.edt_field`). It can be too
+  high by more than a diagonal at a re-entrant edge or in a narrow gap ("Threshold"), and a neck
+  is such a place. Both values are ``None`` there;
+* a real neck of at most half a diagonal that the grid closes: it is not in the list at all.
 
 Threshold
 ---------
@@ -532,6 +539,15 @@ class ZoneConnection:
     neck_radius_uncertainty_m: float | None = None
     neck_radius_uncertainty_above_m: float | None = None
 
+    @property
+    def connection_shown(self) -> bool | None:
+        """Whether the grid shows that metal connects the two zones here: the true radius cannot
+        be 0, as the reported one is above half a voxel diagonal. ``False`` means that the grid
+        cannot tell a neck from no connection, ``None`` that no bound is known."""
+        if self.neck_radius_uncertainty_m is None:
+            return None
+        return self.neck_radius_uncertainty_m < self.neck_radius_m
+
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable record of the neck."""
         return {
@@ -539,6 +555,7 @@ class ZoneConnection:
             "neck_radius_m": self.neck_radius_m,
             "neck_radius_uncertainty_m": self.neck_radius_uncertainty_m,
             "neck_radius_uncertainty_above_m": self.neck_radius_uncertainty_above_m,
+            "connection_shown": self.connection_shown,
         }
 
 

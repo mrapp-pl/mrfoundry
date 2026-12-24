@@ -685,7 +685,7 @@ zones: 2
 zone 1: position (22, 18, 18) mm, r = 18 mm, prominence -, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0
 zone 2: position (98, 18, 18) mm, r = 18 mm, prominence 15 mm, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 2.84, warnings: 0
 necks: 1
-neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid)
+neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid; the grid cannot tell whether the zones are connected here)
 k = r / M is a number for comparison only, not a classification
 warnings: 1
 total time: 0.012 s
@@ -693,8 +693,9 @@ warning: only about 2.00 voxels across the thinnest wall of the casting (estimat
 ```
 
 Each neck line says how much smaller and how much larger than the printed radius the true one can be
-because of the voxel grid. These are limits for any shape of neck, not estimates. When the first
-number equals the radius, the grid does not show that the neck exists. When the distances were not
+because of the voxel grid. These are limits for any shape of neck, not estimates. A radius of
+at most half a voxel diagonal can also come from two parts that do not touch; the line then says
+that the grid cannot tell whether the zones are connected here. When the distances were not
 measured to the surface, the line says `uncertainty not known` instead.
 
 `--convergence` also runs the hot-spot search at the voxel spacing h of the analysis and at h/2
@@ -741,7 +742,7 @@ largest shift 1.732 mm, largest offset 1.732 mm, limit 5.196 mm
 result: converged: every hot spot has a counterpart on the other grid and its position is within its offset limit (the shift can exceed the limit where the geometry does not fix one position); the radius of every neck changes by no more than its limit, which does not show that it is accurate (see the uncertainty of each radius)
 feeding routes: riser zones 1
 route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 3 mm, max deficit 15 mm
-neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid), far peak zone 2 r = 18 mm, deficit 15 mm
+neck: zones 1-2, radius 3 mm (the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid; the grid cannot tell whether the zones are connected here), far peak zone 2 r = 18 mm, deficit 15 mm
 unfed zones: none
 ```
 

@@ -227,6 +227,14 @@ class NeckCheck:
     neck_radius_uncertainty_m: float | None = None
     neck_radius_uncertainty_above_m: float | None = None
 
+    @property
+    def connection_shown(self) -> bool | None:
+        """Whether the grid shows that metal connects the two zones here
+        (:attr:`ZoneConnection.connection_shown`)."""
+        if self.neck_radius_uncertainty_m is None:
+            return None
+        return self.neck_radius_uncertainty_m < self.neck_radius_m
+
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable record of the check."""
         return {
@@ -242,6 +250,7 @@ class NeckCheck:
             "deficit_error_m": self.deficit_error_m,
             "neck_radius_uncertainty_m": self.neck_radius_uncertainty_m,
             "neck_radius_uncertainty_above_m": self.neck_radius_uncertainty_above_m,
+            "connection_shown": self.connection_shown,
         }
 
 

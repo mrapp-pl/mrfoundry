@@ -102,7 +102,8 @@ def _project(
 
 # Half a voxel diagonal is 3.464 mm at 4 mm, more than the radius of 3 mm.
 NECK_UNCERTAINTY = (
-    "(the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid)"
+    "(the true radius can be up to 3 mm smaller or 3.464 mm larger because of the voxel grid; "
+    "the grid cannot tell whether the zones are connected here)"
 )
 
 
@@ -714,6 +715,11 @@ def test_necks_without_a_known_uncertainty_are_said_to_be_unchecked() -> None:
     assert neck_line.endswith("(no limit known, not checked)")
     assert verdict.startswith("result: converged: ")
     assert verdict.endswith("; not checked: the radius of 1 of 1 necks (no limit is known)")
+    resolved = find_hot_spots(distance_field_m(generate_voxel_grid(surface, 0.002))).connections[0]
+    assert _uncertainty(resolved) == (
+        "(the true radius can be up to 0.3944 mm smaller or 1.732 mm larger because of the voxel "
+        "grid)"
+    )
     assert _uncertainty(coarse.connections[0]) == (
         "(uncertainty not known: the distances were not measured to the surface)"
     )
