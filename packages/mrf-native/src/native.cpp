@@ -261,8 +261,12 @@ ConductionStep build_conduction_step(nb::handle material_ids, const nb::tuple& s
         spacing[axis] = number_argument(widths[axis], "spacing_m");
     }
 
+    // Reading a number can run Python code (__float__), which could change the lists. So both loops
+    // go over a copy.
     std::vector<MaterialCurves> curves;
-    for (const nb::handle item : materials) {
+    const nb::tuple material_entries(materials);
+    const nb::tuple outer_face_entries(outer_faces);
+    for (const nb::handle item : material_entries) {
         const nb::tuple entry = tuple_argument(item, 8, "materials");
         curves.push_back({scalar_argument<std::int64_t>(entry[0], "the material ID"),
                           copy_doubles(entry[1], "node_temperature_k"),
@@ -289,7 +293,7 @@ ConductionStep build_conduction_step(nb::handle material_ids, const nb::tuple& s
     }
 
     std::vector<OuterFaceGroup> groups;
-    for (const nb::handle item : outer_faces) {
+    for (const nb::handle item : outer_face_entries) {
         const nb::tuple entry = tuple_argument(item, 4, "outer_faces");
         groups.push_back({copy_values<std::int64_t>(entry[0], "the cells of outer faces", "int64"),
                           scalar_argument<std::int64_t>(entry[1], "the axis of outer faces"),

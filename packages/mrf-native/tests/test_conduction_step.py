@@ -410,6 +410,46 @@ def test_the_step_keeps_its_own_copy_of_the_problem() -> None:
     np.testing.assert_array_equal(first, second)
 
 
+def test_lists_that_change_while_they_are_read_do_no_harm() -> None:
+    """The step uses the entries that were in the lists at the start."""
+    # In a process of its own, because the fault this guards against is a crash.
+    script = """
+from mrfoundry.native import ConductionStep
+import numpy as np
+
+class Clearing:
+    def __init__(self, value, *lists):
+        self.value, self.lists = value, lists
+    def __float__(self):
+        for entries in self.lists:
+            entries.clear()
+        return self.value
+
+def heat(clear_materials, clear_faces):
+    materials, faces = [], []
+    line = np.array([0.0, 2000.0])
+    rounding = Clearing(1.0, materials, faces) if clear_materials else 1.0
+    at = Clearing(500.0, faces) if clear_faces else 500.0
+    for number in range(1, 101):
+        materials.append((number, line.copy(), line * 1e5, np.array([2e8]), np.array([0.0]),
+                          rounding, line.copy(), np.array([10.0, 10.0])))
+        faces.append((np.array([number - 1]), 1, at, 0.0))
+    contact = np.zeros((101, 101))
+    contact[0, :] = contact[:, 0] = np.inf
+    ids = np.arange(1, 101, dtype=np.uint8).reshape(100, 1, 1)
+    step = ConductionStep(ids, (0.01, 0.01, 0.01), materials, contact, faces)
+    old = np.full(ids.shape, 900.0)
+    return step.advance(old * 1e5, old, np.empty(ids.shape), np.empty(ids.shape), 0.01)
+
+assert heat(False, False) == heat(True, False) == heat(False, True) != 0.0
+print("ok")
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=120, check=False
+    )
+    assert (result.returncode, result.stdout) == (0, "ok\n"), result.stderr
+
+
 def test_an_object_without_a_problem_is_an_error_and_not_a_crash() -> None:
     script = """
 from mrfoundry.native import ConductionStep
