@@ -283,6 +283,9 @@ LEXICON: Final = Lexicon(
     quantities=tuple(QuantityWord(words(text), kind) for kind, text in _QUANTITIES.items()),
     objects=tuple(ObjectWord(words(text), name) for name, text in _OBJECTS.items()),
     marks={
+        "gravity": r"ziemski\w*|grawitac\w+",
+        "hidden": r"ukryt\w+",
+        "shape": r"kształtu",
         "required": (
             r"(?:musi|muszą) mieć|wymagan\w+|wymaga(?! (?:własn\w+ |osobn\w+ )?nadlew)|"
             r"potrzebn\w+|potrzebuj(?:e|ą)(?! (?:własn\w+ |osobn\w+ )?nadlew)|konieczn\w+|"

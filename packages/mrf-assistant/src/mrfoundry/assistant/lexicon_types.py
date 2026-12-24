@@ -155,6 +155,7 @@ OBJECT_LOG_NAMES: Final[Mapping[str, re.Pattern[str]]] = {
 
 MARK_TOKENS: Final[Mapping[str, str]] = {
     "min": "minimum",
+    "thinnest": "minimum",
     "max": "maximum",
     "limits": "limit",
     "threshold": "limit",
