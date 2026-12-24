@@ -51,6 +51,11 @@ Look for such junctions yourself, or check them with a solidification simulation
 nor the `mrf` command offers one yet). A junction of walls is thicker than the walls, but a coarse
 grid can miss it; a finer voxel spacing finds it more reliably.
 
+**The modulus of a zone includes its thin walls.** They pull it down, and no warning says so. A block
+of 40 x 40 x 40 mm in the middle of a plate of 120 x 120 x 8 mm is one zone with a modulus of about
+4.3 mm, while the block alone has 6.7 mm. A riser sized from the modulus of such a zone can freeze
+before the thick part. Calculate the modulus of the thick part by hand instead.
+
 ## How to read the table
 
 For each zone the step gives:
