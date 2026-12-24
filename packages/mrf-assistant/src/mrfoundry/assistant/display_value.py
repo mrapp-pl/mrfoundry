@@ -33,7 +33,7 @@ _PLAIN_EXPONENTS: Final = range(-4, 7)
 """Powers of ten that are written out; others look like ``1.23e-7``."""
 
 _TEMPERATURE_RE: Final = re.compile(
-    r"^(?!.*(?:delta|difference|superheat|overheating|undercooling|uncertainty|change|drop|rise)).*(?<![a-z])temperature$"
+    r"^(?!.*(?:delta|difference|range|superheat|overheating|undercooling|uncertainty|change|drop|rise)).*(?<![a-z])temperature$"
 )
 _PERCENT_RE: Final = re.compile(r"(?:^|_)(?:fraction|yield|yield_ratio)$")
 
@@ -156,7 +156,9 @@ def write_value(
     elif limits is None:
         written = _plain(_rounded(exact, EXACT_DIGITS).normalize())
     else:
-        compared = [(number, True) for number in typed]
+        # "At least 0.7?" and "at least 70 %?" are the same question.
+        scales = (1, 100) if symbol == "%" else (1,)
+        compared = [(number * scale, True) for number in typed for scale in scales]
         if unit == "1":  # 0.9996 of the whole is not the whole
             compared.append((shown(1.0), True))
         for limit in limits:

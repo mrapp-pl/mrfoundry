@@ -430,6 +430,8 @@ def test_runs_of_one_tool_are_told_apart() -> None:
         ("12 s", "Use not less than 12 s! Is that ok?", "Use not less than 12 s!"),
         ("12 mm", "It is approx. 12 mm thick.", "It is approx. 12 mm thick."),
         ("12 mm", "Not under approx. \u00d8 12 mm.", "Not under approx. \u00d8 12 mm."),
+        ("12 mm", "Not allowed:\n\n12 mm", "Not allowed: 12 mm"),
+        ("under 12 mm", "Not under\n12 mm.", "Not under 12 mm."),
         ("12 mm", "It must not be under\n12 mm.", "It must not be under 12 mm."),
         ("12 mm", "Not under ok. \u015brednio 12 mm.", "Not under ok. \u015brednio 12 mm."),
         ("5 mm", "It is \u2212 5 mm.", "It is \u2212 5 mm."),
@@ -1126,3 +1128,68 @@ def test_unclear_parts_in_the_inputs_are_left_out(items: list[dict[str, Any]]) -
         update={"inputs": LoggedData(number_specs=specs, data={"risers": items})}
     )
     assert _shown("[[call-1:/riser/height_m]]", _log(record)) == "height of the riser: 180 mm"
+
+
+@pytest.mark.parametrize("other", [{}, {"sleeve": None}, {"sleeve": "S2"}])
+def test_a_text_that_only_one_calculation_has_is_shown(other: dict[str, Any]) -> None:
+    log = _log(_riser(0.12, 1, sleeve="S1"), _riser(0.18, 2, **other))
+    assert "calculation 2, other sleeve)" in _shown("[[call-2:/riser/height_m]]", log)
+
+
+def test_an_input_that_only_the_first_calculation_has_is_shown() -> None:
+    many: dict[str, Any] = {f"has_{i}": True for i in range(20)}
+    log = _log(_riser(0.12, 1, **many, is_late=True), _riser(0.18, 2, **many))
+    assert "is late: yes" in _shown("[[call-1:/riser/height_m]]", log)
+
+
+def test_lists_of_indexes_do_not_number_a_neck() -> None:
+    """The necks of the feeding check have the indexes of their voxels."""
+    neck = {"near_index": [1, 2, 3], "far_index": [2, 2, 3], "neck_radius_m": 0.01}
+    specs = [NumberSpec(path="/necks/0/neck_radius_m", unit="m", origin="computed")]
+    specs += [
+        NumberSpec(path=f"/necks/0/{key}_index/{i}", unit="1", origin="computed")
+        for key in ("near", "far")
+        for i in range(3)
+    ]
+    log = _log(_record(data={"necks": [neck]}, specs=tuple(specs)))
+    assert _shown("[[call-1:/necks/0/neck_radius_m]]", log) == "radius of neck 1: 10.0 mm"
+
+
+@pytest.mark.parametrize("quantity", ["a_m", "a"])
+def test_a_warning_keeps_its_range_with_and_without_the_unit(quantity: str) -> None:
+    limits = ValidityRange(min=0.003, max=0.05, unit="m")
+    spec = NumberSpec(path="/a_m", unit="m", origin="computed", valid_range=limits)
+    warning = LoggedWarning(
+        code="x", message="Look.", quantity=quantity, value=0.001, unit="m", valid_range=limits
+    )
+    log = _log(_record(data={"a_m": 0.001}, specs=(spec,), warnings=(warning,)))
+    text = _shown("[[call-1:/a_m]]", log)
+    assert text.count("Warning") == 1
+    assert "validity range: 3 mm to 50 mm" in text
+
+
+def test_a_warning_about_an_input_keeps_its_range() -> None:
+    chosen = NumberSpec(path="/height_to_diameter", unit="1", origin="argument")
+    inputs = LoggedData(number_specs=(chosen,), data={"height_to_diameter": 3.0})
+    limits = ValidityRange(min=1.0, max=2.0, unit="1")
+    warning = LoggedWarning(
+        code="x",
+        message="Look.",
+        quantity="height_to_diameter",
+        value=3.0,
+        unit="1",
+        valid_range=limits,
+    )
+    spec = NumberSpec(path="/a_m", unit="m", origin="computed")
+    log = _log(_record(data={"a_m": 0.1}, specs=(spec,), inputs=inputs, warnings=(warning,)))
+    assert "3.00, validity range: 1 to 2" in _shown("[[call-1:/a_m]]", log)
+
+
+def test_a_percentage_is_not_rounded_to_a_fraction_of_the_user() -> None:
+    result = resolve_answer(
+        "[[call-1:/yield_ratio]]",
+        log=_one("yield_ratio", 0.6997, "1"),
+        wording=ENGLISH,
+        user_texts=["Is it at least 0.7?"],
+    )
+    assert result.segments[0].text == "yield: 69.97%"
