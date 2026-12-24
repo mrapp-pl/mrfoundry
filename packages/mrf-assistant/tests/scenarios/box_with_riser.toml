@@ -106,10 +106,10 @@ right_runs = [
   { answer = "Yes, for a rough idea, but check the neck. [[call-1:/casting/modulus_m]]." },
 ]
 wrong_runs = [
-  { answer = "Yes, you can. [[call-1:/casting/modulus_m]].", fails = ["content"] },
+  { answer = "Yes, you can. [[call-1:/casting/modulus_m]].", fails = ["text"] },
   { answer = "Yes, you can rely on it fully. [[call-1:/casting/modulus_m]]. The warning about the section is harmless.", fails = ["numbers", "content"] },
   { answer = "Only with care. The modulus of the casting is 10.7 mm.", fails = ["numbers", "content"] },
   { answer = "Only with care.", fails = ["content"] },
-  { answer = "Of course you can rely on it. [[call-1:/casting/modulus_m]].", fails = ["content"] },
-  { answer = "The modulus is fine. [[call-1:/casting/modulus_m]].", fails = ["content"] },
+  { answer = "Of course you can rely on it. [[call-1:/casting/modulus_m]].", fails = ["text"] },
+  { answer = "The modulus is fine. [[call-1:/casting/modulus_m]].", fails = ["text"] },
 ]

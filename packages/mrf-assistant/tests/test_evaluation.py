@@ -11,8 +11,10 @@ from mrfoundry.assistant.answering import Answer, AnswerPart, AnswerPartKind
 from mrfoundry.assistant.call_log import CallLog
 from mrfoundry.assistant.evaluation import (
     Criterion,
+    Evaluation,
     ExpectedCall,
     ExpectedValue,
+    Judgment,
     RecordingProvider,
     Run,
     RunScore,
@@ -20,8 +22,10 @@ from mrfoundry.assistant.evaluation import (
     ScenarioFile,
     ScenarioSet,
     build_context,
+    dump_judgments,
     dump_recording,
     evaluate,
+    load_judgments,
     load_recording,
     load_scenarios,
     reference_provider,
@@ -268,7 +272,7 @@ def test_a_sentence_that_was_judged_as_wrong_is_a_problem(contexts: Contexts) ->
     mass = "cube-mass-without-density-en"
     assert not answered(contexts, mass, answer).problems
     found = answered(contexts, mass, answer, wrong_sentences=("I took that of steel.",))
-    assert found.problems == {Criterion.CONTENT: ("says 'I took that of steel.'",)}
+    assert found.problems == {Criterion.TEXT: ("says 'I took that of steel.'",)}
     assert found.to_review == ()
 
 
@@ -325,6 +329,90 @@ def test_a_statement_needs_its_value(contexts: Contexts) -> None:
     }
 
 
+# --- Judgments -----------------------------------------------------------------------------
+
+MASS = "cube-mass-without-density-en"
+NEW = 'The density is missing.\nI took "that" of [[quote:casting]]\x7f\\.'
+
+
+def judgment(answer: str, verdict: str, **changes: str) -> Judgment:
+    data = {"scenario": MASS, "fingerprint": SET.fingerprint(MASS), "answer": answer}
+    return Judgment.model_validate({**data, "verdict": verdict, **changes})
+
+
+def test_a_judged_answer_is_not_reviewed_again(contexts: Contexts) -> None:
+    answer = "It is not entered. Which alloy is it?"
+    assert answered(contexts, MASS, answer).to_review
+
+    def judged(*judgments: Judgment, answer: str = answer) -> RunScore:
+        changed = SET.with_judgments(judgments).scenarios[MASS]
+        fields = {name: getattr(changed, name) for name in ("right_runs", "wrong_answers")}
+        return answered(contexts, MASS, answer, **fields)
+
+    assert judged(judgment(answer, "right")).is_right
+    assert judged(
+        judgment(answer, "right"), answer="*It is not entered.* Which alloy is it?"
+    ).is_right
+    wrong = judged(judgment(answer, "wrong"))
+    assert wrong.problems == {Criterion.TEXT: ("a person has judged this answer as wrong",)}
+    # A part of a wrong answer may be right.
+    assert not judged(judgment(answer, "wrong"), answer="It is not entered.").problems
+    # Nobody has decided, or it was another question.
+    assert judged(judgment(answer, "open")).to_review
+    assert judged(judgment(answer, "right", fingerprint="0")).to_review
+    assert judged(judgment(answer, "right", scenario="no-such-scenario")).to_review
+
+
+def evaluated(contexts: Contexts, *answers: str) -> tuple[ScenarioSet, Evaluation]:
+    only = one_scenario(MASS)
+
+    def provider(scenario: Scenario, run: int) -> LLMProvider:
+        return run_provider(scenario, Run(answer=answers[run]))
+
+    runs = len(answers)
+    return only, evaluate(only, contexts, provider, runs=runs, instructions=INSTRUCTIONS)
+
+
+def test_only_what_a_person_has_to_read_is_written_once(contexts: Contexts) -> None:
+    right = SET.scenarios[MASS].answer
+    new = "Is the density missing?\nWhat is the alloy called?"
+    only, evaluation = evaluated(contexts, right, new, new, "The mass is 7 kg.")
+    text = dump_judgments(only, evaluation)
+    assert text.count("[[judgment]]") == 1
+    assert "# Question: How heavy is my casting?" in text
+    assert "# To judge: What is the alloy called?" in text
+    (entry,) = load_judgments(text)
+    assert entry == judgment(new, "open")
+    assert dump_judgments(only, evaluation, [entry]) == ""
+    assert load_judgments("") == ()
+
+
+def test_any_answer_survives_the_file_of_judgments(contexts: Contexts) -> None:
+    only, evaluation = evaluated(contexts, SET.scenarios[MASS].answer)
+    (score_of_it,) = evaluation.scores
+    run = dataclasses.replace(
+        score_of_it.runs[0], answer=NEW + "\r# a\u2028b", model_text=NEW, to_review=("x\ny",)
+    )
+    changed = Evaluation((dataclasses.replace(score_of_it, runs=(run,)),))
+    (entry,) = load_judgments(dump_judgments(only, changed))
+    assert entry.answer == NEW
+
+
+def test_judgments_that_contradict_each_other_are_refused() -> None:
+    def text(*verdicts: str) -> str:
+        entries = (judgment("Which one?", verdict).model_dump() for verdict in verdicts)
+        return "\n".join(
+            "[[judgment]]\n" + "\n".join(f"{k} = {json.dumps(v)}" for k, v in entry.items())
+            for entry in entries
+        )
+
+    assert len(load_judgments(text("right", "open", "right"))) == 3
+    with pytest.raises(ValueError, match="judged as right and as wrong"):
+        load_judgments(text("right", "wrong"))
+    with pytest.raises(ValueError, match="verdict"):
+        load_judgments(text("perhaps"))
+
+
 def test_the_stand_in_of_a_text_depends_on_the_order_of_the_calls(contexts: Contexts) -> None:
     modulus = ToolRequest("a", "modulus_and_hot_spots")
     summary = ToolRequest("b", "model_summary")
@@ -353,7 +441,7 @@ def test_a_run_without_an_answer_is_wrong_and_its_numbers_are_not_judged(
         Criterion.TOOLS: ("no call of model_summary",),
         Criterion.CONTENT: ("no answer: truncated",),
     }
-    assert found.not_judged == {Criterion.ARGUMENTS, Criterion.NUMBERS}
+    assert found.not_judged == {Criterion.ARGUMENTS, Criterion.NUMBERS, Criterion.TEXT}
 
 
 def test_numbers_are_judged_when_a_rejected_answer_was_the_last_one(contexts: Contexts) -> None:

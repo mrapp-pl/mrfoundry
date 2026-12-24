@@ -66,7 +66,7 @@ def test_the_reference_answers_are_right(sphere: Path, capsys: pytest.CaptureFix
     assert "Runs of each scenario: 1." in out
     assert "| **all** | 3 | 100.0% | 0.0% | 0.0% | - |" in out
     assert "Accepted at the first try: 100.0%." in out
-    assert "| numbers | 100.0% | 0 |" in out
+    assert "| numbers | the program | 100.0% | 0 |" in out
 
 
 def test_all_runs_of_a_recording_are_scored(
@@ -77,8 +77,8 @@ def test_all_runs_of_a_recording_are_scored(
     out = capsys.readouterr().out
     assert "Runs of each scenario: 2." in out
     assert "| **all** | 3 | 0.0% | 0.0% | 100.0% | 0.0% |" in out
-    assert "| arguments | - | 6 |" in out
-    assert "| numbers | 0.0% | 3 |" in out
+    assert "| arguments | the program | - | 6 |" in out
+    assert "| numbers | the program | 0.0% | 3 |" in out
     assert "Rejected answers: 6." in out
     assert "- tools: no call of modulus_and_hot_spots or feeding_zones" in out
     assert "- numbers: " in out
@@ -117,7 +117,35 @@ def test_what_no_person_has_judged_is_listed(
     assert replay(sphere, data) == 1
     out = capsys.readouterr().out
     assert "| **all** | 3 | 0.0% | 66.7% | 33.3% | - |" in out
-    assert "- to review: The ball is round." in out
+    assert "- sphere-volume-en, run 1: The ball is round." in out
+    assert "| text | a person | - | 3 |" in out
+
+
+def test_an_answer_is_judged_only_once(sphere: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    request = {"request_id": "a", "name": "model_summary", "arguments": {}}
+    call = {"text": "", "tool_requests": [request], "end": "complete"}
+    answer = turn("The ball is round. [[call-1:/volume_m3]].")
+    recording = sphere / "recording.json"
+    recording.write_text(json.dumps(recorded(sphere, [[call, answer]])), encoding="utf-8")
+    file = sphere.parent / "judgments.toml"
+    arguments = ["--scenarios", str(sphere), "--recording", str(recording)]
+    arguments += ["--judgments", str(file)]
+
+    assert tool.main(arguments) == 1
+    assert "New answers to judge" in capsys.readouterr().out
+    written = file.read_text(encoding="utf-8")
+    assert written.count('verdict = "open"') == 1
+    assert "# To judge: The ball is round." in written
+
+    file.write_text("# My notes\n" + written.replace('"open"', '"right"'), encoding="utf-8")
+    assert tool.main(arguments) == 1
+    out = capsys.readouterr().out
+    assert f"New answers to judge in {file}: 0" in out
+    assert "| **all** | 3 | 33.3% | 0.0% | 66.7% | - |" in out
+    assert file.read_text(encoding="utf-8").startswith("# My notes")
+
+    file.write_text("[[judgment]]", encoding="utf-8")
+    assert tool.main(arguments) == 2
 
 
 @pytest.mark.parametrize("data", [[1], "x", {}, {"a": [[turn("x")]]}])

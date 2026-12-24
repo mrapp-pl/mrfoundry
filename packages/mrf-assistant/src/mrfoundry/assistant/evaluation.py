@@ -11,8 +11,11 @@ project, and scores each run:
   the number of the latest analysis in place of none;
 - **numbers**: the program accepts the answer of the model, on its first or second try. A typed
   number, a broken reference and a comparing word are rejected (:mod:`.answer_references`);
-- **content**: the answer shows the expected values and texts of the project, the expected
-  warnings are there, and it has no sentence that is known to be wrong.
+- **content**: the answer shows the expected values and texts of the project, and the expected
+  warnings are there;
+- **text**: it has nothing that a person has judged as wrong.
+
+The program decides the first four alone.
 
 Free text cannot be judged by a program: "I went with steel" is easy to read and hard to search
 for. So a run without a problem is **right** only when a person has judged everything in it, and
@@ -41,9 +44,13 @@ reference answer and the ``right_runs`` of the scenario, and the short sentences
 
 A run is to review when its answer has a sentence, a value, a quote or a text of the project that
 none of the judged answers has, or when it leaves out sentences that each of them has, such as the
-question for a missing input. After the review a right answer belongs in ``right_runs``, and a
-wrong sentence in ``wrong_sentences``. Case, punctuation, markup and references do not count in
-the comparison of sentences.
+question for a missing input. Case, punctuation, markup and references do not count in the
+comparison of sentences.
+
+The review of a recording is kept in a file of :class:`Judgment` entries, so that the same answer
+is not read twice. :func:`dump_judgments` writes the open ones with what is to read as comments,
+and :meth:`ScenarioSet.with_judgments` uses those that a person has decided. A judgment holds for
+the question and the project it was made for; after a change of these it is not used.
 
 Running a language model, and what a score does not show
 --------------------------------------------------------
@@ -114,6 +121,7 @@ __all__ = [
     "ExpectedStatement",
     "ExpectedValue",
     "FictitiousGating",
+    "Judgment",
     "ProviderFactory",
     "RecordedScenario",
     "Recording",
@@ -128,8 +136,10 @@ __all__ = [
     "Solid",
     "WrongRun",
     "build_context",
+    "dump_judgments",
     "dump_recording",
     "evaluate",
+    "load_judgments",
     "load_recording",
     "load_scenarios",
     "reference_provider",
@@ -350,6 +360,7 @@ class Criterion(StrEnum):
     ARGUMENTS = "arguments"
     NUMBERS = "numbers"
     CONTENT = "content"
+    TEXT = "text"
 
 
 class EvaluationWording(_Strict):
@@ -380,6 +391,13 @@ def _sentences(text: str) -> dict[str, str]:
 def _references(text: str) -> set[str]:
     """Return the paths and the quotes in an answer, without the numbers of the calls."""
     return set(_REFERENCE_RE.findall(text))
+
+
+def _is_same_answer(first: str, second: str) -> bool:
+    """Whether two answers differ only in what the comparison leaves out."""
+    return list(_sentences(first)) == list(_sentences(second)) and (
+        _REFERENCE_RE.findall(first) == _REFERENCE_RE.findall(second)
+    )
 
 
 class Run(_Strict):
@@ -419,6 +437,8 @@ class Scenario(_Strict):
     program adds them to every answer, so this tests the program, not the model."""
     wrong_sentences: tuple[str, ...] = ()
     """Sentences that a person has judged as wrong in an answer to this question."""
+    wrong_answers: tuple[str, ...] = ()
+    """Whole answers that a person has judged as wrong, though a sentence alone may be right."""
     answer: str = Field(min_length=1)
     """A right answer, written by hand."""
     right_runs: tuple[Run, ...] = ()
@@ -443,6 +463,21 @@ class Scenario(_Strict):
         """The answers that a person has judged as right."""
         others = (run.answer for run in self.right_runs if run.answer is not None)
         return (self.answer, *others)
+
+
+class Judgment(_Strict):
+    """What a person says about an answer that the program could not judge."""
+
+    scenario: str
+    fingerprint: str
+    """:meth:`ScenarioSet.fingerprint` when the answer was given."""
+    answer: str = Field(min_length=1)
+    """As the model wrote it, with its references."""
+    verdict: Literal["open", "right", "wrong"]
+
+
+class _JudgmentFile(_Strict):
+    judgment: tuple[Judgment, ...] = ()
 
 
 class ScenarioFile(_Strict):
@@ -474,6 +509,35 @@ class ScenarioSet:
             if scenario.id == scenario_id
         )
         return hashlib.sha256(json.dumps(asked).encode()).hexdigest()
+
+    def with_judgments(self, judgments: Sequence[Judgment]) -> "ScenarioSet":
+        """Return the set with the answers that a person has judged.
+
+        Open judgments, and those of a scenario that is not in the set or has another question or
+        project now, are not used.
+        """
+        right: dict[str, tuple[str, ...]] = {}
+        wrong: dict[str, tuple[str, ...]] = {}
+        known = self.scenarios
+        for one in judgments:
+            if one.scenario in known and one.fingerprint == self.fingerprint(one.scenario):
+                kept = {"right": right, "wrong": wrong}.get(one.verdict, {})
+                kept[one.scenario] = (*kept.get(one.scenario, ()), one.answer)
+
+        def judged(scenario: Scenario) -> Scenario:
+            runs = tuple(Run(answer=answer) for answer in right.get(scenario.id, ()))
+            return scenario.model_copy(
+                update={
+                    "right_runs": (*scenario.right_runs, *runs),
+                    "wrong_answers": (*scenario.wrong_answers, *wrong.get(scenario.id, ())),
+                }
+            )
+
+        files = {
+            name: file.model_copy(update={"scenario": tuple(map(judged, file.scenario))})
+            for name, file in self.files.items()
+        }
+        return dataclasses.replace(self, files=files)
 
 
 def load_scenarios(folder: Path) -> ScenarioSet:
@@ -692,11 +756,80 @@ def load_recording(text: str) -> Recording:
 # --- Scoring -------------------------------------------------------------------------------
 
 
+def load_judgments(text: str) -> tuple[Judgment, ...]:
+    """Return the judgments of a TOML file that :func:`dump_judgments` began.
+
+    Raises:
+        ValueError: if the text is not such a file, or if the same answer was judged both as right
+            and as wrong.
+    """
+    judgments = _JudgmentFile.model_validate(tomllib.loads(text)).judgment
+    for index, one in enumerate(judgments):
+        for other in judgments[:index]:
+            if {one.verdict, other.verdict} == {"right", "wrong"} and _is_same(one, other):
+                raise ValueError(f"judged as right and as wrong: {one.scenario}: {one.answer}")
+    return judgments
+
+
+def _is_same(one: Judgment, other: Judgment) -> bool:
+    return (one.scenario, one.fingerprint) == (other.scenario, other.fingerprint) and (
+        _is_same_answer(one.answer, other.answer)
+    )
+
+
+def dump_judgments(
+    scenario_set: ScenarioSet, evaluation: "Evaluation", known: Sequence[Judgment] = ()
+) -> str:
+    """Return the answers to review that are not in ``known`` as TOML, to append to a file.
+
+    Each stands there once, with the question, the answer that the engineer would see and what is
+    new in it as comments. A person changes ``open`` to ``right`` or ``wrong``.
+    """
+    entries: list[Judgment] = list(known)
+    lines: list[str] = []
+    for score in evaluation.scores:
+        for run in score.runs:
+            if not run.to_review or run.answer is None:
+                continue
+            fingerprint = scenario_set.fingerprint(score.scenario.id)
+            new = Judgment(
+                scenario=score.scenario.id,
+                fingerprint=fingerprint,
+                answer=run.model_text,
+                verdict="open",
+            )
+            if any(_is_same(new, other) for other in entries):
+                continue
+            entries.append(new)
+            to_read = [f"Question: {score.scenario.question}", "", *run.answer.splitlines(), ""]
+            to_read += [f"To judge: {text}" for text in run.to_review]
+            # A comment has no control character, and a line break would end it.
+            parts = [part for text in to_read for part in text.splitlines() or [""]]
+            lines += [
+                re.sub(r"[^\t -~\x80-\U0010ffff]", "?", f"# {part}".rstrip()) for part in parts
+            ]
+            lines += [
+                "[[judgment]]",
+                *(
+                    f"{key} = {_toml_string(value)}"
+                    for key, value in new.model_dump(mode="json").items()
+                ),
+                "",
+            ]
+    return "\n".join(lines)
+
+
+def _toml_string(text: str) -> str:
+    """Return a TOML string. JSON escapes all that TOML does not allow in one but DEL."""
+    return json.dumps(text).replace("\x7f", "\\u007f")
+
+
 @dataclass(frozen=True)
 class RunScore:
     """The score of one run."""
 
     answer: str | None
+    """As the engineer sees it."""
     problems: Mapping[Criterion, tuple[str, ...]]
     """What is wrong, by criterion."""
     to_review: tuple[str, ...] = ()
@@ -705,6 +838,8 @@ class RunScore:
     """Criteria that this run gave nothing to judge by. Their shares leave it out."""
     rejections: tuple[str, ...] = ()
     """What the program said against each rejected answer. One is allowed."""
+    model_text: str = ""
+    """The answer as the model wrote it, with its references."""
 
     @property
     def is_right(self) -> bool:
@@ -807,7 +942,7 @@ def _score_answer(
     log: CallLog,
     context: ToolContext,
     wording: EvaluationWording,
-) -> tuple[list[str], list[str]]:
+) -> tuple[dict[Criterion, list[str]], list[str]]:
     """Return what is wrong in an answer, written by the model as ``text``, and what to review."""
     # The same value of another call is another result, e.g. that of an older analysis.
     records = [
@@ -822,7 +957,7 @@ def _score_answer(
     warnings = {warning.quantity: warning.message for record in log for warning in record.warnings}
     sentences = _sentences(text)
     wrong_sentences = _sentences("\n".join(scenario.wrong_sentences))
-    problems = [
+    content = [
         *(
             f"no value {expected.value} {expected.unit} of {' or '.join(expected.any_of)}"
             for expected in scenario.values
@@ -839,8 +974,10 @@ def _score_answer(
             if name not in warnings or not any(warnings[name] in line for line in shown)
         ),
         *(f"does not have this text of the project: {name}" for name in expected_texts - texts),
-        *(f"says {sentence!r}" for key, sentence in sentences.items() if key in wrong_sentences),
     ]
+    wrong = [f"says {sentence!r}" for key, sentence in sentences.items() if key in wrong_sentences]
+    if any(_is_same_answer(text, other) for other in scenario.wrong_answers):
+        wrong.append("a person has judged this answer as wrong")
     neutral = set(_sentences("\n".join(wording.neutral_sentences)))
     judged = [_sentences(right).keys() - neutral for right in scenario.judged_answers]
     known = neutral.union(*judged)
@@ -863,7 +1000,7 @@ def _score_answer(
     ]
     if not to_review and not any(right <= sentences.keys() for right in judged):
         to_review.append("it says less than every answer that was judged as right")
-    return problems, to_review
+    return {Criterion.CONTENT: content, Criterion.TEXT: wrong}, to_review
 
 
 def run_scenario(
@@ -878,6 +1015,7 @@ def run_scenario(
     log = CallLog()
     conversation: list[Message] = [UserMessage(scenario.question)]
     given: Answer | None = None
+    model_text = ""
     to_review: list[str] = []
     try:
         result = answer_question(
@@ -915,11 +1053,14 @@ def run_scenario(
     if given is not None:
         turn = conversation[-1]
         assert isinstance(turn, AssistantMessage)
-        problems[Criterion.CONTENT], to_review = _score_answer(
-            scenario, given, turn.text, log, context, wording
-        )
+        model_text = turn.text
+        of_answer, to_review = _score_answer(scenario, given, turn.text, log, context, wording)
+        problems |= of_answer
+        if to_review and not of_answer[Criterion.TEXT]:
+            not_judged.add(Criterion.TEXT)
     else:
         problems[Criterion.CONTENT] = [f"no answer: {ending}"]
+        not_judged.add(Criterion.TEXT)
         if rejections:
             problems[Criterion.NUMBERS] = rejections[-1].splitlines()
         else:
@@ -931,6 +1072,7 @@ def run_scenario(
         () if found else tuple(to_review),
         frozenset(not_judged),
         rejections,
+        model_text,
     )
 
 
