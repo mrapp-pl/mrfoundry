@@ -33,8 +33,8 @@ Immutability and JSON
 A record cannot be changed after it was written: the models are frozen, mappings are
 read-only and lists are stored as tuples. The log can only grow. This guards against
 mistakes, not against code that reaches around the models (``object.__setattr__``,
-``vars(record)``). JSON is the only way to hand a record to another process: records cannot
-be pickled or deep-copied.
+``vars(record)``). JSON is the only way to hand a record to another process: a record with
+data cannot be pickled or deep-copied.
 
 :meth:`CallLog.to_json` and :meth:`CallLog.from_json` keep every digit, the difference
 between ``1`` and ``1.0``, and the sign of ``-0.0``. JSON has no NaN and no infinities:
@@ -49,6 +49,7 @@ from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from numbers import Integral
 from types import MappingProxyType
 from typing import Annotated, Any, Final, Literal, Self, cast
 
@@ -125,9 +126,9 @@ def _escaped_utf8(value: object) -> object:
 def _exact_float(value: object, info: ValidationInfo) -> object:
     if info.mode == "json" and isinstance(value, str):
         return _NON_FINITE.get(value, value)
-    if isinstance(value, int) and not isinstance(value, bool):
+    if isinstance(value, Integral) and not isinstance(value, bool):
         try:
-            exact = int(float(value)) == value
+            exact = int(float(value)) == int(value)
         except OverflowError:
             exact = False
         if not exact:
@@ -139,7 +140,12 @@ def _not_a_text(value: object) -> object:
     # tuple("abc") would give three keys.
     if isinstance(value, str):
         raise ValueError(f"expected a sequence of texts, not the text {value!r}")
-    return tuple(value) if isinstance(value, list) else value
+    return tuple(value) if isinstance(value, Sequence) else value
+
+
+def _unchecked(value: object) -> object:
+    # A range has its own model config, so an instance would be trusted (see _FrozenModel).
+    return dict(value) if isinstance(value, ValidityRange) else value
 
 
 def _to_utc(value: datetime) -> datetime:
@@ -161,6 +167,7 @@ def _iso_time(value: object) -> object:
 _AnyText = Annotated[str, BeforeValidator(_escaped_utf8)]
 _Name = Annotated[str, Field(min_length=1), AfterValidator(_utf8)]
 _SiUnit = Annotated[str, AfterValidator(_si_unit)]
+_Range = Annotated[ValidityRange, BeforeValidator(_unchecked)]
 _SourceKey = Annotated[str, Field(pattern=BIBTEX_KEY_PATTERN)]
 _UtcTime = Annotated[
     AwareDatetime,
@@ -187,7 +194,7 @@ class NumberSpec(_FrozenModel):
     """Place of the number as a JSON Pointer (RFC 6901), e.g. ``/zones/0/modulus_m``."""
     unit: _SiUnit
     """SI unit, ``"1"`` for a count or a ratio."""
-    valid_range: ValidityRange | None = None
+    valid_range: _Range | None = None
     """Range where the value is valid, ``None`` when the tool states none."""
 
     @model_validator(mode="after")
@@ -351,7 +358,7 @@ class LoggedWarning(_FrozenModel):
     value: Annotated[float, BeforeValidator(_exact_float)] | None = None
     unit: _SiUnit | None = None
     """SI unit of :attr:`value`, ``None`` when the warning does not state one."""
-    valid_range: ValidityRange | None = None
+    valid_range: _Range | None = None
 
     @model_validator(mode="after")
     def _same_unit(self) -> Self:
@@ -408,7 +415,7 @@ class ToolCallRecord(_FrozenModel):
     """Keys of the sources the output depends on (``Result.source_keys``)."""
     started_at: _UtcTime
     """When the call started, in UTC."""
-    duration_s: Annotated[float, Field(ge=0.0, allow_inf_nan=False)]
+    duration_s: Annotated[float, BeforeValidator(_exact_float), Field(ge=0.0, allow_inf_nan=False)]
     """How long the call took. Not a result of the tool."""
 
     @model_validator(mode="after")
@@ -465,7 +472,7 @@ class CallLog:
             output=output,
             error=error,
             warnings=tuple(warnings),
-            source_keys=cast("tuple[str, ...]", source_keys),  # the model converts a list
+            source_keys=cast("tuple[str, ...]", source_keys),  # the model converts it
             started_at=started_at,
             duration_s=duration_s,
         )
@@ -496,7 +503,8 @@ class CallLog:
 
     def to_json(self) -> str:
         """Return the log as a JSON document."""
-        return _LogDocument(
+        # The records were checked by append or from_json.
+        return _LogDocument.model_construct(
             format=CALL_LOG_FORMAT,
             schema_version=CALL_LOG_SCHEMA_VERSION,
             records=self._records,

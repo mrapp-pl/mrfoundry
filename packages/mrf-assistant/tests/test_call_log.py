@@ -2,6 +2,7 @@
 
 import json
 import math
+from collections import deque
 from datetime import UTC, datetime, timedelta, timezone
 from enum import Enum, StrEnum
 from typing import Any
@@ -171,6 +172,13 @@ def test_key_given_twice_is_refused() -> None:
 def test_number_tells_whether_it_is_in_its_range(value: float, inside: bool) -> None:
     spec = NumberSpec(path="/a", unit="m", valid_range=MODULUS_RANGE)
     assert LoggedData(number_specs=(spec,), data={"a": value}).numbers()[0].in_valid_range is inside
+
+
+def test_range_that_skipped_its_validation_is_refused() -> None:
+    with pytest.raises(ValidationError, match="NaN"):
+        NumberSpec(
+            path="/a", unit="m", valid_range=MODULUS_RANGE.model_copy(update={"max": math.nan})
+        )
 
 
 def test_number_without_a_range_is_neither_in_nor_out() -> None:
@@ -356,7 +364,7 @@ def test_only_source_keys_that_a_result_accepts(keys: Any) -> None:
 
 
 def test_source_keys_are_kept_in_order() -> None:
-    record = _append(CallLog(), source_keys=["b2020", "a2020"])
+    record = _append(CallLog(), source_keys=deque(["b2020", "a2020"]))
     assert record.source_keys == ("b2020", "a2020")
 
 
@@ -379,7 +387,7 @@ def test_time_that_utc_cannot_hold_is_refused(text: str) -> None:
         _append(CallLog(), started_at=datetime.fromisoformat(text))
 
 
-@pytest.mark.parametrize("duration_s", [-1.0, math.nan, math.inf, True, "1"])
+@pytest.mark.parametrize("duration_s", [-1.0, math.nan, math.inf, True, "1", 2**53 + 1])
 def test_impossible_duration_is_refused(duration_s: object) -> None:
     with pytest.raises(ValidationError):
         _append(CallLog(), duration_s=duration_s)
@@ -413,6 +421,8 @@ def test_warning_without_a_range_has_no_unit() -> None:
         {"unit": None, "valid_range": MODULUS_RANGE},
         {"unit": "mm"},
         {"value": 2**53 + 1},
+        {"value": np.int64(2**53 + 1)},
+        {"unit": "m", "valid_range": MODULUS_RANGE.model_copy(update={"max": math.nan})},
         {"value": 10**400},
         {"value": True},
         {"code": ""},
