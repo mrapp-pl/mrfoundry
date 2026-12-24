@@ -86,7 +86,8 @@ class Shrinkage:
             raise ValueError("liquid_per_k must not be negative")
         points = np.array(self.split, dtype=np.float64)
         if (
-            tuple(points[0]) != (0.0, 0.0)
+            not np.all(np.isfinite(points))
+            or tuple(points[0]) != (0.0, 0.0)
             or tuple(points[-1]) != (1.0, 1.0)
             or np.any(np.diff(points[:, 0]) <= 0.0)
             or np.any(np.diff(points[:, 1]) < 0.0)
@@ -103,7 +104,10 @@ class Shrinkage:
         ratio = 1.0 - self.solidification * open_share / safe
         if np.any(ratio <= 0.0):
             raise ValueError("this split needs a liquid of no density")
-        return np.asarray(ratio * (1.0 - self.liquid_per_k * superheat_k), dtype=np.float64)
+        hot = 1.0 - self.liquid_per_k * superheat_k
+        if np.any(hot <= 0.0):
+            raise ValueError("liquid_per_k gives a liquid of no density at this superheat")
+        return np.asarray(ratio * hot, dtype=np.float64)
 
 
 @dataclass(frozen=True)
@@ -178,6 +182,7 @@ class FeedingLedger:
         self.height = height if model.up_sign > 0 else height.max() - height
         ids = domain.material_ids.reshape(-1)[cells]
         self.riser: BoolArray = np.isin(ids, domain.table.ids_of(MaterialCategory.RISER))
+        self.casting: BoolArray = np.isin(ids, domain.table.ids_of(MaterialCategory.CASTING))
         self.fraction, self._density = self._state(enthalpy_j_per_m3)
         self.solid = self.fraction.copy()
         self.liquid = (1.0 - self.solid) * self._density
@@ -194,6 +199,12 @@ class FeedingLedger:
     def advance(self, enthalpy_j_per_m3: FloatArray) -> None:
         """Take in the enthalpy of the metal cells after a step."""
         new, density = self._state(enthalpy_j_per_m3)
+        # Metal that was closed and melts again belongs to its region from this step on.
+        limit = self.model.flow_limit
+        reopened = (self.fraction >= limit) & (new < limit) & (self.solid + self.liquid > 0.0)
+        if np.any(reopened & ~self.active):
+            self.active = self.active | reopened
+            self._regions = None
         if self._regions is None:
             self._regions = self._label()
         regions = self._regions
@@ -348,17 +359,21 @@ class RiserPipe:
 
     Attributes:
         sink_m: from the top of the riser to the lowest riser cell that is at least half empty.
-        margin_m: from there to the lowest riser cell; the sound metal above the casting.
-        riser_void_m3, casting_void_m3: void that metal could have filled.
+            With several risers, that of the riser with the smallest margin.
+        margin_m: from there to the lowest cell of that riser; the sound metal above the casting.
+        riser_void_m3, casting_void_m3: void that metal could have filled. With
+            :attr:`Donor.BOOKKEEPING` the riser can give more than it holds.
+        other_void_m3: the same in metal that is neither, such as the gating.
         late_void_m3: void from metal that freezes above the flow limit, everywhere.
-        lowest_casting_void_m: height of the lowest casting cell that is at least half empty,
-            below the riser; ``None`` without one.
+        lowest_casting_void_m: from the bottom of the lowest riser down to the lowest casting cell
+            that is at least half empty; ``None`` without such a cell or without a riser.
     """
 
     sink_m: float
     margin_m: float
     riser_void_m3: float
     casting_void_m3: float
+    other_void_m3: float
     late_void_m3: float
     lowest_casting_void_m: float | None
 
@@ -367,34 +382,42 @@ def riser_pipe(ledger: FeedingLedger) -> RiserPipe:
     """What an engineer reads off a finished ledger."""
     domain, axis = ledger.domain, ledger.model.up_axis
     width, cell = domain.spacing_m[axis], domain.cell_volume_m3
-    void, riser = ledger.open_void(), ledger.riser
+    void, riser, casting = ledger.open_void(), ledger.riser, ledger.casting
+    booked = ledger.model.donor is Donor.BOOKKEEPING
+    riser_void = ledger.booked_on_riser if booked else float(np.sum(void[riser]))
     sink = margin = 0.0
     lowest_casting: float | None = None
-    if ledger.model.donor is Donor.BOOKKEEPING:
-        void = void + 0.0
-        riser_void = ledger.booked_on_riser
-    else:
-        riser_void = float(np.sum(void[riser]))
     if np.any(riser):
-        height = ledger.height[riser]
-        low, high = int(height.min()), int(height.max())
-        if ledger.model.donor is Donor.BOOKKEEPING:
-            # A flat surface that sinks through the whole section of the riser.
-            layers = np.bincount(height - low)[::-1].astype(np.float64)
-            taken = np.concatenate([[0.0], np.cumsum(layers)])
-            sink = float(np.interp(riser_void, taken, np.arange(taken.size))) * width
-        else:
-            empty = height[void[riser] >= 0.5]
-            sink = (high + 1 - int(empty.min())) * width if empty.size else 0.0
-        margin = (high + 1 - low) * width - sink
-        empty = ledger.height[~riser & (void >= 0.5)]
+        mask = np.zeros(domain.shape, dtype=np.bool_)
+        mask.reshape(-1)[ledger.cells[riser]] = True
+        labels, count = label_regions(mask, CONNECTIVITY)
+        body = labels.reshape(-1)[ledger.cells]
+        found = []
+        for number in range(1, count + 1):
+            own = body == number
+            height = ledger.height[own]
+            low, high = int(height.min()), int(height.max())
+            if booked:
+                # A flat surface that sinks through the whole section; the bookkeeping does not
+                # know which riser gave, so each gives in proportion to its size.
+                layers = np.bincount(height - low)[::-1].astype(np.float64)
+                taken = np.concatenate([[0.0], np.cumsum(layers)])
+                gave = riser_void * height.size / np.count_nonzero(riser)
+                depth = float(np.interp(gave, taken, np.arange(taken.size))) * width
+            else:
+                empty = height[void[own] >= 0.5]
+                depth = (high + 1 - int(empty.min())) * width if empty.size else 0.0
+            found.append(((high + 1 - low) * width - depth, depth))
+        margin, sink = min(found)
+        empty = ledger.height[casting & (void >= 0.5)]
         if empty.size:
-            lowest_casting = (low - int(empty.min())) * width
+            lowest_casting = (int(ledger.height[riser].min()) - int(empty.min())) * width
     return RiserPipe(
         sink_m=sink,
         margin_m=margin,
         riser_void_m3=riser_void * cell,
-        casting_void_m3=float(np.sum(void[~riser])) * cell,
+        casting_void_m3=float(np.sum(void[casting])) * cell,
+        other_void_m3=float(np.sum(void[~casting & ~riser])) * cell,
         late_void_m3=float(np.sum(ledger.late_void())) * cell,
         lowest_casting_void_m=lowest_casting,
     )
@@ -403,8 +426,11 @@ def riser_pipe(ledger: FeedingLedger) -> RiserPipe:
 def pipe_depth_m(ledger: FeedingLedger, area_m2: float) -> float:
     """From the top of the riser to the lowest layer in which the void of the riser has that area.
 
-    The tip of a pipe has no depth of its own: on a finer grid it is thinner and deeper.
+    The tip of a pipe has no depth of its own: on a finer grid it is thinner and deeper. For one
+    riser, and not for :attr:`Donor.BOOKKEEPING`, which has no pipe.
     """
+    if ledger.model.donor is Donor.BOOKKEEPING or not np.any(ledger.riser):
+        raise ValueError("a depth needs a riser and a donor that empties cells")
     domain, axis = ledger.domain, ledger.model.up_axis
     face_m2 = domain.cell_volume_m3 / domain.spacing_m[axis]
     height = ledger.height[ledger.riser]

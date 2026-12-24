@@ -234,3 +234,49 @@ def test_the_coupled_run_without_removal_is_the_run_of_the_solver() -> None:
     assert sinking.emptied_cells > 0
     assert np.nanmax(sinking.solid_s[riser]) < np.nanmax(kept.solid_s[riser])
     assert abs(sinking.ledger.imbalance) < 1e-10
+
+
+@pytest.mark.parametrize("donor", [Donor.HIGHEST, Donor.RISER_FIRST])
+@pytest.mark.parametrize("moving", list(Moving))
+def test_metal_that_melts_again_opens_the_way_to_the_riser(donor: Any, moving: Any) -> None:
+    ids = np.array([[[C, C, R]]], dtype=np.uint8)
+    states = [[0.0, 1.0, 0.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [1.0, 1.0, 1.0]]
+    ledger = freeze(ids, [np.array([[state]]) for state in states], Model(PLAIN, donor, moving))
+    np.testing.assert_allclose(void_on_grid(ledger)[0, 0], [0.0, 0.0, 3 * BETA], atol=1e-12)
+
+
+def _two_risers(which: slice = slice(None)) -> NDArray[np.uint8]:
+    """Two separate columns of 10 layers of casting, one with a riser of 20 and one of 10 layers."""
+    ids = np.zeros((3, 1, 30), dtype=np.uint8)
+    ids[(0, 2), :, :10] = C
+    ids[0, :, 10:30] = R
+    ids[2, :, 10:20] = R
+    return np.ascontiguousarray(ids[which])
+
+
+def test_each_riser_is_measured_from_its_own_top() -> None:
+    def pipe(ids: NDArray[np.uint8]) -> Any:
+        height = np.broadcast_to(np.arange(ids.shape[2]), ids.shape)
+        return prototype.riser_pipe(freeze(ids, in_turn(height), Model(PLAIN)))
+
+    low, tall = pipe(_two_risers(slice(2, 3))), pipe(_two_risers(slice(0, 1)))
+    both = pipe(_two_risers())
+    assert low.margin_m < tall.margin_m
+    assert (both.margin_m, both.sink_m) == (low.margin_m, low.sink_m)
+    assert both.riser_void_m3 == pytest.approx(low.riser_void_m3 + tall.riser_void_m3)
+
+
+def test_the_depth_of_a_pipe_needs_a_riser_and_a_pipe() -> None:
+    ids = np.full((1, 1, 4), C, dtype=np.uint8)
+    with pytest.raises(ValueError, match="needs a riser"):
+        prototype.pipe_depth_m(freeze(ids, [], Model(PLAIN)), 1e-4)
+    booked = freeze(np.full_like(ids, R), [], Model(PLAIN, Donor.BOOKKEEPING))
+    with pytest.raises(ValueError, match="needs a riser"):
+        prototype.pipe_depth_m(booked, 1e-4)
+
+
+def test_inputs_without_a_physical_meaning_are_refused() -> None:
+    with pytest.raises(ValueError, match="split must rise"):
+        Shrinkage(BETA, 0.0, ((0.0, 0.0), (float("nan"), 0.5), (1.0, 1.0)))
+    with pytest.raises(ValueError, match="no density at this superheat"):
+        Shrinkage(BETA, 0.03).liquid_density(np.zeros(1), np.array([50.0]))
