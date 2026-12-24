@@ -1,14 +1,17 @@
 """Tests of the closed shells of a surface mesh: roles, material volume and overlaps."""
 
+import itertools
+
 import numpy as np
 import pytest
 import trimesh
-from numpy.typing import ArrayLike
+from numpy.typing import ArrayLike, NDArray
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.geometry import ImportWarningCode, SurfaceMesh, check_surface_mesh, t0
 from mrfoundry.geometry import shells as shells_module
 from mrfoundry.geometry.shells import (
+    MaterialBoundary,
     ShellRole,
     find_shells,
     on_material_boundary,
@@ -319,6 +322,135 @@ def test_crossing_bars_are_reported() -> None:
     assert overlapping_shells(mesh, find_shells(mesh)) == (0, 1)
 
 
+def _split_box(lo_m: ArrayLike, hi_m: ArrayLike, diagonals: tuple[int, ...]) -> Part:
+    """An axis-aligned box; each entry of ``diagonals`` picks one of the two ways to split a
+    face into triangles, in the order -x, +x, -y, +y, -z, +z."""
+    lo, hi = np.asarray(lo_m), np.asarray(hi_m)
+    corners = np.array(list(itertools.product([0.0, 1.0], repeat=3)))
+    quads = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    faces: list[tuple[int, int, int]] = []
+    for (a, b, c, d), other in zip(quads, diagonals, strict=True):
+        faces += [(a, b, d), (b, c, d)] if other else [(a, b, c), (a, c, d)]
+    return lo + corners * (hi - lo), np.array(faces)
+
+
+@pytest.mark.parametrize("rotated", [False, True])
+def test_symmetric_crossing_bars_are_reported_for_every_split_of_the_side_faces(
+    rotated: bool,
+) -> None:
+    # Issue #2254: 120 x 20 x 20 mm and 20 x 120 x 20 mm, crossing at the center. In 2 of the
+    # 16 splits of the crossing side faces every crossing lies on an edge of a triangle, and no
+    # test point of one bar lies in the other.
+    rotation = Rotation.random(random_state=np.random.default_rng(2254)).as_matrix()
+    missed = []
+    for split in itertools.product([0, 1], repeat=4):
+        bars = _mesh(
+            _split_box([-0.06, -0.01, -0.01], [0.06, 0.01, 0.01], (0, 0, *split[:2], 0, 0)),
+            _split_box([-0.01, -0.06, -0.01], [0.01, 0.06, 0.01], (*split[2:], 0, 0, 0, 0)),
+        )
+        vertices = bars.vertices_m @ rotation.T if rotated else bars.vertices_m
+        mesh = SurfaceMesh.from_arrays(vertices, bars.faces)
+        assert mesh.is_watertight
+        if overlapping_shells(mesh, find_shells(mesh)) != (0, 1):
+            missed.append(split)
+    assert missed == []
+
+
+def _box_with_face_centers() -> Part:
+    """A 100 mm box with a vertex in the center of every face, on which four triangles meet."""
+    corners, faces = _box_100mm()
+    normals = np.cross(
+        corners[faces[:, 1]] - corners[faces[:, 0]], corners[faces[:, 2]] - corners[faces[:, 0]]
+    )
+    vertices, triangles = [corners], []
+    for axis, sign in itertools.product(range(3), (1.0, -1.0)):
+        side = faces[sign * normals[:, axis] > 0.0]
+        directed = {(int(f[i]), int(f[(i + 1) % 3])) for f in side for i in range(3)}
+        center = 8 + len(vertices) - 1
+        vertices.append(corners[np.unique(side)].mean(axis=0)[None])
+        triangles += [(i, j, center) for i, j in directed if (j, i) not in directed]
+    return np.vstack(vertices), np.array(triangles)
+
+
+@pytest.mark.parametrize(
+    ("start_m", "end_m", "passes"),
+    [
+        ((0.05, 0.05, 0.05), (0.05, 0.05, 0.15), True),
+        ((0.02, 0.02, 0.05), (0.02, 0.02, 0.15), True),
+        ((0.05, 0.04, 0.05), (0.15, 0.04, 0.15), True),
+        ((0.05, 0.05, 0.05), (0.15, 0.15, 0.15), True),
+        ((0.05, 0.04, 0.15), (0.15, 0.04, 0.05), False),
+        ((0.05, 0.05, 0.15), (0.15, 0.15, 0.05), False),
+        ((0.05, 0.04, 0.1), (0.15, 0.04, 0.1), False),
+        ((0.02, 0.02, 0.1), (0.02, 0.02, 0.15), False),
+        # Past the face by more than the tolerance of 1e-10 m, but not by the offset of 1e-7 m.
+        ((0.05, 0.05, 0.05), (0.05, 0.05, 0.1 + 1e-8), False),
+        ((0.05, 0.05, 0.05), (0.05, 0.05, 0.1 + 1e-6), True),
+    ],
+    ids=[
+        "corner-in-a-flat-face",
+        "edge-in-a-flat-face",
+        "out-through-a-box-edge",
+        "out-through-a-box-corner",
+        "grazes-a-box-edge",
+        "grazes-a-box-corner",
+        "runs-in-a-face",
+        "ends-on-a-face",
+        "ends-within-the-offset-of-a-face",
+        "ends-just-past-the-offset-of-a-face",
+    ],
+)
+def test_an_edge_passes_through_a_border_only_from_one_side_to_the_other(
+    start_m: ArrayLike, end_m: ArrayLike, passes: bool
+) -> None:
+    # Issue #2254: every line here meets the surface on an edge or a corner of its triangles.
+    vertices, faces = _box_with_face_centers()
+    box = shells_module._ShellGeometry(vertices, faces, vertices[faces])
+    for ends in ((start_m, end_m), (end_m, start_m)):
+        segments = np.repeat(np.array([ends], dtype=np.float64), len(faces), axis=0)
+        every_face = np.arange(len(faces))
+        assert shells_module._pierces(segments, box, every_face, 1e-10, 1e-7) is passes
+
+
+def test_a_crossing_at_a_corner_of_many_triangles_is_tested_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # An edge that grazes the tip of a cone is paired with every triangle at the tip. Testing
+    # each pair against all those triangles would cost the square of their number.
+    count = 100
+    angle = np.linspace(0.0, 2.0 * np.pi, count, endpoint=False)
+    rim = np.column_stack([0.05 * np.cos(angle), 0.05 * np.sin(angle), np.zeros(count)])
+    vertices = np.vstack([[[0.0, 0.0, 0.1]], rim])
+    index = np.arange(count)
+    faces = np.column_stack([np.zeros_like(index), 1 + index, 1 + (index + 1) % count])
+    cone = shells_module._ShellGeometry(vertices, faces, vertices[faces])
+    segments = np.repeat(np.array([[[-0.1, 0.0, 0.15], [0.1, 0.0, 0.05]]]), count, axis=0)
+    tested = []
+    original = shells_module._sides
+
+    def counting(
+        segments: NDArray[np.float64], triangles: NDArray[np.float64], tolerance_m: float
+    ) -> NDArray[np.int64]:
+        tested.append(len(segments))
+        return original(segments, triangles, tolerance_m)
+
+    monkeypatch.setattr(shells_module, "_sides", counting)
+    assert not shells_module._pierces(segments, cone, index, 1e-10, 1e-7)
+    assert tested == [count, count]
+
+
+def test_bodies_that_touch_along_crossing_edges_are_not_reported() -> None:
+    # Two square bars, each standing on an edge, one across the other: edge on edge.
+    turned = Rotation.from_euler("x", 45, degrees=True).as_matrix()
+    vertices, faces = _box([-0.06, -0.01, -0.01], [0.06, 0.01, 0.01])
+    lower = vertices @ turned.T
+    upper = lower[:, [1, 0, 2]] + [0.0, 0.0, 2.0 * lower[:, 2].max()]
+    mesh = _mesh((lower, faces), (upper, faces[:, ::-1]))
+    structure = find_shells(mesh)
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY, ShellRole.BODY]
+    assert overlapping_shells(mesh, structure) == ()
+
+
 def test_body_inside_another_body_is_reported() -> None:
     # A riser modeled wholly inside the casting, normals outwards: a second body.
     mesh = _mesh(_box_100mm(), _box([0.03, 0.03, 0.03], [0.07, 0.07, 0.07]))
@@ -440,6 +572,101 @@ def test_points_inside_another_body_are_not_on_the_material_boundary() -> None:
     )
     assert internal.sum() == 4
     np.testing.assert_array_equal(boundary, ~internal)
+
+
+def test_a_kept_material_boundary_prepares_the_shells_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Issue #2329: the generator asks about a few points many times.
+    ball = t0.sphere(0.05).mesh
+    vertices, faces = np.asarray(ball.vertices_m), np.asarray(ball.faces)
+    shift = np.array([0.04, 0.003, 0.002])
+    mesh = _mesh((vertices, faces), (vertices + shift, faces), _box([0.2] * 3, [0.3] * 3))
+    structure = find_shells(mesh)
+    points = mesh.triangles_m.mean(axis=1)
+    index = np.arange(len(points))
+    expected = on_material_boundary(mesh, structure, points, index)
+    assert 0 < np.count_nonzero(expected) < len(expected)
+
+    built = 0
+    geometry = shells_module._ShellGeometry
+
+    def counted(*args: object) -> object:
+        nonlocal built
+        built += 1
+        return geometry(*args)  # type: ignore[arg-type]
+
+    sorted_grids = 0
+    sort = shells_module._sorted_entries
+
+    def counted_sort(*args: object) -> object:
+        nonlocal sorted_grids
+        sorted_grids += 1
+        return sort(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(shells_module, "_ShellGeometry", counted)
+    monkeypatch.setattr(shells_module, "_sorted_entries", counted_sort)
+    boundary = MaterialBoundary(mesh, structure)
+    parts = [boundary(points[i::7], index[i::7]) for i in range(7)]
+    assert built == len(structure.shells) == 3
+    assert sorted_grids == 2  # no point lies in the box of the separate body
+    for i, part in enumerate(parts):
+        np.testing.assert_array_equal(part, expected[i::7])
+
+    # One call does not prepare the shells for more.
+    monkeypatch.setattr(geometry, "columns", property(lambda shell: pytest.fail("kept")))
+    np.testing.assert_array_equal(on_material_boundary(mesh, structure, points, index), expected)
+
+
+def test_a_kept_broad_phase_takes_larger_cells_when_the_first_ones_are_too_many(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ball = t0.sphere(0.05).mesh
+
+    def columns() -> shells_module._Columns | None:
+        return shells_module._ShellGeometry(ball.vertices_m, ball.faces, ball.triangles_m).columns
+
+    first = columns()
+    assert first is not None
+    monkeypatch.setattr(shells_module, "_MAX_CELL_ENTRIES", len(first.sorted_entries[0]) - 1)
+    second = columns()
+    assert second is not None
+    np.testing.assert_array_equal(second.cell, 2.0 * first.cell)
+
+
+def test_a_fine_patch_of_a_coarse_shell_gets_a_broad_phase_of_its_own() -> None:
+    # Most triangles are long strips, so the cells are far larger than those of the ball.
+    ball = t0.sphere(0.005).mesh
+    strips = np.array([[[0.0, y, 1.0], [1.0, y, 1.0], [1.0, y + 0.1, 1.0]] for y in range(-50, 50)])
+    strips = np.tile(strips * [1.0, 0.01, 1.0], (2 * len(ball.faces) // 100 + 1, 1, 1))
+    corners = np.concatenate([ball.triangles_m, strips])
+    faces = np.arange(3 * len(corners)).reshape(-1, 3)
+    shell = shells_module._ShellGeometry(corners.reshape(-1, 3), faces, corners)
+    points = np.random.default_rng(2329).uniform(-0.005, 0.005, (500, 3))
+    points += 0.5 * (ball.vertices_m.min(axis=0) + ball.vertices_m.max(axis=0))
+    boxes = np.repeat((points * [1.0, 1.0, 0.0])[:, None, :], 2, axis=1)
+    assert shell.columns is not None
+    assert shell.columns.pairs(boxes) is None
+    kept = shells_module._inside(points, shell, 1.0, keep_columns=True)
+    np.testing.assert_array_equal(kept, shells_module._inside(points, shell, 1.0))
+    assert 0 < np.count_nonzero(kept) < len(points)
+
+
+@pytest.mark.parametrize("max_entries", [None, 50], ids=["grid", "no-grid"])
+def test_the_kept_broad_phase_does_not_change_the_point_in_shell_test(
+    monkeypatch: pytest.MonkeyPatch, max_entries: int | None
+) -> None:
+    ball = t0.sphere(0.05).mesh
+    if max_entries is not None:
+        monkeypatch.setattr(shells_module, "_MAX_CELL_ENTRIES", max_entries)
+    shell = shells_module._ShellGeometry(ball.vertices_m, ball.faces, ball.triangles_m)
+    points = np.random.default_rng(2329).uniform(-0.06, 0.06, (2000, 3))
+    points += 0.5 * (ball.vertices_m.min(axis=0) + ball.vertices_m.max(axis=0))
+    plain = shells_module._inside(points, shell, ball.diagonal_m)
+    kept = shells_module._inside(points, shell, ball.diagonal_m, keep_columns=True)
+    assert 0 < np.count_nonzero(plain) < len(points)
+    np.testing.assert_array_equal(kept, plain)
+    assert (shell.columns is None) == (max_entries is not None)
 
 
 def test_every_point_is_on_the_boundary_of_a_single_body_or_a_void() -> None:

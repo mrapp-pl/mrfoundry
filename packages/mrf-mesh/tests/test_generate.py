@@ -1044,13 +1044,20 @@ def test_the_estimate_is_within_its_stated_uncertainty_on_any_grid(
 def test_a_step_of_the_surface_taken_for_a_wall_has_no_stated_uncertainty() -> None:
     # Review on #55: on exactly 4 voxels across (5.0 / 4.899 / 4.899 mm) a one-voxel step of
     # the oblique end face passes the ridge test and gives 4.899 mm, 3.02 voxels too small.
+    # So it does on the bare grid; the generator has the surface mesh, leaves the step out
+    # and finds the wall, 0.65 voxels too small (issue #2034).
     generated = generate_voxel_grid(T_JUNCTION_X15, PLATE_THICKNESS_M / 4.0)
     h = generated.grid.max_spacing_m
     assert generated.grid.spacing_m == pytest.approx((0.005, 0.004899, 0.004899), abs=1e-6)
+    step = estimate_thinnest_wall(generated.grid)
+    assert step is not None
+    assert step.thickness_m == pytest.approx(0.004899, abs=1e-6)
+    assert (step.thickness_m - PLATE_THICKNESS_M) / h == pytest.approx(-3.02, abs=0.01)
+    assert step.uncertainty_m is None
     assert generated.thinnest_wall_m is not None
-    assert generated.thinnest_wall_m == pytest.approx(0.004899, abs=1e-6)
-    assert (generated.thinnest_wall_m - PLATE_THICKNESS_M) / h == pytest.approx(-3.02, abs=0.01)
-    # No bound is claimed for it, and the warning says that the estimate is unreliable.
+    assert generated.thinnest_wall_m == pytest.approx(0.016726, abs=1e-6)
+    # Both have fewer than 4 voxels: no bound is claimed, and the warning says that the
+    # estimate is unreliable.
     assert generated.wall_estimate is not None
     assert generated.wall_estimate.uncertainty_m is None
     assert generated.thinnest_wall_uncertainty_m is None

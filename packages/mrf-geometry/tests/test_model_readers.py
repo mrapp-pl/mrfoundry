@@ -367,6 +367,95 @@ def test_ascii_stl_with_a_facet_that_was_not_read_is_rejected(tmp_path: Path) ->
         StlReader().read(path, "mm")
 
 
+@pytest.mark.parametrize(
+    "name",
+    ["vertex_cube", "three VERTEX bracket", "vertex 1", "x endsolid y", "solid", "facet normal 1"],
+)
+def test_the_name_of_an_ascii_solid_is_free_text(tmp_path: Path, name: str) -> None:
+    # The parser took keywords in a name for a part of the geometry (issue #2251).
+    casting, riser = _two_solid_ascii_mm()
+    path = tmp_path / "part.stl"
+    path.write_text(casting + riser, encoding="ascii")
+    expected = StlReader().read(path, "mm")
+
+    lines = (casting + riser).splitlines()
+    named = [
+        f"{line.split()[0]} {name}" if line.startswith(("solid", "endsolid")) else line
+        for line in lines
+    ]
+    assert named.count(f"solid {name}") == named.count(f"endsolid {name}") == 2
+    path.write_text("\n".join(named), encoding="ascii")
+    result = StlReader().read(path, "mm")
+
+    np.testing.assert_array_equal(result.mesh.vertices_m, expected.mesh.vertices_m)
+    np.testing.assert_array_equal(result.mesh.faces, expected.mesh.faces)
+    assert result.warnings == expected.warnings
+
+
+@pytest.mark.parametrize("last_line_end", ["", "\n"])
+@pytest.mark.parametrize("joined", ["first", "last", "last-after-endsolid"])
+def test_ascii_stl_with_a_solid_on_a_single_line_is_refused(
+    tmp_path: Path, joined: str, last_line_end: str
+) -> None:
+    # Such a file lost line ends. The text after the keyword is not a name but the geometry of a
+    # whole body, which must not be dropped without a word.
+    casting, riser = (text.rstrip("\n") for text in _two_solid_ascii_mm())
+    if joined == "first":
+        opening, closing = casting.rsplit("\n", 1)
+        text = f"{opening.replace(chr(10), ' ')}\n{closing}\n{riser}"
+    else:
+        opening, closing = riser.rsplit("\n", 1)
+        between = "\n" if joined == "last" else " "
+        text = f"{casting}{between}{opening.replace(chr(10), ' ')} {closing}"
+    path = tmp_path / "joined.stl"
+    path.write_text(text + last_line_end, encoding="ascii")
+    with pytest.raises(ModelImportError):
+        StlReader().read(path, "mm")
+
+
+def test_ascii_stl_with_an_unreadable_body_on_the_solid_line_is_refused(tmp_path: Path) -> None:
+    casting, riser = _two_solid_ascii_mm()
+    corner = "vertex nan nan nan"
+    line = f"solid a facet normal 0 0 1 outer loop {corner} {corner} {corner} endloop endfacet"
+    path = tmp_path / "joined.stl"
+    path.write_text(f"{line}\nendsolid a\n{casting}{riser}", encoding="ascii")
+    with pytest.raises(ModelImportError):
+        StlReader().read(path, "mm")
+
+
+def test_stl_too_far_from_the_origin_is_refused_instead_of_losing_a_body(tmp_path: Path) -> None:
+    # Issue #2253: only one of the two bodies was imported, with a wrong size in the warning.
+    casting, riser = _two_solid_ascii_mm()
+    path = tmp_path / "far.stl"
+    path.write_text(casting + riser, encoding="ascii")
+    mesh = StlReader().read(path, "mm").mesh
+    trimesh.Trimesh(mesh.vertices_m * 1e13, mesh.faces, process=False).export(path)
+    with pytest.raises(
+        ModelImportError, match=r"far\.stl: a vertex has a coordinate of .* m, beyond"
+    ):
+        StlReader().read(path, "m")
+
+
+@pytest.mark.parametrize(
+    "corners",
+    [[(1e30, 0.0, 0.0)] * 3, [(1e15, 0.0, 0.0), (1e15, 0.0, 0.0), (0.0, 0.0, 0.0)]],
+    ids=["point", "line"],
+)
+def test_a_collapsed_facet_far_away_does_not_stop_the_import(
+    tmp_path: Path, corners: list[tuple[float, float, float]]
+) -> None:
+    casting, _ = _two_solid_ascii_mm()
+    lines = [f"vertex {x} {y} {z}" for x, y, z in corners]
+    facet = "\n".join(["facet normal 0 0 0", "outer loop", *lines, "endloop", "endfacet"])
+    path = tmp_path / "far-facet.stl"
+    path.write_text(casting.replace("endsolid", f"{facet}\nendsolid", 1), encoding="ascii")
+    result = StlReader().read(path, "mm")
+    assert len(result.mesh.faces) == 12
+    assert result.mesh.is_watertight
+    assert result.parameters["collapsed_triangles_removed"] == 1
+    assert result.warnings == ()
+
+
 def _ascii_block_stl() -> bytes:
     return trimesh.exchange.stl.export_stl_ascii(_block_m()).encode("ascii")
 
