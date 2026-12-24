@@ -14,10 +14,22 @@ The last part is always the note of the program
 (:attr:`~mrfoundry.assistant.wording.Wording.note`) that says what was checked. No text of the
 model can stand in its place: an answer that repeats it is rejected, and so is one with so many
 lines that nobody would read down to it.
+
+What a display has to do, because no check can find a wrong claim in words ("the casting is safe
+to pour") or a wrong frame around a true value ("modulus of the riser you need: ..."):
+
+- Show :attr:`AnswerPartKind.MODEL_TEXT` so that nobody takes it for a value of the program, for
+  example values, remarks and warnings in boxes of their own. Color alone is not enough.
+- Show :attr:`AnswerPartKind.FILE_TEXT` and quotes as such, and no part as HTML.
+- Keep the warnings next to the values they follow, and the note always in view.
+- Show the results and warnings of the call log when there is no answer.
+
+:attr:`Answer.text` is for a log or a terminal and separates the parts less clearly.
 """
 
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Callable, Container, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -29,6 +41,7 @@ from mrfoundry.assistant.languages import wording_for
 from mrfoundry.assistant.provider import LLMProvider, Message, UserMessage
 from mrfoundry.assistant.tool_loop import StandIns, StopReason, run_tool_loop
 from mrfoundry.assistant.tools import Confirmation, PendingCall, ToolContext, ToolRegistry
+from mrfoundry.assistant.wording import Wording
 
 __all__ = [
     "MAX_ANSWER_LINES",
@@ -46,6 +59,12 @@ LINE_LENGTH: Final = 100
 
 MAX_FILE_TEXT_LENGTH: Final = 500
 """A longer text from a file is cut, so that it cannot push the rest of the answer away."""
+
+MAX_STORED_WARNINGS: Final = 20
+"""More different warnings of the project are counted, not listed. Those of the program all are."""
+
+_INGATE_RE: Final = re.compile(r"/(?:ingates|sizing/ingate_areas_m2)/(?P<index>\d+)(?:/|\Z)")
+"""The path of an ingate or of a value of one ingate."""
 
 _GLUED_STAND_IN_RE: Final = re.compile(r"\w\[text [A-Z]+\]|\[text [A-Z]+\]\w")
 """A blank text from a file would split a number word: ``fif[text A]teen``."""
@@ -68,6 +87,8 @@ class AnswerPartKind(StrEnum):
     WARNING = "warning"
     """Written by the program: a warning of a call, with its message in quotes because that of a
     stored analysis comes from the project, or a tool that gave no result."""
+    REMARK = "remark"
+    """Written by the program: how far the point of an ingate in the answer was moved."""
     NOTE = "note"
     """The note of the program. Always visible: an application that shortens or scrolls a long
     answer must not hide it."""
@@ -100,7 +121,7 @@ class Answer:
             match part.kind:
                 case AnswerPartKind.FILE_TEXT:
                     shown += f"\u201c{part.text}\u201d"
-                case AnswerPartKind.WARNING:
+                case AnswerPartKind.WARNING | AnswerPartKind.REMARK:
                     shown += f"\n\n{part.text}\n"
                 case AnswerPartKind.NOTE:
                     shown += f"\n\n{part.text}"
@@ -190,7 +211,14 @@ def answer_question(
     if result.answer is None or accepted is None:
         return AnsweredQuestion(result.stop_reason, None)
     return AnsweredQuestion(
-        result.stop_reason, _shown(accepted, log.records[calls_before:], stand_ins, stored)
+        result.stop_reason,
+        _shown(
+            accepted,
+            log.records[calls_before:],
+            stand_ins,
+            stored,
+            _moved_points(accepted, log, wording),
+        ),
     )
 
 
@@ -220,29 +248,53 @@ def _one_line(text: str) -> str:
     return line if len(line) <= MAX_FILE_TEXT_LENGTH else f"{line[:MAX_FILE_TEXT_LENGTH]}\u2026"
 
 
+class _Warnings:
+    """Writes every warning of the calls once, and counts the stored ones that it leaves out."""
+
+    def __init__(self, calls: Sequence[ToolCallRecord], stored: Container[str]) -> None:
+        self._stored = stored
+        self._times: Counter[str] = Counter()
+        for record in calls:  # two calls often have the same warning, which is not a second one
+            self._times |= Counter(warning.message for warning in record.warnings)
+        self._told: set[str] = set()
+        self._stored_told = 0
+        self.left_out = 0
+
+    def part(self, warning: LoggedWarning, call_id: str | None) -> AnswerPart | None:
+        """Return the part for a warning, or ``None`` if it was told or is left out."""
+        message = warning.message
+        if message in self._told:
+            return None
+        self._told.add(message)
+        times = self._times[message]
+        source = "from the program"
+        if message in self._stored:
+            source = "stored in the project"
+            if self._stored_told == MAX_STORED_WARNINGS:
+                self.left_out += times
+                return None
+            self._stored_told += 1
+        count = f", {times} times" if times > 1 else ""
+        # In quotes and without its quantity: a stored warning comes from the project, and both
+        # can hold any sentence.
+        text = f"Warning {source}{count}: \u201c{_one_line(message)}\u201d"
+        return AnswerPart(AnswerPartKind.WARNING, text, call_id)
+
+
 def _shown(
     resolved: ResolvedAnswer,
     calls: Sequence[ToolCallRecord],
     stand_ins: StandIns,
     stored: Container[str],
+    moved_points: Sequence[AnswerPart],
 ) -> Answer:
     """Return the parts of an answer; ``stored`` has the messages of the project's warnings."""
     *segments, note = resolved.segments
-    parts: list[AnswerPart] = []
-    warned: list[LoggedWarning] = []  # two calls often have the same warning
-
-    def warn(warning: LoggedWarning, call_id: str | None) -> None:
-        if warning not in warned:
-            warned.append(warning)
-            # In quotes and without its quantity: a stored warning comes from the project, and
-            # both can hold any sentence.
-            source = "stored in the project" if warning.message in stored else "from the program"
-            text = f"Warning {source}: \u201c{_one_line(warning.message)}\u201d"
-            parts.append(AnswerPart(AnswerPartKind.WARNING, text, call_id))
-
+    parts: list[AnswerPart | None] = []
+    warnings = _Warnings(calls, stored)
     for segment in segments:
         if segment.warning is not None:
-            warn(segment.warning, segment.call_id)
+            parts.append(warnings.part(segment.warning, segment.call_id))
         elif segment.kind is SegmentKind.MODEL_TEXT:
             # The texts from files come back last: nothing in them is read as a reference.
             parts += (
@@ -254,13 +306,47 @@ def _shown(
         else:
             kind = AnswerPartKind(segment.kind.value)
             parts.append(AnswerPart(kind, segment.text, segment.call_id, segment.path))
-    for record in calls:
-        for warning in record.warnings:
-            warn(warning, record.call_id)
+    parts += moved_points
+    others = [(warning, record.call_id) for record in calls for warning in record.warnings]
+    others.sort(key=lambda other: other[0].message in stored)  # those of the program first
+    parts += (warnings.part(warning, call_id) for warning, call_id in others)
+    if warnings.left_out:
+        text = f"{warnings.left_out} more warnings stored in the project are not listed here."
+        parts.append(AnswerPart(AnswerPartKind.WARNING, text))
     worked = {record.tool_name for record in calls if record.output is not None}
     failed = {record.tool_name: record.call_id for record in calls if record.output is None}
     for tool_name, call_id in failed.items():
         if tool_name not in worked:
             text = f"Warning from the program: \u201c{_one_line(tool_name)}\u201d gave no result"
             parts.append(AnswerPart(AnswerPartKind.WARNING, text, call_id))
-    return Answer((*parts, AnswerPart(AnswerPartKind.NOTE, note.text)))
+    parts.append(AnswerPart(AnswerPartKind.NOTE, note.text))
+    return Answer(tuple(part for part in parts if part is not None))
+
+
+def _moved_points(resolved: ResolvedAnswer, log: CallLog, wording: Wording) -> list[AnswerPart]:
+    """Say for every ingate in an answer how far its point was moved to the casting.
+
+    The calculation gives no warning for a large distance, so the answer has to show it.
+    """
+    paths = dict.fromkeys(
+        (segment.call_id, f"/ingates/{match['index']}/snap_distance_m")
+        for segment in resolved.segments
+        if segment.path is not None and (match := _INGATE_RE.match(segment.path))
+    )
+    shown = {(segment.call_id, segment.path) for segment in resolved.segments}
+    parts = []
+    for call_id, path in paths:
+        if (call_id, path) in shown:
+            continue
+        phrases = resolve_answer(f"[[{call_id}:{path}]]", log=log, wording=wording)
+        parts += [
+            AnswerPart(
+                AnswerPartKind.REMARK,
+                f"Entered point moved to the casting: {segment.text}",
+                call_id,
+                path,
+            )
+            for segment in phrases.segments
+            if segment.kind is SegmentKind.LOGGED_VALUE
+        ]
+    return parts

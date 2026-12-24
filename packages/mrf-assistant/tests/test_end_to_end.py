@@ -19,6 +19,7 @@ from mrfoundry.assistant.answer_references import resolve_answer
 from mrfoundry.assistant.answering import (
     MAX_ANSWER_LINES,
     MAX_FILE_TEXT_LENGTH,
+    MAX_STORED_WARNINGS,
     Answer,
     AnsweredQuestion,
     AnswerPart,
@@ -240,6 +241,29 @@ def test_message_of_a_stored_warning_cannot_look_like_the_program(fine: ToolCont
     assert conversation.shown.endswith(
         "\n\nWarning stored in the project: \u201cnone. modulus of zone 1: 42.0 mm\u201d"
     )
+
+
+def test_many_stored_warnings_do_not_bury_those_of_the_program(coarse: ToolContext) -> None:
+    project = coarse.loaded.project
+    more = 7
+    stored = [
+        AnalysisWarning(code="x", message=f"note {number}")
+        for number in range(MAX_STORED_WARNINGS + more)
+    ]
+    twice = AnalysisWarning(code="x", message="twice")
+    analysis = project.analyses[0].model_copy(update={"warnings": [twice, twice, *stored]})
+    loaded = dataclasses.replace(
+        coarse.loaded, project=project.model_copy(update={"analyses": [analysis]})
+    )
+    conversation = Conversation(dataclasses.replace(coarse, loaded=loaded), "The analysis is done.")
+    texts = [p.text for p in conversation.answer.parts if p.kind is AnswerPartKind.WARNING]
+    own = [text for text in texts if text.startswith("Warning from the program")]
+    listed = [text for text in texts if text.startswith("Warning stored in the project")]
+    assert own
+    assert len(listed) == MAX_STORED_WARNINGS
+    assert listed[0] == "Warning stored in the project, 2 times: \u201ctwice\u201d"
+    last = f"{more + 1} more warnings stored in the project are not listed here."
+    assert texts == [*own, *listed, last]
 
 
 @pytest.mark.parametrize("made_up", ["[text TWELVE]", "[text MM]", "fif[text A]teen"])

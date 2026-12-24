@@ -14,7 +14,14 @@ from typing import Any
 import pytest
 
 from mrfoundry.assistant.answer_references import resolve_answer
+from mrfoundry.assistant.answering import Answer, AnswerPartKind, answer_question
 from mrfoundry.assistant.call_log import CallLog, ToolCallRecord
+from mrfoundry.assistant.provider import (
+    AssistantMessage,
+    ScriptedProvider,
+    ToolRequest,
+    UserMessage,
+)
 from mrfoundry.assistant.read_tools import (
     INCONSISTENT_MODULUS_CODE,
     OLD_MODULUS_METHOD_CODE,
@@ -819,3 +826,69 @@ def test_model_that_cannot_be_read_is_an_error(dumbbell: ToolContext) -> None:
     record = _run(context, "model_summary")
     assert record.error is not None
     assert ".stl" in record.error.message
+
+
+# --- what an answer says about an ingate -----------------------------------------------------
+
+# The first point is on the bottom face, the second one 500 mm below it.
+FAR_INGATES = (IngateInput((0.05, 0.05, 0.0)), IngateInput((0.05, 0.05, -0.5)))
+
+
+def _answer_about_ingates(dumbbell: ToolContext, answer: str) -> Answer:
+    gating = _entered(_gating(ingates=FAR_INGATES))
+    result = answer_question(
+        ScriptedProvider(
+            [
+                AssistantMessage("", (ToolRequest("x", "gating_calculation", {}),)),
+                AssistantMessage(answer),
+            ]
+        ),
+        read_only_registry(),
+        CallLog(),
+        _with_mold(dumbbell, gating=gating),
+        [UserMessage("How fast is the metal?")],
+        StandIns(),
+        language="en",
+        instructions="",
+        max_turns=2,
+        max_tool_calls=1,
+    )
+    assert result.answer is not None
+    return result.answer
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/ingates/1/velocity_m_per_s",
+        "/ingates/1/exceeds_velocity_limit",
+        "/ingates/1/level_above_gate_m",
+        "/sizing/ingate_areas_m2/1",
+    ],
+)
+def test_moved_point_is_shown_with_every_value_of_an_ingate(
+    dumbbell: ToolContext, path: str
+) -> None:
+    answer = _answer_about_ingates(dumbbell, f"The result: [[call-1:{path}]].")
+    (remark,) = (part for part in answer.parts if part.kind is AnswerPartKind.REMARK)
+    assert remark.path == "/ingates/1/snap_distance_m"
+    assert remark.text.startswith("Entered point moved to the casting: ")
+    assert "ingate 2" in remark.text
+    assert "500 mm" in remark.text
+    assert f"\n\n{remark.text}\n" in answer.text
+
+
+@pytest.mark.parametrize(
+    ("text", "count"),
+    [
+        ("[[call-1:/ingates/0/velocity_m_per_s]]\n[[call-1:/ingates/1/velocity_m_per_s]]", 2),
+        ("[[call-1:/ingates/1/velocity_m_per_s]]\n[[call-1:/ingates/1/flow_m3_per_s]]", 1),
+        ("[[call-1:/ingates/1/snap_distance_m]]", 0),  # the answer says it itself
+        ("[[call-1:/sizing/choke_area_m2]]", 0),
+    ],
+)
+def test_moved_point_is_shown_once_for_each_ingate(
+    dumbbell: ToolContext, text: str, count: int
+) -> None:
+    kinds = [part.kind for part in _answer_about_ingates(dumbbell, text).parts]
+    assert kinds.count(AnswerPartKind.REMARK) == count
