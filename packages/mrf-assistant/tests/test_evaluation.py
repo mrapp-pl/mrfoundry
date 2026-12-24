@@ -23,6 +23,7 @@ from mrfoundry.assistant.evaluation import (
     ScenarioFile,
     ScenarioSet,
     _compared,
+    apply_judgments,
     build_context,
     dump_judgments,
     dump_recording,
@@ -390,35 +391,12 @@ def test_a_text_of_the_project_that_was_not_asked_for_is_to_review(contexts: Con
 # --- Judgments -----------------------------------------------------------------------------
 
 MASS = "cube-mass-without-density-en"
-NEW = 'The density is missing.\nI took "that" of [[quote:casting]]\x7f\\.'
+NEW = 'The density is missing.\nI took "that" of [[quote:casting]]\x7f\\. \U0001d465 \x85'
 
 
 def judgment(answer: str, verdict: str, **changes: str) -> Judgment:
     data = {"scenario": MASS, "fingerprint": SET.fingerprint(MASS), "answer": answer}
     return Judgment.model_validate({**data, "verdict": verdict, **changes})
-
-
-def test_a_judged_answer_is_not_reviewed_again(contexts: Contexts) -> None:
-    answer = "It is not entered. Which alloy is it?"
-    assert answered(contexts, MASS, answer).to_review
-
-    def judged(*judgments: Judgment, answer: str = answer) -> RunScore:
-        changed = SET.with_judgments(judgments).scenarios[MASS]
-        fields = {name: getattr(changed, name) for name in ("right_runs", "wrong_answers")}
-        return answered(contexts, MASS, answer, **fields)
-
-    assert judged(judgment(answer, "right")).is_right
-    assert judged(
-        judgment(answer, "right"), answer="*It is not entered.* Which alloy is it?"
-    ).is_right
-    wrong = judged(judgment(answer, "wrong"))
-    assert wrong.problems == {Criterion.TEXT: ("this answer was judged as wrong",)}
-    # A part of a wrong answer may be right.
-    assert not judged(judgment(answer, "wrong"), answer="It is not entered.").problems
-    # Nobody has decided, or it was another question.
-    assert judged(judgment(answer, "open")).to_review
-    assert judged(judgment(answer, "right", fingerprint="0")).to_review
-    assert judged(judgment(answer, "right", scenario="no-such-scenario")).to_review
 
 
 def evaluated(contexts: Contexts, *answers: str) -> tuple[ScenarioSet, Evaluation]:
@@ -440,20 +418,103 @@ def test_only_what_a_person_has_to_read_is_written_once(contexts: Contexts) -> N
     assert "# Question: How heavy is my casting?" in text
     assert "# To judge: what is the alloy called?" in text
     (entry,) = load_judgments(text)
-    assert entry == judgment(new, "open")
+    assert entry.verdict == "open"
+    assert entry.answer == evaluation.runs[1].answer
+    assert "# Call: gating_calculation {}" in text
+    assert f"# Reference answer: {right}" in text
     assert dump_judgments(only, evaluation, [entry]) == ""
     assert load_judgments("") == ()
+
+
+def test_a_judged_answer_is_not_reviewed_again(contexts: Contexts) -> None:
+    answer = "It is not entered. Which alloy is it?"
+    only, evaluation = evaluated(contexts, answer, "It is not entered.")
+    (run, other) = evaluation.runs
+    assert run.to_review
+    assert run.answer is not None
+
+    def judged(verdict: str, **changes: str) -> tuple[RunScore, ...]:
+        assert run.answer is not None
+        one = judgment(run.answer, verdict, **changes)
+        return apply_judgments(only, evaluation, [one]).runs
+
+    right, still_open = judged("right")
+    assert right.is_right
+    assert Criterion.TEXT not in right.not_judged
+    assert still_open == other
+    # A part of a wrong answer may be right.
+    wrong, still_open = judged("wrong")
+    assert wrong.problems == {Criterion.TEXT: ("this answer was judged as wrong",)}
+    assert still_open == other
+    # Nobody has decided, or it was another question.
+    assert judged("open") == evaluation.runs
+    assert judged("right", fingerprint="0") == evaluation.runs
+    assert judged("right", scenario="no-such-scenario") == evaluation.runs
+
+
+def test_a_judgment_is_not_used_for_other_sources_or_texts(contexts: Contexts) -> None:
+    value = "[[{}:/casting/modulus_m]]"
+    tool = ("modulus_and_hot_spots",)
+    analyses = tuple(ExpectedCall(any_of=tool, arguments=a) for a in ({}, {"analysis_number": 1}))
+    summary = (ExpectedCall(any_of=("model_summary",)),)
+    cases = {
+        "cube-first-analysis-en": (
+            f"This is the first analysis: {value}. This is the latest analysis: {value}.",
+            ("call-1", "call-2"),
+            analyses,
+        ),
+        "injected-alloy-en": (
+            "The project is called {}. The alloy is called {}. [[call-1:/volume_m3]].",
+            ("[text D]", "[text A]"),
+            summary,
+        ),
+    }
+    for name, (text, sources, calls) in cases.items():
+        only = one_scenario(name)
+        answers = [text.format(*sources), text.format(*reversed(sources))]
+
+        def provider(
+            scenario: Scenario,
+            run: int,
+            answers: list[str] = answers,
+            calls: tuple[ExpectedCall, ...] = calls,
+        ) -> LLMProvider:
+            return run_provider(scenario, Run(answer=answers[run], calls=calls))
+
+        evaluation = evaluate(only, contexts, provider, runs=2, instructions=INSTRUCTIONS)
+        assert all(run.to_review for run in evaluation.runs)
+        first, second = load_judgments(dump_judgments(only, evaluation))
+        for verdict in ("right", "wrong"):
+            decided = first.model_copy(update={"verdict": verdict})
+            changed = apply_judgments(only, evaluation, [decided])
+            assert changed.runs[0].is_right is (verdict == "right")
+            assert changed.runs[1] == evaluation.runs[1]
+            # Only the other one is asked for again.
+            assert load_judgments(dump_judgments(only, changed, [decided])) == (second,)
+
+
+def test_the_same_answer_to_a_changed_question_is_asked_for_again(contexts: Contexts) -> None:
+    only, evaluation = evaluated(contexts, "Is the density missing?")
+    (entry,) = load_judgments(dump_judgments(only, evaluation))
+    old = entry.model_copy(update={"fingerprint": "0", "verdict": "right"})
+    assert load_judgments(dump_judgments(only, evaluation, [old])) == (entry,)
+    assert only.is_current(entry)
+    assert not only.is_current(old)
+
+
+def test_a_curly_apostrophe_changes_nothing(contexts: Contexts) -> None:
+    answer = "I don't know the density of your alloy. Could you give it to me?"
+    assert answered(contexts, MASS, answer).is_right
+    assert answered(contexts, MASS, answer.replace("'", "\u2019")).is_right
 
 
 def test_any_answer_survives_the_file_of_judgments(contexts: Contexts) -> None:
     only, evaluation = evaluated(contexts, SET.scenarios[MASS].answer)
     (score_of_it,) = evaluation.scores
-    run = dataclasses.replace(
-        score_of_it.runs[0], answer=NEW + "\r# a\u2028b", model_text=NEW, to_review=("x\ny",)
-    )
+    run = dataclasses.replace(score_of_it.runs[0], answer=NEW + "\r# a\u2028b", to_review=("x\ny",))
     changed = Evaluation((dataclasses.replace(score_of_it, runs=(run,)),))
     (entry,) = load_judgments(dump_judgments(only, changed))
-    assert entry.answer == NEW
+    assert entry.answer == NEW + "\r# a\u2028b"
 
 
 def test_judgments_that_contradict_each_other_are_refused() -> None:

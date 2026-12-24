@@ -121,7 +121,7 @@ def test_what_no_person_has_judged_is_listed(
     out = capsys.readouterr().out
     assert "| **all** | 3 | 0 | 2 | 1 | - |" in out
     assert "- sphere-volume-en, run 1: the ball is round" in out
-    assert "| text | a person | - | 3 |" in out
+    assert "| text | earlier judgments | - | 3 |" in out
 
 
 def test_an_answer_is_judged_only_once(sphere: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -140,15 +140,29 @@ def test_an_answer_is_judged_only_once(sphere: Path, capsys: pytest.CaptureFixtu
     assert written.count('verdict = "open"') == 1
     assert "# To judge: the ball is round" in written
 
-    file.write_text("# My notes\n" + written.replace('"open"', '"right"'), encoding="utf-8")
+    old = written.replace("sphere-volume-en", "no-such-scenario")
+    edited = "# My notes\n" + written.replace('"open"', '"right"') + "\n" + old
+    file.write_text(edited, encoding="utf-8-sig")
     assert tool.main(arguments) == 1
     out = capsys.readouterr().out
     assert f"New answers to judge in {file}: 0" in out
     assert "| **all** | 3 | 1 | 0 | 2 | - |" in out
-    assert file.read_text(encoding="utf-8").startswith("# My notes")
+    assert "not used: 1" in out
+    assert file.read_text(encoding="utf-8-sig") == edited
 
     file.write_text("[[judgment]]", encoding="utf-8")
     assert tool.main(arguments) == 2
+
+
+@pytest.mark.parametrize("option", ["--judgments", "--page"])
+def test_a_file_that_cannot_be_written_is_an_error_before_the_runs(
+    option: str, sphere: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for target in (sphere / "missing" / "file", sphere):
+        assert tool.main(["--scenarios", str(sphere), option, str(target)]) == 2
+        shown = capsys.readouterr()
+        assert "error: " in shown.err
+        assert shown.out == ""
 
 
 @pytest.mark.parametrize("data", [[1], "x", {}, {"a": [[turn("x")]]}])

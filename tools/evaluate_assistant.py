@@ -42,6 +42,7 @@ from mrfoundry.assistant.evaluation import (
     ProviderFactory,
     Run,
     ScenarioSet,
+    apply_judgments,
     build_context,
     dump_judgments,
     evaluate,
@@ -152,7 +153,7 @@ def report(evaluation: Evaluation, runs: int) -> str:
         "|---|---|---|---|",
     ]
     for name in Criterion:
-        judge = "a person" if name is Criterion.TEXT else "the program"
+        judge = "earlier judgments" if name is Criterion.TEXT else "the program"
         not_judged = len(evaluation.runs) - evaluation.judged_runs(name)
         lines.append(
             f"| {name.value} | {judge} | {_percent(evaluation.met_share(name))} | {not_judged} |"
@@ -204,9 +205,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             runs, provider_for = recording.runs, recording.provider
         text = ""
         if args.judgments is not None and args.judgments.exists():
-            text = args.judgments.read_text(encoding="utf-8")
+            # Some editors put a byte order mark at the start.
+            text = args.judgments.read_text(encoding="utf-8-sig")
         judgments = load_judgments(text)
-        judged = scenarios.with_judgments(judgments)
+        for target in (args.judgments, args.page):
+            if target is not None and (target.is_dir() or not target.parent.is_dir()):
+                raise ValueError(f"cannot write {target}")
     except (OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
@@ -220,11 +224,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.page.write_text(page(scenarios, contexts), encoding="utf-8")
         try:
             evaluation = evaluate(
-                judged, contexts, provider_for, runs=runs, instructions=INSTRUCTIONS
+                scenarios, contexts, provider_for, runs=runs, instructions=INSTRUCTIONS
             )
         except InvalidTurnError as error:
             print(f"error: the recording cannot be replayed: {error}", file=sys.stderr)
             return 2
+    evaluation = apply_judgments(scenarios, evaluation, judgments)
     print(report(evaluation, runs))
     if args.judgments is not None:
         added = dump_judgments(scenarios, evaluation, judgments)
@@ -233,7 +238,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             separator = "\n" if text and not text.endswith("\n\n") else ""
             with args.judgments.open("a", encoding="utf-8") as file:
                 file.write(separator + added)
-        print(f"\nNew answers to judge in {args.judgments}: {added.count('[[judgment]]')}")
+        # A line of an answer is a comment or in a string, so this is at the start of no other line.
+        new = sum(line == "[[judgment]]" for line in added.splitlines())
+        print(f"\nNew answers to judge in {args.judgments}: {new}")
+        if unused := sum(not scenarios.is_current(one) for one in judgments):
+            print(f"Judgments of another question, project or scenario, not used: {unused}")
     return 0 if evaluation.right_runs == len(evaluation.runs) else 1
 
 
