@@ -1097,3 +1097,57 @@ def test_a_section_is_seen_where_its_samples_lie_across_grooves(
     # The lines spread over the ball find the section of those points.
     monkeypatch.setattr(fill_check, "_BALL_LINES", 0)
     assert _share(ribbed, 0.09, 0.018).fraction < 1.0
+
+
+def test_the_thickness_ends_where_the_material_does() -> None:
+    # Three plates 4 mm thick, 2 mm apart, with samples 18 mm apart: many points meet a
+    # sample of another plate first, behind the far face of their own. Those points counted
+    # as lying on sections of up to 16 mm.
+    plates = _bodies(*[((0.0, 0.0, z), (0.1, 0.08, z + 0.004)) for z in (0.0, 0.006, 0.012)])
+    source = generate._FillSource.of(plates)
+    assert source.inward_normals is not None
+    material = fill_check._Material.of(
+        source.triangles_m, source.inward_normals, source.on_boundary
+    )
+    samples = fill_check._Samples.of(source.triangles_m, (0.025,) * 3)
+    used = np.arange(0, len(samples.points), samples.stride)
+    normals = source.inward_normals[samples.index]
+    thin, thickness = fill_check._section_thicknesses(
+        samples.points,
+        normals,
+        material.normal_error_rad[samples.index],
+        used,
+        used,
+        0.099,
+        material,
+    )
+    flat = np.abs(normals[used][thin][:, 2]) > 0.5
+    assert np.count_nonzero(flat) > 100
+    np.testing.assert_allclose(thickness[flat], 0.004, rtol=1e-9)
+
+
+def test_the_boundary_test_is_taken_on_few_points() -> None:
+    # 40 bars of 4 x 80 x 7 mm, 2 to 3 mm apart. The boundary test casts rays against every
+    # body, so it is costly: it was taken at 133,000 points here, now at about 3,300.
+    bars = _bodies(
+        *[
+            ((0.006 * i, 0.0, 0.01 * j), (0.006 * i + 0.004, 0.08, 0.01 * j + 0.007))
+            for i in range(8)
+            for j in range(5)
+        ]
+    )
+    source = generate._FillSource.of(_rotated(bars, 0.6, (1.0, 1.0, 0.3)))
+    assert source.inward_normals is not None
+    assert source.on_boundary is not None
+    test = source.on_boundary
+    asked: list[int] = []
+
+    def counted(points: NDArray[np.float64], index: NDArray[np.int64]) -> NDArray[np.bool_]:
+        asked.append(len(points))
+        return test(points, index)
+
+    share = sections_thinner_than(
+        source.triangles_m, source.inward_normals, 0.05, (0.0125,) * 3, on_boundary=counted
+    )
+    assert share.section_m == pytest.approx(0.004, rel=1e-6)
+    assert sum(asked) < 10_000

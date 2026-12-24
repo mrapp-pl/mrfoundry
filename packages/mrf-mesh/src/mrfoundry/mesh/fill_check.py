@@ -107,6 +107,7 @@ import itertools
 import math
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any
 
 import numpy as np
@@ -114,7 +115,7 @@ from numpy.typing import NDArray
 
 from mrfoundry.core.limit_text import percent_above_limit_text
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
-from mrfoundry.geometry.segments import segment_crossings
+from mrfoundry.geometry.segments import TriangleGrid
 from mrfoundry.mesh.alignment import FLOAT32_EPS, max_abs_coordinate_m
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 
@@ -205,12 +206,16 @@ _SEARCH_STRIDES = (256, 16, 1)
 # the normals of faces along the axes lie in the middle of a cell. A software parameter.
 _NORMAL_CELLS = 5
 # Lines through the ball of a surface point whose first facing sample lies across a gap: how
-# many are spread evenly over the ball, and the largest number of samples in the ball that
-# get one each. Software parameters.
+# many are spread evenly over the ball, every how many of them are followed first, and the
+# largest number of facing samples in the ball that get a line each. Software parameters.
 _BALL_LINES = 128
+_FIRST_LINES_STRIDE = 8
 _MAX_BALL_SAMPLES = 1_000
 # Pairs of :data:`_SECTION_PAIR_CHUNK` that one such line counts as, for its larger memory.
 _PAIRS_PER_LINE = 4
+# A line that leaves the material within this share of its length before its end leaves it at
+# the end. A numerical tolerance.
+_LINE_END_RTOL = 1e-9
 # Margin for rounding on the angles that rule a group of normals out. A numerical parameter.
 _ANGLE_MARGIN_RAD = 1e-6
 # Generator of the R2 sequence: the plastic number, the real root of x**3 = x + 1 (a
@@ -383,36 +388,49 @@ class _Material:
     ) -> _Material:
         return cls(triangles_m, inward_normals, _normal_error_rad(triangles_m), on_boundary)
 
+    @cached_property
+    def _grid(self) -> TriangleGrid:
+        """The triangles, prepared once for all the lines of a measure."""
+        return TriangleGrid(self.triangles_m)
+
     def outward_crossings(
         self, starts: NDArray[np.float64], ends: NDArray[np.float64]
     ) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.float64]]:
         """The triangles that the lines from ``starts`` to ``ends`` cross outward.
 
         Returns:
-            For every crossing the line, the triangle and the point, sorted by line and
-            along it.
+            For every crossing the line, the triangle and the position on the line (0 to 1),
+            sorted by line and along it.
         """
-        line, triangle, position = segment_crossings(self.triangles_m, starts, ends)
+        line, triangle, position = self._grid.crossings(starts, ends)
         along = ends - starts
         outward = np.einsum("ij,ij->i", along[line], self.inward_normals[triangle]) < 0.0
-        line, triangle, position = line[outward], triangle[outward], position[outward]
-        return line, triangle, starts[line] + position[:, None] * along[line]
+        return line[outward], triangle[outward], position[outward]
 
     def first_exits(
         self, line: NDArray[np.int64], triangle: NDArray[np.int64], points: NDArray[np.float64]
     ) -> NDArray[np.int64]:
-        """Which of the :meth:`outward_crossings` is the first of its line to leave the
-        material (positions; none for a line that stays in it).
+        """Which of the :meth:`outward_crossings`, at ``points``, is the first of its line to
+        leave the material (indices; none for a line that stays in it).
 
         That is the first one on the boundary of the material. Bodies that touch or overlap
         leave no gap between them: the triangles where they meet are not on the boundary
         (:func:`~mrfoundry.geometry.shells.on_material_boundary`).
         """
-        on = np.arange(len(line))
-        if self.on_boundary is not None and len(line):
-            on = np.flatnonzero(self.on_boundary(points, triangle))
-        _, first = np.unique(line[on], return_index=True)
-        exits: NDArray[np.int64] = on[first]
+        _, first = np.unique(line, return_index=True)
+        if self.on_boundary is None or len(line) == 0:
+            return first
+        # The test is costly. The first crossing of a line is almost always on the boundary:
+        # the later ones are tested only where it is not.
+        on = self.on_boundary(points[first], triangle[first])
+        inner = np.zeros(len(line), dtype=bool)
+        inner[first] = ~on
+        later = np.flatnonzero(np.isin(line, line[first[~on]]) & ~inner)
+        if len(later) == 0:
+            return first[on]
+        later = later[self.on_boundary(points[later], triangle[later])]
+        _, second = np.unique(line[later], return_index=True)
+        exits: NDArray[np.int64] = np.sort(np.concatenate([first[on], later[second]]))
         return exits
 
     def joins(
@@ -420,30 +438,39 @@ class _Material:
         starts: NDArray[np.float64],
         normals: NDArray[np.float64],
         ends: NDArray[np.float64],
-    ) -> NDArray[np.bool_]:
+        thickness: NDArray[np.float64],
+    ) -> tuple[NDArray[np.bool_], NDArray[np.float64]]:
         """Whether the material joins each surface point ``starts``, with the inward normals
-        ``normals``, to the facing point ``ends``.
+        ``normals``, to the facing point ``ends``, and the thickness of the section there.
 
-        It does when the line between them leaves the material at the end, or before it
-        through another triangle that faces the start: the start then lies on a section up
-        to that triangle (the inner surface of a thin tube, cut by the line). A triangle
-        whose angle exceeds the limit by no more than its normal error counts as facing
-        here, so that rounding does not remove a section.
+        It does when the line between them leaves the material at the end, where the section
+        has the given ``thickness``, or before it through another triangle that faces the
+        start: the start then lies on a section up to that triangle (the inner surface of a
+        thin tube, cut by the line), and the thickness is taken there. A triangle whose angle
+        exceeds the limit by no more than its normal error counts as facing here, so that
+        rounding does not remove a section.
         """
         joined = np.ones(len(starts), dtype=bool)
-        line, triangle, points = self.outward_crossings(starts, ends)
+        line, triangle, position = self.outward_crossings(starts, ends)
         cosine = -np.einsum("ij,ij->i", normals[line], self.inward_normals[triangle])
         limit = np.minimum(OPPOSITE_FACE_ANGLE_RAD + self.normal_error_rad[triangle], math.pi)
         aside = cosine < np.cos(limit)
-        # Only a line with a crossing that does not face its start can leave the material
-        # there: the boundary test, which is costly, is taken on those lines alone.
+        early = position < 1.0 - _LINE_END_RTOL
+        # Any other line leaves the material at its end: the boundary test, which is costly,
+        # is taken on these lines alone.
         some = np.zeros(len(starts), dtype=bool)
-        some[line[aside]] = True
+        some[line[aside | early]] = True
         asked = some[line]
-        line, aside = line[asked], aside[asked]
-        exits = self.first_exits(line, triangle[asked], points[asked])
+        line, triangle, aside, early = line[asked], triangle[asked], aside[asked], early[asked]
+        offset = position[asked, None] * (ends - starts)[line]
+        exits = self.first_exits(line, triangle, starts[line] + offset)
         joined[line[exits]] = ~aside[exits]
-        return joined
+        exits = exits[early[exits] & ~aside[exits]]
+        thickness = thickness.copy()
+        thickness[line[exits]] = _thickness_m(
+            offset[exits], normals[line[exits]], self.inward_normals[triangle[exits]]
+        )
+        return joined, thickness
 
     def sections(
         self,
@@ -452,17 +479,20 @@ class _Material:
         limit_rad: NDArray[np.float64],
         thin_section_m: float,
         samples_m: NDArray[np.float64],
+        sample_normals: NDArray[np.float64],
     ) -> tuple[NDArray[np.bool_], NDArray[np.float64]]:
         """Which surface points lie on a section thinner than the threshold, and its
         thickness there, taken from lines through the material alone.
 
-        The lines run from each point across its ball, through every one of ``samples_m`` in
-        the ball (every k-th where there are more than :data:`_MAX_BALL_SAMPLES`) and to
-        :data:`_BALL_LINES` points spread evenly over the ball. A line that leaves the
-        material through a triangle that faces the point gives a facing point there, as in
-        :func:`_thin_sections`; the one the ball meets first gives the thickness. The even
-        lines find a section whose samples all lie behind a gap, for instance above a rib
-        narrower than the distance between the samples.
+        A line that leaves the material inside the ball of its point through a triangle that
+        faces the point gives a facing point there, as in :func:`_thin_sections`; the one
+        the ball meets first gives the thickness. A few lines spread evenly over the ball
+        come first: a facing point they find bounds the ball for the lines after them, as in
+        :func:`_section_thicknesses`. Then a line runs through every facing one of
+        ``samples_m`` in the ball (every k-th where there are more than
+        :data:`_MAX_BALL_SAMPLES`), and where there was no facing point yet, the rest of
+        :data:`_BALL_LINES` even lines: they find a section whose samples all lie behind a
+        gap, for instance above a rib narrower than the distance between the samples.
 
         Args:
             at: The surface points.
@@ -470,60 +500,101 @@ class _Material:
             limit_rad: Their facing limit, without the normal error of the facing triangle.
             thin_section_m: The threshold.
             samples_m: The surface samples.
+            sample_normals: Their inward normals.
         """
-        joined = np.zeros(len(at), dtype=bool)
         thickness = np.zeros(len(at))
+        whole = thin_section_m * (1.0 - _THIN_SECTION_RTOL)
+        # The diameter of the ball through the facing point met first so far.
+        met_diameter = np.full(len(at), whole)
         if len(at) == 0:
-            return joined, thickness
+            return met_diameter < whole, thickness
+
         from scipy.spatial import cKDTree  # heavy: keep it off the import path of the CLI
 
-        radius = 0.5 * thin_section_m * (1.0 - _THIN_SECTION_RTOL)
-        centers = at + radius * normals
-        tree = cKDTree(samples_m)
-        counts = np.asarray(tree.query_ball_point(centers, radius, return_length=True))
-        stride = max(1, math.ceil(int(counts.max()) / _MAX_BALL_SAMPLES))
-        if stride > 1:
-            samples_m = samples_m[::stride]
-            tree = cKDTree(samples_m)
-            counts = np.asarray(tree.query_ball_point(centers, radius, return_length=True))
-        spread = _spread_directions(_BALL_LINES)
-        lines = counts.astype(np.int64) + _BALL_LINES
-        for chunk in _pair_chunks(np.arange(len(at)), _PAIRS_PER_LINE * lines):
-            near = tree.query_ball_point(centers[chunk], radius)
-            samples = np.fromiter(itertools.chain.from_iterable(near), np.int64)
-            query = np.concatenate([np.repeat(chunk, counts[chunk]), np.repeat(chunk, len(spread))])
-            # The ball touches the surface at the point, so a line in the direction ``u``
-            # leaves it at the distance ``2 radius (u . m)``.
-            toward = np.concatenate(
-                [
-                    samples_m[samples] - at[query[: len(samples)]],
-                    normals[query[len(samples) :]] + np.tile(spread, (len(chunk), 1)),
-                ]
-            )
-            length = np.linalg.norm(toward, axis=1)
+        def follow(query: NDArray[np.int64], toward: NDArray[np.float64]) -> None:
             rise = np.einsum("ij,ij->i", toward, normals[query])
             ahead = rise > 0.0
-            query, toward, length, rise = query[ahead], toward[ahead], length[ahead], rise[ahead]
-            chord = (2.0 * radius * rise / length**2)[:, None] * toward
-            line, triangle, exit_m = self.outward_crossings(at[query], at[query] + chord)
-            exits = self.first_exits(line, triangle, exit_m)
-            query, triangle, exit_m = query[line[exits]], triangle[exits], exit_m[exits]
+            query, toward, rise = query[ahead], toward[ahead], rise[ahead]
+            # The ball touches the surface at the point, so a line in the direction ``u``
+            # leaves it at the distance ``diameter (u . m)``.
+            chord = met_diameter[query] * rise / np.einsum("ij,ij->i", toward, toward)
+            toward = chord[:, None] * toward
+            line, triangle, position = self.outward_crossings(at[query], at[query] + toward)
+            asked, offset = query[line], position[:, None] * toward[line]
             facing = self.inward_normals[triangle]
-            cosine = -np.einsum("ij,ij->i", facing, normals[query])
-            facing_rad = limit_rad[query] - self.normal_error_rad[triangle]
-            offset = exit_m - at[query]
-            along = np.einsum("ij,ij->i", offset, normals[query])
-            height = -np.einsum("ij,ij->i", offset, facing)
-            faces = np.flatnonzero(
-                (facing_rad > 0.0) & (cosine > np.cos(facing_rad)) & (along > 0.0)
+            cosine = -np.einsum("ij,ij->i", facing, normals[asked])
+            facing_rad = limit_rad[asked] - self.normal_error_rad[triangle]
+            along = np.einsum("ij,ij->i", offset, normals[asked])
+            faces = (facing_rad > 0.0) & (cosine > np.cos(facing_rad)) & (along > 0.0)
+            # A line without a facing crossing finds nothing: it needs no boundary test.
+            some = np.zeros(len(query), dtype=bool)
+            some[line[faces]] = True
+            tested = np.flatnonzero(some[line])
+            exits = tested[
+                self.first_exits(line[tested], triangle[tested], (at[asked] + offset)[tested])
+            ]
+            exits = exits[faces[exits]]
+            diameter = np.einsum("ij,ij->i", offset[exits], offset[exits]) / along[exits]
+            order = np.lexsort((diameter, asked[exits]))
+            found, first = np.unique(asked[exits][order], return_index=True)
+            sooner = diameter[order[first]] < met_diameter[found]
+            found, pair = found[sooner], order[first[sooner]]
+            met_diameter[found] = diameter[pair]
+            thickness[found] = _thickness_m(
+                offset[exits[pair]], normals[found], facing[exits[pair]]
             )
-            diameter = np.einsum("ij,ij->i", offset, offset)[faces] / along[faces]
-            order = np.lexsort((diameter, query[faces]))
-            found, first = np.unique(query[faces][order], return_index=True)
-            pair = faces[order[first]]
-            joined[found] = True
-            thickness[found] = np.maximum(along[pair], 2.0 * height[pair] / (1.0 + cosine[pair]))
-        return joined, thickness
+
+        spread = _spread_directions(_BALL_LINES)
+        first_lines = spread[::_FIRST_LINES_STRIDE]
+        follow(
+            np.repeat(np.arange(len(at)), len(first_lines)),
+            np.repeat(normals, len(first_lines), axis=0) + np.tile(first_lines, (len(at), 1)),
+        )
+        radii = 0.5 * met_diameter
+        centers = at + radii[:, None] * normals
+        stride = 1
+        while True:
+            tree = cKDTree(samples_m[::stride])
+            counts = np.asarray(
+                tree.query_ball_point(centers, radii, return_length=True), dtype=np.int64
+            )
+            if counts.max() <= _MAX_BALL_SAMPLES:
+                break
+            stride *= math.ceil(int(counts.max()) / _MAX_BALL_SAMPLES)
+        # The rest of the even lines, only for the points without a section so far.
+        rest = np.delete(spread, np.s_[::_FIRST_LINES_STRIDE], axis=0)
+        lines = np.where(met_diameter == whole, len(rest), 0)
+        for chunk in _pair_chunks(np.arange(len(at)), _PAIRS_PER_LINE * (counts + lines)):
+            near = tree.query_ball_point(centers[chunk], radii[chunk])
+            sample = stride * np.fromiter(itertools.chain.from_iterable(near), np.int64)
+            query = np.repeat(chunk, counts[chunk])
+            cosine = -np.einsum("ij,ij->i", sample_normals[sample], normals[query])
+            faces = cosine > math.cos(OPPOSITE_FACE_ANGLE_RAD)
+            sample, query = sample[faces], query[faces]
+            left = chunk[lines[chunk] > 0]
+            follow(
+                np.concatenate([query, np.repeat(left, len(rest))]),
+                np.concatenate(
+                    [
+                        samples_m[sample] - at[query],
+                        np.repeat(normals[left], len(rest), axis=0) + np.tile(rest, (len(left), 1)),
+                    ]
+                ),
+            )
+        return met_diameter < whole, thickness
+
+
+def _thickness_m(
+    offset: NDArray[np.float64], normals: NDArray[np.float64], facing: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Thickness of the section between a surface point with the inward normal ``normals`` and
+    the facing point at ``offset`` from it with the inward normal ``facing``: the larger of
+    the two values that :func:`_thin_sections` describes."""
+    along = np.einsum("ij,ij->i", offset, normals)
+    height = -np.einsum("ij,ij->i", offset, facing)
+    cosine = -np.einsum("ij,ij->i", facing, normals)
+    thickness: NDArray[np.float64] = np.maximum(along, 2.0 * height / (1.0 + cosine))
+    return thickness
 
 
 def _spread_directions(count: int) -> NDArray[np.float64]:
@@ -651,7 +722,9 @@ def _thin_sections(
       ``OPPOSITE_FACE_ANGLE_RAD - t_p - t_q``, with ``t`` the ``normal_error_rad`` of each
       point (:func:`_normal_error_rad` of its triangle). Where that limit is not positive
       (triangles about as narrow as the rounding), ``q`` does not face ``p``, and
-    * is joined to ``p`` by the material on the line between them (:meth:`_Material.joins`).
+    * is joined to ``p`` by the material on the line between them (:meth:`_Material.joins`). Where
+      that line leaves the material earlier, through another triangle that faces ``p``, the
+      point where it does takes the place of ``q``.
 
     The measure uses every ``stride``-th sample, about :data:`SAMPLES_PER_VOXEL_FACE` per
     voxel face (the other measures use at least ``_MIN_SAMPLES``, far denser on a coarse
@@ -750,8 +823,7 @@ def _section_thicknesses(
                 <= (ball_radius_m * (1.0 - _THIN_SECTION_RTOL)) ** 2
             )
             counted = (facing_rad > 0.0) & (cosine > np.cos(facing_rad)) & in_ball
-            found, query, cosine = found[counted], query[counted], cosine[counted]
-            offset = offset[counted]
+            found, query, offset = found[counted], query[counted], offset[counted]
             along = np.einsum("ij,ij->i", offset, normals[query])
             # Positive inside the ball; the diameter of the ball through each facing point.
             diameter = np.einsum("ij,ij->i", offset, offset) / along
@@ -765,16 +837,23 @@ def _section_thicknesses(
             )
             first, pair = first[sooner], pair[sooner]
             met[first], met_diameter[first] = found[pair], diameter[pair]
-            height = -np.einsum("ij,ij->i", offset[pair], inward[found[pair]])
-            thickness[first] = np.maximum(along[pair], 2.0 * height / (1.0 + cosine[pair]))
+            thickness[first] = _thickness_m(offset[pair], normals[first], inward[found[pair]])
     if material is not None:
         # The facing point met first is almost always joined to the asked one by the
         # material. Where it is not, search the ball along lines through the material.
         found = np.flatnonzero(met >= 0)
-        across = found[~material.joins(at[found], normals[found], points[met[found]])]
+        joined, thickness[found] = material.joins(
+            at[found], normals[found], points[met[found]], thickness[found]
+        )
+        across = found[~joined]
         met[across] = -1
         joined, section = material.sections(
-            at[across], normals[across], limit_rad[across], thin_section_m, points[facing]
+            at[across],
+            normals[across],
+            limit_rad[across],
+            thin_section_m,
+            points[facing],
+            inward[facing],
         )
         met[across[joined]] = across[joined]
         thickness[across[joined]] = section[joined]
