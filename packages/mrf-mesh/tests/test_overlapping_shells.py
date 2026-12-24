@@ -13,7 +13,13 @@ from numpy.typing import ArrayLike
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
 from mrfoundry.geometry.shells import find_shells
-from mrfoundry.mesh import Alignment, generate_voxel_grid, layout_voxel_grid, voxelize
+from mrfoundry.mesh import (
+    Alignment,
+    cut_cell_fractions,
+    generate_voxel_grid,
+    layout_voxel_grid,
+    voxelize,
+)
 from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIATION_QUANTITY
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 from mrfoundry.mesh.voxelization import fill_material, voxelize_triangles
@@ -116,6 +122,23 @@ def test_void_overlapped_by_a_second_body_is_filled_where_the_body_is() -> None:
 def test_inverted_box_is_filled() -> None:
     mesh = _mesh(_box([0, 0, 0], [0.1, 0.1, 0.1], inward=True))
     assert _grid(mesh).volume_m3 == pytest.approx(0.001, rel=1e-9)
+
+
+def test_void_of_a_wholly_inverted_model_stays_empty() -> None:
+    # Issue #1612: a 100 mm cube with a 60 mm void and every normal reversed. The void was
+    # filled: 1000 cm3 instead of 784 cm3.
+    correct = _mesh(_box([0, 0, 0], [0.1, 0.1, 0.1]), _box([0.02] * 3, [0.08] * 3, inward=True))
+    inverted = SurfaceMesh.from_arrays(correct.vertices_m, correct.faces[:, ::-1])
+    grid = _grid(inverted)
+    assert grid.volume_m3 == pytest.approx(784e-6, rel=1e-9)
+    np.testing.assert_array_equal(grid.mask, _grid(correct).mask)
+    layout = layout_voxel_grid(inverted.bounds_m, SPACING_M, Alignment.none())
+    assert cut_cell_fractions(inverted, layout).volume_m3 == pytest.approx(784e-6, rel=1e-9)
+    # The fill check compares with the volume of the material, not with that of both shells.
+    generated = generate_voxel_grid(inverted)
+    assert generated.fill_check is not None
+    assert generated.fill_check.resolved
+    assert generated.fill_check.mesh_volume_m3 == pytest.approx(784e-6, rel=1e-9)
 
 
 def test_inconsistent_orientation_falls_back_to_parity() -> None:

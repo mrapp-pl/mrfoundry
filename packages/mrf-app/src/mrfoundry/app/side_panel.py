@@ -11,6 +11,9 @@ the panel as wide as that word, because a label breaks lines only between words.
 :class:`WrapAnywhereLabel` therefore lets such a word break at any character and keeps the
 full text in its tool tip.
 
+A scroll area takes the keyboard focus, so it carries the title of its panel as its accessible
+name (:func:`name_after_panel`).
+
 The module also gives the title-bar buttons of a panel their screen-reader texts again after
 a language switch (:func:`retranslate_title_bar_buttons`), and lets the mouse and the keyboard
 select the text lines of a panel (:class:`SelectableLabel`).
@@ -48,6 +51,7 @@ __all__ = [
     "WrapAnywhereLabel",
     "break_long_words",
     "fit_width_to_body",
+    "name_after_panel",
     "plain_tool_tip",
     "retranslate_title_bar_buttons",
     "set_scrollable_body",
@@ -330,8 +334,19 @@ def set_scrollable_body(dock: QDockWidget, body: QWidget) -> BodyScrollArea:
     area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     area.setWidget(body)
     dock.setWidget(area)
+    name_after_panel(area, dock)
     fit_width_to_body(area)
     return area
+
+
+def name_after_panel(area: QScrollArea, dock: QDockWidget) -> None:
+    """Give ``area`` the title of ``dock`` as its accessible name, now and after each change.
+
+    The scroll area is a Tab stop, and the window gives it the focus to show a result, so a
+    screen reader needs its name. A panel sets its title again after a language switch.
+    """
+    area.setAccessibleName(dock.windowTitle())
+    dock.windowTitleChanged.connect(area.setAccessibleName)
 
 
 def fit_width_to_body(area: QScrollArea) -> None:

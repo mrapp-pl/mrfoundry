@@ -379,7 +379,10 @@ class MissingInputsError(ValueError):
 
 def _remedy(settings: RunSettings) -> str:
     if settings.time_step_s is None:
-        return "A coarser grid, less sand or an earlier end time makes it smaller"
+        text = "A coarser grid, less sand or an earlier end time makes it smaller"
+        if settings.safety_factor is not None and settings.safety_factor < 1.0:
+            text += ", and a larger safety factor takes fewer steps"
+        return text
     return (
         f"The inputs give a time step of {settings.time_step_s:.6g} s: a longer one or an earlier "
         "end time takes fewer steps; a coarser grid or less sand takes less memory and time"

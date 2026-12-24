@@ -39,6 +39,7 @@ from mrfoundry.mesh import (
     generate_material_domain,
     generate_voxel_grid,
     material_domain,
+    surface_attribution,
 )
 from mrfoundry.mesh.fill_check import THIN_SECTION_QUANTITY, UNRESOLVED_SURFACE_QUANTITY
 from mrfoundry.mesh.generate import PEAK_BYTES_PER_CELL
@@ -615,6 +616,16 @@ def test_ratio_is_withheld_when_the_shells_of_one_body_cannot_be_told_apart() ->
     assert interface.area_ratio is None
     assert _interface_warnings(broken) == []
     assert "not known" in " ".join(warning.message for warning in broken.warnings)
+
+
+def test_large_surface_samples_give_a_warning(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A casting and its riser share the surface of the metal, so the samples decide a border.
+    casting = _body("casting", CASTING, _box((0, 0, 0), (10, 10, 10)))
+    riser = _body("riser", RISER, _box((2, 2, 10), (8, 8, 15)))
+    quantity = surface_attribution.SURFACE_BORDER_WIDTH_QUANTITY
+    assert quantity not in _quantities(_domain(casting, riser))
+    monkeypatch.setattr(surface_attribution, "MAX_SURFACE_SAMPLES", 100)
+    assert quantity in _quantities(_domain(casting, riser))
 
 
 def _interface_warnings(result: GeneratedMaterialDomain) -> list[RuleWarning]:

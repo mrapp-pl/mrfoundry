@@ -10,8 +10,11 @@ imported module: ``import x``, ``from x import y`` and ``importlib.import_module
 literal name, where ``tools/x.py`` exists (#832). A module loaded from a file path (for example
 with ``importlib.util.spec_from_file_location``) is not followed.
 
+``build-windows.yml`` has the same list under ``push`` and ``pull_request``, and it also covers
+the test files that its pytest step runs and the other files that the job reads (#2361).
+
 The workflow files are read line by line, without a YAML library: the project does not
-depend on one, and the filter is a plain block list under ``on: pull_request: paths:``.
+depend on one, and the filter is a plain block list under ``on: <event>: paths:``.
 """
 
 import ast
@@ -82,34 +85,39 @@ def _child(lines: list[str], key: str) -> tuple[int, str, list[str]] | None:
     return None
 
 
-def pull_request_paths(text: str) -> list[str] | None:
-    """Return the ``on: pull_request: paths:`` list of a workflow, or None without one."""
+def event_paths(text: str, event: str) -> list[str] | None:
+    """Return the ``on: <event>: paths:`` list of a workflow, or None without one."""
     lines = text.splitlines()
     on = _child(lines, "on")
     if on is None:
         raise ValueError("no top-level on: key")
     _, _, on_block = on
-    pull_request = _child(on_block, "pull_request")
-    if pull_request is None:
+    trigger = _child(on_block, event)
+    if trigger is None:
         return None
-    _, pr_rest, pr_block = pull_request
-    if _strip_value(pr_rest):
-        raise ValueError(f"pull_request is not a block mapping: {pr_rest.strip()!r}")
-    paths = _child(pr_block, "paths")
+    _, event_rest, event_block = trigger
+    if _strip_value(event_rest):
+        raise ValueError(f"{event} is not a block mapping: {event_rest.strip()!r}")
+    paths = _child(event_block, "paths")
     if paths is None:
         return None
     _, rest, path_block = paths
     if _strip_value(rest):
-        raise ValueError(f"pull_request.paths is not a block list: {rest.strip()!r}")
+        raise ValueError(f"{event}.paths is not a block list: {rest.strip()!r}")
     items: list[str] = []
     for line in path_block:
         if _is_blank(line):
             continue
         match = _ITEM.match(line)
         if match is None:
-            raise ValueError(f"unexpected line in pull_request.paths: {line!r}")
+            raise ValueError(f"unexpected line in {event}.paths: {line!r}")
         items.append(_strip_value(match.group("value")))
     return items
+
+
+def pull_request_paths(text: str) -> list[str] | None:
+    """Return the ``on: pull_request: paths:`` list of a workflow, or None without one."""
+    return event_paths(text, "pull_request")
 
 
 def tool_calls(text: str) -> set[str]:
@@ -282,6 +290,67 @@ def test_exemptions_are_still_needed(name: str, tool: str) -> None:
     assert tool in missing, f"EXEMPT entry ({name!r}, {tool!r}) is stale: remove it"
 
 
+def _build_windows() -> str:
+    return (WORKFLOWS / "build-windows.yml").read_text(encoding="utf-8")
+
+
+def test_build_windows_has_the_same_paths_for_pushes_and_pull_requests() -> None:
+    push = event_paths(_build_windows(), "push")
+    assert push, "build-windows.yml has no push.paths filter"
+    assert pull_request_paths(_build_windows()) == push, (
+        "build-windows.yml: push.paths and pull_request.paths must be the same list"
+    )
+
+
+def test_build_windows_paths_cover_the_tests_it_runs() -> None:
+    _, jobs = _build_windows().split("\njobs:\n", 1)
+    # The backtick is PowerShell's line continuation: only the arguments of pytest have it.
+    tests = set(re.findall(r"^[ ]+(tools/tests/test_\w+\.py)(?: `)?$", jobs, re.MULTILINE))
+    assert tests, "no test files found in the pytest step of build-windows.yml"
+    paths = pull_request_paths(_build_windows()) or []
+    missing = sorted(test for test in tests if not is_covered(test, paths))
+    assert not missing, f"build-windows.yml runs {missing} but its path lists do not have them"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".gitattributes",
+        ".github/actions/setup-uv-qt/action.yml",
+        ".github/workflows/build-windows.yml",
+        "LICENSE",
+        "conftest.py",
+        "docs/theory/refs.bib",
+        "docs/user/README.md",
+        "installer/mrfoundry.spec",
+        "packages/mrf-app/LICENSE",
+        "packages/mrf-app/hatch_build.py",
+        "packages/mrf-app/src/mrfoundry/app/main.py",
+        "packages/mrf-native/CMakeLists.txt",
+        "packages/mrf-native/src/native.cpp",
+        "pyproject.toml",
+        # tools/third_party_licenses.py loads the notices modules by file path.
+        "tools/notices_h5py.py",
+        "tools/notices_native.py",
+        "tools/notices_ocp.py",
+        "tools/notices_qt.py",
+        "tools/notices_vtk.py",
+        "uv.lock",
+    ],
+)
+def test_build_windows_paths_cover_the_files_the_job_reads(path: str) -> None:
+    assert (ROOT / path).is_file(), f"{path} does not exist: correct this test"
+    assert is_covered(path, pull_request_paths(_build_windows()) or [])
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["README.md", "docs/cli.md", "packages/mrf-app/tests/test_cli.py", "tools/bench_edt.py"],
+)
+def test_build_windows_paths_leave_out_other_files(path: str) -> None:
+    assert not is_covered(path, pull_request_paths(_build_windows()) or [])
+
+
 _NIGHTLY_LIKE = """\
 name: X
 on:
@@ -305,6 +374,11 @@ jobs:
           uv run python tools/c.py
       # A mention (tools/d.py) without python is not a call.
 """
+
+
+def test_event_paths_reads_the_list_of_the_event() -> None:
+    assert event_paths(_NIGHTLY_LIKE, "push") == ["tools/c.py"]
+    assert event_paths(_NIGHTLY_LIKE, "merge_group") is None
 
 
 def test_pull_request_paths_reads_the_block_list() -> None:
@@ -462,10 +536,11 @@ def test_uncovered_imports(tmp_path: Path) -> None:
 def test_main_release_yml_missed_the_notices_modules() -> None:
     """The paths filter of release.yml before #832 misses the modules sbom_native imports."""
     before = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
-    for module in ("notices_native", "notices_ocp", "notices_qt", "notices_vtk"):
+    for module in ("notices_h5py", "notices_native", "notices_ocp", "notices_qt", "notices_vtk"):
         before = before.replace(f"      - 'tools/{module}.py'\n", "")
     assert "notices_" not in before.split("permissions:", 1)[0]
     assert uncovered_imports(before, {"tools/check_release_version.py"}) == {
+        "tools/notices_h5py.py",
         "tools/notices_native.py",
         "tools/notices_ocp.py",
         "tools/notices_qt.py",

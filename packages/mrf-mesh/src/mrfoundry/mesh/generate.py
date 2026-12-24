@@ -188,9 +188,10 @@ from typing import Any, Literal
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.units import PLAIN_DECIMAL_MAX
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
-from mrfoundry.geometry.shells import find_shells, on_material_boundary
+from mrfoundry.geometry.shells import MaterialBoundary, find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.alignment import (
     COUNT_RTOL,
@@ -665,12 +666,7 @@ class _FillSource:
             inward = -weights[:, None] * normals / lengths[:, None]
         on_boundary: BoundaryTest | None = None
         if len(structure.shells) > 1:
-
-            def on_boundary(
-                points: NDArray[np.float64], index: NDArray[np.int64]
-            ) -> NDArray[np.bool_]:
-                return on_material_boundary(surface_mesh, structure, points, index)
-
+            on_boundary = MaterialBoundary(surface_mesh, structure)
         return cls(triangles, weights, volume, inward, on_boundary)
 
     def fill(self, layout: GridLayout) -> MaterialFill:
@@ -690,8 +686,7 @@ class _FillSource:
 
         def is_edge(index: tuple[int, int, int]) -> bool:
             center_m = origin_m + (np.asarray(index) + 0.5) * spacing_m
-            rate = contacts.growth_rate(center_m, grid.max_spacing_m)
-            return rate is not None and rate > EDGE_GROWTH_RATE
+            return contacts.grows_faster(center_m, grid.max_spacing_m, EDGE_GROWTH_RATE)
 
         return estimate_thinnest_wall(grid, parallel=parallel, is_edge=is_edge)
 
@@ -938,9 +933,11 @@ def _unsettled_warning(refinement: _Refinement, max_cells: int) -> RuleWarning:
         f"voxels) is unreliable: {stop}"
     ]
     if change is not None:
+        change_text, allowed_text = outside_limit_texts(
+            change, ESTIMATE_STABILITY_VOXELS, side="above", value_spec=".2f"
+        )
         details.append(
-            f"it changed by {change:.2f} voxels in the last pass "
-            f"(at most {ESTIMATE_STABILITY_VOXELS:g} allowed)"
+            f"it changed by {change_text} voxels in the last pass (at most {allowed_text} allowed)"
         )
     hidden = estimate.hidden_thickness_m
     if hidden is not None and _hidden_ridge_open(estimate):
@@ -958,6 +955,7 @@ def _unsettled_warning(refinement: _Refinement, max_cells: int) -> RuleWarning:
 
 
 def _cell_limit_warning(used_m: float, target_m: float, max_cells: int) -> RuleWarning:
+    used_text, target_text = outside_limit_texts(used_m, target_m, side="above")
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity="spacing_m",
@@ -965,7 +963,7 @@ def _cell_limit_warning(used_m: float, target_m: float, max_cells: int) -> RuleW
         valid_range=ValidityRange(min=0.0, max=target_m, unit="m"),
         message=(
             f"the cell limit of {max_cells} cells forces a voxel spacing of "
-            f"{used_m:.6g} m instead of {target_m:.6g} m"
+            f"{used_text} m instead of {target_text} m"
         ),
     )
 
