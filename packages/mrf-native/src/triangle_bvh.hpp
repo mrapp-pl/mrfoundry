@@ -68,8 +68,8 @@ struct Node {
     Box box;
     // Up to rounding (slab_margin), the triangles of the node also lie in the slab
     // low <= normal . x <= high. The normal is the mean normal of the triangles, a little shorter
-    // than 1, or 0 where their sum has no usable length. On a surface that is oblique to the axes
-    // the slab is much thinner than the box.
+    // than 1, or 0 where their sum has no usable length. Where the surface is oblique to the
+    // axes the slab is much thinner than the box.
     Vec3 normal;
     double low;
     double high;

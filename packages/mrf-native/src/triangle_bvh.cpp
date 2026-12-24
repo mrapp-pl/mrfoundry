@@ -12,10 +12,11 @@
 // 3. A node is skipped only when d(p, T) > best for every T in it (proofs at prune_limit_sq and
 //    slab_margin), so neither a nearer triangle nor a tie with a lower id is ever lost.
 //
-// The slab is for curved and oblique surfaces. The box of a small triangle that is oblique to the
-// axes reaches out of the surface by about the size of the triangle, so the boxes of many triangles
-// around the nearest one come closer than that one. The slab is as thin as the part of the surface
-// in the node is flat.
+// The slab is for curved surfaces. The box of a small triangle that is oblique to the axes reaches
+// out of the surface by about the size of the triangle, so the boxes of many triangles around the
+// nearest one come closer than that one. The slab is as thin as the part of the surface in the
+// node is flat. It does not help on a flat face: there the slab of every triangle is as far away
+// as the nearest one.
 //
 // Rounding. The code needs IEEE 754 binary64 arithmetic rounded to nearest, without
 // value-changing optimizations. One of these is on by default in some compilers: fusing a
@@ -71,6 +72,14 @@ constexpr std::size_t kMaxDepth = 32;
 
 Vec3 difference(const Vec3& u, const Vec3& v) noexcept {
     return {u[0] - v[0], u[1] - v[1], u[2] - v[2]};
+}
+
+Vec3 sum(const Vec3& u, const Vec3& v) noexcept {
+    return {u[0] + v[0], u[1] + v[1], u[2] + v[2]};
+}
+
+Vec3 cross(const Vec3& u, const Vec3& v) noexcept {
+    return {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
 }
 
 double dot(const Vec3& u, const Vec3& v) noexcept {
@@ -250,8 +259,9 @@ double largest_coordinate(const Vec3& position) noexcept {
 // (d) best <= 4 * S, so the rounded sum is at least best + slab_margin - 5 * e * S.
 // Together d(p, T) > best + slab_margin - k * e * S, where k is some hundreds at most. The margin
 // is 2^-40 * S = 8192 * e * S. It costs nothing: it is far below the size of any triangle that
-// matters. What vanishes in the squares, lengths below 2^-500 m, is far below the margin too: a mesh
-// with a slab has scale >= 2^-240 m, and where all normals are 0, every slab is at the distance 0.
+// matters. What vanishes in the squares, lengths below 2^-500 m, is far below the margin too: a
+// mesh with a slab has scale >= 2^-240 m, and where all normals are 0, every slab is at the
+// distance 0.
 double slab_margin(const Vec3& point, double scale) noexcept {
     return 0x1p-40 * (scale + largest_coordinate(point));
 }
@@ -427,7 +437,8 @@ TriangleBvh::TriangleBvh(const std::vector<Vec3>& vertices,
         triangles_.push_back(prepare_triangle(corners(id), id));
     }
 
-    // Children come after their parent, so going backwards every child box is ready.
+    // Children come after their parent, so going backwards every child box is ready, and so is the
+    // sum of the normals below every child, each as long as twice the area of its triangle.
     for (auto node = nodes_.rbegin(); node != nodes_.rend(); ++node) {
         const auto first = static_cast<std::size_t>(node->first);
         const auto merge = [&](const Box& box) {
@@ -439,30 +450,30 @@ TriangleBvh::TriangleBvh(const std::vector<Vec3>& vertices,
         if (node->count == 0) {
             node->box = nodes_[first].box;
             merge(nodes_[first + 1].box);
+            node->normal = sum(nodes_[first].normal, nodes_[first + 1].normal);
         } else {
             node->box = triangle_box(triangles_[first]);
             for (std::size_t i = 1; i < static_cast<std::size_t>(node->count); ++i) {
                 merge(triangle_box(triangles_[first + i]));
+            }
+            node->normal = {};
+            for (std::size_t i = 0; i < static_cast<std::size_t>(node->count); ++i) {
+                const auto [a, b, c] = corners(order[first + i]);
+                node->normal = sum(node->normal, cross(difference(b, a), difference(c, a)));
             }
         }
     }
 
     // The slabs. This takes one pass over all triangles for each level of the tree.
     for (const Range& range : ranges) {
-        Vec3 sum{};
-        for (std::size_t i = range.begin; i < range.end; ++i) {
-            const auto [a, b, c] = corners(order[i]);
-            const Vec3 u = difference(b, a);
-            const Vec3 v = difference(c, a);
-            sum[0] += u[1] * v[2] - u[2] * v[1];
-            sum[1] += u[2] * v[0] - u[0] * v[2];
-            sum[2] += u[0] * v[1] - u[1] * v[0];
-        }
+        Node& node = nodes_[range.node];
         // The factor below 1 keeps the length at or below 1 after the rounding. Too short a sum has
         // no accurate length, and one that is too long has the inverse 0: the normal is then 0.
-        const double factor = std::sqrt(inverse_or_zero(dot(sum, sum))) * (1.0 - 0x1p-48);
-        Node& node = nodes_[range.node];
-        node.normal = {factor * sum[0], factor * sum[1], factor * sum[2]};
+        const double factor =
+            std::sqrt(inverse_or_zero(dot(node.normal, node.normal))) * (1.0 - 0x1p-48);
+        for (double& x : node.normal) {
+            x *= factor;
+        }
         node.low = kInfinity;
         node.high = -kInfinity;
         for (std::size_t i = range.begin; i < range.end; ++i) {

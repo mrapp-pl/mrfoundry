@@ -12,9 +12,10 @@ def add(a: int, b: int) -> int:
 class TriangleBvh:
     """Exact distance from points to the nearest triangle of a mesh.
 
-    A tree of axis-aligned bounding boxes over the triangles. It never changes after it is
-    built, so several Python threads can query one tree at the same time. The tree holds a copy
-    of the mesh; its memory is proportional to the number of triangles.
+    A tree over the triangles, with an axis-aligned bounding box and a slab along the mean normal
+    for each group. It never changes after it is built, so several Python threads can query one
+    tree at the same time. The tree holds a copy of the mesh; its memory is proportional to the
+    number of triangles.
 
     The mesh can be any list of triangles: it does not have to be closed, and a triangle without
     an area counts as the segment or the point it is.
