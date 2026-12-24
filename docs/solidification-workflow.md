@@ -44,9 +44,9 @@ Radiation and covers are not modeled. Hot open metal loses much of its heat by r
 | --- | --- |
 | Time steps | from the step limit and the end time; an upper bound with `stop_when_solid` |
 | Memory | from the number of cells, metal cells, output times, time steps and thermocouples, measured for each time step of the solver; one of the caller counts as the NumPy step |
-| Duration | the first 3 steps are computed, timed and thrown away; only a guide, because it depends on what else runs |
+| Duration | the first 3 steps are computed, timed and thrown away; only a guide, because it depends on what else runs, and an upper bound with `stop_when_solid` |
 
-A run above a limit of `RunLimits` is refused with `RunRefusedError`, which carries the estimate and names every limit that is exceeded. The memory of the fields is checked first, before any of it is taken; if that is above the limit, the steps and the duration are not known. A grid or domain above `max_cells` is refused by the mesh package with `CellLimitError`.
+A run above a limit of `RunLimits` is refused with `RunRefusedError`, which carries the estimate and names every limit that is exceeded. With `stop_when_solid`, steps and duration are those up to the end time, so an end time far above the real freezing time can refuse a run that would be short: give one not far above the time you expect. The memory of the fields is checked first, before any of it is taken; if that is above the limit, the steps and the duration are not known. A grid or domain above `max_cells` is refused by the mesh package with `CellLimitError`.
 
 `check_cancelled` is called before each stage and before every time step, also those of the estimate. It raises to stop, and that exception reaches the caller.
 

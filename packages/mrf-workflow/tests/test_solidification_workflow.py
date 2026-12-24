@@ -1538,3 +1538,20 @@ def test_the_native_step_is_the_default_and_gives_the_same_result() -> None:
     # 74 bytes per cell in place of 121.
     saved = reference.estimate.memory_bytes - default.estimate.memory_bytes
     assert saved == 47 * default.estimate.cells
+
+
+def test_a_run_that_may_stop_early_is_refused_as_an_upper_bound() -> None:
+    limits = RunLimits(max_time_steps=11, max_duration_s=1e-9)
+    open_end = RunSettings(end_time_s=1000.0, stop_when_solid=True)
+    with pytest.raises(RunRefusedError) as caught:
+        run_solidification(CUBE.mesh, inputs(settings=open_end), limits=limits)
+    message = str(caught.value)
+    assert "needs at most 12000 time steps" in message
+    assert "take at most about" in message
+    assert "up to the end time of 1000 s" in message
+    with pytest.raises(RunRefusedError) as caught:
+        run_solidification(CUBE.mesh, inputs(), limits=limits)
+    message = str(caught.value)
+    assert "needs 12 time steps" in message
+    assert "take about" in message
+    assert "at most" not in message

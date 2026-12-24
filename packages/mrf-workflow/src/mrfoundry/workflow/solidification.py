@@ -380,7 +380,8 @@ class RunEstimate:
         time_step_s: length of a time step.
         time_steps: number of time steps up to the end time.
         limiting_material: material of the cell that sets the step limit.
-        duration_s: time the steps take on this machine.
+        duration_s: time these steps take on this machine; like their number an upper bound when
+            the run may stop earlier because all metal is solid.
     """
 
     cells: int
@@ -419,6 +420,15 @@ def _remedy(settings: RunSettings) -> str:
     )
 
 
+def _early_stop(settings: RunSettings) -> str:
+    if not settings.stop_when_solid:
+        return ""
+    return (
+        f". The estimate is for all steps up to the end time of {settings.end_time_s:.6g} s, but "
+        "the run stops when all metal is solid: give an end time not far above the time you expect"
+    )
+
+
 class RunRefusedError(ValueError):
     """The estimate of a run is above a limit the caller gave.
 
@@ -434,6 +444,7 @@ class RunRefusedError(ValueError):
         self.exceeded = tuple(exceeded)
         super().__init__(
             f"the solidification run was not started: {'; '.join(exceeded)}. {_remedy(settings)}"
+            f"{_early_stop(settings)}"
         )
 
 
@@ -1221,6 +1232,8 @@ def _step_count(end_time_s: float, time_step_s: float) -> int:
 
 def _refuse_above(estimate: RunEstimate, limits: RunLimits, settings: RunSettings) -> None:
     exceeded: list[str] = []
+    # The run may stop long before its end time; how long it takes until then is not known.
+    about = "at most about" if settings.stop_when_solid else "about"
     if limits.max_memory_bytes is not None and estimate.memory_bytes > limits.max_memory_bytes:
         exceeded.append(
             f"it needs about {estimate.memory_bytes} bytes of memory for {estimate.cells} cells, "
@@ -1233,15 +1246,16 @@ def _refuse_above(estimate: RunEstimate, limits: RunLimits, settings: RunSetting
             reason = "the inputs give the time step"
         elif settings.safety_factor is not None:
             reason += f", times the safety factor {settings.safety_factor:.6g} of the inputs"
+        steps_text = f"at most {steps}" if settings.stop_when_solid else str(steps)
         exceeded.append(
-            f"it needs {steps} time steps of {estimate.time_step_s:.6g} s ({reason}), "
+            f"it needs {steps_text} time steps of {estimate.time_step_s:.6g} s ({reason}), "
             f"above the limit of {limits.max_time_steps} steps"
         )
     duration = estimate.duration_s
     longest = limits.max_duration_s
     if longest is not None and duration is not None and duration > longest:
         exceeded.append(
-            f"it would take about {duration:.3g} s on this machine, above the limit of "
+            f"it would take {about} {duration:.3g} s on this machine, above the limit of "
             f"{longest:.6g} s"
         )
     if exceeded:
