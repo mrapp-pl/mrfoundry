@@ -906,8 +906,8 @@ def _undecided_zones(
       the basin they start at. Without this, metal that hangs by a narrow root on clearly decided
       metal would count as undecided.
 
-    Each is found in one pass over the edges for all the zones together, so the time does not
-    grow with the number of basins times the number of zones.
+    Each is found in one pass over the edges for all the zones together. A zone costs one bit per
+    basin, not a search of its own.
     """
     links: dict[int, list[tuple[int, float]]] = {}
     for a, b, width in zip(*(column.tolist() for column in edges), strict=True):
