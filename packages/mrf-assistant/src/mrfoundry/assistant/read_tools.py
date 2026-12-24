@@ -378,11 +378,12 @@ def _hot_spots(
         )
     field = load_distance_field(context.loaded, record)
     result = analyze_hot_spots(field, imported.mesh)
+    # The stored ones last: a project can hold any number of them, also copies of the others.
     warnings = _warnings(
-        record.warnings,
         imported.warnings,
         result.warnings,
         *(zone.warnings for zone in result.zones),
+        record.warnings,
     )
     last = len(context.loaded.project.analyses)
     return number, record, result, (*_older_analysis_warnings(number, last), *warnings)
