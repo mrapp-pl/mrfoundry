@@ -30,9 +30,15 @@ from mrfoundry.core.materials import (
     ResolvedEntry,
     ResolvedMaterial,
 )
-from mrfoundry.core.profile import ProfileQuery, ProfileResolver, ProjectOverride, load_profile
+from mrfoundry.core.profile import (
+    Profile,
+    ProfileQuery,
+    ProfileResolver,
+    ProjectOverride,
+    load_profile,
+)
 from mrfoundry.geometry import t0
-from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
+from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader, SurfaceMeshReadResult
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import (
     DomainBody,
@@ -702,13 +708,32 @@ def test_a_project_without_a_model_is_refused(tmp_path: Path) -> None:
 STEEL = "fictitious_steel_a"
 
 
-def test_a_step_project_records_the_versions_that_read_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = project_of(CUBE, tmp_path)
-    monkeypatch.setattr(module, "_import_distributions", lambda reader: ("mrf-cad", "mrf-core"))
-    run = run_solidification(path, inputs(), registry=STL_ONLY)
-    assert {"mrf-cad", "mrf-core", "edt"} <= set(run.provenance["tool_versions"])
+class _StepReaderOfStl:
+    """Stands in for the STEP reader of ``mrf-cad``: the workflow tests never import OCP."""
+
+    name = "step"
+    suffixes = frozenset({".step"})
+    declares_units = True
+
+    def read(self, path: Path, source_unit: str | None) -> SurfaceMeshReadResult:
+        return replace(StlReader().read(path, "mm"), reader=self.name)
+
+
+def test_a_step_project_records_the_versions_that_read_it(tmp_path: Path) -> None:
+    cad = {"mrf-cad", "cadquery-ocp-novtk"}
+    stl = project_of(CUBE, tmp_path)
+    run = run_solidification(stl, inputs(), registry=STL_ONLY)
+    assert not cad & set(run.provenance["tool_versions"])
+
+    registry = ReaderRegistry([_StepReaderOfStl()])
+    source, path = tmp_path / "casting.step", tmp_path / "step.mrcast"
+    shutil.copy(tmp_path / "casting.stl", source)
+    create_project_from_import(
+        import_casting_model(source, None, registry=registry, now=NOW), path, now=NOW
+    )
+    run = run_solidification(path, inputs(), registry=registry)
+    assert run.provenance["model"]["reader"] == "step"
+    assert cad | {"edt"} <= set(run.provenance["tool_versions"])
 
 
 def test_the_family_and_the_mold_type_reach_the_profile(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -829,7 +854,9 @@ def test_materials_of_a_draft_profile_give_a_warning(tmp_path: Path) -> None:
         for name, m in MATERIALS.items()
     }
 
-    def warned(held: dict[str, ResolvedMaterial], **changes: Any) -> bool:
+    def warned(
+        held: dict[str, ResolvedMaterial], profile: Profile = profile, **changes: Any
+    ) -> bool:
         of_profile = replace(profile, materials=cast(MaterialRegistry, held))
         run = run_solidification(
             CUBE.mesh,
@@ -841,9 +868,27 @@ def test_materials_of_a_draft_profile_give_a_warning(tmp_path: Path) -> None:
         return PROFILE_MATERIALS_QUANTITY in quantities(run)
 
     assert warned(own)
+    # One value of one material of the run is enough.
+    for name in MATERIALS:
+        entries = dict(MATERIALS[name].entries)
+        first = next(iter(entries))
+        entries[first] = own[name].entries[first]
+        assert warned({**MATERIALS, name: replace(MATERIALS[name], entries=entries)}), name
+    # What the run does not use: another sand, its contact, and the contact of another alloy.
+    others = by_id(mold("other_sand"), contact(50.0, "other_sand"))
+    others["contact_other_alloy"] = contact(50.0, SAND, "other_alloy")
+    unused = {
+        name: replace(
+            m, entries={key: replace(e, layer=Layer.USER) for key, e in m.entries.items()}
+        )
+        for name, m in others.items()
+    }
+    assert not warned({**MATERIALS, **unused})
     # Public materials that the draft only passes on, and materials of the caller.
     assert not warned(MATERIALS)
     assert not warned(own, materials=MATERIALS)
+    released = profile.manifest.model_copy(update={"status": "released"})
+    assert not warned(own, replace(profile, manifest=released))
 
     run = run_solidification(
         CUBE.mesh,
@@ -1046,6 +1091,8 @@ def test_the_memory_of_the_estimate_is_that_of_the_run(
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
+    # Measured: 1.8 % low to 0.8 % high on these domains, which are smaller than those the constant
+    # comes from. The rest is room for another version of NumPy.
     assert prepared.estimate.memory_bytes == pytest.approx(peak, rel=0.04)
 
 
@@ -1077,7 +1124,14 @@ def test_a_time_step_of_the_caller_is_named_as_the_reason() -> None:
     estimate = prepare_solidification(CUBE.mesh, inputs(settings=settings)).estimate
     # 0.1, 0.1 and a last step of 0.05 s.
     assert (estimate.time_step_s, estimate.time_steps) == (0.1, 3)
-    with pytest.raises(RunRefusedError, match="the inputs give the time step"):
+    with pytest.raises(RunRefusedError, match=r"the inputs give the time step.*a longer one"):
+        run_solidification(CUBE.mesh, inputs(settings=settings), limits=RunLimits(max_time_steps=2))
+    with pytest.raises(RunRefusedError, match=r"on this machine.*time step of 0\.1 s: a longer"):
+        run_solidification(
+            CUBE.mesh, inputs(settings=settings), limits=RunLimits(max_duration_s=1e-9)
+        )
+    settings = RunSettings(end_time_s=0.25, safety_factor=0.01)
+    with pytest.raises(RunRefusedError, match=r"step limit, times the safety factor 0\.01"):
         run_solidification(CUBE.mesh, inputs(settings=settings), limits=RunLimits(max_time_steps=2))
 
 
