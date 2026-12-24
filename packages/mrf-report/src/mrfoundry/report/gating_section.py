@@ -157,6 +157,7 @@ def render_gating_section(
         "<h3>Inputs</h3>",
         _inputs_table(
             inputs,
+            left_out=[placement.left_out for placement in calculation.ingates],
             used=sizing is not None,
             velocities_used=sizing is not None and sizing.velocities is not None,
         ),
@@ -359,11 +360,14 @@ def _no_sizing(warnings: Iterable[RuleWarning]) -> str:
 # --- inputs -----------------------------------------------------------------------------
 
 
-def _inputs_table(inputs: GatingInputs, *, used: bool, velocities_used: bool) -> str:
+def _inputs_table(
+    inputs: GatingInputs, *, left_out: Sequence[bool], used: bool, velocities_used: bool
+) -> str:
     """The inputs with their sources.
 
     Without ``used`` the steps after the pour time did not run. Without ``velocities_used`` there
-    are no ingate velocities, so what only they need had no effect.
+    are no ingate velocities, so what only they need had no effect. ``left_out`` says which ingates
+    are left out: their entered areas had no effect either.
     """
     always: list[_InputRow] = [
         _given("Reference gate level", _length(inputs.gate_level_m)),
@@ -408,12 +412,14 @@ def _inputs_table(inputs: GatingInputs, *, used: bool, velocities_used: bool) ->
         ),
         ("System type", _e(ratio.system_type), _keys(ratio.source_keys), _NOT_APPLICABLE),
     ]
+    # Without velocities the label of the row has the mark, for all areas.
+    marks = [" (not used)" if velocities_used and out else "" for out in left_out]
     for_velocities: list[_InputRow] = [
         _optional(
             "Ingate areas",
             _listed(
-                _NOT_GIVEN if ingate.area_m2 is None else _shown(ingate.area_m2, _area)
-                for ingate in inputs.ingates
+                _NOT_GIVEN if ingate.area_m2 is None else f"{_shown(ingate.area_m2, _area)}{mark}"
+                for ingate, mark in zip(inputs.ingates, marks, strict=True)
             )
             if _areas_entered(inputs)
             else "",
@@ -449,6 +455,11 @@ def _inputs_table(inputs: GatingInputs, *, used: bool, velocities_used: bool) ->
             '<p class="note">The inputs marked "not used" count only for an ingate below the '
             "metal level, and there is none. A missing source of the velocity limit gave no "
             "warning.</p>"
+        )
+    elif _areas_entered(inputs) and any(left_out):
+        note = (
+            '<p class="note">An ingate area marked "not used" is that of an ingate at the metal '
+            "level or above it, which is left out.</p>"
         )
     else:
         note = ""
@@ -532,15 +543,10 @@ def _method(inputs: GatingInputs, calculation: GatingCalculation) -> str:
         f"Pour time: {_METHOD_TEXT[calculation.pour_time_method]}.",
     ]
     if calculation.sizing is not None:
-        split = (
-            "in proportion to the ingate areas"
-            if inputs.flow_split is None
-            else "by the given fractions"
-        )
         steps.append(
             "The choke (G3) follows from the gross poured mass, the liquid density, the pour time, "
             "the effective head, mu and g; the element areas (G4) from the choke and the gating "
-            f"ratio. The mean flow is split over the ingates {split} (G6)."
+            f"ratio.{_split_text(inputs, calculation)}"
         )
         if calculation.sizing.filters is not None:
             steps.append(
@@ -553,6 +559,19 @@ def _method(inputs: GatingInputs, calculation: GatingCalculation) -> str:
         '<p class="note">G1 to G7 are the equation numbers of the module '
         "<code>mrfoundry.rules.gating</code>.</p>"
     )
+
+
+def _split_text(inputs: GatingInputs, calculation: GatingCalculation) -> str:
+    """How the flow is split, after a space; empty when no ingate has a flow."""
+    if all(placement.left_out for placement in calculation.ingates):
+        return ""
+    by_areas = inputs.flow_split is None
+    split = "in proportion to the ingate areas" if by_areas else "by the given fractions"
+    where = "the ingates"
+    if any(placement.left_out for placement in calculation.ingates):
+        where = "the ingates below the metal level"
+        split += "" if by_areas else ", scaled to add up to 1"
+    return f" The mean flow is split over {where} {split} (G6)."
 
 
 _LEVELS_NOTE: Final = (

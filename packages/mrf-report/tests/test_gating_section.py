@@ -441,6 +441,24 @@ def test_without_an_ingate_below_the_metal_the_section_has_no_velocities() -> No
     assert _row(out, "Ingate velocity limit (not used)")[0] == "0.5 m/s"
     assert "count only for an ingate below the metal level, and there is none" in out
     assert _row(out, "Gravity g")[0] == "10.0 m/s2"
+    assert "The mean flow is split" not in out
+
+
+@pytest.mark.parametrize(
+    ("flow_split", "split"),
+    [
+        (None, "in proportion to the ingate areas (G6)"),
+        ((0.4, 0.6), "by the given fractions, scaled to add up to 1 (G6)"),
+    ],
+)
+def test_a_left_out_ingate_is_named_in_the_inputs_and_the_method(
+    flow_split: tuple[float, float] | None, split: str
+) -> None:
+    ingates = (IngateInput((0.0, 0.05, 0.08), 8e-4), IngateInput((0.2, 0.05, 0.0), 7e-4))
+    out = _render(_inputs(metal_level_m=0.05, ingates=ingates, flow_split=flow_split))
+    assert _row(out, "Ingate areas")[0] == "8 cm2 (not used), 7 cm2"
+    assert "is that of an ingate at the metal level or above it, which is left out" in out
+    assert f"The mean flow is split over the ingates below the metal level {split}." in out
 
 
 def test_entered_areas_of_other_ingates_are_refused_also_next_to_a_left_out_one() -> None:

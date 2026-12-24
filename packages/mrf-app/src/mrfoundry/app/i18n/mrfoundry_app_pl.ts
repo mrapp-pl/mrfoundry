@@ -831,8 +831,8 @@
         <translation>Nie wszystkie wlewy doprowadzające leżą na poziomie odniesienia: najdalszy jest od niego oddalony o {offset} mm. Efektywną wysokość ciśnienia metalostatycznego i zwężkę obliczono tylko dla poziomu odniesienia wlewów doprowadzających.</translation>
     </message>
     <message>
-        <source>An ingate lies at the metal level or above it, so no metal flows through it. It is left out and has no velocity; the flow is divided among the ingates below the metal level, if there are any. The element areas from the gating ratio, the choke and the pour time are not adjusted.</source>
-        <translation>Wlew doprowadzający leży na poziomie metalu lub powyżej niego, więc metal przez niego nie płynie. Został pominięty i nie ma prędkości; przepływ podzielono między wlewy doprowadzające leżące poniżej poziomu metalu, jeśli takie są. Nie skorygowano pól przekroju elementów wynikających z przełożenia układu, zwężki ani czasu zalewania.</translation>
+        <source>An ingate lies at the metal level or above it, so no metal flows through it. It is left out and has no velocity; a calculated flow is divided among the ingates below the metal level, if there are any. The pour time, the choke and the element areas from the gating ratio do not take this into account.</source>
+        <translation>Wlew doprowadzający leży na poziomie metalu lub powyżej niego, więc metal przez niego nie płynie. Został pominięty i nie ma prędkości; obliczony przepływ dzieli się między wlewy doprowadzające leżące poniżej poziomu metalu, jeśli takie są. Czas zalewania, zwężka i pola przekroju elementów wynikające z przełożenia układu tego nie uwzględniają.</translation>
     </message>
     <message>
         <source>The loss coefficient was calibrated with another method of the effective head than the one that sizes the choke, or its method is not stated. The choke area is right only if the two methods give the same effective head.</source>
@@ -1693,6 +1693,22 @@
     <message>
         <source>The loss coefficient of {value} is outside the validity range stated with it, {low} to {high}.</source>
         <translation>Współczynnik wydatku {value} leży poza podanym z nim zakresem ważności, od {low} do {high}.</translation>
+    </message>
+    <message>
+        <source>With the entered areas of the ingates below the metal level, {total} cm² in total, the smallest element of the gating system is narrower than the calculated choke of {choke} cm², so the pour takes more time than the requested pour time.</source>
+        <translation>Przy podanych polach przekroju wlewów doprowadzających leżących poniżej poziomu metalu, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój mniejszy niż przekrój obliczonej zwężki, {choke} cm², więc zalewanie potrwa dłużej niż zadany czas zalewania.</translation>
+    </message>
+    <message>
+        <source>With the entered areas of the ingates below the metal level, {total} cm² in total, the smallest element of the gating system is wider than the calculated choke of {choke} cm², so the pour takes less time than the requested pour time.</source>
+        <translation>Przy podanych polach przekroju wlewów doprowadzających leżących poniżej poziomu metalu, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój większy niż przekrój obliczonej zwężki, {choke} cm², więc zalewanie potrwa krócej niż zadany czas zalewania.</translation>
+    </message>
+    <message>
+        <source>With the entered ingate areas, {total} cm² in total, the smallest element of the gating system is narrower than the calculated choke of {choke} cm², so the pour takes more time than the requested pour time.</source>
+        <translation>Przy podanych polach przekroju wlewów doprowadzających, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój mniejszy niż przekrój obliczonej zwężki, {choke} cm², więc zalewanie potrwa dłużej niż zadany czas zalewania.</translation>
+    </message>
+    <message>
+        <source>With the entered ingate areas, {total} cm² in total, the smallest element of the gating system is wider than the calculated choke of {choke} cm², so the pour takes less time than the requested pour time.</source>
+        <translation>Przy podanych polach przekroju wlewów doprowadzających, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój większy niż przekrój obliczonej zwężki, {choke} cm², więc zalewanie potrwa krócej niż zadany czas zalewania.</translation>
     </message>
     <message>
         <source>density of the liquid metal, {value} kg/m³</source>

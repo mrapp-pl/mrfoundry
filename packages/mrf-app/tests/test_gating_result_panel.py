@@ -30,6 +30,7 @@ from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.t0 import boxes_union_mesh
 from mrfoundry.rules import gating as rules
 from mrfoundry.workflow import (
+    ENTERED_INGATE_AREA_QUANTITY,
     ChartPourTime,
     FilterInput,
     GatingCalculation,
@@ -60,6 +61,21 @@ _CHART_TOO_SMALL = ChartPourTime(
 )
 _SMALL_INGATES = (IngateInput(_LEFT, 1.0e-4), IngateInput(_RIGHT, 1.0e-4))
 """Fictitious entered areas: 2 cm2 in total, less than the choke of 5.23 cm2."""
+
+_INGATE_CHOKE = GatingRatioInput(
+    ratio=(4.0, 3.0, 1.0), system_type="pressurized", source_keys=("FakeRatio2000",)
+)
+"""Fictitious ratio with the choke at the ingates."""
+
+
+def _entered_area_warning(value: float | None, valid_range: ValidityRange | None) -> RuleWarning:
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=ENTERED_INGATE_AREA_QUANTITY,
+        value=value,
+        valid_range=valid_range,
+        message="English message",
+    )
 
 
 def _result(**changes: Any) -> Result[GatingCalculation]:
@@ -370,6 +386,135 @@ def test_the_choke_of_entered_ingates_stands_with_its_warning(panel: GatingResul
     )
     panel.set_result(_result())
     assert "another element" not in panel.summary_label.text()
+
+
+_ENTERED_AREAS = {
+    "en": (
+        "With the entered ingate areas, {total} cm² in total, the smallest element of the gating "
+        "system is {side} than the calculated choke of {choke} cm², so the pour takes {effect} "
+        "time than the requested pour time."
+    ),
+    "pl": (
+        "Przy podanych polach przekroju wlewów doprowadzających, łącznie {total} cm², najmniejszy "
+        "element układu wlewowego ma przekrój {side} niż przekrój obliczonej zwężki, {choke} cm², "
+        "więc zalewanie potrwa {effect} niż zadany czas zalewania."
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("language", "area_m2", "total", "choke", "side", "effect"),
+    [
+        ("en", 1.0e-4, "2", "5.23024", "narrower", "more"),
+        ("en", 9.0e-4, "18", "5.23024", "wider", "less"),
+        ("pl", 1.0e-4, "2", "5,23024", "mniejszy", "dłużej"),
+        ("pl", 9.0e-4, "18", "5,23024", "większy", "krócej"),
+    ],
+)
+def test_entered_ingates_too_small_or_too_large_are_told_apart(
+    shown: _Window,
+    language: str,
+    area_m2: float,
+    total: str,
+    choke: str,
+    side: str,
+    effect: str,
+) -> None:
+    """The choke is at the ingates, so that areas above it change it too."""
+    ingates = (IngateInput(_LEFT, area_m2), IngateInput(_RIGHT, area_m2))
+    shown.set_language(language)
+    shown.panel.set_result(_result(gating_ratio=_INGATE_CHOKE, ingates=ingates))
+    sentence = _ENTERED_AREAS[language].format(total=total, choke=choke, side=side, effect=effect)
+    assert f"• {sentence}" in _warning_lines(shown.panel)
+    assert sentence in shown.panel.summary_label.text()
+
+
+_OPEN_ENTERED_AREAS = {
+    "en": _ENTERED_AREAS["en"].replace(
+        "the entered ingate areas", "the entered areas of the ingates below the metal level"
+    ),
+    "pl": _ENTERED_AREAS["pl"].replace(
+        "doprowadzających,", "doprowadzających leżących poniżej poziomu metalu,"
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("language", "area_m2", "total", "side", "effect"),
+    [
+        ("en", 2.0e-4, "4", "narrower", "more"),
+        ("en", 9.0e-4, "18", "wider", "less"),
+        ("pl", 2.0e-4, "4", "mniejszy", "dłużej"),
+        ("pl", 9.0e-4, "18", "większy", "krócej"),
+    ],
+)
+def test_the_total_of_entered_areas_says_that_a_left_out_ingate_is_not_in_it(
+    shown: _Window, language: str, area_m2: float, total: str, side: str, effect: str
+) -> None:
+    """Two open ingates of ``area_m2``; the 6 cm2 of the one above the metal do not count."""
+    above = IngateInput((0.1, 0.05, 0.09), 6.0e-4)
+    ingates = (IngateInput(_LEFT, area_m2), above, IngateInput(_RIGHT, area_m2))
+    result = _result(metal_level_m=0.08, gating_ratio=_INGATE_CHOKE, ingates=ingates)
+    (warning,) = [w for w in result.warnings if w.quantity == ENTERED_INGATE_AREA_QUANTITY]
+    assert warning.valid_range is not None
+    choke = f"{warning.valid_range.min * 1e4:.6g}"
+    shown.set_language(language)
+    shown.panel.set_result(result)
+    sentence = _OPEN_ENTERED_AREAS[language].format(
+        total=total,
+        choke=choke.replace(".", ",") if language == "pl" else choke,
+        side=side,
+        effect=effect,
+    )
+    assert f"• {sentence}" in _warning_lines(shown.panel)
+    assert sentence in shown.panel.summary_label.text()
+
+
+def test_entered_ingates_below_a_choke_at_the_sprue_name_the_choke(
+    panel: GatingResultPanel,
+) -> None:
+    """The range is then open above, and its lower end is the choke."""
+    result = _result(ingates=_SMALL_INGATES)
+    (warning,) = [w for w in result.warnings if w.quantity == ENTERED_INGATE_AREA_QUANTITY]
+    assert warning.valid_range is not None
+    assert warning.valid_range.max == float("inf")
+    panel.set_result(result)
+    sentence = _ENTERED_AREAS["en"].format(
+        total="2", choke="5.23024", side="narrower", effect="more"
+    )
+    assert f"• {sentence}" in _warning_lines(panel)
+
+
+def test_entered_ingates_next_to_the_choke_do_not_read_as_the_choke(
+    panel: GatingResultPanel,
+) -> None:
+    choke_m2 = 5.23e-4
+    warning = _entered_area_warning(
+        choke_m2 * (1.0 + 1e-7), ValidityRange(min=choke_m2, max=choke_m2, unit="m2")
+    )
+    panel.set_result(_result().with_warnings(warning))
+    assert "areas, 5.230001 cm² in total" in _warning_lines(panel)[-1]
+    assert "wider than the calculated choke of 5.23 cm²" in _warning_lines(panel)[-1]
+
+
+@pytest.mark.parametrize(
+    ("value", "valid_range"),
+    [
+        (None, ValidityRange(min=5.0e-4, max=5.0e-4, unit="m2")),
+        (2.0e-4, None),
+        (None, None),
+        # Inside the range: neither direction can be said.
+        (5.0e-4, ValidityRange(min=5.0e-4, max=5.0e-4, unit="m2")),
+    ],
+)
+def test_entered_ingates_without_a_direction_keep_the_general_sentence(
+    panel: GatingResultPanel, value: float | None, valid_range: ValidityRange | None
+) -> None:
+    panel.set_result(_result().with_warnings(_entered_area_warning(value, valid_range)))
+    assert _warning_lines(panel)[-1] == (
+        "• With the entered ingate areas the smallest element of the gating system is not the "
+        "calculated choke, so the pour does not take the requested pour time."
+    )
 
 
 def test_without_a_sizing_the_rows_that_exist_and_the_reason(panel: GatingResultPanel) -> None:

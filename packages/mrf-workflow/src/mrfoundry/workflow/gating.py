@@ -794,10 +794,11 @@ def _level_warnings(
                 ),
             )
         )
+    # Without a pour time no flow is calculated, so the sentence is conditional.
     effect = (
         "no ingate lies below the metal level, so there are no ingate velocities"
         if all(placement.left_out for placement in placements)
-        else "the flow is divided among the ingates below the metal level"
+        else "a calculated flow is divided among the ingates below the metal level"
     )
     warnings.extend(
         RuleWarning(
@@ -811,8 +812,9 @@ def _level_warnings(
                 f"ingate {number} of {len(placements)} lies "
                 f"{format_significant(placement.level_above_gate_m)} m above the reference gate "
                 f"level, at or above the metal level, {format_significant(head_m)} m above it: no "
-                f"metal flows through this ingate, so it is left out, and {effect}; the element "
-                "areas from the gating ratio, the choke and the pour time are not adjusted"
+                f"metal flows through this ingate, so it is left out, and {effect}; the pour "
+                "time, the choke and the element areas from the gating ratio do not take this into "
+                "account"
             ),
         )
         for number, placement in enumerate(placements, start=1)

@@ -725,6 +725,7 @@ def gating_json(
                 "velocity": _json_cell(ingate.velocity),
                 "velocity_limit": _json_cell(ingate.velocity_limit),
                 "exceeds_limit": ingate.exceeds_limit,
+                "left_out": ingate.left_out,
             }
             for ingate, distance_m in zip(rows.ingates, snap_distances_m, strict=True)
         ],
