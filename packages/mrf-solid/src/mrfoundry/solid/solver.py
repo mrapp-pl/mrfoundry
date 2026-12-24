@@ -34,8 +34,9 @@ all metal is solid, the box is too small for the result, and the run warns.
 Size of the voxels
 ------------------
 
-After the run, :mod:`mrfoundry.solid.grid_check` compares the heated layer of the mold with the
-voxel size and warns when the grid was too coarse for the solidification times.
+After a run that ends with all metal solid, :mod:`mrfoundry.solid.grid_check` compares the heated
+layer of the mold with the voxel size and warns when the grid was too coarse for the solidification
+times.
 """
 
 from __future__ import annotations

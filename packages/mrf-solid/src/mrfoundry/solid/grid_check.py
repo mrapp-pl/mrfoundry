@@ -29,10 +29,10 @@ corrected for it.
 * The larger area of the voxel faces on a curved or oblique surface makes the times too short where
   the contact has a resistance: 24 % for a sphere at 288 W/(m2 K). A finer grid does not help
   there (issue #2408).
-* Next to a chill the metal itself can be too coarse for the grid. The times are then too short:
-  by up to 11 % without a warning, in 27 runs of a plate between fictitious chills with 2 to 8
-  voxels across it. There the voxels across the wall are the better measure. With a layer below 4
-  voxels in the chill they were too short by up to :data:`LARGEST_ERROR_NEXT_TO_A_CHILL`.
+* Next to a chill the metal itself can be too coarse for the grid. The times are then too short, by
+  up to 11 % without a warning, in 27 runs of a plate between fictitious chills with 2 to 8 voxels
+  across it (issue #2473). With 8 voxels they were at most 2 % too short. With a layer
+  below 4 voxels in the chill they were too short by up to :data:`LARGEST_ERROR_NEXT_TO_A_CHILL`.
 * A mold material that is itself thinner than the heated layer, such as a sleeve, was not measured.
 """
 
@@ -46,10 +46,12 @@ from mrfoundry.mesh import MaterialCategory, MaterialDomain, MaterialEntry
 from mrfoundry.solid.conduction import ConductionProblem
 
 __all__ = [
+    "ERROR_WITH_ENOUGH_WALL_VOXELS",
     "HEATED_LAYER_QUANTITY",
     "LARGEST_ERROR_NEXT_TO_A_CHILL",
     "LARGEST_MEASURED_ERRORS",
     "MIN_HEATED_LAYER_VOXELS",
+    "WALL_VOXELS_NEXT_TO_A_CHILL",
     "heated_layer_warnings",
 ]
 
@@ -66,6 +68,13 @@ LARGEST_ERROR_NEXT_TO_A_CHILL: Final = 0.34
 """By how much the last solidification time was too short at most, as a share of it, for a plate
 between chills with a heated layer below the limit. A numerical result for fictitious materials
 (module docstring)."""
+
+WALL_VOXELS_NEXT_TO_A_CHILL: Final = 8
+"""Voxels across the plate between chills with which the time was within
+:data:`ERROR_WITH_ENOUGH_WALL_VOXELS`. A numerical result as well."""
+
+ERROR_WITH_ENOUGH_WALL_VOXELS: Final = 0.02
+"""By how much the time was too short at most with that many voxels, as a share of it."""
 
 HEATED_LAYER_QUANTITY: Final = "heated_mold_layer_voxels"
 """Quantity of the warning that the grid is too coarse for the heated layer of the mold."""
@@ -101,8 +110,13 @@ def heated_layer_warnings(
     voxels = layer_m / voxel_m
     if voxels >= MIN_HEATED_LAYER_VOXELS:
         return []
+    shown = math.floor(10.0 * voxels) / 10.0  # rounded down: never the 4 it should have
     if thinnest.category is MaterialCategory.CHILL:
-        error = f"too short by up to {100.0 * LARGEST_ERROR_NEXT_TO_A_CHILL:.0f} %"
+        error = (
+            f"too short by up to {100.0 * LARGEST_ERROR_NEXT_TO_A_CHILL:.0f} %, and by at "
+            f"most {100.0 * ERROR_WITH_ENOUGH_WALL_VOXELS:.0f} % with "
+            f"{WALL_VOXELS_NEXT_TO_A_CHILL} voxels across the wall"
+        )
     else:
         share = next(share for least, share in LARGEST_MEASURED_ERRORS if voxels >= least)
         error = (
@@ -117,7 +131,7 @@ def heated_layer_warnings(
             valid_range=ValidityRange(min=MIN_HEATED_LAYER_VOXELS, max=math.inf, unit="1"),
             message=(
                 f"the grid is coarse for the heat that {thinnest.material} takes up: its heated "
-                f"layer was about {voxels:.2g} voxels thick when the last metal became solid, "
+                f"layer was about {shown:g} voxels thick when the last metal became solid, "
                 f"and at least {MIN_HEATED_LAYER_VOXELS:g} are needed. In test cases with "
                 f"fictitious materials the last solidification time was then {error}. Regions "
                 "that are solid earlier are less exact. Try voxels of about "

@@ -1141,7 +1141,11 @@ def test_the_heated_layer_is_compared_with_the_voxel_size() -> None:
     assert "up to 22 %" in warning.message
     assert "too long" in warning.message
     assert "about 0.0063 m or smaller" in warning.message  # the layer of 0.025 m over 4
-    assert layer_warnings([METAL, SAND], 15.99) != []
+    # Just below the limit the text does not say that the layer has the 4 voxels it needs.
+    [warning] = layer_warnings([METAL, SAND], 15.99)
+    assert "about 3.9 voxels" in warning.message
+    assert "too long by up to 12 %" in warning.message
+    assert "can also be too short" in warning.message
     assert layer_warnings([METAL, SAND], 16.01) == []
     # The largest edge of a cell counts.
     [warning] = layer_warnings([METAL, SAND], 6.25, dx=0.02)
@@ -1168,7 +1172,7 @@ def test_the_mold_material_with_the_thinnest_layer_next_to_the_metal_counts() ->
     # A thin layer in the chill itself: there the times are too short.
     [warning] = layer_warnings([METAL, CHILL], 0.09, chill, contact)
     assert warning.value == pytest.approx(3.0)
-    assert "too short by up to 34 %" in warning.message
+    assert "too short by up to 34 %, and by at most 2 % with 8 voxels" in warning.message
     assert "too long" not in warning.message
     # Metal without a mold has no such layer.
     assert layer_warnings([METAL, METAL], 1.0) == []
@@ -1184,8 +1188,14 @@ def test_every_thin_layer_has_a_measured_error() -> None:
 
 
 def test_the_run_warns_about_the_heated_layer_at_its_last_solidification_time() -> None:
+    # At the pouring temperature k = 2.5, so a = 2.5e-5 m2/s: the layer has sqrt(t) / 2 voxels.
+    sand = mold(k={MOLD_K: 10.0, POUR_K: 2.5})
+
     def run(end_time_s: float) -> tuple[SolidificationResult, list[RuleWarning]]:
         result = small_run(
+            alloy(),
+            sand,
+            interface(1000.0),
             ids=[METAL, METAL, *[SAND] * 20],
             settings=RunSettings(end_time_s=end_time_s, stop_when_solid=True),
         )
@@ -1193,8 +1203,8 @@ def test_the_run_warns_about_the_heated_layer_at_its_last_solidification_time() 
 
     result, [warning] = run(1e3)
     last_s = float(np.nanmax(result.solidification_time_s))
-    assert last_s < 16.0
-    assert warning.value == pytest.approx(math.sqrt(last_s))
+    assert last_s < 64.0
+    assert warning.value == pytest.approx(math.sqrt(last_s) / 2.0)
     assert result.provenance["settings"]["min_heated_layer_voxels"] == MIN_HEATED_LAYER_VOXELS
     # One cell is still liquid, so the last solidification time is not known.
     result, warnings = run(0.9 * last_s)
