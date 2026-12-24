@@ -25,7 +25,9 @@ from every voxel inside the casting to the nearest surface, on a voxel grid; see
    connected. Zones are numbered 1, 2, ... in the order of decreasing inscribed radius. A bar of
    constant section between two thick places is divided in the middle.
 3. **Measures the necks.** Two zones that touch are joined by a neck. Its radius is the radius
-   of the largest sphere that can move from one zone to the other.
+   of the largest sphere that can move from one zone to the other. Separate bodies
+   of the model with mold between them have no neck, and no zone or feeding route joins them. A
+   gap narrower than about a voxel can be lost on the grid: the bodies then count as joined.
 4. **Computes the modulus of every zone.** The modulus is `M = V / A`, the volume of the zone
    over its cooling area (the casting surface that belongs to the zone). The necks to
    neighboring zones are not cooling surface.
