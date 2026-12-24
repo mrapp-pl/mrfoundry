@@ -17,7 +17,6 @@ from OCP.StepData import StepData_StepModel, StepData_UndefinedEntity
 from OCP.StepGeom import StepGeom_CartesianPoint, StepGeom_GeometricRepresentationItem
 from OCP.StepRepr import (
     StepRepr_DefinitionalRepresentation,
-    StepRepr_ItemDefinedTransformation,
     StepRepr_MappedItem,
     StepRepr_Representation,
     StepRepr_RepresentationMap,
@@ -39,7 +38,7 @@ from OCP.StepVisual import (
     StepVisual_TessellatedSolid,
 )
 
-from mrfoundry.cad.step_dropped_solids import _FACE_HOLDER_TYPES, _SOLID_NAMES, _SOLID_TYPES
+from mrfoundry.cad.step_dropped_solids import _FACE_HOLDER_TYPES, _SOLID_TYPES
 from mrfoundry.cad.step_entities import _entity_name, _instance_references, _type_names
 from mrfoundry.cad.step_errors import StepError
 from mrfoundry.cad.step_occt import _occt_messages_silenced, _read_by_name_or_stream
@@ -72,8 +71,8 @@ _BODY_TYPES = (
 # The items of a ``SHAPE_REPRESENTATION`` that OCCT translates besides the bodies. It does not
 # translate them in other representations, for example in a ``DRAUGHTING_MODEL`` or a
 # ``CONSTRUCTIVE_GEOMETRY_REPRESENTATION``. In a shape representation OCCT 8.0 crashes on
-# damaged geometry below them (seen with a ``VECTOR`` without a direction), and a
-# ``GEOMETRIC_SET`` can hold faces.
+# damaged geometry below them (seen with a ``VECTOR`` without a direction and a triangulated
+# surface set without coordinates), and a ``GEOMETRIC_SET`` or a surface set becomes faces.
 _TRANSLATED_ITEM_TYPES = (
     StepShape_GeometricSet,
     StepShape_EdgeBasedWireframeModel,
@@ -81,12 +80,10 @@ _TRANSLATED_ITEM_TYPES = (
     StepRepr_MappedItem,
 )
 
-# The entities that place a component of an assembly. A damaged placement puts a sound body in
-# the wrong position.
-_PLACING_TYPES = (
-    StepRepr_ItemDefinedTransformation,
-    StepRepr_RepresentationRelationshipWithTransformation,
-)
+# The relationship that places a component of an assembly. It refers to the placements, also
+# through an ``ITEM_DEFINED_TRANSFORMATION``. A damaged placement puts a sound body in the wrong
+# position.
+_PLACING_TYPES = (StepRepr_RepresentationRelationshipWithTransformation,)
 
 # The entities OCCT follows when it builds a shape: those above, every representation, and the
 # mapped items and representation maps that place one representation in another. A reference
@@ -238,10 +235,12 @@ def _model_entities(model: StepData_StepModel, file_path: Path) -> set[int] | No
     """The positions of the entities the solids, shells and faces of ``model`` are built from.
 
     Follows the references in the text of the file, because OCCT returns no entity where it
-    recorded a fail. The search starts at the bodies (:data:`_BODY_TYPES`, and solids OCCT does
-    not resolve), at the placements of components (:data:`_PLACING_TYPES`) and at the shape
-    representations. Of a shape representation it takes only the items OCCT translates, and it
-    does not enter any other representation, so that it does not reach annotations.
+    recorded a fail. The search starts at the bodies (:data:`_BODY_TYPES`), at the placements of
+    components (:data:`_PLACING_TYPES`) and at the shape representations. Of a shape
+    representation it takes only the items OCCT translates, and it does not enter any other
+    representation (:func:`_is_other_representation`), so that it does not reach annotations.
+    A solid of a type OCCT does not resolve is no start: :mod:`mrfoundry.cad.step_read` rejects
+    a file that has one in its model anyway.
 
     None if the entities in the text do not match those of ``model``; then no entity can be
     ruled out.
@@ -263,9 +262,7 @@ def _model_entities(model: StepData_StepModel, file_path: Path) -> set[int] | No
             following = [
                 item for item in following if isinstance(model.Value(item), _TRANSLATED_ITEM_TYPES)
             ]
-        elif isinstance(entity, StepRepr_Representation) and not isinstance(
-            entity, StepRepr_DefinitionalRepresentation
-        ):
+        elif _is_other_representation(entity):
             continue
         new = set(following) - found
         found |= new
@@ -275,9 +272,24 @@ def _model_entities(model: StepData_StepModel, file_path: Path) -> set[int] | No
 
 def _starts_model(entity: object) -> bool:
     """Whether :func:`_model_entities` starts its search at ``entity``."""
-    if isinstance(entity, StepData_UndefinedEntity):
-        return not _SOLID_NAMES.isdisjoint(_type_names(entity))
     return isinstance(entity, (*_BODY_TYPES, *_PLACING_TYPES, StepShape_ShapeRepresentation))
+
+
+def _is_other_representation(entity: object) -> bool:
+    """Whether ``entity`` is a representation whose items are not geometry of the model.
+
+    True for every representation but a shape representation and the
+    ``DEFINITIONAL_REPRESENTATION`` of a pcurve. OCCT does not translate a representation of a
+    type it does not resolve, for example a ``SYMBOL_REPRESENTATION`` of a drawing.
+    """
+    if isinstance(entity, StepData_UndefinedEntity):
+        names = set(_type_names(entity))
+        return "DEFINITIONAL_REPRESENTATION" not in names and any(
+            name == "REPRESENTATION" or name.endswith("_REPRESENTATION") for name in names
+        )
+    return isinstance(entity, StepRepr_Representation) and not isinstance(
+        entity, (StepShape_ShapeRepresentation, StepRepr_DefinitionalRepresentation)
+    )
 
 
 def _vertex_problems(model: StepData_StepModel) -> list[str]:

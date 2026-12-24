@@ -13,11 +13,13 @@ import pytest
 from OCP.BRep import BRep_Builder
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from OCP.gp import gp_Trsf, gp_Vec
+from OCP.STEPControl import STEPControl_Reader
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS_Compound
 
 from mrfoundry.cad import StepError, StepReader, read_step, write_step
 from mrfoundry.cad.solids import volume_m3
+from mrfoundry.cad.step_damage import _parsed_model, _shape_item_fails
 
 # Bound for volumes read back, as in test_step_roundtrip.py.
 VOLUME_RTOL = 1e-6
@@ -105,11 +107,35 @@ def _replaced(text: str, pattern: str, replacement: str) -> str:
     return changed
 
 
+def _with_item(text: str) -> str:
+    """``text`` with ``#9800`` added to the items of its shape representation."""
+    return _replaced(text, r"(ADVANCED_BREP_SHAPE_REPRESENTATION\('',\(#\d+,#\d+)\)", r"\1,#9800)")
+
+
 @pytest.mark.parametrize("entities", ANNOTATIONS.values(), ids=ANNOTATIONS.keys())
 def test_an_annotation_occt_does_not_know_does_not_reject_the_part(
     tmp_path: Path, entities: str
 ) -> None:
     path = _write(tmp_path, _box_text(tmp_path), entities)
+    assert volume_m3(read_step(path)) == pytest.approx(BOX_VOLUME_M3, rel=VOLUME_RTOL)
+
+
+@pytest.mark.parametrize(
+    "representation",
+    [
+        "SYMBOL_REPRESENTATION('',(#9600),#{context})",
+        "DRAUGHTING_MODEL('',(#9600),#{context})",
+    ],
+)
+def test_a_callout_behind_a_mapped_item_does_not_reject_the_part(
+    tmp_path: Path, representation: str
+) -> None:
+    # OCCT has no class for the first of these representations.
+    mapped = (
+        f"#9700={representation};\n#9701=REPRESENTATION_MAP(#9504,#9700);\n"
+        "#9800=MAPPED_ITEM('',#9701,#9504);\n"
+    )
+    path = _write(tmp_path, _with_item(_box_text(tmp_path)), _CALLOUT + mapped)
     assert volume_m3(read_step(path)) == pytest.approx(BOX_VOLUME_M3, rel=VOLUME_RTOL)
 
 
@@ -119,11 +145,7 @@ def test_step_reader_reads_a_part_with_a_callout(tmp_path: Path) -> None:
 
 
 def test_a_block_next_to_a_callout_is_named(tmp_path: Path) -> None:
-    text = _replaced(
-        _box_text(tmp_path),
-        r"(ADVANCED_BREP_SHAPE_REPRESENTATION\('',\(#\d+,#\d+)\)",
-        r"\1,#9800)",
-    )
+    text = _with_item(_box_text(tmp_path))
     path = _write(tmp_path, text, _CALLOUT + _DRAWING + "#9800=BLOCK('',#9504,40.,40.,40.);\n")
     with pytest.raises(StepError, match=r"does not translate \(1 found, first: BLOCK "):
         read_step(path)
@@ -170,6 +192,90 @@ def test_a_damaged_placement_of_a_component_is_rejected(tmp_path: Path) -> None:
     )
     path = _write(tmp_path, text, "")
     with pytest.raises(StepError, match=SYNTAX_ERROR.format(first="StepGeom_Axis2Placement3d")):
+        read_step(path)
+
+
+def test_a_damaged_target_of_a_mapped_item_is_rejected(tmp_path: Path) -> None:
+    entities = (
+        "#9600=SHAPE_REPRESENTATION('',(#9504),#{context});\n"
+        "#9601=REPRESENTATION_MAP(#9504,#9600);\n#9800=MAPPED_ITEM('',#9601,#9602);\n"
+        "#9602=AXIS2_PLACEMENT_3D('',#9500,#9506,#9501);\n"
+    )
+    path = _write(tmp_path, _with_item(_box_text(tmp_path)), entities)
+    with pytest.raises(StepError, match=SYNTAX_ERROR.format(first="StepGeom_Axis2Placement3d")):
+        read_step(path)
+
+
+def test_no_fail_is_left_out_when_the_text_does_not_match_the_model(tmp_path: Path) -> None:
+    path = _write(tmp_path, _box_text(tmp_path), _CALLOUT + _DRAWING)
+    model = _parsed_model(STEPControl_Reader(), path)
+    assert model is not None
+    assert _shape_item_fails(model, path) == []
+    other = tmp_path / "box.step"  # without the added entities
+    (fail,) = _shape_item_fails(model, other)
+    assert fail.startswith("StepVisual_DraughtingCallout ")
+
+
+def test_a_damaged_transformation_operator_is_rejected(tmp_path: Path) -> None:
+    # The relationship refers to the operator directly, without ITEM_DEFINED_TRANSFORMATION.
+    entities = (
+        "#9600=SHAPE_REPRESENTATION('',(#9504),#{context});\n"
+        "#9601=CARTESIAN_TRANSFORMATION_OPERATOR_3D('','','',#9506,$,#9500,1.,$);\n"
+        "#9602=(REPRESENTATION_RELATIONSHIP('','',#9600,#9600)"
+        "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#9601)"
+        "SHAPE_REPRESENTATION_RELATIONSHIP());\n"
+    )
+    path = _write(tmp_path, _box_text(tmp_path), entities)
+    first = "StepGeom_CartesianTransformationOperator3d"
+    with pytest.raises(StepError, match=SYNTAX_ERROR.format(first=first)):
+        read_step(path)
+
+
+# Bodies that are no B-rep solid, each damaged: (entities, entity named). ``#9800`` is an item of
+# the shape representation of the part.
+_TRIANGLE = "'',#9507,3,((0.,0.,1.))"
+OTHER_BODIES = {
+    "surface-model": (
+        "#9800=SHELL_BASED_SURFACE_MODEL('',(#9801));\n#9801=OPEN_SHELL('',(#9507));\n",
+        "StepShape_OpenShell",
+    ),
+    "block": ("#9800=BLOCK('',#9507,40.,40.,40.);\n", "StepShape_Block"),
+    "tessellated-solid": (
+        "#9800=TESSELLATED_SOLID('',(#9507),$);\n",
+        "StepVisual_TessellatedSolid",
+    ),
+    "tessellated-shell": (
+        "#9800=TESSELLATED_SHELL('',(#9507),$);\n",
+        "StepVisual_TessellatedShell",
+    ),
+    "tessellated-face": (
+        f"#9800=TRIANGULATED_FACE({_TRIANGLE},$,(),((1,2,3)));\n",
+        "StepVisual_TriangulatedFace",
+    ),
+    "surface-set": (
+        f"#9800=COMPLEX_TRIANGULATED_SURFACE_SET({_TRIANGLE},(),((1,2,3)),());\n",
+        "StepVisual_ComplexTriangulatedSurfaceSet",
+    ),
+}
+
+
+@pytest.mark.parametrize(("entities", "named"), OTHER_BODIES.values(), ids=OTHER_BODIES.keys())
+def test_a_damaged_body_that_is_no_brep_solid_is_rejected(
+    tmp_path: Path, entities: str, named: str
+) -> None:
+    path = _write(tmp_path, _with_item(_box_text(tmp_path)), entities)
+    with pytest.raises(StepError, match=SYNTAX_ERROR.format(first=named)):
+        read_step(path)
+
+
+@pytest.mark.parametrize("name", list(OTHER_BODIES)[:1] + list(OTHER_BODIES)[2:5])
+def test_a_damaged_body_outside_the_shape_representation_is_rejected(
+    tmp_path: Path, name: str
+) -> None:
+    # A damaged link can leave a body of the model without a representation.
+    entities, named = OTHER_BODIES[name]
+    path = _write(tmp_path, _box_text(tmp_path), entities)
+    with pytest.raises(StepError, match=SYNTAX_ERROR.format(first=named)):
         read_step(path)
 
 
