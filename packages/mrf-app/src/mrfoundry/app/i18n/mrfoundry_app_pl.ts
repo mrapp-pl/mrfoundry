@@ -823,12 +823,12 @@
         <translation>Po stronie z grubością masy równą 0 jedna bryła metalu kończy się płaską powierzchnią w połowie innej bryły. Jeśli ta powierzchnia jest płaszczyzną symetrii, obliczone czasy są błędne: przetnij w niej wszystkie bryły metalu. Jeśli nie jest, zignoruj to ostrzeżenie.</translation>
     </message>
     <message>
-        <source>On the grid there is mold between two bodies that touch or almost touch in the model, so less heat flows between them than through a contact. If they are meant to touch, make them touch in the model. If a round body is meant to be sunk into the other one by less than about two voxels, ignore this.</source>
-        <translation>Na siatce między dwiema bryłami, które w modelu stykają się lub prawie się stykają, jest masa formierska, więc przepływa między nimi mniej ciepła niż przez styk. Jeśli mają się stykać, popraw to w modelu. Jeśli okrągła bryła ma być zagłębiona w drugiej o mniej niż około dwa woksele, zignoruj to ostrzeżenie.</translation>
+        <source>On the grid there is mold between two bodies that touch or almost touch in the model, so less heat flows between them than through a contact. If they are meant to touch, make them touch in the model. If a round body is meant to be sunk into the other one by less than about three voxels, ignore this.</source>
+        <translation>Na siatce między dwiema bryłami, które w modelu stykają się lub prawie się stykają, jest masa formierska, więc przepływa między nimi mniej ciepła niż przez styk. Jeśli mają się stykać, popraw to w modelu. Jeśli okrągła bryła ma być zagłębiona w drugiej o mniej niż około trzy woksele, zignoruj to ostrzeżenie.</translation>
     </message>
     <message>
-        <source>Two bodies touch on the grid although the model has a gap narrower than a voxel between them. Heat flows between them as if there were no gap. If the gap is meant, use a finer grid. If a round body is meant to be sunk into the other one by less than about two voxels, ignore this.</source>
-        <translation>Dwie bryły stykają się na siatce, choć w modelu jest między nimi szczelina węższa niż woksel. Ciepło przepływa między nimi tak, jakby szczeliny nie było. Jeśli szczelina jest zamierzona, użyj gęstszej siatki. Jeśli okrągła bryła ma być zagłębiona w drugiej o mniej niż około dwa woksele, zignoruj to ostrzeżenie.</translation>
+        <source>Two bodies touch on the grid although the model has a gap narrower than a voxel between them. Heat flows between them as if there were no gap. If the gap is meant, use a finer grid. If a round body is meant to be sunk into the other one by less than about three voxels, ignore this.</source>
+        <translation>Dwie bryły stykają się na siatce, choć w modelu jest między nimi szczelina węższa niż woksel. Ciepło przepływa między nimi tak, jakby szczeliny nie było. Jeśli szczelina jest zamierzona, użyj gęstszej siatki. Jeśli okrągła bryła ma być zagłębiona w drugiej o mniej niż około trzy woksele, zignoruj to ostrzeżenie.</translation>
     </message>
     <message>
         <source>On the grid a chill, a sleeve, a riser or gating has no contact with the casting. Check its position and the length unit.</source>

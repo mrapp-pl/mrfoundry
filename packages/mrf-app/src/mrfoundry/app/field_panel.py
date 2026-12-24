@@ -840,7 +840,7 @@ class FieldPanel(QDockWidget):
                 "the model, so less heat flows between them than through a contact. If they "
                 "are meant to touch, make them touch in the model."
                 " If a round body is meant to be sunk into "
-                "the other one by less than about two voxels, ignore this."
+                "the other one by less than about three voxels, ignore this."
             )
         if warning.quantity == BODY_GAP_CLOSED_QUANTITY:
             return self.tr(
@@ -848,7 +848,7 @@ class FieldPanel(QDockWidget):
                 "voxel between them. Heat flows between them as if there were no gap. If the "
                 "gap is meant, use a finer grid."
                 " If a round body is meant to be sunk into "
-                "the other one by less than about two voxels, ignore this."
+                "the other one by less than about three voxels, ignore this."
             )
         if warning.quantity == BODY_WITHOUT_METAL_QUANTITY:
             return self.tr(

@@ -1614,7 +1614,7 @@ def _contact_warnings(gaps: Sequence[PairGap], alone: Sequence[str]) -> list[Rul
                 f"the model: {pairs}. Less heat then flows between them than through a contact. If "
                 "they are meant to touch, make them touch in the model, at best on a face of "
                 "the grid. If a round body is meant to be sunk into the other one by less than "
-                "about two voxels, ignore this",
+                "about three voxels, ignore this",
             )
         )
     count, pairs = listed(False)
@@ -1628,7 +1628,7 @@ def _contact_warnings(gaps: Sequence[PairGap], alone: Sequence[str]) -> list[Rul
                 message="bodies touch on the grid although the model has a gap narrower than a "
                 f"voxel between them: {pairs}. Heat flows between them as if there were no gap. If "
                 "the gap is meant, use a finer grid. If a round body is meant to be sunk into the "
-                "other one by less than about two voxels, ignore this",
+                "other one by less than about three voxels, ignore this",
             )
         )
     if alone:

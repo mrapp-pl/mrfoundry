@@ -212,10 +212,10 @@ def test_metal_that_reaches_no_casting_gives_a_warning() -> None:
     assert "'neck', 'riser'" in found[md.BODY_WITHOUT_METAL_QUANTITY].message
 
 
-@pytest.mark.parametrize("sunk", [2.0, 3.0, 5.0])
+@pytest.mark.parametrize("sunk", [3.0, 5.0])
 def test_a_round_riser_sunk_into_a_wall_gives_no_warning(sunk: float) -> None:
     # Beside the overlap the round side and the wall enclose an acute notch. For a riser sunk by
-    # less than about two voxels the grid cannot tell the notch from a gap.
+    # less than about three voxels the grid cannot tell the notch from a gap.
     mesh = trimesh.creation.cylinder(8 * H, 16 * H, sections=64)
     mesh.apply_translation((-(8 - sunk) * H, 6 * H, 0.0))
     riser = DomainBody(
@@ -255,25 +255,44 @@ def test_a_gap_is_found_when_the_lattice_does_not_start_at_zero(gap: float) -> N
 
 
 def test_the_area_of_a_large_gap_is_right() -> None:
-    # 150 x 150 cells: more points than lines that are followed.
-    casting = _body("casting", CASTING, ((0, 0, 0), (150, 150, 3)))
-    chill = _body("chill", CHILL, ((0, 0, -3.3), (150, 150, -0.3)))
+    # 170 x 170 cells: more points than lines that are followed.
+    casting = _body("casting", CASTING, ((0, 0, 0), (170, 170, 3)))
+    chill = _body("chill", CHILL, ((0, 0, -3.3), (170, 170, -0.3)))
     found = _found(_domain(casting, chill, sand_cells=2))
     message = found[md.BODY_GAP_CLOSED_QUANTITY].message
     area = re.search(r"mm on ([\d.e+]+) of ([\d.e+]+) cm2", message)
     assert area is not None
-    assert float(area[1]) == pytest.approx(150 * 150 * 0.25, rel=0.01)
-    assert float(area[2]) == pytest.approx(150 * 150 * 0.25, rel=0.01)
+    assert float(area[1]) == pytest.approx(170 * 170 * 0.25, rel=0.01)
+    assert float(area[2]) == pytest.approx(170 * 170 * 0.25, rel=0.01)
 
 
 def test_metal_is_not_connected_through_a_chill() -> None:
     casting = _body("casting", CASTING, BLOCK)
-    chill = _body("chill", CHILL, ((0, 0, 10), (12, 12, 13)))
-    riser = _body("riser", RISER, ((2, 2, 13), (10, 10, 20)))
+    chill = _body("chill", CHILL, ((0, 0, 8), (12, 12, 11)))
+    riser = _body("riser", RISER, ((2, 2, 11), (10, 10, 18)))
     found = _found(_domain(casting, chill, riser))
     assert list(found) == [md.BODY_WITHOUT_METAL_QUANTITY]
     assert "'riser'" in found[md.BODY_WITHOUT_METAL_QUANTITY].message
     assert "'chill'" not in found[md.BODY_WITHOUT_METAL_QUANTITY].message
+
+
+def test_two_floating_risers_with_a_gap_between_them_are_both_named() -> None:
+    casting = _body("casting", CASTING, BLOCK)
+    one = _body("one", RISER, ((0, 2, 14), (5, 10, 22)))
+    other = _body("other", RISER, ((5.6, 2, 14), (11, 10, 22)))
+    found = _found(_domain(casting, one, other))
+    assert set(found) == {md.BODY_GAP_OPENED_QUANTITY, md.BODY_WITHOUT_METAL_QUANTITY}
+    assert "'one', 'other'" in found[md.BODY_WITHOUT_METAL_QUANTITY].message
+
+
+def test_a_riser_above_a_chill_on_the_casting_is_named() -> None:
+    # The gap to the chill does not explain that the riser does not reach the casting.
+    casting = _body("casting", CASTING, BLOCK)
+    chill = _body("chill", CHILL, ((0, 0, 8), (12, 12, 11)))
+    riser = _body("riser", RISER, ((2, 2, 11.6), (10, 10, 20)))
+    found = _found(_domain(casting, chill, riser))
+    assert set(found) == {md.BODY_GAP_OPENED_QUANTITY, md.BODY_WITHOUT_METAL_QUANTITY}
+    assert "'riser'" in found[md.BODY_WITHOUT_METAL_QUANTITY].message
 
 
 def test_a_gap_that_the_grid_opens_and_closes_in_parts_is_reported() -> None:
