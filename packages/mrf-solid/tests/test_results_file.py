@@ -493,9 +493,9 @@ def test_the_axis_order_needs_no_second_copy_of_the_run(tmp_path: Path) -> None:
     finally:
         tracemalloc.stop()
     assert_same(loaded, given)
-    # Four fields leave room for the masks of the checks and for h5py.
-    assert saving < 4 * field_bytes
-    assert loading - before < run_bytes + 4 * field_bytes
+    # One field, and less than half of one for the masks of the checks and for h5py.
+    assert saving < 1.5 * field_bytes
+    assert loading - before < run_bytes + 1.5 * field_bytes
 
 
 def test_every_name_in_the_file_holds_what_it_says(saved: Path) -> None:

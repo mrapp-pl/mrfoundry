@@ -782,6 +782,7 @@ def _write(
             dataset[index if array.stacked else ...] = data
             stream.raise_error()  # a full disk ends the save at once
             digest.update(data.data)
+            del data  # before the next one is turned
         dataset.attrs["units"] = np.bytes_(kind.unit)
         if kind.axes is not None:
             dataset.attrs["axes"] = np.bytes_(kind.axes)
