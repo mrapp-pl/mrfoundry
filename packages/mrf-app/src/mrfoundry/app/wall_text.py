@@ -68,8 +68,8 @@ UNRESOLVED_SOLID_QUANTITIES: Final = frozenset(
 )
 """Warning quantities saying that part of the solid is not resolved by the voxel grid.
 
-The gap quantity belongs here although it is not a missing wall: a closed gap makes the
-distance field next to it too large, so the thinnest wall is not determined either."""
+The gap quantity belongs here although it is not a missing wall: a closed gap joins the metal on
+both sides on the voxel grid, so the thinnest wall is not determined either."""
 
 _SIGNIFICANT_DIGITS: Final = 4
 """Significant digits of a length shown without an uncertainty."""
