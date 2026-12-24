@@ -317,7 +317,7 @@ def test_cli_t0_realistic_size_at_2_mm(tmp_path: Path) -> None:
     result = _run("--t0", "--voxel-mm", "2", "--out", str(out))
     assert result.returncode == 0, result.stderr
     cases = json.loads(out.read_text(encoding="utf-8"))["cases"]
-    # Five T0 solids on the fixed path at 2 mm and on the automatic path.
-    assert [case["path"] for case in cases] == ["fixed"] * 5 + ["auto"] * 5
+    # Five T0 solids and the pins on the fixed path at 2 mm and on the automatic path.
+    assert [case["path"] for case in cases] == ["fixed"] * 6 + ["auto"] * 6
     assert all("error" not in case for case in cases)
     assert all(case["native_peak_bytes"] is not None for case in cases)
