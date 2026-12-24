@@ -104,6 +104,7 @@ from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS_Shape
 
 from mrfoundry.cad.solids import ShapeSignature, area_m2, is_valid, shape_signature, volume_m3
+from mrfoundry.cad.step_missing_bodies import distant_solids, external_components
 from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.core.units import (
     LENGTH_UNITS,
@@ -799,7 +800,15 @@ def _read_step_in_process(
             f"STEP file has solids of a type OCCT does not translate ({len(dropped)} found, "
             f"first: {dropped[0]}); the geometry would be incomplete: {file_path}"
         )
-    lost = _ShapeGraph(entities, built, file_path).lost_solids()
+    graph = _ShapeGraph(entities, built, file_path)
+    external = external_components(graph)
+    if external:
+        raise StepError(
+            f"STEP file has components whose shape is in another file ({len(external)} found, "
+            f"first: {external[0]}); their geometry is not in this file, so export the assembly "
+            f"as one file: {file_path}"
+        )
+    lost = graph.lost_solids()
     if lost:
         raise StepError(
             f"STEP file has solids behind entities OCCT does not follow ({len(lost)} found, "
@@ -1017,9 +1026,10 @@ class _ShapeGraph:
     what is not resolved. The references in the text do. Entities are named here by their
     position in the file (1 for the first one).
 
-    Not found, because the file does not say that the solid is a part of the product: one behind a
-    second relationship in a row, a plain ``REPRESENTATION_RELATIONSHIP`` or a plain
-    ``PROPERTY_DEFINITION_REPRESENTATION``. OCCT leaves these out too.
+    A solid behind a second relationship in a row or a plain ``REPRESENTATION_RELATIONSHIP`` is
+    found by :func:`~mrfoundry.cad.step_missing_bodies.distant_solids`. Not found, because the
+    file does not say that the solid is a part of the product: one behind a plain
+    ``PROPERTY_DEFINITION_REPRESENTATION``. OCCT leaves it out too.
 
     ``entities`` and ``built`` are the result of :func:`_transfer_results`. No step searches the
     file or a list of items again for each entity, so the time grows with the size of the file.
@@ -1149,7 +1159,7 @@ class _ShapeGraph:
         In file order, each with its position. When a component is left out because of an entity
         inside it, only that entity is reported, not the component.
         """
-        lost = self._lost_representations() or self._lost_components()
+        lost = self._lost_representations() or self._lost_components() or distant_solids(self)
         return [lost[index] for index in sorted(lost)]
 
     def _lost_representations(self) -> dict[int, str]:
@@ -1157,7 +1167,8 @@ class _ShapeGraph:
 
         The way is the one OCCT takes: from the representations that define a product, through
         mapped items, and from each representation reached so for one step along its
-        relationships. A second step is not taken, as in :func:`_used_representations`. Entities
+        relationships. A second step is not taken, as in :func:`_used_representations`;
+        :func:`~mrfoundry.cad.step_missing_bodies.distant_solids` takes it. Entities
         that only lead to a representation OCCT built another way have lost nothing, except a
         mapped item: each one places a copy.
         """

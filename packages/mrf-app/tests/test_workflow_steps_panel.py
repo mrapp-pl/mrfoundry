@@ -347,16 +347,18 @@ def test_the_tab_key_reaches_the_steps_list(qapp: "QApplication") -> None:
         panel = WorkflowStepsPanel(host)
         host.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, panel)
         host.show()
-        host.activateWindow()
         field.setFocus()
         qapp.processEvents()
+        # Not qapp.focusWidget(), which also needs the window to be active: not guaranteed on
+        # Windows CI. Tab moves the focus inside the window either way.
+        assert host.focusWidget() is field
         reached = []
         for _press in range(_TAB_PRESSES):
-            widget = qapp.focusWidget()
+            widget = host.focusWidget()
             assert widget is not None
             QTest.keyClick(widget, Qt.Key.Key_Tab)
             qapp.processEvents()
-            reached.append(qapp.focusWidget())
+            reached.append(host.focusWidget())
         assert panel.steps_list in reached
     finally:
         host.close()
