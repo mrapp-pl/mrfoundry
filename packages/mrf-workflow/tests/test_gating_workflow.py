@@ -702,6 +702,81 @@ def test_the_flow_split_of_the_engineer_is_scaled_to_the_ingates_that_are_left()
     assert exceeded.message.startswith("ingate 3 of 3: ")
 
 
+@pytest.mark.parametrize("kept", [0.5, 1e-3, 1e-12])
+def test_the_only_ingate_below_the_metal_gets_all_of_the_flow(kept: float) -> None:
+    # However small its fraction was: 4.4642857e-4 m3/s through 5e-4 m2.
+    result = _with_dry_ingates((5e-4, False), (5e-4, True), flow_split=(kept, 1.0 - kept))
+    (ingate,) = _velocities(result).ingates
+    assert ingate.flow_m3_per_s == pytest.approx(4.4642857e-4)
+    assert ingate.velocity_m_per_s == pytest.approx(0.89285714)
+
+
+@pytest.mark.parametrize("flow_split", [(0.0, 1.0), (1.0, 0.0)])
+def test_a_fraction_of_zero_is_refused_also_next_to_a_dry_ingate(
+    flow_split: tuple[float, float],
+) -> None:
+    with pytest.raises(ValueError, match=r"flow_split\[[01]\]"):
+        _with_dry_ingates((5e-4, False), (5e-4, True), flow_split=flow_split)
+
+
+def test_only_the_warnings_of_the_real_flow_split_are_given() -> None:
+    # With all three ingates the first would have 0.3 * Q / 2e-4 m2 = 0.67 m/s, and the dry one
+    # 0.6 * Q / 1e-4 m2 = 2.7 m/s. The flow that is left goes 3 : 1 through the other two.
+    result = _with_dry_ingates(
+        (2e-4, False), (1e-4, True), (8e-4, False), flow_split=(0.3, 0.6, 0.1)
+    )
+    (exceeded,) = [w for w in result.warnings if w.code is WarningCode.INGATE_VELOCITY_EXCEEDED]
+    assert exceeded.message.startswith("ingate 1 of 3: ")
+    assert exceeded.value == pytest.approx(1.6741071)
+
+
+def test_a_renumbered_warning_is_otherwise_that_of_the_rule() -> None:
+    # Fails when the rule words the number of the ingate in another way.
+    result = _with_dry_ingates((1e-4, True), (3e-4, False), (1e-4, True), (3e-4, False))
+    exceeded = [
+        w.message for w in result.warnings if w.code is WarningCode.INGATE_VELOCITY_EXCEEDED
+    ]
+    direct = rules.ingate_velocities(
+        _sizing(result).flow_m3_per_s,
+        ingate_areas_m2=(3e-4, 3e-4),
+        velocity_limit_m_per_s=0.5,
+        velocity_limit_source_keys=("FakeLimit2000",),
+        velocity_limit_verified=True,
+    )
+    first, second = (w.message for w in direct.warnings)
+    assert first.startswith("ingate 1 of 2: ")
+    assert second.startswith("ingate 2 of 2: ")
+    assert exceeded == [
+        first.replace("ingate 1 of 2: ", "ingate 2 of 4: "),
+        second.replace("ingate 2 of 2: ", "ingate 4 of 4: "),
+    ]
+
+
+@pytest.mark.parametrize("base", [0.0, 10.0], ids=["at the origin", "10 m above it"])
+@pytest.mark.parametrize(
+    ("share_of_tolerance", "left_out"), [(0.0, True), (-0.5, True), (-2.0, False), (2.0, True)]
+)
+def test_the_metal_level_itself_counts_as_dry_within_rounding(
+    base: float, share_of_tolerance: float, left_out: bool
+) -> None:
+    # The tolerance is 1e-6 of the largest coordinate: 0.2 m, or 10.1 m.
+    mesh = _box((0.0, 0.0, base), (0.2, 0.1, base + 0.1))
+    level = base + 0.05 + share_of_tolerance * 1e-6 * max(0.2, base + 0.1)
+    result = calculate_gating(
+        mesh,
+        UP_Z,
+        _inputs(
+            gate_level_m=base,
+            metal_level_m=base + 0.05,
+            ingates=(IngateInput((0.0, 0.05, level)),),
+        ),
+    )
+    (placement,) = result.value.ingates
+    assert placement.left_out is left_out
+    assert (_sizing(result).velocities is None) is left_out
+    assert (INGATE_ABOVE_METAL_QUANTITY in {w.quantity for w in result.warnings}) is left_out
+
+
 def test_a_dry_ingate_keeps_its_area_from_the_gating_ratio() -> None:
     result = _with_dry_ingates((None, False), (None, True))
     sizing = _sizing(result)
@@ -785,7 +860,33 @@ def test_a_result_stored_without_the_left_out_ingates_still_reads() -> None:
     stored = json.loads(result.model_dump_json())
     for placement in stored["value"]["ingates"]:
         assert placement.pop("left_out") is False
-    assert Result[GatingCalculation].model_validate_json(json.dumps(stored)) == result
+    read = Result[GatingCalculation].model_validate_json(json.dumps(stored))
+    assert read == result
+    assert read.value.ingate_flows == _velocities(result).ingates
+
+
+def test_an_old_result_with_a_flow_through_a_dry_ingate_keeps_its_velocities() -> None:
+    # Before, every ingate had a velocity: such a result has no left_out and is shown as it is.
+    stored = json.loads(calculate_gating(BOX, UP_Z, _inputs()).model_dump_json())
+    for placement in stored["value"]["ingates"]:
+        del placement["left_out"]
+    stored["value"]["ingates"][1]["level_above_gate_m"] = 0.3
+    read = Result[GatingCalculation].model_validate_json(json.dumps(stored))
+    assert [placement.left_out for placement in read.value.ingates] == [False, False]
+    assert None not in read.value.ingate_flows
+
+
+def test_every_ingate_has_its_flow_or_none() -> None:
+    result = _with_dry_ingates((6e-4, True), (5e-4, False), (3e-4, True), (3e-4, False))
+    first, last = _velocities(result).ingates
+    assert result.value.ingate_flows == (None, first, None, last)
+    assert _with_dry_ingates((None, True)).value.ingate_flows == (None,)
+    without_sizing = dataclasses.replace(result.value, sizing=None)
+    assert without_sizing.ingate_flows == (None,) * 4
+
+    one_open = dataclasses.replace(result.value, ingates=result.value.ingates[:2])
+    with pytest.raises(ValueError, match="2 ingate velocities for 1 ingates"):
+        _ = one_open.ingate_flows
 
 
 @pytest.mark.parametrize("height", [0.0, 10.0], ids=["at the origin", "10 m above it"])

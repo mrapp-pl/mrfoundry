@@ -244,7 +244,8 @@ def test_an_ingate_above_the_metal_is_left_out_of_every_output(
     assert code == cli.EXIT_OK, err
     printed = _lines(out)
     assert printed["ingate 1"] == (
-        "moved 0 mm to the casting surface, level above the reference gate level 35 mm"
+        "moved 0 mm to the casting surface, level above the reference gate level 35 mm, "
+        "left out: not below the metal level"
     )
     assert f"mean flow {printed['mean volume flow']}" in printed["ingate 2"]
     (warning,) = [line for line in err.splitlines() if "left out" in line]
@@ -256,6 +257,33 @@ def test_an_ingate_above_the_metal_is_left_out_of_every_output(
         assert kept[key]["value"] > 0.0
     assert left_out["exceeds_limit"] is None
     assert "<strong>left out</strong>" in page.read_text("utf-8")
+
+
+def test_with_every_ingate_left_out_the_inputs_of_the_velocities_are_not_used(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = _changed(
+        ("metal_level_m = 0.17", "metal_level_m = 0.03\nflow_split = [1.0]"),
+        (POINT, "point_m = [0.0, 0.04, 0.035]\narea_m2 = 1e-4\n"),
+    )
+    output, page = project.with_name("out.json"), project.with_name("out.html")
+    options = ("--inputs", _write(project, text + FILTERS), "--json", output, "--html", page)
+    code, out, err = _main(capsys, "gating", project, *options)
+    assert code == cli.EXIT_OK, err
+    printed = _lines(out)
+    assert printed["ingate 1"].endswith("left out: not below the metal level")
+    assert "choke area" in printed
+    assert printed["input ingate velocity limit (not used)"] == "0.5 m/s, verified"
+    assert printed["input flow split (not used)"] == "1"
+    assert printed["input ingate 1"] == "point (0, 40, 35) mm, area 1 cm2 (not used)"
+    assert "input gravity g" in printed
+    assert "input number of filters" in printed
+
+    inputs = json.loads(output.read_text("utf-8"))["inputs"]
+    unused = (inputs["velocity_limit"], inputs["flow_split"], inputs["ingates"][0]["area"])
+    assert [item["used"] for item in unused] == [False] * 3
+    assert inputs["gravity"]["used"] is True
+    assert "Ingate velocity limit (not used)" in page.read_text("utf-8")
 
 
 def _input_labels(printed: dict[str, str]) -> dict[str, str]:
@@ -1197,13 +1225,24 @@ def test_the_pdf_file_is_made_from_the_print_variant_of_the_page(
 
 
 @pytest.mark.usefixtures("pdf_fonts")
-@pytest.mark.parametrize("sized", [True, False])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        (),
+        ((MANUAL, CHART),),
+        (
+            ("metal_level_m = 0.17", "metal_level_m = 0.03"),
+            (POINT, "point_m = [0.0, 0.04, 0.035]\n"),
+        ),
+    ],
+    ids=["sized", "no pour time", "every ingate left out"],
+)
 def test_the_pdf_file_has_pages_and_the_title_of_the_calculation(
-    project: Path, capsys: pytest.CaptureFixture[str], sized: bool
+    project: Path, capsys: pytest.CaptureFixture[str], changes: tuple[tuple[str, str], ...]
 ) -> None:
     from PySide6.QtPdf import QPdfDocument
 
-    inputs = _write(project, _changed() + FILTERS if sized else _changed((MANUAL, CHART)))
+    inputs = _write(project, _changed(*changes) + FILTERS)
     output = project.with_name("out")  # a PDF whatever the suffix is
     code, _, err = _main(capsys, "gating", project, "--inputs", inputs, "--pdf", output)
     assert code == cli.EXIT_OK, err

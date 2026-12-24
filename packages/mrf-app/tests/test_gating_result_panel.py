@@ -491,7 +491,7 @@ def test_each_ingate_of_a_warning_is_named(panel: GatingResultPanel) -> None:
     assert line.startswith("• Ingate 2:")
     assert "left out" in line
     # Its row stays, with its level only.
-    assert _cells(panel.ingate_table)[1] == ["2", "90", *[MISSING] * 5]
+    assert _cells(panel.ingate_table)[1] == ["2", "90", *[MISSING] * 4, "left out"]
 
 
 def test_a_head_next_to_the_top_does_not_read_as_the_top(panel: GatingResultPanel) -> None:

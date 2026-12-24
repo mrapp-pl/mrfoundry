@@ -185,9 +185,9 @@ class IngateRow:
         velocity: The mean velocity in it.
         velocity_limit: The limit the velocity is checked against.
         exceeds_limit: Whether the velocity is above the limit; ``None`` without a velocity.
-
-    The calculation leaves out an ingate at the metal level or above it: only its level has a
-    value then, and the warning on ``INGATE_ABOVE_METAL_QUANTITY`` says why.
+        left_out: Whether the calculation leaves the ingate out, because it lies at the metal level
+            or above it. Only its level has a value then, and the warning on
+            ``INGATE_ABOVE_METAL_QUANTITY`` says why.
     """
 
     number: int
@@ -197,6 +197,7 @@ class IngateRow:
     velocity: GatingCell
     velocity_limit: GatingCell
     exceeds_limit: bool | None
+    left_out: bool = False
 
 
 @dataclass(frozen=True)
@@ -444,12 +445,12 @@ def _sizing_rows(sizing: GatingSizing, cells: _Cells) -> list[GatingRow]:
 
 def _ingate_rows(calculation: GatingCalculation, cells: _Cells) -> tuple[IngateRow, ...]:
     velocities = None if calculation.sizing is None else calculation.sizing.velocities
-    # Only the ingates that are not left out have a flow, in input order.
-    flows = iter(() if velocities is None else velocities.ingates)
     rows = []
-    for number, placement in enumerate(calculation.ingates, start=1):
+    for number, (placement, ingate) in enumerate(
+        zip(calculation.ingates, calculation.ingate_flows, strict=True), start=1
+    ):
         level = cells.cell(placement.level_above_gate_m, _LENGTH)
-        if velocities is None or placement.left_out:
+        if velocities is None or ingate is None:
             rows.append(
                 IngateRow(
                     number=number,
@@ -459,10 +460,10 @@ def _ingate_rows(calculation: GatingCalculation, cells: _Cells) -> tuple[IngateR
                     velocity=cells.cell(None, _VELOCITY),
                     velocity_limit=cells.cell(None, _VELOCITY),
                     exceeds_limit=None,
+                    left_out=placement.left_out,
                 )
             )
             continue
-        ingate = next(flows)
         velocity, limit = cells.pair(
             ingate.velocity_m_per_s, velocities.velocity_limit_m_per_s, _VELOCITY
         )
