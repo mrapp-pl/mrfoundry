@@ -459,10 +459,12 @@ def test_a_recording_of_other_scenarios_does_not_fit() -> None:
     only, turns = one_scenario(name), [[AssistantMessage("?")]]
     recording = load_recording(dump_recording(SET, {name: turns}))
     recording.check_fits(only)
-    with pytest.raises(ValueError, match="not recorded: .*cube-modulus-en"):
+    with pytest.raises(ValueError, match=r"not recorded: .*cube-modulus-en"):
         recording.check_fits(SET)
     with pytest.raises(ValueError, match="not in the set: t-volume-en"):
-        recording.check_fits(one_scenario("l-surface-en"))
+        load_recording(dump_recording(SET, {name: turns, "l-surface-en": turns})).check_fits(
+            one_scenario("l-surface-en")
+        )
 
     file = only.files["t_junction"]
     asked = file.scenario[0].model_copy(update={"question": "How large is it?"})
