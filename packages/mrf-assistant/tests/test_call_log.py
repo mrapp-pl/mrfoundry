@@ -17,6 +17,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
+from mrfoundry.assistant import call_log
 from mrfoundry.assistant.call_log import (
     MAX_NESTING,
     CallLog,
@@ -127,7 +128,7 @@ def test_number_in_a_text_or_a_key_is_not_a_logged_number() -> None:
     assert LoggedData(data={"4711": "the riser is 80 mm high"}).numbers() == ()
 
 
-@pytest.mark.parametrize("path", ["/missing", "/name", "a", ""])
+@pytest.mark.parametrize("path", ["/missing", "/name", "a", "", "b/a", "/a~2", "/a~", "/a/"])
 def test_spec_that_points_at_no_number_is_refused(path: str) -> None:
     with pytest.raises(ValidationError):
         LoggedData(
@@ -715,6 +716,23 @@ def test_small_file_does_not_fill_the_memory(inputs: dict[str, Any]) -> None:
     finally:
         tracemalloc.stop()
     assert peak_bytes < limit_bytes
+
+
+def test_texts_under_a_long_key_are_read_without_writing_their_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Time would grow with the length of the key times the number of texts.
+    log = CallLog()
+    _append(log, inputs=LoggedData(data={}), output=LoggedData(data={"k": ["NaN"] * 10}))
+    text = log.to_json()
+    monkeypatch.setattr(call_log, "_path", None)
+    assert CallLog.from_json(text).records == log.records
+
+
+def test_only_the_first_wrong_source_key_is_reported() -> None:
+    with pytest.raises(ValidationError) as raised:
+        _append(CallLog(), source_keys=(1, 1, 1))
+    assert raised.value.error_count() == 1
 
 
 def test_only_the_first_wrong_record_is_reported() -> None:

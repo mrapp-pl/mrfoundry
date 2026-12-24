@@ -11,7 +11,7 @@ import pytest
 from pydantic import ValidationError
 
 from mrfoundry.assistant import tools
-from mrfoundry.assistant.call_log import CallLog, LoggedData, LoggedWarning
+from mrfoundry.assistant.call_log import CallLog, LoggedData, LoggedWarning, ToolCallRecord
 from mrfoundry.assistant.tool_data import (
     Count,
     Meters,
@@ -31,6 +31,7 @@ from mrfoundry.assistant.tools import (
     PendingCall,
     Tool,
     ToolContext,
+    ToolRefusedError,
     ToolRegistry,
     ToolResult,
     execute,
@@ -361,6 +362,33 @@ def test_interrupt_after_the_tool_ran_is_recorded(
     assert log.records[0].error is not None
     assert log.records[0].error.type == RESULT_NOT_LOGGED
     assert log.records[0].warnings
+
+
+def test_interrupt_right_after_the_record_gives_no_second_one(context: ToolContext) -> None:
+    class Interrupting(CallLog):
+        __slots__ = ()
+
+        def append(self, **fields: Any) -> ToolCallRecord:
+            super().append(**fields)
+            raise KeyboardInterrupt
+
+    log = Interrupting()
+    with pytest.raises(KeyboardInterrupt):
+        execute(ToolRegistry([_tool(Spy())]), log, context, "echo", {"length_m": 1.0})
+    assert len(log) == 1
+    assert log.records[0].error is None
+
+
+def test_other_error_with_the_name_of_an_own_one_is_told_apart(context: ToolContext) -> None:
+    other = type("ToolRefusedError", (Exception,), {"__module__": "somewhere"})
+    for error, name in (
+        (other("x"), "somewhere.ToolRefusedError"),
+        (ToolRefusedError("x"), "ToolRefusedError"),
+    ):
+        registry = ToolRegistry([_tool(Spy(error))])
+        record = execute(registry, CallLog(), context, "echo", {"length_m": 1.0})
+        assert record.error is not None
+        assert record.error.type == name
 
 
 def test_clock_without_a_zone_stops_before_the_tool_runs(context: ToolContext) -> None:

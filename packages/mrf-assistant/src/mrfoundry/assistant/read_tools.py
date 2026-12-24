@@ -10,6 +10,11 @@ from typing import Final, Literal, cast
 
 from pydantic import Field
 
+from mrfoundry.analysis import feeding as analysis_feeding
+from mrfoundry.analysis import fill_profile as analysis_fill_profile
+from mrfoundry.analysis import gating_inputs as analysis_gating_inputs
+from mrfoundry.analysis import hot_spots as analysis_hot_spots
+from mrfoundry.analysis import modulus as analysis_modulus
 from mrfoundry.analysis.hot_spots import HOT_SPOT_METHOD, HOT_SPOT_METHOD_VERSION
 from mrfoundry.analysis.modulus import MODULUS_METHOD_VERSION
 from mrfoundry.assistant.call_log import LoggedWarning, NumberOrigin
@@ -40,14 +45,19 @@ from mrfoundry.assistant.tools import (
     ToolResult,
 )
 from mrfoundry.core.profile import EffectiveHeadMethod, MassBasis, MoldClass, SystemType
-from mrfoundry.core.validity import RuleWarning
-from mrfoundry.geometry.surface_mesh import VOLUME_UNRELIABLE_CODES, ImportWarning
+from mrfoundry.core.validity import RuleWarning, WarningCode
+from mrfoundry.geometry.surface_mesh import (
+    VOLUME_UNRELIABLE_CODES,
+    ImportWarning,
+    ImportWarningCode,
+)
 from mrfoundry.project import (
     UNIT_LENGTH_TOLERANCE,
     AnalysisRecord,
     AnalysisWarning,
     CastingModelRef,
 )
+from mrfoundry.rules import gating as rules_gating
 from mrfoundry.workflow import (
     ChartPourTime,
     FeedingZoneAnalysis,
@@ -60,6 +70,9 @@ from mrfoundry.workflow import (
     calculate_gating,
     load_distance_field,
 )
+from mrfoundry.workflow import distance_analysis as workflow_distance_analysis
+from mrfoundry.workflow import gating as workflow_gating
+from mrfoundry.workflow import hot_spots as workflow_hot_spots
 
 __all__ = [
     "FEEDING_ZONES",
@@ -67,11 +80,38 @@ __all__ = [
     "MODEL_SUMMARY",
     "MODULUS_AND_HOT_SPOTS",
     "OLD_MODULUS_METHOD_CODE",
+    "PROGRAM_QUANTITIES",
+    "PROGRAM_WARNING_CODES",
     "read_only_registry",
 ]
 
 OLD_MODULUS_METHOD_CODE: Final = "old_modulus_method"
 """Code of the warning that a stored modulus comes from an older version of its method."""
+
+PROGRAM_WARNING_CODES: Final = frozenset(
+    {*(code.value for code in WarningCode), *(code.value for code in ImportWarningCode)}
+    | {OLD_MODULUS_METHOD_CODE}
+)
+"""Every code that a warning of these tools has. A stored analysis can hold any other text."""
+
+PROGRAM_QUANTITIES: Final = frozenset(
+    value
+    for module in (
+        analysis_feeding,
+        analysis_fill_profile,
+        analysis_gating_inputs,
+        analysis_hot_spots,
+        analysis_modulus,
+        rules_gating,
+        workflow_distance_analysis,
+        workflow_gating,
+        workflow_hot_spots,
+    )
+    for name, value in vars(module).items()
+    if name.endswith("_QUANTITY")
+) | {"import"}  # the quantity of an import warning in a stored analysis
+"""The names that the program gives to the quantities of its warnings: the constants
+``*_QUANTITY`` of the modules behind these tools. A stored analysis can hold any other text."""
 
 Point = tuple[Meters, Meters, Meters]
 Direction = tuple[Ratio, Ratio, Ratio]
@@ -209,6 +249,10 @@ class AnalysisInput(ToolInput):
     )
 
 
+_SPACING: Final = (
+    "Voxel edge lengths along x, y and z, chosen by the engineer or by the program: the analysis "
+    "does not store which."
+)
 _VOXEL_VOLUME: Final = "Volume of the voxels, not of the casting surface."
 _MESH_VOLUME: Final = "Volume the casting surface encloses; null when it gives no reliable one."
 
@@ -235,7 +279,7 @@ class HotSpotOutput(ToolOutput):
 
 class ModulusAndHotSpots(ToolOutput):
     analysis_number: Count
-    spacing_m: Point = Field(description="Voxel edge lengths along x, y and z.")
+    spacing_m: Point = Field(description=_SPACING)
     thinnest_wall_m: Meters | None
     thinnest_wall_source: Literal["given", "estimated"] | None
     thinnest_wall_uncertainty_m: Meters | None
@@ -255,9 +299,7 @@ class ModulusAndHotSpots(ToolOutput):
 
 class ZoneWarning(ToolOutput):
     code: str
-    quantity: UntrustedText | None
-    """Marked, so that it is shown in the same way as the quantity of the warning itself, which
-    can come from a stored analysis."""
+    quantity: str | None
 
 
 class FeedingZoneOutput(ToolOutput):
@@ -284,7 +326,7 @@ class NeckOutput(ToolOutput):
 
 class FeedingZones(ToolOutput):
     analysis_number: Count
-    spacing_m: Point
+    spacing_m: Point = Field(description=_SPACING)
     hot_spot_method: str
     hot_spot_method_version: str
     min_prominence_m: Meters
@@ -317,7 +359,10 @@ def _hot_spots(
     number, record = _select_analysis(context.loaded.project.analyses, inputs.analysis_number)
     imported = context.imported
     analyzed = record.input_model
-    if (analyzed.sha256, analyzed.scale_to_m) != (imported.sha256, imported.scale_to_m):
+    # Another version of a CAD reader can round the scale differently.
+    if analyzed.sha256 != imported.sha256 or not math.isclose(
+        analyzed.scale_to_m, imported.scale_to_m
+    ):
         raise ToolRefusedError(
             f"analysis {number} was made with another casting model or length unit than the one "
             "in the project; run the analysis again"
@@ -431,14 +476,7 @@ def _feeding_zones(inputs: AnalysisInput, context: ToolContext) -> ToolResult[Fe
                     contact_area_m2=zone.contact_area_m2,
                     shape_factor=zone.shape_factor,
                     zone_warnings=tuple(
-                        ZoneWarning(
-                            code=warning.code,
-                            quantity=(
-                                None
-                                if warning.quantity is None
-                                else UntrustedText(untrusted_text=warning.quantity)
-                            ),
-                        )
+                        ZoneWarning(code=warning.code, quantity=warning.quantity)
                         for warning in zone.warnings
                     ),
                 )
@@ -738,7 +776,7 @@ def _ingate_outputs(value: GatingCalculation) -> tuple[IngateOutput, ...]:
 
 
 def _gating_origins(value: GatingCalculation, inputs: GatingInputs) -> dict[str, NumberOrigin]:
-    paths = ["/entered", "/mold_top", "/metal_level_m", "/gating_mass_kg"]
+    paths = ["/entered", "/mold_top", "/reference_level_m", "/metal_level_m", "/gating_mass_kg"]
     if value.sizing is not None and isinstance(inputs.pour_time, ManualPourTime):
         paths.append("/sizing/pour_time_s")
     for index, (ingate, flow) in enumerate(zip(inputs.ingates, value.ingate_flows, strict=True)):
