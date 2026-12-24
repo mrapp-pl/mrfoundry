@@ -24,14 +24,15 @@ although that of a junction depends on the ratio of the flows in reality.
 **The solver.** A part of the tree whose ingates all discharge at one level behaves as one
 resistance, ``h = z + C Q^2``, and its split does not depend on the flow. Where the levels differ,
 the flow that is left over at the far end of a branch rises strictly with the flow assumed at its
-start, so there is one solution and a bracket always holds it. Both need losses that are not
-negative, which the inputs must be.
+start, so there is one solution and a bracket always holds it. The proof needs constant
+coefficients that are not negative, which the inputs must be.
 
 **The model does not hold** where the pressure head in a segment is negative (the metal leaves the
 wall or draws in gas, and the segment does not run full) or where an ingate gets no metal; both give
 an ``out_of_range`` warning. It is quasi-steady and not validated against measured pours.
 """
 
+import bisect
 import itertools
 import math
 import sys
@@ -89,8 +90,15 @@ PRESSURE_HEAD_RTOL: Final = 1e-9
 """A pressure head is negative only below minus this part of the driving head. It absorbs the
 rounding of a segment at exactly the pressure of the air; it is not a physical value."""
 
-_MAX_ITERATIONS: Final = 400
-"""Safety stop of one root search, far above the number of steps it needs."""
+_MAX_ITERATIONS: Final = 2_000
+"""Steps of one root search before it is an error; more than halving any bracket of floats takes."""
+
+_MAX_VISITS: Final = 1_000_000
+"""Visits of a segment in one solution before it is an error: a software limit on the time.
+Searches are nested where several branches of one junction have ingates at different levels."""
+
+_ACCURACY_RTOL: Final = 1e-6
+"""Relative error of the energy balance or of a given flow above which there is no result."""
 
 
 # ---------------------------------------------------------------------------
@@ -172,7 +180,8 @@ class NetworkFlow(BaseModel):
         flow_m3_per_s: Flow of the root, the sum of the ingate flows.
         metal_level_m: Metal level in the basin: the one given, or the one the given flow needs.
         segments: One :class:`SegmentFlow` per segment, in the order given.
-        runs_full: Whether no pressure head is negative (:data:`PRESSURE_HEAD_RTOL`).
+        runs_full: Whether metal flows through every segment and no pressure head is negative
+            (:data:`PRESSURE_HEAD_RTOL`).
         max_head_error_m: Largest error of the energy balance over all paths from the basin to
             an ingate with flow, recalculated from the returned flows.
     """
@@ -196,9 +205,11 @@ class NetworkFilling(BaseModel):
         fill_time_max_s: Time if every layer filled at the flow of its upper level. The time of
             the model lies between the two.
         ingate_names: The ingates, in the order given.
-        ingate_volumes_m3: Volume that enters through each of them; they add up to the casting.
-        ingate_peak_velocities_m_per_s: Largest velocity of each over the levels of the profile.
-        flows: The network at every level of the profile.
+        ingate_volumes_m3: Volume that enters through each of them, from the mean of the flows at
+            the two levels of every layer; they add up to the casting, but have no bracket.
+        ingate_peak_velocities_m_per_s: Largest velocity of each over ``levels_m``.
+        levels_m: The levels of the profile and of the ingates.
+        flows: The network at every one of ``levels_m``.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -209,6 +220,7 @@ class NetworkFilling(BaseModel):
     ingate_names: tuple[str, ...]
     ingate_volumes_m3: tuple[float, ...]
     ingate_peak_velocities_m_per_s: tuple[float, ...]
+    levels_m: tuple[float, ...]
     flows: tuple[NetworkFlow, ...]
 
 
@@ -259,6 +271,10 @@ def _checked(
             raise TypeError(f"segments[{index}] is not a NetworkSegment")
         if not isinstance(item.name, str) or not item.name.strip():
             raise ValueError(f"segments[{index}] needs a name")
+        if not item.name.isprintable():
+            raise ValueError(f"segments[{index}].name has a character that cannot be printed")
+        if item.fed_by is not None and not isinstance(item.fed_by, str):
+            raise TypeError(f"segments[{index}].fed_by must be a name or None")
         if item.name in index_of:
             raise ValueError(f"two segments are named {item.name!r}")
         index_of[item.name] = index
@@ -319,7 +335,7 @@ def _checked(
             )
 
         own_velocity_head = velocity_head(area)
-        friction = factor * (length / diameter)
+        friction = 0.0 if factor == 0.0 else factor * (length / diameter)
         coefficient = local + friction
         feeding_loss = 0.0 if feeding == 0.0 else feeding * velocity_head(feeder.area_m2)
         for number, what in (
@@ -351,11 +367,11 @@ def _checked(
 
 
 def _root(function: Callable[[float], float], low: float, high: float) -> float:
-    """Return the zero of a strictly increasing ``function`` between ``low`` and ``high``.
+    """Return the zero of a continuous, strictly increasing ``function`` in ``[low, high]``.
 
     ``function`` is not above 0 at ``low`` and not below 0 at ``high``, and the zero stays
-    between them. A secant step (the Illinois variant) is taken while it halves the bracket at
-    least once in three steps; otherwise the bracket is halved, so the search always ends.
+    between them. A secant step (the Illinois variant) is taken while three steps halve the
+    bracket at least once; otherwise the bracket is halved, so the search ends.
     """
     at_low, at_high = function(low), function(high)
     if at_low >= 0.0:
@@ -367,7 +383,7 @@ def _root(function: Callable[[float], float], low: float, high: float) -> float:
     for step in range(1, _MAX_ITERATIONS + 1):
         width = high - low
         if width <= 4.0 * sys.float_info.epsilon * abs(high):
-            break
+            return low + width / 2.0
         halve = False
         if step % 3 == 0:
             halve = width > width_before / 2.0
@@ -378,7 +394,7 @@ def _root(function: Callable[[float], float], low: float, high: float) -> float:
             if low < secant < high:
                 guess = secant
         if not low < guess < high:
-            break
+            return low
         value = function(guess)
         if value == 0.0:
             return guess
@@ -392,22 +408,32 @@ def _root(function: Callable[[float], float], low: float, high: float) -> float:
             if last_side > 0:
                 at_low /= 2.0
             last_side = 1
-    return low + (high - low) / 2.0
+    raise ValueError("the search for the flows of the network did not end")
 
 
 class _Solver:
-    """The network at fixed discharge levels. Heads are relative to the lowest of them."""
+    """The network at fixed discharge levels.
+
+    Heads are relative to the lowest of these levels. The head at a junction is measured behind
+    the smallest junction loss of its branches (``x``), so that a large loss that all of them
+    share does not cancel the digits of what is left.
+    """
 
     def __init__(self, links: tuple[_Link, ...], order: tuple[int, ...], levels: list[float]):
         # levels: for an ingate its discharge level; the entries of other links are not read.
         self.links = links
+        self.visits = 0
         count = len(links)
         self.level: list[float | None] = [None] * count
         """The common discharge level of the ingates behind a link; None if they differ."""
         self.resistance = [0.0] * count
         """``C`` of ``h = level + C Q^2`` at the start of a link with a common level."""
         self.junction = [0.0] * count
-        """The same at the end of the link, in front of its junction."""
+        """The same for ``x`` at the junction at the end of the link."""
+        self.shared = [0.0] * count
+        """The smallest junction loss of the branches of a link."""
+        self.extra = [0.0] * count
+        """The junction loss of a link above that smallest one."""
         self.lowest = [0.0] * count
         self.main = [-1] * count
         """The branch that a march follows; every other one with unequal levels is solved."""
@@ -418,13 +444,17 @@ class _Solver:
                 self.level[index] = self.lowest[index] = levels[index]
                 self.resistance[index] = link.own_loss + link.end_velocity_head
                 continue
+            self.shared[index] = min(links[child].feeding_loss for child in link.children)
+            for child in link.children:
+                self.extra[child] = links[child].feeding_loss - self.shared[index]
             self.lowest[index] = min(self.lowest[child] for child in link.children)
             common = {self.level[child] for child in link.children}
             if len(common) == 1 and None not in common:
                 self.level[index] = self.lowest[index]
                 self.junction[index] = self._junction_resistance(link.children)
                 self.resistance[index] = _computed(
-                    link.own_loss + self.junction[index], name=f"resistance behind {link.name!r}"
+                    link.own_loss + self.shared[index] + self.junction[index],
+                    name=f"resistance behind {link.name!r}",
                 )
                 continue
             unequal = sorted(
@@ -437,32 +467,34 @@ class _Solver:
                 nesting[index] = max(nesting[unequal[-1]], others)
 
     def _junction_resistance(self, children: tuple[int, ...]) -> float:
-        # h = C Q^2 in front of the junction: sum over the branches of
-        # sqrt((C - K_f,j) / C_j) = 1, with the left side rising in C.
-        feeding = [self.links[child].feeding_loss for child in children]
-        if min(feeding) == max(feeding):
+        # x = C Q^2 at the junction: sum over the branches of sqrt((C - extra_j) / C_j) = 1,
+        # with the left side rising in C.
+        if not any(self.extra[child] for child in children):
             conductance = math.fsum(1.0 / math.sqrt(self.resistance[c]) for c in children)
-            return feeding[0] + 1.0 / conductance / conductance
-        high = min(
-            loss + self.resistance[child] for loss, child in zip(feeding, children, strict=True)
-        )
-        return _root(
-            lambda c: math.fsum(self._shares(children, c)) - 1.0,
-            min(feeding),
-            high,
-        )
+            return 1.0 / conductance / conductance
+        high = min(self.extra[child] + self.resistance[child] for child in children)
+        return _root(lambda c: math.fsum(self._shares(children, c)) - 1.0, 0.0, high)
 
     def _shares(self, children: tuple[int, ...], junction: float) -> list[float]:
         return [
-            math.sqrt(max(0.0, junction - self.links[child].feeding_loss) / self.resistance[child])
+            math.sqrt(max(0.0, junction - self.extra[child]) / self.resistance[child])
             for child in children
         ]
+
+    def _visit(self) -> None:
+        self.visits += 1
+        if self.visits > _MAX_VISITS:
+            raise ValueError(
+                "the network takes too long to solve: too many junctions have several branches "
+                "with ingates at different levels"
+            )
 
     def _most(self, index: int, head: float) -> float:
         """An upper bound of the flow that ``head`` drives into a link."""
         level = self.level[index]
         if level is not None:
             return math.sqrt(max(0.0, head - level) / self.resistance[index])
+        self._visit()
         return math.fsum(self._most(child, head) for child in self.links[index].children)
 
     def draw(self, index: int, head: float) -> float:
@@ -476,68 +508,98 @@ class _Solver:
     def excess(self, index: int, head: float, flow: float) -> float:
         """``flow`` into a link minus what the ingates behind it take at that flow and head.
 
-        Strictly increasing in ``flow`` and not increasing in ``head``.
+        Continuous, strictly increasing in ``flow`` and not increasing in ``head``. For a
+        negative ``flow`` it is defined as ``flow`` plus the value at zero flow.
         """
+        missing = min(flow, 0.0)
+        flow = max(flow, 0.0)
+        level = self.level[index]
+        if level is not None:
+            return missing + flow - self._most(index, head)
+        link = self.links[index]
+        at_end = head - (link.own_loss + self.shared[index]) * flow * flow
+        return missing + self._excess_behind(index, at_end, flow)
+
+    def _excess_behind(self, index: int, head: float, flow: float) -> float:
+        """:meth:`excess` for the head ``x`` at the junction at the end of a link."""
+        missing = 0.0
         while True:
-            level = self.level[index]
-            if level is not None:
-                return flow - self._most(index, head)
-            link = self.links[index]
-            head -= link.own_loss * flow * flow
+            self._visit()
             main = self.main[index]
             rest = flow
-            for child in link.children:
+            for child in self.links[index].children:
                 if child != main:
-                    rest -= self.draw(child, head - self.links[child].feeding_loss * flow * flow)
-            if main < 0 or rest < 0.0:
-                return rest
-            head -= self.links[main].feeding_loss * flow * flow
-            index, flow = main, rest
+                    rest -= self.draw(child, head - self.extra[child] * flow * flow)
+            if main < 0:
+                return missing + rest
+            head -= self.extra[main] * flow * flow
+            missing += min(rest, 0.0)
+            flow = max(rest, 0.0)
+            index = main
+            # The main branch never has a common level, so it has a junction of its own.
+            head -= (self.links[index].own_loss + self.shared[index]) * flow * flow
+
+    def junction_head(self, index: int, flow: float) -> float:
+        """The head ``x`` at the junction at the end of a link that drives ``flow`` through it."""
+        square = flow * flow
+        high = min(
+            self.extra[child] * square + self._head_bound(child, flow)
+            for child in self.links[index].children
+        )
+        if self.level[index] is not None:
+            return self.lowest[index] + self.junction[index] * square
+        return _root(
+            lambda head: -self._excess_behind(index, head, flow),
+            min(self.lowest[index], high),
+            high,
+        )
 
     def head_for(self, index: int, flow: float) -> float:
         """The head at the start of a link that drives ``flow`` into it."""
-        high = self._head_bound(index, flow)
         if self.level[index] is not None:
-            return high  # exact for a common level
-        return _root(
-            lambda head: -self.excess(index, head, flow), min(self.lowest[index], high), high
-        )
+            return self._head_bound(index, flow)  # exact for a common level
+        loss = (self.links[index].own_loss + self.shared[index]) * flow * flow
+        return loss + self.junction_head(index, flow)
 
     def _head_bound(self, index: int, flow: float) -> float:
         level = self.level[index]
         square = flow * flow
         if level is not None:
             return level + self.resistance[index] * square
-        link = self.links[index]
-        return link.own_loss * square + min(
-            self.links[child].feeding_loss * square + self._head_bound(child, flow)
-            for child in link.children
+        self._visit()
+        return (self.links[index].own_loss + self.shared[index]) * square + min(
+            self.extra[child] * square + self._head_bound(child, flow)
+            for child in self.links[index].children
         )
 
-    def ingate_flows(self, root: int, head: float, flow: float) -> dict[int, float]:
-        """The flows of all ingates for a solved ``head`` and ``flow`` at the root."""
+    def ingate_flows(self, root: int, flow: float) -> dict[int, float]:
+        """The flows of all ingates for a solved ``flow`` at the root.
+
+        The head at each junction is found from the flow through it. The head at the start of the
+        link minus its loss would be the small difference of two large numbers behind a large loss.
+        """
         flows: dict[int, float] = {}
-        stack = [(root, head, flow)]
+        stack = [(root, flow)]
         while stack:
-            index, at_start, through = stack.pop()
+            index, through = stack.pop()
             link = self.links[index]
             if not link.children:
                 flows[index] = through
-                continue
-            if self.level[index] is not None:
+            elif self.level[index] is not None:
                 shares = self._shares(link.children, self.junction[index])
                 total = math.fsum(shares)
                 stack.extend(
-                    (child, 0.0, through * (share / total))
+                    (child, through * (share / total))
                     for child, share in zip(link.children, shares, strict=True)
                 )
-                continue
-            at_end = at_start - link.own_loss * through * through
-            for child in link.children:
-                # Each branch is solved again from its own head: the flow left over by a march
-                # along a long branch would carry the rounding of all the links before it.
-                start = at_end - self.links[child].feeding_loss * through * through
-                stack.append((child, start, self.draw(child, start)))
+            elif through == 0.0:
+                stack.extend((child, 0.0) for child in link.children)
+            else:
+                head = self.junction_head(index, through)
+                stack.extend(
+                    (child, self.draw(child, head - self.extra[child] * through * through))
+                    for child in link.children
+                )
         return flows
 
 
@@ -554,7 +616,8 @@ def _network_flow(
     metal_level_m: float | None,
     flow_m3_per_s: float | None,
     casting_metal_level_m: float | None,
-) -> tuple[NetworkFlow, tuple[RuleWarning, ...]]:
+) -> tuple[NetworkFlow, tuple[tuple[int, RuleWarning], ...]]:
+    """Solve the network; a warning comes with the index of its segment."""
     ingates = [index for index, link in enumerate(links) if not link.children]
     discharge = [
         link.end_level_m
@@ -578,9 +641,9 @@ def _network_flow(
         head = solver.head_for(root, flow)
     _computed(head, name="the driving head")
     _computed(flow, name="flow_m3_per_s")
-    solved = solver.ingate_flows(root, head, flow)
+    solved = solver.ingate_flows(root, flow)
 
-    # Mass is conserved exactly: a runner carries the sum of the ingates behind it.
+    # Mass is conserved to rounding: a runner carries the sum of the ingates behind it.
     flows = [solved.get(index, 0.0) for index in range(len(links))]
     for index in reversed(order):
         if links[index].children:
@@ -589,9 +652,12 @@ def _network_flow(
 
     results: list[SegmentFlow | None] = [None] * len(links)
     end_heads = [0.0] * len(links)
-    warnings: list[RuleWarning] = []
+    warnings: list[tuple[int, RuleWarning]] = []
     lowest_pressure: list[tuple[float, int]] = []
     head_error = 0.0
+    # The rounding of a pressure head is also that of the levels it is calculated from.
+    heights = [abs(datum), *(abs(link.start_level_m) for link in links)]
+    tolerance = PRESSURE_HEAD_RTOL * head + 8.0 * sys.float_info.epsilon * max(heights)
     feeder = {child: index for index, link in enumerate(links) for child in link.children}
     for index in order:
         link, through = links[index], flows[index]
@@ -621,7 +687,7 @@ def _network_flow(
                 end_heads[index] = at_exit
         if through > 0.0:
             pressure = min(start_pressure, end_pressure)
-            if pressure < -PRESSURE_HEAD_RTOL * head:
+            if pressure < -tolerance:
                 lowest_pressure.append((pressure, index))
         results[index] = SegmentFlow(
             name=link.name,
@@ -633,41 +699,49 @@ def _network_flow(
             start_pressure_head_m=start_pressure,
             end_pressure_head_m=end_pressure,
         )
+    if head_error > _ACCURACY_RTOL * head or not math.isclose(total, flow, rel_tol=_ACCURACY_RTOL):
+        raise ValueError(
+            "the flows cannot be calculated accurately: the resistances of the segments differ by "
+            "too many orders of magnitude"
+        )
     warnings.extend(
-        RuleWarning(
-            code=WarningCode.OUT_OF_RANGE,
-            quantity=PRESSURE_HEAD_QUANTITY,
-            value=pressure,
-            valid_range=ValidityRange(min=0.0, max=math.inf, unit="m"),
-            message=(
-                f"segment {links[index].name!r}: the pressure head falls to {pressure} m, below "
-                "that of the air: the segment does not run full or draws in gas, so the model "
-                "does not hold and the flows have low confidence"
+        (
+            index,
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=PRESSURE_HEAD_QUANTITY,
+                value=pressure,
+                valid_range=ValidityRange(min=0.0, max=math.inf, unit="m"),
+                message=(
+                    f"segment {links[index].name!r}: the pressure head falls to {pressure} m, "
+                    "below that of the air: the segment does not run full or draws in gas, so the "
+                    "model does not hold and the flows have low confidence"
+                ),
             ),
         )
         for pressure, index in sorted(lowest_pressure, key=lambda item: item[1])
     )
     for index in ingates:
         if flows[index] == 0.0:
-            missing = end_heads[index] - (discharge[index] - datum)
-            warnings.append(
-                RuleWarning(
-                    code=WarningCode.OUT_OF_RANGE,
-                    quantity=INGATE_WITHOUT_FLOW_QUANTITY,
-                    value=missing,
-                    valid_range=ValidityRange(min=0.0, max=math.inf, unit="m"),
-                    message=(
-                        f"ingate {links[index].name!r}: the head in front of it does not reach "
-                        "the level at which it discharges, so no metal flows through it; metal "
-                        "that flows back or gas that is drawn in is not calculated"
-                    ),
-                )
+            above = min(end_heads[index] - (discharge[index] - datum), 0.0)
+            warning = RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=INGATE_WITHOUT_FLOW_QUANTITY,
+                value=above,
+                # The head must exceed the level, so the smallest value in range is above 0.
+                valid_range=ValidityRange(min=math.nextafter(0.0, 1.0), max=math.inf, unit="m"),
+                message=(
+                    f"ingate {links[index].name!r}: the head in front of it does not exceed the "
+                    "level at which it discharges, so no metal flows through it; metal that flows "
+                    "back or gas that is drawn in is not calculated"
+                ),
             )
+            warnings.append((index, warning))
     value = NetworkFlow(
         flow_m3_per_s=total,
         metal_level_m=head + datum if metal_level_m is None else metal_level_m,
         segments=tuple(result for result in results if result is not None),
-        runs_full=not lowest_pressure,
+        runs_full=not lowest_pressure and all(flows),
         max_head_error_m=head_error,
     )
     return value, tuple(warnings)
@@ -727,7 +801,8 @@ def network_flow_from_level(
 
     Raises:
         ValueError: if the segments are not a tree with one root, a number is out of its range,
-            the metal level drives no flow, or a value leaves the normal floating-point range.
+            the metal level drives no flow, or a value leaves the normal floating-point range,
+            or the network cannot be solved accurately or within the limit on the time.
         TypeError: if an input has the wrong type.
     """
     gravity = _positive(gravity_m_per_s2, name="gravity_m_per_s2")
@@ -743,7 +818,10 @@ def network_flow_from_level(
         casting_metal_level_m=_optional_level(casting_metal_level_m),
     )
     return Result[NetworkFlow](
-        value=value, unit="m3/s", warnings=source_warnings + warnings, source_keys=keys
+        value=value,
+        unit="m3/s",
+        warnings=source_warnings + tuple(warning for _index, warning in warnings),
+        source_keys=keys,
     )
 
 
@@ -775,12 +853,30 @@ def network_split_of_flow(
         casting_metal_level_m=_optional_level(casting_metal_level_m),
     )
     return Result[NetworkFlow](
-        value=value, unit="m3/s", warnings=source_warnings + warnings, source_keys=keys
+        value=value,
+        unit="m3/s",
+        warnings=source_warnings + tuple(warning for _index, warning in warnings),
+        source_keys=keys,
     )
 
 
 def _optional_level(value: float | None) -> float | None:
     return None if value is None else _level(value, name="casting_metal_level_m")
+
+
+def _with_levels(
+    levels: tuple[float, ...], volumes: tuple[float, ...], *, extra_m: Sequence[float]
+) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """The profile with more levels, all inside it; the volume is linear in each layer."""
+    points = dict(zip(levels, volumes, strict=True))
+    for level in extra_m:
+        if level not in points:
+            above = bisect.bisect_right(levels, level)
+            low, high = levels[above - 1], levels[above]
+            part = (level - low) / (high - low)
+            points[level] = volumes[above - 1] + (volumes[above] - volumes[above - 1]) * part
+    order = sorted(points)
+    return tuple(order), tuple(points[level] for level in order)
 
 
 def fill_through_network(
@@ -794,35 +890,50 @@ def fill_through_network(
 ) -> Result[NetworkFilling]:
     """Return the fill time and the volume through each ingate as the metal rises in the casting.
 
-    The casting is its fill volume profile, one connected cavity with one metal level. At every
-    level of the profile the network is solved as a steady flow. The flow does not rise with the
-    level, so the times at the two flows of a layer bracket its fill time.
+    The casting is its fill volume profile, one connected cavity with one metal level. The network
+    is solved as a steady flow at every level of the profile and at the level of every ingate, where
+    the flow has a kink. The volume is linear between the levels of the profile. The flow does not
+    rise with the level, so the times at the two flows of a layer bracket its fill time.
 
     Args:
         levels_m: Levels of the profile, from the bottom of the casting to its top, strictly
             increasing, above the same datum as the segments and all below ``metal_level_m``.
         cumulative_volumes_m3: Volume of the casting below each level, from 0.
 
-    The other arguments and the errors are those of :func:`network_flow_from_level`.
+    The other arguments and the errors are those of :func:`network_flow_from_level`. An ingate
+    outside the profile is an error too: no metal enters the casting there.
 
     Returns:
-        :class:`NetworkFilling` in ``"s"``; a warning that several levels give is there once, as
-        at the first of them.
+        :class:`NetworkFilling` in ``"s"``; a warning that several levels give is there once, with
+        its lowest value.
     """
     gravity = _positive(gravity_m_per_s2, name="gravity_m_per_s2")
     items = tuple(itertools.islice(segments, MAX_SEGMENTS + 1))
     links, root, order = _checked(items, gravity_m_per_s2=gravity)
     keys, source_warnings = _sources(items, gravity, gravity_source_keys)
     metal_level = _level(metal_level_m, name="metal_level_m")
-    levels = _levels(levels_m)
+    try:
+        levels = _levels(levels_m)
+    except (TypeError, ValueError) as error:
+        raise type(error)(str(error).replace("levels_above_gate_m", "levels_m")) from None
     volumes = _volumes(cumulative_volumes_m3, count=len(levels))
     if not levels[-1] < metal_level:
         raise ValueError(
             f"the top of the profile, {levels[-1]} m, must be below the metal level, "
             f"{metal_level} m"
         )
+    ingates = [index for index, link in enumerate(links) if not link.children]
+    for index in ingates:
+        if not levels[0] <= links[index].end_level_m <= levels[-1]:
+            raise ValueError(
+                f"ingate {links[index].name!r} discharges at {links[index].end_level_m} m, outside "
+                f"the casting, which reaches from {levels[0]} m to {levels[-1]} m"
+            )
+    levels, volumes = _with_levels(
+        levels, volumes, extra_m=[links[index].end_level_m for index in ingates]
+    )
     flows = []
-    warnings: dict[tuple[str, str], RuleWarning] = {}
+    warnings: dict[tuple[str, int], RuleWarning] = {}
     for level in levels:
         value, found = _network_flow(
             links,
@@ -833,10 +944,10 @@ def fill_through_network(
             casting_metal_level_m=level,
         )
         flows.append(value)
-        for warning in found:
-            # The message starts with the kind and the name of the segment.
-            warnings.setdefault((warning.quantity, warning.message.split(":")[0]), warning)
-    ingates = [index for index, link in enumerate(links) if not link.children]
+        for index, warning in found:
+            known = warnings.get((warning.quantity, index))
+            if known is None or (warning.value or 0.0) < (known.value or 0.0):
+                warnings[warning.quantity, index] = warning
     times, shortest, longest = [], [], []
     parts: list[list[float]] = [[] for _ in ingates]
     for (volume_below, volume_above), (before, after) in zip(
@@ -859,6 +970,7 @@ def fill_through_network(
         ingate_peak_velocities_m_per_s=tuple(
             max(flow.segments[index].velocity_m_per_s for flow in flows) for index in ingates
         ),
+        levels_m=levels,
         flows=tuple(flows),
     )
     return Result[NetworkFilling](

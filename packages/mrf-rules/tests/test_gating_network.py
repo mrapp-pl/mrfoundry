@@ -26,6 +26,7 @@ from mrfoundry.rules.gating_network import (
     MAX_SEGMENTS,
     NETWORK_LOSS_QUANTITY,
     PRESSURE_HEAD_QUANTITY,
+    NetworkFilling,
     NetworkFlow,
     NetworkSegment,
     fill_through_network,
@@ -448,6 +449,57 @@ def test_filling_through_two_levels_starts_low_and_ends_through_both() -> None:
     assert result.ingate_peak_velocities_m_per_s == pytest.approx((2.0, 1.0))
 
 
+def filling(
+    segments: list[NetworkSegment], level: float, levels: list[float], volumes: list[float]
+) -> Result[NetworkFilling]:
+    return fill_through_network(
+        segments,
+        metal_level_m=level,
+        gravity_m_per_s2=G,
+        gravity_source_keys=("FakeGravity2000",),
+        levels_m=levels,
+        cumulative_volumes_m3=volumes,
+    )
+
+
+def test_filling_is_also_solved_at_the_ingate_levels() -> None:
+    # Below 0.25 m the ingate is open: 0.25 / 0.3 at the speed sqrt(0.051). Above it the speed
+    # falls to sqrt(0.001) for the rest.
+    gate = [segment("gate", None, 1.0, level=0.25, start_level=-9.0)]
+    result = filling(gate, 0.301, [0.0, 0.3], [0.0, 1.0]).value
+    fast, slow = math.sqrt(0.051), math.sqrt(0.001)
+    assert result.levels_m == (0.0, 0.25, 0.3)
+    assert result.fill_time_s == pytest.approx(0.25 / 0.3 / fast + 2 * (0.05 / 0.3) / (fast + slow))
+
+
+def test_the_peak_velocity_of_an_ingate_is_where_the_metal_reaches_it() -> None:
+    segments = [
+        segment("sprue", None, 1.0, level=-5.0, start_level=-5.0, loss=0.5),
+        segment("low", "sprue", 1.0),
+        segment("high", "sprue", 0.3, level=0.4),
+    ]
+    coarse = filling(segments, 1.0, [0.0, 0.6], [0.0, 0.6]).value
+    fine = filling(segments, 1.0, [n / 100 for n in range(61)], [n / 100 for n in range(61)]).value
+    assert coarse.ingate_peak_velocities_m_per_s == pytest.approx(
+        fine.ingate_peak_velocities_m_per_s, rel=1e-12
+    )
+
+
+@pytest.mark.parametrize("upper", [3.0, -0.5])
+def test_an_ingate_outside_the_casting_is_an_error(upper: float) -> None:
+    with pytest.raises(ValueError, match=r"'high' discharges at .* outside the casting"):
+        filling(two_levels(upper), 4.0, [0.0, 1.0], [0.0, 1.0])
+
+
+def test_filling_keeps_one_warning_per_segment_whatever_its_name() -> None:
+    segments = [segment("sprue", None, 1.0, level=-1.0, start_level=0.0)]
+    segments += [segment(name, "sprue", 3.0, start_level=2.0) for name in ("g:1", "g:2")]
+    result = filling(segments, 1.0, [0.0, 0.5], [0.0, 1.0])
+    named = [w.message for w in result.warnings if w.quantity == PRESSURE_HEAD_QUANTITY]
+    assert sum("'g:1'" in text for text in named) == 1
+    assert sum("'g:2'" in text for text in named) == 1
+
+
 # ---------------------------------------------------------------------------
 # Sources and errors
 # ---------------------------------------------------------------------------
@@ -491,3 +543,58 @@ def test_a_network_that_cannot_be_calculated_is_an_error(
 def test_a_metal_level_below_every_ingate_is_an_error() -> None:
     with pytest.raises(ValueError, match="no metal flows"):
         flow_at(two_levels(), 0.0)
+
+
+def test_a_dry_runner_does_not_run_full() -> None:
+    segments = [
+        segment("sprue", None, 10.0, level=-5.0, start_level=-5.0),
+        segment("low", "sprue", 1.0),
+        segment("run", "sprue", 1.0, level=6.0),
+        segment("up", "run", 1.0, level=5.0),
+    ]
+    assert not flow_at(segments, 4.0).value.runs_full
+
+
+@pytest.mark.parametrize("loss", [1e6, 1e10, 1e14])
+def test_a_dominant_loss_keeps_the_digits_behind_it(loss: float) -> None:
+    # Q = 1 / sqrt(loss) to first order. Behind the sprue x = h loss, with the levels 0 and 0.1:
+    # sqrt(x) + sqrt(x - 0.1) = 1, so sqrt(x) = 0.55.
+    segments = [
+        segment("sprue", None, 1.0, loss=loss, level=-5.0, start_level=-5.0),
+        segment("low", "sprue", 1.0),
+        segment("high", "sprue", 1.0, level=0.1 / loss),
+    ]
+    value = flow_at(segments, 1.0).value
+    assert value.segments[1].flow_fraction == pytest.approx(0.55, rel=2 / loss + 1e-12)
+    back = split_of(segments, value.flow_m3_per_s).value
+    assert back.flow_m3_per_s == pytest.approx(value.flow_m3_per_s, rel=1e-12)
+
+
+def test_a_dominant_junction_loss_is_not_a_division_by_zero() -> None:
+    segments = [
+        segment("sprue", None, 1.0, level=-5.0, start_level=-5.0),
+        segment("a", "sprue", 1.0, feeding=1e16),
+        segment("b", "sprue", 1.0, feeding=1e16),
+    ]
+    fractions = [item.flow_fraction for item in flow_at(segments, 1.0).value.segments]
+    assert fractions == pytest.approx([1.0, 0.5, 0.5])
+
+
+def test_a_network_that_takes_too_long_is_an_error() -> None:
+    # A complete binary tree with 32 ingates, all at different levels within 1 mm.
+    segments = [segment("1", None, 8.0, level=-1.0, start_level=-1.0)]
+    for number in range(2, 64):
+        level = (number * 7 % 32) / 32e3 if number >= 32 else -1.0
+        segments.append(
+            segment(str(number), str(number // 2), 1.0, level=level, loss=0.3, feeding=0.4)
+        )
+    with pytest.raises(ValueError, match="too long"):
+        flow_at(segments, 2.0)
+
+
+def test_with_a_negative_junction_loss_several_solutions_exist_so_it_is_refused() -> None:
+    # Head 1 at a junction; the branches take 1 and sqrt(1 - 1.6 + F^2 / 2) of the flow F.
+    for total in (2 - math.sqrt(0.8), 2 + math.sqrt(0.8)):
+        assert 1 + math.sqrt(1 - 1.6 + total**2 / 2) == pytest.approx(total)
+    with pytest.raises(ValueError, match="must not be negative"):
+        flow_at([two_levels()[0], segment("a", "sprue", 1.0, feeding=-0.5)], 1.0)
