@@ -30,6 +30,12 @@ The outer sides of the mold are adiabatic unless the caller says otherwise. That
 disturbance as long as the heat has not reached them. When an outer mold cell has warmed by more
 than :data:`BOX_HEATING_TOLERANCE` of the difference between pouring and mold temperature before
 all metal is solid, the box is too small for the result, and the run warns.
+
+Size of the voxels
+------------------
+
+After the run, :mod:`mrfoundry.solid.grid_check` compares the heated layer of the mold with the
+voxel size and warns when the grid was too coarse for the solidification times.
 """
 
 from __future__ import annotations
@@ -55,6 +61,7 @@ from mrfoundry.solid.conditions import (
     Thermocouple,
 )
 from mrfoundry.solid.conduction import StepLimit, step_limit
+from mrfoundry.solid.grid_check import MIN_HEATED_LAYER_VOXELS, heated_layer_warnings
 from mrfoundry.solid.observers import ObservedRun, ObservedStep, StepObserver
 from mrfoundry.solid.probes import Probe, locate_probe
 from mrfoundry.solid.result import (
@@ -185,6 +192,10 @@ def simulate_solidification(
 
     warnings = [*_domain_warnings(domain), *setup.warnings]
     warnings += _box_warnings(run, initial)
+    if run.solidus.reached.any():
+        last_solid_s = float(np.nanmax(run.solidus.time_s))
+        pour_k = initial.pour_temperature_k
+        warnings += heated_layer_warnings(grid, setup.problem, pour_k, last_solid_s)
     warnings += _unfinished_warnings(run)
     for report in reports.values():
         warnings += report.warnings
@@ -228,6 +239,7 @@ def simulate_solidification(
                 "output_times_s": list(settings.output_times_s),
                 "stop_when_solid": settings.stop_when_solid,
                 "box_heating_tolerance": BOX_HEATING_TOLERANCE,
+                "min_heated_layer_voxels": MIN_HEATED_LAYER_VOXELS,
             },
             "time_step": {
                 "time_step_s": record.time_step_s,

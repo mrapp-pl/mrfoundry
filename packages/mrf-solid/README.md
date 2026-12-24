@@ -68,6 +68,15 @@ Limits of the solver:
   the model leaves out, one sentence each, for the report.
 - The solidification time of a cell is the time at which the whole cell is solid, so on a flat
   front it belongs to the far side of the cell and not to its center.
+- **Coarse grids make the times too long.** The heated layer of the sand is at first thinner than a
+  voxel, so the first sand voxels take up heat too slowly. The run warns (`heated_mold_layer_voxels`)
+  when that layer is thinner than 4 voxels at the last solidification time, with the largest error
+  that was measured for such a layer and a voxel size to try. The number of voxels across the wall
+  does not show this error.
+- **No such warning is no proof of exact times.** It speaks for the last solidification time;
+  regions that are solid earlier are less exact. On curved or oblique walls the times can be too
+  short (issue #2408). Next to a chill they can be too short as well, because the metal itself needs
+  more voxels: there, use at least 8 across the wall.
 - A heat transfer coefficient given as a table over temperature is refused: which temperature
   its axis means is not settled (`TODO(source)`, issue #720).
 - Every output state stays in memory until the run ends: 8 bytes per cell for the temperature

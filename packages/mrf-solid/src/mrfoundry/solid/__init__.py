@@ -20,6 +20,7 @@ from mrfoundry.solid.conditions import (
 )
 from mrfoundry.solid.conduction import ConductionProblem
 from mrfoundry.solid.enthalpy import EnthalpyTable, build_enthalpy_table
+from mrfoundry.solid.grid_check import MIN_HEATED_LAYER_VOXELS
 from mrfoundry.solid.niyama import (
     EvaluationSolidFraction,
     EvaluationTemperature,
@@ -53,6 +54,7 @@ from mrfoundry.solid.update_step import (
 __all__ = [
     "BOX_HEATING_TOLERANCE",
     "DEFAULT_SAFETY_FACTOR",
+    "MIN_HEATED_LAYER_VOXELS",
     "Adiabatic",
     "ConductionProblem",
     "Convection",
