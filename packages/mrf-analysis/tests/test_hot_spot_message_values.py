@@ -48,6 +48,20 @@ def test_a_count_below_the_minimum_reads_below_it(voxels: float, text: str) -> N
     assert f"inscribed diameter of only {text} voxels (fewer than 4)" in spot.message
 
 
+@pytest.mark.parametrize(
+    ("voxels", "text"), [(0.0002, "0.0002"), (0.00346, "0.00346"), (0.02, "0.02")]
+)
+def test_a_small_count_never_reads_as_zero(voxels: float, text: str) -> None:
+    # Issue #1997: a voxel edge far above the wall.
+    analysis = _plate_analysis(voxels)
+    wall = _warning(analysis, VOXELS_ACROSS_WALL_QUANTITY)
+    assert wall.value == pytest.approx(voxels)
+    assert wall.message.startswith(f"only about {text} voxels across the thinnest wall of the")
+    spot = _warning(analysis, HOT_SPOT_VOXELS_ACROSS_QUANTITY)
+    assert spot.value == pytest.approx(voxels)
+    assert f"inscribed diameter of only {text} voxels (fewer than 4)" in spot.message
+
+
 def test_the_wall_message_has_the_count_of_the_wall_resolution_check() -> None:
     wall = _warning(_plate_analysis(3.996), VOXELS_ACROSS_WALL_QUANTITY)
     (check,) = wall_resolution_check(0.003996, 0.001, "estimated").warnings
