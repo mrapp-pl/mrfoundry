@@ -32,6 +32,12 @@ Whether an alloy and a mold material touch is known only when the domain is buil
 
 The roles are casting, riser, gating, chill, sleeve and core. All metal is of the alloy of the casting. A core is a body of sand with a material of its own.
 
+## Open tops
+
+The mold covers all metal unless `open_top` of a riser or gating body, or `open_casting_top`, is set. Then there is no mold above the top of that body, and `outer.open_metal` must say what the open surface does: `Adiabatic()`, or `Convection` with a heat transfer coefficient, the temperature of the environment and a source. There is no default. The direction that is up is `up`, or the mold orientation of the project; it must lie along an axis of the model. The highest part of the body must be a flat face, the level of the liquid.
+
+Radiation and covers are not modeled. Hot open metal loses much of its heat by radiation, so without it in the coefficient the metal freezes sooner than calculated.
+
 ## Estimate and limits
 
 | Figure | How it is found |
@@ -56,13 +62,14 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | Staircase area ratio of the metal surface | `mrfoundry.mesh.material_domain` | `voxel_interface_area_ratio` | `test_the_staircase_area_reaches_the_result` |
 | Heat of an exothermic sleeve is left out | `mrfoundry.solid.run_setup` | `sleeve_reaction_heat` | `test_moisture_and_sleeves_reach_the_result` |
 | Heat to evaporate the moisture of the sand is left out | `mrfoundry.solid.run_setup` | `sand_moisture_evaporation_heat` | `test_moisture_and_sleeves_reach_the_result` |
-| Open metal surface without a cover | `mrfoundry.solid.run_setup` | `open_metal_surface_area_m2` | cannot occur here: the domain puts sand around all metal. In the solver: `test_metal_next_to_a_cell_outside_the_domain_is_open` in `packages/mrf-solid/tests/test_solidification_solver.py` |
+| Open metal surface: covers and radiation are left out | `mrfoundry.solid.run_setup` | `open_metal_surface_area_m2` | `test_a_plate_cools_through_its_open_top_as_calculated_by_hand` |
+| Voxel faces of an open top differ in area from it | `mrfoundry.mesh.material_domain` | `voxel_open_top_area_ratio` | `test_a_round_riser_freezes_later_with_an_insulated_open_top` |
 | Alloy family other than cast steel | `mrfoundry.solid.run_setup` | `solidification_alloy_family` | `test_another_alloy_family_reaches_the_result` |
 
 The result also holds the warnings of the import, the grid, the bodies (for example a chill cut by the mold box), metal that is not solid at the end, values without a source or of low confidence, and materials from a draft profile.
 
 ## Limits of the model
 
-- A riser that is open to the air cannot be described: the domain has sand above it.
+- Insulating and exothermic covers of an open riser are not modeled, and neither is radiation.
 - The staircase area ratio is reported but not corrected.
 - The results stay in memory; nothing is stored in the project.

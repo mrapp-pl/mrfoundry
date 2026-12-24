@@ -47,11 +47,17 @@ Cancelling
 included (ADR 0018). It raises to stop the run; the exception reaches the caller unchanged. A
 single stage or step is not interrupted.
 
-An open riser
--------------
+Open tops
+---------
 
-The domain puts sand around all metal, also above a riser. A riser that is open to the air cannot
-be described yet; ``outer`` acts on the outer sides of the mold box only.
+The mold covers all metal unless a body has an open top: ``open_top`` of a riser or a gating body,
+``open_casting_top`` for the casting. The highest part of such a body is a flat face, the level of
+the liquid, and there is no mold above it (:mod:`mrfoundry.mesh.material_domain`, "Open tops").
+The direction that is up comes from the inputs or from the mold orientation of the project; two
+different ones are an error. What the open surface gives off has no default: ``outer`` must hold a
+condition for it, :class:`~mrfoundry.solid.Adiabatic` or a
+:class:`~mrfoundry.solid.Convection` with its source. Covers and radiation are not modeled, and
+the result says so.
 """
 
 from __future__ import annotations
@@ -95,6 +101,7 @@ from mrfoundry.solid import (
     NumpyUpdateStep,
     OuterConditions,
     RunSettings,
+    Side,
     SolidificationResult,
     ThermalState,
     Thermocouple,
@@ -188,6 +195,9 @@ _CURVE_BYTES_PER_STEP: Final = 40
 """Memory of one value of a thermocouple curve: a Python float in a list (24 + 8 bytes) and its
 copy in the result (8 bytes). The times are one more curve."""
 
+_UP_ATOL: Final = 1e-6
+"""Difference per component of two unit vectors that counts as rounding. A numerical tolerance."""
+
 TRIAL_STEPS: Final = 3
 """Steps that are timed for the estimate of the duration. A numerical parameter: the median
 leaves out the first step, which also warms up the caches."""
@@ -237,12 +247,14 @@ class MoldAssemblyBody:
         role: what it is.
         surface_mesh: its closed surface in meters, in the coordinates of the casting.
         material: id of its material; left out for metal, which is the alloy of the casting.
+        open_top: whether its top is open to the air; for metal only.
     """
 
     name: str
     role: BodyRole
     surface_mesh: SurfaceMesh
     material: str | None = None
+    open_top: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "role", BodyRole(self.role))
@@ -265,7 +277,11 @@ class SolidificationInputs:
         mold_type: mold type for the parameters of the profile, if they depend on it.
         spacing_m: voxel edge length of the grid; chosen from the thinnest wall when left out.
         thinnest_wall_m: known thickness of the thinnest wall, instead of the estimate.
-        outer: conditions on the outer sides of the mold box; adiabatic when left out.
+        outer: conditions on the outer sides of the mold box, adiabatic when left out, and on
+            the open tops, which have no default.
+        open_casting_top: whether the top of the casting is open to the air.
+        up: the direction that is up, for the open tops; from the mold orientation of the
+            project when left out.
         thermocouples: points where the temperature of every step is recorded.
     """
 
@@ -282,6 +298,8 @@ class SolidificationInputs:
     thinnest_wall_m: float | None = None
     outer: OuterConditions | None = None
     thermocouples: Sequence[Thermocouple] = ()
+    open_casting_top: bool = False
+    up: ArrayLike | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -561,7 +579,11 @@ def prepare_solidification(
         project = model if isinstance(model, LoadedProject) else load_project(Path(model))
     alloy_id = _alloy_id(inputs, project)
     _check_bodies(inputs.bodies, alloy_id)
-    given = _Given.collect(inputs, alloy_id, resolver)
+    open_tops = _open_tops(inputs)
+    up = _up(inputs, project) if open_tops else None
+    given = _Given.collect(
+        inputs, alloy_id, resolver, _missing_for_open_tops(inputs, open_tops, up)
+    )
 
     imported: ImportResult | None = None
     if project is not None:
@@ -596,6 +618,8 @@ def prepare_solidification(
         grid.grid,
         sand_thickness_m=given.sand_thickness_m,
         sand_material=given.sand_material,
+        open_tops=open_tops,
+        up=up,
         max_cells=limits.max_cells,
     )
     _require_contacts(domain.domain, given)
@@ -618,7 +642,18 @@ def prepare_solidification(
         _update_step=update_step,
         _warnings=_unique(warnings),
         _provenance=_provenance(
-            created_at, project, imported, bodies, inputs, given, grid, limits, estimate, resolver
+            created_at,
+            project,
+            imported,
+            bodies,
+            open_tops,
+            up,
+            inputs,
+            given,
+            grid,
+            limits,
+            estimate,
+            resolver,
         ),
         _timings_s=stages.timings_s,
     )
@@ -675,11 +710,70 @@ def _check_bodies(bodies: Sequence[MoldAssemblyBody], alloy_id: str | None) -> N
                 f"{CASTING_BODY_NAME!r} is the name of the casting itself"
             )
         names.add(body.name)
+        if body.open_top and not body.role.category.is_metal:
+            raise ValueError(
+                f"only metal has an open top, but {body.name!r} is a {body.role.value}"
+            )
         if body.role.category.is_metal and alloy_id and body.material not in (None, alloy_id):
             raise ValueError(
                 f"the {body.role.value} {body.name!r} is of {body.material!r}, but the casting is "
                 f"of {alloy_id!r}: all metal of a run is one alloy"
             )
+
+
+def _open_tops(inputs: SolidificationInputs) -> tuple[str, ...]:
+    """Names of the bodies with an open top."""
+    names = tuple(body.name for body in inputs.bodies if body.open_top)
+    if inputs.open_casting_top:
+        names = (CASTING_BODY_NAME, *names)
+    if not names and inputs.outer is not None and inputs.outer.open_metal is not None:
+        raise ValueError(
+            "outer gives a condition for open metal, but no body has an open top; set open_top of "
+            "the riser or open_casting_top, or leave the condition out"
+        )
+    return names
+
+
+def _up(
+    inputs: SolidificationInputs, project: LoadedProject | None
+) -> tuple[float, float, float] | None:
+    """The direction that is up as a unit vector, from the inputs or the project."""
+    model = None if project is None else project.project.casting_model
+    orientation = None if model is None else model.mold_orientation
+    stored = None if orientation is None else orientation.up
+    if inputs.up is None:
+        return None if stored is None else (stored[0], stored[1], stored[2])
+    values = np.asarray(inputs.up, dtype=np.float64)
+    length = float(np.linalg.norm(values)) if values.shape == (3,) else math.nan
+    if not (math.isfinite(length) and length > 0.0):
+        raise ValueError(f"up must be a finite vector (x, y, z) other than zero, got {inputs.up!r}")
+    x, y, z = (values / length).tolist()
+    if stored is not None and not np.allclose((x, y, z), stored, rtol=0.0, atol=_UP_ATOL):
+        raise ValueError(
+            f"the inputs give up = {(x, y, z)}, but the mold orientation of the project is "
+            f"{tuple(stored)}; give that of the project or leave it out"
+        )
+    return x, y, z
+
+
+def _missing_for_open_tops(
+    inputs: SolidificationInputs, open_tops: Sequence[str], up: object | None
+) -> list[str]:
+    if not open_tops:
+        return []
+    missing = []
+    names = ", ".join(repr(name) for name in open_tops)
+    if up is None:
+        missing.append(
+            f"up: the direction that is up, for the open top of {names} (or the mold orientation "
+            "of the project)"
+        )
+    if inputs.outer is None or inputs.outer.of(Side.OUTSIDE, metal=True) is None:
+        missing.append(
+            f"outer.open_metal: the condition of the open top of {names}: adiabatic, or a heat "
+            "transfer coefficient and the temperature of the environment with a source"
+        )
+    return missing
 
 
 @dataclass(frozen=True, eq=False)
@@ -701,6 +795,7 @@ class _Given:
         inputs: SolidificationInputs,
         alloy_id: str | None,
         resolver: ProfileResolver | None,
+        missing_for_open_tops: Sequence[str],
     ) -> _Given:
         """Take every input from the caller or the profile.
 
@@ -749,6 +844,7 @@ class _Given:
             )
         if inputs.sand_thickness_m is None:
             missing.append("sand_thickness_m: the thickness of the sand around the metal")
+        missing += missing_for_open_tops
         for body in inputs.bodies:
             if body.material is None and not body.role.category.is_metal:
                 missing.append(f"material of the {body.role.value} {body.name!r}")
@@ -1124,6 +1220,8 @@ def _provenance(
     project: LoadedProject | None,
     imported: ImportResult | None,
     bodies: Sequence[MoldAssemblyBody],
+    open_tops: Sequence[str],
+    up: Sequence[float] | None,
     inputs: SolidificationInputs,
     given: _Given,
     grid: GeneratedVoxelGrid,
@@ -1179,6 +1277,8 @@ def _provenance(
                 }
                 for body in bodies
             ],
+            "open_tops": list(open_tops),
+            "up": None if up is None else list(up),
             "thermocouples": [
                 {"name": point.name, "position_m": [float(x) for x in point.position_m]}
                 for point in inputs.thermocouples

@@ -98,7 +98,8 @@ class RunSetup:
         initial_enthalpy_j_per_m3: enthalpy per material ID at time zero.
         initial_temperature_k: temperature per material ID at time zero.
         materials: the materials used, by id, interfaces included.
-        outer_mold_cells: flat indices of the mold cells with an outer face.
+        outer_mold_cells: flat indices of the mold cells on the sides of the box. Mold next to
+            a cell that is not in the domain ends there in reality, so it does not count.
         warnings: warnings of the inputs.
         source_keys: BibTeX keys of the properties used.
     """
@@ -361,7 +362,7 @@ def _outer_faces(
                 )
             if is_metal:
                 open_metal_m2 += cells.size * area_m2
-            else:
+            elif side is not Side.OUTSIDE:
                 outer_mold |= mask
             _note_source(condition, notes)
             if not isinstance(condition, Adiabatic):
@@ -443,7 +444,9 @@ def _add_model_warnings(
             WarningCode.LOW_CONFIDENCE,
             OPEN_METAL_QUANTITY,
             f"{open_metal_m2:.6g} m2 of metal surface is open; insulating and exothermic covers "
-            "are not modeled, only the condition given for the surface",
+            "are not modeled, only the condition given for the surface. Radiation is not modeled "
+            "either, and it takes much of the heat that hot open metal loses: unless the given "
+            "condition includes it, the metal freezes sooner than calculated",
             open_metal_m2,
         )
 
