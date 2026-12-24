@@ -45,10 +45,13 @@ What the surface gives off to the air is a condition of the run, not of the doma
 The level of the liquid is flat, so the top must be flat across the up direction, and up must lie
 along an axis of the grid. The top is the part of the surface that lies at most
 :data:`OPEN_TOP_DEPTH_VOXELS` below the highest point of the body and slopes by at most
-:data:`OPEN_TOP_MAX_SLOPE`; every cell of the highest layer must have its center under it. A rounded
-or sloping top is an error, and so is a part too thin for the grid that stands higher. A shoulder
-of the body below that layer stays under mold. Shells of the body that overlap at the top are an
-error, because its area would count twice. Nothing else may lie above an open top, and no other
+:data:`OPEN_TOP_MAX_SLOPE`. The cells of the highest layer must have their centers under it, or lie
+next to such a cell: under a draft or a rounded edge a center can miss the top by less than a cell.
+These are errors: a sloping or domed top, a part too thin for the grid that stands higher, a top of
+less than :data:`OPEN_TOP_MIN_AREA_SHARE` of its voxel faces, and a top so close to a plane of cell
+centers that only part of its cells reach it. A lower shoulder of the body stays under mold. Parts
+of the body that overlap at the top over a cell center are an error too, because the area would
+count twice; a narrower overlap is not found. Nothing else may lie above an open top, and no other
 metal beside the shaft.
 
 :class:`OpenTop` gives the area of the voxel faces and of the top itself. A run lets the heat
@@ -157,7 +160,6 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
-from mrfoundry.geometry.shells import find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.alignment import (
     AXES,
@@ -246,12 +248,17 @@ OPEN_TOP_MAX_SLOPE: Final = 0.02
 little off from a side or a dome, however fine its triangles. A numerical parameter, not a physical
 constant."""
 
+OPEN_TOP_MIN_AREA_SHARE: Final = 0.5
+"""Smallest area of an open top, as a share of its voxel faces. The level spot on a dome is far
+smaller. A numerical parameter, not a physical constant."""
+
 _COLUMN_EDGE_VOXELS: Final = 1e-3
 """A cell center this close to the edge of a triangle, in cells, lies on the edge. A numerical
 tolerance."""
 
-_PAIRS_PER_BLOCK: Final = 1_000_000
-"""Pairs of a triangle and a cell center tested at once; it bounds the memory. A software limit."""
+_ROWS_PER_BLOCK: Final = 1_000_000
+"""Rows of cell centers that the triangles of a block cross; it bounds the memory. A software
+limit."""
 
 CONTACT_BORDER_VOXELS: Final = 1.0
 """Uncertainty of the surface of a metal region along its border with another metal body, in
@@ -1403,21 +1410,22 @@ def _top_area_m2(
     direction: tuple[int, bool],
     lattice: _Lattice,
 ) -> float:
-    """Area of the top on the surface mesh, after the check that it is one (module docstring).
+    """Area of the top on the surface mesh, seen from above, after the check that it is one
+    (module docstring).
 
     ``columns`` are the cells of the highest ``layer`` of the lattice, on the box of ``fill``.
     """
+    from scipy import ndimage  # heavy: keep it off the import path of the CLI
+
     axis, upwards = direction
     sign = 1.0 if upwards else -1.0
     spacing = np.array(lattice.spacing_m)
     origin = np.array(lattice.origin_m)
-    mesh = body.surface_mesh
-    band_m = COORDINATE_BAND_ULPS * FLOAT32_EPS * max_abs_coordinate_m(mesh.bounds_m)
-    corners = mesh.vertices_m[fill.faces]
+    corners = body.surface_mesh.vertices_m[fill.faces]
     heights = sign * corners[:, :, axis]
     highest = float(heights.max())
     center = sign * (origin[axis] + (layer + 0.5) * spacing[axis])
-    if highest > center + spacing[axis] + band_m:
+    if highest > center + (1.0 + OPEN_TOP_DEPTH_VOXELS) * spacing[axis]:
         raise ValueError(
             f"the highest part of body {body.name!r} is too thin for the grid, so its open top "
             "cannot be found; use a finer grid, or cut the body at the level of the metal"
@@ -1426,87 +1434,92 @@ def _top_area_m2(
     upright = sign * normals[:, axis]
     if not fill.oriented:
         upright = np.abs(upright)
-    level = np.linalg.norm(np.delete(normals, axis, axis=1), axis=1) <= OPEN_TOP_MAX_SLOPE * upright
-    # The slope of a tiny triangle can be nothing but the rounding of its corners.
-    level |= (upright > 0.0) & (np.ptp(heights, axis=1) <= band_m)
-    at_top = heights.min(axis=1) >= highest - OPEN_TOP_DEPTH_VOXELS * spacing[axis] - band_m
-    top = np.flatnonzero(at_top & level & (upright > 0.0))
+    slope = np.linalg.norm(np.delete(normals, axis, axis=1), axis=1)
+    at_top = heights.min(axis=1) >= highest - OPEN_TOP_DEPTH_VOXELS * spacing[axis]
+    top = np.flatnonzero(at_top & (upright > 0.0) & (slope <= OPEN_TOP_MAX_SLOPE * upright))
+    area_m2 = math.fsum((0.5 * upright[top]).tolist())
 
     # In cells across the axis, counted from the first column.
     across = [a for a in range(3) if a != axis]
     flat = (corners[top][:, :, across] - origin[across]) / spacing[across] - fill.low[across] - 0.5
-    shells = find_shells(
-        SurfaceMesh.from_arrays(mesh.vertices_m, fill.faces, merge_vertices=False)
-    ).face_shell[top]
-    covered, overlap = _columns_under(flat, shells, columns.any(axis=axis))
-    if not covered:
+    opened = columns.any(axis=axis)
+    under, inside = _triangles_over(flat, opened.shape)
+    beside = ndimage.binary_dilation(opened & (under > 0), np.ones((3, 3), dtype=bool))
+    voxel_area_m2 = np.count_nonzero(opened) * float(np.prod(spacing[across]))
+    if np.any(opened & ~beside) or area_m2 < OPEN_TOP_MIN_AREA_SHARE * voxel_area_m2:
         raise ValueError(
             f"the top of body {body.name!r} is not flat across the up direction, so it cannot be "
             "the open surface of a liquid; cut the body at the level of the metal"
         )
-    if overlap:
+    # A center on the edge between two triangles is strictly inside neither.
+    covered = (inside > 0) | (under > 1)
+    below = layer - int(fill.low[axis]) + (-1 if upwards else 1)
+    if 0 <= below < fill.mask.shape[axis] and np.any(
+        covered & ~opened & np.take(fill.mask, below, axis=axis)
+    ):
+        raise ValueError(
+            f"the open top of body {body.name!r} lies so close to a plane of cell centers that "
+            "only part of its cells reach it; change the voxel spacing a little"
+        )
+    if np.any((inside > 1) | ((inside > 0) & (under > 1))):
         raise ValueError(
             f"parts of body {body.name!r} overlap at its open top, so its area would count twice; "
             "join them into one solid"
         )
-    return math.fsum((0.5 * upright[top]).tolist())
+    return area_m2
 
 
-def _columns_under(
-    triangles: NDArray[np.float64], shells: NDArray[np.int64], columns: NDArray[np.bool_]
-) -> tuple[bool, bool]:
-    """Whether every column has its center under a triangle, and whether two shells overlap there.
+def _triangles_over(
+    triangles: NDArray[np.float64], shape: tuple[int, ...]
+) -> tuple[NDArray[np.int32], NDArray[np.int32]]:
+    """How many triangles each column has its center under, with their edges and without.
 
     ``triangles`` holds plane corners in cells; the center of column ``(i, j)`` is at ``(i, j)``.
+    In every row ``i`` a triangle covers one interval of ``j``; the intervals are counted by
+    their ends.
     """
-    limit = np.array(columns.shape, dtype=np.int64)
+    rows, width = shape
     near = _COLUMN_EDGE_VOXELS
-    first = np.clip(np.ceil(triangles.min(axis=1) - near), 0, limit).astype(np.int64)
-    last = np.clip(np.floor(triangles.max(axis=1) + near) + 1, first, limit).astype(np.int64)
-    size = last - first
-    counts = size[:, 0] * size[:, 1]
+    ends = np.zeros((2, rows, width + 1), dtype=np.int32)
+    first = np.clip(np.ceil(triangles[:, :, 0].min(axis=1) - near), 0, rows).astype(np.int64)
+    last = np.clip(np.floor(triangles[:, :, 0].max(axis=1) + near) + 1, first, rows)
+    counts = last.astype(np.int64) - first
     used = np.flatnonzero(counts)
-    covered = np.zeros(columns.shape, dtype=bool)
-    shell_of = np.full(columns.shape, -1, dtype=np.int64)
-    overlap = False
-    # The shells in turn, so that a block never has to compare two shells in one column.
-    order = np.argsort(shells[used], kind="stable")
-    used = used[order]
     cumulative = np.cumsum(counts[used])
     start = 0
     while start < len(used):
         before = int(cumulative[start - 1]) if start else 0
-        end = max(
-            int(np.searchsorted(cumulative, before + _PAIRS_PER_BLOCK, side="right")), start + 1
-        )
-        end = min(end, int(np.searchsorted(shells[used], shells[used[start]], side="right")))
-        part = used[start:end]
+        end = int(np.searchsorted(cumulative, before + _ROWS_PER_BLOCK, side="right"))
+        part = used[start : max(end, start + 1)]
+        start += len(part)
         triangle = np.repeat(part, counts[part])
         rank = np.arange(len(triangle)) - np.repeat(
             np.cumsum(counts[part]) - counts[part], counts[part]
         )
-        i = first[triangle, 0] + rank // size[triangle, 1]
-        j = first[triangle, 1] + rank % size[triangle, 1]
-        depth = np.full(len(triangle), np.inf)
-        a, b, c = (triangles[triangle, corner] for corner in range(3))
-        ab, ac = b - a, c - a
+        i = first[triangle] + rank
+        corner = triangles[triangle]
+        ab, ac = corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0]
         turn = np.sign(ab[:, 0] * ac[:, 1] - ab[:, 1] * ac[:, 0])
-        for p, q in ((a, b), (b, c), (c, a)):
-            edge = q - p
-            length = np.hypot(edge[:, 0], edge[:, 1])
-            inward = turn * (edge[:, 0] * (j - p[:, 1]) - edge[:, 1] * (i - p[:, 0]))
-            inside_by = np.full_like(inward, -np.inf)
-            np.divide(inward, length, out=inside_by, where=length > 0.0)
-            np.minimum(depth, inside_by, out=depth)
-        under = depth >= -near
-        covered[i[under], j[under]] = True
-        inside = depth > near
-        shell = int(shells[part[0]])
-        held = shell_of[i[inside], j[inside]]
-        overlap |= bool(np.any((held != -1) & (held != shell)))
-        shell_of[i[inside], j[inside]] = shell
-        start = end
-    return bool(np.all(covered[columns])), overlap
+        for kind, margin in enumerate((-near, near)):
+            low = np.full(len(i), -1.0)
+            high = np.full(len(i), float(width))
+            for number in range(3):
+                p = corner[:, number]
+                edge = corner[:, (number + 1) % 3] - p
+                # The distance of (i, j) from the edge, times its length, is rise * j + rest.
+                rise = turn * edge[:, 0]
+                rest = -rise * p[:, 1] - turn * edge[:, 1] * (i - p[:, 0])
+                rest -= margin * np.hypot(edge[:, 0], edge[:, 1])
+                bound = np.divide(-rest, rise, out=np.zeros_like(rest), where=rise != 0.0)
+                low = np.where(rise > 0.0, np.maximum(low, bound), low)
+                high = np.where(rise < 0.0, np.minimum(high, bound), high)
+                high = np.where((rise == 0.0) & (rest < 0.0), -1.0, high)
+            begin = np.clip(np.ceil(low), 0, width).astype(np.int64)
+            stop = np.clip(np.floor(high) + 1, begin, width).astype(np.int64)
+            np.add.at(ends[kind], (i, begin), 1)
+            np.add.at(ends[kind], (i, stop), -1)
+    under, inside = np.cumsum(ends, axis=2, dtype=np.int32)[:, :, :width]
+    return under, inside
 
 
 def _check_no_other_open_metal(domain: MaterialDomain, tops: Collection[_Top]) -> None:
