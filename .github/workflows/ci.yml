@@ -24,6 +24,9 @@ jobs:
     # fast tests ran in parallel (#2065); a limit of 30 minutes cancelled a run whose tests had
     # passed.
     timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read  # look up the merge queue run of a commit that was pushed to main
     strategy:
       fail-fast: false
       matrix:
@@ -31,6 +34,37 @@ jobs:
     env:
       UV_PYTHON_DOWNLOADS: automatic
     steps:
+      # The merge queue has just run these checks on almost every commit that is pushed to main
+      # (#2359). For such a commit the steps with `steps.merge-queue.outputs.green != 'true'` are
+      # skipped. The other steps fill the uv cache and the PoCL cache, which every run can read
+      # only from main, so they always run. The output is set only when GitHub names a successful
+      # merge queue run of this workflow for this commit. Without one (a commit that did not come
+      # through the queue) or when the lookup fails or hangs, everything runs. Pushes to
+      # integration/** and the other events do not look anything up and run everything.
+      - name: Look for a successful merge queue run of this commit
+        id: merge-queue
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          query="head_sha=$GITHUB_SHA&event=merge_group&status=success&per_page=100"
+          if ! run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?$query" --jq '
+            [.workflow_runs[]
+              | select(.event == "merge_group" and .conclusion == "success")
+              | select(.head_sha == env.GITHUB_SHA)
+              | select(.head_branch | startswith("gh-readonly-queue/main/"))
+              | .html_url][0] // ""'); then
+            echo "::warning::The lookup of the merge queue run failed, so all checks run."
+          elif [ -z "$run" ]; then
+            echo "No successful merge queue run for $GITHUB_SHA, so all checks run."
+          else
+            echo "The checks are skipped: they passed on $GITHUB_SHA in $run" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "green=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -50,18 +84,22 @@ jobs:
         run: uv run python -m mrfoundry.app.translation_build
 
       - name: ruff check
+        if: steps.merge-queue.outputs.green != 'true'
         run: uv run ruff check
 
       - name: ruff format --check
+        if: steps.merge-queue.outputs.green != 'true'
         run: uv run ruff format --check
 
       - name: mypy
+        if: steps.merge-queue.outputs.green != 'true'
         run: uv run mypy
 
       # `uv sync` hides the output of a successful build and may reuse a cached one. `uv build`
       # prints the compiler output and always compiles. The wheel is thrown away: the tests run
       # on the module that `uv sync` installed.
       - name: Compiler warnings of mrf-native (as errors)
+        if: steps.merge-queue.outputs.green != 'true'
         run: >-
           uv build --wheel --package mrf-native
           --out-dir "${{ runner.temp }}/mrf-native-warnings"
@@ -69,18 +107,20 @@ jobs:
 
       # `pytest -m "not slow"` in three processes at once, because one process uses one of the
       # runner's cores and no single test is slow enough to be worth tuning (#2065). The parts
-      # were chosen to take about the same time on Windows on 2026-12-23; mrf-app alone was two
-      # thirds of the run. Parts 1 and 2 share one pattern and part 3 is everything else, so a new
-      # test file directly in a tests folder needs no change here. The step fails if a part fails
-      # or does not reach its summary line, or if the parts together do not select as many tests
-      # as an undivided run. Every output line starts with the name of its part.
+      # were chosen to take about the same time on Windows on 2026-12-24 (#2360); mrf-app alone was
+      # two thirds of the run. Parts 1 and 2 share one pattern and part 3 is everything else, so a
+      # new test file directly in a tests folder needs no change here. The step fails if a part
+      # fails or does not reach its summary line, or if the parts together do not select as many
+      # tests as an undivided run. Every output line starts with the name of its part. Each part
+      # lists its 20 slowest tests, to choose the parts again when their times drift apart.
       # The parts write to the log at the same time, so the failed tests of one part are followed
       # by the output of the others. What failed is therefore repeated at the end of the step and
       # in the job summary (#2129).
       - name: pytest (not slow)
+        if: steps.merge-queue.outputs.green != 'true'
         shell: bash
         run: |
-          app_1='packages/mrf-app/tests/test_[a-c]*.py'
+          app_1='packages/mrf-app/tests/test_[a-ceg]*.py'
           logs="$RUNNER_TEMP/pytest-parts"
           mkdir "$logs"
 
@@ -88,7 +128,7 @@ jobs:
           run_part() {
             local name="$1"
             shift
-            uv run pytest -m "not slow" "$@" 2>&1 | tee "$logs/$name.log" | sed -u "s/^/[$name] /"
+            uv run pytest -m "not slow" --durations=20 "$@" 2>&1 | tee "$logs/$name.log" | sed -u "s/^/[$name] /"
           }
           # The number of tests that the pytest run with this log selected (0 if it has no count).
           selected() {
@@ -173,20 +213,24 @@ jobs:
           exit "$rc"
 
       - name: Constants check
+        if: steps.merge-queue.outputs.green != 'true'
         run: uv run python tools/check_constants.py
 
       - name: Materials check
+        if: steps.merge-queue.outputs.green != 'true'
         run: uv run python tools/check_materials.py
 
       # ADR 0017 section 3 and AGENTS.md rule 7: a profile.toml may only live under the
       # fictitious fixtures in tests/fixtures/profiles/<id>/; real profiles never enter this repo.
       - name: Profile location guard (profile.toml only in tests/fixtures/profiles/)
+        if: steps.merge-queue.outputs.green != 'true'
         run: uv run python tools/check_profile_locations.py
 
       # Every directory under tests/fixtures/profiles/ is checked, so a new fixture cannot go
       # unchecked. bash (also on Windows) runs with -e, so the loop stops at the first failing
       # profile; each passing profile prints one "check_profile: OK" summary line.
       - name: Profile check (every fixture in tests/fixtures/profiles/)
+        if: steps.merge-queue.outputs.green != 'true'
         shell: bash
         run: |
           shopt -s nullglob
@@ -200,15 +244,17 @@ jobs:
           done
 
       - name: Geometry fixtures manifest (licence + SHA-256 per file)
+        if: steps.merge-queue.outputs.green != 'true'
         run: uv run python tools/check_fixtures_manifest.py
 
       - name: Import contracts (import-linter)
+        if: steps.merge-queue.outputs.green != 'true'
         run: uv run lint-imports
 
       # The .ts sources must be complete: every tr() text of the code present and translated,
       # none unfinished or vanished. One OS is enough.
       - name: Translations check (.ts complete)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && steps.merge-queue.outputs.green != 'true'
         run: uv run python tools/check_translations.py
 
       # The runners have no GPU, so the tests reach the OpenCL path of detect_hardware() only
@@ -337,7 +383,7 @@ jobs:
           key: ${{ steps.pocl-plan.outputs.key }}
 
       - name: OpenCL detection finds the PoCL CPU device
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && steps.merge-queue.outputs.green != 'true'
         run: |
           uv run mrf hardware --json > "$RUNNER_TEMP/hardware.json"
           cat "$RUNNER_TEMP/hardware.json"
@@ -347,7 +393,7 @@ jobs:
       # the kernel's results on a device, so this file runs again here. pytest also exits with 0
       # when that test is skipped, so the grep fails the job unless its result line says PASSED.
       - name: OpenCL stencil benchmark tests on the PoCL device
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && steps.merge-queue.outputs.green != 'true'
         run: |
           set -o pipefail
           uv run pytest -v --color=no tools/tests/test_bench_opencl_stencil.py | tee "$RUNNER_TEMP/opencl-tests.log"

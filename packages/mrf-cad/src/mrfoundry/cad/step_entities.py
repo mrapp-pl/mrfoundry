@@ -12,6 +12,8 @@ from collections.abc import Iterator
 from OCP.StepData import StepData_UndefinedEntity
 from OCP.StepRepr import StepRepr_MappedItem, StepRepr_Representation
 
+from mrfoundry.cad.step_sections import _without_optional_sections
+
 
 def _step_name(entity: object) -> str:
     """The STEP type name of an entity OCCT has a class for: ``BLOCK`` for ``StepShape_Block``."""
@@ -57,11 +59,12 @@ def _instance_references(data: bytes) -> dict[int, list[int]]:
     """The instance names each entity instance in Part 21 ``data`` references, in file order.
 
     Strings and comments are skipped, so a ``#`` inside them is not a reference. Header
-    entities have no instance name and are not listed.
+    entities have no instance name and are not listed. The entries of a ``REFERENCE`` section are
+    not listed either: they are no entities of the model OCCT parses (#2293).
     """
     references: dict[int, list[int]] = {}
     current: list[int] | None = None
-    for match in _PART21_TOKEN.finditer(data):
+    for match in _PART21_TOKEN.finditer(_without_optional_sections(data)):
         name, reference = match.group(1), match.group(2)
         if name is not None:
             current = references.setdefault(int(name), [])

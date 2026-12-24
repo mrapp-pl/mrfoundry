@@ -521,11 +521,180 @@ def test_several_inverted_bodies_are_counted() -> None:
     assert "2 of the 3 bodies (closed shells) of the surface have normals" in warning.message
 
 
+@pytest.mark.parametrize("edge_m", [0.03, 0.05, 0.051])
+def test_only_the_inverted_one_of_two_bodies_is_named_whatever_the_sizes(edge_m: float) -> None:
+    # Issue #2252: next to a correct cube smaller than the inverted one of 0.05 m, the warning
+    # said that the whole surface points inwards. Flipping it would invert the correct cube.
+    mesh = _mesh(
+        _box([0.0] * 3, [edge_m] * 3), _box([0.2, 0.0, 0.0], [0.25, 0.05, 0.05], inward=True)
+    )
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.INVERTED
+    assert warning.message.startswith(
+        "1 of the 2 bodies (closed shells) of the surface has normals"
+    )
+    assert f"the bodies enclose {edge_m**3 + 0.05**3:.6g} m3" in warning.message
+
+
+def test_all_bodies_inverted_is_a_matter_of_the_whole_surface() -> None:
+    mesh = _mesh(
+        _box([0.0] * 3, [0.03] * 3, inward=True),
+        _box([0.2, 0.0, 0.0], [0.25, 0.05, 0.05], inward=True),
+    )
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.INVERTED
+    assert warning.message.startswith("the surface is closed but its normals point inwards")
+
+
+def test_equal_bodies_of_opposite_orientation_are_not_a_matter_of_the_whole_surface() -> None:
+    mesh = _mesh(_box([0.0] * 3, [1.0] * 3), _box([2.0] * 3, [3.0] * 3, inward=True))
+    assert mesh.volume_m3 == 0.0
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.message.startswith(
+        "1 of the 2 bodies (closed shells) of the surface has normals"
+    )
+
+
+def test_a_surface_without_thickness_is_reported_whatever_the_rounding_of_its_volume(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A double-sided triangle. Its volume is zero, but the volume of the surface is summed from
+    # another origin than that of the shell and can be rounded to a value above zero. The value is
+    # set here, because the rounding differs between platforms.
+    corners_m = np.array([[0.1, 0.2, 0.3], [0.15, 0.21, 0.3], [0.1, 0.27, 0.3]])
+    mesh = SurfaceMesh.from_arrays(corners_m, np.array([[0, 1, 2], [0, 2, 1]]))
+    monkeypatch.setattr("mrfoundry.geometry.surface_mesh._signed_volume_m3", lambda surface: 1e-22)
+    assert find_shells(mesh).shells[0].volume_m3 == 0.0
+    (warning,) = [
+        found
+        for found in check_surface_mesh(mesh, source_unit="m")
+        if found.code is ImportWarningCode.INVERTED
+    ]
+    assert warning.message.startswith("the surface is closed but its normals point inwards")
+
+
 def test_void_is_not_an_inverted_body() -> None:
     # A hollow box: the inner shell faces inwards but is a void, not an inverted body.
     mesh = _mesh(_box_100mm(), _box([0.02, 0.02, 0.02], [0.08, 0.08, 0.08], inward=True))
     assert [shell.role for shell in find_shells(mesh).shells] == [ShellRole.BODY, ShellRole.VOID]
     assert _codes(mesh) == set()
+
+
+def _flipped(mesh: SurfaceMesh) -> SurfaceMesh:
+    """The same surface with every normal reversed (a common export error)."""
+    return SurfaceMesh.from_arrays(mesh.vertices_m, mesh.faces[:, ::-1], merge_vertices=False)
+
+
+def test_inverted_hollow_body_keeps_its_void() -> None:
+    # Issue #1612: with every normal reversed the void shell has the positive volume. It was
+    # taken for a body and the void was filled.
+    correct = _mesh(_box_100mm(), _box([0.02] * 3, [0.08] * 3, inward=True))
+    mesh = _flipped(correct)
+    structure = find_shells(mesh)
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY, ShellRole.VOID]
+    # The volumes keep the sign of the orientation in the file.
+    assert [shell.volume_m3 for shell in structure.shells] == pytest.approx([-0.001, 0.06**3])
+    assert structure.material_volume_m3 == pytest.approx(0.001 - 0.06**3, rel=1e-12)
+    assert np.all(structure.face_weights == -1)
+    assert overlapping_shells(mesh, structure) == ()
+    # Only the orientation is wrong: there are no bodies to merge in CAD.
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.INVERTED
+    assert warning.message.startswith("the surface is closed but its normals point inwards")
+    points = mesh.triangles_m.mean(axis=1)
+    assert on_material_boundary(mesh, structure, points, np.arange(len(points))).all()
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        # A body in a void, which has a void of its own.
+        (
+            _box_100mm(),
+            _box([0.01] * 3, [0.09] * 3, inward=True),
+            _box([0.02] * 3, [0.08] * 3),
+            _box([0.03] * 3, [0.07] * 3, inward=True),
+        ),
+        # The void shell first in the file.
+        (_box([0.02] * 3, [0.08] * 3, inward=True), _box_100mm()),
+        # A hollow body next to a solid one.
+        (_box_100mm(), _box([0.02] * 3, [0.08] * 3, inward=True), _box_100mm(dx_m=0.2)),
+        # Two overlapping bodies, one of them hollow.
+        (_box_100mm(), _box([0.02] * 3, [0.04] * 3, inward=True), _box_100mm(dx_m=0.05)),
+        # Bodies without a void.
+        (_box_100mm(), _box_100mm(dx_m=0.2)),
+        (_box_100mm(), _box([0.03] * 3, [0.07] * 3)),
+    ],
+    ids=[
+        "nested",
+        "void-first",
+        "hollow-and-solid",
+        "overlapping",
+        "two-solids",
+        "body-in-body",
+    ],
+)
+def test_a_wholly_inverted_model_has_the_roles_of_the_correct_one(parts: tuple[Part, ...]) -> None:
+    correct = _mesh(*parts)
+    inverted = _flipped(correct)
+    expected, structure = find_shells(correct), find_shells(inverted)
+    assert [s.role for s in structure.shells] == [s.role for s in expected.shells]
+    assert structure.material_volume_m3 == pytest.approx(expected.material_volume_m3, rel=1e-12)
+    assert overlapping_shells(inverted, structure) == overlapping_shells(correct, expected)
+    assert _codes(inverted) == _codes(correct) | {ImportWarningCode.INVERTED}
+
+
+def test_correct_hollow_body_next_to_a_larger_inverted_one_keeps_its_void() -> None:
+    # The signed volume of the surface is negative, but the model is not inverted as a
+    # whole: the hollow body is correct, and flipping it would fill its void.
+    mesh = _mesh(
+        _box_100mm(),
+        _box([0.02] * 3, [0.08] * 3, inward=True),
+        _box([0.2, 0.0, 0.0], [0.4, 0.2, 0.2], inward=True),
+    )
+    assert mesh.volume_m3 < 0.0
+    structure = find_shells(mesh)
+    roles = [shell.role for shell in structure.shells]
+    assert roles == [ShellRole.BODY, ShellRole.VOID, ShellRole.BODY]
+    assert structure.material_volume_m3 == pytest.approx(0.001 - 0.06**3 + 0.008, rel=1e-12)
+    assert _codes(mesh) == {ImportWarningCode.INVERTED}
+
+
+def test_correct_riser_sunk_into_an_inverted_casting_stays_a_body() -> None:
+    # The signed volume is negative and most of the riser lies inside the casting, but it
+    # reaches out of it, so it is no void: flipping would cut it out of the casting.
+    mesh = _mesh(
+        _box([0.0] * 3, [0.1] * 3, inward=True),
+        _box([0.02, 0.02, 0.04], [0.08, 0.08, 0.12]),
+    )
+    assert mesh.volume_m3 < 0.0
+    structure = find_shells(mesh)
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY, ShellRole.BODY]
+    assert _codes(mesh) == {ImportWarningCode.INVERTED, ImportWarningCode.OVERLAPPING_SHELLS}
+
+
+def test_inverted_hollow_body_next_to_a_correct_one_is_not_flipped() -> None:
+    # The void lies inside the inverted body, but the small correct body does not, so the model
+    # is not inverted as a whole and keeps the roles of the file: the void counts as a body.
+    mesh = _mesh(
+        _box([0.0] * 3, [0.1] * 3, inward=True),
+        _box([0.02] * 3, [0.08] * 3),
+        _box([0.2, 0.0, 0.0], [0.22, 0.02, 0.02]),
+    )
+    assert mesh.volume_m3 < 0.0
+    structure = find_shells(mesh)
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY] * 3
+    assert _codes(mesh) == {ImportWarningCode.INVERTED, ImportWarningCode.OVERLAPPING_SHELLS}
+
+
+def test_open_inverted_surface_is_not_flipped() -> None:
+    # A shell with a hole encloses no volume, so its sign says nothing about the model.
+    outer_vertices, outer_faces = _box_100mm()
+    inner_vertices, inner_faces = _box([0.02] * 3, [0.08] * 3, inward=True)
+    correct = _mesh((outer_vertices, outer_faces[1:]), (inner_vertices, inner_faces))
+    structure = find_shells(_flipped(correct))
+    assert structure.oriented
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY, ShellRole.BODY]
 
 
 def test_double_sided_triangle_next_to_a_body_is_reported() -> None:

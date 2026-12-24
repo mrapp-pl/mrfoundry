@@ -775,8 +775,16 @@
         <translation>Nie można sprawdzić modułów stref zasilania: siatka powierzchniowa jest otwarta albo odwrócona, więc nie daje objętości odniesienia dla objętości wokselowej stref. Napraw model.</translation>
     </message>
     <message>
+        <source>The solidification modulus cannot be checked: it is not known how much the bodies of the model overlap, or the voxel grid counts more overlap than the bodies have volume, so the voxel volume has no reference volume. Repair the model or give a finer voxel spacing.</source>
+        <translation>Nie można sprawdzić modułu krzepnięcia: nie wiadomo, w jakim stopniu bryły modelu nachodzą na siebie, albo siatka wokseli liczy większą część wspólną brył, niż wynosi ich objętość, więc nie ma objętości odniesienia dla objętości wokselowej. Napraw model albo podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
         <source>The solidification modulus may be too large: {share} % of the casting surface has no voxel of the casting nearby, so its cooling area is not counted. Give a finer voxel spacing.</source>
         <translation>Moduł krzepnięcia może być za duży: {share} % powierzchni odlewu nie ma w pobliżu woksela odlewu, więc ta część powierzchni oddawania ciepła nie jest liczona. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The surface of the casting is large for this voxel spacing: the borders between the parts of the surface are resolved to {width} voxel edges instead of 1, so the cooling area and the modulus of a small feeding zone can be wrong. A finer voxel spacing does not help.</source>
+        <translation>Powierzchnia odlewu jest duża jak na ten rozmiar woksela: granice między częściami powierzchni są wyznaczane z dokładnością do {width} krawędzi woksela zamiast 1, więc powierzchnia oddawania ciepła i moduł małej strefy zasilania mogą być błędne. Mniejszy rozmiar woksela nie pomoże.</translation>
     </message>
     <message>
         <source>The solidification modulus is undefined: the region touches no casting surface.</source>
@@ -1425,6 +1433,10 @@
         <source>Values that are missing or wrong: {count}. Each one is named below its field.</source>
         <translation>Wartości brakujące lub błędne: {count}. Każda jest opisana pod swoim polem.</translation>
     </message>
+    <message>
+        <source>Foundry profile</source>
+        <translation>Profil odlewni</translation>
+    </message>
 </context>
 <context>
     <name>GatingResultPanel</name>
@@ -1799,28 +1811,12 @@
         <translation>Przy podanych polach przekroju wlewów doprowadzających, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój większy niż przekrój obliczonej zwężki, {choke} cm², więc przy obliczonej efektywnej wysokości ciśnienia metalostatycznego przepływ jest większy niż obliczony.</translation>
     </message>
     <message>
-        <source>With the entered areas of the ingates below the metal level, {total} cm² in total, the smallest element of the gating system is narrower than the calculated choke of {choke} cm², so the pour takes more time than the requested pour time.</source>
-        <translation>Przy podanych polach przekroju wlewów doprowadzających leżących poniżej poziomu metalu, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój mniejszy niż przekrój obliczonej zwężki, {choke} cm², więc zalewanie potrwa dłużej niż zadany czas zalewania.</translation>
+        <source>The metal level is too low to fill the casting, but the poured mass is that of the whole casting. At the calculated effective head the choke and the flow are larger than needed to fill the part that fills in the pour time.</source>
+        <translation>Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego odlewu. Przy obliczonej efektywnej wysokości ciśnienia metalostatycznego zwężka i przepływ są większe, niż potrzeba, aby w czasie zalewania wypełnić tę część odlewu, która się wypełnia.</translation>
     </message>
     <message>
-        <source>With the entered areas of the ingates below the metal level, {total} cm² in total, the smallest element of the gating system is wider than the calculated choke of {choke} cm², so the pour takes less time than the requested pour time.</source>
-        <translation>Przy podanych polach przekroju wlewów doprowadzających leżących poniżej poziomu metalu, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój większy niż przekrój obliczonej zwężki, {choke} cm², więc zalewanie potrwa krócej niż zadany czas zalewania.</translation>
-    </message>
-    <message>
-        <source>With the entered ingate areas, {total} cm² in total, the smallest element of the gating system is narrower than the calculated choke of {choke} cm², so the pour takes more time than the requested pour time.</source>
-        <translation>Przy podanych polach przekroju wlewów doprowadzających, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój mniejszy niż przekrój obliczonej zwężki, {choke} cm², więc zalewanie potrwa dłużej niż zadany czas zalewania.</translation>
-    </message>
-    <message>
-        <source>With the entered ingate areas, {total} cm² in total, the smallest element of the gating system is wider than the calculated choke of {choke} cm², so the pour takes less time than the requested pour time.</source>
-        <translation>Przy podanych polach przekroju wlewów doprowadzających, łącznie {total} cm², najmniejszy element układu wlewowego ma przekrój większy niż przekrój obliczonej zwężki, {choke} cm², więc zalewanie potrwa krócej niż zadany czas zalewania.</translation>
-    </message>
-    <message>
-        <source>The metal level is too low to fill the casting, but the poured mass is that of the whole casting. The choke and the flow are larger than needed to fill the part that fills in the pour time.</source>
-        <translation>Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego odlewu. Zwężka i przepływ są większe, niż potrzeba, aby w czasie zalewania wypełnić tę część odlewu, która się wypełnia.</translation>
-    </message>
-    <message>
-        <source>The metal level is too low to fill the casting, but the poured mass is that of the whole casting. The choke, the flow and the ingate velocities are larger than needed to fill the part that fills in the pour time.</source>
-        <translation>Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego odlewu. Zwężka, przepływ i prędkości we wlewach doprowadzających są większe, niż potrzeba, aby w czasie zalewania wypełnić tę część odlewu, która się wypełnia.</translation>
+        <source>The metal level is too low to fill the casting, but the poured mass is that of the whole casting. At the calculated effective head the choke, the flow and the ingate velocities are larger than needed to fill the part that fills in the pour time.</source>
+        <translation>Poziom metalu jest za niski, aby wypełnić cały odlew, a masa zalewana dotyczy całego odlewu. Przy obliczonej efektywnej wysokości ciśnienia metalostatycznego zwężka, przepływ i prędkości we wlewach doprowadzających są większe, niż potrzeba, aby w czasie zalewania wypełnić tę część odlewu, która się wypełnia.</translation>
     </message>
     <message>
         <source>density of the liquid metal, {value} kg/m³</source>
@@ -2055,6 +2051,10 @@
     <message>
         <source>Tool bar</source>
         <translation>Pasek narzędzi</translation>
+    </message>
+    <message>
+        <source>3D view</source>
+        <translation>Widok 3D</translation>
     </message>
     <message>
         <source>Job progress</source>
@@ -2901,6 +2901,14 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>&amp;Oblicz układ wlewowy</translation>
     </message>
     <message>
+        <source>&amp;Export gating calculation...</source>
+        <translation>&amp;Eksportuj obliczenie układu wlewowego...</translation>
+    </message>
+    <message>
+        <source>Write the shown gating calculation to an HTML or PDF file (available when the panel Gating calculation has a result)</source>
+        <translation>Zapisuje pokazane obliczenie układu wlewowego do pliku HTML lub PDF (dostępne, gdy w panelu Obliczenie układu wlewowego jest wynik)</translation>
+    </message>
+    <message>
         <source>The panel Workflow steps was closed to make room for the 3D view. The View menu shows it again.</source>
         <translation>Panel Kroki pracy został zamknięty, aby zrobić miejsce na widok 3D. Można go pokazać ponownie w menu Widok.</translation>
     </message>
@@ -3010,6 +3018,32 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <source>An input is far too large or too small to calculate with. Check the numbers and their units.</source>
         <translation>Jedna z danych jest o wiele za duża albo za mała, aby z niej obliczać. Sprawdź liczby i ich jednostki.</translation>
     </message>
+    <message>
+        <source>Export gating calculation</source>
+        <translation>Eksport obliczenia układu wlewowego</translation>
+    </message>
+    <message>
+        <source>Gating calculation written: {file}</source>
+        <translation>Zapisano obliczenie układu wlewowego: {file}</translation>
+    </message>
+    <message>
+        <source>The name ends in .mrcast, the suffix of a project, or is a link to such a file.</source>
+        <translation>Nazwa kończy się na .mrcast, czyli rozszerzeniem projektu, albo jest dowiązaniem do takiego pliku.</translation>
+    </message>
+    <message>
+        <source>The output file must differ from the file of the gating inputs.</source>
+        <translation>Plik wynikowy musi być inny niż plik z danymi układu wlewowego.</translation>
+    </message>
+    <message>
+        <source>The gating calculation {name} could not be written:
+{reason}</source>
+        <translation>Nie udało się zapisać obliczenia układu wlewowego {name}:
+{reason}</translation>
+    </message>
+    <message>
+        <source>Cannot export gating calculation</source>
+        <translation>Nie można wyeksportować obliczenia układu wlewowego</translation>
+    </message>
 </context>
 <context>
     <name>ModelPanel</name>
@@ -3109,6 +3143,93 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <source>The file declares no length unit or inconsistent units; an assumption was made.</source>
         <translation>Plik nie deklaruje jednostki długości lub deklaruje niespójne jednostki; przyjęto założenie.</translation>
     </message>
+    <message>
+        <source>The file has bodies that are hidden in CAD; they were read as part of the casting. If they do not belong to it, delete them in CAD and export the model again.</source>
+        <translation>Plik zawiera bryły ukryte w programie CAD; zostały wczytane jako część odlewu. Jeśli do niego nie należą, usuń je w programie CAD i wyeksportuj model ponownie.</translation>
+    </message>
+    <message>
+        <source>The file has a part with two shape representations in the same place; both were read. If they show the same part, the model has it twice: export the part again with only one of them.</source>
+        <translation>Plik zawiera część z dwiema reprezentacjami kształtu w tym samym miejscu; wczytano obie. Jeśli przedstawiają tę samą część, model zawiera ją podwójnie: wyeksportuj ją ponownie tylko z jedną z nich.</translation>
+    </message>
+</context>
+<context>
+    <name>OfferBox</name>
+    <message>
+        <source>(not chosen)</source>
+        <translation>(nie wybrano)</translation>
+    </message>
+    <message>
+        <source>From the foundry profile</source>
+        <translation>Z profilu odlewni</translation>
+    </message>
+    <message>
+        <source>Use this value</source>
+        <translation>Użyj tej wartości</translation>
+    </message>
+    <message>
+        <source>The value was changed by hand, so the source key of the profile was removed.</source>
+        <translation>Wartość zmieniono ręcznie, więc usunięto klucz źródła z profilu.</translation>
+    </message>
+    <message>
+        <source>Only one number of it is in the fields: {value}</source>
+        <translation>W polach jest tylko jedna z jej liczb: {value}</translation>
+    </message>
+    <message>
+        <source>In the fields: {value}</source>
+        <translation>W polach: {value}</translation>
+    </message>
+    <message>
+        <source>The source key in the fields names a foundry profile, but the loaded profile does not offer this value for the present inputs. Check whether it still holds.</source>
+        <translation>Klucz źródła w polach wskazuje profil odlewni, ale wczytany profil nie proponuje tej wartości dla obecnych danych. Sprawdź, czy nadal obowiązuje.</translation>
+    </message>
+    <message>
+        <source>Chosen, not in the fields: {value}</source>
+        <translation>Wybrano, ale nie ma w polach: {value}</translation>
+    </message>
+    <message>
+        <source>The foundry profile has no value here that fits the present inputs.</source>
+        <translation>Profil odlewni nie ma tu wartości pasującej do obecnych danych.</translation>
+    </message>
+    <message>
+        <source>Not offered:</source>
+        <translation>Nie zaproponowano:</translation>
+    </message>
+    <message>
+        <source>Not offered, because the profile states it for one of its mold types, which cannot be chosen here: {entries}</source>
+        <translation>Nie zaproponowano, bo profil podaje to dla jednego ze swoich typów form, którego nie można tu wybrać: {entries}</translation>
+    </message>
+    <message>
+        <source>high</source>
+        <translation>wysoka</translation>
+    </message>
+    <message>
+        <source>medium</source>
+        <translation>średnia</translation>
+    </message>
+    <message>
+        <source>low</source>
+        <translation>niska</translation>
+    </message>
+    <message>
+        <source>Confidence: {confidence}</source>
+        <translation>Wiarygodność: {confidence}</translation>
+    </message>
+    <message>
+        <source>Warnings of the profile:</source>
+        <translation>Ostrzeżenia profilu:</translation>
+    </message>
+    <message>
+        <source>The profile gives no warning for it.</source>
+        <translation>Profil nie zgłasza do niej ostrzeżeń.</translation>
+    </message>
+    <message>
+        <source>chart, {count} points</source>
+        <translation>wykres, liczba punktów: {count}</translation>
+    </message>
+    <message>
+        <source>The profile does not say which of its velocities is the limit for the ingates: every parameter in m/s is listed. Pick one only if it is this limit.</source>
+        <translation>Profil nie mówi, która z jego prędkości jest limitem dla wlewów doprowadzających: na liście jest każdy parametr w m/s. Wybierz go tylko wtedy, gdy to ten limit.</translation>
+    </message>
 </context>
 <context>
     <name>PartingPlanePanel</name>
@@ -3155,6 +3276,49 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>The plane lies outside the model along the mold top: {low} to {high} mm.</source>
         <translation>Płaszczyzna leży poza modelem w kierunku góry formy: od {low} do {high} mm.</translation>
+    </message>
+</context>
+<context>
+    <name>ProfilePicker</name>
+    <message>
+        <source>No foundry profile is loaded, so no value is offered. The status bar says more. Choose a profile with File &gt; Foundry profile, or enter the values yourself.</source>
+        <translation>Nie wczytano profilu odlewni, więc nie ma proponowanych wartości. Więcej informacji jest na pasku stanu. Wybierz profil w menu Plik &gt; Profil odlewni albo wpisz wartości samodzielnie.</translation>
+    </message>
+    <message>
+        <source>Foundry profile: {name} (r{revision})</source>
+        <translation>Profil odlewni: {name} (r{revision})</translation>
+    </message>
+    <message>
+        <source>It offers no value: {problem}</source>
+        <translation>Nie proponuje żadnej wartości: {problem}</translation>
+    </message>
+    <message>
+        <source>Its values are offered below, above the fields, for the inputs known so far. Nothing is filled in until you press the button.</source>
+        <translation>Jego wartości są proponowane poniżej, nad polami, dla danych znanych do tej pory. Nic nie zostanie wpisane, dopóki nie naciśniesz przycisku.</translation>
+    </message>
+    <message>
+        <source>Alloy: not chosen. Values for one alloy or alloy family are missing until you choose it with Material &gt; Alloy.</source>
+        <translation>Stop: nie wybrano. Dopóki nie wybierzesz go w menu Materiał &gt; Stop, brakuje wartości dla jednego stopu lub rodziny stopów.</translation>
+    </message>
+    <message>
+        <source>Alloy: {alloy}</source>
+        <translation>Stop: {alloy}</translation>
+    </message>
+    <message>
+        <source>Casting mass: not known yet</source>
+        <translation>Masa odlewu: jeszcze nieznana</translation>
+    </message>
+    <message>
+        <source>Casting mass: {mass} kg</source>
+        <translation>Masa odlewu: {mass} kg</translation>
+    </message>
+    <message>
+        <source>Gross poured mass: not known yet</source>
+        <translation>Masa zalewana brutto: jeszcze nieznana</translation>
+    </message>
+    <message>
+        <source>Gross poured mass: {mass} kg</source>
+        <translation>Masa zalewana brutto: {mass} kg</translation>
     </message>
 </context>
 <context>
