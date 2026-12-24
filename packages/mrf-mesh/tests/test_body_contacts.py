@@ -409,6 +409,31 @@ def test_a_second_top_of_an_open_body_gives_a_warning(lower: float) -> None:
     assert f"'riser' (16 cm2 about {5 * lower} mm lower)" in warning.message
 
 
+@pytest.mark.parametrize("height", [0.0, 1.0, 5.0])
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize("lower", [0, 5])
+def test_a_second_top_is_found_for_every_height_of_the_mold(
+    height: float, sign: int, lower: int
+) -> None:
+    # With a height of 0 the box ends at the open top: there are no cells above it.
+    def turned(low: Triple, high: Triple) -> Box:
+        a, b = sign * low[2], sign * high[2]
+        return (low[0], low[1], min(a, b)), (high[0], high[1], max(a, b))
+
+    parts = turned((0, 0, 0), (8, 8, 12)), turned((16, 0, 0), (24, 8, 12 - lower))
+    result = _domain(
+        _body("casting", CASTING, turned(*BASE)),
+        _body("riser", RISER, *parts),
+        open_tops=["riser"],
+        up=(0, 0, sign),
+        mold_above_open_top_m=height * H,
+    )
+    found = _found(result)
+    assert list(found) == ([md.SECOND_TOP_QUANTITY] if lower else [])
+    if lower:
+        assert "'riser' (16 cm2 about 25 mm lower)" in found[md.SECOND_TOP_QUANTITY].message
+
+
 def test_a_shoulder_or_a_part_under_other_metal_is_no_second_top() -> None:
     casting = _body("casting", CASTING, BASE)
     shoulder = _body("riser", RISER, ((0, 0, 0), (16, 8, 6)), ((0, 0, 6), (8, 8, 12)))

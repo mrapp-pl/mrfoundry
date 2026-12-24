@@ -1702,12 +1702,16 @@ def _level_warnings(
     ]
     for top, part in tops:
         axis, h = top.axis, spacing_m[top.axis]
-        after = part.low - corner
-        after[axis] += 1 if top.upwards else -1
-        next_cells = ids[
-            tuple(slice(int(a), int(a) + n) for a, n in zip(after, part.cells.shape, strict=True))
+        # The mold can end level with the top: outside the box there is no metal.
+        first = part.low - corner
+        first[axis] += 1 if top.upwards else -1
+        start = np.maximum(first, 0)
+        stop = np.minimum(first + part.cells.shape, ids.shape)
+        covered = np.zeros(part.cells.shape, dtype=bool)
+        covered[tuple(map(slice, start - first, stop - first))] = is_metal[
+            ids[tuple(map(slice, start, stop))]
         ]
-        found = second_tops(part.cells, is_metal[next_cells], axis, top.upwards)
+        found = second_tops(part.cells, covered, axis, top.upwards)
         if found:
             face_m2 = math.prod(spacing_m) / h
             lower_cells += sum(count for _, count in found)
